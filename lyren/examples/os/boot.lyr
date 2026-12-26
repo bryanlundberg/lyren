@@ -1,0 +1,105 @@
+// BIOS loads one sector at 0000:7c00 or an equivalent segment:offset.
+// DL still names the boot drive when we request the rest of cylinder 0, head 0.
+let env.x86.(
+  origin, sector, track, here, pad_to, word, ax, bx, cx, dx, sp, push, pop,
+  enter_segment_zero, cli, sti, cld, set_ds, set_es, set_ss, mov, load,
+  interrupt, compare, branch, below, different, bind, jump, call,
+  halt, ret, out_al, in_al, mask, compare_al, forward, copy
+)
+
+let {pub} seal := 22860
+
+let {pub} loader :=
+  | (b : bytes) : u32 ->
+    cli b
+    enter_segment_zero b
+    mov b ax 0
+    set_ss b
+    mov b sp origin
+    set_ds b
+    set_es b
+    cld b
+    sti b
+    let skip   := forward b
+    let serial := here b
+    transmit b
+    bind b skip
+    push b dx
+    open_port b
+    log b serial "boot "
+    pop b dx
+    mov b bx (origin + sector)
+    copy b ax dx
+    mask b 255
+    copy b dx ax
+    // INT 13h reads AL sectors with AH=2. CL=2 skips the boot sector.
+    mov b ax (2 * 256 + track / sector - 1)
+    mov b cx 2
+    interrupt b 19
+    let failed := branch b below
+    load b ax (origin + track - 2)
+    compare b ax seal
+    let incomplete := branch b different
+    log b serial "loaded\n"
+    jump b (origin + sector)
+    bind b failed
+    bind b incomplete
+    log b serial "disk error\n"
+    cli b
+    let stop := here b
+    halt b
+    jump b stop
+    pad_to b (sector - 2)
+    word b 43605
+    serial
+
+// OUT to COM1 is safe once the line status register has THRE set.
+// Preserve the input byte across the poll and restore the caller's DX.
+let transmit :=
+  | (b : bytes) : () ->
+    push b dx
+    push b ax
+    mov b dx 1021
+    let wait := here b
+    in_al b
+    mask b 32
+    compare_al b 0
+    let ready := branch b different
+    jump b wait
+    bind b ready
+    pop b ax
+    mov b dx 1016
+    out_al b
+    pop b dx
+    ret b
+
+// 115200 baud, divisor 1, 8 data bits, no parity, one stop bit.
+let open_port :=
+  | (b : bytes) : () ->
+    port b 1017 0
+    port b 1019 128
+    port b 1016 1
+    port b 1017 0
+    port b 1019 3
+    port b 1020 3
+
+let port :=
+  | (b : bytes) (address value : u32) : () ->
+    mov b dx address
+    mov b ax value
+    out_al b
+
+let {pub} log :=
+  | (b : bytes) (serial : u32) (text : bytes) : () ->
+    send b serial text 0
+
+let send :=
+  | (b : bytes) (serial : u32) (text : bytes) (i : u32) : () ->
+    match i < size text with
+      | false -> ()
+      | true  ->
+        mov b ax (get (text, i))
+        call b serial
+        send b serial text (i + 1)
+
+let env.module := env.boot

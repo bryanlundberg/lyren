@@ -1,0 +1,202 @@
+// Four saved SPs in low memory, well above the BIOS data area.
+// Only the keyboard writes the note. The renderer observes whole edits at yield.
+let env.boot.(log)
+let env.x86.(
+  ax, bx, dx, sp, here, mov, load, store, assign, copy, add, inc, dec, compare,
+  compare_al, branch, below, at_least, equal, different, bind, jump, call, ret,
+  push_all, pop_all, save_stack, resume_stack, halt, interrupt, toggle, store_al_at_bx,
+  forward, compare_registers
+)
+
+let current        := 4096
+
+let idle           := 4098
+
+let keys           := 4100
+
+let clock          := 4102
+
+let display        := 4104
+
+let {pub} dirty    := 4106
+
+let {pub} report   := 4108
+
+let {pub} front    := 4110
+
+let {pub} paused   := 4112
+
+let {pub} position := 4114
+
+let last_tick      := 4116
+
+let {pub} length   := 4118
+
+let {pub} note     := 4120
+
+// CALL has already saved IP. PUSHA adds eight words including the old SP,
+// which POPA skips. The shared segments must be restored before each yield.
+let {pub} scheduler :=
+  | (b : bytes) : u32 ->
+    let entry := here b
+    push_all b
+    load b bx current
+    save_stack b
+    add b bx 2
+    compare b bx (display + 2)
+    let next := branch b below
+    mov b bx idle
+    bind b next
+    store b current bx
+    resume_stack b
+    pop_all b
+    ret b
+    entry
+
+let {pub} start :=
+  | (b : bytes) (yield input tick paint : u32) : () ->
+    assign b current idle
+    stack b keys 24576 input
+    stack b clock 20480 tick
+    stack b display 16384 paint
+    assign b front 1
+    assign b paused 0
+    assign b position 0
+    assign b last_tick 0
+    assign b length 0
+    assign b note 0
+    changed b
+    mov b sp 28672
+    let round := here b
+    call b yield
+    halt b
+    jump b round
+
+// Build the same frame that a suspended task leaves. Initialize every register.
+let stack :=
+  | (b : bytes) (slot top entry : u32) : () ->
+    assign b slot (top - 18)
+    blank_registers b (top - 18) 8
+    assign b (top - 2) entry
+
+let blank_registers :=
+  | (b : bytes) (address count : u32) : () -> match count with
+    | 0 -> ()
+    | _ ->
+      assign b address 0
+      blank_registers b (address + 2) (count - 1)
+
+// Each resume checks the BIOS keyboard queue once. A pending key is consumed
+// with AH=0, while an empty queue yields immediately.
+let {pub} keyboard :=
+  | (b : bytes) (yield serial : u32) : u32 ->
+    let poll := here b
+    mov b ax 256
+    interrupt b 22
+    let empty := branch b equal
+    mov b ax 0
+    interrupt b 22
+    compare_al b 9
+    let other := branch b different
+    toggle b front
+    log b serial "tab\n"
+    let raised := forward_edit b
+    bind b other
+    load b bx front
+    compare b bx 1
+    let notes := branch b equal
+    compare_al b 32
+    let ignored := branch b different
+    toggle b paused
+    log b serial "toggle\n"
+    let switched := forward_edit b
+    bind b notes
+    edit b serial
+    bind b raised
+    bind b switched
+    bind b empty
+    bind b ignored
+    call b yield
+    jump b poll
+    poll
+
+let forward_edit :=
+  | (b : bytes) : u32 ->
+    changed b
+    forward b
+
+let changed :=
+  | (b : bytes) : () ->
+    assign b dirty 1
+    assign b report 1
+
+// Keep a trailing zero, including after deleting the final character.
+let edit :=
+  | (b : bytes) (serial : u32) : () ->
+    load b dx length
+    compare_al b 8
+    let printable := branch b different
+    compare b dx 0
+    let empty := branch b equal
+    dec b dx
+    store b length dx
+    copy b bx dx
+    add b bx note
+    mov b ax 0
+    store_al_at_bx b
+    log b serial "erase\n"
+    let deleted := forward_edit b
+    bind b printable
+    compare_al b 32
+    let control := branch b below
+    compare_al b 127
+    let extended := branch b at_least
+    compare b dx 18
+    let full := branch b at_least
+    copy b bx dx
+    add b bx note
+    store_al_at_bx b
+    call b serial
+    inc b bx
+    mov b ax 0
+    store_al_at_bx b
+    inc b dx
+    store b length dx
+    log b serial "\n"
+    changed b
+    bind b empty
+    bind b deleted
+    bind b control
+    bind b extended
+    bind b full
+
+// INT 1Ah returns the BIOS tick count in CX:DX. Only a change matters,
+// so wrapping the low word also advances the sweep by one step.
+let {pub} timer :=
+  | (b : bytes) (yield serial : u32) : u32 ->
+    let entry := here b
+    mov b ax 0
+    interrupt b 26
+    load b bx last_tick
+    compare_registers b bx dx
+    let same := branch b equal
+    store b last_tick dx
+    load b ax paused
+    compare b ax 0
+    let frozen := branch b different
+    load b ax position
+    add b ax 2
+    compare b ax 140
+    let moving := branch b below
+    log b serial "lap\n"
+    mov b ax 0
+    bind b moving
+    store b position ax
+    assign b dirty 1
+    bind b frozen
+    bind b same
+    call b yield
+    jump b entry
+    entry
+
+let env.module := env.tasks
