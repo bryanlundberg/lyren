@@ -146,8 +146,8 @@ an end of the memory. The suite also builds it with a copy that overwrites bytes
 reads them, and it has to notice that.
 
 Those of [data.txt](data.txt) read the [start
-data](../../../../coda/graph/data.md) of [data](modules/data.json) and
-[scattered](modules/scattered.json) and go
+data](../../../../coda/graph/data.md) of [data](modules/data.json),
+[scattered](modules/scattered.json) and [byte_sum](modules/byte_sum.json) and go
 all of these ways, too. The suite also gives the interpreter the longest segment that it can
 keep and one with a byte more. The programs for [Linux](../linux/README.md) and
 [macOS](../machine/README.md) have start data as well, and the one for a
@@ -267,7 +267,8 @@ NAME | MODULE | EDIT | REQUEST | ANSWER
 | Module | Shows |
 | --- | --- |
 | [divmod](modules/divmod.json) | A quotient used in the same block and below it, a zero divisor, the least signed word, separate branches, mixed signs and a power of two |
-| [reductions](modules/reductions.json), [reduced](modules/reduced.json) | A triangular number with an initial sum and a byte sum with a short suffix. The runs include unsigned wraparound, unaligned loads and both sides of the memory limit |
+| [triangle](modules/triangle.json), [triangle_closed](modules/triangle_closed.json) | Triangular numbers with an initial sum and unsigned wraparound. These functions need no memory, so the machine model and board can run them too |
+| [byte_sum](modules/byte_sum.json), [byte_sum_grouped](modules/byte_sum_grouped.json) | A byte sum with a short suffix, unaligned loads and both sides of the memory limit. Only the cases in data.txt need the start data |
 | [rules](modules/rules.json), [rules_folded](modules/rules_folded.json) | Each rule of `fold`, and beside them operations that have to stay |
 | [offsets](modules/offsets.json), [offsets_less](modules/offsets_less.json) | A sum still in use, offsets that cancel, two that differ only in the high half and two distinct reads. A division between writes can still trap after its result goes unused |
 | [turned](modules/turned.json), [turned_less](modules/turned_less.json) | A switch on `x = 0` looks at x, a literal stands in front of a comparison, and the last byte of a word needs no 64 bits. Beside them stand tests that look the same and have to stay |
