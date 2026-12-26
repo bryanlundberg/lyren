@@ -10,6 +10,8 @@ Follow [std](/learn/std/) to use the library, [Coda](/learn/coda/) to see how co
 
 Can a well-typed program run forever? Why expect the same result after optimization? The six chapters on [soundness](/learn/soundness/) trace these questions through the specification and the implementation.
 
+Build a complete example from its parts. [An OS kernel in miniature](/learn/ex-os/) · [Build a browser](/learn/ex-browser/) · [A JavaScript engine](/learn/ex-js/) · [A compiler with a proof](/learn/ex-compiler/) · [An HTTP server](/learn/ex-server/) · [Galois theory](/learn/ex-galois/) · [An interactive frontend](/learn/ex-frontend/).
+
 ## One condition does two jobs {#why}
 
 Suppose a function decodes the first two bytes as a number whenever the length is at least two. With one byte it returns no value. That is the decision the program has to make about incomplete input.

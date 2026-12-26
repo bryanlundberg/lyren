@@ -33,8 +33,8 @@ compiler, library and workspace outside `site/` can change the output.
 [Wrangler bundles](https://developers.cloudflare.com/workers/wrangler/bundling/)
 the generated `worker.js` and its imports, including private Wasm modules in
 `.generated/`. Only `public/` is the static asset directory. Keep the
-[ASSETS binding and Worker-first paths](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/)
-for `/learn/*` and `/ja/learn/*`. Other assets use normal asset routing with
+[ASSETS binding](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/)
+and serve the prebuilt chapters through normal asset routing with
 automatic trailing slashes. [Version metadata](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/)
 is bound as `VERSION`. The sole custom domain is `lyren.cc`. Both
 `workers_dev` and `preview_urls` are false. These flags do not control Git

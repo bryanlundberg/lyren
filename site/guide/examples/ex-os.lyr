@@ -1,0 +1,284 @@
+// Each column has one entry per task. Code has 16 slots plus a halt byte.
+let kernel := new (
+  code : bytes,
+  pc : bytes,
+  reg : bytes,
+  state : bytes,
+  inbox : bytes,
+  full : bytes,
+)
+
+let tasks := 3
+
+let stride := 17
+
+let ready := 0
+
+let reading := 1
+
+let sending := 2
+
+let halted := 3
+
+let main :=
+  | () -> (
+    let quantum := read 0 - 48;
+    let code := alloc (tasks * stride);
+    match quantum with
+      | 0 -> usage ()
+      | _ when 9 < quantum -> usage ()
+      | _ when line_end () -> match load code 0 0 with
+        | false -> usage ()
+        | true -> (
+          let k := kernel (
+            code := code,
+            pc := alloc tasks,
+            reg := alloc tasks,
+            state := alloc tasks,
+            inbox := alloc tasks,
+            full := alloc tasks,
+          );
+          schedule k quantum 0 0
+        )
+      | _ -> usage ()
+  )
+
+let usage :=
+  | () : () -> print bytes "Need quantum 1-9 and 3 lines of 1-16 ops: 0-9 + * - ^ ! ?\n"
+
+let line_end :=
+  | () : bool -> match read 0 with
+    | 10 -> true
+    | 13 -> read 0 = 10
+    | _ -> false
+
+let valid :=
+  | (op : u32) : bool -> match op with
+    | 33 -> true // !
+    | 42 -> true // *
+    | 43 -> true // +
+    | 45 -> true // -
+    | 63 -> true // ?
+    | 94 -> true // ^
+    | _ -> op - 48 < 10
+
+let load :=
+  | (code : bytes) (id n : u32) : bool -> (
+    let b := read 0;
+    match b with
+      | 4294967295 -> match id + 1 = tasks with
+        | true -> 0 < n
+        | false -> false
+      | 13 -> match read 0 = 10 with
+        | true -> next_line code id n
+        | false -> false
+      | 10 -> next_line code id n
+      | _ when n + 1 = stride -> false
+      | _ when valid b -> (
+        let _ := put (code, id * stride + n, b);
+        load code id (n + 1)
+      )
+      | _ -> false
+  )
+
+let next_line :=
+  | (code : bytes) (id n : u32) : bool -> match n with
+    | 0 -> false
+    | _ when id + 1 = tasks -> true
+    | _ -> load code (id + 1) 0
+
+// One pass around the ring. The sentinel tasks means nobody can run.
+let pick :=
+  | (state : bytes) (id left : u32) : u32 -> match left with
+    | 0 -> tasks
+    | _ when get (state, id) = ready -> id
+    | _ -> pick state ((id + 1) % tasks) (left - 1)
+
+let schedule :=
+  | (k : kernel) (quantum start ticks : u32) : () -> (
+    let kernel (state := state, ..) := k;
+    let id := pick state start tasks;
+    match id with
+      | _ when id = tasks -> (
+        match all_done state 0 with
+          | true -> print bytes "complete\n"
+          | false -> print bytes "deadlock\n";
+        report k 0
+      )
+      | _ when ticks = 36 -> (
+        print bytes "tick limit\n";
+        report k 0
+      )
+      | _ -> slice k quantum id ticks quantum
+  )
+
+let slice :=
+  | (k : kernel) (quantum id ticks left : u32) : () -> (
+    let kernel (state := state, ..) := k;
+    step k id (ticks + 1);
+    let rotate := schedule k quantum ((id + 1) % tasks);
+    match left with
+      | 1 -> rotate (ticks + 1)
+      | _ when ticks + 1 = 36 -> rotate (ticks + 1)
+      | _ when get (state, id) = ready ->
+        slice k quantum id (ticks + 1) (left - 1)
+      | _ -> rotate (ticks + 1)
+  )
+
+// Only a completed instruction advances the PC. A wake retries the same op.
+let step :=
+  | (k : kernel) (id tick : u32) : () -> (
+    let kernel (code := code, pc := pc, reg := reg, state := state, ..) := k;
+    let at := get (pc, id);
+    let op := get (code, id * stride + at);
+    let r := get (reg, id);
+    number tick;
+    space ();
+    name id;
+    emit 64;
+    number at;
+    space ();
+    match op with
+      | 0 -> (
+        let _ := put (state, id, halted);
+        print bytes "halt"
+      )
+      | _ -> (
+        emit op;
+        space ();
+        let next := execute k id op r (at + 1);
+        match get (state, id) = ready with
+          | true -> (let _ := put (pc, id, next); ())
+          | false -> ()
+      );
+    emit 10
+  )
+
+let execute :=
+  | (k : kernel) (id op r next : u32) : u32 -> (
+    let kernel (reg := reg, ..) := k;
+    match op with
+      | 94 -> (
+        let target := match r with
+          | 0 -> next
+          | _ -> 0;
+        print bytes "pc=";
+        number target;
+        target
+      )
+      | 33 -> (send k id r; next)
+      | 63 -> (receive k id; next)
+      | _ -> (
+        let value := match op with
+          | 43 -> r + 1
+          | 45 -> r - 1
+          | 42 -> r * 2
+          | _ -> op - 48;
+        store reg id (value % 256);
+        next
+      )
+  )
+
+let store :=
+  | (reg : bytes) (id value : u32) : () -> (
+    let _ := put (reg, id, value);
+    print bytes "r=";
+    number value
+  )
+
+let send :=
+  | (k : kernel) (id r : u32) : () -> (
+    let kernel (state := state, inbox := inbox, full := full, ..) := k;
+    let dest := (id + 1) % tasks;
+    match get (full, dest) with
+      | 0 -> (
+        let _ := put (inbox, dest, r);
+        let _ := put (full, dest, 1);
+        number r;
+        print bytes " -> ";
+        name dest;
+        wake state dest reading
+      )
+      | _ -> (
+        let _ := put (state, id, sending);
+        print bytes "wait full"
+      )
+  )
+
+let receive :=
+  | (k : kernel) (id : u32) : () -> (
+    let kernel (reg := reg, state := state, inbox := inbox, full := full, ..) := k;
+    match get (full, id) with
+      | 0 -> (
+        let _ := put (state, id, reading);
+        print bytes "wait empty"
+      )
+      | _ -> (
+        let _ := put (full, id, 0);
+        store reg id (get (inbox, id));
+        wake state ((id + tasks - 1) % tasks) sending
+      )
+  )
+
+// A freed slot matters only to a sender. A new byte matters only to a reader.
+let wake :=
+  | (state : bytes) (id reason : u32) : () ->
+    match get (state, id) = reason with
+      | false -> ()
+      | true -> (
+        let _ := put (state, id, ready);
+        print bytes " wake ";
+        name id
+      )
+
+let all_done :=
+  | (state : bytes) (id : u32) : bool -> match id with
+    | _ when id = tasks -> true
+    | _ when get (state, id) = halted -> all_done state (id + 1)
+    | _ -> false
+
+let report :=
+  | (k : kernel) (id : u32) : () -> match id = tasks with
+    | true -> ()
+    | false -> (
+      let kernel (pc := pc, reg := reg, state := state, ..) := k;
+      name id;
+      print bytes " pc=";
+      number (get (pc, id));
+      print bytes " r=";
+      number (get (reg, id));
+      match get (state, id) with
+        | 0 -> print bytes " ready\n"
+        | 1 -> print bytes " receiving\n"
+        | 2 -> print bytes " sending\n"
+        | _ -> print bytes " halted\n";
+      report k (id + 1)
+    )
+
+let name :=
+  | (id : u32) : () -> emit (65 + id)
+
+let space :=
+  | () : () -> emit 32
+
+let number :=
+  | (n : u32) : () -> (
+    match n / 10 with
+      | 0 -> ()
+      | _ -> number (n / 10);
+    emit (48 + n % 10)
+  )
+
+let print :=
+  | (s : bytes) : () -> chars s 0
+
+let chars :=
+  | (s : bytes) (i : u32) : () -> match i < size s with
+    | false -> ()
+    | true -> (
+      emit (get (s, i));
+      chars s (i + 1)
+    )
+
+let emit :=
+  | (b : u32) : () -> (let _ := write b; ())

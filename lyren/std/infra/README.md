@@ -14,7 +14,7 @@ let desired :=
     [
       worker (app, "./worker.js", "2026-12-01", [version, files]),
       version_metadata version,
-      assets (files, "./public", ["/learn/*", "/ja/learn/*"]),
+      assets (files, "./public", []),
       custom_domain ("lyren.cc", app),
     ]
   )

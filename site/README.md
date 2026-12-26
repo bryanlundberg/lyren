@@ -95,16 +95,16 @@ For a type note place `// ^?` on its own line with the caret under an
 identifier on the previous line. Use spaces and count UTF-8 bytes. See
 [functions](guide/functions.en.md). Hover, focus or tap an underlined name
 to inspect it. The [renderer](ui/examples.lyr) keeps type labels outside
-the copied program. It highlights Lyren fences up to 4 KiB. In the first
-two fences per article, a marker enables the Playground symbol index.
+the copied program. It highlights Lyren fences up to 12 KiB. In the first
+two fences per article, a marker enables the symbol index for sources up to 4 KiB.
 An annotation shows the best available signature, including explicit
 types in full-language examples. Unresolved names get no label.
 The [catalog](ui/catalog.lyr) assigns 0 through 11 to the [Worker chapters](guide/index.json)
-and 12 through 58 to the [static workshops and reference](guide/static.json).
-The Worker passes these additional routes to the asset binding. All 59 chapters
+and 12 through 65 to the [static workshops and reference](guide/static.json).
+The Worker passes these additional routes to the asset binding. All 66 chapters
 share [titles](ui/titles.lyr), search, navigation and the two locale routes.
 For chapters 0–30, bit 5 selects Japanese. Commands 64 and 65 search the catalog.
-Chapters 31–58 use byte pairs starting at 128, English first. The build combines
+Chapters 31–65 use byte pairs starting at 128, English first. The build combines
 the two catalogs for the Playground. Entries tagged tutorial have matching
 source and input files in both language editions.
 When adding a topic, update the chapter search terms and [frame tests](tests/frames.lyr).
@@ -152,21 +152,12 @@ Compare the configuration after a build.
 [Deployment checks](tests/deploy.lyr) compare the generated configuration
 with the checked-in manifest on every complete build.
 
-The `lyren-cc` Worker is scoped to the apex `lyren.cc`. Static assets are
-served directly. The two chapter path families run through the Worker first.
-On the production origin it caches public HTML per deployment, locale and chapter in the local
-Cloudflare data center. Responses remain fresh for 60 seconds. A later
-request can receive a cached page while the Worker regenerates it. Once
-the page reaches 24 hours it is regenerated synchronously. A failed render
-falls back to the static copy. A failed background job preserves the old
-entry. Concurrent work is coalesced within one isolate.
-
-By default the Worker reads the deployed Markdown in `public/content`.
-To publish a revision independently, bind an operator-managed KV namespace
-as `CONTENT` with UTF-8 values keyed by filenames such as `hello.ja.md`.
-Only entries in the Worker catalog are read from KV. Missing keys use bundled content.
-The checked-in configuration needs no KV account IDs. Edits to slugs,
-navigation labels or runnable examples still require a rebuild.
+The `lyren-cc` Worker is scoped to the apex `lyren.cc`. Cloudflare serves
+matching assets first, including the prebuilt HTML for every chapter in both
+languages. This keeps a cold request within the Worker CPU budget. The
+optional regeneration path in the Worker remains covered by the server tests.
+A KV change alone does not replace a published page. Publish edits through
+the normal build from main.
 
 ## Current production configuration
 
