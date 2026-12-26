@@ -188,7 +188,7 @@ does so if
 - its effects are at most `async`, `diverge`, `state`, `alloc` and `net`. A `log`, a failure
   or another request to the host would be lost,
 - it changes no place that it captures and does not own. It may read them,
-- its result is a number, a `fin`, a `bool`, `()`, an enumeration, a text or a product of
+- its result is a number, a `fin`, a `bool`, `()`, an enumeration, a `string` or a product of
   these with at most 32 words,
 - it never pauses, or it has [connections](#tasks-with-connections).
 
@@ -200,7 +200,10 @@ The scope waits for the thread like for a [program](#programs-beside-the-tasks):
 thread closes a pipe at its end, whatever ends it. If the scope fails, it waits for the
 threads too, and nobody takes their results.
 
-A text is a number that names its place in the memory. One that was there before the thread
+A task returning a `str`, even inside a product, stays local. The view can name bytes
+that exist only in the worker’s private memory.
+
+A `string` is a number that names its place in the memory. One that was there before the thread
 began has the same number in both memories. The thread writes the octets of a new one to a
 file without a name, which the caller made before, and the caller reads them behind its
 own texts. What the task built on its way stays with the thread, so the caller has more
