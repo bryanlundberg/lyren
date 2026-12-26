@@ -9,6 +9,7 @@
 // may go to another task, see channel.md.
 let env.std.host.(io_error, named)
 let env.std.parse
+let env.std.vector
 
 // One end of a line.
 let {pub} line := (
@@ -19,7 +20,7 @@ let {pub} line := (
 // that has an end may outlive the function.
 let {pub} open : (line -> line -> a / e) -> result a io_error / (net, e) :=
   | body -> match pair () with
-    | err cause          -> err cause
+    | err cause -> err cause
     | ok (first, second) -> (
       let answer := body first second;
       close first;
@@ -100,37 +101,46 @@ let tell_peer : u32 -> bytes -> result u32 u32 / async, net
 
 // The next text, or none once the other end has finished or is closed. Without memory
 // for it the answer is an error. A failure would keep the task on the worker of its
-// scope.
+// scope. The bytes of a part lie in a vector of this call until they are a text.
 let {pub} receive :
   line -> result (option string) io_error / async, net, alloc, state, diverge :=
-  | (held number) -> match with (attempt oom) (next number "") with
-    | ok answer -> answer
-    | err _     -> err (named 12)
+  | (held number) -> (
+    let desk := arena 400000;
+    let data := mut (vector.empty_in desk ());
+    match with (attempt oom) (next number data "") with
+      | ok answer -> answer
+      | err _     -> err (named 12)
+  )
 
 let next :
-  u32 -> string ->
+  u32 -> mut (vector u8) -> string ->
     result (option string) io_error / async, net, alloc, fail oom, state, diverge :=
-  | number made -> match heard number 10 start with
+  | number data made -> match heard number 10 data with
     | err cause -> err cause
-    | ok digits -> match text_of digits with
-      | none      -> ok none
-      | some size -> match parse.natural 4294967295 (string.view size) with
-        | ok n when n ≤ 4294967295 ∧ 2000000000 ≤ n ->
-          further number (u32 (n - 2000000000)) made true
-        | ok n when n ≤ 4294967295 ∧ 1000000000 ≤ n ->
-          further number (u32 (n - 1000000000)) made false
-        | _ -> ok none
+    | ok false  -> ok none
+    | ok true   -> match size_of (vector.view data) with
+      | some n when 2000000000 ≤ n -> further number (n - 2000000000) data made true
+      | some n when 1000000000 ≤ n -> further number (n - 1000000000) data made false
+      | _                          -> ok none
+
+let size_of : bytes -> option u32 :=
+  | digits -> match str.from_utf8 digits with
+    | err _   -> none
+    | ok size -> match parse.natural 4294967295 size with
+      | ok n when n ≤ 4294967295 -> some (u32 n)
+      | _                        -> none
 
 let further :
-  u32 -> u32 -> string -> bool ->
+  u32 -> u32 -> mut (vector u8) -> string -> bool ->
     result (option string) io_error / async, net, alloc, fail oom, state, diverge :=
-  | _ 0 made _            -> ok (some made)
-  | number size made more -> match heard number size start with
+  | _ 0 _ made _ -> ok (some made)
+  | number size data made more -> match heard number size data with
     | err cause -> err cause
-    | ok parts  -> match text_of parts with
-      | none -> ok none
-      | some text -> match more with
-        | true  -> next number "${made}${text}"
+    | ok false  -> ok none
+    | ok true   -> match str.from_utf8 (vector.view data) with
+      | err _   -> ok none
+      | ok text -> match more with
+        | true  -> next number data "${made}${text}"
         | false -> ok (some "${made}${text}")
 
 // Send a text and wait for the one that answers it.
@@ -140,52 +150,28 @@ let {pub} ask :
     | err cause -> err cause
     | ok _      -> receive end
 
-// The bytes in the pieces in which they came. A letter may be cut between two.
-let pieces := (
-  | start
-  | after (pieces, bytes)
-)
-
-// So many more bytes, or fewer if the other end is closed.
+// Whether so many bytes came, which are then all that the vector holds, or the other end is
+// closed.
 let heard :
-  u32 -> u32 -> pieces ->
-    result pieces io_error / async, net, alloc, fail oom, diverge :=
-  | _ 0 parts           -> ok parts
-  | number wanted parts -> match hear_peer number wanted with
+  u32 -> u32 -> mut (vector u8) ->
+    result bool io_error / async, net, alloc, fail oom, state, diverge :=
+  | number wanted data -> (
+    vector.truncate 0 data;
+    filled number wanted data
+  )
+
+let filled :
+  u32 -> u32 -> mut (vector u8) ->
+    result bool io_error / async, net, alloc, fail oom, state, diverge :=
+  | _ 0 _ -> ok true
+  | number wanted data -> match pour_peer number wanted data with
+    | err 12    -> fail (oom ())
     | err cause -> err (named cause)
-    | ok part   -> match u32 (slice.len part) with
-      | 0 -> ok start
-      | n -> heard number (wanted - n) (after (parts, part))
+    | ok 0      -> ok false
+    | ok n      -> filled number (wanted - n) data
 
-let hear_peer : u32 -> u32 -> result bytes u32 / async, net
-
-let text_of : pieces -> option string / alloc, state :=
-  | start                -> none
-  | (after (start, one)) -> spelled one
-  | parts -> (
-    let desk  := arena 400000;
-    let whole := mut (vector.empty_in desk ());
-    pour parts whole;
-    spelled (vector.view whole)
-  )
-
-let spelled : bytes -> option string :=
-  | data -> match str.from_utf8 data with
-    | ok text -> some "${text}"
-    | err _   -> none
-
-let pour : ref pieces -> mut (vector u8) -> () / alloc, state :=
-  | start _ -> ()
-  | (after (front, last)) whole -> (
-    pour front whole;
-    put 0 last whole
-  )
-
-let put : u32 -> bytes -> mut (vector u8) -> () / alloc, state :=
-  | i data whole when i < slice.len data -> (
-    let _ := vector.push data[i] whole;
-    put (i + 1) data whole
-  )
-  | _ _ _ -> ()
+let pour_peer : u32 -> u32 -> mut (
+  vector u8
+) -> result u32 u32 / alloc, async, net, state
 
 let env.module := env.std.channel

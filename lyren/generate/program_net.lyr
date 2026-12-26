@@ -2,13 +2,13 @@
 // connection or a port is a descriptor, which the program has as a number. No call
 // blocks: one that has no answer yet waits until the system is ready for it.
 //
-// The answer to take_peer, call_peer and hear_peer comes when the task asks its request
+// The answer to take_peer, call_peer and pour_peer comes when the task asks its request
 // for it, so nothing is taken for a task that was given up. Until then word 7 of the
 // request is the number of the connection and word 8 how much it wants. tell_peer gives
 // its octets at once, since a text can move while a task waits. If there is no room for
 // them, it waits for some and says that it has given none.
 //
-// The kinds are 4 for take_peer, 5 for call_peer, 6 for hear_peer, 7 for tell_peer and
+// The kinds are 4 for take_peer, 5 for call_peer, 7 for tell_peer and
 // 10 for pour_peer, whose word 9 is the vector. The task has that on loan while it waits,
 // so it stays, and only its buffer may move. A request that has its answer is of kind 8,
 // and its last three words are the answer.
@@ -242,7 +242,6 @@ let wait_ready :=
 // connection or port at once and the queue takes a descriptor once.
 let hears :=
   | (m : bytes) (request : u32) : bool -> match block_word m request 5 with
-    | 6  -> true
     | 10 -> true
     | 7  -> is_line (block_word m request 7)
     | _  -> false
@@ -320,7 +319,6 @@ let driver_ready :=
         | _ -> match block_word m request 5 with
           | 5 -> settle_net m request (block_word m request 7)
           | _ -> 1
-      | 6 -> hear_octets m request
       | 7 -> answer_net m request 0 0 0
       | 10 -> pour_octets m request
       | _ -> 1;
@@ -395,35 +393,15 @@ let take_caller :=
       )
   )
 
-// Who wants no octets has them at once. The systems differ there: Linux waits until some
-// have come, and macOS does not. At most 64 KiB come at a time.
-let hear_octets :=
-  | (m : bytes) (request : u32) : u32 -> (
-    let wanted := block_word m request 8;
-    match true with
-      | _ when wanted = 0     -> answer_net m request 0 (built_octets m 0) 0
-      | _ when wanted < 65536 -> hear_some m request wanted
-      | _                     -> hear_some m request 65536
-  )
-
 let receive_at :=
   | (m : bytes) (number at count : u32) : u32 -> match is_line number with
     | true  -> line_hear m number at count
     | false -> host_socket (91, number, at, count, m)
 
-// The octets lie behind the built texts.
-let hear_some :=
-  | (m : bytes) (request count : u32) : u32 -> (
-    let at    := built_room m count;
-    let given := receive_at m (block_word m request 7) at count;
-    match given with
-      | _ when nothing_yet given -> wait_ready m request
-      | _ when host_failed given -> settle_net m request given
-      | _                        -> answer_net m request 0 (built_octets m given) given
-  )
-
 // What comes goes behind the bytes of the vector, straight from the system. 12 says that
-// its provider has no room for as many as the task wants.
+// its provider has no room for as many as the task wants. Who wants no octets has them at
+// once. The systems differ there: Linux waits until some have come, and macOS does not. At
+// most 64 KiB come at a time.
 let pour_octets :=
   | (m : bytes) (request : u32) : u32 -> (
     let vector := block_word m request 9;

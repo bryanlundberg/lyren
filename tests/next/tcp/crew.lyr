@@ -15,19 +15,19 @@ let serve :=
     let first  := fork (future (answer_one at));
     let second := fork (future (answer_one at));
     let (a, b) := (join (future (ask port), future (ask port))).await;
-    let told   := first.await + second.await;
+    let told := first.await + second.await;
     (a, b, told)
   )
 
-let answer_one : tcp.listener -> u32 / async, net, alloc, diverge :=
+let answer_one : tcp.listener -> u32 / async, net, alloc, state, diverge :=
   | at -> match tcp.accept at answer with
     | ok _  -> 1
     | err _ -> 0
 
-let answer : tcp.stream -> () / async, net, alloc, diverge :=
-  | peer -> match tcp.read peer 1 with
-    | err _ -> ()
-    | ok _  -> (
+let answer : tcp.stream -> () / async, net, alloc, state, diverge :=
+  | peer -> match heard peer with
+    | "it hung up" -> ()
+    | _ -> (
       let text := doubled 23 "x";
       let n    := str.len (string.view text);
       let size := "${u32 n}";
@@ -39,17 +39,26 @@ let doubled : u32 -> string -> string / alloc, diverge :=
   | 0 text -> text
   | n text -> doubled (n - 1) "${text}${text}"
 
-let ask : u32 -> string / async, net, diverge :=
+let ask : u32 -> string / async, net, alloc, state, diverge :=
   | port -> match tcp.connect "127.0.0.1" port call with
     | ok text -> text
     | err _   -> "nobody answers"
 
-let call : tcp.stream -> string / async, net, diverge :=
+let call : tcp.stream -> string / async, net, alloc, state, diverge :=
   | peer -> (
     let _ := tcp.write peer (bytes "x");
-    match tcp.read peer 100 with
-      | err _   -> "it hung up"
-      | ok data -> spelled data
+    heard peer
+  )
+
+// The text that comes next, in a vector of its own.
+let heard : tcp.stream -> string / async, net, alloc, state :=
+  | peer -> (
+    let desk := arena 200;
+    let data := mut (vector.empty_in desk ());
+    match with attempt (tcp.read_into peer 100 data) with
+      | err _      -> "no room"
+      | ok (err _) -> "it hung up"
+      | ok (ok  _) -> spelled (vector.view data)
   )
 
 let spelled : bytes -> string :=

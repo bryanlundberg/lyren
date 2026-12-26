@@ -123,6 +123,6 @@ Some of them end late or only with the program:
 - what a task gives that nobody awaits,
 - a text in a field of a slot, until another value takes the slot,
 - the elements of an array of texts,
-- a text made for `string.view` alone,
-- `bytes` that the host gives, which are those of `tcp.read`. `tcp.read_into` gives none,
-  and neither do files, the input and random bytes.
+- a text made for `string.view` alone.
+
+No operation of the host gives `bytes`. What it reads goes to a vector.

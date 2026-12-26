@@ -13,7 +13,9 @@ let take_peer : u32 -> result u32 u32 / async, net
 
 let call_peer : string -> u32 -> result u32 u32 / async, net
 
-let hear_peer : u32 -> u32 -> result bytes u32 / async, net
+let pour_peer : u32 -> u32 -> mut (
+  vector u8
+) -> result u32 u32 / alloc, async, net, state
 
 let tell_peer : u32 -> bytes -> result u32 u32 / async, net
 
@@ -77,7 +79,15 @@ let nothing_wanted :=
   | (port number : u32) -> match call_peer "127.0.0.1" number with
     | err e   -> e
     | ok peer -> (
-      let n := (race (future (heard_none port), future (pass_time 5 0; u32 7))).await;
+      let n := (
+        race (
+          future (heard_none port),
+          future (
+            pass_time 5 0;
+            u32 7
+          )
+        )
+      ).await;
       let _ := drop_peer peer;
       n
     )
@@ -86,18 +96,38 @@ let heard_none :=
   | (port : u32) -> match take_peer port with
     | err e   -> e
     | ok peer -> (
-      let n := match hear_peer peer 0 with
-        | err e   -> e
-        | ok part -> u32 (slice.len part);
+      let n := match counted peer 0 with
+        | err e -> e
+        | ok n  -> n;
       let _ := drop_peer peer;
       n
     )
+
+// How many of so many octets come next, which nobody keeps.
+let counted : u32 -> u32 -> result u32 u32 / alloc, async, net, state :=
+  | peer most -> (
+    let room := arena 70000;
+    let data := mut (vector.empty_in room ());
+    pour_peer peer most data
+  )
+
+// The octets that come next, as a text.
+let heard_text : u32 -> u32 -> result string u32 / alloc, async, net, state :=
+  | peer most -> (
+    let room := arena 70000;
+    let data := mut (vector.empty_in room ());
+    match pour_peer peer most data with
+      | err e -> err e
+      | ok _  -> match str.from_utf8 (vector.view data) with
+        | ok text -> ok "${text}"
+        | err _   -> err 1
+  )
 
 let took :=
   | (port : u32) -> match take_peer port with
     | err e   -> e
     | ok peer -> (
-      let _ := hear_peer peer 1;
+      let _ := counted peer 1;
       let _ := drop_peer peer;
       1
     )
@@ -111,24 +141,24 @@ let visit :=
       told * 10
     )
 
-let answer : u32 -> result bytes u32 / async, net :=
+let answer : u32 -> result string u32 / alloc, async, net, state :=
   | port -> match take_peer port with
     | err e   -> err e
-    | ok peer -> match hear_peer peer 100 with
+    | ok peer -> match heard_text peer 100 with
       | err e    -> err e
       | ok heard -> (
-        let _    := tell_peer peer heard;
-        let more := hear_peer peer 5;
+        let _    := tell_peer peer (str.bytes (string.view heard));
+        let more := heard_text peer 5;
         let _    := drop_peer peer;
         more
       )
 
-let ask : u32 -> result bytes u32 / async, net :=
+let ask : u32 -> result string u32 / alloc, async, net, state :=
   | number -> match call_peer "127.0.0.1" number with
     | err e   -> err e
     | ok peer -> (
       let _     := tell_peer peer (bytes "hello");
-      let heard := hear_peer peer 100;
+      let heard := heard_text peer 100;
       let _     := drop_peer peer;
       heard
     )
@@ -173,21 +203,20 @@ let reads :=
       n
     )
 
-let sum : u32 -> u32 -> u32 / async, net, diverge :=
-  | peer n -> match hear_peer peer 65536 with
-    | err e   -> e
-    | ok part -> match u32 (slice.len part) with
-      | 0 -> n
-      | k -> sum peer (n + k)
+let sum : u32 -> u32 -> u32 / alloc, async, net, state, diverge :=
+  | peer n -> match counted peer 65536 with
+    | err e -> e
+    | ok 0  -> n
+    | ok k  -> sum peer (n + k)
 
 let sends :=
   | (number : u32) -> match call_peer "127.0.0.1" number with
     | err e   -> e
     | ok peer -> (
       let data := mut (vector.empty_in desk ());
-      let _ := many data;
-      let n := push peer (vector.view data) 16 0;
-      let _ := drop_peer peer;
+      let _    := many data;
+      let n    := push peer (vector.view data) 16 0;
+      let _    := drop_peer peer;
       n
     )
 

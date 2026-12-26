@@ -17,10 +17,15 @@ let main :=
     | port -> tcp.accept port (| peer -> answered peer)
   )
 
-let answered : tcp.stream -> result () io_error / async, net, diverge :=
-  | peer -> match tcp.read peer 4096 with
-    | err cause -> err cause
-    | ok data   -> tcp.write peer data
+let answered :
+  tcp.stream -> result () io_error / alloc, async, fail oom, net, state, diverge :=
+  | peer -> (
+    let desk := arena 5000;
+    let data := mut (vector.empty_in desk ());
+    match tcp.read_into peer 4096 data with
+      | err cause -> err cause
+      | ok _      -> tcp.write peer (vector.view data)
+  )
 ```
 
 | Function | What it does |
@@ -29,8 +34,7 @@ let answered : tcp.stream -> result () io_error / async, net, diverge :=
 | `port_of listener` | The number of the port |
 | `accept listener body` | Waits for the next caller and gives `body` the `stream` to it |
 | `connect host port body` | Calls a port and gives `body` the `stream` |
-| `read stream most` | The next bytes: at least one, and at most `most` or 65,536. No bytes mean that the other end sends no more. If `most` is 0, there are none at once |
-| `read_into stream most data` | The same, but the bytes go behind those of the vector `data`, and the answer is how many came. 0 is the end. The vector first makes room for `most` more bytes, or for 65,536 if that is less. If its provider refuses that, `read_into` fails with `oom` and has taken nothing |
+| `read_into stream most data` | Puts the next bytes, at least one, behind those of the vector `data`. The answer is how many came, and 0 is the end. If `most` is 0, the answer is 0 at once. The vector first makes room for `most` more bytes, or for 65,536 if that is less. If its provider refuses that, `read_into` fails with `oom` and has taken nothing |
 | `write stream data` | Sends all bytes, and waits while the other end has no room |
 
 `listen`, `accept` and `connect` give what `body` gives, or the error that kept it from
@@ -38,9 +42,15 @@ running. An address is four numbers as in `127.0.0.1`, for IPv4. Names of hosts 
 are missing. If nobody listens at a port, `connect` says `refused`.
 
 [echo.lyr](../../../tests/next/tcp/echo.lyr) is a server and its client in one program,
-as two tasks of a `join`.
+as two tasks of a `join`. The server clears one vector for the next bytes, so its memory
+does not grow.
 [crew.lyr](../../../tests/next/tcp/crew.lyr) answers on several
-[workers](../../generate/turns.md#tasks-with-connections), which all accept from one listener.
+[workers](../../generate/turns.md#tasks-with-connections), which all accept from one listener. In
+[rooms.lyr](../../../tests/next/tcp/rooms.lyr) each connection there has a vector in an
+arena of its own.
+
+`accept` and `connect` have the effect `state`, and so may the `body` that they take, since a
+vector has it.
 
 ## What this version does not do
 
@@ -51,12 +61,6 @@ it is closed. That is for the time being:
   names a closed connection, or a later one that got the same number.
 - **A task that is given up closes nothing.** If a `race` drops a task inside of a `body`,
   its connection stays open until the program ends.
-- **What `read` gives stays in memory** until the program ends, as with
-  [files](../../generate/program.md#operations-of-the-host). So a server that reads
-  some megabytes in all stops with `the text space is full`. With `read_into` and one
-  vector for each connection it does not, as in
-  [poured.lyr](../../../tests/next/tcp/poured.lyr). That has the effect `state`, which
-  `accept` does not take from its `body` yet, so the program takes the caller itself.
 
 In the final form a stream is an owned value that closes itself where its owner ends, as
 `TcpStream` of Rust. The type then refuses the first of these and mends the second. It
@@ -64,7 +68,7 @@ needs [destruction](../../.x/spec/26-destruction.md) of values that a program de
 The way there:
 
 1. `listener` and `stream` become types with a destructor that calls `drop_peer`.
-2. `accept` and `connect` get forms that give the stream itself. `read` and `write` borrow
+2. `accept` and `connect` get forms that give the stream itself. `read_into` and `write` borrow
    it and keep their names.
 3. The forms with a `body` become short functions over those, so programs go on to work
    until they change.

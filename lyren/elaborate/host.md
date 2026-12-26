@@ -48,7 +48,7 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `run_command` | `u32 -> u32 -> ref string -> result (u32, string) u32 / async, process` | The same as above, and the other tasks run until the program ends, see [programs](../generate/turns.md#programs-beside-the-tasks) |
 | `pour_file` | `ref string -> mut (vector u8) -> result u32 u32 / alloc, async, fs.read, state` | The same as above, and the other tasks run until the file is read, see [files](../generate/turns.md#files-beside-the-tasks) |
 | `take_text` | `ref string -> result string u32 / async, fs.read` | The same for the text of a file |
-| `open_port`, `read_port`, `drop_peer`, `pair_peers`, `take_peer`, `call_peer`, `hear_peer`, `tell_peer` | See [connections](#connections) | Connections over TCP |
+| `open_port`, `read_port`, `drop_peer`, `pair_peers`, `take_peer`, `call_peer`, `pour_peer`, `tell_peer` | See [connections](#connections) | Connections over TCP |
 
 - An `err` holds the number that the system gives the error.
 - The name chooses the operation, in whatever module it stands. The declaration
@@ -105,8 +105,7 @@ A port and a connection are numbers, which the system gives. A program should us
 | `pair_peers` | `() -> result (u32, u32) u32 / net` | Two connected ends within this program, for tasks on different workers. A program should use [`env.std.channel`](../std/next/channel.md) |
 | `take_peer` | `u32 -> result u32 u32 / async, net` | The next caller of a listener |
 | `call_peer` | `ref string -> u32 -> result u32 u32 / async, net` | A connection to an address and a port |
-| `hear_peer` | `u32 -> u32 -> result bytes u32 / async, net` | The next bytes, at most as many as the second input says and at most 65,536. None mean that the other end sends no more. Who wants 0 has none at once |
-| `pour_peer` | `u32 -> u32 -> mut (vector u8) -> result u32 u32 / alloc, async, net, state` | How many bytes came, which lie behind those of the vector then. 0 is the end. `err 12` says that the vector got no room for as many more as the second input says, or for 65,536 if that is less, and then none is taken. A task that is given up while it waits leaves the bytes of the vector as they were, but the room that it asked for stays with the vector. A recorded run has the bytes, as in `pour_peer 5 9 = ok (bytes "hey")` |
+| `pour_peer` | `u32 -> u32 -> mut (vector u8) -> result u32 u32 / alloc, async, net, state` | How many bytes came, at most 65,536, which lie behind those of the vector then. 0 is the end, or that none were wanted. `err 12` says that the vector got no room for as many more as the second input says, or for 65,536 if that is less, and then none is taken. A task that is given up while it waits leaves the bytes of the vector as they were, but the room that it asked for stays with the vector. A recorded run has the bytes, as in `pour_peer 5 9 = ok (bytes "hey")` |
 | `tell_peer` | `u32 -> bytes -> result u32 u32 / async, net` | How many of the bytes the system took. 0 means that there was no room and now there is |
 
 An address has the form `127.0.0.1`. Another text is `err 22`, and so is a port above
@@ -144,7 +143,7 @@ machine. Without one they stop at the first operation.
 | A started program | Has the three streams of this one and an empty environment, unless `run_command` says otherwise. An input comes from a file without a name, so the program can read it late or not at all. Its path is used as it is, without a search. One that a signal ends has the status 128 and the number of the signal |
 | A program that does not start | An `err`, never a status that the program could have given |
 | Order | An entry of `log` is written out before an operation writes |
-| Room | The texts that a program holds, the [few that end late](../generate/runtime.md#room-of-texts) and all bytes that `hear_peer` gives share [158 MB](../generate/program.md) with its arrays, and it says that the text space is full after that |
+| Room | The texts that a program holds and the [few that end late](../generate/runtime.md#room-of-texts) share [158 MB](../generate/program.md) with its arrays, and it says that the text space is full after that |
 
 ## How it works
 

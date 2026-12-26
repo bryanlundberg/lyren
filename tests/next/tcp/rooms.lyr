@@ -18,21 +18,18 @@ let serve :=
   )
 
 let answer_one : tcp.listener -> u32 / async, net, alloc, state, diverge :=
-  | (tcp.listening at) -> match take_peer at with
-    | err _   -> 0
-    | ok peer -> (
-      let desk := arena 100;
-      let data := mut (vector.empty_in desk ());
-      let n    := match with attempt (echo (tcp.connected peer) data 0) with
-        | ok n  -> n
-        | err _ -> 0;
-      let _ := drop_peer peer;
-      n
-    )
+  | at -> match tcp.accept at answer with
+    | ok n  -> n
+    | err _ -> 0
 
-let take_peer : u32 -> result u32 u32 / async, net
-
-let drop_peer : u32 -> result () u32 / net
+let answer : tcp.stream -> u32 / async, net, alloc, state, diverge :=
+  | peer -> (
+    let desk := arena 200;
+    let data := mut (vector.empty_in desk ());
+    match with attempt (echo peer data 0) with
+      | ok n  -> n
+      | err _ -> 0
+  )
 
 let echo :
   tcp.stream -> mut (vector u8) -> u32 ->
@@ -47,17 +44,29 @@ let echo :
         | ok _  -> echo peer data (n + k)
   )
 
-let ask : u32 -> string / async, net, diverge :=
+let ask : u32 -> string / async, net, alloc, state, diverge :=
   | port -> match tcp.connect "127.0.0.1" port call with
     | ok text -> text
     | err _   -> "nobody answers"
 
-let call : tcp.stream -> string / async, net, diverge :=
+let call : tcp.stream -> string / async, net, alloc, state, diverge :=
   | peer -> (
     let _ := tcp.write peer (bytes "hello");
-    match tcp.read peer 100 with
-      | err _   -> "it hung up"
-      | ok data -> match str.from_utf8 data with
-        | ok text -> "${text}"
-        | err _   -> "no text"
+    heard peer
   )
+
+// The text that comes next, in a vector of its own.
+let heard : tcp.stream -> string / async, net, alloc, state :=
+  | peer -> (
+    let desk := arena 200;
+    let data := mut (vector.empty_in desk ());
+    match with attempt (tcp.read_into peer 100 data) with
+      | err _      -> "no room"
+      | ok (err _) -> "it hung up"
+      | ok (ok  _) -> spelled (vector.view data)
+  )
+
+let spelled : bytes -> string :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err _   -> "no text"

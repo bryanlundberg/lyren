@@ -48,7 +48,7 @@ processors for it. An owner pays off where most requests do not need it, or wher
 | [notes.lyr](notes.lyr) | The notes, as a log in an arena | `state` |
 | [app.lyr](app.lyr) | The routes | `state`, and no `net` or `async` |
 | [desk.lyr](desk.lyr) | The way from the seats to the owner of the notes | `net`, `async`, `state` |
-| [input.lyr](input.lyr) | The pieces that a client sent | `state` |
+| [input.lyr](input.lyr) | The bytes that a client sent | `state` |
 | [connection.lyr](connection.lyr) | Connections and their time limits | `net`, `async`, `state` |
 | [server.lyr](server.lyr) | `main` | `io` as well |
 
@@ -71,17 +71,13 @@ processors for it. An owner pays off where most requests do not need it, or wher
 
 Observed on 26 December 2026:
 
-- **The program ends.** Its texts end with their owners, so they no longer fill its room.
+- **The program ends.** Its texts end with their owners, and the bytes of a
+  connection with its arena, so it needs no more room the longer it runs: 1.3 MB after
+  1,400,000 answers.
   But the process linker gives each worker a budget of instructions. With `--memory 1024`
   the first worker stops with `Out of fuel after 5120 billion steps` after about 6,000,000
   answers of `/`, or 1,000,000 of `/notes/1`. The others go on without it if they do not
   need it, and clients that it had wait in vain.
-- **The bytes of the requests stay until then**. `tcp.read_into` puts them in a vector
-  instead, and a seat may keep one in an arena of its own while it waits. The server does
-  not do so yet.
-- **`tcp.accept` takes no handler with `state`.** That is unsupported `sync` for any function
-  that waits and takes another one. So a seat asks the operations of the host itself, and
-  the promise that a connection is closed is gone.
 - **A cell takes no value from the heap** through a `ref` in native code. The log lies in
   a declared arena for that reason, which holds 1,000 entries and gets none back. So a
   removal needs an entry, too.
@@ -100,4 +96,4 @@ Observed on 26 December 2026:
 
 It is no server for the open network: there is no TLS, no `Transfer-Encoding`, no answer
 to `Expect`, and a client that sends its head byte by byte costs more than it should. A
-request in more than 500 pieces ends its connection.
+request in more than 500 parts ends its connection.

@@ -3,17 +3,16 @@
 let env.package.examples.http.desk
 let env.package.examples.http.desk.(lines)
 let env.package.examples.http.input
-let env.package.examples.http.input.(pieces)
 let env.package.examples.http.message
 let env.package.examples.http.message.(head, reply)
 let env.std.channel.(line)
 let env.std.net.tcp
+let env.std.vector
 
 // Eight seats beside each other. The join has a function of its own, since the generator
 // stops at one of six in serve and takes this one.
 let {pub} table :
-  tcp.listener -> ref lines ->
-    () / net, async, state, alloc, fail oom, diverge :=
+  tcp.listener -> ref lines -> () / net, async, state, alloc, fail oom, diverge :=
   | at wired_up -> (
     let _ := (
       join (
@@ -36,63 +35,63 @@ let seat_of :
   | at wired_up place -> seat at (desk.seat_end place wired_up)
 
 let {pub} seat :
-  tcp.listener -> line ->
-    () / net, async, state, alloc, fail oom, diverge :=
-  | (tcp.listening at) owner -> match take_peer at with
-    | err _     -> (
-      rest 100;
-      seat (tcp.listening at) owner
-    )
-    | ok number -> (
-      talk (tcp.connected number) owner input.start;
-      let _ := drop_peer number;
-      seat (tcp.listening at) owner
-    )
+  tcp.listener -> line -> () / net, async, state, alloc, fail oom, diverge :=
+  | at owner -> (
+    let _ := match tcp.accept at (| peer -> served peer owner) with
+      | ok _  -> ()
+      | err _ -> rest 100;
+    seat at owner
+  )
 
-// tcp.accept takes what a connection does as a function, and a function with the effect
-// state may not go to one that waits. So a seat takes and closes the connection itself.
-let take_peer : u32 -> result u32 u32 / async, net
+// The bytes of a connection lie in an arena of its own, which ends with it.
+let served : tcp.stream -> line -> () / net, async, state, alloc, fail oom, diverge :=
+  | peer owner -> (
+    let desk := arena 400000;
+    let data := mut (vector.empty_in desk ());
+    talk peer owner data 0
+  )
 
-let drop_peer : u32 -> result () u32 / net
-
-// Answer the requests of one connection, one after another. so_far holds what came and
-// has no answer yet.
+// Answer the requests of one connection, one after another. data holds what came and has no
+// answer yet, and parts is how often the client was read for this request.
 let talk :
-  tcp.stream -> line -> pieces ->
+  tcp.stream -> line -> mut (vector u8) -> u32 ->
     () / net, async, state, alloc, fail oom, diverge :=
-  | peer owner so_far -> match input.head_size so_far with
-    | none when 8192 < input.size so_far -> refuse peer 431 "the head is too long"
-    | some n when 8192 < n               -> refuse peer 431 "the head is too long"
+  | peer owner data parts -> match input.head_size data with
+    | none when 8192 < vector.len data -> refuse peer 431 "the head is too long"
+    | some n when 8192 < n             -> refuse peer 431 "the head is too long"
     | none   -> (
-      match hear peer (input.count so_far) with
-        | data part -> talk peer owner (input.after (so_far, part))
-        | silent    -> ()
+      match hear peer data parts with
+        | true  -> talk peer owner data (parts + 1)
+        | false -> ()
     )
-    | some n -> match input.text 0 n so_far with
+    | some n -> match input.text 0 n data with
       | none -> refuse peer 400 "the head is no UTF-8"
       | some whole -> match with attempt (message.read_head (string.view whole)) with
         | err why  -> hang_up peer (message.refused why)
-        | ok asked -> reply_to peer owner whole asked so_far
+        | ok asked -> reply_to peer owner whole asked data parts
 
 // Wait for the body, which comes behind the head, and answer.
 let reply_to :
-  tcp.stream -> line -> string -> head -> pieces ->
+  tcp.stream -> line -> string -> head -> mut (vector u8) -> u32 ->
     () / net, async, state, alloc, fail oom, diverge :=
-  | peer owner top asked so_far -> (
+  | peer owner top asked data parts -> (
     let n := str.len (string.view top);
-    match input.size so_far < n + asked.length with
+    match vector.len data < n + asked.length with
       | true  -> (
-        match hear peer (input.count so_far) with
-          | data part -> reply_to peer owner top asked (input.after (so_far, part))
-          | silent    -> ()
+        match hear peer data parts with
+          | true  -> reply_to peer owner top asked data (parts + 1)
+          | false -> ()
       )
-      | false -> match input.text n (n + asked.length) so_far with
+      | false -> match input.text n (n + asked.length) data with
         | none -> refuse peer 400 "the body is no UTF-8"
         | some body -> (
           let (delay, answer) := desk.decided owner asked (string.view body);
           rest delay;
           match send peer answer asked.keep with
-            | true  -> talk peer owner (input.behind (n + asked.length) so_far)
+            | true  -> (
+              input.answered (n + asked.length) data;
+              talk peer owner data 0
+            )
             | false -> ()
         )
   )
@@ -112,7 +111,7 @@ let hang_up : tcp.stream -> reply -> () / net, async, diverge :=
 // Send a reply, and tell whether the connection goes on. An empty one says that the owner
 // of the notes gave none.
 let send : tcp.stream -> string -> bool -> bool / net, async, diverge :=
-  | _ "" _         -> false
+  | _ "" _ -> false
   | peer text keep -> match tcp.write peer (str.bytes (string.view text)) with
     | ok _  -> keep
     | err _ -> false
@@ -123,28 +122,25 @@ let rest : u32 -> () / async :=
 
 let pass_time : u32 -> u32 -> () / async
 
-let heard := (
-  | data bytes
-  | silent
-)
-
-// The next bytes of a client, unless it says nothing for ten seconds. An error and the
-// end of the connection count as silence, and so does a request in too many pieces.
-let hear : tcp.stream -> u32 -> heard / net, async :=
-  | _ count when 500 < count -> silent
-  | peer _ -> (
-    let news  := future (listen_to peer);
+// Whether more bytes of a client came, unless it says nothing for ten seconds. An error and
+// the end of the connection count as silence, and so does a request in too many parts.
+let hear :
+  tcp.stream -> mut (vector u8) -> u32 -> bool / net, async, state, alloc, fail oom :=
+  | _ _ parts when 500 < parts -> false
+  | peer data _ -> (
+    let news  := future (listen_to peer data);
     let limit := future (patience ());
     (race (news, limit)).await
   )
 
-let listen_to : tcp.stream -> heard / net, async :=
-  | peer -> match tcp.read peer 65536 with
-    | ok part when 0 < slice.len part -> data part
-    | _                               -> silent
+let listen_to :
+  tcp.stream -> mut (vector u8) -> bool / net, async, state, alloc, fail oom :=
+  | peer data -> match tcp.read_into peer 16384 data with
+    | ok n when 0 < n -> true
+    | _               -> false
 
-let patience : () -> heard / async :=
+let patience : () -> bool / async :=
   | () -> (
     pass_time 10 0;
-    silent
+    false
   )

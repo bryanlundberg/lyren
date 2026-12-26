@@ -3,7 +3,6 @@
 let env.package.examples.http.connection.(seat)
 let env.package.examples.http.desk
 let env.package.examples.http.input
-let env.package.examples.http.input.(pieces)
 let env.package.examples.http.notes
 let env.std.net.tcp
 
@@ -24,23 +23,24 @@ let visited :
     (race (future (seat at own), future (desk.serve book lines), guest)).await
   )
 
-// A function that connect takes may not have the effect state, so talk gives the pieces
-// back, and they become a text here.
 let client : u32 -> () / net, async, log, state, alloc, fail oom, diverge :=
   | port -> match tcp.connect "127.0.0.1" port talk with
     | err _  -> log "nobody answers"
-    | ok all -> match input.text 0 (input.size all) all with
-      | some text -> log text
-      | none      -> log "no text"
+    | ok all -> log all
 
 // A letter is cut between two writes, and the second request comes with the end of the
 // first one.
-let talk : tcp.stream -> pieces / net, async, alloc, fail oom, diverge :=
+let talk : tcp.stream -> string / net, async, state, alloc, fail oom, diverge :=
   | peer -> (
     say peer (bytes "POST /notes HTTP/1.1\r\nHost: a\r\nContent-Le");
     say peer (bytes "ngth: 6\r\n\r\ntea \xc3");
     say peer (bytes "\xa9GET /notes HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
-    rest_of peer input.start
+    let desk := arena 4000;
+    let data := mut (vector.empty_in desk ());
+    rest_of peer data;
+    match input.text 0 (vector.len data) data with
+      | some text -> text
+      | none      -> "no text"
   )
 
 // Send the parts with a pause between them, so the server gets them apart.
@@ -52,8 +52,9 @@ let say : tcp.stream -> bytes -> () / net, async, diverge :=
 
 let pass_time : u32 -> u32 -> () / async
 
-// All that comes until the server closes the connection, in any number of pieces.
-let rest_of : tcp.stream -> pieces -> pieces / net, async, alloc, fail oom, diverge :=
-  | peer so_far -> match tcp.read peer 65536 with
-    | ok part when 0 < slice.len part -> rest_of peer (input.after (so_far, part))
-    | _                               -> so_far
+// All that comes until the server closes the connection.
+let rest_of :
+  tcp.stream -> mut (vector u8) -> () / net, async, state, alloc, fail oom, diverge :=
+  | peer data -> match tcp.read_into peer 1000 data with
+    | ok n when 0 < n -> rest_of peer data
+    | _               -> ()

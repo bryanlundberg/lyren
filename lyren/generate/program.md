@@ -119,10 +119,8 @@ vector can take them in some seconds.
 [operations of the host](../elaborate/host.md). A text that it reads goes straight
 behind the built texts, and the program gets a record of it.
 What it writes is written from there without a copy, so `cat` moves each byte once.
-The room of a text comes [back](runtime.md#room-of-texts) with the end of its owner, and
-that of the `bytes` of `hear_peer` does not: a program that hears more than 158 MB of them
-in all, less what its arrays take, ends with
-`Not completed: the text space is full`. `pour_file`, `pour_input` and `pour_random` let
+The room of a text comes [back](runtime.md#room-of-texts) with the end of its owner.
+`pour_file`, `pour_input`, `pour_random` and `pour_peer` let
 the system write to the room of a vector, so nothing stays. Only while that is full, the
 next 64 KiB of a file go behind the built texts first, and from there to the vector.
 
