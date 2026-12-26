@@ -1,0 +1,391 @@
+// A module of Wire v1 as a WebAssembly module: its sections and how they go to the output.
+// `plan` writes all of them into the store but the start data, so a tool knows the size
+// before the first byte goes out. Nothing refuses the module any more after that.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.signatures
+
+let env.package.graph.flow
+
+let env.package.graph.check
+
+let env.package.graph.shape
+
+let env.package.graph.binary
+
+let env.package.graph.wasm
+
+let env.package.graph.table
+
+let env.package.graph.imports
+
+let env.package.graph.host_type
+
+let env.package.graph.library
+
+let env.package.graph.filled
+
+let env.package.graph.sections
+
+// Four bytes for the length of each function's code. An export of a library has a second
+// function.
+let sizes := wasm.room
+
+// Where each section but the code and the data starts, then the end of the last one, the
+// number of functions and the bytes of their code.
+let bounds        := sizes + 4 * 8192
+
+let {pub} extent  := bounds + 4 * (section_count + 3)
+
+let section_count := 8
+
+// What the outside sees of a module. A component sees only the exports of the text, and
+// everybody else gets the memory and the reason of a trap as well.
+let {pub} audience := (
+  | host
+  | component
+)
+
+// Lay out a module that was checked and whose actions wasm.scan has found.
+let {pub} plan :=
+  | (b : bytes) (seen_by : audience) : u32 -> (
+    let added    := library.functions b;
+    let streams  := wasm.has_read b + wasm.has_write b;
+    let imported := host_type.number b streams;
+    let count    := number b (imports.stop b) imported - imported;
+    let types    := places.other_code;
+    let foreign  := binary.number b (count + imported + signatures.number b) types
+      |> function_types b (imports.stop b)
+      |> import_types b
+      |> host_type.types b
+      |> table.types b (count + imported);
+    let functions := import_section b count foreign;
+    let memories  := binary.number b (count + added) functions
+      |> indices b 0 count
+      |> library.types b 0 imported;
+    let tables  := wasm.checked memories |> table.section b;
+    let globals := memory_section b tables;
+    let exports := global_section b globals;
+    let filling := export_section b seen_by (imported + count) exports;
+    let codes   := wasm.checked filling |> table.elements b;
+    let _       := bodies b (imports.stop b) 0 codes |> entry_bodies b 0 count;
+    let _       := set_bound b 0 types;
+    let _       := set_bound b 1 foreign;
+    let _       := set_bound b 2 functions;
+    let _       := set_bound b 3 memories;
+    let _       := set_bound b 4 tables;
+    let _       := set_bound b 5 globals;
+    let _       := set_bound b 6 exports;
+    let _       := set_bound b 7 filling;
+    let _       := set_bound b 8 codes;
+    let defined := count + added;
+    let _       := set_bound b 9 defined;
+    total b 0 defined (binary.width defined) |> set_bound b 10
+  )
+
+let bound :=
+  | (b : bytes) (k : u32) : u32 -> cells.load4 b (bounds + 4 * k)
+
+let set_bound :=
+  | (b : bytes) (k at : u32) : u32 -> cells.store4 b (bounds + 4 * k) at
+
+// The elements stand behind the exports, and the number between belongs to a section that
+// no module here has.
+let section_id :=
+  | (k : u32) : u32 -> match k with
+    | 7 -> 9
+    | _ -> k + 1
+
+// Number the functions in the order of the text.
+let number :=
+  | (b : bytes) (at n : u32) : u32 -> match at with
+    | _ when at = cells.load4 b places.code_end -> n
+    | _ -> (
+      let name := cells.load b at;
+      let _    := names.set_mark b name n;
+      let _    := table.enter b name n;
+      number b (after_function b at) (n + 1)
+    )
+
+let after_function :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let list := code.blocks b at;
+    after_blocks b (list + 2) (cells.load b list)
+  )
+
+let after_blocks :=
+  | (b : bytes) (at left : u32) : u32 -> match left with
+    | 0 -> at
+    | _ -> (
+      let next := code.after_list b at |> code.ending b |> code.after_ending b;
+      after_blocks b next (left - 1)
+    )
+
+let function_types :=
+  | (b : bytes) (at to : u32) : u32 -> match at with
+    | _ when at = cells.load4 b places.code_end -> to
+    | _ ->
+      wasm.checked to
+        |> table.function_type b (code.inputs b at) (code.results b at)
+        |> function_types b (after_function b at)
+
+let indices :=
+  | (b : bytes) (n count to : u32) : u32 -> match n with
+    | _ when n = count -> to
+    | _                -> binary.number b n (wasm.checked to) |> indices b (n + 1) count
+
+let import_types :=
+  | (b : bytes) (to : u32) : u32 ->
+    maybe_type b (wasm.has_read b) 0 1 to
+      |> maybe_type b (wasm.has_write b) 1 0
+
+let maybe_type :=
+  | (b : bytes) (present params results to : u32) : u32 -> match present with
+    | 0 -> to
+    | _ ->
+      binary.byte b 96 (wasm.checked to)
+        |> single_i32 b params
+        |> single_i32 b results
+
+let single_i32 :=
+  | (b : bytes) (count to : u32) : u32 -> match count with
+    | 0 -> binary.byte b 0 to
+    | _ -> binary.byte b 1 to |> binary.byte b 127
+
+let import_section :=
+  | (b : bytes) (count to : u32) : u32 -> (
+    let reads  := wasm.has_read  b;
+    let writes := wasm.has_write b;
+    let own    := count + reads + writes;
+    let added  := reads + writes + imports.count b;
+    match added with
+      | 0 -> to
+      | _ ->
+        binary.number b added (wasm.checked to)
+          |> maybe_import b reads  "read"  count
+          |> maybe_import b writes "write" (count + reads)
+          |> host_type.entries b own
+  )
+
+let maybe_import :=
+  | (b : bytes) (present : u32) (field : bytes) (type_index to : u32) : u32 ->
+    match present with
+      | 0 -> to
+      | _ ->
+        name_bytes b "env" to
+          |> name_bytes b field
+          |> binary.byte   b 0
+          |> binary.number b type_index
+
+let memory_section :=
+  | (b : bytes) (to : u32) : u32 -> (
+    let pages := cells.load4 b places.memory;
+    match pages with
+      | 0 -> to
+      | _ ->
+        binary.byte b 1 (wasm.checked to)
+          |> binary.byte   b 1
+          |> binary.number b pages
+          |> binary.number b pages
+  )
+
+let global_section :=
+  | (b : bytes) (to : u32) : u32 -> (
+    let has_room  := wasm.has_room  b;
+    let has_spend := wasm.has_spend b;
+    let running   := nonzero (wasm.running b);
+    let added     := has_room + 2 * has_spend + running;
+    match added with
+      | 0 -> to
+      | _ ->
+        binary.number b added (wasm.checked to)
+          |> maybe_room_global  b has_room
+          |> maybe_spend_global b has_spend
+          |> maybe_flag         b running
+  )
+
+let maybe_room_global :=
+  | (b : bytes) (present to : u32) : u32 -> match present with
+    | 0 -> to
+    | _ ->
+      binary.byte b 127 (wasm.checked to)
+        |> binary.byte   b 1
+        |> binary.byte   b 65
+        |> binary.signed b (cells.load4 b places.room) 0
+        |> binary.byte   b 11
+
+let maybe_spend_global :=
+  | (b : bytes) (present to : u32) : u32 -> match present with
+    | 0 -> to
+    | _ ->
+      binary.byte b 126 (wasm.checked to)
+        |> binary.byte   b 1
+        |> binary.byte   b 66
+        |> binary.signed b 4294967295 0
+        |> binary.byte   b 11
+        |> maybe_flag    b 1
+
+let nonzero :=
+  | (n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> 1
+
+// An i32 that starts as 0.
+let maybe_flag :=
+  | (b : bytes) (present to : u32) : u32 -> match present with
+    | 0 -> to
+    | _ ->
+      binary.byte b 127 to
+        |> binary.byte b 1
+        |> binary.byte b 65
+        |> binary.byte b 0
+        |> binary.byte b 11
+
+// The functions for the exports of a library have numbers from `added` on.
+let export_section :=
+  | (b : bytes) (seen_by : audience) (added to : u32) : u32 -> (
+    let shown   := cells.load b places.export_count;
+    let has_mem := match cells.load4 b places.memory with
+      | 0 -> 0
+      | _ -> (1 - has_memory_export b 0 shown) * for_host seen_by;
+    let has_spend := wasm.has_spend b * for_host seen_by;
+    let entries   := shown + has_mem + has_spend;
+    binary.number b entries (wasm.checked to)
+      |> export_names b added 0 shown
+      |> maybe_export b has_mem   "memory"           2 0
+      |> maybe_export b has_spend "__coda_trap_code" 3 (wasm.has_room b + 1)
+  )
+
+let for_host :=
+  | (seen_by : audience) : u32 -> match seen_by with
+    | host      -> 1
+    | component -> 0
+
+let maybe_export :=
+  | (b : bytes) (present : u32) (name : bytes) (kind index to : u32) : u32 ->
+    match present with
+      | 0 -> to
+      | _ ->
+        name_bytes b name to
+          |> binary.byte   b kind
+          |> binary.number b index
+
+let has_memory_export :=
+  | (b : bytes) (k count : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let from := names.exported b k |> names.spelling b;
+      match names.spells b from "memory" 0 with
+        | true  -> 1
+        | false -> has_memory_export b (k + 1) count
+    )
+
+let name_bytes :=
+  | (b text : bytes) (to : u32) : u32 ->
+    binary.number b (size text) (wasm.checked to) |> copy_text b text 0
+
+let copy_text :=
+  | (b text : bytes) (i to : u32) : u32 -> match size text - i with
+    | 0 -> to
+    | _ -> binary.byte b (get (text, i)) to |> copy_text b text (i + 1)
+
+let export_names :=
+  | (b : bytes) (added k count to : u32) : u32 -> match k with
+    | _ when k = count -> to
+    | _ -> (
+      let n     := names.exported b k;
+      let from  := names.spelling b n;
+      let stop  := text_end b from;
+      let name  := binary.number b (stop - from) (wasm.checked to);
+      let index := match library.functions b with
+        | 0 -> names.mark b n
+        | _ -> added + k;
+      cells.copy b from stop name
+        |> binary.byte   b 0
+        |> binary.number b index
+        |> export_names b added (k + 1) count
+    )
+
+let text_end :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 0 -> at
+    | _ -> text_end b (at + 1)
+
+// The check fills the tables of one function, so it runs again before the
+// code of each.
+let bodies :=
+  | (b : bytes) (at n to : u32) : u32 -> match at with
+    | _ when at = cells.load4 b places.code_end -> to
+    | _ -> (
+      let next  := check.function b at;
+      let count := code.blocks b at |> cells.load b;
+      let _     := match flow.order b 0 |> shape.find b count with
+        | shape.nested  -> 0
+        | shape.tangled -> wasm.unsupported "loop with two entries";
+      let end := wasm.body b at to;
+      let _   := cells.store4 b (sizes + 4 * n) (end - to);
+      bodies b next (n + 1) end
+    )
+
+let entry_bodies :=
+  | (b : bytes) (k count to : u32) : u32 -> match library.functions b - k with
+    | 0 -> to
+    | _ -> (
+      let end := library.body b k to;
+      let _   := cells.store4 b (sizes + 4 * (count + k)) (end - to);
+      entry_bodies b (k + 1) count end
+    )
+
+let total :=
+  | (b : bytes) (n count sum : u32) : u32 -> match n with
+    | _ when n = count -> sum
+    | _ -> (
+      let amount := cells.load4 b (sizes + 4 * n);
+      total b (n + 1) count (sum + amount + binary.width amount)
+    )
+
+// The bytes of the module that was laid out.
+let {pub} length :=
+  | (b : bytes) : u32 ->
+    8 + lengths b 0 0 + sections.length (bound b 10) + filled.length b 0 0
+
+let lengths :=
+  | (b : bytes) (k sum : u32) : u32 -> match k with
+    | _ when k = section_count -> sum
+    | _ -> lengths b (k + 1) (sections.length (bound b (k + 1) - bound b k) + sum)
+
+let {pub} emit :=
+  | (b : bytes) : u32 -> (
+    let _     := sections.text "\x00asm\x01\x00\x00\x00";
+    let _     := emit_from b 0;
+    let count := bound b 9;
+    let _     := write 10;
+    let _     := bound b 10 |> sections.number;
+    let _     := sections.number count;
+    let _     := bound b section_count |> emit_bodies b 0 count;
+    filled.emit b 0 0
+  )
+
+let emit_from :=
+  | (b : bytes) (k : u32) : u32 -> match k with
+    | _ when k = section_count -> 0
+    | _ -> (
+      let _ := sections.optional b (section_id k) (bound b k) (bound b (k + 1));
+      emit_from b (k + 1)
+    )
+
+let emit_bodies :=
+  | (b : bytes) (n count at : u32) : u32 -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let amount := cells.load4 b (sizes + 4 * n);
+      let _      := sections.number amount;
+      let _      := sections.range b at (at + amount);
+      emit_bodies b (n + 1) count (at + amount)
+    )

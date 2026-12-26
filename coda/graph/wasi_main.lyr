@@ -43,6 +43,8 @@ let env.package.graph.wasi_start
 
 let env.package.graph.filled
 
+let env.package.graph.sections
+
 // Four bytes for the length of each defined function's code (up to 4096
 // module functions plus at most two WASI I/O helpers, five start helpers
 // and `_start`).
@@ -100,15 +102,15 @@ let emit_module :=
     let codes     := wasm.checked filling |> table.elements b;
     let (data, data_end) := build_code b count reads writes has_io
       (pages * 65536) main_fn codes;
-    let _ := write_all "\x00asm\x01\x00\x00\x00" 0;
-    let _ := section b 1 types foreign;
-    let _ := optional_section b 2 foreign functions;
-    let _ := section b 3 functions memories;
-    let _ := optional_section b 4 memories tables;
-    let _ := section b 5 tables globals;
-    let _ := optional_section b 6 globals exports;
-    let _ := section b 7 exports filling;
-    let _ := optional_section b 9 filling codes;
+    let _ := sections.text "\x00asm\x01\x00\x00\x00";
+    let _ := sections.section b 1 types foreign;
+    let _ := sections.optional b 2 foreign functions;
+    let _ := sections.section b 3 functions memories;
+    let _ := sections.optional b 4 memories tables;
+    let _ := sections.section b 5 tables globals;
+    let _ := sections.optional b 6 globals exports;
+    let _ := sections.section b 7 exports filling;
+    let _ := sections.optional b 9 filling codes;
     let _ := code_section b defined codes;
     filled.emit b data data_end
   )
@@ -535,47 +537,11 @@ let word32 :=
       |> binary.byte b (n / 65536 % 256)
       |> binary.byte b (n / 16777216 % 256)
 
-let write_all :=
-  | (text : bytes) (i : u32) : u32 -> match size text - i with
-    | 0 -> 0
-    | _ -> (
-      let _ := write (get (text, i));
-      write_all text (i + 1)
-    )
-
-let write_number :=
-  | (n : u32) : u32 -> match n with
-    | _ when n < 128 -> write n
-    | _ -> (
-      let _ := write (128 + n % 128);
-      write_number (n / 128)
-    )
-
-let optional_section :=
-  | (b : bytes) (id at stop : u32) : u32 -> match stop - at with
-    | 0 -> 0
-    | _ -> section b id at stop
-
-let section :=
-  | (b : bytes) (id at stop : u32) : u32 -> (
-    let _ := write id;
-    let _ := write_number (stop - at);
-    write_range b at stop
-  )
-
-let write_range :=
-  | (b : bytes) (at stop : u32) : u32 -> match at with
-    | _ when at = stop -> 0
-    | _ -> (
-      let _ := write (get (b, at));
-      write_range b (at + 1) stop
-    )
-
 let code_section :=
   | (b : bytes) (count at : u32) : u32 -> (
     let _ := write 10;
-    let _ := total b 0 count (binary.width count) |> write_number;
-    let _ := write_number count;
+    let _ := total b 0 count (binary.width count) |> sections.number;
+    let _ := sections.number count;
     write_bodies b 0 count at
   )
 
@@ -592,7 +558,7 @@ let write_bodies :=
     | _ when n = count -> 0
     | _ -> (
       let length := cells.load4 b (sizes + 4 * n);
-      let _      := write_number length;
-      let _      := write_range b at (at + length);
+      let _      := sections.number length;
+      let _      := sections.range b at (at + length);
       write_bodies b (n + 1) count (at + length)
     )
