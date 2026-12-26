@@ -244,7 +244,7 @@ let {pub} low_byte :=
     opcode b (byte_prefix x d x) (long + 182) to |> byte b (two d x)
 
 let {pub} low_half :=
-  | (b : bytes) (d x to : u32) : u32 -> load_half b d (register x) to
+  | (b : bytes) (d x to : u32) : u32 -> load_two_bytes b d (register x) to
 
 // `lea d, [x + y]`, a sum that leaves the flags and both operands alone. Neither is
 // the stack pointer.
@@ -336,7 +336,7 @@ let {pub} load_byte :=
     | fixed _    -> on_place b (long + 182) 0 d it to
 
 // The same for two bytes.
-let {pub} load_half :=
+let {pub} load_two_bytes :=
   | (b : bytes) (d : u32) (it : place) (to : u32) : u32 ->
     on_place b (long + 183) 0 d it to
 
@@ -366,6 +366,59 @@ let {pub} store_two_bytes :=
 let {pub} store_two_bytes_number :=
   | (b : bytes) (n : u32) (it : place) (to : u32) : u32 ->
     byte b half_width to |> on_place b 199 0 0 it |> some_bytes b n 2
+
+// What follows is about a word of 1, 2, 4 or 8 bytes, which stand for the widths 0 to 3. The
+// opcode for a byte is one less than the others.
+let on_width :=
+  | (b : bytes) (op width r : u32) (it : place) (to : u32) : u32 -> match width with
+    | 0 -> on_byte b op r it to
+    | 3 -> on_place b (op + 1) 1 r it to
+    | _ -> on_place b (op + 1) 0 r it to
+
+let half_first :=
+  | (b : bytes) (width to : u32) : u32 -> match width with
+    | 1 -> byte b half_width to
+    | _ -> to
+
+// No other access comes between the two halves of an instruction behind this byte.
+let locked :=
+  | (b : bytes) (op width r : u32) (it : place) (to : u32) : u32 ->
+    half_first b width to |> byte b 240 |> on_width b op width r it
+
+// `xchg [place], x`. The processor locks this one without being asked.
+let {pub} exchange :=
+  | (b : bytes) (width x : u32) (it : place) (to : u32) : u32 ->
+    half_first b width to |> on_width b 134 width x it
+
+// `lock xadd [place], x` adds x and leaves the old word in it.
+let {pub} exchange_and_add :=
+  | (b : bytes) (width x : u32) (it : place) (to : u32) : u32 ->
+    locked b (long + 192) width x it to
+
+// `lock cmpxchg [place], x` writes x if the word is the one in rax. If not, that word comes
+// into rax. The flags say whether they were equal.
+let {pub} exchange_if_equal :=
+  | (b : bytes) (width x : u32) (it : place) (to : u32) : u32 ->
+    locked b (long + 176) width x it to
+
+// `lock op [place], x`, but for a product.
+let {pub} change_place :=
+  | (b : bytes) (op : words.arithmetic) (width x : u32) (it : place) (to : u32) : u32 ->
+    locked b (8 * row_of op) width x it to
+
+// `mfence`. No access behind it comes before one in front of it.
+let {pub} full_fence :=
+  | (b : bytes) (to : u32) : u32 -> some_bytes b 15773199 3 to
+
+// `test byte [place], #n` sets the flags of `n and` the lowest byte there.
+let {pub} test_byte :=
+  | (b : bytes) (it : place) (n to : u32) : u32 -> (
+    let next := match it with
+      | register x -> opcode b (byte_prefix x 0 x) 246 to |> byte b (two 0 x)
+      | at _       -> on_place b 246 0 0 it to
+      | fixed _    -> on_place b 246 0 0 it to;
+    byte b n next
+  )
 
 // `rep movsb` and `rep stosb` write rcx bytes from the address in rdi on, the first one
 // first. They come from the address in rsi, or all are the lowest byte of rax. Both move

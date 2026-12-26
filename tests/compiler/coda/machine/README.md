@@ -170,6 +170,10 @@ computes with a float before it has set its own way, and if it returns or calls 
 the system without giving that back. It hands on the bits of a NaN, as the processor does,
 and stops at a conversion to a word that does not have the number.
 
+The model has one thread, so a fence does nothing. Every other `stlxr` fails, as if somebody
+else had written to the word, and the code has to try again. The largest memory has no room
+here, so the line of [atomics.txt](../graph/atomics.txt) about its end runs only on Linux.
+
 The model stops at any word that it does not know, and at a load or store
 outside of the inputs, the results, the stack in use and the memory that the
 program asked for. Registers and the stack start with odd numbers. At the end

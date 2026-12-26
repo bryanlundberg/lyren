@@ -4,9 +4,9 @@
 
 An atomic form reads or writes a word of the memory in one piece and says how it orders the
 accesses around it. This is the profile [Flat F3](../.x/spec/extensions.md#flat-f3) without
-threads and volatile access. The verifier, the interpreter, the passes and the
-[compilers for WebAssembly](#in-webassembly) know these forms. No lowerer for a processor
-compiles them yet, and nothing starts a second thread.
+threads and volatile access. The verifier, the interpreter, the passes, the
+[compilers for WebAssembly](#in-webassembly) and the lowerers for
+[x86-64 and aarch64](#on-a-processor) know these forms. Nothing starts a second thread yet.
 
 ```json
 {"version":1,"memory":1,"exports":["main"],"functions":[
@@ -97,6 +97,7 @@ whether anybody reads its result or not. None adds one to a path that did not ha
 | `share` | Two equal ones stay two |
 | `charges` | Joins no `spend` and no `enter` over one, as with a store |
 | `hoist` | Leaves each where it is. What only computes can leave a loop with one |
+| `thread` | Lets no jump go through a block with one, so none is copied |
 | `inline`, `embed` | Write a function with one in the place of its call, in the same order |
 
 ## In WebAssembly
@@ -119,11 +120,29 @@ the host, so there the code compares the address with the end first.
 The memory is not `shared`, which these instructions do not need. A host with threads cannot
 share it, and that comes with the forms that start one.
 
+## On a processor
+
+The programs for x86-64 and aarch64 have these forms. Two processes that share the memory
+through an [import](imports.md) see each other's accesses as the orders say.
+
+| Form | x86-64 | aarch64 |
+| --- | --- | --- |
+| `atomic_load` | `mov` | `ldr`, or `ldar` if it is not `relaxed` |
+| `atomic_store` | `mov`, or `xchg` for `seq_cst` | `str`, or `stlr` if it is not `relaxed` |
+| `atomic_rmw` | `xchg` or `lock xadd`. For `and`, `or` and `xor` a loop with `lock cmpxchg`. If nobody reads the old word, the operation itself with `lock` | A loop with `ldaxr` and `stlxr` |
+| `atomic_cas` | `lock cmpxchg` | The same loop, which ends if the word is another one |
+| `fence` | `mfence` for `seq_cst`, or else nothing | `dmb ishld` for `acquire`, or else `dmb ish` |
+
+An address that is no multiple of the width traps before the access, as one outside of the
+memory does. An entry for C has no memory, so the [library form](../arch/aarch64/README.md#object-file)
+of aarch64 refuses a module with an atomic form. The pages of [x86-64](../arch/x64/README.md#atomic-forms)
+and [aarch64](../arch/aarch64/README.md#atomic-forms) have the details.
+
 ## The other tools
 
 | Tool | Answer |
 | --- | --- |
-| `narrow` and every lowerer for a processor | `unsupported instruction`, also in a function that nothing calls |
+| `narrow` and the lowerers for the other processors | `unsupported instruction`, also in a function that nothing calls |
 
 [kinds.lyr](kinds.lyr) gives this answer as it does for [floats](floats.md#the-other-tools).
 
@@ -146,7 +165,7 @@ of the words. The form is `words.atomic`, and a compare-and-swap defines two val
   and the list of the contract does not. They are P8. A loop with `atomic_cas` does the same.
 - **Threads.** No form starts or joins one. With them the interpreter has to stop at a race,
   and at two unordered atomic accesses that share only some of their bytes.
-- **Lowerers.** A backend drops the question to `kinds.lyr` and gives `words.atomic` an
-  answer. It has to check the address before the access and to keep each order or a stronger
+- **The other lowerers.** One drops the question to `kinds.lyr` and has a module `atomics` of
+  its own in the place of [atomicless.lyr](../machine/atomicless.lyr). It has to check the address before the access and to keep each order or a stronger
   one. No instruction may be read twice or moved over a form where the order forbids it, and
   that holds for its own rules that join a load with its use as well.

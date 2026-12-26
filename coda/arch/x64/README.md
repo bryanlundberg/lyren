@@ -133,6 +133,22 @@ lives, if that keeps it until then:
 In these cases [references.lyr](references.lyr) first writes the reference to the fixed place
 of the [layout](layout.lyr) that `floats` use as well, and the call goes through that one. Nothing between the two uses it.
 
+## Atomic forms
+
+A plain `mov` orders an [atomic form](../../graph/atomics.md) as strongly as `acquire` for a
+load and as `release` for a store. An instruction with `lock`, and `xchg` without it, is one
+point in the order of all threads.
+
+- A `seq_cst` store is an `xchg`. With a `mov` a later load of this thread could come before it.
+- A subtraction changes the sign of its operand and takes `lock xadd`.
+- No instruction gives the old word of `and`, `or` or `xor`. If somebody reads it,
+  [atomics.lyr](atomics.lyr) goes round `lock cmpxchg` until nobody has written between.
+- `cmpxchg` compares with rax. What rax has for the function waits in a fixed place of the
+  [layout](layout.lyr) meanwhile, and so does rdx if r11 has the address.
+- Only a `seq_cst` fence is an instruction, `mfence`. The lowerer moves no access over the others.
+- `test` looks at the lowest bits of the address first. A word outside of the memory faults as
+  [every access](#memory) does.
+
 ## Memory
 
 The parts of a program have [fixed addresses](layout.lyr). Nothing is below the
@@ -249,6 +265,7 @@ the files of the unit.
 | [compute.lyr](compute.lyr) | Operations and comparisons |
 | [floats.lyr](floats.lyr) | The same for floats |
 | [references.lyr](references.lyr) | The address of a function, and where a call through one finds it |
+| [atomics.lyr](atomics.lyr) | [Atomic forms](#atomic-forms) |
 | [actions.lyr](actions.lyr) | Memory, streams, checks and charges |
 | [streaks.lyr](streaks.lyr) | Several bytes in a row: which instructions belong together, and which of them are left out |
 | [bursts.lyr](bursts.lyr) | The code for them |

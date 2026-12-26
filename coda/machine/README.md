@@ -329,6 +329,7 @@ of the program. The last two also import its
 | [bridgeless.lyr](bridgeless.lyr) | The answers of a processor that cannot call an import yet |
 | [floatless.lyr](floatless.lyr) | Those of one that cannot compute with floats |
 | [referenceless.lyr](referenceless.lyr) | Those of one that cannot call through a reference yet |
+| [atomicless.lyr](atomicless.lyr) | That of one that has no atomic forms yet |
 | [linkless.lyr](linkless.lyr) | Those of one whose programs go to no linker |
 | [floats.lyr](floats.lyr) | Operations on floats, for all processors with them but aarch64 and x86-64 |
 | [limits.lyr](limits.lyr) | The floats right outside of the numbers that a word has |

@@ -65,12 +65,10 @@ stream that does not exist, to stderr and between other output, and end with eac
 status. Only x86-64 runs them. One of them loses its pipe, and the signal has to end it.
 The other targets have to [refuse](../machine/README.md) the module.
 
-[refused.txt](refused.txt) changes a program, so that it has an atomic form, which no lowerer
-knows yet. Every target has to refuse it with the stated line.
-
 The file of a target says whether it `computes` with
 [floats](../../../../coda/graph/floats.md). A target that does not has to refuse the programs
-of [floatless.txt](floatless.txt), in the same form. No target is without them so far. One
+of [floatless.txt](floatless.txt). Its lines `NAME | OLD => NEW | MODULE | REQUEST | LINE` change
+a program so that it has what the lowerer does not know, and LINE is the answer. No target is without them so far. One
 that does runs
 
 - the [runs of floats.txt](../graph/README.md#runs),
@@ -91,6 +89,30 @@ around a call through a reference, inputs move over the reference, and the
 [room](../../../../coda/graph/README.md#actions) admits as many calls as it can and then one
 more. It has to refuse the requests of [unbounded_references.txt](unbounded_references.txt),
 whose form is that of unbounded.txt.
+
+In the same way `shares` says whether the target knows
+[atomic forms](../../../../coda/graph/atomics.md#on-a-processor). One that does not has to refuse
+the programs of [atomicless.txt](atomicless.txt), which have each of them. One that does runs the
+[runs of atomics.txt](../graph/README.md#runs) and the lines of [atomics.txt](atomics.txt) here.
+In two of these the units end right before a trap. The others are from the module
+[contended](../graph/modules/contended.json), where two processes share the memory and meet
+before they begin:
+
+- `count` changes ten words 20000 times in each process, one with each operation and some with
+  a loop of `atomic_cas`. It writes a 1 for each word that has the right number at the end.
+- `swap` and `trade` take a lock with `atomic_cas` or `xchg`, and count with plain accesses
+  behind it.
+- `fence_turn` and `wait_turn` do so with the lock of Peterson, which reads and writes only.
+  It holds if no load comes before a store in front of it. The first one has a `seq_cst` fence
+  for that, and the second one `seq_cst` stores and loads.
+
+A lowerer without `lock`, one with a plain store for `seq_cst` and one without `mfence` all
+lose here on x86-64. But a run can also have luck, so the table of mistakes has none of the
+three. `wait_turn` is in [contended_stores.txt](contended_stores.txt), and only a target that
+`keeps_stores` runs it. QEMU 8.2 on x86-64 puts no barrier between `stlr` and `ldar`, so the
+load can come first there, which aarch64 itself does not allow. On a Mac
+[coda_native.lyr](../../../../lyren/build/tests/coda_native.lyr) runs the same locks on such a
+processor.
 
 Every target has the [actions of flat memory](../../../../coda/graph/README.md#actions). It
 runs the [runs of flat.txt and data.txt](../graph/README.md#runs), and the programs of
@@ -113,12 +135,12 @@ system call has to do. They call the module [system](../graph/modules/system.jso
 the numbers of x86-64. `call_numbers` lists those of another target. The module
 [process](../graph/modules/process.json) calls the
 [services of the process](../../../../coda/graph/imports.md#services-of-the-process), with its
-own list `process_numbers`. Every program gets three arguments behind its name: an empty one,
+own list `process_numbers`, which `contended` takes as well. Every program gets three arguments behind its name: an empty one,
 `abc` and `é two`. No program sees its memory behind a trap, so `shares` puts memory there that a
 second process shares. That one makes the call, and the first one prints twelve bytes from 0 on,
 the last byte of the memory and the status of the second one. A target that binds has to
 refuse the programs of [unbound.txt](unbound.txt), and every other one that of
-[bridgeless.txt](bridgeless.txt). Both have the form of refused.txt.
+[bridgeless.txt](bridgeless.txt). Both have the form of floatless.txt.
 
 ## Functions of C
 

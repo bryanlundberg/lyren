@@ -366,6 +366,39 @@ let calls_agree :=
       ensure (is (stream 1) "CBABDBFACE") "A call through a reference went wrong.\n"
     )
 
+// Two processes that write to the same memory at the same time, on a Mac. It is the only
+// aarch64 processor on which the tests run atomic forms, and an emulator on another one may
+// lose the order of a store and a load behind it. The program forks itself and writes a 1 for
+// each word that has the right number at the end.
+let check_atomics :=
+  | (at : place) : u32 -> (
+    let place (coda := coda, kind := kind, ..) := at;
+    let module := literal "tests/compiler/coda/graph/modules/together.json" |> file;
+    match kind with
+      | linux -> 0
+      | mac (_, _) -> (
+        let _ := forks_agree at module;
+        match improved coda "together" (append (literal "all\n") module) with
+          | given better           -> forks_agree at better
+          | refused (program, why) -> refuses_forks program why
+      )
+  )
+
+let refuses_forks :=
+  | (program : bytes) (why : u32) : u32 -> (
+    let _ := refusal_line "together" program why;
+    fail "Coda refused a program with atomic forms.\n"
+  )
+
+let forks_agree :=
+  | (at : place) (module : u32) : u32 -> match made_here at "together" module with
+    | refused (program, why) -> refuses_forks program why
+    | given path -> (
+      let status := filter_status path 0;
+      let _      := ensure (status = 0) "A program with atomic forms failed.\n";
+      ensure (is (stream 1) "11111111111111") "An atomic form lost a write.\n"
+    )
+
 // Programs with imports of C on a Mac. The compiler of the system makes the functions,
 // and the usual linker joins them with the object of Coda. The rows and the module are
 // those of suite 69, which does this on Linux, in lines `NAME | REQUEST > OUTPUT |

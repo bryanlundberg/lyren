@@ -1,0 +1,282 @@
+// Atomic forms on aarch64. A load that is acquire or stronger is `ldar`, and a store that is
+// release or stronger is `stlr`. The processor keeps these in one order, so they serve the
+// strongest order too. A form that reads and writes goes round a loop until nobody has
+// written to the word between its `ldaxr` and its `stlxr`. Every aarch64 has these, while
+// the instructions that do it in one step came with a later version.
+//
+// The access is checked as any other one, and then the address has to be a multiple of the
+// width. Both happen before anything is read.
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.orders
+
+let env.package.arch.bank
+
+let env.package.machine.constants
+
+let env.package.machine.tables
+
+let env.package.machine.jumps
+
+let env.package.machine.bring
+
+let env.package.machine.actions
+
+let env.package.machine.widths.(eight, four, one, two, width)
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.steps
+
+let env.package.arch.access
+
+let {pub} instruction :=
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let _ := actions.ready b;
+    match code.operation b at with
+      | 65 -> load b at v to
+      | 66 -> store b at to
+      | 67 -> change b at v to
+      | 68 -> compare_and_swap b at v to
+      | _  -> fence b at to
+  )
+
+let wide_of :=
+  | (b : bytes) (at : u32) : u32 -> code.terms b at |> orders.width
+
+let type_of :=
+  | (b : bytes) (at : u32) : u32 -> code.terms b at |> orders.type
+
+let many :=
+  | (b : bytes) (at : u32) : width -> match wide_of b at with
+    | 0 -> one
+    | 1 -> two
+    | 2 -> four
+    | _ -> eight
+
+let is_relaxed :=
+  | (b : bytes) (at : u32) : bool -> orders.order_number (code.terms b at) = 0
+
+// Find the address. A number in the instruction is a multiple of the width, or access.lyr
+// would have put it into a register.
+let reach :=
+  | (b : bytes) (at to : u32) : (access.place, u32) -> (
+    let a := cells.load b (at + 4);
+    let (it, next) := access.reach b a (many b at) to;
+    match it with
+      | access.number   n -> (access.number n, next)
+      | access.register x -> (access.register x, aligned b at x next)
+  )
+
+let aligned :=
+  | (b : bytes) (at x to : u32) : u32 -> match wide_of b at with
+    | 0 -> to
+    | _ -> (
+      let next := encoder.test_low_bits b x (wide_of b at) to;
+      jumps.to_known b (branches.jump_if encoder.different) tables.trap next
+    )
+
+// These instructions take their address from one register, and no value has this one.
+let pointer := 15
+
+let point :=
+  | (b : bytes) (at to : u32) : u32 -> (
+    let (it, next) := reach b at to;
+    match it with
+      | access.number   n -> encoder.add_number b 1 pointer bank.memory n next
+      | access.register x -> encoder.add b 1 pointer bank.memory x next
+  )
+
+// A load whose result nobody reads happens too.
+let load :=
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let d    := bring.target b v;
+    let done := match is_relaxed b at with
+      | true  -> (
+        let (it, next) := reach b at to;
+        access.load b d (many b at) it next
+      )
+      | false ->
+        point b at to |> encoder.load_acquire b (wide_of b at) d pointer;
+    bring.keep b v d done
+  )
+
+let store :=
+  | (b : bytes) (at to : u32) : u32 -> (
+    let y := cells.load b (at + 6);
+    match is_relaxed b at with
+      | true  -> (
+        let (it, then) := reach b at to;
+        let (x, next)  := access.stored b y then;
+        access.store b x (many b at) it next
+      )
+      | false -> (
+        let (x, next) := point b at to |> access.stored b y;
+        encoder.store_release b (wide_of b at) x pointer next
+      )
+  )
+
+// The weaker fence keeps the loads in front of it before all that comes behind.
+let fence :=
+  | (b : bytes) (at to : u32) : u32 -> match code.terms b at |> orders.order_number with
+    | 1 -> encoder.load_fence b to
+    | _ -> encoder.full_fence b to
+
+// In the place of a register that a form does not need.
+let none := 31
+
+// A register for the loop beside those three: one of the lowerer if there is one, or else
+// the first one that can have a value.
+let pick :=
+  | (p q r : u32) : u32 -> pick_from p q r 0
+
+let pick_from :=
+  | (p q r k : u32) : u32 -> (
+    let x := match k with
+      | 0 -> bank.spare
+      | 1 -> bank.other
+      | _ -> k - 2;
+    match x with
+      | _ when x = p -> pick_from p q r (k + 1)
+      | _ when x = q -> pick_from p q r (k + 1)
+      | _ when x = r -> pick_from p q r (k + 1)
+      | _            -> x
+  )
+
+// What such a register has waits in a float register, where no value lives.
+let borrow :=
+  | (b : bytes) (x place to : u32) : u32 -> match x < bank.last_free with
+    | true  -> encoder.load_float b 1 place x to
+    | false -> to
+
+let give_back :=
+  | (b : bytes) (x place to : u32) : u32 -> match x < bank.last_free with
+    | true  -> encoder.float_bits b 1 x place to
+    | false -> to
+
+let first  := 0
+
+let second := 1
+
+// The new word is in the register `new` when the loop writes it. An exchange has it there
+// before, where its operand is.
+let change :=
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let y    := cells.load b (at + 6);
+    let d    := bring.target b v;
+    let next := point b at to;
+    match code.terms b at |> orders.operation with
+      | 0 -> (
+        let (x, ready) := access.stored b y next;
+        change_with b at v (beside d x none) x x ready
+      )
+      | _ when constants.is_known b y ->
+        change_with b at v d none (new_beside b v d none) next
+      | _ -> (
+        let (x, ready) := bring.value b y bank.other next;
+        let old := beside d x none;
+        change_with b at v old x (new_beside b v old x) ready
+      )
+  )
+
+// The register d, if the loop does not read an operand in it after the old word came.
+let beside :=
+  | (d x y : u32) : u32 -> match d with
+    | _ when d = x -> pick x y none
+    | _ when d = y -> pick x y none
+    | _            -> d
+
+// If nobody reads the old word, the new one can take its register.
+let new_beside :=
+  | (b : bytes) (v old x : u32) : u32 -> match tables.spot b v with
+    | 0 -> old
+    | _ -> pick old x none
+
+// The operand is in x. If that is no register, it is a literal, which waits in the one
+// that then says whether the store took place: 0 if it did.
+let change_with :=
+  | (b : bytes) (at v old x new to : u32) : u32 -> (
+    let wide  := wide_of b at;
+    let d     := bring.target b v;
+    let s     := pick old x new;
+    let extra := match new with
+      | _ when new = x   -> none
+      | _ when new = old -> none
+      | _                -> new;
+    let start := borrow b extra first to |> borrow b s second;
+    let ready := encoder.load_exclusive b wide old pointer start;
+    let done  := match new with
+      | _ when new = x -> ready
+      | _ -> match x with
+        | 31 ->
+          steps.literal b (cells.load b (at + 6)) s ready
+            |> compute b at new old s
+        | _  -> compute b at new old x ready;
+    encoder.store_exclusive b wide s new pointer done
+      |> branches.back b (branches.jump_if_zero 0 s |> branches.unless) start
+      |> copy b d old
+      |> give_back b extra first
+      |> give_back b s second
+      |> bring.keep b v d
+  )
+
+let compute :=
+  | (b : bytes) (at new old x to : u32) : u32 -> (
+    let op := code.terms b at |> orders.operation |> words.arithmetic_of;
+    encoder.operation b op (type_of b at) new old x to
+  )
+
+let copy :=
+  | (b : bytes) (d x to : u32) : u32 -> match x with
+    | _ when x = d -> to
+    | _            -> steps.move b d x to
+
+// The flag of the result comes last, since its register can be one that the loop borrows.
+// Nothing between the comparison and that changes the answer of the comparison.
+let compare_and_swap :=
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let next := point b at to;
+    let (x, there) := bring.operand b (at + 6) bank.spare next;
+    let (y, ready) := access.stored b (cells.load b (at + 8)) there;
+    let wide  := wide_of b at;
+    let d     := home b v;
+    let old   := beside d x y;
+    let s     := pick old x y;
+    let extra := match old with
+      | _ when old = d -> none
+      | _              -> old;
+    let start := borrow b extra first ready |> borrow b s second;
+    let past  := encoder.load_exclusive b wide old pointer start
+      |> encoder.compare_low b wide old x
+      |> branches.wait b (branches.jump_if encoder.different) 0;
+    let stop := encoder.store_exclusive b wide s y pointer past
+      |> branches.back b (branches.jump_if_zero 0 s |> branches.unless) start;
+    let _    := branches.aim b (past - 4) stop;
+    let done := match tables.spot b v with
+      | 0 -> stop
+      | _ -> copy b d old stop;
+    give_back b extra first done
+      |> give_back b s second
+      |> bring.keep b v d
+      |> success b (v + 1)
+  )
+
+// If nobody reads the old word, the loop has it where the flag comes.
+let home :=
+  | (b : bytes) (v : u32) : u32 -> match tables.spot b v with
+    | 0 -> bring.target b (v + 1)
+    | _ -> bring.target b v
+
+let success :=
+  | (b : bytes) (v to : u32) : u32 -> match tables.spot b v with
+    | 0 -> to
+    | _ -> (
+      let d := bring.target b v;
+      encoder.set_if b d encoder.equal to |> bring.keep b v d
+    )

@@ -163,11 +163,11 @@ let compare :=
     cells.store4 m (state.compared + 16) bh
   )
 
-// `and` with a number whose lowest bits are ones and the others zero.
+// `and` with a number whose lowest bits are ones and the others zero. The one that also sets
+// the flags is only there for these.
 let mask :=
   | (m : bytes) (w : u32) : u32 -> (
     let type := state.type_of w;
-    let _    := state.need (state.field w 29 2) 0;
     let _    := state.need (state.field w 22 1) type;
     let _    := state.need (state.field w 16 6) 0;
     let ones := state.field w 10 6 + 1;
@@ -177,7 +177,13 @@ let mask :=
       | 1 when type = 1 -> (4294967295, number.power (ones - 32) - 1)
       | _               -> (state.unknown w, 0);
     let (low, high) := compute and type al ah bl bh;
-    state.give m (state.target w) low high
+    match state.field w 29 2 with
+      | 0 -> state.give m (state.target w) low high
+      | 3 -> (
+        let _ := state.need (state.target w) 31;
+        compare m w low high 0 0
+      )
+      | _ -> state.unknown w
   )
 
 // A literal is written in quarters. `movz` clears the others, `movn` sets
@@ -261,7 +267,8 @@ let branch :=
       )
       | _  -> state.unknown w
 
-// `msr fpcr, x` and `mrs x, fpcr`.
+// `msr fpcr, x` and `mrs x, fpcr`, and the two fences, `dmb ish` and `dmb ishld`. One
+// thread does not see what these do.
 let rounding :=
   | (m : bytes) (w at : u32) : u32 -> (
     let n := state.target w;
@@ -272,6 +279,8 @@ let rounding :=
         cells.store4 m state.mode low
       )
       | 3577431040 -> state.give m n (cells.load4 m state.mode) 0
+      | 3573758880 -> state.need n 31
+      | 3573758368 -> state.need n 31
       | _          -> state.unknown w;
     at + 4
   )
@@ -391,8 +400,8 @@ let on_both :=
     state.give m (state.target w) low high
   )
 
-// Only a comparison takes the stack pointer, in the form that could also
-// change the width of the second operand.
+// Only a comparison takes the stack pointer, in the form that can also take only the lowest
+// one or two bytes of the second operand.
 let sums :=
   | (m : bytes) (w : u32) : u32 -> (
     let type := state.type_of w;
@@ -408,6 +417,16 @@ let sums :=
             compare m w al ah bl bh
           )
           | _ -> state.unknown w
+      )
+      | 1 when type = 0 -> (
+        let _     := state.need (state.field w 29 2) 3;
+        let _     := state.need (state.target w) 31;
+        let range := match state.field w 10 6 with
+          | 0 -> 256
+          | 8 -> 65536
+          | _ -> state.unknown w;
+        let (al, ah) := state.value m 0 (state.first w);
+        compare m w al ah (bl % range) 0
       )
       | 1 -> (
         let _ := state.need (state.field w 10 6) 24;

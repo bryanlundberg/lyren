@@ -73,6 +73,29 @@ b   FUNCTION
 A call brings the reference into x15 before the inputs move, and `blr` or `br` takes it from
 there. Neither these moves nor the end of the frame uses that register.
 
+## Atomic forms
+
+`ldar` and `stlr` order an [atomic form](../../graph/atomics.md) as `acquire` and `release` do,
+and the processor keeps a `stlr` before a later `ldar`, so they serve `seq_cst` too. A
+`relaxed` load or store is a plain one. Whatever reads and writes is a loop:
+
+```text
+again: ldaxr w0, [x15]
+       add   w16, w0, w1
+       stlxr w17, w16, [x15]
+       cbnz  w17, again
+```
+
+- It is as strong as `acq_rel` for every order. Each aarch64 has these instructions. Those of
+  version 8.1, which need no loop, are not used.
+- The address goes to x15, since these instructions add no offset. Then the loop may need more
+  registers than x16 and x17. [atomics.lyr](atomics.lyr) borrows one or two that can have a
+  value, and `fmov` keeps that in d0 or d1.
+- No instruction in the loop goes to the memory but the two themselves. A literal is written
+  there, into the register that `stlxr` answers in.
+- The comparison with a word of one or two bytes takes only these of the expected one.
+- `tst` looks at the lowest bits of the address behind the test for the end of the memory.
+
 ## Calls and frames
 
 The first 15 inputs and results stand in x0, x1 and so on. The others go
@@ -138,8 +161,8 @@ cc "$P/main.c" "$P/sum.o" -o "$P/sum" && "$P/sum"
 This prints `0 5050`. The answers of the tool are those for the
 [spots](../../machine/README.md#print-the-spots), with an object file in the place of the
 lines. `unsupported instruction` means that the module has an
-[action](../../graph/README.md#actions), since C brings no memory, streams or units for it,
-or an [atomic form](../../graph/atomics.md). The file is written last, so a refused module
+[action](../../graph/README.md#actions) or an [atomic form](../../graph/atomics.md), since C
+brings no memory, streams or units for it. The file is written last, so a refused module
 leaves no part of one.
 
 ## Programs
@@ -327,6 +350,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [frame.lyr](frame.lyr) | The part of the stack that a function uses |
 | [operations.lyr](operations.lyr) | Operations, conversions and comparisons on registers |
 | [floats.lyr](floats.lyr) | Operations on floats |
+| [atomics.lyr](atomics.lyr) | [Atomic forms](#atomic-forms) |
 | [references.lyr](references.lyr) | The address of a function, and a call and a jump to one |
 | [access.lyr](access.lyr) | Loads and stores, and the test of an address |
 | [charges.lyr](charges.lyr) | Units and room |
