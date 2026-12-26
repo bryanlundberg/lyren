@@ -88,7 +88,8 @@ join these files in this order.
 24. [locals.lyr](locals.lyr) runs sequences, binds their locals and drops
     them when they end. An application runs there too, since the input
     of a pipeline waits for it as a hidden local. `drop x` is one, and
-    `linear x`, which is `x`.
+    `linear x`, which is `x`. [retained.lyr](retained.lyr) drops the captures
+    left by a future or a [clause called where it is made](calls.md).
 25. [sums.lyr](sums.lyr) constructs values of declared sums and gives a
     payload the widths that its declaration writes.
 26. [results.lyr](results.lyr) makes the values `ok v` and `err x`, `inl v`
@@ -380,11 +381,18 @@ below, and wraps it in `inl` and `inr`. EFF.FAIL.292 to 300 trace those.
 `with (attempt t) (e)` does so for a payload of type `t`. Any other failure goes on
 to the next handler. The evaluator keeps no types and reads the head of `t` off the
 payload, as it does for [overloads](#calls). It asks each part of a tuple, and one
-that differs shows that the types do. A payload of an option, a function, a declared
-type with parameters or a product with labels does not tell and is unsupported 1 there,
-as is a number without a scalar. `let _ := with attempt;` protects the rest of its
-sequence, whose last call then keeps the frame. EFF.FAIL.240 to 249 trace both, and
-EFF.FAIL.264 and 265 take tuples.
+that differs shows that the types do. For `option t` it compares the value inside
+`some` with `t` by the same rules. It follows
+[constructor aliases](../elaborate/declarations.md#higher-kinds) such as
+`let maybe := option`. The value `none` gives no evidence of `t`, so choosing
+between options stays `unsupported 1` there, as for a function, a declared
+type with parameters, a product with labels and a number without a scalar.
+
+`let _ := with attempt;` protects the rest of its sequence, whose last call then
+keeps the frame. [EFF.FAIL.349–352](../.x/tests/effects/failure/selected.lyr)
+show how nested selectors distinguish `some (u16 7)` from `some (u8 7)` in both
+orders and what escapes without the outer handler. EFF.FAIL.240 to 249 trace
+the scopes, and EFF.FAIL.264 and 265 take tuples.
 
 `e?` runs `e` once and gives the payload of `ok v`, or raises that of
 `err x` as `fail x` does, at the offset of `e`. EFF.FAIL.141 to 145 trace
@@ -554,9 +562,9 @@ the observer, so lookup_cost's run took 0.28 s and its report 0.03 s on darwin-0
 
 Captures of an owner's resource or future that the walk cannot place,
 partial applications of a callee that owns its captures, captures of a
-view of a future, suspension itself, loans kept inside other values
-than a shared one of an owner in `some`, a
-type letter whose loan only a signature, a function's result or a part of
+view of a future, suspension itself, loans kept inside other values apart from
+[array loans, shared loans of owners and exclusive scalar loans](ownership.md)
+in options, a type letter whose loan only a signature, a function's result or a part of
 an argument shows, whose place then moves, the exclusivity of a `mut` loan
 taken as a value or by a type letter, patterns of products
 with labels that no record declares, moving a field that does not copy out by value, the

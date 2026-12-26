@@ -542,8 +542,8 @@ value. Status 1 means it failed and already dropped what it held.
   `no_alloc`. `cell.set c e` evaluates `c`, then `e`, then `cell_set` replaces the
   contents and drops the old ones there, in the running call, as the reference evaluator
   does. When `e` fails, nothing is written. In `cell.replace c e`, `cell_swap` gives the
-  old contents back, and `cell.get c` copies them with `cell_read` if they are one word.
-  Only a program that calls these two helpers gets them. A cell is owned: it moves, and
+  old contents back. `cell.get c` reads the word with `cell_read` and copies the block
+  it names for an [array](arrays.md#values). A cell is owned: it moves, and
   its last owner drops its contents and gives the record back.
 - **Loans of a cell.** A `ref` input takes the number of the cell's record, so every
   loan sees a write. A local cell stays with its scope and may not move while the later

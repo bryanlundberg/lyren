@@ -73,8 +73,9 @@ frame ends, in reverse order of acquisition, and a view never does.
   result `ref handle`. One that [moves](../elaborate/rules.md) out of a local leaves the
   record, which drops the other fields when it ends. A write fills the field again and
   drops nothing then. In a unit that names `ptr.from_mut` such a write is unsupported 1.
-  No other value keeps a loan: a field, an option, a cell's contents, a
-  representation or `main`'s value that would is unsupported 3.
+  An option can keep a shared loan of an owner, an exclusive loan of a number
+  or a truth value, or an array loan (below). A loan of a resource kept in a
+  field, a cell, a representation or `main`'s value is still unsupported 3.
 - A clause value runs in a frame of its own, like a declared function,
   and its drops count for the declaration that calls it.
 - `future e` keeps `e` unevaluated. `.await` runs it in a frame of its
@@ -159,6 +160,10 @@ frame ends, in reverse order of acquisition, and a view never does.
   its part, see [lent_patterns.lyr](lent_patterns.lyr). Each record on the way to it is
   copied first, so a copy that the unit made of the whole before does not change. A unit
   that also names pointers is unsupported there.
+  When the subject has type `option (mut u32)`, both `some n` and
+  `some (n : mut u32)` bind the stored loan to `n`. The pattern `some 0` tests
+  the number it lends. See
+  [RUN.UNIT.315–317](../.x/tests/evaluation/units/passed_places.lyr).
 - A guard runs once and its entry is recorded. When it fails, the arm's
   views are discarded and nothing is destroyed. The next arm sees the
   original owner intact.

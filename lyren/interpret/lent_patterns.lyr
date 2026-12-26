@@ -5,6 +5,19 @@
 // one of its own first. That changes no value, also where the arm does not match in the
 // end. An owner is in no other value, so it stays the record that it is.
 
+let option_can_hold :=
+  | (v : bytes) (value : u32) : bool -> match loan_node v value with
+    | false -> true
+    | true  -> stored_scalar_loan v value
+
+// A stored scalar loan names the caller's place and owns nothing.
+let stored_scalar_loan :=
+  | (v : bytes) (value : u32) : bool -> match true with
+    | _ when run_marked v mark_pointers                        -> false
+    | _ when opposite (loan_node v value)                      -> false
+    | _ when opposite (node_permission v value = reads_writes) -> false
+    | _ -> reached_kind v (value_first v value)
+
 // Whether a pattern writes mut t behind a name in it. Without a write in the unit
 // nobody can tell the loan from what it lends.
 let asks_place :=
@@ -28,7 +41,8 @@ let any_writes_mut :=
     | _ -> any_writes_mut b (next_sibling b node)
 
 // What the pattern matches of the word at an offset of a record: the value there, or a
-// loan of it if the pattern asks for one.
+// loan of it if the pattern asks for one. A name with a type binds a stored
+// loan itself. Lending the node again would write the node instead of the scalar.
 let matched_part :=
   | (b v : bytes) (pattern record offset : u32) : u32 -> (
     let value := load_word v (record + offset);
@@ -38,6 +52,7 @@ let matched_part :=
       | _ when opposite (asks_place b v pattern)   -> value
       | _ when run_marked v mark_pointers          -> lacking v lacking_loan at
       | _ when run_marked v mark_untold            -> lacking v lacking_loan at
+      | _ when stored_scalar_loan v value          -> value
       | _ -> (
         let own := match bears_resource v value with
           | true  -> value

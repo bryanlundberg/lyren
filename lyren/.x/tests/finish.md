@@ -38,8 +38,8 @@ them as `pending` before the work starts, and add their names here.
 | --- | --- | --- |
 | own.1 | No accepted program uses, frees or drops a value twice or too late. [Drawn programs](../../../tests/compiler/ownership/README.md) with a model of their own look for one in CI | `MEM.OWN`, `MEM.BORROW`, `RUN.UNIT.036-038`, `RUN.UNIT.041-053` |
 | own.2 | A number, or any value that copies, is read through its loan: `n + 1` for `n : ref u32` | `INF.OP.046-054`, `RUN.PROG.101-103` |
-| own.3 | [Patterns look through](../spec/26-destruction.md#patterns-through-a-loan) `ref` and `mut`, as in `sum : ref list -> u32`. `(box x)` opens a box | `RUN.PROG.035-036`, `RUN.PROG.104-109` |
-| own.4 | `cell.get` and `cell.replace` stand beside `cell.set` | `RUN.PROG.037`, `RUN.PROG.110-114` |
+| own.3 | [Patterns look through](../spec/26-destruction.md#patterns-through-a-loan) `ref` and `mut`, as in `sum : ref list -> u32`. `(box x)` opens a box | `RUN.PROG.035-036`, `RUN.PROG.104-109`, `RUN.UNIT.315-317` |
+| own.4 | `cell.get` and `cell.replace` stand beside `cell.set` | `RUN.PROG.037`, `RUN.PROG.110-114`, `TYP.ARRAY.253`, `EFF.STATE.050-052` |
 | own.5 | A value copies when all its parts copy. A `new` type and a recursive sum never do | `TYP.MATCH.196`, `RUN.UNIT.050-051`, `RUN.UNIT.085-095`, `TYP.IDENT.017`, `RUN.PROG.115-120` |
 | own.6 | `let (a, b) := e` and `let (x := a, y := b) := e` take a value apart | `RUN.PROG.021-022`, `RUN.PROG.121-124`, `RUN.UNIT.160-168` |
 | own.7 | `ref e` and `mut e` are expressions | `RUN.PROG.125-126` |
@@ -48,7 +48,7 @@ them as `pending` before the work starts, and add their names here.
 | own.10 | A function gives back a loan of a part of its input | `MEM.PROJ`, `RUN.PROG.135-136` |
 | own.11 | Slices: their length, the bytes of a text, parts, `slice.get`, `slice.at` and `slice.split_at` | `TYP.SLICE`, `TYP.STR`, `INF.VIEW`, `RUN.UNIT.102-105`, `RUN.PROG.137-139` |
 | own.12 | Arrays and vectors own their elements | `MEM.ALLOC.101-145`, `MEM.ALLOC.148-160`, `MEM.ALLOC.171-181`, `MEM.ALLOC.189-208`, `MEM.ALLOC.267-278`, `RUN.STORE.015-040`, `RUN.STORE.051-084`, `INF.VEC`, `RUN.PROG.140-141` |
-| own.13 | `drop x`, a destructor of a type, `linear` and `defer` | `MEM.OWN.080-093`, `INF.USE.007-012`, `RUN.PROG.142-147` |
+| own.13 | `drop x`, a destructor of a type, `linear` and `defer` | `MEM.OWN.080-093`, `MEM.OWN.358-366`, `INF.USE.007-012`, `RUN.PROG.142-147` |
 | own.14 | Only what [may cross a task](../spec/21-resources.md#sharing-and-asynchronous-work) crosses it | `EFF.TASK.024-039`, `MEM.BORROW.181`, `MEM.BORROW.190` |
 | own.15 | [`mutex`, `arc` and `rc`](../spec/21-resources.md#counted-owners-and-synchronization) | `MEM.SHARE.001-005`, `MEM.SHARE.011-016`, `MEM.SHARE.018-024` |
 | own.16 | Atomics, raw pointers and layout values | `MEM.ATOMIC`, `MEM.RAW`, `RUN.PTR`, `TYP.LAYOUT` |
@@ -87,7 +87,7 @@ the whole have a track of their own. No tool needs them.
 | eff.6 | Host operations have rows: arguments, streams, files, processes, clock, random numbers and the exit status | `EFF.HOST.001-009`, `EFF.HOST.013-024` |
 | eff.7 | The evaluator runs them on recorded answers | `EFF.HOST.001`, `EFF.HOST.003`, `EFF.HOST.016`, `EFF.HOST.025-031`, `EFF.HOST.040-042`, `EFF.HOST.060-068` |
 | eff.8 | A program declares an operation and handles it: reader, state, writer, exceptions | `EFF.HANDLE`, `EFF.HOST.010` |
-| eff.9 | `let _ := with h;` handles the rest of a sequence | `EFF.HANDLE.021`, `EFF.HANDLE.055-059`, `RUN.PROG.311-312` |
+| eff.9 | `let _ := with h;` handles the rest of a sequence | `EFF.HANDLE.021`, `EFF.HANDLE.055-059`, `RUN.PROG.311-312`, `EFF.FAIL.349-352` |
 | eff.10 | `defer` and a destructor have effects and run on each way out | `RUN.PROG.313-315` |
 | eff.11 | `scope`, `fork`, `join`, `race` and `unsafe` | `EFF.TASK`, `EFF.BATCH.251-289`, `RUN.UNIT.054-084`, `RUN.PROG.041` |
 | eff.12 | Handlers that wait, `lazy`, `retry` and `timeout` | `RUN.PROG.316-317` |

@@ -28,7 +28,8 @@ let main :=
   type is unsupported.
 - An array and a `fin` may be the type of an input, of a result and of a
   binding, and `ref (array t n)` that of an input. A constructor, a [box](holders.md), a
-  tuple and an option may hold an array, but a cell and a function value do not yet.
+  tuple and an option may hold an array. A cell may hold one whose elements
+  own no storage, as in `cell [u8 1, 2, 3]`.
 - A numeral that is checked against `fin n` is a type error from `n` on.
   [A guarded local](guarded_indices.lyr) of type `u32` can supply a `fin n`
   argument when the guard proves it below `n`. The call passes the same word,
@@ -67,6 +68,10 @@ let main :=
   into it. Any other use by value copies its words and the blocks of its arrays, see
   [value_copies.lyr](value_copies.lyr). A sum of the unit with an array lies in a slot.
   Nothing copies that yet, so such a use is unsupported.
+- **Cells.** The cell holds the array's block directly. `cell.get` copies the
+  block before a temporary cell ends. `cell.replace` returns the old block,
+  while `cell.set` drops it. The [array copy](../.x/tests/types/arrays/held.lyr)
+  and [cell operations](../.x/tests/effects/state/reads.lyr) exercise both paths.
 - **Names of a literal.** The words of the elements take names of the generated function
   until the block has them. A literal with six of them or more, the block's included,
   gives them back and keeps one for its handle, so later values can have them. The cost

@@ -8,6 +8,12 @@ the caller's scope, then runs the clause in a frame of its own. As
   a temporary owner of the caller's frame until the call takes it as its
   last argument, so it drops once if the stage fails first. A place runs
   nothing: the call lends or takes it in its turn.
+- A clause called where it is made, as in `(| () -> drop h) ()`, has no
+  local to drop its captures. The call drops its remaining arguments
+  first, then its remaining captures. This also holds when an argument
+  fails before the body runs. A pause keeps the captures until the call
+  finishes or is cancelled. See
+  [MEM.OWN.358–366](../.x/tests/ownership/owners/temporary_calls.lyr).
 - Too few arguments make a partial application. The call does not start,
   and the partial application keeps the function or clause value and the
   values supplied so far. A later call binds those first, then its own
@@ -72,6 +78,7 @@ takes no level of evaluation for its turns, and only the limits on steps and val
 end it. The value of the loop has the type that each of its clauses writes.
 
 The frame stays until the call ends when something in it lasts as long: a resource
-or a future that it owns, an arena, or a place that a pointer reads. The call then
+or a future that it owns, an arena, or a place that a pointer reads. The frame
+also stays for an immediate call that owns captures. The call then
 runs in a frame of its own, one level deeper, and so does every call that is not in
 last position, as `count` in `1 + count (n - 1)`.

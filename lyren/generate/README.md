@@ -95,7 +95,7 @@ output and a verdict. These files follow.
 | | [floats.lyr](floats.lyr) rounds the numerals of an `f32` and an `f64` with [literals.lyr](../interpret/literals.lyr) of the evaluator, which joins after it, and lowers `+`, `-`, `*`, `/`, `fma`, the orders, `ieee.equal` and `bits.equal`. `bits.u64 x` and its siblings give the variables of the number another type. |
 | | [division.lyr](division.lyr) lowers `div`, `mod`, `quot` and `rem` of integers. |
 | | [overflow.lyr](overflow.lyr) lowers `checked.add`, `overflowing.add` and `saturating.add` of integers and the same forms of `sub` and `mul`. |
-| | [cells.lyr](cells.lyr) lowers `cell e`, `cell.set` and the loans of a cell, and writes the helpers they call. |
+| | [cells.lyr](cells.lyr) lowers `cell e`, `cell.get`, `cell.set`, `cell.replace` and the loans of a cell, and writes the helpers they call. |
 | | [host.lyr](host.lyr) calls the [operations of the host](../elaborate/host.md), which [host_words.lyr](../elaborate/host_words.lyr) lists, and finds the `exit` of a `main`. [requests.lyr](requests.lyr) does so for [those of the program](../elaborate/handlers.md#in-native-code) and finds their handlers, [leaving.lyr](leaving.lyr) for one that never comes back, and [settled.lyr](settled.lyr) for what a clause does after the rest. |
 | | [elements.lyr](elements.lyr) says how many bytes an element takes in a block and writes its [load and its store](arrays.md#loads-and-stores), also behind the check of an index of a vector. |
 | | [places.lyr](places.lyr) has the types of places, and [pointers.lyr](pointers.lyr) lowers the members of `ptr` and keeps the locals that they or `x := e;` write. [last_calls.lyr](last_calls.lyr) ends what a function owns before its last call. |
@@ -449,7 +449,8 @@ by a numeral below the width,
 integers of one type or two bools, `cell e`, `cell.set c e`, `cell.replace c e`,
 `mem.replace x e` and `mem.swap x y` of words, also where a call gives the place, of
 arrays, of options and results with owners and of elements of a vector with owners,
-`cell.get c` of one word, `box e`, `box.init e`, the handler `alloc p` for
+`cell.get c` of a word, a record of numbers or an [array](arrays.md#values)
+whose elements own no storage, `box e`, `box.init e`, the handler `alloc p` for
 any provider expression `p`, the handler `attempt`, a scope `with h (e)`
 for any handler expression `h`, `alloc.in p e`, a parenthesized
 expression or a sequence of `let x := e;` and `let _ := e;` bindings and

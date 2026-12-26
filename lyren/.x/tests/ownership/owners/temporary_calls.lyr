@@ -1,0 +1,286 @@
+// MEM.OWN - 28, Functions, and 26, Exit paths. A clause called where it is made
+// owns what it captures until it moves it or the call ends.
+
+// The call ends before the next drop, even on the arm that leaves h alone.
+let skipped_drop := (
+  id := "MEM.OWN.358",
+  source := raw """
+    let handle := new u32
+
+    let marker := new u32
+
+    let main :=
+      | () -> (
+        let h := handle 1;
+        (| (b : bool) -> match b with
+          | true  -> drop h
+          | false -> ()) false;
+        drop (marker 2);
+        u32 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := ("main", "main"),
+    destroys := ("handle", "marker"),
+    native := pass,
+  ),
+)
+
+// The other arm consumes h. Nothing in the clause value may drop it again.
+let taken_drop := (
+  id := "MEM.OWN.359",
+  source := raw """
+    let handle := new u32
+
+    let marker := new u32
+
+    let main :=
+      | () -> (
+        let h := handle 1;
+        (| (b : bool) -> match b with
+          | true  -> drop h
+          | false -> ()) true;
+        drop (marker 2);
+        u32 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := ("main", "main"),
+    destroys := ("handle", "marker"),
+    native := pass,
+  ),
+)
+
+// Making the clause already moved h, whichever arm the call takes.
+let used_after_capture := (
+  id := "MEM.OWN.360",
+  source := raw """
+    let handle := new u32
+
+    let marker := new u32
+
+    let main :=
+      | () -> (
+        let h := handle 1;
+        (| (b : bool) -> match b with
+          | true  -> drop h
+          | false -> ()) false;
+        drop h;
+        u32 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 11, text := "h"),
+    message := "The clause took h even though the call skipped its drop.",
+  ),
+)
+
+// The last argument fails. Release the first argument, then the captures in
+// reverse order of first use. The clause never starts.
+let failed_argument := (
+  id := "MEM.OWN.361",
+  source := raw """
+    let handle := new u32
+
+    let spare := new u32
+
+    let input := new u32
+
+    let risky : () -> u32 / fail u32 :=
+      | () -> fail 7
+
+    let main :=
+      | () -> (
+        let s := spare 2;
+        let h := handle 1;
+        match with attempt (
+          (| (x : input) (n : u32) -> (drop h; drop s; n)) (input 3) (risky ())
+        ) with
+          | ok n  -> n + 100
+          | err n -> n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("main", "main", "main"),
+    destroys := ("input", "spare", "handle"),
+    native := pass,
+  ),
+)
+
+// A pause leaves h with the call until its body consumes it.
+let resumed_drop := (
+  id := "MEM.OWN.362",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let handle := new u32
+
+    let main :=
+      | () -> with scope (
+        let a := fork (future (
+          let h := handle 1;
+          (| () -> (give_turn (); drop h; u32 3)) ()
+        ));
+        a.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := ("main",),
+    destroys := ("handle",),
+    native := pass,
+  ),
+)
+
+// The other child wins while the call is suspended. No body resumes to drop h.
+let cancelled_drop := (
+  id := "MEM.OWN.363",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let handle := new u32
+
+    let main :=
+      | () -> (race (
+        future (
+          let h := handle 1;
+          (| () -> (give_turn (); drop h; u32 3)) ()
+        ),
+        future (u32 7),
+      )).await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("main",),
+    destroys := ("handle",),
+    native := pass,
+  ),
+)
+
+// Even in last position the call has cleanup left when its body returns.
+let last_call := (
+  id := "MEM.OWN.364",
+  source := raw """
+    let handle := new u32
+
+    let main :=
+      | () -> (
+        let h := handle 1;
+        (| (b : bool) -> match b with
+          | true  -> drop h
+          | false -> ()) false
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "()",
+    drops := ("main",),
+    destroys := ("handle",),
+    native := pass,
+  ),
+)
+
+// The call starts but the body fails before it can drop h.
+let failed_body := (
+  id := "MEM.OWN.365",
+  source := raw """
+    let handle := new u32
+
+    let risky : () -> u32 / fail u32 :=
+      | () -> fail 7
+
+    let main :=
+      | () -> (
+        let h := handle 1;
+        match with attempt ((| () -> (let n := risky (); drop h; n)) ()) with
+          | ok n  -> n + 100
+          | err n -> n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("main",),
+    destroys := ("handle",),
+    native := pass,
+  ),
+)
+
+// A read leaves h with its original owner, who can still drop it.
+let borrowed_capture := (
+  id := "MEM.OWN.366",
+  law := "R004",
+  source := raw """
+    let handle := new u32
+
+    let peek :=
+      | (h : ref handle) -> u32 4
+
+    let main :=
+      | () -> (
+        let h := handle 1;
+        let n := (| () -> peek h) ();
+        drop h;
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "4",
+    drops := ("main",),
+    destroys := ("handle",),
+    native := pass,
+  ),
+)

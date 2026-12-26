@@ -48,9 +48,8 @@ let expect_held :=
       | _                                 -> expect g b (sibling_of b head) held
   )
 
-// A cell owns a word, a bool, a string, a sum, a box or a value of a declared type that
-// copies in one word, but no cell alone. A tuple, a record, an option or a result with
-// owners lies in a block, as in a vector.
+// An array already has a block. Keep its handle directly, so a swap can hand it
+// back without unpacking a row. A product with owners lies in a row as in a vector.
 let lower_cell :=
   | (g b : bytes) (argument at : u32) : (u32, u32) -> (
     let (raw, given)  := lower g b argument;
@@ -58,15 +57,15 @@ let lower_cell :=
       | true  -> (0, 0)
       | false -> kept_value g b argument raw given;
     match true with
-      | _ when generation_failed g         -> (0, 0)
-      | _ when opposite (holds_in_cell ty) -> not_lowered g (node_start b argument)
+      | _ when generation_failed g           -> (0, 0)
+      | _ when opposite (holds_in_cell g ty) -> not_lowered g (node_start b argument)
       | _ -> (
         let word := stage_cell g b ty operand at;
-        let kind := match cell_in_block ty with
-          | true  -> 2
-          | false -> match ty = type_string with
-            | true  -> 3
-            | false -> owned_count ty;
+        let kind := match true with
+          | _ when cell_in_block ty -> 2
+          | _ when ty = type_string -> 3
+          | _ when is_array ty      -> 4
+          | _                       -> owned_count ty;
         let cell := fresh_variable g at;
         let _    := note_effect g;
         let _    := note_cells  g;
@@ -223,24 +222,32 @@ let takes_one :=
     | 0 -> false
     | _ -> next_sibling b contents = 0
 
-// A word is its own copy. No value in a slot is copied yet.
+// Copy an array before a temporary cell drops its block. The elements that
+// holds_in_cell admits own nothing, so copying the bytes is enough.
 let copy_contents :=
   | (g b : bytes) (cell held at : u32) : (u32, u32) -> match true with
+    | _ when is_array held  -> copy_array g held (read_cell_word g b cell at) at
     | _ when owned held     -> not_lowered g at
     | _ when is_stored held -> not_lowered g at
     | _ -> (
-      let _     := note_effect g;
-      let _     := note_cell_use g uses_read;
-      let value := fresh_variable g at;
-      let _     := emit_binding g value;
-      let _     := emit_text    g "cell_read m ";
-      let _     := emit_operand g b cell;
-      let _     := emit_byte g 59;
-      let _     := set_region g value (region_of g cell);
+      let value := read_cell_word g b cell at;
       match cell_in_block held with
         | false -> (held, value)
         | true  -> (held, open_crate g held value (region_of g cell) false at)
     )
+
+let read_cell_word :=
+  | (g b : bytes) (cell at : u32) : u32 -> (
+    let _     := note_effect g;
+    let _     := note_cell_use g uses_read;
+    let value := fresh_variable g at;
+    let _     := emit_binding g value;
+    let _     := emit_text    g "cell_read m ";
+    let _     := emit_operand g b cell;
+    let _     := emit_byte g 59;
+    let _     := set_region g value (region_of g cell);
+    value
+  )
 
 // A cell keeps the set of providers that its first contents may reach, and
 // new contents that reach more are unsupported: they might outlive their
@@ -506,11 +513,10 @@ let emit_cell_drop :=
   )
 
 // A program that calls these helpers ends with them, behind each helper that drops a
-// value and may be the only one that calls them. So any other program does not pay for
-// them. A record is two words: its state, 1 while it holds a word, 2 while it holds an
-// owned value and 3 while it holds the block of a value of more words, and the contents,
-// or in a free record the next free one. Word 40 of the machine is the first free record,
-// counted from one, and word 44 counts the records ever used.
+// value and may be the only one that calls them. A record is two words: the state
+// that drop_cell_contents reads and the contents, or in a free record the next
+// free one. Word 40 of the machine is the first free record, counted from one,
+// and word 44 counts the records ever used.
 let emit_cell_helpers :=
   | (g : bytes) : u32 -> match get (g, 127) with
     | 0 -> 0
@@ -567,12 +573,7 @@ let emit_cell_replace :=
     let _ := emit_text g "    let held := word_at m record;\n";
     let _ := emit_text g "    let _ := set_word m (record + 4) contents;\n";
     let _ := emit_text g "    let _ := set_word m record (held * state);\n";
-    let _ := emit_text g "    match held with\n";
-    let _ := emit_text g "      | 0 -> machine_fault m ";
-    let _ := emit_text g "\"use of a cell that is not live\"\n";
-    let _ := emit_text g "      | 1 -> 0\n      | 2 -> slot_drop m old\n";
-    let _ := emit_text g "      | 4 -> text_drop m old\n";
-    emit_text g "      | _ -> end_row m old\n  )\n"
+    emit_text g "    drop_cell_contents m held old\n  )\n"
   )
 
 let emit_cell_uses :=
