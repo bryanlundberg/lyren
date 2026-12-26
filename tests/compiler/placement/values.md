@@ -34,7 +34,7 @@ run prints, then what the [checker](../../../lyren/elaborate/) and the
 | text_lent | Under `: str` the arm `"b"` is checked against str and lends its text. | `value "b"` |
 | text_first | A first arm of str fixes the match's type, so `"b"` lends its text. | `value "b"` |
 | text_mixed | After an arm of string, an arm of str. | unsupported expression at `name` |
-| text_log_str | `log t` of a str input. | rejected type at `t` |
+| text_log_str | `log t` of a str input. | `log hey`, then `value "hey"` |
 | text_input | A string input passed to a str input. | rejected type at `s` |
 | text_applied | `str u32`, which takes an argument that str does not. | unsupported input at `str` |
 | text_table | 256 texts of 64 bytes, each logged once. | 256 logs, then `value 5` |
@@ -476,7 +476,7 @@ run prints, then what the [checker](../../../lyren/elaborate/) and the
 
 The checker rejects unit_word, word_unit and option_word for type,
 option_cover and option_twice for coverage and unknown_call for scope at
-the same offsets, and so are text_log_str and text_input rejected for type. It
+the same offsets, and so is text_input rejected for type. It
 accepts prelude_log and log_call, whose runs log `hi` and `start,note` as
 the programs do, prelude_bool and bool_word, whose runs give `value true`
 and `value 5` as the programs do,
@@ -486,9 +486,8 @@ accepts text_value, text_log, text_lent, text_first, text_table,
 log_escape, log_hole, the four decoded texts and the four programs with
 holes, whose runs give the same values and logs, byte for byte, and
 text_full, text_count and text_bytes, whose runs give their texts, so limit 12 is the
-generator's own. It rejects text_mixed for type at the generator's
-offset: without a written result the first arm's string fixes the
-match's type. text_applied and text_hole_str are unsupported there too,
+generator's own. It accepts text_mixed and text_log_str: the literal of the first
+arm takes the `str` of the second one. text_applied and text_hole_str are unsupported there too,
 at the same offsets. It accepts typed_word, typed_text, typed_match and
 typed_provider, and the runs of the first three give the same values and
 log, and that of typed_provider gives 4. It rejects typed_mismatch and
@@ -610,12 +609,13 @@ whose verdicts are the generator's own. It gives 9 for generic_owned and fails w
 `oom` for generic_failure, as the programs do. The events of both come from the rules of
 [lowering](../../../lyren/generate/lowering.md).
 
-The checker accepts every closure program but seven. It leaves closure_tail and
+The checker accepts every closure program but six. It leaves closure_tail and
 closure_growth unsupported, whose recursion nothing certifies, closure_failure and
 closure_attempt for their handlers and closure_word at the same offset, and it rejects
-closure_input for type at its `3` and closure_literal at its `n`. The evaluator gives
+closure_input for type at its `3`. The evaluator gives
 the same value and logs for the others that pass. It also gives values for
-closure_choice, constructor, unread, provider, inner, swapped and instance,
+closure_choice, constructor, unread, provider, inner, swapped, instance and
+literal,
 whose verdicts are the generator's own.
 
 It accepts tuple_tail, tuple_long and tuple_owner. The evaluator reaches limit 7

@@ -7,7 +7,7 @@ reads in order. The [laws](#signatures-and-laws) say what each function gives.
 $ cat settings.lyr
 let env.std.text
 
-let source := """
+let source : string := """
   # The window
   width = 88
 
@@ -237,7 +237,7 @@ $ cat todo.lyr
 let env.std.text
 let env.std.text.place
 
-let source := """
+let source : string := """
   Read the names.
   Sort them by é, TODO: ask how
   """

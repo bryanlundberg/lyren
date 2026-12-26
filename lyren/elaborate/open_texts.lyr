@@ -1,0 +1,124 @@
+// The type of a text literal that no type is expected of. By chapter 14 it is a str, or
+// a string where one is expected as it is built. What expects a string may come later,
+// as the arm after it, the type that a call gives a parameter or the row of a failure.
+// So it stays open until it meets a text type, and it takes str last, as an open
+// numeral takes its number type, see numerals.lyr.
+//
+// An open type is a str of its own whose first word is one. Its second word is the node
+// of the literal, its third one the open type before it, and the last byte of its kind
+// stays one, so answers.lyr finds it once it has a type. A name fixes it, as the value
+// of a let. So does a use that copies it, since a str copies and a string does not, and
+// the end of the declaration.
+let last_text := 107188
+
+let open_text :=
+  | (b e : bytes) (literal : u32) : u32 -> (
+    let kind := type_str + literal_mark;
+    let made := new_type e kind 1 literal (newest_text e) (node_start b literal);
+    let _    := store_word e last_text made;
+    made
+  )
+
+let literal_mark := 16777216
+
+// The newest open type, or zero. A record that the checker gave back is none.
+let newest_text :=
+  | (e : bytes) : u32 -> open_from e (load_word e last_text) (load_word e 12)
+
+let open_from :=
+  | (e : bytes) (text end : u32) : u32 -> match true with
+    | _ when text = 0 -> 0
+    | _ when is_open_text e text -> match text < end with
+      | true  -> text
+      | false -> open_from e (type_effects e text) end
+    | _ when type_kind e text = type_meta -> open_from e (type_effects e text) end
+    | _                                   -> 0
+
+// Fix the open texts that a type holds, and tell whether it held one.
+let closes_text :=
+  | (e : bytes) (ty : u32) : bool -> closes_from e ty (newest_text e) false
+
+let closes_from :=
+  | (e : bytes) (ty text : u32) (closed : bool) : bool -> match text with
+    | 0 -> closed
+    | _ -> (
+      let older := open_from e (type_effects e text) text;
+      match holds e ty text with
+        | false -> closes_from e ty older closed
+        | true  -> (
+          let _ := closed_text e text;
+          closes_from e ty older true
+        )
+    )
+
+// Fix each open text from the newest one back to the record start.
+let closes_since :=
+  | (e : bytes) (text start : u32) : u32 -> match text < start with
+    | true  -> 0
+    | false -> match text with
+      | 0 -> 0
+      | _ -> (
+        let _ := closed_text e text;
+        closes_since e (newest_text e) start
+      )
+
+let holds_open_text :=
+  | (e : bytes) (ty : u32) : bool -> holds_text_from e ty (newest_text e)
+
+let holds_text_from :=
+  | (e : bytes) (ty text : u32) : bool -> match text with
+    | 0 -> false
+    | _ when holds e ty text -> true
+    | _ -> holds_text_from e ty (open_from e (type_effects e text) text)
+
+// Let an open text stand for a type that it meets, if that is one of a text. Of two open
+// ones the later one stands for the earlier one.
+let meet_text :=
+  | (e : bytes) (open other : u32) : bool -> match true with
+    | _ when opposite (is_text e other) -> false
+    | _ when is_open_text e other -> match open < other with
+      | true  -> joins_text e other open
+      | false -> joins_text e open  other
+    | _                           -> joins_text e open other
+
+let joins_text :=
+  | (e : bytes) (open ty : u32) : bool -> (
+    let _ := fix_text e open ty;
+    opposite (elaborate_failed e)
+  )
+
+let fix_text :=
+  | (e : bytes) (open ty : u32) : u32 -> (
+    let _ := put (e, open, type_meta);
+    let _ := store_word e (open + 4) ty;
+    hand_notes e open ty nowhere
+  )
+
+// Whether an open text is free of loans because it gets the note, see loanless.lyr. A
+// str does not keep to it.
+let owes_free :=
+  | (e : bytes) (t : u32) : bool -> match true with
+    | _ when opposite (is_open_text e t) -> false
+    | _ when has_note e t note_free      -> true
+    | _ when load_word e free_walk = 0   -> false
+    | _ -> (
+      let _ := add_note e t note_free;
+      true
+    )
+
+// The type itself, or str for one that is still open.
+let closed_text :=
+  | (e : bytes) (ty : u32) : u32 -> match is_open_text e ty with
+    | false -> ty
+    | true  -> (
+      let _ := fix_text e ty (later_scalar type_str);
+      later_scalar type_str
+    )
+
+// A payload that differs in its text literals alone takes the type that attempt e
+// expects, as the literal of with (attempt string) (with (attempt u32) (fail "a")).
+let takes_literal :=
+  | (e : bytes) (payload selected : u32) : bool ->
+    match may_meet e open_literals payload selected with
+      | true  -> unify e selected payload
+      | false -> false

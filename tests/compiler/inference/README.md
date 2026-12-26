@@ -170,7 +170,7 @@ a rejection.
 | [unused_generic](cases/unused_generic.lyr) | inference_result | The same binding alone checks: only a use needs an instantiation. |
 | [generic_result](cases/generic_result.lyr) | inference_result | `let f := \| (x : u32) -> none` used at option u32 and option bool: f's result keeps an unknown, so the first use is unsupported `generic`, never a type error at the second. |
 | [generic_failure](cases/generic_failure.lyr) | inference_result | A function that fails with `none`, captured as option u8 and as option u32: its failure keeps an unknown, so the first use is unsupported `effects`, never a type error at the second. |
-| [recursive_failure](cases/recursive_failure.lyr) | inference_result | A recursive call gives `a` the type string, so its failure is a string and no `a`: unsupported `effects`, never accepted under the row `fail a`. |
+| [recursive_failure](cases/recursive_failure.lyr) | inference_result | A recursive call gives `a` the type `str`, so its failure is a `str` and no `a`: an effect error under the row `fail a`. |
 | [effect_bounds](cases/effect_bounds.lyr) | inference_result | One argument lets an effect variable log and a later input names it, so two types fit the partial application: unsupported `effects`, never a rejection. |
 | [effect_payload](cases/effect_payload.lyr) | inference_result | One argument lets an effect variable fail with a string and the next one fails with a u32: unsupported `effects`, never accepted. |
 | [stage_part](cases/stage_part.lyr) | inference_result | A call gives one product, so its part `n : comptime u32` has no argument that is known at build time: the group filter finds an unsupported `binder`. |

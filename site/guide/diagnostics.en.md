@@ -39,7 +39,7 @@ Look further down the same report. N5 points back to opening parentheses on line
 Compare two entries in the [next-dialect transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt). The first comes from [reject/failures.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr).
 
 ```text
-reject/failures.lyr:5:11  error[N30] The body has effects that its type does not name. Write / fail string behind the result type
+reject/failures.lyr:5:11  error[N30] The body has effects that its type does not name. Write / fail str behind the result type
   | let halve : u32 -> u32 :=
   |           ^
 ```

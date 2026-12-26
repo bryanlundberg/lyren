@@ -86,13 +86,16 @@ let raise_arrow :=
     let solved := match payload_of e word with
       | 0 -> loan_doubtful
       | _ -> 0;
-    let raised := raised_by e (call_effects e word);
     let asked  := match named with
       | 0 -> callee
       | _ -> after_inputs e named given;
+    let told   := raised_of_declaration b e head arrow (given + n);
+    let raised := match told = raises_literals with
+      | true  -> raises_none
+      | false -> raised_by e (call_effects e word);
     match raised with
       | raises_none -> 0
-      | raises_some -> raise_unnamed b e call callee n raised
+      | raises_some -> raise_unnamed b e call (callee, n, told) raised
       | raises_type payload -> match written with
         | 0 ->
           raise_given b e call (n, asked) (callee, 0, callee, payload) raised solved
@@ -103,9 +106,9 @@ let raise_arrow :=
 // If the callee is a checked top-level declaration with a bare fail, use what
 // its body actually raised; otherwise keep the call conservative.
 let raise_unnamed :=
-  | (b e : bytes) (call : (u32, u32)) (callee n : u32) (raised : raised_type) : u32 -> (
-    let (head, _) := call;
-    let recorded  := raised_of_declaration b e head;
+  | (b e : bytes) (call : (u32, u32)) (arrow : (u32, u32, u32)) (raised : raised_type)
+    : u32 -> (
+    let (callee, n, recorded) := arrow;
     match recorded with
       | 0 -> raise_given b e call (n, callee) (0, 0, 0, 0) raised 0
       | _ -> match raised_by e (recorded - 1) with
@@ -116,22 +119,48 @@ let raise_unnamed :=
             (raises_type payload) 0
   )
 
+// What the body of a declared function told, if argument n is the last one that its clause
+// takes. A row with a variable raises what the function does that a call gives for it.
 let raised_of_declaration :=
-  | (b e : bytes) (head : u32) : u32 -> (
-    let node := unwrapped b head;
-    match find_local b e node with
-      | 0 -> (
-        let found := find_declaration b e node;
-        match found with
-          | 0 -> 0
-          | _ when declaration_state e (found - 1) = 2 ->
-            load_word e (elaborate_decl_raised + (found - 1) * 4)
-          | _ -> 0
-      )
-      | _ -> 0
+  | (b e : bytes) (head arrow n : u32) : u32 -> (
+    let node  := unwrapped b head;
+    let found := match find_local b e node with
+      | 0 -> find_declaration b e node
+      | _ -> 0;
+    match true with
+      | _ when found = 0 -> 0
+      | _ when opposite (declaration_state e (found - 1) = 2) -> 0
+      | _ when opposite (type_kind e arrow = type_arrow)      -> 0
+      | _ when opposite (takes_inputs_to b (clause_patterns b e (found - 1)) n) -> 0
+      | _ when holds_letter e (type_effects e arrow) -> 0
+      | _ -> load_word e (elaborate_decl_raised + (found - 1) * 4)
   )
 
-// Remember what a top-level declaration with a bare fail actually raised.
+let clause_patterns :=
+  | (b e : bytes) (index : u32) : u32 ->
+    first_child b (declaration_value e index) |> first_child b |> first_child b
+
+// Whether n arguments stand for all of the patterns.
+let takes_inputs_to :=
+  | (b : bytes) (pattern n : u32) : bool -> match pattern with
+    | 0 -> n = 0
+    | _ when braced b pattern -> takes_inputs_to b (next_sibling b pattern) n
+    | _ when n = 0            -> false
+    | _                       -> takes_inputs_to b (next_sibling b pattern) (n - 1)
+
+// What a body told that raises no loan, as fail "low" of a function without a signature.
+let raises_literals := 1
+
+// The word elaborate_decl_now has this too once the body raised what may be a loan.
+let raised_loan := 65536
+
+let note_raised_loan :=
+  | (e : bytes) : u32 -> (
+    let now := load_word e elaborate_decl_now;
+    store_word e elaborate_decl_now (now % raised_loan + raised_loan)
+  )
+
+// Remember what a top-level declaration with a bare fail or no signature raised.
 let start_decl_raised :=
   | (e : bytes) (index : u32) : u32 -> (
     let saved := load_word e elaborate_decl_now;
@@ -142,13 +171,15 @@ let start_decl_raised :=
 
 let record_raised :=
   | (e : bytes) (word : u32) : u32 -> (
-    let decl := load_word e elaborate_decl_now;
+    let now  := load_word e elaborate_decl_now;
+    let decl := now % raised_loan;
+    let slot := elaborate_decl_raised + (decl - 1) * 4;
     let _    := match true with
-      | _ when decl = 0                              -> 0
-      | _ when 0 < capture_floor e                   -> 0
-      | _ when opposite (unnamed e word effect_fail) -> 0
+      | _ when decl = 0            -> 0
+      | _ when 0 < capture_floor e -> 0
+      | _ when now < raised_loan   -> store_word e slot raises_literals
+      | _ when opposite (unnamed e word effect_fail) -> store_word e slot 0
       | _ -> (
-        let slot := elaborate_decl_raised + (decl - 1) * 4;
         let prev := load_word e slot;
         let body := body_effects e;
         let next := match prev with
@@ -396,14 +427,15 @@ let payload_marks :=
     | _ -> payload_marks e (more_payloads e payloads)
       (unite marks (marks_of e (payload_at e payloads) mark_loan) 1)
 
-// The rows from i on are what goes into the payload. The table ends at row start
-// again.
+// The rows from i on are what goes into the payload, or into one of several. The table
+// ends at row start again.
 let raise_rows :=
   | (e : bytes) (raised : raised_type) (i start at : u32) : u32 -> (
     let _ := match raised with
       | raises_none   -> 0
-      | raises_some   -> note_loans e i at
-      | raises_type _ -> raise_value e i at all_loans;
+      | raises_some   ->
+        note_raised_loan e + note_caught e i all_loans + note_loans e i at
+      | raises_type _ -> note_raised_loan e + raise_value e i at all_loans;
     store_word e 52 start
   )
 
@@ -508,11 +540,15 @@ let note_loans :=
 // fail x or x? raises a payload of this type, which a caller may get. The loan of
 // a loan input has no row, so the type tells whether there may be one.
 let count_loans :=
-  | (e : bytes) (payload : u32) : u32 -> match loan_free e payload with
-    | true  -> 0
-    | false -> match load_word e region_tried with
-      | 0 -> store_word e elaborate_raised (load_word e elaborate_raised + 1)
-      | _ -> 0
+  | (e : bytes) (payload : u32) : u32 -> match true with
+    | _ when loan_free e payload     -> 0
+    | _ when only_literals e payload -> 0
+    | _ -> match load_word e region_tried with
+      | 0 -> (
+        let _ := store_word e elaborate_raised (load_word e elaborate_raised + 1);
+        note_raised_loan e
+      )
+      | _ -> note_raised_loan e
 
 // The same for a bare fail that a letter takes, where the function that has the letter
 // lends what the failure may carry, see raises_own. A comparison of types does not know

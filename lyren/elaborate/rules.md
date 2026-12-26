@@ -43,7 +43,7 @@ have the rules for [guards and patterns](guards.md) and for
   zeros, as `2.0`, `1e2` and `1.5e1`. Elsewhere what uses the numeral
   gives it a type, see open numerals. A minus before anything else, as
   `-n`, or a space apart, as `- 1`, is an operation and unsupported. A text
-  literal checked against `str` borrows it. Elsewhere it is a `string`.
+  literal is a `str`, or a `string` where one is [expected](results.md#text-literals).
   Parentheses change neither literal, so `(255)` checks as an octet.
 - **Open numerals.** A numeral that no type is expected of takes the type
   that it meets later, since [chapter 10](../.x/spec/10-elaboration.md#from-source-to-an-explicit-term)

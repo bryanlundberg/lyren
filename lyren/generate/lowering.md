@@ -1,7 +1,6 @@
 # Lowering
 
-How the [generator](README.md) turns a checked unit into an S0 program.
-Its [runtime](runtime.md) holds the machine named here.
+The [generator](README.md) lowers checked units to S0 for this [runtime](runtime.md).
 
 Every generated function takes the machine and returns a status and a
 value. Status 1 means it failed and already dropped what it held.
@@ -335,13 +334,14 @@ value. Status 1 means it failed and already dropped what it held.
   an empty one puts nothing. A hole of another type is unsupported, and
   so is a literal with holes where a `str` is checked, which cannot hold
   new text, as in the checker. `str` and `string` stay
-  two types, as the checker reads them. A literal is a `string`, and
+  two types, as the checker reads them. A literal is a `string` unless the answers of
+  the checker name it, and
   where a `str` is checked, a literal in any parentheses lends its text
   and is a `str`, as `greet "Lyren"` for a `str` input. So does one in the arms of a
   match or at the end of a sequence there. Any other `string` from one of
   these is unsupported, and
   any other `string`, as an input of `string` passed on, is a type error.
-  `log` takes a `string`, so `log t` of a `str` is a type error too.
+  `log` takes either one.
 - **Types.** A function is typed by lowering it without output, a callee
   on its first call, then lowered again with output. Both passes follow
   the same path. A written result type is the function's type, and the

@@ -108,11 +108,30 @@ error. A numeral has no type of its own, so `fail 5` under a row
 of `fail u8` or an expected `result t u8` raises an octet, see
 [open numerals](rules.md). So it does under a row of `fail u8, fail bool`, where the
 octet is the only number. Under a row of two integer types it is
-unsupported. A text literal is a `str` in `fail "text"` if the row, or `attempt str`
-around it, has a `str` and no `string`. Elsewhere it takes `string` at once and is
-unsupported under an expected `result t str`, while any other type of error than the
+unsupported. The literal of `fail "text"` is a `string` if the row or the expected
+error has one and no `str`, and a `str` otherwise. Any other type of error than the
 expected one is a type error.
 [EFF.FAIL](../.x/tests/effects/failure/kept.lyr) shows each rule.
+
+### Text literals
+
+By [chapter 14](../.x/spec/14-data.md#literal-ownership) a literal without a hole is a
+`str`, unless a `string` is expected where it is built. What expects one may stand behind
+the literal: another arm, the argument after it or the row of its failure. So its type
+stays open until it meets a text type, see [open_texts.lyr](open_texts.lyr). It is a
+`str` for good
+
+- once a `let` binds it, so a later use as a `string` is a type error,
+- once a use copies it, since a `string` does not copy,
+- in a function that lacks arguments, which may then be called again,
+- at the end of its declaration.
+
+A literal that a `ref string` input borrows is a `string`. A literal with a hole is always
+one. The callers of a function with a bare `/ fail` or without a signature know if it
+raises literals alone, so what they lend it may be dropped, see
+[payloads.lyr](payloads.lyr). [MEM.TEXT](../.x/tests/ownership/text/fixed.lyr) and
+[EFF.FAIL](../.x/tests/effects/failure/texts.lyr) show these rules. The settling filter
+[tells](answers.lyr) the filters behind the checker which literals became a `str`.
 
 ### Errors with a text
 
@@ -166,7 +185,7 @@ The order of the alternatives follows from the types and from nothing else, so a
 order of the requests or of the row gives the same type, and a type that is expected
 there changes no tag. The types of the prelude come first, in the order of their names,
 which is `array`, `bool`, `bounds`, `box`, `fin`, `int`, `invalid_shift`, `oom`, `option`,
-`out_of_range`, `result`, `string`, `uint`, `vector` and `zero_divisor`. `u8` is `uint 8`,
+`out_of_range`, `result`, `str`, `string`, `uint`, `vector` and `zero_divisor`. `u8` is `uint 8`,
 so `u8`, `u16` and `u32` come in the order of their widths. Declared types follow, in the order of the paths of their modules and then of
 their names, so `env.demo.a.zeta` is before `env.demo.b.alpha`. Paths compare name by
 name. The last module of a unit has no path and is before the others. An import that
@@ -191,7 +210,7 @@ These bodies are unsupported
   its alternatives for those of the error.
 - A function, or a type that holds a loan, a function or a parameter of the declaration
   around the attempt. The error would keep loans whose place in the sum nothing notes.
-- `()`, a floating number or `str` where it decides the order, and two tuples whose
+- `()` or a floating number where it decides the order, and two tuples whose
   labels differ. No chapter gives these a place, see
   [captured_labels](../../tests/soundness/effects/captured_labels.lyr).
 - A name with letters beyond ASCII beside another one of its module, since nothing here
