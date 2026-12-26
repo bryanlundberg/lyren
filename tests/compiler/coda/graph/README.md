@@ -56,6 +56,7 @@ hold.
 | [references](modules/references.json) | [References](../../../../coda/graph/references.md) over an edge, as an input and as a result, to a function that takes one, in tail calls that need one frame, and to functions that write, store and trap |
 | [referred](modules/referred.json) | References in front of each pass, see [below](#passes) |
 | [atomics](modules/atomics.json) | Each [atomic form](../../../../coda/graph/atomics.md) with each width, a lock and a fence |
+| [atomic_each](modules/atomic_each.json) | Each operation of a read-modify-write and a compare-and-swap with each width, one value as every input, and more values around them than registers |
 | [fullest](modules/fullest.json) | The last bytes of the largest memory that the interpreter keeps |
 | [ordered](modules/ordered.json) | Atomic forms and fences in front of each pass, see [below](#passes) |
 | [pointed](modules/pointed.json) | A reference that no list of types names |
@@ -161,11 +162,12 @@ frames. The tables of refusals for `narrow` and the lowerers have a line for a t
 an operation here, too.
 
 Those of [atomics.txt](atomics.txt) run the
-[atomic forms](../../../../coda/graph/atomics.md) and have the same five parts. The numbers
+[atomic forms](../../../../coda/graph/atomics.md) and go the ways of flat.txt. The numbers
 come from a program in Python that keeps the memory as bytes. A run has one thread, so no
 line shows a weak outcome. [atomics.lyr](atomics.lyr) holds each write to the rule for the
 single byte as flat.lyr does, also behind a trap at an address that is no multiple of the
-width. [atomic_cases.txt](atomic_cases.txt) has the form of cases.txt and goes through every
+width. The suite builds a compiler whose compare-and-swap of a byte looks at all 32 bits of its
+input, and the engine has to notice it. [atomic_cases.txt](atomic_cases.txt) has the form of cases.txt and goes through every
 order and every pair of them. The tables of refusals have lines for these forms as well.
 
 The interpreter cannot call an [import](../../../../coda/graph/imports.md). The lines

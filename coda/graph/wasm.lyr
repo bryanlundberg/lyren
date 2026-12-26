@@ -30,6 +30,8 @@ let env.package.graph.host_call
 
 let env.package.graph.real_ops
 
+let env.package.graph.atomic_ops
+
 let env.package.graph.table
 
 // The parts that are still open wait in a list, last in, first out. A part
@@ -440,8 +442,10 @@ let instructions :=
             |> set_locals b value count
             |> instructions b stop last (value + count)
         )
-        | words.atomic      -> text.stop "unsupported instruction"
-        | words.formless    -> at
+        | words.atomic   ->
+          atomic_ops.operation b place value (cells.load4 b (flags + 8)) next
+            |> instructions b stop last (value + words.atomic_given op)
+        | words.formless -> at
     )
 
 let action :=
@@ -515,19 +519,8 @@ let store :=
 // When an extra page holds host scratch bytes behind user memory, check the
 // address against the module's declared byte limit before accessing memory.
 let bounds_check :=
-  | (b : bytes) (addr pad at : u32) : u32 -> (
-    let limit := cells.load4 b (flags + 8);
-    match limit with
-      | 0 -> at
-      | _ ->
-        get_local b addr at
-          |> binary.byte   b 65
-          |> binary.signed b (limit - pad) (binary.sign (limit - pad))
-          |> binary.byte   b 79
-          |> opening       b 4
-          |> binary.byte   b 0
-          |> binary.byte   b 11
-  )
+  | (b : bytes) (addr pad at : u32) : u32 ->
+    binary.must_end_below b addr pad (cells.load4 b (flags + 8)) at
 
 // The same for `count` bytes from the address on. With none of them the address can be the
 // limit itself. The end is a sum of 64 bits, so it cannot wrap.

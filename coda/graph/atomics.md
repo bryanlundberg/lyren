@@ -4,8 +4,9 @@
 
 An atomic form reads or writes a word of the memory in one piece and says how it orders the
 accesses around it. This is the profile [Flat F3](../.x/spec/extensions.md#flat-f3) without
-threads and volatile access. The verifier, the interpreter and the passes know these forms.
-Nothing compiles them yet, and nothing starts a second thread.
+threads and volatile access. The verifier, the interpreter, the passes and the
+[compilers for WebAssembly](#in-webassembly) know these forms. No lowerer for a processor
+compiles them yet, and nothing starts a second thread.
 
 ```json
 {"version":1,"memory":1,"exports":["main"],"functions":[
@@ -98,11 +99,31 @@ whether anybody reads its result or not. None adds one to a path that did not ha
 | `hoist` | Leaves each where it is. What only computes can leave a loop with one |
 | `inline`, `embed` | Write a function with one in the place of its call, in the same order |
 
+## In WebAssembly
+
+`compile` and `compile_wasi` write the instructions of the
+[proposal for threads](https://github.com/WebAssembly/threads), so an engine for such a module
+needs it. Each of them is `seq_cst`, whatever order the form states.
+
+| Form | Instruction |
+| --- | --- |
+| `atomic_load`, `atomic_store` | `atomic.load` and `atomic.store` of the width. A narrow load ends in `_u` |
+| `atomic_rmw` | `atomic.rmw` with the same operation |
+| `atomic_cas` | `atomic.rmw.cmpxchg`. For `i8` and `i16` b loses its upper bits first, since the instruction compares all 32. The second result compares the old word with b again and does not read the memory |
+| `fence` | `atomic.fence` |
+
+The instruction itself traps for an address that is no multiple of the width, and for a word
+that leaves the memory. Behind the memory of `compile_wasi` lies a page for the exchange with
+the host, so there the code compares the address with the end first.
+
+The memory is not `shared`, which these instructions do not need. A host with threads cannot
+share it, and that comes with the forms that start one.
+
 ## The other tools
 
 | Tool | Answer |
 | --- | --- |
-| `compile`, `compile_wasi`, `narrow` and every lowerer for a processor | `unsupported instruction`, also in a function that nothing calls |
+| `narrow` and every lowerer for a processor | `unsupported instruction`, also in a function that nothing calls |
 
 [kinds.lyr](kinds.lyr) gives this answer as it does for [floats](floats.md#the-other-tools).
 
@@ -125,7 +146,7 @@ of the words. The form is `words.atomic`, and a compare-and-swap defines two val
   and the list of the contract does not. They are P8. A loop with `atomic_cas` does the same.
 - **Threads.** No form starts or joins one. With them the interpreter has to stop at a race,
   and at two unordered atomic accesses that share only some of their bytes.
-- **Compilers.** A backend drops the question to `kinds.lyr` and gives `words.atomic` an
+- **Lowerers.** A backend drops the question to `kinds.lyr` and gives `words.atomic` an
   answer. It has to check the address before the access and to keep each order or a stronger
   one. No instruction may be read twice or moved over a form where the order forbids it, and
   that holds for its own rules that join a load with its use as well.

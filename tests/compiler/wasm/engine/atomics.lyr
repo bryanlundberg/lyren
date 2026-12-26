@@ -1,0 +1,140 @@
+// The atomic instructions of the threads proposal on a memory that no other thread has,
+// so each is one step and the orders do not show. They have the prefix 254. The access of
+// a word whose address is no multiple of its width traps, and so does one outside.
+let env.package.compiler.wasm.engine.layout
+let env.package.compiler.wasm.engine.leb
+let env.package.compiler.wasm.engine.memory
+let env.package.compiler.wasm.engine.memory.(inside, outside)
+let env.package.compiler.wasm.engine.stack
+let env.package.compiler.wasm.engine.state
+let env.package.compiler.wasm.engine.state.(invalid, trap, word_at)
+let env.package.compiler.wasm.engine.wide
+
+// The immediates are an alignment, which has to be that of the width, and an offset. A
+// fence has one zero byte. Waiting and waking are refused.
+let {super} immediates :=
+  | (vm : bytes) (at limit : u32) : u32 -> (
+    let op := leb.byte_at vm at limit;
+    match op with
+      | 3 -> match leb.byte_at vm (at + 1) limit with
+        | 0 -> at + 2
+        | _ -> invalid vm
+      | _ when op - 16 < 63 -> (
+        let (power, next) := leb.unsigned vm (at + 1) limit 0 1;
+        let (_, after_offset) := leb.unsigned vm next limit 0 1;
+        match word_at vm layout.pages with
+          | 0 -> invalid vm
+          | _ -> match power - power_of op with
+            | 0 -> after_offset
+            | _ -> invalid vm
+      )
+      | _                   -> invalid vm
+  )
+
+// Loads, stores and each kind of change have seven widths in the same order: a whole i32,
+// a whole i64, one or two bytes as an i32, and one, two or four bytes as an i64.
+let power_of :=
+  | (op : u32) : u32 -> match (op - 16) % 7 with
+    | 0 -> 2
+    | 1 -> 3
+    | 2 -> 0
+    | 3 -> 1
+    | 4 -> 0
+    | 5 -> 1
+    | _ -> 2
+
+// Run the instruction whose number stands here, and return the place behind it.
+let {super} step :=
+  | (vm : bytes) (at : u32) : u32 -> (
+    let op := get (vm, at);
+    match op with
+      | 3 -> at + 2
+      | _ -> (
+        let (_, after_power) := leb.immediate vm (at + 1) 0 1;
+        let (offset, next) := leb.immediate vm after_power 0 1;
+        let _ := match (op - 16) / 7 with
+          | 0 -> access vm op offset 0 0 0 0
+          | 8 -> (
+            let (new, new_high) := stack.pop vm (tag_of op);
+            let (old, old_high) := stack.pop vm (tag_of op);
+            access vm op offset old old_high new new_high
+          )
+          | _ -> (
+            let (value, high) := stack.pop vm (tag_of op);
+            access vm op offset value high 0 0
+          );
+        next
+      )
+  )
+
+let tag_of :=
+  | (op : u32) : u32 -> match (op - 16) % 7 with
+    | 0 -> 127
+    | 2 -> 127
+    | 3 -> 127
+    | _ -> 126
+
+let access :=
+  | (vm : bytes) (op offset value high new new_high : u32) : u32 -> (
+    let width := bytes_of op;
+    match memory.span_at vm (stack.pop32 vm) offset width with
+      | outside   -> trap vm
+      | inside at -> match at % width with
+        | 0 -> act vm op at width value high new new_high
+        | _ -> trap vm
+  )
+
+let bytes_of :=
+  | (op : u32) : u32 -> match power_of op with
+    | 0 -> 1
+    | 1 -> 2
+    | 2 -> 4
+    | _ -> 8
+
+let act :=
+  | (vm : bytes) (op at width value high new new_high : u32) : u32 -> (
+    let (low, top) := word vm at width;
+    let kind := (op - 16) / 7;
+    let _    := match kind with
+      | 0 -> 0
+      | 1 -> set vm at width value high
+      | 8 -> match is_same low top value high with
+        | true  -> set vm at width new new_high
+        | false -> 0
+      | _ -> (
+        let (sum, sum_high) := changed kind low top value high;
+        set vm at width sum sum_high
+      );
+    match kind with
+      | 1 -> 0
+      | _ -> stack.push vm (tag_of op) low top
+  )
+
+let is_same :=
+  | (low top value high : u32) : bool -> match low = value with
+    | true  -> top = high
+    | false -> false
+
+// add, sub, and, or, xor and xchg are the kinds 2 to 7.
+let changed :=
+  | (kind low top value high : u32) : (u32, u32) -> match kind with
+    | 2 -> wide.add64 low top value high
+    | 3 -> wide.subtract64 low top value high
+    | 7 -> (value, high)
+    | _ -> (
+      let op := kind - 4;
+      (wide.bits32 op low value 1 0, wide.bits32 op top high 1 0)
+    )
+
+let word :=
+  | (vm : bytes) (at width : u32) : (u32, u32) -> match width with
+    | 8 -> (memory.load vm at 4, memory.load vm (at + 4) 4)
+    | _ -> (memory.load vm at width, 0)
+
+let set :=
+  | (vm : bytes) (at width low high : u32) : u32 -> match width with
+    | 8 -> (
+      let _ := memory.store vm at low 4;
+      memory.store vm (at + 4) high 4
+    )
+    | _ -> memory.store vm at low width

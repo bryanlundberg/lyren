@@ -8,9 +8,9 @@
 // actions of flat.txt that write to a rule for each byte. The runs of data.txt read start
 // data and go the same ways, and the interpreter also gets the most that it can keep.
 // Those of floats.txt compute with floats and go the same ways as those of flat.txt.
-// So do those of references.txt, which call through references. The compiler refuses the
-// atomic forms and fences of atomics.txt, and atomics.lyr holds their writes to a rule for
-// each byte. The interpreter has no host, so the modules of host.txt run in the engine only.
+// So do those of references.txt, which call through references, and those of atomics.txt
+// with atomic forms and fences, whose writes atomics.lyr holds to a rule for each byte.
+// The interpreter has no host, so the modules of host.txt run in the engine only.
 //
 // The engine has no room for the largest memory. So for a range of an import there, the
 // suite reads the code instead: each one has to compare its end with 2^32.
@@ -51,7 +51,7 @@ let main :=
     let _    := show "the last bytes of the largest memory can be read\n";
     let _    := in_child dir "flat" ruled;
     let _ := show "180 writes changed the right bytes, and a wrong copy was noticed\n";
-    let _    := atomic_runs dir;
+    let _ := atomic_runs dir;
     let wasi := every_line dir (graph_file "wasi.txt") wasi_checked;
     let _    := report wasi " WASI runs got their answers\n";
     let host := every_line dir (graph_file "host.txt") hosted;
@@ -71,8 +71,11 @@ let atomic_runs :=
   | (dir : bytes) : u32 -> (
     let atom := every_line dir (graph_file "atomics.txt") evaluated;
     let _    := report atom " runs with atomic forms got their answers\n";
+    let _    := every_line dir (graph_file "atomics.txt") wrapped;
+    let _    := show "both end the same way as WASI programs\n";
     let _    := in_child dir "atomics" atomic_ruled;
-    show "the rule for 192 atomic writes held, and it caught a wrong check\n"
+    let _ := show "the rule for 192 atomic writes held, and it caught a wrong check\n";
+    show "a compiler with a wrong compare-and-swap was noticed\n"
   )
 
 let task := (
@@ -96,22 +99,25 @@ let task := (
 
 let answer_line :=
   | (dir line : bytes) (use : task) : u32 -> match use with
-    | built        -> build_tools dir
-    | evaluated    -> run_line dir line
-    | sent         -> send_line dir line
-    | wrapped      -> wrap_line dir line
-    | held         -> hold_line dir line
-    | acted        -> act_line dir line
-    | ruled        -> bytes_agree dir
-    | atomic_ruled -> words_agree dir
+    | built     -> build_tools dir
+    | evaluated -> run_line dir line
+    | sent      -> send_line dir line
+    | wrapped   -> wrap_line dir line
+    | held      -> hold_line dir line
+    | acted     -> act_line dir line
+    | ruled     -> bytes_agree dir
+    | atomic_ruled -> (
+      let _ := words_agree dir;
+      control_swap dir
+    )
     | wasi_checked -> compiled_line dir "wasi"    line
-    | hosted       -> compiled_line dir "compile" line
-    | far_ranged   -> largest_ranges dir
-    | controlled   -> control dir
-    | unchecked    -> control_check dir
-    | nan_kept     -> control_nan   dir
-    | tail_kept    -> control_tail  dir
-    | searched     -> scenarios_known 0
+    | hosted     -> compiled_line dir "compile" line
+    | far_ranged -> largest_ranges dir
+    | controlled -> control dir
+    | unchecked  -> control_check dir
+    | nan_kept   -> control_nan   dir
+    | tail_kept  -> control_tail  dir
+    | searched   -> scenarios_known 0
 
 let build_tools :=
   | (dir : bytes) : u32 -> (
@@ -363,6 +369,20 @@ let control_tail :=
     let wrong := compile_wide dir unit "wrong";
     let _     := run dir wrong input (case_file dir) 0;
     must_answer dir "0 counted 300" "limit\n"
+  )
+
+// Let a compare-and-swap of a byte look for all 32 bits of its input.
+let control_swap :=
+  | (dir : bytes) : u32 -> (
+    let input := module_path dir "atomics";
+    let ask   := "0 cas_i8 23 7995640 0";
+    let _     := compiled dir input;
+    let _     := must_answer dir ask "return 248 1 -185339151 16250613\n";
+    let old   := "masked b 255   next";
+    let unit  := write_edited dir "compile.lyr" old "next" "wrong";
+    let wrong := compile_wide dir unit "wrong";
+    let _     := run dir wrong input (case_file dir) 0;
+    must_answer dir ask "return 248 0 -185339151 -117967115\n"
   )
 
 // The lines of pending.txt say what the other scenarios wait for.
