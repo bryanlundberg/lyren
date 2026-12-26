@@ -1,0 +1,271 @@
+// Suite 84 goes from a source in the full dialect to a component that gives the exports of
+// a world, as lyr build --world does. No tool from outside takes part.
+//
+// The tables start with `NAME | WORLD | SOURCE`, files of worlds/ and sources/:
+//
+//   kept.txt      `| LESS`. That second source has only what the world needs, and its
+//                 component has the same bytes, before and after all passes.
+//   offers.txt    No more parts. The world that next_coda writes is offers/SOURCE.wit.
+//   calls.txt     `| REQUEST | ANSWER`. What the engine of the Wasm suite says to a call
+//                 of the module inside of the component, before and after all passes.
+//   rounds.txt    `| CALLER | REQUEST | ANSWER`. The function `round` of callers/CALLER.json
+//                 joins the module and calls it as the host of a component does. The
+//                 interpreter and the engine give the answer, before and after all passes.
+//   refused.txt   `| WORLD EDIT | LINE`. compile_component prints the line.
+//   wrong.txt     `NAME | TOOL | TABLE | LINE | OLD => NEW`. With that mistake in the tool,
+//                 the line of the table fails.
+let main :=
+  | (_ : u32) -> (
+    let _     := select_output 2;
+    let _     := require (argc 0 = 3) "usage: coda-api LOWER0 DIR";
+    let dir   := append_bytes (path_arg 2) "/";
+    let _     := in_child dir "tools" built;
+    let kept  := every_line dir (fixture "kept.txt") shaken;
+    let _     := report kept " components had nothing that their world does not need\n";
+    let texts := every_line dir (fixture "offers.txt") offered;
+    let _     := report texts " sources offered what can cross\n";
+    let calls := every_line dir (fixture "calls.txt") called;
+    let _     := report calls " calls got their answers\n";
+    let turns := every_line dir (fixture "rounds.txt") repeated;
+    let _     := report turns " callers got their texts and gave the memory back\n";
+    let rows  := every_line dir (fixture "refused.txt") refused;
+    let _     := report rows " worlds were refused\n";
+    let fails := every_line dir (fixture "wrong.txt") mistaken;
+    report fails " mistakes in the tools were noticed\n"
+  )
+
+// What a line is for.
+let task := (
+  | built
+  | shaken
+  | offered
+  | called
+  | repeated
+  | refused
+  | mistaken
+)
+
+// The names of next_coda and compile_component in the directory.
+let toolset := new (bytes, bytes)
+
+let answer_line :=
+  | (dir line : bytes) (use : task) : u32 ->
+    line_of_table dir (toolset ("api-emit", "component")) line use
+
+let line_of_table :=
+  | (dir : bytes) (own : toolset) (line : bytes) (use : task) : u32 -> match use with
+    | built    -> build_tools  dir
+    | shaken   -> keep_line    dir own line
+    | offered  -> offer_line   dir own line
+    | called   -> call_line    dir own line
+    | repeated -> round_line   dir own line
+    | refused  -> refuse_line  dir own line
+    | mistaken -> mistake_line dir line
+
+let build_tools :=
+  | (dir : bytes) : u32 -> (
+    let (parse, checkers, _, _) := next_filters dir;
+    let producer := next_filter dir "next-coda.lyr" "coda/coda";
+    let trim     := compile_program dir "lyren/build/native/trim_main.lyr" "api-trim";
+    let _        := trimmed_tool dir trim parse "api-parse";
+    let _        := checker_tools dir trim "api" checkers;
+    let _        := trimmed_tool dir trim producer "api-emit";
+    let _        := build_wide dir "coda/component/component_main.lyr" "component";
+    let _        := build_graph dir "check";
+    let _        := build_graph dir "run";
+    let _        := build_graph dir "compile";
+    let _        := build_wide dir "coda/graph/optimize_main.lyr" "optimize";
+    build_engine dir
+  )
+
+let fixture :=
+  | (leaf : bytes) : bytes -> append_bytes "tests/compiler/coda/api/" leaf
+
+let keep_line :=
+  | (dir : bytes) (own : toolset) (line : bytes) : u32 -> (
+    let _ := keep_way dir own line false;
+    keep_way dir own line true
+  )
+
+let keep_way :=
+  | (dir : bytes) (own : toolset) (line : bytes) (fast : bool) : u32 -> (
+    let world := part line 1;
+    let full  := component_of dir own world (part line 2) fast "full.wasm" |> load;
+    let less  := component_of dir own world (part line 3) fast "less.wasm" |> load;
+    require (same full less) "something stayed that the world does not need"
+  )
+
+// The component of a source for a world, in DIR/LEAF.
+let component_of :=
+  | (dir : bytes) (own : toolset) (world source : bytes) (fast : bool) (leaf : bytes)
+    : bytes -> (
+    let toolset (emit, component) := own;
+    let (offer, module) := lowered dir emit (world_file world) source;
+    let better := match fast with
+      | true  -> through_passes dir module
+      | false -> module;
+    let whole := whole_of dir [offer, world_file world, better];
+    let path  := append_bytes dir leaf;
+    let _     := run dir (append_bytes dir component) whole path 0;
+    path
+  )
+
+let world_file :=
+  | (name : bytes) : bytes ->
+    append_bytes "worlds/" (append_bytes name ".wit") |> fixture
+
+// Lower a source for a world. Return the files with what it offers and the module, which is
+// empty if the world names nothing of that.
+let lowered :=
+  | (dir emit world source : bytes) : (bytes, bytes) -> (
+    let image  := checked_source dir (source_file source);
+    let letter := append_bytes dir "letter";
+    let _      := save letter "W";
+    let marked := append_bytes dir "next-checked";
+    let whole  := whole_of dir [letter, marked, image, world];
+    let path   := append_bytes dir "lowered";
+    let _      := run dir (append_bytes dir emit) whole path 0;
+    let text   := load_within 262144 path;
+    let start  := place_of text "}\n" 0 + 2;
+    let offer  := append_bytes dir "offer.wit";
+    let _      := slice text 0 start |> save offer;
+    let module := append_bytes dir "module.json";
+    let _      := slice text start (size text) |> save module;
+    (offer, module)
+  )
+
+let source_file :=
+  | (name : bytes) : bytes ->
+    append_bytes "sources/" (append_bytes name ".lyr") |> fixture
+
+// The image of a source, beside the one that the checker marked in DIR/next-checked.
+let checked_source :=
+  | (dir source : bytes) : bytes -> (
+    let buffer := alloc 65536;
+    let image  := append_bytes dir "image";
+    let input  := staged_request dir buffer "I" source "";
+    let _      := run dir (append_bytes dir "api-parse") input image 0;
+    let marked := append_bytes dir "next-checked";
+    let asks   := staged_request dir buffer "M" image "";
+    let _      := run dir (append_bytes dir "api-check") asks marked 0;
+    let said   := append_bytes dir "settled";
+    let _      := settle_image dir buffer "api" "C" image said;
+    let _      := require (load said |> same "accepted\n") "the source has a mistake";
+    image
+  )
+
+let offer_line :=
+  | (dir : bytes) (own : toolset) (line : bytes) : u32 -> (
+    let source     := part line 2;
+    let toolset (emit, _) := own;
+    let (offer, _) := lowered dir emit (part line 1 |> world_file) source;
+    let wanted     := append_bytes "offers/" (append_bytes source ".wit") |> fixture;
+    let text       := load offer;
+    append_bytes "it offers\n" text |> require (load wanted |> same text)
+  )
+
+let call_line :=
+  | (dir : bytes) (own : toolset) (line : bytes) : u32 -> (
+    let _ := call_way dir own line false;
+    call_way dir own line true
+  )
+
+let call_way :=
+  | (dir : bytes) (own : toolset) (line : bytes) (fast : bool) : u32 -> (
+    let world := part line 1;
+    let _     := component_of dir own world (part line 2) fast "made.wasm"
+      |> take_module dir;
+    append_bytes (part line 4) "\n" |> must_answer dir (part line 3)
+  )
+
+let round_line :=
+  | (dir : bytes) (own : toolset) (line : bytes) : u32 -> (
+    let toolset (emit, _) := own;
+    let (_, module) := lowered dir emit (part line 1 |> world_file) (part line 2);
+    let caller  := append_bytes "callers/" (append_bytes (part line 3) ".json");
+    let start   := append_bytes "\"functions\":[" (fixture caller |> load);
+    let whole   := edited (load module) "\"functions\":[" start;
+    let path    := append_bytes dir "round.json";
+    let _       := edited whole "\"exports\":[" "\"exports\":[\"round\","
+      |> save path;
+    let request := part line 4;
+    let answer  := append_bytes (part line 5) "\n";
+    let _       := module_answers dir path request answer;
+    module_answers dir (through_passes dir path) request answer
+  )
+
+let module_answers :=
+  | (dir module request answer : bytes) : u32 -> (
+    let _     := observe_file dir (append_bytes dir "check") module 0 "";
+    let input := with_request dir request module;
+    let _     := observe_file dir (append_bytes dir "run") input 0 answer;
+    let _     := compiled dir module;
+    must_answer dir request answer
+  )
+
+let refuse_line :=
+  | (dir : bytes) (own : toolset) (line : bytes) : u32 -> (
+    let toolset (emit, component) := own;
+    let world  := changed_world dir (part line 1) (part line 3);
+    let (offer, module) := lowered dir emit world (part line 2);
+    let whole  := whole_of dir [offer, world, module];
+    let answer := append_bytes (part line 4) "\n";
+    observe_file dir (append_bytes dir component) whole 1 answer
+  )
+
+let changed_world :=
+  | (dir name edit : bytes) : bytes -> match same edit "-" with
+    | true  -> world_file name
+    | false -> (
+      let made := append_bytes dir "world.wit";
+      let (old, new) := sides_of edit;
+      let _ := edited (world_file name |> load) old new |> save made;
+      made
+    )
+
+// The names of a tool in wrong.txt are those of its own directory.
+let mistake_line :=
+  | (dir line : bytes) : u32 -> (
+    let (old, new) := part line 4 |> sides_of;
+    let emits := same (part line 1) "next_coda";
+    let leaf  := match emits with
+      | true  -> "api-emit.lyr"
+      | false -> "component.lyr";
+    let unit := write_edited dir leaf old new "wrong";
+    let _    := compile_wide dir unit "wrong";
+    let own  := match emits with
+      | true  -> toolset ("wrong", "component")
+      | false -> toolset ("api-emit", "wrong");
+    let table := part line 2;
+    let row   := append_bytes table ".txt" |> fixture |> load
+      |> line_named (part line 3);
+    let use := match true with
+      | _ when same table "kept"   -> shaken
+      | _ when same table "offers" -> offered
+      | _ when same table "calls"  -> called
+      | _ when same table "rounds" -> repeated
+      | _                          -> refused;
+    must_fail dir own row use
+  )
+
+let line_named :=
+  | (name text : bytes) : bytes -> (
+    let start := place_of text (append_bytes name " | ") 0;
+    slice text start (find text 10 start)
+  )
+
+// The line writes what it finds wrong, which is no news here.
+let must_fail :=
+  | (dir : bytes) (own : toolset) (line : bytes) (use : task) : u32 -> (
+    let pid := checked (host_fork 0) "line fork";
+    match pid with
+      | 0 -> (
+        let _ := redirect "/dev/null" 2 384;
+        let _ := line_of_table dir own line use;
+        process_exit 0
+      )
+      | _ -> match wait_process pid with
+        | failed _   -> 0
+        | signaled _ -> 0
+        | exited n   -> require (0 < n) "the mistake was not noticed"
+    )

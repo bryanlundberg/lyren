@@ -1,0 +1,612 @@
+// World mode ("W"): a module for a component that gives the program's {pub} functions.
+//
+// A component shares no memory with its caller, so a call at its border has the form of
+// the Canonical ABI, and only types that WIT has can cross. Each {pub} function whose
+// types do is offered. What is left out stays callable inside.
+//
+// The world of the user stands behind the images and names what the module exports, see
+// reach.lyr. In front of the module stands all that the source offers, as a world of WIT
+// with its exact types. A module only has words, so without it nobody could tell a u8 from
+// an i32.
+//
+//   world source {
+//     export greet: func(a: string) -> string;
+//   }
+//
+// A number has the same form on both sides, so such a function is exported as it is. One
+// with a text gets a function around it, since a text is an address here and an address
+// with a length there. Beside those stand `cabi_realloc`, which makes room for the texts
+// of a caller, and for each function `cabi_post_NAME`, which gives back everything that
+// the call allocated. A caller asks for it after it has read the result. Nothing of a call
+// may live longer: a constant makes its value again at each use, so no address of an
+// earlier call is left.
+
+let mode_library := 0
+
+let mode_program := 1
+
+let mode_world   := 2
+
+// How a function stands at the border.
+let world_hidden := 0
+
+let world_plain  := 1
+
+let world_lifted := 2
+
+// What the function that world_way looked at last takes and gives: a number of inputs, the
+// words that they have in the Canonical ABI, the result and each input. A type has the
+// byte of the binary format of components, and 1 stands for no result.
+let world_count_off  := out_world_off + 4
+
+let world_words_off  := out_world_off + 8
+
+let world_result_off := out_world_off + 12
+
+let world_input_base := out_world_off + 16
+
+// The Canonical ABI passes more words than these through memory.
+let world_most_words := 16
+
+// How much of the world of the user counts.
+let world_text_limit := 65536
+
+// Where the functions and the exports start, and how many offered functions the world of
+// the user names. All of them count until that is known, since each one is offered.
+let world_functions_off := world_input_base + 64
+
+let world_exports_off   := world_functions_off + 4
+
+let world_named_off     := world_functions_off + 8
+
+let world_text := 115
+
+let world_unit := 1
+
+let world_asked :=
+  | (o : bytes) : bool -> 0 < load_word o out_world_off
+
+// A world that names no function of the source gets no module, since a module needs an
+// export. compile_component refuses such a world.
+let coda_run_world :=
+  | (b e o f : bytes) (first own_mod : u32) : u32 -> match elaborate_failed e with
+    | true  -> 0
+    | false -> (
+      let _     := out_say o "world source {\n";
+      let _     := world_say_types b e o first own_mod;
+      let _     := out_say o "}\n";
+      let _     := load_word o out_used_off |> store_word o world_functions_off;
+      let text  := alloc world_text_limit;
+      let stop  := reach_read text 0;
+      let named := world_named b e o text stop first own_mod 0;
+      let _     := store_word o world_named_off named;
+      match named with
+        | 0 -> 0
+        | _ -> world_run_module b e o f first own_mod
+    )
+
+// The functions stand in front of the exports, since only they tell what else a caller
+// needs. world_flush puts them in order.
+let world_run_module :=
+  | (b e o f : bytes) (first own_mod : u32) : u32 -> (
+    let _     := out_say o "\"functions\":[";
+    let _     := world_note_roots b e o first own_mod;
+    let _     := reach_write b e o f first 0 0;
+    let _     := coda_end_closures b e o f;
+    let texts := world_lift_all b e o first own_mod false;
+    let _     := match texts with
+      | false -> 0
+      | true  -> world_need_texts o;
+    let _     := coda_emit_all_helpers b e o f;
+    let _     := match texts with
+      | false -> 0
+      | true  -> world_say_texts o;
+    let holds := 0 < load_word o out_mem_off;
+    let _     := match holds with
+      | false -> 0
+      | true  -> world_say_ends b e o f first own_mod;
+    let _ := out_say o "]}\n";
+    let _ := load_word o out_used_off |> store_word o world_exports_off;
+    let _ := out_say o "\"exports\":[";
+    let _ := world_say_exports b e o first own_mod holds 0;
+    let _ := match texts with
+      | false -> 0
+      | true  -> out_say o ",\"cabi_realloc\"";
+    out_say o "],"
+  )
+
+let world_named :=
+  | (b e o text : bytes) (stop from own_mod count : u32) : u32 -> (
+    let node := world_next b e o from own_mod;
+    match node with
+      | 0 -> count
+      | _ -> (
+        let name := coda_bound_name b node;
+        let next := match reach_says b text name 0 stop with
+          | false -> count
+          | true  -> (
+            let _ := put (o, out_root_base + find_declaration b e name - 1, 1);
+            count + 1
+          );
+        world_named b e o text stop (next_sibling b node) own_mod next
+      )
+  )
+
+let world_note_roots :=
+  | (b e o : bytes) (from own_mod : u32) : u32 -> (
+    let node := world_next b e o from own_mod;
+    match node with
+      | 0 -> 0
+      | _ -> (
+        let _ := find_declaration b e (coda_bound_name b node) - 1 |> out_note_name o;
+        world_note_roots b e o (next_sibling b node) own_mod
+      )
+  )
+
+let world_flush :=
+  | (o f : bytes) : u32 -> (
+    let functions := out_text_base + load_word o world_functions_off;
+    let exports   := out_text_base + load_word o world_exports_off;
+    let _         := out_flush o out_text_base functions;
+    match load_word o world_named_off with
+      | 0 -> 0
+      | _ -> (
+        let _ := out_write_head  o f;
+        let _ := out_flush o exports (out_text_base + load_word o out_used_off);
+        out_flush o functions exports
+      )
+  )
+
+// The next function that the program offers and that counts, from a node on, or 0.
+let world_next :=
+  | (b e o : bytes) (node own_mod : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> match world_node_way b e o node own_mod with
+      | 0 -> world_next b e o (next_sibling b node) own_mod
+      | _ -> node
+
+let world_node_way :=
+  | (b e o : bytes) (node own_mod : u32) : u32 -> (
+    let name  := coda_bound_name b node;
+    let index := find_declaration b e name - 1;
+    match true with
+      | _ when opposite (name_module b name = own_mod) -> world_hidden
+      | _ when load_word o world_named_off = 0 -> world_way_of b e o node index
+      | _ when get (o, out_root_base + index) = 1 -> world_way_of b e o node index
+      | _                                      -> world_hidden
+  )
+
+// How a declaration of the program's own module is emitted.
+let world_way_of :=
+  | (b e o : bytes) (node index : u32) : u32 -> match coda_is_public b node with
+    | true  -> world_way b e o index
+    | false -> world_hidden
+
+let world_way :=
+  | (b e o : bytes) (index : u32) : u32 -> (
+    let _     := store_word o world_count_off 0;
+    let _     := store_word o world_words_off 0;
+    let name  := declaration_name  e index;
+    let value := declaration_value e index;
+    let given := match declaration_kind e index with
+      | _ when opposite (world_can_name b name) -> 0
+      | 2 -> match only_clause b value with
+        | 0 -> 0
+        | _ -> only_clause b value
+          |> first_child b
+          |> first_child b
+          |> world_inputs b e o (declaration_type e index)
+      | 3 -> declaration_type e index
+      | _ -> 0;
+    let result := match given with
+      | 0 -> 0
+      | _ -> world_result e (resolve e given);
+    let _ := store_word o world_result_off result;
+    match result with
+      | 0 -> world_hidden
+      | _ when result = world_text -> world_lifted
+      | _ -> match world_has_text o 0 with
+        | true  -> world_lifted
+        | false -> world_plain
+  )
+
+// Note each input and return the type of the result, or 0 if one cannot cross. A failure
+// has no form here yet.
+let world_inputs :=
+  | (b e o : bytes) (ty pattern : u32) : u32 -> (
+    let arrow := resolve e ty;
+    match true with
+      | _ when pattern = 0                           -> arrow
+      | _ when braced b pattern                      -> 0
+      | _ when opposite (type_kind e arrow = type_arrow) -> 0
+      | _ when mask_has (effect_bits (type_effects e arrow)) effect_fail -> 0
+      | _ -> match resolve e (type_first e arrow) |> world_takes e o with
+        | false -> 0
+        | true  ->
+          next_sibling b pattern |> world_inputs b e o (type_second e arrow)
+  )
+
+// The parts of a tuple are inputs of their own.
+let world_takes :=
+  | (e o : bytes) (t : u32) : bool -> match type_kind e t with
+    | 4  -> true
+    | 44 -> match world_add o (resolve e (type_first e t) |> world_type e) with
+      | false -> false
+      | true  -> match type_second e t with
+        | 0 -> true
+        | _ -> type_second e t |> resolve e |> world_takes e o
+    | _  -> world_type e t |> world_add o
+
+let world_add :=
+  | (o : bytes) (type : u32) : bool -> (
+    let n     := load_word o world_count_off;
+    let words := load_word o world_words_off + world_word_count type;
+    match true with
+      | _ when type = 0                 -> false
+      | _ when world_most_words < words -> false
+      | _ -> (
+        let _ := store_word o (world_input_base + 4 * n) type;
+        let _ := store_word o world_words_off words;
+        let _ := store_word o world_count_off (n + 1);
+        true
+      )
+  )
+
+let world_word_count :=
+  | (type : u32) : u32 -> match type = world_text with
+    | true  -> 2
+    | false -> 1
+
+let world_type :=
+  | (e : bytes) (t : u32) : u32 -> match type_kind e t with
+    | 1  -> 127
+    | 3  -> world_text
+    | 18 -> world_text
+    | 38 when type_first e t = 0 -> 118
+    | 39 when type_first e t = 0 -> 117
+    | _  -> match integer_form e t with
+      | 8     -> 125
+      | 16    -> 123
+      | 32    -> 121
+      | 64    -> 119
+      | 65544 -> 126
+      | 65552 -> 124
+      | 65568 -> 122
+      | 65600 -> 120
+      | _     -> 0
+
+let world_result :=
+  | (e : bytes) (t : u32) : u32 -> match type_kind e t with
+    | 4 -> world_unit
+    | _ -> world_type e t
+
+let world_has_text :=
+  | (o : bytes) (k : u32) : bool -> match k < load_word o world_count_off with
+    | false -> false
+    | true  -> match world_input o k = world_text with
+      | true  -> true
+      | false -> world_has_text o (k + 1)
+
+let world_input :=
+  | (o : bytes) (k : u32) : u32 -> load_word o (world_input_base + 4 * k)
+
+// A name of WIT has words with `-` between them, which `_` stands for here, and each one
+// starts with a small letter. `cabi_post_` in front has to leave a name of a module.
+let world_can_name :=
+  | (b : bytes) (name : u32) : bool -> match true with
+    | _ when 86 < node_end b name - node_start b name -> false
+    | _ when world_keeps b name                       -> false
+    | _ -> world_words b (node_start b name) (node_end b name) true
+
+let world_words :=
+  | (b : bytes) (i stop : u32) (first : bool) : bool -> match i < stop with
+    | false -> opposite first
+    | true  -> match source_byte b i with
+      | _ when source_byte b i - 97 < 26 -> world_words b (i + 1) stop false
+      | _ when first -> false
+      | _ when source_byte b i - 48 < 10 -> world_words b (i + 1) stop false
+      | 95 -> world_words b (i + 1) stop true
+      | _  -> false
+
+// Whether a name starts like one of the names that this filter makes.
+let world_keeps :=
+  | (b : bytes) (name : u32) : bool -> match true with
+    | _ when coda_mangled_prefix b name -> true
+    | _ when coda_rt_prefix b name      -> true
+    | _ when coda_cl_prefix b name      -> true
+    | _                                 -> world_keeps_abi b name
+
+let world_keeps_abi :=
+  | (b : bytes) (name : u32) : bool -> (
+    let start := node_start b name;
+    match true with
+      | _ when node_end b name - start < 5                -> false
+      | _ when opposite (source_byte b start = 99)        -> false
+      | _ when opposite (source_byte b (start + 1) = 97)  -> false
+      | _ when opposite (source_byte b (start + 2) = 98)  -> false
+      | _ when opposite (source_byte b (start + 3) = 105) -> false
+      | _ -> source_byte b (start + 4) = 95
+  )
+
+// Write the functions around those with a text. Return whether there is one.
+let world_lift_all :=
+  | (b e o : bytes) (from own_mod : u32) (found : bool) : bool -> (
+    let node := world_next b e o from own_mod;
+    match node with
+      | 0 -> found
+      | _ when world_node_way b e o node own_mod = world_plain ->
+        world_lift_all b e o (next_sibling b node) own_mod found
+      | _ -> (
+        let _ := world_lift b e o node;
+        world_lift_all b e o (next_sibling b node) own_mod true
+      )
+  )
+
+// Values have the numbers in which they appear, first the words of the inputs.
+let world_lift :=
+  | (b e o : bytes) (node : u32) : u32 -> (
+    let words  := load_word o world_words_off;
+    let result := load_word o world_result_off;
+    let _      := out_say o ",{\"name\":\"";
+    let _      := world_name b o node;
+    let _      := out_say o "\",\"results\":[";
+    let _      := world_say_result o result;
+    let _      := out_say o "],\"blocks\":[{\"args\":[";
+    let _      := world_say_words o 0;
+    let _      := out_say o "],\"body\":[";
+    let texts  := world_say_given o 0 0 0;
+    let _      := out_say o "[\"call\",";
+    let _      := find_declaration b e (coda_bound_name b node) - 1
+      |> out_quoted_fn b e o;
+    let _ := world_say_values o 0 0 words;
+    let _ := out_put o 93;
+    let n := words + texts;
+    match true with
+      | _ when result = world_unit -> out_say o "],\"end\":[\"return\"]}]}"
+      | _ when result = world_text -> world_say_answer o n
+      | _ -> (
+        let _ := out_say o "],\"end\":[\"return\",";
+        let _ := out_decimal o n;
+        out_say o "]}]}"
+      )
+  )
+
+let world_name :=
+  | (b o : bytes) (node : u32) : u32 -> (
+    let name := coda_bound_name b node;
+    out_source o b (node_start b name) (node_end b name)
+  )
+
+let world_say_result :=
+  | (o : bytes) (type : u32) : u32 -> match type = world_unit with
+    | true  -> 0
+    | false -> world_say_word o type
+
+let world_say_word :=
+  | (o : bytes) (type : u32) : u32 -> match type with
+    | 120 -> out_say o "\"i64\""
+    | 119 -> out_say o "\"i64\""
+    | 118 -> out_say o "\"f32\""
+    | 117 -> out_say o "\"f64\""
+    | _   -> out_say o "\"i32\""
+
+let world_say_words :=
+  | (o : bytes) (k : u32) : u32 -> match k < load_word o world_count_off with
+    | false -> 0
+    | true  -> (
+      let type := world_input o k;
+      let _    := match k with
+        | 0 -> 0
+        | _ -> out_put o 44;
+      let _ := world_say_word o type;
+      let _ := match type = world_text with
+        | true  -> out_say o ",\"i32\""
+        | false -> 0;
+      world_say_words o (k + 1)
+    )
+
+// Turn each text of the caller into one of the program. Return their number.
+let world_say_given :=
+  | (o : bytes) (k word texts : u32) : u32 -> match k < load_word o world_count_off with
+    | false -> texts
+    | true  -> match world_input o k = world_text with
+      | false -> world_say_given o (k + 1) (word + 1) texts
+      | true  -> (
+        let _ := out_say     o "[\"call\",\"rt_text_given\",";
+        let _ := out_decimal o word;
+        let _ := out_put     o 44;
+        let _ := out_decimal o (word + 1);
+        let _ := out_say     o "],";
+        world_say_given o (k + 1) (word + 2) (texts + 1)
+      )
+
+// What the function itself takes. The texts that the calls gave start at a number.
+let world_say_values :=
+  | (o : bytes) (k word text : u32) : u32 -> match k < load_word o world_count_off with
+    | false -> 0
+    | true  -> (
+      let _ := out_put o 44;
+      match world_input o k = world_text with
+        | true  -> (
+          let _ := out_decimal o text;
+          world_say_values o (k + 1) (word + 2) (text + 1)
+        )
+        | false -> (
+          let _ := out_decimal o word;
+          world_say_values o (k + 1) (word + 1) text
+        )
+    )
+
+// The caller finds a text through the address of two words, where it starts and how long
+// it is. The value n is the text of the program.
+let world_say_answer :=
+  | (o : bytes) (n : u32) : u32 -> (
+    let _ := out_say     o ",[\"call\",\"rt_text_answer\",";
+    let _ := out_decimal o n;
+    let _ := out_say     o "]],\"end\":[\"return\",";
+    let _ := out_decimal o (n + 1);
+    out_say o "]}]}"
+  )
+
+// rt_str_alloc, which makes a text of a length with a word for the length in front.
+let world_need_texts :=
+  | (o : bytes) : u32 -> (
+    let _ := match load_word o out_mem_off with
+      | 0 -> store_word o out_mem_off 1
+      | _ -> 0;
+    let mask := load_word o out_rt_off;
+    store_word o out_rt_off (coda_add_bit mask 512)
+  )
+
+// rt_text_given(at, size) -> text: the room of a caller's text has a word for the length
+// in front, as cabi_realloc made it. A caller asks for no room for the empty text.
+// rt_text_answer(text) -> pair: see world_say_answer.
+// cabi_realloc(old, old_size, align, size) -> at: new room with what the old one had.
+let world_say_texts :=
+  | (o : bytes) : u32 -> (
+    let _ := world_open o "rt_text_given" "\"i32\"";
+    let _ := out_say o "{\"args\":[\"i32\",\"i32\"],\"body\":[],";
+    let _ := out_say o "\"end\":[\"switch\",1,[[0,1]],[2]]},";
+    let _ := out_say o "{\"args\":[],\"body\":[],";
+    let _ := out_say o "\"end\":[\"tail\",\"rt_str_alloc\",1]},";
+    let _ := out_say o "{\"args\":[],\"body\":[[\"const\",\"i32\",4],[\"sub\",0,2],";
+    let _ := out_say o "[\"store32\",3,1]],\"end\":[\"return\",3]}]}";
+    let _ := world_open o "rt_text_answer" "\"i32\"";
+    let _ := out_say o "{\"args\":[\"i32\"],\"body\":[[\"const\",\"i32\",4],";
+    let _ := out_say o "[\"call\",\"rt_str_alloc\",1],[\"add\",0,1],[\"load32\",0],";
+    let _ := out_say o "[\"store32\",2,3],[\"add\",2,1],[\"store32\",5,4]],";
+    let _ := out_say o "\"end\":[\"return\",2]}]}";
+    let _ := world_open o "cabi_realloc" "\"i32\"";
+    let _ := out_say o "{\"args\":[\"i32\",\"i32\",\"i32\",\"i32\"],\"body\":[";
+    let _ := out_say o "[\"call\",\"rt_str_alloc\",3],";
+    let _ := out_say o "[\"const\",\"i32\",4],[\"add\",4,5],";
+    // The smaller size: 3 ^ ((1 ^ 3) & (0 - (1 < 3)))
+    let _ := out_say o "[\"const\",\"i32\",0],[\"lt_u\",1,3],[\"sub\",7,8],";
+    let _ := out_say o "[\"xor\",1,3],[\"and\",9,10],";
+    let _ := out_say o "[\"xor\",3,11],[\"copy\",6,0,12]],";
+    out_say o "\"end\":[\"return\",6]}]}"
+  )
+
+let world_open :=
+  | (o name results : bytes) : u32 -> (
+    let _ := out_say o ",{\"name\":\"";
+    let _ := out_say o name;
+    let _ := out_say o "\",\"results\":[";
+    let _ := out_say o results;
+    out_say o "],\"blocks\":["
+  )
+
+// rt_give_back(): the state of the memory before the call. An array relies on fresh bytes
+// that are 0.
+let world_say_ends :=
+  | (b e o f : bytes) (first own_mod : u32) : u32 -> (
+    let start := load_word f data_used_off;
+    let _     := world_open o "rt_give_back" "";
+    let _     := out_say o "{\"args\":[],\"body\":[";
+    let _     := out_say o "[\"const\",\"i32\",0],[\"load32\",0],";
+    let _     := out_say o "[\"const\",\"i32\",";
+    let _     := out_decimal o start;
+    let _     := out_say o "],[\"sub\",1,2],[\"const\",\"i32\",";
+    let _     := out_decimal o (heap_base + start);
+    let _     := out_say o "],[\"fill\",4,0,3],[\"store32\",0,2]],";
+    let _     := out_say o "\"end\":[\"return\"]}]}";
+    world_say_end b e o first own_mod
+  )
+
+let world_say_end :=
+  | (b e o : bytes) (from own_mod : u32) : u32 -> (
+    let node := world_next b e o from own_mod;
+    match node with
+      | 0 -> 0
+      | _ -> (
+        let _ := out_say o ",{\"name\":\"cabi_post_";
+        let _ := world_name b o node;
+        let _ := out_say o "\",\"results\":[],\"blocks\":[{\"args\":[";
+        let _ := load_word o world_result_off |> world_say_result o;
+        let _ := out_say o "],\"body\":[],\"end\":[\"tail\",\"rt_give_back\"]}]}";
+        world_say_end b e o (next_sibling b node) own_mod
+      )
+  )
+
+let world_say_exports :=
+  | (b e o : bytes) (from own_mod : u32) (holds : bool) (seen : u32) : u32 -> (
+    let node := world_next b e o from own_mod;
+    match node with
+      | 0 -> seen
+      | _ -> (
+        let _ := match seen with
+          | 0 -> out_put o 34
+          | _ -> out_say o ",\"";
+        let _ := world_name b o node;
+        let _ := match holds with
+          | false -> 0
+          | true  -> (
+            let _ := out_say o "\",\"cabi_post_";
+            world_name b o node
+          );
+        let _ := out_put o 34;
+        world_say_exports b e o (next_sibling b node) own_mod holds (seen + 1)
+      )
+  )
+
+let world_say_types :=
+  | (b e o : bytes) (from own_mod : u32) : u32 -> (
+    let node := world_next b e o from own_mod;
+    match node with
+      | 0 -> 0
+      | _ -> (
+        let name   := coda_bound_name b node;
+        let result := load_word o world_result_off;
+        let _      := out_say o "  export ";
+        let _      := world_kebab b o (node_start b name) (node_end b name);
+        let _      := out_say o ": func(";
+        let _      := world_say_inputs o 0;
+        let _      := match result = world_unit with
+          | true  -> out_say o ");\n"
+          | false -> (
+            let _ := out_say o ") -> ";
+            let _ := world_type_name result |> out_say o;
+            out_say o ";\n"
+          );
+        world_say_types b e o (next_sibling b node) own_mod
+      )
+  )
+
+let world_type_name :=
+  | (type : u32) : bytes -> match type with
+    | 127 -> "bool"
+    | 126 -> "s8"
+    | 125 -> "u8"
+    | 124 -> "s16"
+    | 123 -> "u16"
+    | 122 -> "s32"
+    | 121 -> "u32"
+    | 120 -> "s64"
+    | 119 -> "u64"
+    | 118 -> "f32"
+    | 117 -> "f64"
+    | _   -> "string"
+
+let world_kebab :=
+  | (b o : bytes) (i stop : u32) : u32 -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let _ := match source_byte b i with
+        | 95 -> out_put o 45
+        | _  -> source_byte b i |> out_put o;
+      world_kebab b o (i + 1) stop
+    )
+
+// Only the types count, so the inputs are a, b, c and so on.
+let world_say_inputs :=
+  | (o : bytes) (k : u32) : u32 -> match k < load_word o world_count_off with
+    | false -> 0
+    | true  -> (
+      let _ := match k with
+        | 0 -> 0
+        | _ -> out_say o ", ";
+      let _ := out_put o (97 + k);
+      let _ := out_say o ": ";
+      let _ := world_input o k |> world_type_name |> out_say o;
+      world_say_inputs o (k + 1)
+    )

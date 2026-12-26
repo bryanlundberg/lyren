@@ -2,8 +2,9 @@
 // Reads either the marked image from lsp_check (request M) followed by the tree
 // image from lsp_parse (request I) for Library mode, or a leading 'P' byte
 // followed by marked + tree for Program mode (exporting only `main : () -> ()`
-// that prints `value <result>\n`). Prints a valid Wire v1 JSON module on stdout,
-// or one refusal line (`unsupported <reason>@<offset>`) and traps with exit 1.
+// that prints `value <result>\n`), or a leading 'W' byte for World mode, see
+// world.lyr. Prints a valid Wire v1 JSON module on stdout, or one refusal line
+// (`unsupported <reason>@<offset>`) and traps with exit 1.
 
 let main :=
   | (_ : u32) -> (
@@ -14,7 +15,11 @@ let main :=
     let _ := elaborate_reset e;
     let _ := data_reset f;
     let _ := cl_reset f;
-    let (prog, root) := coda_load_input b e;
+    let (mode, root) := coda_load_input b e;
+    let prog    := mode = mode_program;
+    let _       := match mode = mode_world with
+      | true  -> store_word o out_world_off 1
+      | false -> 0;
     let _       := coda_link_names b e 0;
     let first   := first_child b root;
     let own_mod := coda_last_module b first 0;
@@ -22,13 +27,15 @@ let main :=
     let _       := match elaborate_failed e with
       | true  -> 0
       | false -> p2_analyze_module b e o f first prog;
-    let _       := match prog with
-      | true  -> coda_run_program b e o f first own_mod
-      | false -> coda_run_library b e o f first;
+    let _       := match true with
+      | _ when prog          -> coda_run_program b e o f first own_mod
+      | _ when world_asked o -> coda_run_world   b e o f first own_mod
+      | _                    -> coda_run_library b e o f first;
     let _ := match load_word o out_used_off = out_text_limit with
       | true  -> exhausted e limit_steps 0
       | false -> 0;
     match verdict e with
+      | 0 when world_asked o -> world_flush o f
       | 0 -> out_flush_module o f
       | _ -> (
         let _ := coda_print_verdict e;
@@ -115,16 +122,22 @@ let coda_plan_one :=
   | (b e o : bytes) (node name index : u32) (own prog : bool) (at : u32) : u32 -> (
     let kind := declaration_kind e index;
     let ty   := resolve e (declaration_type e index);
+    let way  := match world_asked o with
+      | true  -> world_way_of b e o node index
+      | false -> world_hidden;
     let exp  := match true with
-      | _ when prog         -> false
-      | _ when opposite own -> false
+      | _ when prog          -> false
+      | _ when opposite own  -> false
+      | _ when world_asked o -> way = world_plain
       | _ -> match coda_is_public b node with
         | true  -> true
         | false -> coda_is_main b name;
     let force := match true with
-      | _ when opposite own -> true
-      | _ when prog         -> coda_prog_mangle b name
-      | _                   -> false;
+      | _ when opposite own  -> true
+      | _ when prog          -> coda_prog_mangle b name
+      | _ when way = world_lifted -> true
+      | _ when world_asked o -> world_keeps_abi b name
+      | _                    -> false;
     match kind with
       | 1 when coda_is_sealed_nominal e index ->
         coda_plan_nominal_ctors b e o index ty at

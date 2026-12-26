@@ -1,0 +1,119 @@
+// What the world of a component needs of the program. World mode lowers no other function,
+// so neither a text that only such a function holds nor a form of it that this filter
+// refuses comes into the way.
+//
+// The driver sends the world of the user behind the images. An offered function whose name
+// is a word there is a root. No more is read of WIT here: a comment that has the name
+// costs a function that compile_component drops, and nothing is lost by it.
+//
+// A function is reached once its name is written, see out_quoted_fn, and a closure knows
+// its function before it writes that name.
+
+let reach_read :=
+  | (text : bytes) (i : u32) : u32 -> match i < world_text_limit with
+    | false -> i
+    | true  -> (
+      let c := read 0;
+      match c < 256 with
+        | false -> i
+        | true  -> (
+          let _ := put (text, i, c);
+          reach_read text (i + 1)
+        )
+    )
+
+// Whether the text has a name as a word of its own, with - for each _.
+let reach_says :=
+  | (b text : bytes) (name i stop : u32) : bool -> match i < stop with
+    | false -> false
+    | true  -> (
+      let end := reach_word_end text i stop;
+      match end - i with
+        | 0 -> reach_says b text name (i + 1) stop
+        | _ when reach_same_word b text name i end 0 -> true
+        | _ -> reach_says b text name end stop
+    )
+
+let reach_word_end :=
+  | (text : bytes) (i stop : u32) : u32 -> match i < stop with
+    | false -> i
+    | true  -> match get (text, i) with
+      | 45 -> reach_word_end text (i + 1) stop
+      | _ when get (text, i) - 48 < 10 -> reach_word_end text (i + 1) stop
+      | _ when get (text, i) - 65 < 26 -> reach_word_end text (i + 1) stop
+      | _ when get (text, i) - 97 < 26 -> reach_word_end text (i + 1) stop
+      | _                              -> i
+
+let reach_same_word :=
+  | (b text : bytes) (name i end k : u32) : bool -> match i + k < end with
+    | false -> node_end b name = node_start b name + k
+    | true  -> (
+      let c   := source_byte b (node_start b name + k);
+      let own := match c with
+        | 95 -> 45
+        | _  -> c;
+      match own = get (text, i + k) with
+        | true  -> reach_same_word b text name i end (k + 1)
+        | false -> false
+    )
+
+// Write the functions with a name that stands somewhere already, and the lambdas of these,
+// until no new name appears. Return the number of functions.
+let reach_write :=
+  | (b e o f : bytes) (first closures seen : u32) : u32 -> (
+    let now  := reach_write_named b e o f first seen;
+    let _    := cl_emit_lambdas b e o f closures;
+    let last := load_word f cl_count_off;
+    let _    := reach_note_closures o f closures last;
+    match true with
+      | _ when elaborate_failed e -> now
+      | _ when opposite (now = seen)      -> reach_write b e o f first last now
+      | _ when opposite (closures = last) -> reach_write b e o f first last now
+      | _                                 -> now
+  )
+
+let reach_write_named :=
+  | (b e o f : bytes) (node seen : u32) : u32 -> match node with
+    | 0 -> seen
+    | _ when elaborate_failed e -> seen
+    | _ -> (
+      let name  := coda_bound_name b node;
+      let index := find_declaration b e name - 1;
+      let state := get (o, out_reach_base + index);
+      let next  := match out_decl_mode o index with
+        | 0 -> reach_write_type b e o f index state seen (node_start b name)
+        | _ when state = 1 -> (
+          let _ := put (o, out_reach_base + index, 2);
+          let _ := match seen with
+            | 0 -> 0
+            | _ -> out_put o 44;
+          let _ := coda_lower_decl b e o f index (node_start b name);
+          seen + 1
+        )
+        | _ -> seen;
+      reach_write_named b e o f (next_sibling b node) next
+    )
+
+// The functions of a sealed type have no name of a declaration, so they always come.
+let reach_write_type :=
+  | (b e o f : bytes) (index state seen at : u32) : u32 -> match state with
+    | 2 -> seen
+    | _ -> match coda_is_sealed_nominal e index with
+      | false -> seen
+      | true  -> (
+        let _ := put (o, out_reach_base + index, 2);
+        coda_emit_nominal_ctors b e o f index seen at
+      )
+
+let reach_note_closures :=
+  | (o f : bytes) (i stop : u32) : u32 -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let row    := cl_entry_row i;
+      let source := load_word f (row + 4);
+      let _      := match load_word f row with
+        | 1 -> out_note_name o source
+        | 3 when load_word f (row + 20) = 1 -> out_note_name o source
+        | _ -> 0;
+      reach_note_closures o f (i + 1) stop
+    )
