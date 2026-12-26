@@ -53,7 +53,7 @@ let coda_run_program :=
   | (b e o f : bytes) (first own_mod : u32) : u32 -> match elaborate_failed e with
     | true  -> 0
     | false -> (
-      let (main_idx, res_ty, res_count) :=
+      let (main_idx, res_ty, eff_w) :=
         coda_find_program_entry b e f first own_mod;
       match elaborate_failed e with
         | true  -> 0
@@ -65,15 +65,15 @@ let coda_run_program :=
             | false -> coda_emit_closures b e o f;
           let _ := match elaborate_failed e with
             | true  -> 0
-            | false -> coda_end_program b e o f main_idx res_ty res_count;
+            | false -> coda_end_program b e o f main_idx res_ty eff_w;
           out_say o "]}\n"
         )
     )
 
 let coda_end_program :=
-  | (b e o f : bytes) (main_idx res_ty res_count : u32) : u32 ->
+  | (b e o f : bytes) (main_idx res_ty eff_w : u32) : u32 ->
     match load_word o out_mem_off with
-    | 0 -> coda_emit_program_tail b e o f main_idx res_ty res_count
+    | 0 -> coda_emit_program_tail b e o f main_idx res_ty eff_w
     | _ -> unsupported e missing_memory (load_word o out_mem_off - 1)
 
 let coda_link_names :=
@@ -331,28 +331,18 @@ let coda_lower_function :=
       | _ -> (
         let pats   := first_child b (first_child b clause);
         let astart := load_word f ir_atype_count_off;
-        let (acount, res_ty, eff_word) := coda_flatten_params b e f ty pats 0 at;
-        let err_cnt := eff_setup_fn e f eff_word at;
-        let rstart  := load_word f ir_atype_count_off;
-        let rcount  := match true with
-          | _ when elaborate_failed e -> 0
-          | _ when err_cnt = 0        -> coda_flatten_type e f res_ty at
-          | _ -> (
-            let n0 := ir_push_atype e f coda_i32 at;
-            let n1 := coda_flatten_type e f res_ty at;
-            let n2 := eff_flatten_row e f eff_fn_types_base err_cnt 0 at;
-            n0 + n1 + n2
-          );
+        let (acount, res_ty, eff_w) := coda_flatten_params b e f ty pats 0 at;
+        let rstart := load_word f ir_atype_count_off;
+        let rcount := match elaborate_failed e with
+          | true  -> 0
+          | false -> eff_setup_fn b e f res_ty eff_w at;
         match true with
           | _ when elaborate_failed e -> 0
           | _ when 128 < acount       -> exhausted e limit_bindings at
           | _ when 128 < rcount       -> exhausted e limit_bindings at
           | _ -> (
-            let _ := store_word f ir_fres_start_off rstart;
-            let _ := store_word f ir_fres_count_off rcount;
-            let _ := match err_cnt with
-              | 0 -> 0
-              | _ -> eff_push_fn e f res_ty at;
+            let _      := store_word f ir_fres_start_off rstart;
+            let _      := store_word f ir_fres_count_off rcount;
             let blk    := ir_new_block e f astart acount at;
             let _      := ir_enter_block f blk;
             let vstart := ir_vlist_start f;
@@ -387,18 +377,18 @@ let coda_flatten_params :=
         (0, 0, 0)
       )
       | _ -> (
-        let n        := coda_flatten_type e f (type_first e arrow) at;
-        let eff_word := type_effects e arrow;
-        let has_fail := coda_effect_has_fail e f eff_word at;
-        let next     := type_second e arrow;
-        let later    := next_sibling b pat;
+        let n      := coda_flatten_type e f (type_first e arrow) at;
+        let eff_w  := type_effects e arrow;
+        let next   := type_second e arrow;
+        let later  := next_sibling b pat;
         match later with
-          | 0 -> (count + n, next, eff_word)
-          | _ when has_fail -> (
-            let _ := unsupported e missing_effect_set at;
-            (0, 0, 0)
-          )
-          | _               -> coda_flatten_params b e f next later (count + n) at
+          | 0 -> (count + n, next, eff_w)
+          | _ -> match eff_word_has_fail e f eff_w at with
+            | true  -> (
+              let _ := unsupported e missing_effect_set at;
+              (0, 0, 0)
+            )
+            | false -> coda_flatten_params b e f next later (count + n) at
       )
   )
 

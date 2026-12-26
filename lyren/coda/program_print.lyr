@@ -1,8 +1,12 @@
-// Program mode ("P") value printing: checks printable result types, computes
-// required decimal/bool runtime helpers, and lowers value-formatting IR into
-// the CFG/SSA builder `f` for scalars, tuples, labeled products, `new t`,
-// records, record families, `option`, `result`, and non-recursive copy sums.
-// Formatting matches `lyren/interpret/observe.lyr` byte-for-byte.
+// Program mode ("P") value printing: checks printable result/failure types,
+// computes required decimal/bool runtime helpers, and lowers value-formatting
+// IR into the CFG/SSA builder `f` for scalars, tuples, labeled products,
+// `new t`, records, record families, `option`, `result`, `(a | b)`, copy sums,
+// and prelude failures (`oom`, `zero_divisor`, `bounds`, `invalid_shift`,
+// `out_of_range`). Formatting matches `lyren/interpret/observe.lyr` byte-for-byte.
+//
+// `to_err = false` writes to stdout via Wire v1 `write` / `rt_*`.
+// `to_err = true`  writes to stderr via `rt_err_byte` / `rt_err_*` (`send` 2).
 
 // Whether Program mode can format values of type `ty`.
 let coda_can_print :=
@@ -34,6 +38,7 @@ let coda_can_print_in :=
     | 43 -> coda_can_print_sum   e t at
     | 44 -> coda_can_print_tuple e t at
     | 45 -> true
+    | 65 -> true
     | _  -> coda_is_int e t
 
 let coda_can_print_nominal :=
@@ -86,168 +91,200 @@ let coda_add_bit :=
     | _ -> mask
 
 // Emit IR in the current block of `f` to print a value of type `ty` whose
-// flattened SSA words start at `word`. When `parens` is true (payload position
-// of `some`, `ok`, `err`, or a payload sum constructor), applied forms (`some`,
-// `ok`, `err`, payload sum constructors, `new t`, records) are wrapped in `(...)`
-// matching `print_payload` in `lyren/interpret/observe.lyr`. Returns next word.
+// flattened SSA words live in `f`'s vlist starting at `word`. When `parens` is
+// true (payload position of `some`, `ok`, `err`, or a payload sum constructor),
+// applied forms are wrapped in `(...)` matching `print_payload` in `observe.lyr`.
+// Returns the next vlist index.
 let coda_emit_print_val :=
-  | (b e f : bytes) (ty word : u32) (parens : bool) (at : u32) : u32 -> (
+  | (b e f : bytes) (ty word : u32) (parens to_err : bool) (at : u32) : u32 -> (
     let t := resolve e ty;
-    match elaborate_failed e with
-      | true  -> word
-      | false -> match type_kind e t with
+    match true with
+      | _ when elaborate_failed e -> word
+      | _ when coda_only_on_stdout e t to_err -> unsupported e missing_entry at
+      | _ -> match type_kind e t with
         | 1  -> (
-          let _ := emit_rt_call e f 1 word at;
+          let id := match to_err with
+            | true  -> 22
+            | false -> 1;
+          let _ := emit_rt_call e f id (ir_vlist_at f word) at;
           word + 1
         )
         | 3  -> (
-          let _ := emit_rt_call e f 7 word at;
+          let _ := emit_rt_call e f 7 (ir_vlist_at f word) at;
           word + 1
         )
         | 4  -> (
-          let _ := coda_print_write_text e f "()" 0 at;
+          let _ := coda_print_write_text e f to_err "()" 0 at;
           word
         )
-        | 6  -> coda_emit_print_nominal b e f t word parens at
-        | 7  -> coda_emit_print_option  b e f t word parens at
+        | 6  -> coda_emit_print_nominal b e f t word parens to_err at
+        | 7  -> coda_emit_print_option  b e f t word parens to_err at
         | 18 -> (
-          let _ := emit_rt_call e f 7 word at;
+          let _ := emit_rt_call e f 7 (ir_vlist_at f word) at;
           word + 1
         )
-        | 33 -> coda_emit_print_result b e f t word parens at
+        | 33 -> coda_emit_print_result b e f t word parens to_err at
         | 38 -> (
-          let _ := emit_rt_call e f 17 word at;
+          let _ := emit_rt_call e f 17 (ir_vlist_at f word) at;
           word + 1
         )
         | 39 -> (
-          let _ := emit_rt_call e f 18 word at;
+          let _ := emit_rt_call e f 18 (ir_vlist_at f word) at;
           word + 1
         )
-        | 43 -> coda_emit_print_sum    b e f t word parens at
+        | 43 -> coda_emit_print_sum    b e f t word parens to_err at
         | 44 -> (
-          let _  := coda_write_byte e f 40 at;
-          let w1 := coda_emit_print_parts b e f t word true at;
-          let _  := coda_write_byte e f 41 at;
+          let _  := coda_print_byte e f to_err 40 at;
+          let w1 := coda_emit_print_parts b e f t word true to_err at;
+          let _  := coda_print_byte e f to_err 41 at;
           w1
         )
         | 45 -> word
+        | 65 -> (
+          let _ := coda_print_write_text e f to_err
+            (coda_failure_name (type_first e t)) 0 at;
+          word
+        )
         | _  -> (
-          let _ := emit_rt_call e f (coda_int_rt_id e t) word at;
+          let _ := emit_rt_call e f (coda_int_rt_id e t to_err)
+            (ir_vlist_at f word) at;
           word + 1
         )
   )
 
+let coda_failure_name :=
+  | (which : u32) : bytes -> match which with
+    | 1 -> "oom"
+    | 2 -> "zero_divisor"
+    | 3 -> "bounds"
+    | 4 -> "invalid_shift"
+    | _ -> "out_of_range"
+
+// Text and floats have a helper for stdout only.
+let coda_only_on_stdout :=
+  | (e : bytes) (t : u32) (to_err : bool) : bool -> match to_err with
+    | false -> false
+    | true  -> match type_kind e t with
+      | 3  -> true
+      | 18 -> true
+      | 38 -> true
+      | 39 -> true
+      | _  -> false
+
 let coda_emit_print_parts :=
-  | (b e f : bytes) (t word : u32) (first : bool) (at : u32) : u32 -> (
+  | (b e f : bytes) (t word : u32) (first to_err : bool) (at : u32) : u32 -> (
     let label := component_label e t;
     let _     := match label with
       | 0 -> 0
       | _ -> (
-        let _ := coda_print_write_node b e f label at;
-        coda_print_write_text e f " := " 0 at
+        let _ := coda_print_write_node b e f to_err label at;
+        coda_print_write_text e f to_err " := " 0 at
       );
-    let w1   := coda_emit_print_val b e f (type_first e t) word false at;
+    let w1   := coda_emit_print_val b e f (type_first e t) word false to_err at;
     let rest := type_second e t;
     match rest with
       | 0 -> match first with
         | true  -> (
-          let _ := coda_write_byte e f 44 at;
+          let _ := coda_print_byte e f to_err 44 at;
           w1
         )
         | false -> w1
       | _ -> (
-        let _ := coda_print_write_text e f ", " 0 at;
-        coda_emit_print_parts b e f rest w1 false at
+        let _ := coda_print_write_text e f to_err ", " 0 at;
+        coda_emit_print_parts b e f rest w1 false to_err at
       )
   )
 
 let coda_emit_print_nominal :=
-  | (b e f : bytes) (t word : u32) (parens : bool) (at : u32) : u32 -> (
-    let _      := coda_print_open_paren e f parens at;
-    let _      := coda_print_write_node b e f (declaration_name e (type_first e t)) at;
-    let _      := coda_write_byte e f 32 at;
+  | (b e f : bytes) (t word : u32) (parens to_err : bool) (at : u32) : u32 -> (
+    let _      := coda_print_open_paren e f parens to_err at;
+    let _      := coda_print_write_node b e f to_err
+      (declaration_name e (type_first e t)) at;
+    let _      := coda_print_byte e f to_err 32 at;
     let fields := fields_of e t;
     let w1     := match fields with
-      | 0 -> coda_emit_print_val b e f (type_second e t) word false at
-      | _ -> coda_emit_print_record b e f fields word at;
-    let _ := coda_print_close_paren e f parens at;
+      | 0 -> coda_emit_print_val b e f (type_second e t) word false to_err at
+      | _ -> coda_emit_print_record b e f fields word to_err at;
+    let _ := coda_print_close_paren e f parens to_err at;
     w1
   )
 
 let coda_emit_print_option :=
-  | (b e f : bytes) (t word : u32) (parens : bool) (at : u32) : u32 -> (
+  | (b e f : bytes) (t word : u32) (parens to_err : bool) (at : u32) : u32 -> (
     let none_blk := ir_new_block e f 0 0 at;
     let some_blk := ir_new_block e f 0 0 at;
     let join_blk := ir_new_block e f 0 0 at;
     let cstart   := ir_case_start f;
     let _        := ir_push_case e f 0 none_blk 0 0 at;
-    let _        := ir_end_switch f word cstart 1 some_blk 0 0;
+    let _        := ir_end_switch f (ir_vlist_at f word) cstart 1 some_blk 0 0;
     let _        := ir_enter_block f none_blk;
-    let _        := coda_print_write_text e f "none" 0 at;
+    let _        := coda_print_write_text e f to_err "none" 0 at;
     let _        := ir_end_jump f join_blk 0 0;
     let _        := ir_enter_block f some_blk;
-    let _        := coda_print_open_paren e f parens at;
-    let _        := coda_print_write_text e f "some " 0 at;
-    let w1       := coda_emit_print_val b e f (type_first e t) (word + 1) true at;
-    let _        := coda_print_close_paren e f parens at;
+    let _        := coda_print_open_paren e f parens to_err at;
+    let _        := coda_print_write_text e f to_err "some " 0 at;
+    let w1       := coda_emit_print_val b e f (type_first e t) (word + 1)
+      true to_err at;
+    let _        := coda_print_close_paren e f parens to_err at;
     let _        := ir_end_jump f join_blk 0 0;
     let _        := ir_enter_block f join_blk;
     w1
   )
 
 let coda_emit_print_result :=
-  | (b e f : bytes) (t word : u32) (parens : bool) (at : u32) : u32 -> (
-    let _        := coda_print_open_paren e f parens at;
+  | (b e f : bytes) (t word : u32) (parens to_err : bool) (at : u32) : u32 -> (
+    let _        := coda_print_open_paren e f parens to_err at;
     let either   := is_either e t;
     let fst_ty   := type_first  e t;
     let snd_ty   := type_second e t;
     let fst_blk  := ir_new_block e f 0 0 at;
     let snd_blk  := ir_new_block e f 0 0 at;
     let join_blk := ir_new_block e f 0 0 at;
+    let tag      := ir_vlist_at f word;
     let cstart   := ir_case_start f;
     let _        := match either with
       | true  -> (
         let _ := ir_push_case e f 0 fst_blk 0 0 at;
-        ir_end_switch f word cstart 1 snd_blk 0 0
+        ir_end_switch f tag cstart 1 snd_blk 0 0
       )
       | false -> (
         let _ := ir_push_case e f 0 snd_blk 0 0 at;
-        ir_end_switch f word cstart 1 fst_blk 0 0
+        ir_end_switch f tag cstart 1 fst_blk 0 0
       );
     let _ := ir_enter_block f fst_blk;
     let _ := match either with
-      | true  -> coda_print_write_text e f "inl " 0 at
-      | false -> coda_print_write_text e f "ok "  0 at;
-    let snd_w := coda_emit_print_val b e f fst_ty (word + 1) true at;
+      | true  -> coda_print_write_text e f to_err "inl " 0 at
+      | false -> coda_print_write_text e f to_err "ok "  0 at;
+    let snd_w := coda_emit_print_val b e f fst_ty (word + 1) true to_err at;
     let _     := ir_end_jump f join_blk 0 0;
     let _     := ir_enter_block f snd_blk;
     let _     := match either with
-      | true  -> coda_print_write_text e f "inr " 0 at
-      | false -> coda_print_write_text e f "err " 0 at;
-    let end_w := coda_emit_print_val b e f snd_ty snd_w true at;
+      | true  -> coda_print_write_text e f to_err "inr " 0 at
+      | false -> coda_print_write_text e f to_err "err " 0 at;
+    let end_w := coda_emit_print_val b e f snd_ty snd_w true to_err at;
     let _     := ir_end_jump f join_blk 0 0;
     let _     := ir_enter_block f join_blk;
-    let _     := coda_print_close_paren e f parens at;
+    let _     := coda_print_close_paren e f parens to_err at;
     end_w
   )
 
 let coda_emit_print_sum :=
-  | (b e f : bytes) (t word : u32) (parens : bool) (at : u32) : u32 -> (
+  | (b e f : bytes) (t word : u32) (parens to_err : bool) (at : u32) : u32 -> (
     let index := type_second e t;
     match family_record e index with
       | true  -> (
-        let _  := coda_print_open_paren e f parens at;
-        let _  := coda_print_write_node b e f (declaration_name e index) at;
-        let _  := coda_write_byte e f 32 at;
-        let w1 := coda_emit_print_record b e f (fields_of e t) word at;
-        let _  := coda_print_close_paren e f parens at;
+        let _  := coda_print_open_paren e f parens to_err at;
+        let _  := coda_print_write_node b e f to_err (declaration_name e index) at;
+        let _  := coda_print_byte e f to_err 32 at;
+        let w1 := coda_emit_print_record b e f (fields_of e t) word to_err at;
+        let _  := coda_print_close_paren e f parens to_err at;
         w1
       )
-      | false -> coda_emit_print_inline_sum b e f t index word parens at
+      | false -> coda_emit_print_inline_sum b e f t index word parens to_err at
   )
 
 let coda_emit_print_inline_sum :=
-  | (b e f : bytes) (t index word : u32) (parens : bool) (at : u32) : u32 -> (
+  | (b e f : bytes) (t index word : u32) (parens to_err : bool) (at : u32) : u32 -> (
     let first := first_constructor e index;
     match first with
       | 0 -> (
@@ -255,12 +292,13 @@ let coda_emit_print_inline_sum :=
         word + 1
       )
       | _ -> match later_constructor e index first with
-        | 0 -> coda_emit_print_ctor b e f t first (word + 1) parens at
-        | _ -> coda_emit_print_sum_switch b e f t index first word parens at
+        | 0 -> coda_emit_print_ctor b e f t first (word + 1) parens to_err at
+        | _ -> coda_emit_print_sum_switch b e f t index first word parens to_err at
   )
 
 let coda_emit_print_sum_switch :=
-  | (b e f : bytes) (t index first word : u32) (parens : bool) (at : u32) : u32 -> (
+  | (b e f : bytes) (t index first word : u32) (parens to_err : bool) (at : u32)
+    : u32 -> (
     let base     := load_word f ir_scratch_top_off;
     let join_blk := ir_new_block e f 0 0 at;
     let count    := coda_sum_alloc_blocks e f index first base 0 at;
@@ -271,9 +309,10 @@ let coda_emit_print_sum_switch :=
         let cstart := ir_case_start f;
         let _      := coda_sum_push_cases e f base 0 (count - 1) at;
         let def    := load_word f (ir_scratch_base + (base + count - 1) * 4);
-        let _      := ir_end_switch f word cstart (count - 1) def 0 0;
+        let _      := ir_end_switch f (ir_vlist_at f word) cstart
+          (count - 1) def 0 0;
         let end_w  := coda_sum_emit_arms b e f t index first base 0 (word + 1)
-          join_blk parens at;
+          join_blk parens to_err at;
         let _ := store_word f ir_scratch_top_off base;
         let _ := ir_enter_block f join_blk;
         end_w
@@ -301,97 +340,111 @@ let coda_sum_push_cases :=
     )
 
 let coda_sum_emit_arms :=
-  | (b e f : bytes) (t index ctor base i cur join : u32) (parens : bool)
+  | (b e f : bytes) (t index ctor base i cur join : u32) (parens to_err : bool)
     (at : u32) : u32 -> match ctor with
     | 0 -> cur
     | _ when elaborate_failed e -> cur
     | _ -> (
       let blk  := load_word f (ir_scratch_base + (base + i) * 4);
       let _    := ir_enter_block f blk;
-      let next := coda_emit_print_ctor b e f t ctor cur parens at;
+      let next := coda_emit_print_ctor b e f t ctor cur parens to_err at;
       let _    := ir_end_jump f join 0 0;
       coda_sum_emit_arms b e f t index (later_constructor e index ctor)
-        base (i + 1) next join parens at
+        base (i + 1) next join parens to_err at
     )
 
 let coda_emit_print_ctor :=
-  | (b e f : bytes) (t ctor word : u32) (parens : bool) (at : u32) : u32 -> (
+  | (b e f : bytes) (t ctor word : u32) (parens to_err : bool) (at : u32) : u32 -> (
     let payload := coda_ctor_payload e ctor t at;
     match payload with
       | 0 -> (
-        let _ := coda_print_write_node b e f (declaration_name e ctor) at;
+        let _ := coda_print_write_node b e f to_err (declaration_name e ctor) at;
         word
       )
       | _ -> (
-        let _  := coda_print_open_paren e f parens at;
-        let _  := coda_print_write_node b e f (declaration_name e ctor) at;
-        let _  := coda_write_byte e f 32 at;
-        let w1 := coda_emit_print_val b e f payload word true at;
-        let _  := coda_print_close_paren e f parens at;
+        let _  := coda_print_open_paren e f parens to_err at;
+        let _  := coda_print_write_node b e f to_err (declaration_name e ctor) at;
+        let _  := coda_print_byte e f to_err 32 at;
+        let w1 := coda_emit_print_val b e f payload word true to_err at;
+        let _  := coda_print_close_paren e f parens to_err at;
         w1
       )
   )
 
 let coda_emit_print_record :=
-  | (b e f : bytes) (fields word at : u32) : u32 -> (
-    let _  := coda_write_byte e f 40 at;
-    let w1 := coda_emit_print_fields b e f fields word at;
-    let _  := coda_write_byte e f 41 at;
+  | (b e f : bytes) (fields word : u32) (to_err : bool) (at : u32) : u32 -> (
+    let _  := coda_print_byte e f to_err 40 at;
+    let w1 := coda_emit_print_fields b e f fields word to_err at;
+    let _  := coda_print_byte e f to_err 41 at;
     w1
   )
 
 let coda_emit_print_fields :=
-  | (b e f : bytes) (field word at : u32) : u32 -> match field with
-    | 0 -> word
-    | _ -> (
-      let _    := coda_print_write_node b e f (field_name b (field_element e field)) at;
-      let _    := coda_write_byte e f 32 at;
-      let w1   := coda_emit_print_val b e f (field_type e field) word false at;
-      let next := next_field e field;
-      let _    := match next with
-        | 0 -> 0
-        | _ -> coda_print_write_text e f ", " 0 at;
-      coda_emit_print_fields b e f next w1 at
-    )
+  | (b e f : bytes) (field word : u32) (to_err : bool) (at : u32) : u32 ->
+    match field with
+      | 0 -> word
+      | _ -> (
+        let _    := coda_print_write_node b e f to_err
+          (field_name b (field_element e field)) at;
+        let _    := coda_print_byte e f to_err 32 at;
+        let w1   := coda_emit_print_val b e f (field_type e field) word
+          false to_err at;
+        let next := next_field e field;
+        let _    := match next with
+          | 0 -> 0
+          | _ -> coda_print_write_text e f to_err ", " 0 at;
+        coda_emit_print_fields b e f next w1 to_err at
+      )
 
 let coda_print_open_paren :=
-  | (e f : bytes) (parens : bool) (at : u32) : u32 -> match parens with
-    | true  -> coda_write_byte e f 40 at
+  | (e f : bytes) (parens to_err : bool) (at : u32) : u32 -> match parens with
+    | true  -> coda_print_byte e f to_err 40 at
     | false -> 0
 
 let coda_print_close_paren :=
-  | (e f : bytes) (parens : bool) (at : u32) : u32 -> match parens with
-    | true  -> coda_write_byte e f 41 at
+  | (e f : bytes) (parens to_err : bool) (at : u32) : u32 -> match parens with
+    | true  -> coda_print_byte e f to_err 41 at
     | false -> 0
 
 let coda_print_write_node :=
-  | (b e f : bytes) (node at : u32) : u32 ->
-    coda_print_write_source b e f (node_start b node) (node_end b node) at
+  | (b e f : bytes) (to_err : bool) (node at : u32) : u32 ->
+    coda_print_write_source b e f to_err (node_start b node) (node_end b node) at
 
 let coda_print_write_source :=
-  | (b e f : bytes) (i stop at : u32) : u32 -> match i < stop with
+  | (b e f : bytes) (to_err : bool) (i stop at : u32) : u32 -> match i < stop with
     | false -> 0
     | true  -> (
-      let _ := coda_write_byte e f (source_byte b i) at;
-      coda_print_write_source b e f (i + 1) stop at
+      let _ := coda_print_byte e f to_err (source_byte b i) at;
+      coda_print_write_source b e f to_err (i + 1) stop at
     )
 
 let coda_print_write_text :=
-  | (e f text : bytes) (i at : u32) : u32 -> match size text - i with
-    | 0 -> 0
-    | _ -> (
-      let _ := coda_write_byte e f (get (text, i)) at;
-      coda_print_write_text e f text (i + 1) at
-    )
+  | (e f : bytes) (to_err : bool) (text : bytes) (i at : u32) : u32 ->
+    match size text - i with
+      | 0 -> 0
+      | _ -> (
+        let _ := coda_print_byte e f to_err (get (text, i)) at;
+        coda_print_write_text e f to_err text (i + 1) at
+      )
+
+let coda_print_byte :=
+  | (e f : bytes) (to_err : bool) (c at : u32) : u32 -> match to_err with
+    | false -> coda_write_byte e f c at
+    | true  -> emit_rt_call e f 20 (emit_const32 e f c at) at
 
 let coda_int_rt_id :=
-  | (e : bytes) (t : u32) : u32 -> match coda_is_wide e t with
-    | false -> match coda_int_signed e t with
-      | false -> 2
-      | true  -> 3
-    | true  -> match coda_int_signed e t with
-      | false -> 4
-      | true  -> 5
+  | (e : bytes) (t : u32) (to_err : bool) : u32 -> (
+    let base := match coda_is_wide e t with
+      | false -> match coda_int_signed e t with
+        | false -> 2
+        | true  -> 3
+      | true  -> match coda_int_signed e t with
+        | false -> 4
+        | true  -> 5;
+    match to_err with
+      | true  -> base + 21
+      | false -> base
+  )
 
 let emit_rt_call :=
   | (e f : bytes) (rt_id vid at : u32) : u32 -> (
@@ -428,4 +481,11 @@ let ir_rt_name :=
     | 16 -> "rt_str_bool"
     | 17 -> "rt_f32"
     | 18 -> "rt_f64"
-    | _  -> "rt_exit"
+    | 19 -> "rt_exit"
+    | 20 -> "rt_err_byte"
+    | 21 -> "rt_err_flush"
+    | 22 -> "rt_err_bool"
+    | 23 -> "rt_err_u32"
+    | 24 -> "rt_err_i32"
+    | 25 -> "rt_err_u64"
+    | _  -> "rt_err_i64"

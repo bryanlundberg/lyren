@@ -1,0 +1,165 @@
+=== fail_prelude
+// Catchable prelude failures: zero_divisor, invalid_shift, bounds, out_of_range,
+// and oom, caught via `with attempt`, `with (attempt E)`, and discarded attempt.
+let {pub} div_safe : u32 -> u32 -> u32 / fail zero_divisor :=
+  | a b -> div a b
+
+let {pub} shift_safe : u32 -> u32 -> u32 / fail invalid_shift :=
+  | x n -> x << n
+
+let {pub} at_safe : u32 -> u32 / fail bounds :=
+  | i -> (
+    let xs : array u32 3 := [10, 20, 30];
+    xs[i]
+  )
+
+let {pub} narrow_u8 : u32 -> u8 / fail out_of_range :=
+  | x -> u8 x
+
+let {pub} narrow_i8 : i32 -> i8 / fail out_of_range :=
+  | x -> i8 x
+
+let {pub} to_u32 : i32 -> u32 / fail out_of_range :=
+  | x -> u32 x
+
+let {pub} raise_oom : bool -> u32 / fail oom :=
+  | true  -> fail (oom ())
+  | false -> 13
+
+let {pub} discard_div : u32 -> u32 :=
+  | n -> (
+    with attempt (div 10 n);
+    1
+  )
+
+let {pub} main : () -> u32 :=
+  | () -> (
+    let d1 := match with attempt (div_safe 42 6) with
+      | ok n  -> n
+      | err _ -> 0;
+    let d2 := match with (attempt zero_divisor) (div_safe 42 0) with
+      | ok _  -> 0
+      | err _ -> 10;
+    let s1 := match with attempt (shift_safe 1 5) with
+      | ok n  -> n
+      | err _ -> 0;
+    let s2 := match with (attempt invalid_shift) (shift_safe 1 32) with
+      | ok _  -> 0
+      | err _ -> 20;
+    let b1 := match with attempt (at_safe 1) with
+      | ok n  -> n
+      | err _ -> 0;
+    let b2 := match with attempt (at_safe 5) with
+      | ok _  -> 0
+      | err _ -> 30;
+    let r1 := match with attempt (narrow_u8 200) with
+      | ok n  -> u32 n
+      | err _ -> 0;
+    let r2 := match with attempt (narrow_u8 300) with
+      | ok _  -> 0
+      | err _ -> 40;
+    let r3 := match with attempt (narrow_i8 (-128)) with
+      | ok _  -> 5
+      | err _ -> 0;
+    let r4 := match with attempt (narrow_i8 128) with
+      | ok _  -> 0
+      | err _ -> 50;
+    let r5 := match with attempt (to_u32 (-1)) with
+      | ok _  -> 0
+      | err _ -> 60;
+    let o1 := match with attempt (raise_oom false) with
+      | ok n  -> n
+      | err _ -> 0;
+    let o2 := match with attempt (raise_oom true) with
+      | ok _  -> 0
+      | err _ -> 70;
+    let dd := discard_div 0 + discard_div 2;
+    d1 + d2 + s1 + s2 + b1 + b2 + r1 + r2 + r3 + r4 + r5 + o1 + o2 + dd
+  )
+
+=== fail_multi
+// Multi-failure rows in canonical order, right-nested anonymous sums from
+// `with attempt`, selective `with (attempt E)` in multi-failure rows, and
+// tail calls translating narrower failure rows into wider rows.
+let {pub} div_only : u32 -> u32 / fail zero_divisor :=
+  | n -> div 100 n
+
+let {pub} shift_only : u32 -> u32 / fail invalid_shift :=
+  | k -> u32 1 << k
+
+let {pub} two_prelude : u32 -> u32 / fail zero_divisor, fail invalid_shift :=
+  | 0 -> div_only 0
+  | 1 -> shift_only 32
+  | n -> div_only n
+
+let {pub} two_rev : u32 -> u32 / fail invalid_shift, fail zero_divisor :=
+  | n -> two_prelude n
+
+let {pub} at_only : u32 -> u32 / fail bounds :=
+  | i -> (
+    let xs : array u32 2 := [5, 6];
+    xs[i]
+  )
+
+let {pub} three_prelude : u32 -> u32 / fail zero_divisor, fail bounds, fail invalid_shift :=
+  | 0 -> at_only 9
+  | 1 -> shift_only 32
+  | 2 -> div_only 0
+  | n -> n + 1
+
+let {pub} mixed_widths : u32 -> u32 / fail u32, fail i64, fail bool :=
+  | 0 -> fail true
+  | 1 -> fail (i64 (-5000000000))
+  | 2 -> fail (u32 77)
+  | n -> n * 2
+
+let {pub} filter_bool : u32 -> result u32 bool / fail u32, fail i64 :=
+  | k -> with (attempt bool) (mixed_widths k)
+
+let {pub} scoped_multi : u32 -> result u32 (invalid_shift | zero_divisor) :=
+  | k -> (
+    let _ := with attempt;
+    two_rev k
+  )
+
+let {pub} main : () -> u32 :=
+  | () -> (
+    let a := match with attempt (two_prelude 0) with
+      | ok _        -> 0
+      | err (inl _) -> 1
+      | err (inr _) -> 2;
+    let b := match with attempt (two_rev 1) with
+      | ok _        -> 0
+      | err (inl _) -> 10
+      | err (inr _) -> 20;
+    let c := match scoped_multi 2 with
+      | ok n  -> n
+      | err _ -> 0;
+    let t0 := match with attempt (three_prelude 0) with
+      | err (inl _)       -> 100
+      | _                 -> 0;
+    let t1 := match with attempt (three_prelude 1) with
+      | err (inr (inl _)) -> 200
+      | _                 -> 0;
+    let t2 := match with attempt (three_prelude 2) with
+      | err (inr (inr _)) -> 300
+      | _                 -> 0;
+    let m0 := match with attempt (mixed_widths 0) with
+      | err (inl true) -> 1000
+      | _              -> 0;
+    let m1 := match with attempt (mixed_widths 1) with
+      | err (inr (inl v)) -> (match decide_bool (v = -5000000000) with
+        | true  -> u32 2000
+        | false -> 0)
+      | _ -> 0;
+    let m2 := match with attempt (mixed_widths 2) with
+      | err (inr (inr n)) -> n
+      | _                 -> 0;
+    let fb := match with attempt (filter_bool 0) with
+      | ok (err true) -> 4000
+      | _             -> 0;
+    let fu := match with attempt (filter_bool 2) with
+      | err (inr n) -> n
+      | _           -> 0;
+    a + b + c + t0 + t1 + t2 + m0 + m1 + m2 + fb + fu
+  )

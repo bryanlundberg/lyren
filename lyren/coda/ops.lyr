@@ -140,7 +140,7 @@ let lower_const_shift_count :=
       | _           -> emit_const32 e f low at
   )
 
-// Emit the mandatory range guard `lt_u count width` -> `switch` -> trap block,
+// Emit the mandatory range guard `lt_u count width` -> `switch` -> failure/trap,
 // then adjust the shift count to match the left operand's Coda word size.
 let lower_dynamic_shift_count :=
   | (b e f : bytes) (right width : u32) (target_wide : bool) (at : u32) : u32 -> (
@@ -151,11 +151,13 @@ let lower_dynamic_shift_count :=
       | true  -> emit_const64 e f width 0 at
       | false -> emit_const32 e f width at;
     let in_range := emit_binary e f op_lt_u vc w_val at;
-    let trap_blk := ir_make_trap_block e f at;
+    let fail_blk := ir_new_block e f 0 0 at;
     let ok_blk   := ir_new_block e f 0 0 at;
     let cstart   := ir_case_start f;
-    let _        := ir_push_case e f 0 trap_blk 0 0 at;
+    let _        := ir_push_case e f 0 fail_blk 0 0 at;
     let _        := ir_end_switch f in_range cstart 1 ok_blk 0 0;
+    let _        := ir_enter_block f fail_blk;
+    let _        := eff_raise_or_trap e f (fixed_failure failure_invalid_shift) at;
     let _        := ir_enter_block f ok_blk;
     match target_wide with
       | true  -> match cnt_wide with
@@ -274,6 +276,13 @@ let lower_division :=
             let second := lower_scalar b e f right at;
             (first, second)
           );
+        let _ := match eff_has_handler e f (fixed_failure failure_zero_divisor) with
+          | false -> 0
+          | true  -> (
+            let zero := emit_zero e f (coda_is_wide e ty) at;
+            let nz   := emit_binary e f op_ne vy zero at;
+            eff_guard_failure e f nz (fixed_failure failure_zero_divisor) at
+          );
         let res := match coda_int_signed e ty with
           | false -> match divides % 2 with
             | 1 -> emit_binary e f op_div_u vx vy at
@@ -326,7 +335,8 @@ let emit_zero :=
     | false -> emit_const32 e f 0 at
 
 // Explicit integer conversion (e.g. u8 250, u32 x, i64 y, u8 z).
-// The checker has verified that the source value fits in the target type.
+// When the source type does not statically fit in the target and a `fail
+// out_of_range` handler is active, checks the range and raises `out_of_range`.
 let lower_convert :=
   | (b e f : bytes) (dst_ty argument at : u32) : (u32, u32) -> (
     let whole := unwrapped b argument;
@@ -348,6 +358,7 @@ let lower_convert :=
           | _ when coda_is_float e src_ty -> lower_float_to_int b e f dst_ty argument at
           | _ when coda_is_int   e src_ty -> (
             let v   := lower_scalar b e f argument at;
+            let _   := lower_convert_check e f v src_ty dst_ty at;
             let res := lower_convert_width e f v src_ty dst_ty at;
             ir_vlist_one e f res at
           )
@@ -357,6 +368,89 @@ let lower_convert :=
           )
       )
   )
+
+let lower_convert_check :=
+  | (e f : bytes) (v src_ty dst_ty at : u32) : u32 -> match true with
+    | _ when coda_int_fits_static e src_ty dst_ty -> 0
+    | _ when opposite (eff_has_handler e f (fixed_failure failure_out_of_range)) -> 0
+    | _ -> (
+      let ok := emit_convert_in_range e f v src_ty dst_ty at;
+      eff_guard_failure e f ok (fixed_failure failure_out_of_range) at
+    )
+
+let coda_int_fits_static :=
+  | (e : bytes) (src_ty dst_ty : u32) : bool -> (
+    let sw := coda_int_width  e src_ty;
+    let ss := coda_int_signed e src_ty;
+    let dw := coda_int_width  e dst_ty;
+    let ds := coda_int_signed e dst_ty;
+    match ss with
+      | false -> match ds with
+        | false -> sw < dw + 1
+        | true  -> sw < dw
+      | true  -> match ds with
+        | false -> false
+        | true  -> sw < dw + 1
+  )
+
+let emit_convert_in_range :=
+  | (e f : bytes) (v src_ty dst_ty at : u32) : u32 -> (
+    let ss        := coda_int_signed e src_ty;
+    let ds        := coda_int_signed e dst_ty;
+    let dw        := coda_int_width  e dst_ty;
+    let src_wide  := coda_is_wide e src_ty;
+    let dst_wide  := coda_is_wide e dst_ty;
+    let work_wide := match src_wide with
+      | true  -> true
+      | false -> dst_wide;
+    let val := match work_wide with
+      | false -> v
+      | true  -> match src_wide with
+        | true  -> v
+        | false -> match ss with
+          | true  -> emit_unary e f op_extend_s v at
+          | false -> emit_unary e f op_extend_u v at;
+    let wbits := match work_wide with
+      | true  -> 64
+      | false -> 32;
+    match ds with
+      | false -> match dw < wbits with
+        | false -> emit_bool_not e f
+          (emit_binary e f op_lt_s val (emit_zero e f work_wide at) at) at
+        | true  -> (
+          let hi := emit_u_limit e f dw work_wide at;
+          emit_bool_not e f (emit_binary e f op_lt_u hi val at) at
+        )
+      | true  -> match ss with
+        | false -> (
+          let hi := emit_u_limit e f (dw - 1) work_wide at;
+          emit_bool_not e f (emit_binary e f op_lt_u hi val at) at
+        )
+        | true  -> (
+          let lo   := emit_s_min_val e f dw work_wide at;
+          let span := emit_u_limit   e f dw work_wide at;
+          let diff := emit_binary e f op_sub val lo at;
+          emit_bool_not e f (emit_binary e f op_lt_u span diff at) at
+        )
+  )
+
+// Emit unsigned `(2^bits - 1)` in 32-bit or 64-bit Coda word (`1 <= bits < wbits`).
+let emit_u_limit :=
+  | (e f : bytes) (bits : u32) (wide : bool) (at : u32) : u32 -> match wide with
+    | false -> emit_const32 e f (coda_pow2 bits - 1) at
+    | true  -> match true with
+      | _ when bits < 32 -> emit_const64 e f (coda_pow2 bits - 1) 0 at
+      | _ when bits = 32 -> emit_const64 e f 4294967295 0 at
+      | _ -> emit_const64 e f 4294967295 (coda_pow2 (bits - 32) - 1) at
+
+// Emit signed `-2^(dw - 1)` in 32-bit or 64-bit Coda word (`dw < wbits`).
+let emit_s_min_val :=
+  | (e f : bytes) (dw : u32) (wide : bool) (at : u32) : u32 -> match wide with
+    | false -> emit_const32 e f (0 - coda_pow2 (dw - 1)) at
+    | true  -> match true with
+      | _ when dw < 32 -> emit_const64 e f (0 - coda_pow2 (dw - 1)) 4294967295 at
+      | _ when dw = 32 -> emit_const64 e f 2147483648 4294967295 at
+      | _ -> emit_const64 e f 0 (0 - coda_pow2 (dw - 33)) at
 
 let lower_convert_width :=
   | (e f : bytes) (v src_ty dst_ty at : u32) : u32 -> (

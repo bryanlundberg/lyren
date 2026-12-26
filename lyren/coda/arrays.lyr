@@ -148,7 +148,7 @@ let lower_slice_bounds :=
         let f32    := coda_check_bound e f fv fty raw_l at;
         let t32    := coda_check_bound e f tv tty raw_l at;
         let ord_ok := emit_bool_not e f (emit_binary e f op_lt_u t32 f32 at) at;
-        let _      := emit_check e f ord_ok at;
+        let _      := eff_guard_failure e f ord_ok (fixed_failure failure_bounds) at;
         let stride := heap_type_bytes e f elem at;
         let nptr   := coda_elem_addr e f raw_p f32 stride at;
         let nlen   := emit_binary e f op_sub t32 f32 at;
@@ -189,9 +189,10 @@ let lower_elem_assign_at :=
         let stride := heap_type_bytes e f elem at;
         let addr   := coda_elem_addr e f base idx32 stride at;
         let (vs, _) := lower_expr b e f rhs false;
-        match elaborate_failed e with
-          | true  -> (0, 0)
-          | false -> (
+        match true with
+          | _ when elaborate_failed e            -> (0, 0)
+          | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+          | _ -> (
             let _ := heap_store_value e f elem addr 0 vs at;
             (0, 0)
           )
@@ -259,7 +260,7 @@ let lower_slice_at :=
       | true  -> (0, 0)
       | false -> (
         let in_b   := emit_binary e f op_lt_u idx_v len_v at;
-        let _      := emit_check e f in_b at;
+        let _      := eff_guard_failure e f in_b (fixed_failure failure_bounds) at;
         let stride := heap_type_bytes e f elem at;
         let addr   := coda_elem_addr e f ptr idx_v stride at;
         heap_load_value e f elem addr 0 at
@@ -384,14 +385,14 @@ let lower_index_value :=
       )
   )
 
-// Bounds check `0 <= idx_v < len_v` (trap via check on failure) and return u32 idx.
+// Bounds check `0 <= idx_v < len_v` (raises bounds when handled, else check).
 let coda_check_index :=
   | (e f : bytes) (idx_v idx_ty len_v at : u32) : u32 ->
     match coda_is_wide e idx_ty with
       | true  -> (
         let len64 := emit_unary e f op_extend_u len_v at;
         let ok    := emit_binary e f op_lt_u idx_v len64 at;
-        let _     := emit_check e f ok at;
+        let _     := eff_guard_failure e f ok (fixed_failure failure_bounds) at;
         emit_unary e f op_wrap idx_v at
       )
       | false -> (
@@ -402,18 +403,19 @@ let coda_check_index :=
             let neg := emit_binary e f op_lt_s idx_v (emit_const32 e f 0 at) at;
             emit_binary e f op_and (emit_bool_not e f neg at) below at
           );
-        let _ := emit_check e f ok at;
+        let _ := eff_guard_failure e f ok (fixed_failure failure_bounds) at;
         idx_v
       )
 
-// Bounds check `0 <= val <= max_len` (trap via check on failure) and return u32.
+// Bounds check `0 <= val <= max_len` (raises bounds when handled, else check).
 let coda_check_bound :=
   | (e f : bytes) (val ty max_len at : u32) : u32 ->
     match coda_is_wide e ty with
       | true  -> (
         let max64 := emit_unary e f op_extend_u max_len at;
         let over  := emit_binary e f op_lt_u max64 val at;
-        let _     := emit_check e f (emit_bool_not e f over at) at;
+        let _     := eff_guard_failure e f (emit_bool_not e f over at)
+          (fixed_failure failure_bounds) at;
         emit_unary e f op_wrap val at
       )
       | false -> (
@@ -425,7 +427,7 @@ let coda_check_bound :=
             let neg := emit_binary e f op_lt_s val (emit_const32 e f 0 at) at;
             emit_binary e f op_and (emit_bool_not e f neg at) leq at
           );
-        let _ := emit_check e f ok at;
+        let _ := eff_guard_failure e f ok (fixed_failure failure_bounds) at;
         val
       )
 

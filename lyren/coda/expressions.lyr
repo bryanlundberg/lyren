@@ -94,7 +94,7 @@ let lower_name :=
           | false -> finish_tail e f (ir_lookup_node f binder) tail
       | means_declared index -> match declaration_kind e index with
         | 2 -> finish_tail e f (lower_decl_value b e f index at) tail
-        | 3 -> lower_direct_call e f index 0 0 (coda_node_type b e node) 0 tail at
+        | 3 -> lower_direct_call b e f index 0 0 (coda_node_type b e node) 0 tail at
         | 7 -> finish_tail e f (lower_nullary_ctor b e f node index at) tail
         | _ -> (
           let _ := unsupported e missing_expression at;
@@ -332,6 +332,10 @@ let lower_prelude_call :=
         tail
       | _ when code = 99   -> finish_tail e f (lower_either_ctor b e f ty arg false at)
         tail
+      | _ when code - word_oom < 5 -> (
+        let _ := lower_expr b e f arg false;
+        finish_tail e f (0, 0) tail
+      )
       | _ when coda_is_scalar_word code ->
         finish_tail e f (lower_convert b e f ty arg at) tail
       | _ when code = 0 -> match integer_scalar b head with
@@ -380,8 +384,8 @@ let lower_declared_call :=
           | _ when arity = 0     -> (unsupported e missing_clause_set at, 0)
           | _ when arg_n = arity -> (
             let (as_, ac)  := lower_call_args b e f node arg dty at;
-            let callee_eff := coda_call_fail_word b e arg dty;
-            lower_direct_call e f index as_ ac ty callee_eff tail at
+            let callee_eff := coda_call_effects b e arg dty at;
+            lower_direct_call b e f index as_ ac ty callee_eff tail at
           )
           | _ -> lower_declared_fn_call b e f node index dty arity arg arg_n ty tail at
       )
@@ -459,9 +463,9 @@ let lower_arg :=
   )
 
 let lower_direct_call :=
-  | (e f : bytes) (index args_s args_c ty callee_eff : u32) (tail : bool)
+  | (b e f : bytes) (index args_s args_c ty callee_eff : u32) (tail : bool)
     (at : u32) : (u32, u32) ->
-    eff_call_direct e f index args_s args_c ty callee_eff tail at
+    eff_call_direct b e f index args_s args_c ty callee_eff tail at
 
 // Finish a tail expression that produced a value slice (not already ended by
 // a tail call, match, or fail).
@@ -472,8 +476,8 @@ let finish_tail :=
     | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
     | _ -> (
       let (vs, vc) := res;
-      let _ := match eff_fn_count f with
-        | 0 -> ir_end_return f vs vc
-        | _ -> eff_wrap_return e f vs vc 0;
+      let _ := match eff_fn_has_fail f with
+        | false -> ir_end_return f vs vc
+        | true  -> eff_wrap_return e f vs vc 0;
       (0, 0)
     )

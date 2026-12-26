@@ -22,13 +22,16 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
 4. Every program in [entry_programs.txt](entry_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
-   executes natively, and compares exact exit status and stdout against the Lyren
-   reference evaluator (request `P`), including `main : () -> exit` entries lowered
-   through the F0 `["start", "exit"]` import. Missing or non-unit `main` entries
-   refuse with `unsupported entry@<offset>`, and a `main` that may fail or request
-   an unsupported host effect refuses with `unsupported effects@<offset>`. A unit
-   with flat memory refuses with `unsupported memory@<offset>`: the native runs of
-   `fill` show the end of that memory.
+   executes natively, and compares exact stdout, stderr and exit status against the
+   Lyren reference evaluator (`P`), covering normal values, `main : () -> exit`
+   entries lowered through the F0 `["start", "exit"]` import, and uncaught
+   prelude/user failures (`main failed with ...\n` via `send` on stream 2 and
+   `stop 1`, which WebAssembly lacks). [entry_refusals.lyr](entry_refusals.lyr) holds
+   what Program mode refuses. Missing or non-unit `main` entries and non-printable
+   results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`
+   and an unsupported host effect refuse with `unsupported effects@<offset>`, and user
+   flat memory refuses with `unsupported memory@<offset>`: the native runs of `fill`
+   show the end of that memory.
 5. Every module in [refusals.txt](refusals.txt) is accepted by `lsp_settle` and
    refused cleanly by `next_coda` with exit 1 and the expected verdict and
    source offset.

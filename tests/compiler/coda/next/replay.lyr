@@ -11,7 +11,8 @@ let main :=
     let arr_n  := lower_file dir "array_programs.txt"   mem_n;
     let str_n  := lower_file dir "string_programs.txt"  arr_n;
     let eff_n  := lower_file dir "effect_programs.txt"  str_n;
-    let uni_n  := lower_file dir "union_programs.txt"   eff_n;
+    let fai_n  := lower_file dir "failure_programs.txt" eff_n;
+    let uni_n  := lower_file dir "union_programs.txt"   fai_n;
     let cls_n  := lower_file dir "closure_programs.txt" uni_n;
     let ref_n  := lower_file dir "ref_programs.txt"     cls_n;
     let flt_n  := lower_file dir "float_programs.txt"   ref_n;
@@ -149,8 +150,12 @@ let lower_and_compare :=
     let _        := match equal_prefix coda_txt "return " 7 with
       | true  -> (
         let coda_val := slice coda_txt 7 (size coda_txt - 1);
-        require (same coda_val ref_val)
-          (append_bytes "Coda and evaluator disagree on " name)
+        let ok_val   := match same coda_val ref_val with
+          | true  -> true
+          | false -> match has_tagged_main json with
+            | true  -> same coda_val (append_bytes "0 " ref_val)
+            | false -> false;
+        require ok_val (append_bytes "Coda and evaluator disagree on " name)
       )
       | false -> check_logged_main dir name json coda_txt ref_txt marker ref_val;
     0
@@ -158,6 +163,13 @@ let lower_and_compare :=
 
 let prog_source :=
   | (dir name : bytes) : bytes -> section_source dir "prog-" name
+
+let has_tagged_main :=
+  | (json : bytes) : bool -> (
+    let text := load json;
+    let sig  := "\"name\":\"main\",\"results\":[\"i32\",\"i32\"]";
+    place_of text sig 0 < size text
+  )
 
 // When main writes log lines, compare both the logged lines (against next_observe
 // request L's `logs ...`) and main's return value, and also verify optimize + wasm.
@@ -296,6 +308,8 @@ let run_native_more :=
     let _ := native_one dir "fail_recursion" "50000 main";
     let _ := native_one dir "fail_types"     "50000 main";
     let _ := native_one dir "fail_nested"    "50000 main";
+    let _ := native_one dir "fail_prelude"   "50000 main";
+    let _ := native_one dir "fail_multi"     "50000 main";
     let _ := native_one dir "fail_state"     "20000 main";
     let _ := native_one dir "fail_multi_basic"     "50000 main";
     let _ := native_one dir "fail_multi_selective" "50000 main";
@@ -450,14 +464,12 @@ let run_entry_program :=
     let _      := optimized dir "optimize" "all" json "entry-opt.json";
     let opt    := append_bytes dir "entry-opt.json";
     let _      := observe_file dir (append_bytes dir "check") opt 0 "";
-    let wasm   := append_bytes dir "entry.wasm";
-    let _      := run dir (append_bytes dir "wasi") opt wasm 0;
+    let _      := entry_for_wasi dir opt;
     let exe    := append_bytes dir "entry-bin";
     let _      := run dir (append_bytes dir "program") opt exe 0;
     let out    := append_bytes dir "entry-stdout";
     let err    := append_bytes dir "entry-stderr";
     let code   := run_exe exe out err;
-    let _      := require (size (load err) = 0) (append_bytes "stderr: " name);
     let solved := append_bytes dir "entry-solved";
     let _      := settle_image dir buf "coda" "E" tree solved;
     let req    := staged_request dir buf "P" tree solved;
@@ -465,19 +477,46 @@ let run_entry_program :=
     let obs    := append_bytes dir "entry.observed";
     let _      := run dir (append_bytes dir "coda-run")     req   trace 0;
     let _      := run dir (append_bytes dir "coda-observe") trace obs   0;
-    let ref    := load obs;
-    let nul    := find ref 0 0;
-    let tail   := slice ref (nul + 1) (size ref);
-    let want_c := match true with
-      | _ when size tail < 5 -> 0
-      | _ when equal_prefix tail "exit " 5 -> (
-        let _ := check_exit_hdr json name;
-        number_from tail 5 0
+    compare_entry_outcome json name (load obs) (load out) (load err) code
+  )
+
+let compare_entry_outcome :=
+  | (json name ref got_out got_err : bytes) (code : u32) : u32 -> (
+    let nul      := find ref 0 0;
+    let want_out := slice ref 0 nul;
+    let stop     := slice ref (nul + 1) (size ref);
+    let _        := require (same got_out want_out)
+      (append_bytes "program mode stdout disagrees on " name);
+    match true with
+      | _ when size stop = 0 -> (
+        let _ := require (code = 0) (append_bytes "program mode non-zero exit: " name);
+        require (size got_err = 0) (append_bytes "unexpected stderr: " name)
       )
-      | _                                  -> 0;
-    let _ := require (code = want_c) (append_bytes "exit status disagrees: " name);
-    require (same (load out) (slice ref 0 nul))
-      (append_bytes "program mode stdout disagrees on " name)
+      | _ when equal_prefix stop "exit " 5 -> (
+        let _         := check_exit_hdr json name;
+        let want_code := number_from stop 5 0;
+        let _         := require (code = want_code)
+          (append_bytes "program mode exit status disagrees on " name);
+        require (size got_err = 0) (append_bytes "unexpected stderr: " name)
+      )
+      | _ -> (
+        let sp       := find stop 32 0;
+        let want_err := slice stop (sp + 1) (size stop);
+        let _        := require (code = 1)
+          (append_bytes "program mode failure exit status != 1 on " name);
+        require (same got_err want_err)
+          (append_bytes "program mode stderr disagrees on " name)
+      )
+  )
+
+// WebAssembly has no `send` and no `stop`, so a program that reports a failure of
+// `main` runs in native code only.
+let entry_for_wasi :=
+  | (dir opt : bytes) : u32 -> (
+    let text := load opt;
+    match place_of text "[\"stop\"," 0 < size text with
+      | true  -> 0
+      | false -> run dir (append_bytes dir "wasi") opt (append_bytes dir "entry.wasm") 0
   )
 
 let check_exit_hdr :=
@@ -488,82 +527,6 @@ let check_exit_hdr :=
     let h  := append_bytes p0 (append_bytes p1 p2);
     require (equal_prefix (load json) h (size h))
       (append_bytes "exit entry must emit F0 start exit import: " name)
-  )
-
-// Verify Program mode refuses missing main, non-unit input, non-printable output, a
-// failure or unsupported host effect that leaves main, and flat memory.
-let run_entry_refusals :=
-  | (dir : bytes) : u32 -> (
-    let m := "let main : () -> ";
-    let _ := expect_entry_refusal dir "no_main"
-      "let {pub} f : u32 -> u32 :=\n  | x -> x + 1\n" "unsupported entry@0\n";
-    let _ := expect_entry_refusal dir "arg_main"
-      "let main : u32 -> u32 :=\n  | x -> x\n" "unsupported entry@4\n";
-    let _ := bad_main dir "fn_main"     "(u32 -> u32) :=\n  | () -> (| x -> x)\n";
-    let _ := bad_main dir "cell_main"   "cell u32 :=\n  | () -> cell (u32 1)\n";
-    let _ := bad_main dir "atomic_main" "atomic u32 :=\n  | () -> atomic.new (u32 1)\n";
-    let bl := "let bl := ( | bn | bc (box bl) )\nlet main : () -> bl :=\n";
-    let _  := expect_entry_refusal dir "boxed_main"
-      (append_bytes bl "  | () -> bn\n") "unsupported entry@37\n";
-    let sum := "let exit := (\n  | success\n  | failure u8\n)\n\n";
-    let e48 := "unsupported effects@48\n";
-    let _   := expect_entry_refusal dir "exit_fail"
-      (append_bytes sum "let main : () -> exit / fail u32 :=\n  | () -> fail 1\n") e48;
-    let _ := expect_entry_refusal dir "exit_io"
-      (append_bytes sum "let main : () -> exit / io :=\n  | () -> success\n") e48;
-    let _ := kept_mem dir "exit_mem"
-      (append_bytes sum "let main : () -> exit :=\n  | () -> (\n    let _ := ")
-      "\"hi\";\n    success\n  )\n";
-    let _ := failing_main dir "zero_divisor"  "div 7 n";
-    let _ := failing_main dir "invalid_shift" "n << (n + 32)";
-    let _ := failing_main dir "u32" "fail 7";
-    let _ := kept_mem dir "kept_cell"
-      (append_bytes m "u32 / state :=\n  | () -> (\n    let c := ")
-      "cell (u32 10);\n    cell.get c\n  )\n";
-    let _ := kept_mem dir "kept_atomic"
-      (append_bytes m "u32 / sync :=\n  | () -> (\n    let c := ")
-      "atomic.new (u32 10);\n    atomic.load c acquire\n  )\n";
-    let _ := kept_mem dir "kept_str"
-      (append_bytes m "string :=\n  | () -> ") "\"hi\"\n";
-    let p0 := append_bytes m "u32 :=\n  | () -> (\n    let k := u32 5;\n";
-    kept_mem dir "kept_closure" (append_bytes p0 "    let f : u32 -> u32 := ")
-      "| x -> x + k;\n    f 3\n  )\n"
-  )
-
-let bad_main :=
-  | (dir name rest : bytes) : u32 -> expect_entry_refusal dir name
-    (append_bytes "let main : () -> " rest) "unsupported entry@4\n"
-
-// Library mode takes flat memory, but Program mode refuses it because bump memory
-// never frees and ends without a word.
-let kept_mem :=
-  | (dir name head tail : bytes) : u32 -> expect_entry_refusal dir name
-    (append_bytes head tail)
-    (append_bytes "unsupported memory@" (append_bytes (digits (size head)) "\n"))
-
-// The evaluator says `main failed with zero_divisor`, and a trap would say nothing.
-let failing_main :=
-  | (dir failure value : bytes) : u32 -> (
-    let head   := append_bytes "let f : u32 -> u32 / fail " failure;
-    let body   := append_bytes " :=\n  | n -> " value;
-    let entry  := "\n\nlet main :=\n  | () -> f 0\n";
-    let source := append_bytes head (append_bytes body entry);
-    let at     := digits (size source - size entry + 6);
-    let want   := append_bytes "unsupported effects@" (append_bytes at "\n");
-    expect_entry_refusal dir failure source want
-  )
-
-let expect_entry_refusal :=
-  | (dir name source expected : bytes) : u32 -> (
-    let src  := append_bytes dir "bad-entry.lyr";
-    let pair := append_bytes dir "bad-entry-pair";
-    let _    := save src source;
-    let _    := prepare_pair dir (alloc 65536) src (append_bytes dir "bad-entry.tree")
-      (append_bytes dir "next-checked") "P" pair false name;
-    let out := append_bytes dir "bad-entry.out";
-    let _   := run dir (append_bytes dir "coda-emit") pair out 1;
-    require (same (load out) expected)
-      (append_bytes "unexpected program-mode refusal for " name)
   )
 
 let run_exe :=

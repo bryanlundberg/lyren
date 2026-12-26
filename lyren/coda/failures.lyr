@@ -1,0 +1,407 @@
+// Canonical failure-row ordering and structural type equality for next_coda.
+//
+// Function failure rows store up to 16 distinct failure payload types in
+// canonical order (chapter 21 / captures.lyr). Return values use:
+//   (i32 tag, <the shared columns of columns.lyr>)
+// where tag 0 = ok, and tag 1..K = failure 1..K in canonical order.
+
+let eff_fn_meta_base  := 804376
+
+let eff_fn_row_base   := 804392
+
+let eff_call_row_base := 804456
+
+let eff_tmp_row_base  := 804520
+
+let eff_row_limit     := 16
+
+// Validate an effect word without collecting its row, returning true if any
+// catchable failure payload is present. Refuses bare `fail`, unsupported
+// effect families, open effect variables, and unsupported payload types.
+let eff_word_has_fail :=
+  | (e f : bytes) (word at : u32) : bool -> (
+    let bits    := effect_bits word;
+    let names   := names_of word;
+    let allowed := effect_log + effect_state + effect_fail + effect_diverge +
+      effect_alloc + effect_sync;
+    let has_st := mask_has bits effect_state;
+    let has_fl := mask_has bits effect_fail;
+    match true with
+      | _ when word = 0 -> false
+      | _ when opposite (mask_within bits allowed 1) ->
+        0 < unsupported e missing_effect_set at
+      | _ when has_fl -> match tells e names effect_fail with
+        | false -> 0 < unsupported e missing_effect_set at
+        | true  -> eff_check_names e f names has_st false at
+      | _             -> eff_check_names e f names has_st false at
+  )
+
+let eff_check_names :=
+  | (e f : bytes) (names : u32) (has_st found : bool) (at : u32) : bool ->
+    match names with
+      | 0 -> found
+      | _ -> (
+        let name := first_name e names;
+        let rest := later_names e names;
+        match true with
+          | _ when is_region name  -> match has_st with
+            | true  -> eff_check_names e f rest has_st found at
+            | false -> 0 < unsupported e missing_effect_set at
+          | _ when is_payload name ->
+            eff_check_payload e f rest has_st (resolve e (named_payload name)) at
+          | _                      -> 0 < unsupported e missing_effect_set at
+      )
+
+let eff_check_payload :=
+  | (e f : bytes) (rest : u32) (has_st : bool) (payload at : u32) : bool ->
+    match true with
+      | _ when type_kind e payload = type_meta ->
+        0 < unsupported e missing_effect_set at
+      | _ -> (
+        let _ := coda_flat_count e f payload at;
+        match elaborate_failed e with
+          | true  -> false
+          | false -> eff_check_names e f rest has_st true at
+      )
+
+// Collect every failure payload in `word` into `row_base[0..count-1]` in
+// canonical order (deduplicated). Returns the failure count (0..eff_row_limit).
+let eff_collect_row :=
+  | (b e f : bytes) (word row_base at : u32) : u32 -> (
+    let bits    := effect_bits word;
+    let names   := names_of word;
+    let allowed := effect_log + effect_state + effect_fail + effect_diverge +
+      effect_alloc + effect_sync;
+    let has_st := mask_has bits effect_state;
+    let has_fl := mask_has bits effect_fail;
+    match true with
+      | _ when word = 0 -> 0
+      | _ when opposite (mask_within bits allowed 1) ->
+        unsupported e missing_effect_set at
+      | _ when has_fl -> match tells e names effect_fail with
+        | false -> unsupported e missing_effect_set at
+        | true  -> eff_collect_names b e f names has_st row_base 0 at
+      | _             -> eff_collect_names b e f names has_st row_base 0 at
+  )
+
+let eff_collect_names :=
+  | (b e f : bytes) (names : u32) (has_st : bool) (row_base count at : u32) : u32 ->
+    match names with
+      | 0 -> count
+      | _ -> (
+        let name := first_name e names;
+        let rest := later_names e names;
+        match true with
+          | _ when is_region name  -> match has_st with
+            | true  -> eff_collect_names b e f rest has_st row_base count at
+            | false -> unsupported e missing_effect_set at
+          | _ when is_payload name ->
+            eff_collect_one b e f rest has_st (resolve e (named_payload name))
+              row_base count at
+          | _                      -> unsupported e missing_effect_set at
+      )
+
+let eff_collect_one :=
+  | (b e f : bytes) (rest : u32) (has_st : bool) (payload row_base count at : u32)
+    : u32 -> match type_kind e payload = type_meta with
+    | true  -> unsupported e missing_effect_set at
+    | false -> (
+      let _ := coda_flat_count e f payload at;
+      match elaborate_failed e with
+        | true  -> 0
+        | false -> (
+          let next := eff_insert_sorted b e f row_base count payload at;
+          eff_collect_names b e f rest has_st row_base next at
+        )
+    )
+
+let eff_insert_sorted :=
+  | (b e f : bytes) (row_base count payload at : u32) : u32 ->
+    eff_insert_at b e f row_base count 0 payload at
+
+let eff_insert_at :=
+  | (b e f : bytes) (row_base count i payload at : u32) : u32 -> match i < count with
+    | false -> match count < eff_row_limit with
+      | false -> exhausted e limit_bindings at
+      | true  -> (
+        let _ := store_word f (row_base + count * 4) payload;
+        count + 1
+      )
+    | true  -> (
+      let cur := load_word f (row_base + i * 4);
+      match coda_cmp_type b e payload cur with
+        | 0 -> match coda_same_type e payload cur with
+          | true  -> count
+          | false -> unsupported e missing_effect_set at
+        | 1 -> match count < eff_row_limit with
+          | false -> exhausted e limit_bindings at
+          | true  -> (
+            let _ := eff_shift_up f row_base count i;
+            let _ := store_word f (row_base + i * 4) payload;
+            count + 1
+          )
+        | _ -> eff_insert_at b e f row_base count (i + 1) payload at
+    )
+
+let eff_shift_up :=
+  | (f : bytes) (row_base k stop : u32) : u32 -> match stop < k with
+    | false -> 0
+    | true  -> (
+      let prev := load_word f (row_base + (k - 1) * 4);
+      let _    := store_word f (row_base + k * 4) prev;
+      eff_shift_up f row_base (k - 1) stop
+    )
+
+// Canonical ordering of supported types: 0 = equal, 1 = left < right, 2 = left > right.
+// Two types that nothing orders give 0 too. Matches `lyren/elaborate/captures.lyr`
+// and chapter 21.
+let coda_cmp_type :=
+  | (b e : bytes) (first second : u32) : u32 -> (
+    let left  := resolve e first;
+    let right := resolve e second;
+    match true with
+      | _ when coda_same_type e left right  -> 0
+      | _ when left = 0                     -> 1
+      | _ when right = 0                    -> 2
+      | _ when opposite (descend_by e 4 0)  -> 0
+      | _ -> (
+        let ord := coda_cmp_type_in b e left right;
+        let _   := ascend_by e 4 0;
+        ord
+      )
+  )
+
+let coda_cmp_type_in :=
+  | (b e : bytes) (left right : u32) : u32 -> (
+    let (lg, ln, lw) := coda_type_sort_key e left;
+    let (rg, rn, rw) := coda_type_sort_key e right;
+    match true with
+      | _ when lg < rg -> 1
+      | _ when rg < lg -> 2
+      | _ when lg = 2  -> coda_cmp_declared b e left right ln rn
+      | _ when ln < rn -> 1
+      | _ when rn < ln -> 2
+      | _ when lw < rw -> 1
+      | _ when rw < lw -> 2
+      | _              -> coda_cmp_children b e left right
+  )
+
+// (group, rank_or_name, extra_width_or_index):
+//   group 1 = prelude (alphabetical: alloc_error..zero_divisor)
+//   group 2 = declared (nominal / sum / record family)
+//   group 3 = structural (float < arrow < product < either)
+let coda_type_sort_key :=
+  | (e : bytes) (t : u32) : (u32, u32, u32) -> match type_kind e t with
+    | 1  -> (1, 3,  0)
+    | 3  -> (1, 20, 0)
+    | 4  -> (1, 22, 0)
+    | 6  -> (2, declaration_name e (type_first e t), 0)
+    | 7  -> (1, 13, 0)
+    | 8  -> (1, 16, 0)
+    | 9  -> (1, 10, 0)
+    | 10 -> (3, 1,  0)
+    | 15 -> (1, 6,  0)
+    | 18 -> (1, 19, 0)
+    | 28 -> (1, 18, 0)
+    | 29 -> (1, 5,  0)
+    | 30 -> (1, 23, 0)
+    | 31 -> (1, 15, 0)
+    | 33 -> match is_either e t with
+      | true  -> (3, 3,  0)
+      | false -> (1, 17, 0)
+    | 36 -> (1, 7, index_of e t)
+    | 38 -> (3, 0, 32)
+    | 39 -> (3, 0, 64)
+    | 43 -> (2, declaration_name e (type_second e t), 0)
+    | 44 -> (3, 2, 0)
+    | 45 -> (1, 11, 0)
+    | 46 -> (1, 2, index_of e t)
+    | 56 -> (1, 1, 0)
+    | 65 -> (1, coda_failure_rank (type_first e t), 0)
+    | _  -> coda_int_sort_key e t
+
+let coda_failure_rank :=
+  | (which : u32) : u32 -> match which with
+    | 1 -> 12
+    | 2 -> 24
+    | 3 -> 4
+    | 4 -> 9
+    | _ -> 14
+
+let coda_int_sort_key :=
+  | (e : bytes) (t : u32) : (u32, u32, u32) -> match coda_is_int e t with
+    | false -> (3, 99, 0)
+    | true  -> match coda_int_signed e t with
+      | true  -> (1, 8,  coda_int_width e t)
+      | false -> (1, 21, coda_int_width e t)
+
+let coda_cmp_declared :=
+  | (b e : bytes) (left right lname rname : u32) : u32 -> (
+    let lm := name_module b lname;
+    let rm := name_module b rname;
+    match true with
+      | _ when lm < rm -> 1
+      | _ when rm < lm -> 2
+      | _ -> (
+        let no := coda_cmp_name_bytes b (node_start b lname) (node_end b lname)
+          (node_start b rname) (node_end b rname);
+        match no with
+          | 0 -> coda_cmp_type b e (type_first e left) (type_first e right)
+          | _ -> no
+      )
+  )
+
+let coda_cmp_name_bytes :=
+  | (b : bytes) (ls le rs re : u32) : u32 -> match true with
+    | _ when ls = le -> match rs = re with
+      | true  -> 0
+      | false -> 1
+    | _ when rs = re -> 2
+    | _ -> (
+      let lb := source_byte b ls;
+      let rb := source_byte b rs;
+      match true with
+        | _ when lb < rb -> 1
+        | _ when rb < lb -> 2
+        | _              -> coda_cmp_name_bytes b (ls + 1) le (rs + 1) re
+    )
+
+let coda_cmp_children :=
+  | (b e : bytes) (left right : u32) : u32 -> (
+    let k := type_kind e left;
+    match k with
+      | 7  -> coda_cmp_type b e (type_first e left) (type_first e right)
+      | 8  -> coda_cmp_type b e (type_first e left) (type_first e right)
+      | 9  -> coda_cmp_type b e (type_first e left) (type_first e right)
+      | 10 -> coda_cmp_pair b e left right
+      | 15 -> coda_cmp_type b e (type_first e left) (type_first e right)
+      | 28 -> coda_cmp_type b e (type_first e left) (type_first e right)
+      | 29 -> coda_cmp_type b e (type_first e left) (type_first e right)
+      | 30 -> coda_cmp_type b e (type_first e left) (type_first e right)
+      | 33 -> coda_cmp_pair b e left right
+      | 44 -> coda_cmp_prod b e left right
+      | 46 -> coda_cmp_type b e (type_first e left) (type_first e right)
+      | _  -> 0
+  )
+
+let coda_cmp_pair :=
+  | (b e : bytes) (left right : u32) : u32 -> (
+    let c1 := coda_cmp_type b e (type_first e left) (type_first e right);
+    match c1 with
+      | 0 -> coda_cmp_type b e (type_second e left) (type_second e right)
+      | _ -> c1
+  )
+
+let coda_cmp_prod :=
+  | (b e : bytes) (left right : u32) : u32 -> (
+    let ll := component_label e left;
+    let rl := component_label e right;
+    let cl := match true with
+      | _ when ll = 0 -> match rl = 0 with
+        | true  -> 0
+        | false -> 1
+      | _ when rl = 0 -> 2
+      | _ -> coda_cmp_name_bytes b (node_start b ll) (node_end b ll)
+        (node_start b rl) (node_end b rl);
+    match cl with
+      | 0 -> coda_cmp_pair b e left right
+      | _ -> cl
+  )
+
+// Structural type equality for all types supported by next_coda.
+// Normalizes default/open numerals (`default_word ()`, kind 50) to `u32`.
+let coda_same_type :=
+  | (e : bytes) (first second : u32) : bool -> (
+    let left  := resolve e first;
+    let right := resolve e second;
+    match true with
+      | _ when left = right -> true
+      | _ when left = 0     -> false
+      | _ when right = 0    -> false
+      | _ when opposite (descend_by e 4 0) -> false
+      | _ -> (
+        let ok := coda_same_type_in e left right;
+        let _  := ascend_by e 4 0;
+        ok
+      )
+  )
+
+let coda_same_type_in :=
+  | (e : bytes) (left right : u32) : bool -> match true with
+    | _ when coda_is_int e left  -> coda_same_int e left right
+    | _ when coda_is_int e right -> false
+    | _ -> (
+      let lk := type_kind e left;
+      match lk = type_kind e right with
+        | false -> false
+        | true  -> coda_same_kind e lk left right
+    )
+
+let coda_same_int :=
+  | (e : bytes) (left right : u32) : bool -> match coda_is_int e right with
+    | false -> false
+    | true  -> (
+      let lfin := type_kind e left  = type_fin;
+      let rfin := type_kind e right = type_fin;
+      match true with
+        | _ when lfin -> match rfin with
+          | true  -> index_of e left = index_of e right
+          | false -> false
+        | _ when rfin -> false
+        | _ when opposite (coda_int_width e left = coda_int_width e right) -> false
+        | _ -> match coda_int_signed e left with
+          | true  -> coda_int_signed e right
+          | false -> opposite (coda_int_signed e right)
+    )
+
+let coda_same_kind :=
+  | (e : bytes) (kind left right : u32) : bool -> match kind with
+    | 1  -> true
+    | 3  -> true
+    | 4  -> true
+    | 6  -> type_first e left = type_first e right
+    | 7  -> coda_same_type e (type_first e left) (type_first e right)
+    | 8  -> coda_same_type e (type_first e left) (type_first e right)
+    | 9  -> coda_same_type e (type_first e left) (type_first e right)
+    | 15 -> coda_same_type e (type_first e left) (type_first e right)
+    | 18 -> true
+    | 28 -> match type_second e left = type_second e right with
+      | true  -> coda_same_type e (type_first e left) (type_first e right)
+      | false -> false
+    | 29 -> coda_same_type e (type_first e left) (type_first e right)
+    | 30 -> coda_same_type e (type_first e left) (type_first e right)
+    | 31 -> true
+    | 33 -> coda_same_result e left right
+    | 38 -> type_first e left = type_first e right
+    | 39 -> type_first e left = type_first e right
+    | 43 -> coda_same_sum    e left right
+    | 44 -> coda_same_prod   e left right
+    | 45 -> true
+    | 46 -> match index_of e left = index_of e right with
+      | true  -> coda_same_type e (type_first e left) (type_first e right)
+      | false -> false
+    | 52 -> coda_same_type e (type_first e left) (type_first e right)
+    | 56 -> true
+    | 65 -> type_first e left = type_first e right
+    | _  -> false
+
+let coda_same_result :=
+  | (e : bytes) (left right : u32) : bool -> match true with
+    | _ when opposite (type_effects e left = type_effects e right) -> false
+    | _ when opposite (coda_same_type e (type_first e left) (type_first e right)) ->
+      false
+    | _ -> coda_same_type e (type_second e left) (type_second e right)
+
+let coda_same_sum :=
+  | (e : bytes) (left right : u32) : bool -> match true with
+    | _ when opposite (type_second e left = type_second e right) -> false
+    | _ when type_first e left = 0 -> type_first e right = 0
+    | _ -> coda_same_type e (type_first e left) (type_first e right)
+
+let coda_same_prod :=
+  | (e : bytes) (left right : u32) : bool -> match true with
+    | _ when opposite (component_label e left = component_label e right) -> false
+    | _ when opposite (coda_same_type e (type_first e left) (type_first e right)) ->
+      false
+    | _ when type_second e left = 0 -> type_second e right = 0
+    | _ -> coda_same_type e (type_second e left) (type_second e right)

@@ -1,9 +1,11 @@
-// Program mode ("P") for next_coda: wraps a root `main : () -> R` into a
+// Program mode ("P") for next_coda: wraps a root `main : () -> R / E` into a
 // standalone Coda Wire v1 executable module exporting only `main : () -> ()`.
 // For `main : () -> exit` (chapter 30), calls the F0 process service `rt_exit`
 // (`["start", "exit"]`) with status 0 (`success`) or the `u8` code (`failure c`).
 // For any other printable result type, prints `"value "`, the formatted result
 // matching `lyr exec`, and `"\n"` using Wire v1 `write` actions and helpers.
+// For a failure that leaves `main`, prints `"main failed with "`, the failure and
+// `"\n"` on stderr with `send`, behind all that `write` added, and ends with `stop 1`.
 
 // Verdict detail code for `unsupported entry@<offset>` (beyond report.lyr's 1..13).
 let missing_entry := 14
@@ -88,7 +90,7 @@ let coda_rt_prefix :=
   )
 
 // Find and validate the root `main` function for Program mode.
-// Returns (decl_index, result_type, result_word_count).
+// Returns (decl_index, result_type, eff_word).
 let coda_find_program_entry :=
   | (b e f : bytes) (node own_mod : u32) : (u32, u32, u32) -> match node with
     | 0 -> (
@@ -135,63 +137,89 @@ let coda_check_program_entry :=
 
 let coda_check_entry_clause :=
   | (b e f : bytes) (index ty clause at : u32) : (u32, u32, u32) -> (
-    let pats   := first_child b (first_child b clause);
-    let res_ty := coda_entry_result_type b e f ty pats at;
+    let pats              := first_child b (first_child b clause);
+    let (res_ty, eff_w)   := coda_entry_result_type b e ty pats at;
+    let is_exit           := match elaborate_failed e with
+      | true  -> false
+      | false -> coda_says_status b e res_ty;
+    let ok_res := match true with
+      | _ when elaborate_failed e -> false
+      | _ when is_exit            -> true
+      | _                         -> coda_can_print e res_ty at;
     match true with
       | _ when elaborate_failed e -> (0, 0, 0)
-      | _ when opposite (coda_can_print e res_ty at) -> (
+      | _ when opposite ok_res    -> (
+        let _ := unsupported e missing_entry at;
+        (0, 0, 0)
+      )
+      | _ -> coda_check_entry_fails b e f index res_ty eff_w at
+  )
+
+let coda_check_entry_fails :=
+  | (b e f : bytes) (index res_ty eff_w at : u32) : (u32, u32, u32) -> (
+    let _  := ir_reset f;
+    let fc := eff_collect_row b e f eff_w eff_tmp_row_base at;
+    match true with
+      | _ when elaborate_failed e -> (0, 0, 0)
+      | _ when opposite (coda_can_print_row e f eff_tmp_row_base 0 fc at) -> (
         let _ := unsupported e missing_entry at;
         (0, 0, 0)
       )
       | _ -> (
-        let rcount := coda_flat_count e f res_ty at;
+        let rcount := match fc with
+          | 0 -> coda_flat_count e f res_ty at
+          | _ -> (
+            let (_, cn) := eff_row_cols e f res_ty eff_tmp_row_base fc at;
+            1 + cn
+          );
         match true with
           | _ when elaborate_failed e -> (0, 0, 0)
           | _ when 128 < rcount -> (
             let _ := exhausted e limit_bindings at;
             (0, 0, 0)
           )
-          | _                   -> (index, res_ty, rcount)
+          | _ -> (index, res_ty, eff_w)
       )
   )
 
-// The type that `main` returns. A failure that leaves `main` has to end the program
-// with `main failed with zero_divisor`, and a trap of Coda says nothing. So a `main`
-// that may fail is refused.
+let coda_can_print_row :=
+  | (e f : bytes) (row_base i fc at : u32) : bool -> match i < fc with
+    | false -> true
+    | true  -> match coda_can_print e (load_word f (row_base + i * 4)) at with
+      | true  -> coda_can_print_row e f row_base (i + 1) fc at
+      | false -> false
+
+// The return type and effect word of `main : () -> R / E`.
 let coda_entry_result_type :=
-  | (b e f : bytes) (ty pats at : u32) : u32 -> match pats with
+  | (b e : bytes) (ty pats at : u32) : (u32, u32) -> match pats with
     | 0 -> match type_kind e ty = type_arrow with
-      | true  -> unsupported e missing_entry at
-      | false -> ty
+      | true  -> (unsupported e missing_entry at, 0)
+      | false -> (ty, 0)
     | _ -> match true with
-      | _ when 0 < next_sibling b pats -> unsupported e missing_entry at
-      | _ when braced b pats           -> unsupported e missing_entry at
-      | _ when opposite (coda_plain_pattern b e pats) -> unsupported e missing_entry at
-      | _ when opposite (type_kind e ty = type_arrow) -> unsupported e missing_entry at
+      | _ when 0 < next_sibling b pats -> (unsupported e missing_entry at, 0)
+      | _ when braced b pats           -> (unsupported e missing_entry at, 0)
+      | _ when opposite (coda_plain_pattern b e pats) ->
+        (unsupported e missing_entry at, 0)
+      | _ when opposite (type_kind e ty = type_arrow) ->
+        (unsupported e missing_entry at, 0)
       | _ when opposite (type_kind e (resolve e (type_first e ty)) = type_unit) ->
-        unsupported e missing_entry at
-      | _ when mask_has (effect_bits (type_effects e ty)) effect_fail ->
-        unsupported e missing_effect_set at
-      | _ -> coda_check_effects e f ty at
+        (unsupported e missing_entry at, 0)
+      | _ -> (resolve e (type_second e ty), type_effects e ty)
 
 // Emit the exported Wire v1 `main : () -> ()` wrapper function built in `f`,
 // followed by all runtime helpers required by user functions and `main`.
 let coda_emit_program_tail :=
-  | (b e o f : bytes) (main_idx res_ty res_count : u32) : u32 -> (
-    let at  := node_start b (declaration_name e main_idx);
-    let _   := ir_reset f;
-    let _   := eff_reset f;
-    let blk := ir_new_block e f 0 0 at;
-    let _   := ir_enter_block f blk;
-    let _   := match coda_says_status b e res_ty with
-      | true  -> coda_emit_exit_body e f main_idx at
-      | false -> (
-        let v0 := emit_call e f main_idx 0 0 res_count at;
-        let _  := coda_print_write_text e f "value " 0 at;
-        let _  := coda_emit_print_val b e f res_ty v0 false at;
-        let _  := coda_write_byte e f 10 at;
-        ir_end_return f 0 0
-      );
+  | (b e o f : bytes) (main_idx res_ty eff_w : u32) : u32 -> (
+    let at      := node_start b (declaration_name e main_idx);
+    let _       := ir_reset f;
+    let _       := eff_reset f;
+    let fc      := eff_collect_row b e f eff_w eff_fn_row_base at;
+    let is_exit := coda_says_status b e res_ty;
+    let blk     := ir_new_block e f 0 0 at;
+    let _       := ir_enter_block f blk;
+    let _       := match fc with
+      | 0 -> coda_emit_prog_pure b e f main_idx res_ty is_exit at
+      | _ -> coda_emit_prog_fail b e f main_idx res_ty fc is_exit at;
     match elaborate_failed e with
       | true  -> 0
       | false -> (
@@ -214,6 +242,60 @@ let coda_says_status :=
       | _  -> false
   )
 
+let coda_emit_prog_pure :=
+  | (b e f : bytes) (main_idx res_ty : u32) (is_exit : bool) (at : u32) : u32 -> (
+    let rc := coda_flat_count e f res_ty at;
+    let v0 := emit_call e f main_idx 0 0 rc at;
+    let vl := ir_vlist_start f;
+    let _  := ir_vlist_push_seq e f v0 rc at;
+    coda_emit_prog_ok b e f res_ty vl is_exit at
+  )
+
+let coda_emit_prog_fail :=
+  | (b e f : bytes) (main_idx res_ty fc : u32) (is_exit : bool) (at : u32) : u32 -> (
+    let (cs, cn)   := eff_row_cols e f res_ty eff_fn_row_base fc at;
+    let v0         := emit_call e f main_idx 0 0 (1 + cn) at;
+    let ok_blk     := ir_new_block e f 0 0 at;
+    let base       := load_word f ir_scratch_top_off;
+    let _          := store_word f ir_scratch_top_off (base + fc);
+    let cstart     := ir_case_start f;
+    let _          := eff_alloc_fail_blks e f base 0 fc at;
+    let _          := ir_end_switch f v0 cstart fc ok_blk 0 0;
+    let _          := coda_emit_prog_fail_arms b e f base 0 fc (v0 + 1) cs cn at;
+    let _          := store_word f ir_scratch_top_off base;
+    let _          := ir_enter_block f ok_blk;
+    let (ok_vl, _) := eff_unpack_cols e f res_ty (v0 + 1) cs cn at;
+    coda_emit_prog_ok b e f res_ty ok_vl is_exit at
+  )
+
+let coda_emit_prog_fail_arms :=
+  | (b e f : bytes) (base i fc col_v cs cn at : u32) : u32 -> match i < fc with
+    | false -> 0
+    | true  -> (
+      let blk       := load_word f (ir_scratch_base + (base + i) * 8);
+      let fty       := load_word f (eff_fn_row_base + i * 4);
+      let _         := ir_enter_block f blk;
+      let (fvs, _)  := eff_unpack_cols e f fty col_v cs cn at;
+      let _         := coda_print_write_text e f true "main failed with " 0 at;
+      let _         := coda_emit_print_val b e f fty fvs false true at;
+      let _         := coda_print_byte e f true 10 at;
+      let _         := emit_rt_call_n e f 21 0 0 0 at;
+      let _         := emit_stop e f (emit_const32 e f 1 at) at;
+      let _         := ir_end_trap f;
+      coda_emit_prog_fail_arms b e f base (i + 1) fc col_v cs cn at
+    )
+
+let coda_emit_prog_ok :=
+  | (b e f : bytes) (res_ty vl : u32) (is_exit : bool) (at : u32) : u32 ->
+    match is_exit with
+      | true  -> host_emit_exit e f (ir_vlist_at f vl) (ir_vlist_at f (vl + 1)) at
+      | false -> (
+        let _ := coda_print_write_text e f false "value " 0 at;
+        let _ := coda_emit_print_val b e f res_ty vl false false at;
+        let _ := coda_print_byte e f false 10 at;
+        ir_end_return f 0 0
+      )
+
 // Emit all Wire v1 runtime helpers recorded in `o`'s `out_rt_off` bitmask
 // (including transitive dependencies) for both Library and Program modes.
 let coda_emit_all_helpers :=
@@ -224,7 +306,8 @@ let coda_emit_all_helpers :=
       | _ -> (
         let _ := coda_emit_helpers o mask;
         let _ := coda_emit_str_helpers b e o f mask;
-        coda_emit_float_helpers b e o f mask
+        let _ := coda_emit_float_helpers b e o f mask;
+        coda_emit_err_helpers b e o f mask
       )
   )
 
@@ -260,9 +343,32 @@ let coda_expand_rt_mask :=
     let m10 := match coda_has_bit m9 65536 with
       | true  -> coda_add_bit (coda_add_bit m9 2) 8
       | false -> m9;
-    match coda_has_bit m10 131072 with
+    let m11 := match coda_has_bit m10 131072 with
       | true  -> coda_add_bit (coda_add_bit m10 2) 8
-      | false -> m10
+      | false -> m10;
+    coda_expand_err_mask m11
+  )
+
+let coda_expand_err_mask :=
+  | (m0 : u32) : u32 -> (
+    let m1 := match coda_has_bit m0 8388608 with
+      | true  -> coda_add_bit (coda_add_bit m0 4194304) 524288
+      | false -> m0;
+    let m2 := match coda_has_bit m1 33554432 with
+      | true  -> coda_add_bit (coda_add_bit m1 16777216) 524288
+      | false -> m1;
+    let m3 := match coda_has_bit m2 2097152 with
+      | true  -> coda_add_bit m2 524288
+      | false -> m2;
+    let m4 := match coda_has_bit m3 4194304 with
+      | true  -> coda_add_bit m3 524288
+      | false -> m3;
+    let m5 := match coda_has_bit m4 16777216 with
+      | true  -> coda_add_bit m4 524288
+      | false -> m4;
+    match coda_has_bit m5 524288 with
+      | true  -> coda_add_bit m5 1048576
+      | false -> m5
   )
 
 let coda_emit_helpers :=

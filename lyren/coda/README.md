@@ -24,23 +24,29 @@ printf P | cat - marked tree | next_coda > program.json
 ```
 
 When stdin starts with `'P'` (Program mode), `next_coda` requires a root `main`
-function of `()` returning a supported value type, renames the user's `main`
-internally, and emits only `"main"` (`() -> ()`) as the module's export. When
-`main` returns an [exit](../.x/spec/30-execution.md#program-entry)
-(`let exit := ( | success | failure u8 )`), Program mode emits the portable F0
-process service import `rt_exit` (`["start", "exit"]`), calls user's `main`,
-and exits with `0` for `success` or the `u8` status for `failure c` with no
-`value ...\n` output (and no `"memory"` field for pure/log-only units). For any
-other printable result type, it wraps `main` with Wire v1 `write` actions and
-decimal-printing helpers so the compiled binary prints the exact
-`value <result>\n` format of `lyr exec`. Any missing or non-unit entry refuses
-with `unsupported entry@<offset>`. A `main`
-that may fail refuses with `unsupported effects@<offset>`: a failure is a trap
-here, and the program would end without the `main failed with zero_divisor` of the
-evaluator. A unit that needs flat memory refuses with `unsupported memory@<offset>`.
-Host `io` operations such as `argument` continue refusing cleanly with
-`unsupported effects@<offset>`, since `argument` allocates flat-memory `string`
-values and requires a stderr error contract for non-UTF-8 arguments.
+function of `()` returning a printable value type or an
+[exit](../.x/spec/30-execution.md#program-entry), renames the user's `main`
+internally, and emits only `"main"` (`() -> ()`) as the module's export:
+
+- A normal printable result writes `value <result>\n` to stdout via Wire v1
+  `write` actions and decimal-printing helpers, matching `lyr exec`.
+- An `exit` result calls the F0 process service `rt_exit` (`["start", "exit"]`)
+  with `0` (`success`) or the `u8` status (`failure code`), without printing a
+  value or requiring `"memory"`.
+- A `main` with catchable failures (including prelude failures `zero_divisor`,
+  `invalid_shift`, `bounds`, `out_of_range`, `oom`, and printable user failures)
+  writes `main failed with <value>\n` to stderr via Wire v1 `send` on stream 2
+  (preserving order behind `write`) and ends with `stop 1`.
+
+Any missing or non-unit entry, or non-printable result or failure payload,
+refuses with `unsupported entry@<offset>`. So does a payload with a text or a
+float in it, since their printers write to stdout only. Bare `fail` or
+unsupported effect families refuse with `unsupported effects@<offset>`. A unit
+whose user code needs flat memory still refuses with `unsupported memory@<offset>`,
+for the reasons below. Host `io` operations such as `argument` continue refusing cleanly
+with `unsupported effects@<offset>`, since `argument` allocates flat-memory `string`
+values and requires a stderr error contract for non-UTF-8 arguments. The compiler for
+WebAssembly has neither `send` nor `stop`, so it refuses a `main` that may fail.
 
 The allocator of flat memory only moves a cursor through 1 MiB and never frees. The
 program traps at the end of that memory, without a word, after 262,143 cells of one
@@ -114,11 +120,11 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 | `match` | Sorted Wire v1 `switch` for unguarded `bool`/`i32` literals and `option`/`result`/sum tags with plain payloads; sequential tests for guards, `i64`/`u64` literals, tuples/records, and nested patterns |
 | `log e` | Plain string literals (single-line, multiline, raw) emit direct Wire v1 `write` actions without flat memory; interpolated and dynamic `string` values call `rt_str_log`, matching `next_observe` (`print_spelled`) + `\n` |
 | Direct calls, pipelines (`\|>`), tail calls | `call` and `tail` (preserving constant stack for self and mutual recursion, including fallible functions sharing the same failure row in the same order) |
-| Catchable `fail e`, `with attempt (e)`, `with (attempt E) (e)`, `let _ := with attempt;`, `x?` | Explicit Wire v1 tagged return values and edges: `(i32 tag, <B>, <E>)` with `1` = ok / `0` = err for single-failure functions, and `(i32 tag, <B>, <E_0>, ..., <E_{k-1}>)` with `0` = ok / `1..k` = err for multi-failure functions (up to 16 distinct payload types); `with attempt` over multiple failures injects into the canonical right-nested `(E1 \| (E2 \| ...))` sum, while `with (attempt E)` catches only `E` and propagates other failures outward — never traps for catchable user failures |
-| Explicit integer conversions (`u8 x`, `i64 y`, ...) | `wrap`, `extend_u`, `extend_s` or identity |
+| Catchable `fail e`, prelude failures (`zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`), multi-failure rows, `with attempt (e)`, `with (attempt E) (e)`, `let _ := with attempt;`, `x?` | Explicit Wire v1 tagged return values `(i32 tag, <shared columns>)` (`0` = `ok`, `1..K` = failures in canonical order, up to 16), with as many `i32`, `i64`, `f32`, `f64` and function-reference columns as the payload with the most of each needs; `with attempt` builds right-nested anonymous sums for multi-failure rows; `result B E` as data keeps `1` = `ok`, `0` = `err`; `check`/`trap` stays only where the checker discharged a proof outside the failure row |
+| Explicit integer conversions (`u8 x`, `i64 y`, ...) | `wrap`, `extend_u`, `extend_s` or identity, with runtime range checks raising `out_of_range` when `fail out_of_range` is handled |
 | Multi-module units | Earlier closed modules lower as mangled internal helpers in one Wire v1 module; only the final module exports `{pub}` and `main` |
 | `main : () -> exit` in Program mode (`let exit := ( \| success \| failure u8 )`) | Coda [F0](../../coda/graph/imports.md#services-of-the-process) `["start", "exit"]` import (`rt_exit`) with `success` -> `0` and `failure c` -> `c`; prints no `value ...\n` line, omits `"memory"` when pure/`log`-only, and runs on all six Linux targets and WASI Preview 1 (`compile_wasi`) |
-| Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, single- and multi-payload catchable `fail E_1, ..., fail E_k` (up to 16 distinct supported payload types), and built-in trap failures `fail zero_divisor`, `fail invalid_shift`, `fail bounds`, `fail oom` (any uncaught `fail` on `main` is refused in Program mode; catching built-in trap failures with `attempt` is refused) |
+| Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, and any combination of catchable `fail E` (including prelude failures `zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`, up to 16 distinct domains per function row) |
 
 All `{pub}` declarations (and `main` if declared) of the final module are exported.
 Exported names must satisfy the Wire v1 name rule `^[a-z][a-z_0-9]{0,95}$`. Private
@@ -189,50 +195,54 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     dynamic `log`, string equality/ordering, and `string.view`/`str.len`/`str.get`.
 12. [str_rt.lyr](str_rt.lyr) emits on-demand Wire v1 `rt_str_*` helpers for
     allocation, copying (more than 32 bytes with `copy`), decimal formatting, byte comparison, and spelled printing.
-13. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
-14. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to Wire v1 F1 instructions.
-15. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
-    comparison, logical and conversion operations.
-16. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
+13. [err_rt.lyr](err_rt.lyr) emits on-demand Wire v1 `rt_err_*` helpers for
+    Program-mode stderr formatting via `send` (stream 2).
+14. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
+15. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to Wire v1 F1 instructions.
+16. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
+    comparison, logical and checked conversion operations.
+17. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`.
-17. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
+18. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
     records (with default initializers), projections and pattern classification.
-18. [effects_rows.lyr](effects_rows.lyr) validates and collects catchable
-    multi-failure rows, checks `(E1 | E2)` union membership, and implements
-    structural type equality.
-19. [effects.lyr](effects.lyr) lowers single- and multi-payload catchable
-    `fail e`, `with attempt` / `with (attempt E)` / `let _ := with attempt;`,
+19. [columns.lyr](columns.lyr) finds the word columns that the result and the
+    failures of a function share, and packs and unpacks them.
+20. [failures.lyr](failures.lyr) implements canonical failure-row sorting
+    and structural type equality.
+21. [effects.lyr](effects.lyr) lowers catchable `fail e`, prelude failures,
+    multi-failure rows, `with attempt` / `with (attempt E)` / `let _ := with attempt;`,
     `x?`, and tagged-return calling/propagation conventions.
-20. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
-21. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
+22. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
+23. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
-22. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
+24. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
     partial-application wrappers, and `cl_apply_<d>` dispatchers.
-23. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
+25. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
     `ref` / `call_ref` / `tail_ref` indirect calls, declaration trampolines,
     and `cl_trap_<k>` placeholder functions.
-24. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
+26. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
     exports, flat-memory containers, captures, and curried arities.
-25. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
+27. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
     bindings, tuples, calls and tail calls.
-26. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
+28. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
     copies of values that hold flat-memory arrays, and nominal types with
     constructor clauses.
-27. [program_print.lyr](program_print.lyr) checks printable Program-mode types
-    and emits CFG/SSA value-printing IR for scalars (including `f32`/`f64`),
+29. [program_print.lyr](program_print.lyr) checks printable Program-mode types
+    and emits CFG/SSA value-printing IR (for stdout and stderr) for scalars (including `f32`/`f64`),
     `string`/`str`, tuples, labeled products, `new t` (including constructor
-    clauses), records, record families, `option`, `result`, `(a | b)`, and copy
-    sums.
-28. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
+    clauses), records, record families, `option`, `result`, `(a | b)`, copy sums,
+    and prelude failures.
+30. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
-29. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
-    imports and the `main : () -> exit` wrapper body for Program mode.
-30. [world.lyr](world.lyr) implements World mode (`W`): what the source offers, the
+31. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
+    imports and the end of a `main : () -> exit` for Program mode.
+32. [world.lyr](world.lyr) implements World mode (`W`): what the source offers, the
     functions around those with a string, and the end of a call.
-31. [reach.lyr](reach.lyr) finds the roots in the user's world and lowers what they reach.
-32. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
+33. [reach.lyr](reach.lyr) finds the roots in the user's world and lowers what they reach.
+34. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
+    stderr failure reporting (`send` + `stop 1`),
     and Wire v1 runtime helper and `main` wrapper emission.
-33. [main.lyr](main.lyr) is the filter entry point.
+35. [main.lyr](main.lyr) is the filter entry point.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is
