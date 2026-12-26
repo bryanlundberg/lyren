@@ -6,7 +6,8 @@
 //
 // A function value that a call gave, or that waits for the rest of its inputs,
 // may raise each loan that it retains. What a clause value raises is known from
-// its body, see raise_loans.
+// its body, see raise_loans. One that goes into the call may raise them too, and the
+// callee passes that on, see raise_inputs.
 //
 // An effect fail that names no payload may raise any value. A loan is in it only
 // if some failure of the unit carries one to a caller, which is known at the end.
@@ -86,12 +87,17 @@ let raise_arrow :=
       | 0 -> loan_doubtful
       | _ -> 0;
     let raised := raised_by e (call_effects e word);
+    let asked  := match named with
+      | 0 -> callee
+      | _ -> after_inputs e named given;
     match raised with
       | raises_none -> 0
       | raises_some -> raise_unnamed b e call callee n raised
       | raises_type payload -> match written with
-        | 0 -> raise_given b e call n (callee, 0,     callee, payload) raised solved
-        | _ -> raise_given b e call n (named,  given, callee, written) raised 0
+        | 0 ->
+          raise_given b e call (n, asked) (callee, 0, callee, payload) raised solved
+        | _ ->
+          raise_given b e call (n, asked) (named, given, callee, written) raised 0
   )
 
 // If the callee is a checked top-level declaration with a bare fail, use what
@@ -101,12 +107,12 @@ let raise_unnamed :=
     let (head, _) := call;
     let recorded  := raised_of_declaration b e head;
     match recorded with
-      | 0 -> raise_given b e call n (0, 0, 0, 0) raised 0
+      | 0 -> raise_given b e call (n, callee) (0, 0, 0, 0) raised 0
       | _ -> match raised_by e (recorded - 1) with
         | raises_none -> 0
-        | raises_some -> raise_given b e call n (0, 0, 0, 0) raised 0
+        | raises_some -> raise_given b e call (n, callee) (0, 0, 0, 0) raised 0
         | raises_type payload ->
-          raise_given b e call n (callee, 0, callee, payload)
+          raise_given b e call (n, callee) (callee, 0, callee, payload)
             (raises_type payload) 0
   )
 
@@ -243,11 +249,13 @@ let add_raised_loan :=
   )
 
 // Copies of the loans that came in with the first n arguments go into the rooms
-// of the payload, if one is named, and end again with this check.
+// of the payload, if one is named, and end again with this check. asked is the callee as
+// it is declared, or as this use has it.
 let raise_given :=
-  | (b e : bytes) (call : (u32, u32)) (n : u32) (types : (u32, u32, u32, u32))
-    (raised : raised_type) (perhaps : u32) : u32 -> (
+  | (b e : bytes) (call : (u32, u32)) (inputs : (u32, u32))
+    (types : (u32, u32, u32, u32)) (raised : raised_type) (perhaps : u32) : u32 -> (
     let (head, base) := call;
+    let (n, asked)   := inputs;
     let (whole, before, callee, payload) := types;
     let start := loan_count e;
     let _     := copy_given e base start n;
@@ -265,8 +273,128 @@ let raise_given :=
       | true  -> 0
       | false -> copy_retained e base start 0;
     let _ := mark_loans e from perhaps;
+    let _ := match payload with
+      | 0 -> 0
+      | _ -> raise_inputs e base start (stop, last) (whole, before, callee, asked) n;
     raise_rows e raised from start (node_start b head)
   )
+
+// What the functions and futures that came in with the first n arguments retain. The
+// callee may call one, and then what that raises goes on into the payload. In
+//
+//   let run : (() -> u32 / e) -> u32 / e := | f -> f ()
+//
+// a call of run raises the loans that its input holds, though no input of run shows
+// one. As for a callee that retains loans, those marked as raised are known, and any
+// other is a doubtful one.
+let raise_inputs :=
+  | (e : bytes) (i stop : u32) (rooms : (u32, u32)) (types : (u32, u32, u32, u32))
+    (n : u32) : u32 -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let flags  := loan_flags e i;
+      let number := flags % loan_part / loan_argument;
+      let _      := match true with
+        | _ when 0 < loan_holder e i -> 0
+        | _ when number = 0          -> 0
+        | _ when n < number          -> 0
+        | _ when opposite (mask_has flags loan_retained) -> 0
+        | _ -> raise_input e i rooms types n number;
+      raise_inputs e (i + 1) stop rooms types n
+    )
+
+let raise_input :=
+  | (e : bytes) (i : u32) (rooms : (u32, u32)) (types : (u32, u32, u32, u32))
+    (n number : u32) : u32 -> (
+    let (room, last) := rooms;
+    let (whole, before, callee, asked) := types;
+    let flags := loan_flags e i;
+    let path  := loan_path flags;
+    let used  := raising_input e callee number path;
+    let marks := raising_input e (after_inputs e whole before) number path;
+    let row   := type_effects e (after_inputs e asked (n - 1));
+    let (t, _) := type_at e (numbered_input e asked number) path true;
+    let known := flags % loan_owing;
+    let kept  := match true with
+      | _ when opposite (get (e, elaborate_raised_loan + i) = 1) -> loan_doubtful
+      | _ when passes_failure e row (latent_effects e t)         -> known
+      | _ -> with_flag known loan_doubtful;
+    match used with
+      | 0 -> 0
+      | _ -> fill_rooms e i room last marks 0 0 kept
+  )
+
+let raising_input :=
+  | (e : bytes) (callee number path : u32) : u32 -> (
+    let (t, _) := type_at e (numbered_input e callee number) path true;
+    raising_marks e t
+  )
+
+// Whether a failure in the second row, that of an input, is one of the first by what
+// the signature writes: both name failures or share a letter.
+let passes_failure :=
+  | (e : bytes) (row input : u32) : bool -> match true with
+    | _ when opposite (row_has row effect_fail) ->
+      shares_letter e (names_of row) (names_of input)
+    | _ when row_has input effect_fail -> true
+    | _ -> shares_letter e (names_of row) (names_of input)
+
+let shares_letter :=
+  | (e : bytes) (names others : u32) : bool -> match others with
+    | 0 -> false
+    | _ -> (
+      let name := first_name e others;
+      match true with
+        | _ when 0 < told_effect name  -> shares_letter e names (later_names e others)
+        | _ when has_name e names name -> true
+        | _                            -> shares_letter e names (later_names e others)
+    )
+
+// The marks of every loan, for a failure that the type does not tell.
+let marks_all := mark_hidden - 1
+
+// The marks of the loans in what the functions and futures in an input may raise. The
+// callee cannot look into a type parameter, but may give it to another function.
+let raising_marks :=
+  | (e : bytes) (ty : u32) : u32 -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when t = 0 -> marks_all
+      | _ when opposite (elaborate_step e 0) -> marks_all
+      | _ when loan_free e t                 -> 0
+      | _ when kind = type_parameter         -> marks_all
+      | _ when kind = type_meta              -> marks_all
+      | _ when kind = type_arrow  ->
+        unite (row_marks e (type_effects e t)) (raising_marks e (type_second e t)) 1
+      | _ when kind = type_future ->
+        unite (row_marks e (type_effects e t)) (raising_marks e (type_first e t)) 1
+      | _ when free_of e t a_function -> match free_of e t a_future with
+        | true  -> 0
+        | false -> marks_all
+      | _ when kind = type_sum   -> marks_all
+      | _ when holds_second kind ->
+        unite (raising_marks e (type_first e t)) (raising_marks e (type_second e t)) 1
+      | _ when holds_part kind   -> raising_marks e (type_first e t)
+      | _                        -> marks_all
+  )
+
+let row_marks :=
+  | (e : bytes) (word : u32) : u32 -> (
+    let row      := call_effects e word;
+    let payloads := payloads_of e row;
+    match true with
+      | _ when holds_letter e row                 -> marks_all
+      | _ when opposite (row_has row effect_fail) -> 0
+      | _ when unnamed e row effect_fail          -> marks_all
+      | _                                         -> payload_marks e payloads 0
+  )
+
+let payload_marks :=
+  | (e : bytes) (payloads marks : u32) : u32 -> match payloads with
+    | 0 -> marks
+    | _ -> payload_marks e (more_payloads e payloads)
+      (unite marks (marks_of e (payload_at e payloads) mark_loan) 1)
 
 // The rows from i on are what goes into the payload. The table ends at row start
 // again.

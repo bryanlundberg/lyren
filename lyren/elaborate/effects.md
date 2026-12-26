@@ -172,6 +172,15 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   `fail` declaration checks what its body raised. Other retained loans without a
   payload type stay `unsupported region`.
 
+  A function or a future among the arguments may hold a loan already, and no input shows
+  that one. The callee may call the function, so its failure may carry what the function
+  raises, as far as the payload has room for it. For
+  `low : ref string -> () -> u32 / fail str` and `run : (() -> u32 / e) -> u32 / e` the
+  call `run (low s)` raises the loan of `s`, as `low s ()` does, and is an ownership error
+  where the failure drops `s`. It is `unsupported region` where the types do not tell
+  whether the function raises the loan or whether its failure goes on. A function that
+  cannot fail adds nothing. See `raise_inputs` in [payloads.lyr](payloads.lyr).
+
   An effect variable stands for no such payload. In `apply : (ref handle -> u32 / e) ->
   ref handle -> u32 / e` the loan of the inner input ends with the call that `apply`
   makes, and `e` belongs to the caller of `apply`. So `apply stop` is an ownership
