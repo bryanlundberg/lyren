@@ -73,8 +73,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
    gives the result of a call the region of what it was passed, or of what a function
    with some of its arguments holds, and takes from a clause without a written result the
    regions that it cannot promise. [region_names.lyr](region_names.lyr) finds the names.
-8. [numerals.lyr](numerals.lyr) solves the type of a numeral from what uses
-   it, and gives it the default last.
+8. [numerals.lyr](numerals.lyr) and [open_texts.lyr](open_texts.lyr) solve the type of a
+   literal from what uses it, and give it the default last.
 9. [candidates.lyr](candidates.lyr) selects a candidate of an overload set
    by the head of its input.
 10. [literals.lyr](literals.lyr) decides which numerals a scalar type holds.
@@ -428,7 +428,7 @@ supplies `true`, `false`, `some`, `none`, `ok : t -> result t e`,
 `str.bytes`, `str.from_utf8` and `string.view` on [texts](../.x/spec/14-data.md#operations-of-the-prelude),
 `atomic.new`, `atomic.load` and
 the other operations on [atomic cells](atomics.md),
-`log : string -> () / log`, of which a call only reads the text, `fail : a -> b / fail a`, which raises its
+`log : string -> () / log`, whose call reads a `str` too, `fail : a -> b / fail a`, which raises its
 input and never returns, a constructor for each integer type, such
 as `u8 : u8 -> u8` in `u8 3`, the constructors
 `f32 : f32 -> f32` and `f64 : f64 -> f64`, `checked.add`, `overflowing.add` and `saturating.add` on two integers of

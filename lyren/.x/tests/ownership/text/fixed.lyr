@@ -1,0 +1,227 @@
+// MEM.TEXT - 14, Literal ownership: what tells the type of a literal that has none
+// written. It is a string where one is expected as it is built, and a name, a copy or
+// the end of the declaration makes it a str.
+
+// The first arm waits for the second one, whose hole makes a string.
+let string_arm := (
+  id := "MEM.TEXT.011",
+  source := raw """
+    let shown :=
+      | (n : u32) -> match n with
+        | 0 -> "none"
+        | _ -> "${n}"
+
+    let main : () -> (string, string) :=
+      | () -> (shown 0, shown 5)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(\"none\", \"5\")", native := pass),
+)
+
+// The second arm is a str here.
+let lent_arm := (
+  id := "MEM.TEXT.012",
+  source := raw """
+    let shown :=
+      | (name : str) (n : u32) -> match n with
+        | 0 -> "none"
+        | _ -> name
+
+    let main : () -> (str, str) :=
+      | () -> (shown "one" 0, shown "one" 5)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(\"none\", \"one\")", native := pass),
+)
+
+// The name fixes each text in the value, so the value copies.
+let copied_parts := (
+  id := "MEM.TEXT.013",
+  source := raw """
+    let main :=
+      | () -> (
+        let t := ("a", some "bc", 3);
+        let (x, y, _) := t;
+        let (z, _, n) := t;
+        (str.len x, y, z, n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(1, some \"bc\", \"a\", 3)", native := pass),
+)
+
+let copied_letter := (
+  id := "MEM.TEXT.014",
+  source := raw """
+    let twice : a -> (a, a) := | x -> (x, x)
+
+    let main : () -> (str, str) := | () -> twice "a"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(\"a\", \"a\")", native := pass),
+)
+
+// The result asks for strings, and a string does not copy.
+let copied_owner := (
+  id := "MEM.TEXT.015",
+  source := raw """
+    let twice : a -> (a, a) := | x -> (x, x)
+
+    let main : () -> (string, string) := | () -> twice "a"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 3, text := "twice"),
+    message := "A string has one owner.",
+  ),
+)
+
+// The end of the declaration fixes what nothing else did.
+let given := (
+  id := "MEM.TEXT.016",
+  source := raw """
+    let name := | () -> "abc"
+
+    let main := | () -> str.len (name ())
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+let named_part := (
+  id := "MEM.TEXT.017",
+  source := raw """
+    let size : (a : u32, b : string) -> u32 := | (a := n, b := _) -> n
+
+    let main :=
+      | () -> (
+        let k := (a := u32 5, b := "xyz");
+        size k
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := argument_type,
+    at := (line := 6, text := "size k"),
+    message := "The input has a different type.",
+  ),
+)
+
+let typed_part := (
+  id := "MEM.TEXT.018",
+  source := raw """
+    let size : (a : u32, b : string) -> u32 := | (a := n, b := _) -> n
+
+    let main :=
+      | () -> (
+        let k : (a : u32, b : string) := (a := 5, b := "xyz");
+        size k
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "5", native := pass),
+)
+
+// A function that holds a str may run twice.
+let partial := (
+  id := "MEM.TEXT.019",
+  source := raw """
+    let keep : a -> u32 -> a := | x _ -> x
+
+    let main :=
+      | () -> (
+        let f := keep "a";
+        (f 1, f 2)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(\"a\", \"a\")", native := pass),
+)
+
+let named_twice := (
+  id := "MEM.TEXT.020",
+  source := raw """
+    let main :=
+      | () -> (
+        let s := "a";
+        let t : string := s;
+        t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := argument_type,
+    at := (line := 4, text := "s;"),
+    message := "The name s is a str, which never becomes an owner.",
+  ),
+)
+
+// Of two candidates the literal takes the one for a str.
+let lent_candidate := (
+  id := "MEM.TEXT.021",
+  source := raw """
+    let size :=
+      | (s : string) : u32 -> str.len (string.view s)
+      | (s : str) : bool   -> true
+
+    let main : () -> bool := | () -> size "ab"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// No candidate takes a str, so the literal builds the owner.
+let owned_candidate := (
+  id := "MEM.TEXT.022",
+  source := raw """
+    let size :=
+      | (n : u32) : u32    -> n
+      | (s : string) : u32 -> str.len (string.view s)
+
+    let main := | () -> (size 7, size "ab")
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(7, 2)", native := pending),
+)

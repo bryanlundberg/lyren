@@ -51,7 +51,7 @@ let runs_owning :=
     match type_kind e t with
       | _ when t = 0        -> runs_again
       | _ when limited e t  -> runs_of e t
-      | _ when copyable e t -> runs_again
+      | _ when copies_as_read e t -> runs_again
       | 11 -> runs_again
       | 42 -> runs_held
       | 7 when elaborate_step e 0  -> runs_owning e (type_first e t)
@@ -432,12 +432,24 @@ let calls_taken  := 147764
 
 let calls_domain := 147768
 
+// Where the types begin that the arguments of the call add, or past all of them for one
+// that makes a handler.
+let calls_texts := 107196
+
 // The counted input, counted from one, that the argument passes on.
 let calls_passed := 147772
 
 let start_calls :=
-  | (e : bytes) (callee : u32) : u32 ->
+  | (e : bytes) (callee : u32) : u32 -> (
+    let texts := match load_word e made_handler with
+      | 1 -> most_word
+      | _ -> load_word e 12;
+    let _ := match texts = most_word with
+      | true  -> store_word e made_handler 0
+      | false -> 0;
+    let _ := store_word e calls_texts texts;
     store_word e calls_kept (known_runs e (resolve e callee))
+  )
 
 // An argument goes into the first input of the callee, see take_argument.
 let pass_argument :=
@@ -453,7 +465,8 @@ let pass_argument :=
   )
 
 let open_input :=
-  | (e : bytes) (domain : u32) : (u32, u32, u32) -> (
+  | (e : bytes) (domain : u32) : (u32, u32, u32, u32) -> (
+    let texts  := load_word e calls_texts;
     let kept   := load_word e calls_kept;
     let taken  := load_word e calls_taken;
     let around := load_word e calls_domain;
@@ -463,16 +476,17 @@ let open_input :=
       | _                  -> 0;
     let _ := store_word e calls_taken 0;
     let _ := store_word e calls_domain (ty + stated);
-    (kept, taken, around)
+    (kept, taken, around, texts)
   )
 
 let close_input :=
-  | (e : bytes) (around : (u32, u32, u32)) : u32 -> (
-    let (kept, taken, domain) := around;
+  | (e : bytes) (around : (u32, u32, u32, u32)) : u32 -> (
+    let (kept, taken, domain, texts) := around;
     let own := load_word e calls_taken;
     let _   := store_word e calls_kept   kept;
     let _   := store_word e calls_taken  taken;
     let _   := store_word e calls_domain domain;
+    let _   := store_word e calls_texts  texts;
     let _   := store_word e calls_passed 0;
     own
   )
@@ -520,12 +534,16 @@ let fits_field :=
     fits
   )
 
-// The type of what the call gives.
+// The type of what the call gives. A function that holds a text literal runs again, as
+// that is a str and copies. A handler that with applies runs once in any case.
 let end_calls :=
   | (e : bytes) (ty : u32) : u32 -> (
     let t    := resolve e ty;
     let kept := load_word e calls_kept;
     let runs := runs_of e t;
+    let _    := match true with
+      | _ when opposite (is_arrow e t) -> 0
+      | _ -> closes_since e (newest_text e) (load_word e calls_texts);
     match runs with
       | _ when opposite (holds_supplied runs)  -> ty
       | _ when opposite (kept - 1 < runs_once) -> rerun e t kept

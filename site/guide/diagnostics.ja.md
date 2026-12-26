@@ -39,7 +39,7 @@ bytes.lyr:1:10  error[N30] Expected bool, found u32
 [フル方言の実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)から二つの診断を比較します．一つ目は [reject/failures.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr) です．
 
 ```text
-reject/failures.lyr:5:11  error[N30] The body has effects that its type does not name. Write / fail string behind the result type
+reject/failures.lyr:5:11  error[N30] The body has effects that its type does not name. Write / fail str behind the result type
   | let halve : u32 -> u32 :=
   |           ^
 ```

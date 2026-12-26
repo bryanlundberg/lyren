@@ -179,6 +179,11 @@ attack now, and without them the checker accepts it:
 | `handled_scope` in [effects.lyr](../../lyren/elaborate/effects.lyr), for a task | `task_left_by_attempt` |
 | `raises_own` in [function_regions.lyr](../../lyren/elaborate/function_regions.lyr) | `letter_lends_dropped` and the others with `letter_lends` |
 | `runs_caught` in [caught_loans.lyr](../../lyren/elaborate/caught_loans.lyr) | `error_text_of_function`, `error_text_of_future`, `error_text_of_made_function` |
+| `raise_rows` in [payloads.lyr](../../lyren/elaborate/payloads.lyr), for one of several failures | `text_beside_number_escapes`, `text_beside_number_moved` |
+| `raised_of_declaration` in [payloads.lyr](../../lyren/elaborate/payloads.lyr) | `returned_function_raises_local`, `given_function_raises_local`, `given_reader_raises_local` |
+| `copyable` in [copying.lyr](../../lyren/elaborate/copying.lyr), for a text literal | `literal_copied_then_owned`, `literal_matched_then_owned` |
+| `end_calls` in [calls.lyr](../../lyren/elaborate/calls.lyr), for a function that holds a literal | `literal_held_then_owned` |
+| `lent_literal_type` in [places.lyr](../../lyren/elaborate/places.lyr) | `view_of_literal` |
 | `keeps_kept` in [function_regions.lyr](../../lyren/elaborate/function_regions.lyr) | `partial_arms`, `partial_two`, `partial_field` |
 | `hand_notes` in [loanless.lyr](../../lyren/elaborate/loanless.lyr), for a type that is copied, kept or sent | `copied_box`, `state_any_loan`, `own_entry_owner` and the others with these names |
 | `letter_sent` in [sent.lyr](../../lyren/elaborate/sent.lyr), for a parameter whose note nobody sees | `own_entry_local`, `own_entry_polymorphic` |
