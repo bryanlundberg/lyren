@@ -292,9 +292,8 @@ let program_report :=
       )
   )
 
-// A failure that leaves main is a trap in Coda, which says nothing. So the generator
-// takes such a unit on each system. On Linux the passes of Coda still see its program,
-// which has less than half of the bytes then.
+// A failure that leaves main uses send and stop in Coda. Each system with the direct way
+// has both. On another one the generator takes the unit.
 let failing_main :=
   | (dir driver : u32) : u32 -> (
     let head := literal "let part : u32 -> u32 / fail zero_divisor :=\n";
@@ -302,11 +301,14 @@ let failing_main :=
     let unit := cat head body (literal "(log \"first\"; part 0)\n");
     let _    := save (join dir (literal "fails.lyr")) unit;
     let args := "fails.lyr\t--out\tfails";
-    let _   := program_report dir driver args "   Built  " "fails" |> way_is through_b0;
-    let bin := file (join dir (literal "fails"));
-    let _   := match is (slice bin 0 4) "\x7fELF" with
-      | true  -> ensure (length bin < 16384) "The passes of Coda did not run.\n"
-      | false -> 0;
+    let way  := program_report dir driver args "   Built  " "fails";
+    let bin  := file (join dir (literal "fails"));
+    let _    := match takes_coda (buffer bin) with
+      | false -> way_is through_b0 way
+      | true  -> way_is through_coda way;
+    let _    := match is_x64_elf (buffer bin) with
+      | false -> 0
+      | true  -> ensure (length bin < 8192) "Expected a compact Coda ELF.\n";
     let status := capture_in (join dir (literal "fails")) 0 dir;
     let _      := ensure (status = 1) "Wrong status after a failure of main.\n";
     let _      := ensure (is (stream 1) "first\n") "Wrong output before a failure.\n";
@@ -315,7 +317,8 @@ let failing_main :=
   )
 
 // 300,000 cells, one after the other. The flat memory of next_coda never frees and
-// holds 262,143, and then the program would stop without a word.
+// holds 262,143, and then the program would stop without a word. On Linux the passes of
+// Coda still see its program, which has less than half of the bytes then.
 let many_cells :=
   | (dir driver : u32) : u32 -> (
     let zero  := literal "  | n acc -> match n with\n    | 0 -> acc\n";
@@ -330,7 +333,11 @@ let many_cells :=
     let unit  := cat (cat cells use next) turns (append again entry);
     let _     := save (join dir (literal "cells.lyr")) unit;
     let args  := "cells.lyr\t--out\tcells";
-    let _ := program_report dir driver args "   Built  " "cells" |> way_is through_b0;
+    let _   := program_report dir driver args "   Built  " "cells" |> way_is through_b0;
+    let bin := file (join dir (literal "cells"));
+    let _   := match is_x64_elf (buffer bin) with
+      | true  -> ensure (length bin < 16384) "The passes of Coda did not run.\n"
+      | false -> 0;
     let shown := command dir (join dir (literal "cells"));
     ensure (is shown "value 15150000\n") "Wrong value after many cells.\n"
   )
@@ -366,8 +373,13 @@ let way_number :=
 // Whether a program is for one of the systems with the direct way: an ELF file for
 // x86-64, whose number is 62, or a Mach-O file, which only Apple silicon has here.
 let takes_coda :=
-  | (b : bytes) : bool -> match starts b 0 "\x7fELF" 0 with
+  | (b : bytes) : bool -> match is_x64_elf b with
+    | true  -> true
     | false -> starts b 0 "\xcf\xfa\xed\xfe" 0
+
+let is_x64_elf :=
+  | (b : bytes) : bool -> match starts b 0 "\x7fELF" 0 with
+    | false -> false
     | true  -> get (b, 18) = 62
 
 // If the lifter, a pass or the lowerer has an error, link makes the program, and the
@@ -375,12 +387,9 @@ let takes_coda :=
 // that line is a failure there.
 let passed_over :=
   | (dir driver : u32) (filter want : bytes) : u32 -> (
-    let _      := broken_filter dir driver filter "fails.lyr" 0 want;
-    let status := capture_in (join dir (literal ".work/next/fails")) 0 dir;
-    let _      := ensure (status = 1) "Wrong status without Coda.\n";
-    let said   := contains (buffer (stream 2)) 0 "main failed with zero_divisor\n";
-    let _      := ensure said "Wrong failure without Coda.\n";
-    ensure (is (stream 1) "first\n") "Wrong output without Coda.\n"
+    let _     := broken_filter dir driver filter "cells.lyr" 0 want;
+    let shown := command dir (join dir (literal ".work/next/cells"));
+    ensure (is shown "value 15150000\n") "Wrong value without Coda.\n"
   )
 
 // A filter of Coda that ends without a refusal has an error. The generator and the
