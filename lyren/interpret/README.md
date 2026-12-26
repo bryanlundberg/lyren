@@ -554,7 +554,8 @@ the observer, so lookup_cost's run took 0.28 s and its report 0.03 s on darwin-0
 
 Captures of an owner's resource or future that the walk cannot place,
 partial applications of a callee that owns its captures, captures of a
-view of a future, suspension itself, loans kept inside other values, a
+view of a future, suspension itself, loans kept inside other values
+than a shared one of an owner in `some`, a
 type letter whose loan only a signature, a function's result or a part of
 an argument shows, whose place then moves, the exclusivity of a `mut` loan
 taken as a value or by a type letter, patterns of products
