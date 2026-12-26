@@ -85,6 +85,32 @@ Suppose an input supplies pitch 66 followed by volume 63. Predict the output if 
 
 The program checks. The pitch is now 63, so the first byte is `?`. The volume is 66, so the [threshold](#boundary) gives `+`. You get `?+` where you wanted `B-`. Both numbers even pass the byte range check. Use two different numbers on opposite sides of 64 to test the input order. The original pair of 65s would hide this bug.
 
+## Workshop — add a byline to a post history {#wrappers-byline}
+
+Print a forum history one entry at a time. Follow the post number with the author’s number so a reader can find other posts by the same person. Paste [identifiers.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/identifiers.lyr) into Playground and run it with empty input. The [test expects](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr) `post 42 by user 7` followed by a newline.
+
+In `main`, the program binds `author` first and prints `reply` first. Find the functions responsible for the prefixes that tell a reader what each number means even if you rearrange the line.
+
+## Decide where to extract the number {#wrappers-formatting}
+
+The pattern `post_id n` in `show_post` extracts the number. The function calls `emit "post "` and then `emit n`. The other function, `show_user`, takes a `user_id` and writes `user ` first. Each function uses the distinction between the types to choose a prefix. Both leave the work of writing digits to the same `emit`.
+
+Try replacing `show_user author` with `show_user reply`. You get E11. Restore the call and change only the prefix inside `show_user` to `"post "`. The program passes Check and prints `post 42 by post 7`. Keep the prefixes alongside the numbers in your output test.
+
+## Reuse a number after printing it {#wrappers-receipt}
+
+Restore the prefix. Suppose you want to repeat the post number at the end of the line. In `let _ := show_post reply;`, replace the wildcard with `last`. Can that value give you 42 again?
+
+The numeric clause of `emit` first prints 4, the quotient of 42 divided by 10. Its final expression adds 48 to the remainder 2 and calls `write 50`. That return value comes back through `show_post`, so `last` holds 50. Insert `let _ := emit " / ";` and `let _ := emit last;` before the final newline. The line ends in ` / 50`.
+
+Wrapping the result as `post_id last` would give it the right type while pointing to a different post. To repeat the post number, replace `emit last` with `show_post reply` after the separator. You get ` / post 42`.
+
+## Exercise — record the editor {#wrappers-editor}
+
+Add `let editor := user_id 9;` to the original example. What would you insert before the newline to append ` edited by user 9` after the author? Will Check catch you if you supply the author in the editor’s place?
+
+Add `let _ := emit " edited by ";` and `let _ := show_user editor;`. Passing `author` to the latter call also checks because both values have type `user_id`. If you only test posts edited by their own authors, the wrong call looks right on paper. Keep an entry edited by someone else and check which words precede 7 and 9.
+
 ## Sources {#section-4}
 
 :::sources

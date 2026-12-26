@@ -2,6 +2,8 @@
 
 The parser needs two bytes. Where should that sentence live? In a comment, it depends on a reader remembering it. In Lyren the compiler reads the condition you wrote to handle a short packet. If you weaken it later, the compiler points to the read that depended on it.
 
+To write your first program, start with [a byte in S0](/learn/hello/) or [the full tutorial](/learn/variants/). To look something up, open [Syntax and clauses](/learn/syntax/), the [Standard library map](/learn/library/) or the [Specification index](/learn/specification/).
+
 ## One condition does two jobs {#why}
 
 Suppose a function decodes the first two bytes as a number whenever the length is at least two. With one byte it returns no value. That is the decision the program has to make about incomplete input.
@@ -57,6 +59,30 @@ Try dropping just `let _ :=` from the original first line. S0 expects a standalo
 In the [earlier edit](#evaluation), `write (signal 45)` fails at the inner call. Read the arrows as two questions. Can `signal` accept 45? It requires a `bool` and the literal has type `u32`. Can `write` accept 45? Yes. Replacing the whole inner call with 45 gives a working program, but it always writes the same sign at that position.
 
 Keep the decision instead. Try `write (signal (45 < 43))`. The comparison takes two numbers and gives `false`, the matching clause gives 45 and the outer call prints `-`. Swap the operands of the comparison and it gives `true`. Now the same two functions produce `+`. Changing just the comparison tests whether the program still makes its choice.
+
+## Workshop — read the contract of a size label {#describe-labels}
+
+You need a short label for the size of a transfer. Sometimes you have the data and sometimes the sender has supplied only a length. Open [Clauses](/playground/?example=clauses) and find the definition of `describe`, a candidate for both jobs. The inputs in this example live in `main`. Leave standard input empty.
+
+Cover the final `0` in each call to `print` with your finger. It gives the position where printing starts. Inside the remaining parentheses, `describe ""` and `describe "lyren"` choose the labels. Run the example and expect `zero` on the first line and `some bytes` on the second. Both newlines come from the strings that `describe` returns.
+
+## Group clauses with the same name by type {#describe-groups}
+
+Can the second row, `(_ : u32)`, catch calls intended for `(text : bytes)` below it? Divide a sheet of paper into two columns. Copy the two `u32` clauses on the left and the single `bytes` clause on the right. The argument type at each call determines the column at compile time.
+
+The argument `"lyren"` takes us to the right column. There `size text` gives 5. The next call to `describe` takes a `u32`, so move to the left column. Only now do we test for zero. The value 5 matches the remaining case, `_`. Calling the same name again never sends us back to measure the string a second time.
+
+## Try two routes to the same label {#describe-routes}
+
+Change the first call to `describe 0` and the second to `describe 5`. Both start in the left column and the display stays the same. A caller with just a length can get the label without manufacturing five bytes of data.
+
+What about `describe "0"`? There is one byte between the quotes, so the number passed to the left column is 1. The result reads `some bytes`. If the sender supplies a length written in decimal digits, you still need a separate step to parse those digits as a number.
+
+## Exercise — give a single byte its own label {#describe-singular}
+
+Display `one byte` only for length 1. Add just one row to the definition so it works for both raw data and a length. Which arguments would you use to check your change?
+
+Insert `| (1 : u32) : bytes -> "one byte\n"` immediately before the `(_ : u32)` row. Both `describe "A"` and `describe 1` should return `one byte` with a trailing newline. Try the original empty string and `"lyren"` as well to check that lengths on either side still get their old labels. With only those two original examples, you could delete the new row without noticing.
 
 ## Follow the computation into machine code {#lowering}
 

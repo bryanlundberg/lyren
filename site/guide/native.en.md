@@ -57,6 +57,30 @@ Try `[0, 1, 7, 0, 0]` in the [payload exercise](#payload). The declaration is 1 
 
 For a stream, accept a declaration at most as large as the remainder. Consume two header bytes and one payload byte, leaving `[0, 0]` at offset 3. This second header gives `some 0`. Advance by two even for an empty payload. Advancing only by the payload length would keep reading that same header forever.
 
+## Workshop — audit a calendar lookup {#calendar-audit}
+
+A booking form needs to display the number of days in the selected month. The [calendar example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) has two functions that read the same table. January has index 0, February has index 1 and the table covers a non-leap year. Count from the start of the table and write down what to expect for October. The value at index 9 is 31.
+
+Yet the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) shows `28`, `value 28` and `[0]` after `exec arrays.lyr`. The first 28 comes from logging `in_some_month 9`. The next is the value that `main` extracts from the `some 28` returned by `in_month 1`. The final zero records the exit status. How did two different month indices yield the same value?
+
+## List the months a mask can reach {#calendar-mask}
+
+The index in `in_some_month` is `n & 7`. Line up 9 and 7 in binary as `1001` and `0111`. Keeping only the bits set in both leaves `0001`, so this call reads February too. For any `u32`, only the low three bits survive. The index lies between 0 and 7 inclusive.
+
+Every one of those positions is readable in an `array u8 12`. The cost is that September through December are unreachable. This mask is useful for cycling through eight slots. A booking form needs to preserve the selected month.
+
+## Separate the table bounds from the available choices {#calendar-window}
+
+The function `in_month` keeps the original index when `m < 12` holds. With 9 it gives `some 31` and with 12 it gives `none`. In the [example without the guard](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr), the only call is `in_month 1`. The definition still gets N30 at `days[m]` because the argument type also admits values of 12 and above.
+
+Now sketch a form that offers only October through December. Give a function borrowing `days[9..12]` the zero-based position of the choice on screen. Its upper bound is the length of the view, 3. Reusing the condition from the full table would admit a fourth choice that the form never offered.
+
+## Exercise — pick a month that exposes the wrong lookup {#calendar-probe}
+
+Suppose the program accidentally uses the position on screen as an index from the start of the year. Which of the three months can expose the mistake through the displayed day count alone?
+
+Pick November. Position 1 in the view maps to index 10 in the table, giving 30 days. Looking up index 1 directly in the table gives February's 28. At the ends, October and January both have 31 days, as do December and March. Tests of only the first and last choices would miss the mistake.
+
 ## Sources {#section-3}
 
 :::sources

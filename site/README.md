@@ -99,7 +99,12 @@ the copied program. It highlights Lyren fences up to 4 KiB. In the first
 two fences per article, a marker enables the Playground symbol index.
 An annotation shows the best available signature, including explicit
 types in full-language examples. Unresolved names get no label.
-Keep the chapter links in [catalog order](ui/catalog.lyr).
+The [catalog](ui/catalog.lyr) assigns 0 through 11 to the [Worker chapters](guide/index.json)
+and 12 through 30 to the [static workshops and reference](guide/static.json).
+The Worker passes these additional routes to the asset binding. All 31 chapters
+share [titles](ui/titles.lyr), search, navigation and the two locale routes.
+The chapter byte reserves bit 5 for Japanese. Keep both editions in the same order.
+When adding a topic, update the chapter search terms and [frame tests](tests/frames.lyr).
 
 ## Implementation
 
@@ -156,7 +161,7 @@ entry. Concurrent work is coalesced within one isolate.
 By default the Worker reads the deployed Markdown in `public/content`.
 To publish a revision independently, bind an operator-managed KV namespace
 as `CONTENT` with UTF-8 values keyed by filenames such as `hello.ja.md`.
-Only existing catalog entries are read. Missing keys use bundled content.
+Only entries in the Worker catalog are read from KV. Missing keys use bundled content.
 The checked-in configuration needs no KV account IDs. Edits to slugs,
 navigation labels or runnable examples still require a rebuild.
 

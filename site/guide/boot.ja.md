@@ -56,6 +56,30 @@ lyr=$(cat .work/boot-path)
 
 次に[評価器の診断を 2 件](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L84-L94)比べます．`wide.lyr` の N35 と終了ステータス 2 は，評価器がこの式に未対応だという意味です．`budget.lyr` の N36 と終了ステータス 3 は，評価のステップ数が上限に達したことを示します．後者なら入力を小さくして調べられます．前者ではステップ数を減らしても未対応の演算を実行できるようにはなりません．
 
+## 実習　二つのファイルで一つのプログラムを作る {#scale-unit}
+
+小さな計算ライブラリを別のファイルから使えるか，ビルドしたドライバで確かめます．[scale.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/scale.lyr) の末尾には `let env.module := env.demo.scale` とあります．この宣言がモジュールの名前を決めます．先頭に戻ると，`double` に付いた `{pub}` が，ほかのファイルから使える名前を示しています．
+
+[uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/uses.lyr) の一行目を，モジュールを指定する `env.demo.scale` と，そこから取り出す `(double)` に分けます．まず宣言と照らし合わせ，次に呼び出しの 21 が `double` の引数の型 `u32` に合うことを確かめてください．これで三か所のうち一つだけを変えたとき，どこまで検査が進むかを予想できます．
+
+## 戻り値が同じ二つの例を区別する {#scale-control}
+
+[先ほどのドライバ](#section-2)を使い，リポジトリのルートで `"$lyr" exec tests/next/scale.lyr tests/next/uses.lyr` を実行します．`main` が `twice` と表示し，`double` が 21 と 21 を足すので，次の行は `value 42` です．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L136-L149)のファイル名には，共通の `tests/next/` が省かれています．
+
+今度は同じディレクトリの `steps.lyr` と `climb.lyr` をこの順に指定します．40 に 1 を二回足すので，こちらも `value 42` ですが，`twice` は出ません．二つの例を区別するテストには，最初の一行も残しましょう．`steps.lyr` は宣言を省き，ファイル名から `env.steps` という名前を得ています．
+
+## 読み込みに必要な情報を一つずつ外す {#scale-import}
+
+まず `"$lyr" exec tests/next/uses.lyr` として，ライブラリの指定を外します．[記録の 175 行目](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L175-L180)では N31，終了ステータス 2 です．同じディレクトリに `scale.lyr` があっても，`env.demo.scale` という名前からその場所を見つけられません．ファイルを明示すると，配置を変えずに末尾の宣言を使えます．
+
+次に `"$lyr" check tests/next/stray.lyr tests/next/scale.lyr` とします．今度はモジュールが見つかりますが，読み込もうとした `triple` が公開されていません．診断は一行目の 21 列目を指す N30，終了ステータスは 1 です．ファイルを探し直す前に，公開された名前の一覧と見比べます．
+
+## 練習　どちらのファイルを直すか {#scale-argument}
+
+`"$lyr" check tests/next/scale.lyr tests/next/misuse.lyr` でも N30 が出ます．ライブラリに公開名を追加すれば直るでしょうか．
+
+[診断の位置](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L160-L164)は `misuse.lyr` の 4 行目，18 列目の `true` です．ここまで来れば `double` の型は分かっています．必要なのは `u32` で，渡したのは `bool` です．呼び出し側で引数を 21 に替えると計算結果は 42 になります．このファイルにはログを出す文がないので，実行しても `twice` は表示されません．
+
 ## 参照資料 {#section-4}
 
 :::sources

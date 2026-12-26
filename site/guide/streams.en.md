@@ -83,6 +83,30 @@ Keep the output unchanged and return the number of dots replaced. Use `#..A` wit
 
 After writing, match the original `b`. For 46 finish with `scan (count + 1)`. For every other data byte finish with `scan count`. Starting at zero, the counts after the four writes are 0, 1, 2 and 2. EOF returns 2. Both calls stay in [tail position](#section-2) because the decision to increment is complete before the next call starts.
 
+## Workshop — count words in a manuscript delivered in parts {#word-tally}
+
+A long manuscript arrives in several pieces. You want to discard each piece as it arrives and still report lines, words and bytes for the whole manuscript. Open [Word count](/playground/?example=count) and establish the result for one uninterrupted input. The first line reads `one two` and the second reads `three`. Both end with a newline.
+
+Work out the three fields of the `tally` that `main` unpacks. There are two LF bytes for `line_end` to count and three words. The first line takes eight bytes including the space and LF, the second six. Expect `2 3 14` followed by a newline. Delete just the last LF and you get `1 3 13`. You can still see two lines on screen. This counter measures line endings.
+
+## Decide what to carry across a break {#word-carry}
+
+Pause after the first five bytes, `one t`. The tally already reads `(0, 2, 5)`. How can we have two words before we finish reading `two`? The only time `word_start` returns 1 is when the previous place was `gap` and the current one is `word`. The `t` after the space already qualifies.
+
+To process the next byte, `w`, we need to remember that the previous place was `word`. Find where the tail call in `count` passes `here` as the next `before`. Carry that value along with the tally on paper. Neither `w` nor `o` starts another word. We can forget the spelling and have nothing left to settle if input ends in the middle of a word.
+
+## Combine independent counts {#word-merge}
+
+Now run just the remaining nine bytes as fresh input. The initial state is `gap`, so the program counts `wo` and `three` and prints `2 2 9`. Adding the first piece gives `2 4 14`. To count the pieces independently, we need a way to detect a word counted twice when we join the results.
+
+For each nonempty piece, keep the classifications that `place_of` gives its first and last bytes. Subtract one word from the sum only when the last byte on the left and the first on the right both classify as `word`. Here `t` and `w` qualify, restoring the original three words. Skip empty pieces and join their neighbors directly.
+
+## Exercise — change the separator {#word-separators}
+
+Split `red.blue` just after the dot, with no final newline. How many words do the pieces give together? Try replacing the dot with a single tab.
+
+Only 9, 10 and 32 map to `gap` in `place_of`. The dot is 46, so the two single words join to give `0 1 8`. A tab is 9, so the left piece ends in `gap` and simple addition gives `0 2 8`. If punctuation should separate words too, use the same classification rule for counting and joining.
+
 ## Sources {#section-4}
 
 :::sources

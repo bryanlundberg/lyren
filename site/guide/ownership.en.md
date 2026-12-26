@@ -69,6 +69,30 @@ Bind `let pages := shred novel` and return `pages + pages`. The call transfers t
 
 If the book must stay on the shelf, use a reader of type `ref book -> u32` with body `b.pages`. Its numeric result holds no loan. You can keep that 212, hand over the book later and still use the number.
 
+## Swap two boxes and record each turn {#turn-boxes}
+
+Imagine a device with one boxed number on each side and a counter that advances with every swap. In [MEM.OWN.203](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L51-L96), the record `pair` holds two values of type `box u32` and a number `n`. Write down the left number, the right number and the counter, in that order. Start with `(1, 2, 3)`.
+
+One assignment of `p := turn p` gives `(2, 1, 4)`, two give `(1, 2, 5)` and three give `(2, 1, 6)`. Finally `eat` multiplies the left number by 100 and the right by 10, then adds the counter. That gives the expected 216. While each field fits in one digit, the hundreds digit tells you whether the sides have switched.
+
+## Count the boxes behind each return value {#turn-drops}
+
+When 1 comes back to the left on the second turn, is the original box still there? The argument of `turn` has type `pair`, so evaluating the right side takes the entire contents of `p`. The function `get` borrows a box to read its number. Each `box` expression makes a fresh box for that number. The assignment puts a new record into `p`.
+
+Count the initial two boxes and six more from three turns. That makes eight. Split the fixture's `destroys` sequence into groups of `pair, box, box`. Look up the function responsible at the same positions in `drops`. The first three groups belong to `turn` and the last to `eat`. Rebuilding makes the two reads simple, at the cost of fresh storage each time. The signature of `turn` lists `alloc` and the possibility of allocation failure, `fail oom`.
+
+## Follow an assignment that fails halfway through {#replacement-failure}
+
+[MEM.OWN.204](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L99-L143) wraps `p := bad p` in `with attempt`. The function `bad` takes the old record and fails with code 2. Execution skips the following `u32 1`, so `r` holds `err 2`. By the time the caller sees the failure, `bad` has already destroyed the old record and its two boxes.
+
+Write a record representing `(4, 5, 6)` into the vacant place. Destroying the old boxes during this assignment would destroy them twice. After `eat` takes the new record, the program returns `(err 2, 456)`. The drop sequence lists `bad` three times and `eat` three times.
+
+## Who destroys the old record? {#replacement-owner}
+
+Omit the entire failing step and overwrite the initial record directly. Which changes will you see in the answer from `eat`, the total number of boxes destroyed and the function responsible for the first group?
+
+In [MEM.OWN.205](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L146-L183), the answer is still 456 and the total is still four boxes. This time `p` holds the old value right up to the overwrite. The function doing the assignment, `main`, destroys that group. Only the first three entries in `drops` change from `bad` to `main`.
+
 ## Sources {#section-4}
 
 :::sources

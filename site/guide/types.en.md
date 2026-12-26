@@ -61,6 +61,30 @@ Open [the definition of doubled](https://github.com/ubugeeei-prod/lyren/blob/mai
 
 Try the mistaken formula `2 * m + n`. An empty second vector hides the mistake because both formulas give `2 * m`. Use [the original inputs](#reduce) instead. With `m` equal to 2 and `n` equal to 1, the shorter formula gives 5. It counts the 9 in only one of the two concatenations.
 
+## Insert a booking into a schedule {#schedule-entry}
+
+Represent start times in minutes and add a booking to a schedule in chronological order. For this exercise, read `le` in [insert.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/insert.lyr) as “the time on the left is at or before the time on the right”. The definition itself takes the relation between two `u32` values as an argument.
+
+Bookings open at minute 10. An `entry le 10` for minute 20 pairs the number with a proof of `le 10 20`. Put that pair at the head of a `sorted le n 10` list and the lower bound for the tail becomes 20. The expression `x.0` in the type of `cons` extracts the time from the pair just placed. A second booking at 15 meets the opening time but cannot satisfy the new bound set by 20.
+
+## Build the proofs for an insertion in the middle {#schedule-middle}
+
+The schedule holds 20 and 40. Insert 30, starting with a proof of `le 10 30`. In `next`, the function `compare` first compares 30 with the head, 20. The branch that keeps 20 receives a proof of `le 20 30`. Use `linked` to pair 30 with this new proof. Now the recursive insertion function `r` can take it.
+
+Comparing 30 with 40 gives the branch that inserts at the front a proof of `le 30 40`. This time 40 needs the replacement proof. The list after 40 already has 40 as its lower bound, so reuse it unchanged. Read the finished schedule from left to right. The proofs connect 10 to 20, 20 to 30 and 30 to 40.
+
+## Recover the comparison direction from a diagnostic {#schedule-direction}
+
+Line 35 of the [rejected example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/insert.lyr) keeps the head in the wrong branch. Read `x.0` as the new time and `y.0.0` as the current head. Passing the entry to `r` requires proof that the head comes at or before the new time. The proof `h` establishes the reverse.
+
+For example, knowing 15 comes before 20 cannot justify inserting 15 after 20. The [checker transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L113-L119) records status 0 for the original definition and status 1 with E37 pointing at that `h` for the rejected one. Swap the two branch bodies to put each proof where its direction is needed.
+
+## Break a tie between bookings {#schedule-ties}
+
+Add another booking at 20. Which branch should the comparison choose on a tie to keep the earlier reservation first? Can you verify that policy from the type alone?
+
+Keep the existing head and insert into the tail. Both directions give `le 20 20`, so the opposite choice would also type check. The result type promises one more entry and ordering under the chosen relation. To guarantee arrival order too, give the comparison a way to distinguish simultaneous bookings, for example by including a reservation sequence number.
+
 ## Sources {#section-4}
 
 :::sources

@@ -65,6 +65,30 @@ Price two items at 200 each. Put the whole sum under `taxed 10` and wrap just th
 
 The [nearest matching handler](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/effects/handlers/requests.lyr) answers. The first item costs 220. The inner handler supplies 19 for the second, so 238 enters the sum and the bill is 458. The outer handler receives no further request for that item. Remove the inner handler and the two separate requests both get 10, giving 440. One entry in the effect row can cover several requests.
 
+## Count an interrupted import as an attempt {#count-attempts}
+
+An importer uses the number of attempts to decide whether to retry a row. If it stops on the first row, the caller needs both the failure and a record of that first attempt. Open [the ordered case in EFF.HANDLE.016](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/effects/handlers/requests.lyr#L91-L130). Which function gives the caller enough information, `main` or `other`?
+
+Both call `work`. It reads the current count with `get ()`, adds one, sends the new count to `put` and always interrupts the job with `stop ()`. Its effect row lists all three operations. The handler `keep` handles the two counter operations and `caught` handles the interruption.
+
+## Separate the two arguments that resume the job {#counter-arguments}
+
+Draw two columns on paper. Label them “count to remember” and “answer to the requesting expression”. Fill them from left to right with the two arguments after `k` in each clause of `keep`. Starting at zero, `k s s` in the `get` clause puts 0 in both columns. The addition uses the right zero. The left zero stays in memory until the next request.
+
+Next comes `put 1`. The call `k t ()` puts 1 on the left and `()` on the right. Once the write finishes, `work` can proceed without getting the new count back. Now look at the `stop` clause. An underscore occupies the continuation's place. There is no next row to fill in. The handler `caught` returns `err ()` without resuming the job.
+
+## Decide where to wrap the failure {#counter-order}
+
+In `main`, the inner `caught` returns `err ()`. The outer `keep` receives that value as `x` in its final clause. Read the left column and form `(x, s)`. This gives the fixture's expected `(err (), 1)`. The caller can use 1 to decide whether to retry.
+
+In `other`, `keep` sits inside. The interruption reaches the outer `caught` without returning to the clause that builds the pair. In the type `result ((), u32) ()`, only the success case has room for a count. We can deduce that this failure gives `err ()`. That tells us neither that the count went back to zero nor that any external writes were undone.
+
+## Count only successful rows {#counter-policy}
+
+Start at 4 and replace the final `stop ()` with `()`. What does each function return? Which type would you choose to make a count available for reporting only on success?
+
+The first function wraps the success first, giving `(ok (), 5)`. The second builds the pair first, giving `ok ((), 5)`. With the second type, the caller can extract 5 only in the success branch. Restore the interruption with the same starting count. Now the first gives `(err (), 5)` and the second gives `err ()`. The difference determines which counts the report can include.
+
 ## Sources {#section-4}
 
 :::sources

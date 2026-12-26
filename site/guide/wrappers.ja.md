@@ -85,6 +85,32 @@ Playground で開く
 
 型検査は通ります．音の高さは 63 になっているので，最初の文字は `?` です．音量は 66 なので，[しきい値の判定](#boundary)で `+` が選ばれます．期待した `B-` に対して，実際の出力は `?+` です．どちらも 1 バイトに収まるため，範囲の検査でも見つかりません．入力の順序を試すには，64 を挟んで異なる二つの値を選びましょう．元の例のように両方が 65 だと，逆に包んでも出力が変わりません．
 
+## 実習　投稿履歴に署名を付ける {#wrappers-byline}
+
+掲示板の履歴を 1 件ずつ印刷します．投稿番号に続いて投稿者の番号を載せ，後からその人の投稿をたどれるようにします．[identifiers.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/identifiers.lyr) を Playground に貼り，入力を空にして実行します．[テストの期待値](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は `post 42 by user 7` と改行です．
+
+`main` を読むと，先に用意するのは投稿者の `author` で，先に表示するのは投稿の `reply` です．表示順を変えても番号の意味が分かるように，それぞれの接頭辞をどの関数が引き受けているか探してください．
+
+## 番号を取り出す場所を決める {#wrappers-formatting}
+
+`show_post` は `post_id n` で番号を取り出し，`emit "post "` に続けて `emit n` を呼びます．`show_user` は `user_id` を受け取り，先に `user ` と書きます．両方の関数で，何の番号かを表示するところまで型の違いを利用し，数字の書き方は共通の `emit` に任せています．
+
+試しに `show_user author` を `show_user reply` にすると E11 になります．一方，`show_user` の中で接頭辞だけを `"post "` に書き換えても，元の呼び出しは検査を通ります．型が合っていても紙には `post 42 by post 7` と出ます．出力のテストには数字と一緒に接頭辞も残しましょう．
+
+## 表示した番号をもう一度使いたい {#wrappers-receipt}
+
+接頭辞を戻します．投稿番号を行末にも載せるため，`let _ := show_post reply;` の左辺で `_` を `last` に変えたとします．この値を使えば 42 を再利用できるでしょうか．
+
+数を受け取る `emit` は，42 を 10 で割った商の 4 を先に出力します．最後の式は余りの 2 に 48 を足した `write 50` です．その戻り値が `show_post` からも返るので，`last` は 50 です．末尾の改行の前に `let _ := emit " / ";` と `let _ := emit last;` を足すと，行末は ` / 50` になります．
+
+ここで `post_id last` と包み直せば投稿の型には戻せますが，別の投稿を指してしまいます．区切りの後の `emit last` を `show_post reply` に置き換えると，元の番号を使って ` / post 42` と表示できます．
+
+## 練習問題　編集者を記録する {#wrappers-editor}
+
+元の例に `let editor := user_id 9;` を加えます．投稿者に続けて ` edited by user 9` と表示するには，改行の前に何を足しますか．編集者の位置に投稿者を渡すミスは検査で見つかるでしょうか．
+
+答えは `let _ := emit " edited by ";` と `let _ := show_user editor;` です．後者に `author` を渡しても，どちらも `user_id` なので検査を通ります．投稿者と編集者が同じ人の履歴だけでは，誤った表示も正しく見えます．別の人が編集した履歴を一つ残し，7 と 9 がそれぞれどの語の後に現れるか確かめます．
+
 ## 参照資料 {#section-4}
 
 :::sources
