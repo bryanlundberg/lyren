@@ -250,8 +250,14 @@ overload sets. The [other rules](rules.md) hold inside them.
   type, a function input or a result annotation is. The domain of that
   type chooses the candidate whose input has its head, and the
   candidate's arrow, effects included, must then fit it, so
-  `let chosen : meters -> u32 := describe` takes the meters clause. A
-  known domain that no candidate takes, and a known type that is no
+  `let chosen : meters -> u32 := describe` takes the meters clause.
+  In `apply pick x` with `apply : (a -> b) -> a -> b`, the last argument
+  can tell `a` before the name `pick` has to choose. Checking `x` first
+  supplies the head of the first input of `pick` through the same `a`.
+  An expected `b` alone cannot supply it. The order of evaluation stays
+  the same. As for a clause value, a call with locals on both sides cannot
+  change the order of checking their uses this way.
+  A known domain that no candidate takes, and a known type that is no
   function, leave no candidate: a type error. An unknown domain, or an
   unknown in place of the function, as the argument of `some` is, blocks
   the choice: unsupported. So is a clause that binds `{e : effect}` alone,
@@ -633,7 +639,6 @@ let main :=
   at a truth value and a shared loan in the same clause. The evaluator
   still reports `unsupported 3` for a slice kept in an option, as in
   `f (some xs[0..2])`.
-- **Unsupported.** A level or an effect as a parameter, more than 16
   parameters, a name that the signature has already and a named region. So is a
   function that takes a polymorphic input over `type` where one over
   `type 0` is asked for, or the other way round, since this checker compares no

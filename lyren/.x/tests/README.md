@@ -548,8 +548,7 @@ only its zero list as TYP.ERASE.012 does.
 The [document runner](../../../tests/compiler/document/shards.lyr) includes these
 checks in the Linux bootstrap job. For focused runs on Linux x86-64
 use Bash from the repository root with an executable private directory.
-The next dialect's parse filter,
-checker, evaluator and generator come from the last [boot](../../elaborate/README.md#run-the-filters-by-hand).
+Use the [boot](../../elaborate/README.md#run-the-filters-by-hand) filters.
 
 ```bash
 set -eo pipefail
@@ -574,7 +573,8 @@ bash .x/join.sh lyren/syntax/{memory.lyr,lexer.files,output.lyr,text.lyr} \
   lyren/.x/runner/{summary,ir,claims,cases,lists,runs,aliases,pairs}.lyr |
   "$work/c0_wide" | "$work/lower" > "$work/cases"
 bash .x/join.sh "${common[@]}" "${helpers[@]}" \
-  lyren/.x/runner/{ir,graphemes,operators,storage,resources,replay}.lyr |
+  lyren/.x/runner/{ir,graphemes,operators,storage,resources}.lyr \
+  lyren/syntax/fixity.lyr lyren/.x/runner/replay.lyr |
   "$work/c0_wide" | "$work/lower" > "$work/replay"
 bash .x/join.sh "${common[@]}" "${helpers[@]}" lyren/.x/runner/matrix.lyr |
   "$work/c0_wide" | "$work/lower" > "$work/matrix"
