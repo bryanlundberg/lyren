@@ -186,7 +186,8 @@ proofs of a unit and gives it the verdict `internal` if they are in doubt.
 [declared.lyr](declared.lyr) reads the name of a constant for it.
 [measured.lyr](measured.lyr) follows the lengths of slices, vectors and texts,
 [sized.lyr](sized.lyr) that of a vector which may change,
-[field_lengths.lyr](field_lengths.lyr) those that a field holds,
+[field_lengths.lyr](field_lengths.lyr) those that a field holds and
+[field_writes.lyr](field_writes.lyr) which of them a write can change,
 [matched.lyr](matched.lyr) says what an arm knows, and
 [predicates.lyr](predicates.lyr) what a refinement tells of a value. After masks.lyr
 come these.
