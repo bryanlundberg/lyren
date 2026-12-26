@@ -47,6 +47,8 @@ let main :=
         let _ := check_alone     b keys;
         let _ := check_expansion b keys;
         let _ := check_distinct b;
+        let _ := check_shared b keys;
+        let _ := check_diagonal b;
         // Leave 1,000 records. The sparse squares now fit the full arena.
         let _ := ensure (load32 b 20 < arena.blocks b - 20000);
         let _ := store32 b 20 (arena.blocks b - 20000);
@@ -199,6 +201,75 @@ let variables :=
   | (b : bytes) (left acc : u32) : u32 -> match left with
     | 0 -> acc
     | _ -> variables b (left - 1) (arithmetic.plus b acc (node b 1 0 0 0 0))
+
+// (2x + 3y + 5)(7x + 11y + 13) has 43xy from 2*11 + 3*7.
+// Write the six expected coefficients directly, with y*x in reverse order.
+let check_shared :=
+  | (b : bytes) ((_, x, y) : (u32, u32, u32)) : u32 -> (
+    let left  := arithmetic.numeral b 5  |> add_term b y 3  |> add_term b x 2;
+    let right := arithmetic.numeral b 13 |> add_term b y 11 |> add_term b x 7;
+    let xx    := node b 69 0 x x 0;
+    let yx    := node b 69 0 y x 0;
+    let yy    := node b 69 0 y y 0;
+    let low   := arithmetic.numeral b 65 |> add_term b y 94 |> add_term b x 61;
+    let rest  := add_term b xx 14 low |> add_term b yy 33;
+    let both  := arithmetic.times b left right;
+    let _     := ensure (arithmetic.same_number b both (add_term b yx 43 rest));
+    let _     := refuse (arithmetic.same_number b both (add_term b yx 42 rest));
+    // The type display takes the terms in order of first occurrence.
+    let tail := expect_factors b x x both |> expect_factors b x y;
+    let _    := ensure (first b tail = x);
+    let last := expect_factors b y y (third b tail);
+    let _    := ensure (first b last = y);
+    let _    := ensure (first b (third b last) = 65);
+    ensure (arithmetic.same_number b both (arithmetic.times b right left))
+  )
+
+let expect_factors :=
+  | (b : bytes) (x y terms : u32) : u32 -> (
+    let item := first b terms;
+    let _    := ensure (tag_of b item = 69);
+    let _    := ensure (first  b item = x);
+    let _    := ensure (second b item = y);
+    third b terms
+  )
+
+let add_term :=
+  | (b : bytes) (term count rest : u32) : u32 ->
+    node b 68 0 term (arithmetic.numeral b count) rest
+
+// A square has one copy of each diagonal and two of each unordered
+// pair. Count them in a tail call so the test fits the operand stack.
+let check_diagonal :=
+  | (b : bytes) : u32 -> (
+    let x      := variables b 36 (arithmetic.numeral b 0);
+    let square := arithmetic.times b x x;
+    let _      := refuse (arena.failed b);
+    multiplicities b square 36 (36 * 35 / 2)
+  )
+
+let multiplicities :=
+  | (b : bytes) (term singles doubles : u32) : u32 -> match tag_of b term with
+    | 68 -> (
+      let item := first b term;
+      let n    := second b term |> first b;
+      let _    := ensure (tag_of b item = 69);
+      match first b item = second b item with
+        | true  -> (
+          let _ := ensure (n = 1);
+          multiplicities b (third b term) (singles - 1) doubles
+        )
+        | false -> (
+          let _ := ensure (n = 2);
+          multiplicities b (third b term) singles (doubles - 1)
+        )
+    )
+    | 69 -> (
+      let _ := ensure (first b term = second b term);
+      let _ := ensure (singles = 1);
+      ensure (doubles = 0)
+    )
+    | _  -> write 256
 
 // Square a number until the arena has no room for the next one. Each square before
 // that is right, and the last one is an error of a limit instead of a wrong number.

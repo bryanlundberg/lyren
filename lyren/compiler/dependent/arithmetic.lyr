@@ -358,40 +358,46 @@ let one_less :=
     arena.leave b result
   )
 
-// If the two sums together list fresh variables in strictly increasing order,
-// each unordered pair occurs once. Build the products directly, in the same
-// order for x*y and y*x. The order is only a sufficient test for disjointness.
-// Coefficients, recurring factors and arbitrary terms still need joined.
+// For two sums of variables with coefficient one in disjoint ranges,
+// build distinct products in the same order for x*y and y*x. For other
+// ordered sums, match equal variables before multiplying. All remaining
+// cases need conversion to recognize equal products.
 let {super} times :=
   | (b : bytes) (x y : u32) : u32 -> match tag_of b x with
     | 68 when tag_of b y = 68 -> (
       let zero := numeral b 0;
+      let (last_x, plain_x) := linear_sum b x 0 true;
+      let (last_y, both_plain) := linear_sum b y 0 plain_x;
       match true with
-        | _ when precedes b x y -> pairs b x y zero
-        | _ when precedes b y x -> pairs b y x zero
-        | _                     -> spread b x y zero
+        | _ when last_x = 0 -> spread b x y zero
+        | _ when last_y = 0 -> spread b x y zero
+        | _ when precedes b both_plain last_x y -> pairs b x y zero
+        | _ when precedes b both_plain last_y x -> pairs b y x zero
+        | _ -> expand b (matches b x y 0) (matches b y x 0) zero
     )
     | _                       -> spread b x y (numeral b 0)
 
-let precedes :=
-  | (b : bytes) (x y : u32) : bool -> (
-    let last := last_variable b x 0;
-    match last with
-      | 0 -> false
-      | _ -> 0 < last_variable b y last
-  )
+// Last variable of a strictly increasing list, or zero on failure.
+// A plain list has only unit coefficients and no trailing numeral.
+let linear_sum :=
+  | (b : bytes) (x previous : u32) (plain : bool) : (u32, bool) ->
+    match tag_of b x with
+      | 0 -> (previous, plain)
+      | 2 -> (previous, false)
+      | _ -> (
+        let (term, count, rest) := parts b x;
+        match tag_of b term with
+          | 1 when previous < term -> match count with
+            | 0 -> (0, false)
+            | 1 -> linear_sum b rest term plain
+            | _ -> linear_sum b rest term false
+          | _                      -> (0, false)
+      )
 
-let last_variable :=
-  | (b : bytes) (x previous : u32) : u32 -> match x with
-    | 0 -> previous
-    | _ -> (
-      let (term, count, rest) := parts b x;
-      match tag_of b term with
-        | 1 when count = 1 -> match previous < term with
-          | true  -> last_variable b rest term
-          | false -> 0
-        | _                -> 0
-    )
+let precedes :=
+  | (b : bytes) (plain : bool) (last y : u32) : bool -> match plain with
+    | true  -> last < first b y
+    | false -> false
 
 let pairs :=
   | (b : bytes) (x y sum : u32) : u32 -> match x with
@@ -410,6 +416,67 @@ let each_pair :=
       let (other, _, rest) := parts b y;
       let item := shared b 69 term other 0;
       each_pair b term rest (counted b item 1 sum)
+    )
+
+// For each term of x, keep a link (53) to its place in y, if any.
+// The numeral comes last in both sums. Read the links backwards so
+// prepending the products preserves the order of their first occurrence.
+let matches :=
+  | (b : bytes) (x y links : u32) : u32 -> match x with
+    | _ when arena.failed b -> 0
+    | 0 -> links
+    | _ -> (
+      let (v, a, xs) := parts b x;
+      let (w, _, ys) := parts b y;
+      match true with
+        | _ when a = 0       -> links
+        | _ when v = w       -> matches b xs ys (node b 53 0 x y links)
+        | _ when earlier w v -> matches b x ys links
+        | _                  -> matches b xs y (node b 53 0 x 0 links)
+    )
+
+// Variables by record, then the empty product.
+let earlier :=
+  | (v w : u32) : bool -> match v with
+    | 0            -> false
+    | _ when w = 0 -> true
+    | _            -> v < w
+
+let expand :=
+  | (b : bytes) (left right sum : u32) : u32 -> match left with
+    | _ when arena.failed b -> 0
+    | 0 -> sum
+    | _ -> (
+      let (v, a, _) := parts b (first b left);
+      let (_, c, _) := parts b (second b left);
+      expand b (third b left) right (cross b v a c right sum)
+    )
+
+// The pair v*w occurs twice only if both terms are in both sums and
+// v differs from w. Keep the first occurrence with coefficient
+// x[v]*y[w] + y[v]*x[w]. Treat the empty product as the last term.
+let cross :=
+  | (b : bytes) (v a c right sum : u32) : u32 -> match right with
+    | _ when arena.failed b -> 0
+    | 0 -> sum
+    | _ -> (
+      let (w, e, _) := parts b (first b right);
+      let (_, d, _) := parts b (second b right);
+      let count := match true with
+        | _ when v = w       -> times_nat b a e
+        | _ when c = 0       -> times_nat b a e
+        | _ when d = 0       -> times_nat b a e
+        | _ when earlier w v -> 0
+        | _                  -> add_nat b (times_nat b a e) (times_nat b c d) 0 0;
+      let item := match count with
+        | 0 -> sum
+        | _ -> (
+          let product := merged b v w;
+          match product with
+            | 0 -> numeral b count
+            | _ -> counted b product count sum
+        );
+      cross b v a c (third b right) item
     )
 
 let spread :=

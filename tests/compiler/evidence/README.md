@@ -361,7 +361,7 @@ part and writes K.
 | --- | --- |
 | 0–21 | 30 pairs of trees each, as below |
 | 22 | 60 pairs of numerals with up to seven limbs, checked modulo 65521 and 251 and against their successors. Also the exact square of 10^720 − 1 and its product with 10^720 in both orders |
-| 23 | A factor that stands alone and products of sums. Then square 10 repeatedly with 1,000 records left, since twelve squares now fit the full arena. Each square before the last is right, and the last gives E39 |
+| 23 | A factor that stands alone, disjoint sums, the coefficients and display order of (2x + 3y + 5)(7x + 11y + 13), and a square with 36 diagonal terms and 630 pairs counted twice. Then square 10 repeatedly with 1,000 records left, since twelve squares now fit the full arena. Each square before the last is right, and the last gives E39 |
 | 24–27 | 12 pairs of orders each, for the rules of their proofs |
 
 - **Equal.** Two trees are one number if and only if they agree at three drawn points

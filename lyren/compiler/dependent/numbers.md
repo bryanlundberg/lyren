@@ -41,13 +41,21 @@ one, as in `f = (| h -> f h)`.
 - A product that counts once and has nothing after it stands alone. So `x + 0` and
   `1 * x` are the record of x itself.
 
-When each of two sums lists fresh variables once in increasing order of
-their records, and one list ends before the other starts, each pair gives
-a distinct product. [Arithmetic](arithmetic.lyr) builds those products in
-one traversal per variable of the first list. Swapping the sums gives
-the same list of products. In every other case multiplication still joins
-like terms by conversion. The [arithmetic tests](tests/arithmetic.lyr)
-compare with a four-term expansion and check two lists of 18 variables.
+For sums of distinct fresh variables in increasing record order,
+[arithmetic](arithmetic.lyr) visits each pair of terms once. When the
+two lists have unit coefficients, no constant and disjoint ranges, it
+starts with the same list whichever sum comes first.
+
+Otherwise a linear walk links each term to its match in the other sum.
+For distinct variables v and w in both sums, the coefficient of `v*w` is
+`x[v]*y[w] + x[w]*y[v]`. A square or a pair without a match needs just
+one multiplication. The constant counts the empty product, last in
+either sum. Walking the links backwards while prepending terms preserves
+the order of first occurrence in the displayed type. This takes `m*n`
+pair visits and at most `m+n` links for sums of m and n terms. Other
+products still join like terms by conversion. The
+[arithmetic tests](tests/arithmetic.lyr) check both orders, a weighted
+expansion with constants and the multiplicities in a 36-variable square.
 
 A numeral uses base B = 10^9. To multiply by a numeral, take its limbs
 from the low end. Each row adds the other number times one limb to what

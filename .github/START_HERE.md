@@ -72,8 +72,10 @@ the budget and now drops all 3,200. Check the
 the final modules when changing [request sizes](../coda/graph/README.md#size-of-a-request).
 The [direct native path](../lyren/coda/README.md) takes staged `u64`
 values. The [natural number checker](../lyren/compiler/dependent/numbers.md)
-can multiply two disjoint ordered lists of variables directly. Products
-with repeated variables still need conversion and coefficient merging.
+multiplies numerals a limb at a time and matches shared variables before
+expanding ordered linear sums. [Part 23](../tests/compiler/evidence/README.md#numbers-of-the-kernel)
+checks a square of 36 variables. Comparing large products in different
+orders still rebuilds prefixes of the sums in `without`.
 
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then
