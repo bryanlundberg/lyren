@@ -94,7 +94,10 @@ In the same way `shares` says whether the target knows
 [atomic forms](../../../../coda/graph/atomics.md#on-a-processor). One that does not has to refuse
 the programs of [atomicless.txt](atomicless.txt), which have each of them. One that does runs the
 [runs of atomics.txt](../graph/README.md#runs) and the lines of [atomics.txt](atomics.txt) here.
-In two of these the units end right before a trap. The others are from the module
+No target starts [threads](../../../../coda/graph/threads.md) yet, so each has to refuse the
+programs of [threadless.txt](threadless.txt).
+
+In two of the lines of atomics.txt the units end right before a trap. The others are from the module
 [contended](../graph/modules/contended.json), where two processes share the memory and meet
 before they begin:
 

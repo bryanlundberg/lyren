@@ -1,0 +1,170 @@
+# Threads
+
+[Wire v1](README.md)
+
+`spawn` starts a thread that runs a function of the module, and `join` waits for its end.
+All threads of a run share the memory. Together with the [atomic forms](atomics.md) this is
+the profile [Flat F3](../.x/spec/extensions.md#flat-f3) without volatile access. The verifier,
+the interpreter and the passes know both forms. No compiler and no lowerer does yet.
+
+```json
+{"version":1,"memory":1,"exports":["main"],"functions":[
+  {"name":"put","results":[],"blocks":[
+    {"args":["i32","i32"],"body":[["store32",0,1]],"end":["return"]}
+  ]},
+  {"name":"main","results":["i32"],"blocks":[
+    {"args":["i32"],"body":[["const","i32",64],["spawn","put",1,0],["check",2],["join",2],["load32",1]],"end":["return",3]}
+  ]}
+]}
+```
+
+`main` lets another thread write its input to address 64, waits for it and reads the word.
+With the input 7 it returns 7.
+
+## Form
+
+| Form | Inputs | Result |
+| --- | --- | --- |
+| `["spawn",f,a...]` | The inputs of f | An `i32`, the handle of a new thread that runs f. It is 0 if the system started none, and then f has done nothing |
+| `["join",h]` | An `i32`, a handle | No result. Waits until the thread has returned from f |
+
+- f is a function of the module without results. It gives something back through the memory.
+  Its inputs can have any type, also that of a [reference](references.md).
+- A handle is never 0, and no two threads of a run get the same one. The format has no types
+  that a value can leave, so nothing but the run itself looks at how a handle is used. It is
+  an ordinary word that a module can store and hand to another thread.
+- Each handle can be joined once, by any thread. `join` traps for a number that is no handle,
+  for 0 and for a handle that another `join` has taken, also if that one still waits.
+- Neither form needs `memory`.
+- An older tool refuses both with P8.
+
+## The end of a run
+
+- The run ends when the export returns. If a thread is left then that no `join` has come back
+  from, the return traps, whether that thread has ended or not. So the end of a run does not depend on
+  who was faster, and nothing runs behind it.
+- A trap in any thread is one of the whole run, and `stop` in any thread ends it.
+- There is no form that ends or leaves alone another thread. A module that wants to cancel
+  work tells the thread through the memory and joins it. So the memory is there for as long as
+  a thread is.
+- The export never waits for a circle of threads that wait for each other, since each handle
+  is taken once and the export has none. A thread that joins itself never ends, and the return
+  of the export traps then.
+
+## What threads share
+
+| Part | |
+| --- | --- |
+| Memory | One for all. What the starter did before `spawn` happens before the first step of f, and all that f did happens before `join` goes on. The [orders](atomics.md#orders) of atomic forms and fences say the rest |
+| Room | Each thread has the full `room` of the module for itself |
+| Input and output | One of each. A `read`, `write` or `send` is one step for all threads, so the bytes of a `send` stay together. These steps have some order, and it orders nothing else |
+| Units | None. A module with `spawn` has no `spend`, since the order of the threads would decide who finds too few |
+
+**Races.** Two accesses to one byte by different threads are a race if one of them writes and
+neither [happens before](../../lyren/.x/spec/22-memory.md) the other, unless both are atomic
+and cover the same bytes. Two atomic ones that share only some of their bytes count as a race
+as well. That holds for `copy`, `fill` and `send` with each of their bytes. The interpreter
+stops at a race. Compiled code will not look for one, but it stays inside of what the
+[page on hosts](../.x/spec/host.md#4-threads) says: each byte that a plain load gives was
+written there by some store or is that of the start. So a race is a fault of the producer and
+still gives nobody a way out of the memory.
+
+## Refusals
+
+| Code | Reason |
+| --- | --- |
+| P5 | A `spawn` of a name without a function |
+| G12 | A `spawn` of an [import](imports.md) or of a function with results, or in a module that has a `spend` anywhere |
+| G3 | Another number of inputs than f has |
+| G1, G2 | An input that is no visible value, or of another type than f or `join` takes |
+
+They come in the order G12, G3 and then each input.
+
+## In the interpreter
+
+The threads take turns by their numbers, and a turn is one transition. The export has the
+lowest number, and a new thread gets the lowest that is free. Threads that wait or have ended
+have no turn. So a request has one answer, which is the same on every machine, also if it is a race.
+
+| Answer | Exit | Meaning |
+| --- | --- | --- |
+| `race N` | 0 | The next access would race with one before it. N is the address of the first byte that both touch. This is neither a `trap` of the module nor a [refusal](#refusals) |
+
+The interpreter keeps for each thread how much it knows of every other one, for each atomic
+store what it hands on, and for each byte the last accesses that something can still race
+with. It compares each access with those. Two accesses also race if they are far apart in
+the run, as long as nothing orders them. An atomic access hands on what C++20 says: a load
+that acquires learns from the store that it reads, also through read-modify-writes by any
+thread in between, and fences do the same for relaxed accesses.
+
+**What one run cannot show.** A run is one order of the steps. An answer other than `race`
+says that this order has none. It does not say that the module has none.
+
+- A race on a path that only another order takes does not show, for example behind a flag
+  that this run found set.
+- Every load gives the last word that was written, as if all were `seq_cst`. Two threads
+  that each store and then load the other's word never both find the old one here, although
+  relaxed orders permit that.
+- An atomic load of a word without anything to wait for has the one result that this order
+  gives. Others can be right as well.
+
+The fuel counts the transitions of all threads together. The limits are those of this tool
+and not of the format:
+
+| Limit | |
+| --- | --- |
+| Threads at a time | 8 with the export. With none free `spawn` gives 0. An ended thread counts until its join, and for a thread that does not know of that join yet also after it |
+| Frames | 42,788 bytes for each thread, else `inconclusive room` |
+| Pages of memory | 16 in a module with one of the forms, else `inconclusive room` |
+| Accesses kept | About 390,000 for all bytes together, else `inconclusive room` |
+| [Steps](README.md#run-a-module) | Each turn takes 3 more, and each access 1 for every two bytes and accesses before it that it looks at |
+
+## In the passes
+
+| Pass | With threads |
+| --- | --- |
+| `loads`, `given` | Forget the memory at both forms, as at an [atomic form](atomics.md#in-the-passes) |
+| `dead`, `pure`, `share`, `hoist` | Leave each `spawn` and `join` where it is, also if nobody reads the handle. A function with one acts |
+| `charges` | Joins no `enter` over one. A `leave` may move, since no other thread sees the room |
+| `thread` | Lets no edge go through a block with one, so none is copied |
+| `uncalled`, `given` | A function that a `spawn` names stays, and it keeps all its inputs |
+| `inline`, `embed` | Take nothing into the place of a `spawn`. A function that has one can go to the place of its call |
+
+A pass can change how many transitions a thread takes. So a module whose answer depends on
+the order of its threads can give another one behind the passes, and both are right.
+
+## The other tools
+
+`compile`, `compile_wasi`, `narrow` and all lowerers print `unsupported instruction` for a
+module with one of the forms, also in a block that no path reaches.
+[kinds.lyr](kinds.lyr) looks for them.
+
+A lowering needs these parts:
+
+- A start for a thread that sets up its stack and its registers and hands over the inputs, and
+  the [bound of the stack](../machine/README.md#the-bound-of-the-stack) for each thread.
+- The room of each thread, and its limit, in a place of the thread. The programs of today keep
+  one for the process.
+- A table of handles that gives each `join` its thread once, and a count of threads without a
+  join for the return of the export.
+- One lock around the waiting output and input, and an end of the process that writes the
+  output once.
+- For WebAssembly a `shared` memory, a global of its own for the room of each instance, and a
+  host that starts threads.
+
+## Not yet
+
+- **Waiting for a word.** The [proposal](../.x/spec/host.md#4-threads) has `wait` and `wake`.
+  They are P8. A thread can turn in a loop with an atomic load.
+- **A start through a reference.** `spawn` takes a name.
+- **Volatile access and the four forms of a minimum and a maximum.** They stay
+  [open](atomics.md#not-yet).
+- **Other orders of the threads.** [Issue 3537](https://github.com/ubugeeei-prod/lyren/issues/3537)
+  has the open questions of the profile.
+
+## In the cells
+
+A `spawn` has the cells of a call, and a `join` its one operand behind the operation. The forms are
+`words.spawning` and `words.joining`. The reader notes whether a module has one of them, and
+whether it has a `spend`. [threads.lyr](threads.lyr) has the turns and the handles,
+[clocks.lyr](clocks.lyr) what each thread knows, and [races.lyr](races.lyr) the accesses.

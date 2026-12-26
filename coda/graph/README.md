@@ -8,9 +8,9 @@ bytes. The [execution rules](../.x/spec/semantics.md#execution) say what a modul
 page says which modules are valid and how each other one is refused. No tool reads another
 version. An addition keeps version 1: each valid module does the same, and an older tool
 refuses a new one. It refuses `send`, `stop`, the [wide accesses](#actions),
-[floats](floats.md), [references](references.md) and [atomic forms](atomics.md) with `P8`, a
-memory of more than 255 pages with `P9`, and [start data](data.md) and
-[imports](imports.md) with `P4`.
+[floats](floats.md), [references](references.md), [atomic forms](atomics.md) and
+[threads](threads.md) with `P8`, a memory of more than 255 pages with `P9`, and
+[start data](data.md) and [imports](imports.md) with `P4`.
 
 ```json
 {"version":1,"exports":["sum"],"functions":[
@@ -108,6 +108,7 @@ except for the word of `load64` and `store64`. Addresses and counts are read wit
 | `["room"]` | | How many bytes are left |
 | `["stop",a]` | A word | No result. Ends the run with the low byte of a as its status. A producer puts `trap` behind it |
 | `atomic_load`, `atomic_store`, `atomic_rmw`, `atomic_cas`, `fence` | | The [atomic forms](atomics.md) |
+| `spawn`, `join` | | The start and the end of a [thread](threads.md) |
 
 Only a program for [Linux on x86-64](../arch/x64/README.md),
 [aarch64](../arch/aarch64/README.md) and the interpreter have `send` and `stop`.
@@ -232,6 +233,7 @@ refusal is `G7@data`, and it comes first. [Imports](imports.md#refusals) and the
 | G9 | More than 16,384 values, a block with more than 65,535 instructions, or a reference with one [signature](references.md#limits) too many |
 | G10 | A [reference](references.md#refusals) to an import, or in the inputs or results of an export |
 | G11 | An [order](atomics.md#orders) that an atomic form does not permit. This comes before a missing memory |
+| G12 | A [thread](threads.md#refusals) for an import or a function with results, or in a module with `spend` |
 
 Within a function the targets of all edges come first (G4). After that the blocks are
 checked in order and their instructions in order. For each one the number of inputs is
@@ -303,6 +305,7 @@ line such as `spent 40` if the module has spent any units.
 | `return A...` | 0 | The results as signed numbers, an `i64` as two halves |
 | `trap` | 0 | The run ended in a trap |
 | `stop N` | 0 | The module ended the run with this status |
+| `race N` | 0 | Two [threads](threads.md#in-the-interpreter) met at the byte N without an order |
 | `exhausted` | 0 | The budget had fewer units left than the module wanted to spend |
 | `inconclusive fuel` | 0 | No unit of fuel was left, or the run took more [steps](#run-a-module) than this tool can do |
 | `inconclusive room` | 0 | The frames filled the 342,304 bytes for them, or the module has more than 40,000 blocks, more than 216 pages of memory or more [start data](data.md) than fits |
@@ -393,7 +396,7 @@ interpreter runs it.
 | Answer | Reason |
 | --- | --- |
 | `unsupported imports` | The module has an [import](imports.md) that does not come from `"wasm"` |
-| `unsupported instruction` | The module uses `send` or `stop` |
+| `unsupported instruction` | The module uses `send`, `stop`, `spawn` or `join` |
 | `unsupported loop with two entries` | A loop can be entered at two blocks, so no nesting has its shape |
 | `unsupported size` | The [work](#refusals) for the module and one unit for every 200 bytes of start data are more than 520,000 (`compile_wasi`: 85,000), there is more [start data](data.md) than fits, or its types, imports, table, memory, globals, exports and code take more than 1,048,576 bytes |
 
@@ -635,12 +638,12 @@ Each file is a [module](../../lyren/build/packages.md#modules) of the package
 | [segments.lyr](segments.lyr), [filled.lyr](filled.lyr) | [Start data](data.md) in a tool, and as a part of a WebAssembly module |
 | [check.lyr](check.lyr) | The rules of the graph |
 | [number.lyr](number.lyr), [floats.lyr](floats.lyr) | What each operation computes, and the same for [floats](floats.md) |
-| [kinds.lyr](kinds.lyr) | Whether a module has only words, for the tools that know no floats, no references and no atomic forms |
+| [kinds.lyr](kinds.lyr) | Whether a module has only words, for the tools that know no floats, no references and no atomic forms, and whether it starts [threads](threads.md) |
 | [bounds.lyr](bounds.lyr) | The least and the greatest number that an operation can give, and what a result says about the inputs |
 | [request.lyr](request.lyr) | The line in front of a module that is run |
 | [state.lyr](state.lyr) | The memory, the budget and the room of a run, and what each action does to them |
 | [orders.lyr](orders.lyr), [atomics.lyr](atomics.lyr) | Which orders an [atomic form](atomics.md) permits, and what it does in a run |
-| [run.lyr](run.lyr) | The interpreter |
+| [run.lyr](run.lyr), [threads.lyr](threads.lyr), [clocks.lyr](clocks.lyr), [races.lyr](races.lyr) | The interpreter, the turns and handles of [threads](threads.md), what each knows of the others, and which accesses race |
 | [shape.lyr](shape.lyr) | The nesting of blocks for WebAssembly |
 | [binary.lyr](binary.lyr) | Numbers in the binary format |
 | [wasm.lyr](wasm.lyr), [real_ops.lyr](real_ops.lyr), [atomic_ops.lyr](atomic_ops.lyr), [table.lyr](table.lyr) | One function as WebAssembly, its operations on floats, its [atomic forms](atomics.md#in-webassembly), and its [references](references.md#in-webassembly) with their table |

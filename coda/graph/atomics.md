@@ -3,10 +3,10 @@
 [Wire v1](README.md)
 
 An atomic form reads or writes a word of the memory in one piece and says how it orders the
-accesses around it. This is the profile [Flat F3](../.x/spec/extensions.md#flat-f3) without
-threads and volatile access. The verifier, the interpreter, the passes, the
+accesses around it. Together with [threads](threads.md) this is the profile
+[Flat F3](../.x/spec/extensions.md#flat-f3) without volatile access. The verifier, the interpreter, the passes, the
 [compilers for WebAssembly](#in-webassembly) and the lowerers for
-[x86-64 and aarch64](#on-a-processor) know these forms. Nothing starts a second thread yet.
+[x86-64 and aarch64](#on-a-processor) know these forms.
 
 ```json
 {"version":1,"memory":1,"exports":["main"],"functions":[
@@ -79,9 +79,9 @@ older tool refuses all of these forms with P8.
 
 ## In the interpreter
 
-There is one thread, so each access comes after the one before it whatever its order is, and
-a fence does nothing. A run therefore shows the values and the traps but never a weak outcome.
-Each form is one step. An `atomic_rmw` with `and`, `or` or `xor` counts for as much
+Each load gives the last word that was written, whatever its order is. A run therefore shows
+the values and the traps but never a weak outcome. The orders count where the interpreter
+looks for a [race](threads.md#in-the-interpreter) between threads. Each form is one step. An `atomic_rmw` with `and`, `or` or `xor` counts for as much
 [work](README.md#run-a-module) as the plain operation.
 
 ## In the passes
@@ -123,7 +123,7 @@ that leaves the memory. Behind the memory of `compile_wasi` lies a page for the 
 the host, so there the code compares the address with the end first.
 
 The memory is not `shared`, which these instructions do not need. A host with threads cannot
-share it, and that comes with the forms that start one.
+share it, and that comes with a compiler for the [forms that start one](threads.md#the-other-tools).
 
 ## On a processor
 
@@ -168,8 +168,6 @@ of the words. The form is `words.atomic`, and a compare-and-swap defines two val
   has the questions of this list.
 - **`min_u`, `max_u`, `min_s` and `max_s`.** The proposed table and the memory model have them,
   and the list of the contract does not. They are P8. A loop with `atomic_cas` does the same.
-- **Threads.** No form starts or joins one. With them the interpreter has to stop at a race,
-  and at two unordered atomic accesses that share only some of their bytes.
 - **The other lowerers.** One drops the question to `kinds.lyr` and has a module `atomics` of
   its own in the place of [atomicless.lyr](../machine/atomicless.lyr). It has to check the address before the access and to keep each order or a stronger
   one. No instruction may be read twice or moved over a form where the order forbids it, and
