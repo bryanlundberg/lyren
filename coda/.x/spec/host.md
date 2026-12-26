@@ -206,6 +206,11 @@ have none. `give` asks for the mode `w`, so it takes bytes with and without valu
 
 ## 4. Threads
 
+Wire v1 has [`spawn` and `join`](../../graph/threads.md) now, which decide against two rows
+below: a start gives a handle that has to be joined once, and a return of the export with a
+thread that nobody has joined traps. The room, the budget and the streams are as here. `wait`
+and `wake` stay proposed.
+
 | Rule | |
 | --- | --- |
 | Start | `thread` runs a function of the module with one `i32`. What the starter wrote before is visible to it |

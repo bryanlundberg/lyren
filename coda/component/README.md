@@ -105,9 +105,10 @@ So a component with functions that nobody reaches has the same bytes as one of a
 without them. The [suite](../../tests/compiler/coda/component/README.md) holds the tool to
 that. The parts that stay do so as a whole: one load keeps all start data.
 
-The verifier reads the module before anything goes, so a wrong function is an error also if
-nobody calls it. What this compiler does not support is none there: `send` or an import from
-Linux in a function that goes does no harm.
+The verifier checks every function, even one that nobody calls. Only functions
+that stay need compiler support. For example, a discarded function can use
+`send`, a Linux import or [threads](../graph/threads.md). A `spawn` or `join`
+in any block of a retained function gives `unsupported instruction`.
 
 These are the bytes of whole programs, on 2026-12-26 with wasm-tools 1.264.0 and the
 adapter of Wasmtime 52. The adapter always asks for eight interfaces.

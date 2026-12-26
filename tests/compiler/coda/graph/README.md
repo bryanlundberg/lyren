@@ -65,6 +65,7 @@ whole sibling branch once and keep the entry quotient for the last lookup.
 | [atomic_each](modules/atomic_each.json) | Each operation of a read-modify-write and a compare-and-swap with each width, one value as every input, and more values around them than registers |
 | [fullest](modules/fullest.json) | The last bytes of the largest memory that the interpreter keeps |
 | [ordered](modules/ordered.json) | Atomic forms and fences in front of each pass, see [below](#passes) |
+| [threads](modules/threads.json) | [Threads](../../../../coda/graph/threads.md) with each way to use a handle, the orders that hand on a word, each kind of race, the room, the streams and the ends of a run |
 | [pointed](modules/pointed.json) | A reference that no list of types names |
 | [through](modules/through.json) | A reference that is used twice, over a call and in blocks below its own |
 | [indirect](modules/indirect.json) | Calls through references right where the units or the room end, with inputs in other places and on the stack, and cycles of them whose charges show no bound |
@@ -182,6 +183,16 @@ come from a program in Python that keeps the memory as bytes. A run has one thre
 line shows a weak outcome. [atomics.lyr](atomics.lyr) holds each write to the rule for the
 single byte as flat.lyr does, also behind a trap at an address that is no multiple of the
 width.
+
+The lines of [threads.txt](threads.txt) start [threads](../../../../coda/graph/threads.md).
+Only the interpreter can do that, so they go the way of sends.txt. They run after the passes as
+well. The answers were worked out by hand from the rules of the page. The module gets 16 pages
+once and then one more than the interpreter has for it. [races.lyr](races.lyr) draws 6,000 rounds
+of up to 60 accesses, fences, starts and joins. It keeps all of them and builds the table of what
+happens before what from the definition. The interpreter's code has to find the first race
+of each round at the same byte, and no other. The suite builds it with three mistakes, a relaxed load that
+acquires, a relaxed store that releases and a store that hands on what the one before it
+released, and has to notice each.
 
 [Suite 51](runs.lyr) also gives the engine all five narrow `cmpxchg` instructions
 directly. Each starts with four bytes of `ff` and tries to write zero. An expected
@@ -316,6 +327,8 @@ NAME | MODULE | EDIT | REQUEST | ANSWER
 | [inexact](modules/inexact.json), [inexact_less](modules/inexact_less.json) | With floats, only two equal operations with the same order of operands become one, and an unused one goes unless it can trap. x + 0, x * 1, x - x, x / x, sums in another order, sums of literals and a root in a loop stay, and charges do not join over a conversion that can trap |
 | [referred](modules/referred.json), [referred_less](modules/referred_less.json) | A call through a reference stays where nobody reads it and where it repeats, and nothing is known about the memory or joined over it. A function with a `ref` to it stays with all its inputs, although each call by name gives one number. In the line `references_direct` that call is by name as well, and `given` takes the inputs |
 | [ordered](modules/ordered.json), [ordered_less](modules/ordered_less.json) | Two equal atomic forms stay two, also if nobody reads them, and so does each fence. No plain load takes a word from in front of one, and no charge joins over one. The lines `handed_*_store`, `handed_fence` and `handed_*_behind` put one between a store and the call that reads it |
+| [started](modules/started.json), [started_less](modules/started_less.json) | Two equal starts stay two, also in functions whose calls repeat. No load takes a word from in front of a `spawn` or a `join`, no `enter` joins over one, and a function that is only started stays |
+| [started_given](modules/started_given.json) | A start with the same numbers as every call takes no input from its function, and it stands between a store and the call that reads it |
 | [halted](modules/halted.json), [halted_less](modules/halted_less.json) | Nothing stands behind a check that always fails and behind a call to a function that never comes back, also through other calls and a tail call. A function that returns on one path does, and so may one that calls itself for ever |
 | [summed](modules/summed.json), [summed_less](modules/summed_less.json) | A number that every call gives, but that `all` only knows after its last `embed` |
 | [handed](modules/handed.json), [handed_less](modules/handed_less.json) | Numbers that every call gives, through chains, two recursions and the memory. Inputs that swap, that change on the way or that get the other half of an `i64` stay. The lines `handed_*` each break one condition for the load |
@@ -324,7 +337,7 @@ These answers were checked by hand. Three comparisons of runs look for wrong
 numbers. The first and the last use the longest order of all passes:
 
 - Each run of runs.txt, actions.txt, sends.txt, flat.txt, data.txt, floats.txt,
-  references.txt and atomics.txt that ends has to give the same output again, and to spend the same units.
+  references.txt, atomics.txt and threads.txt that ends has to give the same output again, and to spend the same units.
   So `fold` has to agree with all 532 results of numbers.json.
 - [sweep.lyr](sweep.lyr) writes a function for each operation. It compares the
   operation on a literal, which a rule can change, with the operation on an

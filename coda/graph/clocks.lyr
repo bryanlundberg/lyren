@@ -1,0 +1,100 @@
+// What each thread of a run knows of the others, as a vector of clocks. An event of thread
+// u with the clock c happens before all that a thread does from the moment on at which its
+// entry for u is c or more. The rules are those of the memory model of Lyren, chapter 22.
+//
+// A thread has three vectors. The first says what happens before its next step. The second
+// is the first one as it was at its last release fence, which a relaxed store passes on. The
+// third has what its relaxed loads have found, which its next acquire fence takes.
+let env.package.graph.cells
+
+let env.package.graph.state
+
+let {pub} most := 8
+
+// A vector has four bytes for each thread.
+let {pub} extent := 4 * most
+
+let first        := state.beyond
+
+let {pub} stop   := first + 3 * extent * most
+
+let known :=
+  | (t : u32) : u32 -> first + 3 * extent * t
+
+let released :=
+  | (t : u32) : u32 -> known t + extent
+
+let pending :=
+  | (t : u32) : u32 -> known t + 2 * extent
+
+let {pub} begin :=
+  | (b : bytes) : u32 -> cells.store4 b (known 0) 1
+
+// Until thread 0 has started another one there is nobody whose accesses could race.
+let {pub} has_started :=
+  | (b : bytes) : bool -> 1 < own b 0
+
+// The clock that the next event of a thread gets.
+let {pub} own :=
+  | (b : bytes) (t : u32) : u32 -> cells.load4 b (known t + 4 * t)
+
+// What a thread does from now on is not among what it has passed on so far.
+let advance :=
+  | (b : bytes) (t : u32) : u32 -> cells.store4 b (known t + 4 * t) (own b t + 1)
+
+// Whether the event of u with this clock happens before what t does next.
+let {pub} knows :=
+  | (b : bytes) (t u clock : u32) : bool -> clock < cells.load4 b (known t + 4 * u) + 1
+
+// A new thread knows what its starter does. It can have the number of an ended one, and
+// goes on with its clock.
+let {pub} start :=
+  | (b : bytes) (parent child : u32) : u32 -> (
+    let clock := own b child + 1;
+    let _     := cells.copy b (known parent) (known parent + extent) (known child);
+    let _     := cells.store4 b (known child + 4 * child) clock;
+    let _     := cells.clear b (released child) (released child + 2 * extent);
+    advance b parent
+  )
+
+// A join knows all that the ended thread knew.
+let {pub} meet :=
+  | (b : bytes) (t ended : u32) : u32 -> merge b (known ended) (known t) 0
+
+// A load that reads from a store finds the vector there. It counts at once for one that
+// acquires, and else from the next acquire fence on.
+let {pub} take :=
+  | (b : bytes) (t place : u32) (at_once : bool) : u32 -> match at_once with
+    | true  -> merge b place (known   t) 0
+    | false -> merge b place (pending t) 0
+
+// A store that releases adds what its thread knows to a vector. Another one adds what the
+// thread knew at its last release fence.
+let {pub} give :=
+  | (b : bytes) (t place : u32) (releases : bool) : u32 -> match releases with
+    | false -> merge b (released t) place 0
+    | true  -> (
+      let _ := merge b (known t) place 0;
+      advance b t
+    )
+
+let {pub} acquire_fence :=
+  | (b : bytes) (t : u32) : u32 -> merge b (pending t) (known t) 0
+
+let {pub} release_fence :=
+  | (b : bytes) (t : u32) : u32 -> (
+    let _ := cells.copy b (known t) (known t + extent) (released t);
+    advance b t
+  )
+
+// Give each entry the greater number of two vectors.
+let merge :=
+  | (b : bytes) (from to k : u32) : u32 -> match k with
+    | _ when k = extent -> 0
+    | _ -> (
+      let clock := cells.load4 b (from + k);
+      let _     := match cells.load4 b (to + k) < clock with
+        | true  -> cells.store4 b (to + k) clock
+        | false -> 0;
+      merge b from to (k + 4)
+    )

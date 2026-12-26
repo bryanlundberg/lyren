@@ -1,0 +1,486 @@
+// Hold coda/graph/races.lyr to the definition of a race. Each round draws what up to eight
+// threads do: accesses to eight bytes, fences, new threads, ends and joins. Here every event
+// is kept, and a table says for each pair whether one happens before the other. An access
+// has to race exactly if an earlier one of another thread that the table does not order
+// with it shares a byte, one of them writes, and they are not two atomic ones for the same
+// bytes. Print each round that differs, and end with status 1 if there was one or if too few
+// rounds had a race or none.
+let env.memory := 15
+
+let env.deps.coda.graph.places
+
+let env.deps.coda.graph.cells
+
+let env.deps.coda.graph.text
+
+let env.deps.coda.graph.orders
+
+let env.deps.coda.graph.state
+
+let env.deps.coda.graph.clocks
+
+let env.deps.coda.graph.threads
+
+let env.deps.coda.graph.races
+
+let rounds      := 6000
+
+let most_events := 60
+
+// Numbers of four bytes in the log: the seed, the events of the round, the threads that it
+// has started, how many rounds had a race, and how many events this one may have.
+let seed  := 0
+
+let count := 4
+
+let born  := 8
+
+let raced := 12
+
+let limit := 240
+
+// Four bytes for the number of each thread: which thread of the round has it now, its last
+// event plus one, the number that it joins plus one, its handle until a join takes it, and
+// the event of its end.
+let holder  := 16
+
+let latest  := 48
+
+let joins   := 80
+
+let handles := 112
+
+let ends    := 144
+
+// An event has the thread, the kind, the address, the bytes, the order and, for a read, the
+// event that it reads from plus one.
+let events := 256
+
+let event  := 24
+
+// For each event a byte for each other one, which is 1 if that happens before it.
+let before     := events + event * 64
+
+let log_extent := before + 64 * 64
+
+let main :=
+  | (_ : u32) -> (
+    let b   := alloc state.extent;
+    let log := alloc log_extent;
+    let _   := cells.store4 b places.memory 1;
+    let _   := put (b, places.threads, 1);
+    let bad := round b log 1 0;
+    let had := cells.load4 log raced;
+    let _   := match had with
+      | _ when had < rounds / 8          -> text.stop "few races"
+      | _ when rounds - rounds / 8 < had -> text.stop "few rounds without a race"
+      | _                                -> 0;
+    match bad with
+      | 0 -> 0
+      | _ -> write 256
+  )
+
+// Return how many rounds differ.
+let round :=
+  | (b log : bytes) (n wrong : u32) : u32 -> match n with
+    | _ when n = rounds + 1 -> wrong
+    | _ -> (
+      let _ := cells.clear b state.shadow (state.shadow + 64);
+      let _ := cells.clear b state.beyond (state.beyond + 16384);
+      let _ := cells.clear log count  raced;
+      let _ := cells.clear log holder log_extent;
+      let _ := cells.store4 log seed (n * 7919 + 17);
+      let _ := cells.store4 log limit (n % (most_events - 7) + 8);
+      let _ := threads.begin b 0 0 0;
+      match turns b log with
+        | true  -> round b log (n + 1) wrong
+        | false -> (
+          let _ := text.decimal n;
+          let _ := write 10;
+          round b log (n + 1) (wrong + 1)
+        )
+    )
+
+// Whether all of the round agrees.
+let turns :=
+  | (b log : bytes) : bool -> match cells.load4 log count < cells.load4 log limit with
+    | false -> true
+    | true  -> (
+      let _ := threads.pass_turn b;
+      let t := threads.current   b;
+      let _ := end_wait log t;
+      match pick log 12 with
+        | 0 -> (
+          let _ := spawn b log t;
+          turns b log
+        )
+        | 1 -> (
+          let _ := join b log t (pick log 8);
+          turns b log
+        )
+        | 2 -> (
+          let _ := finish b log t;
+          turns b log
+        )
+        | _ -> match access b log t with
+          | agreed    -> turns b log
+          | both_race -> (
+            let _ := cells.store4 log raced (cells.load4 log raced + 1);
+            true
+          )
+          | differ    -> false
+    )
+
+let pick :=
+  | (log : bytes) (n : u32) : u32 -> (
+    let _ := cells.load4 log seed * 1664525 + 1013904223 |> cells.store4 log seed;
+    cells.load4 log seed / 65536 % n
+  )
+
+let agreement := (
+  | agreed
+  | both_race
+  | differ
+)
+
+// The kinds of events.
+let plain_read  := 0
+
+let plain_write := 1
+
+let load        := 2
+
+let store       := 3
+
+let change      := 4
+
+let fence       := 5
+
+let other       := 6
+
+let spawn :=
+  | (b log : bytes) (t : u32) : u32 -> (
+    let new := threads.free_number b;
+    match new with
+      | 0 -> 0
+      | _ -> (
+        let e  := add log t other 0 0 0;
+        let id := cells.load4 log born + 1;
+        let _  := cells.store4 log born id;
+        let _  := cells.store4 log (of_thread holder new) id;
+        let _  := cells.store4 log (of_thread latest new) (e + 1);
+        threads.start b new 0 0 |> cells.store4 log (of_thread handles new)
+      )
+  )
+
+let of_thread :=
+  | (table t : u32) : u32 -> table + 4 * t
+
+// Add an event of the thread with number t behind its last one, and return it.
+let add :=
+  | (log : bytes) (t kind at n how : u32) : u32 -> (
+    let e := cells.load4 log count;
+    let _ := cells.store4 log count (e + 1);
+    let _ := of_thread holder t |> cells.load4 log |> cells.store4 log (place e);
+    let _ := cells.store4 log (place e + 4)  kind;
+    let _ := cells.store4 log (place e + 8)  at;
+    let _ := cells.store4 log (place e + 12) n;
+    let _ := cells.store4 log (place e + 16) how;
+    let _ := match of_thread latest t |> cells.load4 log with
+      | 0 -> 0
+      | _ -> order log ((of_thread latest t |> cells.load4 log) - 1) e;
+    let _ := cells.store4 log (of_thread latest t) (e + 1);
+    e
+  )
+
+// Event i happens before e, and so does everything that happens before i.
+let order :=
+  | (log : bytes) (i e : u32) : u32 -> (
+    let _ := put (log, before + 64 * e + i, 1);
+    inherit log i e 0
+  )
+
+let inherit :=
+  | (log : bytes) (i e k : u32) : u32 -> match k with
+    | _ when k = i -> 0
+    | _ -> (
+      let _ := match happens_before log k i with
+        | true  -> put (log, before + 64 * e + k, 1)
+        | false -> 0;
+      inherit log i e (k + 1)
+    )
+
+let happens_before :=
+  | (log : bytes) (i e : u32) : bool -> get (log, before + 64 * e + i) = 1
+
+let place :=
+  | (e : u32) : u32 -> events + event * e
+
+let join :=
+  | (b log : bytes) (t old : u32) : u32 -> (
+    let handle := of_thread handles old |> cells.load4 log;
+    match handle with
+      | 0              -> 0
+      | _ when old = t -> 0
+      | _ -> match threads.join b handle with
+        | false -> text.stop "a handle is lost"
+        | true  -> match threads.join b handle with
+          | true  -> text.stop "a handle was joined twice"
+          | false -> (
+            let _ := cells.store4 log (of_thread handles old) 0;
+            cells.store4 log (of_thread joins t) (old + 1)
+          )
+  )
+
+// A thread that waited and has a turn again comes behind the end of the other one.
+let end_wait :=
+  | (log : bytes) (t : u32) : u32 -> (
+    let old := of_thread joins t |> cells.load4 log;
+    match old with
+      | 0 -> 0
+      | _ -> (
+        let _ := cells.store4 log (of_thread joins t) 0;
+        let e := add log t other 0 0 0;
+        order log (of_thread ends (old - 1) |> cells.load4 log) e
+      )
+  )
+
+let finish :=
+  | (b log : bytes) (t : u32) : u32 -> match t with
+    | 0 -> 0
+    | _ -> (
+      let e := add log t other 0 0 0;
+      let _ := cells.store4 log (of_thread ends t) e;
+      threads.finish b
+    )
+
+// Bytes 0 to 3 are mostly for atomic forms and 4 to 7 for data. Whole words are the most
+// frequent, so that one atomic form often finds what another has left.
+let access :=
+  | (b log : bytes) (t : u32) : agreement -> (
+    let width := match pick log 3 with
+      | 0 -> pick log 3
+      | _ -> 2;
+    let n  := orders.pack width 0 0 0 |> orders.extent;
+    let at := pick log (4 / n) * n;
+    match pick log 9 with
+      | 0 -> plain b log t plain_read  (at + 4) n
+      | 1 -> plain b log t plain_write (at + 4) n
+      | 2 -> plain b log t (pick log 2) (at + 4 * pick log 2) n
+      | 3 -> fenced b log t (pick log 4 + 1)
+      | 4 -> atomic b log t 66 store at n width (pick log 3 |> store_order) 0
+      | 5 -> atomic b log t 66 store at n width (pick log 3 |> store_order) 0
+      | 6 -> atomic b log t (67 + pick log 2) change at n width (pick log 5) 1
+      | 7 -> atomic b log t 68 load at n width (pick log 3 |> load_order) 0
+      | _ -> atomic b log t 65 load at n width (pick log 3 |> load_order) 0
+  )
+
+let store_order :=
+  | (k : u32) : u32 -> 2 * k
+
+let load_order :=
+  | (k : u32) : u32 -> match k with
+    | 2 -> 4
+    | _ -> k
+
+let plain :=
+  | (b log : bytes) (t kind at n : u32) : agreement -> (
+    let e  := add log t kind at n 0;
+    let op := match kind with
+      | 0 -> match n with
+        | 1 -> 27
+        | 2 -> 40
+        | _ -> 28
+      | _ -> match n with
+        | 1 -> 33
+        | 2 -> 42
+        | _ -> 34;
+    races.action b op at 0 0 |> compare log e
+  )
+
+// A compare-and-swap that has not written has its order in the place of the second one.
+let atomic :=
+  | (b log : bytes) (t op kind at n width how wrote : u32) : agreement -> (
+    let e     := add log t kind at n how;
+    let terms := match op with
+      | 68 when kind = load -> orders.pack width 4   how 0
+      | _                   -> orders.pack width how 0   0;
+    let _ := match kind with
+      | 3 -> 0
+      | _ -> read_from log e;
+    races.atomic b op terms at wrote |> compare log e
+  )
+
+let fenced :=
+  | (b log : bytes) (t how : u32) : agreement -> (
+    let e := add log t fence 0 0 how;
+    let _ := match orders.acquires how with
+      | true  -> behind_reads log e 0
+      | false -> 0;
+    races.atomic b 69 (orders.pack 0 how 0 0) 0 0 |> compare log e
+  )
+
+// A read has the bytes of one atomic write if that wrote all of them last and no others. If
+// it acquires, it comes behind what that write passes on.
+let read_from :=
+  | (log : bytes) (e : u32) : u32 -> (
+    let at     := address_of log e;
+    let i      := last_write log at e;
+    let is_one := match i with
+      | 0 -> false
+      | _ -> is_whole log e (i - 1) at;
+    match is_one with
+      | false -> 0
+      | true  -> (
+        let _ := cells.store4 log (place e + 20) i;
+        match order_of log e |> orders.acquires with
+          | true  -> synchronize log i e
+          | false -> 0
+      )
+  )
+
+let order_of :=
+  | (log : bytes) (e : u32) : u32 -> cells.load4 log (place e + 16)
+
+let address_of :=
+  | (log : bytes) (e : u32) : u32 -> cells.load4 log (place e + 8)
+
+// The last event plus one before e that writes a byte, or 0.
+let last_write :=
+  | (log : bytes) (at e : u32) : u32 -> match e with
+    | 0 -> 0
+    | _ when touches log (e - 1) at -> match kind_of log (e - 1) |> is_write with
+      | true  -> e
+      | false -> last_write log at (e - 1)
+    | _                             -> last_write log at (e - 1)
+
+let kind_of :=
+  | (log : bytes) (e : u32) : u32 -> cells.load4 log (place e + 4)
+
+let touches :=
+  | (log : bytes) (e at : u32) : bool -> at - address_of log e < bytes_of log e
+
+let bytes_of :=
+  | (log : bytes) (e : u32) : u32 -> cells.load4 log (place e + 12)
+
+let is_write :=
+  | (kind : u32) : bool -> match kind with
+    | 1 -> true
+    | 3 -> true
+    | 4 -> true
+    | _ -> false
+
+let is_whole :=
+  | (log : bytes) (e i at : u32) : bool -> match kind_of log i with
+    | 1 -> false
+    | _ when has_same_bytes log e i -> all_from log e i at
+    | _                             -> false
+
+let has_same_bytes :=
+  | (log : bytes) (e i : u32) : bool -> match address_of log i = address_of log e with
+    | true  -> bytes_of log i = bytes_of log e
+    | false -> false
+
+let all_from :=
+  | (log : bytes) (e i at : u32) : bool -> match touches log e at with
+    | false -> true
+    | true  -> match last_write log at e = i + 1 with
+      | true  -> all_from log e i (at + 1)
+      | false -> false
+
+// Write i - 1 passes on what its thread has released, by its own order or by a fence before
+// it. If it has read the word too, so do the writes before it, back to a store.
+let synchronize :=
+  | (log : bytes) (i e : u32) : u32 -> match i with
+    | 0 -> 0
+    | _ -> (
+      let _ := match order_of log (i - 1) |> orders.releases with
+        | true  -> order log (i - 1) e
+        | false -> 0;
+      let _ := behind_fences log (i - 1) e 0;
+      match kind_of log (i - 1) with
+        | 4 -> synchronize log (source_of log (i - 1)) e
+        | _ -> 0
+    )
+
+let source_of :=
+  | (log : bytes) (e : u32) : u32 -> cells.load4 log (place e + 20)
+
+let behind_fences :=
+  | (log : bytes) (i e f : u32) : u32 -> match f with
+    | _ when f = i -> 0
+    | _ -> (
+      let _ := match is_earlier log fence f i with
+        | false -> 0
+        | true  -> match order_of log f |> orders.releases with
+          | true  -> order log f e
+          | false -> 0;
+      behind_fences log i e (f + 1)
+    )
+
+let is_earlier :=
+  | (log : bytes) (kind i e : u32) : bool -> match kind_of log i = kind with
+    | true  -> thread_of log i = thread_of log e
+    | false -> false
+
+let thread_of :=
+  | (log : bytes) (e : u32) : u32 -> cells.load4 log (place e)
+
+// An acquire fence comes behind what all earlier reads of its thread have found.
+let behind_reads :=
+  | (log : bytes) (e i : u32) : u32 -> match i with
+    | _ when i = e -> 0
+    | _ -> (
+      let _ := match thread_of log i = thread_of log e with
+        | true  -> synchronize log (source_of log i) e
+        | false -> 0;
+      behind_reads log e (i + 1)
+    )
+
+let compare :=
+  | (log : bytes) (e : u32) (it : races.verdict) : agreement -> (
+    let expected := first_race log e (address_of log e);
+    let found    := match it with
+      | races.apart    -> 0
+      | races.raced at -> at + 1
+      | races.full     -> 100;
+    match expected with
+      | _ when expected = found -> match found with
+        | 0 -> agreed
+        | _ -> both_race
+      | _                       -> differ
+  )
+
+// The first byte of an access that is raced for, plus one, or 0.
+let first_race :=
+  | (log : bytes) (e at : u32) : u32 -> match touches log e at with
+    | false -> 0
+    | true  -> match is_raced log e at 0 with
+      | true  -> at + 1
+      | false -> first_race log e (at + 1)
+
+let is_raced :=
+  | (log : bytes) (e at i : u32) : bool -> match i with
+    | _ when i = e -> false
+    | _ when touches log i at -> match may_meet log i e with
+      | true  -> is_raced log e at (i + 1)
+      | false -> true
+    | _                       -> is_raced log e at (i + 1)
+
+let may_meet :=
+  | (log : bytes) (i e : u32) : bool -> match happens_before log i e with
+    | true  -> true
+    | false -> match kind_of log i |> is_write with
+      | true  -> both_atomic log i e
+      | false -> match kind_of log e |> is_write with
+        | true  -> both_atomic log i e
+        | false -> true
+
+let both_atomic :=
+  | (log : bytes) (i e : u32) : bool -> match kind_of log i with
+    | 0 -> false
+    | 1 -> false
+    | _ -> match kind_of log e with
+      | 0 -> false
+      | 1 -> false
+      | _ -> has_same_bytes log i e

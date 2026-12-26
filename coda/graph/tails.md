@@ -16,8 +16,8 @@ tail calls.
 
 ## The place of the only call
 
-`move` counts what needs each function by its name: a tail call, a call, a
-[`ref`](references.md) or an export. A function with one tail call and nothing else goes to
+`move` counts each tail call, call, [`ref`](references.md), [`spawn`](threads.md)
+and export that names a function. A function with one tail call and nothing else goes to
 the place of that. It keeps its own endings, so a `return` stays one, and it may have loops
 and tail calls itself. No code stands twice once [`uncalled`](README.md#passes-on-calls)
 has dropped the old one, so no function is too large for it. Only two things stop it:

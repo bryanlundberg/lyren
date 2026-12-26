@@ -1,0 +1,195 @@
+// The threads of a run. The one of the export has number 0, and a new one gets the lowest
+// number that is free. They take turns in the order of their numbers, and a turn is one
+// transition. So the same request always gives the same run.
+let env.package.graph.cells
+
+let env.package.graph.state
+
+let env.package.graph.clocks
+
+// What a thread is doing. An ended one keeps its number until its join.
+let standing := (
+  | absent
+  | ready
+  | waiting
+  | ended
+)
+
+// A row has four bytes each for
+//
+//   0  the standing
+//   4  the frame, the next instruction and the value that this one defines
+//   16 the bytes of room that the frames have taken
+//   20 the handle, or 0 once a join has taken it
+//   24 the thread that a waiting one waits for
+let rows       := clocks.stop
+
+let row_extent := 28
+
+// The thread whose turn it is, and how many threads were started.
+let turn       := rows + row_extent * clocks.most
+
+let started    := turn + 4
+
+let {pub} stop := started + 4
+
+let row :=
+  | (t : u32) : u32 -> rows + row_extent * t
+
+let standing_of :=
+  | (b : bytes) (t : u32) : standing -> match cells.load4 b (row t) with
+    | 0 -> absent
+    | 1 -> ready
+    | 2 -> waiting
+    | _ -> ended
+
+let set_standing :=
+  | (b : bytes) (t : u32) (to : standing) : u32 -> (
+    let n := match to with
+      | absent  -> 0
+      | ready   -> 1
+      | waiting -> 2
+      | ended   -> 3;
+    cells.store4 b (row t) n
+  )
+
+// Thread 0 starts here and has the first turn. No handle is 1, so nobody can join it.
+let {pub} begin :=
+  | (b : bytes) (frame at next : u32) : u32 -> (
+    let _ := clocks.begin b;
+    let _ := set_standing b 0 ready;
+    let _ := cells.store4 b (row 0 + 20) 1;
+    let _ := cells.store4 b turn 0;
+    let _ := park b frame at next;
+    cells.store4 b turn (clocks.most - 1)
+  )
+
+let {pub} current :=
+  | (b : bytes) : u32 -> cells.load4 b turn
+
+// Keep where the thread goes on after its turn.
+let {pub} park :=
+  | (b : bytes) (frame at next : u32) : u32 -> (
+    let place := current b |> row;
+    let _     := cells.store4 b (place + 4)  frame;
+    let _     := cells.store4 b (place + 8)  at;
+    let _     := cells.store4 b (place + 12) next;
+    cells.store4 b (place + 16) (state.taken_room b)
+  )
+
+let {pub} resume :=
+  | (b : bytes) : (u32, u32, u32) -> (
+    let place := current b |> row;
+    let _     := cells.load4 b (place + 16) |> state.set_taken_room b;
+    let frame := cells.load4 b (place + 4);
+    (frame, cells.load4 b (place + 8), cells.load4 b (place + 12))
+  )
+
+// Give the turn to the next thread that can go on. There always is one. A handle is taken
+// once and thread 0 has none, so no two threads wait for the same one and nobody waits for
+// thread 0. Whoever thread 0 waits for, directly or through others, is no part of a circle.
+let {pub} pass_turn :=
+  | (b : bytes) : u32 -> pass_from b (current b)
+
+let pass_from :=
+  | (b : bytes) (last : u32) : u32 -> (
+    let t := (last + 1) % clocks.most;
+    match can_go_on b t with
+      | false -> pass_from b t
+      | true  -> cells.store4 b turn t
+  )
+
+let can_go_on :=
+  | (b : bytes) (t : u32) : bool -> match standing_of b t with
+    | absent  -> false
+    | ended   -> false
+    | ready   -> true
+    | waiting -> (
+      let other := cells.load4 b (row t + 24);
+      match standing_of b other with
+        | absent  -> false
+        | ready   -> false
+        | waiting -> false
+        | ended   -> (
+          let _ := meet b t other;
+          let _ := set_standing b t ready;
+          true
+        )
+    )
+
+// The number that a new thread of the current one can have, or 0. One that was used is only
+// free for a thread that knows of its end. Otherwise the accesses of the old and of the new
+// one would look like those of a single thread.
+let {pub} free_number :=
+  | (b : bytes) : u32 -> free_from b 1
+
+let free_from :=
+  | (b : bytes) (t : u32) : u32 -> match t with
+    | _ when t = clocks.most -> 0
+    | _ -> match standing_of b t with
+      | absent  -> match clocks.own b t |> clocks.knows b (current b) t with
+        | true  -> t
+        | false -> free_from b (t + 1)
+      | ready   -> free_from b (t + 1)
+      | waiting -> free_from b (t + 1)
+      | ended   -> free_from b (t + 1)
+
+// Where the frames of a thread start.
+let {pub} stack_of :=
+  | (t : u32) : u32 -> state.stack + state.piece * t
+
+// Start a thread with its first frame, and return its handle. That has the number of the
+// thread in its low bits and else counts the threads, so no two of a run are equal.
+let {pub} start :=
+  | (b : bytes) (t at next : u32) : u32 -> (
+    let place  := row t;
+    let handle := (cells.load4 b started + 1) * clocks.most + t;
+    let _      := cells.store4 b started (handle / clocks.most);
+    let _      := clocks.start b (current b) t;
+    let _      := set_standing b t ready;
+    let _      := cells.store4 b (place + 4) (stack_of t);
+    let _      := cells.store4 b (place + 8)  at;
+    let _      := cells.store4 b (place + 12) next;
+    let _      := cells.store4 b (place + 16) 0;
+    let _      := cells.store4 b (place + 20) handle;
+    handle
+  )
+
+// Join the thread of a handle, or wait for it. Return false if there is none, also if
+// another join has taken the handle.
+let {pub} join :=
+  | (b : bytes) (handle : u32) : bool -> (
+    let t     := current b;
+    let other := handle % clocks.most;
+    match cells.load4 b (row other + 20) with
+      | 0 -> false
+      | _ when cells.load4 b (row other + 20) = handle -> (
+        let _ := cells.store4 b (row other + 20) 0;
+        let _ := cells.store4 b (row t     + 24) other;
+        let _ := set_standing b t waiting;
+        true
+      )
+      | _                                              -> false
+  )
+
+let meet :=
+  | (b : bytes) (t other : u32) : u32 -> (
+    let _ := clocks.meet b t other;
+    set_standing b other absent
+  )
+
+let {pub} finish :=
+  | (b : bytes) : u32 -> set_standing b (current b) ended
+
+// Whether no thread but the current one is left.
+let {pub} is_alone :=
+  | (b : bytes) : bool -> is_alone_from b 1
+
+let is_alone_from :=
+  | (b : bytes) (t : u32) : bool -> match t with
+    | _ when t = clocks.most -> true
+    | _ -> match standing_of b t with
+      | absent  -> is_alone_from b (t + 1)
+      | ready   -> false
+      | waiting -> false
+      | ended   -> false

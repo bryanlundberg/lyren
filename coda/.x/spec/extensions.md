@@ -149,8 +149,12 @@ It supplies no synchronization.
 The [atomic forms](../../graph/atomics.md) and the fence are read, checked, interpreted and
 kept by all passes. The compilers for WebAssembly and WASI and the lowerers for all
 processors but the [Cortex-M3](../../graph/atomics.md#on-a-processor) translate them, and
-the lowerer for the Cortex-M3 refuses them. Spawn, join and volatile access are not read,
-and neither are a minimum and a maximum, which this list does not have.
+the lowerer for the Cortex-M3 refuses them. The interpreter runs [spawn and
+join](../../graph/threads.md) with several threads. The verifier checks both forms,
+all passes keep them and every compiler and lowerer refuses them.
+A handle is an `i32` that the run checks, since Wire v1 has no value that can
+be used up. Volatile access is not read, and neither are a minimum and a maximum, which this
+list does not have.
 
 ## M2
 
