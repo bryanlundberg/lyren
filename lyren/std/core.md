@@ -95,9 +95,6 @@ What is left, in the order of what it costs:
 - **More loans in an option.** An `option` cannot hold a loan of a box, so `deque.first`
   and `hash_map.get` do not serve such items. A pattern gives no `mut` loan of what an
   `option` holds, so `deque` has `replace` and no `update`.
-- **A literal as a key.** `hash_map.get hash same "tea" m` is an `unsupported region`, since
-  `get` gives a loan and the checker cannot tell that it is not one of the new text. A `let`
-  in front of the call gives the text a name, and then it works.
 - **More instances.** A program has at most 192
   [instances](../generate/limits.md) of generic functions. One that sorts by many orders
   written where they are used reaches that.

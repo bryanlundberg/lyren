@@ -19,8 +19,7 @@ let main :=
   | () -> (
     let counts : hash_map string u32 := mut (hash_map.empty_in r);
     log "${count "tea" counts} ${count "milk" counts} ${count "tea" counts}";
-    let tea := "tea";
-    match hash_map.get hash_of same tea counts with
+    match hash_map.get hash_of same "tea" counts with
       | some n -> log "tea ${n}"
       | none   -> log "no tea";
     log (hash_map.look told "all:" counts)
@@ -89,7 +88,8 @@ its `remove` gives the item back.
   large. Where keys come from strangers, a start of `hash.text` that only the program knows
   makes that harder, but FNV-1a keeps no secret.
 - **Equal keys.** `insert` and `update` keep the key that is there and drop the new one.
-- **Loans.** What `get` gives is a loan of the map. The map cannot change
+- **Loans.** What `get` gives is a loan of the map and not of the key, so the key may be
+  a [new text](../../../tests/next/hash_maps/literal.lyr). The map cannot change
   [while it is in use](../../../tests/next/hash_maps/kept.lyr), and a map behind a `ref`
   [cannot change at all](../../../tests/next/hash_maps/shared.lyr).
 - **Storage.** The entries stand one behind the other in a vector, with 32 bits of the hash
