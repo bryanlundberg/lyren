@@ -1,0 +1,220 @@
+// Rebuild document coordinates only when the page or the viewport changes.
+let reflow :=
+  | (win : window) : u32 -> (
+    let window (docs := docs, view := view, state := st, ..) := win;
+    let book (pages := pages, ..) := docs;
+    let scene (line := line, ..) := view;
+    let dir := get4 (st, page) * 8;
+    let first := get4 (pages, dir);
+    let end := get4 (pages, dir + 4);
+    let right := get4 (st, wide) - 4;
+    let _ := put4 (line, limit, 0);
+    let _ := put4 (line, count, 0);
+    let _ := put4 (line, extent, 4);
+    let _ := reset_line line 4;
+    let _ := flow docs view first end 4 right;
+    let bottom := finish view 4 right 0;
+    let _ := put4 (line, extent, bottom + 4);
+    clamp win (get4 (st, scroll))
+  )
+
+let flow :=
+  | (docs : book) (view : scene) (i end left right : u32) : u32 -> (
+    let book (nodes := n, ..) := docs;
+    match i with
+      | _ when i = end -> 0
+      | _ -> (
+        let next := get4 (n, i + after);
+        let mode := get4 (n, i + display);
+        match mode with
+          | 0 -> flow docs view next end left right
+          | _ when mode = block -> (
+            let _ := box docs view i next left right;
+            flow docs view next end left right
+          )
+          | _ when mode = newline -> (
+            let _ := finish view left right (10 * get4 (n, i + scale));
+            flow docs view next end left right
+          )
+          | _ -> (
+            let a := get4 (n, i + content);
+            let b := get4 (n, i + content + 4);
+            let _ := text_run docs view i a b left right;
+            flow docs view (i + stride) end left right
+          )
+      )
+  )
+
+// Reserve the background in paint order. Only its height needs backpatching.
+// Leave room for the largest glyph even after deeply nested insets.
+let box :=
+  | (docs : book) (view : scene) (i next left right : u32) : u32 -> (
+    let book (nodes := n, ..) := docs;
+    let scene (items := d, line := line, ..) := view;
+    let room := (right - left - 18) / 2;
+    let m := smaller room (get4 (n, i + margin));
+    let p := smaller (room - m) (get4 (n, i + padding));
+    let y := finish view left right 0 + m;
+    let x := left + m;
+    let addr := push view i 0 (right - x - m) 0;
+    let _ := put4 (d, addr, x);
+    let _ := put4 (d, addr + 4, y);
+    let _ := put4 (line, extent, y + p);
+    let _ := reset_line line (x + p);
+    let edge := right - m - p;
+    let _ := flow docs view (i + stride) next (x + p) edge;
+    let bottom := finish view (x + p) edge 0 + p;
+    let _ := put4 (d, addr + 12, bottom - y);
+    let _ := put4 (line, extent, bottom + m);
+    reset_line line left
+  )
+
+// A word may span several inline elements. Defer positioning its glyphs
+// until a break opportunity, retaining at most one preceding space.
+let text_run :=
+  | (docs : book) (view : scene) (node a b left right : u32) : u32 -> (
+    let book (source := s, nodes := n, ..) := docs;
+    let scene (line := line, ..) := view;
+    match a with
+      | _ when a = b -> 0
+      | _ when get (s, a) = 32 -> (
+        let _ := flush view left right;
+        let _ := match get4 (line, pen) = left with
+          | true -> 0
+          | false -> put4 (line, gap, node);
+        text_run docs view node (spaces s a b) b left right
+      )
+      | _ -> (
+        let ch := get (s, a);
+        let _ := match get4 (line, gap) with
+          | 0 -> 0
+          | _ -> (
+            let space := get4 (line, gap);
+            let _ := separator n view space node;
+            put4 (line, gap, 0)
+          );
+        let pos := glyph n view node ch;
+        let link := get4 (n, node + anchor);
+        let _ := register_link view link pos;
+        text_run docs view node (a + 1) b left right
+      )
+  )
+
+// A collapsed separator is clickable only inside one link. Keep the
+// original advance but use the neutral root for a boundary space.
+let separator :=
+  | (n : bytes) (view : scene) (space node : u32) : u32 -> (
+    let scene (items := d, line := line, ..) := view;
+    let link := get4 (n, space + anchor);
+    let prev := get4 (d, get4 (line, limit) - item + 16);
+    let owner := match link with
+      | 0 -> space
+      | _ when link = get4 (n, prev + anchor) ->
+        match link = get4 (n, node + anchor) with
+          | true -> space
+          | false -> 0
+      | _ -> 0;
+    let z := get4 (n, space + scale);
+    push view owner 32 (6 * z) (10 * z)
+  )
+
+let glyph :=
+  | (n : bytes) (view : scene) (node ch : u32) : u32 -> (
+    let zoom := get4 (n, node + scale);
+    push view node ch (6 * zoom) (10 * zoom)
+  )
+
+let push :=
+  | (view : scene) (node ch w h : u32) : u32 -> (
+    let scene (items := d, line := line, ..) := view;
+    let pos := get4 (line, limit);
+    let _ := put4 (d, pos + 8, w);
+    let _ := put4 (d, pos + 12, h);
+    let _ := put4 (d, pos + 16, node);
+    let _ := put4 (d, pos + 20, ch);
+    let _ := put4 (line, limit, pos + item);
+    pos
+  )
+
+// Link numbers follow first visible text, independent of wrapping.
+let register_link :=
+  | (view : scene) (link pos : u32) : u32 -> (
+    let scene (links := links, line := line, ..) := view;
+    let total := get4 (line, count);
+    match link with
+      | 0 -> 0
+      | _ when get4 (links, total * 8) = link -> 0
+      | _ -> (
+        let slot := (total + 1) * 8;
+        let _ := put4 (links, slot, link);
+        let _ := put4 (links, slot + 4, pos);
+        put4 (line, count, total + 1)
+      )
+  )
+
+let finish :=
+  | (view : scene) (left right minimum : u32) : u32 -> (
+    let scene (line := line, ..) := view;
+    let _ := flush view left right;
+    let h := larger minimum (get4 (line, leading));
+    let bottom := get4 (line, extent) + h;
+    let _ := put4 (line, extent, bottom);
+    let _ := reset_line line left;
+    bottom
+  )
+
+let flush :=
+  | (view : scene) (left right : u32) : u32 -> (
+    let scene (items := d, line := line, ..) := view;
+    let start := get4 (line, pending);
+    let stop := get4 (line, limit);
+    let x := get4 (line, pen);
+    let width := measure d start stop 0;
+    let _ := match x with
+      | _ when x = left -> 0
+      | _ when right < x + width -> advance line left
+      | _ -> 0;
+    let _ := place d line start stop left right;
+    put4 (line, pending, stop)
+  )
+
+let measure :=
+  | (d : bytes) (i end acc : u32) : u32 -> match i with
+    | _ when i = end -> acc
+    | _ -> measure d (i + item) end (acc + get4 (d, i + 8))
+
+let place :=
+  | (d line : bytes) (i end left right : u32) : u32 -> match i with
+    | _ when i = end -> 0
+    | _ -> (
+      let w := get4 (d, i + 8);
+      let h := get4 (d, i + 12);
+      let _ := match right < get4 (line, pen) + w with
+        | true -> advance line left
+        | false -> 0;
+      let x := get4 (line, pen);
+      let _ := put4 (d, i, x);
+      let _ := put4 (d, i + 4, get4 (line, extent));
+      let _ := match get4 (d, i + 20) with
+        | 32 when x = left -> put4 (d, i + 8, 0)
+        | _ -> (
+          let _ := put4 (line, pen, x + w);
+          put4 (line, leading, larger h (get4 (line, leading)))
+        );
+      place d line (i + item) end left right
+    )
+
+let advance :=
+  | (line : bytes) (left : u32) : u32 -> (
+    let y := get4 (line, extent) + get4 (line, leading);
+    let _ := put4 (line, extent, y);
+    reset_line line left
+  )
+
+let reset_line :=
+  | (line : bytes) (left : u32) : u32 -> (
+    let _ := put4 (line, pending, get4 (line, limit));
+    let _ := put4 (line, gap, 0);
+    let _ := put4 (line, leading, 0);
+    put4 (line, pen, left)
+  )

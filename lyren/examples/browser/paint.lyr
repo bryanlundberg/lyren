@@ -1,0 +1,112 @@
+// All primitives take document coordinates. Only fill translates to RGB.
+let canvas := new (pixels : bytes, width : u32, top : u32, bottom : u32)
+
+let render :=
+  | (win : window) : bytes -> (
+    let window (docs := docs, view := view, state := st, ..) := win;
+    let book (nodes := n, ..) := docs;
+    let scene (items := d, links := links, line := line) := view;
+    let w := get4 (st, wide);
+    let h := get4 (st, tall);
+    let y := get4 (st, scroll);
+    let rgb := alloc (w * h * 3);
+    let c := canvas (pixels := rgb, width := w, top := y, bottom := y + h);
+    let _ := fill c 0 y w h 16777215;
+    let active := get4 (links, get4 (st, focus) * 8);
+    let _ := paint c n d 0 (get4 (line, limit)) active;
+    rgb
+  )
+
+let paint :=
+  | (c : canvas) (n d : bytes) (i end active : u32) : u32 -> match i with
+    | _ when i = end -> 0
+    | _ -> (
+      let canvas (top := top, bottom := bottom, ..) := c;
+      let x := get4 (d, i);
+      let y := get4 (d, i + 4);
+      let w := get4 (d, i + 8);
+      let h := get4 (d, i + 12);
+      let node := get4 (d, i + 16);
+      let ch := get4 (d, i + 20);
+      let _ := match w with
+        | 0 -> 0
+        | _ when bottom < y + 1 -> 0
+        | _ when y + h < top + 1 -> 0
+        | _ -> (
+          let _ := match get4 (n, node + paper) with
+            | 0 -> 0
+            | _ -> fill c x y w h (get4 (n, node + paper) - 1);
+          match ch with
+            | 0 -> 0
+            | _ -> draw_text c n node x y ch active
+        );
+      paint c n d (i + item) end active
+    )
+
+let draw_text :=
+  | (c : canvas) (n : bytes) (node x y ch active : u32) : u32 -> (
+    let link := get4 (n, node + anchor);
+    let zoom := get4 (n, node + scale);
+    let fg := get4 (n, node + ink);
+    let color_code := match link with
+      | 0 -> fg
+      | _ when link = active -> (
+        let _ := fill c x y (6 * zoom) (10 * zoom) 16767066;
+        1714747
+      )
+      | _ -> fg;
+    let _ := match link with
+      | 0 -> 0
+      | _ -> fill c x (y + 8 * zoom) (6 * zoom) zoom color_code;
+    columns c (font ch) x y zoom color_code 0
+  )
+
+let columns :=
+  | (c : canvas) (mask : bytes) (x y z rgb i : u32) : u32 -> match i with
+    | 5 -> 0
+    | _ -> (
+      let _ := dots c (get (mask, i)) x y z rgb;
+      columns c mask (x + z) y z rgb (i + 1)
+    )
+
+let dots :=
+  | (c : canvas) (bits x y z rgb : u32) : u32 -> match bits with
+    | 0 -> 0
+    | _ -> (
+      let _ := match bits % 2 with
+        | 0 -> 0
+        | _ -> fill c x y z z rgb;
+      dots c (bits / 2) x (y + z) z rgb
+    )
+
+let fill :=
+  | (c : canvas) (x y w h rgb : u32) : u32 -> (
+    let canvas (pixels := pixels, width := width, top := top, bottom := bottom) := c;
+    let a := larger top y;
+    let b := smaller bottom (y + h);
+    let right := smaller width (x + w);
+    match x < right with
+      | false -> 0
+      | true -> match a < b with
+        | false -> 0
+        | true -> rows pixels width x right (a - top) (b - top) rgb
+  )
+
+let rows :=
+  | (pixels : bytes) (w x right y end rgb : u32) : u32 -> match y with
+    | _ when y = end -> 0
+    | _ -> (
+      let row := y * w;
+      let _ := stripe pixels ((row + x) * 3) ((row + right) * 3) rgb;
+      rows pixels w x right (y + 1) end rgb
+    )
+
+let stripe :=
+  | (pixels : bytes) (i end rgb : u32) : u32 -> match i with
+    | _ when i = end -> 0
+    | _ -> (
+      let _ := put (pixels, i, rgb / 65536);
+      let _ := put (pixels, i + 1, rgb / 256 % 256);
+      let _ := put (pixels, i + 2, rgb % 256);
+      stripe pixels (i + 3) end rgb
+    )

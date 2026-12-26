@@ -1,0 +1,226 @@
+// Alternate entry point. Run with fixtures/check.in and compare stdout.
+// Coordinates and colors here are calculated from the source, not a dump.
+let main :=
+  | () -> (
+    let win := open_window ();
+    let window (docs := docs, ..) := win;
+    let checks := alloc 8;
+    match load docs 0 0 with
+      | false -> print (bytes "FAIL fixture parse\n")
+      | true -> match start_browser win with
+        | false -> print (bytes "FAIL fixture start\n")
+        | true -> (
+          parser_tests checks;
+          styles win checks;
+          pointer_test win checks;
+          scroll_test win checks;
+          history_test win checks;
+          lines win checks;
+          bounds win checks;
+          let _ := integer (get4 (checks, 0));
+          let _ := print (bytes " checks, ");
+          let _ := integer (get4 (checks, 4));
+          print (bytes " failures\n")
+        )
+  )
+
+let parser_tests :=
+  | (t : bytes) : () -> (
+    parse_case t (bytes "<p>X</p>") 1;
+    parse_case t (bytes "<p>X</div>") 0;
+    parse_case t (bytes "<p>X") 0;
+    parse_case t (bytes "X</p>") 0;
+    parse_case t (bytes "<a href='B>lost</a>") 0;
+    parse_case t (bytes "<a href='B'><span>ok</span></a>") 1;
+    parse_case t (bytes "<a href='B'><a>bad</a></a>") 0;
+    parse_case t (bytes "<br>") 1;
+    parse_case t (bytes "<br></br>") 0
+  )
+
+let parse_case :=
+  | (t s : bytes) (wanted : u32) : () -> (
+    let docs := book (source := s, pages := alloc 0, nodes := alloc (16 * stride));
+    let result := match parse docs 0 (size s) stride 0 0 with
+      | 0 -> 0
+      | _ -> 1;
+    expect t s result wanted
+  )
+
+// 4px gutter + 2px margin + 3px padding = first glyph at (9,9).
+let styles :=
+  | (win : window) (t : bytes) : () -> (
+    let window (view := view, ..) := win;
+    let scene (items := d, line := line, ..) := view;
+    let image := render win;
+    expect t (bytes "one block and X A & B") (get4 (line, limit)) 120;
+    expect t (bytes "hidden link") (get4 (line, count)) 1;
+    expect t (bytes "block height") (get4 (d, 12)) 16;
+    expect t (bytes "outer height") (get4 (line, extent)) 28;
+    expect t (bytes "entity") (get4 (d, 3 * item + 20)) 38;
+    expect t (bytes "margin") (pixel image 200 5 6) 16777215;
+    expect t (bytes "last class rule") (pixel image 200 6 6) 65280;
+    expect t (bytes "inherited id on X") (pixel image 200 9 9) 255;
+    expect t (bytes "clear corner of A") (pixel image 200 15 9) 65280;
+    expect t (bytes "red stem of A") (pixel image 200 15 10) 16711680;
+    expect t (bytes "link underline") (pixel image 200 32 17) 16711680;
+    expect t (bytes "end underline") (pixel image 200 33 17) 65280;
+    event t win (bytes "tab") (bytes "focus");
+    let active := render win;
+    expect t (bytes "keyboard highlight") (pixel active 200 15 9) 16767066
+  )
+
+let pointer_test :=
+  | (win : window) (t : bytes) : () -> (
+    let window (state := st, ..) := win;
+    event t win (bytes "click 14 9") (bytes "miss");
+    event t win (bytes "click 15 8") (bytes "miss");
+    event t win (bytes "click 33 9") (bytes "miss");
+    event t win (bytes "click 15 19") (bytes "miss");
+    event t win (bytes "click 32 18") (bytes "visit");
+    expect t (bytes "last link cell") (get4 (st, page)) 66;
+    event t win (bytes "b") (bytes "visit");
+    event t win (bytes "click 15 9") (bytes "visit");
+    expect t (bytes "first link cell") (get4 (st, page)) 66;
+    expect t (bytes "visit clears focus") (get4 (st, focus)) 0
+  )
+
+// At 64px, the 56px inner width fits nine letters. The long first
+// word occupies two rows, so Go starts on row six, at document y=54.
+let scroll_test :=
+  | (win : window) (t : bytes) : () -> (
+    let window (view := view, state := st, ..) := win;
+    let scene (line := line, ..) := view;
+    event t win (bytes "resize 64 40") (bytes "resize");
+    expect t (bytes "long word split") (get4 (line, extent)) 68;
+    event t win (bytes "click 4 54") (bytes "miss");
+    event t win (bytes "down") (bytes "scroll");
+    expect t (bytes "bottom clamp") (get4 (st, scroll)) 28;
+    let image := render win;
+    expect t (bytes "clipped RGB length") (size image) 7680;
+    expect t (bytes "B clipped above") (pixel image 64 4 0) 1714747;
+    expect t (bytes "translated underline") (pixel image 64 4 34) 1591475;
+    event t win (bytes "up") (bytes "scroll");
+    expect t (bytes "top clamp") (get4 (st, scroll)) 0;
+    event t win (bytes "tab") (bytes "focus");
+    expect t (bytes "reveal focused link") (get4 (st, scroll)) 28;
+    event t win (bytes "click 4 26") (bytes "visit");
+    expect t (bytes "scrolled click") (get4 (st, page)) 67;
+    expect t (bytes "visit starts at top") (get4 (st, scroll)) 0
+  )
+
+let history_test :=
+  | (win : window) (t : bytes) : () -> (
+    let window (state := st, ..) := win;
+    event t win (bytes "b") (bytes "visit");
+    expect t (bytes "restore scroll") (get4 (st, scroll)) 28;
+    event t win (bytes "f") (bytes "visit");
+    event t win (bytes "3") (bytes "visit");
+    event t win (bytes "b") (bytes "visit");
+    event t win (bytes "1") (bytes "missing");
+    event t win (bytes "f") (bytes "visit");
+    expect t (bytes "failed visit preserves branch") (get4 (st, page)) 65;
+    event t win (bytes "b") (bytes "visit");
+    event t win (bytes "tab") (bytes "focus");
+    event t win (bytes "tab") (bytes "focus");
+    event t win (bytes "enter") (bytes "visit");
+    expect t (bytes "keyboard target D") (get4 (st, page)) 68;
+    event t win (bytes "f") (bytes "no-forward");
+    let image := render win;
+    expect t (bytes "inline black") (pixel image 64 4 4) 0;
+    expect t (bytes "2x H stroke") (pixel image 64 5 5) 0;
+    expect t (bytes "inline white") (pixel image 64 6 4) 16777215
+  )
+
+let lines :=
+  | (win : window) (t : bytes) : () -> (
+    let window (view := view, ..) := win;
+    let scene (items := d, line := line, ..) := view;
+    let _ := visit win 69;
+    expect t (bytes "wrap drops gap") (get4 (d, 3 * item + 8)) 0;
+    expect t (bytes "mixed word x") (get4 (d, 4 * item)) 4;
+    expect t (bytes "mixed word y") (get4 (d, 4 * item + 4)) 14;
+    expect t (bytes "br") (get4 (d, 10 * item + 4)) 24;
+    expect t (bytes "less") (get4 (d, 10 * item + 20)) 60;
+    expect t (bytes "greater") (get4 (d, 11 * item + 20)) 62;
+    expect t (bytes "quote") (get4 (d, 12 * item + 20)) 34;
+    expect t (bytes "literal amp") (get4 (d, 13 * item + 20)) 38;
+    let _ := visit win 71;
+    let image := render win;
+    expect t (bytes "parent background") (pixel image 64 8 8) 255;
+    expect t (bytes "child background") (pixel image 64 9 9) 16711680;
+    let _ := visit win 72;
+    expect t (bytes "wrapped link once") (get4 (line, count)) 1;
+    event t win (bytes "click 4 14") (bytes "visit");
+    let _ := resize win 200 120;
+    let _ := visit win 73;
+    expect t (bytes "empty anchor") (get4 (line, count)) 0;
+    event t win (bytes "click 34 5") (bytes "miss");
+    let _ := visit win 74;
+    event t win (bytes "click 10 5") (bytes "visit")
+  )
+
+let bounds :=
+  | (win : window) (t : bytes) : () -> (
+    let window (state := st, ..) := win;
+    event t win (bytes "resize 63 40") (bytes "bad-size");
+    event t win (bytes "resize 64 39") (bytes "bad-size");
+    event t win (bytes "resize 321 240") (bytes "bad-size");
+    event t win (bytes "resize 320 241") (bytes "bad-size");
+    event t win (bytes "resize 64 x") (bytes "bad-event");
+    event t win (bytes "click 1") (bytes "bad-event");
+    event t win (bytes "resize 320 240") (bytes "resize");
+    expect t (bytes "largest frame") (size (render win)) 230400;
+    let _ := visit win 70;
+    fill_history win st;
+    event t win (bytes "1") (bytes "full");
+    expect t (bytes "history limit") (get4 (st, cursor)) 31;
+    event t win (bytes "b") (bytes "visit");
+    event t win (bytes "1") (bytes "visit")
+  )
+
+let fill_history :=
+  | (win : window) (st : bytes) : () -> match get4 (st, cursor) with
+    | 31 -> ()
+    | _ -> (
+      let previous := get4 (st, cursor);
+      let _ := follow win 1;
+      match previous = get4 (st, cursor) with
+        | true -> ()
+        | false -> fill_history win st
+    )
+
+let pixel :=
+  | (rgb : bytes) (w x y : u32) : u32 -> (
+    let i := (y * w + x) * 3;
+    get (rgb, i) * 65536 + get (rgb, i + 1) * 256 + get (rgb, i + 2)
+  )
+
+let event :=
+  | (t : bytes) (win : window) (cmd wanted : bytes) : () -> (
+    let status := dispatch win cmd (size cmd);
+    match equals status 0 (size status) wanted with
+      | true -> expect t cmd 1 1
+      | false -> (
+        let _ := print status;
+        let _ := write 32;
+        expect t cmd 0 1
+      )
+  )
+
+let expect :=
+  | (t name : bytes) (actual wanted : u32) : () -> (
+    let _ := put4 (t, 0, get4 (t, 0) + 1);
+    match actual = wanted with
+      | true -> ()
+      | false -> (
+        let _ := put4 (t, 4, get4 (t, 4) + 1);
+        let _ := print (bytes "FAIL ");
+        let _ := print name;
+        let _ := print (bytes " got ");
+        let _ := integer actual;
+        let _ := print (bytes " expected ");
+        let _ := integer wanted;
+        let _ := write 10;
+        ()
+      )
+  )

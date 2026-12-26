@@ -1,0 +1,88 @@
+// Buffer exactly one command. Never mix a transcript and binary pixels.
+let commands :=
+  | (win : window) (cmd : bytes) (step : u32) (trace : bool) : u32 -> (
+    let end := read_event cmd 0;
+    match end with
+      | _ when end = eof -> print (bytes "Invalid event line.\n")
+      | _ when end = 0 -> complete win trace
+      | _ when equals cmd 0 end (bytes "q") -> complete win trace
+      | _ when step = 128 -> print (bytes "Too many events.\n")
+      | _ -> match step with
+        | 0 when equals cmd 0 end (bytes "trace") -> (
+          let _ := report win (bytes "ready");
+          commands win cmd 1 true
+        )
+        | _ -> (
+          let status := dispatch win cmd end;
+          let _ := match trace with
+            | true -> report win status
+            | false -> 0;
+          commands win cmd (step + 1) trace
+        )
+  )
+
+let read_event :=
+  | (cmd : bytes) (i : u32) : u32 -> (
+    let ch := read 0;
+    match ch with
+      | 10 -> i
+      | 13 -> read_event cmd i
+      | _ when ch = eof -> i
+      | _ when i = 80 -> eof
+      | _ when ch - 32 < 95 -> (
+        let _ := put (cmd, i, ch);
+        read_event cmd (i + 1)
+      )
+      | _ -> eof
+  )
+
+let report :=
+  | (win : window) (status : bytes) : u32 -> (
+    let window (view := view, state := st, ..) := win;
+    let scene (line := line, ..) := view;
+    let _ := print status;
+    let _ := write 32;
+    let _ := write (get4 (st, page));
+    let _ := write 32;
+    let _ := dimensions st 120;
+    let _ := print (bytes " y=");
+    let _ := integer (get4 (st, scroll));
+    let _ := write 47;
+    let _ := integer (get4 (line, extent));
+    let _ := print (bytes " focus=");
+    let _ := integer (get4 (st, focus));
+    let _ := write 47;
+    let _ := integer (get4 (line, count));
+    let _ := print (bytes " history=");
+    let _ := integer (1 + get4 (st, cursor));
+    let _ := write 47;
+    let _ := integer (1 + get4 (st, last));
+    write 10
+  )
+
+let complete :=
+  | (win : window) (trace : bool) : u32 -> match trace with
+    | true -> 0
+    | false -> (
+      let window (state := st, ..) := win;
+      let rgb := render win;
+      let _ := print (bytes "P6\n");
+      let _ := dimensions st 32;
+      let _ := print (bytes "\n255\n");
+      print rgb
+    )
+
+let dimensions :=
+  | (st : bytes) (sep : u32) : u32 -> (
+    let _ := integer (get4 (st, wide));
+    let _ := write sep;
+    integer (get4 (st, tall))
+  )
+
+let integer :=
+  | (v : u32) : u32 -> (
+    let _ := match v < 10 with
+      | true -> 0
+      | false -> integer (v / 10);
+    write (48 + v % 10)
+  )

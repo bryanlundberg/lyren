@@ -1,0 +1,217 @@
+// A capital starts a record. Indentation continues it with a space.
+let load :=
+  | (docs : book) (id pos : u32) : bool -> (
+    let book (source := s, pages := pages, ..) := docs;
+    let ch := read 0;
+    match ch with
+      | 13 -> load docs id pos
+      | 10 -> parse_book docs 65 stride
+      | _ when ch = eof -> parse_book docs 65 stride
+      | _ when pos = 32768 -> false
+      | 32 when 0 < id -> (
+        let _ := put (s, pos, 32);
+        read_line docs id (pos + 1)
+      )
+      | _ when ch - 65 < 26 -> match get4 (pages, ch * 8) with
+        | 0 -> (
+          let _ := put4 (pages, ch * 8, pos + 1);
+          read_line docs ch pos
+        )
+        | _ -> false
+      | _ -> false
+  )
+
+let read_line :=
+  | (docs : book) (id pos : u32) : bool -> (
+    let book (source := s, pages := pages, ..) := docs;
+    let ch := read 0;
+    match ch with
+      | 13 -> read_line docs id pos
+      | 10 -> (
+        let _ := put4 (pages, id * 8 + 4, pos);
+        load docs id pos
+      )
+      | _ when ch = eof -> (
+        let _ := put4 (pages, id * 8 + 4, pos);
+        parse_book docs 65 stride
+      )
+      | _ when pos = 32768 -> false
+      | _ when ch - 32 < 95 -> (
+        let _ := put (s, pos, ch);
+        read_line docs id (pos + 1)
+      )
+      | _ -> false
+  )
+
+// Replace the source ranges with node ranges only after successful parsing.
+let parse_book :=
+  | (docs : book) (id free : u32) : bool -> (
+    let book (pages := pages, ..) := docs;
+    match id with
+      | 91 -> true
+      | _ -> match get4 (pages, id * 8) with
+        | 0 -> parse_book docs (id + 1) free
+        | _ -> (
+          let begin := get4 (pages, id * 8);
+          let end := get4 (pages, id * 8 + 4);
+          let next := parse docs (begin - 1) end free 0 0;
+          match next with
+            | 0 -> false
+            | _ when next = free -> false
+            | _ -> (
+              let _ := put4 (pages, id * 8, free);
+              let _ := put4 (pages, id * 8 + 4, next);
+              let _ := cascade docs free next;
+              let _ := decode_page docs free next;
+              parse_book docs (id + 1) next
+            )
+        )
+  )
+
+// References only shrink text. Decode in place once, after every selector
+// has been matched, so reflow never allocates or parses decoded markup.
+let decode_page :=
+  | (docs : book) (i end : u32) : u32 -> (
+    let book (source := s, nodes := n, ..) := docs;
+    match i with
+      | _ when i = end -> 0
+      | _ -> (
+        let a := get4 (n, i + content);
+        let b := get4 (n, i + content + 4);
+        let _ := put4 (n, i + content + 4, decode s a b a);
+        decode_page docs (i + stride) end
+      )
+  )
+
+let decode :=
+  | (s : bytes) (i end dst : u32) : u32 -> match i with
+    | _ when i = end -> dst
+    | _ -> (
+      let (ch, next) := entity s i end;
+      let _ := put (s, dst, ch);
+      decode s next end (dst + 1)
+    )
+
+let entity :=
+  | (s : bytes) (a b : u32) : (u32, u32) -> match get (s, a) with
+    | 38 -> match 0 with
+      | _ when starts s a b (bytes "&amp;") -> (38, a + 5)
+      | _ when starts s a b (bytes "&lt;") -> (60, a + 4)
+      | _ when starts s a b (bytes "&gt;") -> (62, a + 4)
+      | _ when starts s a b (bytes "&quot;") -> (34, a + 6)
+      | _ -> (38, a + 1)
+    | _ -> (get (s, a), a + 1)
+
+// The open element chain doubles as a bounded stack. A closing tag
+// patches its opener with the address immediately after the subtree.
+let parse :=
+  | (docs : book) (i end free top depth : u32) : u32 -> (
+    let book (source := s, nodes := n, ..) := docs;
+    match i with
+      | _ when end = i -> match top with
+        | 0 -> free
+        | _ -> 0
+      | _ when starts s i end (bytes "</") -> (
+        let stop := name_end s (i + 2) end;
+        let right := spaces s stop end;
+        match top with
+          | 0 -> 0
+          | _ when byte_at s right end = 62 ->
+            match same_span s n (top + tag) (i + 2) stop with
+              | false -> 0
+              | true -> (
+                let _ := put4 (n, top + after, free);
+                let up := get4 (n, top + parent);
+                parse docs (right + 1) end free up (depth - 1)
+              )
+          | _ -> 0
+      )
+      | _ when free = size n -> 0
+      | _ -> (
+        let next := free + stride;
+        let _ := put4 (n, free + parent, top);
+        let _ := put4 (n, free + after, next);
+        match get (s, i) with
+          | 60 -> (
+            let stop := name_end s (i + 1) end;
+            let _ := span n (free + tag) (i + 1) stop;
+            match stop with
+              | _ when stop = i + 1 -> 0
+              | _ when depth = 32 -> 0
+              | _ when named s n (top + tag) (bytes "style") -> 0
+              | _ when nested_link s n free top -> 0
+              | _ -> (
+                let j := attributes s n free stop end;
+                match j with
+                  | 0 -> 0
+                  | _ when named s n (free + tag) (bytes "br") ->
+                    parse docs j end next top depth
+                  | _ -> parse docs j end next free (depth + 1)
+              )
+          )
+          | _ -> (
+            let j := seek s i end 60;
+            let _ := span n (free + content) i j;
+            parse docs j end next top depth
+          )
+      )
+  )
+
+let nested_link :=
+  | (s n : bytes) (node top : u32) : bool ->
+    match named s n (node + tag) (bytes "a") with
+      | false -> false
+      | true -> has_anchor s n top
+
+let has_anchor :=
+  | (s n : bytes) (top : u32) : bool -> match top with
+    | 0 -> false
+    | _ when named s n (top + tag) (bytes "a") -> true
+    | _ -> has_anchor s n (get4 (n, top + parent))
+
+let attributes :=
+  | (s n : bytes) (node i end : u32) : u32 -> (
+    let a := spaces s i end;
+    let b := name_end s a end;
+    let eq := spaces s b end;
+    match byte_at s a end with
+      | 62 -> a + 1
+      | _ when a = i -> 0
+      | _ when a = b -> 0
+      | _ when byte_at s eq end = 61 -> (
+        let q := spaces s (eq + 1) end;
+        match byte_at s q end with
+          | 34 -> quoted s n node a b q end
+          | 39 -> quoted s n node a b q end
+          | _ -> 0
+      )
+      | _ -> 0
+  )
+
+let quoted :=
+  | (s n : bytes) (node a b q end : u32) : u32 -> (
+    let v := q + 1;
+    let j := seek s v end (get (s, q));
+    match j with
+      | _ when j = end -> 0
+      | _ -> (
+        let _ := match 0 with
+          | _ when equals s a b (bytes "id") -> span n (node + identity) v j
+          | _ when equals s a b (bytes "class") -> span n (node + classes) v j
+          | _ when equals s a b (bytes "style") -> span n (node + inline_css) v j
+          | _ when equals s a b (bytes "href") -> (
+            let id := get (s, v);
+            match j - v with
+              | 1 when id - 65 < 26 -> put4 (n, node + target, id)
+              | _ -> put4 (n, node + target, 0)
+          )
+          | _ -> 0;
+        attributes s n node (j + 1) end
+      )
+  )
+
+let span :=
+  | (n : bytes) (field a b : u32) : u32 -> (
+    let _ := put4 (n, field, a);
+    put4 (n, field + 4, b)
+  )

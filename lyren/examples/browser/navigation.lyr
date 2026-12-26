@@ -1,0 +1,193 @@
+// Allocate reusable storage once. Each display item consumes at least one
+// source byte, even for a block, a collapsed space or a decoded character.
+let open_window :=
+  | () : window -> (
+    let n := alloc (2049 * stride);
+    let _ := put4 (n, scale, 1);
+    let _ := put4 (n, ink, 1714747);
+    let docs := book (source := alloc 32768, pages := alloc 728, nodes := n);
+    let view := scene (
+      items := alloc (32768 * item),
+      links := alloc (2049 * 8),
+      line := alloc 28,
+    );
+    window (docs := docs, view := view, state := alloc 28, history := alloc 256)
+  )
+
+let start_browser :=
+  | (win : window) : bool -> (
+    let window (docs := docs, state := st, history := h, ..) := win;
+    let book (pages := pages, ..) := docs;
+    match get4 (pages, 65 * 8) with
+      | 0 -> false
+      | _ -> (
+        let _ := put4 (st, page, 65);
+        let _ := put4 (h, 0, 65);
+        let _ := resize win 200 120;
+        true
+      )
+  )
+
+let dispatch :=
+  | (win : window) (cmd : bytes) (end : u32) : bytes -> (
+    let window (state := st, ..) := win;
+    let key := get (cmd, 0);
+    let y := get4 (st, scroll);
+    let index := get4 (st, cursor);
+    match end with
+      | 1 when key - 49 < 9 -> follow win (key - 48)
+      | 1 when key = 98 -> (match index with
+        | 0 -> bytes "no-back"
+        | _ -> restore win (index - 1))
+      | 1 when key = 102 -> (match index = get4 (st, last) with
+        | true -> bytes "no-forward"
+        | false -> restore win (index + 1))
+      | 1 when key = 119 -> (match get4 (st, wide) with
+        | 200 -> resize win 128 (get4 (st, tall))
+        | _ -> resize win 200 (get4 (st, tall)))
+      | _ when equals cmd 0 end (bytes "down") -> wheel win (y + 30)
+      | _ when equals cmd 0 end (bytes "up") -> wheel win (larger y 30 - 30)
+      | _ when equals cmd 0 end (bytes "tab") -> tab win
+      | _ when equals cmd 0 end (bytes "enter") -> follow win (get4 (st, focus))
+      | _ when starts cmd 0 end (bytes "click ") -> pair_event win cmd 6 end true
+      | _ when starts cmd 0 end (bytes "resize ") -> pair_event win cmd 7 end false
+      | _ -> bytes "bad-event"
+  )
+
+let pair_event :=
+  | (win : window) (s : bytes) (start end : u32) (pointer : bool) : bytes -> (
+    let a := spaces s start end;
+    let b := digits s a end;
+    let c := spaces s b end;
+    let d := digits s c end;
+    let x := number s a b;
+    let y := number s c d;
+    match 0 with
+      | _ when x = eof -> bytes "bad-event"
+      | _ when y = eof -> bytes "bad-event"
+      | _ when d = end -> match pointer with
+        | true -> click win x y
+        | false -> resize win x y
+      | _ -> bytes "bad-event"
+  )
+
+let resize :=
+  | (win : window) (w h : u32) : bytes -> (
+    let window (state := st, ..) := win;
+    match 0 with
+      | _ when 256 < w - 64 -> bytes "bad-size"
+      | _ when 200 < h - 40 -> bytes "bad-size"
+      | _ -> (
+        let _ := put4 (st, wide, w);
+        let _ := put4 (st, tall, h);
+        let _ := reflow win;
+        bytes "resize"
+      )
+  )
+
+let wheel :=
+  | (win : window) (y : u32) : bytes -> (
+    let _ := clamp win y;
+    bytes "scroll"
+  )
+
+let tab :=
+  | (win : window) : bytes -> (
+    let window (view := view, state := st, ..) := win;
+    let scene (items := d, links := links, line := line) := view;
+    let total := get4 (line, count);
+    match total with
+      | 0 -> bytes "no-link"
+      | _ -> (
+        let index := get4 (st, focus) % total + 1;
+        let _ := put4 (st, focus, index);
+        let pos := get4 (links, index * 8 + 4);
+        let y := get4 (d, pos + 4);
+        let bottom := y + get4 (d, pos + 12);
+        let top := get4 (st, scroll);
+        let _ := match 0 with
+          | _ when y < top -> clamp win y
+          | _ when top + get4 (st, tall) < bottom -> clamp win y
+          | _ -> 0;
+        bytes "focus"
+      )
+  )
+
+// Invert the viewport translation, then test half-open glyph cells.
+// Unsigned differences outside the left or top edge wrap above the size.
+let click :=
+  | (win : window) (x y : u32) : bytes -> (
+    let window (docs := docs, view := view, state := st, ..) := win;
+    let book (nodes := n, ..) := docs;
+    let scene (items := d, line := line, ..) := view;
+    match 0 with
+      | _ when x < get4 (st, wide) -> (match y < get4 (st, tall) with
+        | false -> bytes "miss"
+        | true -> (
+          let node := hit d n x (y + get4 (st, scroll)) 0 (get4 (line, limit));
+          match node with
+            | 0 -> bytes "miss"
+            | _ -> visit win (get4 (n, node + target))
+        )
+      )
+      | _ -> bytes "miss"
+  )
+
+let hit :=
+  | (d n : bytes) (x y i end : u32) : u32 -> match i with
+    | _ when i = end -> 0
+    | _ when get4 (d, i + 20) = 0 -> hit d n x y (i + item) end
+    | _ when x - get4 (d, i) < get4 (d, i + 8) ->
+      (match y - get4 (d, i + 4) < get4 (d, i + 12) with
+        | true -> get4 (n, get4 (d, i + 16) + anchor)
+        | false -> hit d n x y (i + item) end)
+    | _ -> hit d n x y (i + item) end
+
+let follow :=
+  | (win : window) (index : u32) : bytes -> (
+    let window (docs := docs, view := view, ..) := win;
+    let book (nodes := n, ..) := docs;
+    let scene (links := links, line := line, ..) := view;
+    match index - 1 < get4 (line, count) with
+      | false -> bytes "no-link"
+      | true -> visit win (get4 (n, get4 (links, index * 8) + target))
+  )
+
+// Validate before committing. A failed visit preserves the forward branch.
+let visit :=
+  | (win : window) (dest : u32) : bytes -> (
+    let window (docs := docs, state := st, history := h, ..) := win;
+    let book (pages := pages, ..) := docs;
+    let next := get4 (st, cursor) + 1;
+    match get4 (pages, dest * 8) with
+      | 0 -> bytes "missing"
+      | _ when next = 32 -> bytes "full"
+      | _ -> (
+        let _ := put4 (h, next * 8, dest);
+        let _ := put4 (h, next * 8 + 4, 0);
+        let _ := put4 (st, last, next);
+        restore win next
+      )
+  )
+
+let restore :=
+  | (win : window) (index : u32) : bytes -> (
+    let window (state := st, history := h, ..) := win;
+    let old := get4 (st, cursor);
+    let _ := put4 (h, old * 8 + 4, get4 (st, scroll));
+    let _ := put4 (st, cursor, index);
+    let _ := put4 (st, page, get4 (h, index * 8));
+    let _ := put4 (st, scroll, get4 (h, index * 8 + 4));
+    let _ := put4 (st, focus, 0);
+    let _ := reflow win;
+    bytes "visit"
+  )
+
+let clamp :=
+  | (win : window) (y : u32) : u32 -> (
+    let window (view := view, state := st, ..) := win;
+    let scene (line := line, ..) := view;
+    let height := get4 (st, tall);
+    let bottom := larger height (get4 (line, extent));
+    put4 (st, scroll, smaller y (bottom - height))
+  )
