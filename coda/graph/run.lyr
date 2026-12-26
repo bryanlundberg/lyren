@@ -26,6 +26,11 @@ let env.package.graph.orders
 
 let env.package.graph.atomics
 
+let env.package.graph.threads
+
+let env.package.graph.races
+
+// A race has the address of its first byte.
 let {pub} outcome := (
   | returned
   | trapped
@@ -34,6 +39,7 @@ let {pub} outcome := (
   | out_of_fuel
   | out_of_room
   | out_of_streams
+  | raced   u32
 )
 
 // A frame starts with sixteen bytes and has eight for each value.
@@ -50,7 +56,7 @@ let value :=
 // for them and for the memory of the module.
 let {pub} link :=
   | (b : bytes) : places.space -> match cells.load4 b places.memory with
-    | _ when state.most_pages < cells.load4 b places.memory -> places.overflows
+    | _ when state.page_room b < cells.load4 b places.memory -> places.overflows
     | _ -> (
       let _ := check.data    b;
       let _ := check.foreign b;
@@ -85,12 +91,13 @@ let note :=
       note b (n + 1) count first
     )
 
-// Give function n its frame at a place. The caller's parts are set apart.
+// Give function n its frame at a place. The caller's parts are set apart. The first frame
+// may start right at the end of the room that `near`, a frame of the same thread, has.
 let enter :=
-  | (b : bytes) (n frame : u32) : places.space -> (
+  | (b : bytes) (n frame near : u32) : places.space -> (
     let end := names.values b n |> value frame;
     match end with
-      | _ when state.memory < end -> places.overflows
+      | _ when state.room_end b near < end -> places.overflows
       | _ -> (
         let _ := names.mark b n |> cells.store b (frame + 10);
         let _ := cells.store4 b (frame + 12) end;
@@ -108,16 +115,62 @@ let reserve := places.reserve
 // Run function n, whose inputs stand in the first frame. The tool can do
 // `most` cheap transitions.
 let {pub} function :=
-  | (b : bytes) (n most request : u32) : outcome -> match enter b n state.stack with
-    | places.fits -> (
-      let fuel := least request most;
-      let _    := cells.store4 b reserve (most - fuel);
-      let list := names.code b n |> code.inputs b;
-      let row  := state.rows + 6 * names.mark b n;
-      let _    := cells.store4 b state.stack 0;
-      step b fuel state.stack (cells.load4 b row) (cells.load b list)
+  | (b : bytes) (n most request : u32) : outcome ->
+    match enter b n state.stack state.stack with
+      | places.fits -> (
+        let count := names.code b n |> code.inputs b |> cells.load b;
+        let start := state.rows + 6 * names.mark b n |> cells.load4 b;
+        let _     := cells.store4 b state.stack 0;
+        match state.has_threads b with
+          | false -> (
+            let fuel := least request most;
+            let _    := cells.store4 b reserve (most - fuel);
+            step b fuel state.stack start count
+          )
+          | true  -> (
+            let _ := cells.store4 b reserve most;
+            let _ := threads.begin b state.stack start count;
+            turns b request
+          )
+      )
+      | places.overflows -> out_of_room
+
+// The threads take turns of one transition. The reserve has all that the tool can still do
+// here, and a turn pays from there what its transition counts for beyond one. To change the
+// thread takes as long as a few transitions.
+let turn_cost := 4
+
+let turns :=
+  | (b : bytes) (fuel : u32) : outcome -> (
+    let _    := threads.pass_turn b;
+    let left := cells.load4 b reserve;
+    match least fuel (left / turn_cost) with
+      | 0 -> out_of_fuel
+      | _ -> (
+        let _ := cells.store4 b reserve (left - turn_cost);
+        let (frame, at, next) := threads.resume b;
+        match step b 1 frame at next with
+          | out_of_fuel    -> turns b (fuel - 1)
+          | returned       -> leave b (fuel - 1)
+          | trapped        -> trapped
+          | stopped status -> stopped status
+          | exhausted      -> exhausted
+          | out_of_room    -> out_of_room
+          | out_of_streams -> out_of_streams
+          | raced address  -> raced address
+      )
+  )
+
+// The run ends with thread 0, and no other one may be left then.
+let leave :=
+  | (b : bytes) (fuel : u32) : outcome -> match threads.current b with
+    | 0 -> match threads.is_alone b with
+      | true  -> returned
+      | false -> trapped
+    | _ -> (
+      let _ := threads.finish b;
+      turns b fuel
     )
-    | places.overflows -> out_of_room
 
 let least :=
   | (a c : u32) : u32 -> match a with
@@ -189,11 +242,16 @@ let on_floats_more :=
     | words.to_u      -> 1
     | words.to_s      -> 1
 
-// One transition. at is the instruction and next the value that it
-// defines.
+// One transition. at is the instruction and next the value that it defines. A thread
+// without fuel is only at the end of its turn and keeps where it goes on.
 let step :=
   | (b : bytes) (fuel frame at next : u32) : outcome -> match fuel with
-    | 0 -> out_of_fuel
+    | 0 -> (
+      let _ := match state.has_threads b with
+        | true  -> threads.park b frame at next
+        | false -> 0;
+      out_of_fuel
+    )
     | _ -> (
       let op   := code.operation b at;
       let type := code.type b at;
@@ -236,20 +294,7 @@ let step :=
           let _  := cells.store4 b (to + 4) 0;
           step b (fuel - 1) frame (at + 6) (next + 1)
         )
-        | words.acting    -> (
-          let count := words.taken op;
-          let x     := operand b frame at 0 count;
-          let y     := operand b frame at 1 count;
-          let high  := high_operand b frame at op;
-          let z     := operand b frame at 2 count;
-          let (end, low, top) := state.act b op x y high z;
-          match end with
-            | state.trapped -> trapped
-            | state.stopped -> stopped low
-            | state.unknown -> out_of_streams
-            | state.done    -> define b op frame next low top
-              |> step b (moved op z |> pay b fuel) frame (at + 2 + 2 * count)
-        )
+        | words.acting    -> act b fuel frame next at
         | words.charging  -> match cells.load4 b (at + 2) |> state.pay b op with
           | state.paid      -> step b (fuel - 1) frame (at + 6) next
           | state.exhausted -> exhausted
@@ -271,21 +316,13 @@ let step :=
               step b (on_floats_more op |> pay b fuel) frame last (next + 1)
             )
         )
-        | words.atomic    -> (
-          let count := words.atomic_taken op;
-          let terms := code.terms b at;
-          let list  := at + 2;
-          let (end, low, high, wrote) := atomics.act b op terms
-            (operand b frame list 0 count)
-            (operand b frame list 1 count) (high_half b frame list 1 count)
-            (operand b frame list 2 count) (high_half b frame list 2 count);
-          match end with
-            | number.trapped -> trapped
-            | number.defined -> (
-              let left := atomic_more op terms |> pay b fuel;
-              define_atomic b op frame next low high wrote
-              |> step b left frame (list + 2 + 2 * count)
-            )
+        | words.atomic    -> atomic b fuel frame next at
+        | words.spawning  -> spawn b fuel frame next at
+        | words.joining   -> (
+          let handle := cells.load b (at + 2) |> value frame |> cells.load4 b;
+          match threads.join b handle with
+            | false -> trapped
+            | true  -> step b (fuel - 1) frame (at + 4) next
         )
         | words.formless  -> (
           let (end, to, start, first, more) := ending b frame op at;
@@ -294,6 +331,58 @@ let step :=
             | _ -> step b (pay b fuel more) to start first
         )
     )
+
+// An action, unless an access of it would race.
+let act :=
+  | (b : bytes) (fuel frame next at : u32) : outcome -> (
+    let op    := code.operation b at;
+    let count := words.taken op;
+    let x     := operand b frame at 0 count;
+    let y     := operand b frame at 1 count;
+    let high  := high_operand b frame at op;
+    let z     := operand b frame at 2 count;
+    match races.action b op x y z with
+      | races.raced address -> raced address
+      | races.full          -> out_of_room
+      | races.apart -> (
+        let (end, low, top) := state.act b op x y high z;
+        match end with
+          | state.trapped -> trapped
+          | state.stopped -> stopped low
+          | state.unknown -> out_of_streams
+          | state.done    -> (
+            let left := moved op z + races.cost b |> pay b fuel;
+            define b op frame next low top |> step b left frame (at + 2 + 2 * count)
+          )
+      )
+  )
+
+// The same for an atomic form. Only when it is done it is known whether it has written, and
+// after a race nobody sees the memory.
+let atomic :=
+  | (b : bytes) (fuel frame next at : u32) : outcome -> (
+    let op    := code.operation b at;
+    let count := words.atomic_taken op;
+    let terms := code.terms b at;
+    let list  := at + 2;
+    let place := operand b frame list 0 count;
+    let (end, low, high, wrote) := atomics.act b op terms place
+      (operand b frame list 1 count) (high_half b frame list 1 count)
+      (operand b frame list 2 count) (high_half b frame list 2 count);
+    let race := match end with
+      | number.trapped -> races.apart
+      | number.defined -> races.atomic b op terms place wrote;
+    match race with
+      | races.raced address -> raced address
+      | races.full          -> out_of_room
+      | races.apart -> match end with
+        | number.trapped -> trapped
+        | number.defined -> (
+          let left := atomic_more op terms + races.cost b |> pay b fuel;
+          define_atomic b op frame next low high wrote
+            |> step b left frame (list + 2 + 2 * count)
+        )
+  )
 
 // A read-modify-write counts for as many more as the operation that it does.
 let atomic_more :=
@@ -322,12 +411,40 @@ let define_atomic :=
     next + count
   )
 
+// Start a thread with the inputs of the list, or define 0 if there is no number for it. Its
+// first frame has no caller, so its return ends it.
+let spawn :=
+  | (b : bytes) (fuel frame next at : u32) : outcome -> (
+    let n     := cells.load b (at + 2);
+    let list  := at + 4;
+    let count := cells.load b list;
+    let t     := threads.free_number b;
+    let new   := threads.stack_of    t;
+    let to    := value frame next;
+    let _     := cells.store4 b (to + 4) 0;
+    match t with
+      | 0 -> (
+        let _ := cells.store4 b to 0;
+        step b (fuel - 1) frame (code.after_list b list) (next + 1)
+      )
+      | _ -> match enter b n new new with
+        | places.overflows -> out_of_room
+        | places.fits -> (
+          let _     := value new 0 |> operands b frame list;
+          let _     := cells.store4 b new 0;
+          let start := state.rows + 6 * names.mark b n |> cells.load4 b;
+          let _     := threads.start b t start count |> cells.store4 b to;
+          let left  := half count |> pay b fuel;
+          step b left frame (code.after_list b list) (next + 1)
+        )
+  )
+
 // Call function n with the inputs of a list, behind which the caller goes on. next is
 // the value that takes the first result.
 let call :=
   | (b : bytes) (fuel frame next n list : u32) : outcome -> (
     let new := cells.load4 b (frame + 12);
-    match enter b n new with
+    match enter b n new frame with
       | places.fits -> (
         let _     := operands b frame list (value new 0);
         let _     := cells.store4 b new frame;
@@ -450,7 +567,7 @@ let ending :=
 let replace :=
   | (b : bytes) (frame n list : u32) : (outcome, u32, u32, u32, u32) -> (
     let _ := operands b frame list state.spare;
-    match enter b n frame with
+    match enter b n frame frame with
       | places.fits -> (
         let count := cells.load b list;
         let _     := cells.copy b state.spare (state.spare + 8 * count) (value frame 0);

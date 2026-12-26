@@ -1,0 +1,384 @@
+// Find two accesses of different threads to one byte where nothing orders them and at least
+// one writes. That is a race if one of the two is plain. Two atomic ones may meet, but only
+// if they cover the same bytes. Nothing is noted before the first thread starts, since all
+// of that happens before each of its steps.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.orders
+
+let env.package.graph.state
+
+let env.package.graph.clocks
+
+let env.package.graph.threads
+
+// What comes of an access: nothing is wrong, or the byte with this address is raced for, or
+// there is no room to note the access.
+let {pub} verdict := (
+  | apart
+  | raced u32
+  | full
+)
+
+// Each byte of the memory has eight bytes here: the first note about it, and the message
+// that an atomic store has left there, or 0 for each.
+let chain_of :=
+  | (at : u32) : u32 -> state.shadow + 8 * at
+
+let message_of :=
+  | (at : u32) : u32 -> chain_of at + 4
+
+// A note has twelve bytes: the next one, the clock, and the thread with eight times the kind
+// of the access. There is one for each kind that a thread has used on the byte.
+let note_extent := 12
+
+// A message has the width of its store, the number of its bytes that nobody has written
+// since, and the vector of clocks that a load takes from there. It is whole while all of
+// them are left.
+let message_extent := 8 + clocks.extent
+
+// The first notes and messages that are free again, the end of those that were ever used,
+// and how many bytes and notes were looked at.
+let free_notes    := threads.stop
+
+let free_messages := free_notes + 4
+
+let fresh         := free_notes + 8
+
+let looks         := free_notes + 12
+
+let pool          := free_notes + 16
+
+// The kinds of accesses. An atomic one has the number of its width behind its first kind.
+let reads         := 0
+
+let writes        := 1
+
+let atomic_reads  := 2
+
+let atomic_writes := 6
+
+// What the checks since the last question cost, in transitions of the interpreter.
+let {pub} cost :=
+  | (b : bytes) : u32 -> match state.has_threads b with
+    | false -> 0
+    | true  -> (
+      let count := cells.load4 b looks;
+      let _     := cells.store4 b looks 0;
+      count / 2
+    )
+
+let look :=
+  | (b : bytes) : u32 -> cells.store4 b looks (cells.load4 b looks + 1)
+
+// A module without threads has other bytes at the places of the clocks.
+let is_shared :=
+  | (b : bytes) : bool -> match state.has_threads b with
+    | false -> false
+    | true  -> clocks.has_started b
+
+// Note the plain accesses of an action before it runs. One that will trap touches nothing.
+let {pub} action :=
+  | (b : bytes) (op x y z : u32) : verdict -> match is_shared b with
+    | false -> apart
+    | true  -> match words.action_of op with
+      | words.load8     -> plain b reads  x 1
+      | words.load16    -> plain b reads  x 2
+      | words.load32    -> plain b reads  x 4
+      | words.load64    -> plain b reads  x 8
+      | words.store8    -> plain b writes x 1
+      | words.store16   -> plain b writes x 2
+      | words.store32   -> plain b writes x 4
+      | words.store64   -> plain b writes x 8
+      | words.filling   -> plain b writes x z
+      | words.sending   -> plain b reads  y z
+      | words.copying   -> copied b x y z
+      | words.input     -> apart
+      | words.room_left -> apart
+      | words.check     -> apart
+      | words.output    -> apart
+      | words.stopping  -> apart
+
+let copied :=
+  | (b : bytes) (to from n : u32) : verdict -> match state.holds b to n with
+    | false -> apart
+    | true  -> match plain b reads from n with
+      | raced at -> raced at
+      | full     -> full
+      | apart    -> match state.holds b from n with
+        | true  -> plain b writes to n
+        | false -> apart
+
+let plain :=
+  | (b : bytes) (kind at n : u32) : verdict -> match state.holds b at n with
+    | false -> apart
+    | true  -> touch b (threads.current b) kind at n
+
+// Note an atomic form that has not trapped. A compare-and-swap that has not written is a
+// load with its second order.
+let {pub} atomic :=
+  | (b : bytes) (op terms at wrote : u32) : verdict -> match is_shared b with
+    | false -> apart
+    | true  -> (
+      let how := orders.order_number terms;
+      match op with
+        | 65 -> loaded b terms how at
+        | 66 -> stored b terms how at false
+        | 67 -> stored b terms how at true
+        | 68 -> match wrote with
+          | 0 -> loaded b terms (orders.failure_number terms) at
+          | _ -> stored b terms how at true
+        | _  -> fence b how
+    )
+
+// A fence that does both acquires first, so it passes on what it has just learned.
+let fence :=
+  | (b : bytes) (how : u32) : verdict -> (
+    let t := threads.current b;
+    let _ := match orders.acquires how with
+      | true  -> clocks.acquire_fence b t
+      | false -> 0;
+    let _ := match orders.releases how with
+      | true  -> clocks.release_fence b t
+      | false -> 0;
+    apart
+  )
+
+// What a load learns from the store that it reads from comes before the load itself, so it
+// counts for this access too.
+let loaded :=
+  | (b : bytes) (terms how at : u32) : verdict -> (
+    let t := threads.current b;
+    let _ := take b t terms how at;
+    touch b t (atomic_reads + orders.width terms) at (orders.extent terms)
+  )
+
+let take :=
+  | (b : bytes) (t terms how at : u32) : u32 -> (
+    let message := whole b terms at;
+    match message with
+      | 0 -> 0
+      | _ -> orders.acquires how |> clocks.take b t (message + 8)
+  )
+
+// The message of a store with the same bytes, if no other write has touched one of them.
+let whole :=
+  | (b : bytes) (terms at : u32) : u32 -> (
+    let message := message_of at |> cells.load4 b;
+    match message with
+      | 0 -> 0
+      | _ when cells.load4 b (message + 4) = orders.extent terms ->
+        match cells.load4 b message = orders.width terms with
+          | true  -> message
+          | false -> 0
+      | _                                                        -> 0
+  )
+
+// A read-modify-write goes on with the message that it reads, whatever its order is. A
+// store starts a new one.
+let stored :=
+  | (b : bytes) (terms how at : u32) (goes_on : bool) : verdict -> (
+    let t    := threads.current b;
+    let n    := orders.extent terms;
+    let kind := atomic_writes + orders.width terms;
+    let _    := match goes_on with
+      | true  -> take b t terms how at
+      | false -> 0;
+    match touch b t kind at n with
+      | raced place -> raced place
+      | full        -> full
+      | apart -> (
+        let message := message_for b terms at goes_on;
+        match message with
+          | 0 -> full
+          | _ -> (
+            let _ := orders.releases how |> clocks.give b t (message + 8);
+            apart
+          )
+      )
+  )
+
+// The message that a write leaves, or 0 if there is no room for it.
+let message_for :=
+  | (b : bytes) (terms at : u32) (goes_on : bool) : u32 -> (
+    let old := whole b terms at;
+    match old with
+      | 0 -> new_message b terms at
+      | _ -> (
+        let _ := match goes_on with
+          | true  -> 0
+          | false -> cells.clear b (old + 8) (old + message_extent);
+        old
+      )
+  )
+
+let new_message :=
+  | (b : bytes) (terms at : u32) : u32 -> (
+    let new := obtain b free_messages message_extent;
+    match new with
+      | 0 -> 0
+      | _ -> (
+        let n := orders.extent terms;
+        let _ := cells.clear b new (new + message_extent);
+        let _ := cells.store4 b new (orders.width terms);
+        let _ := cells.store4 b (new + 4) n;
+        let _ := drop_messages b at n;
+        let _ := set_messages b new at n;
+        new
+      )
+  )
+
+let set_messages :=
+  | (b : bytes) (new at n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store4 b (message_of at) new;
+      set_messages b new (at + 1) (n - 1)
+    )
+
+let drop_messages :=
+  | (b : bytes) (at n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := drop_message b at;
+      drop_messages b (at + 1) (n - 1)
+    )
+
+// A message is free once each of its bytes was written again.
+let drop_message :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let message := message_of at |> cells.load4 b;
+    match message with
+      | 0 -> 0
+      | _ -> (
+        let left := cells.load4 b (message + 4) - 1;
+        let _    := cells.store4 b (message + 4) left;
+        let _    := cells.store4 b (message_of at) 0;
+        match left with
+          | 0 -> release b free_messages message
+          | _ -> 0
+      )
+  )
+
+// Compare an access of thread t with the notes about each of its bytes, and add its own.
+let touch :=
+  | (b : bytes) (t kind at n : u32) : verdict -> match n with
+    | 0 -> apart
+    | _ -> (
+      let _     := look b;
+      let chain := chain_of at |> cells.load4 b;
+      match collides b t kind chain with
+        | true  -> raced at
+        | false -> match keep b (t + clocks.most * kind) at chain with
+          | false -> full
+          | true  -> touch b t kind (at + 1) (n - 1)
+    )
+
+let collides :=
+  | (b : bytes) (t kind note : u32) : bool -> match note with
+    | 0 -> false
+    | _ -> (
+      let _     := look b;
+      let who   := cells.load4 b (note + 8);
+      let next  := cells.load4 b note;
+      let clock := cells.load4 b (note + 4);
+      match who % clocks.most with
+        | _ when who % clocks.most = t -> collides b t kind next
+        | _ when clocks.knows b t (who % clocks.most) clock -> collides b t kind next
+        | _ -> match excludes kind (who / clocks.most) with
+          | true  -> true
+          | false -> collides b t kind next
+    )
+
+// Whether two kinds may not meet. A plain write meets nothing, and reads meet each other.
+let excludes :=
+  | (kind other : u32) : bool -> match kind with
+    | 1 -> true
+    | 0 -> is_write other
+    | _ -> match other with
+      | 1 -> true
+      | 0 -> is_write kind
+      | _ when kind % 4 = other % 4 -> false
+      | _ when is_write kind        -> true
+      | _                           -> is_write other
+
+let is_write :=
+  | (kind : u32) : bool -> match kind with
+    | 1 -> true
+    | _ -> atomic_writes < kind + 1
+
+// Behind a plain write no other note counts. Whatever is not ordered with one of them is not
+// ordered with this write either, and nothing may meet that. Return false without room.
+let keep :=
+  | (b : bytes) (who at chain : u32) : bool -> match who / clocks.most with
+    | 1 -> (
+      let _ := release_all b chain;
+      let _ := drop_message b at;
+      add b who at 0
+    )
+    | _ -> (
+      let note := find b who chain;
+      match note with
+        | 0 -> add b who at chain
+        | _ -> (
+          let _ := clocks.own b (who % clocks.most) |> cells.store4 b (note + 4);
+          true
+        )
+    )
+
+let find :=
+  | (b : bytes) (who note : u32) : u32 -> match note with
+    | 0 -> 0
+    | _ when cells.load4 b (note + 8) = who -> note
+    | _                                     -> cells.load4 b note |> find b who
+
+let add :=
+  | (b : bytes) (who at chain : u32) : bool -> (
+    let note := obtain b free_notes note_extent;
+    match note with
+      | 0 -> false
+      | _ -> (
+        let _ := cells.store4 b note chain;
+        let _ := clocks.own b (who % clocks.most) |> cells.store4 b (note + 4);
+        let _ := cells.store4 b (note + 8) who;
+        let _ := cells.store4 b (chain_of at) note;
+        true
+      )
+  )
+
+let release_all :=
+  | (b : bytes) (note : u32) : u32 -> match note with
+    | 0 -> 0
+    | _ -> (
+      let next := cells.load4 b note;
+      let _    := release b free_notes note;
+      release_all b next
+    )
+
+// The first word of a free part names the next one.
+let release :=
+  | (b : bytes) (list part : u32) : u32 -> (
+    let _ := cells.load4 b list |> cells.store4 b part;
+    cells.store4 b list part
+  )
+
+let obtain :=
+  | (b : bytes) (list extent : u32) : u32 -> (
+    let part := cells.load4 b list;
+    let used := cells.load4 b fresh;
+    match part with
+      | 0 -> match state.extent - pool - used < extent with
+        | true  -> 0
+        | false -> (
+          let _ := cells.store4 b fresh (used + extent);
+          pool + used
+        )
+      | _ -> (
+        let _ := cells.load4 b part |> cells.store4 b list;
+        part
+      )
+  )

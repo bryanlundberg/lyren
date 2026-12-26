@@ -10,6 +10,8 @@
 // Those of floats.txt compute with floats and go the same ways as those of flat.txt.
 // So do those of references.txt, which call through references, and those of atomics.txt
 // with atomic forms and fences, whose writes atomics.lyr holds to a rule for each byte.
+// The runs of threads.txt start threads, which only the interpreter can do yet. races.lyr
+// holds what it calls a race to the definition of one.
 // The interpreter has no host, so the modules of host.txt run in the engine only.
 //
 // The engine has no room for the largest memory. So for a range of an import there, the
@@ -76,7 +78,18 @@ let atomic_runs :=
     let _    := in_child dir "narrow cmpxchg" raw_checked;
     let _    := in_child dir "atomics" atomic_ruled;
     let _ := show "the rule for 192 atomic writes held, and it caught a wrong check\n";
-    show "a wrong success flag after a byte exchange was noticed\n"
+    let _ := show "a wrong success flag after a byte exchange was noticed\n";
+    thread_runs dir
+  )
+
+let thread_runs :=
+  | (dir : bytes) : u32 -> (
+    let runs := every_line dir (graph_file "threads.txt") sent;
+    let _    := report runs " runs with threads got their answers\n";
+    let _    := in_child dir "pages" paged;
+    let _    := show "a module with threads can have 16 pages\n";
+    let _    := in_child dir "races" raced;
+    show "6000 drawn rounds raced as defined, and three mistakes were noticed\n"
   )
 
 let task := (
@@ -89,6 +102,8 @@ let task := (
   | ruled
   | raw_checked
   | atomic_ruled
+  | paged
+  | raced
   | wasi_checked
   | hosted
   | far_ranged
@@ -113,6 +128,8 @@ let answer_line :=
       let _ := words_agree dir;
       control_swap dir
     )
+    | paged        -> pages_of_threads dir
+    | raced        -> races_agree dir
     | wasi_checked -> compiled_line dir "wasi"    line
     | hosted     -> compiled_line dir "compile" line
     | far_ranged -> largest_ranges dir
@@ -241,6 +258,41 @@ let words_agree :=
     let wrong := compile dir unit "wrong_atomics";
     let found := append_bytes dir "found";
     run dir wrong (graph_file "atomics.txt") found 1
+  )
+
+// Behind the memory of such a module stands what the interpreter knows about each byte.
+let pages_of_threads :=
+  | (dir : bytes) : u32 -> (
+    let _ := pages_answer dir "16" "return 9\n";
+    pages_answer dir "17" "inconclusive room\n"
+  )
+
+let pages_answer :=
+  | (dir pages answer : bytes) : u32 -> (
+    let edit  := append_bytes "\"memory\":1 => \"memory\":" pages;
+    let input := module_file dir "threads" edit |> with_request dir "100 joined 9";
+    observe_file dir (append_bytes dir "run") input 0 answer
+  )
+
+// Three detectors with a mistake: a relaxed load that learns like an acquire one, a store
+// that hands on what the one before it has released, and a relaxed one that releases.
+let races_agree :=
+  | (dir : bytes) : u32 -> (
+    let _         := build_tool dir (graph_file "races.lyr") "races";
+    let _         := observe dir (append_bytes dir "races") (alloc 0) 0 (alloc 0);
+    let old       := "orders.acquires how |> clocks.take b t (message + 8)";
+    let _         := races_differ dir old "clocks.take b t (message + 8) true";
+    let old_store := "| false -> cells.clear b (old + 8) (old + message_extent)";
+    let _         := races_differ dir old_store "| false -> 0";
+    let old_order := "orders.releases how |> clocks.give b t (message + 8)";
+    races_differ dir old_order "clocks.give b t (message + 8) true"
+  )
+
+let races_differ :=
+  | (dir old new : bytes) : u32 -> (
+    let unit  := write_edited dir "races.lyr" old new "wrong_races";
+    let wrong := compile dir unit "wrong_races";
+    run dir wrong (graph_file "threads.txt") (append_bytes dir "found") 1
   )
 
 // A refusal of the interpreter exits with 1. An answer exits with 0, also
