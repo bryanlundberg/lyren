@@ -49,6 +49,26 @@ Imagine calling `title novel`, `shred novel` and `title novel` in that order. Ch
 
 When the operation really consumes the book, finish the reads first. If all you need is the page count, design a function that borrows the book to read it. Decide by asking whether the caller still needs the book afterward.
 
+## Follow the title into the log {#title-view}
+
+Open [owners.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/owners.lyr) alongside the [signatures above](#section-1). There is an important difference if you want to run the example. The field has type `string`, which owns its text. Returning that field as an owned `string` would take it out of a borrowed book. Use the file's `title : ref book -> str` and `string.view b.title` together.
+
+Follow the first call. The view refers to the letters in the book. The log message reads those letters and has no further use for the view. The second call can read the same letters. The transcript shows `Lyra` twice, then `value 212`. The number comes from the final call to `shred`.
+
+## Save a result for later {#saved-result}
+
+Suppose you bind `let label := title novel` using the file's version, call `shred novel`, then print `label`. The call to `title` has finished. Why does moving the book still fail?
+
+Draw a line from the creation of `label` to its last read. The view [keeps the loan](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/loans.md#what-keeps-a-loan) across that whole interval. Moving the book in the middle would leave the final read without its owner. Print the label first. Once its last read is over, you can move the book even if the name is still in scope.
+
+## Double the page count with one book {#double-pages}
+
+The [rejected sum](#section-3) needs two numbers. Can you get 424 and still consume the book exactly once?
+
+Bind `let pages := shred novel` and return `pages + pages`. The call transfers the book once and produces 212. A `u32` copies, so both operands are available. Binding `let other := novel` instead would move the book to `other`, leaving no book at `novel` for the first call.
+
+If the book must stay on the shelf, use a reader of type `ref book -> u32` with body `b.pages`. Its numeric result holds no loan. You can keep that 212, hand over the book later and still use the number.
+
 ## Sources {#section-4}
 
 :::sources

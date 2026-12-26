@@ -63,6 +63,26 @@ Enter `あ.`. UTF-8 encodes `あ` as three bytes, 227, 129 and 130. None equals 
 
 Without a trailing newline there are four reads of data and one final read for EOF. Reversing every byte to reverse the characters would break that three-byte sequence.
 
+## Account for the last read {#last-read}
+
+Return to [the sample input](#section-1). Just before each call reads, `count` tells you how many bytes have already been written. After `A..B.` the count is 5. The next read gets 10, so `pulse` returns 10 and the program writes a newline. Only `scan 6` sees EOF. That makes seven reads, six writes and a return value of 6.
+
+Remove the newline. Now `scan 5` sees EOF and writes nothing. If both runs end in a trap, check whether you moved the write ahead of the match. The fallback in `pulse` would pass 4294967295 straight to `write`, which accepts at most 255. Empty input isolates that mistake in a single read.
+
+What if you start at `scan 10` with the original six bytes? The first read still gets `A`. Only the initial counter changed. After six increments the return value is 16, and the output is identical. Subtract the starting count to recover the number of writes.
+
+## Find the missing bytes {#extra-read}
+
+Suppose the output for `A.B.` is just `##`. Look for `write (pulse (read 0))` in the data branch. Each [read advances the stream](/learn/guards/#read). The first read binds 65 to `b`, but the write fetches 46. The next pair consumes 66 and 46. Both letters disappear.
+
+Try `A.B` without a newline on paper. After the first pair, the match sees `B` and the extra read gets EOF. The earlier check protected only `b`. Restore `write (pulse b)` so the tested byte is the one you transform. Both lengths now work, giving `A#B#` and `A#B`.
+
+## Count replacements instead of bytes {#replacements}
+
+Keep the output unchanged and return the number of dots replaced. Use `#..A` with no newline. Counting the hashes in the output `###A` gives three, but one was already there.
+
+After writing, match the original `b`. For 46 finish with `scan (count + 1)`. For every other data byte finish with `scan count`. Starting at zero, the counts after the four writes are 0, 1, 2 and 2. EOF returns 2. Both calls stay in [tail position](#section-2) because the decision to increment is complete before the next call starts.
+
 ## Sources {#section-4}
 
 :::sources

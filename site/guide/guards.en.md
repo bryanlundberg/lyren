@@ -57,6 +57,28 @@ Remove the extra read and clear the input completely. When no byte remains, `rea
 
 Now enter just a newline. Its value is 10, so `10 < 48` succeeds and you get `?`. This experiment distinguishes two inputs that can look identical in the editor.
 
+## Why does only 9 fail? {#upper-bound}
+
+Suppose `7` still gives `D` but `9` gives `?`. In the [boundary experiment](#section-3), keep the lines in their original order and change `b < 58` to `b < 57`. Walk through the last two digits.
+
+- `8` is 56. It passes the lower boundary and `56 < 57` succeeds.
+- `9` is 57. It reaches the same guard, but `57 < 57` fails. The final wildcard returns 63.
+- `:` is 58. It also reaches the wildcard, just as it did before.
+
+Restore 58, the first value you want to exclude. Test both `9` and `:`. Raising the limit to 59 would fix the digit while accidentally admitting the colon.
+
+## Read twice and predict both marks {#two-reads}
+
+In the original program, repeat the binding `let _ := write (classify (read 0));` on the next line. Keep just one final `write 10`. Enter `7` without pressing Return. Will the second mark repeat the first?
+
+The first read takes 55. Both guards inspect that same 55, so reaching the second guard costs no extra byte. The next call to `read` finds EOF and the output is `D-`. Add a newline to the input and it becomes `D?` because the [second byte is now 10](#empty). Empty input gives `--`. Neither read finds a byte.
+
+## Keep the digit you recognized {#echo-digit}
+
+Go back to one read. Replace only `68` with `b`. Which inputs can now reach `write` unchanged? The EOF arm has already returned 45, and the first guard has handled values below 48. The successful second guard leaves precisely 48 through 57.
+
+With `0` the program writes 48 and you see `0`. With `7` it writes 55 and you see `7`. If you return `b - 48` instead, the latter becomes the number 7. That fits in a byte but loses the [ASCII offset](/learn/hello/#decimal-digits) needed to display the digit. Keep `b` for display and subtract 48 when you need the number for arithmetic.
+
 ## Sources {#section-4}
 
 :::sources

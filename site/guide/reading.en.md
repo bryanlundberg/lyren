@@ -1,6 +1,24 @@
 # Reading Lyren
 
-Start with a boolean and print a plus or a minus. One function chooses a number. Another operation sends a byte to the outside world.
+The parser needs two bytes. Where should that sentence live? In a comment, it depends on a reader remembering it. In Lyren the compiler reads the condition you wrote to handle a short packet. If you weaken it later, the compiler points to the read that depended on it.
+
+## One condition does two jobs {#why}
+
+Suppose a function decodes the first two bytes as a number whenever the length is at least two. With one byte it returns no value. That is the decision the program has to make about incomplete input.
+
+Now read the very same condition as a compiler. On this branch both indices, zero and one, are smaller than the length. Neither load needs a bounds check in the generated code. The programmer has already supplied the proof by making a decision the parser needed anyway.
+
+That proof says the bytes exist. It says nothing about their order. Decode 1 followed by 44 with the high byte first and you get 300. Read them in reverse and you get 11265. Both programs pass the bounds check. In [Borrowed slices](/learn/native/), try drawing the line between what you proved and what you still need to test.
+
+## What can the caller count on? {#promises}
+
+Now suppose the rest of the packet has yet to arrive. Should the parser leave the buffer with the caller and return, or ask for more input halfway through? Two functions that return the same number can fit very different situations. [Loans](/learn/ownership/) tell us who can keep using a value. [Effects](/learn/effects/) tell us what a computation may ask of its surroundings.
+
+Eventually we want the same parser to promise that the payload it returns has precisely the length it decoded. You can explore the mathematics of that promise today in [Dependent types](/learn/types/). For now a separate checker verifies equations about vector lengths.
+
+## Start with a small program {#first-program}
+
+The next example uses S0, the small language that runs in the browser. Start with a boolean and print a plus or a minus. One function chooses a number. Another operation sends a byte to the outside world.
 
 ## Read one clause at a time {#input}
 
@@ -26,11 +44,31 @@ Replace the inner expression by 45. What remains is `write 45`. This is the poin
 
 [Open the complete example](/playground/?example=functions). Place the caret on a call to `signal` and press F12 to visit its definition. Shift + F12 finds both calls as well. Replace `false` in the call with 45. Predict where Check will report a type error.
 
+## Trace the value and the output separately {#sequence}
+
+Read `main` in [Functions and cases](/learn/functions/#section-1) from top to bottom. After each line, note the value of the expression on the right and the bytes written so far. The first `write` returns 43 and the output holds `+`. The second returns 45 and the output now holds `+-`. The last returns 10 and adds a newline. Only that last value becomes the value of the whole group.
+
+The `_` in `let _ :=` discards the returned number. The byte is already on its way to standard output. Replace the first binding with `let _ := signal true;` and trace it again. The right side still gives 43, but nothing has written it. The first visible character is now `-`.
+
+Try dropping just `let _ :=` from the original first line. S0 expects a standalone step before a semicolon to give `()`. Since `write` returns a `u32`, this triggers [E64](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#unit-and-sequences). Restore the binding to discard the number explicitly.
+
+## Repair a call from the inside out {#argument}
+
+In the [earlier edit](#evaluation), `write (signal 45)` fails at the inner call. Read the arrows as two questions. Can `signal` accept 45? It requires a `bool` and the literal has type `u32`. Can `write` accept 45? Yes. Replacing the whole inner call with 45 gives a working program, but it always writes the same sign at that position.
+
+Keep the decision instead. Try `write (signal (45 < 43))`. The comparison takes two numbers and gives `false`, the matching clause gives 45 and the outer call prints `-`. Swap the operands of the comparison and it gives `true`. Now the same two functions produce `+`. Changing just the comparison tests whether the program still makes its choice.
+
 ## Follow the computation into machine code {#lowering}
 
 Undo the edit and press Run. C0 translates the source to an intermediate instruction stream called B0. The Wasm backend turns B0 into the module your browser executes.
 
 Select a block in the B0 tab and switch to x86-64. The Linux backend turns the same B0 into machine code. It reserves 64 bytes per instruction. The first starts at `0x400140`, the next at `0x400180`. The listing skips the NOPs that fill unused space.
+
+## Find a missing instruction in the listing {#addresses}
+
+Suppose the [x86-64 listing](#lowering) shows a short run of instructions at `0x400140` and then jumps to `0x400180`. Did the compiler drop part of the program? Subtract the addresses in hexadecimal. The gap between starts is `0x40`, exactly 64 bytes. Even a short translation occupies one whole slot.
+
+Predict the fourth slot before scrolling. Starting at slot zero, add three strides, or `0xc0`, to `0x400140`. The answer is `0x400200`. Count B0 instructions to make this prediction. Counting visible x86-64 lines gives a different measure because one B0 instruction can expand to several machine instructions.
 
 ## Which programs can I run? {#dialects}
 

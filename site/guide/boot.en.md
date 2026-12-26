@@ -18,6 +18,12 @@ lyr=$(cat .work/boot-path)
 
 The bootstrap starts from the compiler image and a native translator. It builds the tools from this checkout and records the driver path in `.work/boot-path`. Stop if boot fails and read `.work/x.log`. Rebuild after pulling a new revision.
 
+## Check which dialect the driver chose {#dialect}
+
+Why does `check` know how to read the example? Start beside `frames.lyr`. The [package configuration](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/.config.lyr) declares `full`. The examples under `reject/` inherit that setting too. Moving a copy into an S0 package can change the diagnosis even when every byte of the file stays the same.
+
+If a copy fails, repeat the check with `--dialect full` immediately after `check`, before the filename. If it now passes, look for the nearest configuration that specifies a dialect. An explicit option wins over that setting. With several files in one command, start the search at the last file.
+
 ## Compare two execution paths {#section-3}
 
 ```sh
@@ -26,9 +32,15 @@ The bootstrap starts from the compiler image and a native translator. It builds 
 .work/next/frames
 ```
 
-The evaluator prints the two messages and the return value of `main`. The native binary prints the two messages. The first reports 300 bytes, and the second reports a short packet. No network service is required to run this example.
+Expect both runs to print the two messages and the return value of `main`. The first message reports 300 bytes, and the second reports a short packet. No network service is required to run this example.
 
 The compiler is pre-alpha. Use the checkout’s own examples and driver together. The full dialect can report an unsupported feature even when it appears in the specification. Browser tutorials here use S0 revision 7.
+
+## Account for every line {#transcript}
+
+Compare the [example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/frames.lyr) with its [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L44-L53). The first `log` receives `the frame has 300 bytes` because the first view includes both header bytes. The second receives `the packet is too short` because its view ends after one byte. Both calls use the same array. Typing extra input cannot change either message.
+
+The line `value ()` reports the unit result. There is no third `log`. The transcript puts `[0]` after that line to record the exit status. Leave it out when comparing output. Likewise, `Built` or `Reused` comes from the [build command](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#native-programs). Run `.work/next/frames` separately to capture just the program's output.
 
 ## Locate a failing stage {#diagnose}
 
@@ -37,6 +49,12 @@ First check that the driver named in `.work/boot-path` and the examples come fro
 If `check` stops, inspect the dialect and the first diagnostic. If evaluation succeeds but the executable behaves differently, use identical inputs and record standard output and the return value separately.
 
 Continue to [Borrowed slices](/learn/native/). A one-character change to the guard in the example you just built reveals which fact allowed the read.
+
+## Recognize an expected failure {#status}
+
+Use the [weaker guard](/learn/native/#section-2) as a control. Checking `reject/frames.lyr` should give N30 at `xs[1]` and status 1. Its `main` simply returns zero. The driver checks the definition of `length` even though this entry never calls it. A successful run of the original binary tells you nothing about that rejected definition.
+
+Now compare [two evaluator reports](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L84-L94). For `wide.lyr`, N35 and status 2 mean the evaluator lacks support for the expression. For `budget.lyr`, N36 and status 3 mean it ran out of steps. In the latter case a smaller input can help you investigate. Reducing the number of steps cannot teach the evaluator a missing operation.
 
 ## Sources {#section-4}
 

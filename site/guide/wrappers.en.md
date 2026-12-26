@@ -65,6 +65,26 @@ The expression `pitch 256` keeps pitch and volume distinct. It still reaches `wr
 
 For external data, check `n < 256` before constructing a pitch and decide what to return on failure. [Partial input](/learn/packets/) shows how to give failure its own result.
 
+## Follow the three writes {#writes}
+
+Trace [the original run](#section-1) one call at a time. In `play`, the pattern exposes 65 and `write 65` both prints `A` and returns 65. The binding `let _ := play note` discards the returned number. The byte has already gone to the output.
+
+In `level`, the other 65 fails the test `n < 64`. The selected arm writes 43 and returns 43. The final `write 10` adds the newline. If you see `+A` instead of `A+`, check the order of the calls. Swapping those two bindings preserves every argument type and reverses the first two bytes.
+
+Now try `volume 256` with the original note. Unlike [the pitch experiment](#limits), this run finishes with `A+` and a newline. The guard compares 256 with 64, then sends only 43 to `write`. To predict a trap, trace the value all the way to the byte output.
+
+## Give a pitch another name {#alias}
+
+Try `let key := pitch` beside the type declarations and construct the note with `key 65`. The [S0 alias rule](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#uniform-definitions-in-revision-7) gives `key` the same identity as `pitch`. The call to `play` still works and prints `A`.
+
+Change only that declaration to `let key := new u32`. Now `play note` fails with E11. A bare `play 65` fails too. Work backwards from the parameter of `play` to the constructor that produced its argument. Use an alias for another spelling of the same role and `new` when crossing roles should require an explicit decision.
+
+## Catch a mix-up before construction {#raw-values}
+
+Suppose an input supplies pitch 66 followed by volume 63. Predict the output if you wrap the first number as a volume and the second as a pitch, then pass both wrappers to the right functions.
+
+The program checks. The pitch is now 63, so the first byte is `?`. The volume is 66, so the [threshold](#boundary) gives `+`. You get `?+` where you wanted `B-`. Both numbers even pass the byte range check. Use two different numbers on opposite sides of 64 to test the input order. The original pair of 65s would hide this bug.
+
 ## Sources {#section-4}
 
 :::sources

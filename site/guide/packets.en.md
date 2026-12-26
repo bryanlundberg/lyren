@@ -69,6 +69,24 @@ Try `AZ`, `ZA`, `ZZ` and `AZ!` with no trailing newline. All four produce `Z`. T
 
 Compare `?` with `??` next. The first input gives `missing` and the second gives `complete 63`. Both print `?`. The result type preserves information that the display discards.
 
+## Find the read that failed {#short-read}
+
+Trace the [two reads](#section-2) with an empty input. The first call returns `4294967295`. The outer match selects `missing` and skips the entire branch that binds `b`. With just `A`, the first call returns 65 and the inner match sees the end of input. Both paths reach the same arm in `main`. By then it is too late to tell which read failed.
+
+To finish the `empty` variation, add `| empty` to `result` and change only the outer end-of-input arm to return `empty`. In `main` add `| empty -> write 48` before the `missing` arm. Empty input now prints `0`, a lone `A` prints `?` and `AA` prints `A`. If both short inputs print `0`, inspect the inner arm first.
+
+## Catch a byte that slipped through {#sentinel}
+
+Suppose you remove the inner match and always return `complete (larger a b)`. The test with `AZ` still passes. Try `A` alone. The comparison `65 < 4294967295` is true, so `larger` returns the end marker. The call to `write` [traps on values above 255](/learn/reading/#io).
+
+Why did Check allow the comparison? Both numbers fit in `u32`, the input type of `larger`. The two matches establish a narrower fact. On the path to `complete`, both numbers came from successful byte reads. Restore the inner match before comparing them.
+
+## Locate the missing comma {#frame-end}
+
+The [frame parser](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/frames.lyr) reads a decimal length, a colon, the data and a comma. Count positions from zero in `2:AZ,`. The payload starts at 2 and the comma belongs at 4. In `payload_at`, the three remaining bytes cover two data bytes and one delimiter. The parser prints `AZ` and resumes at 5.
+
+Remove the comma. Only two bytes remain, so the parser reports `frame past the input` at byte 2, where the payload starts. Replace the comma with `!` instead. Now three bytes remain and the parser can inspect byte 4. It reports `no comma` there. The different offsets tell you which check ran first.
+
 ## Final exercise — distinguish a short record {#project}
 
 Keep `first_two` and `larger` intact. Print a leading `+` only on success. Write down the expected output for `A`, `AZ` and `??` before changing the program.

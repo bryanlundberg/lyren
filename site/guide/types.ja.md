@@ -41,6 +41,26 @@ lyr=$(cat .work/boot-path)
 
 次に `doubled pair pair` の結果型を予想してみましょう．`2 * (2 + 2)` を計算すると `vec u32 8` です．長さの証明だけでは要素の順番までは保証されないことも確認できます．
 
+## 数を選ぶのは誰か {#witness}
+
+[最初の組](#section-1)と，[logic.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/logic.lyr) の `below` を比べましょう．`own_double` では組を作る人が数を選び，その数について証明を添えます．条件を満たす数が一つ見つかれば組は完成します．1 を選ぶと失敗するのは，この選択が証明の内容を決めるからです．
+
+`below` では呼び出す人が `n` を選びます．どの自然数を渡されても `n < n + 1` が成り立つと約束する関数です．0 なら `0 < 1`，4 なら `4 < 5` を証明することになります．この二つは具体例です．関数を定義する時点では `n` がいくつか分からないまま証明する必要があります．
+
+`2 * n = n` についても同じ約束ができるでしょうか．呼び出す人が 1 を渡すと，`2 = 1` の証明が必要になります．[検査に通らない例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/logic.lyr)がそのまま反例になります．
+
+## 要素が一つ足りない場所を探す {#count-cons}
+
+[ベクトルの例](#section-2)の `pair` を内側から読みます．空のベクトル `nil` の長さは 0 です．内側の `cons` が先頭に 8 を置いて長さは 1，外側の `cons` がさらに先頭に 7 を置いて長さは 2 になります．要素の値 7 や 8 は長さの計算には登場しません．
+
+外側の `cons` を取り除いて `cons (8, nil)` だけを残したとします．最初に長さが合わなくなるのは，長さ 2 と宣言した `pair` です．`six` の型だけを変えても直りません．入力を短くするのが目的なら，`pair` の長さも 1 に直します．これで入力はどちらも長さ 1 なので，`doubled` の結果は `8, 9, 9, 8` の順に並ぶ 4 要素です．
+
+## 入力を決める前に長さを確かめる {#symbolic-length}
+
+[doubled の定義](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/numbers.lyr)を開きます．`xs` の長さを `m`，`ys` の長さを `n` とします．`append` は二つの長さを足すので，外側の呼び出しで得る長さは `(m + n) + (n + m)` です．文字を数えると `m` も `n` も 2 回ずつ現れ，`2 * (n + m)` と一致します．検査器は長さが未知の段階で[和と積を同じ形に整理](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/numbers.md#normal-form)できます．
+
+誤って `2 * m + n` と書いた場合を考えます．二つ目のベクトルが空だと，どちらの式も `2 * m` になり，間違いが隠れます．[元の入力](#reduce)で `m` に 2，`n` に 1 を入れると，誤った式では 5 です．二つの連結結果にそれぞれ現れる 9 を，片方でしか数えていません．
+
 ## 参照資料 {#section-4}
 
 :::sources

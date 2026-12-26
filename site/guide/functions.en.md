@@ -49,6 +49,24 @@ Replace only the expression inside the parentheses of `write (signal true)` with
 
 Restore both calls and change only the result of the `true` clause in `signal` to `65`. The output becomes `A-`. You changed how a character is chosen while leaving both output operations alone.
 
+## Read a nested call from the inside out {#call-types}
+
+Start with the original `signal` and try `write (signal (43 < 45))` in place of the first call to `write`. Both numbers are `u32`. The comparison produces `true`, the [matching clause](#section-2) returns 43, and the outer call prints `+`. Reverse the two numbers. Now `45 < 43` gives `false`, so the first character becomes `-`.
+
+Suppose you shorten this to `write (43 < 45)`. The comparison still works. The problem is where its result goes. `write` takes a `u32`, and you have a `bool`. Putting `signal` back supplies the missing step from a decision to a printable byte.
+
+## Swap the clauses or swap the answers? {#clause-order}
+
+Return to the two original calls. Move the entire `false` clause above the `true` clause. Before running, point to the line that handles the first call. It is now the second line. Only one of the two patterns can match `true`, so the output stays `+-`.
+
+Now exchange just the numbers after the arrows. The first call still finds `true`, but that line returns 45. The second finds `false` and returns 43. You get `-+`. If you had tested only two identical arguments, you would have seen what happened to just one of the clauses.
+
+## Track down an extra plus sign {#extra-mark}
+
+Restore the example and replace `43` in the `true` clause with `write 43`. Check the result type before running. The [return value of a write](/learn/hello/#two-writes) is still a `u32`, so the annotation fits. What prints?
+
+The inner call prints `+` and returns 43. The waiting `write` in `main` receives 43 and prints `+` again. The `false` clause still returns 45 without printing anything, giving `++-` before the newline. To fix the duplication, restore `43`. Removing both outer writes would lose the minus sign too.
+
 ## Exercise — use a result twice {#predict}
 
 Insert `let mark := signal false;` before the first write. Replace each of the first two bindings with `let _ := write mark;`. How many calls to `signal` happen? How many marks appear?
