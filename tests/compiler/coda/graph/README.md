@@ -22,6 +22,10 @@ The same program writes a byte behind a module that a line of a table cannot
 hold. For the module `apart`, EDIT is the number of functions that
 [apart.lyr](apart.lyr) writes. Their loads take turns at many addresses, and a pass that
 looks for each one among the last accesses spends its budget before it has an answer.
+With a `q` before the number, each function has 4,095 divisions on one
+branch and 4,096 remainders on the other. All divisions, including one in
+the entry block, have the same hash. The first lookup must discard the
+whole sibling branch once and keep the entry quotient for the last lookup.
 
 | Module | Shows |
 | --- | --- |

@@ -510,10 +510,9 @@ costs 31 times its [work](#refusals), and 3 for each byte of start data. Each pa
 [passes.lyr](passes.lyr) says. So any single pass fits for 1,000,000 units of work, all
 passes in the first order above fit for 202,000 and those of `all` for 53,000.
 
-Passes that change one function without a look at others go over each function together
-if they follow one another, so it is only read, checked and written once. `dead`,
-`pure` and the passes on calls do not, and `frames` is always the first. A report has all
-functions of one pass together, so it takes longer. See the
+Consecutive local passes read, check and write each function once. `dead`, `pure`
+and passes on calls run separately. `frames` always starts a group. Reports run
+one pass at a time and take longer. See the
 [credits for small functions](reduction.md#request-size).
 
 For a larger module write `some` in the place of `write`. The answer is the module if

@@ -1,36 +1,89 @@
 // Write a module of so many functions, each with 15,000 loads that take turns at 64
 // addresses. The accesses in front of a load are all at other ones, so a pass that goes
-// through them one by one pays for each.
+// through them one by one pays for each. With q before the count, put
+// divisions and remainders of the same operands on separate branches.
 let env.memory := 15
 
 let main :=
   | (_ : u32) -> (
+    let first := read 0;
+    let count := match first with
+      | 113 -> number 0
+      | _   -> number (first - 48);
     let _ := show "{\"version\":1,\"memory\":1,\"exports\":[\"f0\"],\"functions\":[";
-    let _ := functions 0 (number 0);
+    let _ := functions 0 count (first = 113);
     show "]}\n"
   )
 
 let functions :=
-  | (n count : u32) : u32 -> (
+  | (n count : u32) (quotients : bool) : u32 -> (
     let _ := show "{\"name\":\"f";
     let _ := decimal n;
     let _ := show "\",\"results\":[\"i32\"],\"blocks\":[{\"args\":[\"i32\"";
-    let _ := repeat ",\"i32\"" 63;
-    let _ := show "],\"body\":[[\"load32\",0]";
-    let _ := loads 1;
-    let _ := show "],\"end\":[\"return\",0]}]}";
+    let _ := match quotients with
+      | true  -> branches 0
+      | false -> (
+        let _ := repeat ",\"i32\"" 63;
+        let _ := show "],\"body\":[[\"load32\",0]";
+        let _ := loads 1;
+        show "],\"end\":[\"return\",0]}]}"
+      );
     match count - n with
       | 1 -> 0
       | _ -> (
         let _ := write 44;
-        functions (n + 1) count
+        functions (n + 1) count quotients
       )
   )
+
+// The input and 4,095 constants supply the operands. All divisions have
+// the same hash modulo 4,096. Block 2 comes first in the walk. Its entire
+// list must go when block 1 looks up the first remainder. Only the entry
+// division, for the last remainder, must stay.
+let branches :=
+  | (_ : u32) : u32 -> (
+    let _ := show "],\"body\":[";
+    let _ := constants 1;
+    let _ := show "[\"div_u\",4095,31]],\"end\":[\"switch\",0,[[0,1]],[2]]},";
+    let _ := show "{\"args\":[],\"body\":[";
+    let _ := pairs "rem_u" 0 4096;
+    let _ := show "],\"end\":[\"return\",8192]},";
+    let _ := show "{\"args\":[],\"body\":[";
+    let _ := pairs "div_u" 0 4095;
+    show "],\"end\":[\"return\",12287]}]}"
+  )
+
+let constants :=
+  | (n : u32) : u32 -> match n with
+    | 4096 -> 0
+    | _    -> (
+      let _ := show "[\"const\",\"i32\",";
+      let _ := decimal n;
+      let _ := show "],";
+      constants (n + 1)
+    )
+
+let pairs :=
+  | (op : bytes) (x stop : u32) : u32 -> match x with
+    | _ when x = stop -> 0
+    | _ -> (
+      let _ := match x with
+        | 0 -> 0
+        | _ -> write 44;
+      let _ := show "[\"";
+      let _ := show op;
+      let _ := show "\",";
+      let _ := decimal x;
+      let _ := write 44;
+      let _ := decimal ((0 - 31 * x) % 4096);
+      let _ := write 93;
+      pairs op (x + 1) stop
+    )
 
 let loads :=
   | (n : u32) : u32 -> match n with
     | 15000 -> 0
-    | _ -> (
+    | _     -> (
       let _ := show ",[\"load32\",";
       let _ := decimal (n % 64);
       let _ := write 93;
