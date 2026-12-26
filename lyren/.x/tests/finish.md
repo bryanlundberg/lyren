@@ -50,7 +50,7 @@ them as `pending` before the work starts, and add their names here.
 | own.12 | Arrays and vectors own their elements | `MEM.ALLOC.101-145`, `MEM.ALLOC.148-160`, `MEM.ALLOC.171-181`, `MEM.ALLOC.189-208`, `MEM.ALLOC.267-273`, `RUN.STORE.015-040`, `RUN.STORE.051-078`, `INF.VEC`, `RUN.PROG.140-141` |
 | own.13 | `drop x`, a destructor of a type, `linear` and `defer` | `MEM.OWN.080-093`, `INF.USE.007-012`, `RUN.PROG.142-147` |
 | own.14 | Only what [may cross a task](../spec/21-resources.md#sharing-and-asynchronous-work) crosses it | `EFF.TASK.024-039`, `MEM.BORROW.181`, `MEM.BORROW.190` |
-| own.15 | `mutex`, `arc` and `rc` | none |
+| own.15 | [`mutex`, `arc` and `rc`](../spec/21-resources.md#counted-owners-and-synchronization) | `MEM.SHARE.001-005`, `MEM.SHARE.011-016`, `MEM.SHARE.018-024` |
 | own.16 | Atomics, raw pointers and layout values | `MEM.ATOMIC`, `MEM.RAW`, `RUN.PTR`, `TYP.LAYOUT` |
 | own.17 | A fact survives a write that cannot touch it | `MEM.FACT` |
 | own.18 | An owner moves along a proof of equality | `RUN.PROG.148-149` |
