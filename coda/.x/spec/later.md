@@ -214,7 +214,7 @@ silent use of Preview 1. These decisions add to them.
 | --- | --- |
 | Target | `wasm32_component` (old name: `wasm32-component`) |
 | Identity | World, version, digest of the world and revision of the Canonical ABI are part of the target. Another one of these is another target |
-| Result | A component whose version word is `0d 00 01 00`, with one core module inside |
+| Result | A component whose version word is `0d 00 01 00`, with one core module of the program inside. Small modules without a part of the program may stand between it and its host |
 | Names | `foo_bar` becomes `foo-bar`. Two names that become equal are refused |
 | Words | The boundary declaration says for each `i32` which WIT integer it is. The old table took `s32` for all of them, which loses `u32` |
 | Records, sums, lists | `record`, `variant`, and an address with a length |
@@ -223,6 +223,13 @@ silent use of Preview 1. These decisions add to them.
 | Handles | `borrow` is valid during the call. `own` is dropped exactly once |
 | Allocation | The adapter has its own `realloc` and `post-return`. `post-return` frees the result after the host has copied it and never traps |
 | Refused | 64-bit memory, asynchronous functions, a world without a version, `state`, `own` and references as values of an interface |
+
+The [compiler of main](../../component/README.md) covers a first part: worlds with a version,
+numbers, truth values and characters, text in exported functions, and the standard streams
+of WASI 0.2. It drops what the world does not reach.
+[`lyr build --world`](../../../lyren/build/next.md#components) makes such a component of a
+source. Records, sums, lists, handles and text in imported functions are open, and so is
+the digest of the world.
 
 The limits were 64 levels of types, 16,777,216 bytes in one string or list, and 65,536
 handles. Settle first: the [Core profile](wasm.md) with memory works, and a host for the

@@ -167,8 +167,8 @@ adapts its module with the listed tasks `adapt_wasip2` or `adapt_wasip3` and
 `component_wit`, each a [`run` task](../../build/wasm.md#webassembly-profiles)
 that waits for none.
 
-A profile for `native`, `aarch64_macos`, `x64_linux ()` or `wasip1` can ask for
-faster programs:
+A profile for `native`, `aarch64_macos`, `x64_linux ()`, `wasip1` or `wasip2` can ask
+for faster programs:
 
 ```lyren
 let release := profile (name := "release", backend := native, optimize := true)
@@ -176,7 +176,8 @@ let release := profile (name := "release", backend := native, optimize := true)
 
 Then [Coda](../../../coda/arch/x64/README.md#programs-of-lyr-build) makes the
 binaries for Linux, [macOS](../../../coda/arch/aarch64/README.md#programs) and
-WASI Preview 1, which often run several times as fast. Suites do not change. With
+WASI Preview 1 and 2, which often run several times as fast. A `wasip2` program then
+needs [no adapter](../../build/wasm.md#webassembly-profiles). Suites do not change. With
 any other backend, or with a linker of the profile, `optimize := true` is refused
 (C5).
 

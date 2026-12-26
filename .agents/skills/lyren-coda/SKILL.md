@@ -46,6 +46,7 @@ behavior a line there:
 | An instruction of another processor | [Its table](../../../tests/compiler/coda/machine/README.md#instructions) of code from an assembler, and the [suite](../../../tests/compiler/coda/linux/README.md) that runs its programs |
 | The lowering | [wrong.txt](../../../tests/compiler/coda/machine/README.md#wrong-lowerers), with a mistake that a run notices |
 | How a program starts, ends, or uses memory and streams | [programs.txt](../../../tests/compiler/coda/machine/README.md#programs), and a mistake in wrong_programs.txt |
+| What stays in a [component](../../../coda/component/README.md) | [kept.txt](../../../tests/compiler/coda/component/README.md), with a module that has only that. For a source, [kept.txt](../../../tests/compiler/coda/api/README.md) of suite 84 |
 | The [lifter](../../../coda/lift/README.md) | [runs.txt](../../../tests/compiler/coda/lift/README.md#tables), with a program of C0 whose image and module have to agree |
 
 A new file needs a target in the configuration of its

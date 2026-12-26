@@ -1,0 +1,106 @@
+// The sections of a component. The content of one section grows in the store, and `close`
+// writes it. A component numbers its things of each kind in the order in which they
+// appear, so `fresh` gives the number of the next one.
+let env.package.graph.cells
+
+let env.package.graph.binary
+
+let env.package.graph.sections
+
+let env.package.component.room
+
+// Where the content of the next section starts.
+let {pub} open    := room.buffer
+
+let {pub} section := (
+  | core_module
+  | core_instance
+  | instance
+  | alias
+  | type
+  | canon
+  | import
+  | export
+)
+
+let id :=
+  | (kind : section) : u32 -> match kind with
+    | core_module   -> 1
+    | core_instance -> 2
+    | instance      -> 5
+    | alias         -> 6
+    | type          -> 7
+    | canon         -> 8
+    | import        -> 10
+    | export        -> 11
+
+// Write the section whose content ends here.
+let {pub} close :=
+  | (b : bytes) (kind : section) (stop : u32) : u32 ->
+    sections.section b (id kind) open stop
+
+let {pub} thing := (
+  | a_type
+  | an_instance
+  | a_function
+  | a_module
+  | a_core_instance
+  | a_core_function
+  | a_core_memory
+)
+
+let place :=
+  | (what : thing) : u32 -> match what with
+    | a_type          -> room.numbers
+    | an_instance     -> room.numbers + 4
+    | a_function      -> room.numbers + 8
+    | a_module        -> room.numbers + 12
+    | a_core_instance -> room.numbers + 16
+    | a_core_function -> room.numbers + 20
+    | a_core_memory   -> room.numbers + 24
+
+// The number of the first of so many more things.
+let {pub} fresh :=
+  | (b : bytes) (what : thing) (count : u32) : u32 -> (
+    let first := place what |> cells.load4 b;
+    let _     := cells.store4 b (place what) (first + count);
+    first
+  )
+
+// How many there are.
+let {pub} made :=
+  | (b : bytes) (what : thing) : u32 -> place what |> cells.load4 b
+
+// Bytes as they are.
+let {pub} text :=
+  | (b it : bytes) (at : u32) : u32 -> text_from b it 0 at
+
+let text_from :=
+  | (b it : bytes) (i at : u32) : u32 -> match size it - i with
+    | 0 -> at
+    | _ -> binary.byte b (get (it, i)) at |> text_from b it (i + 1)
+
+// A name has its length in front.
+let {pub} name :=
+  | (b it : bytes) (at : u32) : u32 -> binary.number b (size it) at |> text b it
+
+// The name of an interface of WASI, whose version ends with the number in the world.
+let {pub} versioned :=
+  | (b it : bytes) (at : u32) : u32 -> (
+    let stop := text_end b room.version;
+    binary.number b (size it + (stop - room.version)) at
+      |> text b it
+      |> cells.copy b room.version stop
+  )
+
+// A name from the store.
+let {pub} kept :=
+  | (b : bytes) (from at : u32) : u32 -> (
+    let stop := text_end b from;
+    binary.number b (stop - from) at |> cells.copy b from stop
+  )
+
+let text_end :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 0 -> at
+    | _ -> text_end b (at + 1)

@@ -16,10 +16,13 @@ with one case in a line, so most new cases need no code.
 | 80 | [graph/halves.lyr](graph/halves.lyr) | Modules before and after they lose their words of 64 bits |
 | 81 | [board/programs.lyr](board/programs.lyr) | Whole programs for a board without a system, and the same modules in the interpreter |
 | 82 | [ownership/replay.lyr](ownership/replay.lyr) | Standalone F2 owned-memory verifier (`F2.01`–`F2.15`), Wire v1 rejection of every F2 module, and wrong-verifier mutants |
+| 83 | [component/replay.lyr](component/replay.lyr) | Components with the ones of modules that have only what their world reaches, and runs in the engine of the Wasm suite |
+| 84 | [api/replay.lyr](api/replay.lyr) | Sources in the full dialect as components of a world, with the ones of sources that have only what it needs |
 
 The pages of the [graph](graph/README.md), the [machine](machine/README.md), the
-[lifter](lift/README.md), [programs for Linux](linux/README.md) and
-[programs for a board](board/README.md) describe their tables. A name in a table is unique,
+[lifter](lift/README.md), [programs for Linux](linux/README.md),
+[programs for a board](board/README.md), [components](component/README.md) and
+[components of a source](api/README.md) describe their tables. A name in a table is unique,
 and a failure prints it. [suite.lyr](suite.lyr) has what the suites share. It
 builds a tool from its last file, because [join.sh](../../../.x/join.sh) adds the
 modules that it imports. [outcomes.lyr](outcomes.lyr) compares how two forms of

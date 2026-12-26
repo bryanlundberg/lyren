@@ -1,0 +1,50 @@
+# Components of a source
+
+[Suites of Coda](../README.md) · [World mode](../../../../lyren/coda/README.md#world-mode) · [The command](../../../../lyren/build/next.md#components)
+
+Suite 84 runs [replay.lyr](replay.lyr). It goes from a source in the full dialect to a
+component that gives the exports of a world, as `lyr build --world` does, and needs no
+program from outside. Each table has one case in a line, which starts with
+`NAME | WORLD | SOURCE`: files of [worlds](worlds/) and [sources](sources/) without their
+extensions.
+
+| Table | Rest of a line | What it states |
+| --- | --- | --- |
+| [kept.txt](kept.txt) | A second source | It has only what the world needs. Both components have the same bytes, before and after all passes |
+| [offers.txt](offers.txt) | Nothing | `next_coda` says that the source offers what [offers](offers/) has under its name |
+| [calls.txt](calls.txt) | A request and an answer | What the engine of the [Wasm suite](../../wasm/README.md) says to a call of the module inside of the component |
+| [rounds.txt](rounds.txt) | A caller, a request and an answer | A function of [callers](callers/) joins the module and calls it as a host does: it asks for room, writes a text, calls, reads the result and calls the end |
+| [refused.txt](refused.txt) | An edit of the world, and a line | `compile_component` prints that line and no component |
+| [wrong.txt](wrong.txt) | A tool, a table, its line and an edit of the tool | With that mistake the line fails |
+
+## What stays
+
+[shelf.lyr](sources/shelf.lyr) has more than any world here asks for: functions with
+numbers, closures and strings, a constant text and `fused`, which `next_coda` cannot lower.
+The other sources were written by hand with the part that one world needs, so a line of
+kept.txt fails if anything else stays in the component: a function, a text, an import or
+the memory. It also fails if `fused` comes into the way.
+
+These are the bytes of the components, after all passes:
+
+| World | What it exports of shelf.lyr | Bytes |
+| --- | --- | --- |
+| [add](worlds/add.wit) | A sum of two numbers | 108 |
+| [turned](worlds/turned.wit) | A choice of closures | 510 |
+| [length](worlds/length.wit) | The length of a string | 556 |
+| [greet](worlds/greet.wit) | A string in a string | 1,079 |
+| [say](worlds/say.wit) | The same on the standard output | 2,054 |
+| [shelf](worlds/shelf.wit) | All of these and more | 4,714 |
+
+## Calls with strings
+
+A caller goes round as often as the request says, all with one instance. The answer has the
+address of the last result, its length and its first letters. In round_again that is where a
+first round puts it, so each `cabi_post_NAME` before gave the room of its call back. The last
+word of the answers for `greet` is what stands there behind the end of the call, and that is
+clear again.
+
+The engine knows nothing of components. The [WASI checks](../../../../.x/wasi_tests.lyr)
+validate two of these components with wasm-tools, read a world back and call the functions
+in Wasmtime. What the command says about a wrong world is in its
+[transcript](../../../next/world/transcript.txt).

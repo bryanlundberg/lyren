@@ -1,0 +1,70 @@
+// What the suites share that make components and look into them: their inputs, edits of a
+// tool and the module inside of a component.
+
+// Several files in one, as the tools read them.
+let whole_of :=
+  | (dir : bytes) (paths : [bytes]) : bytes -> (
+    let path := append_bytes dir "whole";
+    let fd   := checked (open_file path 577 384) path;
+    let _    := files_into fd (alloc 4096) paths;
+    let _    := checked (host_close fd) path;
+    path
+  )
+
+let files_into :=
+  | (fd : u32) (buffer : bytes) (paths : [bytes]) : u32 -> match paths with
+    | [] -> 0
+    | [first, ..rest] -> (
+      let _ := source_part fd buffer first;
+      files_into fd buffer rest
+    )
+
+let sides_of :=
+  | (edit : bytes) : (bytes, bytes) -> (
+    let arrow := place_of edit " => " 0;
+    (slice edit 0 arrow, slice edit (arrow + 4) (size edit))
+  )
+
+// The tool with a mistake can also stumble over what it left.
+let ended_well :=
+  | (dir tool input output : bytes) : bool -> (
+    let error := append_bytes dir "stderr";
+    let pid   := spawn (arg (tool, no_args)) input output error false;
+    match wait_process pid with
+      | exited n   -> n = 0
+      | failed _   -> false
+      | signaled _ -> false
+  )
+
+// The module itself is the last one of the component, behind those that connect it. Leave
+// it in DIR/case.wasm.
+let take_module :=
+  | (dir path : bytes) : u32 -> (
+    let code := load_within 524288 path;
+    let (from, stop) := last_module code 8 (0, 0);
+    slice code from stop |> save (append_bytes dir "case.wasm")
+  )
+
+// Behind the first eight bytes, each section has a number, its size and its content.
+let last_module :=
+  | (code : bytes) (at : u32) (found : (u32, u32)) : (u32, u32) -> match at with
+    | _ when at = size code -> found
+    | _ -> (
+      let (length, from) := length_at code (at + 1);
+      let next := match get (code, at) with
+        | 1 -> (from, from + length)
+        | _ -> found;
+      last_module code (from + length) next
+    )
+
+// A number has seven bits in a byte, and the lowest ones come first.
+let length_at :=
+  | (code : bytes) (at : u32) : (u32, u32) -> length_from code at 1 0
+
+let length_from :=
+  | (code : bytes) (at unit sum : u32) : (u32, u32) -> (
+    let x := get (code, at);
+    match x with
+      | _ when x < 128 -> (sum + unit * x, at + 1)
+      | _ -> length_from code (at + 1) (unit * 128) (sum + unit * (x - 128))
+  )

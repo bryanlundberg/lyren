@@ -1,0 +1,401 @@
+// The component around a module: what it asks of the host, the module itself with its
+// imports, and what it exports. Nothing refuses it any more.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.binary
+
+let env.package.graph.sections
+
+let env.package.graph.wasm
+
+let env.package.graph.core_module
+
+let env.package.component.world
+
+let env.package.component.part
+
+let env.package.component.glue
+
+let env.package.component.wasi
+
+let {pub} write_all :=
+  | (b : bytes) : u32 -> (
+    let reads  := wasm.has_read  b;
+    let writes := wasm.has_write b;
+    let runs   := match world.has b world.run with
+      | true  -> 1
+      | false -> 0;
+    let _ := sections.text "\x00asm\x0d\x00\x01\x00";
+    let (streams, stdin, stdout) := match reads + writes with
+      | 0 -> (0, 0, 0)
+      | _ -> wasi.interfaces b reads writes;
+    let taken := needed b 0 (world.count b world.imported) 0;
+    let given := world.count b world.exported;
+    let types := declare b taken given runs;
+    let asked := ask b taken types;
+    let (reader, writer) := match reads + writes with
+      | 0 -> (0, 0)
+      | _ -> wasi.connect b reads writes streams stdin stdout;
+    let start := match runs with
+      | 0 -> 0
+      | _ -> glue.start b;
+    let code     := module b;
+    let host     := lower b taken asked;
+    let instance := instantiate b reads writes reader writer taken host code runs start;
+    let ends     := count_ends b 0 given 0;
+    let core     := name_functions b given runs ends instance;
+    let first    := lift b given runs core (types + taken);
+    give b given runs first
+  )
+
+// How many functions of the world the module calls, from number k on.
+let needed :=
+  | (b : bytes) (k count sum : u32) : u32 -> match k with
+    | _ when k = count -> sum
+    | _ when world.entry world.imported k |> world.is_needed b ->
+      needed b (k + 1) count (sum + 1)
+    | _ -> needed b (k + 1) count sum
+
+// The types of the functions that the component takes, then those of the functions that
+// it gives. `run` has a result that says only whether it went well. Return the number of
+// the first.
+let declare :=
+  | (b : bytes) (taken given runs : u32) : u32 -> (
+    let count := taken + given + 2 * runs;
+    let first := part.fresh b part.a_type count;
+    match count with
+      | 0 -> first
+      | _ -> (
+        let _ := binary.number b count part.open
+          |> taken_types b 0 (world.count b world.imported)
+          |> given_types b 0 given
+          |> type_of_run b runs (first + taken + given)
+          |> part.close b part.type;
+        first
+      )
+  )
+
+let taken_types :=
+  | (b : bytes) (k count at : u32) : u32 -> match k with
+    | _ when k = count -> at
+    | _ -> (
+      let row  := world.entry world.imported k;
+      let next := match world.is_needed b row with
+        | true  -> function_type b row at
+        | false -> at;
+      taken_types b (k + 1) count next
+    )
+
+let given_types :=
+  | (b : bytes) (k count at : u32) : u32 -> match k with
+    | _ when k = count -> at
+    | _ ->
+      function_type b (world.entry world.exported k) at |> given_types b (k + 1) count
+
+let function_type :=
+  | (b : bytes) (row at : u32) : u32 -> (
+    let inputs := world.inputs b row;
+    let named  := binary.byte b 64 at
+      |> binary.byte b inputs
+      |> input_types b row 0 (world.name b row |> world.after b);
+    match world.result b row with
+      | 0 -> part.text b "\x01\x00" named
+      | _ -> binary.byte b 0 named |> binary.byte b (world.result b row)
+  )
+
+let input_types :=
+  | (b : bytes) (row k label at : u32) : u32 -> match world.inputs b row - k with
+    | 0 -> at
+    | _ ->
+      part.kept b label at
+        |> binary.byte b (world.input_type b row k)
+        |> input_types b row (k + 1) (world.after b label)
+
+// A type that a type names is a signed number.
+let type_of_run :=
+  | (b : bytes) (present result at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ ->
+      part.text b "\x6a\x00\x00" at
+        |> part.text     b "\x40\x00\x00"
+        |> binary.signed b result 0
+
+// Import the functions. Return the number of the first.
+let ask :=
+  | (b : bytes) (taken types : u32) : u32 -> match taken with
+    | 0 -> 0
+    | _ -> (
+      let _ := binary.number b taken part.open
+        |> ask_from b 0 (world.count b world.imported) types
+        |> part.close b part.import;
+      part.fresh b part.a_function taken
+    )
+
+let ask_from :=
+  | (b : bytes) (k count type at : u32) : u32 -> match k with
+    | _ when k = count -> at
+    | _ -> (
+      let row := world.entry world.imported k;
+      match world.is_needed b row with
+        | false -> ask_from b (k + 1) count type at
+        | true  ->
+          binary.byte b 0 at
+            |> part.kept     b (world.name b row)
+            |> binary.byte   b 1
+            |> binary.number b type
+            |> ask_from b (k + 1) count (type + 1)
+    )
+
+// The module itself. Its functions `read` and `write` come from `env`, and those of the
+// world from `$root`.
+let module :=
+  | (b : bytes) : u32 -> (
+    let _ := write 1;
+    let _ := core_module.length b |> sections.number;
+    let _ := core_module.emit b;
+    part.fresh b part.a_module 1
+  )
+
+// The functions of the world as core functions. Return the number of the first.
+let lower :=
+  | (b : bytes) (taken asked : u32) : u32 -> match taken with
+    | 0 -> 0
+    | _ -> (
+      let _ := binary.number b taken part.open
+        |> lower_from b asked (asked + taken)
+        |> part.close b part.canon;
+      part.fresh b part.a_core_function taken
+    )
+
+let lower_from :=
+  | (b : bytes) (n stop at : u32) : u32 -> match n with
+    | _ when n = stop -> at
+    | _               -> wasi.lower_plain b n at |> lower_from b (n + 1) stop
+
+// Bring the module to life with what it imports, and `run` behind it. Return the instance
+// of the module.
+let instantiate :=
+  | (b : bytes) (reads writes reader writer taken host code runs start : u32) : u32 -> (
+    let streams  := any (reads + writes);
+    let root     := any taken;
+    let count    := streams + root + 1 + runs;
+    let first    := part.fresh b part.a_core_instance count;
+    let instance := first + streams + root;
+    let _        := binary.number b count part.open
+      |> stream_functions b reads writes reader writer
+      |> world_functions  b taken host
+      |> binary.byte      b 0
+      |> binary.number    b code
+      |> binary.number    b (streams + root)
+      |> argument         b streams "env" first
+      |> argument         b root "$root" (first + streams)
+      |> start_with       b runs start instance
+      |> part.close b part.core_instance;
+    instance
+  )
+
+let any :=
+  | (n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> 1
+
+let stream_functions :=
+  | (b : bytes) (reads writes reader writer at : u32) : u32 -> match reads + writes with
+    | 0 -> at
+    | _ ->
+      binary.byte b 1 at
+        |> binary.number b (reads + writes)
+        |> maybe_function b reads  "read"  reader
+        |> maybe_function b writes "write" writer
+
+let maybe_function :=
+  | (b : bytes) (present : u32) (name : bytes) (n at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ -> part.name b name at |> binary.byte b 0 |> binary.number b n
+
+let world_functions :=
+  | (b : bytes) (taken host at : u32) : u32 -> match taken with
+    | 0 -> at
+    | _ ->
+      binary.byte b 1 at
+        |> binary.number b taken
+        |> name_host b 0 (world.count b world.imported) host
+
+let name_host :=
+  | (b : bytes) (k count n at : u32) : u32 -> match k with
+    | _ when k = count -> at
+    | _ -> (
+      let row := world.entry world.imported k;
+      match world.is_needed b row with
+        | false -> name_host b (k + 1) count n at
+        | true  ->
+          part.kept b (world.name b row) at
+            |> binary.byte   b 0
+            |> binary.number b n
+            |> name_host b (k + 1) count (n + 1)
+    )
+
+let argument :=
+  | (b : bytes) (present : u32) (name : bytes) (instance at : u32) : u32 ->
+    match present with
+      | 0 -> at
+      | _ ->
+        part.name b name at |> binary.byte b 18 |> binary.number b instance
+
+let start_with :=
+  | (b : bytes) (present start instance at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ ->
+      binary.byte b 0 at
+        |> binary.number b start
+        |> binary.byte   b 1
+        |> argument b 1 "p" instance
+
+// How many functions of the world have one for the end of a call.
+let count_ends :=
+  | (b : bytes) (k count sum : u32) : u32 -> match k with
+    | _ when k = count -> sum
+    | _ when world.entry world.exported k |> world.has_end b ->
+      count_ends b (k + 1) count (sum + 1)
+    | _ -> count_ends b (k + 1) count sum
+
+let bit :=
+  | (given : bool) : u32 -> match given with
+    | true  -> 1
+    | false -> 0
+
+// Name what the component needs of the module: the functions that it gives, `run`, the
+// one that makes room for a text, those for the end of a call and the memory. Return the
+// number of the first function.
+let name_functions :=
+  | (b : bytes) (given runs ends instance : u32) : u32 -> match given + runs with
+    | 0 -> 0
+    | _ -> (
+      let texts := world.passes_texts b |> bit;
+      let into  := world.takes_texts  b |> bit;
+      let count := given + runs + into + ends;
+      // The exports of the module have the order of the world, see live.lyr.
+      let last := cells.load b places.export_count;
+      let _    := binary.number b (count + texts) part.open
+        |> name_from   b 0 given instance
+        |> named_run   b runs (instance + 1)
+        |> name_from   b (last - into - ends) last instance
+        |> name_memory b texts instance
+        |> part.close b part.alias;
+      part.fresh b part.a_core_function count
+    )
+
+let name_memory :=
+  | (b : bytes) (present instance at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ -> wasi.core_export b 2 instance core_module.component_memory at
+
+let name_from :=
+  | (b : bytes) (k count instance at : u32) : u32 -> match k with
+    | _ when k = count -> at
+    | _ ->
+      part.text b "\x00\x00\x01" at
+        |> binary.number b instance
+        |> part.kept b (names.exported b k |> names.spelling b)
+        |> name_from b (k + 1) count instance
+
+let named_run :=
+  | (b : bytes) (present instance at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ -> wasi.core_export b 0 instance "run" at
+
+// Core functions as functions of the component. Return the number of the first.
+let lift :=
+  | (b : bytes) (given runs core types : u32) : u32 -> match given + runs with
+    | 0 -> 0
+    | _ -> (
+      let realloc := core + given + runs;
+      let ends    := realloc + bit (world.takes_texts b);
+      let _       := binary.number b (given + runs) part.open
+        |> lift_from  b 0 given core types realloc ends
+        |> lift_run   b runs (core + given) (types + given + 1)
+        |> part.close b part.canon;
+      part.fresh b part.a_function (given + runs)
+    )
+
+// The next function for the end of a call has the number `ends`.
+let lift_from :=
+  | (b : bytes) (k count core types realloc ends at : u32) : u32 -> match k with
+    | _ when k = count -> at
+    | _ -> (
+      let row   := world.entry world.exported k;
+      let texts := world.has_text b row |> bit;
+      let into  := match world.texts b row with
+        | 0 -> 0
+        | _ -> 1;
+      let end := world.has_end b row |> bit;
+      part.text b "\x00\x00" at
+        |> binary.number b (core + k)
+        |> binary.byte   b (texts + into + end)
+        |> option b texts 3 (part.made b part.a_core_memory)
+        |> option b into  4 realloc
+        |> option b end   5 ends
+        |> binary.number b (types + k)
+        |> lift_from b (k + 1) count core types realloc (ends + end)
+    )
+
+let option :=
+  | (b : bytes) (present which n at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ -> binary.byte b which at |> binary.number b n
+
+let lift_run :=
+  | (b : bytes) (present core type at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ ->
+      part.text b "\x00\x00" at
+        |> binary.number b core
+        |> binary.byte   b 0
+        |> binary.number b type
+
+// `run` belongs to an interface, so an instance goes out for it.
+let give :=
+  | (b : bytes) (given runs first : u32) : u32 -> (
+    let interface := match runs with
+      | 0 -> 0
+      | _ -> (
+        let _ := part.text b "\x01\x01\x01\x00" part.open
+          |> part.name     b "run"
+          |> binary.byte   b 1
+          |> binary.number b (first + given)
+          |> part.close b part.instance;
+        part.fresh b part.an_instance 1
+      );
+    match given + runs with
+      | 0 -> 0
+      | _ ->
+        binary.number b (given + runs) part.open
+          |> give_from  b 0 given first
+          |> give_run   b runs interface
+          |> part.close b part.export
+  )
+
+let give_from :=
+  | (b : bytes) (k count first at : u32) : u32 -> match k with
+    | _ when k = count -> at
+    | _ ->
+      binary.byte b 0 at
+        |> part.kept     b (world.entry world.exported k |> world.name b)
+        |> binary.byte   b 1
+        |> binary.number b (first + k)
+        |> binary.byte   b 0
+        |> give_from b (k + 1) count first
+
+let give_run :=
+  | (b : bytes) (present interface at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ ->
+      binary.byte b 0 at
+        |> part.versioned b "wasi:cli/run@0.2."
+        |> binary.byte    b 5
+        |> binary.number  b interface
+        |> binary.byte    b 0

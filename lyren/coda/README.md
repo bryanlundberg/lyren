@@ -44,6 +44,30 @@ these units once
 2. the end of the memory has a name: `fail oom` where the row has it, and a line on
    standard error with a status of its own where it does not, as for a full stack.
 
+## World mode
+
+`printf W | cat - marked tree api.wit | next_coda` makes a module for a component whose
+[world](../build/next.md#components) is `api.wit`. The answer has two parts for
+[`compile_component`](../../coda/component/README.md#the-world-of-the-source), which reads
+`api.wit` between them. First comes a world with all that the source offers, then the module.
+
+- A `{pub}` declaration of the final module is offered if WIT has its types: `bool`, `u8` to
+  `u64`, `i8` to `i64`, `f32`, `f64`, `string`, and `str` as an input. A name with an upper
+  case letter, a word that starts with a digit, or one of this filter's own prefixes is not.
+- An offered function whose name is a word of `api.wit` is a root. The filter lowers a
+  function only if a root reaches it, so neither a text nor an unsupported form of another
+  function comes into the way. If there is no root, there is no module.
+- A function with a string gets a function around it, since a `string` is one address here
+  and two words in the Canonical ABI. `cabi_realloc` makes room for the inputs.
+- Each `cabi_post_NAME` sets the cursor of the memory back and clears what the call used.
+  This is sound because a constant makes its value again at each use, so no address
+  outlives a call.
+
+[Suite 84](../../tests/compiler/coda/api/README.md) holds this mode to modules of sources
+that have nothing but what a world needs.
+
+## Refusals
+
 Any construct outside the supported fragment exits with status 1 and prints one
 refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 
@@ -178,9 +202,12 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     and `rt_f64` formatting helpers for Program mode.
 29. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
     imports and the `main : () -> exit` wrapper body for Program mode.
-30. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
+30. [world.lyr](world.lyr) implements World mode (`W`): what the source offers, the
+    functions around those with a string, and the end of a call.
+31. [reach.lyr](reach.lyr) finds the roots in the user's world and lowers what they reach.
+32. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     and Wire v1 runtime helper and `main` wrapper emission.
-31. [main.lyr](main.lyr) is the filter entry point.
+33. [main.lyr](main.lyr) is the filter entry point.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is

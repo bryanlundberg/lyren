@@ -11,14 +11,27 @@ profiles use the .wasm suffix. Select one by its name in .config.lyr.
 | --- | --- | --- |
 | wasm1 | Core MVP module | env.read, env.write |
 | wasip1 | Command module, _start and memory | wasi_snapshot_preview1 |
-| wasip2 | Component exporting wasi:cli/run@0.2.x | Preview 2 adapter and WIT inspector |
+| wasip2 | Component exporting wasi:cli/run@0.2.x | Preview 2 adapter and WIT inspector, or neither with `optimize` |
 | wasip3 | Component exporting wasi:cli/run@0.3.x | Preview 3 adapter and WIT inspector |
 
 A `wasip1` profile with `optimize := true` lowers through Coda (`lift`,
 `optimize` and `compile_wasi`) and falls back to the plain `wasi` lowerer
 if Coda refuses the image.
 
-Component profiles require two listed `run` tasks that wait for none. For
+A `wasip2` profile with `optimize := true` needs no adapter and no task.
+[`compile_component`](../../coda/component/README.md) makes the component, which
+asks its host only for the streams that the program uses. If Coda refuses the
+image, the build prints `Plain` with the reason and goes the way of a profile
+without `optimize`, which needs the tasks below.
+
+~~~lyren
+let small := profile (name := "small", backend := wasip2 (), optimize := true)
+~~~
+
+These profiles make commands. A component with functions for other programs comes from
+[`lyr build --world`](next.md#components), which needs the full dialect.
+
+Every other component profile requires two listed `run` tasks that wait for none. For
 example, provide a compatible Preview 1 command adapter file for Preview 2
 and install wasm-tools on the build host, then list these
 [tasks](../std/build/#workspaces). A build selects them by their names.

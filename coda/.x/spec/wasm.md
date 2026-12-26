@@ -5,7 +5,8 @@
 
 Status: proposed, except for section 1. This page says how the Wasm compiler
 translates the needed [instructions](instructions.md). It replaces chapter 21 and the
-Wasm parts of chapter 20. The Component Model is a [later feature](later.md).
+Wasm parts of chapter 20. The Component Model is a [later feature](later.md), and main has
+a [first part](../../component/README.md) of it.
 
 ## 1. What main does
 
