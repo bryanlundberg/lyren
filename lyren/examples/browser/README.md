@@ -57,7 +57,7 @@ bytes. The first line of `tour.in` is intentionally empty.
 cat "$src"/fixtures/{harbor,tour}.in | ./p
 (cat "$src/fixtures/harbor.in" && printf '\nclick 11 95\n') | ./p > ferry.ppm
 (cat "$src/fixtures/harbor.in" && printf '\ntab\n') | ./p > focus.ppm
-./p < ../../../site/guide/examples/ex-browser.in > market.ppm
+./p < "$src"/../../../site/guide/examples/ex-browser.in > market.ppm
 ```
 
 ## Book and events
@@ -142,9 +142,10 @@ return value from main, so exit status alone cannot assert these checks.
 ```bash
 cat "$src"/{model,tests,session,navigation,layout,paint}.lyr \
     "$src"/{font,document,cascade,bytes}.lyr > suite
-../clean/c0_wide < suite > tests.b0
-../clean/filter ../clean < tests.b0 > tests
-chmod 700 tests
+c0_wide <suite >tests.b0
+darwin_arm64 <tests.b0 >tests.o
+/usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
+  -syslibroot "$sdk" -lSystem -o tests tests.o
 ./tests < "$src/fixtures/check.in" > checks.txt
 cmp "$src/fixtures/check.txt" checks.txt
 ./p < "$src/fixtures/broken.in" > broken.txt
