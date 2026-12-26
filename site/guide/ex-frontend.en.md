@@ -6,6 +6,9 @@ Build a release checklist from a text file. [Open Night shift](/board/) to check
 Switch between Open and All. Watch which input owns the state.
 :::
 
+Follow an input event through a state change and the next render.
+[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/frontend)
+
 ```lyren
 // One task per line. A leading ! marks a priority task.
 let main :=

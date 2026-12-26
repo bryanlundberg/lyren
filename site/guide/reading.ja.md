@@ -10,7 +10,7 @@
 
 型検査に通ったプログラムが止まらないことはありますか？　最適化後にも同じ結果が得られる根拠は何でしょうか？　[健全性の６章](/ja/learn/soundness/)では，こうした問いを仕様と実装の両方から追います．
 
-もう少し大きなプログラムを読みたい場合は，次の７つの実践作例から選べます．
+次の７つの章では，仕組みを一つずつ取り出してブラウザで動かします．実際に OS を起動したり，JIT が生成した命令を調べたりするには，[プロジェクト一覧](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples) から，ビルド手順とテストを開いてください．
 
 [小さな OS カーネル](/ja/learn/ex-os/) · [ブラウザを作る](/ja/learn/ex-browser/) · [JavaScript エンジン](/ja/learn/ex-js/) · [証明付きコンパイラ](/ja/learn/ex-compiler/) · [Web サーバー](/ja/learn/ex-server/) · [ガロア理論](/ja/learn/ex-galois/) · [フロントエンドを作る](/ja/learn/ex-frontend/)
 

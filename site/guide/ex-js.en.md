@@ -9,6 +9,10 @@ Find the two declarations of `rate`. Draw a box around the braces that enclose
 the second one. Where is the final call to `console.log`?
 :::
 
+How many evaluations make an expression hot? Inspect the generated WebAssembly
+and compare the result with the interpreter alone.
+[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/js)
+
 ```lyren
 // A loop keeps its test and body so it can run them again without parsing.
 let expression := (

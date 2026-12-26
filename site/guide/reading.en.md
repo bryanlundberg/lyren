@@ -10,7 +10,9 @@ Follow [std](/learn/std/) to use the library, [Coda](/learn/coda/) to see how co
 
 Can a well-typed program run forever? Why expect the same result after optimization? The six chapters on [soundness](/learn/soundness/) trace these questions through the specification and the implementation.
 
-Build a complete example from its parts. [An OS kernel in miniature](/learn/ex-os/) · [Build a browser](/learn/ex-browser/) · [A JavaScript engine](/learn/ex-js/) · [A compiler with a proof](/learn/ex-compiler/) · [An HTTP server](/learn/ex-server/) · [Galois theory](/learn/ex-galois/) · [An interactive frontend](/learn/ex-frontend/).
+Each chapter isolates one idea in the Playground. To boot the OS or inspect instructions emitted by the JIT, follow the build and test instructions in the [project directory](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples).
+
+[An OS kernel in miniature](/learn/ex-os/) · [Build a browser](/learn/ex-browser/) · [A JavaScript engine](/learn/ex-js/) · [A compiler with a proof](/learn/ex-compiler/) · [An HTTP server](/learn/ex-server/) · [Galois theory](/learn/ex-galois/) · [An interactive frontend](/learn/ex-frontend/).
 
 ## One condition does two jobs {#why}
 

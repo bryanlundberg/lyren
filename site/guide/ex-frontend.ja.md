@@ -6,6 +6,8 @@
 Open と All を切り替えて，どの入力欄が状態を持っているか観察します．
 :::
 
+入力イベントが状態を変え，次の画面に反映されるまでを追います．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/frontend)
+
 ```lyren
 // One task per line. A leading ! marks a priority task.
 let main :=

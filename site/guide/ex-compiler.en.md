@@ -6,6 +6,9 @@ Compile a small arithmetic language to a stack machine. Try to fool the checker 
 Both `x 2 -` and `2 x -` give zero. Imagine pushing the symbols themselves onto the stack and keeping track of which one came off first.
 :::
 
+Trace an expression to stack instructions and inspect the correctness proof.
+[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/compiler)
+
 ```lyren
 // Give x, an optional ! to schedule, a prefix tree and optional | bytecode.
 let tree := (

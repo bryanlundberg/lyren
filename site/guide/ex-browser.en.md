@@ -6,6 +6,9 @@ Read a pocket guide to the harbor as HTML, fit it to a terminal and follow a lin
 Look at the first link on each page. The browser assigns numbers again every time it draws a page.
 :::
 
+Follow a CSS declaration through layout to the painted pixels.
+[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/browser)
+
 ```lyren
 let token := (
   | glyph u32

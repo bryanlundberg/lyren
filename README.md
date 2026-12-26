@@ -9,7 +9,7 @@
   <a href="https://lyren.cc/learn/reading/">Documentation</a> ·
   <a href="https://lyren.cc/ja/learn/reading/">日本語ドキュメント</a> ·
   <a href="#get-started">Get started</a> ·
-  <a href="lyren/compiler/examples/README.md">Examples</a> ·
+  <a href="lyren/examples/README.md">Examples</a> ·
   <a href="site/README.md">Web Playground</a> ·
   <a href="https://github.com/ubugeeei-prod/lyren/releases">Nightlies</a> ·
   <a href="lyren/.x/spec/README.md">Specification</a> ·

@@ -6,6 +6,8 @@ HTTP/1.1 の接続を 1 本使って，赤と青の人気投票をします．�
 直前のリクエストが指定した本文の長さは 3 バイトです．`r`，`e`，`d` と数えたら，次の `P` はもう新しいメソッドの先頭です．
 :::
 
+リクエストのバイト列を受け取り，ルートを選んで HTTP 応答を返します．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/server)
+
 ```lyren
 // One HTTP/1.1 connection carries one poll. Reuse the line buffer for bodies.
 let line := (

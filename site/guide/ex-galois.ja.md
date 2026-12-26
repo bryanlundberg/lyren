@@ -6,6 +6,8 @@
 自己同型は積を保ちます．符号を選ぶ前に √6 を積で書いてみてください．
 :::
 
+自己同型群の作用で変わらない元を求め，不動体を調べます．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/galois)
+
 ```lyren
 let q := new (u32, u32, u32, u32)
 

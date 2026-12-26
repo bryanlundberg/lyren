@@ -9,6 +9,10 @@ Each inbox has room for one byte. Compare the instruction addresses for C
 at ticks 6 and 15.
 :::
 
+Boot the disk in QEMU, type in Notes and press Tab. Which task reads the key?
+In which order does the compositor redraw the two windows?
+[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/os)
+
 ```lyren
 // Each column has one entry per task. Code has 16 slots plus a halt byte.
 let kernel := new (

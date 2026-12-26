@@ -9,6 +9,8 @@ Playground の入力欄に短い JavaScript のプログラムを書いてみま
 最後の `console.log` はその範囲に入っていますか？
 :::
 
+同じ式を何度も評価すると，いつから JIT が働くでしょうか．生成された WebAssembly を調べ，インタプリタだけで走らせたときと結果を比較します．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/js)
+
 ```lyren
 // A loop keeps its test and body so it can run them again without parsing.
 let expression := (

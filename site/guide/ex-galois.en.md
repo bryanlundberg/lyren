@@ -6,6 +6,9 @@ Compute the minimal polynomial of √2 + √3 by following the four ways to move
 An automorphism preserves multiplication. Write √6 as a product before choosing signs.
 :::
 
+Compute which field elements stay fixed under a group of automorphisms.
+[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/galois)
+
 ```lyren
 let q := new (u32, u32, u32, u32)
 

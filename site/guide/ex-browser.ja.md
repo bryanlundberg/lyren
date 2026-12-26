@@ -6,6 +6,8 @@
 各ページの最初のリンクに注目しましょう．ブラウザはページを描くたびにリンクに番号を振り直します．
 :::
 
+CSS の宣言がレイアウトを経てピクセルになるまでを追います．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/browser)
+
 ```lyren
 let token := (
   | glyph u32

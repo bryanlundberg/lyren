@@ -6,6 +6,9 @@ Run a poll over one HTTP/1.1 connection. Send a vote for red or blue, then read 
 The previous request declares a three-byte body. Count off `r`, `e` and `d`. The very next byte is the `P` of a new method.
 :::
 
+Trace a request from incoming bytes to a routed HTTP response.
+[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/server)
+
 ```lyren
 // One HTTP/1.1 connection carries one poll. Reuse the line buffer for bodies.
 let line := (

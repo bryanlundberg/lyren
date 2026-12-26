@@ -6,6 +6,8 @@
 `x 2 -` も `2 x -` も答えは 0 です．記号のままスタックに積んで，どちらを先に取り出したか覚えておくとどうでしょうか．
 :::
 
+式をスタック命令に変換し，計算結果が保たれることの証明を読みます．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/compiler)
+
 ```lyren
 // Give x, an optional ! to schedule, a prefix tree and optional | bytecode.
 let tree := (
