@@ -125,4 +125,4 @@ Some of them end late or only with the program:
 - the elements of an array of texts,
 - a text made for `string.view` alone.
 
-No operation of the host gives `bytes`. What it reads goes to a vector.
+No operation of the host gives `bytes`. One that reads them puts them in a vector.
