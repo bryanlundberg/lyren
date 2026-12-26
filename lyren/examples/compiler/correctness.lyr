@@ -51,8 +51,10 @@ let optimized_run :=
     : execute f x (compile (restore (fold f e)) halt) s
       = done (push (evaluate f x e, s)) ->
     chain (correct f x (restore (fold f e)) halt s)
-      (map_path value outcome (| (v : value) -> done (push (v, s)))
-        (preserves f x e))
+      (map_path value outcome (finish s) (preserves f x e))
+
+let finish :=
+  | (s : stack) (v : value) -> done (push (v, s))
 
 // The stronger statement lets either child leave the other one's code pending.
 let correct := opaque
@@ -77,27 +79,42 @@ let for_binary :=
     (k : code) (s : stack)
     : execute f x (compile (binary p) k) s
       = execute f x k (push (evaluate f x (binary p), s)) ->
-    chain (left (compile p.1.1 (apply_op (p.0, k))) s)
-      (right (apply_op (p.0, k)) (push (evaluate f x p.1.0, s)))
+    chain (left (compile p.1.1 (emit_op p.0 k)) s)
+      (right (emit_op p.0 k) (push (evaluate f x p.1.0, s)))
+
+let emit_op :=
+  | (op : operator) (k : code) -> apply_op (op, k)
 
 let compile : tree -> code -> code :=
   elim (| (e : tree) -> code -> code)
     (| (v : value) (k : code) -> load (v, k))
-    (| (k : code) -> fetch k)
-    (| (p : (operator, tree, tree)) (l r : code -> code) (k : code) ->
-      l (r (apply_op (p.0, k))))
+    (| (k : code) -> fetch k) compile_binary
+
+let compile_binary :=
+  | (p : (operator, tree, tree)) (l r : code -> code) (k : code) ->
+    l (r (emit_op p.0 k))
 
 let execute :=
   | (f : table) (x : u32) ->
     elim (| (k : code) -> stack -> outcome)
-      (| (s : stack) -> done s)
-      (| (p : (value, code)) (next : stack -> outcome) (s : stack) ->
-        next (push (p.0, s)))
-      (| (k : code) (next : stack -> outcome) (s : stack) ->
-        next (push (number x, s)))
-      (| (p : (operator, code)) (next : stack -> outcome) ->
-        pop (| (r : value) -> pop (| (l : value) (s : stack) ->
-          next (push (f p.0 l r, s)))))
+      (| (s : stack) -> done s) run_load (run_fetch x) (run_op f)
+
+let run_load :=
+  | (p : (value, code)) (next : stack -> outcome) (s : stack) ->
+    next (push (p.0, s))
+
+let run_fetch :=
+  | (x : u32) (k : code) (next : stack -> outcome) (s : stack) ->
+    next (push (number x, s))
+
+// The right operand is on top. Pass it second to the operator.
+let run_op :=
+  | (f : table) (p : (operator, code)) (next : stack -> outcome) ->
+    pop (| (r : value) -> pop (push_result f p.0 next r))
+
+let push_result :=
+  | (f : table) (op : operator) (next : stack -> outcome) (r l : value) (s : stack) ->
+    next (push (f op l r, s))
 
 let pop :=
   | (k : value -> stack -> outcome) ->
@@ -123,15 +140,20 @@ let join_paths :=
 
 let step_sound := opaque
   | (f : table) (x : u32) (op : operator) (l r : partial)
-    : evaluate f x (restore (step f op l r))
-      = f op (evaluate f x (restore l)) (evaluate f x (restore r)) ->
-    elim (| (a : partial) -> evaluate f x (restore (step f op a r))
-      = f op (evaluate f x (restore a)) (evaluate f x (restore r)))
-      (| (v : value) ->
-        elim (| (b : partial) -> evaluate f x (restore (step f op (known v) b))
-          = f op v (evaluate f x (restore b)))
-          (| (w : value) -> refl) (| (t : tree) -> refl) r)
-      (| (t : tree) -> refl) l
+    : step_law f x op l r ->
+    elim (| (a : partial) -> step_law f x op a r)
+      (known_sound f x op r) (| (t : tree) -> refl) l
+
+let step_law :=
+  | (f : table) (x : u32) (op : operator) (l r : partial) : type 0 ->
+    evaluate f x (restore (step f op l r))
+      = f op (evaluate f x (restore l)) (evaluate f x (restore r))
+
+let known_sound :=
+  | (f : table) (x : u32) (op : operator) (r : partial) (v : value)
+    : step_law f x op (known v) r ->
+    elim (step_law f x op (known v))
+      (| (w : value) -> refl) (| (t : tree) -> refl) r
 
 let fold :=
   | (f : table) ->
@@ -142,10 +164,14 @@ let fold :=
 let step :=
   | (f : table) (op : operator) (l r : partial) : partial ->
     elim (| (a : partial) -> partial)
-      (| (v : value) -> elim (| (b : partial) -> partial)
-        (| (w : value) -> known (f op v w))
-        (| (t : tree) -> residual (binary (op, literal v, t))) r)
+      (known_left f op r)
       (| (t : tree) -> residual (binary (op, t, restore r))) l
+
+let known_left :=
+  | (f : table) (op : operator) (r : partial) (v : value) ->
+    elim (| (b : partial) -> partial)
+      (| (w : value) -> known (f op v w))
+      (| (t : tree) -> residual (binary (op, literal v, t))) r
 
 let restore : partial -> tree :=
   elim (| (a : partial) -> tree) (| (v : value) -> literal v) (| (t : tree) -> t)

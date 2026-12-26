@@ -98,13 +98,21 @@ For example, `1: true || x` fails at the operator because `x` is numeric.
 ## Check the semantic proof
 
 Use the standalone [dependent checker](../../compiler/dependent/README.md)
-built as `//compiler:dependent` on PATH. The first command must exit zero
-silently. The second must reject the changed folding rule with E37.
+built as `//compiler:dependent` on PATH. From the repository root, check the
+proof alone, then append a claim that folding may swap two known operands.
 
 ```text
+src=lyren/examples/compiler
 dependent < "$src/correctness.lyr"
+cat "$src/correctness.lyr" tests/dependent/reject/swapped_fold.lyr | dependent
 sed 's/known (f op v w)/known (f op w v)/' "$src/correctness.lyr" | dependent
 ```
+
+The first check exits zero silently. The second must fail with E38 at the
+call to `step_sound`. A table that returns its first argument distinguishes
+the two orders. The [evidence suite](../../../tests/compiler/evidence/library.lyr)
+checks both cases. The last command changes the folding rule itself and
+must fail with E37.
 
 [correctness.lyr](correctness.lyr) extends the continuation argument of
 [stack_compiler.lyr](../../../tests/dependent/stack_compiler.lyr) with typed

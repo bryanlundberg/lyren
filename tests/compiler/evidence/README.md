@@ -295,6 +295,11 @@ gives E37 at the proposed law. For example, if the operator returns its first
 argument, exchanging two distinct values changes the result. Reflexivity
 alone cannot justify the swap.
 
+The [expression compiler](../../../lyren/examples/compiler/) also folds
+constants. The replay checks its proof on its own, then appends
+[swapped_fold](../../dependent/reject/swapped_fold.lyr). The checker must
+report E38 at `step_sound`, which preserves the original operand order.
+
 ## Memory rows
 
 [memory.lyr](memory.lyr) replays the
