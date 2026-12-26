@@ -36,7 +36,7 @@ and the evaluator say of them.
 | turn_operand | A pause while an operand waits. | `log a`, `log b`, `log c`, then `value (5, 2)` |
 | turn_table | Tasks that read a constant table between pauses. | `value 97152` |
 | turn_times | Tasks and children that wait for times. | `log d`, `log b`, `log c`, `log fast`, `log body`, `log a`, then `value 670`, and no live block |
-| turn_arena | A pause while a local provider is open. | unsupported expression at `give_turn` |
+| turn_arena | A pause while a local provider is open. | `low+1 heap+5 log a low-1 heap+6 heap-6 heap-5`, then `value 3` |
 | turn_race | Children of a race that pause. The second one is done first. | `log b`, `log c`, `log a`, `log b`, then `value 2` |
 | turn_join | Children of a join that pause, with results of several words, in a task and in the body. | `log x`, `log w1`, `log body`, `log w2`, then `value (((15000000000, "t", 5000000000), 4), 1, 9)` |
 | turn_joins_failed | A failure of a child, then of a task, that ends the paused children of a join. | `value (9, 8)`, and no live array |

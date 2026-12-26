@@ -210,7 +210,8 @@ a call and the await of a future. A turn is `unsupported` elsewhere:
 - in a scope inside a task or a child, where others that no queue has would have to run
   too,
 - beside a task in a `race`, or in a `join` that has other children too,
-- while a binding of the task or the child holds an arena.
+- where a value that is still being made holds an arena. One that a binding of the task or
+  the child holds waits with it.
 
 ### Times
 

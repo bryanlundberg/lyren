@@ -79,11 +79,12 @@ index past the end `fail bounds`, after a shift by the width or more
 `fail invalid_shift`, after a conversion of a number that does not fit
 `fail out_of_range`, or `fail` with the value that `main` fails with.
 
-A local provider takes the next free number when it opens. When it
+A local provider takes the lowest free number when it opens. When it
 closes, none of the slots it granted may still be live, and a later
 request on it is a fault, so an escape the generator missed would stop
-the program. Scopes nest, so the newest provider closes first and frees
-its number for the next one. Each number counts its generations, and a
+the program. The scopes of one task nest, but a task that [waits](turns.md) keeps its
+provider while another one closes an older one. So any number may become free before
+those behind it. Each number counts its generations, and a
 provider's handle is its number plus `machine_provider_limit` times its
 generation, so a handle that outlived its provider faults instead of reaching
 the one that took its number. The generations of a number start over once a word

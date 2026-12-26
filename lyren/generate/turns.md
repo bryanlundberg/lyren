@@ -33,6 +33,10 @@ run time. So the tasks of all scopes of that function lie in the machine, and
 starts the task. While a task runs, it has the provider that it selected and the handler
 around the scope. Unlike any other task, it may take an owner.
 
+A task may wait while it has a [local provider](runtime.md) open, so a server can give each
+connection an arena of its own. The frame keeps its handle, and the provider closes once
+the function goes on and leaves it, or once the task is given up.
+
 If a task fails, each frame that is left goes on with a failure that no `attempt`
 catches, in the order of the forks. So it drops what it holds as after any other
 failure.
@@ -305,8 +309,7 @@ the events that the evaluator has.
 
 A pause is an unsupported `expression`
 
-- while the function has a local provider or a handler of its own open, since their
-  records nest in the machine,
+- while the function has a handler of its own open, since its record nests in the machine,
 - in the code of a handler,
 - in a child of `join` or `race` beside a task, or whose sibling is a `join` or a `race`
   itself,

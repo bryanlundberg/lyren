@@ -42,6 +42,8 @@ Each of these changes makes the suite fail:
   status 1.
 - Generations of a provider that do not start over: generations breaks the rule that a
   provider handle must not outlive its provider.
+- A provider that takes the number behind the last one in use, even if one before it is
+  free: waiting_arenas ends with status 3 and a full provider table.
 - A slot from the list that drops nothing: reuse prints the same.
 - A slot from the list that keeps its block: blocks says that the array space is full.
 - A slot from the list that drops its block before it leaves the list: kept prints

@@ -7,7 +7,7 @@
 // A machine starts with these words. Words 4 and 8 belong to the other file.
 //
 //   0   handle of the selected provider
-//   12  providers in use, so the number provider_open gives next
+//   12  one more than the highest number of a provider in use, see free_provider
 //   16  literal texts, and 20 their bytes
 //   24  built texts, and 28 their bytes
 //   32  where the text being built starts
@@ -350,12 +350,12 @@ let provider_number :=
       | false -> machine_fault m "a provider handle outlived its provider"
   )
 
-// A local provider gets the next free number with that number's next
+// A local provider gets the lowest free number with that number's next
 // generation. Return its handle. The generations start over once a handle has no room
 // for the next one, so a loop may open a provider in each round for as long as it runs.
 let provider_open :=
   | (m : bytes) (label : bytes) (capacity : u32) : u32 -> (
-    let provider   := word_at m 12;
+    let provider   := free_provider m 1;
     let all        := 4294967295 / machine_provider_limit + 1;
     let generation := (word_at m (generation_record provider) + 1) % all;
     let _          := set_word m (generation_record provider) generation;
@@ -363,9 +363,18 @@ let provider_open :=
     provider + generation * machine_provider_limit
   )
 
+// The first closed number, or the one behind all that are in use. A task that waits keeps
+// its provider while another one closes an older provider, so one in the middle may be
+// closed.
+let free_provider :=
+  | (m : bytes) (provider : u32) : u32 -> match provider < word_at m 12 with
+    | false -> provider
+    | true  -> match get (m, provider_record provider + 31) with
+      | 0 -> free_provider m (provider + 1)
+      | _ -> provider
+
 // A local provider closes when its scope ends, and no later request may
-// reach it. Scopes nest, so the newest provider closes first, and its number
-// is free again for the next one that opens.
+// reach it. Its number is free again for the next one that opens.
 let provider_close :=
   | (m : bytes) (handle : u32) : u32 -> (
     let provider := provider_number m handle;
