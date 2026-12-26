@@ -1,0 +1,184 @@
+// lyr build --world WORLD FILE... [--out PROGRAM] makes a component that gives the world
+// its exports. Each of them is a {pub} function of the last file with the same name and
+// the same types, and what these do not reach stays out of the component.
+//
+// next_coda writes the module with a world of its own in front, which has each function
+// that could cross, see ../coda/world.lyr. compile_component compares the two. There is no
+// other way for a unit that next_coda refuses, since the S0 generator makes programs only.
+let build_world :=
+  | (choice : dialect_choice) (memory : memory_choice) (at : u32) : u32 -> (
+    let _ := match memory with
+      | usual_memory   -> 0
+      | asked_memory _ -> fail "--memory is for programs. A component has 1 MiB.";
+    let path := option at;
+    let _    := match path with
+      | 0 -> wants "a WIT file after --world"
+      | _ -> 0;
+    let first := at + 1;
+    let _     := match unit_dialect choice first with
+      | in_full -> 0
+      | in_s0   -> s0_unit first " is in S0. A world needs the full dialect.";
+    let world  := source_file path;
+    let files  := unit_files first;
+    let place  := component_path first;
+    let _      := check_place place files;
+    let _      := spare_world place world;
+    let source := joined_source files;
+    let unit   := accepted_unit files source for_program;
+    let _      := match staged unit with
+      | true  -> fail "A component has no comptime yet. Write the values into the source."
+      | false -> 0;
+    let accepted (image, _, _, marks) := unit;
+    let marked := for_world files "lsp_check" (end_of marks);
+    let answer := ask "next_coda" "W" [marked, image, world]
+      |> for_world files "next_coda";
+    let behind := byte_after (buffer answer) 0 125 + 1;
+    let offer  := slice answer 0 behind;
+    let module := slice answer behind (length answer);
+    // A world that names no function has no module, and compile_component says so.
+    let better := match length module with
+      | 0 -> module
+      | _ -> improved_or_plain module;
+    let wasm := match ask "compile_component" "" [offer, world, better] with
+      | finished binary -> binary
+      | stopped verdict -> match true with
+        | _ when starts verdict "W" -> refused_world path world offer verdict
+        | _ when length module = 0  -> append path (literal no_export) |> fatal 0 0
+        | _                         -> broken_compiler "compile_component" verdict;
+    let _ := match is place "/dev/null" with
+      | true  -> 0
+      | false -> publish_file place wasm 420;
+    report_build place (length wasm) made_through_coda
+  )
+
+let no_export : bytes := " exports no function of the source."
+
+// The component works without the passes as well.
+let improved_or_plain :=
+  | (module : u32) : u32 -> (
+    let output := improved_coda module;
+    match output with
+      | 0 -> module
+      | _ -> output
+  )
+
+// What follows --out, or .work/next/NAME.wasm for a last file NAME.lyr.
+let component_path :=
+  | (first : u32) : u32 -> (
+    let last := first + last_file first 0;
+    let path := output_path last (last + 1);
+    match option (last + 1) with
+      | 0 -> append path (literal ".wasm")
+      | _ -> path
+  )
+
+let last_file :=
+  | (first n : u32) : u32 -> match unit_file (first + n + 1) with
+    | 0 -> n
+    | _ -> last_file first (n + 1)
+
+let spare_world :=
+  | (place world : u32) : u32 -> match optional place with
+    | 0 -> 0
+    | _ when same (optional place) world -> fail "--out names the world."
+    | _                                  -> 0
+
+// A refusal of the filters is about the source. Any other end is their own error.
+let for_world :=
+  | (files : bytes) (unit : bytes) (end : filter_end) : u32 -> match end with
+    | finished output -> output
+    | stopped verdict -> match is_refusal verdict with
+      | true  -> explain files (refused_row verdict)
+      | false -> broken_compiler unit verdict
+
+let broken_compiler :=
+  | (unit : bytes) (verdict : u32) : u32 ->
+    append (literal "The component compiler failed in ") (verdict_line unit verdict)
+      |> fatal 0 0
+
+// A verdict about the world is W, a code and either an offset behind the world of the
+// source or the name of a function. Show it at its place in the file.
+let refused_world :=
+  | (path world offer verdict : u32) : u32 -> (
+    let b      := buffer verdict;
+    let from   := byte_after b 0 64;
+    let code   := read_count (slice verdict 1 (from - 1)) 0 0;
+    let detail := slice verdict from (line_end b from);
+    let at     := match code < 7 with
+      | true  -> read_count detail 0 0 - length offer
+      | false -> name_place (buffer world) detail 0 (length world);
+    let row := cat (literal "\x02N40@") (digits at) (literal " ");
+    fatal path world (cat row (world_reason code offer detail) (lf 0))
+  )
+
+let world_reason :=
+  | (code offer detail : u32) : u32 -> match code with
+    | 1 -> literal (
+      "This is no world that lyr can read\tWrite package NAME:NAME@VERSION; and world NAME { export NAME: func(NAME: TYPE) -> TYPE; }."
+    )
+    | 2 -> literal (
+      "This is no name of WIT\tWrite small letters and digits with - between the words."
+    )
+    | 3 -> literal (
+      "A component of Lyren has no such type yet\tAn export takes bool, u8 to u64, s8 to s64, f32, f64 and string."
+    )
+    | 4 -> literal "This name is taken\tGive each function and each input its own name."
+    | 5 -> literal (
+      "A world needs another version or interface here\tWrite NAME:NAME@0.1.0, or wasi:cli/stdout@0.2.0 for an interface."
+    )
+    | 6 -> literal (
+      "This is more than a component of Lyren can have\tA function takes 16 words at most, and a string has two."
+    )
+    | 7 -> cat
+      (literal "No {pub} function of the source gives ")
+      detail
+      (literal "\tDeclare it in the last file, with types that a world can say.")
+    | 8 -> cat
+      (literal "The source has other types for ")
+      detail
+      (offered_line offer detail)
+    | 9 -> (
+      let start := append (literal "The source needs ") detail;
+      append start (literal "\tImport wasi:cli/stdout@0.2.0, which log writes to.")
+    )
+    | _ -> append (literal "The component compiler cannot give ") detail
+
+// The line of the source's own world for a function, as a hint.
+let offered_line :=
+  | (offer word : u32) : u32 -> (
+    let b    := buffer offer;
+    let at   := name_place b word 0 (length offer);
+    let line := slice offer at (line_end b at);
+    append (literal "\tThe source says ") line
+  )
+
+// Where a name with a colon behind it starts in a world, or its first byte.
+let name_place :=
+  | (b : bytes) (word i whole : u32) : u32 -> match i with
+    | _ when whole < i + length word + 1 -> 0
+    | _ when is_name_at b word i -> i
+    | _ -> name_place b word (i + 1) whole
+
+let is_name_at :=
+  | (b : bytes) (word i : u32) : bool -> match get (b, i + length word) with
+    | 58 -> match equal_bytes b i (buffer word) 0 (length word) with
+      | false -> false
+      | true  -> match i with
+        | 0 -> true
+        | _ -> opens_name (get (b, i - 1))
+    | _  -> false
+
+let equal_bytes :=
+  | (b : bytes) (i : u32) (word : bytes) (k n : u32) : bool -> match k with
+    | _ when k = n -> true
+    | _ when get (b, i + k) = get (word, k) -> equal_bytes b i word (k + 1) n
+    | _ -> false
+
+// A space, a tab, an LF or the % in front of a name that is a word of WIT.
+let opens_name :=
+  | (byte : u32) : bool -> match byte with
+    | 32 -> true
+    | 9  -> true
+    | 10 -> true
+    | 37 -> true
+    | _  -> false

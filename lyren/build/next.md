@@ -188,13 +188,13 @@ record has no literal there yet, so it is N38 at its `comptime`.
 | Exit status | Meaning | Codes |
 | --- | --- | --- |
 | 0 | accepted, and the run or the build completed | |
-| 1 | rejected, or a failure reached the caller of `main` or left a `comptime` expression | N1 to N20, N30, N33, N34, N37 |
+| 1 | rejected, or a failure reached the caller of `main` or left a `comptime` expression | N1 to N20, N30, N33, N34, N37, N40 |
 | 2 | not supported yet by the checker, the evaluator or the generator | N31, N35, N38 |
 | 3 | a limit of the parser, the checker, the evaluator or the generator | N21 to N28, N32, N36, N39 |
 
 N1 to N33 are the [codes of the editor](../lsp/README.md#sources-in-the-full-dialect),
 the evaluator gives [N34 to N37](../interpret/README.md#reports-for-lyr) and
-the generator N38 and N39.
+the generator N38 and N39. N40 is about the world of a [component](#components).
 [transcript.txt](../../tests/next/transcript.txt) records each kind.
 [cli/next.lyr](../cli/next.lyr) joins the filters.
 
@@ -306,3 +306,79 @@ sum, boxes, cells, arenas and `attempt`. It does not compile these yet, see the
 [cli/program.lyr](../cli/program.lyr) joins the filters, and
 [its programs](../generate/program.md) have a page with the memory that they
 take and [how fast they are](../generate/program.md#speed).
+
+## Components
+
+`lyr build --world WIT FILE... [--out PROGRAM]` makes a component of the
+[Component Model](https://component-model.bytecodealliance.org/) that other programs call.
+The world says what it gives to them. With `greet.wit`
+
+```wit
+package demo:greet@0.1.0;
+
+world greeter {
+  export greet: func(name: string) -> string;
+  export add: func(a: u32, b: u32) -> u32;
+}
+```
+
+each export is the `{pub}` function of the last file with this name, `_` for `-`, and with
+the same types:
+
+```lyren
+let env.module := env.demo.greet
+
+let {pub} greet : string -> string :=
+  | name -> "Hello, ${name}!"
+
+let {pub} add : u32 -> u32 -> u32 :=
+  | a b -> a + b
+
+let {pub} notice : string := "A text for people who call notice."
+```
+
+```text
+$ lyr build --world greet.wit greet.lyr --out greet.wasm
+   Built  greet.wasm  1186 bytes through Coda
+$ wasmtime run --invoke 'greet("WIT")' greet.wasm
+"Hello, WIT!"
+```
+
+The world decides what stays. `notice` and its text are not in this file, and with `add` as
+the only export the component has 108 bytes and no memory. No adapter, no other tool and no
+`main` is needed. Without `--out` the file is `.work/next/greet.wasm`.
+
+| Lyren | WIT |
+| --- | --- |
+| `bool`, `u8`, `u16`, `u32`, `u64` | The same names |
+| `i8`, `i16`, `i32`, `i64` | `s8`, `s16`, `s32`, `s64` |
+| `f32`, `f64` | The same names |
+| `string`, and `str` as an input | `string` |
+| `a -> b -> c` and `(a, b) -> c` | `func(NAME: a, NAME: b) -> c` |
+| `()` as the only input, or a constant | `func()` with a result |
+| `()` as the result | No result |
+
+A function that writes with `log` needs `import wasi:cli/stdout@0.2.0;` in the world. The
+limits of now are these:
+
+- Options, results, records, lists and resources cannot cross, and neither can a function
+  that may fail. The world cannot import functions.
+- The inputs of a function take up to 16 words, and a `string` has two.
+- The unit has to be inside the [direct Coda fragment](../coda/README.md), without
+  `comptime`. Only what the world reaches has to be, so N38 names a place that it needs.
+- Each call has 1 MiB for its texts and everything else that it allocates. A call that takes
+  more traps, and the host gets no other answer from this instance.
+
+N40 shows a place in the world. Its hint has the line that would fit:
+
+```text
+$ lyr build --world types.wit api.lyr
+types.wit:4:10  error[N40] The source has other types for add
+  |   export add: func(a: s32, b: u32) -> u32;
+  |          ^
+  = help: The source says add: func(a: u32, b: u32) -> u32;
+```
+
+[This transcript](../../tests/next/world/transcript.txt) records each kind, and
+[cli/world.lyr](../cli/world.lyr) joins the filters. The
+[component compiler](../../coda/component/README.md) has more about worlds.

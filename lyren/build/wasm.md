@@ -28,6 +28,9 @@ without `optimize`, which needs the tasks below.
 let small := profile (name := "small", backend := wasip2 (), optimize := true)
 ~~~
 
+These profiles make commands. A component with functions for other programs comes from
+[`lyr build --world`](next.md#components), which needs the full dialect.
+
 Every other component profile requires two listed `run` tasks that wait for none. For
 example, provide a compatible Preview 1 command adapter file for Preview 2
 and install wasm-tools on the build host, then list these

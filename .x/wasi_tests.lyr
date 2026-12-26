@@ -352,7 +352,8 @@ let component_tests :=
     let tool := "build\t//coda/component:compile_component\t--profile\trelease";
     let _    := command dir (lyr tool);
     let _    := streams_tests dir;
-    library_tests dir
+    let _    := library_tests dir;
+    world_tests dir
   )
 
 let graph_modules := "tests/compiler/coda/graph/modules/"
@@ -374,7 +375,7 @@ let streams_tests :=
     glued dir code "start"
   )
 
-// Compile the module with a world of suite 82 and leave it in LEAF.
+// Compile the module with a world of suite 83 and leave it in LEAF.
 let compiled :=
   | (dir : u32) (world module leaf : bytes) : u32 -> (
     let from   := literal "tests/compiler/coda/component/worlds/";
@@ -421,16 +422,56 @@ let agrees :=
 let library_tests :=
   | (dir : u32) : u32 -> (
     let _ := compiled dir "parts" "shown" "parts.wasm";
-    let _ := invoked dir "peek()"       "42\n";
-    let _ := invoked dir "chosen(0, 5)" "6\n";
-    invoked dir "chosen(1, -5)" "-10\n"
+    let _ := invoked dir "parts.wasm" "peek()"       "42\n";
+    let _ := invoked dir "parts.wasm" "chosen(0, 5)" "6\n";
+    invoked dir "parts.wasm" "chosen(1, -5)" "-10\n"
   )
 
 let invoked :=
-  | (dir : u32) (call answer : bytes) : u32 -> (
+  | (dir : u32) (leaf call answer : bytes) : u32 -> (
     let asks := append (literal "wasmtime\trun\t--invoke\t") (literal call);
-    let text := command dir (append asks (literal "\tparts.wasm"));
+    let text := cat asks (literal "\t") (literal leaf) |> command dir;
     ensure (is text answer) "Wrong answer of a library."
+  )
+
+// The host gives texts to the component of a source and gets others back. The tools find
+// the types of the world in it. A world that does not name the title gets no byte of it.
+let world_tests :=
+  | (dir : u32) : u32 -> (
+    let shelf := world_component dir "shelf";
+    let _     := ensure (contains (buffer shelf) 0 "The shelf") "A text is lost.";
+    let shown := command dir (literal "wasm-tools\tcomponent\twit\tshelf.wasm");
+    let pick  := "export pick: func(first: bool, a: string, b: string) -> string;";
+    let _     := ensure (contains (buffer shown) 0 pick) "It has other types.";
+    let _     := never  (contains (buffer shown) 0 "stdin") "Nobody reads.";
+    let _     := shelf_gives dir "greet(\"\")"               "\"Hello, !\"\n";
+    let _     := shelf_gives dir "greet(\"\xc3\xa9\")"       "\"Hello, \xc3\xa9!\"\n";
+    let _     := shelf_gives dir "length(\"\xc3\xa9\")"      "2\n";
+    let _     := shelf_gives dir "pick(true, \"a\", \"bc\")" "\"a\"\n";
+    let _     := shelf_gives dir "turned(true, 7)"           "12\n";
+    let _     := shelf_gives dir "say(\"yes\")"              "said yes\n()\n";
+    let small := world_component dir "length";
+    let _     := never (contains (buffer small) 0 "The shelf") "A text that stays.";
+    ensure (length small < 600) "The component of one function grew."
+  )
+
+let shelf_gives :=
+  | (dir : u32) (call answer : bytes) : u32 -> invoked dir "shelf.wasm" call answer
+
+// Build a world of suite 84 from the source that has more than each of them needs.
+let world_component :=
+  | (dir : u32) (world : bytes) : u32 -> (
+    let suite := literal "tests/compiler/coda/api/";
+    let text  := cat suite (literal "worlds/") (literal world);
+    let wit   := file (append text (literal ".wit"));
+    let _     := save (join dir (literal "api.wit")) wit;
+    let whole := file (append suite (literal "sources/shelf.lyr"));
+    let _     := save (join dir (literal "api.lyr")) whole;
+    let asks  := lyr "build\t--dialect\tfull\t--world\tapi.wit\tapi.lyr\t--out\t";
+    let leaf  := append (literal world) (literal ".wasm");
+    let _     := append asks leaf |> command dir;
+    let _     := append (literal "wasm-tools\tvalidate\t") leaf |> command dir;
+    file (join dir leaf)
   )
 
 let move_path :=
