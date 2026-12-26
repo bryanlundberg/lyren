@@ -41,6 +41,14 @@ one, as in `f = (| h -> f h)`.
 - A product that counts once and has nothing after it stands alone. So `x + 0` and
   `1 * x` are the record of x itself.
 
+When each of two sums lists fresh variables once in increasing order of
+their records, and one list ends before the other starts, each pair gives
+a distinct product. [Arithmetic](arithmetic.lyr) builds those products in
+one traversal per variable of the first list. Swapping the sums gives
+the same list of products. In every other case multiplication still joins
+like terms by conversion. The [arithmetic tests](tests/arithmetic.lyr)
+compare with a four-term expansion and check two lists of 18 variables.
+
 | Function | Result |
 | --- | --- |
 | `numeral b n` | The numeral n |
