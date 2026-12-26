@@ -109,8 +109,13 @@ needs it. Each of them is `seq_cst`, whatever order the form states.
 | --- | --- |
 | `atomic_load`, `atomic_store` | `atomic.load` and `atomic.store` of the width. A narrow load ends in `_u` |
 | `atomic_rmw` | `atomic.rmw` with the same operation |
-| `atomic_cas` | `atomic.rmw.cmpxchg`. For `i8` and `i16` b loses its upper bits first, since the instruction compares all 32. The second result compares the old word with b again and does not read the memory |
+| `atomic_cas` | `atomic.rmw.cmpxchg` returns the old word. An equality test gives the success flag without reading memory again |
 | `fence` | `atomic.fence` |
+
+For `i8` and `i16`, `cmpxchg` wraps the expected word b to the access width before
+comparing it and returns the old word with zeros above. The separate `i32.eq` compares
+all 32 bits, so the compiler masks b to the same width for that test. For example, if
+the byte is 255 and b is -1, the exchange succeeds and the flag must be 1.
 
 The instruction itself traps for an address that is no multiple of the width, and for a word
 that leaves the memory. Behind the memory of `compile_wasi` lies a page for the exchange with

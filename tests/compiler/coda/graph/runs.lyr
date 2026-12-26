@@ -108,6 +108,7 @@ let answer_line :=
     | ruled     -> bytes_agree dir
     | atomic_ruled -> (
       let _ := words_agree dir;
+      let _ := raw_swaps dir;
       control_swap dir
     )
     | wasi_checked -> compiled_line dir "wasi"    line
@@ -371,18 +372,57 @@ let control_tail :=
     must_answer dir "0 counted 300" "limit\n"
   )
 
-// Let a compare-and-swap of a byte look for all 32 bits of its input.
+// Give each narrow cmpxchg an unmasked expected word. Only -1 matches the low
+// bytes. Each run returns the old word and the four bytes after the instruction.
+let raw_swaps :=
+  | (dir : bytes) : u32 -> (
+    let short := "\x7f\x02\x7f\x7f";
+    let wide  := "\x7e\x02\x7e\x7f";
+    let _     := raw_swap dir short "\x41\x00\xfe\x4a\x00\x00";
+    let _     := must_answer dir "0 cas -1" "return 255 -256\n";
+    let _     := must_answer dir "0 cas -2" "return 255 -1\n";
+    let _     := raw_swap dir short "\x41\x00\xfe\x4b\x01\x00";
+    let _     := must_answer dir "0 cas -1" "return 65535 -65536\n";
+    let _     := must_answer dir "0 cas -2" "return 65535 -1\n";
+    let _     := raw_swap dir wide "\x42\x00\xfe\x4c\x00\x00";
+    let _     := must_answer dir "0 cas -1 -1" "return 255 0 -256\n";
+    let _     := must_answer dir "0 cas -2 -1" "return 255 0 -1\n";
+    let _     := raw_swap dir wide "\x42\x00\xfe\x4d\x01\x00";
+    let _     := must_answer dir "0 cas -1 -1" "return 65535 0 -65536\n";
+    let _     := must_answer dir "0 cas -2 -1" "return 65535 0 -1\n";
+    let _     := raw_swap dir wide "\x42\x00\xfe\x4e\x02\x00";
+    let _     := must_answer dir "0 cas -1 -1" "return -1 0 0\n";
+    must_answer dir "0 cas -2 -1" "return -1 0 -1\n"
+  )
+
+// A module independent of the compiler. Store -1 at address 0, push the address
+// and the argument, then let swap push zero and do the exchange. Load all four bytes.
+let raw_swap :=
+  | (dir types swap : bytes) : u32 -> (
+    let head := "\x00asm\x01\x00\x00\x00\x01\x07\x01\x60\x01";
+    let body := "\x03\x02\x01\x00\x05\x03\x01\x00\x01\x07\x07\x01\x03cas\x00\x00";
+    let code := "\x0a\x1a\x01\x18\x00\x41\x00\x41\x7f\x36\x02\x00\x41\x00\x20\x00";
+    append_bytes swap "\x41\x00\x28\x02\x00\x0b"
+      |> append_bytes code
+      |> append_bytes body
+      |> append_bytes types
+      |> append_bytes head
+      |> save (case_file dir)
+  )
+
+// Leave the byte exchange intact but compare all 32 bits for the success flag.
 let control_swap :=
   | (dir : bytes) : u32 -> (
     let input := module_path dir "atomics";
     let ask   := "0 cas_i8 23 7995640 0";
     let _     := compiled dir input;
     let _     := must_answer dir ask "return 248 1 -185339151 16250613\n";
-    let old   := "masked b 255   next";
-    let unit  := write_edited dir "compile.lyr" old "next" "wrong";
+    let old   := "get_local b value at\n      |> expected    b place terms";
+    let new   := "get_local b value at\n      |> input b place 1";
+    let unit  := write_edited dir "compile.lyr" old new "wrong";
     let wrong := compile_wide dir unit "wrong";
     let _     := run dir wrong input (case_file dir) 0;
-    must_answer dir ask "return 248 0 -185339151 -117967115\n"
+    must_answer dir ask "return 248 0 -185339151 16250613\n"
   )
 
 // The lines of pending.txt say what the other scenarios wait for.
