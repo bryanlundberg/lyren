@@ -64,19 +64,21 @@ let main :=
     let writes      := wasm.has_write b;
     let streams     := reads + writes;
     let has_scratch := nonzero (streams + wasi_start.need_scratch b);
+    let hosted      := streams + imports.count b |> nonzero;
     let imported    := host_type.number b (streams + wasi_start.wasm_imports b);
     let count       := number b (imports.stop b) imported - imported;
     let _           := wasi_start.bind b streams imported count;
     let main_fn     := names.mark b main_name;
     let pages       := cells.load4 b places.memory;
-    let limit       := user_limit pages has_scratch;
+    let limit       := user_limit pages hosted;
     let _         := wasm.set_io b (imported + count) (imported + count + reads)
       limit;
-    emit_module b count reads writes has_scratch imported main_fn pages
+    emit_module b count reads writes has_scratch hosted imported main_fn pages
   )
 
 let emit_module :=
-  | (b : bytes) (count reads writes has_scratch imported main_fn pages : u32) : u32 -> (
+  | (b : bytes) (count reads writes has_scratch hosted imported main_fn pages : u32)
+    : u32 -> (
     let streams     := reads + writes;
     let has_io      := nonzero streams;
     let helpers     := wasi_start.helper_count b;
@@ -96,7 +98,7 @@ let emit_module :=
     let memories  := function_section b count reads writes start_types
       (main_fn - imported) functions;
     let tables    := wasm.checked memories |> table.section b;
-    let globals   := memory_section b pages has_scratch (wasi_start.can_grow b) tables;
+    let globals   := memory_section b pages has_scratch hosted tables;
     let exports   := global_section b globals;
     let filling   := export_section b (imported + count + streams + helpers) exports;
     let codes     := wasm.checked filling |> table.elements b;
@@ -182,10 +184,12 @@ let nonzero :=
     | 0 -> 0
     | _ -> 1
 
+// Only the engine has to find an access behind the memory of a module without a host. With
+// one there can be more memory behind it, as memory_section says.
 let user_limit :=
-  | (pages has_io : u32) : u32 -> match pages with
+  | (pages hosted : u32) : u32 -> match pages with
     | 0 -> 0
-    | _ -> pages * 65536 * has_io
+    | _ -> pages * 65536 * hosted
 
 // Number the module's functions in the order of the text, behind imports.
 let number :=
@@ -295,20 +299,30 @@ let maybe_index :=
     | 0 -> to
     | _ -> binary.number b value (wasm.checked to)
 
-// The page for the exchange with the host comes behind those of the module.
+// The page for the exchange with the host comes behind those of the module. An adapter
+// that makes a component of the command asks for pages of its own behind that, and so do
+// arguments that the page cannot hold.
 let memory_section :=
-  | (b : bytes) (pages has_scratch can_grow to : u32) : u32 -> (
+  | (b : bytes) (pages has_scratch hosted to : u32) : u32 -> (
     let total_pages := match pages with
       | 0 -> 1
       | _ -> with_exchange (pages + has_scratch);
-    let max_pages := match can_grow with
-      | 0 -> total_pages
+    let most := match wasi_start.can_grow b with
+      | 0 -> least 65536 (total_pages + adapter_pages * hosted)
       | _ -> 65536;
     binary.byte b 1 (wasm.checked to)
       |> binary.byte   b 1
       |> binary.number b total_pages
-      |> binary.number b max_pages
+      |> binary.number b most
   )
+
+// The backend for B0 images permits as many, see lyren/compiler/backends/wasm/README.md.
+let adapter_pages := 15
+
+let least :=
+  | (a b : u32) : u32 -> match a with
+    | _ when a < b -> a
+    | _            -> b
 
 let with_exchange :=
   | (pages : u32) : u32 -> match pages < 65537 with

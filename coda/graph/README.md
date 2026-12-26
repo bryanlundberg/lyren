@@ -405,7 +405,8 @@ with an exported `main : () -> ()` to a WASI Preview 1 command module. It
 exports `_start`, `memory` and the module's exports, imports `fd_read` and
 `fd_write` when used, binds the F0 `["start", ...]` [services](imports.md#services-of-the-process),
 and places a private scratch page at `M * 65536` with bounds checks when user
-memory is present. It refuses `unsupported missing main`, `unsupported main
+memory is present. A module with imports lets an adapter add 15 pages for its stack.
+It refuses `unsupported missing main`, `unsupported main
 signature` or `unsupported memory export`, and requires WASI Preview 1 for any
 `"wasm"` [import](imports.md#in-webassembly).
 
