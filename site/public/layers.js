@@ -150,7 +150,7 @@ export function setupLayers(track) {
   }
 
   function pen(amount) {
-    return 'rgb(' + [24 + 8 * amount, 40 + 39 * amount, 63 + 130 * amount]
+    return 'rgb(' + [32 + 67 * amount, 29 + 47 * amount, 38 + 83 * amount]
       .map(value => Math.round(value)).join(',') + ')'
   }
 
@@ -170,7 +170,7 @@ export function setupLayers(track) {
     ctx.clearRect(-420, -420, 840, 840)
     ctx.lineJoin = 'round'
     ctx.lineCap = 'round'
-    const ink = '#18283f', cobalt = '#204fc1'
+    const ink = '#201d26', violet = '#634c79'
 
     // Registration axes pass through the four corner pads.
     ctx.setLineDash([2, 4])
@@ -207,7 +207,7 @@ export function setupLayers(track) {
       ctx.save()
       ctx.transform(c, s * v, -s, c * v, 0, -z * up)
       fill(mask.border, paper)
-      fill(mask.border, cobalt, strength * .09)
+      fill(mask.border, violet, strength * .09)
       stroke(mask.dim, color, .8, .48)
       stroke(mask.fine, color, 1.05, .66 + strength * .25)
       fill(mask.cut, paper)
@@ -241,7 +241,7 @@ export function setupLayers(track) {
         }
         const intensity = strength + weights[i - 1]
         stroke(shape, pen(intensity), .64 + intensity * .2, .37 + intensity * .3)
-        fill(pulses, cobalt, .84)
+        fill(pulses, violet, .84)
       }
     }
   }

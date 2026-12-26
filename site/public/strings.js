@@ -15,7 +15,7 @@ function transform(n,phase,config){let rnd=rng(93874*n);let a=rnd()*tau,b=rnd()*
 export function buildGrid(small){
  const lines=[];
  // Store the 4D points once. The view alone changes during the loop.
- for(let [k,l,col] of [[0,0,'#fff0db'],[0,1,'#4a70ff'],[4,0,'#9ab9f3']]){
+ for(let [k,l,col] of [[0,0,'#fff0db'],[0,1,'#a38ac3'],[4,0,'#e8c58d']]){
   for(let axis of [0,1]){
    let N=small?axis?34:68:axis?67:135,M=small?78:136;
    for(let i=0;i<N;i++){
@@ -40,7 +40,7 @@ function lyra(c,x,y,scale,progress) {
   c.save()
   c.translate(x,y)
   c.scale(scale,scale)
-  c.strokeStyle = '#98afe6'
+  c.strokeStyle = '#c9c5e4'
   c.lineWidth = 1.1
   c.globalAlpha = .6 * progress
   c.beginPath()
@@ -63,13 +63,13 @@ export function createSky(c,width,height,background,gpu,lines) {
   // Rasterize the static stars once on the CPU. Some GPU paths fill the
   // inverse of subpixel arcs, washing out every subsequent frame.
   const paper = background.getContext('2d', {willReadFrequently: true})
-  paper.fillStyle = '#0b101d'
+  paper.fillStyle = '#0c0c11'
   paper.fillRect(0,0,background.width,background.height)
   const ratio = background.width / width
   paper.scale(ratio,ratio)
   for (let i=0;i<min(2600,width*height*.0013);i++) {
     const x = rnd()*width, y = rnd()*height, r = .22 + pow(rnd(),8)*.89
-    paper.fillStyle = rnd()<.3 ? '#a7bffc' : '#f1ede2'
+    paper.fillStyle = rnd()<.3 ? '#e8c58d' : '#f1ede2'
     paper.globalAlpha = (.14+.58*rnd())*(x<width*.37 ? .56 : 1)
     paper.beginPath()
     paper.arc(x,y,r,0,tau)
@@ -80,11 +80,11 @@ export function createSky(c,width,height,background,gpu,lines) {
   const tx = small ? width*.57 - sx*1080 : 0
   const ty = small ? height*.81 - sy*430 : 0
   const curtain = c.createLinearGradient(0,0,0,height)
-  curtain.addColorStop(0,'#0b101d')
-  curtain.addColorStop(.48,'#0b101deb')
-  curtain.addColorStop(.71,'#0b101d00')
-  curtain.addColorStop(.89,'#0b101d00')
-  curtain.addColorStop(1,'#0b101ded')
+  curtain.addColorStop(0,'#0c0c11')
+  curtain.addColorStop(.48,'#0c0c11eb')
+  curtain.addColorStop(.71,'#0c0c1100')
+  curtain.addColorStop(.89,'#0c0c1100')
+  curtain.addColorStop(1,'#0c0c11ed')
 
   return function draw([open,turn,title,launch],phase,dxTilt,dyTilt) {
     c.drawImage(background,0,0,width,height)
