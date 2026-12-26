@@ -8,6 +8,13 @@ request `M` of [`lsp_check`](../elaborate/README.md) followed by the tree image
 from request `I` of `lsp_parse`. Settle the unit with `lsp_settle` first so all
 deferred type, coverage and proof checks have succeeded.
 
+For a unit with `comptime`, the native driver uses the same marks from `M`
+and the [valued tree](../interpret/stages.md) from request `K` of `next_run`.
+The original group keeps its type mark. The appended literal has none.
+[numerals.lyr](numerals.lyr) accepts a checked `u64` group containing a
+number, with or without the `u64` prefix. Other staged values still go
+through the generator when this filter refuses them.
+
 ```bash
 printf I | cat - module.lyr > request && lsp_parse < request > tree
 printf M | cat - tree > request && lsp_check < request > marked

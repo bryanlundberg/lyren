@@ -223,8 +223,10 @@ from checked terms through `next_coda`, `optimize`, and the host target
 Mach-O object linked with the active SDK on Apple silicon) without passing
 through S0 or B0. The report of such a build ends with `through Coda`. If one of
 these filters refuses the unit with a line such as `unsupported type@12` or
-`limit steps@0`, the [S0 generator](../generate/README.md) compiles it, and so it does
-each unit with `comptime`. On Linux [the passes of Coda](../generate/program.md#through-coda)
+`limit steps@0`, the [S0 generator](../generate/README.md) compiles it.
+Both paths take the values of `comptime` from the [same tree](../interpret/stages.md).
+The direct path can read a `u64` literal there. An explicit `--memory` selects the
+generator. On Linux [the passes of Coda](../generate/program.md#through-coda)
 make most of these programs faster as well. What each of the two ways reads is ready by
 then, since
 [its tools](../cli/next.lyr) run beside the checks. A filter that ends in any other way
