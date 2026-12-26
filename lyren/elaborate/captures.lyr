@@ -73,24 +73,56 @@ let order_declared :=
     let other := declaration_name e right;
     match true with
       | _ when left = right -> sorts_alike
-      | _ when name_module b own = name_module b other ->
-        order_bytes b (node_start b own) (node_end b own) (node_start b other)
-          (node_end b other)
+      | _ when name_module b own = name_module b other -> order_names b own other
       | _ when name_module b own = 0   -> sorts_first
       | _ when name_module b other = 0 -> sorts_later
       | _ -> order_paths b (declared_path b e left 0) (declared_path b e right 0)
   )
 
-// A dot sorts before each byte of a name in a path, so the bytes compare as the names do.
+// Even a mark after the first difference can change the order under normalization.
+let order_names :=
+  | (b : bytes) (left right : u32) : capture_order -> (
+    let first := node_start b left;
+    let other := node_start b right;
+    match true with
+      | _ when opposite (ascii_name b first (node_end b left))  -> sorts_undecided
+      | _ when opposite (ascii_name b other (node_end b right)) -> sorts_undecided
+      | _ -> order_bytes b first (node_end b left) other (node_end b right)
+  )
+
+let ascii_name :=
+  | (b : bytes) (i stop : u32) : bool -> match true with
+    | _ when i = stop              -> true
+    | _ when 127 < source_byte b i -> false
+    | _                            -> ascii_name b (i + 1) stop
+
 let order_paths :=
-  | (b : bytes) (left right : u32) : capture_order -> match true with
-    | _ when left = 0  -> sorts_undecided
-    | _ when right = 0 -> sorts_undecided
-    | _ -> order_bytes b left (path_end b left) right (path_end b right)
+  | (b : bytes) (left right : u32) : capture_order -> (
+    let stop := capture_path_end b left;
+    let end  := capture_path_end b right;
+    match true with
+      | _ when stop = 0 -> sorts_undecided
+      | _ when end = 0  -> sorts_undecided
+      | _               -> order_bytes b left stop right end
+  )
+
+// path_end reads a compact stretch. After an attached dot the parser takes the
+// next name across spaces and comments. Require a complete path on both sides.
+let capture_path_end :=
+  | (b : bytes) (from : u32) : u32 -> match from with
+    | 0 -> 0
+    | _ -> (
+      let stop := path_end b from;
+      match true with
+        | _ when stop = from -> 0
+        | _ when source_byte b (stop - 1) = 46 -> capture_path_end b (skip_blank b stop)
+        | _ when skip_blank b stop = stop -> 0
+        | _                               -> stop
+    )
 
 // Where the path of the module that a declaration is in begins, or zero. Its header
 // stands behind the last of its declarations. They have consecutive rows, and those up
-// to index end at stop. A path with other bytes than path_end takes is not read.
+// to index end at stop.
 let declared_path :=
   | (b e : bytes) (index stop : u32) : u32 -> (
     let name  := declaration_name e index;
@@ -101,13 +133,7 @@ let declared_path :=
       | false -> false;
     match again with
       | true  -> declared_path b e next end
-      | false -> (
-        let path := path_behind b (skip_blank b end);
-        let last := path_end b path;
-        match skip_blank b last = last with
-          | true  -> 0
-          | false -> path
-      )
+      | false -> path_behind b (skip_blank b end)
   )
 
 let value_end :=
@@ -123,8 +149,8 @@ let later_place :=
     | true  -> right
     | false -> left
 
-// A name with another byte than those of ASCII would need its normal form first. Two
-// names or paths of the same bytes are not told apart here.
+// A dot sorts before every byte of a path component. Only the names count after
+// matching dots. Equal spellings do not distinguish two different declarations.
 let order_bytes :=
   | (b : bytes) (left stop right end : u32) : capture_order -> match true with
     | _ when left = stop -> match right = end with
@@ -135,10 +161,10 @@ let order_bytes :=
       let own   := source_byte b left;
       let other := source_byte b right;
       match true with
-        | _ when 127 < own   -> sorts_undecided
-        | _ when 127 < other -> sorts_undecided
-        | _ when own = other -> order_bytes b (left + 1) stop (right + 1) end
-        | _                  -> order_numbers own other
+        | _ when opposite (own = other) -> order_numbers own other
+        | _ when own = 46 ->
+          order_bytes b (skip_blank b (left + 1)) stop (skip_blank b (right + 1)) end
+        | _ -> order_bytes b (left + 1) stop (right + 1) end
     )
 
 // The sum of these payloads and those of made, a type or a sum, or zero where the order
