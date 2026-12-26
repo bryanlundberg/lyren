@@ -312,15 +312,13 @@ value. Status 1 means it failed and already dropped what it held.
   marks the literal, since `\xff` in a text is not allowed. `say_bytes` prints
   every octet but a printable ASCII character as `\xHH`, as the evaluator does.
 - **Reading a text.** `str.len`, `str.get`, `str.slice`, `str.bytes` and `str.from_utf8`
-  take a `str`, which is two words like `bytes`: where its bytes start and how many there
-  are. So a length and the octets are words that are there already, and `text_byte`,
-  `text_part` and `text_checked` of [runtime.lyr](runtime.lyr) read the bytes alone. A
-  part takes no room. `string.view` calls `text_span`, which finds the record of the
-  string. The offsets run before the text, and after it if a pipeline gives it.
+  use two words for a `str`, the byte address and length. Slicing needs no allocation.
+  `text_byte`, `text_part` and `text_checked` in [runtime.lyr](runtime.lyr) read the bytes.
+  `string.view` calls `text_span` to find the string record. Offsets run before the text
+  unless a pipeline supplies the text first.
 - **Comparing texts.** An order calls `text_order`, which gives 0, 1 or 2, and an
   equality calls `text_same`, which first compares the words and the lengths. Two `str`
-  take `part_order` and `part_same`. A
-  literal beside a `str` lends its text on either side.
+  take `part_order` and `part_same`. A literal beside a `str` lends its text on either side.
 - **Holes.** A literal with holes makes a new `string` each time it runs,
   each hole's value rendered between its fragments, as chapter 14 asks.
   The values come first, left to right. Then
