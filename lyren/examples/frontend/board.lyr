@@ -1,0 +1,123 @@
+// A board shows all eligible sailings, including the wait at a change.
+let env.std.web.server.(web_raw, web_text, web_number)
+let env.lyren.examples.frontend.state
+let env.lyren.examples.frontend.state.(trip, pier_name)
+let env.lyren.examples.frontend.timetable.(service)
+let env.lyren.examples.frontend.search.(results)
+let env.lyren.examples.frontend.search.(journey, route, nonstop, change)
+let env.lyren.examples.frontend.controls.(link)
+
+let {pub} board :=
+  | (current : trip) (items : [journey]) : u32 -> (
+    let trip (a, b, hour, direct) := current;
+    let origin := pier_name a;
+    let goal := pier_name b;
+    let _ := template """
+      <div class="board">
+        <p class="eyebrow">Weekday departures</p>
+        <h2>{{origin}} <span>to</span> {{goal}}</h2>
+      """;
+    let _ := web_raw "<p>From ";
+    let _ := clock (hour * 60);
+    let _ := match direct with
+      | true  -> web_raw " &#183; Direct only</p>"
+      | false -> web_raw " &#183; Up to one change</p>";
+    let _ := match items with
+      | [] -> empty current
+      | [first, ..rest] -> (
+        let _ := web_raw "<ol aria-label='Journeys by arrival time'>";
+        let _ := card first true;
+        let _ := later rest;
+        web_raw "</ol>"
+      );
+    web_raw "</div>"
+  )
+
+// Keep the route. Try the same departure window before widening it.
+let empty :=
+  | (current : trip) : u32 -> (
+    let trip (a, b, hour, direct) := current;
+    let all := trip (a, b, hour, false);
+    let earlier := trip (a, b, 8, direct);
+    let day := trip (a, b, 8, false);
+    let _ := web_raw "<div class='empty'><h3>No sailings match</h3>";
+    let _ := match true with
+      | _ when available all     -> link all "Include connections"
+      | _ when available earlier -> link earlier "Check from 08:00"
+      | _ when available day     -> link day "All routes from 08:00"
+      | _                        -> link state.home "Reset trip";
+    web_raw "</div>"
+  )
+
+let available :=
+  | (request : trip) : bool -> match results request service with
+    | []        -> false
+    | [_, .._] -> true
+
+let later :=
+  | (items : [journey]) : u32 -> match items with
+    | [] -> 0
+    | [item, ..rest] -> (
+      let _ := card item false;
+      later rest
+    )
+
+let card :=
+  | (journey (dep, arr, via) : journey) (first : bool) : u32 -> (
+    let _ := web_raw "<li>";
+    let _ := match first with
+      | true  -> web_raw "<strong>Earliest arrival</strong>"
+      | false -> 0;
+    let _ := web_raw "<div class='times'>";
+    let _ := clock dep;
+    let _ := web_raw " <span>to</span> ";
+    let _ := clock arr;
+    let _ := web_raw "<small>";
+    let _ := web_number (arr - dep);
+    let _ := web_raw " min</small></div>";
+    let _ := connection via;
+    web_raw "</li>\n"
+  )
+
+let connection :=
+  | (via : route) : u32 -> match via with
+    | nonstop -> web_raw "<p>Direct</p>"
+    | change (pier := pier, land := land, board := depart) -> (
+      let name := pier_name pier;
+      let _ := template """<p>Change at <b>{{name}}</b>""";
+      let _ := web_raw " &#183; ";
+      let _ := web_number (depart - land);
+      let _ := web_raw " min wait</p><p class='transfer'>Land ";
+      let _ := clock land;
+      let _ := web_raw " &#183; Reboard ";
+      let _ := clock depart;
+      web_raw "</p>"
+    )
+
+// On a narrow screen the full board sits below the filters.
+let {pub} preview :=
+  | (items : [journey]) : u32 -> (
+    let _ := web_raw "<p class='preview'>";
+    let _ := match items with
+      | [] -> web_raw "No sailings match"
+      | [journey (dep, arr, _), .._] -> (
+        let _ := web_raw "Earliest arrival &#183; ";
+        let _ := clock dep;
+        let _ := web_raw " to ";
+        clock arr
+      );
+    web_raw "</p>"
+  )
+
+let clock :=
+  | (minute : u32) : u32 -> (
+    let _ := two_digits (minute / 60);
+    let _ := write 58;
+    two_digits (minute % 60)
+  )
+
+let two_digits :=
+  | (n : u32) : u32 -> (
+    let _ := write (48 + n / 10);
+    write (48 + n % 10)
+  )

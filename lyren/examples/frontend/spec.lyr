@@ -1,0 +1,198 @@
+// Run with the rendered page on stdin. Failed checks trap after the diagnostic.
+let env.memory := 15
+
+let env.std.web.server.(web_raw, web_number)
+let env.std.io.input
+let env.std.doc.markup.(lint_markup, markup_message)
+let env.lyren.examples.frontend.state
+let env.lyren.examples.frontend.state.(trip, home, update, key)
+let env.lyren.examples.frontend.timetable.(crossing, service)
+let env.lyren.examples.frontend.search.(results, journey, nonstop, change)
+
+let main :=
+  | () -> (
+    let _ := selections ();
+    let _ := morning ();
+    let _ := transfer_limits ();
+    let _ := ordering ();
+    let _ := rendered (alloc 131072);
+    web_raw "Soundline checks passed.\n"
+  )
+
+let selections :=
+  | () : u32 -> (
+    let _ := check (key home = 14080) "home";
+    let noon := update home (state.start 12);
+    let only := update noon state.toggle;
+    let back := update only state.reverse;
+    let _ := check (key only = 14121) "keep piers when filtering";
+    let _ := check (key back = 41121) "swap keeps hour and mode";
+    let _ := check (key (update back state.reverse) = 14121) "swap twice";
+    let _ := check (key (update only state.toggle) = 14120) "toggle twice";
+    let from := update only (state.leave 4);
+    let to := update only (state.reach 1);
+    let _ := check (key from = 41121) "depart from the destination";
+    let _ := check (key to = 41121) "arrive at the origin";
+    let edit := update only (state.leave 2);
+    let _ := check (key edit = 24121) "change origin";
+    check (key (update edit (state.reach 3)) = 23121) "change destination"
+  )
+
+// 08:20 plus ten minutes rules out the 08:29 boat. Changing beats the
+// 08:15 direct ferry by 25 minutes.
+let morning :=
+  | () : u32 -> (
+    let _ := match results home service with
+      | [] -> fail "no morning journey"
+      | [journey (dep, arr, via), .._] -> (
+        let _ := check (dep = 480) "08:00 departure";
+        let _ := check (arr = 530) "08:50 arrival";
+        match via with
+          | nonstop -> fail "expected a connection"
+          | change (pier := p, land := a, board := b) -> (
+            let _ := check (p = 2) "change at Reed and Bell";
+            let _ := check (a = 500) "08:20 arrival at pier";
+            check (b = 510) "08:30 connection"
+          )
+      );
+    let direct := update home state.toggle;
+    let _ := match results direct service with
+      | [] -> fail "missing express"
+      | [journey (dep, arr, via), ..rest] -> (
+        let _ := check (dep = 495) "08:15 departure";
+        let _ := check (arr = 555) "09:15 arrival";
+        let _ := match via with
+          | nonstop  -> 0
+          | change _ -> fail "direct filter";
+        one_boat rest 960 1020
+      );
+    match results (trip (2, 3, 16, true)) service with
+      | []        -> 0
+      | [_, .._] -> fail "no direct service between these piers"
+  )
+
+let one_boat :=
+  | (found : [journey]) (start finish : u32) : u32 -> match found with
+    | [] -> fail "missing boat"
+    | [journey (dep, arr, via), ..rest] -> (
+      let _ := check (dep = start) "last departure";
+      let _ := check (arr = finish) "last arrival";
+      let _ := match via with
+        | nonstop  -> 0
+        | change _ -> fail "unexpected connection";
+      match rest with
+        | []        -> 0
+        | [_, .._] -> fail "unexpected extra departure"
+    )
+
+// Only the 60 minute wait qualifies. Include a disconnected leg and a
+// departure before the cutoff. A transfer can precede its feeder in the list.
+let transfer_limits :=
+  | () : u32 -> (
+    let sample := [
+      crossing (2, 4, 561, 590),
+      crossing (2, 4, 560, 589),
+      crossing (2, 4, 509, 520),
+      crossing (3, 4, 515, 540),
+      crossing (1, 4, 479, 530),
+      crossing (1, 2, 480, 500),
+    ];
+    match results home sample with
+      | [] -> fail "lost 60 minute transfer"
+      | [journey (_, arr, _), ..rest] -> (
+        let _ := check (arr = 589) "wrong transfer";
+        match rest with
+          | []        -> 0
+          | [_, .._] -> fail "invalid transfer or early boat"
+      )
+  )
+
+let ordering :=
+  | () : u32 -> (
+    let boats := [
+      crossing (1, 4, 480, 550),
+      crossing (1, 4, 490, 550),
+      crossing (1, 4, 500, 540),
+    ];
+    match results home boats with
+      | [] -> fail "no arrivals"
+      | [journey (_, first, _), ..rest] -> (
+        let _ := check (first = 540) "earliest arrival";
+        match rest with
+          | [] -> fail "missing tie"
+          | [journey (dep, _, _), ..last] -> (
+            let _ := check (dep = 490) "prefer shorter trip on a tie";
+            one_boat last 480 550
+          )
+      )
+  )
+
+let rendered :=
+  | (buf : bytes) : u32 -> match input.fill buf with
+    | input.more _ -> fail "page exceeds 128 KiB"
+    | input.all n -> (
+      let page := take buf (alloc n) 0;
+      let (rule, at) := lint_markup page;
+      let _ := match rule with
+        | 0 -> 0
+        | _ -> (
+          let _ := web_raw "At byte ";
+          let _ := web_number at;
+          let _ := web_raw " ";
+          fail (markup_message rule)
+        );
+      let _ := expect page "<article id='f" 72;
+      let _ := expect page "aria-current=\"true\"" 288;
+      let _ := expect page "<script" 0;
+      let _ := expect page "article:target ~ article:last-child" 1;
+      let _ := expect page "<section class='hours'><h3>Depart at or after" 72;
+      let _ := expect page ".hours { display: flex; flex-wrap: wrap }" 1;
+      let _ := expect page ".times {\n  display: flow-root" 1;
+      let _ := expect page "href='#f41080'>Swap piers" 1;
+      let _ := expect page "href='#f14081'>Direct only" 1;
+      let _ := expect page "href='#f14120'>12:00" 2;
+      let _ := expect page "href='#f23120'>Include connections" 1;
+      let _ := expect page "href='#f23080'>All routes from 08:00" 1;
+      let _ := expect page "Reed &amp; Bell <span>to</span> Beacon" 6;
+      let _ := expect page "Land 08:20 &#183; Reboard 08:30" 1;
+      expect page "Land 08:20 &#183; Reboard 08:29" 0
+    )
+
+let take :=
+  | (buf out : bytes) (i : u32) : bytes -> match i = size out with
+    | true  -> out
+    | false -> (
+      let _ := put (out, i, get (buf, i));
+      take buf out (i + 1)
+    )
+
+let expect :=
+  | (page fragment : bytes) (wanted : u32) : u32 ->
+    check (count page fragment 0 0 = wanted) fragment
+
+let count :=
+  | (page fragment : bytes) (i hits : u32) : u32 -> match true with
+    | _ when size page < i + size fragment -> hits
+    | _ when starts page fragment i 0 ->
+      count page fragment (i + size fragment) (hits + 1)
+    | _ -> count page fragment (i + 1) hits
+
+let starts :=
+  | (page fragment : bytes) (at i : u32) : bool -> match true with
+    | _ when i = size fragment -> true
+    | _ when get (page, at + i) = get (fragment, i) ->
+      starts page fragment at (i + 1)
+    | _ -> false
+
+let check :=
+  | (ok : bool) (what : bytes) : u32 -> match ok with
+    | true  -> 0
+    | false -> fail what
+
+let fail :=
+  | (what : bytes) : u32 -> (
+    let _ := web_raw "Failed: ";
+    let _ := web_raw what;
+    let _ := write 10;
+    write 256
+  )
