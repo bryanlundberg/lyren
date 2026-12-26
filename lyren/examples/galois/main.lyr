@@ -1,0 +1,65 @@
+// Read one request and check all results before printing any of the report.
+let env.galois.display.(line, report)
+let env.galois.fields
+let env.galois.group
+let env.galois.input
+let env.galois.poly
+
+let main :=
+  | (_ : ()) : () -> collect (alloc 2048) 0
+
+let collect :=
+  | (data : bytes) (i : u32) : () -> (
+    let c := read 0;
+    match c with
+      | 4294967295           -> run (input.parse (prefix data (alloc i) i))
+      | _ when i = size data -> line "error: input exceeds 2048 bytes"
+      | _ -> (
+        let _ := put (data, i, c);
+        collect data (i + 1)
+      )
+  )
+
+let prefix :=
+  | (data out : bytes) (n : u32) : bytes -> match n with
+    | 0 -> out
+    | _ -> (
+      let _ := put (out, n - 1, get (data, n - 1));
+      prefix data out (n - 1)
+    )
+
+let run :=
+  | (request : input.request) : () -> match request with
+    | input.malformed      -> line "error: malformed request"
+    | input.outside_limits -> line "error: require 2 <= d <= 6 and k <= d"
+    | input.problem (f, seeds, z) -> match group.generate f seeds with
+      | group.overflow      -> limit ()
+      | group.repeated_root -> line "error: f has a repeated root"
+      | group.not_root      -> line "error: image is not a root of f"
+      | group.not_group     -> line "error: images do not form a field group"
+      | group.generated (images, table) -> analyze f z images table
+
+let analyze :=
+  | (f z : bytes) (images : [bytes]) (table : bytes) : () -> (
+    let m := fields.minimal f z;
+    match poly.valid m with
+      | false -> limit ()
+      | true  -> (
+        let masks  := group.subgroups table (group.count images);
+        let spaces := compute f images masks [];
+        match spaces with
+          | []       -> limit ()
+          | [_, .._] -> report f z m images table spaces
+      )
+  )
+
+let compute :=
+  | (f : bytes) (images : [bytes]) (masks : [u32])
+    (done : [(u32, [bytes])]) : [(u32, [bytes])] -> match masks with
+      | [] -> done
+      | [mask, ..rest] -> match fields.fixed f images mask with
+        | []            -> []
+        | [a, ..others] -> compute f images rest [(mask, [a, ..others]), ..done]
+
+let limit :=
+  | (_ : ()) : () -> line "error: rational arithmetic out of range"

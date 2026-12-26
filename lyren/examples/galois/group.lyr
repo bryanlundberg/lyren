@@ -1,0 +1,143 @@
+// A map is determined by the image of x in Q[x]/(f).
+let env.galois.poly
+
+let {pub} result := (
+  | generated ([bytes], bytes)
+  | repeated_root
+  | not_root
+  | not_group
+  | overflow
+)
+
+// The caller supplies a monic irreducible f, degree 2 through 6.
+let {pub} generate :=
+  | (f : bytes) (seeds : [bytes]) : result -> (
+    let common := poly.gcd f (poly.derivative f);
+    match poly.valid common with
+      | false -> overflow
+      | true  -> match poly.length common with
+        | 1 -> validate f seeds [poly.power 1] 1
+        | _ -> repeated_root
+  )
+
+let validate :=
+  | (f : bytes) (seeds images : [bytes]) (n : u32) : result -> match seeds with
+    | [] -> close f images n (alloc (n * n)) 0
+    | [a, ..rest] -> (
+      let value := poly.substitute f f a;
+      match poly.valid value with
+        | false -> overflow
+        | true  -> match poly.length value with
+          | 0 when index images a 0 < n  -> validate f rest images n
+          | 0 when n + 1 < poly.length f ->
+            validate f rest (append images a) (n + 1)
+          | 0 -> not_group
+          | _ -> not_root
+    )
+
+// Restart on growth so that a row always has stride n. At most deg f
+// distinct images exist in a field. Entry (i,j) applies i after j.
+let close :=
+  | (f : bytes) (images : [bytes]) (n : u32) (table : bytes)
+    (k : u32) : result -> match k = n * n with
+      | true  -> check_inverses images table n 0
+      | false -> (
+        let a := at images (k / n);
+        let b := at images (k % n);
+        let c := poly.substitute f b a;
+        match poly.valid c with
+          | false -> overflow
+          | true  -> record f images n table k c
+      )
+
+let record :=
+  | (f : bytes) (images : [bytes]) (n : u32) (table : bytes)
+    (k : u32) (c : bytes) : result -> (
+      let pos := index images c 0;
+      match pos < n with
+        | true  -> (
+          let _ := put (table, k, pos);
+          close f images n table (k + 1)
+        )
+        | false -> match n + 1 < poly.length f with
+          | false -> not_group
+          | true  -> close f (append images c) (n + 1) (alloc ((n + 1) * (n + 1))) 0
+    )
+
+// Composition is associative, and identity is first by construction.
+// In a finite monoid a right inverse in every row suffices.
+let check_inverses :=
+  | (images : [bytes]) (table : bytes) (n i : u32) : result -> match i = n with
+    | true  -> generated (images, table)
+    | false -> match has_identity table (i * n) n with
+      | true  -> check_inverses images table n (i + 1)
+      | false -> not_group
+
+let has_identity :=
+  | (table : bytes) (start left : u32) : bool -> match left with
+    | 0 -> false
+    | _ when get (table, start) = 0 -> true
+    | _                             -> has_identity table (start + 1) (left - 1)
+
+let index :=
+  | (images : [bytes]) (a : bytes) (i : u32) : u32 -> match images with
+    | [] -> i
+    | [b, ..rest] -> match poly.same a b with
+      | true  -> i
+      | false -> index rest a (i + 1)
+
+let append :=
+  | (images : [bytes]) (a : bytes) : [bytes] -> match images with
+    | []          -> [a]
+    | [b, ..rest] -> [b, ..append rest a]
+
+let {pub} at :=
+  | (images : [bytes]) (i : u32) : bytes -> match images with
+    | [] -> alloc 0
+    | [a, ..rest] -> match i with
+      | 0 -> a
+      | _ -> at rest (i - 1)
+
+let {pub} count :=
+  | (items : [bytes]) : u32 -> match items with
+    | []          -> 0
+    | [_, ..rest] -> 1 + count rest
+
+// Enumerate subsets containing identity. In a finite group a nonempty
+// subset closed under products is already a subgroup.
+let {pub} subgroups :=
+  | (table : bytes) (n : u32) : [u32] -> subsets table n 1 (bit n)
+
+let subsets :=
+  | (table : bytes) (n mask limit : u32) : [u32] -> match mask < limit with
+    | false -> []
+    | true  -> (
+      let rest := subsets table n (mask + 2) limit;
+      match closed table n mask (n * n) with
+        | false -> rest
+        | true  -> [mask, ..rest]
+    )
+
+let closed :=
+  | (table : bytes) (n mask left : u32) : bool -> match left with
+    | 0 -> true
+    | _ -> match breaks_closure table n mask (left - 1) with
+      | true  -> false
+      | false -> closed table n mask (left - 1)
+
+let breaks_closure :=
+  | (table : bytes) (n mask k : u32) : bool -> match member mask (k / n) with
+    | false -> false
+    | true  -> match member mask (k % n) with
+      | false -> false
+      | true  -> mask / bit (get (table, k)) % 2 = 0
+
+let {pub} member :=
+  | (mask i : u32) : bool -> mask / bit i % 2 = 1
+
+let bit :=
+  | (i : u32) : u32 -> match i with
+    | 0 -> 1
+    | _ -> 2 * bit (i - 1)
+
+let env.module := env.galois.group

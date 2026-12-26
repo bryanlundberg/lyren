@@ -1,0 +1,236 @@
+// A second entry point. S0 drops main's result, so compare the full transcript.
+let env.galois.display.(line)
+let env.galois.fields
+let env.galois.group
+let env.galois.input
+let env.galois.poly
+let env.galois.q
+
+let main :=
+  | (_ : ()) : () -> (
+    let failures := fractions () + division () + parsing () + rejection ();
+    let examples := cases ();
+    match failures + examples with
+      | 0 -> line "ok"
+      | _ -> line "failed"
+  )
+
+let fractions :=
+  | (_ : ()) : u32 -> (
+    let a     := q.reduced true  6 8;
+    let b     := q.reduced false 1 4;
+    let max   := q.whole 4294967295;
+    let small := q.reduced false 2 4294967295;
+    check "signed addition" (q.same (q.add a b) (q.reduced true 1 2))
+      + check "signed division" (q.same (q.divide a b) (q.negate (q.whole 3)))
+      + check "cross cancellation" (q.same (q.multiply max small) (q.whole 2))
+      + invalid "zero divisor" (q.divide a (q.whole 0))
+      + invalid "bad divisor" (q.divide b q.failed)
+      + invalid "addition overflow" (q.add max (q.whole 1))
+      + invalid "product overflow" (q.multiply max (q.whole 2))
+      + invalid "denominator overflow" (q.multiply small small)
+  )
+
+let invalid :=
+  | (name : bytes) (value : q.fraction) : u32 -> match q.valid value with
+    | false -> 0
+    | true  -> check name false
+
+// (x^3 + 1) / (2x - 2) leaves 2 and quotient (x^2 + x + 1)/2.
+let division :=
+  | (_ : ()) : u32 -> (
+    let a := poly.add (poly.power 3) (poly.power 0);
+    let b := poly.plus_scaled (poly.power 1) (poly.power 0) (q.negate (q.whole 1));
+    let (out, r) := poly.divide a (poly.scale b (q.whole 2));
+    let sum      := poly.add (poly.power 2) (poly.add (poly.power 1) (poly.power 0));
+    let expected := poly.scale sum (q.reduced false 1 2);
+    let (_, bad) := poly.divide a (alloc 0);
+    let square := poly.multiply b b;
+    let common := poly.gcd square (poly.derivative square);
+    check "nonmonic quotient" (poly.same out expected)
+      + check "nonzero remainder" (poly.same r (poly.monomial 0 (q.whole 2)))
+      + invalid "zero polynomial divisor" (q.load bad 0)
+      + check "monic gcd" (poly.same common b)
+      + check "dividend unchanged" (poly.length a = 4)
+  )
+
+let parsing :=
+  | (_ : ()) : u32 ->
+    malformed "empty" ""
+      + malformed "bad denominator" "2 0 -2 0 1/0 0"
+      + malformed "unfinished fraction" "2 0 -2 0 1/ 0"
+      + malformed "joined numbers" "2 0 -2 0 1-1"
+      + malformed "short vector" "2 1 -2 0 0 -1 1"
+      + malformed "extra term" "2 0 -2 0 1 0 9"
+      + malformed "oversized literal" "2 0 -2 0 4294967296 0"
+      + outside "degree limit" "7 0"
+      + outside "too many images" "2 3"
+
+let malformed :=
+  | (name text : bytes) : u32 -> match input.parse text with
+    | input.malformed      -> 0
+    | input.outside_limits -> check name false
+    | input.problem _      -> check name false
+
+let outside :=
+  | (name text : bytes) : u32 -> match input.parse text with
+    | input.outside_limits -> 0
+    | input.malformed      -> check name false
+    | input.problem _      -> check name false
+
+let rejection :=
+  | (_ : ()) : u32 ->
+    rejection_case "repeated root" "2 0 1 -2 0 1" 1
+      + rejection_case "nonroot" "2 1 -2 0 1 1 0 1" 2
+      + rejection_case "noninvertible" "2 1 -1 0 1 0 0 1" 3
+      + rejection_case "large image" "2 1 -2 0 65536 0 0 1" 4
+
+let rejection_case :=
+  | (name text : bytes) (expected : u32) : u32 -> match input.parse text with
+    | input.problem (f, seeds, _) -> (
+      let code := match group.generate f seeds with
+        | group.repeated_root -> 1
+        | group.not_root      -> 2
+        | group.not_group     -> 3
+        | group.overflow      -> 4
+        | group.generated _   -> 0;
+      check name (code = expected)
+    )
+    | input.malformed      -> check name false
+    | input.outside_limits -> check name false
+
+let example := (
+  | quadratic
+  | cyclic
+  | symmetric
+)
+
+let cases :=
+  | (_ : ()) : u32 -> (
+    let two   := "2 2 -2 0 0 -1 0 -1 1/2 1/2";
+    let three := "3 1 1 -3 0 -2 0 1 0 1 0";
+    let six   := "6 2 108 0 0 0 0 0 0 -1/2 0 0 -1/12 0 0 -1 0 0 0 0 0 0 0 0 1/18 0";
+    exercise quadratic two + exercise cyclic three + exercise symmetric six
+  )
+
+let exercise :=
+  | (which : example) (text : bytes) : u32 -> match input.parse text with
+    | input.malformed      -> check text false
+    | input.outside_limits -> check text false
+    | input.problem (f, seeds, z) -> match group.generate f seeds with
+      | group.overflow      -> check text false
+      | group.not_root      -> check text false
+      | group.not_group     -> check text false
+      | group.repeated_root -> check text false
+      | group.generated (images, table) -> match which with
+        | quadratic -> involution f z images
+        | cyclic    -> rotation f z images table
+        | symmetric -> permutations f z images table
+
+// Duplicate generators still give just one involution. For 2z = 1 + x
+// the equation (2z - 1)^2 = 2 gives z^2 - z - 1/4.
+let involution :=
+  | (f z : bytes) (images : [bytes]) : u32 -> (
+    let expected := poly.buffer 3;
+    q.store expected 0 (q.reduced true 1 4);
+    q.store expected 1 (q.negate (q.whole 1));
+    q.store expected 2 (q.whole 1);
+    let zero  := fields.minimal f (alloc 0);
+    let large := fields.minimal f (poly.monomial 1 (q.whole 65536));
+    check "quadratic relation" (poly.same (fields.minimal f z) expected)
+      + check "zero element" (poly.same zero (poly.power 1))
+      + invalid "power overflow" (poly.coefficient large 0)
+      + check "duplicates" (group.count images = 2)
+  )
+
+// x -> x^2 - 2 has square x -> 2 - x - x^2 and cube identity.
+let rotation :=
+  | (f z : bytes) (images : [bytes]) (table : bytes) : u32 ->
+    match group.count images with
+      | 3 -> (
+        let a        := poly.add (poly.power 1) (poly.power 2);
+        let b        := poly.monomial 0 (q.whole 2);
+        let expected := poly.plus_scaled b a (q.negate (q.whole 1));
+        check "primitive element" (poly.same (fields.minimal f z) f)
+          + check "square" (poly.same (group.at images 2) expected)
+          + check "cube" (get (table, 5) = 0)
+      )
+      | _ -> check "cyclic order" false
+
+// x = sqrt(-3) * cubert(2). The rotation and conjugation do not commute.
+let permutations :=
+  | (f z : bytes) (images : [bytes]) (table : bytes) : u32 ->
+    match group.count images with
+      | 6 -> (
+        let m    := fields.minimal f z;
+        let cube := poly.monomial 0 (q.negate (q.whole 2));
+        check "cube root" (poly.same m (poly.add (poly.power 3) cube))
+          + composition images table
+          + lattice f images (group.subgroups table 6)
+      )
+      | _ -> check "symmetric order" false
+
+// A reversed product can simply renumber the newly discovered maps.
+// Check actual images. Rotation after reflection negates the entire
+// rotation image, while reflection after rotation negates only its odd term.
+let composition :=
+  | (images : [bytes]) (table : bytes) : u32 -> (
+    let odd   := poly.monomial 1 (q.reduced false 1 2);
+    let even  := poly.monomial 4 (q.reduced false 1 12);
+    let left  := group.at images (get (table, 8));
+    let right := group.at images (get (table, 13));
+    let other := poly.plus_scaled odd even (q.negate (q.whole 1));
+    check "rotation after reflection" (poly.same left (poly.add odd even))
+      + check "reflection after rotation" (poly.same right other)
+  )
+
+// Identity, three reflections, the rotations and the entire group.
+let lattice :=
+  | (f : bytes) (images : [bytes]) (masks : [u32]) : u32 ->
+    compare f images masks [1, 5, 11, 17, 33, 63] [6, 3, 2, 3, 3, 1]
+
+let compare :=
+  | (f : bytes) (images : [bytes]) (masks expected degrees : [u32]) : u32 ->
+    match expected with
+      | [] -> match masks with
+        | []       -> 0
+        | [_, .._] -> check "extra subgroup" false
+      | [h, ..tail] -> match masks with
+        | [] -> check "missing subgroup" false
+        | [mask, ..rest] -> match degrees with
+          | [] -> check "missing degree" false
+          | [d, ..more] -> (
+            let basis := fields.fixed f images mask;
+            check "subgroup" (h = mask)
+              + check "fixed dimension" (group.count basis = d)
+              + invariant f images mask basis
+              + compare f images rest tail more
+          )
+
+let invariant :=
+  | (f : bytes) (images : [bytes]) (mask : u32) (basis : [bytes]) : u32 ->
+    match basis with
+      | []          -> 0
+      | [a, ..rest] -> fixes f images mask a 0 + invariant f images mask rest
+
+let fixes :=
+  | (f : bytes) (images : [bytes]) (mask : u32) (a : bytes)
+    (i : u32) : u32 -> match images with
+      | [] -> 0
+      | [image, ..rest] -> (
+        let tail := fixes f rest mask a (i + 1);
+        match group.member mask i with
+          | false -> tail
+          | true  -> (
+            let value := poly.substitute f a image;
+            tail + check "fixed vector" (poly.same a value)
+          )
+      )
+
+let check :=
+  | (name : bytes) (ok : bool) : u32 -> match ok with
+    | true  -> 0
+    | false -> (
+      line name;
+      1
+    )

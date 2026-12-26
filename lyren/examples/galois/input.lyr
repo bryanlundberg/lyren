@@ -1,0 +1,107 @@
+// One bounded request. A cursor past the end is a sticky parse failure.
+let env.galois.poly
+let env.galois.q
+
+let {pub} request := (
+  | problem (bytes, [bytes], bytes)
+  | malformed
+  | outside_limits
+)
+
+let {pub} parse :=
+  | (text : bytes) : request -> (
+    let (d, after_d) := natural text (skip text 0);
+    let (k, after_k) := natural text (skip text after_d);
+    match d with
+      | _ when size text < after_k -> malformed
+      | _ when d < 2               -> outside_limits
+      | _ when 6 < d               -> outside_limits
+      | _ when d < k               -> outside_limits
+      | _ -> (
+        let f   := poly.power d;
+        let pos := coefficients text after_k f 0 d;
+        let (images, end) := generators text pos d k;
+        let z    := poly.buffer d;
+        let last := coefficients text end z 0 d;
+        match skip text last = size text with
+          | true  -> problem (f, images, z)
+          | false -> malformed
+      )
+  )
+
+let generators :=
+  | (text : bytes) (pos d k : u32) : ([bytes], u32) -> match k with
+    | 0 -> ([], pos)
+    | _ -> (
+      let a    := poly.buffer d;
+      let next := coefficients text pos a 0 d;
+      let (rest, last) := generators text next d (k - 1);
+      ([a, ..rest], last)
+    )
+
+let coefficients :=
+  | (text : bytes) (pos : u32) (a : bytes) (i d : u32) : u32 -> match i with
+    | _ when i = d           -> pos
+    | _ when size text < pos -> pos
+    | _ -> (
+      let (value, next) := number text (skip text pos);
+      q.store a i value;
+      coefficients text next a (i + 1) d
+    )
+
+let number :=
+  | (text : bytes) (pos : u32) : (q.fraction, u32) -> (
+    let negative := peek text pos = 45;
+    let start    := match negative with
+      | false -> pos
+      | true  -> pos + 1;
+    let (n, next) := natural text start;
+    let (d, last) := match peek text next with
+      | 47 -> natural text (next + 1)
+      | _  -> (1, next);
+    let value := q.reduced negative n d;
+    match d with
+      | 0 -> (q.failed, size text + 1)
+      | _ -> (value, last)
+  )
+
+let natural :=
+  | (text : bytes) (pos : u32) : (u32, u32) -> (
+    let first := peek text pos - 48;
+    match first < 10 with
+      | false -> (0, size text + 1)
+      | true  -> digits text (pos + 1) first
+  )
+
+let digits :=
+  | (text : bytes) (pos n : u32) : (u32, u32) -> (
+    let c     := peek text pos;
+    let digit := c - 48;
+    match c with
+      | _ when pos = size text -> (n, pos)
+      | _ when space c         -> (n, pos)
+      | 47               -> (n, pos)
+      | _ when 9 < digit -> (0, size text + 1)
+      | _ when (4294967295 - digit) / 10 < n -> (0, size text + 1)
+      | _                                    -> digits text (pos + 1) (10 * n + digit)
+  )
+
+let skip :=
+  | (text : bytes) (pos : u32) : u32 -> match space (peek text pos) with
+    | false -> pos
+    | true  -> skip text (pos + 1)
+
+let space :=
+  | (c : u32) : bool -> match c with
+    | 9  -> true
+    | 10 -> true
+    | 13 -> true
+    | 32 -> true
+    | _  -> false
+
+let peek :=
+  | (text : bytes) (pos : u32) : u32 -> match pos < size text with
+    | true  -> get (text, pos)
+    | false -> 256
+
+let env.module := env.galois.input

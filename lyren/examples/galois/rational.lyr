@@ -1,0 +1,125 @@
+// Reduced fractions. A zero denominator propagates a failed operation.
+let {pub} fraction := new (bool, u32, u32)
+
+let {pub} failed : fraction := fraction (false, 1, 0)
+
+let {pub} valid :=
+  | (fraction (_, _, d) : fraction) : bool -> 0 < d
+
+let {pub} zero :=
+  | (fraction (_, n, _) : fraction) : bool -> n = 0
+
+let {pub} same :=
+  | (fraction (s, n, d) : fraction) (fraction (t, m, e) : fraction) : bool ->
+    match d with
+      | 0 -> false
+      | _ when different s t -> false
+      | _ when n = m         -> d = e
+      | _                    -> false
+
+let {pub} negate :=
+  | (fraction (s, n, d) : fraction) : fraction -> match n with
+    | 0 -> whole 0
+    | _ -> match s with
+      | true  -> fraction (false, n, d)
+      | false -> fraction (true,  n, d)
+
+let {pub} whole :=
+  | (n : u32) : fraction -> fraction (false, n, 1)
+
+let {pub} divide :=
+  | (a : fraction) (fraction (s, n, d) : fraction) : fraction -> match n with
+    | 0            -> failed
+    | _ when d = 0 -> failed
+    | _            -> multiply a (fraction (s, d, n))
+
+// Cross-cancel before either multiplication.
+let {pub} multiply :=
+  | (fraction (s, n, d) : fraction) (fraction (t, m, e) : fraction) : fraction ->
+    match d with
+      | 0            -> failed
+      | _ when e = 0 -> failed
+      | _ -> (
+        let g    := gcd n e;
+        let h    := gcd m d;
+        let sign := different s t;
+        product sign (n / g) (m / h) (d / h) (e / g)
+      )
+
+let product :=
+  | (sign : bool) (a b c d : u32) : fraction -> match a with
+    | 0            -> whole 0
+    | _ when b = 0 -> whole 0
+    | _ when 4294967295 / a < b -> failed
+    | _ when 4294967295 / c < d -> failed
+    | _                         -> fraction (sign, a * b, c * d)
+
+let different :=
+  | (s t : bool) : bool -> match s with
+    | false -> t
+    | true  -> match t with
+      | false -> true
+      | true  -> false
+
+let {pub} add :=
+  | (fraction (s, n, d) : fraction) (fraction (t, m, e) : fraction) : fraction ->
+    match d with
+      | 0            -> failed
+      | _ when e = 0 -> failed
+      | _ -> (
+        let g := gcd d e;
+        let a := e / g;
+        let b := d / g;
+        match a with
+          | _ when 4294967295 / a < n -> failed
+          | _ when 4294967295 / b < m -> failed
+          | _ when 4294967295 / a < d -> failed
+          | _                         -> combine s (n * a) t (m * b) (d * a)
+      )
+
+let combine :=
+  | (s : bool) (a : u32) (t : bool) (b d : u32) : fraction ->
+    match different s t with
+      | true  -> match a < b with
+        | true  -> reduced t (b - a) d
+        | false -> reduced s (a - b) d
+      | false -> match 4294967295 - a < b with
+        | true  -> failed
+        | false -> reduced s (a + b) d
+
+let {pub} reduced :=
+  | (sign : bool) (n d : u32) : fraction -> match d with
+    | 0            -> failed
+    | _ when n = 0 -> whole 0
+    | _ -> (
+      let g := gcd n d;
+      fraction (sign, n / g, d / g)
+    )
+
+let gcd :=
+  | (a b : u32) : u32 -> match b with
+    | 0 -> a
+    | _ -> gcd b (a % b)
+
+// An untouched slot reads as canonical zero. Only failed has n > 0 and d = 0.
+let {pub} load :=
+  | (data : bytes) (i : u32) : fraction -> (
+    let at := 12 * i;
+    let n  := get4 (data, at);
+    match n with
+      | 0 -> whole 0
+      | _ -> fraction (get (data, at + 8) = 1, n, get4 (data, at + 4))
+  )
+
+let {pub} store :=
+  | (data : bytes) (i : u32) (fraction (s, n, d) : fraction) : () -> (
+    let at := 12 * i;
+    let _  := put4 (data, at, n);
+    let _  := put4 (data, at + 4, d);
+    let _  := put (data, at + 8, (match s with
+      | true  -> 1
+      | false -> 0));
+    ()
+  )
+
+let env.module := env.galois.q
