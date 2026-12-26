@@ -1,0 +1,226 @@
+// Parse the whole input before execution, including unused branches.
+let env.js.lexer.(advance, spells)
+let env.js.model.(source, cursor, kind, tokens, start, failed, fail, equal)
+let env.js.model.(expression, number, variable, boolean, invert, binary)
+let env.js.model.(statement, declare, assign, print, block, branch, loop, again, leave)
+let env.js.model.(append, decimal, local)
+
+let {pub} program :=
+  | (s : bytes) : [statement] -> (
+    advance s;
+    let items := sequence s 0 0 [];
+    expect s 0;
+    items
+  )
+
+let sequence :=
+  | (s : bytes) (depth loops : u32) (names : [u32]) : [statement] ->
+    match peek s with
+      | 0                 -> []
+      | 125               -> []
+      | _ when depth = 32 -> (fail s "Block limit"; [])
+      | _ -> (
+        let item := next_statement s depth loops;
+        let (name, _) := local item;
+        let next := match name with
+          | 0 -> names
+          | _ -> (unique s names name; [name, ..names]);
+        [item, ..sequence s depth loops next]
+      )
+
+let peek :=
+  | (s : bytes) : u32 -> get4 (s, kind)
+
+let next_statement :=
+  | (s : bytes) (depth loops : u32) : statement -> (
+    let tag := peek s;
+    match tag with
+      | 123 -> block (body s depth loops)
+      | 257 -> update s 59
+      | 258 -> (advance s; binding s tag)
+      | 263 -> (advance s; binding s tag)
+      | 259 -> (
+        advance s;
+        let test := group s;
+        let yes  := body s depth loops;
+        let no   := match peek s with
+          | 260 -> (advance s; body s depth loops)
+          | _   -> [];
+        branch (test, yes, no)
+      )
+      | 261 -> (
+        advance s;
+        let test := group s;
+        loop (test, body s depth (loops + 1), [])
+      )
+      | 262 -> (
+        advance s;
+        expect s 46;
+        match spells s "log" with
+          | true  -> advance s
+          | false -> syntax_error s;
+        let arg := group s;
+        expect s 59;
+        print arg
+      )
+      | 266 when 0 < loops -> (advance s; expect s 59; leave)
+      | 267 when 0 < loops -> (advance s; expect s 59; again)
+      | 268                -> counted s depth loops
+      | _                  -> (syntax_error s; block [])
+  )
+
+let body :=
+  | (s : bytes) (depth loops : u32) : [statement] -> (
+    expect s 123;
+    let items := sequence s (depth + 1) loops [];
+    expect s 125;
+    items
+  )
+
+let binding :=
+  | (s : bytes) (tag : u32) : statement -> (
+    let name := identifier s;
+    expect s 61;
+    let rhs := parse s 1 (get4 (s, tokens));
+    expect s 59;
+    declare (name, tag = 263, rhs)
+  )
+
+// The value of a postfix update is unused in both supported positions.
+let update :=
+  | (s : bytes) (end : u32) : statement -> (
+    let name := identifier s;
+    let rhs  := match peek s with
+      | 276 -> (advance s; binary (alloc 68, 43, variable name, number 1))
+      | 277 -> (advance s; binary (alloc 68, 45, variable name, number 1))
+      | _   -> (expect s 61; parse s 1 (get4 (s, tokens)));
+    expect s end;
+    assign (name, rhs)
+  )
+
+// The initializer owns an enclosing scope. Keep the update separate so
+// continue runs it, break skips it and body declarations cannot shadow it.
+let counted :=
+  | (s : bytes) (depth loops : u32) : statement -> (
+    advance s;
+    expect s 40;
+    expect s 258;
+    let init := binding s 258;
+    let test := parse s 1 (get4 (s, tokens));
+    expect s 59;
+    let change := update s 41;
+    let items  := body s depth (loops + 1);
+    block [init, loop (test, items, [change])]
+  )
+
+let identifier :=
+  | (s : bytes) : u32 -> (
+    let at   := get4 (s, start);
+    let name := at * 256 + (get4 (s, cursor) - at);
+    expect s 257;
+    name
+  )
+
+let group :=
+  | (s : bytes) : expression -> (
+    expect s 40;
+    let value := parse s 1 (get4 (s, tokens));
+    expect s 41;
+    value
+  )
+
+// The token budget bounds both recursive descent and the depth of a
+// left-associated tree. Nested parentheses share their parent's budget.
+let parse :=
+  | (s : bytes) (minimum first : u32) : expression ->
+    extend s minimum first (atom s first)
+
+let extend :=
+  | (s : bytes) (minimum first : u32) (left : expression) : expression -> (
+    let op   := peek s;
+    let rank := precedence op;
+    match rank < minimum with
+      | true  -> left
+      | false -> (
+        advance s;
+        let right := parse s (rank + 1) first;
+        extend s minimum first (binary (alloc 68, op, left, right))
+      )
+  )
+
+let precedence : u32 -> u32 :=
+  | 275 -> 1
+  | 274 -> 2
+  | 270 -> 3
+  | 271 -> 3
+  | 60  -> 4
+  | 62  -> 4
+  | 272 -> 4
+  | 273 -> 4
+  | 43  -> 5
+  | 45  -> 5
+  | 42  -> 6
+  | 37  -> 6
+  | _   -> 0
+
+let atom :=
+  | (s : bytes) (first : u32) : expression -> match peek s with
+    | _ when 95 < get4 (s, tokens) - first -> (
+      fail s "Expression limit";
+      number 0
+    )
+    | 40  -> (
+      advance s;
+      let value := parse s 1 first;
+      expect s 41;
+      value
+    )
+    | 33  -> (advance s; invert (atom s first))
+    | 45  -> (
+      advance s;
+      binary (alloc 68, 45, number 0, atom s first)
+    )
+    | 256 -> (
+      let at := get4 (s, start);
+      let n  := match get (s, at) with
+        | 48 when at + 1 < get4 (s, cursor) -> (syntax_error s; 0)
+        | _                                 -> integer s at 0;
+      advance s;
+      number n
+    )
+    | 257 -> variable (identifier s)
+    | 264 -> (advance      s; boolean 1)
+    | 265 -> (advance      s; boolean 0)
+    | _   -> (syntax_error s; number  0)
+
+let integer :=
+  | (s : bytes) (i n : u32) : u32 -> match i = get4 (s, cursor) with
+    | true  -> n
+    | false -> (
+      let d := get (s, i) - 48;
+      match n with
+        | _ when 214748364 < n -> (fail s "Literal range"; 0)
+        | 214748364 when 7 < d -> (fail s "Literal range"; 0)
+        | _                    -> integer s (i + 1) (n * 10 + d)
+    )
+
+let expect :=
+  | (s : bytes) (tag : u32) : () -> match peek s = tag with
+    | true  -> advance s
+    | false -> syntax_error s
+
+let syntax_error :=
+  | (s : bytes) : () -> match failed s with
+    | true  -> ()
+    | false -> (
+      append s "Syntax error at byte ";
+      decimal s (get4 (s, start) - source);
+      fail s ""
+    )
+
+let unique :=
+  | (s : bytes) (names : [u32]) (name : u32) : () -> match names with
+    | [] -> ()
+    | [other, ..rest] -> match equal s other name with
+      | true  -> fail s "Duplicate declaration"
+      | false -> unique s rest name

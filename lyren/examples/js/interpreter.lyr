@@ -1,0 +1,142 @@
+// A block owns its bindings. Flow codes propagate through nested blocks
+// until the nearest loop consumes a break or continue.
+let env.js.model.(expression, number, variable, boolean, invert, binary)
+let env.js.model.(statement, declare, assign, print, block, branch, loop, again, leave)
+let env.js.model.(fail, failed, fuel, bindings, local)
+let env.js.values
+let env.js.jit
+
+let normal     := 0
+
+let breaking   := 1
+
+let continuing := 2
+
+let {pub} execute :=
+  | (s : bytes) (vms : [bytes]) (items : [statement]) : () -> (
+    let _ := run_block s vms [] items;
+    ()
+  )
+
+let run_block :=
+  | (s : bytes) (vms : [bytes]) (scope : [(u32, bytes)])
+    (items : [statement]) : u32 ->
+    run s vms (reserve s scope items) items
+
+// Shadow outer cells from the beginning of the block, even before the
+// corresponding initializer. Charge allocations independently of steps.
+let reserve :=
+  | (s : bytes) (scope : [(u32, bytes)]) (items : [statement]) : [(u32, bytes)] ->
+    match items with
+      | [] -> scope
+      | [item, ..rest] -> (
+        let (name, fixed) := local item;
+        match name with
+          | 0 -> reserve s scope rest
+          | _ when get4 (s, bindings) = 0 -> (fail s "Binding limit"; scope)
+          | _ -> (
+            let _    := put4 (s, bindings, get4 (s, bindings) - 1);
+            let cell := alloc 7;
+            let _    := put (cell, 1, values.flag fixed);
+            reserve s [(name, cell), ..scope] rest
+          )
+      )
+
+let run :=
+  | (s : bytes) (vms : [bytes]) (scope : [(u32, bytes)])
+    (items : [statement]) : u32 -> match items with
+      | [] -> normal
+      | [item, ..rest] -> match tick s with
+        | false -> normal
+        | true  -> (
+          let flow := step s vms scope item;
+          match flow with
+            | 0 -> run s vms scope rest
+            | _ -> flow
+        )
+
+let tick :=
+  | (s : bytes) : bool -> match get4 (s, fuel) with
+    | _ when failed s -> false
+    | 0               -> (fail s "Step limit"; false)
+    | _               -> (let _ := put4 (s, fuel, get4 (s, fuel) - 1); true)
+
+let step :=
+  | (s : bytes) (vms : [bytes]) (scope : [(u32, bytes)])
+    (item : statement) : u32 -> match item with
+      | declare (name, _, rhs) -> (
+        let cell := values.lookup s scope name;
+        values.store s cell (evaluate s vms scope rhs);
+        normal
+      )
+      | assign (name, rhs)     -> (
+        let cell   := values.lookup s scope name;
+        let result := evaluate s vms scope rhs;
+        match values.ready s cell with
+          | false -> ()
+          | true  -> match get (cell, 1) with
+            | 1 -> fail s "Assignment to const"
+            | _ -> values.store s cell result;
+        normal
+      )
+      | print arg   -> (values.log s (evaluate s vms scope arg); normal)
+      | block items -> run_block s vms scope items
+      | branch (test, yes, no)     -> (
+        let (n, _) := evaluate s vms scope test;
+        match n with
+          | _ when failed s -> normal
+          | 0               -> run_block s vms scope no
+          | _               -> run_block s vms scope yes
+      )
+      | loop (test, items, update) -> repeat s vms scope test items update
+      | leave -> breaking
+      | again -> continuing
+
+// The first test has already paid for the while statement.
+let repeat :=
+  | (s : bytes) (vms : [bytes]) (scope : [(u32, bytes)])
+    (test : expression) (items update : [statement]) : u32 -> (
+    let (n, _) := evaluate s vms scope test;
+    match n with
+      | 0               -> normal
+      | _ when failed s -> normal
+      | _ -> match run_block s vms scope items with
+        | 1 -> normal
+        | _ -> (
+          let _ := run s vms scope update;
+          match tick s with
+            | true  -> repeat s vms scope test items update
+            | false -> normal
+        )
+  )
+
+let evaluate :=
+  | (s : bytes) (vms : [bytes]) (scope : [(u32, bytes)])
+    (tree : expression) : (u32, bool) -> match tree with
+      | number n      -> (n, false)
+      | boolean n     -> (n, true)
+      | variable name -> values.read_cell s (values.lookup s scope name)
+      | invert arg -> (
+        let (n, _) := evaluate s vms scope arg;
+        (values.flag (n = 0), true)
+      )
+      | binary (site, op, left, right) -> (
+        let (hit, n, logical) := jit.attempt s vms scope site tree;
+        match hit with
+          | true  -> (n, logical)
+          | false -> interpret s vms scope op left right
+      )
+
+// Short circuits preserve the selected operand and its type.
+let interpret :=
+  | (s : bytes) (vms : [bytes]) (scope : [(u32, bytes)]) (op : u32)
+    (left right : expression) : (u32, bool) -> (
+    let (n, tag) := evaluate s vms scope left;
+    match op with
+      | _ when failed s -> (0, false)
+      | 274 when n = 0  -> (n, tag)
+      | 275 when 0 < n  -> (n, tag)
+      | 274             -> evaluate s vms scope right
+      | 275             -> evaluate s vms scope right
+      | _               -> values.apply s op (n, tag) (evaluate s vms scope right)
+  )

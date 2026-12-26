@@ -1,0 +1,127 @@
+// One site per binary node. Its cache belongs to this parse alone.
+let {pub} expression := (
+  | number   u32
+  | boolean  u32
+  | variable u32
+  | invert   expression
+  | binary   (bytes, u32, expression, expression)
+)
+
+let {pub} statement := (
+  | declare (u32, bool, expression)
+  | assign  (u32, expression)
+  | print   expression
+  | block   [statement]
+  | branch  (expression, [statement], [statement])
+  | loop    (expression, [statement], [statement])
+  | leave
+  | again
+)
+
+let {pub} local :=
+  | (item : statement) : (u32, bool) -> match item with
+    | declare (name, fixed, _) -> (name, fixed)
+    | assign _                 -> (0, false)
+    | print _  -> (0, false)
+    | block _  -> (0, false)
+    | branch _ -> (0, false)
+    | loop _   -> (0, false)
+    | leave    -> (0, false)
+    | again    -> (0, false)
+
+// One zeroed region per program. Bytes 0..63 are registers. Two sentinels
+// after the source let the scanner distinguish === and !== at the boundary.
+let {pub} cursor   := 0
+
+let {pub} start    := 4
+
+let {pub} kind     := 8
+
+let {pub} tokens   := 12
+
+let {pub} error    := 16
+
+let {pub} fuel     := 20
+
+let {pub} length   := 24
+
+let {pub} enabled  := 28
+
+let {pub} compiled := 32
+
+let {pub} calls    := 36
+
+let {pub} bailouts := 40
+
+let {pub} bindings := 44
+
+let {pub} source   := 64
+
+let {pub} capacity := 8192
+
+let {pub} output   := 8300
+
+let {pub} room     := 4096
+
+let {pub} fresh :=
+  | (mode : u32) : bytes -> (
+    let s := alloc (output + room + 128);
+    let _ := put4 (s, cursor,   source);
+    let _ := put4 (s, fuel,     10000);
+    let _ := put4 (s, bindings, 16000);
+    let _ := put4 (s, enabled,  mode);
+    s
+  )
+
+let {pub} failed :=
+  | (s : bytes) : bool -> 0 < get4 (s, error)
+
+// Leave space after the output budget for the first diagnostic.
+let {pub} fail :=
+  | (s message : bytes) : () -> match failed s with
+    | true  -> ()
+    | false -> (
+      let _ := put4 (s, error, 1);
+      let _ := put4 (s, kind,  0);
+      append s message;
+      character s 10
+    )
+
+let {pub} append :=
+  | (s message : bytes) : () -> letters s message 0
+
+let letters :=
+  | (s message : bytes) (i : u32) : () -> match i = size message with
+    | true  -> ()
+    | false -> (
+      character s (get (message, i));
+      letters s message (i + 1)
+    )
+
+let {pub} decimal :=
+  | (s : bytes) (n : u32) : () -> (
+    match n / 10 with
+      | 0 -> ()
+      | _ -> decimal s (n / 10);
+    character s (48 + n % 10)
+  )
+
+let {pub} character :=
+  | (s : bytes) (c : u32) : () -> (
+    let n := get4 (s, length);
+    let _ := put (s, output + n, c);
+    let _ := put4 (s, length, n + 1);
+    ()
+  )
+
+// Names are (start * 256 + length) in immutable source, never hash keys.
+let {pub} equal :=
+  | (s : bytes) (a b : u32) : bool -> match a % 256 = b % 256 with
+    | false -> false
+    | true  -> matches s (a / 256) s (b / 256) (a % 256)
+
+let {pub} matches :=
+  | (s : bytes) (a : u32) (t : bytes) (b n : u32) : bool -> match n with
+    | 0 -> true
+    | _ when get (s, a) = get (t, b) -> matches s (a + 1) t (b + 1) (n - 1)
+    | _                              -> false

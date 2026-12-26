@@ -1,0 +1,61 @@
+// The command and the differential suite share the parser and execution path.
+let env.js.model.(source, capacity, length, output, compiled, calls, bailouts)
+let env.js.model.(fresh, fail, failed, append, decimal, character)
+let env.js.parser
+let env.js.interpreter
+let env.js.bridge
+
+// 0 interpreter, 1 tiered, 2 tiered with statistics, 3 first module only.
+let {pub} command :=
+  | (mode : u32) : () -> (
+    let s   := fresh mode;
+    let vms := match mode with
+      | 0 -> []
+      | _ -> bridge.pool 8;
+    load s 0;
+    execute s vms;
+    match mode with
+      | 3 -> match get4 (s, compiled) with
+        | 0 -> ()
+        | _ -> bridge.dump (bridge.instance vms 1)
+      | _ -> (
+        match mode with
+          | 2 -> statistics s
+          | _ -> ();
+        emit s 0
+      )
+  )
+
+let load :=
+  | (s : bytes) (i : u32) : () -> (
+    let c := read 0;
+    match c with
+      | 4294967295 -> ()
+      | 0          -> fail s "NUL in input"
+      | _ when i = capacity -> fail s "Input limit"
+      | _                   -> (let _ := put (s, source + i, c); load s (i + 1))
+  )
+
+let {pub} execute :=
+  | (s : bytes) (vms : [bytes]) : () -> (
+    let items := parser.program s;
+    match failed s with
+      | true  -> ()
+      | false -> interpreter.execute s vms items
+  )
+
+let statistics :=
+  | (s : bytes) : () -> (
+    append s "modules=";
+    decimal s (get4 (s, compiled));
+    append s " calls=";
+    decimal s (get4 (s, calls));
+    append s " bailouts=";
+    decimal s (get4 (s, bailouts));
+    character s 10
+  )
+
+let {pub} emit :=
+  | (s : bytes) (i : u32) : () -> match i = get4 (s, length) with
+    | true  -> ()
+    | false -> (let _ := write (get (s, output + i)); emit s (i + 1))

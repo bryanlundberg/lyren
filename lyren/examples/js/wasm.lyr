@@ -1,0 +1,149 @@
+// Compile a whole pure expression. Site bytes hold heat, a one-based VM
+// slot, arity and result kind, then up to 16 names in first-use order.
+let env.js.model.(expression, number, boolean, variable, binary, invert, equal)
+let env.js.bridge
+
+let {pub} compile :=
+  | (s site vm : bytes) (tree : expression) : u32 ->
+    match collect s site tree true with
+      | false -> 0
+      | true  -> (
+        let body   := alloc 4096;
+        let module := alloc 4096;
+        let arity  := get (site, 2);
+        let code   := literal body 0 "\x01\x01\x7e";
+        let end    := lower s site body code tree;
+        let length := byte body end 11;
+        let total  := assemble module arity body length;
+        match bridge.install vm module total with
+          | true  -> 1
+          | false -> 2
+      )
+
+// A comparison is legal at the root only. A Boolean subtree, short
+// circuit or seventeenth input keeps this site on the interpreter.
+let collect :=
+  | (s site : bytes) (tree : expression) (root : bool) : bool -> match tree with
+    | number _    -> true
+    | boolean _   -> false
+    | invert _    -> false
+    | variable id -> (
+      let n     := get (site, 2);
+      let index := parameter s site id 0;
+      match index with
+        | 16               -> false
+        | _ when index < n -> true
+        | _ -> (
+          let _ := put4 (site, 4 + 4 * n, id);
+          let _ := put (site, 2, n + 1);
+          true
+        )
+    )
+    | binary (_, op, a, b) -> match opcode op with
+      | 0 -> false
+      | _ when opcode op < 80 -> match root with
+        | false -> false
+        | true  -> (let _ := put (site, 3, 1); operands s site a b)
+      | _                     -> operands s site a b
+
+let parameter :=
+  | (s site : bytes) (id i : u32) : u32 -> match i with
+    | _ when i = get (site, 2) -> i
+    | _ when equal s (get4 (site, 4 + 4 * i)) id -> i
+    | _                                          -> parameter s site id (i + 1)
+
+// i32 relations and rem_s, then i64 arithmetic for checked results.
+let opcode : u32 -> u32 :=
+  | 270 -> 70
+  | 271 -> 71
+  | 60  -> 72
+  | 62  -> 74
+  | 272 -> 76
+  | 273 -> 78
+  | 37  -> 111
+  | 43  -> 124
+  | 45  -> 125
+  | 42  -> 126
+  | _   -> 0
+
+let operands :=
+  | (s site : bytes) (a b : expression) : bool ->
+    match collect s site a false with
+      | false -> false
+      | true  -> collect s site b false
+
+// Even 96 unary minuses need fewer than 96 * 32 bytes. The parser bounds
+// each expression, leaving room for local declarations and section lengths.
+let lower :=
+  | (s site buf : bytes) (at : u32) (tree : expression) : u32 -> match tree with
+    | number n    -> positive buf (byte buf at 65) n
+    | variable id -> byte buf (byte buf at 32) (parameter s site id 0)
+    | binary (_, op, a, b) -> (
+      let instruction := opcode op;
+      let left        := lower s site buf at a;
+      match instruction < 124 with
+        | true  -> byte buf (lower s site buf left b) instruction
+        | false -> (
+          let right  := lower s site buf (byte buf left 172) b;
+          let result := byte buf (byte buf right 172) instruction;
+          narrow buf result (get (site, 2))
+        )
+    )
+    | boolean _ -> byte buf at 0
+    | invert _  -> byte buf at 0
+
+// local.tee saves the i64. Compare it with its sign-extended low word.
+// Any lost bits trap before a later operation can mask the overflow.
+let narrow :=
+  | (buf : bytes) (at temp : u32) : u32 -> (
+    let saved    := byte buf (byte buf at 34) temp;
+    let extended := literal buf saved "\xa7\xac\x20";
+    let full     := byte buf extended temp;
+    let next     := literal buf full "\x52\x04\x40\x00\x0b\x20";
+    byte buf (byte buf next temp) 167
+  )
+
+// Type, function, export "run" and code. All fixed sizes and indices
+// fit in one byte. The body and code section can need two.
+let assemble :=
+  | (buf : bytes) (n : u32) (body : bytes) (length : u32) : u32 -> (
+    let magic     := literal buf 0 "\x00asm\x01\x00\x00\x00\x01";
+    let types     := literal buf (byte buf magic (5 + n)) "\x01\x60";
+    let params    := repeat buf (byte buf types n) n;
+    let functions := literal buf params    "\x01\x7f\x03\x02\x01\x00";
+    let code      := literal buf functions "\x07\x07\x01\x03run\x00\x00\x0a";
+    let width     := match length < 128 with
+      | true  -> 1
+      | false -> 2;
+    let count := unsigned buf code (1 + width + length);
+    let start := unsigned buf (byte buf count 1) length;
+    copy buf start body 0 length
+  )
+
+let repeat :=
+  | (buf : bytes) (at n : u32) : u32 -> match n with
+    | 0 -> at
+    | _ -> repeat buf (byte buf at 127) (n - 1)
+
+// Nonnegative i32.const needs an extra zero group if bit 6 is set.
+let positive :=
+  | (buf : bytes) (at n : u32) : u32 -> match n < 64 with
+    | true  -> byte buf at n
+    | false -> positive buf (byte buf at (128 + n % 128)) (n / 128)
+
+let unsigned :=
+  | (buf : bytes) (at n : u32) : u32 -> match n < 128 with
+    | true  -> byte buf at n
+    | false -> unsigned buf (byte buf at (128 + n % 128)) (n / 128)
+
+let literal :=
+  | (buf : bytes) (at : u32) (data : bytes) : u32 ->
+    copy buf at data 0 (size data)
+
+let copy :=
+  | (buf : bytes) (at : u32) (data : bytes) (i n : u32) : u32 -> match i = n with
+    | true  -> at
+    | false -> copy buf (byte buf at (get (data, i))) data (i + 1) n
+
+let byte :=
+  | (buf : bytes) (at value : u32) : u32 -> (let _ := put (buf, at, value); at + 1)

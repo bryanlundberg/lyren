@@ -1,0 +1,83 @@
+// Open this adapter together with the reference decoder and entry runner.
+// Only generated, import-free modules with one function enter this path.
+let env.tests.compiler.wasm.engine.calls
+let env.tests.compiler.wasm.engine.layout
+let env.tests.compiler.wasm.engine.leb
+let env.tests.compiler.wasm.engine.memory
+let env.tests.compiler.wasm.engine.memory.(inside, outside)
+let env.tests.compiler.wasm.engine.run
+let env.tests.compiler.wasm.engine.section
+let env.tests.compiler.wasm.engine.stack
+let env.tests.compiler.wasm.engine.state
+let env.tests.compiler.wasm.engine.state.(half_at, word_at, set_half, set_word)
+let env.tests.compiler.wasm.engine.state.(invalid, stop, stopped, negate)
+
+let {pub} pool :=
+  | (n : u32) : [bytes] -> match n with
+    | 0 -> []
+    | _ -> [alloc layout.state_size, ..pool (n - 1)]
+
+let {pub} instance :=
+  | (vms : [bytes]) (slot : u32) : bytes -> match vms with
+    | [] -> alloc 0
+    | [vm, ..rest] -> match slot with
+      | 1 -> vm
+      | _ -> instance rest (slot - 1)
+
+// A test suite can reuse the pool for another program. Clear all registers.
+// Decoding rewrites the type and function records of this single export.
+let {pub} install :=
+  | (vm module : bytes) (length : u32) : bool -> (
+    clear vm 0;
+    copy vm module 0 length;
+    let end := layout.module_at + length;
+    let _   := set_word vm layout.module_end end;
+    let _   := set_word vm layout.function_base (end + (4 - end % 4));
+    let _   := decode vm;
+    match stopped vm with
+      | true  -> false
+      | false -> word_at vm layout.entry = 1
+  )
+
+let clear :=
+  | (vm : bytes) (i : u32) : () -> match i with
+    | 128 -> ()
+    | _   -> (let _ := put4 (vm, i, 0); clear vm (i + 4))
+
+let copy :=
+  | (vm module : bytes) (i length : u32) : () -> match i = length with
+    | true  -> ()
+    | false -> (
+      let _ := put (vm, layout.module_at + i, get (module, i));
+      copy vm module (i + 1) length
+    )
+
+// A successful return unwinds the frame and control stacks. Drop the old
+// result before passing new arguments. A trapped instance is retired.
+let {pub} begin :=
+  | (vm : bytes) : () -> (
+    let _ := put (vm, layout.stop, 0);
+    let _ := set_half vm layout.values 0;
+    ()
+  )
+
+let {pub} argument :=
+  | (vm : bytes) (n : u32) : () -> (let _ := stack.push32 vm n; ())
+
+let {pub} invoke :=
+  | (vm : bytes) : (u32, u32) -> (
+    let _ := run_entry vm;
+    match get (vm, layout.stop) with
+      | 72 when half_at vm layout.values = 1 ->
+        (1, word_at vm (stack.value_at 0 + 1))
+      | 84 -> (0, 0)
+      | _  -> (2, 0)
+  )
+
+let {pub} dump :=
+  | (vm : bytes) : () -> emit vm layout.module_at (word_at vm layout.module_end)
+
+let emit :=
+  | (vm : bytes) (i end : u32) : () -> match i = end with
+    | true  -> ()
+    | false -> (let _ := write (get (vm, i)); emit vm (i + 1) end)

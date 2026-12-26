@@ -1,0 +1,121 @@
+// Values are pairs of an i32 bit pattern and a Boolean type flag.
+// A cell holds initialization, const, type and four bytes of payload.
+let env.js.model.(equal, fail, failed, room, length, append, character, decimal)
+
+let {pub} lookup :=
+  | (s : bytes) (scope : [(u32, bytes)]) (name : u32) : bytes -> match scope with
+    | [] -> alloc 0
+    | [(key, cell), ..rest] -> match equal s key name with
+      | true  -> cell
+      | false -> lookup s rest name
+
+let {pub} read_cell :=
+  | (s cell : bytes) : (u32, bool) -> match ready s cell with
+    | false -> (0, false)
+    | true  -> (get4 (cell, 3), get (cell, 2) = 1)
+
+let {pub} ready :=
+  | (s cell : bytes) : bool -> match size cell with
+    | 0 -> (fail s "Unknown name"; false)
+    | _ when get (cell, 0) = 0 -> (fail s "Uninitialized name"; false)
+    | _                        -> true
+
+let {pub} store :=
+  | (s cell : bytes) ((n, logical) : (u32, bool)) : () ->
+    match failed s with
+      | true  -> ()
+      | false -> (
+        let _ := put (cell, 0, 1);
+        let _ := put (cell, 2, flag logical);
+        let _ := put4 (cell, 3, n);
+        ()
+      )
+
+let {pub} flag :=
+  | (b : bool) : u32 -> match b with
+    | true  -> 1
+    | false -> 0
+
+let {pub} log :=
+  | (s : bytes) ((n, logical) : (u32, bool)) : () -> match true with
+    | _ when failed s -> ()
+    | _ when room < get4 (s, length) + 12 -> fail s "Output limit"
+    | _ -> (
+      match logical with
+        | true  -> match n with
+          | 0 -> append s "false"
+          | _ -> append s "true"
+        | false -> (
+          match negative n with
+            | true  -> character s 45
+            | false -> ();
+          decimal s (magnitude n)
+        );
+      character s 10
+    )
+
+// Booleans convert to 0 or 1 except for strict equality. Unsigned order
+// after flipping the sign bit is signed order before the flip.
+let {pub} apply :=
+  | (s : bytes) (op : u32) ((a, ta) : (u32, bool))
+    ((b, tb) : (u32, bool)) : (u32, bool) -> (
+    let x := a + 2147483648;
+    let y := b + 2147483648;
+    match op with
+      | 270 -> (strict a b ta tb, true)
+      | 271 -> (1 - strict a b ta tb, true)
+      | 60  -> (flag (x < y), true)
+      | 62  -> (flag (y < x), true)
+      | 272 -> (1 - flag (y < x), true)
+      | 273 -> (1 - flag (x < y), true)
+      | 43  -> (checked s a b (a + b) 0, false)
+      | 45  -> (checked s a b (a - b) 1, false)
+      | 42  -> (multiply  s a b, false)
+      | 37  -> (remainder s a b, false)
+      | _   -> (fail s "Invalid operation"; (0, false))
+  )
+
+let strict :=
+  | (a b : u32) (ta tb : bool) : u32 -> match flag ta = flag tb with
+    | true  -> flag (a = b)
+    | false -> 0
+
+// Addition can overflow only with equal signs, subtraction with opposite
+// signs. In either case the result must keep the left sign.
+let checked :=
+  | (s : bytes) (a b n difference : u32) : u32 -> (
+    let left := flag (negative a);
+    match (left + flag (negative b)) % 2 = difference with
+      | false -> n
+      | true  -> match left = flag (negative n) with
+        | true  -> n
+        | false -> (fail s "Integer range"; 0)
+  )
+
+let multiply :=
+  | (s : bytes) (a b : u32) : u32 -> (
+    let sign := (flag (negative a) + flag (negative b)) % 2;
+    match a with
+      | 0 -> 0
+      | _ when (2147483647 + sign) / magnitude a < magnitude b ->
+        (fail s "Integer range"; 0)
+      | _                                                      -> a * b
+  )
+
+let remainder :=
+  | (s : bytes) (a b : u32) : u32 -> match b with
+    | 0 -> (fail s "Zero divisor"; 0)
+    | _ -> (
+      let rest := magnitude a % magnitude b;
+      match negative a with
+        | true  -> 0 - rest
+        | false -> rest
+    )
+
+let negative :=
+  | (n : u32) : bool -> 2147483647 < n
+
+let magnitude :=
+  | (n : u32) : u32 -> match negative n with
+    | true  -> 0 - n
+    | false -> n

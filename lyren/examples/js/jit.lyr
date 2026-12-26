@@ -1,0 +1,76 @@
+// Heat belongs to a syntactic site. Slot 0 is cold and 255 is retired.
+// Eligibility is checked once. Interpreted parents may still have hot children.
+let env.js.model.(expression, enabled, compiled, calls, bailouts, fail)
+let env.js.values
+let env.js.wasm
+let env.js.bridge
+
+let {pub} attempt :=
+  | (s : bytes) (vms : [bytes]) (scope : [(u32, bytes)])
+    (site : bytes) (tree : expression) : (bool, u32, bool) -> (
+    let slot := select s vms site tree;
+    match slot with
+      | 0 -> (false, 0, false)
+      | _ -> (
+        let vm := bridge.instance vms slot;
+        bridge.begin vm;
+        match arguments s scope site vm 0 with
+          | false -> retire s site
+          | true  -> (
+            let (status, n) := bridge.invoke vm;
+            match status with
+              | 0 -> retire s site
+              | 1 -> (
+                let _ := put4 (s, calls, get4 (s, calls) + 1);
+                (true, n, get (site, 3) = 1)
+              )
+              | _ -> (fail s "Wasm execution failed"; (true, 0, false))
+          )
+      )
+  )
+
+let select :=
+  | (s : bytes) (vms : [bytes]) (site : bytes) (tree : expression) : u32 ->
+    match get (site, 1) with
+      | 255 -> 0
+      | 0 when get4 (s, enabled)  = 0 -> 0
+      | 0 when get4 (s, compiled) = 8 -> 0
+      | 0 when get (site, 0) < 3      -> (let _ := put (site, 0, get (site, 0) + 1); 0)
+      | 0 -> (
+        let slot := get4 (s, compiled) + 1;
+        let vm   := bridge.instance vms slot;
+        match wasm.compile s site vm tree with
+          | 0 -> (let _ := put (site, 1, 255); 0)
+          | 1 -> (
+            let _ := put4 (s, compiled, slot);
+            put (site, 1, slot)
+          )
+          | _ -> (fail s "Wasm decode failed"; 0)
+      )
+      | _ -> get (site, 1)
+
+// Resolve fresh cells on each entry. A new iteration can shadow a name,
+// change its type, or leave it in the temporal dead zone.
+let arguments :=
+  | (s : bytes) (scope : [(u32, bytes)]) (site vm : bytes) (i : u32) : bool ->
+    match i = get (site, 2) with
+      | true  -> true
+      | false -> (
+        let cell := values.lookup s scope (get4 (site, 4 + i * 4));
+        match size cell with
+          | 0 -> false
+          | _ when get (cell, 0) = 0 -> false
+          | _ when get (cell, 2) = 1 -> false
+          | _ -> (
+            bridge.argument vm (get4 (cell, 3));
+            arguments s scope site vm (i + 1)
+          )
+      )
+
+// Re-evaluate the pure tree to recover the exact error or Boolean semantics.
+let retire :=
+  | (s site : bytes) : (bool, u32, bool) -> (
+    let _ := put (site, 1, 255);
+    let _ := put4 (s, bailouts, get4 (s, bailouts) + 1);
+    (false, 0, false)
+  )
