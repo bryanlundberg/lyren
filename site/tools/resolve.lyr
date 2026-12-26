@@ -28,13 +28,6 @@ let list_rows :=
         | _                      -> arg (span s i end, list_rows s (end + 1))
     )
 
-let includes :=
-  | (names : argv) (name : bytes) : bool -> match names with
-    | no_args -> false
-    | arg (first, more) -> match same first name with
-      | true  -> true
-      | false -> includes more name
-
 let given :=
   | (roots : members) (files names : argv) (opened : bool) : argv ->
     match files with
@@ -51,6 +44,13 @@ let given :=
           given roots more (arg (name, names)) opened
         )
 
+let includes :=
+  | (names : argv) (name : bytes) : bool -> match names with
+    | no_args -> false
+    | arg (first, more) -> match same first name with
+      | true  -> true
+      | false -> includes more name
+
 // Keep the module and its original bytes together. Each source is read once.
 // Dependencies go on the reversed list as soon as their own imports are done.
 let sources := (
@@ -58,34 +58,18 @@ let sources := (
   | unit_source (bytes, bytes, bytes, bytes, sources)
 )
 
-let imports_at :=
-  | (s : bytes) (i end : u32) : u32 -> (
-    let at := match starts s i "let {" with
-      | true  -> find_byte s (i + 5) end 125 + 2
-      | false -> i + 4;
-    match starts s at "env." with
-      | true  -> at + 4
-      | false -> 0
-  )
-
-let import_end :=
-  | (s : bytes) (i end : u32) : u32 -> match i with
-    | _ when i = end -> i
-    | _ -> match get (s, i) with
-      | 46 when starts s i ".(" -> i
-      | 46 -> import_end s (i + 1) end
-      | 95 -> import_end s (i + 1) end
-      | _ when get (s, i) - 97 < 26 -> import_end s (i + 1) end
-      | _ when get (s, i) - 48 < 10 -> import_end s (i + 1) end
-      | _                           -> i
-
-let imported :=
-  | (s owner : bytes) (at end : u32) : bytes -> (
-    let stop := import_end s at end;
-    match keyword s at "package" with
-      | true  -> append_bytes owner (span s (at + 7) stop)
-      | false -> span s at stop
-  )
+let dependency :=
+  | (roots : members) (buf name : bytes) (known : argv) (done : sources)
+    : (argv, sources) -> match includes known name with
+      | true  -> (known, done)
+      | false -> (
+        let path := source_path roots name;
+        let (owner, _) := locate roots path;
+        let s    := read_source buf path;
+        let seen := arg (name, known);
+        let (all, before, _) := follow roots buf s owner 0 seen done;
+        (all, unit_source (path, owner, name, s, before))
+      )
 
 let follow :=
   | (roots : members) (buf s owner : bytes) (i : u32) (known : argv)
@@ -110,18 +94,34 @@ let follow :=
           | _                        -> follow roots buf s owner (end + 1) known done
       )
 
-let dependency :=
-  | (roots : members) (buf name : bytes) (known : argv) (done : sources)
-    : (argv, sources) -> match includes known name with
-      | true  -> (known, done)
-      | false -> (
-        let path := source_path roots name;
-        let (owner, _) := locate roots path;
-        let s    := read_source buf path;
-        let seen := arg (name, known);
-        let (all, before, _) := follow roots buf s owner 0 seen done;
-        (all, unit_source (path, owner, name, s, before))
-      )
+let imports_at :=
+  | (s : bytes) (i end : u32) : u32 -> (
+    let at := match starts s i "let {" with
+      | true  -> find_byte s (i + 5) end 125 + 2
+      | false -> i + 4;
+    match starts s at "env." with
+      | true  -> at + 4
+      | false -> 0
+  )
+
+let imported :=
+  | (s owner : bytes) (at end : u32) : bytes -> (
+    let stop := import_end s at end;
+    match keyword s at "package" with
+      | true  -> append_bytes owner (span s (at + 7) stop)
+      | false -> span s at stop
+  )
+
+let import_end :=
+  | (s : bytes) (i end : u32) : u32 -> match i with
+    | _ when i = end -> i
+    | _ -> match get (s, i) with
+      | 46 when starts s i ".(" -> i
+      | 46 -> import_end s (i + 1) end
+      | 95 -> import_end s (i + 1) end
+      | _ when get (s, i) - 97 < 26 -> import_end s (i + 1) end
+      | _ when get (s, i) - 48 < 10 -> import_end s (i + 1) end
+      | _                           -> i
 
 // Everything after -- forms one open module. Visit all its imports before
 // emitting any of its files. Without -- the last file selects the dialect

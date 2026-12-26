@@ -21,6 +21,19 @@ let event := (
   | cancel
 )
 
+let {pub} dirty :=
+  | (state : u32) (source input : bool) : bool -> match custom (decode_phase state) with
+    | false -> false
+    | true -> match source with
+      | true -> true
+      | false -> input
+
+let custom : phase -> bool :=
+  | editing -> true
+  | executing edited -> edited
+  | reading -> false
+  | opening _ -> false
+
 let decode_phase :=
   | (b : u32) : phase -> match b with
     | 86 -> reading
@@ -30,6 +43,31 @@ let decode_phase :=
     | 82 -> executing false
     | 84 -> executing true
     | _ -> (let _ := write 256; reading)
+
+let {pub} transition :=
+  | (state action : u32) (source input : bool) : u32 -> (
+    let current := decode_phase state;
+    match decode_event action with
+      | edit -> toggle current (dirty state source input)
+      | discard -> editing_only current " restore hide" reading
+      | changed -> editing_only current " hide" editing
+      | play -> match custom current with
+        | true -> reply current " share"
+        | false -> reply current " example"
+      | start -> begin current
+      | loaded -> ready current
+      | failure reason -> complete current " button:retry error:failed:" reason
+      | cancel -> stop current
+  )
+
+// The response starts with the next phase. Each following field names a
+// browser operation with optional label keys. Labels come from the server's
+// localized controls. Neither input nor worker text is an operation.
+let reply :=
+  | (next : phase) (effects : bytes) : u32 -> (
+    let _ := text (encode_phase next);
+    text effects
+  )
 
 let encode_phase : phase -> bytes :=
   | reading -> "V"
@@ -54,48 +92,6 @@ let decode_event :=
     | 119 -> failure "stopped"    // w
     | 99 -> cancel                // c
     | _ -> (let _ := write 256; cancel)
-
-let custom : phase -> bool :=
-  | editing -> true
-  | executing edited -> edited
-  | reading -> false
-  | opening _ -> false
-
-let {pub} dirty :=
-  | (state : u32) (source input : bool) : bool -> match custom (decode_phase state) with
-    | false -> false
-    | true -> match source with
-      | true -> true
-      | false -> input
-
-let idle : bool -> phase :=
-  | true -> editing
-  | false -> reading
-
-// The response starts with the next phase. Each following field names a
-// browser operation with optional label keys. Labels come from the server's
-// localized controls. Neither input nor worker text is an operation.
-let reply :=
-  | (next : phase) (effects : bytes) : u32 -> (
-    let _ := text (encode_phase next);
-    text effects
-  )
-
-let {pub} transition :=
-  | (state action : u32) (source input : bool) : u32 -> (
-    let current := decode_phase state;
-    match decode_event action with
-      | edit -> toggle current (dirty state source input)
-      | discard -> editing_only current " restore hide" reading
-      | changed -> editing_only current " hide" editing
-      | play -> match custom current with
-        | true -> reply current " share"
-        | false -> reply current " example"
-      | start -> begin current
-      | loaded -> ready current
-      | failure reason -> complete current " button:retry error:failed:" reason
-      | cancel -> stop current
-  )
 
 // Report only the first diagnostic. A successful empty output uses the
 // localized placeholder even when the worker returned the empty string.
@@ -168,6 +164,10 @@ let complete :=
       | false -> reply reading " unlock error:edit:message"
       | true -> finished reading effects value
     | executing edited -> finished (idle edited) effects value
+
+let idle : bool -> phase :=
+  | true -> editing
+  | false -> reading
 
 let finished :=
   | (next : phase) (effects value : bytes) : u32 -> (

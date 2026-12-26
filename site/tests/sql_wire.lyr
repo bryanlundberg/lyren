@@ -13,6 +13,40 @@ let {pub} response := (
   | rejected
 )
 
+let {pub} accepted :=
+  | (label : bytes) (result : response) : bytes -> match result with
+    | reply data -> data
+    | rejected -> (let _ := stop_build "unexpected rejection" label; "")
+
+let {pub} refused_frame :=
+  | (label : bytes) (result : response) : u32 -> match result with
+    | reply _ -> stop_build "accepted invalid frame" label
+    | rejected -> 0
+
+let {pub} request :=
+  | (label frame : bytes) : bytes -> accepted label (replay label frame)
+
+let replay :=
+  | (label frame : bytes) : response -> (
+    let site := option 2;
+    let native := arg (concat [site, "/.work/sql_demo"], no_args);
+    let module := concat [site, "/.generated/sql_demo.wasm"];
+    let wasm := arg (option 3, arg (option 4, arg (module, no_args)));
+    let _ := save (scratch "sql.in") "" frame (size frame);
+    match invoke native label with
+      | 1 -> (
+        let _ := require (invoke wasm label = 70) (concat ["Wasm trap ", label]);
+        rejected
+      )
+      | 0 -> (
+        let result := output ();
+        let _ := require (invoke wasm label = 0) (concat ["Wasm ", label]);
+        let _ := expect (concat ["Wasm bytes ", label]) (output ()) result;
+        reply result
+      )
+      | _ -> (let _ := stop_build "unexpected native exit" label; rejected)
+  )
+
 let option :=
   | (i : u32) : bytes -> (
     let (n, value) := argument i;
@@ -41,40 +75,6 @@ let output :=
     let buf := alloc 4096;
     take (load (scratch "sql.out") buf) buf
   )
-
-let replay :=
-  | (label frame : bytes) : response -> (
-    let site := option 2;
-    let native := arg (concat [site, "/.work/sql_demo"], no_args);
-    let module := concat [site, "/.generated/sql_demo.wasm"];
-    let wasm := arg (option 3, arg (option 4, arg (module, no_args)));
-    let _ := save (scratch "sql.in") "" frame (size frame);
-    match invoke native label with
-      | 1 -> (
-        let _ := require (invoke wasm label = 70) (concat ["Wasm trap ", label]);
-        rejected
-      )
-      | 0 -> (
-        let result := output ();
-        let _ := require (invoke wasm label = 0) (concat ["Wasm ", label]);
-        let _ := expect (concat ["Wasm bytes ", label]) (output ()) result;
-        reply result
-      )
-      | _ -> (let _ := stop_build "unexpected native exit" label; rejected)
-  )
-
-let {pub} accepted :=
-  | (label : bytes) (result : response) : bytes -> match result with
-    | reply data -> data
-    | rejected -> (let _ := stop_build "unexpected rejection" label; "")
-
-let {pub} refused_frame :=
-  | (label : bytes) (result : response) : u32 -> match result with
-    | reply _ -> stop_build "accepted invalid frame" label
-    | rejected -> 0
-
-let {pub} request :=
-  | (label frame : bytes) : bytes -> accepted label (replay label frame)
 
 let {pub} reject :=
   | (label frame : bytes) : u32 -> refused_frame label (replay label frame)
