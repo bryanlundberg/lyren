@@ -64,7 +64,10 @@ covered at that time. Look for new ones first, for example with
 | [Fuzzing](../lyren/fuzz/) | `lyr fuzz lsp_parse\|lsp_check\|fmt_next` on drawn sources, 64 runs per target in CI | More seeds outside CI, a smaller source from a failing one, and the evaluator against the generator as a target |
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
-dominating quotients and recognize two integer reductions. Check the
+dominating quotients and recognize two integer reductions. The `inputs`
+pass revisits the users of a changed value. The [chain of 3,200
+inputs](../tests/compiler/coda/graph/apart.lyr) in suite 52 used to exhaust
+the budget and now drops all 3,200. Check the
 [pass cases](../tests/compiler/coda/graph/README.md#passes) and compare
 the final modules when changing [request sizes](../coda/graph/README.md#size-of-a-request).
 The [direct native path](../lyren/coda/README.md) takes staged `u64`

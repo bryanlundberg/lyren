@@ -1,6 +1,7 @@
-// Drop an input of a block that is always the same value. If every edge
-// gives it one value, or itself on the way around a loop, that value stands
-// for it, and so does a literal that every edge gives.
+// Drop an input of a block if every edge gives it the same value or literal.
+// An edge around a loop can also give the input back to itself.
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.graph.code
@@ -9,71 +10,61 @@ let env.package.graph.flow
 
 let env.package.graph.stand
 
-// Look again as long as something changed. Return how many inputs go.
+// Two lists for each value. The first has the arguments that the edges give it.
+// The second has the inputs to reconsider if it gets a replacement. Move those
+// uses to the replacement too, since it can itself be an input still to change.
+let arguments :=
+  | (v : u32) : u32 -> places.notes + 4 * v
+
+let users :=
+  | (v : u32) : u32 -> arguments v + 2
+
+// An argument is a cell of the function. Its index fits in two bytes and
+// is never zero. Each has a link in the first list, a link in the second
+// and the input that it supplies. Even 65536 rows fit in ranges.extent.
+let row :=
+  | (i : u32) : u32 -> arguments places.value_room + 6 * i
+
+// The inputs still to try form a stack. A link has the next value plus one,
+// or bottom at the end. A zero means the input is waiting for a change.
+let bottom := 65535
+
+let link :=
+  | (v : u32) : u32 -> stand.spare + 2 * v
+
 let {pub} function :=
-  | (b : bytes) (reached found : u32) : u32 -> (
-    let _    := forget b reached 0;
-    let _    := gather b reached 0;
-    let more := settle b reached 0 0;
-    match more with
-      | 0 -> found
-      | _ -> function b reached (found + more)
-  )
+  | (b : bytes) (reached values : u32) : u32 -> match reached with
+    | 1 -> 0
+    | _ -> (
+      let _   := cells.clear b places.notes (arguments values);
+      let top := gather b reached 0 bottom;
+      work b top 0
+    )
 
-// What the edges give an input so far. The table has a value or a literal
-// plus two.
-let given := (
-  | nothing
-  | only u32
-  | several
-)
-
-let given_to :=
-  | (b : bytes) (v : u32) : given -> (
-    let x := cells.load b (stand.spare + 2 * v);
-    match x with
-      | 0 -> nothing
-      | 1 -> several
-      | _ -> only (x - 2)
-  )
-
-let set_given :=
-  | (b : bytes) (v : u32) (to : given) : u32 -> (
-    let x := match to with
-      | nothing -> 0
-      | only n  -> n + 2
-      | several -> 1;
-    cells.store b (stand.spare + 2 * v) x
-  )
-
-let after_inputs :=
-  | (b : bytes) (n : u32) : u32 ->
-    flow.first_value b n + cells.load b (flow.start b n)
-
-let forget :=
-  | (b : bytes) (reached k : u32) : u32 -> match k with
-    | _ when k = reached -> 0
+// Fill the stack in block order. Selecting replacements reverses it again.
+// Only edges from reachable blocks contribute arguments.
+let gather :=
+  | (b : bytes) (reached k top : u32) : u32 -> match k with
+    | _ when k = reached -> top
     | _ -> (
       let n := flow.nth b reached k;
-      let _ := forget_from b (flow.first_value b n) (after_inputs b n);
-      forget b reached (k + 1)
+      let (way, count) := stand.edges b n;
+      let _    := edges b way count;
+      let next := match n with
+        | 0 -> top
+        | _ -> (
+          let v := flow.first_value b n;
+          push b v (v + cells.load b (flow.start b n)) top
+        );
+      gather b reached (k + 1) next
     )
 
-let forget_from :=
-  | (b : bytes) (v stop : u32) : u32 -> match v with
-    | _ when v = stop -> 0
+let push :=
+  | (b : bytes) (first stop top : u32) : u32 -> match stop with
+    | _ when stop = first -> top
     | _ -> (
-      let _ := set_given b v nothing;
-      forget_from b (v + 1) stop
-    )
-
-let gather :=
-  | (b : bytes) (reached k : u32) : u32 -> match k with
-    | _ when k = reached -> 0
-    | _ -> (
-      let (way, left) := flow.nth b reached k |> stand.edges b;
-      let _ := edges b way left;
-      gather b reached (k + 1)
+      let _ := cells.store b (link (stop - 1)) top;
+      push b first (stop - 1) stop
     )
 
 let edges :=
@@ -90,48 +81,110 @@ let give :=
   | (b : bytes) (at stop v : u32) : u32 -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let x := cells.load b at |> stand.resolve b;
+      let x := cells.load b at;
       let _ := match x with
         | _ when x = v -> 0
-        | _            -> given_to b v |> join b x |> set_given b v;
+        | _ -> (
+          let i := (at - stand.start_of b) / 2;
+          let _ := cells.load b (arguments v) |> cells.store b (row i);
+          let _ := cells.store b (arguments v) i;
+          let _ := cells.store b (row i + 4) v;
+          listen b x i
+        );
       give b (at + 2) stop (v + 1)
     )
 
-let join :=
-  | (b : bytes) (x : u32) (old : given) : given -> match old with
-    | nothing -> only x
-    | only y  -> match y with
-      | _ when stand.same b y x -> old
-      | _                       -> several
-    | several -> several
+let listen :=
+  | (b : bytes) (x i : u32) : u32 -> (
+    let _ := cells.load b (users x) |> cells.store b (row i + 2);
+    cells.store b (users x) i
+  )
 
-let settle :=
-  | (b : bytes) (reached k found : u32) : u32 -> match k with
-    | _ when k = reached -> found
-    | _ -> (
-      let n    := flow.nth b reached k;
-      let more := settle_from b (flow.first_value b n) (after_inputs b n) 0;
-      settle b reached (k + 1) (found + more)
+// Decide a whole round before changing any input. If v gets w and w gets
+// a literal in a later round, v must still use w, not emit a second literal.
+// The selected inputs no longer need their argument lists.
+let work :=
+  | (b : bytes) (top found : u32) : u32 -> (
+    let batch := select b top bottom;
+    match batch with
+      | 65535 -> found
+      | _     -> (
+        let _ := replace b batch;
+        notify b batch bottom found
+      )
+  )
+
+let select :=
+  | (b : bytes) (top batch : u32) : u32 -> match top with
+    | 65535 -> batch
+    | _     -> (
+      let v    := top - 1;
+      let rest := cells.load b (link v);
+      let x    := agree b v (cells.load b (arguments v)) v;
+      match x with
+        | _ when x = v -> (
+          let _ := cells.store b (link v) 0;
+          select b rest batch
+        )
+        | _ -> (
+          let _ := cells.store b (arguments v) x;
+          let _ := cells.store b (link v) batch;
+          select b rest top
+        )
     )
 
-let settle_from :=
-  | (b : bytes) (v stop found : u32) : u32 -> match v with
-    | _ when v = stop -> found
-    | _ -> (
-      let more := match v with
-        | _ when stand.resolve b v = v -> match given_to b v with
-          | nothing -> 0
-          | only x  -> stand.resolve b x |> replace b v
-          | several -> 0
-        | _                            -> 0;
-      settle_from b (v + 1) stop (found + more)
-    )
-
-// The value can stand for this input by now.
 let replace :=
-  | (b : bytes) (v x : u32) : u32 -> match x with
-    | _ when x = v -> 0
+  | (b : bytes) (batch : u32) : u32 -> match batch with
+    | 65535 -> 0
+    | _     -> (
+      let v := batch - 1;
+      let _ := cells.load b (arguments v) |> stand.set b v;
+      replace b (cells.load b (link v))
+    )
+
+// Follow replacements made together to the same final value. Only the
+// users of a changed input need another look in the next round.
+let notify :=
+  | (b : bytes) (batch top found : u32) : u32 -> match batch with
+    | 65535 -> work b top found
+    | _     -> (
+      let v    := batch - 1;
+      let x    := stand.resolve b v;
+      let _    := stand.set b v x;
+      let next := wake b (cells.load b (users v)) x top;
+      notify b (cells.load b (link v)) next (found + 1)
+    )
+
+// The input itself stands for no other value seen yet, or no agreement.
+let agree :=
+  | (b : bytes) (v i candidate : u32) : u32 -> match i with
+    | 0 -> candidate
     | _ -> (
-      let _ := stand.set b v x;
-      1
+      let x    := cells.load b (stand.start_of b + 2 * i) |> stand.resolve b;
+      let next := cells.load b (row i);
+      match x with
+        | _ when x = v         -> agree b v next candidate
+        | _ when candidate = v -> agree b v next x
+        | _ when stand.same b candidate x -> agree b v next candidate
+        | _                               -> v
+    )
+
+// A nonzero link belongs to an input already on the stack or already
+// replaced. A literal will never change, so it needs no list.
+let wake :=
+  | (b : bytes) (i x top : u32) : u32 -> match i with
+    | 0 -> top
+    | _ -> (
+      let next := cells.load b (row i + 2);
+      let v    := cells.load b (row i + 4);
+      let more := match cells.load b (link v) with
+        | 0 -> (
+          let _ := cells.store b (link v) top;
+          v + 1
+        )
+        | _ -> top;
+      let _ := match stand.meaning_of x with
+        | stand.known       -> 0
+        | stand.other_value -> listen b x i;
+      wake b next x more
     )

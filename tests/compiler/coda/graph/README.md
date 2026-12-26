@@ -26,6 +26,9 @@ With a `q` before the number, each function has 4,095 divisions on one
 branch and 4,096 remainders on the other. All divisions, including one in
 the entry block, have the same hash. The first lookup must discard the
 whole sibling branch once and keep the entry quotient for the last lookup.
+With an `i` the number counts block inputs after the entry. Each receives
+the preceding value or the original one, and a loop may give it back to
+itself. A scan of the whole function per change runs out of steps at 3,200.
 
 | Module | Shows |
 | --- | --- |
@@ -293,6 +296,8 @@ NAME | MODULE | EDIT | REQUEST | ANSWER
 | [actions](modules/actions.json), [actions_kept](modules/actions_kept.json) | A load that nobody reads stays, and so do two equal loads with a store between. A function with actions is written in the place of its call. A byte is below 256 |
 | [repeated](modules/repeated.json), [repeated_shared](modules/repeated_shared.json) | Equal values below each other are shared. Those of two sides, of another type and of calls are not |
 | [carried](modules/carried.json), [carried_dropped](modules/carried_dropped.json) | Inputs of a loop that never change go. Two that swap stay |
+| [forwarded_inputs](modules/forwarded_inputs.json) | Input 2 waits for 7, then for its replacement 3. An unreachable edge has no say. Changing the last argument to block 2 keeps both inputs of the loop |
+| [later_literal](modules/later_literal.json) | Block 3 uses the value of block 2. When that value becomes a literal in the next round, only block 2 gains a literal |
 | [chain](modules/chain.json), [chain_straight](modules/chain_straight.json) | Blocks join, two empty ones go, and an endless empty loop stays |
 | [arms](modules/arms.json), [arms_alike](modules/arms_alike.json) | Ways that do the same become one, also in each other. A 0 and a 1 that a comparison decides are the comparison. Ways stay that differ in a charge, its number or its place, write, divide, end in other blocks, give 1 for 0, 2 for 1 or words of 64 bits, belong to another switch too, or that a number decides that is no comparison |
 | [joined](modules/joined.json), [joined_less](modules/joined_less.json) | `spend`, `enter` and `leave` charges join across allowed instructions and stop at each forbidden barrier and at the 2147483647 sum boundary |

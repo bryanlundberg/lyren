@@ -467,6 +467,10 @@ runs](../../tests/compiler/coda/graph/README.md#passes) finds that.
   earlier access at the same address dominates. Any other load may trap
   even when nobody reads it, and any store or call clears known memory facts.
 - A loop that decides nothing stays. It may run forever.
+- [Inputs](inputs.lyr) starts with the inputs of reachable blocks after the
+  entry. When a value stands for an input, only the inputs that received it
+  need another look. They now depend on the replacement. This also works
+  around a loop, where a value can come back to its own input.
 
 No pass runs another one. `line` and `inputs` show more to `fold` and
 `share`. A test that is one value for all its uses tells `ranges` more, and
