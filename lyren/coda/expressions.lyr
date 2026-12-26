@@ -44,7 +44,7 @@ let lower_node :=
       | 25 -> finish_tail e f (lower_elem_assign b e f node at) tail
       | 26 -> finish_tail e f (lower_select      b e f node at) tail
       | 27 -> finish_tail e f (lower_prefix      b e f node at) tail
-      | 28 -> lower_attempt b e f node false tail at
+      | 28 -> lower_scope b e f node tail at
       | 29 -> finish_tail e f (lower_array_lit b e f node at) tail
       | 30 -> finish_tail e f (lower_index     b e f node at) tail
       | 31 -> lower_try b e f node tail at
@@ -52,6 +52,27 @@ let lower_node :=
         let _ := unsupported e missing_expression at;
         (0, 0)
       )
+
+// Evaluate the provider once even when the body needs no slots. Until requests
+// can charge that provider, refuse any body that might make one.
+let lower_scope :=
+  | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) -> (
+    let handler  := unwrapped b (first_child b node);
+    let provider := given_handler b handler word_alloc;
+    let body     := scope_body_of b node;
+    match true with
+      | _ when provider = 0 -> lower_attempt b e f node false tail at
+      | _ when opposite (coda_prelude_code b e (first_child b handler) = word_alloc) ->
+        (unsupported e missing_expression at, 0)
+      | _ when opposite (coda_needs_no_slots b e body) ->
+        (unsupported e missing_expression at, 0)
+      | _ -> (
+        let _ := lower_expr b e f provider false;
+        match ir_blk_ended f (ir_cur_blk f) with
+          | true  -> (0, 0)
+          | false -> lower_expr b e f body tail
+      )
+  )
 
 let lower_name :=
   | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) ->

@@ -96,6 +96,24 @@ names outside that rule and declarations from imported modules are mangled to
 
 ## Forms for memory
 
+### Choosing a provider
+
+`with (alloc r) (cons (5, rest))` evaluates `r` once. When `rest` is an existing
+`box list`, the
+[placement rule](../.x/spec/25-placement.md#finite-representation-and-costs)
+puts `cons` in line. Even an empty arena suffices, and the list can outlive it.
+See [RUN.UNIT.277 and .278](../.x/tests/evaluation/units/boxed_sums.lyr) and
+[`boxed_scope` in suite 75](../../tests/compiler/coda/next/memory_programs.txt).
+
+[The lowerer](properties.lyr) checks the whole body, including each payload. It
+accepts numbers, truth values, `none`, locals it can pass on directly, tuples,
+nullary constructors and inline sum constructors built from those forms.
+Other bodies still give `unsupported expression` at `with`. In particular,
+`cons (5, box nil)`, a payload constructor of a handle sum and calls that can
+allocate need a way to charge the selected provider and report exhaustion.
+
+### Flat memory
+
 An `i64` in flat memory takes one `load64` or `store64`. A processor of 32 bits gets
 them from [narrow](../../coda/graph/halves.md) in halves. `copy` moves arrays of plain
 words, texts of more than 32 bytes, and static interpolation fragments over 32 bytes.
