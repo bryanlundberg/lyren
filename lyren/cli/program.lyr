@@ -309,14 +309,12 @@ let asks_workers :=
 let native_unit :=
   | (files : bytes) (source : u32) (memory : memory_choice) : (u32, product_state) -> (
     let unit   := accepted_unit files source (native_aim 0);
+    let plain  := valued_image files unit;
     let object := match memory with
       | asked_memory _ -> 0
-      | usual_memory   -> match staged unit with
-        | true  -> 0
-        | false -> coda_program unit;
+      | usual_memory   -> coda_program unit plain;
     match object with
       | 0 -> (
-        let plain   := valued_image files unit;
         let table   := generated files "next_collect" "" [plain];
         let input   := [memory_text memory, plain, table, solution unit];
         let text    := generated files "next_generate" "P" input;
@@ -331,14 +329,15 @@ let native_unit :=
 
 // Try the direct Coda pipeline (lsp_check M -> next_coda P -> optimize ->
 // host target) on supported hosts. Return 0 for a unit that one of the filters
-// refuses, and on other hosts, so that native_unit goes on with next_generate. That
-// also takes each unit with comptime: next_coda lowers none, and the checker would have
-// to mark the literals of valued_image, which can leave out their scalar.
+// refuses, and on other hosts, so that native_unit goes on with next_generate.
+// K retains each checked comptime node and appends its value. Only the
+// original node has a type mark. Both paths read the very same valued tree.
 let coda_program :=
-  | (unit : accepted) : u32 -> match record_byte (native_selector 0) 0 with
-    | 69 -> coda_target "x64_linux"     unit
-    | 77 -> coda_target "aarch64_macos" unit
-    | _  -> 0
+  | (unit : accepted) (plain : u32) : u32 ->
+    match record_byte (native_selector 0) 0 with
+      | 69 -> coda_target "x64_linux"     unit plain
+      | 77 -> coda_target "aarch64_macos" unit plain
+      | _  -> 0
 
 // The program of a bound image through the passes of Coda, which make it several times
 // as fast as link does. It is 0 for one that asks more of the system than to write and
@@ -383,8 +382,8 @@ let native_aim :=
     | _  -> for_value
 
 let coda_target :=
-  | (target : bytes) (unit : accepted) : u32 -> (
-    let accepted (image, _, _, marks) := unit;
+  | (target : bytes) (unit : accepted) (image : u32) : u32 -> (
+    let accepted (_, _, _, marks) := unit;
     let marked := coda_answer "lsp_check" (end_of marks);
     let module := match marked with
       | 0 -> 0
@@ -474,8 +473,8 @@ let all_coda :=
       | _ when starts answer "{" -> answer
       | _                        -> all_coda "" answer
 
-// The generator knows nothing of comptime, so request K of next_run writes the
-// image again with each value as a literal. Every value exists by now, so one
+// Request K of next_run writes the image for both native paths with each
+// value as a literal. Every value exists by now, so one
 // that K refuses has no literal, as a function has none.
 let valued_image :=
   | (files : bytes) (unit : accepted) : u32 -> match staged unit with

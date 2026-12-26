@@ -34,7 +34,7 @@ let slot_count := stand.rest + 1008
 
 let slot_room  := 4096
 
-// Return how many values got another one.
+// Count repeated values and remainders that can use an earlier quotient.
 let {pub} function :=
   | (b : bytes) (reached : u32) : u32 -> (
     let slots := slots_for (cells.load b places.value_count);
@@ -139,14 +139,18 @@ let slot :=
 let value :=
   | (b : bytes) (n at v hash : u32) : u32 -> (
     let _     := cells.load4 b patience + for_a_value |> cells.store4 b patience;
-    let place := cells.load b at * 7 + hash |> slot b;
+    let name  := cells.load b at;
+    let place := name * 7 + hash |> slot b;
     let first := cells.load b place |> above b n;
-    let found := earlier b at first;
+    let found := earlier b at name first;
     match found with
       | 0 -> (
         let _ := cells.store b (stand.spare + 2 * v) first;
         let _ := cells.store b place (v + 1);
-        0
+        match name % 256 with
+          | 5 -> remainder b n at name hash
+          | 7 -> remainder b n at name hash
+          | _ -> 0
       )
       | _ -> (
         let _ := cells.store b place first;
@@ -154,6 +158,45 @@ let value :=
         1
       )
   )
+
+// div_u precedes rem_u in the opcode table, and div_s precedes rem_s.
+// Only a dominating division of the same width, sign and operands can
+// supply q in x - q * y. It has already tested y for zero. Keep a cheap
+// mask for an unsigned remainder by a power of two.
+let remainder :=
+  | (b : bytes) (n at name hash : u32) : u32 -> (
+    let place := (name - 1) * 7 + hash |> slot b;
+    let first := cells.load b place |> above b n;
+    let _     := cells.store b place first;
+    let q     := earlier b at (name - 1) first;
+    match q with
+      | 0 -> 0
+      | _ when masked b at -> 0
+      | _ -> (
+        let _ := stand.use_quotient b at q;
+        1
+      )
+  )
+
+let masked :=
+  | (b : bytes) (at : u32) : bool -> match code.operation b at with
+    | 5 -> (
+      let v := cells.load b (at + 4) |> stand.resolve b;
+      match stand.meaning_of v with
+        | stand.other_value -> false
+        | stand.known -> match stand.low b v with
+          | 0 -> power_of_two (stand.high b v)
+          | _ when stand.high b v = 0 -> power_of_two (stand.low  b v)
+          | _                         -> false
+    )
+    | _ -> false
+
+let power_of_two :=
+  | (x : u32) : bool -> match x with
+    | 0                -> false
+    | 1                -> true
+    | _ when x % 2 = 0 -> power_of_two (x / 2)
+    | _                -> false
 
 // The list without the values whose blocks do not dominate this one. The
 // blocks below those are all done, so no later block needs them either.
@@ -165,22 +208,22 @@ let above :=
 
 // Without patience an equal value may stay.
 let earlier :=
-  | (b : bytes) (at next : u32) : u32 -> match next with
+  | (b : bytes) (at name next : u32) : u32 -> match next with
     | 0 -> 0
-    | _ when stand.definition b (next - 1) |> is_equal b at -> next
+    | _ when stand.definition b (next - 1) |> is_equal b at name -> next
     | _ -> (
       let left := cells.load4 b patience;
       match left with
         | 0 -> 0
         | _ -> (
           let _ := cells.store4 b patience (left - 1);
-          cells.load b (stand.spare + 2 * next - 2) |> earlier b at
+          cells.load b (stand.spare + 2 * next - 2) |> earlier b at name
         )
     )
 
 let is_equal :=
-  | (b : bytes) (at there : u32) : bool -> match at with
-    | _ when cells.load b at = cells.load b there -> match code.form b at with
+  | (b : bytes) (at name there : u32) : bool -> match name with
+    | _ when name = cells.load b there -> match code.form b at with
       | words.literal     -> same_cells b (at + 2) (code.after b at) (there + 2)
       | words.pair        -> same_operands b at there
       | words.single      -> operand b (at + 2) = operand b (there + 2)
@@ -192,7 +235,7 @@ let is_equal :=
       | words.calling_ref -> false
       | words.atomic      -> false
       | words.formless    -> false
-    | _                                           -> false
+    | _                                -> false
 
 let same_operands :=
   | (b : bytes) (at there : u32) : bool -> (

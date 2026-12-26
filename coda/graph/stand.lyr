@@ -36,7 +36,7 @@ let literal_count := places.own + 122880
 
 let start         := places.own + 122884
 
-// 1 if a tail call of the function to itself becomes a jump, then 1 if any instruction
+// 1 if a tail call to itself becomes a jump, 2 for a reduction. Then 1 if any instruction
 // was hoisted to an earlier block, 1 if detours.lyr has edges that pass blocks, and 1 if
 // charges can stand in front of other instructions.
 let loops    := places.own + 122888
@@ -61,7 +61,8 @@ let base         := 32768
 // pure call that starts there goes, or what becomes of a charge that starts
 // there (0 stays, 1 goes, 2 new amount, 3 also the opposite). In a function with charges in
 // front of other instructions, 4 and 5 are an `enter` and a `leave` there, and 6 is
-// another number to compare with. The code of a function that a pass changes has at most
+// another number to compare with. For a remainder, 7 names an earlier quotient.
+// The code of a function that a pass changes has at most
 // 65,536 cells.
 let settled := literals + 8 * literal_room
 
@@ -229,6 +230,15 @@ let {pub} is_loop :=
 let {pub} mark_loop :=
   | (b : bytes) : u32 -> put (b, loops, 1)
 
+let {pub} mark_reduction :=
+  | (b : bytes) : u32 -> (
+    let _ := put (b, loops, 2);
+    1
+  )
+
+let {pub} is_reduction :=
+  | (b : bytes) : bool -> get (b, loops) = 2
+
 let {pub} has_detours :=
   | (b : bytes) : bool -> get (b, detoured) = 1
 
@@ -294,12 +304,12 @@ let {pub} is_settled :=
 // What becomes of a charge at a place: it stays, goes, or takes a new amount, and an
 // `enter` can become a `leave` or the other way round.
 // New amounts live at places.notes (four bytes for each cell of the function,
-// inside ranges.extent), which no other pass uses while charges or frames runs.
+// inside ranges.extent). The share pass can use the same room for quotients.
 let {pub} charge_state := (
   | charge_stays
   | charge_gone
   | charge_changed u32
-  | charge_turned u32
+  | charge_turned  u32
 )
 
 let charge_at :=
@@ -336,6 +346,15 @@ let note :=
     cells.store4 b (charge_at b at) amount
   )
 
+// The quotient plus one for a remainder, or zero to keep the operation.
+let {pub} use_quotient :=
+  | (b : bytes) (at q : u32) : u32 -> note b at 7 q
+
+let {pub} quotient :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, settled_at b at) with
+    | 7 -> cells.load4 b (charge_at b at)
+    | _ -> 0
+
 // Charges can stand in front of any instruction and ending now. There are none yet in the
 // code of the function, which ends at `stop`.
 let {pub} open_fronts :=
@@ -348,7 +367,7 @@ let {pub} open_fronts :=
 let {pub} front := (
   | nothing
   | entering u32
-  | leaving u32
+  | leaving  u32
 )
 
 let {pub} front_of :=

@@ -426,7 +426,7 @@ then the passes in their order. With `report` it prints what they did. With
 | --- | --- | --- |
 | `fold` | Computes operations on literals. Replaces one that always gives an input or the same number, such as `x * 1` or `x - x`. Cancels [offsets](../../tests/compiler/coda/graph/modules/offsets.json) in `(x + y) - y` and `(x - y) + y` with either order of the addition, even when the word wraps. A switch on a literal becomes a jump. Finds tests with a [shorter form](shorter.md) | S1, S2 |
 | `dead` | Leaves out instructions, dead calls to proven pure and total functions, a `room` that nobody reads, and inputs of blocks that nothing needs | S5, I6 |
-| `share` | Uses an earlier value again if it has the same operation and operands and its block dominates this one. The order of the operands of `add` and the like does not matter. It compares at most three unequal pairs for each value of the function, so an equal value may stay in a function where many have one hash | S4 |
+| `share` | Uses an earlier value again if it has the same operation and operands and its block dominates this one. A [dominating quotient](reduction.md#quotient-and-remainder) can also give a remainder. The order of the operands of `add` and the like does not matter. It compares at most three unequal pairs for each value of the function, so an equal value may stay in a function where many have one hash | S4 |
 | `pure` | Uses the results of an earlier call to the same proven pure and total function with equal operands when its block dominates this one | S4, I6 |
 | `ranges` | Finds the least and the greatest number that a value can have, and decides operations, checks and switches by them | S7, S12, C4, K1 |
 | `inputs` | Drops an input of a block if every edge gives it the same value or literal. An edge around a loop can also give it back to itself | C3 |
@@ -437,7 +437,7 @@ then the passes in their order. With `report` it prints what they did. With
 | `once` | Asks a question [in front of a loop](frames.md#a-question-asked-once) if its answer is the same in every round | [L7](../optimizations/loops.md) |
 | `loads` | Takes the word of an earlier `store32`, `load32` or `load8`, or of a `store8` that is surely a byte, [instead of a load](checks.md#what-a-load-knows) at the same address, if no store and no call can come between. `load16` and `load64` stay | [M6](../optimizations/memory.md) |
 | `checks` | Drops a check that is there already, and lets [one check stand for several](checks.md#one-check-for-two) of neighbouring addresses | K1 |
-| `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block | [L2](../optimizations/loops.md) |
+| `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block. Also recognizes [two integer reductions](reduction.md) | [L2, L5, L13](../optimizations/loops.md) |
 
 Every pass also leaves out the blocks that no path reaches any more (C2).
 
@@ -512,8 +512,8 @@ passes in the first order above fit for 202,000 and those of `all` for 53,000.
 
 Passes that change one function without a look at others go over each function together
 if they follow one another, so it is only read, checked and written once. `dead`,
-`pure` and the passes on calls do not, and `frames` is always the first. A report has all
-functions of one pass together, so it takes longer. What it says is the same.
+`pure` and the passes on calls do not. `frames` always starts a group. Reports run one
+pass at a time. Only `some` and `all` get [credits for small functions](reduction.md#request-size).
 
 For a larger module write `some` in the place of `write`. The answer is the module if
 all passes fit. Else it is the request for the passes that are left, with the
