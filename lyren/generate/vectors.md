@@ -160,8 +160,6 @@ local provider is a fault while a vector that it serves lives, see
 
 - A view of elements that own something, since no slice reads them. One of `string` and
   one of rows of texts work.
-- A sum with an array in it as an element that is read by value or matched, since its slot
-  has no copy yet.
 - An element that is a vector, an array, a loan or a function, and a vector in a
   cell.
 - What a pattern names behind `xs[i]` cannot move, since the vector keeps the element.
