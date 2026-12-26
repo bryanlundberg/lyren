@@ -63,11 +63,14 @@ old elements go along in an array of their own, and nothing drops at the exchang
 ## Slices
 
 A slice `xs[a..b]` is a loan of an array value that shares the records of
-`xs` from `a` up to `b`, so making one copies no element, and `mut` changes
-nothing about it. `xs` is selected first, then `a` and `b` run. Bounds that
-are out of order or past the length end the run as unsupported, although the
-checker accepts none. As other loans, a slice inside an option, a cell or a
-record, or as the result of `main`, is unsupported.
+`xs` from `a` up to `b`, so making one copies no element. The evaluator selects
+`xs` first, then runs `a` and `b`. Bounds out of order or past the length raise
+`bounds` before the loan starts.
+
+`ok xs[a..b]` keeps the same slice as `let s := xs[a..b]; ok s`. So does
+`err xs[a..b]`, even for an empty range. A write through the payload of
+`ok (mut xs[a..b])` changes the original array. Only the array drops its
+elements. See [TYP.SLICE.136–140](../.x/tests/types/slice/results.lyr).
 
 ## Bytes
 
