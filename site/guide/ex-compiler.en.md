@@ -7,7 +7,7 @@ Both `x 2 -` and `2 x -` give zero. Imagine pushing the symbols themselves onto 
 :::
 
 ```lyren
-// Each line gives x, a prefix expression and optionally | followed by bytecode.
+// Give x, an optional ! to schedule, a prefix tree and optional | bytecode.
 let tree := (
   | atom u32
   | branch (u32, tree, tree)
@@ -82,24 +82,47 @@ let session :=
     | true -> (
       let x := get (src, 0) - 48;
       let stop := separator src 1 n;
-      match parse src 1 stop with
+      let opt := match 1 < stop with
+        | true -> get (src, 1) = 33
+        | false -> false;
+      let offset := match opt with
+        | true -> 2
+        | false -> 1;
+      match parse src offset stop with
         | malformed -> line (bytes "bad expression")
         | parsed (e, next) -> match next = stop with
           | false -> line (bytes "trailing source")
           | true -> (
-            let code := alloc (stop - 1);
-            let end := compile e code 0;
+            let code := alloc (stop - offset);
+            let (target, cost) := match opt with
+              | true -> schedule e
+              | false -> (e, 0);
+            let end := compile target code 0;
             let _ := print (bytes "emit ");
             let _ := show code 0 end;
             let _ := write 32;
-            let _ := check e x code 0 end;
+            let _ := check e x code 0 end opt cost;
             match stop = n with
               | true -> 0
               | false -> (
                 let _ := print (bytes "test ");
-                check e x src (stop + 1) n
+                check e x src (stop + 1) n opt 0
               )
           )
+    )
+
+// Choose the cheapest order for every subtree. Keep ties stable.
+let schedule :=
+  | (e : tree) : (tree, u32) -> match e with
+    | atom _ -> (e, 1)
+    | branch (op, l, r) -> (
+      let (a, p) := schedule l;
+      let (b, q) := schedule r;
+      match true with
+        | _ when q < p -> (branch (op, a, b), p)
+        | _ when p = q -> (branch (op, a, b), p + 1)
+        | _ when op = 45 -> (branch (op, a, b), q + 1)
+        | _ -> (branch (op, b, a), q)
     )
 
 let digit :=
@@ -156,27 +179,34 @@ let compile :=
     )
 
 let check :=
-  | (e : tree) (x : u32) (code : bytes) (start end : u32) : u32 ->
+  | (e : tree) (x : u32) (code : bytes) (start end : u32)
+    (opt : bool) (cost : u32) : u32 ->
     match replay code start end [] 0 0 with
       | rejected reason -> (
         let _ := print (bytes "reject ");
         line reason
       )
-      | rebuilt (root, peak) -> match same e root with
+      | rebuilt (root, peak) -> match agrees e root opt with
         | false -> line (bytes "reject different tree")
-        | true -> (
-          let mem := alloc (4 * peak);
-          let result := execute code start end x mem 0;
-          match result = evaluate e x with
-            | false -> line (bytes "machine mismatch")
-            | true -> (
-              let _ := print (bytes "ok peak=");
-              let _ := decimal peak;
-              let _ := print (bytes " value=");
-              let _ := decimal result;
-              write 10
-            )
-        )
+        | true -> match cost with
+          | 0 -> run e x code start end peak
+          | _ when cost = peak -> run e x code start end peak
+          | _ -> line (bytes "cost mismatch")
+
+let run :=
+  | (e : tree) (x : u32) (code : bytes) (start end peak : u32) : u32 -> (
+    let mem := alloc (4 * peak);
+    let result := execute code start end x mem 0;
+    match result = evaluate e x with
+      | false -> line (bytes "machine mismatch")
+      | true -> (
+        let _ := print (bytes "ok peak=");
+        let _ := decimal peak;
+        let _ := print (bytes " value=");
+        let _ := decimal result;
+        write 10
+      )
+  )
 
 // Run bytecode symbolically, without consulting the source or the value of x.
 let replay :=
@@ -208,8 +238,9 @@ let replay :=
               )
     )
 
-let same :=
-  | (a b : tree) : bool -> match a with
+// Replay never calls the scheduler. It checks the original source tree.
+let agrees :=
+  | (a b : tree) (opt : bool) : bool -> match a with
     | atom x -> (match b with
       | atom y -> x = y
       | branch _ -> false)
@@ -217,9 +248,19 @@ let same :=
       | atom _ -> false
       | branch (other, u, v) -> match op = other with
         | false -> false
-        | true -> match same l u with
-          | false -> false
-          | true -> same r v
+        | true -> match ordered l r u v opt with
+          | true -> true
+          | false -> match opt with
+            | false -> false
+            | true -> match op with
+              | 43 -> ordered l r v u opt
+              | 42 -> ordered l r v u opt
+              | _ -> false
+
+let ordered :=
+  | (l r u v : tree) (opt : bool) : bool -> match agrees l u opt with
+    | false -> false
+    | true -> agrees r v opt
 
 // Only checked code reaches this machine. sp counts bytes, not words.
 let execute :=
@@ -281,6 +322,7 @@ Each line starts with a single digit giving the value of `x`. Write one expressi
 7 + 1 * x 3 | 1 x 3 * +
 0 - 0 1 | 0 -
 3 + x
+7 ! + 1 * x 3 | x 3 * 1 +
 ```
 
 The program reads up to six nonempty lines. Spaces, tabs and carriage returns are ignored. Each line has room for 63 other bytes including the initial digit and any separator. Here is the exact output.
@@ -294,9 +336,11 @@ test ok peak=3 value=22
 emit 01- ok peak=2 value=4294967295
 test reject underflow
 bad expression
+emit x3*1+ ok peak=2 value=22
+test ok peak=2 value=22
 ```
 
-`emit` shows the compiler's code. Each `test` checks the code after `|` separately. On the fourth line unsigned subtraction wraps modulo 2^32. The proposed code tries to subtract with only one word available. The last source expression lacks its right child.
+`emit` shows the compiler's code. Each `test` checks the code after `|` separately. On the fourth line unsigned subtraction wraps modulo 2^32. The proposed code tries to subtract with only one word available. The fifth source expression lacks its right child.
 
 ## Follow a saved operand {#stack}
 
@@ -330,11 +374,11 @@ Measured above the original depth, the two parts peak at `H(l)` and `1 + H(r)`. 
 
 ## Check a translation {#check}
 
-`replay` starts with an empty stack of trees. A push creates a leaf. An operator takes the top tree as its right child and the next as its left. Unknown instructions, missing operands and any final depth other than one cause rejection. `same` compares every label and both ordered children with the parsed source.
+`replay` starts with an empty stack of trees. A push creates a leaf. An operator takes the top tree as its right child and the next as its left. Unknown instructions, missing operands and any final depth other than one cause rejection. In the default mode, `agrees` compares every label and both ordered children with the parsed source.
 
 Why does this certify the code? After each successful prefix, concatenating the compilations of the trees **from bottom to top** gives exactly that prefix. Initially both are empty. A push appends a one-byte compilation. An operator replaces the last two compilations `C(l) ++ C(r)` with `C(op(l,r))`, which appends precisely the operator just read. Induction on the prefix length proves the invariant. A single matching tree thus certifies that the entire stream equals `C(e)`. The theorem applies for every choice of `x`.
 
-The symbolic and numeric machines have identical depth changes. `replay` measures the peak in words and `check` allocates four bytes per word. Only accepted code reaches `execute`. The final comparison with `evaluate` tests one input and shares the arithmetic helpers. The inductions here are mathematical proofs. S0 checks individual translations at runtime. No proof kernel has verified the parser, checker or native implementation.
+The symbolic and numeric machines have identical depth changes. `replay` measures the peak in words and `run` allocates four bytes per word. Only accepted code reaches `execute`. The final comparison with `evaluate` tests one input and shares the arithmetic helpers. The inductions here are mathematical proofs. S0 checks individual translations at runtime. No proof kernel has verified the parser, checker or native implementation.
 
 ## Try a different tree {#try}
 
@@ -343,6 +387,51 @@ Run `7 + 1 * x 3 | x 3 * 1 +`. Predict the value and peak of the proposed code i
 :::answer Check your answer
 It would compute 22 with a peak of two words. The multiplication would finish before the push of `1`. The checker reports `test reject different tree` because the children of the addition have traded places. Accepting this optimization would require a rule justifying commutativity.
 :::
+
+## Schedule the deeper subtree first {#schedule}
+
+Compare lines three and six. Both evaluate `1 + (x * 3)` at 7. The `!` after the input digit asks the compiler to minimize the peak. Instead of keeping 1 live across the multiplication, it emits `x3*1+`. At most two words are live, so the machine allocates 8 bytes instead of 12. Both streams still contain five instructions.
+
+Let p and q be the least peaks for the left and right children. Completing the left child first costs `max(p, 1 + q)`. Completing the right first costs `max(q, 1 + p)`. When p and q are equal, either order costs one extra word. Otherwise the deeper child can finish first at no extra cost if the operator permits a swap. The scheduler preserves the source order on ties and at every subtraction.
+
+This is optimal among plans that finish one child before starting the other and emit each node once. Prove it from the leaves up. A leaf needs one word. Each cost formula is monotone in both arguments, so making a child more expensive cannot improve a parent. The scheduler compares all permitted orders at each node. Neither reassociation nor recomputing an operand is in this search space.
+
+## Check a rewrite independently {#commute}
+
+The checker reconstructs the emitted tree and compares it with the **original** expression. At a matching addition or multiplication, `agrees` can pair children directly or crosswise. Every successful comparison preserves values for every x by induction, since unsigned addition and multiplication commute modulo 2^32. Subtraction always requires the direct pairing. Changing parentheses alone can still fail the check.
+
+The predicted peak is checked against the measured peak of the compiler output. For a stream supplied after `|`, the checker verifies the rewrite and reports the measured peak even if that stream needs more space. Try these cases.
+
+```text
+7 ! + 1 * x 3 | 1 x 3 * +
+2 ! - x 2 | 2 x -
+9 ! + 1 + 2 + 3 x | 1 2 + 3 x + +
+```
+
+The first candidate passes with a peak of three even though the compiler needs only two. The second candidate still fails when both values are zero. The third regroups the terms into two pairs. The result is 15, but a sequence of swaps cannot turn a chain into a balanced tree.
+
+## Check the theorem in Lyren {#kernel}
+
+Open the [dependent model](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/stack_compiler.lyr). From a checkout with the Lyren driver, run the following command.
+
+```text
+lyr check --dependent tests/dependent/stack_compiler.lyr
+```
+
+Read `run_compiled` first. Starting from any stack s, compiling e with no more instructions returns a successful stack containing exactly one new value above s. The theorem quantifies over the value type and the interpretation of leaves and operators. For our machine a leaf denotes either a digit or the current x. In particular the theorem does not need subtraction to commute.
+
+To prove the branch case, strengthen the claim. Give the compiler a tail of instructions k. The equation in `correct` says that executing the whole program is the same as pushing the expression value and then running k. The tail is allowed to underflow. Both sides must give the same outcome even then.
+
+```text
+compile (branch (op, l, r)) k
+  = compile l (compile r (apply_op (op, k)))
+```
+
+In `for_branch`, instantiate the left induction hypothesis with the right child, the operator and k still to run. Instantiate the right hypothesis with the left result already pushed. The two equalities meet at exactly the same state. The helper `chain` composes them, and the two pops reduce to applying the operator to the original pair in order.
+
+The [negative case](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/reject/stack_compiler.lyr) appends a claim with the operands reversed. The [evidence suite](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/evidence/library.lyr) expects rejection at the attempted use of `correct`. The separate lemma `exchange` makes the missing premise explicit. Given a commutativity proof, any continuation observes equal results after a local swap.
+
+The model uses inductive code and stacks. Connecting those objects to byte offsets and mutable storage remains a separate obligation. The [executable suite](https://github.com/ubugeeei-prod/lyren/blob/main/site/tests/compiler_project.lyr) exercises both orders of grouping three leaves, the three operators at each node, leaves drawn from x, 0 and 2, and x set to 0, 2 or 9. Across both modes that gives 2,916 generated cases plus 30 focused checks. The tests compare the actual bytes, peak and value. The kernel proof covers the model, while the optimizer's global minimality argument above is on paper.
 
 ## Sources {#sources}
 

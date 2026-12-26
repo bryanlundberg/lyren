@@ -1,0 +1,98 @@
+// Postfix model of site/guide/examples/ex-compiler.lyr. The leaf interpretation
+// includes the choice of x. No algebraic laws are needed for the operators.
+let tree : type 0 := (
+  | atom u32
+  | branch (u32, tree, tree)
+)
+
+let code : type 0 := (
+  | stop
+  | load (u32, code)
+  | apply_op (u32, code)
+)
+
+let stack :=
+  | (a : type 0) : type 0 -> (
+    | empty
+    | push (a, stack a)
+  )
+
+let outcome :=
+  | (a : type 0) : type 0 -> (
+    | underflow
+    | done (stack a)
+  )
+
+let semantics :=
+  | (a : type 0) : type 0 -> (value : u32 -> a, combine : u32 -> a -> a -> a)
+
+// Transport a local exchange through any remaining computation.
+let exchange :=
+  | (a b : type 0) (f : a -> a -> a)
+    (law : ∀ (x : a) -> ∀ (y : a) -> f x y = f y x)
+    (l r : a) (k : a -> b) : k (f r l) = k (f l r) ->
+    elim (| (z : a) (p : f r l = z) -> k (f r l) = k z) refl (law r l)
+
+// With no following instructions the compiler pushes exactly one result.
+let run_compiled :=
+  | (a : type 0) (m : semantics a) (e : tree) (s : stack a)
+    : execute a m (compile e stop) s = done (push (evaluate a m e, s)) ->
+    correct a m e stop s
+
+// The continuation runs with the result above the original stack.
+let correct :=
+  | (a : type 0) (m : semantics a) (e : tree) (k : code) (s : stack a)
+    : execute a m (compile e k) s = execute a m k (push (evaluate a m e, s)) ->
+    elim (meaning a m) (for_atom a m) (for_branch a m) e k s
+
+let meaning :=
+  | (a : type 0) (m : semantics a) (e : tree) : type 0 ->
+    ∀ (k : code) -> ∀ (s : stack a) ->
+      execute a m (compile e k) s = execute a m k (push (evaluate a m e, s))
+
+let for_atom :=
+  | (a : type 0) (m : semantics a) (b : u32) (k : code) (s : stack a)
+    : execute a m (compile (atom b) k) s = execute a m k (push (m.value b, s)) ->
+    refl
+
+// Run the left subtree with the entire remaining program, then the right
+// subtree with the left value still on the stack. The opcode computes by reduction.
+let for_branch :=
+  | (a : type 0) (m : semantics a) (p : (u32, tree, tree))
+    (left : meaning a m p.1.0) (right : meaning a m p.1.1)
+    (k : code) (s : stack a)
+    : execute a m (compile (branch p) k) s
+      = execute a m k (push (evaluate a m (branch p), s)) ->
+    chain (left (compile p.1.1 (apply_op (p.0, k))) s)
+      (right (apply_op (p.0, k)) (push (evaluate a m p.1.0, s)))
+
+let chain :=
+  | {a : type 0} {x y : a} (h : x = y) {z : a} (g : y = z) : x = z ->
+    elim (| (w : a) (q : y = w) -> x = w) h g
+
+let compile : tree -> code -> code :=
+  elim (| (e : tree) -> code -> code)
+    (| (b : u32) (k : code) -> load (b, k))
+    (| (p : (u32, tree, tree)) (l r : code -> code) (k : code) ->
+      l (r (apply_op (p.0, k))))
+
+let evaluate :=
+  | (a : type 0) (m : semantics a) ->
+    elim (| (e : tree) -> a) m.value
+      (| (p : (u32, tree, tree)) (l r : a) -> m.combine p.0 l r)
+
+let execute :=
+  | (a : type 0) (m : semantics a) ->
+    elim (| (k : code) -> stack a -> outcome a)
+      (| (s : stack a) -> done s)
+      (| (p : (u32, code)) (next : stack a -> outcome a) (s : stack a) ->
+        next (push (m.value p.0, s)))
+      (| (p : (u32, code)) (next : stack a -> outcome a) ->
+        pop a (| (r : a) -> pop a (| (l : a) (s : stack a) ->
+          next (push (m.combine p.0 l r, s)))))
+
+// A malformed continuation can underflow. The equality preserves that outcome.
+let pop :=
+  | (a : type 0) (f : a -> stack a -> outcome a) ->
+    elim (| (s : stack a) -> outcome a) (underflow {a := a})
+      (| (p : (a, stack a)) (ih : outcome a) -> f p.0 p.1)

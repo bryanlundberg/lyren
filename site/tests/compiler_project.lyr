@@ -1,0 +1,190 @@
+// Check the translation and the proposed code in guide/ex-compiler.en.md.
+let env.memory := 15
+
+let env.site.tests.frame_io.(expect_frame)
+let env.site.tools.ssg_io.(program, octet)
+let env.deps.driver.native.host.(append_bytes, transfer)
+
+let main :=
+  | () -> (
+    let _ := program "ex-compiler" "site/public/playground/examples/ex-compiler.lyr";
+    let _ := changed_trees ();
+    let _ := source_errors ();
+    let _ := code_errors ();
+    let _ := bounds ();
+    let _ := scheduling ();
+    let _ := matrix false 0;
+    let _ := matrix true 0;
+    let _ := transfer false 1 "ex-compiler passed 2916 generated and 30 fixed.\n" 0;
+    0
+  )
+
+// Five changes preserve the value at this x. The last line repairs the first.
+let changed_trees :=
+  | () : u32 -> (
+    let input := concat [
+      "2 -x2 | 2x-\n",
+      "9 +x0 | x0-\n",
+      "3 ++x02 | x02++\n",
+      "2 x | 2\n",
+      "7 *0-2x | 0x2-*\n",
+      "2 -x2 | x2-\n",
+    ];
+    let reject := "test reject different tree\n";
+    check input (concat [
+      "emit x2- ok peak=2 value=0\n", reject,
+      "emit x0+ ok peak=2 value=9\n", reject,
+      "emit x0+2+ ok peak=2 value=5\n", reject,
+      "emit x ok peak=1 value=2\n", reject,
+      "emit 02x-* ok peak=3 value=0\n", reject,
+      "emit x2- ok peak=2 value=0\ntest ok peak=2 value=0\n",
+    ])
+  )
+
+let scheduling :=
+  | () : u32 -> (
+    let input := concat [
+      "7!+1*x3|1x3*+\n",
+      "7!-1*x3|x3*1-\n",
+      "2!+x2|2x+\n",
+      "2!-x2|2x-\n",
+      "9!+1+2+3x|12+3x++\n",
+      "0!*+12-34|43-12+*\n",
+    ];
+    let reject := "test reject different tree\n";
+    check input (concat [
+      "emit x3*1+ ok peak=2 value=22\ntest ok peak=3 value=22\n",
+      "emit 1x3*- ok peak=3 value=4294967276\n", reject,
+      "emit x2+ ok peak=2 value=4\ntest ok peak=2 value=4\n",
+      "emit x2- ok peak=2 value=0\n", reject,
+      "emit 3x+2+1+ ok peak=2 value=15\n", reject,
+      "emit 12+34-* ok peak=3 value=4294967293\n", reject,
+    ])
+  )
+
+let source_errors :=
+  | () : u32 -> (
+    let input := "xx\n0\n3+x|x2+\n4/12\n5+*2x?\n6x0|x\n";
+    check input (concat [
+      "expected digit for x\nbad expression\nbad expression\n",
+      "bad expression\nbad expression\ntrailing source\n",
+    ])
+  )
+
+let code_errors :=
+  | () : u32 -> (
+    let input := "0x|\n0x|xx\n0x|x?\n0x|+\n0x|x+\n0-01|01--\n";
+    let leaf := "emit x ok peak=1 value=0\n";
+    check input (concat [
+      leaf, "test reject empty\n",
+      leaf, "test reject extra values\n",
+      leaf, "test reject bad opcode\n",
+      leaf, "test reject underflow\n",
+      leaf, "test reject underflow\n",
+      "emit 01- ok peak=2 value=4294967295\ntest reject underflow\n",
+    ])
+  )
+
+// Thirty pending additions leave 30 ones on the stack before the final x.
+// Exercise 62, 63 and 64 significant bytes, draining overflow before recovery.
+let bounds :=
+  | () : u32 -> (
+    let deep := concat ["9", repeat "+1" 30, "x"];
+    let code := concat [repeat "1" 30, "x", repeat "+" 30];
+    let result := concat ["emit ", code, " ok peak=31 value=39\n"];
+    let input := concat [
+      "\n \t\r\n", deep, "\n",
+      deep, " \t|\r\n",
+      deep, "|x\n",
+      deep, "|xx+\n",
+      "0 0\n",
+      "9\t-\r0 x | 0 x -",
+    ];
+    check input (concat [
+      result, result, "test reject empty\n",
+      "line too long\nline too long\n",
+      "emit 0 ok peak=1 value=0\n",
+      "emit 0x- ok peak=2 value=4294967287\ntest ok peak=2 value=4294967287\n",
+    ])
+  )
+
+let repeat :=
+  | (s : bytes) (n : u32) : bytes -> match n with
+    | 0 -> ""
+    | _ -> append_bytes s (repeat s (n - 1))
+
+// Five ternary digits select three leaves and two operations. Each of the
+// 243 batches per mode covers two shapes for each of three x values.
+let matrix :=
+  | (opt : bool) (i : u32) : u32 -> match i with
+    | 243 -> 0
+    | _ -> (
+      let (a, first) := shapes opt i 0;
+      let (b, second) := shapes opt i 2;
+      let (c, third) := shapes opt i 9;
+      let _ := check (concat [a, b, c]) (concat [first, second, third]);
+      matrix opt (i + 1)
+    )
+
+// Write both traversals directly from the five choices. For (a op b) op c
+// the first reduction frees a slot before c. For a op (b op c) in source order, three
+// leaves are live at once. Neither result needs a parser or a stack machine.
+let shapes :=
+  | (opt : bool) (i x : u32) : (bytes, bytes) -> (
+    let (a, u) := operand (i % 3) x;
+    let (b, v) := operand (i / 3 % 3) x;
+    let (c, w) := operand (i / 9 % 3) x;
+    let inner := i / 27 % 3;
+    let outer := i / 81;
+    let p := octet (get ("+-*", inner));
+    let q := octet (get ("+-*", outer));
+    let left := concat [a, b, p, c, q];
+    let right := concat [a, b, c, p, q];
+    let digit := match opt with
+      | true -> append_bytes (octet (48 + x)) "!"
+      | false -> octet (48 + x);
+    let (plan, peak) := match outer with
+      | 1 -> (right, "3")
+      | _ -> match opt with
+        | true -> (concat [b, c, p, a, q], "2")
+        | false -> (right, "3");
+    let input := concat [
+      digit, q, p, a, b, c, "|", left, "\n",
+      digit, q, a, p, b, c, "|", plan, "\n",
+    ];
+    let l := arithmetic outer (arithmetic inner u v) w;
+    let r := arithmetic outer u (arithmetic inner v w);
+    (input, append_bytes (accepted left "2" l) (accepted plan peak r))
+  )
+
+let operand :=
+  | (choice x : u32) : (bytes, u32) -> match choice with
+    | 0 -> ("x", x)
+    | 1 -> ("0", 0)
+    | _ -> ("2", 2)
+
+let arithmetic :=
+  | (choice a b : u32) : u32 -> match choice with
+    | 0 -> a + b
+    | 1 -> a - b
+    | _ -> a * b
+
+let accepted :=
+  | (code peak : bytes) (value : u32) : bytes -> (
+    let result := concat [" ok peak=", peak, " value=", digits value, "\n"];
+    concat ["emit ", code, result, "test", result]
+  )
+
+let digits :=
+  | (n : u32) : bytes -> match n < 10 with
+    | true  -> octet (48 + n)
+    | false -> append_bytes (digits (n / 10)) (octet (48 + n % 10))
+
+let check :=
+  | (input expected : bytes) : u32 ->
+    expect_frame "ex-compiler" input input (size input) 0 expected
+
+let concat :=
+  | (parts : [bytes]) : bytes -> match parts with
+    | [] -> ""
+    | [part, ..rest] -> append_bytes part (concat rest)

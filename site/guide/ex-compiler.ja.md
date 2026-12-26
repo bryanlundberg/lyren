@@ -7,7 +7,7 @@
 :::
 
 ```lyren
-// Each line gives x, a prefix expression and optionally | followed by bytecode.
+// Give x, an optional ! to schedule, a prefix tree and optional | bytecode.
 let tree := (
   | atom u32
   | branch (u32, tree, tree)
@@ -82,24 +82,47 @@ let session :=
     | true -> (
       let x := get (src, 0) - 48;
       let stop := separator src 1 n;
-      match parse src 1 stop with
+      let opt := match 1 < stop with
+        | true -> get (src, 1) = 33
+        | false -> false;
+      let offset := match opt with
+        | true -> 2
+        | false -> 1;
+      match parse src offset stop with
         | malformed -> line (bytes "bad expression")
         | parsed (e, next) -> match next = stop with
           | false -> line (bytes "trailing source")
           | true -> (
-            let code := alloc (stop - 1);
-            let end := compile e code 0;
+            let code := alloc (stop - offset);
+            let (target, cost) := match opt with
+              | true -> schedule e
+              | false -> (e, 0);
+            let end := compile target code 0;
             let _ := print (bytes "emit ");
             let _ := show code 0 end;
             let _ := write 32;
-            let _ := check e x code 0 end;
+            let _ := check e x code 0 end opt cost;
             match stop = n with
               | true -> 0
               | false -> (
                 let _ := print (bytes "test ");
-                check e x src (stop + 1) n
+                check e x src (stop + 1) n opt 0
               )
           )
+    )
+
+// Choose the cheapest order for every subtree. Keep ties stable.
+let schedule :=
+  | (e : tree) : (tree, u32) -> match e with
+    | atom _ -> (e, 1)
+    | branch (op, l, r) -> (
+      let (a, p) := schedule l;
+      let (b, q) := schedule r;
+      match true with
+        | _ when q < p -> (branch (op, a, b), p)
+        | _ when p = q -> (branch (op, a, b), p + 1)
+        | _ when op = 45 -> (branch (op, a, b), q + 1)
+        | _ -> (branch (op, b, a), q)
     )
 
 let digit :=
@@ -156,27 +179,34 @@ let compile :=
     )
 
 let check :=
-  | (e : tree) (x : u32) (code : bytes) (start end : u32) : u32 ->
+  | (e : tree) (x : u32) (code : bytes) (start end : u32)
+    (opt : bool) (cost : u32) : u32 ->
     match replay code start end [] 0 0 with
       | rejected reason -> (
         let _ := print (bytes "reject ");
         line reason
       )
-      | rebuilt (root, peak) -> match same e root with
+      | rebuilt (root, peak) -> match agrees e root opt with
         | false -> line (bytes "reject different tree")
-        | true -> (
-          let mem := alloc (4 * peak);
-          let result := execute code start end x mem 0;
-          match result = evaluate e x with
-            | false -> line (bytes "machine mismatch")
-            | true -> (
-              let _ := print (bytes "ok peak=");
-              let _ := decimal peak;
-              let _ := print (bytes " value=");
-              let _ := decimal result;
-              write 10
-            )
-        )
+        | true -> match cost with
+          | 0 -> run e x code start end peak
+          | _ when cost = peak -> run e x code start end peak
+          | _ -> line (bytes "cost mismatch")
+
+let run :=
+  | (e : tree) (x : u32) (code : bytes) (start end peak : u32) : u32 -> (
+    let mem := alloc (4 * peak);
+    let result := execute code start end x mem 0;
+    match result = evaluate e x with
+      | false -> line (bytes "machine mismatch")
+      | true -> (
+        let _ := print (bytes "ok peak=");
+        let _ := decimal peak;
+        let _ := print (bytes " value=");
+        let _ := decimal result;
+        write 10
+      )
+  )
 
 // Run bytecode symbolically, without consulting the source or the value of x.
 let replay :=
@@ -208,8 +238,9 @@ let replay :=
               )
     )
 
-let same :=
-  | (a b : tree) : bool -> match a with
+// Replay never calls the scheduler. It checks the original source tree.
+let agrees :=
+  | (a b : tree) (opt : bool) : bool -> match a with
     | atom x -> (match b with
       | atom y -> x = y
       | branch _ -> false)
@@ -217,9 +248,19 @@ let same :=
       | atom _ -> false
       | branch (other, u, v) -> match op = other with
         | false -> false
-        | true -> match same l u with
-          | false -> false
-          | true -> same r v
+        | true -> match ordered l r u v opt with
+          | true -> true
+          | false -> match opt with
+            | false -> false
+            | true -> match op with
+              | 43 -> ordered l r v u opt
+              | 42 -> ordered l r v u opt
+              | _ -> false
+
+let ordered :=
+  | (l r u v : tree) (opt : bool) : bool -> match agrees l u opt with
+    | false -> false
+    | true -> agrees r v opt
 
 // Only checked code reaches this machine. sp counts bytes, not words.
 let execute :=
@@ -281,6 +322,7 @@ Playground で開く
 7 + 1 * x 3 | 1 x 3 * +
 0 - 0 1 | 0 -
 3 + x
+7 ! + 1 * x 3 | x 3 * 1 +
 ```
 
 空行を飛ばして最大 6 行を読みます．空白，タブ，復帰文字を除き，先頭の数字や区切り記号を含めて 1 行に 63 バイトまで書けます．出力は次のとおりです．
@@ -294,9 +336,11 @@ test ok peak=3 value=22
 emit 01- ok peak=2 value=4294967295
 test reject underflow
 bad expression
+emit x3*1+ ok peak=2 value=22
+test ok peak=2 value=22
 ```
 
-`emit` はコンパイラが出力した命令列を示します．`test` は `|` の後の命令列を別に検査した結果です．入力の 4 行目では符号なしの引き算が 2^32 を法として折り返します．自分で書いた命令列の方は値が 1 個しかないところで引こうとします．最後の式には右の子が足りません．
+`emit` はコンパイラが出力した命令列を示します．`test` は `|` の後の命令列を別に検査した結果です．入力の 4 行目では符号なしの引き算が 2^32 を法として折り返します．自分で書いた命令列の方は値が 1 個しかないところで引こうとします．５行目の式には右の子が足りません．
 
 ## 先に積んだ値を追う {#stack}
 
@@ -330,11 +374,11 @@ x   [7, 1]
 
 ## 変換結果を検査する {#check}
 
-`replay` は木を積む空のスタックから始めます．値を積む命令では葉を作ります．演算子では先頭の木を右の子，次の木を左の子にします．未知の命令，値の不足，終了時の深さが 1 以外の場合は拒否します．`same` は各節点の記号と左右の子を順序も含めて元の式木と照合します．
+`replay` は木を積む空のスタックから始めます．値を積む命令では葉を作ります．演算子では先頭の木を右の子，次の木を左の子にします．未知の命令，値の不足，終了時の深さが 1 以外の場合は拒否します．通常モードの `agrees` は各節点の記号と左右の子を順序も含めて元の式木と照合します．
 
 この検査で何が保証できるでしょうか．命令列を先頭からどこまで正常に読んだ時点でも，スタックの木を**底から順に**コンパイルして連結すると，ちょうど読み終えた部分になります．最初は両方とも空です．葉を積むと 1 バイトの命令列が末尾に加わります．演算子を読むと末尾の `C(l) ++ C(r)` が `C(op(l,r))` に置き換わるので，増えるのは今読んだ演算子だけです．これで読んだ命令数に関する帰納法により不変条件が示せました．最後に元の木だけが残れば，命令列全体は `C(e)` に等しく，どの `x` に対しても先ほどの定理が使えます．
 
-木を積む場合も数を積む場合も深さの変化は同じです．`replay` が測った最大の深さに対して，`check` は 1 段あたり 4 バイトを確保します．検査を通った命令列だけが `execute` に渡ります．最後に `evaluate` と比較するのは今回の入力 1 件で，算術演算の関数も共通です．ここでの帰納法は紙上の証明です．S0 が実行時に検査するのは個々の変換結果です．構文解析器や検査器，ネイティブ実装を証明カーネルで検証したわけではありません．
+木を積む場合も数を積む場合も深さの変化は同じです．`replay` が測った最大の深さに対して，`run` は 1 段あたり 4 バイトを確保します．検査を通った命令列だけが `execute` に渡ります．最後に `evaluate` と比較するのは今回の入力 1 件で，算術演算の関数も共通です．ここでの帰納法は紙上の証明です．S0 が実行時に検査するのは個々の変換結果です．構文解析器や検査器，ネイティブ実装を証明カーネルで検証したわけではありません．
 
 ## 別の木を試す {#try}
 
@@ -343,6 +387,51 @@ x   [7, 1]
 :::answer 答えを確認する
 値は 22 で，最大の深さは 2 です．掛け算を終えてから `1` を積むためです．足し算の左右の子が入れ替わったので，検査結果は `test reject different tree` です．この最適化を認めるには，加法の交換法則を使って入れ替えを正当化する規則が必要です．
 :::
+
+## 深い部分木から先に実行する {#schedule}
+
+入力の３行目と６行目を比べてください．どちらも x が 7 のときの `1 + (x * 3)` です．先頭の数字の後に `!` を付けると，最大の深さを最小にする順序を選びます．掛け算の間ずっと 1 を保持していた命令列が，`x3*1+` に変わります．同時に使うのは最大２語です．確保する領域は12バイトから８バイトに減り，命令数はどちらも５個です．
+
+左右の部分木を単独で評価するときの最小の深さを p と q とします．左から実行すると，右の計算中に左の値を１つ保存するため，必要な深さは `max(p, 1 + q)` です．右から実行すれば `max(q, 1 + p)` です．p と q が等しければ，どちらから始めても１語余分に使います．異なる場合，左右を交換できる演算なら，深い方を先に済ませると余分な１語が要りません．同じ深さの場合と引き算の場合は元の順序を守ります．
+
+各節点を１回だけ実行し，片方の子を終えてからもう片方に進むという条件の下で，この順序が最適になる理由を葉からたどります．葉に必要なのは１語です．どちらの式も p と q に関して単調なので，子の計算で余分に領域を使っても親で得をすることはありません．子の最小値がわかれば，その節点で許される順序をすべて比べるだけで親の最小値が決まります．括弧の付け替えや値の再計算は探索の対象外です．
+
+## 書き換えを独立に検査する {#commute}
+
+検査器は命令列から木を復元し，**最適化前の式**と比べます．同じ足し算や掛け算が根にあれば，`agrees` は左右をそのまま対応させる方法と，交差させる方法を試します．2^32 を法とする加算と乗算には交換法則が成り立つため，子の値がそれぞれ等しければ親の値も等しくなります．この帰納法はすべての x に対して使えます．引き算では左右をそのまま対応させる必要があります．
+
+コンパイラの出力では，予測した深さと命令列から測った深さの一致も検査します．一方，`|` の後に自分で書いた命令列は，領域を多く使っても，許された書き換えなら受理して実測値を表示します．次の３行で違いを確かめましょう．
+
+```text
+7 ! + 1 * x 3 | 1 x 3 * +
+2 ! - x 2 | 2 x -
+9 ! + 1 + 2 + 3 x | 1 2 + 3 x + +
+```
+
+１行目の候補は深さ３で通ります．コンパイラは深さ２で同じ値を得ます．２行目は両方の答えが０でも拒否されます．３行目の候補は項を２つずつにまとめ直しています．結果は同じ15ですが，鎖状の木を左右の交換だけで釣り合った木に変えることはできません．
+
+## 定理を Lyren で検査する {#kernel}
+
+[依存型で書いたモデル](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/stack_compiler.lyr) を開いてください．Lyren のドライバが使える環境なら，リポジトリのルートから次のコマンドで検査できます．
+
+```text
+lyr check --dependent tests/dependent/stack_compiler.lyr
+```
+
+最初に読むのは `run_compiled` です．どんな初期スタック s から始めても，後続命令のない式 e をコンパイルして実行すると，s の上に評価結果がちょうど１つ積まれて正常に終わります．値の型も，葉と演算子の解釈も定理の引数です．この作例なら，葉は数字か現在の x を表します．引き算に交換法則を仮定する必要はありません．
+
+枝について証明するために，主張を少し強くします．コンパイラに後続の命令列 k を渡します．`correct` の等式は，プログラム全体を実行した結果が，先に式の値を積んでから k を実行した結果と一致すると述べています．k が値を取り出しすぎて失敗する場合も，両辺が同じ結果になる必要があります．
+
+```text
+compile (branch (op, l, r)) k
+  = compile l (compile r (apply_op (op, k)))
+```
+
+`for_branch` で左の帰納法の仮定を使うときには，右の子，演算子，k が残っています．右の仮定を使うときには，左の値がすでに積まれています．この２つの等式は同じ状態を共有するので，`chain` でつなげます．最後に値を２つ取り出す計算を簡約すると，元の順序で演算子を適用した結果が得られます．
+
+[却下される例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/reject/stack_compiler.lyr) では，モデルの末尾に左右を逆にした主張を加えます．[証明のテスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/evidence/library.lyr) は，`correct` を使おうとした位置で拒否されるところまで確認します．別の補題 `exchange` を読むと，足りない前提がわかります．交換法則の証明があれば，局所的に左右を入れ替えても，その値を受け取る任意の後続計算の結果は等しくなります．
+
+モデルの命令列とスタックは帰納的なデータです．これらをバイト位置や書き換え可能なメモリと対応付けるには別の証明が必要です．[実行テスト](https://github.com/ubugeeei-prod/lyren/blob/main/site/tests/compiler_project.lyr) では，葉が３つの木の２種類の括り方，各節点の３つの演算子，各葉の x，0，2，そして x の値 0，2，9 を組み合わせます．両モードで計2,916件を生成し，個別の30件も加えて，実際の命令列，深さ，値を照合します．カーネルが検査したのはモデルの定理です．最適化で必要な深さが最小になることは，前の節で紙上の議論として確かめました．
 
 ## 参照資料 {#sources}
 

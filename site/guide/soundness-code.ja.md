@@ -66,6 +66,8 @@ let f : mut (vector u32) -> u32 -> u32 / state, fail bounds :=
 
 [演算の走査テスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/README.md#L293-L305) は，リテラルに対する演算と同じ値を入力で渡した演算を比べます．1 バイトの全値を選んだ相手と組み合わせます．意図的に異なる入力を与えた例では差を検出する必要があります．比較そのものの検査にもなりますが，より広いビット幅の値の大部分は対象外です．
 
+[証明付きコンパイラ](/ja/learn/ex-compiler/#kernel) では，任意の初期スタックに対する定理を Lyren の依存型検査器に渡せます．左右の値を逆にした主張がどこで拒否されるかも確認できます．
+
 ## 練習問題 — 同じアドレスで幅が違う場合 {#exercise}
 
 [narrow_to_wide](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.json#L32-L34) は 65536 バイトのメモリの同じ位置から，1 バイトと 4 バイトを読みます．65535 で最初の読み取りが成功したら，次も成功すると仮定できるでしょうか．両方が収まる最後の開始位置はどこでしょうか．

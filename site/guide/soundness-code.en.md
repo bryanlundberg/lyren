@@ -66,6 +66,8 @@ For a local rewrite the [optimizer](https://github.com/ubugeeei-prod/lyren/blob/
 
 The [operation sweep](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/README.md#L293-L305) compares an operation on a literal with the same operation on an input. It ranges over byte values with selected partners. A deliberately different input must expose a difference. This checks the comparison itself while leaving most wider operands unexplored.
 
+In [A compiler with a proof](/learn/ex-compiler/#kernel), check a theorem about every initial stack with Lyren’s dependent checker. Then trace where it rejects the claim with reversed operands.
+
 ## Exercise — one address, two widths {#exercise}
 
 In [narrow_to_wide](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.json#L32-L34), a byte load and a four-byte load start at the same address in a 65536-byte memory. If the first succeeds at 65535, may the optimizer assume the second succeeds? What is the last start where both fit?
