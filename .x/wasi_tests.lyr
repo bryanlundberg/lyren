@@ -43,6 +43,7 @@ let replay : u32 -> u32 :=
     let second    := example (dir, bytes "wasip2", component);
     let equal     := ensure (same first second) (bytes "WASI previews disagree.");
     let _         := grown_by_adapter dir;
+    let _         := component_tests dir first;
     let mismatch  := reject dir (bytes
       "build\t//compiler:example\t--profile\twasip3") (bytes
         "Wrong or missing wasi:cli/run export") (bytes
@@ -332,6 +333,106 @@ let grown_by_adapter :=
     ensure (is text "A\n") "The adapted module of Coda is wrong."
   )
 
+// The component that Coda makes without an adapter. The example only writes, so it asks
+// for no input and for nothing else that the adapter would ask for.
+let component_tests :=
+  | (dir plain : u32) : u32 -> (
+    let text := example (dir, "wasip2_fast", component);
+    let _    := ensure (same plain text) "Optimized WASI 0.2 disagrees.";
+    let path := ".work/wasip2_fast/compiler/example.wasm";
+    let code := file (join dir (literal path));
+    let _    := ensure (length code < 2048) "The component of the example grew.";
+    let _    := glued dir (buffer code) "page";
+    let wit  := append (literal "wasm-tools\tcomponent\twit\t") (literal path);
+    let asks := buffer (command dir wit);
+    let _    := ensure (contains asks 0 "import wasi:cli/stdout@0.2.0;") "No output.";
+    let _    := never  (contains asks 0 "input-stream") "An input that nobody reads.";
+    let _    := never  (contains asks 0 "import wasi:cli/stdin") "An unused input.";
+    let _    := never  (contains asks 0 "import wasi:clocks")    "An unused clock.";
+    let tool := "build\t//coda/component:compile_component\t--profile\trelease";
+    let _    := command dir (lyr tool);
+    let _    := streams_tests dir;
+    library_tests dir
+  )
+
+let graph_modules := "tests/compiler/coda/graph/modules/"
+
+// A program that reads has the other modules of coda/component/glue inside, with the
+// bytes that their text gives.
+let streams_tests :=
+  | (dir : u32) : u32 -> (
+    let path   := compiled dir "command" "wasi_io" "streams.wasm";
+    let input  := join dir (literal "letters");
+    let _      := save input (literal "hi");
+    let status := capture_in (literal "wasmtime\trun\tstreams.wasm") input dir;
+    let _      := ensure (status = 0) "The streams failed.";
+    let _      := ensure (is (stream 1) "B!!!hi") "The streams lost a byte.";
+    let code   := buffer (file path);
+    let _      := glued dir code "exchange";
+    let _      := glued dir code "input";
+    let _      := glued dir code "output";
+    glued dir code "start"
+  )
+
+// Compile the module with a world of suite 82 and leave it in LEAF.
+let compiled :=
+  | (dir : u32) (world module leaf : bytes) : u32 -> (
+    let from   := literal "tests/compiler/coda/component/worlds/";
+    let text   := cat from (literal world) (literal ".wit") |> file;
+    let code   := cat (literal graph_modules) (literal module) (literal ".json");
+    let input  := join dir (literal "whole");
+    let _      := file code |> append text |> save input;
+    let tool   := literal ".work/release/coda+component/compile_component";
+    let status := capture_in tool input dir;
+    let _      := ensure (status = 0) "No component from Coda.";
+    let path   := join dir (literal leaf);
+    let _      := save path (stream 1);
+    let valid  := append (literal "wasm-tools\tvalidate\t") (literal leaf);
+    let _      := command dir valid;
+    path
+  )
+
+let glued :=
+  | (dir : u32) (code name : bytes) : u32 -> (
+    let from  := cat (literal "coda/component/glue/") (literal name) (literal ".wat");
+    let parse := append (literal "wasm-tools\tparse\t-o\tglue.wasm\t") from;
+    let _     := command dir parse;
+    let strip := literal "wasm-tools\tstrip\t-a\t-o\tbare.wasm\tglue.wasm";
+    let _     := command dir strip;
+    let bare  := buffer (file (join dir (literal "bare.wasm")));
+    ensure (holds code bare 0) "The bytes of the glue are not those of its text."
+  )
+
+// Both have a NUL behind their last byte, which is no part of them.
+let holds :=
+  | (code piece : bytes) (i : u32) : bool -> match true with
+    | _ when size code < i + size piece -> false
+    | _ when agrees code i piece 0      -> true
+    | _                                 -> holds code piece (i + 1)
+
+let agrees :=
+  | (code : bytes) (i : u32) (piece : bytes) (j : u32) : bool ->
+    match size piece - j with
+      | 1 -> true
+      | _ when get (code, i) = get (piece, j) -> agrees code (i + 1) piece (j + 1)
+      | _                                     -> false
+
+// A library gets its room back between two calls, and its values keep their types.
+let library_tests :=
+  | (dir : u32) : u32 -> (
+    let _ := compiled dir "parts" "shown" "parts.wasm";
+    let _ := invoked dir "peek()"       "42\n";
+    let _ := invoked dir "chosen(0, 5)" "6\n";
+    invoked dir "chosen(1, -5)" "-10\n"
+  )
+
+let invoked :=
+  | (dir : u32) (call answer : bytes) : u32 -> (
+    let asks := append (literal "wasmtime\trun\t--invoke\t") (literal call);
+    let text := command dir (append asks (literal "\tparts.wasm"));
+    ensure (is text answer) "Wrong answer of a library."
+  )
+
 let move_path :=
   | (src dest : u32) : u32 ->
     command 0 (cat (literal "mv\t--\t") src (append (literal "\t") dest))
@@ -356,6 +457,7 @@ let optimized_tests :=
     let _     := mac_optimized dir "Hello, linkcase!\n";
     let _     := host_optimized dir path "Hello, linkcase!\n";
     let _     := wasi_optimized dir;
+    let _     := component_optimized dir;
     refused_by_coda dir path
   )
 
@@ -419,6 +521,20 @@ let wasi_optimized :=
     optimized dir "wasi_fast" "Reused"
   )
 
+// wasip2 with optimize needs no adapter, so no task either. main only writes.
+let component_optimized :=
+  | (dir : u32) : u32 -> (
+    let made := optimized dir "component" "Built";
+    let _    := never (contains (buffer made) 0 "Plain") "Coda refused wasip2 main.";
+    let wasm := file (join dir (literal ".work/component/app/main.wasm"));
+    let _    := ensure (is (slice wasm 0 8) "\x00asm\x0d\x00\x01\x00")
+      "No component from Coda.";
+    let b := buffer wasm;
+    let _ := ensure (contains b 0 "wasi:cli/run@0.2.0") "Missing wasi:cli/run export.";
+    let _ := ensure (contains b 0 "wasi:cli/stdout@0.2.0") "Missing output.";
+    never (contains b 0 "wasi:cli/stdin") "An input that nobody reads."
+  )
+
 // The words that a function holds while it builds a long list are more than the
 // lifter follows. The build says so and takes the plain lowerer.
 let refused_by_coda :=
@@ -436,6 +552,7 @@ let refused_by_coda :=
     let _     := ensure named "Missing refusal of Coda.";
     let _     := linux_output dir path "M";
     let _     := refused_wasi dir;
+    let _     := refused_component dir;
     refused_mac dir
   )
 
@@ -448,6 +565,18 @@ let refused_wasi :=
     let plain := file (join dir (literal ".work/wasi_plain/app/main.wasm"));
     let fast  := file (join dir (literal ".work/wasi_fast/app/main.wasm"));
     ensure (same fast plain) "Wrong wasip1 fallback output."
+  )
+
+// The component then comes from the adapter, and this workspace has no task for it.
+let refused_component :=
+  | (dir : u32) : u32 -> (
+    let query  := lyr "build\t//app:main\t--profile\tcomponent";
+    let status := capture_in query 0 dir;
+    let text   := buffer (stream 2);
+    let _      := ensure (0 < status) "A component without an adapter.";
+    let why    := "Plain  //app:main  lift unsupported record";
+    let _      := ensure (contains text 0 why) "Missing wasip2 refusal.";
+    ensure (contains text 0 "adapt_wasip2") "Missing request for the adapter."
   )
 
 let refused_mac :=
