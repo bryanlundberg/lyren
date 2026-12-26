@@ -1,6 +1,6 @@
 // Exercise the same checker against deliberately broken documents and every
 // rendered page. Directory traversal also catches pages outside the catalog.
-// Run the two editions in separate arenas.
+// Bound the arena used by the markup tree for each pass.
 let env.memory := 15
 
 let env.std.doc.markup.(lint_markup, markup_message)
@@ -16,10 +16,7 @@ let main :=
     let _ := sequences 4 "";
     let doc := "<html lang='en'><title>T</title><main><h1>H</h1></main></html>";
     let _ := prefixes doc 0;
-    let root := match argc 0 with
-      | 3 when arg_is (2, "ja") -> "site/public/ja/"
-      | _ -> "site/public/";
-    let count := walk root (alloc 131072);
+    let count := walk "site/public/" (alloc 131072);
     match count with
       | 0 -> stop_build "no rendered pages" "site/public"
       | _ -> (
@@ -190,31 +187,37 @@ let records :=
       let path := append_bytes dir (slice buf at end);
       let add := match get (buf, at) with
         | 46 -> 0
-        | _ when kind = 4 -> match skip_directory path with
-          | true  -> 0
-          | false -> walk (append_bytes path "/") page
+        | _ when kind = 4 -> walk (append_bytes path "/") page
         | _ when kind = 8 -> check path page
         | _ -> stop_build "unexpected directory entry" path;
       add + records dir page buf (i + len) n offset
     )
 
-let skip_directory :=
-  | (path : bytes) : bool -> match true with
-    | _ when argc 0 < 3 -> false
-    | _ when 14 < size path -> false
-    | _ when arg_is (2, "en") -> ends_in path "site/public/ja" 0
-    | _ -> false
+// The four path length residues partition every file, including uncatalogued pages.
+// A direct invocation without a bucket visits the entire tree.
+let selected :=
+  | (path : bytes) : bool -> match argc 0 with
+    | 3 -> match size path % 4 with
+      | 0 -> arg_is (2, "0")
+      | 1 -> arg_is (2, "1")
+      | 2 -> arg_is (2, "2")
+      | _ -> arg_is (2, "3")
+    | _ -> true
 
 let check :=
   | (path page : bytes) : u32 -> match ends_in path ".html" 0 with
     | false -> 0
-    | true -> (
-      let html := slice page 0 (load path page);
-      let (rule, offset) := lint_markup html;
-      match rule with
-        | 0 -> 1
-        | _ -> diagnostic path html offset rule
-    )
+    | true when selected path -> check_html path page
+    | true -> 0
+
+let check_html :=
+  | (path page : bytes) : u32 -> (
+    let html := slice page 0 (load path page);
+    let (rule, offset) := lint_markup html;
+    match rule with
+      | 0 -> 1
+      | _ -> diagnostic path html offset rule
+  )
 
 let ends_in :=
   | (path suffix : bytes) (i : u32) : bool -> match true with

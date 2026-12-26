@@ -32,8 +32,8 @@ chmod 700 .work/render
 .work/render
 ~~~
 
-Use unique, space-free IDs and input names. Accordions with the same
-group share native exclusive disclosure behavior. The components target
+Use unique, space-free IDs and input names. Each disclosure opens independently. The
+`group` argument is exposed as `data-group` for styling related items. The components target
 a dark page. CSS uses system fonts or inherits the host font.
 The [server library](../server.lyr) escapes labels and bodies as HTML text.
 
