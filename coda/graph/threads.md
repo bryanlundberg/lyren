@@ -98,7 +98,8 @@ that acquires learns from the store that it reads, also through read-modify-writ
 thread in between, and fences do the same for relaxed accesses.
 
 **What one run cannot show.** A run is one order of the steps. An answer other than `race`
-says that this order has none. It does not say that the module has none.
+says that this order has none up to where the run ended, and an `inconclusive` run ended
+early. It does not say that the module has none.
 
 - A race on a path that only another order takes does not show, for example behind a flag
   that this run found set.
