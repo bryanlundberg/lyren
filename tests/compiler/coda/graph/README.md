@@ -166,8 +166,16 @@ Those of [atomics.txt](atomics.txt) run the
 come from a program in Python that keeps the memory as bytes. A run has one thread, so no
 line shows a weak outcome. [atomics.lyr](atomics.lyr) holds each write to the rule for the
 single byte as flat.lyr does, also behind a trap at an address that is no multiple of the
-width. The suite builds a compiler whose compare-and-swap of a byte looks at all 32 bits of its
-input, and the engine has to notice it. [atomic_cases.txt](atomic_cases.txt) has the form of cases.txt and goes through every
+width.
+
+[Suite 51](runs.lyr) also gives the engine all five narrow `cmpxchg` instructions
+directly. Each starts with four bytes of `ff` and tries to write zero. An expected
+word of -1 matches at the access width and -2 misses. The answers check both the
+zero-extended old word and all four bytes after the exchange. A separate compiler
+mutation removes the mask only from the success test for a byte. The exchange still
+writes the byte, but the flag changes from 1 to 0.
+
+[atomic_cases.txt](atomic_cases.txt) has the form of cases.txt and goes through every
 order and every pair of them. The tables of refusals have lines for these forms as well.
 
 The interpreter cannot call an [import](../../../../coda/graph/imports.md). The lines
