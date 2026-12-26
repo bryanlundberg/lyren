@@ -29,8 +29,11 @@ let main :=
 - An array and a `fin` may be the type of an input, of a result and of a
   binding, and `ref (array t n)` that of an input. A constructor, a [box](holders.md), a
   tuple and an option may hold an array, but a cell and a function value do not yet.
-- A numeral that is checked against `fin n` is a type error from `n` on. Nothing
-  else makes a `fin` here, and no operator, match or hole reads one yet.
+- A numeral that is checked against `fin n` is a type error from `n` on.
+  [A guarded local](guarded_indices.lyr) of type `u32` can supply a `fin n`
+  argument when the guard proves it below `n`. The call passes the same word,
+  as in [RUN.PROG.222 and 230](../.x/tests/evaluation/programs/proofs.lyr).
+  No operator, match or hole reads a `fin` yet.
 - `mut (array t n)` and `mut (slice t n)` are the exclusive loans, see
   [Writes](#writes).
 - `slice t n` lends `n` such elements and `slice t` a number of them that it hides,

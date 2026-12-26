@@ -279,32 +279,26 @@ let vague_result :=
 
 // The bits of two natural numbers of the type. They have bounds and no exact value.
 let bits_of :=
-  | (p c : bytes) (step : u32) : (u32, u32) -> (
-    let made := vague_result p c step;
-    let _    := bound_bits p c step made;
+  | (p c : bytes) (step : u32) (left : (u32, u32)) : (u32, u32) -> (
+    let right := value_of p c (steps.second p step);
+    let made  := vague_result p c step;
+    let _     := bound_bits p c step made left right;
     made
   )
 
 let bound_bits :=
-  | (p c : bytes) (step : u32) (made : (u32, u32)) : u32 -> (
-    let left  := steps.first  p step;
-    let right := steps.second p step;
+  | (p c : bytes) (step : u32) (made left right : (u32, u32)) : u32 ->
     match steps.operation_of p step with
       | masked  -> (
-        let _ := assume_order p c is_most made (value_of p c left);
-        assume_order p c is_most made (value_of p c right)
+        let _ := assume_order p c is_most made left;
+        assume_order p c is_most made right
       )
       | joined  -> (
-        let first  := value_of p c left;
-        let second := value_of p c right;
-        let _      := assume_order p c is_most first  made;
-        let _      := assume_order p c is_most second made;
-        assume_order p c is_most made (summed p c first second)
+        let _ := assume_order p c is_most left  made;
+        let _ := assume_order p c is_most right made;
+        assume_order p c is_most made (summed p c left right)
       )
-      | crossed -> (
-        let first := value_of p c left;
-        assume_order p c is_most made (summed p c first (value_of p c right))
-      )
+      | crossed -> assume_order p c is_most made (summed p c left right)
       | sum     -> 0
       | difference -> 0
       | product    -> 0
@@ -312,7 +306,6 @@ let bound_bits :=
       | remainder  -> 0
       | shifted    -> 0
       | halved     -> 0
-  )
 
 let bounded :=
   | (p c : bytes) (end : u32) : (u32, u32) -> (
@@ -327,44 +320,47 @@ let bounded :=
 let {package} exact_value :=
   | (p c : bytes) (step : u32) : (u32, u32) -> (
     let left  := value_of p c (steps.first p step);
-    let right := operand p c step;
-    let (more_left,  taken_left)  := left;
-    let (more_right, taken_right) := right;
-    match steps.operation_of p step with
-      | sum -> summed p c left right
-      | difference ->
-        (plus p c more_left taken_right, plus p c taken_left more_right)
-      | product    -> multiplied p c left right
-      | shifted    -> multiplied p c left right
-      | remainder  -> (
-        let made := any_number p c (steps.form_of p step);
-        let _    := assume_order p c is_less made right;
-        let _    := assume_order p c is_most made left;
-        made
-      )
-      | quotient   -> divided p c left right (any_number p c (steps.form_of p step))
-      | halved     -> divided p c left right (any_number p c (steps.form_of p step))
-      | masked     -> bits_of p c step
-      | joined     -> bits_of p c step
-      | crossed    -> bits_of p c step
-  )
-
-// The second operand. A shift by n multiplies or divides by 2 to the power of n.
-let operand :=
-  | (p c : bytes) (step : u32) : (u32, u32) -> (
     let right := steps.second p step;
     match steps.operation_of p step with
-      | shifted    -> (power p c (steps.first p right), 0)
-      | halved     -> (power p c (steps.first p right), 0)
-      | sum        -> value_of p c right
-      | difference -> value_of p c right
-      | product    -> value_of p c right
-      | quotient   -> value_of p c right
-      | remainder  -> value_of p c right
-      | masked     -> value_of p c right
-      | joined     -> value_of p c right
-      | crossed    -> value_of p c right
+      | sum -> summed p c left (value_of p c right)
+      | difference -> (
+        let (more_left,  taken_left)  := left;
+        let (more_right, taken_right) := value_of p c right;
+        (plus p c more_left taken_right, plus p c taken_left more_right)
+      )
+      | product    -> multiplied p c left (value_of p c right)
+      | shifted    -> multiplied p c left (power p c (steps.first p right), 0)
+      | remainder  -> (
+        let divisor := value_of p c right;
+        let made    := any_number p c (steps.form_of p step);
+        let _       := assume_order p c is_less made divisor;
+        let _       := assume_order p c is_most made left;
+        made
+      )
+      | quotient   -> (
+        let divisor := value_of p c right;
+        divided p c left divisor (any_number p c (steps.form_of p step))
+      )
+      | halved     -> right_shift p c step left right
+      | masked     -> bits_of p c step left
+      | joined     -> bits_of p c step left
+      | crossed    -> bits_of p c step left
   )
+
+// For every valid n, floor(x / 2^n) is at most x. Without a numeral the
+// bound alone cannot witness a counterexample, so keep the result vague.
+let right_shift :=
+  | (p c : bytes) (step : u32) (left : (u32, u32)) (count : u32)
+    : (u32, u32) -> match steps.is_number p count with
+    | true  -> (
+      let scale := power p c (steps.first p count);
+      divided p c left (scale, 0) (any_number p c (steps.form_of p step))
+    )
+    | false -> (
+      let made := vague_result p c step;
+      let _    := assume_order p c is_most made left;
+      made
+    )
 
 let multiplied :=
   | (p c : bytes) (left right : (u32, u32)) : (u32, u32) -> (

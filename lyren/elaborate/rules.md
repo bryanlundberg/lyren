@@ -433,6 +433,7 @@ have the rules for [guards and patterns](guards.md) and for
   type error unless it is such a natural. The tree image keeps the width of a
   number rather than its value, so a nonzero hex or exponent spelling that fits
   a word is unsupported. The bound is an [index](indices.md).
+  A [guarded local](indices.md#guarded-arguments) of type `u32` can supply a `fin n`.
   A `fin` agrees only with its own bound, all bounds
   share one head for overloads, and neither an operator nor a text hole
   takes one.

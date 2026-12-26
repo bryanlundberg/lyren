@@ -69,6 +69,11 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
 - A quotient and a remainder are the exact ones if the divisor is proved to be above zero
   and the dividend not to be below zero. Then all four functions of [chapter
   16](../.x/spec/16-division.md#arithmetic) agree.
+- For unsigned `x`, `x >> n` is at most `x` once the facts at the question show
+  that `0 ≤ n` and `n` is below the width. A numeral gives the exact quotient by
+  `2^n`. For a variable count the bound alone proves
+  [an index](../.x/tests/types/arrays/proofs.lyr) when `x` is in range. It cannot
+  refute one when `x` is out of range.
 - Each of these holds for operands of the type alone. A conversion such as `u32 j` is `j`
   itself, and in `(0 ≤ j) ∧ (u32 j & 1 < 1)` it runs only if `j` is not below zero. So
   the facts at the question have to show that an operand of another type fits.

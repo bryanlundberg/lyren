@@ -30,6 +30,19 @@ width of a constant: `size + size` is 400 where `size` is the `u8` 200.
 
 [TYP.INDEX](../.x/tests/types/indices/closed.lyr) shows each case.
 
+## Guarded arguments
+
+In `| i when i < 4 -> at i`, a local `i : u32` can supply a `fin 4` input
+by value. The [checker](guarded_indices.lyr) uses the same bound as for
+an array index. The guard has to cover that binding in this arm. A write
+or an exclusive loan prevents the use of the bound. The copy leaves `i`
+a `u32`, and the [generator](../generate/guarded_indices.lyr) passes its word.
+
+The bound has to be known at the argument. In `at xs i` below, `xs` can
+fix it before the call takes `i`. A guard against 4 says too little if
+`n` is still an input. See
+[RUN.PROG.222–223 and 230–236](../.x/tests/evaluation/programs/proofs.lyr).
+
 ## Lengths that a call finds
 
 `{n : nat}` before the inputs makes `n` an index that no call writes:
