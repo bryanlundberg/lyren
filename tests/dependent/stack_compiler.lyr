@@ -1,13 +1,13 @@
 // Postfix model of site/guide/examples/ex-compiler.lyr. The leaf interpretation
-// includes the choice of x. No algebraic laws are needed for the operators.
+// includes the choice of x. Only the scheduling step needs an operator law.
 let tree : type 0 := (
-  | atom u32
+  | atom   u32
   | branch (u32, tree, tree)
 )
 
 let code : type 0 := (
   | stop
-  | load (u32, code)
+  | load     (u32, code)
   | apply_op (u32, code)
 )
 
@@ -26,6 +26,30 @@ let outcome :=
 let semantics :=
   | (a : type 0) : type 0 -> (value : u32 -> a, combine : u32 -> a -> a -> a)
 
+// Run the right subtree first. Only the operator at this branch must commute.
+// Both orders reach k with the same value above the original stack.
+let scheduled_exchange :=
+  | (a : type 0) (m : semantics a) (op : u32)
+    (law : ∀ (x : a) -> ∀ (y : a) -> m.combine op x y = m.combine op y x)
+    (l r : tree) (k : code) (s : stack a)
+    : execute a m (compile (branch (op, r, l)) k) s
+      = execute a m (compile (branch (op, l, r)) k) s ->
+    same_outcome
+      (correct a m (branch (op, r, l)) k s)
+      (correct a m (branch (op, l, r)) k s)
+      (exchange a (outcome a) (m.combine op) law
+        (evaluate a m l) (evaluate a m r) (resume a m k s))
+
+// Compare two runs by comparing the results given by their correctness proofs.
+let same_outcome :=
+  | {a : type 0} {x y : a} (first : x = y) {u v : a} (second : u = v)
+    (same : y = v) : x = u ->
+    chain first (chain same (reverse second))
+
+let resume :=
+  | (a : type 0) (m : semantics a) (k : code) (s : stack a) (v : a) ->
+    execute a m k (push (v, s))
+
 // Transport a local exchange through any remaining computation.
 let exchange :=
   | (a b : type 0) (f : a -> a -> a)
@@ -40,7 +64,8 @@ let run_compiled :=
     correct a m e stop s
 
 // The continuation runs with the result above the original stack.
-let correct :=
+// Keep the induction opaque so each schedule can reuse its checked statement.
+let correct := opaque
   | (a : type 0) (m : semantics a) (e : tree) (k : code) (s : stack a)
     : execute a m (compile e k) s = execute a m k (push (evaluate a m e, s)) ->
     elim (meaning a m) (for_atom a m) (for_branch a m) e k s
@@ -69,6 +94,10 @@ let for_branch :=
 let chain :=
   | {a : type 0} {x y : a} (h : x = y) {z : a} (g : y = z) : x = z ->
     elim (| (w : a) (q : y = w) -> x = w) h g
+
+let reverse :=
+  | {a : type 0} {x y : a} (h : x = y) : y = x ->
+    elim (| (z : a) (p : x = z) -> z = x) refl h
 
 let compile : tree -> code -> code :=
   elim (| (e : tree) -> code -> code)

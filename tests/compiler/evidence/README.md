@@ -278,6 +278,23 @@ fail at the place that is wrong:
 | `algebra/not_a_unit` | E37 at the laws of a monoid whose value is no unit |
 | `algebra/no_law` | E37 at `refl` for an operation that is not known to be associative |
 
+## Scheduling a stack program
+
+[The stack compiler](../../dependent/stack_compiler.lyr) checks on its own.
+`correct` covers every operator in source order. For one branch,
+`scheduled_exchange` compares running the compiled right child first with
+running the left child first. Only the parent operator needs a proof of
+commutativity. The two applications of `correct` leave the same stack below
+the result. The lemma `exchange` carries the law through the push and the
+remaining instructions, even if those instructions underflow.
+
+[The replay](library.lyr) appends each control separately. The
+[reversed operands](../../dependent/reject/stack_compiler.lyr) give E38 at
+`correct`. The [unjustified exchange](../../dependent/reject/scheduled_exchange.lyr)
+gives E37 at the proposed law. For example, if the operator returns its first
+argument, exchanging two distinct values changes the result. Reflexivity
+alone cannot justify the swap.
+
 ## Memory rows
 
 [memory.lyr](memory.lyr) replays the
