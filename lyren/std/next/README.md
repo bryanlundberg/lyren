@@ -1,9 +1,8 @@
 # Library modules in the full dialect
 
-The modules here are written in the [full dialect](../../build/next.md). The
-S0 libraries of the same names stay beside them until every user has moved, as
-the [plan](../surface.md#when-a-module-is-done) asks. Each file ends with the
-header of its module, and a program imports it by that path.
+These modules use the [full dialect](../../build/next.md). Their S0 versions stay
+until all callers [move](../surface.md#when-a-module-is-done). Each file ends with
+the module header that gives its import path.
 
 | File | Module |
 | --- | --- |
@@ -27,6 +26,7 @@ header of its module, and a program imports it by that path.
 | [fmt.lyr](fmt.lyr) | `env.std.fmt`, see [numbers as texts](fmt.md) |
 | [fs.lyr](fs.lyr) | `env.std.fs`, see [files and directories](fs.md) |
 | [fs/path.lyr](fs/path.lyr) | `env.std.fs.path`, see [paths of files](path.md) |
+| [process.lyr](process.lyr) | `env.std.process`, see [programs beside the tasks](process.md) |
 | [net/tcp.lyr](net/tcp.lyr) | `env.std.net.tcp`, see [connections over TCP](tcp.md) |
 | [cmp.lyr](cmp.lyr) | `env.std.cmp` |
 | [algebra.lyr](algebra.lyr) | `env.std.algebra`, see [monoids](algebra.md) |
