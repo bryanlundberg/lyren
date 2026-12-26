@@ -11,6 +11,37 @@
 //   - coda_count_values  an element of a vector takes a slot of the provider
 //   - coda_needs_no_slots  a constructor and its arguments never ask the provider
 
+// Moving an existing box into an inline sum costs no slot (chapter 25).
+// Check every payload too: cons (n, box nil) needs a slot even when cons
+// itself is inline. Calls and default initializers can hide requests.
+let coda_needs_no_slots :=
+  | (b e : bytes) (node : u32) : bool -> (
+    let inner := unwrapped b node;
+    let head  := first_child b inner;
+    match node_kind b inner with
+      | 1 -> match marked_meaning e inner with
+        | means_local _        -> coda_hands_on b e inner (node_start b inner)
+        | means_declared index -> declaration_kind e index = kind_constructor
+        | means_prelude        -> word_code b inner - 2 < 3 // none, true, false
+        | means_nothing        -> false
+      | 2 -> true
+      | 7 when 0 < coda_declared_ctor b e head ->
+        match coda_is_inline_sum e (coda_node_type b e inner) with
+          | true  -> coda_parts_need_no_slots b e (next_sibling b head)
+          | false -> false
+      | 9 -> coda_parts_need_no_slots b e head
+      | _ -> false
+  )
+
+let coda_parts_need_no_slots :=
+  | (b e : bytes) (part : u32) : bool -> match part with
+    | 0 -> true
+    | _ when descend e (node_start b part) ->
+      match ascended e (coda_needs_no_slots b e part) with
+        | true  -> coda_parts_need_no_slots b e (next_sibling b part)
+        | false -> false
+    | _                                    -> false
+
 // Whether a node may stand where its value is taken. A literal, a call of a declared
 // function and a constant give a value of their own, and the parts of a group, a tuple,
 // a sequence and a match come by here one by one. Everything else may read a place that
@@ -234,34 +265,3 @@ let coda_most_two :=
   | (count : u32) : u32 -> match count < 2 with
     | true  -> count
     | false -> 2
-
-// Moving an existing box into an inline sum costs no slot (chapter 25).
-// Check every payload too: cons (n, box nil) needs a slot even when cons
-// itself is inline. Calls and default initializers can hide requests.
-let coda_needs_no_slots :=
-  | (b e : bytes) (node : u32) : bool -> (
-    let inner := unwrapped b node;
-    let head  := first_child b inner;
-    match node_kind b inner with
-      | 1 -> match marked_meaning e inner with
-        | means_local _        -> coda_hands_on b e inner (node_start b inner)
-        | means_declared index -> declaration_kind e index = kind_constructor
-        | means_prelude        -> word_code b inner - 2 < 3 // none, true, false
-        | means_nothing        -> false
-      | 2 -> true
-      | 7 when 0 < coda_declared_ctor b e head ->
-        match coda_is_inline_sum e (coda_node_type b e inner) with
-          | true  -> coda_parts_need_no_slots b e (next_sibling b head)
-          | false -> false
-      | 9 -> coda_parts_need_no_slots b e head
-      | _ -> false
-  )
-
-let coda_parts_need_no_slots :=
-  | (b e : bytes) (part : u32) : bool -> match part with
-    | 0 -> true
-    | _ when descend e (node_start b part) ->
-      match ascended e (coda_needs_no_slots b e part) with
-        | true  -> coda_parts_need_no_slots b e (next_sibling b part)
-        | false -> false
-    | _                                    -> false
