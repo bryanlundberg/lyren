@@ -46,6 +46,20 @@ Replace the inner expression by 45. What remains is `write 45`. This is the poin
 
 [Open the complete example](/playground/?example=functions). Place the caret on a call to `signal` and press F12 to visit its definition. Shift + F12 finds both calls as well. Replace `false` in the call with 45. Predict where Check will report a type error.
 
+## One syntax for three kinds of clause {#clauses}
+
+A bar begins a clause. Read across the arrow from what arrives to what the program does next. These lines come from three separate contexts.
+
+```lyren
+| (true : bool) : u32 -> 43
+| some n -> n
+| (rate () k) -> k percent
+```
+
+The first clause receives an argument. The second extracts a value from `some`, leaving another clause to cover `none`. The third belongs to an [effect handler](/learn/effects/). It receives a request for a rate and passes the answer, `percent`, to the continuation `k`.
+
+The surrounding expression tells you what arrives. Extracting a value and resuming a computation have different meanings. In either case, look left of the arrow to see which names the clause binds.
+
 ## Trace the value and the output separately {#sequence}
 
 Read `main` in [Functions and cases](/learn/functions/#section-1) from top to bottom. After each line, note the value of the expression on the right and the bytes written so far. The first `write` returns 43 and the output holds `+`. The second returns 45 and the output now holds `+-`. The last returns 10 and adds a newline. Only that last value becomes the value of the whole group.

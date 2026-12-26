@@ -81,6 +81,30 @@ Suppose the program accidentally uses the position on screen as an index from th
 
 Pick November. Position 1 in the view maps to index 10 in the table, giving 30 days. Looking up index 1 directly in the table gives February's 28. At the ends, October and January both have 31 days, as do December and March. Tests of only the first and last choices would miss the mistake.
 
+## Zero-cost abstraction and type-aware optimization {#cost}
+
+A hand-written parser needs one decision about short input, two loads, a shift and a bitwise OR. Does using a safe slice add a bounds check to each load? This gives us a specific cost to look for.
+
+The type tells us that each element occupies one byte. The guard establishes that the length is at least two on this branch. Both index zero and index one are therefore in range. The two per-load checks disappear. The original branch remains because the parser needs to distinguish short input.
+
+For another example, use [a compile-time table](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tables.lyr). With `comptime`, the four Gray codes survive as the values 0, 1, 3 and 2. The build pays for computing the table.
+
+## Check a finite model {#model}
+
+Consider a buffer that holds three bytes. Its state is the number of bytes present, initially zero. Receive one byte if there is room. Consume two if the guard permits it. The safety property says that every consumption has two bytes available.
+
+The [model checker used on the homepage](https://github.com/ubugeeei-prod/lyren/blob/main/site/ui/header_model.lyr) records occupancies zero through three in bits zero through three. Bit four records a short read. Try every enabled action from each known state until no new bit appears. This finite model fixes both the capacity and the operations.
+
+With a threshold of two, we discover states zero, one, two and three. Consumption takes two back to zero and three back to one. The final mask is 15. Change the threshold to one and a single arrival followed by a read violates the property. Bit four adds 16, giving 31. [Switch the guard on the homepage](/#idea) to compare the two results computed at build time.
+
+Exercise. Can a threshold of three cause a short read? No. The mask is still 15. Yet if the sender stops after two bytes, the receiver can wait forever. The property we checked says nothing about progress.
+
+## Prove a fact for every chunk size {#theorem}
+
+Some questions need no new run for a different capacity. In [bounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/bounds.lyr), `in_chunk` takes evidence for `i < stop` and `stop ≤ size` and derives `i < size`. The example instantiates the theorem at 1, 3 and 5. Its proof works for arbitrary natural numbers.
+
+This proves an index bound. Arrival order and overall parser correctness remain separate questions. Today we run the model in S0, check the slice example in the full dialect and send the theorem to the dependent checker. All three are written in Lyren, with separate entry points.
+
 ## Sources {#section-3}
 
 :::sources

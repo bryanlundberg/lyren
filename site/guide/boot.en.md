@@ -80,6 +80,18 @@ The command `"$lyr" check tests/next/scale.lyr tests/next/misuse.lyr` also gives
 
 The [diagnostic](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L160-L164) points to `true` at line 4, column 18 of `misuse.lyr`. By now the checker knows the type of `double`. It needs a `u32` and received a `bool`. Replace the argument in the caller with 21 and the calculation will give 42. This file has no log statement, so running that version will produce no `twice`.
 
+## Build time and storage on Blacksmith {#blacksmith}
+
+This [Blacksmith run](https://github.com/ubugeeei-prod/lyren/actions/runs/51964605682/job/160665371729) used Ubuntu 24.04 with four vCPUs on 26 December 2026. These are observations from one job. Runner load and cache state can change the results.
+
+After checkout, `./x boot` took about 5.13 seconds. The job ran `./x check` and then `./x build`. The build took about 0.17 seconds and reported 86 Built and 2 Reused entries. Both times measure the interval between the start of a step and the next step in the job log.
+
+With no source changes, the resulting driver ran `lyr build` again in about 38 ms by wall clock. Immediately before that invocation, `du -sk .work` reported 65,176 KiB, or 63.65 MiB. This includes tools and check outputs. It measures allocated space in the working directory, separate from the checkout and from any one executable.
+
+## What starts the compiler? {#seeds}
+
+On Linux x86-64 this revision starts with a 175,744-byte compiler image and a 70,696-byte translator, plus the source and the host tools described above. The bootstrap needs no other language compiler. Read the [rebuild procedure](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/bootstrap/c0/core/README.md) to see how the new compiler reproduces its original image byte for byte.
+
 ## Sources {#section-4}
 
 :::sources
