@@ -5,8 +5,8 @@
 A reference is a value that stands for a function of the module. A call through it does not
 say which function runs. This is the profile [P2](../.x/spec/extensions.md#p2) as far as the
 package has it. The verifier, the interpreter, the passes and the compilers for
-[WebAssembly and WASI](#in-webassembly) know references, and so do the lowerers for
-[x86-64 and aarch64](#on-a-processor).
+[WebAssembly and WASI](#in-webassembly) know references, and so do the lowerers for all
+processors for [Linux and macOS](#on-a-processor).
 
 ```json
 {"version":1,"exports":["main"],"functions":[
@@ -133,15 +133,19 @@ call.
 
 ## On a processor
 
-The lowerers for x86-64 and aarch64 make a reference the address from which its function runs,
-in a register or a slot like that of any other value. On both, a word of 64 bits holds it. A
-program and an object file can have references, and no address needs the help of a linker.
+The lowerers for all processors but the Cortex-M3 make a reference the address from which
+its function runs, in a register or a slot like that of any other value. On all six, a word
+of 64 bits holds it. A program and an object file can have references, and no address needs
+the help of a linker.
 
-| Form | x86-64 | aarch64 |
-| --- | --- | --- |
-| `ref` | `lea` with the distance to the function | `adr`, or a jump that the reference leads to if `adr` does not get so [far](../arch/aarch64/README.md#references) |
-| `call_ref` | `call` through the register or slot | `blr` |
-| `tail_ref` | `jmp` through it, behind the end of the frame | `br`, behind the end of the frame |
+| Processor | `ref` | `call_ref` | `tail_ref` |
+| --- | --- | --- | --- |
+| x86-64 | `lea` with the distance to the function | `call` through the register or slot | `jmp` through it, behind the end of the frame |
+| aarch64 | `adr`, or a jump that the reference leads to if `adr` does not get so [far](../arch/aarch64/README.md#references) | `blr` | `br`, behind the end of the frame |
+| riscv64 | `auipc` and `addi`, or a jump beside it if the function has no [place yet](../arch/riscv64/README.md#references) | `jalr` with x1 | `jalr` with x0, behind the end of the frame |
+| loongarch64 | `pcaddu12i` and `addi.d`, or a jump beside it if the function has no [place yet](../arch/loongarch64/README.md#references) | `jirl` with r1 | `jirl` with r0, behind the end of the frame |
+| ppc64le | `bcl 20, 31, .+4` and `addis`/`addi`, or a jump beside it if the function has no [place yet](../arch/ppc64le/README.md#references) | `mtctr` and `bctrl` | `mtctr` and `bctr`, behind the end of the frame |
+| s390x | `larl` with the distance to the [function](../arch/s390x/README.md#references) | `basr` | `br`, behind the end of the frame |
 
 The verifier has made sure that each address comes from a `ref` and that the signature fits.
 So the code asks for neither. No output, no memory and no
@@ -161,7 +165,7 @@ So the code asks for neither. No output, no memory and no
 
 | Tool | Answer |
 | --- | --- |
-| `narrow` and the lowerers for riscv64, loongarch64, ppc64le, s390x and the Cortex-M3 | `unsupported type` for a module that names a signature in a list of types, or `unsupported instruction` for `ref`, `call_ref` and `tail_ref`, whichever comes first |
+| `narrow` and the lowerer for the Cortex-M3 | `unsupported type` for a module that names a signature in a list of types, or `unsupported instruction` for `ref`, `call_ref` and `tail_ref`, whichever comes first |
 
 [kinds.lyr](kinds.lyr) gives this answer as it does for
 [floats](floats.md#the-other-tools), also for a function that nothing calls. It is the same

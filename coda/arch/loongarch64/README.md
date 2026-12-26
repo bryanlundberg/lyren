@@ -55,6 +55,16 @@ again, and [scalars.lyr](scalars.lyr) has the steps.
   doubled, with the lost bit kept for the rounding. A float from 2^63 on loses so much
   before the conversion.
 
+## References
+
+A [reference](../../graph/references.md#on-a-processor) is an address of code. For a
+function that already stands, `pcaddu12i` and `addi.d` compute it up to 2 GiB away. A
+function further down has no place yet, so the reference is the address of a jump right here
+that waits for it, and the code goes around that jump.
+
+Before a call through a reference, its address moves to r18, which no move of the inputs and
+nothing that takes a frame down changes. Then `jirl` calls or jumps there.
+
 ## Memory
 
 [access.lyr](access.lyr) adds the address to the place of the memory in the load or the

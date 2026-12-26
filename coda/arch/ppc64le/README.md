@@ -69,6 +69,18 @@ and takes the result out again, and [scalars.lyr](scalars.lyr) has the steps.
 - A conversion to a word takes the nearest one if the float has none. So the float is
   compared with the [numbers right outside](../../machine/limits.lyr) of the word before.
 
+## References
+
+A [reference](../../graph/references.md#on-a-processor) is an address of code. `bcl 20, 31, .+4`
+puts the address behind it into the link register while r0 holds the caller's return
+address. For a function that already stands, `addis` and `addi` add the distance to it. A
+function further down has no place yet, so the reference is the address of a jump right here
+that waits for it, and the code goes around that jump.
+
+Before a call through a reference, `mtctr` puts its address in the count register, which no
+move of the inputs and nothing that takes a frame down changes. Then `bctrl` calls or `bctr`
+jumps there.
+
 ## Memory
 
 [access.lyr](access.lyr) compares an address with the end of the memory, for the lower half

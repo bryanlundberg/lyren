@@ -1,1 +1,48 @@
-let {pub} env.package.machine.referenceless.(call, hold, instruction, jump)
+// References on s390x. One is the address of its function, in a spot like that of any other
+// value. `larl` takes it from anywhere in the code, and a call goes there. The verifier has
+// made sure that it comes from a `ref`, so nothing looks at it before.
+let env.package.graph.cells
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.machine.jumps
+
+let env.package.machine.bring
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.steps
+
+let {pub} instruction :=
+  | (b : bytes) (at v to : u32) : u32 -> match tables.spot b v with
+    | 0 -> to
+    | _ -> (
+      let d := bring.target b v;
+      let f := cells.load b (at + 2);
+      jumps.to_function b (branches.address d) f to |> bring.keep b v d
+    )
+
+// No move of inputs and nothing that takes a frame down changes r0. The processor does not
+// branch to r0, so the call or jump moves it into r1 once the inputs are in their places.
+let held := bank.other
+
+// Keep the reference that stands at a place until all inputs are where they belong.
+let {pub} hold :=
+  | (b : bytes) (at to : u32) : u32 -> (
+    let (x, next) := bring.operand b at held to;
+    match x with
+      | _ when x = held -> next
+      | _               -> steps.move b held x next
+  )
+
+let {pub} call :=
+  | (b : bytes) (to : u32) : u32 ->
+    steps.move b bank.spare held to |> encoder.call_at b bank.spare
+
+let {pub} jump :=
+  | (b : bytes) (to : u32) : u32 ->
+    steps.move b bank.spare held to |> encoder.jump_at b bank.spare

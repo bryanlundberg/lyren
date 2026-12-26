@@ -64,6 +64,17 @@ again, and [scalars.lyr](scalars.lyr) has the steps.
 - A conversion to a word takes the nearest one if the float has none. So the float is
   compared with the [numbers right outside](../../machine/limits.lyr) of the word before.
 
+## References
+
+A [reference](../../graph/references.md#on-a-processor) is an address of code. For a
+function that already stands, `auipc` and `addi` compute it up to 2 GiB away. A function
+further down has no place yet, so the reference is the address of a jump right here that
+waits for it (and goes through an [island](#branches) if needed), and the code goes around
+that jump.
+
+Before a call through a reference, its address moves to x7, which no move of the inputs and
+nothing that takes a frame down changes. Then `jalr` calls or jumps there.
+
 ## Programs
 
 `//coda/targets:riscv64_linux` reads a module and writes a program that needs no linker and no

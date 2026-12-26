@@ -74,6 +74,16 @@ instructions are those for binary floats. The processor has others for its older
 - A conversion to a word leaves the fourth condition code if the word does not have the
   number, also for a NaN. The branch to the trap looks at that.
 
+## References
+
+A [reference](../../graph/references.md#on-a-processor) is the address of its function.
+`larl` computes it from anywhere in the code, for functions both before and after it.
+
+Before a call through a reference, its address moves to r0, which no move of the inputs and
+nothing that takes a frame down changes. The processor does not branch to r0, so once the
+inputs are in place and any frame is gone, the address moves to r1 and `basr` calls or `br`
+jumps there.
+
 ## Memory
 
 [access.lyr](access.lyr) compares an address with the end of the memory, for the lower half
