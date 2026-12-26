@@ -1,0 +1,135 @@
+// Compile one request from stdin. Compare both programs with the original tree.
+let env.demo.model
+let env.demo.model.(
+  tree, value, number, truth, operator, add, subtract, multiply, less, equal,
+  both, either,
+)
+let env.demo.parser
+let env.demo.parser.(program, error)
+let env.demo.optimizer
+let env.demo.machine
+let env.demo.machine.(code, halt, load, fetch, apply_op, rejected, done)
+
+let main :=
+  | () -> read_source (alloc 512) 0
+
+let read_source :=
+  | (buf : bytes) (i : u32) : u32 -> (
+    let b := read 0;
+    match b with
+      | 4294967295          -> request buf i
+      | _ when i = size buf -> diagnostic i (bytes "source too long")
+      | _ -> (
+        let _ := put (buf, i, b);
+        read_source buf (i + 1)
+      )
+  )
+
+let request :=
+  | (buf : bytes) (n : u32) : u32 -> match parser.parse buf n with
+    | error (pos, why)  -> diagnostic pos why
+    | program (x, e, _) -> compare_runs e x
+
+let diagnostic :=
+  | (pos : u32) (why : bytes) : u32 -> (
+    let _ := print (bytes "error at byte ");
+    let _ := decimal pos;
+    let _ := print (bytes ": ");
+    line why
+  )
+
+let compare_runs :=
+  | (e : tree) (x : u32) : u32 -> (
+    let expected := model.evaluate e x;
+    let raw      := machine.compile e halt;
+    let folded   := machine.compile (optimizer.optimize e) halt;
+    match checked (bytes "raw    ") raw x expected with
+      | false -> line (bytes "internal error in original code")
+      | true  -> match checked (bytes "folded ") folded x expected with
+        | false -> line (bytes "internal error in optimized code")
+        | true  -> (
+          let _ := print (bytes "result ");
+          let _ := display expected;
+          write 10
+        )
+  )
+
+let checked :=
+  | (label : bytes) (k : code) (x : u32) (expected : value) : bool -> (
+    let _ := print label;
+    match machine.run k x with
+      | rejected why   -> (
+        let _ := line why;
+        false
+      )
+      | done (v, peak) -> (
+        let _ := print (bytes "peak ");
+        let _ := decimal peak;
+        let _ := print (bytes "   ");
+        let _ := listing k;
+        model.same expected v
+      )
+  )
+
+let listing :=
+  | (k : code) : u32 -> match k with
+    | halt -> line (bytes "halt")
+    | load (v, next) -> (
+      let _ := print (bytes "push ");
+      let _ := display v;
+      let _ := print (bytes "  ");
+      listing next
+    )
+    | fetch next     -> (
+      let _ := print (bytes "x  ");
+      listing next
+    )
+    | apply_op (op, next) -> (
+      let _ := print (mnemonic op);
+      listing next
+    )
+
+let mnemonic :=
+  | (op : operator) : bytes -> match op with
+    | add      -> "add  "
+    | subtract -> "sub  "
+    | multiply -> "mul  "
+    | less     -> "lt  "
+    | equal    -> "eq  "
+    | both     -> "and  "
+    | either   -> "or  "
+
+let display :=
+  | (v : value) : u32 -> match v with
+    | number n -> (
+      let _ := print (bytes "u32 ");
+      decimal n
+    )
+    | truth b  -> match b with
+      | true  -> print (bytes "bool true")
+      | false -> print (bytes "bool false")
+
+let decimal :=
+  | (n : u32) : u32 -> (
+    let _ := match n < 10 with
+      | true  -> 0
+      | false -> decimal (n / 10);
+    write (48 + n % 10)
+  )
+
+let line :=
+  | (s : bytes) : u32 -> (
+    let _ := print s;
+    write 10
+  )
+
+let print :=
+  | (s : bytes) : u32 -> show s 0
+
+let show :=
+  | (s : bytes) (i : u32) : u32 -> match i < size s with
+    | false -> 0
+    | true  -> (
+      let _ := write (get (s, i));
+      show s (i + 1)
+    )

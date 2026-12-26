@@ -1,0 +1,209 @@
+// Standalone tests. Keep each hand-computed result beside its input.
+let env.demo.model
+let env.demo.model.(value, number, truth, numeric, logical, mismatch, subtract, add)
+let env.demo.parser
+let env.demo.parser.(program, error)
+let env.demo.optimizer
+let env.demo.machine
+let env.demo.machine.(code, halt, fetch, load, apply_op, rejected, done)
+
+let main :=
+  | () -> (
+    let _ := examples ();
+    let _ := diagnostics ();
+    let _ := nesting ();
+    let _ := reuse ();
+    let _ := bad_code ();
+    line (bytes "compiler tests passed")
+  )
+
+// Last two arguments count live values at the high point of each run.
+let examples :=
+  | () : u32 -> (
+    let _ := expect "0:42" (number 42) 1 1;
+    let _ := expect "7: x * (2 + 3)"   (number 35) 3 2;
+    let _ := expect "3: 2 + x * 4"     (number 14) 3 3;
+    let _ := expect "8: x - 3 - 2"     (number 3)  2 2;
+    let _ := expect "8: x - (3 - 2)"   (number 7)  3 2;
+    let _ := expect "1: (9 - 2) - x"   (number 6)  2 2;
+    let _ := expect "0: 3 * 4 + 5 * 6" (number 42) 3 1;
+    let _ := expect "0: 0 - 1" (number 4294967295) 2 1;
+    let _ := expect "4294967295: x + 1"         (number 0)    2 2;
+    let _ := expect "2: 2147483648 * x"         (number 0)    2 2;
+    let _ := expect "7: x * (2+3) < 40 && true" (truth  true) 3 2;
+    let _ := expect "2: x < 1 + 1" (truth false) 3 2;
+    let _ := expect "1: x == 1 || false && false" (truth true)  3 2;
+    let _ := expect "0: (true || false) && false" (truth false) 2 1;
+    let _ := expect "9: false == x < 5" (truth true)  3 3;
+    let _ := expect "3: x == x + 1"     (truth false) 3 3;
+    expect " \t004 :\r\n x * x " (number 16) 2 2
+  )
+
+let expect :=
+  | (src : bytes) (want : value) (before after : u32) : u32 ->
+    match parser.parse src (size src) with
+      | error _ -> fail src
+      | program (x, e, t) -> (
+        let _ := match model.signature model.equal t (model.kind want) with
+          | mismatch -> fail src
+          | numeric  -> fail src
+          | logical  -> 0;
+        let _ := check src (model.same (model.evaluate e x) want);
+        let _ := run src (machine.compile e halt) x want before;
+        run src (machine.compile (optimizer.optimize e) halt) x want after
+      )
+
+let run :=
+  | (src : bytes) (k : code) (x : u32) (want : value) (peak : u32) : u32 ->
+    match machine.run k x with
+      | rejected _ -> fail src
+      | done (v, highest) -> (
+        let _ := check src (highest = peak);
+        check src (model.same v want)
+      )
+
+let diagnostics :=
+  | () : u32 -> (
+    let _ := refuse ""         0 "expected value for x";
+    let _ := refuse "42 x"     3 "expected colon";
+    let _ := refuse "0:"       2 "expected expression";
+    let _ := refuse "9: x + "  7 "expected expression";
+    let _ := refuse "9: x + )" 7 "expected expression";
+    let _ := refuse "1: (x + 2"   9 "expected closing parenthesis";
+    let _ := refuse "1: x 2"      5 "trailing input";
+    let _ := refuse "0: truex"    7 "trailing input";
+    let _ := refuse "0: 1 = 1"    5 "trailing input";
+    let _ := refuse "0: x * true" 5 "wrong operand types";
+    let _ := refuse "0: false + true" 9  "wrong operand types";
+    let _ := refuse "0: 1 && 2"       5  "wrong operand types";
+    let _ := refuse "0: true == 1"    8  "wrong operand types";
+    let _ := refuse "0: 1 < 2 < 3"    9  "wrong operand types";
+    let _ := refuse "4294967296: x"   9  "u32 overflow";
+    let _ := refuse "0: 4294967296"   12 "u32 overflow";
+    refuse "1: 42949672950" 13 "u32 overflow"
+  )
+
+let refuse :=
+  | (src : bytes) (pos : u32) (why : bytes) : u32 ->
+    match parser.parse src (size src) with
+      | program _ -> fail src
+      | error (i, reason) -> (
+        let _ := check src (i = pos);
+        check src (matches reason why)
+      )
+
+// Sixty-four pairs fit. Replacing the innermost x by '(' must fail there.
+let nesting :=
+  | () : u32 -> (
+    let src := alloc 131;
+    let _   := put (src, 0, 48);
+    let _   := put (src, 1, 58);
+    let _   := surround src 0;
+    let _   := expect src (number 0) 1 1;
+    let _   := put (src, 66, 40);
+    refuse src 66 "nesting limit"
+  )
+
+let surround :=
+  | (src : bytes) (i : u32) : u32 -> match i with
+    | 64 -> put (src, 66, 120)
+    | _  -> (
+      let _ := put (src, 2 + i, 40);
+      let _ := put (src, 130 - i, 41);
+      surround src (i + 1)
+    )
+
+// Inspect the instructions directly and run the same code with a different x.
+let reuse :=
+  | () : u32 -> (
+    let src := bytes "7: x - (4 * 2)";
+    match parser.parse src (size src) with
+      | error _ -> fail src
+      | program (_, e, _) -> (
+        let k := machine.compile (optimizer.optimize e) halt;
+        let _ := check src (shape k);
+        let _ := run src k 7 (number 4294967295) 2;
+        run src k 10 (number 2) 2
+      )
+  )
+
+let shape :=
+  | (k : code) : bool -> match k with
+    | halt       -> false
+    | load _     -> false
+    | apply_op _ -> false
+    | fetch next -> match next with
+      | halt       -> false
+      | fetch _    -> false
+      | apply_op _ -> false
+      | load (v, tail) -> match model.same v (number 8) with
+        | false -> false
+        | true  -> ends_in_subtraction tail
+
+let ends_in_subtraction :=
+  | (k : code) : bool -> match k with
+    | halt    -> false
+    | fetch _ -> false
+    | load _  -> false
+    | apply_op (op, next) -> match op with
+      | subtract -> match next with
+        | halt       -> true
+        | fetch _    -> false
+        | load _     -> false
+        | apply_op _ -> false
+      | add            -> false
+      | model.multiply -> false
+      | model.less     -> false
+      | model.equal    -> false
+      | model.both     -> false
+      | model.either   -> false
+
+let bad_code :=
+  | () : u32 -> (
+    let op := apply_op (add, halt);
+    let _  := reject halt "empty stack";
+    let _  := reject op   "underflow";
+    let _  := reject (fetch op) "underflow";
+    let _  := reject (fetch (fetch halt)) "extra operands";
+    reject (fetch (load (truth true, op))) "wrong operand types"
+  )
+
+let reject :=
+  | (k : code) (why : bytes) : u32 -> match machine.run k 0 with
+    | done _          -> fail why
+    | rejected reason -> check why (matches reason why)
+
+let matches :=
+  | (a b : bytes) : bool -> match size a = size b with
+    | false -> false
+    | true  -> compare a b 0
+
+let compare :=
+  | (a b : bytes) (i : u32) : bool -> match i = size a with
+    | true  -> true
+    | false -> match get (a, i) = get (b, i) with
+      | false -> false
+      | true  -> compare a b (i + 1)
+
+let check :=
+  | (name : bytes) (ok : bool) : u32 -> match ok with
+    | true  -> 0
+    | false -> fail name
+
+let fail :=
+  | (name : bytes) : u32 -> (
+    let _ := line (bytes "failed case");
+    let _ := line name;
+    write 256
+  )
+
+let line :=
+  | (s : bytes) : u32 -> show s 0
+
+let show :=
+  | (s : bytes) (i : u32) : u32 -> match i = size s with
+    | true  -> write 10
+    | false -> (
+      let _ := write (get (s, i));
+      show s (i + 1)
+    )

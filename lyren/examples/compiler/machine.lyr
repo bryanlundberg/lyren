@@ -1,0 +1,66 @@
+// Thread the continuation through both children. No list concatenation.
+let env.demo.model
+let env.demo.model.(
+  tree, literal, input, binary, operator, value, number, kind,
+  numeric, logical, mismatch,
+)
+
+let {pub} code := (
+  | halt
+  | load     (value, code)
+  | fetch    code
+  | apply_op (operator, code)
+)
+
+let {pub} compile :=
+  | (e : tree) (k : code) : code -> match e with
+    | literal v         -> load (v, k)
+    | input             -> fetch k
+    | binary (op, l, r) -> compile l (compile r (apply_op (op, k)))
+
+let {pub} outcome := (
+  | done     (value, u32)
+  | rejected bytes
+)
+
+// Check the stack even for hand-written programs. Depth and peak count values.
+let {pub} run :=
+  | (k : code) (x : u32) : outcome -> execute k x [] 0 0
+
+let execute :=
+  | (k : code) (x : u32) (s : [value]) (depth peak : u32) : outcome ->
+    match k with
+      | halt                -> finish s peak
+      | load (v, next)      -> push next x v s depth peak
+      | fetch next          -> push next x (number x) s depth peak
+      | apply_op (op, next) -> pop op next x s depth peak
+
+let finish :=
+  | (s : [value]) (peak : u32) : outcome -> match s with
+    | [] -> rejected "empty stack"
+    | [v, ..rest] -> match rest with
+      | []       -> done (v, peak)
+      | [_, .._] -> rejected "extra operands"
+
+let push :=
+  | (k : code) (x : u32) (v : value) (s : [value]) (depth peak : u32)
+    : outcome -> (
+    let high := match peak < depth + 1 with
+      | true  -> depth + 1
+      | false -> peak;
+    execute k x [v, ..s] (depth + 1) high
+  )
+
+// The top is the right operand, including for subtraction and comparison.
+let pop :=
+  | (op : operator) (k : code) (x : u32) (s : [value]) (depth peak : u32)
+    : outcome -> match s with
+      | [] -> rejected "underflow"
+      | [r, ..rest] -> match rest with
+        | [] -> rejected "underflow"
+        | [l, ..tail] -> match model.signature op (kind l) (kind r) with
+          | mismatch -> rejected "wrong operand types"
+          | numeric  -> push k x (model.apply op l r) tail (depth - 2) peak
+          | logical  -> push k x (model.apply op l r) tail (depth - 2) peak
+
+let env.module := env.demo.machine
