@@ -67,7 +67,10 @@ let main :=
   the last one: nothing behind it names the value, and no other local in scope may lead
   into it. Any other use by value copies its words and the blocks of its arrays, see
   [value_copies.lyr](value_copies.lyr). A sum of the unit with an array lies in a slot.
-  Nothing copies that yet, so such a use is unsupported.
+  Its copy is a call of a helper, one for each such sum, as in `copy_u2 m v6`. The
+  helper gives a constructor with a payload a slot and blocks of its own. A match on a
+  local that is named later copies the sum only if an arm names an owner in it. Any
+  other match reads it where it is.
 - **Cells.** The cell holds the array's block directly. `cell.get` copies the
   block before a temporary cell ends. `cell.replace` returns the old block,
   while `cell.set` drops it. The [array copy](../.x/tests/types/arrays/held.lyr)
