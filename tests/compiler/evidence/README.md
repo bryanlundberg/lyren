@@ -134,7 +134,7 @@ the other type.
 
 The elaborator and [the kernel](../../../lyren/compiler/dependent/kernel.lyr) share
 numbers, names, substitution and conversion. A fault there deceives both, and the
-[changed evidence](mutations.md) cannot show it. The eleven
+[changed evidence](mutations.md) cannot show it. The thirteen
 sources of [shared.lyr](shared.lyr) have to fail under D at an exact place:
 
 | Source | Code | What it is for |
@@ -148,6 +148,8 @@ sources of [shared.lyr](shared.lyr) have to fail under D at an exact place:
 | `p n` for `p 3` below an input `n`, with a declaration `n := 3` | E38 | The input hides the declaration |
 | `q p.0` for `q p.1` | E38 | The components of a pair differ |
 | `let far : u32 := 5000000000` | E30 | Only the upper digits show that the number is too large |
+| The square of 10^18 − 1 short by 10^18 | E38 | A carry contributes to the upper limbs |
+| Only 22 copies of xy in (2x + 3y)(7x + 11y) | E38 | Both orders contribute to the coefficient of xy |
 
 The conformance cases cover the rest. PRF.POINT.027 tells the points of a path at two
 dimensions apart. [The trusted base](../../../lyren/compiler/dependent/trusted.md) lists
