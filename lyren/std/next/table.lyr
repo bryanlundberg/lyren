@@ -3,7 +3,8 @@
 //
 // The rows stand one behind the other, so a walk over them has an order that no hash
 // decides. The slots tell where the row of a hash stands: a slot is 0 or has the row
-// after its number in the low half and the mark of the hash in the high one. An item
+// number plus one in bits 0 to 30 and the mark of the hash in the high half. Bit 31
+// is scratch space for retain and never changes whether a slot is occupied. An item
 // stands in the first free slot from the one of its mark on. A quarter of the slots is
 // always free, so each search ends.
 //
@@ -56,8 +57,9 @@ let sought :
   )
   | _ _ _ _ _ -> nowhere
 
+// most_rows fits in 30 bits. Ignore the bit that retain may leave behind.
 let row_in : u64 -> u32 :=
-  | entry -> u32 (entry & 0xffffffff) - 1
+  | entry -> u32 (entry & 0x7fffffff) - 1
 
 let holds : (ref a -> bool / e) -> u32 -> ref (table a) -> bool / e :=
   | wanted n t when n < vector.len t.rows -> wanted t.rows[n].item
@@ -226,14 +228,54 @@ let close : mut (table a) -> u32 -> u32 -> u32 -> () / state, diverge :=
   )
   | _ _ _ _ -> ()
 
-// Keep the items that pass, in their order.
+// Keep the items that pass, in their order. Until every test has answered, leave
+// the rows in place so that a failure leaves every item where a search expects it.
 let {pub} retain : (ref a -> bool / e) -> mut (table a) -> () / state, diverge, e :=
   | test t -> (
-    let passes :=
-      | (x : ref (row a)) -> test x.item;
-    vector.retain passes t.rows;
+    test_rows test t 0 0;
+    keep_rows t 0 0 0;
     refile t
   )
+
+// There is one occupied slot per row. Use their spare bits in slot order for
+// the answers in row order, regardless of which row each slot points to.
+let passed : u64 := 0x80000000
+
+let test_rows :
+  (ref a -> bool / e) -> mut (table a) -> u32 -> u32 -> () / state, diverge, e :=
+  | test t slot i when slot < vector.len t.slots -> (
+    let entry := t.slots[slot];
+    match entry with
+      | 0 -> test_rows test t (slot + 1) i
+      | _ -> (
+        let answer := holds test i t;
+        record_answer answer slot t;
+        test_rows test t (slot + 1) (i + 1)
+      )
+  )
+  | _ _ _ _ -> ()
+
+let record_answer : bool -> u32 -> mut (table a) -> () / state :=
+  | answer slot t when slot < vector.len t.slots -> (
+    let entry := t.slots[slot] & 0xffffffff7fffffff;
+    t.slots[slot] := match answer with
+      | true  -> entry + passed
+      | false -> entry;
+  )
+  | _ _ _ -> ()
+
+let keep_rows : mut (table a) -> u32 -> u32 -> u32 -> () / state, diverge :=
+  | t slot i n when slot < vector.len t.slots -> (
+    let entry := t.slots[slot];
+    match entry with
+      | 0 -> keep_rows t (slot + 1) i n
+      | _ when entry & passed = 0 -> keep_rows t (slot + 1) (i + 1) n
+      | _ -> (
+        vector.swap n i t.rows;
+        keep_rows t (slot + 1) (i + 1) (n + 1)
+      )
+  )
+  | t _ _ n -> vector.truncate n t.rows
 
 // Drop every item. The slots stay for the next ones.
 let {pub} clear : mut (table a) -> () / state, diverge :=
