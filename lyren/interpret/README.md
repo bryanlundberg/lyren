@@ -381,7 +381,7 @@ For a sum with both `str` and `string`, identical bytes can take different
 branches. The [checker](../elaborate/answers.lyr) marks each literal of type
 `str`. A view made by `string.view` shares its owner's bytes but keeps a
 separate value when the unit has failure sums. See
-[EFF.FAIL.360 to 363](../.x/tests/effects/failure/texts.lyr).
+[EFF.FAIL.364 to 367](../.x/tests/effects/failure/texts.lyr).
 
 `with (attempt t) (e)` does so for a payload of type `t`. Any other failure goes on
 to the next handler. The evaluator keeps no types and reads the head of `t` off the
