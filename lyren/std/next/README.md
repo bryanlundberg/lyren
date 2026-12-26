@@ -646,9 +646,8 @@ against Python's `math` module, and the [laws](../../../tests/next/floats/float_
   lends `ada` in `some ada |> option.map age`. The evaluator still moves it into
   the option. A run that uses `ada` again ends with `N37`, which says that
   checker and evaluator disagree.
-- **Functions that run once.** `constant file` gives the file away in its first
-  call. The checker does not count the calls yet, so a second one ends the run
-  with `N37`.
+- **Functions that run once.** `constant file` gives up the file on its first call.
+  The checker does not count calls yet, so a second call ends with `N37`.
 - **Texts and truth values behind a loan.** The test of `filter` and the look of `tap`
   get a loan. An operator and a hole of a text read a number through it, as in
   `option.filter (| (n : ref u32) -> n < 10)`. They do not read a `ref string` or a
@@ -660,9 +659,7 @@ against Python's `math` module, and the [laws](../../../tests/next/floats/float_
 - **The `map` with effects.** The parameters of an input are types, so an input
   cannot say that it holds for every effect. A `map` that is passed gets pure
   functions, as in `via`. A caller that wants effects uses `option.map` itself.
-- **All causes.** `and_then` stops at the first failure. A function that joins
-  the causes of two steps needs a
-  [semigroup](../functional.md#structures) of them, and the checker does not
-  read such a record.
+- **All causes.** `and_then` stops at the first failure. Joining causes needs a
+  [semigroup](../functional.md#structures) record the checker cannot read yet.
 - **Native code.** All of `env.std.container` is unsupported there, since the generator
   makes no instance for a parameter that takes a type. The evaluator runs every module.
