@@ -1,0 +1,39 @@
+// Bind only the IPv4 loopback interface. Port zero asks for a free port.
+let env.connection
+let env.std.host.(argument, exit, failure, print, print_error, reason)
+let env.std.net.tcp
+let env.std.parse
+
+let main : () -> exit / io, net, async, state, alloc, diverge :=
+  | () -> match port_number (argument 0) (argument 1) with
+    | none -> stop 2 "usage: server [PORT] (0 to 65535)"
+    | some port -> match tcp.listen "127.0.0.1" port listen with
+      | err cause -> stop 1 "listen on port ${port}: ${reason cause}"
+      | ok status -> status
+
+let port_number : option string -> option string -> option u32 :=
+  | none none -> some 8080
+  | (some raw) none -> (
+    match parse.natural 65535 (string.view raw) with
+      | ok n when n ≤ 65535 -> some (u32 n)
+      | _                   -> none
+  )
+  | _ _ -> none
+
+let stop : u8 -> string -> exit / io :=
+  | code message -> (
+    let _ := print_error "${message}\n";
+    failure code
+  )
+
+let listen : tcp.listener -> exit / io, net, async, state, alloc, diverge :=
+  | socket -> match tcp.port_of socket with
+    | err cause -> stop 1 "port: ${reason cause}"
+    | ok port   -> match print "http://127.0.0.1:${port}/\n" with
+      | err cause -> stop 1 "output: ${reason cause}"
+      | ok _      -> accept_next socket
+
+let accept_next : tcp.listener -> exit / io, net, async, state, alloc, diverge :=
+  | socket -> match tcp.accept socket connection.serve with
+    | err cause -> stop 1 "accept: ${reason cause}"
+    | ok _      -> accept_next socket

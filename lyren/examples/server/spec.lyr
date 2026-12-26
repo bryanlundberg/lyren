@@ -1,0 +1,197 @@
+// Offline tests use the same accumulated bytes and phases as the TCP callback.
+let env.exchange
+let env.std.testing.(expect, it, missed, suite)
+let env.std.text
+
+let main :=
+  | () -> with suite (
+    with (it "frames a complete response") (health ());
+    with (it "omits the body for HEAD")    (bare   ());
+    with (it "routes by method and path")  (paths  ());
+    with (it "counts UTF-8 bytes, words and lines") (counts ());
+    with (it "keeps split delimiters and UTF-8")    (pieces ());
+    with (it "stops at the declared length")        (extent ());
+    with (it "rejects malformed heads")   (malformed ());
+    with (it "rejects ambiguous framing") (lengths   ());
+    with (it "enforces size limits")      (limits    ());
+    with (it "distinguishes EOF and invalid UTF-8") (unfinished ())
+  )
+
+let health : () -> () / missed :=
+  | () -> (
+    let raw := "GET /health?test=1 HTTP/1.1\r\nhOsT:\tlocalhost:8080 \r\n\r\n";
+    let top := "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n";
+    let end := "Content-Length: 3\r\nConnection: close\r\n\r\nok\n";
+    expect (wire (string.view raw)) "${top}${end}"
+  )
+
+let wire : str -> string :=
+  | raw -> complete (exchange.scanning 0) (str.bytes raw)
+
+let complete : exchange.phase -> bytes -> string :=
+  | phase data -> match exchange.advance phase data with
+    | exchange.ready reply -> reply
+    | exchange.need (_, n) -> "read limit ${n}"
+
+let bare : () -> () / missed :=
+  | () -> (
+    let raw := "HEAD /health HTTP/1.1\r\nHost: x\r\n\r\n";
+    let top := "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n";
+    let end := "Content-Length: 3\r\nConnection: close\r\n\r\n";
+    expect (wire (string.view raw)) "${top}${end}";
+    expect (body (get "HEAD" "/missing")) "";
+    expect (body (get "HEAD" "/echo"))    ""
+  )
+
+let body : string -> string :=
+  | reply -> match text.cut "\r\n\r\n" (string.view reply) with
+    | none           -> "missing separator"
+    | some (_, data) -> "${data}"
+
+let get : str -> str -> string :=
+  | verb target -> (
+    let raw := "${verb} ${target} HTTP/1.1\r\nHost: local\r\n\r\n";
+    wire (string.view raw)
+  )
+
+let paths : () -> () / missed :=
+  | () -> (
+    expect (body   (get "GET" "/"))        "GET /health\nPOST /echo\nPOST /stats\n";
+    expect (status (get "GET" "/healthz")) "404";
+    expect (status (get "GET" "/stats"))   "405";
+    expect (allows (get "GET" "/echo"))    "POST";
+    expect (allows (get "PUT" "/health"))  "GET, HEAD";
+    expect (status (get "get" "/health"))  "405"
+  )
+
+let status : string -> string :=
+  | reply -> match text.cut " " (string.view reply) with
+    | none -> "no status"
+    | some (_, rest) -> match text.cut " " rest with
+      | none           -> "no reason"
+      | some (code, _) -> "${code}"
+
+let allows : string -> string :=
+  | reply -> match text.cut "Allow: " (string.view reply) with
+    | none -> "no Allow"
+    | some (_, rest) -> match text.cut "\r\n" rest with
+      | none            -> "no line end"
+      | some (verbs, _) -> "${verbs}"
+
+let counts : () -> () / missed :=
+  | () -> (
+    let first := "POST /stats HTTP/1.1\r\nHost: a\r\nContent-Length: ";
+    let mixed := "${first}10\r\n\r\na\té\r\n\n猫";
+    let empty := "${first}0\r\n\r\n";
+    let tail  := "${first}2\r\n\r\na\n";
+    let json  := "{\"bytes\":10,\"words\":3,\"lines\":3}\n";
+    let top   := "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n";
+    let end   := "Content-Length: 33\r\nConnection: close\r\n\r\n";
+    expect (wire (string.view mixed)) "${top}${end}${json}";
+    expect (body (wire (string.view empty))) "{\"bytes\":0,\"words\":0,\"lines\":0}\n";
+    expect (body (wire (string.view tail)))  "{\"bytes\":2,\"words\":1,\"lines\":1}\n"
+  )
+
+// Each call sees a longer prefix. The first one ends inside the delimiter,
+// the second inside a two-byte letter.
+let pieces : () -> () / missed :=
+  | () -> (
+    let first  := "POST /echo HTTP/1.1\r\nHost:a\r\nContent-Length:2\r\n\r";
+    let second := bytes "POST /echo HTTP/1.1\r\nHost:a\r\nContent-Length:2\r\n\r\n\xc3";
+    let all    := "${first}\né";
+    match exchange.advance (exchange.scanning 0) (str.bytes (string.view first)) with
+      | exchange.ready _ -> expect "early reply" "need head"
+      | exchange.need (next, _) -> match exchange.advance next second with
+        | exchange.ready _ -> expect "early reply" "need body"
+        | exchange.need (last, n) -> (
+          expect "${n}" "1";
+          let reply := complete last (str.bytes (string.view all));
+          expect (body reply) "é"
+        )
+  )
+
+let extent : () -> () / missed :=
+  | () -> (
+    let first := "POST /echo HTTP/1.1\r\nHost: a\r\ncontent-LENGTH: 003\r\n\r\n";
+    let both  := "${first}a\0bGET / HTTP/1.1\r\nHost: a\r\n\r\n";
+    expect (body (wire (string.view both))) "a\0b";
+    expect (status (get "POST" "/echo")) "411"
+  )
+
+let malformed : () -> () / missed :=
+  | () -> (
+    expect (status (get "GET" "health"))     "400";
+    expect (status (get "GET" "/#fragment")) "400";
+    expect (status (get "GET" "/a\tb"))      "400";
+    expect (status (wire "GET / HTTP/1.0\r\nHost: a\r\n\r\n")) "505";
+    expect (status (wire "GET / HTTP/1.1\r\n\r\n")) "400";
+    expect (status (wire "GET / HTTP/1.1\r\nHost:\t\r\n\r\n")) "400";
+    expect (field "Host: other") "400";
+    expect (field "Bad Name: x") "400";
+    expect (field "X: a\nb")     "400";
+    expect (field "X: a\0b")     "400"
+  )
+
+let field : str -> string :=
+  | line -> (
+    let raw := "GET / HTTP/1.1\r\nHost: a\r\n${line}\r\n\r\n";
+    status (wire (string.view raw))
+  )
+
+let lengths : () -> () / missed :=
+  | () -> (
+    expect (field "Content-Length: 0\r\nContent-Length: 0") "400";
+    expect (field "Content-Length: -1")   "400";
+    expect (field "Content-Length: 1, 1") "400";
+    expect (field "Content-Length:")      "400";
+    expect (field "Content-Length: 18446744073709551616") "413";
+    expect (field "Transfer-Encoding: chunked") "501";
+    expect (field "Expect: 100-continue") "417"
+  )
+
+let limits : () -> () / missed :=
+  | () -> (
+    let raw := "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 16384\r\n\r\n";
+    expect (wire (string.view raw)) "read limit 16384";
+    expect (field "Content-Length: 16385") "413";
+    check_body_limit (string.view raw);
+    check_head_limit ();
+    let many := text.repeat 100 "X: y\r\n";
+    let over := "GET / HTTP/1.1\r\nHost: a\r\n${many}\r\n";
+    expect (status (wire (string.view over))) "431"
+  )
+
+// The maximum body is 128 blocks of 128 bytes.
+let check_body_limit : str -> () / missed :=
+  | head -> (
+    let block := text.repeat 128 "x";
+    let full  := text.repeat 128 (string.view block);
+    let all   := "${head}${full}";
+    expect (body (wire (string.view all))) full
+  )
+
+// The fixed part is 38 bytes. 127 blocks of 64 and 26 more fill 8192.
+let check_head_limit : () -> () / missed :=
+  | () -> (
+    let block := text.repeat 64 "x";
+    let bulk  := text.repeat 127 (string.view block);
+    let tail  := text.repeat 26 "x";
+    let line  := "GET /health HTTP/1.1\r\nHost: a\r\nX: ${bulk}${tail}";
+    let full  := "${line}\r\n\r\n";
+    let over  := "${line}x\r\n\r\n";
+    let short := "${line}x\r\n\r";
+    expect (status (wire (string.view full)))  "200";
+    expect (status (wire (string.view over)))  "431";
+    expect (status (wire (string.view short))) "431"
+  )
+
+let unfinished : () -> () / missed :=
+  | () -> (
+    let raw := bytes "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\n\xff";
+    expect (status (complete (exchange.scanning 0) raw)) "400";
+    let partial := bytes "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\na";
+    expect (complete (exchange.scanning 0) partial) "read limit 1";
+    expect (status (exchange.closed partial)) "400";
+    expect (exchange.closed (bytes "")) "";
+    expect (status (exchange.closed (bytes "GET /"))) "400"
+  )

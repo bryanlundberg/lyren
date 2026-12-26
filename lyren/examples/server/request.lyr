@@ -1,0 +1,113 @@
+// Parse a complete HTTP/1.1 head, including its final empty line.
+// A failure carries the status to send before closing the connection.
+let env.std.parse
+let env.std.text
+let env.std.text.ascii
+
+let {pub} head := (
+  verb   : string,
+  path   : string,
+  length : u32,
+)
+
+let fields := (
+  host   : bool,
+  length : option u32,
+)
+
+let {pub} parse_head : str -> head / fail u32 :=
+  | raw -> match text.cut "\r\n" raw with
+    | none -> fail 400
+    | some (line, rest) -> (
+      let (verb, path) := start line;
+      let empty := fields (host := false, length := none);
+      let found := headers 100 empty rest;
+      let n     := body_size verb found.length;
+      head (verb := "${verb}", path := "${path}", length := n)
+    )
+
+let start : str -> (str, str) / fail u32 :=
+  | line -> match text.cut " " line with
+    | some (verb, rest) when token verb -> (
+      match text.cut " " rest with
+        | some (target, "HTTP/1.1") -> (verb, origin target)
+        | some (_, "HTTP/1.0")      -> fail 505
+        | _                         -> fail 400
+    )
+    | _                                 -> fail 400
+
+// This example accepts letters, digits and hyphens in methods and field names.
+let token : str -> bool :=
+  | ""   -> false
+  | word -> valid_at (str.len word) word
+
+let valid_at : u32 -> str -> bool :=
+  | 0 _    -> true
+  | i word -> match str.get (i - 1) word with
+    | some c when (c = 45) ∨ c - 48 < 10 ∨ c - 65 < 26 ∨ c - 97 < 26 ->
+      valid_at (i - 1) word
+    | _                                                              -> false
+
+let origin : str -> str / fail u32 :=
+  | target when text.starts "/" target ∧ visible (str.len target) target -> (
+    match text.cut "?" target with
+      | some (path, _) -> path
+      | none           -> target
+  )
+  | _                                                                    -> fail 400
+
+let visible : u32 -> str -> bool :=
+  | 0 _ -> true
+  | i target -> match str.get (i - 1) target with
+    | some 35 -> false
+    | some c when 32 < c ∧ c < 127 -> visible (i - 1) target
+    | _                            -> false
+
+// Split on CRLF only. Reject stray CR or LF before trimming a value.
+let headers : u32 -> fields -> str -> fields / fail u32 :=
+  | _ found "\r\n" when found.host -> found
+  | _ _ "\r\n" -> fail 400
+  | 0 _ _      -> fail 431
+  | left found rest -> match text.cut "\r\n" rest with
+    | none -> fail 400
+    | some (line, tail) -> match text.cut ":" line with
+      | some (name, raw) when token name ∧ legal (str.len raw) raw -> (
+        let next := field found name (text.trim raw);
+        headers (left - 1) next tail
+      )
+      | _                                                          -> fail 400
+
+let legal : u32 -> str -> bool :=
+  | 0 _     -> true
+  | i value -> match str.get (i - 1) value with
+    | some c when (c = 9) ∨ (32 ≤ c ∧ c < 127) -> legal (i - 1) value
+    | _                                        -> false
+
+let field : fields -> str -> str -> fields / fail u32 :=
+  | found name value when ascii.same name "host" -> (
+    match (found.host, value) with
+      | (false, host) when 0 < str.len host ∧ visible (str.len host) host ->
+        fields (host := true, length := found.length)
+      | _                                                                 -> fail 400
+  )
+  | found name value when ascii.same name "content-length" -> (
+    match found.length with
+      | some _ -> fail 400
+      | none   -> fields (host := found.host, length := some (count value))
+  )
+  | _ name _ when ascii.same name "transfer-encoding" -> fail 501
+  | _ name _ when ascii.same name "expect"            -> fail 417
+  | found _ _ -> found
+
+let count : str -> u32 / fail u32 :=
+  | value -> match parse.natural 16384 value with
+    | ok n when n ≤ 16384   -> u32 n
+    | err (parse.outside _) -> fail 413
+    | _                     -> fail 400
+
+let body_size : str -> option u32 -> u32 / fail u32 :=
+  | _ (some n)  -> n
+  | "POST" none -> fail 411
+  | _ none      -> 0
+
+let env.module := env.request

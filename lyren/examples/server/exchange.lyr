@@ -1,0 +1,83 @@
+// One request per connection. The caller keeps all bytes until the reply is ready.
+// A phase owns no slice into the buffer, so the next read may move it.
+let env.request
+let env.response
+let env.routes
+
+let {pub} phase := (
+  | scanning u32
+  | reading  (u32, request.head)
+)
+
+let {pub} step := (
+  | need  (phase, u32)
+  | ready string
+)
+
+let {pub} advance : phase -> bytes -> step :=
+  | (scanning offset) data -> (
+    match boundary offset data with
+      | none when 8192 ≤ slice.len data -> reject 431 data
+      | none -> pending (slice.len data)
+      | some end when 8192 < end -> reject 431 data
+      | some end                 -> parse end data
+  )
+  | (reading (start, asked)) data -> finish start asked data
+
+let boundary : u32 -> bytes -> option u32 :=
+  | i data when i < slice.len data ∧ 3 < slice.len data - i -> (
+    match (data[i], data[i + 1], data[i + 2], data[i + 3]) with
+      | (13, 10, 13, 10) -> some (i + 4)
+      | _                -> boundary (i + 1) data
+  )
+  | _ _ -> none
+
+// A delimiter split over two reads can start in the last three bytes.
+let pending : u32 -> step :=
+  | n when 3 < n -> need (scanning (n - 3), 8192 - n)
+  | n            -> need (scanning 0, 8192 - n)
+
+let parse : u32 -> bytes -> step :=
+  | end data when end ≤ slice.len data -> (
+    match str.from_utf8 data[0..end] with
+      | err _  -> reject 400 data
+      | ok raw -> match with attempt (request.parse_head raw) with
+        | err code -> reject code data
+        | ok asked -> finish end asked data
+  )
+  | _ data -> reject 400 data
+
+// Only the declared bytes belong to the body, even if a second request followed.
+let finish : u32 -> request.head -> bytes -> step :=
+  | start asked data -> (
+    let stop := start + asked.length;
+    match stop ≤ slice.len data with
+      | false -> need (reading (start, asked), stop - slice.len data)
+      | true  -> render start stop asked data
+  )
+
+let render : u32 -> u32 -> ref request.head -> bytes -> step :=
+  | start stop asked data when start ≤ stop ∧ stop ≤ slice.len data -> (
+    match str.from_utf8 data[start..stop] with
+      | err _   -> reject 400 data
+      | ok body -> ready (routes.answer asked body)
+  )
+  | _ _ _ data -> reject 400 data
+
+// EOF before a complete request. A peer that sent nothing needs no reply.
+let {pub} closed : bytes -> string :=
+  | data when slice.len data = 0 -> ""
+  | data -> response.problem 400 "" (is_head data)
+
+let reject : u32 -> bytes -> step :=
+  | code data -> ready (response.problem code "" (is_head data))
+
+let is_head : bytes -> bool :=
+  | data when 4 < slice.len data -> (
+    match (data[0], data[1], data[2], data[3], data[4]) with
+      | (72, 69, 65, 68, 32) -> true
+      | _                    -> false
+  )
+  | _                            -> false
+
+let env.module := env.exchange

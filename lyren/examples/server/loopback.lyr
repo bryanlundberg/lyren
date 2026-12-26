@@ -1,0 +1,111 @@
+// Opt-in integration test. The client checks every byte and waits for EOF.
+let env.connection
+let env.std.host.(argument, exit, failure, now, print_error, success)
+let env.std.net.tcp
+
+let main : () -> exit / io, clock, net, async, state, alloc, fail oom, diverge :=
+  | () -> match (argument 0, argument 1) with
+    | (none, none)             -> run false
+    | (some "--timeout", none) -> run true
+    | _ -> (
+      let _ := print_error "usage: loopback [--timeout]\n";
+      failure 2
+    )
+
+let run : bool -> exit / io, clock, net, async, state, alloc, fail oom, diverge :=
+  | slow -> match tcp.listen "127.0.0.1" 0 (| socket -> visit socket slow) with
+    | ok true -> success
+    | _ -> (
+      let _ := print_error "loopback exchange failed or timed out\n";
+      failure 1
+    )
+
+let visit :
+  tcp.listener -> bool -> bool / clock, net, async, state, alloc, fail oom, diverge :=
+  | socket slow -> match tcp.port_of socket with
+    | err _   -> false
+    | ok port -> (
+      let both := future (exercise socket port slow);
+      let timer := future (timeout ());
+      (race (both, timer)).await
+    )
+
+let probe := (
+  | stalled
+  | echo
+)
+
+// Start timing before accept. A premature close must not count as a timeout.
+let exercise :
+  tcp.listener -> u32 -> bool ->
+    bool / clock, net, async, state, alloc, fail oom, diverge :=
+  | socket port false -> exchange_once socket port echo
+  | socket port true  -> (
+    let start   := now ();
+    let closed  := exchange_once socket port stalled;
+    let elapsed := now () - start;
+    match closed with
+      | true when 10000000000 ≤ elapsed -> exchange_once socket port echo
+      | _                               -> false
+  )
+
+let exchange_once :
+  tcp.listener -> u32 -> probe -> bool / net, async, state, alloc, fail oom, diverge :=
+  | socket port kind -> (
+    let server := future (tcp.accept socket connection.serve);
+    let client := future (tcp.connect "127.0.0.1" port (| peer -> check peer kind));
+    match (join (server, client)).await with
+      | (ok _, ok true) -> true
+      | _               -> false
+  )
+
+// Only the declared length changes. Keep the write side open in both cases.
+let check : tcp.stream -> probe -> bool / net, async, state, alloc, fail oom, diverge :=
+  | peer kind -> (
+    let length := match kind with
+      | stalled -> 4
+      | echo    -> 3;
+    let head := "POST /echo HTTP/1.1\r\nHost: local\r\n";
+    let raw  := "${head}Content-Length: ${length}\r\n\r\n猫";
+    match tcp.write peer (str.bytes (string.view raw)) with
+      | err _ -> false
+      | ok _  -> (
+        let room := arena 4096;
+        let data := mut (vector.empty_in room ());
+        match kind with
+          | echo    -> receive peer data
+          | stalled -> silent_close peer data
+      )
+  )
+
+let silent_close :
+  tcp.stream -> mut (vector u8) -> bool / net, async, state, alloc, fail oom :=
+  | peer data -> match tcp.read_into peer 1 data with
+    | ok 0 -> true
+    | _    -> false
+
+// Small reads exercise response assembly without relying on packet boundaries.
+let receive :
+  tcp.stream -> mut (vector u8) -> bool / net, async, state, alloc, fail oom, diverge :=
+  | _ data when 256 < vector.len data -> false
+  | peer data -> match tcp.read_into peer 17 data with
+    | err _ -> false
+    | ok 0  -> matches (vector.view data)
+    | ok _  -> receive peer data
+
+let matches : bytes -> bool :=
+  | data -> match str.from_utf8 data with
+    | err _  -> false
+    | ok raw -> (
+      let top    := "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n";
+      let wanted := "${top}Content-Length: 3\r\nConnection: close\r\n\r\n猫";
+      decide_bool (raw = string.view wanted)
+    )
+
+let timeout : () -> bool / async :=
+  | () -> (
+    pass_time 15 0;
+    false
+  )
+
+let pass_time : u32 -> u32 -> () / async
