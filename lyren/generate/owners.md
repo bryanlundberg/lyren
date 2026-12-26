@@ -166,12 +166,14 @@ do, see [field_moves.lyr](field_moves.lyr). The move leaves the records of `p.x`
 - each arm of a match may move another field, and the end of `p` drops what is there then
 
 The last move of a field takes the whole of `p` along, so nothing of `p` is left to drop
-behind a call in the last place. If only some arms move a field, `p` stays until the end of
+behind a call in the last place. Where another field may be lent then, the checker says so,
+and `p` stays until the end of its scope. If only some arms move a field, `p` stays until the end of
 its scope, and a call there nests, as it does for a whole value that one arm moves.
 
 This holds for a field that is a box, a sum, a cell, a vector or a product of these. An
 array of an owner or a function takes the whole of `p` along instead, as it does where
-nothing else names `p`. The other fields end there, and a later use of one is unsupported.
+nothing else names `p`. The other fields end there, and a later use of one is unsupported,
+as is the move while one of them may be lent.
 
 ## Not yet
 

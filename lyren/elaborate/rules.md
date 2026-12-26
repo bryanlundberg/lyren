@@ -498,7 +498,8 @@ have the rules for [guards and patterns](guards.md) and for
   one. A label that the record does not declare, and any field of a scalar, are type
   errors at the label. A receiver whose type is still unknown is unsupported. A field
   that does not copy moves out of a local that has it, as in `let n := p.name;`. A later
-  use of `p` or `p.name` is an ownership error until a write gives the field back. A
+  use of `p` or `p.name` is an ownership error until a write gives the field back. A loan
+  of another field stays, and one of `p` or `p.name` ends. A
   move out of a capture or in a guard is unsupported. Out of `xs[0].name` it is an
   ownership error, see [vectors](vectors.md), and out of a loan where a type needs the
   owner, see [taken.lyr](taken.lyr). A field for a `mut` input lends its own place, see

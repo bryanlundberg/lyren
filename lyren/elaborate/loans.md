@@ -39,7 +39,9 @@ option or a function value that holds `k` holds `x` in the same way.
 A name that a pattern binds keeps the loans of the part that it names, and
 another name for a value the same loans. A lent field is a loan of that part of
 the record that owns it, so `swap p.x p.y` and a write of `p.y` under a loan of
-`p.x` conflict with nothing, while `p`, `p.x` and what `p.x` lies in or holds do.
+`p.x` conflict with nothing, while `p`, `p.x` and what `p.x` lies in or holds do. Nor does
+a move of `p.y` out of a local `p`, unless the loan is one of no elements, as `p.x[0..0]`,
+which is unsupported there.
 [spans.lyr](spans.lyr) gives each path its part. A path through a field that holds
 a shared loan only passes that loan on. Where an input is a loan of a loan, as in
 `ref (mut t)`, a name of type `mut t` lends its own place and not what it

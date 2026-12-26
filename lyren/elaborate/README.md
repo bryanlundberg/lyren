@@ -635,8 +635,7 @@ hold a loan or a function, the obligation `sync`, written future types, a kept `
 a scope, a task in any value but a product, the regions of providers,
 `let _ := with defer e;`, randomness, usage annotations, linear values in parts, captures and awaits, [destructors](declarations.md#destructors),
 updates of [products with labels](products.md) that no
-record declares, positional and spread record arguments, a move out of a
-local while another field of it is lent, the leading-dot projection function `.name`, labeled or
+record declares, positional and spread record arguments, the leading-dot projection function `.name`, labeled or
 `lazy` payloads, a record with parameters that holds one of its
 own type, a loan or a cell by its declaration, selections inside an import list,
 a selected name in a pattern that is no constructor, scopes beyond one module
