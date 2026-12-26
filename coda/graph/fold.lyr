@@ -93,16 +93,58 @@ let pair :=
     let type := code.type b at;
     let x    := cells.load b (at + 2) |> stand.resolve b;
     let y    := cells.load b (at + 4) |> stand.resolve b;
+    match simple b op type v x y with
+      | 0 -> cancel b op type v x y
+      | _ -> 1
+  )
+
+let simple :=
+  | (b : bytes) (op type v x y : u32) : u32 ->
     match stand.meaning_of x with
       | stand.known -> match stand.meaning_of y with
         | stand.known       -> both b op type v x y
         | stand.other_value -> left_known b op type v x y
       | stand.other_value -> match stand.meaning_of y with
-        | stand.known -> right_known b op type v x y
+        | stand.known       -> right_known b op type v x y
         | stand.other_value -> match x with
           | _ when x = y -> equals b op v x
           | _            -> 0
-  )
+
+// Addition and subtraction undo each other even across a wrap. Look only
+// at the defining instruction. Its other uses and any traps or actions that
+// produced its operands are left to the usual liveness test.
+let addition    := 1
+
+let subtraction := 2
+
+let cancel :=
+  | (b : bytes) (op type v x y : u32) : u32 -> match op with
+    | _ when op = subtraction -> undo b addition type v x y
+    | _ when op = addition    -> match undo b subtraction type v x y with
+      | 0 -> undo b subtraction type v y x
+      | _ -> 1
+    | _                       -> 0
+
+// (a + b) - b, (b + a) - b and (a - b) + b. The operation cell includes
+// the width. Only a sum can lose its left operand.
+let undo :=
+  | (b : bytes) (op type v x y : u32) : u32 -> match stand.meaning_of x with
+    | stand.known       -> 0
+    | stand.other_value -> stand.definition b x |> undo_at b op type v y
+
+let undo_at :=
+  | (b : bytes) (op type v y at : u32) : u32 -> match at with
+    | 0 -> 0
+    | _ when cells.load b at = op + 256 * type -> (
+      let left  := cells.load b (at + 2) |> stand.resolve b;
+      let right := cells.load b (at + 4) |> stand.resolve b;
+      match op with
+        | _ when stand.same b right y -> use b v left
+        | _ when op = subtraction     -> 0
+        | _ when stand.same b left y  -> use b v right
+        | _                           -> 0
+    )
+    | _ -> 0
 
 let both :=
   | (b : bytes) (op type v x y : u32) : u32 -> (

@@ -62,7 +62,7 @@ them as `pending` before the work starts, and add their names here.
 | dep.1 | An index, a divisor, a shift and a conversion are proved from guards, failed guards, lets, constants, lengths and arithmetic | `TYP.ARRAY.033-037`, `TYP.ARRAY.052-053`, `TYP.ARRAY.110-119`, `RUN.NUM.700-724`, `RUN.NUM.787-794`, `RUN.NUM.800-824`, `RUN.NUM.849-854`, `RUN.NUM.860-889`, `RUN.NUM.959-965`, `RUN.PROG.201-204` |
 | dep.2 | What stays open is checked when the program runs, and `fail bounds` stands in the row. What is refuted is an [error](../spec/30-execution.md#indexing) | `TYP.ARRAY.038-039`, `TYP.ARRAY.055`, `TYP.ARRAY.120`, `RUN.NUM.795`, `RUN.NUM.855`, `RUN.NUM.966`, `MEM.ALLOC.124-130`, `MEM.ALLOC.156-160`, `RUN.PROG.205-206`, `RUN.PROG.240-249` |
 | dep.3 | Recursion on numbers ends by the table of [chapter 8](../spec/08-recursion.md#recursion-on-numbers) | `RUN.PROG.001-007`, `INF.NAME.027`, `TYP.CLAUSE.014` |
-| dep.4 | Other measures end too, as `hi - lo` of a binary search | `RUN.PROG.207-208` |
+| dep.4 | Other measures end too, as `hi - lo` of a binary search | `RUN.PROG.207-208`, `RUN.PROG.250-254` |
 | dep.5 | Lengths are inputs: `{n : nat} (xs : ref (array u8 n))` and `fin n`, with named and computed lengths | `INF.INDEX`, `TYP.INDEX`, `SYN.LIT.393-407`, `RUN.PROG.209-212` |
 | dep.6 | `@ 0` erases an input, and `@ 1` uses it once | `TYP.ERASE`, `TYP.USAGE`, `INF.USE`, `RUN.PROG.213-216` |
 | dep.7 | Propositions are inputs and results: `{h @ 0 : i < n}`, `refl`, `decide` and `cast` | `PRF.REL.001-010`, `PRF.REL.020-032`, `RUN.PROG.217-221`, `RUN.PROG.340-354` |

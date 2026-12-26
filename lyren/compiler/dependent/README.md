@@ -545,9 +545,9 @@ let shared :=
   each input with an inferred zero, as the expanded preview. T, hover and
   diagnostics show only written usages.
 
-Any other unannotated input stays unrestricted. This fragment does not
-infer linear or shared usage, erase arguments, check runtime resources or
-recheck usage in the kernel. See the
+Other unannotated inputs stay unrestricted. [Specialization](specialize.md)
+omits written zero inputs of `main`. The checker does not infer linear or
+shared usage, check runtime resources or recheck usage in the kernel. See the
 [acceptance replay](../../../tests/compiler/evidence/README.md#usage-annotations).
 
 ## Static selection

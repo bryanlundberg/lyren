@@ -36,7 +36,10 @@ let verify_part :=
   | (dir : bytes) (part : u32) : u32 -> match part with
     | 0 -> prepare_filters dir
     | 1 -> replay_damaged dir
-    | 2 -> verify_arguments dir
+    | 2 -> (
+      let _ := verify_arguments dir;
+      verify_zero_inputs dir
+    )
     | 3 -> (
       let _ := verify_wide dir;
       verify_ring dir
@@ -108,6 +111,33 @@ let verify_arguments :=
     let family := "let family := | (p : u32 -> type 0) (n : u32) -> p n ";
     let bad    := "let bad := | (p : u32 -> type 0) (x : family p 0) : family p 1 -> x";
     observe dir stage (append_bytes family bad) 1 "E38@119\n"
+  )
+
+// Chapter 10, checking relevance. A written zero leaves no parameter. The
+// wrapper still names each retained input by its place in the source.
+let verify_zero_inputs :=
+  | (dir : bytes) : u32 -> (
+    let stage    := append_bytes dir "evidence-stage";
+    let library  := append_bytes dir "evidence-function";
+    let prefix   := "let main := | (e @ 0 : u32) (x : u32) -> ";
+    let identity := "let main :=\n  | (x1 : u32) : u32 -> x1\n";
+    let _        := observe dir stage (append_bytes prefix "x") 0 identity;
+    let _        := observe dir stage (append_bytes prefix "e") 1 "E49@15\n";
+    let _        := observe dir stage "let main := | (e @ 0 : u32) -> 7" 1 "E46@4\n";
+
+    let linear := "let main := | {n @ 0 : nat} (x @ 1 : u32) (e @ 0 : bool) -> x";
+    let _      := observe dir stage linear 0 identity;
+    let call   := "let main := | (e @ 0 : u32) (f : u32 -> u32) (x : u32) -> f x";
+    let _      := observe dir stage call 1 "E46@4\n";
+    let kept   := "let specialized :=\n  | (x2 : u32) : u32 -> op1 x2\n";
+    let _      := observe dir library call 0 kept;
+
+    let head := "let main := | (f : u32 -> u32 -> u32) {n @ 0 : nat} ";
+    let rest := "(x : u32) (e @ 0 : bool) (y : u32) -> f (f x y) x";
+    let body := "let specialized :=\n  | (x2 : u32) (x4 : u32) : u32 -> ";
+    let want := append_bytes body "op0 (op0 x2 x4) x2\n";
+    let _    := observe dir library (append_bytes head rest) 0 want;
+    execute_residual dir "binary.lyr" "!"
   )
 
 let verify_wide :=

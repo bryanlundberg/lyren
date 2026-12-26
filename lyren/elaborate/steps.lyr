@@ -7,7 +7,7 @@
 // input's position, counted from one, times 64, plus a relation. Equal and smaller
 // are those of a payload. A number that goes down is smaller too. One that goes
 // up to a numeral is a relation of its own, as a loop that goes up in one call
-// and down in the next never ends. The last two are closer to another input from
+// and down in the next never ends. Rising and falling approach another input from
 // above or from below and hold its position, times 8, as well. They count only
 // if every call of the group leaves that input as it is, which settle_bounds asks once
 // all of them are read.
@@ -20,6 +20,10 @@ let size_greater := 3
 let size_rising  := 4
 
 let size_falling := 5
+
+// A midpoint keeps hi as its input and lo in the bound bits. At a call it is
+// smaller than hi. Until then a local keeps both positions for mid + 1.
+let size_middle := 6
 
 let sized_input :=
   | (position relation : u32) : u32 -> (position + 1) * 64 + relation
@@ -349,18 +353,91 @@ let bounds_number :=
       | _ -> false
   )
 
-// The size of n - k, n + k and n >> k. A step by 0 leads nowhere, and a numeral that
-// is not read leaves a gap.
+// The size of a step by a numeral or through the middle of an interval.
+// A step by 0 leads nowhere, and a numeral that is not read leaves a gap.
 let stepped :=
   | (b e g : bytes) (operator left right : u32) : u32 -> (
     let (first, x)  := term_of b e left;
     let (second, y) := term_of b e right;
     match operator with
-      | 43 when first  = term_input -> taken_up   g x second y
-      | 43 when second = term_input -> taken_up   g y first  x
-      | 45 when first = term_input  -> taken_down g x second y
-      | 21 when first = term_input  -> shrunk g x second y 1
-      | _                           -> 0
+      | 43 when first = term_input -> match second with
+        | 0 -> midpoint b e g x right
+        | _ -> taken_up g x second y
+      | 43 when second = term_input   -> taken_up g y first x
+      | 43 when second = term_numeral -> past_middle b e left y
+      | 45 when first = term_input    -> taken_down g x second y
+      | 21 when first = term_input    -> shrunk g x second y 1
+      | _                             -> 0
+  )
+
+// With lo < hi on unsigned words, 0 <= div (hi - lo) 2 < hi - lo.
+// Neither the subtraction nor adding the quotient to lo can wrap.
+let midpoint :=
+  | (b e g : bytes) (lo right : u32) : u32 -> (
+    let form := form_at g lo;
+    let call := unwrapped b right;
+    let head := first_child b call;
+    match true with
+      | _ when opposite (holds_bits form 2) -> 0
+      | _ when signed_form form             -> 0
+      | _ when form / 2 = form_exact        -> 0
+      | _ when opposite (node_kind b call = tree_apply) -> 0
+      | _ when opposite (division_word b head = 1)      -> 0
+      | _ when opposite (undeclared b e head)          -> 0
+      | _ -> half_distance b e g lo (next_sibling b head)
+  )
+
+let half_distance :=
+  | (b e g : bytes) (lo argument : u32) : u32 -> (
+    let divisor       := next_sibling b argument;
+    let difference    := unwrapped b argument;
+    let (kind, value) := term_of b e divisor;
+    match true with
+      | _ when 0 < next_sibling b divisor     -> 0
+      | _ when opposite (kind = term_numeral) -> 0
+      | _ when opposite (value = 2)           -> 0
+      | _ when opposite (node_with b difference tree_infix 45) -> 0
+      | _ -> interval_size b e g lo (first_child b difference)
+  )
+
+let interval_size :=
+  | (b e g : bytes) (lo left : u32) : u32 -> (
+    let (first, hi)    := term_of b e left;
+    let (second, base) := term_of b e (next_sibling b left);
+    match true with
+      | _ when opposite (first = term_input)  -> 0
+      | _ when opposite (second = term_input) -> 0
+      | _ when opposite (base = lo)           -> 0
+      | _ when opposite (form_at g hi = form_at g lo) -> 0
+      | _ when below_input g lo hi 0 -> sized_input hi (lo * 8 + size_middle)
+      | _ -> 0
+  )
+
+// Another guard may compare lo to a different bound. Look for this pair.
+let below_input :=
+  | (g : bytes) (lo hi index : u32) : bool -> match index = fact_count g with
+    | true  -> false
+    | false -> (
+      let row   := fact_row index;
+      let found := match true with
+        | _ when opposite (load_word g (row + 16) = fact_less) -> false
+        | _ when names_input g row lo -> names_input g (row + 8) hi
+        | _ -> false;
+      match found with
+        | true  -> true
+        | false -> below_input g lo hi (index + 1)
+    )
+
+// lo <= mid < hi, so lo < mid + 1 <= hi. The maximum of the word is
+// a fixed upper bound even on a path where another call changes hi.
+let past_middle :=
+  | (b e : bytes) (left step : u32) : u32 -> (
+    let sized := local_size b e (unwrapped b left);
+    match true with
+      | _ when opposite (step = 1) -> 0
+      | _ when size_relation sized = size_middle ->
+        sized_input (sized % 64 / 8) size_greater
+      | _ -> 0
   )
 
 // n + k with n < b, which does not wrap. Below a numeral the type has to hold

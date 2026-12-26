@@ -141,17 +141,17 @@ let specialize_root :=
     let main_at := at_pos b (first b root);
     let (params, value, inputs, result) := open_root b ty (first b entry) 0 0 0;
     let valid := match true with
-      | _ when inputs = 0          -> false
-      | _ when library             -> true
-      | _ when 0 < at_pos b params -> false
-      | _ when result = 5          -> tag_of b (second b params) = 5
-      | _                          -> false;
+      | _ when inputs = 0         -> false
+      | _ when library            -> true
+      | _ when 0 < third b params -> false
+      | _ when result = 5         -> tag_of b (second b params) = 5
+      | _                         -> false;
     match valid with
       | false -> arena.reject b 46 main_at
       | true  -> lower_root b library params value inputs result main_at
   )
 
-// 40 = parameter (neutral key, domain, previous), position = ABI index.
+// 40 = retained parameter (neutral key, domain, previous), position = source index.
 // Walk the checked Pi and value together. Zero inputs signals an invalid
 // signature, so the caller can diagnose it at the original declaration.
 let open_root :=
@@ -163,6 +163,12 @@ let open_root :=
       | _ when failed b         -> (0, 0, 0, 0)
       | _ when scalar_type kind -> (params, value, inputs, kind)
       | 11 when i = 62          -> (0, 0, 0, 0)
+      | 11 when erased_input b ty -> (
+        // Open the value in step with its type. Leaving the key out of params
+        // makes bound_parameter reject any surviving runtime use.
+        let (_, body) := open_parameter b value;
+        open_root b (third b ty) body params (i + 1) inputs
+      )
       | 11 when operation_type b domain 0 -> (
         let (key, body) := open_parameter b value;
         let next  := arena.node b 40 i key domain params;
@@ -172,6 +178,16 @@ let open_root :=
         open_root b (third b ty) body next (i + 1) count
       )
       | _                                 -> (0, 0, 0, 0)
+  )
+
+// Only a written @ 0 changes the entry signature. An unused unannotated
+// input still belongs to the wrapper, even for a constant function.
+let erased_input :=
+  | (b : bytes) (ty : u32) : bool -> (
+    let usage := second b (first b ty);
+    match tag_of b usage with
+      | 2 -> first b usage = 0
+      | _ -> false
   )
 
 // A wrapper can supply pure first-order operations. No free source names

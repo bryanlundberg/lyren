@@ -103,12 +103,11 @@ let binders_fit :=
       | _ -> binders_fit b e (type_second e parameter) body (left - 1)
   )
 
-// What the parameters stand for where such a type is opened: an unknown of this
-// use each, or a type that nothing is known of, as chapter 10 asks for an
-// argument. Its record is a parameter that no signature has, with any_type in
-// its third word.
+// A use carries the function type that tells which unknowns may stand for loans.
+// An argument instead gets rigid parameters, as chapter 10 asks. No signature
+// has them and their third word holds any_type.
 let opening := (
-  | opened_by_use
+  | opened_by_use u32
   | opened_for_any
 )
 
@@ -137,12 +136,38 @@ let open_parameters :=
           | true  -> open_effects e (type_effects e parameter * 16) at
           | false -> (
             let made := match way with
-              | opened_by_use  -> new_type e (type_meta + owned_only) 0 0 0 at
-              | opened_for_any -> any_parameter e parameter at;
+              | opened_by_use body -> opened_unknown e body parameter at
+              | opened_for_any     -> any_parameter e parameter at;
             store_word e (parameter + 12) made
           );
         open_parameters e (type_second e parameter) way at
       )
+
+let opened_unknown :=
+  | (e : bytes) (body parameter at : u32) : u32 ->
+    match option_inputs e body parameter false with
+      | true  -> fresh_meta e at
+      | false -> new_type e (type_meta + owned_only) 0 0 0 at
+
+// An input of type option a takes the option even when a is a loan. Require
+// at least one such input and check the rest: in option a -> a -> a the
+// second input still needs a written type to lend.
+let option_inputs :=
+  | (e : bytes) (ty parameter : u32) (found : bool) : bool -> (
+    let t := resolve e ty;
+    match true with
+      | _ when opposite (type_kind e t = type_arrow) -> found
+      | _ when opposite (elaborate_step e 0)         -> false
+      | _ -> (
+        let input := resolve e (type_first e t);
+        let rest  := type_second e t;
+        match type_kind e input with
+          | 7 when type_first e input = parameter ->
+            option_inputs e rest parameter true
+          | _ when holds e input parameter -> false
+          | _                              -> option_inputs e rest parameter found
+      )
+  )
 
 // An effect parameter of a local gets a variable that the use solves, which used_name
 // finds for this walk.
@@ -168,9 +193,10 @@ let opened_for_all :=
 let opened_use :=
   | (b e : bytes) (ty at : u32) : u32 -> match polymorphic e ty with
     | true  -> (
-      let used := opened_function e (resolve e ty) opened_by_use at;
-      let _    := ask_retained b e (type_second e (resolve e ty)) at at;
-      ask_crossing e (type_first e (resolve e ty)) used at
+      let t    := resolve e ty;
+      let used := opened_function e t (opened_by_use (type_first e t)) at;
+      let _    := ask_retained b e (type_second e t) at at;
+      ask_crossing e (type_first e t) used at
     )
     | false -> ty
 
@@ -447,12 +473,12 @@ let finds :=
         | true  -> aim < t + 2
         | false -> false
     | 3 -> match aim with
-      | 3 -> waits e t
+      | 3  -> waits e t
       | 7  -> type_kind e t = type_meta
       | 15 -> match type_kind e t = type_meta with
         | true  -> true
         | false -> type_kind e t = type_numeral
-      | _ -> type_kind e t = type_applied
+      | _  -> type_kind e t = type_applied
     | _ -> match t = aim - 2 with
       | true  -> true
       | false -> type_kind e t = type_polymorphic

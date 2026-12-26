@@ -608,10 +608,16 @@ let main :=
   a `t` of type `{a : type} -> f a -> g a` the call `use t` tells the
   constructors that `use` leaves open. The same holds for a parameter such as
   `{f : type -> type}` in the type of the input.
-- **No loan for a parameter.** The stages after this one learn from the written
-  type of an input whether it lends, and a clause value writes none here. So a
-  use at a loan or a slice is unsupported `region`. An `option` of a loan is
-  fine, since an input of that type takes it.
+- **Loans in options.** In `{a : type} -> option a -> option a`, a call can
+  choose a loan or a slice for `a`. The clause takes the whole option in
+  either case. The [result](../../tests/soundness/ownership/polymorphic_option_written.lyr)
+  or a [failure](../../tests/soundness/effects/polymorphic_option_raised.lyr)
+  that carries the loan keeps it live. The checker allows this for each
+  parameter that occurs in at least one input and only as the direct element
+  of an option in every input that mentions it. With
+  [`option a -> a -> option a`](../../tests/soundness/types/polymorphic_option_bare.lyr)
+  a loan for `a` is still unsupported `region`. Later stages need a written
+  type to tell that the second input lends, and a clause value can omit it.
 - **One level.** A type with a polymorphic input lives above the types that
   `{a : type 0}` ranges over. No unknown stands for one: `id use` is
   unsupported `generic`, and never a type error.
@@ -621,9 +627,12 @@ let main :=
   the function type is copied around it. After an argument the checker looks
   through all records and payloads from before it for such a parameter, which
   costs a step for each 1,024 records.
-- **Other stages.** The [reference evaluator](../interpret/) reads no type and
-  runs such a program as any other. The [generator](../generate/) says that an
-  input of such a type is unsupported.
+- **Other stages.** The [reference evaluator](../interpret/) and
+  [generator](../generate/) both run the
+  [identity callback](../../tests/soundness/ownership/polymorphic_option_written_twin.lyr)
+  at a truth value and a shared loan in the same clause. The evaluator
+  still reports `unsupported 3` for a slice kept in an option, as in
+  `f (some xs[0..2])`.
 - **Unsupported.** A level or an effect as a parameter, more than 16
   parameters, a name that the signature has already and a named region. So is a
   function that takes a polymorphic input over `type` where one over

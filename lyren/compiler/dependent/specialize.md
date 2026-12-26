@@ -5,8 +5,8 @@ Build the [standalone target](../.config.lyr) with
 
 [The standalone entry](specialize_main.lyr) reads a [dependent unit](README.md)
 on stdin and writes a complete S0 program on stdout. Its root must be named
-`main` and have type `u32 -> u32` after conversion. An alias or a partial
-application works. For example,
+`main` and have type `u32 -> u32` after conversion and erasure of written
+`@ 0` inputs. An alias or a partial application works. For example,
 [partial.lyr](../../../tests/dependent/specialize/partial.lyr)
 specializes the level and type of an identity function and leaves the input open.
 
@@ -42,6 +42,24 @@ An [opaque function](README.md#opaque-definitions) stays a call during normaliza
 The pass puts in its body where code calls it, as in
 [opaque.lyr](../../../tests/dependent/specialize/opaque.lyr). An induction that has to
 look into an opaque value has no code yet (E47).
+
+## Erased inputs of main
+
+Both entries omit a [written zero](../../.x/spec/10-elaboration.md#checking-relevance)
+on the checked type of `main` before testing which domains S0 can take. For example,
+`let main := | {n @ 0 : nat} (x : u32) -> x` leaves just `(x1 : u32)`.
+Positions still count every input, so a wrapper keeps its operation names.
+Returning an erased input fails checking at the binder (E49). If no scalar
+input remains, specialization fails at `main` (E46).
+
+An inferred zero keeps its slot in the entry signature, as in
+[constant.lyr](../../../tests/dependent/specialize/constant.lyr).
+Erasure inside the signature of a supplied operation is still missing.
+If a call would pass an erased root input to that operation, the residual
+term has no parameter for it and specialization stops with E47.
+The [native replay](../../../tests/compiler/evidence/replay.lyr) checks the
+generated signatures and runs a function with two erased inputs against
+[an arithmetic reference](../../../tests/compiler/evidence/binary.lyr).
 
 ## Sharing during checking
 

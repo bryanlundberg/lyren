@@ -265,6 +265,7 @@ NAME | MODULE | EDIT | REQUEST | ANSWER
 | Module | Shows |
 | --- | --- |
 | [rules](modules/rules.json), [rules_folded](modules/rules_folded.json) | Each rule of `fold`, and beside them operations that have to stay |
+| [offsets](modules/offsets.json), [offsets_less](modules/offsets_less.json) | A sum still in use, offsets that cancel, two that differ only in the high half and two distinct reads. A division between writes can still trap after its result goes unused |
 | [turned](modules/turned.json), [turned_less](modules/turned_less.json) | A switch on `x = 0` looks at x, a literal stands in front of a comparison, and the last byte of a word needs no 64 bits. Beside them stand tests that look the same and have to stay |
 | [quotients](modules/quotients.json), [quotients_less](modules/quotients_less.json) | Quotients and rests of divisors whose factor has 32 bits or one more, up to the largest word, and a quotient below a number. Beside that one stand tests that have to stay |
 | [known](modules/known.json), [known_used](modules/known_used.json) | What `ranges` finds after a comparison, a mask, a test of a test, a case and a default. Beside each decision stands a test that looks like it and has to stay |
@@ -316,7 +317,9 @@ numbers. The first and the last use the longest order of all passes:
 - [sweep.lyr](sweep.lyr) writes a function for each operation. It compares the
   operation on a literal, which a rule can change, with the operation on an
   input of the same value. It goes through all 8-bit numbers x, with eight
-  numbers on either side, for both types. [sweep.txt](sweep.txt) has the runs.
+  numbers on either side, for both types. For addition and subtraction it
+  also undoes each offset and compares with a second copy of x that travels
+  around the loop. [sweep.txt](sweep.txt) has the runs.
   In its last line an input differs from its literal, so that run has to
   find a difference.
 - Each generated module runs before and after.

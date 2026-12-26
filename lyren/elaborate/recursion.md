@@ -227,6 +227,17 @@ name. The filter says whether its group is total or diverges.
   step that it names, as `m` in `let m := n - 1;`. A step up to a bound and one
   down are two relations, and a call of each in a row relates nothing, so a loop
   that goes up and down is not certified.
+- **Binary search.** For two inputs of the same unsigned word type, a strict
+  `lo < hi` proves that `let mid := lo + div (hi - lo) 2;` gives
+  `lo ≤ mid < hi`. The difference fits and the quotient is strictly below it.
+  A local keeps both endpoints. Passing `mid` decreases the upper endpoint.
+  Passing `mid + 1` increases the lower endpoint without wrapping, since
+  the result is at most `hi`. The word maximum bounds that increase even
+  when other calls change `hi`. The ordinary graphs therefore cover both
+  branches of [RUN.PROG.207](../.x/tests/evaluation/programs/lengths.lyr).
+  Passing `mid` as the new lower endpoint can repeat a singleton interval
+  (RUN.PROG.208). This check requires the prelude's `div` and the exact
+  pair of inputs in the guard. General measures still need the prover.
 - **Bounds that are inputs.** `i + 1` with `i < n` counts if the group has one
   function and each of its calls passes `n` on in its place. So does `i + 1` with
   `i < slice.len xs` or `i < str.len xs` for an input `xs` of the type `str`, `bytes`,
