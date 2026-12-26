@@ -21,18 +21,23 @@ let env.package.dependent.syntax.(finish_nat, pending_limb)
 let env.package.dependent.terms.(fresh, level, universe)
 
 // The rules. A sum counts its product with a numeral. All parts of a sum and of a
-// product are numbers, and so is the whole.
+// product are numbers, and so is the whole. Walk a sum in tail calls
+// only along strictly older links. Other edges keep the depth check.
 let {super} derive_number :=
   | (b : bytes) (scope term : u32) : u32 -> (
-    let _ := verify_number b scope (first  b term);
-    let _ := verify_number b scope (second b term);
+    let _    := verify_number b scope (first  b term);
+    let _    := verify_number b scope (second b term);
+    let rest := third b term;
     match tag_of b term with
+      | _ when arena.failed b -> 0
       | 69 -> nat b
-      | _ when tag_of b (second b term) = 2 -> (
-        let _ := verify_number b scope (third b term);
-        nat b
-      )
-      | _                                   -> invalid_evidence b
+      | 68 when tag_of b (second b term) = 2 -> match tag_of b rest with
+        | 68 when rest < term -> derive_number b scope rest
+        | _ -> (
+          let _ := verify_number b scope rest;
+          nat b
+        )
+      | _                                    -> invalid_evidence b
   )
 
 let verify_number :=
@@ -157,6 +162,85 @@ let verify_motive :=
 // other product of x takes. Then x <= y, whatever the factors are.
 let {super} at_most :=
   | (b : bytes) (x y : u32) : bool -> match tag_of b x with
+    | _ when arena.failed b   -> false
+    | 68 when tag_of b y = 68 -> match first b x = first b y with
+      | true  -> by_search b x y
+      | false -> by_index b x y (simple_length b y 0)
+    | _                       -> by_search b x y
+
+// Once the orders differ, give each right-hand term its own slot.
+// Linear probing in source order preserves the first sufficient match
+// even if a damaged sum lists a product twice.
+let by_index :=
+  | (b : bytes) (x y n : u32) : bool -> match n with
+    | 0 -> by_search b x y
+    | _ when simple_length b x 0 = 0 -> by_search b x y
+    | _ -> (
+      let width := 2 * n + 1;
+      let table := arena.scratch_words b width;
+      match table with
+        | 0 -> by_search b x y
+        | _ when compare_nat b (constant b x) (constant b y) 0 = 2 -> false
+        | _ when visit b table width y true -> visit b table width x false
+        | _                                 -> false
+    )
+
+// Follow only older links to fresh variables or pairs of them. For
+// these, same_product compares identities without allocating.
+let simple_length :=
+  | (b : bytes) (x n : u32) : u32 -> (
+    let (p, _, rest) := parts b x;
+    match tag_of b p with
+      | 0 when x = 0          -> n
+      | 0 when tag_of b x = 2 -> n
+      | _ when x < rest + 1   -> 0
+      | 1 -> simple_length b rest (n + 1)
+      | 69 when tag_of b (first b p) = 1 -> match tag_of b (second b p) with
+        | 1 -> simple_length b rest (n + 1)
+        | _ -> 0
+      | _                                -> 0
+  )
+
+let visit :=
+  | (b : bytes) (table width x : u32) (adding : bool) : bool -> (
+    let (p, _, rest) := parts b x;
+    match p with
+      | _ when arena.failed b -> false
+      | 0 -> true
+      | _ -> (
+        // Multiplication makes the key independent of factor order.
+        let key := match tag_of b p with
+          | 1 -> p * 2654435761
+          | _ -> (first b p * 2654435761 + 1) * (second b p * 2654435761 + 1);
+        match probe b table width (key % width) x adding with
+          | true  -> visit b table width rest adding
+          | false -> false
+      )
+  )
+
+// Zero ends a probe. A consumed slot (1) must keep the chain intact.
+let probe :=
+  | (b : bytes) (table width i x : u32) (adding : bool) : bool -> (
+    let slot := table + 4 * i;
+    let y    := arena.load32 b slot;
+    let next := (i + 1) % width;
+    match y with
+      | 0 when adding -> arena.store32 b slot x = x
+      | 0             -> false
+      | 1             -> probe b table width next x adding
+      | _ when adding -> probe b table width next x adding
+      | _ -> (
+        let (p, a, _) := parts b x;
+        let (q, c, _) := parts b y;
+        match true with
+          | _ when compare_nat b a c 0 = 2 -> probe b table width next x adding
+          | _ when same_product b p q      -> arena.store32 b slot 1 = 1
+          | _                              -> probe b table width next x adding
+      )
+  )
+
+let by_search :=
+  | (b : bytes) (x y : u32) : bool -> match tag_of b x with
     | _ when arena.failed b -> false
     | 0 -> true
     | 2 -> compare_nat b (first b x) (constant b y) 0 < 2
@@ -165,7 +249,7 @@ let {super} at_most :=
       let left := without b product count y;
       match left with
         | 0 -> false
-        | _ -> at_most b rest left
+        | _ -> by_search b rest left
     )
 
 // The numeral at the end of a sum.
