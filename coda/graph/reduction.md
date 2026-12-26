@@ -16,8 +16,10 @@ An unsigned remainder by a known power of two keeps its cheap mask.
 
 ## Triangular sum
 
-[Hoist](hoist.lyr) first checks for two complete shapes in
-[reduction.lyr](reduction.lyr). The first returns s at zero and otherwise
+[Hoist](hoist.lyr) checks for two complete shapes in [reduction.lyr](reduction.lyr).
+The usual order runs [jumps](loop.lyr) first. It checks for the same triangular
+sum before replacing a self tail call with a jump, while the original three
+blocks are still visible. The function returns s at zero and otherwise
 tail calls itself with (n - 1, s + n) on 32-bit words. The unsigned counter
 strictly decreases to zero. There is no other action, charge or possible
 trap. The answer is s + n(n + 1)/2 modulo 2³². For n = 2k the factors after
