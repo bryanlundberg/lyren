@@ -63,6 +63,15 @@ covered at that time. Look for new ones first, for example with
 | [Coverage and mutation tests](../lyren/test/) | `lyr test --coverage` shows the [branches](../lyren/test/coverage.md) of the code under test that no suite takes, and `lyr test --mutate` the [changes](../lyren/test/mutation.md) of it that none notices, in S0 and in the full dialect | Cases for the survivors of a package, such as `lyr test --mutate //std/collections:spec`. Suites in the full dialect that pass as native programs and come to a limit of the [evaluator](../lyren/test/mutation.md#the-full-dialect), which `--coverage` and `--mutate` still refuse. A run of only those cases that take the changed branch, since the slowest suites of `std/regex` need 10 to 20 seconds each |
 | [Fuzzing](../lyren/fuzz/) | `lyr fuzz lsp_parse\|lsp_check\|fmt_next` on drawn sources, 64 runs per target in CI | More seeds outside CI, a smaller source from a failing one, and the evaluator against the generator as a target |
 
+The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
+dominating quotients and recognize two integer reductions. Check the
+[pass cases](../tests/compiler/coda/graph/README.md#passes) and compare
+the final modules when changing [request sizes](../coda/graph/README.md#size-of-a-request).
+The [direct native path](../lyren/coda/README.md) takes staged `u64`
+values. The [natural number checker](../lyren/compiler/dependent/numbers.md)
+can multiply two disjoint ordered lists of variables directly. Products
+with repeated variables still need conversion and coefficient merging.
+
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then
 used in the tools, and [the ticks](../lyren/.x/tests/finish.md) say what has to

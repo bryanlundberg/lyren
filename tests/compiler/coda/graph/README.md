@@ -262,9 +262,12 @@ NAME | MODULE | EDIT | REQUEST | ANSWER
 | `! LINE` | Print the line and end with status 1 |
 | `LINE; LINE` | Print these lines, a report |
 | `> LINE` | Print a report that ends with this line |
+| `< LINE` | Start the next request with this line and the opening brace of the module |
 
 | Module | Shows |
 | --- | --- |
+| [divmod](modules/divmod.json) | A quotient used in the same block and below it, a zero divisor, the least signed word, separate branches, mixed signs and a power of two |
+| [reductions](modules/reductions.json), [reduced](modules/reduced.json) | A triangular number with an initial sum and a byte sum with a short suffix. The runs include unsigned wraparound, unaligned loads and both sides of the memory limit |
 | [rules](modules/rules.json), [rules_folded](modules/rules_folded.json) | Each rule of `fold`, and beside them operations that have to stay |
 | [offsets](modules/offsets.json), [offsets_less](modules/offsets_less.json) | A sum still in use, offsets that cancel, two that differ only in the high half and two distinct reads. A division between writes can still trap after its result goes unused |
 | [turned](modules/turned.json), [turned_less](modules/turned_less.json) | A switch on `x = 0` looks at x, a literal stands in front of a comparison, and the last byte of a word needs no 64 bits. Beside them stand tests that look the same and have to stay |

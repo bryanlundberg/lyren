@@ -65,6 +65,14 @@ let usual :=
 // native tool.
 let most_work := 72000000
 
+// Estimates in the same units as passes.cost. For small functions leave
+// at least 23 of the base rate of 31, and at least half each pass rate.
+let small_limit := 4096
+
+let base_saving := 8
+
+let pass_saving := 12
+
 // What it costs to read and to print a byte of start data.
 let data_cost := 3
 
@@ -84,6 +92,9 @@ let most_code   := 131072
 let limit := line + line_room
 
 let span  := stand.rest + 16
+
+// Price reserved for rewriting and verifying functions that did not change.
+let saved := stand.rest + 28
 
 // A function goes back and forth between its new place and this one while several passes
 // change it.
@@ -118,8 +129,12 @@ let main :=
     let left := match base with
       | _ when most_work < base -> too_much 0
       | _                       -> most_work - base;
-    let _    := check.module b;
-    let word := each b kind first last left;
+    let _     := check.module b;
+    let spare := match kind with
+      | next_request -> small_work b (starts.count b) 0 * base_saving
+      | changes      -> 0
+      | new_module   -> 0;
+    let word := each b kind first last left spare;
     let _    := match word with
       | _ when word = last -> 0
       | _ -> match kind with
@@ -214,10 +229,33 @@ let name_passes :=
     )
     | _                  -> 0
 
-// Run the passes of the words over all functions, as long as there is enough left for
-// them. Return the word that comes next. starts.lyr has the functions, before and after.
+// The base price covers the general dominator algorithm. Small functions
+// usually take the short path in flow.analyse. Count only the cells and
+// blocks of such functions, excluding large result lists and signatures.
+let small_work :=
+  | (b : bytes) (k sum : u32) : u32 -> match k with
+    | 0 -> sum
+    | _ -> (
+      let at   := starts.at b (k - 1);
+      let more := match small_limit < starts.effort b (k - 1) with
+        | true  -> 0
+        | false -> small b at (starts.after b (k - 1));
+      small_work b (k - 1) (sum + more)
+    )
+
+let small :=
+  | (b : bytes) (at next : u32) : u32 -> (
+    let blocks := code.blocks b at |> cells.load b;
+    match blocks < flow.most_quick with
+      | true  -> (next - at) / 2 + work.block_cost * blocks
+      | false -> 0
+  )
+
+// The first group must fit at full price. Give back the unused part of
+// the base price just once, after that group, so it cannot change which
+// pass the driver leaves out of a module that is too large for it.
 let each :=
-  | (b : bytes) (kind : output) (word last left : u32) : u32 -> match word with
+  | (b : bytes) (kind : output) (word last left spare : u32) : u32 -> match word with
     | _ when word = last -> word
     | _ -> (
       let (behind, cost) := together b kind word last left;
@@ -230,6 +268,7 @@ let each :=
           let most := lesser (room b) (most_growth * (stop - at));
           let _    := cells.store4 b limit (to + most);
           let _    := prepare b word behind;
+          let _    := cells.store4 b saved 0;
           let _    := functions b kind word behind 0 to 0 0;
           let _    := starts.count b |> starts.place_names b;
           let _    := match all_hold b with
@@ -238,8 +277,13 @@ let each :=
               go_back b at stop
             )
             | true  -> stay_right b at stop;
-          let _ := passes.finish b;
-          each b kind behind last (left - cost)
+          let _      := passes.finish b;
+          let credit := match kind with
+            | next_request -> lesser (cost / 2) (cells.load4 b saved)
+            | changes      -> 0
+            | new_module   -> 0;
+          let paid := cost - credit;
+          each b kind behind last (left - paid + lesser spare paid) 0
         )
     )
 
@@ -405,19 +449,26 @@ let run :=
     match word with
       | _ when word = behind -> (at, next)
       | _ -> (
-        let (how, count, end) := function b (passes.named b word) at next to;
+        let it := passes.named b word;
+        let (how, count, end) := function b it at next to;
         let _    := report b kind word f how count;
         let rest := after b word;
         match how with
-          | unchanged -> run b kind f rest behind at next to    spare
-          | changed   -> run b kind f rest behind to end  spare to
+          | unchanged -> (
+            let _ := match kind with
+              | next_request -> save_work b it at next
+              | changes      -> 0
+              | new_module   -> 0;
+            run b kind f rest behind at next to spare
+          )
+          | changed   -> run b kind f rest behind to end spare to
           | refused   -> (
-            let _ := passes.keep_code b (passes.named b word) f;
+            let _ := passes.keep_code b it f;
             let _ := look_at b at;
             run b kind f rest behind at next to spare
           )
           | too_large -> (
-            let _ := passes.keep_code b (passes.named b word) f;
+            let _ := passes.keep_code b it f;
             run b kind f rest behind at next to spare
           )
       )
@@ -452,6 +503,21 @@ let attempt :=
         )
       | places.overflows -> (too_large, count, to)
   )
+
+// Reserve the full price before a group starts. A pass that found nothing
+// skipped both rewrite.function and check.examine. Count that saving only
+// for small functions and never for a refused or oversized rewrite. A
+// group gets back at most half its price, so every pass still pays for
+// its analysis and a request always makes progress.
+let save_work :=
+  | (b : bytes) (it : passes.pass) (at next : u32) : u32 ->
+    match next - at with
+      | _ when small_limit * 2 < next - at -> 0
+      | _ -> (
+        let units := small b at next;
+        let rate  := lesser pass_saving (passes.cost it / 2);
+        cells.load4 b saved + rate * units |> cells.store4 b saved
+      )
 
 // Only a report says what became of a function.
 let report :=

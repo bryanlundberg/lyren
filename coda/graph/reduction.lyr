@@ -1,0 +1,231 @@
+// Integer reductions for share and hoist. The loops must match whole
+// blocks so no intervening action, charge or other use can disappear.
+// The function header stays. As with any rewrite, the result must verify.
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.places
+
+let env.package.graph.stand
+
+let env.package.graph.graft
+
+let env.package.graph.pen.(cell, copy, word)
+
+// Only share can supply a quotient. Keep the original remainder otherwise.
+let {pub} remainder :=
+  | (b : bytes) (at v to value : u32) : (u32, u32) -> (
+    let x := cells.load b (at + 2) |> graft.number_of b;
+    let y := cells.load b (at + 4) |> graft.number_of b;
+    let q := stand.quotient b at;
+    match q with
+      | 0 -> (emit_three b (cells.load b at) x y to, value + 1)
+      | _ -> (
+        let _     := graft.set_number b v (value + 1);
+        let width := 256 * code.type b at;
+        let mul   := emit_three b (width + 3) (graft.number_of b (q - 1)) y to;
+        (emit_three b (width + 2) x value mul, value + 2)
+      )
+  )
+
+let {pub} found :=
+  | (b : bytes) (at count values : u32) : bool -> match count with
+    | 3 -> triangular b at
+    | 4 when values + 24 < places.value_room -> octets b
+    | _                                      -> false
+
+let {pub} emit :=
+  | (b : bytes) (list to : u32) : u32 -> match cells.load b list with
+    | 3 -> closed b to
+    | _ -> grouped b list to
+
+let misses :=
+  | (test : bool) : bool -> match test with
+    | true  -> false
+    | false -> true
+
+// Match three consecutive 16-bit cells. For an arithmetic instruction
+// the first includes the type in its upper byte (zero for i32).
+let three :=
+  | (b : bytes) (at op x y : u32) : bool -> match cells.load b at = op with
+    | true  -> match cells.load b (at + 2) = x with
+      | true  -> cells.load b (at + 4) = y
+      | false -> false
+    | false -> false
+
+// One case for zero and a default, both without edge arguments.
+let branches :=
+  | (b : bytes) (at test zero other : u32) : bool -> match true with
+    | _ when misses (three b at 24 test 1)           -> false
+    | _ when 0 < cells.load4 b (at + 6)              -> false
+    | _ when misses (cells.load4 b (at + 10) = zero) -> false
+    | _                                              -> cells.load4 b (at + 14) = other
+
+// f(0, s) = s, f(n, s) = f(n-1, s+n). The test dominates the subtraction,
+// so each turn strictly decreases the unsigned counter. No other step runs.
+let triangular :=
+  | (b : bytes) (at : u32) : bool -> (
+    let args := flow.start  b 0;
+    let done := flow.ending b 1;
+    let body := flow.start b 2 + 2;
+    let tail := flow.ending b 2;
+    match true with
+      | _ when misses (cells.load b args = 2)       -> false
+      | _ when misses (flow.ending b 0 = args + 6)  -> false
+      | _ when misses (branches b (args + 6) 0 1 2) -> false
+      | _ when misses (done = flow.start b 1 + 2)   -> false
+      | _ when misses (three b done 22 1 1)         -> false
+      | _ when misses (tail = body + 18)            -> false
+      | _ when misses (three b body 0 1 0)          -> false
+      | _ when misses (three b (body + 6) 2 0 2)    -> false
+      | _ when misses (three b (body + 12) 1 1 0)   -> false
+      | _ when misses (three b tail 25 (cells.load b at) 2) -> false
+      | _ -> cells.load4 b (tail + 6) = 3 + 65536 * 4
+  )
+
+// Halve the even factor before multiplying. (n | 1) is the odd factor,
+// and (n >> 1) + (n & 1) is half the other, including for n = 2^32-1.
+let closed :=
+  | (b : bytes) (to : u32) : u32 ->
+    cell b 1 to |> cell b 2 |> cell b 0 |> cell b 0
+      |> constant b 1
+      |> emit_three b 9  0 2
+      |> emit_three b 12 0 2
+      |> emit_three b 8  0 2
+      |> emit_three b 1  4 5
+      |> emit_three b 3  3 6
+      |> emit_three b 1  1 7
+      |> emit_three b 22 1 8
+
+let constant :=
+  | (b : bytes) (n to : u32) : u32 -> cell b 0 to |> word b n
+
+let emit_three :=
+  | (b : bytes) (op x y to : u32) : u32 -> cell b op to |> cell b x |> cell b y
+
+let literal :=
+  | (b : bytes) (v n : u32) : bool -> match stand.definition b v with
+    | 0 -> false
+    | _ -> three b (stand.definition b v) 0 (n % 65536) (n / 65536)
+
+// The preheader gives the loop (0, initial sum). Its test reads i < len,
+// where len is invariant. The only back edge gives (i+1, sum+byte).
+let octets :=
+  | (b : bytes) : bool -> (
+    let entry := flow.ending b 0;
+    let i     := flow.first_value b 1;
+    let test  := flow.start b 1 + 6;
+    let body  := flow.start b 2 + 2;
+    match true with
+      | _ when misses (three b entry 23 1 2) -> false
+      | _ when misses (literal b (cells.load b (entry + 6)) 0) -> false
+      | _ when misses (flow.ending b 1 = test + 6)             -> false
+      | _ when misses (cells.load b test = 16)                 -> false
+      | _ when misses (cells.load b (test + 2) = i)            -> false
+      | _ when misses (cells.load b (test + 4) < i)            -> false
+      | _ when misses (branches b (test + 6) (i + 2) 3 2)      -> false
+      | _ when misses (code.operation b (flow.ending b 3) = 22) -> false
+      | _ when misses (flow.ending b 2 = body + 38)             -> false
+      | _                                                       -> step b body i
+  )
+
+// Relative address p = start + i, checked against cap. The load reads
+// base + p. The two limits must ensure this addition cannot wrap.
+let step :=
+  | (b : bytes) (at i : u32) : bool -> (
+    let stride := cells.load b (at + 4);
+    let start  := cells.load b (at + 8);
+    let cap    := cells.load b (at + 16);
+    let base   := cells.load b (at + 24);
+    match true with
+      | _ when misses (three b at 1 i stride)      -> false
+      | _ when misses (literal b stride 1)         -> false
+      | _ when misses (three b (at + 6) 1 start i) -> false
+      | _ when misses (start < i) -> false
+      | _ when misses (three b (at + 12) 16 (i + 4) cap)               -> false
+      | _ when misses (cells.load4 b (at + 18) = 31 + 65536 * (i + 5)) -> false
+      | _ when misses (three b (at + 22) 1 base (i + 4))               -> false
+      | _ when misses (cells.load4 b (at + 28) = 27 + 65536 * (i + 6)) -> false
+      | _ when misses (three b (at + 32) 1 (i + 1) (i + 7))            -> false
+      | _ when misses (three b (at + 38) 23 1 2)       -> false
+      | _ when misses (cells.load b (at + 44) = i + 3) -> false
+      | _ when misses (cells.load b (at + 46) = i + 8) -> false
+      | _ -> fits b (stand.definition b cap) (stand.definition b base)
+  )
+
+let fits :=
+  | (b : bytes) (cap base : u32) : bool -> match true with
+    | _ when cap = 0               -> false
+    | _ when base = 0              -> false
+    | _ when 0 < cells.load b cap  -> false
+    | _ when 0 < cells.load b base -> false
+    | _ when cells.load4 b (cap + 2) < 4 -> false
+    // base + cap - 1 <= 2^32 - 1, including the last byte of memory.
+    | _ when 0 - cells.load4 b (cap + 2) < cells.load4 b (base + 2) -> false
+    | _                                                             -> true
+
+// Keep the old loop for the last zero to three bytes. Its numbers stay
+// put because both new blocks come last. Only the entry changes target.
+let grouped :=
+  | (b : bytes) (list to : u32) : u32 -> (
+    let entry := flow.ending b 0;
+    let last  := flow.ending b 3 |> code.after_ending b;
+    let n     := cells.load b places.value_count;
+    let len   := cells.load b (flow.start b 1 + 10);
+    let next  := cell b 6 to
+      |> copy b (list + 2) (entry + 2)
+      |> cell b 4
+      |> copy b (entry + 4) last;
+    group_test b n len next |> group_body b n (flow.start b 2 + 2)
+  )
+
+// i starts at zero and never exceeds len. len-i >= 4 also proves that
+// stepping by four cannot wrap. A shorter suffix goes to block 1.
+let group_test :=
+  | (b : bytes) (n len to : u32) : u32 ->
+    emit_three b 2 0 0 to
+      |> constant b 4
+      |> emit_three b 2 len n
+      |> emit_three b 16 (n + 3) (n + 2)
+      |> emit_three b 24 (n + 4) 1
+      |> word b 0 |> cell b 5 |> cell b 0
+      |> cell b 1 |> cell b 2 |> cell b n |> cell b (n + 1)
+
+// Four successive relative checks succeed precisely when p < cap-3.
+// Otherwise a check or load traps before the next observable action.
+// A load32 checks all four absolute addresses, even across a page.
+let group_body :=
+  | (b : bytes) (n at to : u32) : u32 -> (
+    let start := cells.load b (at + 8);
+    let cap   := cells.load b (at + 16) |> stand.definition b;
+    let base  := cells.load b (at + 24);
+    cell b 0 to
+      |> emit_three b 1 start n
+      |> constant b (cells.load4 b (cap + 2) - 3)
+      |> emit_three b 16 (n + 5) (n + 6)
+      |> cell b 31 |> cell b (n + 7)
+      |> emit_three b 1 base (n + 5)
+      |> cell b 28 |> cell b (n + 8)
+      |> add_bytes b n
+  )
+
+// The sum of two bytes fits in its halfword, with no carry into the other.
+let add_bytes :=
+  | (b : bytes) (n to : u32) : u32 ->
+    constant b 16711935 to
+      |> emit_three b 8 (n + 9) (n + 10)
+      |> constant b 8
+      |> emit_three b 12 (n + 9) (n + 12)
+      |> emit_three b 8 (n + 13) (n + 10)
+      |> emit_three b 1 (n + 11) (n + 14)
+      |> constant b 65535
+      |> emit_three b 8 (n + 15) (n + 16)
+      |> constant b 16
+      |> emit_three b 12 (n + 15) (n + 18)
+      |> emit_three b 1 (n + 17) (n + 19)
+      |> emit_three b 1 (n + 1) (n + 20)
+      |> emit_three b 1 n (n + 2)
+      |> emit_three b 23 4 2 |> cell b (n + 22) |> cell b (n + 21)
