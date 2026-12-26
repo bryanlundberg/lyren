@@ -92,7 +92,7 @@ the whole have a track of their own. No tool needs them.
 | eff.11 | `scope`, `fork`, `join`, `race` and `unsafe` | `EFF.TASK`, `EFF.BATCH.251-289`, `RUN.UNIT.054-084`, `RUN.PROG.041` |
 | eff.12 | Handlers that wait, `lazy`, `retry` and `timeout` | `RUN.PROG.316-317` |
 | eff.13 | A rule says which effects may leave `main` | `EFF.HOST.011-012` |
-| eff.14 | The kernel knows rows | none |
+| eff.14 | The kernel knows rows | `EFF.KERNEL` |
 
 ## Use in this repository
 
