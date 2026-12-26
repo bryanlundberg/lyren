@@ -49,6 +49,14 @@ the same list of products. In every other case multiplication still joins
 like terms by conversion. The [arithmetic tests](tests/arithmetic.lyr)
 compare with a four-term expansion and check two lists of 18 variables.
 
+A numeral uses base B = 10^9. To multiply by a numeral, take its limbs
+from the low end. Each row adds the other number times one limb to what
+remains of the preceding row. Keep the low limb of the result and pass
+the rest to the next row. The product of two limbs plus a carry and an
+addend is at most B² − 1. [Arithmetic](arithmetic.lyr) splits each limb
+into three digits of base 1,000 so that every partial sum fits in a word
+of 32 bits. Only the new, private lists of limbs may be reversed.
+
 | Function | Result |
 | --- | --- |
 | `numeral b n` | The numeral n |

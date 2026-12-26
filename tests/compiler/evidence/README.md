@@ -360,8 +360,8 @@ part and writes K.
 | Part | Cases |
 | --- | --- |
 | 0–21 | 30 pairs of trees each, as below |
-| 22 | 60 pairs of numerals with up to seven limbs: their sums and products modulo 65521 and 251, and each numeral against its successor |
-| 23 | A factor that stands alone, then the squares of a numeral until the arena is full. Each square before that is right, and the last one is E39 |
+| 22 | 60 pairs of numerals with up to seven limbs, checked modulo 65521 and 251 and against their successors. Also the exact square of 10^720 − 1 and its product with 10^720 in both orders |
+| 23 | A factor that stands alone and products of sums. Then square 10 repeatedly with 1,000 records left, since twelve squares now fit the full arena. Each square before the last is right, and the last gives E39 |
 | 24–27 | 12 pairs of orders each, for the rules of their proofs |
 
 - **Equal.** Two trees are one number if and only if they agree at three drawn points

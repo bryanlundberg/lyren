@@ -17,6 +17,7 @@ let env.package.dependent.kernel
 let env.package.dependent.kernel.(invalid_evidence, verify_value)
 let env.package.dependent.substitution.(apply, convertible)
 let env.package.dependent.syntax.(add_nat, compare_nat, limb, split_nat)
+let env.package.dependent.syntax.(finish_nat, pending_limb)
 let env.package.dependent.terms.(fresh, level, universe)
 
 // The rules. A sum counts its product with a numeral. All parts of a sum and of a
@@ -424,7 +425,7 @@ let scaled :=
     | 0 -> sum
     | _ -> (
       let (other, n, rest) := parts b y;
-      let both := joined b (merged b product other) (times_nat b count n 0) sum;
+      let both := joined b (merged b product other) (times_nat b count n) sum;
       scaled b product count rest both
     )
 
@@ -441,31 +442,69 @@ let merged :=
     arena.leave b result
   )
 
-// x * y + sum. Double x for each bit of y.
+// Multiply numerals in base 10^9. Each row consumes one limb of y. Its
+// low limb is final, and the remaining limbs go into the next row.
+// Only the private lists in pending are reversed by finish_nat.
 let times_nat :=
-  | (b : bytes) (x y sum : u32) : u32 -> match y with
-    | 0 -> sum
-    | 1 -> add_nat b x sum 0 0
-    | _ -> (
-      let (low, _) := split_nat b y;
-      let next := match low % 2 with
+  | (b : bytes) (x y : u32) : u32 -> match x with
+    | 0            -> 0
+    | 1            -> y
+    | _ when y = 0 -> 0
+    | _ when y = 1 -> x
+    | _ when y < 1 + 999999999 / x -> x * y
+    | _                            -> rows b x y 0 0
+
+let rows :=
+  | (b : bytes) (x y sum pending : u32) : u32 -> match arena.failed b with
+    | true  -> 0
+    | false -> (
+      let (digit, rest) := split_nat b y;
+      let value := match digit with
         | 0 -> sum
-        | _ -> add_nat b x sum 0 0;
-      times_nat b (add_nat b x x 0 0) (half b y) next
+        | _ -> row b x digit sum 0 0;
+      match rest with
+        | 0 -> finish_nat b pending value
+        | _ -> (
+          let (low, high) := split_nat b value;
+          let cell := pending_limb b low pending;
+          rows b x rest high cell
+        )
     )
 
-let half :=
-  | (b : bytes) (n : u32) : u32 -> (
-    let _ := arena.enter b;
-    let (low, high) := split_nat b n;
-    let result := match high with
-      | _ when arena.failed b -> 0
-      | 0 -> low / 2
-      | _ -> (
-        let (digit, _) := split_nat b high;
-        limb b ((low + digit % 2 * 1000000000) / 2) (half b high)
-      );
-    arena.leave b result
+// One row is x * digit + sum. Each of digit, addend and carry is below
+// the base B, so even (B-1)^2 + 2*(B-1) = B^2-1 leaves a carry below B.
+let row :=
+  | (b : bytes) (x digit sum carry pending : u32) : u32 -> match arena.failed b with
+    | true  -> 0
+    | false -> (
+      let (factor, xs) := split_nat b x;
+      let (addend, rest) := split_nat b sum;
+      let (low, high) := column factor digit (addend + carry);
+      match xs with
+        | 0 when rest = 0 -> finish_nat b pending (limb b low high)
+        | _ -> (
+          let cell := pending_limb b low pending;
+          row b xs digit rest high cell
+        )
+    )
+
+// Split both limbs into three digits of base 1000. The first column
+// including the addend is below 2,001,000,000. The next two are below
+// 4,000,000 each. The upper half fits by the carry bound above.
+let column :=
+  | (x y extra : u32) : (u32, u32) -> (
+    let x0        := x % 1000;
+    let x1        := x / 1000 % 1000;
+    let x2        := x / 1000000;
+    let y0        := y % 1000;
+    let y1        := y / 1000 % 1000;
+    let y2        := y / 1000000;
+    let units     := x0 * y0 + extra;
+    let thousands := x0 * y1 + x1 * y0 + units / 1000;
+    let millions  := x0 * y2 + x1 * y1 + x2 * y0 + thousands / 1000;
+    let low       := units % 1000 + thousands % 1000 * 1000 + millions % 1000 * 1000000;
+    let high      := x2 * y2 * 1000 + x1 * y2 + x2 * y1 + millions / 1000;
+    (low, high)
   )
 
 // Two numbers are one if each has all that the other has.
