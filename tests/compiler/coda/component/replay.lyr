@@ -1,0 +1,286 @@
+// Suite 83 turns modules of Wire v1 into components with the tool of coda/component. No
+// tool from outside takes part, so it reads the bytes of a component itself. The WASI
+// checks in .x/wasi_tests.lyr give components to a validator and a host.
+//
+// A world in worlds/ says what a component exports, and only what these functions reach
+// may stay. The tables start with `NAME | WORLD | MODULE | EDIT`:
+//
+//   kept.txt      `| MODULE | EDIT`. That second module has only what has to stay, and
+//                 its component has the same bytes.
+//   asks.txt      `| NAMES`. The component imports these, or nothing for a `-`.
+//   calls.txt     `| REQUEST | ANSWER`. The engine of the Wasm suite calls the module
+//                 inside of the component, as for host.txt of the graph suites.
+//   refused.txt   `| WORLD EDIT | LINE`. The tool prints the line and no component.
+//   wrong.txt     `| OLD => NEW`. The tool with that mistake makes another component
+//                 than the tables above let pass, or none.
+//
+// The runs of the graph suites and the programs of C0 for the lifter go through this tool
+// as programs, before and after all passes, and do the same as in the interpreter. So do
+// generated modules.
+let main :=
+  | (_ : u32) -> (
+    let _     := select_output 2;
+    let _     := require (argc 0 = 3) "usage: coda-component LOWER0 DIR";
+    let dir   := append_bytes (path_arg 2) "/";
+    let _     := in_child dir "tools" built;
+    let kept  := every_line dir (fixture "kept.txt") shaken;
+    let _     := report kept " components had nothing that nobody reaches\n";
+    let asks  := every_line dir (fixture "asks.txt") asked;
+    let _     := report asks " components asked for what they use\n";
+    let calls := every_line dir (fixture "calls.txt") called;
+    let _     := report calls " calls into components got their answers\n";
+    let rows  := every_line dir (fixture "refused.txt") refused;
+    let _     := report rows " worlds and modules were refused\n";
+    let _     := every_line dir (graph_file "runs.txt")       wrapped;
+    let _     := every_line dir (graph_file "actions.txt")    wrapped;
+    let _     := every_line dir (graph_file "flat.txt")       wrapped;
+    let _     := every_line dir (graph_file "data.txt")       wrapped;
+    let _     := every_line dir (graph_file "floats.txt")     wrapped;
+    let _     := every_line dir (graph_file "references.txt") wrapped;
+    let _     := every_line dir (graph_file "atomics.txt")    wrapped;
+    let _     := show "the runs did the same in a component\n";
+    let _     := every_line dir (lift_file "runs.txt") lifted;
+    let _     := show "the programs of C0 did the same\n";
+    let _     := every_seed dir "tame "   grown 1 40;
+    let _     := every_seed dir "values " grown 1 20;
+    let _     := show "60 generated modules did the same\n";
+    let fails := every_line dir (fixture "wrong.txt") mistaken;
+    report fails " mistakes in the tool were noticed\n"
+  )
+
+// What a line is for.
+let task := (
+  | built
+  | shaken
+  | asked
+  | called
+  | refused
+  | wrapped
+  | lifted
+  | grown
+  | mistaken
+)
+
+let answer_line :=
+  | (dir line : bytes) (use : task) : u32 -> match use with
+    | built    -> build_tools dir
+    | shaken   -> keep_line dir line
+    | asked    -> ask_line dir line
+    | called   -> call_line dir line
+    | refused  -> refuse_line dir line
+    | wrapped  -> run_in_wasm dir line
+    | lifted   -> run_program dir line
+    | grown    -> seed_line dir line
+    | mistaken -> mistake_line dir line
+
+let build_tools :=
+  | (dir : bytes) : u32 -> (
+    let _ := build_graph dir "run";
+    let _ := build_rows dir;
+    let _ := modules_of_numbers dir;
+    let _ := build_wide dir "coda/graph/optimize_main.lyr" "optimize";
+    let _ := build_wide dir "coda/lift/lift_main.lyr" "lift";
+    let _ := build_wide dir "coda/component/component_main.lyr" "component";
+    let _ := build_grow dir;
+    let _ := build_writer dir "limits";
+    let _ := build_tool dir "tests/compiler/coda/machine/wrap.lyr" "wrap";
+    build_engine dir
+  )
+
+let fixture :=
+  | (leaf : bytes) : bytes -> append_bytes "tests/compiler/coda/component/" leaf
+
+let keep_line :=
+  | (dir line : bytes) : u32 -> (
+    let full := made_by dir "component" line 2 "full.wasm" |> load;
+    let less := made_by dir "component" line 4 "less.wasm" |> load;
+    require (same full less) "something stayed that nobody reaches"
+  )
+
+// Make the component that parts 1, k and k + 1 of a line name. Return its path.
+let made_by :=
+  | (dir tool line : bytes) (k : u32) (leaf : bytes) : bytes -> (
+    let module := module_file dir (part line k) (part line (k + 1));
+    let whole  := with_world dir (part line 1 |> world_path) module;
+    let path   := append_bytes dir leaf;
+    let _      := run dir (append_bytes dir tool) whole path 0;
+    path
+  )
+
+let world_path :=
+  | (name : bytes) : bytes ->
+    append_bytes "worlds/" (append_bytes name ".wit") |> fixture
+
+// The world and the module in one file, as the tool reads them.
+let with_world :=
+  | (dir world module : bytes) : bytes -> (
+    let path := append_bytes dir "whole";
+    let fd   := checked (open_file path 577 384) path;
+    let _    := source_part fd (alloc 4096) world;
+    let _    := source_part fd (alloc 4096) module;
+    let _    := checked (host_close fd) path;
+    path
+  )
+
+let ask_line :=
+  | (dir line : bytes) : u32 -> (
+    let code := made_by dir "component" line 2 "made.wasm" |> load;
+    let list := imports_of code;
+    append_bytes "it asks for " list |> require (same list (part line 4))
+  )
+
+let call_line :=
+  | (dir line : bytes) : u32 -> (
+    let _       := made_by dir "component" line 2 "made.wasm" |> take_module dir;
+    let request := part line 4;
+    must_answer dir request (part line 5 |> output_of request)
+  )
+
+let refuse_line :=
+  | (dir line : bytes) : u32 -> (
+    let module := module_file dir (part line 2) (part line 3);
+    let world  := changed_world dir (part line 1) (part line 4);
+    let answer := append_bytes (part line 5) "\n";
+    let whole  := with_world dir world module;
+    observe_file dir (append_bytes dir "component") whole 1 answer
+  )
+
+let changed_world :=
+  | (dir name edit : bytes) : bytes -> match same edit "-" with
+    | true  -> world_path name
+    | false -> (
+      let made := append_bytes dir "world.wit";
+      let (old, new) := sides_of edit;
+      let _ := edited (world_path name |> load) old new |> save made;
+      made
+    )
+
+let sides_of :=
+  | (edit : bytes) : (bytes, bytes) -> (
+    let arrow := place_of edit " => " 0;
+    (slice edit 0 arrow, slice edit (arrow + 4) (size edit))
+  )
+
+let mistake_line :=
+  | (dir line : bytes) : u32 -> (
+    let (old, new) := part line 4 |> sides_of;
+    let unit  := write_edited dir "component.lyr" old new "wrong";
+    let _     := compile_wide dir unit "wrong";
+    let right := made_by dir "component" line 2 "full.wasm" |> load;
+    let whole := append_bytes dir "whole";
+    let other := append_bytes dir "less.wasm";
+    match ended_well dir (append_bytes dir "wrong") whole other with
+      | false -> 0
+      | true  -> match load other |> same right with
+        | true  -> fail "the mistake was not noticed"
+        | false -> 0
+  )
+
+// The tool with a mistake can also stumble over what it left.
+let ended_well :=
+  | (dir tool input output : bytes) : bool -> (
+    let error := append_bytes dir "stderr";
+    let pid   := spawn (arg (tool, no_args)) input output error false;
+    match wait_process pid with
+      | exited n   -> n = 0
+      | failed _   -> false
+      | signaled _ -> false
+  )
+
+// A fifth part says that the engine or the compiler has a limit there. The lines `nest_`
+// fill the 256 frames of the engine, so it has none for a program around their calls.
+let run_in_wasm :=
+  | (dir line : bytes) : u32 -> match has_fifth line (part line 3) with
+    | true  -> 0
+    | false -> match starts_with (part line 0) "nest_" with
+      | true  -> 0
+      | false -> wrap_line dir line
+
+// The programs `calls_deep` and `calls_deeper` need more frames than the engine has, too.
+let run_program :=
+  | (dir line : bytes) : u32 -> match starts_with (part line 0) "calls_deep" with
+    | true  -> 0
+    | false -> lift_line dir line
+
+// What a program does in a component for commands. Its module takes `read` and `write`
+// from `env`, as the engine gives them. Nobody counts its units here.
+let end_of :=
+  | (dir module input : bytes) : outcome -> (
+    let path  := append_bytes dir "made.wasm";
+    let whole := with_world dir (world_path "command") module;
+    let _     := run dir (append_bytes dir "component") whole path 0;
+    let _     := take_module dir path;
+    let text  := append_bytes "0 main < " (load input) |> engine_answer dir;
+    parts_of text
+  )
+
+// The module itself is the last one of the component, behind those that connect it. Leave
+// it in DIR/case.wasm.
+let take_module :=
+  | (dir path : bytes) : u32 -> (
+    let code := load_within 524288 path;
+    let (from, stop) := last_module code 8 (0, 0);
+    slice code from stop |> save (append_bytes dir "case.wasm")
+  )
+
+// Behind the first eight bytes, each section has a number, its size and its content.
+let last_module :=
+  | (code : bytes) (at : u32) (found : (u32, u32)) : (u32, u32) -> match at with
+    | _ when at = size code -> found
+    | _ -> (
+      let (length, from) := length_at code (at + 1);
+      let next := match get (code, at) with
+        | 1 -> (from, from + length)
+        | _ -> found;
+      last_module code (from + length) next
+    )
+
+// A number has seven bits in a byte, and the lowest ones come first.
+let length_at :=
+  | (code : bytes) (at : u32) : (u32, u32) -> length_from code at 1 0
+
+let length_from :=
+  | (code : bytes) (at unit sum : u32) : (u32, u32) -> (
+    let x := get (code, at);
+    match x with
+      | _ when x < 128 -> (sum + unit * x, at + 1)
+      | _ -> length_from code (at + 1) (unit * 128) (sum + unit * (x - 128))
+  )
+
+// The names of all imports of the component itself, with a space between them.
+let imports_of :=
+  | (code : bytes) : bytes -> (
+    let text := names_in code 8 "";
+    match size text with
+      | 0 -> "-"
+      | _ -> slice text 1 (size text)
+  )
+
+let names_in :=
+  | (code : bytes) (at : u32) (names : bytes) : bytes -> match at with
+    | _ when at = size code -> names
+    | _ -> (
+      let (length, from) := length_at code (at + 1);
+      let next := match get (code, at) with
+        | 10 -> (
+          let (count, first) := length_at code from;
+          each_import code first count names
+        )
+        | _  -> names;
+      names_in code (from + length) next
+    )
+
+// An import is a zero, its name, its kind and the number of its type.
+let each_import :=
+  | (code : bytes) (at left : u32) (names : bytes) : bytes -> match left with
+    | 0 -> names
+    | _ -> (
+      let (length, from) := length_at code (at + 1);
+      let stop := from + length;
+      let (_, next)      := length_at code (stop + 1);
+      let _ := require (get (code, at) = 0) "an unknown form of a name";
+      slice code from stop
+        |> append_bytes " "
+        |> append_bytes names
+        |> each_import code next (left - 1)
+    )

@@ -1,0 +1,324 @@
+// What stays of a module in a component. Nobody outside can call anything but the exports
+// of the world, so these are the roots, and whatever they do not reach goes: functions,
+// then imports that no such function calls, the memory with its start data if none uses it,
+// and the signatures if none has a reference. The module had to be valid as a whole.
+//
+// A module as such keeps each import, since a run finds all of them before it starts. In
+// a component an import is a demand on the host, so one that nobody calls is left out.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.signatures
+
+let env.package.graph.imports
+
+let env.package.graph.segments
+
+let env.package.graph.work
+
+let env.package.graph.host_type
+
+let env.package.graph.wasm
+
+let env.package.graph.uncalled
+
+let env.package.component.room
+
+let env.package.component.world
+
+// No name has this number.
+let none := places.name_room
+
+let {pub} keep :=
+  | (b : bytes) : u32 -> (
+    let main := match world.has b world.run with
+      | true  -> main_of b 0 (cells.load b places.export_count) |> takes_nothing b
+      | false -> none;
+    let shown := choose b 0 (world.count b world.exported);
+    let _     := match main with
+      | _ when main = none -> cells.store b places.export_count shown
+      | _                  -> add b main 0 shown;
+    let _    := uncalled.choose b;
+    let from := imports.stop b;
+    let stop := cells.load4 b places.code_end;
+    let _    := look b from stop;
+    let _    := pack_imports b imports.first from imports.first 0
+      |> pack_functions b from stop;
+    let _ := match get (b, room.uses) with
+      | 0 -> drop_memory b
+      | _ -> 0;
+    let _ := match get (b, room.uses + 1) with
+      | 0 -> signatures.drop b
+      | _ -> 0;
+    host_type.must_be_wasm b
+  )
+
+let main_of :=
+  | (b : bytes) (k count : u32) : u32 -> match k with
+    | _ when k = count -> world.refuse_word 7 "main"
+    | _ when names.is_called b (names.exported b k) "main" -> names.exported b k
+    | _                                                    -> main_of b (k + 1) count
+
+let takes_nothing :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let at := names.code b n;
+    match cells.load b (code.inputs b at) + cells.load b (code.results b at) with
+      | 0 -> n
+      | _ -> world.refuse_word 8 "main"
+  )
+
+// The exports of the module become those of the world, in its order. Return their number.
+let choose :=
+  | (b : bytes) (k count : u32) : u32 -> match k with
+    | _ when k = count -> count
+    | _ -> (
+      let row  := world.entry world.exported k;
+      let name := world.name b row;
+      let n    := spell b name 0 0;
+      let _    := match names.is_exported b n with
+        | true  -> 0
+        | false -> world.refuse_name b 7 name;
+      let _ := match has_types b row (names.code b n) with
+        | true  -> 0
+        | false -> world.refuse_name b 8 name;
+      let _ := cells.store b (places.exports + 2 * k) n;
+      choose b (k + 1) count
+    )
+
+// The number of the function whose name has `_` where the world has `-`.
+let spell :=
+  | (b : bytes) (from n hash : u32) : u32 -> (
+    let x := match get (b, from + n) with
+      | 45 -> 95
+      | _  -> get (b, from + n);
+    let _ := put (b, places.string + n, x);
+    match x with
+      | 0 -> (
+        let _ := cells.store b places.string_size n;
+        let _ := cells.store b places.string_hash (hash % 65536);
+        names.intern b
+      )
+      | _ -> spell b from (n + 1) (hash * 37 + x)
+  )
+
+// The world can have a function `main` beside `wasi:cli/run`, which is the same one.
+let add :=
+  | (b : bytes) (n k shown : u32) : u32 -> match k with
+    | _ when k = shown -> (
+      let _ := cells.store b (places.exports + 2 * k) n;
+      cells.store b places.export_count (k + 1)
+    )
+    | _ when names.exported b k = n -> cells.store b places.export_count shown
+    | _                             -> add b n (k + 1) shown
+
+// Whether the function or the import at a place has the types that the world says.
+let has_types :=
+  | (b : bytes) (row at : u32) : bool -> (
+    let inputs  := code.inputs  b at;
+    let results := code.results b at;
+    match cells.load b inputs with
+      | _ when cells.load b inputs = world.inputs b row -> (
+        match has_result b (world.result b row) results with
+          | true  -> has_inputs b row (inputs + 2) 0
+          | false -> false
+      )
+      | _                                               -> false
+  )
+
+let has_result :=
+  | (b : bytes) (type results : u32) : bool -> match cells.load b results with
+    | 0               -> type = 0
+    | 1 when 0 < type -> cells.load b (results + 2) = world.flat type
+    | _               -> false
+
+let has_inputs :=
+  | (b : bytes) (row at k : u32) : bool -> match k with
+    | _ when k = world.inputs b row -> true
+    | _ when cells.load b (at + 2 * k) = world.flat (world.input_type b row k) ->
+      has_inputs b row at (k + 1)
+    | _                                                                        -> false
+
+// Note what the functions that stay ask for. An import that one of them calls gets the
+// mark 1.
+let look :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let (next, _) := work.function b at;
+      let list := code.blocks b at;
+      let _    := match cells.load b at |> names.mark b with
+        | 0 -> 0
+        | _ -> look_at_blocks b (list + 2) (cells.load b list);
+      look b next stop
+    )
+
+let look_at_blocks :=
+  | (b : bytes) (at left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let last := code.after_list b at |> look_at_code b;
+      let _    := match code.finish b last with
+        | words.tail_ref -> note_reference b
+        | words.return   -> 0
+        | words.jump     -> 0
+        | words.switch   -> 0
+        | words.tail     -> 0
+        | words.trap     -> 0
+        | words.endless  -> 0;
+      look_at_blocks b (code.after_ending b last) (left - 1)
+    )
+
+let look_at_code :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _ := match code.form b at with
+      | words.acting      -> code.operation b at |> note_memory b
+      | words.atomic      -> code.operation b at |> note_memory b
+      | words.calling     -> cells.load b (at + 2) |> note_call b
+      | words.referring   -> note_reference b
+      | words.calling_ref -> note_reference b
+      | words.literal     -> 0
+      | words.pair        -> 0
+      | words.single      -> 0
+      | words.charging    -> 0
+      | words.on_floats   -> 0
+      | words.formless    -> 0;
+    let next := code.after b at;
+    match next with
+      | _ when next = at -> at
+      | _                -> look_at_code b next
+  )
+
+let note_memory :=
+  | (b : bytes) (op : u32) : u32 -> match words.statement_of op with
+    | words.its_memory -> put (b, room.uses, 1)
+    | words.its_room   -> 0
+    | words.nothing    -> 0
+
+let note_reference :=
+  | (b : bytes) : u32 -> put (b, room.uses + 1, 1)
+
+let note_call :=
+  | (b : bytes) (n : u32) : u32 -> match names.code b n |> code.is_import b with
+    | true  -> names.set_mark b n 1
+    | false -> 0
+
+// Move the imports that stay to the front. Every other tool finds the mark 0 at an import.
+let pack_imports :=
+  | (b : bytes) (at stop to count : u32) : u32 -> match at with
+    | _ when at = stop -> (
+      let _ := cells.store4 b places.functions    to;
+      let _ := cells.store  b places.import_count count;
+      to
+    )
+    | _ -> (
+      let next := imports.after b at;
+      let n    := cells.load b at;
+      match names.mark b n with
+        | 0 -> pack_imports b next stop to count
+        | _ -> (
+          let _ := names.set_mark b n 0;
+          let _ := names.set_code b n to;
+          cells.copy b at next to |> pack_imports_on b next stop (count + 1)
+        )
+    )
+
+let pack_imports_on :=
+  | (b : bytes) (at stop count to : u32) : u32 -> pack_imports b at stop to count
+
+let pack_functions :=
+  | (b : bytes) (at stop to : u32) : u32 -> match at with
+    | _ when at = stop -> cells.store4 b places.code_end to
+    | _ -> (
+      let (next, _) := work.function b at;
+      let n := cells.load b at;
+      match names.mark b n with
+        | 0 -> pack_functions b next stop to
+        | _ -> (
+          let _ := names.set_code b n to;
+          cells.copy b at next to |> pack_functions b next stop
+        )
+    )
+
+let drop_memory :=
+  | (b : bytes) : u32 -> (
+    let _ := segments.keep b;
+    cells.store4 b places.memory 0
+  )
+
+// What the module still asks for has to be in the world. The functions that the world
+// gives and the module takes are noted there.
+let {pub} must_be_given :=
+  | (b : bytes) : u32 -> (
+    let _ := must_have b (wasm.has_read  b) world.stdin  "read";
+    let _ := must_have b (wasm.has_write b) world.stdout "write";
+    given_from b imports.first
+  )
+
+let must_have :=
+  | (b : bytes) (wanted : u32) (which : world.interface) (word : bytes) : u32 ->
+    match wanted with
+      | 0 -> 0
+      | _ -> match world.has b which with
+        | true  -> 0
+        | false -> world.refuse_word 9 word
+
+// A module and a name have up to 4,096 letters, so there is room for both.
+let given_from :=
+  | (b : bytes) (at : u32) : u32 -> match at with
+    | _ when at = imports.stop b -> 0
+    | _ -> (
+      let module := host_type.module_name b at;
+      let origin := copied b module room.buffer;
+      let name   := copied b (code.after_list b module) (room.buffer + 8192);
+      let row    := match names.spells b origin "$root" 0 with
+        | true  -> row_of b name 0 (world.count b world.imported)
+        | false -> world.refuse_name b 9 name;
+      let fits := match has_types b row at with
+        | true  -> is_plain b (imports.row b at 0) (imports.origin b at)
+        | false -> false;
+      let _ := match fits with
+        | true  -> world.need b row
+        | false -> world.refuse_name b 8 name;
+      imports.after b at |> given_from b
+    )
+
+// The letters of a list as a text with a NUL behind it. Return its place.
+let copied :=
+  | (b : bytes) (list to : u32) : u32 -> (
+    let _ := letters b (list + 2) (code.after_list b list) to;
+    to
+  )
+
+let letters :=
+  | (b : bytes) (at stop to : u32) : u32 -> match at with
+    | _ when at = stop -> put (b, to, 0)
+    | _ -> (
+      let _ := put (b, to, get (b, at));
+      letters b (at + 2) stop (to + 1)
+    )
+
+let row_of :=
+  | (b : bytes) (name k count : u32) : u32 -> match k with
+    | _ when k = count -> world.refuse_name b 9 name
+    | _ -> (
+      let row := world.entry world.imported k;
+      match world.name b row |> cells.is_same b name with
+        | true  -> row
+        | false -> row_of b name (k + 1) count
+    )
+
+// A component has no memory that its host can see, so no input is a range, and every one
+// has a type in the world, so none is hidden.
+let is_plain :=
+  | (b : bytes) (at stop : u32) : bool -> match at with
+    | _ when at = stop -> true
+    | _ when cells.load b at = words.flat   -> false
+    | _ when cells.load b at = words.hidden -> false
+    | _                                     -> is_plain b (at + imports.row_size) stop

@@ -1,0 +1,50 @@
+# Components of Coda
+
+[Suites of Coda](../README.md) · [The tool](../../../../coda/component/README.md)
+
+Suite 83 runs [replay.lyr](replay.lyr). It makes components of a world and a module and
+reads their bytes itself, so it needs no program from outside. Each table has one case in
+a line, which starts with `NAME | WORLD | MODULE | EDIT`:
+
+- WORLD is a file of [worlds](worlds/) without its extension.
+- MODULE is a file of the [modules](../graph/modules/) of the graph suites without its
+  extension.
+- EDIT is `-` for the module as it is, or `OLD => NEW` for a change of its text.
+
+| Table | Rest of a line | What it states |
+| --- | --- | --- |
+| [kept.txt](kept.txt) | A second module and its edit | That module has only what has to stay. Both components have the same bytes |
+| [asks.txt](asks.txt) | Names, or `-` | The component imports these and nothing else |
+| [calls.txt](calls.txt) | A request and an answer, as in [host.txt](../graph/README.md) | What the engine of the [Wasm suite](../../wasm/README.md) says to calls of the module inside of the component |
+| [refused.txt](refused.txt) | An edit of the world, and a line | The tool prints that line and no component |
+| [wrong.txt](wrong.txt) | An edit of the tool | With that mistake the tool fails a line above |
+
+## What stays
+
+[shown.json](../graph/modules/shown.json) has something of everything: seven exports,
+functions that call each other and that nobody calls, imports of a host and of Linux,
+start data, a reference and an atomic form. Each world takes a part of it. The modules
+`shown_sums`, `shown_peek`, `shown_chosen` and `shown_step` were reduced by hand to what
+this part needs, so they are evidence from outside of the tool.
+
+A line in kept.txt fails if something stays that nobody reaches. If something goes that a
+program needs, calls.txt and the runs below notice it. The lines of wrong.txt plant one
+mistake of the first kind for each part that can go, and one for each question that keeps
+a part.
+
+## Runs
+
+The [runs](../graph/README.md#runs) of the graph suites, the
+[programs of C0](../lift/README.md#tables) for the lifter and 60 generated modules become
+commands, before and after all passes. They do the same in a component as in the
+interpreter. The engine of the Wasm suite has 256 frames, so the suite names the few
+programs that nest deeper and leaves them out.
+
+That engine knows nothing of components. The [WASI checks](../../../../.x/wasi_tests.lyr)
+validate components with wasm-tools, read their world back and run them in Wasmtime.
+
+## Change a refusal
+
+A place in refused.txt counts bytes from the start of the world. After a change of a file
+in worlds/, count again and do not copy what the tool prints without a look at the letter
+that it means.

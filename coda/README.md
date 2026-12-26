@@ -13,6 +13,7 @@ nor a compiler to be useful.
 | [Machine code](machine/README.md) | The choice of registers with a witness, for every processor |
 | [Processors](arch/README.md) | The instructions of each processor, and measurements |
 | [Systems](system/README.md) | How programs for macOS and Linux start, end and ask for something |
+| [Components](component/README.md) | A module as a component of the Component Model, with what its world reaches and no more |
 | [Programs of C0](lift/README.md) | The lifter, which makes a module of a B0 image |
 | [Execution](.x/spec/semantics.md) | What a module does, and what a pass must preserve |
 | [Optimizations](optimizations.md) | What exists, what is missing and in which order it comes |
@@ -28,6 +29,7 @@ the changed file, and reads only the configuration that changed.
 | --- | --- | --- |
 | `coda/graph` | Nothing | `verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow` |
 | `coda/lift` | `graph` | `lift` |
+| `coda/component` | `graph` | `compile_component` |
 | `coda/machine`, `coda/machine/flagless` | `graph` | |
 | `coda/ownership` | Nothing | `verify` |
 | `coda/system`, with one package for each system | `graph`, `machine` | |

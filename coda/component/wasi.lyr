@@ -1,0 +1,289 @@
+// The standard streams of WASI 0.2 as `read` and `write` of a program. A component names
+// only what it calls: a program that only writes knows no input stream, and one that does
+// neither gets nothing of this file. `reads` and `writes` are 1 for a call and else 0.
+let env.package.graph.binary
+
+let env.package.component.part
+
+let env.package.component.glue
+
+let read_name  := "[method]input-stream.blocking-read"
+
+let write_name := "[method]output-stream.blocking-write-and-flush"
+
+// Ask for the interfaces. Return the instances of the streams, of the standard input and
+// of the standard output, where a number without a meaning is 0.
+let {pub} interfaces :=
+  | (b : bytes) (reads writes : u32) : (u32, u32, u32) -> (
+    let errors := types_of b 1
+      |> exported b "error"
+      |> resource b
+      |> asked b "wasi:io/error@0.2.";
+    let error   := type_from b errors "error";
+    let streams := 5 + 6 * (reads + writes)
+      |> types_of b
+      |> outer_type b error
+      |> exported b "error"
+      |> same_as  b 0
+      |> stream_error b
+      |> input_stream  b reads
+      |> output_stream b writes (5 + 5 * reads)
+      |> asked b "wasi:io/streams@0.2.";
+    let stdin := match reads with
+      | 0 -> 0
+      | _ ->
+        type_from b streams "input-stream"
+          |> getter b "input-stream" "get-stdin"
+          |> asked b "wasi:cli/stdin@0.2.";
+    let stdout := match writes with
+      | 0 -> 0
+      | _ ->
+        type_from b streams "output-stream"
+          |> getter b "output-stream" "get-stdout"
+          |> asked b "wasi:cli/stdout@0.2.";
+    (streams, stdin, stdout)
+  )
+
+// A section with one type, that of an instance with so many declarations.
+let types_of :=
+  | (b : bytes) (count : u32) : u32 ->
+    part.text b "\x01\x42" part.open |> binary.number b count
+
+// An export of the instance. What it is stands behind this.
+let exported :=
+  | (b name : bytes) (at : u32) : u32 -> part.text b "\x04\x00" at |> part.name b name
+
+let resource :=
+  | (b : bytes) (at : u32) : u32 -> part.text b "\x03\x01" at
+
+let same_as :=
+  | (b : bytes) (type at : u32) : u32 ->
+    part.text b "\x03\x00" at |> binary.number b type
+
+let function :=
+  | (b : bytes) (type at : u32) : u32 -> binary.byte b 1 at |> binary.number b type
+
+// The type of the component with this number.
+let outer_type :=
+  | (b : bytes) (type at : u32) : u32 ->
+    part.text b "\x02\x03\x02\x01" at |> binary.number b type
+
+// The types 2 to 4 of the streams: the error as a handle, and why a stream gives nothing.
+let stream_error :=
+  | (b : bytes) (at : u32) : u32 ->
+    part.text b "\x01\x69\x01" at
+      |> part.text b "\x01\x71\x02"
+      |> part.name b "last-operation-failed"
+      |> part.text b "\x01\x02\x00"
+      |> part.name b "closed"
+      |> part.text b "\x00\x00"
+      |> exported  b "stream-error"
+      |> same_as   b 3
+
+// The types 5 to 9: the stream, a borrowed one, a list of bytes, what a read gives, and
+// the function.
+let input_stream :=
+  | (b : bytes) (present at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ ->
+      exported b "input-stream" at
+        |> resource  b
+        |> part.text b "\x01\x68\x05"
+        |> part.text b "\x01\x70\x7d"
+        |> part.text b "\x01\x6a\x01\x07\x01\x04"
+        |> part.text b "\x01\x40\x02"
+        |> part.name b "self"
+        |> binary.byte b 6
+        |> part.name b "len"
+        |> part.text b "\x77\x00\x08"
+        |> exported b read_name
+        |> function b 9
+
+// The same for the other stream, from the type `first` on.
+let output_stream :=
+  | (b : bytes) (present first at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ ->
+      exported b "output-stream" at
+        |> resource    b
+        |> part.text   b "\x01\x68"
+        |> binary.byte b first
+        |> part.text   b "\x01\x70\x7d"
+        |> part.text   b "\x01\x6a\x00\x01\x04"
+        |> part.text   b "\x01\x40\x02"
+        |> part.name   b "self"
+        |> binary.byte b (first + 1)
+        |> part.name   b "contents"
+        |> binary.byte b (first + 2)
+        |> binary.byte b 0
+        |> binary.byte b (first + 3)
+        |> exported    b write_name
+        |> function    b (first + 4)
+
+// An interface with a function that gives the stream whose type this is.
+let getter :=
+  | (b stream name : bytes) (type : u32) : u32 ->
+    types_of b 5
+      |> outer_type b type
+      |> exported   b stream
+      |> same_as    b 0
+      |> part.text  b "\x01\x69\x01"
+      |> part.text  b "\x01\x40\x00\x00\x02"
+      |> exported   b name
+      |> function   b 3
+
+// Write the type that ends here, and the import of an instance with it. Return the number
+// of that.
+let asked :=
+  | (b name : bytes) (stop : u32) : u32 -> (
+    let _    := part.close b part.type   stop;
+    let type := part.fresh b part.a_type 1;
+    let _    := part.text b "\x01\x00" part.open
+      |> part.versioned b name
+      |> binary.byte    b 5
+      |> binary.number  b type
+      |> part.close b part.import;
+    part.fresh b part.an_instance 1
+  )
+
+let type_from :=
+  | (b : bytes) (instance : u32) (name : bytes) : u32 -> (
+    let _ := part.text b "\x01\x03\x00" part.open
+      |> binary.number b instance
+      |> part.name b name
+      |> part.close b part.alias;
+    part.fresh b part.a_type 1
+  )
+
+// Connect these instances with the modules of glue.lyr. Return the core functions `read`
+// and `write`.
+//
+// A host function that passes bytes needs a memory before anything can call it, and the
+// module that calls it needs the function first. So the page is a module of its own.
+let {pub} connect :=
+  | (b : bytes) (reads writes streams stdin stdout : u32) : (u32, u32) -> (
+    let page := match reads with
+      | 0 -> glue.page     b
+      | _ -> glue.exchange b;
+    let input := match reads with
+      | 0 -> 0
+      | _ -> glue.input b;
+    let output := match writes with
+      | 0 -> 0
+      | _ -> glue.output b;
+    let _ := part.text b "\x01\x00" part.open
+      |> binary.number b page
+      |> binary.byte   b 0
+      |> part.close b part.core_instance;
+    let shared := part.fresh b part.a_core_instance 1;
+    let _      := binary.number b (1 + 3 * reads + 2 * writes) part.open
+      |> core_export b 2 shared "m"
+      |> reading_names b reads  shared stdin streams
+      |> writing_names b writes stdout streams
+      |> part.close b part.alias;
+    let room  := part.fresh b part.a_core_function reads;
+    let given := part.fresh b part.a_function (2 * (reads + writes));
+    let _     := binary.number b (2 * (reads + writes)) part.open
+      |> lower_read  b reads  given room
+      |> lower_write b writes (given + 2 * reads)
+      |> part.close b part.canon;
+    let host := part.fresh b part.a_core_function (2 * (reads + writes));
+    let _    := binary.number b (1 + reads + writes) part.open
+      |> binary.byte   b 1
+      |> binary.number b (1 + 2 * (reads + writes))
+      |> part.name     b "m"
+      |> part.text     b "\x02\x00"
+      |> two_functions b reads  "i" "r" host
+      |> two_functions b writes "o" "w" (host + 2 * reads)
+      |> instantiated  b reads  input  (shared + 1)
+      |> instantiated  b writes output (shared + 1)
+      |> part.close b part.core_instance;
+    let _ := part.fresh b part.a_core_instance (1 + reads + writes);
+    let _ := binary.number b (reads + writes) part.open
+      |> maybe_core_function b reads  (shared + 2)         "read"
+      |> maybe_core_function b writes (shared + 2 + reads) "write"
+      |> part.close b part.alias;
+    let first := part.fresh b part.a_core_function (reads + writes);
+    (first, first + reads)
+  )
+
+// Name an export of a core instance: a function is of the sort 0 and a memory of the sort 2.
+let {pub} core_export :=
+  | (b : bytes) (sort instance : u32) (name : bytes) (at : u32) : u32 ->
+    binary.byte b 0 at
+      |> binary.byte   b sort
+      |> binary.byte   b 1
+      |> binary.number b instance
+      |> part.name     b name
+
+let maybe_core_function :=
+  | (b : bytes) (present instance : u32) (name : bytes) (at : u32) : u32 ->
+    match present with
+      | 0 -> at
+      | _ -> core_export b 0 instance name at
+
+let function_from :=
+  | (b : bytes) (instance : u32) (name : bytes) (at : u32) : u32 ->
+    part.text b "\x01\x00" at |> binary.number b instance |> part.name b name
+
+let reading_names :=
+  | (b : bytes) (present shared stdin streams at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ ->
+      core_export b 0 shared "a" at
+        |> function_from b stdin   "get-stdin"
+        |> function_from b streams read_name
+
+let writing_names :=
+  | (b : bytes) (present stdout streams at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ ->
+      function_from b stdout "get-stdout" at |> function_from b streams write_name
+
+// The host writes what it reads into the memory 0, where the function `room` tells it to.
+let lower_read :=
+  | (b : bytes) (present first room at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ ->
+      lower_plain b first at
+        |> part.text     b "\x01\x00"
+        |> binary.number b (first + 1)
+        |> part.text     b "\x02\x03\x00\x04"
+        |> binary.number b room
+
+let lower_write :=
+  | (b : bytes) (present first at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ ->
+      lower_plain b first at
+        |> part.text     b "\x01\x00"
+        |> binary.number b (first + 1)
+        |> part.text     b "\x01\x03\x00"
+
+// A function of the component as a core function, for types without an address.
+let {pub} lower_plain :=
+  | (b : bytes) (n at : u32) : u32 ->
+    part.text b "\x01\x00" at |> binary.number b n |> binary.byte b 0
+
+let two_functions :=
+  | (b : bytes) (present : u32) (one other : bytes) (first at : u32) : u32 ->
+    match present with
+      | 0 -> at
+      | _ ->
+        part.name b one at
+          |> binary.byte   b 0
+          |> binary.number b first
+          |> part.name     b other
+          |> binary.byte   b 0
+          |> binary.number b (first + 1)
+
+let instantiated :=
+  | (b : bytes) (present module with_x at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ ->
+      binary.byte b 0 at
+        |> binary.number b module
+        |> binary.byte   b 1
+        |> part.name     b "x"
+        |> binary.byte   b 18
+        |> binary.number b with_x

@@ -408,7 +408,8 @@ and places a private scratch page at `M * 65536` with bounds checks when user
 memory is present. A module with imports lets an adapter add 15 pages for its stack.
 It refuses `unsupported missing main`, `unsupported main
 signature` or `unsupported memory export`, and requires WASI Preview 1 for any
-`"wasm"` [import](imports.md#in-webassembly).
+`"wasm"` [import](imports.md#in-webassembly). A [component](../component/README.md) needs no
+adapter.
 
 ## Optimize a module
 
@@ -648,7 +649,7 @@ Each file is a [module](../../lyren/build/packages.md#modules) of the package
 | [binary.lyr](binary.lyr) | Numbers in the binary format |
 | [wasm.lyr](wasm.lyr), [real_ops.lyr](real_ops.lyr), [atomic_ops.lyr](atomic_ops.lyr), [table.lyr](table.lyr) | One function as WebAssembly, its operations on floats, its [atomic forms](atomics.md#in-webassembly), and its [references](references.md#in-webassembly) with their table |
 | [host_call.lyr](host_call.lyr), [host_type.lyr](host_type.lyr), [preview1.lyr](preview1.lyr), [wasi_start.lyr](wasi_start.lyr) | [Imports in WebAssembly](imports.md#in-webassembly): a call, their types and entries, the functions of WASI Preview 1, and F0 start services |
-| [library.lyr](library.lyr), [sections.lyr](sections.lyr), [core_module.lyr](core_module.lyr) | What an export does around its function if the module has imports, sections on their way out, and the module that `compile` writes |
+| [library.lyr](library.lyr), [sections.lyr](sections.lyr), [core_module.lyr](core_module.lyr) | What an export does around its function if the module has imports, sections on their way out, and the module that `compile` or a [component](../component/README.md) writes |
 | [stand.lyr](stand.lyr) | What a pass knows about the values of a function |
 | [notes.lyr](notes.lyr) | What holds for the numbers of values in one block and those below it |
 | [interface.lyr](interface.lyr) | The inputs of all functions, and which of them go |

@@ -130,6 +130,7 @@ A call has to give the values that the table of types states (G2, G3).
 | `x64_linux`, `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `aarch64_macos` | Leave each `["c",symbol]` with the reach `"args"` to [the linker](../system/README.md#functions-of-c), and refuse any other one. No module has a symbol and a service |
 | `compile` | [Calls them](#in-webassembly) if all come from `"wasm"`, and answers `unsupported imports` otherwise |
 | `compile_wasi` | [Calls](#in-webassembly) the functions of WASI Preview 1 from `"wasm"` and binds each `["start",service]`, and answers `unsupported imports` otherwise |
+| `compile_component` | [Leaves out](../component/README.md#what-stays) each one that nothing in its world reaches, whatever its origin. It calls the others if they come from `"wasm"` and the module `$root` |
 | `narrow` and every other lowerer for a processor | `unsupported imports` |
 
 The [work](README.md#refusals) for an import is that of its cells and sixteen more. It has

@@ -73,6 +73,8 @@ looks for each one among the last accesses spends its budget before it has an an
 | [bounded](modules/bounded.json) | Accesses at sums of a literal and a value that no comparison limits, but its own operation: a byte, half a word, a remainder, a mask, a shift or a product. Beside them are the same operations with too large a result or with a second operand that nobody knows, where the sum begins again at 0 |
 | [top_long](modules/top_long.json) | A word of 64 bits in the largest memory |
 | [top_data](modules/top_data.json), [top_send](modules/top_send.json) | Start data on both sides of 2^31 and up to the last byte of the largest memory, and that byte for a stream |
+| [shown](modules/shown.json) | Exports, imports, start data, references and functions that only a part of the exports needs, for [components](../component/README.md#what-stays) |
+| [shown_sums](modules/shown_sums.json), [shown_peek](modules/shown_peek.json), [shown_chosen](modules/shown_chosen.json), [shown_step](modules/shown_step.json) | What some of these exports need of it, reduced by hand |
 | [frames](modules/frames.json) | Functions that give back all room that they take, over branches, loops and calls |
 | [unlike](modules/unlike.json) | A function that takes 65,535 bytes of room on one way and fewer on the other |
 | [nested](modules/nested.json) | Two calls that fill the room, tail calls in a circle, and cycles of calls whose charges show no bound |
