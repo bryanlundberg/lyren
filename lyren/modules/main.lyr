@@ -256,7 +256,7 @@ let say_declaration :=
       | 1 -> say_alias   b e o ty at
       | 2 -> (
         let _ := check_inputs e o ty at;
-        say_function b e o ty value at
+        say_function b e o ty value index at
       )
       | 3 when node_kind b value = tree_clauses -> unsupported e missing_clause_set at
       | 3 -> (
@@ -315,42 +315,49 @@ let say_alias :=
     )
 
 let say_function :=
-  | (b e o : bytes) (ty value at : u32) : u32 -> (
+  | (b e o : bytes) (ty value index at : u32) : u32 -> (
     let clause := only_clause b value;
     let _      := match clause with
       | 0 -> unsupported e missing_clause_set at
       | _ -> say o " :=\n  |";
-    let result := say_inputs b e o ty (first_child b (first_child b clause)) at;
+    let arrow  := private_failures e o index ty;
+    let first  := first_child b (first_child b clause);
+    let result := say_inputs b e o ty first arrow at;
     let _      := say o " : ";
-    let _      := say_type b e o result at;
-    let _      := say o " -> ";
-    let _      := store_word o 4 2;
-    let _      := say_expression b e o (clause_body b clause);
-    let _      := store_word o 4 0;
-    let _      := pop_bindings e 0;
+    let _      := match arrow with
+      | 0 -> say_type b e o result at
+      | _ -> say_outcome_type b e o arrow at;
+    let _ := say o " -> ";
+    let _ := store_word o 4 2;
+    let _ := say_return b e o (clause_body b clause) arrow;
+    let _ := store_word o 4 0;
+    let _ := pop_bindings e 0;
     put_byte o 10
   )
 
 // Each input takes the next arrow of the type. What is left is the result.
 let say_inputs :=
-  | (b e o : bytes) (ty pattern at : u32) : u32 -> (
+  | (b e o : bytes) (ty pattern failing at : u32) : u32 -> (
     let arrow := resolve e ty;
     match pattern with
       | _ when elaborate_failed e -> arrow
       | 0 -> arrow
       | _ when opposite (type_kind e arrow = type_arrow) ->
         unsupported e missing_type_form at
-      | _ when unit_group b pattern -> (
-        let _ := say o " ()";
-        say_inputs b e o (checked_effects e arrow at) (next_sibling b pattern) at
-      )
       | _ -> (
-        let _ := say o " (";
-        let _ := say_pattern b e o pattern at;
-        let _ := say o " : ";
-        let _ := say_type b e o (type_first e arrow) at;
-        let _ := put_byte o 41;
-        say_inputs b e o (checked_effects e arrow at) (next_sibling b pattern) at
+        let _ := match unit_group b pattern with
+          | true  -> say o " ()"
+          | false -> (
+            let _ := say o " (";
+            let _ := say_pattern b e o pattern at;
+            let _ := say o " : ";
+            let _ := say_type b e o (type_first e arrow) at;
+            put_byte o 41
+          );
+        let rest := match arrow = failing with
+          | true  -> type_second e arrow
+          | false -> checked_effects e arrow at;
+        say_inputs b e o rest (next_sibling b pattern) failing at
       )
   )
 

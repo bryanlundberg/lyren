@@ -46,6 +46,7 @@ Each of these changes to the writer made the suite fail:
 | Let every constructor pass the test of one | `payload_of_two_words` |
 | Leave a guard on a constructor out | `guard_on_constructor` |
 | Read the payload of `ok` for that of `err` | `result_of_two_types` |
+| Keep the same failure order for both selectors in the written call | `picked_width` |
 | Call the greatest sum or product too great | `checked_words` |
 | Note no module as one that the text imports | `modules_named_alike` |
 | Let two modules end alike | `modules_named_alike` |

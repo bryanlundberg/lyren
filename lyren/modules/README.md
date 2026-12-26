@@ -47,12 +47,22 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 | A name of another module, as `shapes.line` or `line` behind an import | `shapes.line`, and an import of the module |
 | `(x @ 1 : t)` | An input. How often the body uses it says nothing to S0. |
 | `checked.add`, `checked.sub` and `checked.mul` of `u32` | A function `checked_add` and so on, which the module gets with the first use |
+| `overflowing.add`, `overflowing.sub` and `overflowing.mul` of `u32` | The same overflow test as in the corresponding `checked` function, returning only the flag |
 | `div`, `mod`, `quot` and `rem` of unsigned numbers | `/` and `%` |
 | A name of a type for another one | Nothing, unless it is public |
 | `x |> f a` | `f a x`. If `x` is not a name or a numeral, it gets a name first, so it still runs first. |
+| A private function with [two failures](#two-failures) | A nested result, with one flag per failure type |
 | `/ diverge` | Nothing. S0 names no effects. |
 
 A call in last position stays one, so C0 makes a loop of it.
+
+Either operand of a `checked` or `overflowing` operation can be a
+[shared loan](../.x/spec/26-destruction.md#numbers-behind-a-loan). The checker
+establishes the common number type. The writer passes the word to the helper
+once per operand. The [loan cases](../../tests/compiler/modules/cases/values.txt) use the
+[suite 67 format](../../tests/compiler/modules/README.md) to check the last
+product that fits, the first that wraps and the refusal of narrower and signed
+overflow tests.
 
 Tuples of S0 lie in the frame, and two modules agree on their types. A sum of S0 whose
 payload has several words takes memory for each value until the program ends. So a loop
@@ -64,6 +74,25 @@ A public name keeps its spelling, and the module is refused if S0 cannot read it
 other name changes when S0 would refuse or mistake it: when it hides another one, is a
 word that S0 keeps, as `size`, has letters other than `a` to `z`, or looks like a name
 of the writer. It then ends in the number of its node, as `count_at41`.
+
+## Two failures
+
+A private function may have a row of exactly two [typed
+failures](../.x/spec/21-resources.md#typed-failure-composition). Its result and
+both payloads must be truth values or fixed-width integers of at most 32 bits.
+`fail x` can end the body or a match arm in return position.
+
+For `risky : u32 -> u32 / fail u8, fail bool`, a caller can write
+`with attempt (with (attempt u8) (risky n))`. Success gives `ok (ok n)` if
+the function returns `n`. The octet goes to `ok (err x)` and a truth value
+to `err b`. The inner handler can also select `bool`. The writer uses the
+checked types before it turns numbers of different widths into `u32`.
+[Suite 67](../../tests/compiler/modules/cases/values.txt) tries both orders
+on the same function in `picked_width`.
+
+The handlers must surround a direct call together. A single `attempt` over
+both failures needs an anonymous sum. Such sums, propagation to another
+function and failures across the public border remain unsupported.
 
 ## Imports
 
@@ -103,7 +132,7 @@ Everything but `let {self}` and a plain `let` is public here.
 
 Every form that the table leaves out: numbers of 64 and 128 bits, floating point, texts,
 functions as values, type parameters, ranges, arrays by themselves, cells and stores,
-effects other than `diverge`, patterns on texts and `new t with`. S0 has the
+other failure rows, patterns on texts and `new t with`. S0 has the
 [limits](../bootstrap/c0/core/README.md) of C0: 62 words in the frame of a function and
 48 levels of expressions. Inputs of more words end the writer with `limit bindings` and
 46 locals in a row are the most before `limit nesting`, each at the name of the
@@ -126,6 +155,7 @@ there and these.
 6. [sums.lyr](sums.lyr) writes sums whose payloads need no memory.
 7. [expressions.lyr](expressions.lyr) writes expressions, operators and bindings.
 8. [calls.lyr](calls.lyr) writes calls and the forms of the prelude.
+   [failures.lyr](failures.lyr) writes the two failures and their handlers.
 9. [records.lyr](records.lyr) writes constructions and reads fields.
 10. [matches.lyr](matches.lyr) writes matches.
 11. [patterns.lyr](patterns.lyr) writes patterns, their tests and their names.

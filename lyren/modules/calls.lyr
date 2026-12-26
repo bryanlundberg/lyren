@@ -16,13 +16,14 @@ let say_call :=
       | _  -> unsupported e missing_expression at
   )
 
-// A selected operation of the prelude: checked.add and its like, or slice.len.
+// A selected operation of the prelude: checked.add, overflowing.add or slice.len.
 let say_select :=
   | (b e o : bytes) (head argument at : u32) : u32 -> (
     let family := first_child b head;
     match prelude_code b e family with
-      | 44 -> say_slice   b e o family argument at
-      | 60 -> say_checked b e o family argument at
+      | 44 -> say_slice b e o family argument at
+      | 60 -> say_bounded b e o family argument at false
+      | 61 -> say_bounded b e o family argument at true
       | _  -> unsupported e missing_expression at
   )
 
@@ -46,23 +47,43 @@ let say_length :=
       say_atom b e o argument
     )
 
-// checked.add and its like are functions that the module gets with its first use.
-let say_checked :=
-  | (b e o : bytes) (family argument at : u32) : u32 -> (
-    let from := node_start b (next_sibling b family);
-    let bit  := match source_byte b from with
-      | 97  -> 1
-      | 115 -> 2
-      | _   -> 4;
-    match type_kind e (node_type b e argument) = type_u32 with
-      | true  -> (
-        let _ := use_helper o bit;
-        let _ := say o "checked_";
-        let _ := say_spelled b o (next_sibling b family);
+// Bits 1, 2 and 4 request checked operations. The same three bits starting at
+// 128 request just their overflow tests, after the helpers for bit operations.
+let overflow_bit := 128
+
+let say_bounded :=
+  | (b e o : bytes) (family argument at : u32) (flag : bool) : u32 -> (
+    let member := next_sibling b family;
+    let bit    := match bounded_operator b member with
+      | 43 -> 1
+      | 45 -> 2
+      | 42 -> 4
+      | _  -> 0;
+    // The checker requires one integer type. A shared loan shows the same
+    // word as a value, but a narrower or signed word has different bounds.
+    match bit with
+      | 0 -> unsupported e missing_expression at
+      | _ when type_kind e (node_type b e argument) = type_u32 -> (
+        let _ := match flag with
+          | true  -> (
+            let _ := use_helper o (bit * overflow_bit);
+            say o (overflow_name bit)
+          )
+          | false -> (
+            let _ := use_helper o bit;
+            let _ := say o "checked_";
+            say_spelled b o member
+          );
         say_arguments b e o argument
       )
-      | false -> unsupported e missing_expression at
+      | _ -> unsupported e missing_expression at
   )
+
+// No name from the source keeps a suffix of _at0, even at the public border.
+let overflow_name :=
+  | (1 : u32) : bytes -> "overflowing_add_at0"
+  | (2 : u32) : bytes -> "overflowing_sub_at0"
+  | (_ : u32) : bytes -> "overflowing_mul_at0"
 
 let use_helper :=
   | (o : bytes) (bit : u32) : u32 -> (
@@ -137,6 +158,8 @@ let say_applied :=
       | 9 when is_word e t   -> say_converted b e o argument at
       | 1 when 0 < fields_of e t -> say_record b e o named (fields_of e t) argument at
       | 1 -> say_direct b e o named argument at
+      | 2 when 0 < failure_arrow e (declaration_type e index) ->
+        unsupported e missing_effect_set at
       | 2 -> say_direct b e o named argument at
       | 7 -> say_direct b e o named argument at
       | _ -> unsupported e missing_expression at
@@ -207,7 +230,7 @@ let say_helpers :=
     let most := "4294967295 / (a + (match a with | 0 -> 1 | _ -> 0)) < b";
     let _    := say_helper o 1 "add" "a + b < a" "a + b";
     let _    := say_helper o 2 "sub" "a < b"     "a - b";
-    let _    := say_helper o 4 "mul" most "a * b";
+    let _    := say_helper o 4 "mul" most        "a * b";
     let _    := say_word_op o 16 "or"  "a + b - word_and a b";
     let _    := say_word_op o 32 "xor" "a + b - 2 * word_and a b";
     let _    := say_word_and o;
@@ -217,6 +240,15 @@ let say_helpers :=
 let say_helper :=
   | (o : bytes) (bit : u32) (word fails gives : bytes) : u32 -> (
     let used := load_word o 8;
+    let _    := match mask_has used (bit * overflow_bit) with
+      | false -> 0
+      | true  -> (
+        let _ := say o "\nlet ";
+        let _ := say o (overflow_name bit);
+        let _ := say o " :=\n  | (a b : u32) : bool -> ";
+        let _ := say o fails;
+        put_byte o 10
+      );
     match mask_has used bit with
       | false -> 0
       | true  -> (
