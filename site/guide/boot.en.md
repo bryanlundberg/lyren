@@ -82,11 +82,11 @@ The [diagnostic](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/tra
 
 ## Build time and storage on Blacksmith {#blacksmith}
 
-This [Blacksmith run](https://github.com/ubugeeei-prod/lyren/actions/runs/51964605682/job/160665371729) used Ubuntu 24.04 with four vCPUs on 26 December 2026. These are observations from one job. Runner load and cache state can change the results.
+This [Blacksmith run](https://github.com/ubugeeei-prod/lyren/actions/runs/51966016779/job/160669837427) used Ubuntu 24.04 with 32 vCPUs on 27 December 2026 (JST). These are observations from one job. Runner load and cache state can change the results.
 
-After checkout, `./x boot` took about 5.13 seconds. The job ran `./x check` and then `./x build`. The build took about 0.17 seconds and reported 86 Built and 2 Reused entries. Both times measure the interval between the start of a step and the next step in the job log.
+After checkout, `./x boot` took about 5.14 seconds. The job ran `./x check` and then `./x build`. The build took about 64 ms and reported 86 Built and 2 Reused entries. Both times measure the interval between the start of a step and the next step in the job log.
 
-With no source changes, the resulting driver ran `lyr build` again in about 38 ms by wall clock. Immediately before that invocation, `du -sk .work` reported 65,176 KiB, or 63.65 MiB. This includes tools and check outputs. It measures allocated space in the working directory, separate from the checkout and from any one executable.
+With no source changes, the resulting driver ran `lyr build` again in about 21 ms by wall clock. Immediately before that invocation, `du -sk .work` reported 65,256 KiB, or 63.73 MiB. This includes tools and check outputs. It measures allocated space in the working directory, separate from the checkout and from any one executable.
 
 ## What starts the compiler? {#seeds}
 
