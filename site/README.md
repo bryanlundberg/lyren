@@ -28,8 +28,8 @@ The build runs [resolver tests](tests/resolution.lyr), [macro tests](tests/macro
 tests](tests/protocol.lyr), [rendering and cache frame tests](tests/frames.lyr)
 and [asset checks](tests/assets.lyr). The [markup linter](../lyren/std/doc/markup.md)
 checks all 30 rendered pages. Run `node --test site/tests/*.cjs site/tests/*.mjs` for the browser
-adapters, Worker and Wasm tests. Use Node 22.14+ and SQLite 3.37+
-at `/usr/bin/sqlite3`. The [dataset](tests/dataset.lyr) and
+adapters, Worker and Wasm tests. Use Node 22.14+ with the built-in `node:sqlite` module.
+The [dataset](tests/dataset.lyr) and
 [infrastructure](tests/infra.lyr) suites run inside the native build.
 [Their driver](tests/probes.lyr) compares native results and interpreted
 Wasm, including malformed inputs and traps.
@@ -47,7 +47,7 @@ owns the cases, SQLite sessions and assertions. The build joins it with
   output on rejection, including descriptors preceding a malformed binding.
 - [SQLite sessions](tests/sqlite.lyr) keep one in-memory database open per
   scenario. Only trusted plans from [the demo](../lyren/std/sql/demo.lyr)
-  enter the CLI. [Project operations](tests/sql_projects.lyr) bind the indexed
+  reach SQLite. [Project operations](tests/sql_projects.lyr) bind the indexed
   values separately. Hex transport preserves text through NUL and line breaks
   in both directions. The row returned by SQLite goes back to the demo.
 - [Migration checks](tests/sql_history.lyr) compare the ordered DDL prefix and

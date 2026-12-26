@@ -4,7 +4,7 @@ let env.deps.compiler.backends.native.host_process.(host_pipe, host_fork, host_d
 let env.deps.compiler.backends.native.host_process.(host_exec, host_read, host_close)
 let env.deps.compiler.backends.native.signal_process.(host_signal)
 let env.deps.compiler.backends.native.poll_process.(host_poll)
-let env.deps.driver.native.host.(arg, no_args, argv_size, pack_argv)
+let env.deps.driver.native.host.(argument, arg, no_args, argv_size, pack_argv)
 let env.deps.driver.native.host.(transfer)
 let env.deps.driver.native.host.(wait_process, exited, signaled, failed)
 let env.site.tools.ssg_io.(check, stop_build)
@@ -71,10 +71,12 @@ let {pub} database :=
         let _ := check (host_dup (input, 0)) "SQLite stdin";
         let _ := check (host_dup (output, 1)) "SQLite stdout";
         let _ := check (host_dup (output, 2)) "SQLite diagnostics";
-        let args := arg ("-init", arg ("/dev/null", arg (":memory:", no_args)));
-        let cmd := arg ("/usr/bin/sqlite3", arg ("-batch", args));
+        let (_, node) := argument 3;
+        let (_, bridge) := argument 4;
+        let args := arg (bridge, arg ("sqlite", no_args));
+        let cmd := arg (node, arg ("--no-warnings", args));
         let _ := host_exec (pack_argv cmd (alloc (argv_size cmd 0)) 0);
-        stop_build "cannot start" "/usr/bin/sqlite3"
+        stop_build "cannot start" node
       )
       | _ -> 0;
     let _ := check (host_close input) "SQLite reader";
@@ -95,14 +97,14 @@ let {pub} finish :=
 
 let {pub} query :=
   | (db : connection) (tokens : [bytes]) : bytes ->
-    exchange db (concat [join " " tokens, ";"])
+    exchange db (concat ["Q", encode (join " " tokens)])
 
 // One request at a time. Rows use only integers and hex, so the terminator
 // cannot collide with data. SQLite diagnostics arrive on the same pipe.
 let exchange :=
   | (connection (_, send, recv) : connection) (line : bytes) : bytes -> (
     let _ := require (size line < 8192) "SQLite request length";
-    let request := concat [line, "\n.print !\n"];
+    let request := concat [line, "\n"];
     let _ := check (transfer false send request 0) "SQLite request";
     let poll := alloc 8;
     let _ := put4 (poll, 0, recv);
@@ -134,20 +136,17 @@ let silent :=
 
 let {pub} parameters :=
   | (db : connection) : u32 ->
-    silent "clear bindings" (exchange db ".parameter clear")
+    silent "clear bindings" (exchange db "C")
 
 let {pub} bind_value :=
   | (db : connection) (index : u32) (value : bytes) : u32 -> (
-    let name := concat ["?", decimal index];
-    let line := join " " [".parameter", "set", name, value];
-    silent "bind parameter" (exchange db line)
+    let line := concat ["I", decimal index, " ", value];
+    silent "bind integer" (exchange db line)
   )
 
-// Only hex digits cross the line protocol. Cast the blob while setting the
-// parameter so SQLite binds TEXT, including bytes after an embedded zero.
+// Hex carries embedded zeroes and newlines through the single-line host protocol.
 let {pub} bind_text :=
   | (db : connection) (index : u32) (text : bytes) : u32 -> (
-    let blob := concat ["X'", encode text, "'"];
-    let value := concat ["\"CAST(", blob, " AS TEXT)\""];
-    bind_value db index value
+    let line := concat ["T", decimal index, " ", encode text];
+    silent "bind text" (exchange db line)
   )
