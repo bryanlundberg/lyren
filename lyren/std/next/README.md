@@ -34,7 +34,7 @@ the module header that gives its import path.
 | [cmp.lyr](cmp.lyr) | `env.std.cmp` |
 | [algebra.lyr](algebra.lyr) | `env.std.algebra`, see [monoids](algebra.md) |
 | [iter.lyr](iter.lyr) | `env.std.iter`, see [fold consumers](iter.md) |
-| [num/f64.lyr](num/f64.lyr) | `env.std.num.f64`, see [floating numbers](#floating-numbers) |
+| [num/f64.lyr](num/f64.lyr) and [num/shortest.lyr](num/shortest.lyr) | `env.std.num.f64`, see [floating numbers](#floating-numbers), and `env.std.num.shortest` below it |
 | [math.lyr](math.lyr) and [math/angle.lyr](math/angle.lyr) | `env.std.math` and `env.std.math.angle`, see [mathematics](math.md) |
 | [num/rational.lyr](num/rational.lyr) and [num/decimal.lyr](num/decimal.lyr) | `env.std.num.rational` and `env.std.num.decimal`, see [exact numbers](exact.md) |
 | [num/u128.lyr](num/u128.lyr) | `env.std.num.u128`, sizes of 128 bits for the two |
@@ -43,7 +43,10 @@ the module header that gives its import path.
 | [num/wide.lyr](num/wide.lyr) | `env.std.num.wide`, see [pairs](math.md#pairs) |
 | [stats.lyr](stats.lyr) | `env.std.stats`, see [statistics](stats.md) |
 | [hash.lyr](hash.lyr) | `env.std.hash`, see [hashes](hash.md) |
-| [encoding/hex.lyr](encoding/hex.lyr) | `env.std.encoding.hex`, see [hexadecimal digits](encoding.md#hexadecimal-digits) |
+| [checksum/crc32.lyr](checksum/crc32.lyr) and [checksum/adler32.lyr](checksum/adler32.lyr) | `env.std.checksum.crc32` and `env.std.checksum.adler32`, see [checksums](checksum.md) |
+| [encoding/hex.lyr](encoding/hex.lyr) and [encoding/base64.lyr](encoding/base64.lyr) | `env.std.encoding.hex`, see [hexadecimal digits](encoding.md#hexadecimal-digits), and `env.std.encoding.base64`, see [Base64](encoding.md#base64) |
+| [encoding/csv.lyr](encoding/csv.lyr) | `env.std.encoding.csv`, see [tables as texts](csv.md) |
+| [encoding/json.lyr](encoding/json.lyr) and [json/names.lyr](encoding/json/names.lyr) | `env.std.encoding.json`, see [JSON](json.md), and `env.std.encoding.json.names` below it |
 | [time/calendar.lyr](time/calendar.lyr) | `env.std.time.calendar`, see [dates and times](time.md) |
 | [random.lyr](random.lyr) | `env.std.random`, see [random numbers](random.md) |
 | [time.lyr](time.lyr) | `env.std.time`, see [dates and times](time.md#instants) |
@@ -601,6 +604,7 @@ value (some (0x1.4p+0, 3), true, none, 0x1.333334p-2)
 | `of_i64 n`, `of_f32 x` | The nearest `f64`, which is always `x` itself for an `f32` |
 | `to_i64 x` | The `i64` that `x` is, or `none` |
 | `to_f32 x` | The nearest `f32` |
+| `shown x` | A text with the fewest digits that read back as `x`, as in `0.1`, `1e+21`, `-0`, `inf` and `nan` |
 
 These laws hold for every finite number:
 
@@ -609,6 +613,7 @@ These laws hold for every finite number:
   `some 1`.
 - `to_f32 (of_f32 y)` is `y`, and `to_i64 (of_i64 n)` is `some n` where 53 bits
   hold `n`.
+- [`f64.parse`](parse.md#the-numbers-of-a-type) gives `x` for the text `shown x`.
 
 `near` counts numbers and not a distance, so it means the same for tiny and for
 huge ones. It suits a test whose rounding is known. For a measured value compare
@@ -617,8 +622,9 @@ the difference with what the measurement allows.
 Three programs show it: the [edges](../../../tests/next/floats/float_edges.lyr) of `f64`,
 the [scales, steps and conversions](../../../tests/next/floats/float_moves.lyr), both
 against Python's `math` module, and the [laws](../../../tests/next/floats/float_laws.lyr) on
-2,000 numbers each. The [transcript](../../../tests/next/floats/transcript.txt) runs them
-as native programs, and the first two in the reference evaluator.
+2,000 numbers each. [shown_many.lyr](../../../tests/next/floats/shown_many.lyr) writes
+150,000 numbers with the digits that Node gives them. The
+[transcript](../../../tests/next/floats/transcript.txt) runs them all as native programs.
 
 ## Still missing
 
@@ -658,9 +664,5 @@ as native programs, and the first two in the reference evaluator.
   the causes of two steps needs a
   [semigroup](../functional.md#structures) of them, and the checker does not
   read such a record.
-- **Native code.** `lyr build` runs `env.std.function`, all but `curry`,
-  `uncurry` and `tap`, and `env.std.option`, all but `filter` and `flatten`. An
-  option holds a `u32` alone there, a loan is one of a cell, and a function
-  takes no pair and no result. A call of any other function is unsupported, and
-  so is all of `env.std.container`, since the generator makes no instance for a
-  parameter that takes a type. The reference evaluator runs every module.
+- **Native code.** All of `env.std.container` is unsupported there, since the generator
+  makes no instance for a parameter that takes a type. The evaluator runs every module.
