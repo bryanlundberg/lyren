@@ -55,21 +55,25 @@ let main :=
 let usage :=
   | () : () -> print bytes "Need quantum 1-9 and 3 lines of 1-16 ops: 0-9 + * - ^ ! ?\n"
 
+let print :=
+  | (s : bytes) : () -> chars s 0
+
+let chars :=
+  | (s : bytes) (i : u32) : () -> match i < size s with
+    | false -> ()
+    | true -> (
+      emit (get (s, i));
+      chars s (i + 1)
+    )
+
+let emit :=
+  | (b : u32) : () -> (let _ := write b; ())
+
 let line_end :=
   | () : bool -> match read 0 with
     | 10 -> true
     | 13 -> read 0 = 10
     | _ -> false
-
-let valid :=
-  | (op : u32) : bool -> match op with
-    | 33 -> true // !
-    | 42 -> true // *
-    | 43 -> true // +
-    | 45 -> true // -
-    | 63 -> true // ?
-    | 94 -> true // ^
-    | _ -> op - 48 < 10
 
 let load :=
   | (code : bytes) (id n : u32) : bool -> (
@@ -96,12 +100,15 @@ let next_line :=
     | _ when id + 1 = tasks -> true
     | _ -> load code (id + 1) 0
 
-// One pass around the ring. The sentinel tasks means nobody can run.
-let pick :=
-  | (state : bytes) (id left : u32) : u32 -> match left with
-    | 0 -> tasks
-    | _ when get (state, id) = ready -> id
-    | _ -> pick state ((id + 1) % tasks) (left - 1)
+let valid :=
+  | (op : u32) : bool -> match op with
+    | 33 -> true // !
+    | 42 -> true // *
+    | 43 -> true // +
+    | 45 -> true // -
+    | 63 -> true // ?
+    | 94 -> true // ^
+    | _ -> op - 48 < 10
 
 let schedule :=
   | (k : kernel) (quantum start ticks : u32) : () -> (
@@ -119,6 +126,48 @@ let schedule :=
         report k 0
       )
       | _ -> slice k quantum id ticks quantum
+  )
+
+// One pass around the ring. The sentinel tasks means nobody can run.
+let pick :=
+  | (state : bytes) (id left : u32) : u32 -> match left with
+    | 0 -> tasks
+    | _ when get (state, id) = ready -> id
+    | _ -> pick state ((id + 1) % tasks) (left - 1)
+
+let all_done :=
+  | (state : bytes) (id : u32) : bool -> match id with
+    | _ when id = tasks -> true
+    | _ when get (state, id) = halted -> all_done state (id + 1)
+    | _ -> false
+
+let report :=
+  | (k : kernel) (id : u32) : () -> match id = tasks with
+    | true -> ()
+    | false -> (
+      let kernel (pc := pc, reg := reg, state := state, ..) := k;
+      name id;
+      print bytes " pc=";
+      number (get (pc, id));
+      print bytes " r=";
+      number (get (reg, id));
+      match get (state, id) with
+        | 0 -> print bytes " ready\n"
+        | 1 -> print bytes " receiving\n"
+        | 2 -> print bytes " sending\n"
+        | _ -> print bytes " halted\n";
+      report k (id + 1)
+    )
+
+let name :=
+  | (id : u32) : () -> emit (65 + id)
+
+let number :=
+  | (n : u32) : () -> (
+    match n / 10 with
+      | 0 -> ()
+      | _ -> number (n / 10);
+    emit (48 + n % 10)
   )
 
 let slice :=
@@ -163,6 +212,9 @@ let step :=
     emit 10
   )
 
+let space :=
+  | () : () -> emit 32
+
 let execute :=
   | (k : kernel) (id op r next : u32) : u32 -> (
     let kernel (reg := reg, ..) := k;
@@ -188,13 +240,6 @@ let execute :=
       )
   )
 
-let store :=
-  | (reg : bytes) (id value : u32) : () -> (
-    let _ := put (reg, id, value);
-    print bytes "r=";
-    number value
-  )
-
 let send :=
   | (k : kernel) (id r : u32) : () -> (
     let kernel (state := state, inbox := inbox, full := full, ..) := k;
@@ -214,6 +259,17 @@ let send :=
       )
   )
 
+// A freed slot matters only to a sender. A new byte matters only to a reader.
+let wake :=
+  | (state : bytes) (id reason : u32) : () ->
+    match get (state, id) = reason with
+      | false -> ()
+      | true -> (
+        let _ := put (state, id, ready);
+        print bytes " wake ";
+        name id
+      )
+
 let receive :=
   | (k : kernel) (id : u32) : () -> (
     let kernel (reg := reg, state := state, inbox := inbox, full := full, ..) := k;
@@ -229,68 +285,12 @@ let receive :=
       )
   )
 
-// A freed slot matters only to a sender. A new byte matters only to a reader.
-let wake :=
-  | (state : bytes) (id reason : u32) : () ->
-    match get (state, id) = reason with
-      | false -> ()
-      | true -> (
-        let _ := put (state, id, ready);
-        print bytes " wake ";
-        name id
-      )
-
-let all_done :=
-  | (state : bytes) (id : u32) : bool -> match id with
-    | _ when id = tasks -> true
-    | _ when get (state, id) = halted -> all_done state (id + 1)
-    | _ -> false
-
-let report :=
-  | (k : kernel) (id : u32) : () -> match id = tasks with
-    | true -> ()
-    | false -> (
-      let kernel (pc := pc, reg := reg, state := state, ..) := k;
-      name id;
-      print bytes " pc=";
-      number (get (pc, id));
-      print bytes " r=";
-      number (get (reg, id));
-      match get (state, id) with
-        | 0 -> print bytes " ready\n"
-        | 1 -> print bytes " receiving\n"
-        | 2 -> print bytes " sending\n"
-        | _ -> print bytes " halted\n";
-      report k (id + 1)
-    )
-
-let name :=
-  | (id : u32) : () -> emit (65 + id)
-
-let space :=
-  | () : () -> emit 32
-
-let number :=
-  | (n : u32) : () -> (
-    match n / 10 with
-      | 0 -> ()
-      | _ -> number (n / 10);
-    emit (48 + n % 10)
+let store :=
+  | (reg : bytes) (id value : u32) : () -> (
+    let _ := put (reg, id, value);
+    print bytes "r=";
+    number value
   )
-
-let print :=
-  | (s : bytes) : () -> chars s 0
-
-let chars :=
-  | (s : bytes) (i : u32) : () -> match i < size s with
-    | false -> ()
-    | true -> (
-      emit (get (s, i));
-      chars s (i + 1)
-    )
-
-let emit :=
-  | (b : u32) : () -> (let _ := write b; ())
 
 ```
 

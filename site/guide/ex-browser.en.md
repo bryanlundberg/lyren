@@ -30,15 +30,6 @@ let main :=
         | _ -> display (pages, trail, links, word) 0 0 32
   )
 
-// Each page has a slot for 511 bytes and a zero terminator.
-let address :=
-  | (id : u32) : u32 -> (id - 65) * 512
-
-let valid_id :=
-  | (id : u32) : bool -> match id with
-    | _ when id < 65 -> false
-    | _ -> id < 91
-
 let load :=
   | (pages : bytes) : bool -> (
     let id := read 0;
@@ -52,6 +43,11 @@ let load :=
           | false -> false
           | true -> load pages
   )
+
+let valid_id :=
+  | (id : u32) : bool -> match id with
+    | _ when id < 65 -> false
+    | _ -> id < 91
 
 let read_page :=
   | (pages : bytes) (start n : u32) : bool -> (
@@ -77,52 +73,39 @@ let finish_page :=
     true
   )
 
-// Matching stops at the page terminator, even for a partial tag.
-let starts :=
-  | (src : bytes) (at : u32) (key : bytes) (i : u32) : bool -> match i with
-    | _ when i = size key -> true
-    | _ when get (src, at + i) = get (key, i) -> starts src at key (i + 1)
-    | _ -> false
+// Each page has a slot for 511 bytes and a zero terminator.
+let address :=
+  | (id : u32) : u32 -> (id - 65) * 512
 
-let next_token :=
-  | (src : bytes) (at : u32) : (token, u32) -> match get (src, at) with
-    | 32 -> (gap, at + 1)
-    | 60 -> tag src at
-    | 38 -> entity src at
-    | _ -> (glyph (get (src, at)), at + 1)
+let print :=
+  | (s : bytes) : u32 -> paint s 0 (size s) 0 (size s)
 
-let entity :=
-  | (src : bytes) (at : u32) : (token, u32) -> match 0 with
-    | _ when starts src at (bytes "&amp;") 0 -> (glyph 38, at + 5)
-    | _ when starts src at (bytes "&lt;") 0 -> (glyph 60, at + 4)
-    | _ when starts src at (bytes "&gt;") 0 -> (glyph 62, at + 4)
-    | _ -> (glyph 38, at + 1)
+let paint :=
+  | (word : bytes) (i n col width : u32) : u32 -> match i with
+    | _ when i = n -> col
+    | _ when col = width -> (
+      let _ := write 10;
+      paint word i n 0 width
+    )
+    | _ -> (
+      let _ := write (get (word, i));
+      paint word (i + 1) n (col + 1) width
+    )
 
-let tag :=
-  | (src : bytes) (at : u32) : (token, u32) -> match 0 with
-    | _ when starts src at (bytes "<h1>") 0 -> (heading, at + 4)
-    | _ when starts src at (bytes "</h1>") 0 -> (boundary, at + 5)
-    | _ when starts src at (bytes "<p>") 0 -> (boundary, at + 3)
-    | _ when starts src at (bytes "</p>") 0 -> (boundary, at + 4)
-    | _ when starts src at (bytes "<br>") 0 -> (boundary, at + 4)
-    | _ when starts src at (bytes "<a href=\"") 0 -> link_tag src at
-    | _ -> skip_tag src at (at + 1)
-
-let link_tag :=
-  | (src : bytes) (at : u32) : (token, u32) -> (
-    let id := get (src, at + 9);
-    match valid_id id with
-      | false -> skip_tag src at (at + 1)
-      | true -> match starts src (at + 10) (bytes "\">") 0 with
-        | true -> (anchor id, at + 12)
-        | false -> skip_tag src at (at + 1)
+// The cursor can move back without shortening the forward history.
+let display :=
+  | (state : (bytes, bytes, bytes, bytes)) (cursor last width : u32) : u32 -> (
+    let (pages, trail, links, word) := state;
+    let id := get (trail, cursor);
+    let _ := print (bytes "--- ");
+    let _ := write id;
+    let _ := print (bytes " / ");
+    let _ := write (48 + width / 10);
+    let _ := write (48 + width % 10);
+    let _ := print (bytes " cols ---\n");
+    let count := layout pages links word width (address id) 0 0 0;
+    command state cursor last width count
   )
-
-let skip_tag :=
-  | (src : bytes) (at i : u32) : (token, u32) -> match get (src, i) with
-    | 0 -> (glyph 60, at + 1)
-    | 62 -> (hidden, i + 1)
-    | _ -> skip_tag src at (i + 1)
 
 // A marker replaces a longer tag, so even one unbroken word fits the slot.
 let layout :=
@@ -164,6 +147,11 @@ let layout :=
             )
       )
 
+let end_line :=
+  | (col : u32) : u32 -> match col with
+    | 0 -> 0
+    | _ -> write 10
+
 // Delay the space until we know whether the next word fits.
 let place :=
   | (word : bytes) (n col width : u32) : u32 -> match n with
@@ -178,40 +166,52 @@ let place :=
       paint word 0 n (col + 1) width
     )
 
-let paint :=
-  | (word : bytes) (i n col width : u32) : u32 -> match i with
-    | _ when i = n -> col
-    | _ when col = width -> (
-      let _ := write 10;
-      paint word i n 0 width
-    )
-    | _ -> (
-      let _ := write (get (word, i));
-      paint word (i + 1) n (col + 1) width
-    )
+let next_token :=
+  | (src : bytes) (at : u32) : (token, u32) -> match get (src, at) with
+    | 32 -> (gap, at + 1)
+    | 60 -> tag src at
+    | 38 -> entity src at
+    | _ -> (glyph (get (src, at)), at + 1)
 
-let end_line :=
-  | (col : u32) : u32 -> match col with
-    | 0 -> 0
-    | _ -> write 10
+let tag :=
+  | (src : bytes) (at : u32) : (token, u32) -> match 0 with
+    | _ when starts src at (bytes "<h1>") 0 -> (heading, at + 4)
+    | _ when starts src at (bytes "</h1>") 0 -> (boundary, at + 5)
+    | _ when starts src at (bytes "<p>") 0 -> (boundary, at + 3)
+    | _ when starts src at (bytes "</p>") 0 -> (boundary, at + 4)
+    | _ when starts src at (bytes "<br>") 0 -> (boundary, at + 4)
+    | _ when starts src at (bytes "<a href=\"") 0 -> link_tag src at
+    | _ -> skip_tag src at (at + 1)
 
-let print :=
-  | (s : bytes) : u32 -> paint s 0 (size s) 0 (size s)
+// Matching stops at the page terminator, even for a partial tag.
+let starts :=
+  | (src : bytes) (at : u32) (key : bytes) (i : u32) : bool -> match i with
+    | _ when i = size key -> true
+    | _ when get (src, at + i) = get (key, i) -> starts src at key (i + 1)
+    | _ -> false
 
-// The cursor can move back without shortening the forward history.
-let display :=
-  | (state : (bytes, bytes, bytes, bytes)) (cursor last width : u32) : u32 -> (
-    let (pages, trail, links, word) := state;
-    let id := get (trail, cursor);
-    let _ := print (bytes "--- ");
-    let _ := write id;
-    let _ := print (bytes " / ");
-    let _ := write (48 + width / 10);
-    let _ := write (48 + width % 10);
-    let _ := print (bytes " cols ---\n");
-    let count := layout pages links word width (address id) 0 0 0;
-    command state cursor last width count
+let link_tag :=
+  | (src : bytes) (at : u32) : (token, u32) -> (
+    let id := get (src, at + 9);
+    match valid_id id with
+      | false -> skip_tag src at (at + 1)
+      | true -> match starts src (at + 10) (bytes "\">") 0 with
+        | true -> (anchor id, at + 12)
+        | false -> skip_tag src at (at + 1)
   )
+
+let skip_tag :=
+  | (src : bytes) (at i : u32) : (token, u32) -> match get (src, i) with
+    | 0 -> (glyph 60, at + 1)
+    | 62 -> (hidden, i + 1)
+    | _ -> skip_tag src at (i + 1)
+
+let entity :=
+  | (src : bytes) (at : u32) : (token, u32) -> match 0 with
+    | _ when starts src at (bytes "&amp;") 0 -> (glyph 38, at + 5)
+    | _ when starts src at (bytes "&lt;") 0 -> (glyph 60, at + 4)
+    | _ when starts src at (bytes "&gt;") 0 -> (glyph 62, at + 4)
+    | _ -> (glyph 38, at + 1)
 
 let command :=
   | (state : (bytes, bytes, bytes, bytes)) (cursor last width count : u32) : u32 -> (

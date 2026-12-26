@@ -14,20 +14,94 @@ let verdict := (
   | rebuilt (tree, u32)
 )
 
+let main :=
+  | () -> sessions (alloc 63) 6
+
+let sessions :=
+  | (buf : bytes) (remaining : u32) : u32 -> match remaining with
+    | 0 -> 0
+    | _ -> (
+      let (n, done) := collect buf 0;
+      let _ := match n with
+        | 0 -> 0
+        | _ when size buf < n -> line (bytes "line too long")
+        | _ -> session buf n;
+      match done with
+        | true -> 0
+        | false -> match n with
+          | 0 -> sessions buf remaining
+          | _ -> sessions buf (remaining - 1)
+    )
+
+// Consume the entire line even on overflow. One extra count records the error.
+let collect :=
+  | (buf : bytes) (n : u32) : (u32, bool) -> (
+    let b := read 0;
+    match b with
+      | 4294967295 -> (n, true)
+      | 10 -> (n, false)
+      | 13 -> collect buf n
+      | 9 -> collect buf n
+      | 32 -> collect buf n
+      | _ when n < size buf -> (
+        let _ := put (buf, n, b);
+        collect buf (n + 1)
+      )
+      | _ -> collect buf (size buf + 1)
+  )
+
+let line :=
+  | (s : bytes) : u32 -> (
+    let _ := print s;
+    write 10
+  )
+
+let print :=
+  | (s : bytes) : u32 -> show s 0 (size s)
+
+let show :=
+  | (s : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> 0
+    | true -> (
+      let _ := write (get (s, i));
+      show s (i + 1) end
+    )
+
+let session :=
+  | (src : bytes) (n : u32) : u32 -> match digit (get (src, 0)) with
+    | false -> line (bytes "expected digit for x")
+    | true -> (
+      let x := get (src, 0) - 48;
+      let stop := separator src 1 n;
+      match parse src 1 stop with
+        | malformed -> line (bytes "bad expression")
+        | parsed (e, next) -> match next = stop with
+          | false -> line (bytes "trailing source")
+          | true -> (
+            let code := alloc (stop - 1);
+            let end := compile e code 0;
+            let _ := print (bytes "emit ");
+            let _ := show code 0 end;
+            let _ := write 32;
+            let _ := check e x code 0 end;
+            match stop = n with
+              | true -> 0
+              | false -> (
+                let _ := print (bytes "test ");
+                check e x src (stop + 1) n
+              )
+          )
+    )
+
 let digit :=
   | (b : u32) : bool -> (b - 48) < 10
 
-let operand :=
-  | (b : u32) : bool -> match b with
-    | 120 -> true
-    | _ -> digit b
-
-let operator :=
-  | (b : u32) : bool -> match b with
-    | 43 -> true
-    | 45 -> true
-    | 42 -> true
-    | _ -> false
+let separator :=
+  | (src : bytes) (i n : u32) : u32 -> match i = n with
+    | true -> n
+    | false -> match get (src, i) with
+      | 124 -> i
+      | _ -> separator src (i + 1) n
 
 // Return the first unread position along with each subtree.
 let parse :=
@@ -46,6 +120,18 @@ let parse :=
               | parsed (right, next) -> parsed (branch (b, left, right), next)
     )
 
+let operand :=
+  | (b : u32) : bool -> match b with
+    | 120 -> true
+    | _ -> digit b
+
+let operator :=
+  | (b : u32) : bool -> match b with
+    | 43 -> true
+    | 45 -> true
+    | 42 -> true
+    | _ -> false
+
 // One byte per node. Return the next free slot.
 let compile :=
   | (e : tree) (code : bytes) (i : u32) : u32 -> match e with
@@ -60,18 +146,28 @@ let compile :=
       last + 1
     )
 
-let same :=
-  | (a b : tree) : bool -> match a with
-    | atom x -> (match b with
-      | atom y -> x = y
-      | branch _ -> false)
-    | branch (op, l, r) -> match b with
-      | atom _ -> false
-      | branch (other, u, v) -> match op = other with
-        | false -> false
-        | true -> match same l u with
-          | false -> false
-          | true -> same r v
+let check :=
+  | (e : tree) (x : u32) (code : bytes) (start end : u32) : u32 ->
+    match replay code start end [] 0 0 with
+      | rejected reason -> (
+        let _ := print (bytes "reject ");
+        line reason
+      )
+      | rebuilt (root, peak) -> match same e root with
+        | false -> line (bytes "reject different tree")
+        | true -> (
+          let mem := alloc (4 * peak);
+          let result := execute code start end x mem 0;
+          match result = evaluate e x with
+            | false -> line (bytes "machine mismatch")
+            | true -> (
+              let _ := print (bytes "ok peak=");
+              let _ := decimal peak;
+              let _ := print (bytes " value=");
+              let _ := decimal result;
+              write 10
+            )
+        )
 
 // Run bytecode symbolically, without consulting the source or the value of x.
 let replay :=
@@ -103,21 +199,18 @@ let replay :=
               )
     )
 
-let value :=
-  | (b x : u32) : u32 -> match b with
-    | 120 -> x
-    | _ -> b - 48
-
-let combine :=
-  | (op left right : u32) : u32 -> match op with
-    | 43 -> left + right
-    | 45 -> left - right
-    | _ -> left * right
-
-let evaluate :=
-  | (e : tree) (x : u32) : u32 -> match e with
-    | atom b -> value b x
-    | branch (op, l, r) -> combine op (evaluate l x) (evaluate r x)
+let same :=
+  | (a b : tree) : bool -> match a with
+    | atom x -> (match b with
+      | atom y -> x = y
+      | branch _ -> false)
+    | branch (op, l, r) -> match b with
+      | atom _ -> false
+      | branch (other, u, v) -> match op = other with
+        | false -> false
+        | true -> match same l u with
+          | false -> false
+          | true -> same r v
 
 // Only checked code reaches this machine. sp counts bytes, not words.
 let execute :=
@@ -139,22 +232,21 @@ let execute :=
           )
       )
 
-let show :=
-  | (s : bytes) (i end : u32) : u32 -> match i < end with
-    | false -> 0
-    | true -> (
-      let _ := write (get (s, i));
-      show s (i + 1) end
-    )
+let value :=
+  | (b x : u32) : u32 -> match b with
+    | 120 -> x
+    | _ -> b - 48
 
-let print :=
-  | (s : bytes) : u32 -> show s 0 (size s)
+let combine :=
+  | (op left right : u32) : u32 -> match op with
+    | 43 -> left + right
+    | 45 -> left - right
+    | _ -> left * right
 
-let line :=
-  | (s : bytes) : u32 -> (
-    let _ := print s;
-    write 10
-  )
+let evaluate :=
+  | (e : tree) (x : u32) : u32 -> match e with
+    | atom b -> value b x
+    | branch (op, l, r) -> combine op (evaluate l x) (evaluate r x)
 
 let decimal :=
   | (n : u32) : u32 -> (
@@ -163,95 +255,3 @@ let decimal :=
       | _ -> decimal (n / 10);
     write (48 + n % 10)
   )
-
-let check :=
-  | (e : tree) (x : u32) (code : bytes) (start end : u32) : u32 ->
-    match replay code start end [] 0 0 with
-      | rejected reason -> (
-        let _ := print (bytes "reject ");
-        line reason
-      )
-      | rebuilt (root, peak) -> match same e root with
-        | false -> line (bytes "reject different tree")
-        | true -> (
-          let mem := alloc (4 * peak);
-          let result := execute code start end x mem 0;
-          match result = evaluate e x with
-            | false -> line (bytes "machine mismatch")
-            | true -> (
-              let _ := print (bytes "ok peak=");
-              let _ := decimal peak;
-              let _ := print (bytes " value=");
-              let _ := decimal result;
-              write 10
-            )
-        )
-
-let separator :=
-  | (src : bytes) (i n : u32) : u32 -> match i = n with
-    | true -> n
-    | false -> match get (src, i) with
-      | 124 -> i
-      | _ -> separator src (i + 1) n
-
-let session :=
-  | (src : bytes) (n : u32) : u32 -> match digit (get (src, 0)) with
-    | false -> line (bytes "expected digit for x")
-    | true -> (
-      let x := get (src, 0) - 48;
-      let stop := separator src 1 n;
-      match parse src 1 stop with
-        | malformed -> line (bytes "bad expression")
-        | parsed (e, next) -> match next = stop with
-          | false -> line (bytes "trailing source")
-          | true -> (
-            let code := alloc (stop - 1);
-            let end := compile e code 0;
-            let _ := print (bytes "emit ");
-            let _ := show code 0 end;
-            let _ := write 32;
-            let _ := check e x code 0 end;
-            match stop = n with
-              | true -> 0
-              | false -> (
-                let _ := print (bytes "test ");
-                check e x src (stop + 1) n
-              )
-          )
-    )
-
-// Consume the entire line even on overflow. One extra count records the error.
-let collect :=
-  | (buf : bytes) (n : u32) : (u32, bool) -> (
-    let b := read 0;
-    match b with
-      | 4294967295 -> (n, true)
-      | 10 -> (n, false)
-      | 13 -> collect buf n
-      | 9 -> collect buf n
-      | 32 -> collect buf n
-      | _ when n < size buf -> (
-        let _ := put (buf, n, b);
-        collect buf (n + 1)
-      )
-      | _ -> collect buf (size buf + 1)
-  )
-
-let sessions :=
-  | (buf : bytes) (remaining : u32) : u32 -> match remaining with
-    | 0 -> 0
-    | _ -> (
-      let (n, done) := collect buf 0;
-      let _ := match n with
-        | 0 -> 0
-        | _ when size buf < n -> line (bytes "line too long")
-        | _ -> session buf n;
-      match done with
-        | true -> 0
-        | false -> match n with
-          | 0 -> sessions buf remaining
-          | _ -> sessions buf (remaining - 1)
-    )
-
-let main :=
-  | () -> sessions (alloc 63) 6
