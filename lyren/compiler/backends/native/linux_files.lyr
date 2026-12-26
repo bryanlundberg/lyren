@@ -219,16 +219,34 @@ let linux_ring :=
       linux_result b 5
   )
 
+// In LRPE a worker's addresses need more than one word. For getsockname use
+// the full address of the checked slice in rdi, as macOS does. Check both the
+// length word and the space it offers before r10 ceases to hold the trap.
+let linux_socket_name :=
+  | (b : bytes) : u32 -> match get (b, code_threads) with
+    | 0 -> 0
+    | _ -> (
+      // cmp eax, 102 / jne next / cmp ecx, 36 / jae valid
+      let kind := elf_three 131 248 102 + elf_two 117 24;
+      let fits := elf_three 131 249 36 + elf_guard 115;
+      // cmp dword [rdi + 32], 32 / jbe valid
+      let length := elf_two 131 127 + elf_two 32 32 + elf_guard 118;
+      // mov rsi, rdi / lea rdx, [rdi + 32]
+      let name := elf_three 72 137 254 + elf_three 72 141 87 + elf_one 32;
+      kind + fits + length + name
+    )
+
 // The call of a socket with three words, or with one and a part of the place.
 let linux_socket :=
   | (b : bytes) : u32 -> (
     let place := elf_require 6 + linux_literal b;
     let words := linux_access b 139 115 240 + linux_access b 139 83 244;
+    let number := linux_access b 139 67 232 + linux_socket_name b;
     // push r8, the fuel / push r10, the trap / mov r10, rdi / mov r8, rcx
     let keep   := elf_two 65 80 + elf_two 65 82;
     let option := elf_three 73 137 250 + elf_three 73 137 200;
-    // mov eax, call / shr eax, 1 / jnc call
-    let kind := linux_access b 139 67 232 + elf_two 209 232 + elf_two 115 24;
+    // shr eax, 1 / jnc call
+    let kind := elf_two 209 232 + elf_two 115 24;
     // lea r8, [rsi + rdx] / cmp rcx, r8 / add rsi, rdi
     let end  := elf_two 76 141 + elf_two 4 22;
     let fits := elf_three 76 57 193 + elf_guard 115 + elf_three 72 1 254;
@@ -237,7 +255,7 @@ let linux_socket :=
     // call: mov edi, a / syscall / pop r10 / pop r8
     let call := linux_access b 139 123 236 + elf_two 15 5;
     let back := elf_two 65 90 + elf_two 65 88;
-    let head := place + words + (keep + option + kind);
+    let head := place + words + number + (keep + option + kind);
     head + (end + fits + sent) + (call + back) + linux_result b 6
   )
 

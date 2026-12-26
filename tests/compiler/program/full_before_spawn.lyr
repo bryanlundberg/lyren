@@ -1,0 +1,33 @@
+// No caller ever comes. The scope must run out of array space before it starts
+// the worker, or it will have no record of the pipe that stops it.
+let open_port : string -> u32 -> result u32 u32 / net
+
+let take_peer : u32 -> result u32 u32 / async, net
+
+let doubled : u32 -> string -> string / alloc, diverge :=
+  | 0 text -> text
+  | n text -> doubled (n - 1) "${text}${text}"
+
+// A result of 28 words needs a block of 64 words plus its header. Two requests
+// of 16 words each still fit in the worker's copy, so it could wait forever.
+let idle : u32 -> (u128, u128, u128, u128, u128, u128, u128) / async, net :=
+  | port -> (
+    let _ := take_peer port;
+    (0, 0, 0, 0, 0, 0, 0)
+  )
+
+let main :=
+  | () -> match open_port "127.0.0.1" 0 with
+    | err e   -> e
+    | ok port -> (
+      // Leave 620 of the 8,266,348 shared bytes for the scope and its task.
+      let seed := "123456789012345678901234567890123456789012345678901234567890123";
+      let _ := doubled 17 seed;
+      let _ := doubled 13 "x";
+      log "listening";
+      with (scope 2) (
+        let guest := fork (future (idle port));
+        let _ := guest.await;
+        0
+      )
+    )
