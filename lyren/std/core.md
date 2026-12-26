@@ -92,9 +92,9 @@ What is left, in the order of what it costs:
   orders texts, and `a` is `ref string` in it. A native program has no instance for a
   `ref (box u32)`, so an order by what a box holds has to be written out. A loan of a
   record works.
-- **More loans in an option.** An `option` cannot hold a loan of a box, so `deque.first`
-  and `hash_map.get` do not serve such items. A pattern gives no `mut` loan of what an
-  `option` holds, so `deque` has `replace` and no `update`.
+- **More loans in a value.** An `option` holds a shared loan of a box, but no run has one
+  that holds a `mut` loan, nor a `result` with a loan of a box. `deque` has `replace` and
+  no `update`. A pattern such as `some (x : mut a)` could give it one now.
 - **More instances.** A program has at most 192
   [instances](../generate/limits.md) of generic functions. One that sorts by many orders
   written where they are used reaches that.

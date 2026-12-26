@@ -29,6 +29,10 @@ let first_or : u32 -> option (box u32) -> box u32 / alloc, fail oom :=
   `| (some b) _ -> b` may give that loan of the box back.
   A pattern looks through that loan, so `some (box n)` reads the box where it is, and a
   name for an owner in the box is a loan again. The same holds for `(a, box n)`.
+- **Loans inside.** `option (ref (box u32))` has the handle of the box behind its tag, and
+  an option of a loan of a product with owners a copy of its words. Neither owns
+  anything, so it copies and nothing drops it. A `mut` loan there, and a loan of an owner
+  in a result or a product, are unsupported.
 - **Vectors.** `vector.pop xs` of an element that owns something gives `some` with the
   element, which the vector has forgotten. `vector.push x xs` gives `err (x, oom)` with
   the element where the provider refuses.
