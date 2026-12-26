@@ -4,6 +4,12 @@ The parser needs two bytes. Where should that sentence live? In a comment, it de
 
 To write your first program, start with [a byte in S0](/learn/hello/) or [the full tutorial](/learn/variants/). To look something up, open [Syntax and clauses](/learn/syntax/), the [Standard library map](/learn/library/) or the [Specification index](/learn/specification/).
 
+Repair a small program in the [repair workshop](/learn/repair-byte/) or start with a working sample in [Lyren by Example](/learn/ex-letter/). Both run in your browser.
+
+Follow [std](/learn/std/) to use the library, [Coda](/learn/coda/) to see how code is optimized, or [Tono](/learn/tono/) to see how a solver finds a proof and checks it.
+
+Can a well-typed program run forever? Why expect the same result after optimization? The six chapters on [soundness](/learn/soundness/) trace these questions through the specification and the implementation.
+
 ## One condition does two jobs {#why}
 
 Suppose a function decodes the first two bytes as a number whenever the length is at least two. With one byte it returns no value. That is the decision the program has to make about incomplete input.

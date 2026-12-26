@@ -100,10 +100,13 @@ two fences per article, a marker enables the Playground symbol index.
 An annotation shows the best available signature, including explicit
 types in full-language examples. Unresolved names get no label.
 The [catalog](ui/catalog.lyr) assigns 0 through 11 to the [Worker chapters](guide/index.json)
-and 12 through 30 to the [static workshops and reference](guide/static.json).
-The Worker passes these additional routes to the asset binding. All 31 chapters
+and 12 through 58 to the [static workshops and reference](guide/static.json).
+The Worker passes these additional routes to the asset binding. All 59 chapters
 share [titles](ui/titles.lyr), search, navigation and the two locale routes.
-The chapter byte reserves bit 5 for Japanese. Keep both editions in the same order.
+For chapters 0–30, bit 5 selects Japanese. Commands 64 and 65 search the catalog.
+Chapters 31–58 use byte pairs starting at 128, English first. The build combines
+the two catalogs for the Playground. Entries tagged tutorial have matching
+source and input files in both language editions.
 When adding a topic, update the chapter search terms and [frame tests](tests/frames.lyr).
 
 ## Implementation
