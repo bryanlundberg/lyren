@@ -2,7 +2,8 @@
 
 [Suites of Coda](../README.md) · [The tool](../../../../coda/component/README.md)
 
-Suite 83 runs [replay.lyr](replay.lyr). It makes components of a world and a module and
+Suite 83 runs [replay.lyr](replay.lyr) with [made.lyr](made.lyr), which
+[suite 84](../api/README.md) has as well. It makes components of a world and a module and
 reads their bytes itself, so it needs no program from outside. Each table has one case in
 a line, which starts with `NAME | WORLD | MODULE | EDIT`:
 
@@ -26,6 +27,10 @@ functions that call each other and that nobody calls, imports of a host and of L
 start data, a reference and an atomic form. Each world takes a part of it. The modules
 `shown_sums`, `shown_peek`, `shown_chosen` and `shown_step` were reduced by hand to what
 this part needs, so they are evidence from outside of the tool.
+
+[texts.json](../graph/modules/texts.json) has functions with strings and what the host calls
+around them. `texts_echo`, `texts_title` and `texts_count` were reduced by hand in the same
+way.
 
 A line in kept.txt fails if something stays that nobody reaches. If something goes that a
 program needs, calls.txt and the runs below notice it. The lines of wrong.txt plant one

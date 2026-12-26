@@ -10,8 +10,16 @@
 //     export wasi:cli/run@0.2.N;
 //   }
 //
-// A type is a number, a truth value or a character. Each other thing of WIT is refused, so
-// no world means less than it says.
+// A type is a number, a truth value, a character or, for an export, a text. Each other
+// thing of WIT is refused, so no world means less than it says.
+//
+// In front of all that can stand what the source of the module offers. It has the types
+// that the source has, and the module only words, so a world that takes a u8 for an i32 is
+// refused.
+//
+//   world source {
+//     export NAME: func(NAME: TYPE, ...) -> TYPE;
+//   }
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -22,23 +30,26 @@ let env.package.graph.names
 
 let env.package.component.room
 
-// Whether the program gets a function or gives it.
+// Whether the program gets a function, gives it or could give it.
 let {pub} side := (
   | imported
   | exported
+  | offered
 )
 
 let number_of :=
   | (from : side) : u32 -> match from with
     | imported -> 0
     | exported -> 1
+    | offered  -> 2
 
 let {pub} count :=
   | (b : bytes) (from : side) : u32 -> cells.load4 b (room.counts + 4 * number_of from)
 
 // A row has the place of the name in four bytes, the number of inputs, the type of the
-// result or 0, and whether the component needs it. A type for each input stands behind
-// the first half. The names of the inputs follow that of the function in the texts.
+// result or 0, whether the component needs it, whether the module has something to do
+// after a call, and how many inputs are texts. A type for each input stands behind the
+// first half. The names of the inputs follow that of the function.
 let {pub} entry :=
   | (from : side) (k : u32) : u32 ->
     room.rows + room.row_size * (room.most * number_of from + k)
@@ -50,6 +61,8 @@ let {pub} inputs :=
   | (b : bytes) (row : u32) : u32 -> get (b, row + 4)
 
 // Types have the bytes of the binary format of components.
+let {pub} text_type := 115
+
 let {pub} result :=
   | (b : bytes) (row : u32) : u32 -> get (b, row + 5)
 
@@ -59,9 +72,35 @@ let {pub} is_needed :=
 let {pub} need :=
   | (b : bytes) (row : u32) : u32 -> put (b, row + 6, 1)
 
+let {pub} has_end :=
+  | (b : bytes) (row : u32) : bool -> get (b, row + 7) = 1
+
+let {pub} note_end :=
+  | (b : bytes) (row : u32) : u32 -> put (b, row + 7, 1)
+
+let {pub} texts :=
+  | (b : bytes) (row : u32) : u32 -> get (b, row + 8)
+
+let {pub} has_text :=
+  | (b : bytes) (row : u32) : bool -> match texts b row with
+    | 0 -> result b row = text_type
+    | _ -> true
+
+// A text is an address and a length for the module.
+let {pub} words :=
+  | (b : bytes) (row : u32) : u32 -> inputs b row + texts b row
+
+// Whether a text crosses the border, and whether one comes in. See live.lyr.
+let {pub} passes_texts :=
+  | (b : bytes) : bool -> get (b, room.uses + 2) = 1
+
+let {pub} takes_texts :=
+  | (b : bytes) : bool -> get (b, room.uses + 3) = 1
+
 let {pub} input_type :=
   | (b : bytes) (row k : u32) : u32 -> get (b, row + 16 + k)
 
+// So many words of inputs go to a function. More would go through its memory.
 let most_inputs := 16
 
 // The text behind the one at a place.
@@ -86,10 +125,16 @@ let flag :=
 let {pub} has :=
   | (b : bytes) (which : interface) : bool -> get (b, flag which) = 1
 
+let {pub} has_source :=
+  | (b : bytes) : bool -> get (b, room.streams + 3) = 1
+
 let {pub} parse :=
   | (b : bytes) : u32 -> (
     let _ := cells.store4 b room.texts_end room.texts;
     let _ := look b 0;
+    let _ := match peek b with
+      | 119 -> source b
+      | _   -> 0;
     let _ := keyword b "package";
     let _ := word b;
     let _ := take b 58;
@@ -102,6 +147,29 @@ let {pub} parse :=
     let _ := take b 123;
     items b
   )
+
+let source :=
+  | (b : bytes) : u32 -> (
+    let _ := put (b, room.streams + 3, 1);
+    let _ := keyword b "world";
+    let _ := keyword b "source";
+    let _ := take b 123;
+    offers b
+  )
+
+let offers :=
+  | (b : bytes) : u32 -> match peek b with
+    | 125 -> step b
+    | _   -> (
+      let _     := keyword b "export";
+      let _     := peek b;
+      let start := cells.load4 b places.position;
+      let first := word b;
+      let _     := take b 58;
+      let _     := keyword b "func";
+      let _     := function b offered first start;
+      offers b
+    )
 
 // The first byte that is not read yet stands where text.lyr has it, so an answer about
 // the module counts from the start of the world as well.
@@ -339,6 +407,7 @@ let interface_of :=
       | exported -> match names.spells b at "run" 0 with
         | true  -> flag run
         | false -> refuse_at 5 start
+      | offered -> refuse_at 5 start
   )
 
 // All interfaces have one version, 0.2 with a last number. The first of them states it.
@@ -390,21 +459,43 @@ let function :=
     let _  := match k with
       | _ when k = room.most -> refuse_at 6 start
       | _                    -> must_be_new b from own 0 k start;
+    let _ := must_be_free b from own start;
     let _ := cells.store4 b to own;
     let _ := take b 40;
     let _ := match peek b with
       | 41 -> step b
-      | _  -> after b own |> input_list b to 0;
+      | _  -> after b own |> input_list b from to 0;
     let _ := match peek b with
       | 45 -> (
         let _ := step b;
         let _ := exact b 62;
-        put (b, to + 5, value_type b)
+        put (b, to + 5, value_type b from)
       )
       | _  -> 0;
     let _ := take b 59;
     cells.store4 b (room.counts + 4 * number_of from) (k + 1)
   )
+
+// The row of the function with a name, or 0. No row stands there.
+let {pub} find :=
+  | (b : bytes) (from : side) (it k : u32) : u32 -> match k with
+    | _ when k = count b from -> 0
+    | _ when entry from k |> name b |> cells.is_same b it -> entry from k
+    | _ -> find b from it (k + 1)
+
+let {pub} has_same_types :=
+  | (b : bytes) (row other : u32) : bool -> match inputs b row with
+    | _ when inputs b row = inputs b other -> match result b row with
+      | _ when result b row = result b other -> has_same_inputs b row other 0
+      | _                                    -> false
+    | _                                    -> false
+
+let has_same_inputs :=
+  | (b : bytes) (row other k : u32) : bool -> match k with
+    | _ when k = inputs b row -> true
+    | _ when input_type b row k = input_type b other k ->
+      has_same_inputs b row other (k + 1)
+    | _                                                -> false
 
 let must_be_new :=
   | (b : bytes) (from : side) (it k stop start : u32) : u32 -> match k with
@@ -412,24 +503,43 @@ let must_be_new :=
     | _ when entry from k |> name b |> cells.is_same b it -> refuse_at 4 start
     | _ -> must_be_new b from it (k + 1) stop start
 
+// The names with `cabi-` in front are for the functions that the host calls around an
+// export, see live.lyr. The number has the four letters.
+let must_be_free :=
+  | (b : bytes) (from : side) (it start : u32) : u32 -> match from with
+    | imported -> 0
+    | offered  -> 0
+    | exported -> match cells.load4 b it = 1768055139 with
+      | false -> 0
+      | true  -> match get (b, it + 4) with
+        | 45 -> refuse_at 4 start
+        | _  -> 0
+
 // The names of the inputs start at `labels`.
 let input_list :=
-  | (b : bytes) (to n labels : u32) : u32 -> (
+  | (b : bytes) (from : side) (to n labels : u32) : u32 -> (
     let _     := peek b;
     let start := cells.load4 b places.position;
     let label := word b;
     let _     := match n with
-      | _ when n = most_inputs -> refuse_at 6 start
-      | _                      -> must_differ b labels label start;
-    let _ := take b 58;
-    let _ := put (b, to + 16 + n, value_type b);
-    let _ := put (b, to + 4, n + 1);
+      | _ when words b to = most_inputs -> refuse_at 6 start
+      | _ -> must_differ b labels label start;
+    let _    := take b 58;
+    let type := value_type b from;
+    let _    := put (b, to + 16 + n, type);
+    let _    := put (b, to + 4, n + 1);
+    let _    := match type = text_type with
+      | true  -> put (b, to + 8, texts b to + 1)
+      | false -> 0;
+    let _ := match most_inputs < words b to with
+      | true  -> refuse_at 6 start
+      | false -> 0;
     match peek b with
       | 44 -> (
         let _ := step b;
         match peek b with
           | 41 -> step b
-          | _  -> input_list b to (n + 1) labels
+          | _  -> input_list b from to (n + 1) labels
       )
       | _  -> take b 41
   )
@@ -440,9 +550,10 @@ let must_differ :=
     | _ when cells.is_same b at label -> refuse_at 4 start
     | _                               -> must_differ b (after b at) label start
 
-// A type by the number that its letters make. The longest one has four.
+// A type by the number that its letters make. The longest one has four, except a text. An
+// import has none, since the module would have to lend its memory first.
 let value_type :=
-  | (b : bytes) : u32 -> (
+  | (b : bytes) (from : side) : u32 -> (
     let _     := peek b;
     let start := cells.load4 b places.position;
     let at    := word b;
@@ -460,7 +571,12 @@ let value_type :=
       | 6697778    -> 118 // f32
       | 6698548    -> 117 // f64
       | 1667785074 -> 116 // char
-      | _          -> refuse_at 3 start
+      | _ -> match names.spells b at "string" 0 with
+        | false -> refuse_at 3 start
+        | true  -> match from with
+          | imported -> refuse_at 3 start
+          | exported -> text_type
+          | offered  -> text_type
   )
 
 let packed :=
@@ -470,7 +586,8 @@ let packed :=
     | _                     -> packed b (at + 1) (256 * sum + get (b, at))
 
 // What the function of a module has for a type, as code.lyr numbers it: 0 for an i32, 1
-// for an i64, 2 for an f32 and 3 for an f64.
+// for an i64, 2 for an f32 and 3 for an f64. A text starts with its address, which is all
+// that a result has.
 let {pub} flat :=
   | (type : u32) : u32 -> match type with
     | 120 -> 1

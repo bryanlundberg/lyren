@@ -39,15 +39,49 @@ world sums {
 | `import wasi:cli/stdin@0.2.N`, `import wasi:cli/stdout@0.2.N` | What `read` and `write` use |
 | `export wasi:cli/run@0.2.N` | `main : () -> ()` of the module. It says that all went well unless it traps |
 
-A type is `bool`, `char`, `f32`, `f64` or an integer from `s8` to `u64`. The module has the
-type that the [Canonical ABI][abi] gives it: an `i64`, `f32`, `f64`, or an `i32` for each
-other one. A result is taken modulo the width of its type, and one that is no character
-traps. A function has up to 16
-inputs and one result. A world has up to 512 imported and 512 exported functions, and its
+A type is `bool`, `char`, `string`, `f32`, `f64` or an integer from `s8` to `u64`. The module
+has the type that the [Canonical ABI][abi] gives it: an `i64`, `f32`, `f64`, two words for a
+[string](#strings), or an `i32` for each other one. A result is taken modulo the width of its
+type, and one that is no character traps. The inputs of a function take up to 16 words, and
+it has one result at most. A world has up to 512 imported and 512 exported functions, and its
 names take up to 64 KiB.
 
-Everything else of WIT is refused, so no world says more than its component does: strings,
-lists, records, resources, `use`, interfaces of your own and comments that start with `/*`.
+Everything else of WIT is refused, so no world says more than its component does: lists,
+records, resources, `use`, interfaces of your own and comments that start with `/*`.
+
+## Strings
+
+An exported function takes and gives strings. An imported one cannot yet. A string is the
+address of its bytes in the memory of the module and their number, in UTF-8.
+
+- For each input the host asks for room with the export `cabi_realloc` of the module and
+  writes the bytes there. Its type is `(i32, i32, i32, i32) -> i32`. The module has to have
+  it if an input of the world is a string.
+- A function gives the address of two words, which are the address and the length of its
+  result. The host checks that the bytes are UTF-8.
+- After that the host calls the export `cabi_post_NAME` with what `NAME` gave, if the module
+  has one. That can give back the room of the whole call.
+
+These exports are for the host alone and stay only while the world needs them, so it can
+export no function whose name starts with `cabi-`.
+
+## The world of the source
+
+Another world can stand in front of all, with `source` as its package and nothing but
+exports in it:
+
+```wit
+world source {
+  export add: func(a: u32, b: u32) -> u32;
+}
+```
+
+It says which types the functions of the module have in the source. An `i32` alone could be
+a `u32`, an `s32` or a `bool`. The world behind it exports only such functions, with the same
+types. Its names of the inputs may be others.
+[`next_coda`](../../lyren/coda/README.md#world-mode) writes this world for
+[`lyr build --world`](../../lyren/build/next.md#components). If the two do not fit, the tool
+says so before it reads a module.
 
 ## What stays
 
@@ -57,6 +91,8 @@ import before the start. In a component these are the rules of [live.lyr](live.l
 | Part | Stays if |
 | --- | --- |
 | A function | An export of the world reaches it by a call or a reference |
+| `cabi_realloc` | A function of the world has a string as an input |
+| `cabi_post_NAME` | The world exports `NAME`, and a function that stays uses the memory |
 | An import | A function that stays calls it. The world may offer more |
 | The memory and all [start data](../graph/data.md) | A function that stays loads, stores, copies or fills, also by an atomic form |
 | The table and the signatures of [references](../graph/references.md) | A function that stays makes or calls one |
@@ -102,7 +138,7 @@ text is there to read, and [glue.lyr](glue.lyr) has the bytes. The
 The host keeps an instance between two calls. Each call starts with all of the `room`, and
 no host goes on after a trap. The memory keeps its bytes, and the budget of `spend` is one for
 all calls. `lyr build` lifts its programs without `spend`, since a host has a limit of its
-own. `next_coda` never gives memory back, so an instance of its module ends at some point.
+own. `next_coda` gives all memory of a call back in the `cabi_post_NAME` of its worlds.
 
 ## Refusals
 
@@ -114,12 +150,13 @@ world.
 | `W1@N` | Another word or sign belongs there |
 | `W2@N` | A name is no list of words with `-` between them, each with a small letter in front, or has more than 96 letters |
 | `W3@N` | The type is none of those above |
-| `W4@N` | The name or the interface is there already |
+| `W4@N` | The name or the interface is there already, or an export starts with `cabi-` |
 | `W5@N` | The package has no version, or the interface or its version is unknown. All interfaces have the same version |
 | `W6@N` | There are too many functions, inputs or letters |
-| `W7@NAME` | The module does not export the function |
-| `W8@NAME` | The function has other types than in the world, or an import takes a range or a hidden length |
+| `W7@NAME` | The module or the world of the source does not export the function |
+| `W8@NAME` | The function has other types there than in the world, or an import takes a range or a hidden length |
 | `W9@NAME` | The module imports the function, and the world does not. `read` and `write` stand for the streams |
+| `W10@NAME` | The function has a string, and the module has no memory |
 | `P...`, `G...` | The [module](../graph/README.md) is wrong. N counts from the start of the world here too |
 | `unsupported ...` | As for [`compile`](../graph/README.md#compile-a-module), for what stays |
 

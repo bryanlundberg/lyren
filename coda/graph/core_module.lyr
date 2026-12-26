@@ -46,10 +46,11 @@ let {pub} extent  := bounds + 4 * (section_count + 3)
 let section_count := 8
 
 // What the outside sees of a module. A component sees only the exports of the text, and
-// everybody else gets the memory and the reason of a trap as well.
+// one that passes texts the memory as well. Everybody else also gets the reason of a trap.
 let {pub} audience := (
   | host
   | component
+  | component_with_texts
 )
 
 // Lay out a module that was checked and whose actions wasm.scan has found.
@@ -253,19 +254,29 @@ let export_section :=
     let shown   := cells.load b places.export_count;
     let has_mem := match cells.load4 b places.memory with
       | 0 -> 0
-      | _ -> (1 - has_memory_export b 0 shown) * for_host seen_by;
-    let has_spend := wasm.has_spend b * for_host seen_by;
+      | _ -> match seen_by with
+        | host                 -> 1 - has_memory_export b 0 shown
+        | component            -> 0
+        | component_with_texts -> 1;
+    let has_spend := match seen_by with
+      | host                 -> wasm.has_spend b
+      | component            -> 0
+      | component_with_texts -> 0;
     let entries   := shown + has_mem + has_spend;
     binary.number b entries (wasm.checked to)
       |> export_names b added 0 shown
-      |> maybe_export b has_mem   "memory"           2 0
-      |> maybe_export b has_spend "__coda_trap_code" 3 (wasm.has_room b + 1)
+      |> maybe_export b has_mem   (memory_name seen_by) 2 0
+      |> maybe_export b has_spend "__coda_trap_code"    3 (wasm.has_room b + 1)
   )
 
-let for_host :=
-  | (seen_by : audience) : u32 -> match seen_by with
-    | host      -> 1
-    | component -> 0
+// No function of a component has a capital letter, so this one is free there.
+let {pub} component_memory := "Memory"
+
+let memory_name :=
+  | (seen_by : audience) : bytes -> match seen_by with
+    | host                 -> "memory"
+    | component            -> component_memory
+    | component_with_texts -> component_memory
 
 let maybe_export :=
   | (b : bytes) (present : u32) (name : bytes) (kind index to : u32) : u32 ->

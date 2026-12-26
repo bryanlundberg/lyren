@@ -46,7 +46,8 @@ let {pub} write_all :=
     let code     := module b;
     let host     := lower b taken asked;
     let instance := instantiate b reads writes reader writer taken host code runs start;
-    let core     := name_functions b given runs instance;
+    let ends     := count_ends b 0 given 0;
+    let core     := name_functions b given runs ends instance;
     let first    := lift b given runs core (types + taken);
     give b given runs first
   )
@@ -254,19 +255,45 @@ let start_with :=
         |> binary.byte   b 1
         |> argument b 1 "p" instance
 
-// Name the functions that the component gives. Return the number of the first.
+// How many functions of the world have one for the end of a call.
+let count_ends :=
+  | (b : bytes) (k count sum : u32) : u32 -> match k with
+    | _ when k = count -> sum
+    | _ when world.entry world.exported k |> world.has_end b ->
+      count_ends b (k + 1) count (sum + 1)
+    | _ -> count_ends b (k + 1) count sum
+
+let bit :=
+  | (given : bool) : u32 -> match given with
+    | true  -> 1
+    | false -> 0
+
+// Name what the component needs of the module: the functions that it gives, `run`, the
+// one that makes room for a text, those for the end of a call and the memory. Return the
+// number of the first function.
 let name_functions :=
-  | (b : bytes) (given runs instance : u32) : u32 -> match given + runs with
+  | (b : bytes) (given runs ends instance : u32) : u32 -> match given + runs with
     | 0 -> 0
     | _ -> (
-      let _ := binary.number b (given + runs) part.open
-        |> name_from  b 0 given instance
-        |> named_run  b runs (instance + 1)
+      let texts := world.passes_texts b |> bit;
+      let into  := world.takes_texts  b |> bit;
+      let count := given + runs + into + ends;
+      // The exports of the module have the order of the world, see live.lyr.
+      let last := cells.load b places.export_count;
+      let _    := binary.number b (count + texts) part.open
+        |> name_from   b 0 given instance
+        |> named_run   b runs (instance + 1)
+        |> name_from   b (last - into - ends) last instance
+        |> name_memory b texts instance
         |> part.close b part.alias;
-      part.fresh b part.a_core_function (given + runs)
+      part.fresh b part.a_core_function count
     )
 
-// The exports of the module have the order of the world, see live.lyr.
+let name_memory :=
+  | (b : bytes) (present instance at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ -> wasi.core_export b 2 instance core_module.component_memory at
+
 let name_from :=
   | (b : bytes) (k count instance at : u32) : u32 -> match k with
     | _ when k = count -> at
@@ -286,20 +313,42 @@ let lift :=
   | (b : bytes) (given runs core types : u32) : u32 -> match given + runs with
     | 0 -> 0
     | _ -> (
-      let _ := binary.number b (given + runs) part.open
-        |> lift_from  b 0 given core types
-        |> lifted     b runs (core + given) (types + given + 1)
+      let realloc := core + given + runs;
+      let ends    := realloc + bit (world.takes_texts b);
+      let _       := binary.number b (given + runs) part.open
+        |> lift_from  b 0 given core types realloc ends
+        |> lift_run   b runs (core + given) (types + given + 1)
         |> part.close b part.canon;
       part.fresh b part.a_function (given + runs)
     )
 
+// The next function for the end of a call has the number `ends`.
 let lift_from :=
-  | (b : bytes) (k count core types at : u32) : u32 -> match k with
+  | (b : bytes) (k count core types realloc ends at : u32) : u32 -> match k with
     | _ when k = count -> at
-    | _ ->
-      lifted b 1 (core + k) (types + k) at |> lift_from b (k + 1) count core types
+    | _ -> (
+      let row   := world.entry world.exported k;
+      let texts := world.has_text b row |> bit;
+      let into  := match world.texts b row with
+        | 0 -> 0
+        | _ -> 1;
+      let end := world.has_end b row |> bit;
+      part.text b "\x00\x00" at
+        |> binary.number b (core + k)
+        |> binary.byte   b (texts + into + end)
+        |> option b texts 3 (part.made b part.a_core_memory)
+        |> option b into  4 realloc
+        |> option b end   5 ends
+        |> binary.number b (types + k)
+        |> lift_from b (k + 1) count core types realloc (ends + end)
+    )
 
-let lifted :=
+let option :=
+  | (b : bytes) (present which n at : u32) : u32 -> match present with
+    | 0 -> at
+    | _ -> binary.byte b which at |> binary.number b n
+
+let lift_run :=
   | (b : bytes) (present core type at : u32) : u32 -> match present with
     | 0 -> at
     | _ ->

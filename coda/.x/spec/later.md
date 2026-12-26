@@ -225,9 +225,11 @@ silent use of Preview 1. These decisions add to them.
 | Refused | 64-bit memory, asynchronous functions, a world without a version, `state`, `own` and references as values of an interface |
 
 The [compiler of main](../../component/README.md) covers a first part: worlds with a version,
-numbers, truth values and characters, and the standard streams of WASI 0.2. It drops what
-the world does not reach. Records, sums, lists, text and handles are open, and so is the
-place where a build names the world and its digest.
+numbers, truth values and characters, text in exported functions, and the standard streams
+of WASI 0.2. It drops what the world does not reach.
+[`lyr build --world`](../../../lyren/build/next.md#components) makes such a component of a
+source. Records, sums, lists, handles and text in imported functions are open, and so is
+the digest of the world.
 
 The limits were 64 levels of types, 16,777,216 bytes in one string or list, and 65,536
 handles. Settle first: the [Core profile](wasm.md) with memory works, and a host for the

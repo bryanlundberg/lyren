@@ -5,6 +5,12 @@
 //
 // A module as such keeps each import, since a run finds all of them before it starts. In
 // a component an import is a demand on the host, so one that nobody calls is left out.
+//
+// Some exports of the module are for the host alone, with names that other tools for
+// components know. `cabi_realloc` makes room for a text that comes in, and
+// `cabi_post_NAME` gives back what a call of NAME took. The first is a root if an export
+// has a text as an input, and the second if what the exports reach uses the memory, since
+// it has nothing to give back otherwise.
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -33,8 +39,34 @@ let env.package.component.room
 
 let env.package.component.world
 
+let env.package.component.part
+
 // No name has this number.
 let none := places.name_room
+
+// The source has to have each function that the world exports, with the same types, if it
+// has a world at all. This looks at the worlds alone, so no module has to follow a world
+// that is refused here.
+let {pub} must_be_offered :=
+  | (b : bytes) : u32 -> match world.has_source b with
+    | false -> 0
+    | true  -> offered_from b 0 (world.count b world.exported)
+
+let offered_from :=
+  | (b : bytes) (k count : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let row  := world.entry world.exported k;
+      let name := world.name b row;
+      let own  := world.find b world.offered name 0;
+      let same := match own with
+        | 0 -> world.refuse_name b 7 name = 0
+        | _ -> world.has_same_types b row own;
+      let _ := match same with
+        | true  -> 0
+        | false -> world.refuse_name b 8 name;
+      offered_from b (k + 1) count
+    )
 
 let {pub} keep :=
   | (b : bytes) : u32 -> (
@@ -45,10 +77,16 @@ let {pub} keep :=
     let _     := match main with
       | _ when main = none -> cells.store b places.export_count shown
       | _                  -> add b main 0 shown;
-    let _    := uncalled.choose b;
+    let _    := pass_texts b 0 (world.count b world.exported);
+    let _    := reach b;
+    let ends := match get (b, room.uses) with
+      | 0 -> 0
+      | _ -> find_ends b 0 (world.count b world.exported) 0;
+    let _ := match ends with
+      | 0 -> 0
+      | _ -> reach b;
     let from := imports.stop b;
     let stop := cells.load4 b places.code_end;
-    let _    := look b from stop;
     let _    := pack_imports b imports.first from imports.first 0
       |> pack_functions b from stop;
     let _ := match get (b, room.uses) with
@@ -59,6 +97,129 @@ let {pub} keep :=
       | _ -> 0;
     host_type.must_be_wasm b
   )
+
+// Find what the exports reach and what that asks for.
+let reach :=
+  | (b : bytes) : u32 -> (
+    let _ := uncalled.choose b;
+    cells.load4 b places.code_end |> look b (imports.stop b)
+  )
+
+// The host reads each text in the memory, and asks for room for those that come in.
+let pass_texts :=
+  | (b : bytes) (k count : u32) : u32 -> match k with
+    | _ when k = count -> match get (b, room.uses + 3) with
+      | 0 -> 0
+      | _ -> keep_realloc b
+    | _ -> (
+      let row := world.entry world.exported k;
+      let _   := match world.texts b row with
+        | 0 -> 0
+        | _ -> put (b, room.uses + 3, 1);
+      let _ := match world.has_text b row with
+        | true  -> pass_text b row
+        | false -> 0;
+      pass_texts b (k + 1) count
+    )
+
+let pass_text :=
+  | (b : bytes) (row : u32) : u32 -> (
+    let _ := match cells.load4 b places.memory with
+      | 0 -> world.name b row |> world.refuse_name b 10
+      | _ -> put (b, room.uses, 1);
+    put (b, room.uses + 2, 1)
+  )
+
+let keep_realloc :=
+  | (b : bytes) : u32 -> (
+    let _ := part.text b "cabi_realloc\x00" room.buffer;
+    let n := spell b room.buffer 0 0;
+    let _ := match names.is_exported b n with
+      | true  -> 0
+      | false -> world.refuse_name b 7 room.buffer;
+    match has_realloc_types b (names.code b n) with
+      | true  -> export b n
+      | false -> world.refuse_name b 8 room.buffer
+  )
+
+// A place, its size, an alignment and the new size come in, and the new place goes out.
+let has_realloc_types :=
+  | (b : bytes) (at : u32) : bool -> (
+    let inputs  := code.inputs  b at;
+    let results := code.results b at;
+    match cells.load b inputs = 4 with
+      | false -> false
+      | true  -> match cells.load b results = 1 with
+        | false -> false
+        | true  -> all_i32 b (inputs + 2) 4 + cells.load b (results + 2) = 0
+  )
+
+let all_i32 :=
+  | (b : bytes) (at left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> cells.load b at + all_i32 b (at + 2) (left - 1)
+
+// One more root behind the exports of the world.
+let export :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let k := cells.load b places.export_count;
+    let _ := cells.store b (places.exports + 2 * k) n;
+    cells.store b places.export_count (k + 1)
+  )
+
+// Return how many exports of the world have a function for the end of a call. No name of
+// a module is long enough to have one for a very long name.
+let find_ends :=
+  | (b : bytes) (k count sum : u32) : u32 -> match k with
+    | _ when k = count -> sum
+    | _ -> (
+      let row  := world.entry world.exported k;
+      let from := world.name  b row;
+      let stop := world.after b from;
+      match longest_with_end < stop - from with
+        | true  -> find_ends b (k + 1) count sum
+        | false -> (
+          let _ := part.text b "cabi_post_" room.buffer |> cells.copy b from stop;
+          find_end b row (names.exported b k) |> find_ends_on b (k + 1) count sum
+        )
+    )
+
+let find_ends_on :=
+  | (b : bytes) (k count sum more : u32) : u32 -> find_ends b k count (sum + more)
+
+// With the NUL behind it.
+let longest_with_end := 87
+
+let find_end :=
+  | (b : bytes) (row called : u32) : u32 -> (
+    let n := spell b room.buffer 0 0;
+    match names.is_exported b n with
+      | false -> 0
+      | true  -> (
+        let at := names.code b n;
+        let _  := match takes_results b (names.code b called) at with
+          | true  -> world.note_end b row
+          | false -> world.refuse_name b 8 room.buffer;
+        let _ := export b n;
+        1
+      )
+  )
+
+// Whether a function has the results of another one as its inputs and gives nothing.
+let takes_results :=
+  | (b : bytes) (called at : u32) : bool -> (
+    let given := code.results b called;
+    match cells.load b (code.results b at) with
+      | 0 -> is_same_list b given (code.inputs b at) (cells.load b given + 1)
+      | _ -> false
+  )
+
+let is_same_list :=
+  | (b : bytes) (one other left : u32) : bool -> match left with
+    | 0 -> true
+    | _ when cells.load b one = cells.load b other ->
+      is_same_list b (one + 2) (other + 2) (left - 1)
+    | _ -> false
 
 let main_of :=
   | (b : bytes) (k count : u32) : u32 -> match k with
@@ -124,9 +285,9 @@ let has_types :=
     let inputs  := code.inputs  b at;
     let results := code.results b at;
     match cells.load b inputs with
-      | _ when cells.load b inputs = world.inputs b row -> (
+      | _ when cells.load b inputs = world.words b row -> (
         match has_result b (world.result b row) results with
-          | true  -> has_inputs b row (inputs + 2) 0
+          | true  -> has_inputs b row 0 (inputs + 2)
           | false -> false
       )
       | _                                               -> false
@@ -139,11 +300,22 @@ let has_result :=
     | _               -> false
 
 let has_inputs :=
-  | (b : bytes) (row at k : u32) : bool -> match k with
+  | (b : bytes) (row k at : u32) : bool -> match k with
     | _ when k = world.inputs b row -> true
-    | _ when cells.load b (at + 2 * k) = world.flat (world.input_type b row k) ->
-      has_inputs b row at (k + 1)
-    | _                                                                        -> false
+    | _ -> (
+      let type := world.input_type b row k;
+      match cells.load b at = world.flat type with
+        | false -> false
+        | true  -> match text_more type * cells.load b (at + 2) with
+          | 0 -> has_inputs b row (k + 1) (at + 2 + 2 * text_more type)
+          | _ -> false
+    )
+
+// How many words follow the first one of a type. The length of a text is an i32.
+let text_more :=
+  | (type : u32) : u32 -> match type = world.text_type with
+    | true  -> 1
+    | false -> 0
 
 // Note what the functions that stay ask for. An import that one of them calls gets the
 // mark 1.
