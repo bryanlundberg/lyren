@@ -234,7 +234,7 @@ A function on a type of numbers belongs into the module of that type, as
 | `encoding.json` | Go `encoding/json`, `encoding/json/jsontext`, `encoding/json/v2` | Next dialect: [values that a text and a program share](next/json.md). Library: [values and strings of a text](encoding/README.md#json) | `views`, `storage`. Typed values also need `comptime`. | alloc | large |
 | `encoding.csv` | Go `encoding/csv` | Next dialect: [cells one after another and whole tables](next/csv.md). Library: [tables of RFC 4180](encoding/README.md#tables) | `views`, `text.scan` module | none | small |
 | `encoding.xml` | Go `encoding/xml` | Library: [documents as trees](encoding/README.md#xml), without declarations of their own | `views`, `storage` | alloc | large |
-| `encoding.html` | Go `html` | Library: [entities](encoding/README.md#texts-inside-of-other-texts), written only, and [escaped static pages](doc/README.md) | `storage` | none | small |
+| `encoding.html` | Go `html` | Next dialect: [entities](next/encoding.md#texts-inside-of-html), written only. Library: [the same](encoding/README.md#texts-inside-of-other-texts), and [escaped static pages](doc/README.md) | `storage` | none | small |
 | `encoding.html.template` | Go `html/template` | None | `text.template` module | caller's | large |
 | `encoding.mime` | Go `mime`, `mime/multipart`, `mime/quotedprintable`, `net/mail` | Library: [fields, media types, quoted-printable and parts](encoding/mime/README.md), without addresses and encoded words | `views`, `net.line` module | none | medium |
 | `encoding.pem` | Go `encoding/pem` | Next dialect: [blocks of RFC 7468](next/encoding.md#blocks-with-a-label), without the headers of RFC 1421 | `encoding.base64` module | none | small |

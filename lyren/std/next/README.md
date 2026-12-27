@@ -44,7 +44,7 @@ the module header that gives its import path.
 | [stats.lyr](stats.lyr) | `env.std.stats`, see [statistics](stats.md) |
 | [hash.lyr](hash.lyr) | `env.std.hash`, see [hashes](hash.md) |
 | [checksum/crc32.lyr](checksum/crc32.lyr) and [checksum/adler32.lyr](checksum/adler32.lyr) | `env.std.checksum.crc32` and `env.std.checksum.adler32`, see [checksums](checksum.md) |
-| [encoding/hex.lyr](encoding/hex.lyr) and [encoding/base64.lyr](encoding/base64.lyr) | `env.std.encoding.hex`, see [hexadecimal digits](encoding.md#hexadecimal-digits), and `env.std.encoding.base64`, see [Base64](encoding.md#base64) |
+| [encoding/hex.lyr](encoding/hex.lyr), [encoding/base64.lyr](encoding/base64.lyr) and [encoding/html.lyr](encoding/html.lyr) | `env.std.encoding.hex`, see [hexadecimal digits](encoding.md#hexadecimal-digits), `env.std.encoding.base64`, see [Base64](encoding.md#base64), and `env.std.encoding.html`, see [texts inside of HTML](encoding.md#texts-inside-of-html) |
 | [encoding/csv.lyr](encoding/csv.lyr) and [encoding/pem.lyr](encoding/pem.lyr) | `env.std.encoding.csv`, see [tables as texts](csv.md), and `env.std.encoding.pem`, see [blocks with a label](encoding.md#blocks-with-a-label) |
 | [encoding/json.lyr](encoding/json.lyr) and [json/names.lyr](encoding/json/names.lyr) | `env.std.encoding.json`, see [JSON](json.md), and `env.std.encoding.json.names` below it |
 | [encoding/binary.lyr](encoding/binary.lyr) | `env.std.encoding.binary`, see [numbers in bytes](encoding.md#numbers-in-bytes) |

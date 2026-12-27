@@ -267,3 +267,50 @@ The [cases](../../../tests/next/encoding/pem/cases.lyr) use signs that Python's 
 gives. The [transcript](../../../tests/next/encoding/pem/transcript.txt) runs them with
 the evaluator and as a native program, and ends with the error for bytes in the place
 of a text.
+
+## Texts inside of HTML
+
+`env.std.encoding.html` writes a text so that a page shows it and reads none of it as
+markup.
+
+```text
+$ cat page.lyr
+let env.std.encoding.html
+
+let main :=
+  | () -> (
+    log (html.encode       "1 < 2 && \"x\" > y");
+    log (html.encode_value "1 < 2 && \"x\" > y");
+    log (html.entity       60);
+    log (html.entity       39)
+  )
+$ lyr exec page.lyr
+1 &lt; 2 &amp;&amp; \"x\" &gt; y
+1 &lt; 2 &amp;&amp; &quot;x&quot; &gt; y
+&lt;
+&#39;
+value ()
+```
+
+| Function | Answer |
+| --- | --- |
+| `encode text` | The text for the content of an element, with an entity for `&`, `<` and `>` |
+| `encode_value text` | The text for the value of an attribute in double quotes, with `&quot;` too |
+| `entity code` | What stands for one character: a name for these four, and a number as `&#39;` for any other |
+
+- An apostrophe stays, so a value belongs between double quotes. Between apostrophes,
+  or without quotes, it can end the value.
+- `encode` writes an entity again: `&amp;` becomes `&amp;amp;`. Encode a text once.
+- Nothing here reads entities. A reader needs the table of their names.
+- The four characters are one byte each, so a character of more bytes stays whole.
+
+```text
+encode_value t = encode t, if t has no quote
+encode t = t, if t has none of & < >
+```
+
+The [cases](../../../tests/next/encoding/html/cases.lyr) have the texts that Python's
+`xml.sax.saxutils.escape` gives. The
+[transcript](../../../tests/next/encoding/html/transcript.txt) runs them with the
+evaluator and as a native program, and ends with the error for bytes in the place of a
+text.
