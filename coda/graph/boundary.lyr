@@ -1,6 +1,8 @@
-// Read the imports of a module. Their parts wait in a table that is free until the check
-// of the first function, since the types of the results come behind those of the inputs
-// in the text and in front of them in the cells. imports.lyr has the form of the cells.
+// Read the imports of a module of Wire v1. wire_imports.lyr reads those of Wire v2 and
+// shares the table and the rules here. The parts of an import wait in a table that is free
+// until the check of the first function, since the types of the results come behind those
+// of the inputs in the text and in front of them in the cells. imports.lyr has the form of
+// the cells.
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -19,14 +21,14 @@ let env.package.graph.parts.(append, bounded, field, next_field)
 
 // The value types of at most 128 inputs, their rows, and where the code is. The table of
 // the dominators starts here too, and a tool fills it only after it has read a module.
-let types := places.nodes
+let types      := places.nodes
 
-let rows  := types + 256
+let rows       := types + 256
 
-let from  := rows + 128 * imports.row_size
+let {pub} from := rows + 128 * imports.row_size
 
 // The most letters of a symbol, or of a name for WebAssembly.
-let most_letters := 4096
+let {pub} most_letters := 4096
 
 // Read the list behind the name of the field.
 let {pub} read_all :=
@@ -59,11 +61,21 @@ let import :=
     let count := inputs b;
     let _     := next_field b words.results;
     let given := result b;
-    let _     := must_fit_call b count given;
+    let _     := match fits_call b count given with
+      | true  -> 0
+      | false -> text.refuse b 13;
     let _     := next_field b words.reach;
     let reach := its_reach b;
-    let _     := append b n;
-    let _     := match given with
+    let _     := place b n count given reach;
+    let _     := pour b from end;
+    text.take b 125
+  )
+
+// Write the cells of import n up to its origin. The table has its inputs.
+let {pub} place :=
+  | (b : bytes) (n count given reach : u32) : u32 -> (
+    let _ := append b n;
+    let _ := match given with
       | 0 -> append b 0
       | _ -> (
         let _ := append b 1;
@@ -74,12 +86,10 @@ let import :=
     let _ := pour b types (types + 2 * count);
     let _ := append b given;
     let _ := append b reach;
-    let _ := pour b rows (row count);
-    let _ := pour b from end;
-    text.take b 125
+    pour b rows (row count)
   )
 
-let row :=
+let {pub} row :=
   | (k : u32) : u32 -> rows + imports.row_size * k
 
 let pour :=
@@ -138,7 +148,7 @@ let service :=
 
 // A symbol is an identifier of C. A name for WebAssembly has any characters from the
 // space to the tilde, but for the quote and the backslash, and can be empty.
-let spelling := (
+let {pub} spelling := (
   | symbol
   | printable
 )
@@ -167,12 +177,12 @@ let letters :=
       | _                         -> text.refuse_after b (n + 1) 2
   )
 
-let can_end :=
+let {pub} can_end :=
   | (kind : spelling) (n : u32) : bool -> match kind with
     | symbol    -> 0 < n
     | printable -> true
 
-let is_letter :=
+let {pub} is_letter :=
   | (kind : spelling) (x n : u32) : bool -> match kind with
     | printable -> match x with
       | 34 -> false
@@ -216,7 +226,7 @@ let inputs_from :=
       | text.finished -> k + 1
   )
 
-let input :=
+let {pub} input :=
   | (b : bytes) (k word type : u32) : u32 -> (
     let _ := cells.store b (types + 2 * k) type;
     cells.store b (row k) word
@@ -292,23 +302,28 @@ let range :=
 // A length has to name an input that is a whole word or hidden. It can stand behind the
 // range, so this comes after the list.
 let lengths :=
-  | (b : bytes) (k count : u32) : u32 -> match k with
-    | _ when k = count -> 0
-    | _ -> (
-      let _ := match cells.load b (row k + 4) with
-        | 0 -> 0
-        | _ -> cells.load b (row k + 4) - 1 |> must_count b count;
-      lengths b (k + 1) count
-    )
+  | (b : bytes) (k count : u32) : u32 -> match has_lengths b k count with
+    | true  -> 0
+    | false -> text.refuse b 12
 
-let must_count :=
-  | (b : bytes) (count k : u32) : u32 -> match count with
+// Whether each length from input k on does.
+let {pub} has_lengths :=
+  | (b : bytes) (k count : u32) : bool -> match k with
+    | _ when k = count -> true
+    | _ -> match cells.load b (row k + 4) with
+      | 0 -> has_lengths b (k + 1) count
+      | _ when can_count b count (cells.load b (row k + 4) - 1) ->
+        has_lengths b (k + 1) count
+      | _                                                       -> false
+
+let can_count :=
+  | (b : bytes) (count k : u32) : bool -> match count with
     | _ when k < count -> match cells.load b (row k) with
-      | _ when cells.load b (row k) = words.i32    -> 0
-      | _ when cells.load b (row k) = words.i64    -> 0
-      | _ when cells.load b (row k) = words.hidden -> 0
-      | _                                          -> text.refuse b 12
-    | _                -> text.refuse b 12
+      | _ when cells.load b (row k) = words.i32    -> true
+      | _ when cells.load b (row k) = words.i64    -> true
+      | _ when cells.load b (row k) = words.hidden -> true
+      | _                                          -> false
+    | _                -> false
 
 // Return the word for the only result, or 0.
 let result :=
@@ -335,17 +350,14 @@ let result :=
 
 // A service has the types of the format. A system call has six registers for its inputs,
 // none of them for a float, and gives an i64.
-let must_fit_call :=
-  | (b : bytes) (count given : u32) : u32 -> match cells.load b from with
+let {pub} fits_call :=
+  | (b : bytes) (count given : u32) : bool -> match cells.load b from with
     | _ when cells.load b from = words.linux -> match seen_of b count 0 with
-      | _ when 6 < seen_of b count 0 -> text.refuse b 13
-      | _ when has_float b count     -> text.refuse b 13
-      | _ when given = words.i64     -> 0
-      | _                            -> text.refuse b 13
-    | _ when cells.load b from = words.start -> match is_served b count given with
-      | true  -> 0
-      | false -> text.refuse b 13
-    | _                                      -> 0
+      | _ when 6 < seen_of b count 0 -> false
+      | _ when has_float b count     -> false
+      | _                            -> given = words.i64
+    | _ when cells.load b from = words.start -> is_served b count given
+    | _                                      -> true
 
 // Whether the inputs and the result are those of the service.
 let is_served :=

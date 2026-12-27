@@ -102,7 +102,40 @@ let foreign_type :=
 let functions :=
   | (b : bytes) (at : u32) : u32 -> match at with
     | _ when at = cells.load4 b places.code_end -> 0
-    | _                                         -> function b at |> functions b
+    | _                                         -> loaded b at |> functions b
+
+// Check a function that comes from the text of a module, for the first time.
+let {pub} loaded :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let next := function b at;
+    let _    := match get (b, places.is_second) with
+      | 0 -> 0
+      | _ -> code.blocks b at |> cells.load b |> dominators_first b 1;
+    next
+  )
+
+// In Wire v2 a block stands behind those that dominate it. A pass may write its blocks in
+// another order.
+let dominators_first :=
+  | (b : bytes) (n count : u32) : u32 -> match n < count with
+    | false -> 0
+    | true  -> (
+      let _ := match flow.order b n with
+        | 0 -> 0
+        | _ when flow.parent b n < n -> 0
+        | _ -> (
+          let _ := stand b n 0;
+          let _ := refuse b 1;
+          stop_at b
+        );
+      dominators_first b (n + 1) count
+    )
+
+let stop_at :=
+  | (b : bytes) : u32 -> (
+    let _ := print b;
+    write 256
+  )
 
 let refuse :=
   | (b : bytes) (rule : u32) : u32 -> match refused b with
@@ -127,9 +160,29 @@ let {pub} print :=
     let _ := write 46;
     let _ := cells.load b (places.refusal + 4) |> text.decimal;
     let _ := write 46;
-    let _ := cells.load b (places.refusal + 6) |> text.decimal;
+    let _ := index_in_module b |> text.decimal;
     write 10
   )
+
+// The index of the instruction that was refused. A literal in a module of Wire v2 is none,
+// so its place is that of the instruction or ending that takes it.
+let index_in_module :=
+  | (b : bytes) : u32 -> (
+    let index := cells.load b (places.refusal + 6);
+    match get (b, places.is_second) with
+      | 0 -> index
+      | _ -> (
+        let start := cells.load b (places.refusal + 4) |> flow.start b;
+        without_literals b (code.after_list b start) index 0
+      )
+  )
+
+let without_literals :=
+  | (b : bytes) (at left count : u32) : u32 -> match left with
+    | 0 -> count
+    | _ -> match code.operation b at with
+      | 0 -> without_literals b (code.after b at) (left - 1) count
+      | _ -> without_literals b (code.after b at) (left - 1) (count + 1)
 
 // Check one function and return the place after it, or print the refusal
 // and stop. The values keep their types and blocks in the tables, and the
@@ -139,10 +192,7 @@ let {pub} function :=
     let next := examine b at;
     match refused b with
       | 0 -> next
-      | _ -> (
-        let _ := print b;
-        write 256
-      )
+      | _ -> stop_at b
   )
 
 // The same without an end of the program. The tables are of use only if
