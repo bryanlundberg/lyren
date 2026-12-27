@@ -18,7 +18,8 @@ extensions.
 | [wrong.txt](wrong.txt) | A tool, a table, its line and an edit of the tool | With that mistake the line fails |
 
 Each time the suite lowers a source it does so in Wire v2 as well. The world has to be the
-same, and the module that of `//coda/graph:convert`.
+same, and the module that of `//coda/graph:convert`. The component of the module in Wire v2
+has to have the same bytes as that of the JSON, before and after all passes.
 
 ## What stays
 
@@ -28,16 +29,16 @@ The other sources were written by hand with the part that one world needs, so a 
 kept.txt fails if anything else stays in the component: a function, a text, an import or
 the memory. It also fails if `fused` comes into the way.
 
-These are the bytes of the components, after all passes:
+These are the bytes of the components of shelf.lyr that `lyr build --world` makes:
 
 | World | What it exports of shelf.lyr | Bytes |
 | --- | --- | --- |
 | [add](worlds/add.wit) | A sum of two numbers | 108 |
-| [turned](worlds/turned.wit) | A choice of closures | 510 |
-| [length](worlds/length.wit) | The length of a string | 556 |
-| [greet](worlds/greet.wit) | A string in a string | 1,079 |
-| [say](worlds/say.wit) | The same on the standard output | 2,054 |
-| [shelf](worlds/shelf.wit) | All of these and more | 4,714 |
+| [turned](worlds/turned.wit) | A choice of closures | 422 |
+| [length](worlds/length.wit) | The length of a string | 498 |
+| [greet](worlds/greet.wit) | A string in a string | 947 |
+| [say](worlds/say.wit) | The same on the standard output | 1,874 |
+| [shelf](worlds/shelf.wit) | All of these and more | 4,225 |
 
 ## Calls with strings
 

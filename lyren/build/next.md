@@ -426,7 +426,7 @@ let {pub} notice : string := "A text for people who call notice."
 
 ```text
 $ lyr build --world greet.wit greet.lyr --out greet.wasm
-   Built  greet.wasm  1186 bytes through Coda
+   Built  greet.wasm  1064 bytes through Coda
 $ wasmtime run --invoke 'greet("WIT")' greet.wasm
 "Hello, WIT!"
 ```

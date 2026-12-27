@@ -143,9 +143,10 @@ to the graph tools gets slower until that is gone.
   This is sound because a constant makes its value again at each use, so no address
   outlives a call.
 
-[`lyr build --world`](../cli/world.lyr) still asks for JSON. The compiler for WebAssembly
-keeps each literal in a local, and a module of Wire v2 has one literal for each use, so
-most components of suite 84 would get 4 to 8 % larger.
+[`lyr build --world`](../cli/world.lyr) asks for Wire v2 with `2W`. A unit that gets no
+component that way goes the same way once more in JSON, which also says what is wrong with
+the source or the world. A component takes
+[as many bytes](../../coda/graph/wire.md#constants-in-webassembly) from either format.
 
 [Suite 84](../../tests/compiler/coda/api/README.md) holds this mode to modules of sources
 that have nothing but what a world needs.
