@@ -201,8 +201,8 @@ exists in main today, and its rows can start now with weaker conditions.
 | M19 | Tokens from one `split`, or two objects | Constant addresses, or one base with constant offsets, if the ranges are apart modulo 2^32 |
 | M20 | The `align` of the access may grow to what the verifier can derive | – |
 
-In flat memory a call of an import with `reach` `"all"` counts as a store to every byte,
-and one with `"args"` as a store to its `rw` ranges. A plain load is not repeated and no
+In flat memory a call of an import with `reach` `"memory"` or `"all"` counts as a store to
+every byte, and one with `"args"` as a store to its `rw` ranges. A plain load is not repeated and no
 store is added, because [another thread](host.md#4-threads) may see it. An acquire ends
 what is known about flat memory. L13 makes `copy` and `fill` from loops.
 

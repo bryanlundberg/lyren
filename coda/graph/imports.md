@@ -28,7 +28,7 @@ order:
 | `from` | Where the code is |
 | `args` | The types of the inputs as foreign code gets them, 128 at most |
 | `results` | No type or one |
-| `reach` | `"args"` or `"all"` |
+| `reach` | `"args"`, `"memory"` or `"all"`, see [below](#what-a-module-promises) |
 
 | `from` | Means |
 | --- | --- |
@@ -93,11 +93,23 @@ has at most 65,536 bytes:
 
 ## What a module promises
 
-With the reach `"args"` the foreign code touches no memory other than the ranges among its
-inputs, keeps none of them behind the call and calls no export. With `"all"` it may do all
-that. An address that is passed as a plain `i32` grants no range. Nobody can check the
-types or the reach, so whoever writes the import has to know them. Write `"all"` if you do
-not know the reach.
+| Reach | What the foreign code may do |
+| --- | --- |
+| `"args"` | Touch the ranges among its inputs until the call ends, and no other memory |
+| `"memory"` | Read and write the whole flat memory, also after the call has ended |
+| `"all"` | The same, and call exports |
+
+So a function that gets a list with addresses in it needs `"memory"`, and so does one that
+keeps the address of a range. The start of the memory comes to it as a range of 0 bytes at
+address 0. With `"args"` an address that is passed as a plain `i32` grants no range.
+
+After the call foreign code counts as another [thread](threads.md#what-threads-share). The
+next call of an import, atomic form or fence orders what it has written until then. A plain
+load gives the old or the new value of each byte, so read a word that foreign code will
+change with [`atomic_load`](atomics.md).
+
+Nobody can check the types or the reach, so whoever writes the import has to know them.
+Write `"all"` if you do not know the reach.
 
 ## Refusals
 
@@ -127,8 +139,8 @@ A call has to give the values that the table of types states (G2, G3).
 | `evaluate` | Checks the module and answers `inconclusive import` before the run starts, also if nothing calls the import. It knows no foreign code, and a run finds all imports [before it starts](../.x/spec/extensions.md#f0) |
 | `optimize` | Keeps all imports in their order, also those that nothing calls |
 | `x64_linux`, `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux`, `s390x_linux` | [Bind](../system/README.md#imports) each `["linux",n]` and `["start",service]`. A module with another origin is an `unsupported imports`, also if nothing calls that import |
-| `aarch64_macos` | [Binds](../system/README.md#imports) each `["start",service]` and leaves each `["c",symbol]` with the reach `"args"` to [the linker](../system/README.md#functions-of-c), including both together. Any other origin is an `unsupported imports` |
-| `x64_linux`, `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux`, `s390x_linux` (with `c`) | Leave each `["c",symbol]` with the reach `"args"` to [the linker](../system/README.md#functions-of-c), and refuse any other one. On Linux no module has a symbol and a service |
+| `aarch64_macos` | [Binds](../system/README.md#imports) each `["start",service]` and leaves each `["c",symbol]` without the reach `"all"` to [the linker](../system/README.md#functions-of-c), including both together. Any other origin is an `unsupported imports` |
+| `x64_linux`, `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux`, `s390x_linux` (with `c`) | Leave each `["c",symbol]` without the reach `"all"` to [the linker](../system/README.md#functions-of-c), and refuse any other one. On Linux no module has a symbol and a service |
 | `compile` | [Calls them](#in-webassembly) if all come from `"wasm"`, and answers `unsupported imports` otherwise |
 | `compile_wasi` | [Calls](#in-webassembly) the functions of WASI Preview 1 from `"wasm"` and binds each `["start",service]`, and answers `unsupported imports` otherwise |
 | `compile_component` | [Leaves out](../component/README.md#what-stays) each one that nothing in its world reaches, whatever its origin. It calls the others if they come from `"wasm"` and the module `$root` |
@@ -158,8 +170,8 @@ small function of [library.lyr](library.lyr) with these rules of the
 - Each call from outside starts with the full `room`, also a call from within an import.
   The room of the call around it comes back afterwards.
 - No export runs after a trap or an exhausted budget. It traps at once.
-- An import with the reach `"all"` can call an export. One with `"args"` promised not to, so
-  that export traps.
+- An import with the reach `"all"` can call an export. One with another reach promised not
+  to, so that export traps.
 
 The compiled code cannot see that the host itself failed inside of an import with the reach
 `"all"`. Such a host has to drop the instance. The budget of `spend` belongs to the instance,
@@ -170,11 +182,12 @@ instance for each run.
 [list for WASI Preview 1](../.x/spec/wasm.md#wasi-preview-1) names, each with the types from
 there. The result can be a `"u16"`, since every error number fits. For another module or
 name it prints `unsupported WASI import`, and for other types `unsupported WASI signature`.
-This writes six bytes:
+Most of them read addresses from a list in the memory, which needs the reach `"memory"`. This
+writes six bytes:
 
 ```json
 {"version":1,"memory":1,"data":[[16,"2000000006"],[32,"68656c6c6f0a"]],"imports":[
-  {"name":"put","from":["wasm","wasi_snapshot_preview1","fd_write"],"args":["i32",["flat","r",["arg",2,8]],"i32",["flat","rw",4]],"results":["u16"],"reach":"args"}
+  {"name":"put","from":["wasm","wasi_snapshot_preview1","fd_write"],"args":["i32",["flat","r",["arg",2,8]],"i32",["flat","rw",4]],"results":["u16"],"reach":"memory"}
 ],"exports":["main"],"functions":[
   {"name":"main","results":[],"blocks":[
     {"args":[],"body":[["const","i32",1],["const","i32",16],["const","i32",0],["call","put",0,1,0,2]],"end":["return"]}
@@ -202,6 +215,9 @@ or shares it, and a load behind it does not get a value from in front of it. An 
 the reach `"all"` can also call an export while the module runs. So `given` follows no number
 through the memory in a module with imports. A pass that uses the narrower reach `"args"` has
 to keep the ranges out of what it knows.
+
+[Suite 52](../../tests/compiler/coda/graph/README.md#imports-behind-the-passes) puts a
+function in the place of the import behind the passes, which does all that the reach allows.
 
 ## In the cells
 

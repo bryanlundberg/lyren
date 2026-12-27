@@ -117,3 +117,23 @@ double coda_floats(float f0, double f1, float f2, double f3, int32_t i0, int64_t
          23 * f5 + 29 * f6 + 31 * f7 + 37 * i4 + 41 * i5 + 43 * i6 + 47 * i7 + 53 * f8 +
          59 * i8 + 61 * f9 + 67 * i9 + 71 * f10 + 73 * f11 + 79 * buf[0];
 }
+
+static uint32_t word_at(const uint8_t *at) {
+  return at[0] | (uint32_t)at[1] << 8 | (uint32_t)at[2] << 16 | (uint32_t)at[3] << 24;
+}
+
+// The next three take the memory of the module as a whole. A list has the offset of the
+// next node and a digit in each node, and the offset 0 ends it.
+uint32_t coda_walk(const uint8_t *memory, uint32_t at) {
+  uint32_t number = 0;
+  for (; at != 0; at = word_at(memory + at)) number = 10 * number + word_at(memory + at + 4);
+  return number;
+}
+
+static uint8_t *kept;
+
+void coda_keep(uint8_t *memory) { kept = memory; }
+
+void coda_poke(uint32_t at, uint32_t word) {
+  for (int i = 0; i < 4; i++) kept[at + i] = word >> 8 * i;
+}

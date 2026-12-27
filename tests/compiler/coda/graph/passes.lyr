@@ -8,7 +8,7 @@
 //
 // bounds.lyr checks what the passes know about results, and kept.lyr what stays known
 // about a function from one pass to the next. sweep.txt runs each
-// operation on 8-bit inputs. Eleven optimizers with a mistake show that the
+// operation on 8-bit inputs. Twelve optimizers with a mistake show that the
 // suite notices one. At last it compares the interpreter with the engine on
 // generated modules, before and after the passes.
 let env.core.bool.(false)
@@ -29,37 +29,52 @@ let main : u32 -> u32 :=
     let _      := show "the work from the reader agrees with the code\n";
     let passes := every_line dir (graph_file "passes.txt") rewritten;
     let _      := report passes " requests got their answers from the passes\n";
-    let _      := every_line dir (graph_file "runs.txt")       unchanged;
-    let _      := every_line dir (graph_file "actions.txt")    unchanged;
-    let _      := every_line dir (graph_file "sends.txt")      unchanged;
-    let _      := every_line dir (graph_file "flat.txt")       unchanged;
-    let _      := every_line dir (graph_file "data.txt")       unchanged;
-    let _      := every_line dir (graph_file "floats.txt")     unchanged;
-    let _      := every_line dir (graph_file "references.txt") unchanged;
-    let _      := every_line dir (graph_file "atomics.txt")    unchanged;
-    let _      := every_line dir (graph_file "threads.txt")    unchanged;
-    let _      := every_line dir (graph_file "vectors.txt")    unchanged;
+    let _      := run_unchanged dir;
     let _      := show "the runs of suite 51 end as before the passes\n";
     let costs  := every_line dir (graph_file "steps.txt") counted;
     let _      := report costs " runs took the stated steps before and after them\n";
     let _      := every_line dir (graph_file "sweep.txt") swept;
     let _      := show "the passes keep each operation for all 8-bit inputs\n";
-    let _      := in_child dir "wrong_rule"  noticed;
-    let _      := in_child dir "wrong_graph" dropped;
-    let _      := in_child dir "wrong_calls" undone;
-    let _      := in_child dir "wrong_way"   misled;
-    let _      := in_child dir "wrong_place" stopped;
-    let _      := in_child dir "wrong_room"  answered;
-    let _      := in_child dir "wrong_depth" sunk;
-    let _      := in_child dir "wrong_size"  withdrawn;
-    let _      := in_child dir "wrong_loop"  held;
-    let _      := in_child dir "wrong_state" reread;
-    let _      := in_child dir "wrong_check" rechecked;
+    let _      := make_mistakes dir;
     let _      := show "a wrong rule was noticed, and invalid graphs dropped\n";
     let _      := in_child dir "little_work" paid;
     let _      := every_seed dir "tame " generated 1 40;
     let _      := every_seed dir "wild " generated 1 40;
-    show "80 generated modules ran the same way in four forms\n"
+    let _      := show "80 generated modules ran the same way in four forms\n";
+    let _      := every_seed dir "args "   roamed 1 20;
+    let _      := every_seed dir "memory " roamed 1 20;
+    let _      := every_seed dir "all "    roamed 1 20;
+    show "60 imports changed the memory behind the passes as in front of them\n"
+  )
+
+let run_unchanged : bytes -> u32 :=
+  | dir -> (
+    let _ := every_line dir (graph_file "runs.txt")       unchanged;
+    let _ := every_line dir (graph_file "actions.txt")    unchanged;
+    let _ := every_line dir (graph_file "sends.txt")      unchanged;
+    let _ := every_line dir (graph_file "flat.txt")       unchanged;
+    let _ := every_line dir (graph_file "data.txt")       unchanged;
+    let _ := every_line dir (graph_file "floats.txt")     unchanged;
+    let _ := every_line dir (graph_file "references.txt") unchanged;
+    let _ := every_line dir (graph_file "atomics.txt")    unchanged;
+    let _ := every_line dir (graph_file "threads.txt")    unchanged;
+    every_line dir (graph_file "vectors.txt")    unchanged
+  )
+
+let make_mistakes : bytes -> u32 :=
+  | dir -> (
+    let _ := in_child dir "wrong_rule"  noticed;
+    let _ := in_child dir "wrong_graph" dropped;
+    let _ := in_child dir "wrong_calls" undone;
+    let _ := in_child dir "wrong_way"   misled;
+    let _ := in_child dir "wrong_place" stopped;
+    let _ := in_child dir "wrong_room"  answered;
+    let _ := in_child dir "wrong_depth" sunk;
+    let _ := in_child dir "wrong_size"  withdrawn;
+    let _ := in_child dir "wrong_loop"  held;
+    let _ := in_child dir "wrong_state" reread;
+    let _ := in_child dir "wrong_check" rechecked;
+    in_child dir "wrong_call"  forgotten
   )
 
 let task := (
@@ -82,8 +97,10 @@ let task := (
   | held
   | reread
   | rechecked
+  | forgotten
   | paid
   | generated
+  | roamed
 )
 
 let answer_line : bytes -> bytes -> task -> u32 :=
@@ -107,8 +124,10 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | held      -> drop_loop dir line
     | reread    -> notice_load dir line
     | rechecked -> notice_join dir line
+    | forgotten -> notice_call dir line
     | paid      -> leave_rest dir line
     | generated -> compare_line dir line
+    | roamed    -> roam_line dir line
 
 // The size limit applies only to keeping blocks. The verifier still
 // has to reject a return of a value that odd does not define.
@@ -155,6 +174,8 @@ let build_tools : bytes -> u32 :=
     let _     := build_writer dir "apart";
     let _     := build_grow dir;
     let _     := build_writer dir "sweep";
+    let roam  := source_paths (graph_file "") "output dice roam";
+    let _     := build_tool dir roam "roam";
     let sweep := append_bytes dir "sweep";
     let input := append_bytes dir "sweep.json";
     let _     := run dir sweep (graph_file "sweep.txt") input 0;
@@ -384,6 +405,17 @@ let notice_join : bytes -> bytes -> u32 :=
     must_run dir new "100 negative 65533" "return 131062\n"
   )
 
+// Foreign code may have changed what stood in the memory in front of its call.
+let notice_call : bytes -> bytes -> u32 :=
+  | dir name -> (
+    let old := "words.calling     -> changed b n next last more";
+    let new := "words.calling     -> instructions b n next last more state";
+    let _   := build_edited dir name old new;
+    let _   := optimized dir name "write loads" (roamed_module dir "args 2") "led.json";
+    let led := append_bytes dir "led.json" |> with_foreign_code dir "args 2";
+    must_run dir led roam_request "return 801806452\n"
+  )
+
 // With less work for a request a small module shows what new code costs. The words of a
 // signature count too, so `dead` has to wait for the next request.
 let leave_rest : bytes -> bytes -> u32 :=
@@ -450,4 +482,60 @@ let same_as_wasm : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
           let _ := require (get (line, 0) = 119) line;
           expect line wasm "unsupported loop with two entries\n"
         )
+  )
+
+// The line is a request to roam.lyr. The passes see an import, whose code comes to the
+// module only behind them. Both modules have to end with one result.
+let roam_line : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let module := roamed_module dir line;
+    let answer := append_bytes dir "answer";
+    let whole  := with_foreign_code dir line module |> with_request dir roam_request;
+    let _      := run dir (append_bytes dir "run") whole answer 0;
+    let wanted := load answer;
+    let after  := through_passes dir module |> with_foreign_code dir line;
+    must_run dir after roam_request wanted
+  )
+
+let roam_request : bytes := "100000 main 1640531527 5"
+
+let roamed_module : bytes -> bytes -> bytes :=
+  | dir line -> (
+    let input := append_bytes dir "seed";
+    let _     := append_bytes line "\n" |> save input;
+    let path  := append_bytes dir "module.json";
+    let _     := run dir (append_bytes dir "roam") input path 0;
+    path
+  )
+
+// Put a function in the place of the import and return the path of the new module.
+let with_foreign_code : bytes -> bytes -> bytes -> bytes :=
+  | dir line from -> (
+    let text  := load from;
+    let stop  := place_of text "\"imports\"" 0;
+    let list  := "\"functions\":[";
+    let start := place_of text list 0 + size list;
+    let front := append_bytes (slice text 0 stop) "\"exports\":[\"main\",\"back\"],";
+    let code  := append_bytes list (foreign_code line);
+    let whole := append_bytes code (slice text start (size text)) |> append_bytes front;
+    let path  := append_bytes dir "linked.json";
+    let _     := save path whole;
+    path
+  )
+
+// Each reach allows more than the one before it: to change the range, then any place, and
+// then to call an export as well.
+let foreign_code : bytes -> bytes :=
+  | line -> (
+    let name := "{\"name\":\"roam\",\"results\":[\"i32\"],\"blocks\":[";
+    let args := "{\"args\":[\"i32\",\"i32\",\"i32\"],\"body\":[";
+    let near := "[\"load32\",0],[\"add\",1,3],[\"store32\",0,4]";
+    let head := append_bytes args near |> append_bytes name;
+    let from := ",[\"const\",\"i32\",60],[\"and\",2,5],[\"load32\",6]";
+    let far  := append_bytes from ",[\"xor\",7,1],[\"store32\",6,8]"
+      |> append_bytes head;
+    match get (line, 1) with
+      | 114 -> append_bytes head "],\"end\":[\"return\",3]}]},"
+      | 101 -> append_bytes far  "],\"end\":[\"return\",7]}]},"
+      | _   -> append_bytes far  ",[\"call\",\"back\",2]],\"end\":[\"return\",9]}]},"
   )

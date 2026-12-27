@@ -24,6 +24,9 @@ let ppc64le_compiler     := "/usr/bin/powerpc64le-linux-gnu-gcc"
 
 let s390x_compiler       := "/usr/bin/s390x-linux-gnu-gcc"
 
+// How many functions the module imports. The code calls each of them at one place.
+let callee_count := 24
+
 let compile_callee : bytes -> u32 :=
   | dir -> (
     let object := append_bytes dir "callee.o";
@@ -130,7 +133,7 @@ let inspect_elf : bytes -> u32 :=
     let _ := require (elf_half b (main_row + 6) = 1) "main in .text";
     let _ := require (elf_quad_is b (main_row + 8) main_at) "main value high";
     let _ := require (main_at < ts) "main inside .text";
-    let _ := check_calls b ro 0 21 ts;
+    let _ := check_calls b ro 0 callee_count ts;
     check_toc b ro main_at ts
   )
 
@@ -162,13 +165,13 @@ let target_flags : u32 -> u32 :=
 
 let target_rela_size : u32 -> u32 :=
   | _ -> match same target "ppc64le_linux" with
-    | true  -> 552
-    | false -> 504
+    | true  -> 24 * callee_count + 48
+    | false -> 24 * callee_count
 
 let target_symtab_size : u32 -> u32 :=
   | _ -> match same target "ppc64le_linux" with
-    | true  -> 600
-    | false -> 576
+    | true  -> 24 * callee_count + 96
+    | false -> 24 * callee_count + 72
 
 let target_main_other : u32 -> u32 :=
   | _ -> match same target "ppc64le_linux" with
@@ -233,18 +236,18 @@ let check_toc : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b ro main_at ts -> match same target "ppc64le_linux" with
     | false -> 0
     | true  -> (
-      let r1 := ro + 504;
-      let r2 := ro + 528;
+      let r1 := ro + 24 * callee_count;
+      let r2 := r1 + 24;
       let _  := require (main_at + 8 < ts + 1) "TOC entry in .text";
       let _  := require (word b (64 + main_at) = 1011613696) "addis 2, 12, 0";
       let _  := require (word b (68 + main_at) = 943849472)  "addi 2, 2, 0";
       let _  := require (elf_quad_is b r1 main_at) "TOC HA offset";
-      let _  := require (elf_quad_low  b (r1 + 8) = 252) "R_PPC64_REL16_HA";
-      let _  := require (elf_quad_high b (r1 + 8) = 24)  "TOC symbol index";
-      let _  := require (elf_quad_is b (r1 + 16) 0) "TOC HA addend";
-      let _  := require (elf_quad_is b r2 (main_at + 4)) "TOC LO offset";
-      let _  := require (elf_quad_low  b (r2 + 8) = 250) "R_PPC64_REL16_LO";
-      let _  := require (elf_quad_high b (r2 + 8) = 24)  "TOC symbol index";
+      let _  := require (elf_quad_low b (r1 + 8) = 252) "R_PPC64_REL16_HA";
+      let _ := require (elf_quad_high b (r1 + 8) = 3 + callee_count) "TOC symbol index";
+      let _ := require (elf_quad_is b (r1 + 16) 0) "TOC HA addend";
+      let _ := require (elf_quad_is b r2 (main_at + 4)) "TOC LO offset";
+      let _ := require (elf_quad_low b (r2 + 8) = 250) "R_PPC64_REL16_LO";
+      let _ := require (elf_quad_high b (r2 + 8) = 3 + callee_count) "TOC symbol index";
       require (elf_quad_is b (r2 + 16) 4)                 "TOC LO addend"
     )
 

@@ -468,7 +468,7 @@ In `p47` the last function no longer fits. In `p48` even the preceding
 one needs a walk, including its last call to `f1`. The work for `pN`
 is 82,912 plus three cells for each of the N extra calls.
 
-The suite also builds the optimizer with eleven mistakes. One makes `x - 0` give
+The suite also builds the optimizer with twelve mistakes. One makes `x - 0` give
 0, and the sweep has to notice it. The second counts new values wrongly. The
 verifier has to refuse that code, and the old code has to stay. The third takes
 inputs from functions but not from their calls, and then no function may change.
@@ -479,12 +479,30 @@ what the callers have taken, and runs notice both. One changes no function above
 bytes, and then no other one may change. The passes behind it have to do then what they do
 without it. One is in `once`, which moves a question
 although its first block has a value that is needed behind the loop, and the verifier
-refuses that. Runs notice the last two. In `loads` a loop starts with the memory in front
-of it, and in `checks` one check stands for two and asks only for its own.
+refuses that. Runs notice the last three. In `loads` a loop starts with the memory in front
+of it, or a call leaves what was known about the memory as it was. In `checks` one check
+stands for two and asks only for its own.
 
 One more has no mistake, but less work for a request. There a small module shows that the
 [price](../../../../coda/graph/README.md#size-of-a-request) of new code counts the words of
 its signatures.
+
+### Imports behind the passes
+
+No pass knows what an [import](../../../../coda/graph/imports.md#what-a-module-promises) does.
+[roam.lyr](roam.lyr) writes modules at random whose loads and stores meet an import again and
+again at a few places. passes.lyr puts a function in the place of the import, once in front of
+the passes and once behind them, and the interpreter has to give the same answer. The
+function does all that the reach allows:
+
+| Reach | The function |
+| --- | --- |
+| `args` | Reads and changes the range that it gets |
+| `memory` | And a word somewhere else |
+| `all` | And calls an export, which changes one more |
+
+The suite takes 20 modules for each reach. 1,000 for each have shown no difference, while the
+optimizer whose `loads` ignores calls fails for 51 of the first 60.
 
 ### Steps
 
@@ -526,8 +544,8 @@ modules](../../../../coda/graph/halves.md) to the module that it reads. A line o
 ## Generated modules
 
 [grow.lyr](grow.lyr) writes a random module and a request for it, with the numbers of
-[drawn.lyr](drawn.lyr), the kinds of [kinds_drawn.lyr](kinds_drawn.lyr) and the vectors of
-[lanes_drawn.lyr](lanes_drawn.lyr). It takes a kind and a seed, and the same two always
+[dice.lyr](dice.lyr), the floats of [drawn.lyr](drawn.lyr), the kinds of
+[kinds_drawn.lyr](kinds_drawn.lyr) and the vectors of [lanes_drawn.lyr](lanes_drawn.lyr). It takes a kind and a seed, and the same two always
 give the same module. Every run of such a module ends, since each block that a loop can
 come back to takes one from a budget. The last function of a module is a small leaf, so that
 `inline` has calls to replace. The interpreter and the compiled code have to

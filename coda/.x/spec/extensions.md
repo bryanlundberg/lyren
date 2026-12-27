@@ -68,10 +68,12 @@ Linux syscall ABI with up to six integer inputs and a signed i64 result,
 ["c",symbol] to a declared target C symbol, ["wasm",module,name] to a
 typed Wasm import including WASI Preview 1, and ["start",service] to
 an explicitly provided process service. Darwin uses declared platform
-stubs or C symbols. Never introduce implicit libc linkage. Require
-"all" for possible callbacks, retention or unknown reach. "args" permits
-only declared argument ranges during the call with no callback. An
-unannotated integer grants no range. Audit these promises at the boundary.
+stubs or C symbols. Never introduce implicit libc linkage. "args" permits
+only declared argument ranges during the call with no callback. Require
+"memory" for any other access and for retention: it permits all of the flat
+memory, during the call and after it, with no callback. Require "all" for
+possible callbacks or unknown reach. With "args" an unannotated integer
+grants no range. Audit these promises at the boundary.
 
 A process receives a fresh instance. Start services expose argc, indexed
 argument byte lengths and checked byte copies without trailing NUL.

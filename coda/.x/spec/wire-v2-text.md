@@ -66,7 +66,7 @@ XID) and never depends on the host locale
 | `%id` | SSA values (and import arg index `%k`) | Either an unsigned decimal (`0` or `[1-9][0-9]*`, no leading zeros) or a Unicode `XID_Start`/`_` + `XID_Continue`/`_` identifier normalized to NFC (no case folding; duplicate NFC names in one function are rejected) |
 | `^id` | Basic block labels | Same numeric-or-Unicode-NFC rule as `%id` (unique within each function) |
 | `#k` | Type index, shape index or outcome index in `← #k` | Unsigned decimal (`0`, `1`, ...) |
-| `!name` | Attributes (`!args`, `!all`, `!need(...)`) | ASCII keyword |
+| `!name` | Attributes (`!args`, `!memory`, `!all`, `!need(...)`) | ASCII keyword |
 | `_` | Default `switch` arm wildcard | Lone underscore only |
 
 ## 3. Literals
@@ -142,7 +142,7 @@ proto  $<name> = <kind> <order> <scope> <grant_sig>                    // F3
   [records](wire-v2-records.md#other-sections) for direction, bus order,
   protocol kind, order, scope and nonempty choose. A grant signature is a
   function type. Number shapes consecutively from zero in declaration order.
-- **Reach:** `!args` or `!all`.
+- **Reach:** `!args`, `!memory` or `!all`.
 
 ## 6. Types
 
@@ -211,7 +211,7 @@ coda 2 {
   data 0x0010 = b"hello!\n"
 
   imp @write_out = linux 1 (i32, flat.r[%2 × 1], i64) → i64 !args
-  imp @fd_write  = wasm "wasi_snapshot_preview1" "fd_write" (i32, flat.r[%2 × 8], i32, flat.rw[4]) → u16 !args
+  imp @fd_write  = wasm "wasi_snapshot_preview1" "fd_write" (i32, flat.r[%2 × 8], i32, flat.rw[4]) → u16 !memory
 
   export @sum
   export @hypot as c "c_hypot" (f64, f64) → f64

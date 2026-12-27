@@ -96,7 +96,7 @@ order: `name`, `from`, `args`, optional `choose`, `results`, `reach`.
 | `args` | Input types at the boundary |
 | `choose` | Optional (`"zero"`, `"not_zero"`, `"not_negative"`), only with 2-outcome `or` `results` (step F2) |
 | `results` | Result types at the boundary. At most one result besides `own` and `state` |
-| `reach` | `"args"`: of the memory it touches only the ranges in `args`, and it calls no export. `"all"`: anything |
+| `reach` | `"args"`: of the memory it touches only the ranges in `args`, and it calls no export. `"memory"`: it may use all of the flat memory, also after the call, and it calls no export. `"all"`: anything |
 
 Nobody can check `reach` and the types. They are a reviewed assumption, like every
 declaration of foreign code.
@@ -132,7 +132,8 @@ one import takes the range, the other one an `i64` of 0.
   without 64-bit or 32-bit wrap. The rule for 0 bytes is that of `copy`.
 - `flat` and `hidden` are no results. A pointer or handle that C returns is an `i64`.
   Coda can keep it and pass it back, and it can do no more with it.
-- C may keep the address of a range until the instance ends, if `reach` is `"all"`.
+- C may keep the address of a range until the instance ends, if `reach` is `"memory"` or
+  `"all"`. After the call its accesses are those of [another thread](#4-threads).
 - A Boolean of C is a `"u8"`. The producer compares it with 0 and 1.
 
 `puts` needs no length, but the check does. The producer passes the length of the text

@@ -1,0 +1,241 @@
+// Write a random module that calls the import `roam`, which changes the memory. The input is
+// `REACH SEED`: `args`, `memory` or `all`, and a number. Loads and stores go to a few places
+// of 64 bytes, so most of them meet what another one or the import has written.
+//
+// Block 0 jumps to a loop of three rounds. Each round is a block with two sides, which meet
+// again. A sum has each value that comes from the memory, and it is the result.
+//
+// passes.lyr puts a function in the place of the import, before and after the passes. It
+// does what the reach allows, and both modules have to give the same answer.
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes)
+
+// The number of the next value, the sum and whether a block has an operation yet.
+let value := 12
+
+let sum   := 16
+
+let fresh := 20
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b    := alloc 4096;
+    let _    := show "{\"version\":1,\"memory\":1,\"imports\":[\n  {\"name\":\"roam\",";
+    let _    := show "\"from\":[\"c\",\"roam\"],\"args\":[[\"flat\",\"rw\",4],";
+    let _    := show "\"i32\",\"i32\"],";
+    let _    := show "\"results\":[\"i32\"],\"reach\":\"";
+    let _    := read 0 |> copy_word;
+    let seed := number (read 0) 0;
+    let _    := store b random (seed * 7919 + 17);
+    let _    := show "\"}\n],\"exports\":[\"main\",\"back\"],\"functions\":[\n";
+    let _    := show "  {\"name\":\"main\",\"results\":[\"i32\"],\"blocks\":[\n";
+    let _    := first_block b;
+    let _    := round b;
+    let _    := show "    {\"args\":[\"i32\"],\"body\":[],\"end\":[\"return\",";
+    let _    := load b value |> decimal;
+    let _    := show "]}\n  ]},\n";
+    show_back 0
+  )
+
+let copy_word : u32 -> u32 :=
+  | x -> match x with
+    | 32 -> 0
+    | _  -> (
+      let _ := write x;
+      copy_word (read 0)
+    )
+
+let number : u32 -> u32 -> u32 :=
+  | x n -> match x with
+    | _ when x - 48 < 10 -> number (read 0) (n * 10 + x - 48)
+    | _                  -> n
+
+// The function that foreign code can call with the reach `all`.
+let show_back : u32 -> u32 :=
+  | _ -> (
+    let _ := show "  {\"name\":\"back\",\"results\":[\"i32\"],\"blocks\":[\n";
+    let _ := show "    {\"args\":[\"i32\"],\"body\":[[\"const\",\"i32\",60],";
+    let _ := show "[\"and\",0,1],[\"load32\",2],[\"add\",3,0],[\"store32\",2,4]],";
+    show "\"end\":[\"return\",3]}\n  ]}\n]}\n"
+  )
+
+// The values 0 and 1 are the inputs, 2 to 5 addresses, 6 is the mask of an address, 7 is 1
+// and 8 is the factor of the sum.
+let first_block : bytes -> u32 :=
+  | b -> (
+    let _ := show "    {\"args\":[\"i32\",\"i32\"],\"body\":[";
+    let _ := store b value 2;
+    let _ := constant b 0;
+    let _ := constant b 4;
+    let _ := constant b 6;
+    let _ := constant b 40;
+    let _ := constant b 60;
+    let _ := constant b 1;
+    let _ := constant b 31;
+    let _ := constant b 3;
+    let _ := store b sum 0;
+    let _ := operations b 6;
+    let _ := show "],\"end\":[\"jump\",[1,";
+    let _ := load b sum |> decimal;
+    show ",9]]},\n"
+  )
+
+let constant : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := begin b;
+    let _ := show "\"const\",\"i32\",";
+    let _ := decimal n;
+    ended b
+  )
+
+let begin : bytes -> u32 :=
+  | b -> (
+    let _ := match load b fresh with
+      | 0 -> 0
+      | _ -> write 44;
+    let _ := store b fresh 1;
+    write 91
+  )
+
+// Return the number of the new value.
+let ended : bytes -> u32 :=
+  | b -> (
+    let _ := write 93;
+    let n := load b value;
+    let _ := store b value (n + 1);
+    n
+  )
+
+// The block starts with the sum and the rounds that are left.
+let round : bytes -> u32 :=
+  | b -> (
+    let _     := open b "\"i32\",\"i32\"" 2;
+    let left  := load b value - 1;
+    let _     := 3 + pick b 6 |> operations b;
+    let total := load b sum;
+    let _     := show "],\"end\":[\"switch\",";
+    let _     := use b |> decimal;
+    let _     := show ",[[0,2]],[3]]},\n";
+    let _     := side b total;
+    let _     := side b total;
+    let _     := open b "\"i32\"" 1;
+    let _     := 2 + pick b 6 |> operations b;
+    let next  := pair b "sub" left 7;
+    let _     := show "],\"end\":[\"switch\",";
+    let _     := decimal next;
+    let _     := show ",[[0,5,";
+    let _     := load b sum |> decimal;
+    let _     := show "]],[1,";
+    let _     := load b sum |> decimal;
+    let _     := write 44;
+    let _     := decimal next;
+    show "]]},\n"
+  )
+
+let side : bytes -> u32 -> u32 :=
+  | b total -> (
+    let _ := store b sum total;
+    let _ := open b "" 0;
+    let _ := pick b 5 |> operations b;
+    let _ := show "],\"end\":[\"jump\",[4,";
+    let _ := load b sum |> decimal;
+    show "]]},\n"
+  )
+
+// Start a block whose first input is the sum, if it has any.
+let open : bytes -> bytes -> u32 -> u32 :=
+  | b types count -> (
+    let _ := show "    {\"args\":[";
+    let _ := show types;
+    let _ := show "],\"body\":[";
+    let _ := store b fresh 0;
+    match count with
+      | 0 -> 0
+      | _ -> (
+        let _ := load b value |> store b sum;
+        load b value + count |> store b value
+      )
+  )
+
+let operations : bytes -> u32 -> u32 :=
+  | b count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let at := place b;
+      let _  := match pick b 8 with
+        | 0 -> call b at |> mix b
+        | 1 -> (
+          let _ := loaded b "load32" at |> mix b;
+          let _ := call b at |> mix b;
+          loaded b "load32" at |> mix b
+        )
+        | 2 -> stored b "store32" at
+        | 3 -> stored b "store32" at
+        | 4 -> stored b "store8"  at
+        | 5 -> loaded b "load8"  at |> mix b
+        | _ -> loaded b "load32" at |> mix b;
+      operations b (count - 1)
+    )
+
+// An address is a constant or has only the bits of the mask, whose value is 6.
+let place : bytes -> u32 :=
+  | b -> match pick b 5 with
+    | 0 -> pair b "and" (use b) 6
+    | _ -> 2 + pick b 4
+
+let pair : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b name left right -> (
+    let _ := operation b name;
+    let _ := decimal left;
+    let _ := write 44;
+    let _ := decimal right;
+    ended b
+  )
+
+let operation : bytes -> bytes -> u32 :=
+  | b name -> (
+    let _ := begin b;
+    let _ := write 34;
+    let _ := show name;
+    show "\","
+  )
+
+// A value of block 0 or the sum.
+let use : bytes -> u32 :=
+  | b -> match pick b 3 with
+    | 0 -> pick b 9
+    | _ -> load b sum
+
+let mix : bytes -> u32 -> u32 :=
+  | b n -> pair b "add" (load b sum |> pair b "mul" 8) n |> store b sum
+
+let call : bytes -> u32 -> u32 :=
+  | b at -> (
+    let x := use b;
+    let y := use b;
+    let _ := operation b "call\",\"roam";
+    let _ := decimal at;
+    let _ := write 44;
+    let _ := decimal x;
+    let _ := write 44;
+    let _ := decimal y;
+    ended b
+  )
+
+let loaded : bytes -> bytes -> u32 -> u32 :=
+  | b name at -> (
+    let _ := operation b name;
+    let _ := decimal at;
+    ended b
+  )
+
+let stored : bytes -> bytes -> u32 -> u32 :=
+  | b name at -> (
+    let n := use b;
+    let _ := operation b name;
+    let _ := decimal at;
+    let _ := write 44;
+    let _ := decimal n;
+    write 93
+  )
