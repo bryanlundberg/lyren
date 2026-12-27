@@ -188,11 +188,14 @@ instead of `link`. On Linux that is, in place of the last line but one:
 
 ```bash
 awk 1 "${runtime[@]}" "$work/text" | "$t/bind" > "$work/bound"
-printf F | cat - "$work/bound" | "$t/lift" > "$work/module"
+printf 2F | cat - "$work/bound" | "$t/lift" > "$work/module"
 { echo all; cat "$work/module"; } | "$t/optimize" | "$t/x64_linux" > "$work/program"
 ```
 
-The `F` asks the lifter for a module that [counts no
+The `2` asks the lifter for [Wire v2](../../coda/lift/README.md#wire-v2). A module can
+be beyond a limit in this format alone. So if the lifter says `unsupported size`, or one of
+the tools behind it refuses the module, the driver goes the same way once more in JSON,
+without the `2`. Any other refusal of the lifter holds for both formats. The `F` asks for a module that [counts no
 units](../../coda/lift/README.md#programs-of-c0-as-modules). The program does the same, has
 about a third of the bytes and is
 [2.2 to 5.8 times as fast](../../.x/bench/performance.md#generated-programs-through-coda--2026-12-25).
@@ -207,7 +210,7 @@ the build [says so](../build/next.md#native-programs). The report of the build d
 tell the two apart, since `through Coda` stands for a unit that needs neither S0 nor B0.
 The size does.
 
-On a Mac the lifter gets `FM` instead of `F`, and `aarch64_macos` writes the object. A
+On a Mac the lifter gets `2FM` and `FM` instead, and `aarch64_macos` writes the object. A
 program that reads its input, its arguments or the clock has a [module
 there](../../coda/lift/README.md#on-macos), and one that opens a file goes to `link`.
 

@@ -348,13 +348,29 @@ let coda_program : accepted -> u32 -> u32 :=
 // write for the host, and on hosts without a Coda lowerer here.
 let lifted_program : u32 -> u32 :=
   | bound -> match record_byte (native_selector 0) 0 with
-    | 69 -> lifted_target "x64_linux"     "F"  bound
-    | 77 -> lifted_target "aarch64_macos" "FM" bound
+    | 69 -> lifted_target "x64_linux"     ("2F",  "F")  bound
+    | 77 -> lifted_target "aarch64_macos" ("2FM", "FM") bound
     | _  -> 0
 
-// The request says what the module may ask of the system, see
-// ../../coda/lift/README.md.
-let lifted_target : bytes -> bytes -> u32 -> u32 :=
+// A request says what the module may ask of the system, and a 2 in front of it asks for
+// Wire v2, see ../../coda/lift/README.md. As in checked_target, only an image that may be
+// beyond a limit of that format goes the same way once more in JSON.
+let lifted_target : bytes -> (bytes, bytes) -> u32 -> u32 :=
+  | target (binary, json) bound -> match ask "lift" binary [bound] with
+    | finished module -> (
+      let program := lowered_coda target module;
+      match program with
+        | 0 -> lifted_json target json bound
+        | _ -> program
+    )
+    | stopped verdict -> (
+      let why := last_words verdict;
+      match can_be_json why with
+        | true  -> lifted_json target json bound
+        | false -> passed_over "lift" why
+    )
+
+let lifted_json : bytes -> bytes -> u32 -> u32 :=
   | target request bound -> (
     let module := match ask "lift" request [bound] with
       | finished module -> module
@@ -411,10 +427,12 @@ let checked_target : bytes -> [u32] -> u32 :=
       | true  -> json_target target texts
       | false -> coda_refusal "next_coda" verdict
 
-// Whether next_coda could still write JSON where it wrote no Wire v2. A full table of
-// Wire v2 has this verdict, too.
+// Whether next_coda or lift could still write JSON where it wrote no Wire v2. A full table
+// of Wire v2 is `limit steps` for the first and `unsupported size` for the second.
 let can_be_json : u32 -> bool :=
-  | verdict -> starts verdict "limit steps"
+  | verdict -> match starts verdict "limit steps" with
+    | true  -> true
+    | false -> starts verdict "unsupported size"
 
 let json_target : bytes -> [u32] -> u32 :=
   | target texts -> (

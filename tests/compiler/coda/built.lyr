@@ -8,15 +8,33 @@ let has_lowerer : u32 -> bool :=
   | tools -> under tools "x64_linux" |> file_exists
 
 // The program of a bound unit as lyr build makes it, or 0 if it uses another import or
-// has a longer table of them than the lifter reads.
+// has a longer table of them than the lifter reads. A program can be too large in Wire v2
+// alone, and then it goes the same way once more in JSON. What is too large there, too, is
+// a mistake.
 let through_coda : u32 -> u32 -> u32 :=
   | tools bound -> (
-    let status := append (literal "F") bound |> filter_status (under tools "lift");
+    let program := lifted_as tools "2F" bound |> coded tools;
+    match program with
+      | 0 -> (
+        let module := lifted_as tools "F" bound;
+        match module with
+          | 0 -> 0
+          | _ -> coded tools module |> must_be_coded
+      )
+      | _ -> program
+  )
+
+let must_be_coded : u32 -> u32 :=
+  | program -> match program with
+    | 0 -> fail "A program is too large for Coda in both formats.\n"
+    | _ -> program
+
+let lifted_as : u32 -> bytes -> u32 -> u32 :=
+  | tools request bound -> (
+    let status := append (literal request) bound |> filter_status (under tools "lift");
     let module := stream 1;
     match status with
-      | 0 -> append (literal "all\n") module
-        |> optimized tools
-        |> lowered tools
+      | 0 -> module
       | _ -> match has_other_imports module with
         | true  -> 0
         | false -> (
@@ -33,27 +51,50 @@ let has_other_imports : u32 -> bool :=
       | false -> stands_at (buffer verdict) start 0 0
   )
 
-// One run of the passes may not be enough. A module starts with a brace, and a request
-// for the rest does not.
+let coded : u32 -> u32 -> u32 :=
+  | tools module -> match module with
+    | 0 -> 0
+    | _ -> append (literal "all\n") module |> optimized tools |> lowered tools
+
+// One run of the passes may not be enough. A module starts with CODA in Wire v2 and with a
+// brace in JSON, and a request for the rest with neither.
 let optimized : u32 -> u32 -> u32 :=
   | tools request -> (
-    let answer := run_filter (under tools "optimize") request;
-    match is (slice answer 0 1) "{" with
-      | true  -> answer
-      | false -> optimized tools answer
+    let answer := sized tools "optimize" request;
+    match true with
+      | _ when answer = 0                -> 0
+      | _ when is (slice answer 0 1) "{" -> answer
+      | _ when is (slice answer 0 4) "CODA" -> answer
+      | _                                   -> optimized tools answer
   )
 
 // The same holds for the lowerer, whose rest stands behind the module.
 let lowered : u32 -> u32 -> u32 :=
-  | tools module -> run_filter (under tools "x64_linux") module |> all_code tools module
+  | tools module -> sized tools "x64_linux" module |> all_code tools module
 
 let all_code : u32 -> u32 -> u32 -> u32 :=
-  | tools module answer -> match is (slice answer 0 1) "[" with
-    | true  ->
-      append module answer
-        |> run_filter (under tools "x64_linux")
-        |> all_code tools module
-    | false -> answer
+  | tools module answer -> match true with
+    | _ when answer = 0 -> 0
+    | _ when is (slice answer 0 1) "[" ->
+      append module answer |> sized tools "x64_linux" |> all_code tools module
+    | _                                -> answer
+
+// What a program of Coda writes, or 0 if the module is too large for it. Any other refusal
+// is a mistake.
+let sized : u32 -> bytes -> u32 -> u32 :=
+  | tools name input -> match input with
+    | 0 -> 0
+    | _ -> (
+      let status := filter_status (under tools name) input;
+      let answer := stream 1;
+      match true with
+        | _ when status = 0 -> answer
+        | _ when is answer "unsupported size\n" -> 0
+        | _ -> (
+          let _ := log answer;
+          fail "Coda refuses a program.\n"
+        )
+    )
 
 let stands_at : bytes -> bytes -> u32 -> u32 -> bool :=
   | b part i j -> match true with

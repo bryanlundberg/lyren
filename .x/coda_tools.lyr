@@ -2,7 +2,7 @@
 // optimize runs the passes on it, and the program with the name of a target writes the
 // code: an object file for a Mac, or a program for Linux. coda/README.md has each of
 // them.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
 let env.deps.driver.targets.(aarch64_linux, aarch64_macos, loongarch64_linux)
@@ -57,23 +57,53 @@ let step := (
 )
 
 // The object of an image for aarch64.
-let object_through : u32 -> bytes -> u32 -> step :=
-  | coda name image -> match module_of coda name image with
-      | refused why  -> refused why
-      | given module -> object_of coda module
+let object_through : format -> u32 -> bytes -> u32 -> step :=
+  | how coda name image -> code_through how coda (target_name aarch64_macos) name image
 
 // The program of an image for Linux.
-let program_through : u32 -> bytes -> u32 -> step :=
-  | coda name image -> match module_of coda name image with
-      | refused why  -> refused why
-      | given module -> program_of coda module
+let program_through : format -> u32 -> bytes -> u32 -> step :=
+  | how coda name image -> code_through how coda (target_name x64_linux) name image
+
+// The module goes from one program to the next in the same format. It can be beyond a
+// limit in Wire v2 alone, so an image that gets no code goes the same way once more in
+// JSON.
+let code_through : format -> u32 -> bytes -> bytes -> u32 -> step :=
+  | how coda writer name image -> match how with
+    | wire_v1 -> code_as wire_v1 coda writer name image
+    | wire_v2 -> match code_as wire_v2 coda writer name image with
+      | given code -> given code
+      | refused (program, why) -> (
+        let _ := in_json_line name program why;
+        code_as wire_v1 coda writer name image
+      )
+
+let code_as : format -> u32 -> bytes -> bytes -> u32 -> step :=
+  | how coda writer name image -> match module_as how coda name image with
+    | refused why  -> refused why
+    | given module -> code_of coda writer module
+
+// The formats that lift writes, see coda/lift/README.md. A boot makes Coda's own programs
+// from JSON, since those of the plain lowerer do that work and take three times as long
+// to write a module of Wire v2. All tools of the package come from Wire v2.
+let format := (
+  | wire_v1
+  | wire_v2
+)
 
 // The module of an image, after the passes. A line of the log may need the name of the
 // tool.
-let module_of : u32 -> bytes -> u32 -> step :=
-  | coda name image -> match coda_step coda "lift" image with
+let module_as : format -> u32 -> bytes -> u32 -> step :=
+  | how coda name image -> (
+    let request := append (format_request how |> literal) image;
+    match coda_step coda "lift" request with
       | refused why  -> refused why
       | given module -> append (literal "all\n") module |> improved coda name
+  )
+
+let format_request : format -> bytes :=
+  | how -> match how with
+    | wire_v1 -> ""
+    | wire_v2 -> "2"
 
 // All passes in one run are too much work for a large module. Then the answer is
 // the request for the rest of them. A module starts with a brace in Wire v1 and with
@@ -197,6 +227,13 @@ let reason_end : bytes -> u32 -> u32 :=
 let refusal_line : bytes -> bytes -> u32 -> u32 :=
   | name program why -> (
     let who := cat (literal "Coda refuses ") (literal name) (literal ": ");
+    append (cat who (literal program) (literal " ")) (append why (lf 0)) |> log
+  )
+
+// Say which program of Coda refused a tool in Wire v2 and why, before it gets JSON.
+let in_json_line : bytes -> bytes -> u32 -> u32 :=
+  | name program why -> (
+    let who := cat (literal "Coda takes JSON for ") (literal name) (literal ": ");
     append (cat who (literal program) (literal " ")) (append why (lf 0)) |> log
   )
 

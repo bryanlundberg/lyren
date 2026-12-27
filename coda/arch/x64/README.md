@@ -32,6 +32,18 @@ Coda's code is several times as fast. They stay in the directory `coda` of the
 install. If Coda refuses a filter, the boot takes the lowerer `filter` for it and says
 so. Programs that call the system, such as `lyr` itself, have their own linker.
 
+The modules of the filters go from [lift](../../lift/README.md#wire-v2) to this lowerer in
+[Wire v2](../../graph/wire.md). If one of the three tools refuses that, the boot says so and
+takes JSON for the filter:
+
+```text
+Coda takes JSON for next_generate: optimize unsupported size
+```
+
+A boot on a Mac does the same. In December 2026 no filter needs JSON. The three tools
+themselves come from it, since the first compiler makes slow ones, which take three times
+as long to write Wire v2. With that, a boot took 25 seconds in the place of 18.
+
 If a tool does something wrong, find out first whether Coda is the reason. This makes
 all of them with `filter`:
 

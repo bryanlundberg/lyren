@@ -3,6 +3,10 @@
 // object file or WASI module, see coda/arch/x64/README.md,
 // coda/arch/aarch64/README.md and coda/graph/wasi_main.lyr. If one of them
 // refuses the image, fallback takes it, and a line says so.
+//
+// Behind a 2 lift writes Wire v2, and the others go on in the format that they get. A
+// module can be beyond a limit in this format alone, so an image that gets nothing from it
+// goes the same way once more in JSON. Only the answer to that one counts for the line.
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
@@ -15,19 +19,41 @@ let optimized : bytes -> bytes -> u32 -> u32 -> u32 :=
   )
 
 let coda_output : bytes -> u32 -> u32 -> u32 :=
-  | writer target image -> (
-    let module := through_coda target "lift" image |> improved target;
+  | writer target image -> written_through writer target "" image
+
+let written_through : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | writer target request image -> (
+    let program := append (literal "2") (literal request) |> written_as writer 0 image;
+    match program with
+      | 0 -> written_as writer target image (literal request)
+      | _ -> program
+  )
+
+let written_as : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | writer target image request -> (
+    let module := lifted target image request;
     through_coda target writer module |> all_written writer target module
   )
+
+// The module that lift writes for a request in front of an image, after the passes.
+let lifted : u32 -> u32 -> u32 -> u32 :=
+  | target image request ->
+    append request image |> through_coda target "lift" |> improved target
 
 // The same for a component, see coda/component/README.md. It asks for the streams
 // itself, and only for those that the program uses, so it needs no adapter. An F in
 // front of the image leaves the units out, since a host has fuel of its own.
 let component_output : u32 -> u32 -> u32 :=
   | target image -> (
-    let module := append (literal "F") image
-      |> through_coda target "lift"
-      |> improved target;
+    let wasm := literal "2F" |> component_as 0 image;
+    match wasm with
+      | 0 -> literal "F" |> component_as target image
+      | _ -> wasm
+  )
+
+let component_as : u32 -> u32 -> u32 -> u32 :=
+  | target image request -> (
+    let module := lifted target image request;
     match module with
       | 0 -> 0
       | _ -> append (command_world 0) module |> through_coda target "compile_component"
@@ -44,12 +70,7 @@ let command_world : u32 -> u32 :=
 // one of Coda grows with the memory, so lift is asked for a module of 4,096 pages, for
 // which it has 1,280 billion units. The allocator still ends where C0 has written it.
 let unhurried_output : bytes -> u32 -> u32 :=
-  | writer image -> (
-    let module := append (literal "P4096\n") image
-      |> through_coda 0 "lift"
-      |> improved 0;
-    through_coda 0 writer module |> all_written writer 0 module
-  )
+  | writer image -> written_through writer 0 "P4096\n" image
 
 // A module can also be too much for one run of the writer. Then the answer is a list of
 // numbers and what the next run needs, which gets it behind the module.
@@ -66,7 +87,8 @@ let optimizer_tools : bytes -> bytes -> [u32] :=
   | writer fallback -> [tool fallback, tool "lift", tool "optimize", tool writer]
 
 // All passes in one run are too much work for a large module. Then the answer is
-// the request for the rest of them. A module starts with a brace.
+// the request for the rest of them. A module starts with a brace in Wire v1 and with CODA
+// in Wire v2, and a request with neither.
 let improved : u32 -> u32 -> u32 :=
   | target module -> match module with
     | 0 -> 0
@@ -77,8 +99,9 @@ let all_improved : u32 -> u32 -> u32 :=
     let answer := through_coda target "optimize" request;
     match answer with
       | 0 -> 0
-      | _ when starts answer "{" -> answer
-      | _                        -> all_improved target answer
+      | _ when starts answer "{"    -> answer
+      | _ when starts answer "CODA" -> answer
+      | _                           -> all_improved target answer
   )
 
 // What a program of Coda makes of its input, or 0 if it refuses it. Without an input

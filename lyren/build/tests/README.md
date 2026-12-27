@@ -147,7 +147,10 @@ a line that asks for memory behind another one.
 [coda_tools.lyr](coda_tools.lyr) sends the filters of that list through
 [Coda](../../../coda/README.md), lowering each one to `aarch64_macos` and on Linux
 to `aarch64_linux`, `loongarch64_linux`, `ppc64le_linux`, `riscv64_linux`,
-`s390x_linux` and `x64_linux` as well.
+`s390x_linux` and `x64_linux` as well. The modules are in
+[Wire v2](../../../coda/lift/README.md#wire-v2), and nothing here goes back to JSON by
+itself, as a boot does. On Linux every lowerer takes the module from JSON too, and the
+one of Wire v2 in front of the passes.
 CI starts it after `./x build`. If Coda refuses a filter, it stops with the name
 and the reason. Put that line into
 [refused.txt](coda_tools/refused.txt) if the filter is right and only too large, and the
@@ -174,9 +177,10 @@ Then [coda_native.lyr](coda_native.lyr) compares each program of Coda with one t
 is made without it: on a Mac by the binder and the process linker, and on Linux by
 `filter`. The output, the lines for the user and the status have to be the same.
 First the filters take the inputs of [runs.txt](coda_tools/runs.txt), and on Linux
-Coda's interpreter does as well. Then three filters work on the units of all filters.
-After that [draw.lyr](coda_tools/draw.lyr) writes units of S0, each from a seed. A
-unit has 24 programs, and each of them runs with seven inputs. They divide by
+Coda's interpreter does as well. It gets JSON for a module that is too large for it in
+Wire v2, such as that of `lsp_parse`, and a line says so. Then three filters work on the
+units of all filters. After that [draw.lyr](coda_tools/draw.lyr) writes units of S0, each
+from a seed. A unit has 24 programs, and each of them runs with seven inputs. They divide by
 zero, leave a region, call themselves until the stack is full or spend the whole
 budget. A difference names the unit, the program and the input. CI takes the seeds
 1 to 6 on Linux and [on a Mac](../../../.github/CONTRIBUTING.md#a-mac-in-ci). Give
@@ -297,7 +301,8 @@ Then it replays all transcripts, on Linux and on a
 transcript with the same functions.
 
 [refused_modules.lyr](refused_modules.lyr) puts a filter in the place of `optimize` or of the
-lowerer that refuses each module of Wire v2. The driver has to go back to JSON then.
+lowerer that refuses each module of Wire v2. The driver has to go back to JSON then, for a
+module of `next_coda`, for one of `lift` and for a profile with `optimize`.
 
 The [check job](../../../.github/workflows/check.yml) builds the fixture
 executable before running the packaged CLI. Each invocation gets a fresh
