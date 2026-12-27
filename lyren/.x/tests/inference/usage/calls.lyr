@@ -251,6 +251,144 @@ let lazy := (
   ),
 )
 
+// Keep the linear state explicit until the checker can follow it into a
+// capture. The bodies give the call counts without a traversal contract.
+let skip_state := (
+  id := "INF.USE.029",
+  source := raw """
+    let visit : (linear u32 -> u32 -> u32) -> linear u32 -> u32 :=
+      | f state -> 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unused_linear,
+    at := (line := 2, text := "0"),
+    message := "Skipping the callback leaves state unused.",
+  ),
+)
+
+let visit_once := (
+  id := "INF.USE.030",
+  source := raw """
+    let visit : (linear u32 -> u32 -> u32) -> linear u32 -> u32 :=
+      | f state -> f state 7
+
+    let consume : linear u32 -> u32 -> u32 :=
+      | (linear n) x -> n + x
+
+    let main :=
+      | () -> visit consume (linear (u32 3))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "10", native := pass),
+)
+
+let visit_twice := (
+  id := "INF.USE.031",
+  source := raw """
+    let visit : (linear u32 -> u32 -> u32) -> linear u32 -> u32 :=
+      | f state -> f state 7 + f state 8
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 2, text := "state 8"),
+    message := "The first call already took state.",
+  ),
+)
+
+// Delaying a call preserves the one-shot restriction of the captured prefix.
+let delayed_once := (
+  id := "INF.USE.032",
+  source := raw """
+    let ticket := new u32
+
+    let consume : ticket -> u32 -> u32 / log :=
+      | (ticket n) x -> (log "called"; n + x)
+
+    let later :=
+      | (f : u32 -> u32 / log) -> (| () -> f 7)
+
+    let main :=
+      | () -> (
+        let run := later (consume (ticket 3));
+        log "ready";
+        run ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pending, trace := ("ready", "called"), native := pass),
+)
+
+let delayed_twice := (
+  id := "INF.USE.033",
+  source := raw """
+    let ticket := new u32
+
+    let consume : ticket -> u32 -> u32 / log :=
+      | (ticket n) x -> (log "called"; n + x)
+
+    let later :=
+      | (f : u32 -> u32 / log) -> (| () -> f 7)
+
+    let main :=
+      | () -> (
+        let run := later (consume (ticket 3));
+        log "ready";
+        run () + run ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 13, text := "+ run ()"),
+    message := "The first call consumed the captured ticket.",
+  ),
+)
+
+// With a copyable prefix the same delayed body may run twice.
+let delayed_reusable := (
+  id := "INF.USE.034",
+  source := raw """
+    let consume : u32 -> u32 -> u32 / log :=
+      | n x -> (log "called"; n + x)
+
+    let later :=
+      | (f : u32 -> u32 / log) -> (| () -> f 7)
+
+    let main :=
+      | () -> (
+        let run := later (consume 3);
+        log "ready";
+        run () + run ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("ready", "called", "called"),
+    native := pass,
+  ),
+)
+
 // The argument runs once, although nobody looks at its value.
 let ignore_strict := (
   id := "INF.USE.021",
