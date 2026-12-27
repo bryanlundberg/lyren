@@ -23,9 +23,9 @@ let work : one -> u32 :=
 [配列の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_moved_under_loan.lyr) で，`peek` は `ref (box u32)` を受け取り，中の数を返します．`eat` は配列全体を値で受け取り，2 つの数を足します．`main` の次の部分を追います．
 
 ```lyren
-let xs := [box (u32 1), box 2];
+let xs   := [box (u32 1), box 2];
 let part := xs[0..2];
-let n := eat xs;
+let n    := eat xs;
 n + peek part[0]
 ```
 

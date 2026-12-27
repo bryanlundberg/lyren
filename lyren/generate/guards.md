@@ -13,7 +13,9 @@ lacks one. A text in a pattern, as in `name "lyr"`, is a guard here too.
   let v2 := match true with
     | _ when (
       let (v3, v4) := (
-        let v5 := match text_same m v1 t1 with | true -> 1 | false -> 0;
+        let v5 := match text_same m v1 t1 with
+          | true  -> 1
+          | false -> 0;
         (0, v5)
       );
       v4

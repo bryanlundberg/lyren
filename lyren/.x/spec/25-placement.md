@@ -17,6 +17,7 @@ let sample :=
   | -> node (leaf 1, leaf 2)
 
 let a := with (alloc r) (leaf 42)
+
 let b := (
   let _ := with (alloc r);
   sample ()
@@ -33,7 +34,9 @@ two leaves in `r` with the previous provider restored between calls.
 
 ```lyren
 let local  := alloc r
+
 let first  := with local (leaf 1)
+
 let second := with local (leaf 2)
 ```
 
@@ -47,6 +50,7 @@ allocations. In particular these expressions differ.
 
 ```lyren
 let x := leaf 42
+
 let y := with (alloc r) (x)
 ```
 

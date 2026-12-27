@@ -7,7 +7,7 @@
 :::
 
 ```lyren
-let pitch := new u32
+let pitch  := new u32
 
 let volume := new u32
 

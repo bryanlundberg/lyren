@@ -16,7 +16,7 @@ let main :=
   | () -> (
     let left := fork (leaf 65, leaf 66);
     let root := fork (left, leaf 67);
-    let _ := walk root;
+    let _    := walk root;
     write 10
   )
 

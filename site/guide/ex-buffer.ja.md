@@ -10,20 +10,20 @@
 let main :=
   | () -> (
     let buf := alloc 16;
-    let n := fill buf 0;
-    let _ := reverse buf 0 n;
-    let _ := show buf 0 n;
+    let n   := fill buf 0;
+    let _   := reverse buf 0 n;
+    let _   := show buf 0 n;
     write 10
   )
 
 let fill :=
   | (buf : bytes) (i : u32) : u32 -> match i < size buf with
     | false -> i
-    | true -> (
+    | true  -> (
       let b := read 0;
       match b with
         | 4294967295 -> i
-        | 10 -> i
+        | 10         -> i
         | _ -> (
           let _ := put (buf, (i, b));
           fill buf (i + 1)
@@ -33,18 +33,18 @@ let fill :=
 let reverse :=
   | (buf : bytes) (lo hi : u32) : u32 -> match lo + 1 < hi with
     | false -> 0
-    | true -> (
-      let last := hi - 1;
+    | true  -> (
+      let last  := hi - 1;
       let saved := get (buf, lo);
-      let _ := put (buf, (lo, get (buf, last)));
-      let _ := put (buf, (last, saved));
+      let _     := put (buf, (lo, get (buf, last)));
+      let _     := put (buf, (last, saved));
       reverse buf (lo + 1) last
     )
 
 let show :=
   | (buf : bytes) (i n : u32) : u32 -> match i < n with
     | false -> 0
-    | true -> (
+    | true  -> (
       let _ := write (get (buf, i));
       show buf (i + 1) n
     )

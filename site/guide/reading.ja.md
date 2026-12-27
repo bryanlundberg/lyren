@@ -62,8 +62,8 @@ write 10
 
 ```lyren
 | (true : bool) : u32 -> 43
-| some n -> n
-| (rate () k) -> k percent
+| some n              -> n
+| (rate () k)         -> k percent
 ```
 
 最初は関数が引数を受け取る節です．二つ目は値が `some` なら中身を取り出す節で，別に `none` の場合を扱う必要があります．三つ目は [ハンドラ](/ja/learn/effects/) が税率の要求を受け取る節です．右辺は答えの `percent` を，計算の続き `k` に渡します．

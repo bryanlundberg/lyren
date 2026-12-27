@@ -89,7 +89,8 @@ tells nothing, and `x` alone decides. A callback with an effect that holds a loa
 A function may also pass on a callback that it was given. In
 
 ```lyren
-let run : (ref {r} t -> ref {r} t) -> ref {r} t -> ref {r} t := | f x -> thru f x
+let run : (ref {r} t -> ref {r} t) -> ref {r} t -> ref {r} t :=
+  | f x -> thru f x
 ```
 
 `f` takes and gives loans of `r` alone, so `z` can only be `r`. The call chooses that

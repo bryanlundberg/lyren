@@ -9,8 +9,8 @@
 ```lyren
 let main :=
   | () -> (
-    let a := point (minutes 0 7 = 7);
-    let b := point (minutes 1 0 = 60);
+    let a := point (minutes 0 7  = 7);
+    let b := point (minutes 1 0  = 60);
     let c := point (minutes 2 15 = 135);
     match a + b + c with
       | 3 -> write 80

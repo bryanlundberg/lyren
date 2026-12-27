@@ -487,7 +487,8 @@ let clamp :=
     | true  -> n
     | false -> 9
 
-let main := | (_ : u32) -> write (clamp 74)
+let main :=
+  | (_ : u32) -> write (clamp 74)
 ~~~
 
 ```text

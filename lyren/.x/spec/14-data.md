@@ -74,12 +74,16 @@ let env.std.text.(byte_len, chars, graphemes, slice, cut)
 let env.std.iter.(count)
 
 let s        := "か\u{3099}"
+
 let octets   := byte_len s
+
 let scalars  := s |> chars     |> count
+
 let clusters := s |> graphemes |> count
 
-let base   := cut 0 3 s
-let suffix := slice 3 6 s
+let base     := cut 0 3 s
+
+let suffix   := slice 3 6 s
 ```
 
 The counts are 6, 2 and 1. Both ranges select whole scalars, yet both

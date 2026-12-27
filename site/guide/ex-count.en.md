@@ -16,8 +16,8 @@ let main :=
 let lines :=
   | (n : u32) : u32 -> match read 0 with
     | 4294967295 -> n
-    | 10 -> lines (n + 1)
-    | _ -> lines n
+    | 10         -> lines (n + 1)
+    | _          -> lines n
 
 let decimal :=
   | (n : u32) : u32 -> (

@@ -9,7 +9,7 @@ is tightly packed in row order, with straight alpha and no padding.
 let changes :=
   | (before after : bytes) : (u32, bytes) -> (
     let mask := alloc (size before / 4);
-    let n := difference before after mask 8;
+    let n    := difference before after mask 8;
     (n, mask)
   )
 ```

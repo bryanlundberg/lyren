@@ -11,7 +11,7 @@
 ```lyren
 // Give x, an optional ! to schedule, a prefix tree and optional | bytecode.
 let tree := (
-  | atom u32
+  | atom   u32
   | branch (u32, tree, tree)
 )
 
@@ -22,7 +22,7 @@ let parse_result := (
 
 let verdict := (
   | rejected bytes
-  | rebuilt (tree, u32)
+  | rebuilt  (tree, u32)
 )
 
 let main :=
@@ -36,9 +36,9 @@ let sessions :=
       let _ := match n with
         | 0 -> 0
         | _ when size buf < n -> line (bytes "line too long")
-        | _ -> session buf n;
+        | _                   -> session buf n;
       match done with
-        | true -> 0
+        | true  -> 0
         | false -> match n with
           | 0 -> sessions buf remaining
           | _ -> sessions buf (remaining - 1)
@@ -50,15 +50,15 @@ let collect :=
     let b := read 0;
     match b with
       | 4294967295 -> (n, true)
-      | 10 -> (n, false)
-      | 13 -> collect buf n
-      | 9 -> collect buf n
-      | 32 -> collect buf n
+      | 10         -> (n, false)
+      | 13         -> collect buf n
+      | 9          -> collect buf n
+      | 32         -> collect buf n
       | _ when n < size buf -> (
         let _ := put (buf, n, b);
         collect buf (n + 1)
       )
-      | _ -> collect buf (size buf + 1)
+      | _                   -> collect buf (size buf + 1)
   )
 
 let line :=
@@ -73,7 +73,7 @@ let print :=
 let show :=
   | (s : bytes) (i end : u32) : u32 -> match i < end with
     | false -> 0
-    | true -> (
+    | true  -> (
       let _ := write (get (s, i));
       show s (i + 1) end
     )
@@ -81,31 +81,31 @@ let show :=
 let session :=
   | (src : bytes) (n : u32) : u32 -> match digit (get (src, 0)) with
     | false -> line (bytes "expected digit for x")
-    | true -> (
-      let x := get (src, 0) - 48;
+    | true  -> (
+      let x    := get (src, 0) - 48;
       let stop := separator src 1 n;
-      let opt := match 1 < stop with
-        | true -> get (src, 1) = 33
+      let opt  := match 1 < stop with
+        | true  -> get (src, 1) = 33
         | false -> false;
       let offset := match opt with
-        | true -> 2
+        | true  -> 2
         | false -> 1;
       match parse src offset stop with
         | malformed -> line (bytes "bad expression")
         | parsed (e, next) -> match next = stop with
           | false -> line (bytes "trailing source")
-          | true -> (
+          | true  -> (
             let code := alloc (stop - offset);
             let (target, cost) := match opt with
-              | true -> schedule e
+              | true  -> schedule e
               | false -> (e, 0);
             let end := compile target code 0;
-            let _ := print (bytes "emit ");
-            let _ := show code 0 end;
-            let _ := write 32;
-            let _ := check e x code 0 end opt cost;
+            let _   := print (bytes "emit ");
+            let _   := show code 0 end;
+            let _   := write 32;
+            let _   := check e x code 0 end opt cost;
             match stop = n with
-              | true -> 0
+              | true  -> 0
               | false -> (
                 let _ := print (bytes "test ");
                 check e x src (stop + 1) n opt 0
@@ -121,10 +121,10 @@ let schedule :=
       let (a, p) := schedule l;
       let (b, q) := schedule r;
       match true with
-        | _ when q < p -> (branch (op, a, b), p)
-        | _ when p = q -> (branch (op, a, b), p + 1)
+        | _ when q < p   -> (branch (op, a, b), p)
+        | _ when p = q   -> (branch (op, a, b), p + 1)
         | _ when op = 45 -> (branch (op, a, b), q + 1)
-        | _ -> (branch (op, b, a), q)
+        | _              -> (branch (op, b, a), q)
     )
 
 let digit :=
@@ -132,39 +132,39 @@ let digit :=
 
 let separator :=
   | (src : bytes) (i n : u32) : u32 -> match i = n with
-    | true -> n
+    | true  -> n
     | false -> match get (src, i) with
       | 124 -> i
-      | _ -> separator src (i + 1) n
+      | _   -> separator src (i + 1) n
 
 // Return the first unread position along with each subtree.
 let parse :=
   | (src : bytes) (i end : u32) : parse_result -> match i < end with
     | false -> malformed
-    | true -> (
+    | true  -> (
       let b := get (src, i);
       match operand b with
-        | true -> parsed (atom b, i + 1)
+        | true  -> parsed (atom b, i + 1)
         | false -> match operator b with
           | false -> malformed
-          | true -> match parse src (i + 1) end with
+          | true  -> match parse src (i + 1) end with
             | malformed -> malformed
             | parsed (left, mid) -> match parse src mid end with
-              | malformed -> malformed
+              | malformed            -> malformed
               | parsed (right, next) -> parsed (branch (b, left, right), next)
     )
 
 let operand :=
   | (b : u32) : bool -> match b with
     | 120 -> true
-    | _ -> digit b
+    | _   -> digit b
 
 let operator :=
   | (b : u32) : bool -> match b with
     | 43 -> true
     | 45 -> true
     | 42 -> true
-    | _ -> false
+    | _  -> false
 
 // One byte per node. Return the next free slot.
 let compile :=
@@ -174,9 +174,9 @@ let compile :=
       i + 1
     )
     | branch (op, left, right) -> (
-      let mid := compile left code i;
+      let mid  := compile left  code i;
       let last := compile right code mid;
-      let _ := put (code, last, op);
+      let _    := put (code, last, op);
       last + 1
     )
 
@@ -190,18 +190,18 @@ let check :=
       )
       | rebuilt (root, peak) -> match agrees e root opt with
         | false -> line (bytes "reject different tree")
-        | true -> match cost with
+        | true  -> match cost with
           | 0 -> run e x code start end peak
           | _ when cost = peak -> run e x code start end peak
-          | _ -> line (bytes "cost mismatch")
+          | _                  -> line (bytes "cost mismatch")
 
 let run :=
   | (e : tree) (x : u32) (code : bytes) (start end peak : u32) : u32 -> (
-    let mem := alloc (4 * peak);
+    let mem    := alloc (4 * peak);
     let result := execute code start end x mem 0;
     match result = evaluate e x with
       | false -> line (bytes "machine mismatch")
-      | true -> (
+      | true  -> (
         let _ := print (bytes "ok peak=");
         let _ := decimal peak;
         let _ := print (bytes " value=");
@@ -214,23 +214,23 @@ let run :=
 let replay :=
   | (code : bytes) (pc end : u32) (stack : [tree])
     (depth peak : u32) : verdict -> match pc = end with
-    | true -> (match stack with
+    | true  -> (match stack with
       | [] -> rejected (bytes "empty")
       | [root, ..rest] -> match rest with
-        | [] -> rebuilt (root, peak)
+        | []       -> rebuilt (root, peak)
         | [_, .._] -> rejected (bytes "extra values"))
     | false -> (
       let b := get (code, pc);
       match operand b with
-        | true -> (
+        | true  -> (
           let high := match peak < depth + 1 with
-            | true -> depth + 1
+            | true  -> depth + 1
             | false -> peak;
           replay code (pc + 1) end [atom b, ..stack] (depth + 1) high
         )
         | false -> match operator b with
           | false -> rejected (bytes "bad opcode")
-          | true -> match stack with
+          | true  -> match stack with
             | [] -> rejected (bytes "underflow")
             | [right, ..below] -> match below with
               | [] -> rejected (bytes "underflow")
@@ -244,42 +244,42 @@ let replay :=
 let agrees :=
   | (a b : tree) (opt : bool) : bool -> match a with
     | atom x -> (match b with
-      | atom y -> x = y
+      | atom y   -> x = y
       | branch _ -> false)
     | branch (op, l, r) -> match b with
       | atom _ -> false
       | branch (other, u, v) -> match op = other with
         | false -> false
-        | true -> match ordered l r u v opt with
-          | true -> true
+        | true  -> match ordered l r u v opt with
+          | true  -> true
           | false -> match opt with
             | false -> false
-            | true -> match op with
+            | true  -> match op with
               | 43 -> ordered l r v u opt
               | 42 -> ordered l r v u opt
-              | _ -> false
+              | _  -> false
 
 let ordered :=
   | (l r u v : tree) (opt : bool) : bool -> match agrees l u opt with
     | false -> false
-    | true -> agrees r v opt
+    | true  -> agrees r v opt
 
 // Only checked code reaches this machine. sp counts bytes, not words.
 let execute :=
   | (code : bytes) (pc end x : u32) (mem : bytes) (sp : u32) : u32 ->
     match pc = end with
-      | true -> get4 (mem, 0)
+      | true  -> get4 (mem, 0)
       | false -> (
         let b := get (code, pc);
         match operand b with
-          | true -> (
+          | true  -> (
             let _ := put4 (mem, sp, value b x);
             execute code (pc + 1) end x mem (sp + 4)
           )
           | false -> (
             let right := get4 (mem, sp - 4);
-            let left := get4 (mem, sp - 8);
-            let _ := put4 (mem, sp - 8, combine b left right);
+            let left  := get4 (mem, sp - 8);
+            let _     := put4 (mem, sp - 8, combine b left right);
             execute code (pc + 1) end x mem (sp - 4)
           )
       )
@@ -287,17 +287,17 @@ let execute :=
 let value :=
   | (b x : u32) : u32 -> match b with
     | 120 -> x
-    | _ -> b - 48
+    | _   -> b - 48
 
 let combine :=
   | (op left right : u32) : u32 -> match op with
     | 43 -> left + right
     | 45 -> left - right
-    | _ -> left * right
+    | _  -> left * right
 
 let evaluate :=
   | (e : tree) (x : u32) : u32 -> match e with
-    | atom b -> value b x
+    | atom b            -> value b x
     | branch (op, l, r) -> combine op (evaluate l x) (evaluate r x)
 
 let decimal :=

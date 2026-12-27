@@ -48,7 +48,11 @@ The program has the streams of this one. Its environment is empty unless
 
 ```lyren
 let listed : ref string -> result u8 io_error / async, process :=
-  | dir -> program "/bin/ls" |> with_argument "-l" |> with_argument dir |> process.run
+  | dir ->
+    program "/bin/ls"
+      |> with_argument "-l"
+      |> with_argument dir
+      |> process.run
 ```
 
 `tool` is for a name as a shell takes it, which `/usr/bin/env` finds in `PATH`. It
@@ -57,9 +61,12 @@ gives the names that git knows, one on each line:
 
 ```lyren
 let tracked : () -> result string io_error / async, process :=
-  | () -> match tool "git" |> with_argument "ls-files" |> process.output with
-    | ok ended  -> ok ended.text
-    | err cause -> err cause
+  | () -> (
+    let listing := tool "git" |> with_argument "ls-files";
+    match process.output listing with
+      | ok ended  -> ok ended.text
+      | err cause -> err cause
+  )
 ```
 
 More of these functions change a command before it runs:

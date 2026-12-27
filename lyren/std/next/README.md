@@ -298,9 +298,11 @@ call uses the `map` from `a` to `b` and the next one from `b` to `a`, so its
 type has parameters of its own:
 
 ```lyren
-let via :
-  {f : type -> type} -> ({a b : type} -> (a -> b) -> f a -> f b / e) -> (a -> b) ->
-    (b -> a) -> (f b -> f b / e) -> f a -> f a / e
+let via : {
+  f : type -> type
+} -> (
+  {a b : type} -> (a -> b) -> f a -> f b / e
+) -> (a -> b) -> (b -> a) -> (f b -> f b / e) -> f a -> f a / e
 ```
 
 | Function | Answer |
@@ -424,7 +426,11 @@ a `u32` that fail with an `overflow` instead:
 
 ```lyren
 let bitmap : u32 -> u32 -> u32 / fail overflow :=
-  | width height -> width |> times height |> times 4 |> plus 54
+  | width height ->
+    width
+      |> times height
+      |> times 4
+      |> plus 54
 ```
 
 The row says once what may go wrong. `with attempt (bitmap 640 480)` is

@@ -43,7 +43,7 @@ let main : () -> (u32, bool) :=
   | () -> (
     let base := 5;
     let count : a -> u32 := | _ -> base;
-    let same  : a -> a := | x -> x;
+    let same  : a -> a   := | x -> x;
     (count "x" + same 3, same true)
   )
 ```

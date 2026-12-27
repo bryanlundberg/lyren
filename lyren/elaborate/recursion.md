@@ -294,7 +294,7 @@ size as any other value until something may write there:
 
 ```lyren
 let double : mut list -> u32 / state :=
-  | nil                                      -> 0
+  | nil -> 0
   | cons ((x : mut u32), (rest : mut list)) -> (x := x * 2; 1 + double rest)
 ```
 

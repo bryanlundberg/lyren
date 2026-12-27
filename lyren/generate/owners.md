@@ -4,7 +4,8 @@ How the [generator](README.md) keeps a tuple or a record with a part that owns a
 block or a vector, and who drops it. [owners.lyr](owners.lyr) has the code.
 
 ```lyren
-let keep := | (n : u32) -> (box n, n + 1)
+let keep :=
+  | (n : u32) -> (box n, n + 1)
 
 let main :=
   | () -> (

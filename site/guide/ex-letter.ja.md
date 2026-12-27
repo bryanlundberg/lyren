@@ -13,7 +13,7 @@ let main :=
 let scan :=
   | (b : u32) : u32 -> match b with
     | 4294967295 -> write 10
-    | 10 -> write 10
+    | 10         -> write 10
     | _ -> (
       let _ := write (label b);
       scan (read 0)
@@ -25,7 +25,7 @@ let label :=
     | _ when b < 91  -> 85
     | _ when b < 97  -> 46
     | _ when b < 123 -> 76
-    | _ -> 46
+    | _              -> 46
 
 ```
 

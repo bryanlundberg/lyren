@@ -51,6 +51,7 @@ the table and `_end`, and the suite refuses every place in between:
 
 ```lyren
 let elaborate_type_base     := 104072
+
 let elaborate_type_base_end := 104584
 ```
 
@@ -60,6 +61,7 @@ says that two tables share their room on purpose:
 
 ```lyren
 let {pub} ways     := places.arrivals
+
 let {pub} measured := ways
 ```
 

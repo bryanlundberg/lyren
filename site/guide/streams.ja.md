@@ -8,8 +8,11 @@
 
 ```lyren
 let main :=
-  | () -> scan 0
-       // ^?
+  | () -> (
+    let count := scan 0;
+              // ^?
+    count
+  )
 
 let scan :=
   | (count : u32) : u32 -> (

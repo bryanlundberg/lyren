@@ -10,9 +10,14 @@ build profile or use site can widen it. A scope belongs to the binding.
 It adds no parameter to the bound function, its type, closure or ABI.
 
 ```lyren
-let normalize      := | input -> trim input
-let {super} scan   := | input -> tokenize (normalize input)
-let {pub} parse := | input -> build_tree (scan input)
+let normalize :=
+  | input -> trim input
+
+let {super} scan :=
+  | input -> tokenize (normalize input)
+
+let {pub} parse :=
+  | input -> build_tree (scan input)
 ```
 
 | Binding head | Where the name is accessible |

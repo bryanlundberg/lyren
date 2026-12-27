@@ -10,7 +10,7 @@ driver that runs the task, without a pin.
 ~~~lyren
 let env.std.build.(member, run, task, tool, workspace)
 
-let report := task (name := "report", action := run ["cc", "--version"])
+let report     := task (name := "report", action := run ["cc", "--version"])
 
 let {pub} demo := workspace (
   members := [member (name := "app", path := "app")],

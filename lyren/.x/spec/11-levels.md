@@ -15,6 +15,7 @@ let id : {u : level} -> {a : type u} -> a -> a :=
   | x -> x
 
 let small  := id nat
+
 let larger := id (type 0)
 ```
 

@@ -14,7 +14,9 @@ let retry_count := new u8 with
   | (n : u8) -> n
 
 let retries := retry_count ()
+
 let custom  := retry_count 5
+
 let saved   := u8 3
 ```
 
@@ -85,6 +87,7 @@ See [acceptance observations](../tests/defaults/products.jsonl).
 let env.std.default.(default)
 
 let a : retry_count := default ()
+
 let b := retry_count ()
 ```
 

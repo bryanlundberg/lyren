@@ -25,9 +25,10 @@ Box2D and Box3D 1.4 to 2.1 times as fast as their own scalar builds.
 
 ```lyren
 let {pub} run : u32 -> u32 :=
-  | n -> (match (simd.count_true (simd.eq (simd.splat 4 n) (simd.splat 4 n))) with
-    | 4 -> 1
-    | _ -> 0
+  | n -> (
+    match (simd.count_true (simd.eq (simd.splat 4 n) (simd.splat 4 n))) with
+      | 4 -> 1
+      | _ -> 0
   )
 ```
 
@@ -128,7 +129,7 @@ Memory of a called function stays taken until the export returns:
 ```lyren
 let {pub} run : u32 -> u32 / (state, diverge) :=
   | n when 0 < n -> run (n - 1) + fill n
-  | _ -> 0
+  | _            -> 0
 
 let fill : u32 -> u32 / state :=
   | n -> (

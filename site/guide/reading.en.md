@@ -62,8 +62,8 @@ A bar begins a clause. Read across the arrow from what arrives to what the progr
 
 ```lyren
 | (true : bool) : u32 -> 43
-| some n -> n
-| (rate () k) -> k percent
+| some n              -> n
+| (rate () k)         -> k percent
 ```
 
 The first clause receives an argument. The second extracts a value from `some`, leaving another clause to cover `none`. The third belongs to an [effect handler](/learn/effects/). It receives a request for a rate and passes the answer, `percent`, to the continuation `k`.

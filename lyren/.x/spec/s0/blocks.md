@@ -20,7 +20,7 @@ let main :=
       | 49 ->
         line 79 75
         line 33 10
-      | _ -> (line 78 79; line 33 10)
+      | _  -> (line 78 79; line 33 10)
     total
 ~~~
 
@@ -41,7 +41,7 @@ let main :=
     let total := 40 + 9;
     match total with
       | 49 -> (line 79 75; line 33 10)
-      | _ -> (line 78 79; line 33 10);
+      | _  -> (line 78 79; line 33 10);
     total
   )
 ~~~

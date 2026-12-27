@@ -14,7 +14,7 @@ let cups := "tea,cups\nsencha,3\n\"oolong, cold\",12\n"
 let main :=
   | (_ : u32) -> match csv.parse csv.comma cups with
     | csv.wrong (flaw := why, ..) -> csv.explain why |> print.line
-    | csv.rows rows               ->
+    | csv.rows rows ->
       table.markdown [table.left, table.right] rows |> print.text
 ```
 

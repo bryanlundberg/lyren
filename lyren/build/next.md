@@ -177,9 +177,10 @@ or `N39` (limit reached, exit 3) at its source place.
 let env.package.lines.(count)
 let env.std.testing.(expect, it, suite)
 
-let main := | () -> with suite (
-  with (it "counts lines") (expect "${count "one\ntwo"}" "2")
-)
+let main :=
+  | () -> with suite (
+    with (it "counts lines") (expect "${count "one\ntwo"}" "2")
+  )
 ```
 
 As a `binary` of the package it also runs with `lyr test //app:spec`.

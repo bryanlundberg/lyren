@@ -23,9 +23,9 @@ Here `one` wraps a number in an owned value. The signature of `shut` takes that 
 In [the array example](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_moved_under_loan.lyr), `peek` takes a `ref (box u32)` and returns the number inside. The function `eat` takes the entire array by value and adds the two numbers. Trace these lines from the body of `main`.
 
 ```lyren
-let xs := [box (u32 1), box 2];
+let xs   := [box (u32 1), box 2];
 let part := xs[0..2];
-let n := eat xs;
+let n    := eat xs;
 n + peek part[0]
 ```
 

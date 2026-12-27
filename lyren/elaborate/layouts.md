@@ -50,6 +50,7 @@ hides it.
 
 ```lyren
 let header      := (magic : u32, version : u16, flags : u8,)
+
 let wire_header := layout packed header
 
 let main :=

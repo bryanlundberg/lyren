@@ -14,11 +14,11 @@ let q := new (u32, u32, u32, u32)
 
 let main :=
   | () -> (
-    let a := read 0;
-    let b := read 0;
-    let c := read 0;
-    let d := read 0;
-    let end := read 0;
+    let a     := read 0;
+    let b     := read 0;
+    let c     := read 0;
+    let d     := read 0;
+    let end   := read 0;
     let valid := digit a + digit b + digit c + digit d;
     match valid + ending end with
       | 5 -> analyze (q (a - 48, b - 48, c - 48, d - 48))
@@ -27,24 +27,24 @@ let main :=
 
 let digit :=
   | (n : u32) : u32 -> match n - 48 < 10 with
-    | true -> 1
+    | true  -> 1
     | false -> 0
 
 let ending :=
   | (n : u32) : u32 -> match n with
-    | 10 -> 1
+    | 10         -> 1
     | 4294967295 -> 1
-    | _ -> 0
+    | _          -> 0
 
 let analyze :=
   | (x : q) : u32 -> (
-    let _ := say (bytes "map   image in basis [1,r2,r3,r6]\n");
+    let _      := say (bytes "map   image in basis [1,r2,r3,r6]\n");
     let degree := orbit x 0;
-    let _ := say (bytes "degree ");
-    let _ := number degree;
-    let _ := say (bytes " / stabilizer size ");
-    let _ := number (4 / degree);
-    let _ := say (bytes "\nminimal polynomial, leading first:");
+    let _      := say (bytes "degree ");
+    let _      := number degree;
+    let _      := say (bytes " / stabilizer size ");
+    let _      := number (4 / degree);
+    let _      := say (bytes "\nminimal polynomial, leading first:");
     coefficients x degree 0
   )
 
@@ -58,9 +58,9 @@ let orbit :=
       let _ := say (bytes "    ");
       let _ := show y;
       let _ := match same x y with
-        | true -> say (bytes "  fixes input")
+        | true  -> say (bytes "  fixes input")
         | false -> 0;
-      let _ := write 10;
+      let _     := write 10;
       let count := fresh x i 0;
       count + orbit x (i + 1)
     )
@@ -84,7 +84,7 @@ let show :=
 // Select k distinct images to supply the constant terms of k factors.
 let coefficients :=
   | (x : q) (degree k : u32) : u32 -> match degree < k with
-    | true -> write 10
+    | true  -> write 10
     | false -> (
       let _ := write 32;
       let _ := rational (coefficient x 0 k);
@@ -93,12 +93,12 @@ let coefficients :=
 
 let rational :=
   | (q (a,b,c,d) : q) : u32 -> (match same (q (a,b,c,d)) (q (a,0,0,0)) with
-    | true -> number a
+    | true  -> number a
     | false -> say (bytes "NONRATIONAL"))
 
 let coefficient :=
   | (x : q) (i k : u32) : q -> match k with
-    | 0 -> q (1,0,0,0)
+    | 0            -> q (1,0,0,0)
     | _ when i = 4 -> q (0,0,0,0)
     | _ -> (
       let skip := coefficient x (i + 1) k;
@@ -130,9 +130,9 @@ let multiply :=
 
 let fresh :=
   | (x : q) (i j : u32) : u32 -> match i = j with
-    | true -> 1
+    | true  -> 1
     | false -> match same (image x i) (image x j) with
-      | true -> 0
+      | true  -> 0
       | false -> fresh x i (j + 1)
 
 let same :=
@@ -142,10 +142,10 @@ let same :=
     (match true with
       | _ when a = e -> match b = f with
         | false -> false
-        | true -> match c = g with
-          | true -> d = h
+        | true  -> match c = g with
+          | true  -> d = h
           | false -> false
-      | _ -> false)
+      | _            -> false)
   )
 
 let image :=
@@ -159,7 +159,7 @@ let image :=
 
 let number :=
   | (n : u32) : u32 -> match n < 2147483648 with
-    | true -> decimal n
+    | true  -> decimal n
     | false -> (
       let _ := write 45;
       decimal (0 - n)
@@ -178,7 +178,7 @@ let say :=
 
 let send :=
   | (s : bytes) (i : u32) : u32 -> match i = size s with
-    | true -> 0
+    | true  -> 0
     | false -> (
       let _ := write (get (s,i));
       send s (i + 1)

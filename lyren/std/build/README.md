@@ -54,9 +54,9 @@ fixture has two libraries.
 ```lyren
 let env.std.build.(lib, package)
 
-let constant := lib (name := "constant")
+let constant      := lib (name := "constant")
 
-let facade   := lib (name := "facade", deps := [constant])
+let facade        := lib (name := "facade", deps := [constant])
 
 let {pub} project := package (targets := [constant, facade])
 ```

@@ -492,7 +492,7 @@ consumes its subject, as `mirror` does:
 ```lyren
 let mirror :=
   | (t : tree u32) : tree u32 -> match t with
-    | leaf x -> leaf x
+    | leaf x      -> leaf x
     | node (l, r) -> node (mirror r, mirror l)
 ```
 

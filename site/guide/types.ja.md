@@ -17,7 +17,9 @@ let own_double : (n : nat, 2 * n = n) := (0, refl)
 
 ```lyren
 let pair : vec u32 2 := cons (7, cons (8, nil))
+
 let one  : vec u32 1 := cons (9, nil)
+
 let six  : vec u32 6 := doubled pair one
  // ^?
 ```

@@ -25,7 +25,7 @@ let turn :=
   | (b shift : u32) : u32 -> match b with
     | _ when b < 97  -> b
     | _ when b < 123 -> 97 + ((b - 97 + shift) % 26)
-    | _ -> b
+    | _              -> b
 
 ```
 

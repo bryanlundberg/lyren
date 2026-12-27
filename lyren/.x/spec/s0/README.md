@@ -209,7 +209,7 @@ let example : (u32, bool) -> u32 :=
   | input -> (
     let (n, ready) : (u32, bool) := input;
     match ready with
-      | true -> n
+      | true  -> n
       | false -> 0
   )
 ~~~
@@ -229,8 +229,8 @@ is still mandatory.
 let classify : (u32, bool) -> u32 :=
   | (status, ready) -> match status with
     | 0 when ready -> 1
-    | 0 -> 2
-    | _ -> 3
+    | 0            -> 2
+    | _            -> 3
 ~~~
 
 ## Uniform definitions in revision 7
@@ -290,7 +290,7 @@ can select a separate legacy parser.
 ~~~lyren
 let choose :=
   | (ok : bool, value : u32) : u32 -> match ok with
-    | true -> value
+    | true  -> value
     | false -> 0
 ~~~
 
@@ -557,7 +557,8 @@ at most 60 words.
 ### Modules and imports
 
 ~~~lyren
-let {pub} double := | (x : u32) -> x + x
+let {pub} double :=
+  | (x : u32) -> x + x
 
 let hidden := 1
 

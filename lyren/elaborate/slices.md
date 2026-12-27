@@ -67,7 +67,7 @@ prove or to fail:
 let fourth : slice u32 -> u32 -> u32 :=
   | xs i when i ≤ slice.len xs ∧ 4 ≤ slice.len xs - i ->
     slice.at 3 xs[i..i + 4] + 0
-  | _  _ -> 0
+  | _ _ -> 0
 ```
 
 The result is a `ref t` and keeps the element borrowed. `n` comes from the type of the

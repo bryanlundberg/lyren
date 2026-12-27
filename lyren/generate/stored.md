@@ -9,7 +9,7 @@ let pass := (name : string, run : u32 -> u32)
 
 let main :=
   | () -> (
-    let k := 3;
+    let k      := 3;
     let passes := [
       pass (name := "inc", run := inc),
       pass (name := "mul", run := | (n : u32) -> n * k)
@@ -97,11 +97,13 @@ tuple and a record hold no other owner here either.
 ### From the build
 
 ```lyren
-let add := | (a : u32) : (u32 -> u32) -> (| (b : u32) : u32 -> a + b)
+let add :=
+  | (a : u32) : (u32 -> u32) -> (| (b : u32) : u32 -> a + b)
 
 let three := comptime (add 3)
 
-let main : () -> u32 := | () -> three 4
+let main : () -> u32 :=
+  | () -> three 4
 ```
 
 is 7 in the evaluator and an unsupported value at build time here, as are clauses that a
@@ -121,7 +123,7 @@ table](arrays.md#constant-tables) that the unit declares takes no names:
 
 ```lyren
 let passes : array pass 2 := [
-  pass (name := "inc", run := inc),
+  pass (name := "inc",    run := inc),
   pass (name := "square", run := | (n : u32) -> n * n)
 ]
 ```

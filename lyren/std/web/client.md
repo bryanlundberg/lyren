@@ -117,7 +117,7 @@ The same validation rules and scheduler work in native programs. For example, a
 small form can associate its submit control with two sources. Only the first
 `take` after either field changes returns true.
 
-```lyr
+```lyren
 let env.std.reactive.signal
 let env.std.text.validate
 let env.std.text.validate.(required, minimum, maximum, slug)
@@ -129,8 +129,8 @@ let {pub} project_name :=
 let {pub} form :=
   | () : bytes -> (
     let graph := alloc signal.graph_size;
-    let _ := signal.watch graph 0 0;
-    let _ := signal.watch graph 0 1;
+    let _     := signal.watch graph 0 0;
+    let _     := signal.watch graph 0 1;
     graph
   )
 ```

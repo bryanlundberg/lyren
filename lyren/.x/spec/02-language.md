@@ -66,6 +66,7 @@ let add :=
   | (x : u32) (y : u32) -> x + y
 
 let inc   := add 1
+
 let three := inc 2
 
 let settings := new (
@@ -77,8 +78,11 @@ let listen :=
   | (config : settings) -> config.port
 
 let direct := listen (port := 80,)
+
 let saved : settings := (port := 80,)
+
 let forwarded := listen saved
+
 let explicit  := listen (settings (port := 80,))
 ```
 
@@ -106,13 +110,18 @@ let difference : u8 -> u8 -> u8 :=
   | x y -> x - y
 
 let from_ten := difference 10
+
 let on_pair  := uncurry difference
+
 let direct   := curry on_pair
 
-let a := difference 10 3
-let b := from_ten 3
-let c := on_pair (10, 3)
-let d := 3 |> direct 10
+let a        := difference 10 3
+
+let b        := from_ten 3
+
+let c        := on_pair (10, 3)
+
+let d        := 3 |> direct 10
 ```
 
 All four results are 7. A hot path accepting three independent inputs
@@ -499,11 +508,14 @@ operator names the same binding with both inputs still open.
 
 ```lyren
 let subtract : u8 -> u8 -> u8 := (_-_)
+
 let from_ten := subtract 10
 
-let a := u8 10 - 3
-let b := subtract 10 3
-let c := 3 |> from_ten
+let a        := u8 10 - 3
+
+let b        := subtract 10 3
+
+let c        := 3 |> from_ten
 ```
 
 The three values are 7. The literal in a must be constrained by ordinary

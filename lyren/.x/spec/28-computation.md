@@ -234,7 +234,9 @@ in its environment, even if it has never been installed.
 
 ```lyren
 let local := alloc r
+
 let one   := with local (leaf 42)
+
 let two   := (
   let _ := with local;
   leaf 42
@@ -387,7 +389,8 @@ let give : (() -> u32 / (ask, e)) -> u32 / e :=
   | (ask n k) -> k n + 1
   | x         -> x
 
-let main : () -> u32 := | () -> with give (ask 1 + ask 2)
+let main : () -> u32 :=
+  | () -> with give (ask 1 + ask 2)
 ```
 
 The row of `with h (body)` is what evaluating `h` requests, what the body requests and

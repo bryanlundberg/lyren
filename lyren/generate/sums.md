@@ -4,9 +4,21 @@ How the [generator](README.md) lays out a value of a declared sum. Matches and
 patterns are in [lowering](lowering.md#lowering).
 
 ```lyren
-let hue   := (| red | green)
-let shape := (| dot | circle u32 | rect (u32, u32))
-let list  := (| nil | cons (shape, list))
+let hue := (
+  | red
+  | green
+)
+
+let shape := (
+  | dot
+  | circle u32
+  | rect   (u32, u32)
+)
+
+let list := (
+  | nil
+  | cons (shape, list)
+)
 ```
 
 | Sum | Value | Copies |
@@ -35,8 +47,11 @@ array, a vector, or a tuple, a record, an option or a result with [owners](holde
 ## Type parameters
 
 ```lyren
-let either := | a b -> (| left a | right b)
-let assoc  := | k v -> (| empty | entry ((k, v), assoc k v))
+let either :=
+  | a b -> (| left a | right b)
+
+let assoc  :=
+  | k v -> (| empty | entry ((k, v), assoc k v))
 ```
 
 - A sum may have several type parameters. Each may stand for a number, a bool, a
@@ -75,8 +90,11 @@ unsupported in the checker.
 ## Records with type parameters
 
 ```lyren
-let entry := | k v -> (key : k, value : v)
-let order := | a -> (compare : a -> a -> bool, name : string)
+let entry :=
+  | k v -> (key : k, value : v)
+
+let order :=
+  | a -> (compare : a -> a -> bool, name : string)
 ```
 
 - `entry u8 bool` and `entry bool u8` are two records, an instance each, which

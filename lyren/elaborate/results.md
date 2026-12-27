@@ -39,7 +39,8 @@ let pick : (u16 | u32) -> u32 :=
   | (inl _) -> 1
   | (inr n) -> n
 
-let main := | () -> pick (inr 4)
+let main :=
+  | () -> pick (inr 4)
 ```
 
 All that this page says of the values of a result holds for such a sum: what its

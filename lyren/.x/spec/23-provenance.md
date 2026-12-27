@@ -18,7 +18,9 @@ remaining, each expression derives a pointer at 4100.
 let env.std.ptr.(address, offset, with_address, map_address)
 
 let next     := offset p 1
+
 let absolute := with_address p 4100
+
 let mapped   := map_address p (| a -> a + 4)
 ```
 

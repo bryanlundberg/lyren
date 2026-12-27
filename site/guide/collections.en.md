@@ -36,7 +36,8 @@ The [iterator functions](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/
 let env.std.iter.(filtering, mapping)
 let env.std.list.(cons, fold, nil)
 
-let keep : ref u32 -> bool := | x -> x + 0 < 5
+let keep : ref u32 -> bool :=
+  | x -> x + 0 < 5
 
 let twice : u32 -> u32 / log :=
   | x ->

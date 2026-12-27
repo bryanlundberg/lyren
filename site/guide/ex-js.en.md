@@ -16,18 +16,18 @@ and compare the result with the interpreter alone.
 ```lyren
 // A loop keeps its test and body so it can run them again without parsing.
 let expression := (
-  | number u32
+  | number   u32
   | variable bytes
-  | binary (u32, expression, expression)
+  | binary   (u32, expression, expression)
 )
 
 let statement := (
   | declare (bytes, expression)
-  | assign (bytes, expression)
-  | print expression
-  | block [statement]
-  | branch (expression, [statement], [statement])
-  | loop (expression, [statement])
+  | assign  (bytes, expression)
+  | print   expression
+  | block   [statement]
+  | branch  (expression, [statement], [statement])
+  | loop    (expression, [statement])
 )
 
 let main :=
@@ -38,7 +38,7 @@ let main :=
     let program := sequence s;
     expect s 0;
     match failed s with
-      | true -> ()
+      | true  -> ()
       | false -> (
         let _ := put4 (s, 20, 512);
         run_block s [] program
@@ -56,7 +56,7 @@ let load :=
         let _ := put4 (s, 0, 32);
         ()
       )
-      | 0 -> stop s (bytes "NUL in input")
+      | 0               -> stop s (bytes "NUL in input")
       | _ when i = 2080 -> stop s (bytes "Input too long")
       | _ -> (
         let _ := put (s, i, b);
@@ -66,7 +66,7 @@ let load :=
 
 let stop :=
   | (s message : bytes) : () -> match failed s with
-    | true -> ()
+    | true  -> ()
     | false -> (
       let _ := put (s, 16, 1);
       let _ := put4 (s, 8, 0);
@@ -81,7 +81,7 @@ let failed :=
 
 let emit :=
   | (text : bytes) (i : u32) : () -> match i = size text with
-    | true -> ()
+    | true  -> ()
     | false -> (
       let _ := write (get (text, i));
       emit text (i + 1)
@@ -89,22 +89,22 @@ let emit :=
 
 let advance :=
   | (s : bytes) : () -> match failed s with
-    | true -> ()
+    | true  -> ()
     | false -> (
-      let at := skip s (get4 (s, 0));
-      let c := get (s, at);
+      let at    := skip s (get4 (s, 0));
+      let c     := get (s, at);
       let count := get4 (s, 12);
-      let _ := put4 (s, 4, at);
-      let end := match c with
-        | 0 -> at
-        | _ when digit c -> scan s at false
+      let _     := put4 (s, 4, at);
+      let end   := match c with
+        | 0               -> at
+        | _ when digit c  -> scan s at false
         | _ when letter c -> scan s at true
-        | _ -> at + 1;
-      let _ := put4 (s, 0, end);
+        | _               -> at + 1;
+      let _   := put4 (s, 0, end);
       let tag := match c with
-        | _ when digit c -> 256
+        | _ when digit c  -> 256
         | _ when letter c -> keyword (spelling s)
-        | _ -> c;
+        | _               -> c;
       let _ := put4 (s, 8, tag);
       match c with
         | 0 -> ()
@@ -118,14 +118,14 @@ let advance :=
 let skip :=
   | (s : bytes) (i : u32) : u32 -> match get (s, i) with
     | 32 -> skip s (i + 1)
-    | 9 -> skip s (i + 1)
+    | 9  -> skip s (i + 1)
     | 10 -> skip s (i + 1)
     | 13 -> skip s (i + 1)
-    | _ -> i
+    | _  -> i
 
 let digit :=
   | (c : u32) : bool -> match c < 48 with
-    | true -> false
+    | true  -> false
     | false -> c < 58
 
 let scan :=
@@ -133,38 +133,38 @@ let scan :=
     let c := get (s, i);
     match c with
       | _ when digit c -> scan s (i + 1) word
-      | _ when word -> match letter c with
-        | true -> scan s (i + 1) word
+      | _ when word    -> match letter c with
+        | true  -> scan s (i + 1) word
         | false -> i
-      | _ -> i
+      | _              -> i
   )
 
 let letter :=
   | (c : u32) : bool -> match c with
-    | 95 -> true
+    | 95            -> true
     | _ when c < 65 -> false
     | _ when c < 91 -> true
     | _ when c < 97 -> false
-    | _ -> c < 123
+    | _             -> c < 123
 
 // One token of lookahead: 0 for EOF, ASCII for punctuation, 256 for
 // a decimal integer, 257 for an identifier and 258..262 for keywords.
 let keyword :=
   | (name : bytes) : u32 -> match 0 with
-    | _ when same name (bytes "let") 0 -> 258
-    | _ when same name (bytes "if") 0 -> 259
-    | _ when same name (bytes "else") 0 -> 260
-    | _ when same name (bytes "while") 0 -> 261
+    | _ when same name (bytes "let") 0     -> 258
+    | _ when same name (bytes "if") 0      -> 259
+    | _ when same name (bytes "else") 0    -> 260
+    | _ when same name (bytes "while") 0   -> 261
     | _ when same name (bytes "console") 0 -> 262
-    | _ -> 257
+    | _                                    -> 257
 
 let same :=
   | (a b : bytes) (i : u32) : bool -> match i with
-    | _ when size a < size b -> false
-    | _ when size b < size a -> false
-    | _ when i = size a -> true
+    | _ when size a < size b         -> false
+    | _ when size b < size a         -> false
+    | _ when i = size a              -> true
     | _ when get (a, i) = get (b, i) -> same a b (i + 1)
-    | _ -> false
+    | _                              -> false
 
 let spelling :=
   | (s : bytes) : bytes -> (
@@ -174,7 +174,7 @@ let spelling :=
 
 let copy :=
   | (s dest : bytes) (at i : u32) : bytes -> match i = size dest with
-    | true -> dest
+    | true  -> dest
     | false -> (
       let _ := put (dest, i, get (s, at + i));
       copy s dest at (i + 1)
@@ -182,9 +182,9 @@ let copy :=
 
 let sequence :=
   | (s : bytes) : [statement] -> match peek s with
-    | 0 -> []
+    | 0   -> []
     | 125 -> []
-    | _ -> [next_statement s, ..sequence s]
+    | _   -> [next_statement s, ..sequence s]
 
 let peek :=
   | (s : bytes) : u32 -> get4 (s, 8)
@@ -198,10 +198,10 @@ let next_statement :=
     | 259 -> (
       advance s;
       let test := group s;
-      let yes := body s;
-      let no := match peek s with
+      let yes  := body s;
+      let no   := match peek s with
         | 260 -> (advance s; body s)
-        | _ -> [];
+        | _   -> [];
       branch (test, yes, no)
     )
     | 261 -> (advance s; loop (group s, body s))
@@ -209,13 +209,13 @@ let next_statement :=
       advance s;
       expect s 46;
       match same (spelling s) (bytes "log") 0 with
-        | true -> advance s
+        | true  -> advance s
         | false -> syntax_error s;
       let arg := group s;
       expect s 59;
       print arg
     )
-    | _ -> (syntax_error s; block [])
+    | _   -> (syntax_error s; block [])
 
 let body :=
   | (s : bytes) : [statement] -> (
@@ -227,12 +227,12 @@ let body :=
 
 let expect :=
   | (s : bytes) (tag : u32) : () -> match peek s = tag with
-    | true -> advance s
+    | true  -> advance s
     | false -> syntax_error s
 
 let syntax_error :=
   | (s : bytes) : () -> match failed s with
-    | true -> ()
+    | true  -> ()
     | false -> (
       emit (bytes "Syntax error at byte ") 0;
       decimal (get4 (s, 4) - 32);
@@ -255,7 +255,7 @@ let binding :=
     let rhs := parse s 1;
     expect s 59;
     match fresh with
-      | true -> declare (name, rhs)
+      | true  -> declare (name, rhs)
       | false -> assign (name, rhs)
   )
 
@@ -272,10 +272,10 @@ let parse :=
 // Only a tighter operator can become part of the right operand.
 let extend :=
   | (s : bytes) (minimum : u32) (left : expression) : expression -> (
-    let op := peek s;
+    let op   := peek s;
     let rank := precedence op;
     match rank < minimum with
-      | true -> left
+      | true  -> left
       | false -> (
         advance s;
         let right := parse s (rank + 1);
@@ -289,18 +289,18 @@ let precedence : u32 -> u32 :=
   | 43 -> 2
   | 45 -> 2
   | 42 -> 3
-  | _ -> 0
+  | _  -> 0
 
 let atom :=
   | (s : bytes) : expression -> match peek s with
-    | 40 -> group s
+    | 40  -> group s
     | 256 -> (
       let n := integer s (get4 (s, 4)) 0;
       advance s;
       number n
     )
     | 257 -> variable (identifier s)
-    | _ -> (
+    | _   -> (
       syntax_error s;
       number 0
     )
@@ -315,7 +315,7 @@ let group :=
 
 let integer :=
   | (s : bytes) (i n : u32) : u32 -> match i = get4 (s, 0) with
-    | true -> n
+    | true  -> n
     | false -> integer s (i + 1) (10 * n + get (s, i) - 48)
 
 let run_block :=
@@ -328,12 +328,12 @@ let run :=
       | [] -> ()
       | [item, ..rest] -> match get4 (s, 20) with
         | _ when failed s -> ()
-        | 0 -> stop s (bytes "Step limit")
+        | 0               -> stop s (bytes "Step limit")
         | _ -> (
-          let _ := put4 (s, 20, get4 (s, 20) - 1);
+          let _     := put4 (s, 20, get4 (s, 20) - 1);
           let again := execute s env item;
           match again with
-            | true -> run s env items
+            | true  -> run s env items
             | false -> run s env rest
         )
 
@@ -351,18 +351,18 @@ let execute :=
           )
           | _ -> (stop s (bytes "Duplicate declaration"); false)
       )
-      | assign (name, rhs) -> (
+      | assign (name, rhs)  -> (
         let cell := lookup env name;
         match ready s cell with
-          | true -> (
+          | true  -> (
             let _ := put4 (cell, 1, evaluate s env rhs);
             false
           )
           | false -> false
       )
-      | print arg -> (log_value s (evaluate s env arg); false)
+      | print arg        -> (log_value s (evaluate s env arg); false)
       | block statements -> (run_block s env statements; false)
-      | branch (test, yes, no) -> (
+      | branch (test, yes, no)  -> (
         match evaluate s env test with
           | 0 -> run_block s env no
           | _ -> run_block s env yes;
@@ -377,7 +377,7 @@ let lookup :=
   | (env : [(bytes, bytes)]) (name : bytes) : bytes -> match env with
     | [] -> alloc 0
     | [(key, cell), ..rest] -> match same key name 0 with
-      | true -> cell
+      | true  -> cell
       | false -> lookup rest name
 
 let evaluate :=
@@ -386,7 +386,7 @@ let evaluate :=
     | variable name -> (
       let cell := lookup env name;
       match ready s cell with
-        | true -> get4 (cell, 1)
+        | true  -> get4 (cell, 1)
         | false -> 0
     )
     | binary (op, left, right) -> (
@@ -396,8 +396,8 @@ let evaluate :=
         | 43 -> a + b
         | 45 -> a - b
         | 42 -> a * b
-        | _ -> match a < b with
-          | true -> 1
+        | _  -> match a < b with
+          | true  -> 1
           | false -> 0
     )
 
@@ -405,12 +405,12 @@ let ready :=
   | (s cell : bytes) : bool -> match size cell with
     | 0 -> (stop s (bytes "Unknown name"); false)
     | _ when get (cell, 0) = 0 -> (stop s (bytes "Uninitialized name"); false)
-    | _ -> true
+    | _                        -> true
 
 let log_value :=
   | (s : bytes) (n : u32) : () -> match get (s, 24) with
     | _ when failed s -> ()
-    | 100 -> stop s (bytes "Output limit")
+    | 100             -> stop s (bytes "Output limit")
     | _ -> (
       let _ := put (s, 24, get (s, 24) + 1);
       decimal n;
@@ -433,11 +433,11 @@ let reserve :=
 let local_name :=
   | (item : statement) : bytes -> match item with
     | declare (name, _) -> name
-    | assign _ -> bytes ""
-    | print _ -> bytes ""
-    | block _ -> bytes ""
-    | branch _ -> bytes ""
-    | loop _ -> bytes ""
+    | assign _          -> bytes ""
+    | print _           -> bytes ""
+    | block _           -> bytes ""
+    | branch _          -> bytes ""
+    | loop _            -> bytes ""
 
 ```
 

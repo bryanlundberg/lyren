@@ -128,7 +128,7 @@ let env.package.native.widgets.(back, reload, visit)
 let desktop :=
   | (ja : bool) : u32 -> (
     let editor := local ja "/playground/" "/ja/playground/";
-    let tools := row (6, [
+    let tools  := row (6, [
       button ("Back", back),
       button ("Reload", reload),
       expand (label "Lyren"),

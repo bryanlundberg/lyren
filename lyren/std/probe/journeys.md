@@ -7,7 +7,7 @@ opens it with Enter and exercises a failed input request followed by a retry.
 Only the input endpoint is intercepted. The example program runs in its real
 compiler worker.
 
-```lyr
+```lyren
 let env.std.probe.journey.(
   run, visit, click, shows, snapshot, on_get, status, delayed, ok
 )

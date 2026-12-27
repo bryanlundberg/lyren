@@ -12,15 +12,15 @@ This S0 caller owns the graph. Allocate one zeroed buffer per client and
 retain it across batches. The module writer checks its size when entering
 the full dialect's `mut (slice u8 graph_size)` functions.
 
-```lyr
+```lyren
 let env.std.reactive.signal
 let env.std.reactive.resource
 
 let refresh :=
   | () : bool -> (
     let graph := alloc signal.graph_size;
-    let _ := signal.watch graph 3 5;
-    let _ := signal.change graph 5;
+    let _     := signal.watch graph 3 5;
+    let _     := signal.change graph 5;
     signal.take graph 3
   )
 
