@@ -53,6 +53,10 @@ of a local that hides a declaration counts as a use of it, which changes the ord
 and no verdict on a use. What stands for a declaration without its name, as an operation
 of a type that `default ()` runs, is checked at its use as before.
 
+Everything that the first reading noted is forgotten but one thing. A proof that a call
+gives, as `{h := k}`, was taken out of the tree, so the call keeps its mark, which leads to
+the proof, see [proof_read_twice](../../tests/soundness/numbers/proof_read_twice.lyr).
+
 Declarations that lead to one another form a group, and none of them can come before all
 others. So the first one that is reached is checked first and nests the checks of the
 others. A ring of 17 functions still ends with `limit nesting`, see
