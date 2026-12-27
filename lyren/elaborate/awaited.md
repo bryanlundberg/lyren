@@ -1,10 +1,19 @@
 # Inputs that nothing tells
 
 An input without a type takes the one that a signature, the function around it or
-[a polymorphic use](declarations.md#polymorphic-inputs) gives there. Where none does, as in
+[a polymorphic use](declarations.md#polymorphic-inputs) gives there.
+Where none does and the calls agree, as in
 `let twice := | x -> x * 2`, the source has to write it, and the unit is
 `unsupported binder` at the first such input. [awaited.lyr](awaited.lyr) finds out which
 type to write, so that the [message](../lsp/README.md#an-input-without-a-type) can say it.
+
+Before suggesting a type, the checker looks for a contradiction in a tuple
+of direct calls to the sole bare input. Boolean literals and fixed-width
+integer constructors applied to decimal words give definite argument types.
+If they differ, [chapter 10](../.x/spec/10-elaboration.md#higher-rank-parameters)
+requires a domain. Neither a later caller nor the order of calls can choose
+one. A whole-function use in the clause can supply it before this check.
+Other shapes and matching arguments give no such evidence.
 
 The check goes on with an unknown type. While an input waits, every later verdict and
 otherwise the end of the unit refuses that input, and what the later parts ask of it is

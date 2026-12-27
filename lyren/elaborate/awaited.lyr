@@ -385,3 +385,74 @@ let declares_field : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ when labeled_constant b value -> false
       | _                               -> 0 < explicit_field b first member
   )
+
+// Suggestions can depend on a later caller. Only the clause itself can prove that
+// its calls have no common monomorphic input, after whole-function demands failed.
+let incompatible_calls : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name clause -> (
+    let body := unwrapped b (clause_body b clause);
+    match true with
+      | _ when opposite (node_kind b body = tree_tuple) -> false
+      | _ when opposite (first_child b (first_child b clause) = name) -> false
+      | _ when 0 < next_sibling b name -> false
+      | _ -> compare_calls b e name (first_child b body) 0 false
+  )
+
+let compare_calls : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b e name field known conflict -> match field with
+    | 0 -> conflict
+    | _ when opposite (elaborate_step e (node_start b field)) -> false
+    | _ -> (
+      let call := unwrapped b field;
+      let ty := match node_kind b call = tree_apply with
+        | false -> 0
+        | true  -> (
+          let head := first_child b call;
+          let arg  := next_sibling b head;
+          match true with
+            | _ when opposite (names_input b name head) -> 0
+            | _ when arg = 0 -> 0
+            | _ when 0 < next_sibling b arg -> 0
+            | _ -> fixed_argument b e name (unwrapped b arg)
+        );
+      let differs := match known with
+        | 0 -> false
+        | _ when known = ty -> conflict
+        | _ -> true;
+      match ty with
+        | 0 -> false
+        | _ -> compare_calls b e name (next_sibling b field) ty differs
+    )
+
+// A bare numeral may take its type from another call. A fixed-width constructor
+// supplies a definite type kind, provided the clause has not hidden its name.
+let fixed_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name node -> match node_kind b node with
+    | 1 when names_input b name node -> 0
+    | 1 when prelude_head b e node 3 -> type_bool
+    | 1 when prelude_head b e node 4 -> type_bool
+    | 7 -> fixed_constructor b e name (first_child b node)
+    | _ -> 0
+
+let fixed_constructor : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name head -> (
+    let arg  := next_sibling b head;
+    let code := word_code b head;
+    match true with
+      | _ when names_input b name head -> 0
+      | _ when arg = 0 -> 0
+      | _ when 0 < next_sibling b arg -> 0
+      | _ when opposite (node_kind b arg = tree_number) -> 0
+      | _ when opposite (plain_word b arg) -> 0
+      | _ when code = 0 -> 0
+      | _ when prelude_head b e head code -> (
+        let ty := coded_scalar e code (node_start b head);
+        match true with
+          | _ when ty = 0 -> 0
+          | _ when opposite (integer_type e ty) -> 0
+          | _ when exact_type e ty -> 0
+          | _ when numeral_fits b e arg ty -> type_kind e ty
+          | _ -> 0
+      )
+      | _ -> 0
+  )

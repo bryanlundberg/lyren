@@ -604,8 +604,8 @@ let main :=
   input meet that type too. Two functions that state different types are a type
   error at the input, whichever comes first. A type that names a parameter of its
   function tells nothing, and neither does a function that a name in the clause
-  hides. An input that no function tells is unsupported `binder`, also if a
-  function takes it as `u32 -> u32`.
+  hides. With no demand the checker [tests for incompatible calls](awaited.md)
+  before reporting unsupported `binder`, even for a use at `u32 -> u32`.
 - **Clause values** write no type for such an input, since no name stands for
   it. `| x -> x` takes its argument. An input of a type such as `ref a`, which
   lends, needs a declared function that says so.
@@ -646,8 +646,8 @@ let main :=
   a loan for `a` is still unsupported `region`. Later stages need a written
   type to tell that the second input lends, and a clause value can omit it.
 - **One level.** A type with a polymorphic input lives above the types that
-  `{a : type 0}` ranges over. No unknown stands for one: `id use` is
-  unsupported `generic`, and never a type error.
+  `{a : type 0}` ranges over. `id use` stays unsupported `generic`. Passing
+  `type 0` itself directly for such an `a` is a type error since it lives in `type 1`.
 - **Representation.** The record of a polymorphic type, kind 57, holds the
   function type and the newest of its parameters. To open one, each parameter
   gets an unknown or, for an argument, a parameter that no signature has, and
