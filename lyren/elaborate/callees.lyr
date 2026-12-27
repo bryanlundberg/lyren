@@ -61,13 +61,15 @@ let nests_too_deep : bytes -> bool :=
 //   12  the one whose names are being read, counted from one
 //   16  how many nodes it may still read
 //
-// Then four half words for each declaration: when it was reached, counted from one,
+// Then five half words for each declaration: when it was reached, counted from one,
 // the earliest open one that it leads to, the one that led to it and the one before it
-// among the open ones, both counted from one. A stack of words follows. A word is a
-// node to read or, below the first node, a declaration whose names were all read.
+// among the open ones, both counted from one, and when the last one was reached that
+// has a local of this name. A stack of words follows. Half of a word is a node to read
+// or, below the first node, a declaration whose names were all read. The lowest bit
+// says how to read the node.
 let callee_rows  := 20
 
-let callee_stack := callee_rows + elaborate_declaration_limit * 8
+let callee_stack := callee_rows + elaborate_declaration_limit * 10
 
 let callee_room  := syntax_node_limit + elaborate_declaration_limit
 
@@ -77,12 +79,12 @@ let callee_size  := callee_stack + callee_room * 4
 let callee_closed := 65535
 
 let callee_row : u32 -> u32 :=
-  | index -> callee_rows + index * 8
+  | index -> callee_rows + index * 10
 
 let check_callees : bytes -> bytes -> u32 :=
   | b e -> (
     let w := alloc callee_size;
-    let _ := store_word w 16 syntax_node_limit;
+    let _ := store_word w 16 (syntax_node_limit * 2);
     reach_callees b e w 0
   )
 
@@ -128,11 +130,77 @@ let open_callee : bytes -> bytes -> bytes -> u32 -> u32 :=
     let _      := store_half w (row + 6) (load_word w 8);
     let _      := store_word w 8  (index + 1);
     let _      := store_word w 12 (index + 1);
-    let _      := put_callee w (index + 1);
-    let _      := put_callee w (declaration_value e index);
-    match stated with
+    let value  := declaration_value e index;
+    let typed  := match stated with
       | 0 -> 0
-      | _ -> put_callee w (first_child b stated)
+      | _ -> first_child b stated;
+    let below := load_word w 0;
+    let _     := match to_read b w value with
+      | true  -> put_callee w value false
+      | false -> 0;
+    let _ := put_parts b w typed false false;
+    let _ := hide_locals b e w order below;
+    let _ := put_callee w (index + 1) false;
+    let _ := put_callee w value true;
+    put_callee w typed false
+  )
+
+// A local hides the declaration of its name, and a field has a name of its own. So the
+// names that a declaration binds are found before the others are read, and none of them
+// counts as a use of a declaration anywhere in it. A use that this leaves out is checked
+// where it stands, as in the first reading, so it costs an order and no verdict.
+//
+// Every name that the inputs of a clause, the arms of a match or a binding introduce
+// stands in a node of the kind patterns. The lowest bit tells that a node is in one.
+let hide_locals : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e w order below -> match below < load_word w 0 with
+    | false -> 0
+    | true  -> (
+      let entry := take_callee w;
+      let node  := entry / 2;
+      let bound := entry % 2 = 1;
+      let parts := first_child b node;
+      let _     := match node_kind b node with
+        | 1 when bound -> hide_callee b e w order node
+        | 11 -> match node_kind b parts = tree_name with
+          | true  -> put_parts b w parts true  false
+          | false -> put_parts b w parts bound false
+        | 14 -> put_parts b w parts true  true
+        | _  -> put_parts b w parts bound bound;
+      hide_locals b e w order below
+    )
+
+// A constructor in a pattern binds nothing.
+let hide_callee : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e w order name -> (
+    let found := find_declaration b e name;
+    match true with
+      | _ when found = 0 -> 0
+      | _ when declaration_kind e (found - 1) = kind_constructor -> 0
+      | _ -> store_half w (callee_row (found - 1) + 8) order
+  )
+
+// The first of these nodes and those behind it, each with its lowest bit.
+let put_parts : bytes -> bytes -> u32 -> bool -> bool -> u32 :=
+  | b w node first rest -> match to_read b w node with
+    | false -> 0
+    | true  -> (
+      let _ := put_callee w node first;
+      put_parts b w (next_sibling b node) rest rest
+    )
+
+// The links of an image may form a ring or lead out of it, so the nodes are counted.
+let to_read : bytes -> bytes -> u32 -> bool :=
+  | b w node -> (
+    let left := load_word w 16;
+    match true with
+      | _ when node = 0 -> false
+      | _ when left = 0 -> false
+      | _ when opposite (image_place b node) -> false
+      | _ -> (
+        let _ := store_word w 16 (left - 1);
+        true
+      )
   )
 
 // The declaration that is read, counted from one, leads to one reached at this time.
@@ -146,54 +214,85 @@ let lead_back : bytes -> u32 -> u32 -> u32 :=
         | false -> 0
     )
 
-// No node is zero, and neither is a word on the stack: a declaration counts from one.
-let put_callee : bytes -> u32 -> u32 :=
-  | w word -> (
+// No node is zero, and a declaration counts from one.
+let put_callee : bytes -> u32 -> bool -> u32 :=
+  | w word raised -> (
     let count := load_word w 0;
+    let bit   := match raised with
+      | true  -> 1
+      | false -> 0;
     match true with
       | _ when word = 0            -> 0
       | _ when count = callee_room -> 0
       | _ -> (
-        let _ := store_word w (callee_stack + count * 4) word;
+        let _ := store_word w (callee_stack + count * 4) (word * 2 + bit);
         store_word w 0 (count + 1)
       )
   )
 
-let read_callee_names : bytes -> bytes -> bytes -> u32 :=
-  | b e w -> (
-    let count := load_word w 0;
-    match count with
-      | 0 -> 0
-      | _ -> (
-        let word := load_word w (callee_stack + count * 4 - 4);
-        let _    := store_word w 0 (count - 1);
-        let _    := match word < syntax_node_base with
-          | true  -> close_callee b e w (word - 1)
-          | false -> read_callee_node b e w word;
-        read_callee_names b e w
-      )
+let take_callee : bytes -> u32 :=
+  | w -> (
+    let count := load_word w 0 - 1;
+    let _     := store_word w 0 count;
+    load_word w (callee_stack + count * 4)
   )
 
-// The names in a node come before those behind it, as the checker reads them. The name
-// of a local that hides a declaration counts too, which only costs an order. The links
-// of an image may form a ring or lead out of it, so the nodes are counted.
-let read_callee_node : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e w node -> (
-    let left := load_word w 16;
+let read_callee_names : bytes -> bytes -> bytes -> u32 :=
+  | b e w -> match load_word w 0 with
+    | 0 -> 0
+    | _ -> (
+      let entry := take_callee w;
+      let word  := entry / 2;
+      let _     := match word < syntax_node_base with
+        | true  -> close_callee b e w (word - 1)
+        | false -> read_callee_node b e w word (entry % 2 = 1);
+      read_callee_names b e w
+    )
+
+// The names in a node come before those behind it, as the checker reads them, unless
+// the lowest bit says to read the node alone. The label of a field names no declaration,
+// neither behind the dot of a selection nor in front of a value.
+let read_callee_node : bytes -> bytes -> bytes -> u32 -> bool -> u32 :=
+  | b e w node alone -> match to_read b w node with
+    | false -> 0
+    | true  -> (
+      let _ := match alone with
+        | true  -> 0
+        | false -> put_callee w (next_sibling b node) false;
+      let part := first_child b node;
+      let kind := node_kind b node;
+      match true with
+        | _ when kind = tree_select       -> put_callee w part true
+        | _ when labels_value b node part -> put_callee w (next_sibling b part) false
+        | _ -> (
+          let _ := put_callee w part false;
+          match kind = tree_name with
+            | true  -> read_callee_name b e w node
+            | false -> 0
+        )
+    )
+
+let labels_value : bytes -> u32 -> u32 -> bool :=
+  | b node part -> match true with
+    | _ when opposite (node_kind b node = tree_assignment) -> false
+    | _ when node_detail b node = role_update              -> false
+    | _ -> node_kind b part = tree_name
+
+let read_callee_name : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w name -> (
+    let found  := find_declaration b e name;
+    let reader := load_word w 12;
     match true with
-      | _ when left = 0 -> 0
-      | _ when opposite (image_place b node) -> 0
-      | _ -> (
-        let _     := store_word w 16 (left - 1);
-        let _     := put_callee w (next_sibling b node);
-        let _     := put_callee w (first_child  b node);
-        let named := match node_kind b node = tree_name with
-          | true  -> find_declaration b e node
-          | false -> 0;
-        match named with
-          | 0 -> 0
-          | _ -> reach_callee b e w (named - 1)
-      )
+      | _ when found = 0 -> 0
+      | _ when hidden_from w (found - 1) reader -> 0
+      | _                                       -> reach_callee b e w (found - 1)
+  )
+
+// Whether the declaration that is read, counted from one, has a local of this name.
+let hidden_from : bytes -> u32 -> u32 -> bool :=
+  | w index reader -> (
+    let order := load_half w (callee_row (reader - 1));
+    load_half w (callee_row index + 8) = order
   )
 
 // All that a declaration names was reached. If none of it leads back to an earlier one,

@@ -69,6 +69,7 @@ Each case changes one thing next to a scenario row.
 | [nesting_within](cases/nesting_within.lyr) | nesting | Four nested checks whose calls stand three operators deep are accepted. |
 | [nesting_deep](cases/nesting_deep.lyr) | nesting_within | Six whose calls stand four deep pass `limit depth` in the first reading, without a native trap, and are accepted in the second. |
 | [ring](cases/ring.lyr) | nesting | Seventeen that call one another in a ring end with `limit nesting` in both readings. |
+| [ring_local](cases/ring_local.lyr) | ring | A local of the last one with the name of the first makes no ring, and neither does a field with that of the second. |
 | [ring_deep](cases/ring_deep.lyr) | sums_deep | A ring of five whose calls stand eight sums deep ends with `limit depth`. |
 | [bindings_within](cases/bindings_within.lyr) | bindings_past | 250 bindings by pattern in a row are accepted, since a run of them nests nothing. |
 | [bindings_past](cases/bindings_past.lyr) | bindings_within | 300 bind more names than the checker keeps: `limit bindings`, where it said unsupported `expression`. |
