@@ -66,3 +66,64 @@ and the kinds are those of the [S0 library](../net/address_spec.lyr). The
 [transcript](../../../tests/next/net/address/transcript.txt) runs them with the
 evaluator and as a native program, and ends with the error for bytes in the place of a
 text.
+
+## Blocks
+
+`env.std.net.block` has the blocks of addresses that start with the same bits, such as
+`10.0.0.0/8`. Routers and lists of allowed clients use them.
+
+```text
+$ cat page.lyr
+let env.std.net.address
+let env.std.net.block
+
+let main :=
+  | () -> (
+    log (admitted "192.168.0.0/16" "::ffff:192.168.7.1");
+    log (admitted "192.168.0.0/16" "2001:db8::1");
+    log (admitted "192.168.0.0/33" "192.168.7.1")
+  )
+
+let admitted : str -> str -> string :=
+  | local client -> match with (attempt block.problem) (block.parse local) with
+    | err why  -> "${local} ${block.message why}"
+    | ok whole -> match with (attempt address.problem) (address.parse client) with
+      | err why -> "${client} ${address.message why}"
+      | ok it   -> "${client} ${word (block.holds whole (address.unmapped it))}"
+
+let word : bool -> str :=
+  | true  -> "comes in"
+  | false -> "stays out"
+$ lyr exec page.lyr
+::ffff:192.168.7.1 comes in
+2001:db8::1 stays out
+192.168.0.0/33 has a number of bits that the address does not have at offset 12
+value ()
+```
+
+| Function | Answer |
+| --- | --- |
+| `parse text` | A block, which is an `address` and its `bits`, or it fails with a `problem` |
+| `text block` | The text, with the address as it was read |
+| `holds block address` | Whether the address lies in the block |
+| `first block`, `last block` | The lowest and the highest address of the block |
+| `message problem` | The problem in words |
+
+- The address of a block can be any one in it, as in `192.168.1.7/24`.
+- The number of bits has no zero in front and goes to the end of the text. An address
+  without `/` is no block.
+- IPv4 and IPv6 have no address in common. A client that comes as `::ffff:192.0.2.1`
+  goes through `address.unmapped` first, as in the program above.
+- A block that a program makes with more bits than its address has counts as one with
+  all of them.
+
+```text
+holds b (first b) and holds b (last b)
+first (parse "a/n") = a and last (parse "a/n") = a, if n is all bits of a
+```
+
+Python's `ipaddress` gives both ends of the blocks of the
+[cases](../../../tests/next/net/block/cases.lyr) and says which block holds which
+address. The [transcript](../../../tests/next/net/block/transcript.txt) runs them with
+the evaluator and as a native program, and ends with the error for bytes in the place
+of a text.

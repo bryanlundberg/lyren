@@ -29,7 +29,7 @@ the module header that gives its import path.
 | [fs.lyr](fs.lyr) | `env.std.fs`, see [files and directories](fs.md) |
 | [fs/path.lyr](fs/path.lyr) | `env.std.fs.path`, see [paths of files](path.md) |
 | [process.lyr](process.lyr) | `env.std.process`, see [programs beside the tasks](process.md) |
-| [net/tcp.lyr](net/tcp.lyr) and [net/address.lyr](net/address.lyr) | `env.std.net.tcp`, see [connections over TCP](tcp.md), and `env.std.net.address`, see [addresses of the Internet](address.md) |
+| [net/tcp.lyr](net/tcp.lyr), [net/address.lyr](net/address.lyr) and [net/block.lyr](net/block.lyr) | `env.std.net.tcp`, see [connections over TCP](tcp.md), `env.std.net.address`, see [addresses of the Internet](address.md), and `env.std.net.block`, see [blocks](address.md#blocks) |
 | [channel.lyr](channel.lyr) | `env.std.channel`, see [texts between tasks](channel.md) |
 | [cmp.lyr](cmp.lyr) | `env.std.cmp` |
 | [algebra.lyr](algebra.lyr) | `env.std.algebra`, see [monoids](algebra.md) |

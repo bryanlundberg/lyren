@@ -1,0 +1,119 @@
+// What env.std.net.block reads and tells. Python's ipaddress gave the first and the
+// last address of each block and said which block holds which address. The texts that
+// are wrong with their offsets are those of the cases of the S0 library and three more.
+// ipaddress refuses each of them too, but for an address without a length and for the
+// length 08, which it takes.
+let env.std.net.address
+let env.std.net.block
+
+let env.std.testing.(expect, it, missed, suite)
+
+let main :=
+  | () -> with suite (
+    with (it "gives both ends of a block") (
+      spans "10.2.3.4/12"    "10.0.0.0"   "10.15.255.255";
+      spans "1.2.3.4/32"     "1.2.3.4"    "1.2.3.4";
+      spans "1.2.3.4/0"      "0.0.0.0"    "255.255.255.255";
+      spans "2001:db8::1/45" "2001:db8::" "2001:db8:7:ffff:ffff:ffff:ffff:ffff";
+      spans "1:2:3:4:5:6:7:8/65" "1:2:3:4::"     "1:2:3:4:7fff:ffff:ffff:ffff";
+      spans "1:2:3:4:5:6:7:8/97" "1:2:3:4:5:6::" "1:2:3:4:5:6:7fff:ffff";
+      spans "::/128" "::" "::";
+      spans "::/0"   "::" "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff";
+      spans "192.168.1.7/24" "192.168.1.0" "192.168.1.255";
+      spans "FFFF::/1" "8000::" "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+    );
+    with (it "writes the text of a block") (
+      writes "10.2.3.4/12"    "10.2.3.4/12";
+      writes "1.2.3.4/32"     "1.2.3.4/32";
+      writes "1.2.3.4/0"      "1.2.3.4/0";
+      writes "2001:db8::1/45" "2001:db8::1/45";
+      writes "1:2:3:4:5:6:7:8/65" "1:2:3:4:5:6:7:8/65";
+      writes "1:2:3:4:5:6:7:8/97" "1:2:3:4:5:6:7:8/97";
+      writes "::/128" "::/128";
+      writes "::/0"   "::/0";
+      writes "192.168.1.7/24" "192.168.1.7/24";
+      writes "FFFF::/1" "ffff::/1"
+    );
+    with (it "says where a block is wrong") (
+      fails "10.0.0.0"     "8 none";
+      fails "10.0.0/8"     "6 count";
+      fails "10.0.0.0/33"  "9 length";
+      fails "10.0.0.0/08"  "9 length";
+      fails "10.0.0.0/"    "9 length";
+      fails "10.0.0.0/8 "  "9 length";
+      fails "::/129"       "3 length";
+      fails "10.0.0.0/8/8" "9 length";
+      fails "/8" "0 digit";
+      fails "10.0.0.0/99999999999" "9 length"
+    );
+    with (it "finds out whether a block holds an address") (
+      holds "10.0.0.0/8" "10.255.0.1" "yes";
+      holds "10.0.0.0/8" "11.0.0.0"   "no";
+      holds "0.0.0.0/0"  "255.1.2.3"  "yes";
+      holds "0.0.0.0/0"  "::1"        "no";
+      holds "::/0"       "1.2.3.4"    "no";
+      holds "1.2.3.4/31" "1.2.3.5"    "yes";
+      holds "1.2.3.4/32" "1.2.3.5"    "no";
+      holds "2001:db8::/33" "2001:db8:7fff::" "yes";
+      holds "2001:db8::/33" "2001:db8:8000::" "no";
+      holds "1:2:3:4::/80"  "1:2:3:4:0:1::"   "yes";
+      holds "1:2:3:4::/80"  "1:2:3:4:1::"     "no";
+      holds "::2/127" "::3" "yes";
+      holds "::2/127" "::4" "no"
+    );
+    with (it "takes too many bits for all of them") (
+      let wide := block.block (address := address.v4 3232235777, bits := 4000);
+      expect (block.text wide) "192.168.1.1/32";
+      expect (address.text (block.first wide)) "192.168.1.1";
+      expect (address.text (block.last  wide)) "192.168.1.1"
+    );
+    with (it "says a problem in words") (
+      writes "10.0.0.0"   none_said;
+      writes "1.2.03.4/8" "has a zero in front of a decimal number at offset 4"
+    )
+  )
+
+let none_said : str := "has no / with a number of bits behind the address at offset 8"
+
+let spans : str -> str -> str -> () / missed :=
+  | source low high -> match with (attempt block.problem) (block.parse source) with
+    | ok whole -> (
+      expect (address.text (block.first whole)) "${low}";
+      expect (address.text (block.last  whole)) "${high}"
+    )
+    | err why  -> expect (block.message why) "${low}"
+
+let writes : str -> str -> () / missed :=
+  | source wanted -> expect (said source) "${wanted}"
+
+// The offset and the flaw of a text that is wrong.
+let fails : str -> str -> () / missed :=
+  | source wanted -> match with (attempt block.problem) (block.parse source) with
+    | ok whole -> expect (block.text whole) "${wanted}"
+    | err why  -> expect "${why.at} ${flaw_name why.what}" "${wanted}"
+
+let flaw_name : block.flaw -> str :=
+  | block.no_length    -> "none"
+  | block.wrong_length -> "length"
+  | block.wrong_address address.no_digit    -> "digit"
+  | block.wrong_address address.wrong_count -> "count"
+  | block.wrong_address _ -> "address"
+
+let holds : str -> str -> str -> () / missed :=
+  | local client wanted -> expect "${held local client}" "${wanted}"
+
+let held : str -> str -> str :=
+  | local client -> match with (attempt block.problem) (block.parse local) with
+    | err _    -> "no block"
+    | ok whole -> match with (attempt address.problem) (address.parse client) with
+      | err _ -> "no address"
+      | ok it -> answer (block.holds whole it)
+
+let answer : bool -> str :=
+  | true  -> "yes"
+  | false -> "no"
+
+let said : str -> string :=
+  | source -> match with (attempt block.problem) (block.parse source) with
+    | ok whole -> block.text    whole
+    | err why  -> block.message why

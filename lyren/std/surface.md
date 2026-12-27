@@ -213,7 +213,7 @@ A function on a type of numbers belongs into the module of that type, as
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `net` | `sys/socket.h`, `sys/un.h`, `netinet/in.h`, `netinet/tcp.h`, `net/if.h`, Go `net` | Next dialect: [TCP over IPv4](next/tcp.md) | `services`, `destructors`, `tasks`, `io` module | net | large |
-| `net.address` | `arpa/inet.h`, `netinet/in.h`, Go `net/netip` | Next dialect: [addresses](next/address.md), without blocks. Library: [addresses and blocks](net/README.md#addresses), without zones | `integers`, `views` | none | small |
+| `net.address` | `arpa/inet.h`, `netinet/in.h`, Go `net/netip` | Next dialect: [addresses](next/address.md) and [blocks](next/address.md#blocks). Library: [addresses and blocks](net/README.md#addresses), without zones | `integers`, `views` | none | small |
 | `net.resolve` | `netdb.h`, Go `net` | None | `services` | net | medium |
 | `net.url` | Go `net/url` | Library: [parts, links and queries](net/README.md#urls) | `views`, `text.builder` module | none | small |
 | `net.http` | Go `net/http`, `net/http/httptrace`, `net/http/httputil` | Library: [messages as values](net/http/README.md), without connections | `net`, `task` modules, `net.tls` for HTTPS | net | large |
