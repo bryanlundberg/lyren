@@ -48,6 +48,76 @@ let worse_captures : u32 -> u32 -> u32 :=
       | 2 -> right
       | _ -> left
 
+// Two futures come together inside of a type, as in the options that two arms give, in
+// the arguments of a generic function or in a cell and what is set there. The type of
+// either may go on, so each of them says what both captured.
+let meet_captures : bytes -> u32 -> u32 -> bool :=
+  | e left right -> (
+    let kept := worse_captures (type_second e left) (type_second e right);
+    let _    := match kept % 4 - 1 < 2 with
+      | false -> 0
+      | true  -> store_word e (left + 8) kept + store_word e (right + 8) kept;
+    true
+  )
+
+// A use of a function, with futures of its own in what the function gives. The uses
+// would share the type of its result otherwise, and meet_captures would write into
+// all of them. The inputs stay shared, since one may be of a place, as in cell.set c.
+let own_results : bytes -> u32 -> u32 :=
+  | e ty -> match is_arrow e (resolve e ty) with
+    | true  -> own_futures e ty
+    | false -> ty
+
+let own_futures : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 7  -> own_parts e ty t
+      | 10 -> own_given e ty t
+      | 14 -> own_parts e ty t
+      | 29 -> own_parts e ty t
+      | 33 -> own_parts e ty t
+      | 43 -> own_parts e ty t
+      | 44 -> own_parts e ty t
+      | _  -> ty
+  )
+
+let own_given : bytes -> u32 -> u32 -> u32 :=
+  | e ty t -> match walk_into e nowhere with
+    | false -> ty
+    | true  -> (
+      let result := type_second e t;
+      let own    := own_futures e result;
+      let made   := match own = result with
+        | true  -> ty
+        | false -> arrow_with_row e t own (type_effects e t) nowhere;
+      ascend_by e 2 made
+    )
+
+// A result and a product have two parts, the others one. A sum without a parameter and
+// the end of a product have none.
+let own_parts : bytes -> u32 -> u32 -> u32 :=
+  | e ty t -> match walk_into e nowhere with
+    | false -> ty
+    | true  -> (
+      let kind   := type_kind   e t;
+      let first  := type_first  e t;
+      let second := type_second e t;
+      let left   := match first with
+        | 0 -> 0
+        | _ -> own_futures e first;
+      let right := match second with
+        | 0 -> 0
+        | _ when holds_second kind -> own_futures e second
+        | _                        -> second;
+      let made := match true with
+        | _ when kind = type_future        -> remade e t left right nowhere
+        | _ when opposite (left = first)   -> remade e t left right nowhere
+        | _ when opposite (right = second) -> remade e t left right nowhere
+        | _                                -> ty;
+      ascend_by e 2 made
+    )
+
 // Creating a future that holds a local handle is legal. Only the fork
 // moves it between workers. A zero offset asks check_crossing to point
 // at that operation. Keep the original capture site for loan conflicts.

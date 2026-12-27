@@ -299,3 +299,267 @@ let plain_join := (
     native := pending,
   ),
 )
+
+// Each arm wraps its future, and the option holds what either of them captured.
+let option_of_later_arm := (
+  id := "MEM.SHARE.271",
+  source := raw """
+    let main :=
+      | (first : bool) -> (
+        let x := mut (u32 0);
+        let p := ptr.from_mut x;
+        let work := match first with
+          | true -> some (future ())
+          | false -> some (future (with unsafe (ptr.write p 1)));
+        match work with
+          | some job -> with scope (
+              let child := fork job;
+              child.await
+            )
+          | none -> ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 10, text := "fork"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+let tuple_of_later_arm := (
+  id := "MEM.SHARE.272",
+  source := raw """
+    let main :=
+      | (first : bool) -> (
+        let x := mut (u32 0);
+        let p := ptr.from_mut x;
+        let work := match first with
+          | true -> (future (), u32 1)
+          | false -> (future (with unsafe (ptr.write p 1)), u32 2);
+        let (job, _) := work;
+        with scope (
+          let child := fork job;
+          child.await
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 10, text := "fork"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+// Both arguments have the type a, so the result may be either.
+let generic_choice := (
+  id := "MEM.SHARE.273",
+  source := raw """
+    let pick :=
+      | (first : bool) (x : a) (y : a) -> match first with
+        | true -> (
+          drop y;
+          x
+        )
+        | false -> (
+          drop x;
+          y
+        )
+
+    let main :=
+      | (first : bool) -> (
+        let x := mut (u32 0);
+        let p := ptr.from_mut x;
+        let work := pick first (future ()) (future (with unsafe (ptr.write p 1)));
+        with scope (
+          let child := fork work;
+          child.await
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 18, text := "fork"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+let race_of_options := (
+  id := "MEM.SHARE.274",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 0);
+        let p := ptr.from_mut x;
+        let left := future (some (future ()));
+        let right := future (some (future (with unsafe (ptr.write p 1))));
+        match (race (left, right)).await with
+          | some job -> with scope (
+              let child := fork job;
+              child.await
+            )
+          | none -> ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 9, text := "fork"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+// A task that never runs the future still drops the count.
+let dropped_option := (
+  id := "MEM.SHARE.275",
+  source := raw """
+    let main :=
+      | (first : bool) -> (
+        let count := rc.new (u32 1);
+        let work := match first with
+          | true -> some (future ())
+          | false -> some (future (drop count));
+        with scope (
+          let child := fork (future (drop work));
+          child.await
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 8, text := "work"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+let cell_set := (
+  id := "MEM.SHARE.276",
+  source := raw """
+    let main :=
+      | () -> (
+        let count := rc.new (u32 1);
+        let slot := cell (future ());
+        cell.set slot (future (drop count));
+        with scope (
+          let child := fork (future (drop slot));
+          child.await
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 7, text := "slot"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+// Without such a capture the option crosses.
+let plain_option := (
+  id := "MEM.SHARE.277",
+  source := raw """
+    let main :=
+      | () -> (
+        let first := true;
+        let work := match first with
+          | true -> some (future (u32 42))
+          | false -> some (future (u32 42));
+        match work with
+          | some job -> with scope (
+              let child := fork job;
+              child.await
+            )
+          | none -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// One use of idle meets a pointer, and the other one does not.
+let call_of_its_own := (
+  id := "MEM.SHARE.278",
+  source := raw """
+    let idle :=
+      | () -> future (u32 1)
+
+    let main :=
+      | () -> (
+        let x := u32 40;
+        let p := ptr.from_ref x;
+        let first := false;
+        let work := match first with
+          | true -> some (idle ())
+          | false -> some (future (with unsafe (ptr.read p)));
+        let far := with scope (
+          let child := fork (idle ());
+          child.await
+        );
+        match work with
+          | some job -> far + 1 + job.await
+          | none -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// The pointer stays on this worker.
+let local_option := (
+  id := "MEM.SHARE.279",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := u32 42;
+        let p := ptr.from_ref x;
+        let first := false;
+        let work := match first with
+          | true -> some (future (u32 1))
+          | false -> some (future (with unsafe (ptr.read p)));
+        match work with
+          | some job -> job.await
+          | none -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)

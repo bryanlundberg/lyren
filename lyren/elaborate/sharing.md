@@ -124,6 +124,12 @@ several. The result holds the captures of each, so one pointer or `rc` among the
 it on its worker, whatever the order (MEM.SHARE.263-267). It still runs locally
 (MEM.SHARE.268-269), and without such a capture it can cross (MEM.SHARE.270).
 
+The same holds where futures meet inside of a type: in the options, tuples or results
+that arms give, in the arguments of a generic function, and in a cell and what is set
+there (MEM.SHARE.271-276). Unification then writes the stricter answer into both types.
+Each use of a function has futures of its own in its result, so what one call meets says
+nothing about the next one (MEM.SHARE.278).
+
 ## Suspension
 
 An effect that may suspend checks the live bindings of the current body.
@@ -148,8 +154,7 @@ no execution claim.
 ## Not yet
 
 Handles inside captured containers and deeper payload ownership still keep
-native tasks local. Where the arms of a match give an option or a tuple of a future, the
-type has only the captures of the first arm, so a `fork` misses those of a later one.
+native tasks local.
 [Local joins and races](../generate/turns.md#children-that-pause)
 can take futures that own handles, including [some nested results](../.x/tests/ownership/sharing/contents.lyr).
 Views require a local place, including an input or a projection.
