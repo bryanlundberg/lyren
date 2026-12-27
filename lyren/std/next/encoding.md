@@ -295,22 +295,29 @@ value ()
 | Function | Answer |
 | --- | --- |
 | `encode text` | The text for the content of an element, with an entity for `&`, `<` and `>` |
-| `encode_value text` | The text for the value of an attribute in double quotes, with `&quot;` too |
+| `encode_value text` | The text for the value of an attribute in quotes or in apostrophes, with `&quot;` and `&#39;` too |
 | `entity code` | What stands for one character: a name for these four, and a number as `&#39;` for any other |
 
-- An apostrophe stays, so a value belongs between double quotes. Between apostrophes,
-  or without quotes, it can end the value.
+- A value belongs between quotes or apostrophes. Without them a blank ends it.
+- `encode` is not for the content of `script` and `style`. A browser reads no entity
+  there, and a quote or a backslash that stays can end a text of the script.
+- `entity` gives `&#65533;`, the replacement character, for a number whose reference a
+  reader takes for another character or for none. These are the controls except tab,
+  line feed, form feed and carriage return, the numbers from 127 to 159, the halves of
+  a pair of UTF-16, the numbers that Unicode keeps free, and all past 1114111.
+- The S0 library leaves an apostrophe in a value and numbers every code.
 - `encode` writes an entity again: `&amp;` becomes `&amp;amp;`. Encode a text once.
 - Nothing here reads entities. A reader needs the table of their names.
 - The four characters are one byte each, so a character of more bytes stays whole.
 
 ```text
-encode_value t = encode t, if t has no quote
+encode_value t = encode t, if t has no quote and no apostrophe
 encode t = t, if t has none of & < >
 ```
 
 The [cases](../../../tests/next/encoding/html/cases.lyr) have the texts that Python's
-`xml.sax.saxutils.escape` gives. The
+`xml.sax.saxutils.escape` gives, and the numbers that its `html.unescape` reads as the
+same character. The
 [transcript](../../../tests/next/encoding/html/transcript.txt) runs them with the
 evaluator and as a native program, and ends with the error for bytes in the place of a
 text.
