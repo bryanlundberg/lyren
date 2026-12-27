@@ -506,3 +506,74 @@ let by_arm : u32 -> u32 / state, alloc, fail oom :=
 
 let main : () -> u32 / state, alloc, fail oom :=
   | () -> by_block 1 + by_arm 0 + by_arm 1
+
+=== req_default_drops
+// The default of second fails behind the one of first, whose box goes back then. The
+// last field is written, so its value is made before both and goes back too. Only bounds
+// is caught, so a box that is lost in each turn ends a run with little memory.
+let refused : u32 -> box u32 / alloc, fail oom, fail bounds :=
+  | n -> (
+    let xs : array u32 2 := [1, 2];
+    box xs[n]
+  )
+
+let row := (
+  first  : box u32 := box 1,
+  second : box u32 := refused 9,
+  third  : box u32,
+)
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | n lost -> match n with
+    | 0 -> lost
+    | _ -> match with (attempt bounds) (row (third := box n,)) with
+      | ok _  -> turn (n - 1) lost
+      | err _ -> turn (n - 1) (lost + 1)
+
+let main : () -> u32 / alloc, fail oom, diverge :=
+  | () -> turn 30 0
+
+=== default_order
+// The written values run first, in their order, and then the defaults of the other
+// fields. Each default sees the fields in front of its own.
+let first : u32 -> u32 / log :=
+  | n -> (
+    log "first";
+    n + 1
+  )
+
+let second : u32 -> (u32, u64) / log :=
+  | n -> (
+    log "second";
+    (n, 5000000000 + u64 n)
+  )
+
+let third : u32 -> u32 / log :=
+  | n -> (
+    log "third";
+    n * 10
+  )
+
+let fourth : u32 -> u32 / log :=
+  | n -> (
+    log "fourth";
+    n + 3
+  )
+
+let row := (
+  a : u32 := first 1,
+  b : (u32, u64),
+  c : u32 := third a,
+  d : u32 := fourth c,
+)
+
+let main : () -> ((u32, u64, u32, u32), (u32, u32), (u32, u32)) / log :=
+  | () -> (
+    let p := row (b := second 4,);
+    log "then";
+    let q := row (b := second 6, c := third 7);
+    log "then";
+    let r := row (a := first 8, b := second 9, d := fourth 1);
+    let (x, y) := p.b;
+    ((x, y, p.c, p.d), (q.a, q.d), (r.c, r.d))
+  )

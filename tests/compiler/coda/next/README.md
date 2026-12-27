@@ -143,7 +143,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    prelude/user failures (`main failed with ...\n` via `send` on stream 2 and
    `stop 1`, which WebAssembly lacks), layouts, and frames with cells, arrays, `mut`
    places and closures, and boxes, vectors and providers with their drops: at the end of a
-   scope, by a new value, by a move in one arm only and by a failure. In
+   scope, by a new value, by a move in one arm only and by a failure.
+   In [request_programs.txt](request_programs.txt) `default_order` logs the order of
+   written values and defaults, and `req_default_drops` fails between two defaults. In
    `frame_loan_of_a_loan` an input `ref (mut a)` takes the exclusive loan itself, also through
    `|>` and a held function. [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and

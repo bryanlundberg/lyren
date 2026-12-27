@@ -167,7 +167,7 @@ let lower_record_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u3
       )
       | _ -> (
         let mark := dr_mark f;
-        let res  := lower_record_fields b e f fields fields given 0 0 at;
+        let res  := lower_record_fields b e f fields given at;
         let _    := dr_disarm_inflight f mark;
         res
       )
@@ -181,7 +181,7 @@ let lower_record_literal : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32,
     match true with
       | _ when 0 < fields -> (
         let mark := dr_mark f;
-        let res  := lower_record_fields b e f fields fields first 0 0 at;
+        let res  := lower_record_fields b e f fields first at;
         let _    := dr_disarm_inflight f mark;
         res
       )
@@ -209,52 +209,88 @@ let lower_record_literal : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32,
       )
   )
 
+// The written values come first, in their order, and then the defaults of the fields that
+// are left out, in the order of the declaration. So a default sees each field in front of
+// its own, and runs behind all written values. See chapter 7 of the specification.
 let lower_record_fields :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f all_fields field given acc_s acc_c at -> match true with
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f fields given at -> (
+    let (vs, vc) := lower_given_fields b e f fields given 0 0 at;
+    match true with
+      | _ when elaborate_failed e                -> (0, 0)
+      | _ when gives_all_fields b e fields given -> (vs, vc)
+      | _ -> lower_omitted_fields b e f fields fields given vs 0 0 at
+  )
+
+let lower_given_fields :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f field given acc_s acc_c at -> match true with
       | _ when elaborate_failed e -> (0, 0)
       | _ when field = 0          -> (acc_s, acc_c)
+      | _ when opposite (gives_field b e field given) ->
+        lower_given_fields b e f (next_field e field) given acc_s acc_c at
       | _ -> (
-        let elem    := field_element e field;
-        let label   := field_name b elem;
-        let matched := match given with
-          | 0 -> false
-          | _ when node_kind b given = tree_assignment ->
-            same_name b label (first_child b given)
-          | _                                          -> false;
-        match matched with
-          | true  -> (
-            let val := next_sibling b (first_child b given);
-            let (ps, pc) := lower_expr b e f val false;
-            match ir_blk_ended f (ir_cur_blk f) with
-              | true  -> (unsupported e missing_expression at, 0)
-              | false -> (
-                let _        := dr_push_inflight e f (field_type e field) ps pc at;
-                let merged_s := ir_vlist_start f;
-                let _        := ir_vlist_push_range e f acc_s acc_c at;
-                let _        := ir_vlist_push_range e f ps    pc    at;
-                lower_record_fields b e f all_fields (next_field e field)
-                  (next_sibling b given) merged_s (acc_c + pc) at
-              )
-          )
-          | false -> (
-            let init := field_initializer b elem;
-            match init with
-              | 0 -> (
-                let _ := unsupported e missing_expression at;
-                (0, 0)
-              )
-              | _ -> (
-                let _ := coda_bind_earlier_fields b e f all_fields field acc_s at;
-                let (ps, pc) := lower_expr b e f init false;
-                let merged_s := ir_vlist_start f;
-                let _        := ir_vlist_push_range e f acc_s acc_c at;
-                let _        := ir_vlist_push_range e f ps    pc    at;
-                lower_record_fields b e f all_fields (next_field e field)
-                  given merged_s (acc_c + pc) at
-              )
-          )
+        let val := next_sibling b (first_child b given);
+        let (ps, pc) := lower_expr b e f val false;
+        let merged_s := add_field_words e f field acc_s acc_c ps pc at;
+        lower_given_fields b e f (next_field e field) (next_sibling b given)
+          merged_s (acc_c + pc) at
       )
+
+// Put the words of the written values, which start at vs, and those of the defaults into
+// the order of the fields.
+let lower_omitted_fields :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32) :=
+  | b e f all_fields field given vs acc_s acc_c at -> match true with
+      | _ when elaborate_failed e -> (0, 0)
+      | _ when field = 0          -> (acc_s, acc_c)
+      | _ when gives_field b e field given -> (
+        let cnt      := coda_flat_count e f (field_type e field) at;
+        let merged_s := ir_vlist_start f;
+        let _        := ir_vlist_push_range e f acc_s acc_c at;
+        let _        := ir_vlist_push_range e f vs    cnt   at;
+        lower_omitted_fields b e f all_fields (next_field e field)
+          (next_sibling b given) (vs + cnt) merged_s (acc_c + cnt) at
+      )
+      | _ -> match field_initializer b (field_element e field) with
+        | 0    -> (unsupported e missing_expression at, 0)
+        | init -> (
+          let _ := coda_bind_earlier_fields b e f all_fields field acc_s at;
+          let (ps, pc) := lower_expr b e f init false;
+          let merged_s := add_field_words e f field acc_s acc_c ps pc at;
+          lower_omitted_fields b e f all_fields (next_field e field) given vs
+            merged_s (acc_c + pc) at
+        )
+
+// The list with the words of one more field behind it. The value belongs to the record
+// that is being made, so a failure on the way drops it.
+let add_field_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f field acc_s acc_c ps pc at -> match ir_blk_ended f (ir_cur_blk f) with
+    | true  -> unsupported e missing_expression at
+    | false -> (
+      let _        := dr_push_inflight e f (field_type e field) ps pc at;
+      let merged_s := ir_vlist_start f;
+      let _        := ir_vlist_push_range e f acc_s acc_c at;
+      let _        := ir_vlist_push_range e f ps    pc    at;
+      merged_s
+    )
+
+let gives_all_fields : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e field given -> match field with
+    | 0 -> true
+    | _ -> match gives_field b e field given with
+      | false -> false
+      | true  -> gives_all_fields b e (next_field e field) (next_sibling b given)
+
+// Whether the written part `given` is for this field. The parts stand in the order of the
+// fields.
+let gives_field : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e field given -> match true with
+    | _ when given = 0 -> false
+    | _ when opposite (node_kind b given = tree_assignment) -> false
+    | _ -> same_name b (field_name b (field_element e field)) (first_child b given)
 
 let coda_bind_earlier_fields :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
