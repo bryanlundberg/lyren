@@ -27,6 +27,8 @@ The instructions live in the repository under `.agents/skills/`.
 ## First session
 
 1. Read the [setup and trust notes](../.x/setup.md).
+   With Nix, use [the root flake](../.x/setup.md#with-nix) to install `lyr` or
+   `./x dev` to enter the development shell.
    In a trusted checkout run `./x boot`, then `./x std_tests`. Use
    `./x check` for the workspace group. It does not run every corpus adapter.
 2. Pick a row below. Check the open pull requests, the

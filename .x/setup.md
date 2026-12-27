@@ -11,9 +11,72 @@ after a pull, or set `LYREN` to the absolute path of another driver.
 
 ## With Nix
 
-`./x dev` opens a shell with all tools. Run `./x boot` there once. To build without a
-shell, run `./x dev -c ./x boot`. The launcher names the pinned flake by its path, so a
-checkout with SHA-256 objects works even if Nix cannot open the repository.
+### Use the compiler
+
+Enable `nix-command` and `flakes`. The [root flake](../flake.nix) builds the compiler
+and its standard library on Apple silicon and Linux x86-64. On a Mac, native builds
+need the Command Line Tools of Xcode. From any directory:
+
+```sh
+lyren=tarball+https://github.com/ubugeeei-prod/lyren/archive/refs/heads/main.tar.gz
+nix run "$lyren" -- --help
+nix shell "$lyren" -c lyr new hello --template minimal
+cd hello
+nix shell "$lyren" -c lyr exec app/main.lyr
+nix shell "$lyren" -c lyr run check
+.work/dev/app/main
+```
+
+The repository uses SHA-256 Git objects. Nix versions that expect a SHA-1 revision
+for `github:` inputs can still fetch the source archive. Another project can pin
+that archive and the compiler's dependencies with its own `flake.lock`:
+
+```nix
+{
+  inputs.lyren.url = "tarball+https://github.com/ubugeeei-prod/lyren/archive/refs/heads/main.tar.gz";
+
+  outputs = { lyren, ... }: {
+    packages.aarch64-darwin.default = lyren.packages.aarch64-darwin.lyren;
+  };
+}
+```
+
+Use `x86_64-linux` in both places on Linux. Run `nix run . -- --help` in that
+project. Commit its lock file and run `nix flake update lyren` to change the pin.
+Both `packages.<system>.default` and `packages.<system>.lyren` install `bin/lyr`.
+Keep it with its private tools and standard library under `libexec/lyren`.
+
+### Work on Lyren
+
+`./x dev` opens the development shell on Apple silicon or Linux x86-64. On a Mac,
+install the Command Line Tools of Xcode first. Run `./x boot` in the shell, or
+`./x dev -c ./x boot` from the repository root. A successful boot prints the path to
+`lyr`. The shell includes Node 24 for `./x tui` and `gh` for `./x progress --github`.
+
+The [flake](../flake.nix) and its [lock file](../flake.lock) live at the root.
+If `nix develop` reports an unknown Git object format, use `./x dev`. It reads
+the same locked nixpkgs through [shell.nix](../shell.nix) without asking Nix to
+open the Git repository or copy local build outputs into the store.
+
+To test a committed revision locally, export its tracked files to a clean directory.
+This is also useful when Nix cannot open the checkout.
+
+```sh
+src=$(mktemp -d)
+git archive HEAD | tar -xf - -C "$src"
+nix flake check --no-update-lock-file "path:$src"
+nix run "path:$src" -- --help
+```
+
+The [package check](nix/package.nix) checks an S0 unit outside the source tree.
+It runs the packet example through the installed interpreter and native compiler
+and checks both outputs.
+The [Nix workflow](../.github/workflows/nix.yml) also builds a new project on Linux.
+
+Run `nix fmt` or `./x dev -c treefmt` to format Nix files. Add `--ci` to the latter
+to check formatting. The [autofix.ci workflow](../.github/workflows/autofix.yml)
+uses the same formatter. Applying fixes to pull requests requires the
+[autofix.ci GitHub App](https://autofix.ci/).
 
 ## On Apple silicon
 

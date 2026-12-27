@@ -1,0 +1,44 @@
+name: Nix
+on:
+  pull_request:
+    paths: &package
+      - '**.nix'
+      - flake.lock
+      - x.sh
+      - .config.lyr
+      - .x/**
+      - coda/**
+      - lyren/**
+      - qy/error/.config.lyr
+      - tono/**
+      - tests/bootstrap/lower.b0
+      - .github/workflows/nix.yml
+  push:
+    branches: [main]
+    paths: *package
+
+permissions: {contents: read}
+concurrency:
+  group: nix-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - {uses: actions/checkout@v7, with: {persist-credentials: false}}
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+      - name: Evaluate the flake on both platforms
+        run: nix flake check --no-update-lock-file --all-systems --no-build path:.
+      - name: Build and test the Linux package
+        run: nix flake check --no-update-lock-file path:.
+      - name: Run the installed driver outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          nix run "path:$GITHUB_WORKSPACE" -- new example --template minimal
+          echo 'let x := 5' > unit.lyr
+          nix run "path:$GITHUB_WORKSPACE" -- check --dialect s0 unit.lyr
+          cd example
+          nix run "path:$GITHUB_WORKSPACE#lyren" -- run check
+          .work/dev/app/main

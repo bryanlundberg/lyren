@@ -5,15 +5,8 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 let checker_hash : u32 -> (bytes, u32) :=
   | _ -> ("/usr/bin/openssl\x00dgst\x00-sha256\x00", 65)
 
-let query_kind : u32 -> u32 :=
-  | path -> (
-    let b := alloc 1;
-    let _ := put (b, 0, path_kind path);
-    write_all 1 b 0 1
-  )
-
-let path_kind : u32 -> u32 :=
-  | path -> (
+let inspect_entry : owner_rule -> u32 -> u32 :=
+  | rule path -> (
     let n      := without_trailing_slash (buffer path) (length path);
     let target := slice path 0 n;
     let probe  := host_open (133120, 0, buffer target);
@@ -25,7 +18,7 @@ let path_kind : u32 -> u32 :=
         let cmd := literal "/usr/bin/stat\x00-f\x00%u %p %z\x00";
         let (status, row) := inspect (append cmd target) empty_env;
         match status with
-          | 0 -> classify row
+          | 0 -> classify rule row
           | _ -> invalid target "Cannot inspect tool metadata."
       )
   )
@@ -66,15 +59,15 @@ let inspect : u32 -> child_env -> (u32, u32) :=
 
 // BSD stat reports the full mode in octal. Inspect the file type before
 // accepting a pin. A symbolic link must never inherit its target's mode.
-let classify : u32 -> u32 :=
-  | row -> (
+let classify : owner_rule -> u32 -> u32 :=
+  | rule row -> (
     let (status, user) := inspect (literal "/usr/bin/id\x00-u") empty_env;
     let _ := io_ensure (status = 0) "Cannot identify current user.\n";
     let (uid, _) := number (buffer user) 0 10 0;
     let b := buffer row;
     let (owner, start) := number b 0 10 0;
     let (mode, end) := number b start 8 0;
-    file_kind owner uid mode (get (b, end) = 48)
+    file_kind rule owner uid mode (get (b, end) = 48)
   )
 
 let number : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=

@@ -239,11 +239,24 @@ Measured on 25 December 2026 on an Apple M5 Pro that had other work to do.
 `nightly-YYYY-MM-DD.N`. The [release guide](.x/nightly/README.md) explains
 how to verify a download, try the examples and identify the exact commit.
 
+With [Nix](https://nixos.org/download/) on Apple silicon or Linux x86-64, try
+`lyr` without a checkout. On a Mac install the Xcode Command Line Tools first.
+
+```sh
+lyren=tarball+https://github.com/ubugeeei-prod/lyren/archive/refs/heads/main.tar.gz
+nix run "$lyren" -- new hello --template minimal
+cd hello
+nix shell "$lyren" -c lyr run check
+.work/dev/app/main
+```
+
+See [the Nix guide](.x/setup.md#with-nix) to pin the compiler in another flake.
+
 Use a checkout that you trust, since a build runs its tasks without a sandbox.
 
 | System | Before the first boot |
 | --- | --- |
-| Any, with [Nix](https://nixos.org/download/) | `./x dev` opens a shell with all tools |
+| Apple silicon or Linux x86-64 with Nix | `./x dev` opens the development shell |
 | Mac with Apple silicon | `xcode-select --install` |
 | Linux on x86-64 | Bash and GNU coreutils |
 | Windows on x86-64 | `wsl --install`, then `./x.ps1` in place of `./x` |

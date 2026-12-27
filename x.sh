@@ -1,18 +1,11 @@
 #!/bin/sh
 set -eu
 
-CDPATH= cd -P "$(dirname "$0")"
+CDPATH='' cd -P "$(dirname "$0")"
 if [ "${1-}" = dev ]; then
     shift
-    flake=path:./.x/nix
-    features='nix-command flakes'
-    if [ "$(uname -sm)" = 'Darwin arm64' ]; then
-        # nix develop also brings in a second SDK and Clang through stdenv.
-        unset DEVELOPER_DIR SDKROOT
-        if [ "$#" -eq 0 ]; then set -- -c bash --norc -i; fi
-        exec nix --extra-experimental-features "$features" shell "$flake#dev" "$@"
-    fi
-    exec nix --extra-experimental-features "$features" develop "$flake" "$@"
+    # libgit2 cannot open SHA-256 checkouts. Use the pinned shell without importing the tree.
+    exec nix --extra-experimental-features "nix-command flakes" develop -f ./shell.nix "$@"
 fi
 
 # Link this workspace with mold where it supports Mach-O, from 3.1 on.

@@ -73,7 +73,8 @@ For `lyr-tools`, use `tool_source` to combine the common prefix,
 
 The builder hard-links `check` as `lyr-check` and embeds the final
 executable's SHA-256 digest in `lyr-tools`. For an S0 check the driver
-validates the directory and file metadata, then the helper hashes the
+accepts a directory and executable owned by the caller or root, with no group
+or other write bit. The helper then hashes the
 executable and checks its exit status and streams. The checker runs
 with an empty environment. A configuration or dependent check does not need
 that executable. On Darwin the builder selects `darwin.lyr` in place
@@ -99,7 +100,7 @@ the CLI diagnostic renderer for human or JSON output.
 | Operation | Effect |
 | --- | --- |
 | 26 | Read only LYREN_HOME, PATH or LYREN_TEST_CASE from procfs. |
-| 27 | Read metadata without following links and get the effective uid. |
+| 27 | Check the packaged checker or its directory without following links. |
 | 28 | Compare a canonical path with the actual driver. |
 | 31 | List the usable releases of the tool store in byte order. |
 | 12 | Run a declared task with inherited streams. |
