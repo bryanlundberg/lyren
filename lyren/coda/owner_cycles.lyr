@@ -1,0 +1,122 @@
+// Types that hold themselves behind a box or a vector, such as a list of boxes. The drop
+// of a value of one would call itself once for each link, so a long chain would need any
+// amount of stack. A program does not make these boxes, and a library never frees them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let own_met      := 1
+
+let own_straight := 2
+
+let own_cyclic   := 4
+
+// Whether to refuse a request for a block that holds a value of this type.
+let own_never_ends :=
+  | (e f : bytes) (ty at : u32) : bool -> match fr_is_prog f with
+    | false -> false
+    | true  -> dr_type_has e f ty at true
+
+// Whether the sum or record `index` holds itself. The answer is kept.
+let own_cycle :=
+  | (e f : bytes) (index : u32) : bool -> (
+    let known := get (f, own_known_base + index);
+    match true with
+      | _ when mask_has known own_straight -> false
+      | _ when mask_has known own_cyclic   -> true
+      | _ -> (
+        let _   := own_forget f 0 (declaration_count e);
+        let hit := own_part_holds e f index index;
+        let now := match hit with
+          | true  -> own_cyclic
+          | false -> own_straight;
+        let _ := put (f, own_known_base + index, now);
+        hit
+      )
+  )
+
+let own_forget :=
+  | (f : bytes) (i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let known := get (f, own_known_base + i);
+      let _     := match mask_has known own_met with
+        | true  -> put (f, own_known_base + i, known - own_met)
+        | false -> 0;
+      own_forget f (i + 1) n
+    )
+
+// Whether the declared parts of `part` lead to `index`. Each is read once.
+let own_part_holds :=
+  | (e f : bytes) (part index : u32) : bool -> (
+    let known := get (f, own_known_base + part);
+    match mask_has known own_met with
+      | true  -> false
+      | false -> (
+        let _ := put (f, own_known_base + part, known + own_met);
+        match family_record e part with
+          | true  -> own_fields_hold e f (declared_first e part) index
+          | false -> own_ctors_hold e f part (first_constructor e part) index
+      )
+  )
+
+let own_fields_hold :=
+  | (e f : bytes) (field index : u32) : bool -> match field with
+    | 0 -> false
+    | _ -> match own_type_holds e f (field_type e field) index with
+      | true  -> true
+      | false -> own_fields_hold e f (next_field e field) index
+
+let own_ctors_hold :=
+  | (e f : bytes) (part ctor index : u32) : bool -> match ctor with
+    | 0 -> false
+    | _ -> (
+      let ty  := declaration_type e ctor;
+      let hit := match type_kind e ty = type_arrow with
+        | true  -> own_type_holds e f (type_first e ty) index
+        | false -> false;
+      match hit with
+        | true  -> true
+        | false -> own_ctors_hold e f part (later_constructor e part ctor) index
+    )
+
+// The parts that a drop goes through, see `dr_type_has`.
+let own_type_holds :=
+  | (e f : bytes) (ty index : u32) : bool -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0 -> false
+      | _ when opposite (descend_by e 4 0) -> false
+      | _ -> (
+        let hit := own_type_holds_in e f t index;
+        let _   := ascend_by e 4 0;
+        hit
+      )
+  )
+
+let own_type_holds_in :=
+  | (e f : bytes) (t index : u32) : bool -> match type_kind e t with
+    | 6 when 0 < fields_of e t -> own_fields_hold e f (fields_of   e t) index
+    | 6  -> own_type_holds  e f (type_second e t) index
+    | 7  -> own_type_holds  e f (type_first  e t) index
+    | 15 -> own_type_holds  e f (type_first  e t) index
+    | 27 -> match 0 < coda_fields_of e t with
+      | true  -> own_fields_hold e f (coda_fields_of e t) index
+      | false -> own_type_holds  e f (type_first     e t) index
+    | 29 -> own_type_holds e f (type_first e t) index
+    | 30 -> own_type_holds e f (type_first e t) index
+    | 33 -> own_both_hold e f t index
+    | 43 -> match type_second e t = index with
+      | true  -> true
+      | false -> match own_type_holds e f (type_first e t) index with
+        | true  -> true
+        | false -> own_part_holds e f (type_second e t) index
+    | 44 -> own_both_hold e f t index
+    | 46 -> own_type_holds e f (type_first e t) index
+    | _  -> false
+
+let own_both_hold :=
+  | (e f : bytes) (t index : u32) : bool ->
+    match own_type_holds e f (type_first e t) index with
+      | true  -> true
+      | false -> own_type_holds e f (type_second e t) index

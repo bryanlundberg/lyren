@@ -1,5 +1,5 @@
 // Scope-exit, move-tracking, conditional-move, and unwind drop management
-// for non-cyclic `box` and `vector` owners in next_coda.
+// for `box` and `vector` owners in next_coda.
 //
 // Per-function drop stack lives above `inst_arena_total` inside `f`:
 //   - Each entry (28 bytes): (kind, ty, binder, vstart, vcount, state, flag_addr)
@@ -56,7 +56,9 @@ let dr_entry_base    := dr_fn_table_base + 2048
 
 let dr_snap_base     := dr_entry_base + 7168
 
-let dr_arena_total   := dr_snap_base + 8192
+let own_known_base   := dr_snap_base + 8192
+
+let dr_arena_total   := own_known_base + 1024
 
 // Reset module-level drop helper table at module start.
 let dr_fn_base_id :=
@@ -98,7 +100,7 @@ let dr_match_begin :=
     let _    := dr_prepare_branch b e f arms at;
     let mark := dr_mark f;
     let snap := dr_save_snap e f mark at;
-    let owns := match dr_type_owns e subj_ty at with
+    let owns := match dr_type_owns e f subj_ty at with
       | true  -> 1
       | false -> 0;
     let prev := (
@@ -138,11 +140,11 @@ let dr_match_end :=
 // Whether a node takes a part that owns heap requests out of a value. The value would
 // drop that part once more, since its entry stands for the whole.
 let dr_takes_part :=
-  | (b e : bytes) (node at : u32) : bool -> (
+  | (b e f : bytes) (node at : u32) : bool -> (
     let ty := resolve e (coda_node_type b e node);
     match node_kind b node with
-      | 26 -> dr_type_owns e ty at
-      | 30 -> dr_type_owns e ty at
+      | 26 -> dr_type_owns e f ty at
+      | 30 -> dr_type_owns e f ty at
       | _  -> false
   )
 
@@ -162,7 +164,7 @@ let dr_bind_pattern_with :=
 // previous value if `lhs_ty` owns heap requests and the place was live.
 let dr_assign_place :=
   | (b e f : bytes) (target addr lhs_ty vs at : u32) : u32 ->
-    match dr_type_owns e lhs_ty at with
+    match dr_type_owns e f lhs_ty at with
       | false -> coda_layout_store e f lhs_ty addr 0 vs at
       | true  -> (
         let slot := dr_place_slot b e f target;
@@ -253,85 +255,97 @@ let dr_get_eff_mark :=
   | (f : bytes) (depth : u32) : u32 ->
     load_word f (dr_eff_mark_base + depth * 4)
 
-// Whether `ty` owns any non-cyclic heap request (`box` or `vector` buffer).
-// Loans (`ref`/`mut`), slices, providers, arrows, `sum_handle`, and scalars do not.
+// Whether the end of a value of type `ty` gives blocks of `box` or `vector` back.
+// Loans (`ref`/`mut`), slices, providers, arrows, `sum_handle`, and scalars do not,
+// and neither does a type that holds itself, see `owner_cycles.lyr`.
 let dr_type_owns :=
-  | (e : bytes) (ty at : u32) : bool -> (
+  | (e f : bytes) (ty at : u32) : bool -> dr_type_has e f ty at false
+
+// Whether `ty` has a part with such blocks, or, if `cyclic`, one that holds itself.
+let dr_type_has :=
+  | (e f : bytes) (ty at : u32) (cyclic : bool) : bool -> (
     let t := resolve e ty;
     match true with
       | _ when t = 0              -> false
       | _ when elaborate_failed e -> false
       | _ when opposite (descend_by e 4 at) -> false
       | _ -> (
-        let res := dr_type_owns_in e t at;
+        let res := dr_type_has_in e f t at cyclic;
         let _   := ascend_by e 4 0;
         res
       )
   )
 
-let dr_type_owns_in :=
-  | (e : bytes) (t at : u32) : bool -> match type_kind e t with
-    | 6 when 0 < fields_of e t -> dr_fields_own e (fields_of   e t) at
-    | 6  -> dr_type_owns  e (type_second e t) at
-    | 7  -> dr_type_owns  e (type_first  e t) at
-    | 15 -> dr_type_owns  e (type_first  e t) at
+let dr_type_has_in :=
+  | (e f : bytes) (t at : u32) (cyclic : bool) : bool -> match type_kind e t with
+    | 6 when 0 < fields_of e t -> dr_fields_have e f (fields_of   e t) at cyclic
+    | 6  -> dr_type_has    e f (type_second e t) at cyclic
+    | 7  -> dr_type_has    e f (type_first  e t) at cyclic
+    | 15 -> dr_type_has    e f (type_first  e t) at cyclic
     | 27 -> match 0 < coda_fields_of e t with
-      | true  -> dr_fields_own e (coda_fields_of e t) at
-      | false -> dr_type_owns  e (type_first     e t) at
-    | 29 -> true
+      | true  -> dr_fields_have e f (coda_fields_of e t) at cyclic
+      | false -> dr_type_has    e f (type_first     e t) at cyclic
+    | 29 when cyclic -> dr_type_has e f (type_first e t) at cyclic
+    | 29             -> true
     | 30 -> (
       let elem := resolve e (type_first e t);
-      match 0 < coda_layout_size e elem at with
-        | true  -> true
-        | false -> dr_type_owns e elem at
+      match true with
+        | _ when cyclic -> dr_type_has e f elem at cyclic
+        | _ when 0 < coda_layout_size e elem at -> true
+        | _                                     -> dr_type_has e f elem at cyclic
     )
-    | 33 -> match dr_type_owns e (type_first e t) at with
+    | 33 -> match dr_type_has e f (type_first e t) at cyclic with
       | true  -> true
-      | false -> dr_type_owns e (type_second e t) at
-    | 43 -> dr_sum_owns e t at
-    | 44 -> match dr_type_owns e (type_first e t) at with
+      | false -> dr_type_has e f (type_second e t) at cyclic
+    | 43 -> dr_sum_has e f t at cyclic
+    | 44 -> match dr_type_has e f (type_first e t) at cyclic with
       | true  -> true
       | false -> match type_second e t with
         | 0 -> false
-        | _ -> dr_type_owns e (type_second e t) at
+        | _ -> dr_type_has e f (type_second e t) at cyclic
     | 46 when closed_index (index_of e t) -> match index_of e t with
       | 0 -> false
-      | _ -> dr_type_owns e (type_first e t) at
+      | _ -> dr_type_has e f (type_first e t) at cyclic
     | _                                   -> false
 
-let dr_fields_own :=
-  | (e : bytes) (field at : u32) : bool -> match field with
+let dr_fields_have :=
+  | (e f : bytes) (field at : u32) (cyclic : bool) : bool -> match field with
     | 0 -> false
-    | _ -> match dr_type_owns e (field_type e field) at with
+    | _ -> match dr_type_has e f (field_type e field) at cyclic with
       | true  -> true
-      | false -> dr_fields_own e (next_field e field) at
+      | false -> dr_fields_have e f (next_field e field) at cyclic
 
-let dr_sum_owns :=
-  | (e : bytes) (t at : u32) : bool -> (
+let dr_sum_has :=
+  | (e f : bytes) (t at : u32) (cyclic : bool) : bool -> (
     let index := type_second e t;
     match true with
-      | _ when family_record e index -> dr_fields_own e (fields_of e t) at
+      | _ when coda_is_heap_sum e t  -> false
+      | _ when own_cycle e f index   -> cyclic
+      | _ when family_record e index -> dr_fields_have e f (fields_of e t) at cyclic
       | _ when 0 < sum_shape e index -> false
-      | _                            -> dr_ctors_own e t (first_constructor e index) at
+      | _ -> dr_ctors_have e f t (first_constructor e index) at cyclic
   )
 
-let dr_ctors_own :=
-  | (e : bytes) (t ctor at : u32) : bool -> match ctor with
+let dr_ctors_have :=
+  | (e f : bytes) (t ctor at : u32) (cyclic : bool) : bool -> match ctor with
     | 0 -> false
     | _ -> (
       let pty := coda_ctor_payload e ctor t at;
       let hit := match pty with
         | 0 -> false
-        | _ -> dr_type_owns e pty at;
+        | _ -> dr_type_has e f pty at cyclic;
       match hit with
         | true  -> true
-        | false -> dr_ctors_own e t (later_constructor e (type_second e t) ctor) at
+        | false -> (
+          let next := later_constructor e (type_second e t) ctor;
+          dr_ctors_have e f t next at cyclic
+        )
     )
 
 // Push an owned SSA value slice onto the drop stack. Returns `entry_idx + 1`.
 let dr_push_val :=
   | (e f : bytes) (ty binder vs vc at : u32) : u32 ->
-    match dr_type_owns e ty at with
+    match dr_type_owns e f ty at with
       | false -> 0
       | true  -> dr_push_raw e f dr_kind_val (resolve e ty) binder vs vc at
 
@@ -343,7 +357,7 @@ let dr_push_inflight :=
 // Push an owned frame place (`mut` local) onto the drop stack.
 let dr_push_place :=
   | (e f : bytes) (ty binder addr at : u32) : u32 ->
-    match dr_type_owns e ty at with
+    match dr_type_owns e f ty at with
       | false -> 0
       | true  -> dr_push_raw e f dr_kind_place (resolve e ty) binder addr 0 at
 
@@ -578,7 +592,7 @@ let dr_emit_entry_body :=
 
 // Emit a call to `rt_drop_<id>` for an owning value `(vs, vc)` of type `ty`.
 let dr_drop_value :=
-  | (e f : bytes) (ty vs vc at : u32) : u32 -> match dr_type_owns e ty at with
+  | (e f : bytes) (ty vs vc at : u32) : u32 -> match dr_type_owns e f ty at with
     | false -> 0
     | true  -> (
       let fn_id := dr_intern_fn e f ty at;

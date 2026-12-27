@@ -46,7 +46,10 @@ cells, arrays, slices, `mut` places and closures all lie in frames runs directly
 `"room"`, `enter`, `room` and `leave`. Boxes and
 vectors come from a heap behind the frames and go back to it when their owner ends, see
 [requests.lyr](requests.lyr). Behind the `P` the input may have one byte from 1 to 64, the
-pages of `"memory"`; without it a program with such a heap has 4096. One that needs the
+pages of `"memory"`; without it a program with such a heap has 4096. The drop of a type
+that holds itself, such as a list of boxes, would call itself for each link and need any
+amount of stack. So a program with such a box or vector refuses, and a library never
+frees one, see [owner_cycles.lyr](owner_cycles.lyr). A program that needs the
 bump heap, which never frees (`string`, a recursive sum, an atomic or a closure that
 escapes), still refuses with `unsupported memory@<offset>`, and so does a recursion that is no tail call
 and has a frame: how much room it may take is a question of
@@ -243,6 +246,7 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
 10. [drops.lyr](drops.lyr) and [drop_emit.lyr](drop_emit.lyr) keep the owners of a
    function, the flags of those that only one arm moves, `box p` patterns and the
    drops of a failure, and emit one `rt_drop_<k>` for each type.
+   [owner_cycles.lyr](owner_cycles.lyr) finds the types that hold themselves.
 11. [heap.lyr](heap.lyr) implements the flat-memory bump allocator (including
    8-byte-aligned allocation for 64-bit atomics), `cell`/`box` operations, and
    recursive-sum nodes. [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr) and

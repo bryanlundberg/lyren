@@ -72,7 +72,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    what Program mode refuses. Missing or non-unit `main` entries and non-printable
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`
    and an unsupported host effect refuse with `unsupported effects@<offset>`, and the
-   bump heap (`string`, a recursive sum) and a frame in a recursion that is no tail call refuse with
+   bump heap (`string`, a recursive sum), a box in a type that holds itself and a frame in a
+   recursion that is no tail call refuse with
    `unsupported memory@<offset>`: the native runs of `fill` show the end of that memory.
 5. Every module in [refusals.txt](refusals.txt) is accepted by `lsp_settle` and
    refused cleanly by `next_coda` with exit 1 and the expected verdict and

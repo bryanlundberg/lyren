@@ -4,6 +4,7 @@
 //      `array u32 3` in a single tiny frame (`"room":64`, `"memory":1`).
 //   2. `cells_and_stack` runs 1,000,000 tail calls allocating a `cell u32` and
 //      a `stack.array u32 4`, proving frame reuse and `stack.array` re-zeroing.
+// Two controls change next_coda and must fail.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
@@ -229,6 +230,27 @@ let heap_oom_part2 :=
     let p1 := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
     let p2 := append_bytes (append_bytes s8 s9) (append_bytes sa sb);
     append_bytes (append_bytes p0 p1) (append_bytes p2 (append_bytes sc sd))
+  )
+
+// Mutate next-coda to drop the dynamic shift guard and verify `shift_left 1 32`
+// returns 1 instead of trapping.
+let test_shift_control :=
+  | (dir : bytes) : u32 -> (
+    let unit := write_edited_within 1048576 dir "coda-emit.lyr"
+      "ir_end_switch f in_range cstart 1 ok_blk 0 0"
+      "ir_end_jump f ok_blk 0 0" "wrong-coda";
+    let _    := compile_wide dir unit "wrong-coda";
+    let pair := append_bytes dir "ctrl-pair";
+    let _    := prepare_pair dir (alloc 65536) (prog_source dir "shift_dyn")
+      (append_bytes dir "ctrl.tree") (append_bytes dir "ctrl.marked")
+      "" pair false "shift_dyn";
+    let json := append_bytes dir "ctrl.json";
+    let _    := run dir (append_bytes dir "wrong-coda") pair json 0;
+    let _    := observe_file dir (append_bytes dir "check") json 0 "";
+    let _    := observe_file dir (append_bytes dir "run")
+      (with_request dir "200 shift_left 1 5" json) 0 "return 32\n";
+    observe_file dir (append_bytes dir "run")
+      (with_request dir "200 shift_left 1 32" json) 0 "return 1\n"
   )
 
 // Negative control for Step 4 reuse: mutate next_coda to disable free-list
