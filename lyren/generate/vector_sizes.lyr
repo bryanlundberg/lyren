@@ -19,6 +19,49 @@ let has_block : bytes -> u32 -> bool :=
     | true  -> text_layout g ty = 0
     | false -> false
 
+// Whether vector storage differs from array storage or holds an unsupported layout for
+// slices. Conflicting types are option (box t), boxed_pair two-word tuples/records such
+// as (u32, box u32), owns_texts > 8, result with string, and lies_flat (all having
+// array_accepts && has_block), zero-storage types with non-zero value words (e.g.
+// fin 1), and vector-only has_block rows that contain an array.
+let vector_array_conflict : bytes -> u32 -> bool :=
+  | g element -> match true with
+    | _ when has_block g element -> match array_accepts g element with
+      | true  -> true
+      | false -> contains_array g element
+    | _ when printable element   -> opposite (stored_words g element = words_of element)
+    | _                          -> false
+
+// Whether a type is or contains an array (recursively through products and holders).
+let contains_array : bytes -> u32 -> bool :=
+  | g ty -> match true with
+    | _ when is_array ty    -> true
+    | _ when is_holder ty   -> case_has_array g ty (case_count g ty)
+    | _ when holds_owner ty -> part_has_array g ty 0
+    | _                     -> false
+
+let case_has_array : bytes -> u32 -> u32 -> bool :=
+  | g ty count -> match count with
+    | 0 -> false
+    | _ -> match carried_type g ty (count - 1) |> contains_array g with
+      | true  -> true
+      | false -> case_has_array g ty (count - 1)
+
+let part_has_array : bytes -> u32 -> u32 -> bool :=
+  | g ty index -> match index = part_count g ty with
+    | true  -> false
+    | false -> match part_type g ty index |> contains_array g with
+      | true  -> true
+      | false -> part_has_array g ty (index + 1)
+
+// Whether a slice stores this element as a 1-word handle to a kept_row block.
+// Array-accepted types keep their inline array layout in slices, so only vector-only
+// has_block rows take this representation.
+let slice_has_block : bytes -> u32 -> bool :=
+  | g element -> match has_block g element with
+    | true  -> opposite (array_accepts g element)
+    | false -> false
+
 // Which words of an element are texts that it owns, as bits with the first word in the
 // lowest one, plus 256 times the count of its words. It is zero for an element that owns
 // nothing, one that owns anything else, one of more than eight words, and one whose tag

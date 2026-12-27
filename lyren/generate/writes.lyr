@@ -369,7 +369,7 @@ let write_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     let root  := outer_array b operand;
     let field := moves_block g b operand;
     let inner := inner_type g b operand;
-    let (first, element, extent, start) := match inner with
+    let (first, element, extent, start, is_view) := match inner with
       | 0 -> (
         let (found, first) := lend_local g b operand;
         let (whole, element, extent, start) := viewed g found first;
@@ -377,11 +377,11 @@ let write_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
           | _ when is_array whole -> 0
           | _ when field          -> lacking g lacking_expression at
           | _                     -> 0;
-        (first, element, extent, start)
+        (first, element, extent, start, is_slice whole)
       )
       | _ -> (
         let (block, start) := name_inner g b operand;
-        (block, array_element g inner, array_length g inner + 1, start)
+        (block, array_element g inner, array_length g inner + 1, start, false)
       );
     let limit := length_from extent first;
     let place := match generation_failed g with
@@ -401,15 +401,75 @@ let write_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         let (_, block) := match field with
           | true  -> lend_field g b root
           | false -> (0, first);
-        let _ := match boxed_item g element with
-          | false -> 0
-          | true  -> (
-            let old := read_element g b block start place element at;
-            discard g element old at
-          );
-        let _ := fill_element g b element block start place value at;
-        (type_unit, 0)
+        let _ := match is_view with
+          | true  -> check_slice_region g block element value at
+          | false -> 0;
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when slice_has_block g element -> (
+            let _ := write_row_element g b element block start place value at;
+            (type_unit, 0)
+          )
+          | _ -> (
+            let laid := text_layout g element % 256;
+            let drop := match owned element with
+              | true  -> owned_slice_item g element
+              | false -> false;
+            let old := match drop with
+              | false -> 0
+              | true  -> read_old_element g b block start place element at;
+            let _ := fill_element g b element block start place value at;
+            let _ := match true with
+              | _ when opposite drop -> 0
+              | _ when 0 < laid -> (
+                let _ := reserve_wildcard g at;
+                let _ := emit_on_line g 0 "let _ := ";
+                let _ := emit_texts_end g b laid old;
+                emit_byte g 59
+              )
+              | _               -> discard g element old at;
+            (type_unit, 0)
+          )
       )
+  )
+
+// Refuse storing a value reaching any provider bit not already in the slice's
+// region_of (or any non-zero provider bit when region_shared is set, matching
+// replace_contents in cells.lyr). Since slice writes never add provider bits to the
+// owner's region_of, the owner can never escape a provider's scope. Top-level arenas
+// (0 provider bits), providers already in an unshared region_of, and same-slice swaps
+// are always allowed.
+let check_slice_region : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g block element value at -> match owned element with
+    | false -> 0
+    | true  -> check_slice_mask g block (value_region g element value) at
+
+let check_slice_mask : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g block more at -> (
+    let allowed    := region_of g block;
+    let local_more := more % region_shared;
+    match true with
+      | _ when local_more = 0        -> 0
+      | _ when shares_region allowed -> refuse g violated_region at
+      | _ when union_of allowed local_more = allowed -> 0
+      | _                                            -> refuse g violated_region at
+  )
+
+// Replace a vector-only has_block element in a slice: stage the new kept_row block
+// before touching the slot so failure leaves the old element intact, swap in the
+// 1-word handle (stride 1), then drop the old element and its shell via end_row.
+let write_row_element :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b element block start place value at -> (
+    let laid := stage_element g b element value at;
+    let old  := read_old_element g b block start place type_word at;
+    let more := value_region g element value;
+    let _    := set_region g block (union_of (region_of g block) more);
+    let _    := store_row_word g b block start place laid at;
+    let _    := reserve_wildcard g at;
+    let _    := emit_on_line g 0 "let _ := end_row m ";
+    let _    := emit_variable g old;
+    emit_byte g 59
   )
 
 // Write a value into the place of an element.
@@ -417,7 +477,7 @@ let fill_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u
   | g b element block start place value at -> (
     let _     := note_effect g;
     let width := words_of element;
-    let _     := match boxed_item g element with
+    let _     := match owned element with
       | false -> 0
       | true  -> set_region g block (union_of (region_of g block)
         (value_region g element value));

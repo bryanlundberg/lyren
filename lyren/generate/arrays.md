@@ -152,6 +152,15 @@ let main :=
   `s[1]` [reads](#loads-and-stores) the element with the place `v2 + 1` of the block
   `v1`. Making one copies no element. It passes and returns as other values of three
   words do, and it copies. `ref (slice t n)` is the same value.
+  For non-conflicting owned [vector](vectors.md) elements (`box t`, `vector t`,
+  `cell t`, owned sums in a slot, and vector-only `has_block` rows), the vector buffer
+  has stride 1 word per element; for vector-only `has_block` rows (`slice_has_block`),
+  reads, writes, exchanges and loans dereference the 1-word `kept_row` handle. The
+  layout-conflicting vector types (`option (box t)`, `boxed_pair` two-word tuples or
+  records such as `(u32, box u32)`, `owns_texts > 8`, `result` with `string`,
+  `lies_flat`, and zero-storage types with words such as `fin 1`) plus vector-only
+  `has_block` rows containing an `array` stay rejected on `vector.view` and vector
+  ranges until vector storage is unified.
 - **Parts.** `p.xs[a..b]`, `g[i][a..b]` and `cs[i].xs[a..b]` select from the array in its
   place, so an index on the way runs once, before `a` and `b`.
 - **Lifetime.** A slice owns nothing, so no drop goes with it. The checker proves that
@@ -299,7 +308,9 @@ let main :=
 
 - **Order.** `i` runs, then `e`, and the write comes last, as one `let _ :=` for
   all words of the element. `i` is proved or checked as that of a read, before `e`
-  runs. A write drops the old box after `e` succeeds and before storing the new one.
+  runs. For owned elements (boxes, vectors, cells, slot sums, `string`, `text_layout`
+  rows, and `slice_has_block` rows), a write drops the old element after storing the new
+  one (`end_row` for `slice_has_block`, after staging the new row first).
 - **Places.** `xs` is a local that `let xs := mut e;` bound to an array, or an
   exclusive loan. The first is marked in its local's record. A write
   to another array that a local owns is an ownership error, and one through a shared

@@ -29,7 +29,57 @@ say of them. The expected events and values come from the rules of
 | vector_dropped | 2,200 cells and a box that a discarded pop drops at once, and pops of an empty vector. | `heap-2`, `log popped`, `heap-1`, `value 10` |
 | vector_kept | A local for the box that a pop gives, which finds none. | `value 0` |
 | vector_viewed | The lengths of views of an empty vector, before and after a push, and of pairs. The replay has no answers of the checker, so RUN.STORE.056 to 060 read elements. | `value (0, 2, 3, 1)` |
-| vector_seen | A view of boxes. | unsupported expression at `vector.view` |
+| vector_seen | A view of boxes. | `heap+4`, `r+[1]`, `heap-4`, `r-[1]`, `heap 1`, `value 1` |
+| vector_slice_array_row | A view of a `has_block` row containing an `array` (`(box u32, array u32 2)`). | unsupported expression at `vector.view` |
+| vector_slice_closure | A closure capturing a slice created while an unrelated local arena is open and a box from outer `r`. | `r+5`, `r-5`, `heap 0`, `value 8` |
+| vector_slice_conflict | A view of `option (box u32)`, whose vector layout differs from that of an array. | unsupported expression at `vector.view` |
+| vector_slice_conflict_fin | A view of `fin 1` (zero storage with non-zero value words). | unsupported expression at `vector.view` |
+| vector_slice_conflict_flat | A view of a `lies_flat` record `(u8, array u32 3)`. | unsupported expression at `vector.view` |
+| vector_slice_conflict_result | A view of `result string u32`. | unsupported expression at `vector.view` |
+| vector_slice_conflict_texts | A view of a 9-word record of `string` (`owns_texts > 8`). | unsupported expression at `vector.view` |
+| vector_slice_drop | Drop order and RHS `oom` failure atomicity on `s[i] := e`, plus `mem.replace` (shell drop only) and `s[i] := e` (`end_row`) on a `has_block` row. | `log rhs runs`, `r+20`, `r-10`, `small!100`, `r-40`, `r-30`, `r-50`, `heap 0`, `value (1, 20, 8, 30, 59)`, in parts |
+| vector_slice_escape | Writing a box from an inner local arena through a `mut` slice whose owner outlives it. | rejected region at `s` |
+| vector_slice_escape_assigned_input | Writing an inner local-arena box through a slice of an assigned `mut` input vector (`emit_records` / `read_records`). | rejected region at `s` |
+| vector_slice_escape_assigned_local | Writing an inner local-arena box through a slice of an assigned local vector (`read_records`). | rejected region at `s` |
+| vector_slice_escape_box_pattern | Writing an inner local-arena box through a slice of a `mut` vector bound by a `box` pattern (`lend_word`). | rejected region at `s` |
+| vector_slice_escape_call | Writing an inner local-arena box through a slice returned by a call. | rejected region at `s` |
+| vector_slice_escape_call_join | A callee returning either of two `mut` slice parameters propagates `region_shared`, rejecting a local-arena write through the returned slice. | rejected region at `s` |
+| vector_slice_escape_elem_field | Writing an inner local-arena box through a slice of a vector field read out of a slice (`read_item_part`). | rejected region at `s` |
+| vector_slice_escape_elem_vec | Writing an inner local-arena box through a slice of a vector element read out of a slice (`lower_element`). | rejected region at `s` |
+| vector_slice_escape_input_box | Writing a box parameter from a different input provider into a `mut` slice parameter. | rejected region at `s` |
+| vector_slice_escape_input_swap | Swapping between two different `mut` slice parameters with distinct input provider bits. | rejected region at `mem.swap` |
+| vector_slice_escape_input_vec | Writing an inner local-arena box through a slice of an input vector even when the arena opens before the slice. | rejected region at `s` |
+| vector_slice_escape_loan_call | Writing an inner local-arena box through a slice of a `mut` vector loan returned by a call. | rejected region at `s` |
+| vector_slice_escape_loan_join | A call returning a `mut` vector loan chosen from two different-region parameters does not carry `inner`'s provider bit, rejecting a local-arena write through a slice of it. | rejected region at `s` |
+| vector_slice_escape_loan_match | Writing an inner local-arena box through a slice of a `mut` vector loan landed from a `match`. | rejected region at `s` |
+| vector_slice_escape_loan_part | Writing an inner local-arena box through a slice of a `mut` vector loan returned from a continuation part. | rejected region at `s` |
+| vector_slice_escape_match | Writing an inner local-arena box through a slice landed from a `match`. | rejected region at `s` |
+| vector_slice_escape_match_join | Joining slices from different regions sets `region_shared`, rejecting a local-arena write through the joined slice. | rejected region at `s` |
+| vector_slice_escape_owner_array | Writing a local-arena box through a slice of an array created after that arena when the arena is not in the array's `region_of`. | rejected region at `s` |
+| vector_slice_escape_owner_replace | `mem.replace` through a slice with a local-arena box not in the vector's `region_of`. | rejected region at `mem.replace` |
+| vector_slice_escape_owner_return | Returning a vector after writing a local-arena box not in the vector's `region_of` through a slice. | rejected region at `s` |
+| vector_slice_escape_owner_row | Writing a `(u32, u32, box u32)` row holding a local-arena box not in the vector's `region_of` through a slice. | rejected region at `s` |
+| vector_slice_escape_owner_scope | Writing a local-arena box through a slice of a vector created in a global arena after that local arena, then returning the vector from the local arena's scope. | rejected region at `s` |
+| vector_slice_escape_owner_swap | `mem.swap` through a slice with a local-arena box not in the vector's `region_of`. | rejected region at `mem.swap` |
+| vector_slice_escape_param | Writing an inner local-arena box through a slice of a later input vector parameter after an earlier function opened a local arena. | rejected region at `s` |
+| vector_slice_escape_part | Writing an inner local-arena box through a slice returned from a continuation part. | rejected region at `s` |
+| vector_slice_escape_replace | `mem.replace` with a box from an inner local arena through a `mut` slice. | rejected region at `mem.replace` |
+| vector_slice_escape_replace_row | `mem.replace` with a `has_block` row from an inner local arena through a `mut` slice. | rejected region at `mem.replace` |
+| vector_slice_escape_scoped | Writing an inner local-arena box through a slice of an outer local vector even when the arena opens before the slice. | rejected region at `s` |
+| vector_slice_escape_swap | `mem.swap` with a local box from an inner local arena through a `mut` slice. | rejected region at `mem.swap` |
+| vector_slice_escape_swap_row | `mem.swap` with a local `has_block` row from an inner local arena through a `mut` slice. | rejected region at `mem.swap` |
+| vector_slice_escape_vec_match | Writing an inner local-arena box through a slice of a vector field matched out of `vs[0]` (`index_vector`). | rejected region at `s` |
+| vector_slice_flat_array | Plain-array `mut (slice flat)` over `array flat 2`: indexing, range, element write, and whole-array field write. | `heap 0`, `value (40, 70, 3, 4)` |
+| vector_slice_match_never | A match with a `fail` arm and one slice-returning arm under an explicit return type stays unshared, allowing writes from the caller's local arena `q`. | `heap 0`, `value 9` |
+| vector_slice_match_same | Joining slices from the same local arena keeps its region unshared, allowing writes from that arena. | `heap 0`, `value 9` |
+| vector_slice_match_typed | A match returning the same slice parameter under an explicit return type stays unshared, allowing writes from the caller's local arena `q`. | `heap 0`, `value 9` |
+| vector_slice_nested_ok | Valid nested slices over local containers created after arena `r` keep `r`'s bit in `region_of` through `lower_element`, `read_item_part`, and `index_vector`. | `heap 0`, `value 55`, in parts |
+| vector_slice_opt_box_row | Vector-only `has_block` row containing `option (box u32)` through `vector.view`, reads, `mem.swap`, `mem.replace`, and write. | `heap 0`, `value (2, 33, 44)`, in parts |
+| vector_slice_owned | `slice` and `mut (slice a)` over `box u32`, `vector u32`, `cell u32`, owned sum `in_slot`, `(u32, u32, box u32)`, and `option (entry u32 (box u32))`, including empty slices, self-swap, mixed slice/local swap, `mem.replace`, `f s[i]`, `slice.get`, and generic `swap_any`. | `heap 1`, `value (67, 5, 28, 20, 308, 20)`, in parts |
+| vector_slice_param_swap | Swapping two elements of the same `mut (slice (box u32))` parameter (`heap.lyr`'s pattern). | `heap 0`, `value 73` |
+| vector_slice_parts | Valid write through a slice of an older local-arena vector across continuation parts (`region_of` saved/restored/moved). | `a+10`, `a+[1]`, `a+43`, `a-10`, `a-43`, `a-[1]`, `heap 0`, `value 43`, in parts |
+| vector_slice_sibling | Writing boxes from top-level arenas or from local arenas already in the owner's `region_of` into `array (option (box u32))`, `array (box u32)`, and `vector (box u32)` slices. | `heap 0`, `value (1, 9, 5)`, in parts |
+| vector_slice_small | 1, 2, and 3 `box u32` elements sliced, swapped, replaced, and grown to 4 (placement replay uses a separate block per buffer; program mode uses the inline 12-byte buffer). | `heap 0`, `value (1, 2, 1, 25, 29)`, in parts |
 | vector_given | A match reads the push of an owned element. | `heap-1 r-[1]`, then `value 0` |
 | vector_letters | Generic functions make, take, fill, shorten and measure a `vector a`, at a `u64`, a pair and a box. | `r-[4]`, `r-[2]`, `heap-4`, `heap-3`, `r-[2]`, `value ((some 4294967299, 3, 31), 2)` |
 | vector_guessed | Without the answers of the checker the literal is a `string`, and the vector holds `str`. | unsupported instance at `xs` |

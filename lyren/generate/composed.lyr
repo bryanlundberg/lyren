@@ -110,15 +110,17 @@ let lent_inside : u32 -> u32 :=
   | ty -> shared_type ty - type_loan_base
 
 // Whether a type is a shared loan of an owner: the handle of a slot, the word of a
-// vector, or the words of a product with owners. Nothing drops these, so an option may
-// hold one.
+// vector or cell, a text key, or the words of a product with owners. Nothing drops
+// these, so an option may hold one.
 let shows_owner : u32 -> bool :=
   | ty -> match true with
-    | _ when shows_product ty         -> true
-    | _ when opposite (is_loan ty)    -> false
-    | _ when is_exclusive ty          -> false
-    | _ when in_slot (lent_inside ty) -> true
-    | _                               -> is_vector (lent_inside ty)
+    | _ when shows_product ty             -> true
+    | _ when opposite (is_loan ty)        -> false
+    | _ when is_exclusive ty              -> false
+    | _ when in_slot (lent_inside ty)     -> true
+    | _ when is_cell (lent_inside ty)     -> true
+    | _ when lent_inside ty = type_string -> true
+    | _                                   -> is_vector (lent_inside ty)
 
 // Whether a type is a shared loan of a text, a box or a vector, which copies and nobody
 // drops, so a type parameter may stand for it.
@@ -245,6 +247,16 @@ let parts_lie_flat : bytes -> u32 -> u32 -> bool :=
     | _ when holds_items g (part_type g ty index) -> parts_lie_flat g ty (index + 1)
     | _                                           -> false
 
+// Types a slice may hold. Arrays and vectors share one layout for accepted types;
+// conflicting layouts (option (box t), boxed_pair two-word tuples/records such as
+// (u32, box u32), owns_texts > 8, result with string, lies_flat, and zero-storage types
+// with words) and has_block rows containing an array are rejected on vector.view and
+// vector ranges by vector_array_conflict in vector_sizes.lyr.
+let slice_accepts : bytes -> u32 -> bool :=
+  | g ty -> match true with
+    | _ when array_accepts g ty -> true
+    | _                         -> vector_contents ty
+
 // slice t or slice t n for such a t and n.
 let written_slice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b argument feature at -> (
@@ -259,7 +271,7 @@ let written_slice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     match true with
       | _ when generation_failed g         -> 0
       | _ when hides_octets element extent -> type_bytes
-      | _ when array_accepts g element     -> slice_type g element extent at
+      | _ when slice_accepts g element     -> slice_type g element extent at
       | _                                  -> lacking g feature (node_start b argument)
   )
 

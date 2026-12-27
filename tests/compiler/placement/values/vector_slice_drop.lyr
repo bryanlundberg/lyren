@@ -1,0 +1,54 @@
+// Drop order, RHS failure atomicity, and end_row vs block_drop on slice writes and
+// replaces.
+let r     := arena 100
+
+let small := arena 1
+
+let read_box : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let make_rhs : () -> box u32 / alloc, log, fail oom :=
+  | () -> (
+    log "rhs runs";
+    with (alloc r) (box 20)
+  )
+
+let fail_rhs : () -> box u32 / alloc, log, fail oom :=
+  | () -> (
+    log "fail rhs";
+    with (alloc small) (box 99);
+    with (alloc small) (box 100)
+  )
+
+let triple := (
+  a : u32,
+  n : u32,
+  b : box u32,
+)
+
+let try_write :
+  mut (slice (box u32)) -> () / alloc, log, state, fail oom, fail bounds :=
+  | s -> (
+    s[0] := fail_rhs ();
+  )
+
+let main :=
+  | () -> (
+    let xs := mut (vector.empty_in r ());
+    let _  := vector.push (with (alloc r) (box 10)) xs;
+    let s  := mut xs[0..vector.len xs];
+    s[0] := make_rhs ();
+    let failed := match with (attempt oom) (try_write s) with
+      | ok _  -> 0
+      | err _ -> 1;
+    let after_fail := read_box s[0];
+    let ps         := mut (vector.empty_in r ());
+    let b3         := with (alloc r) (box 30);
+    let _          := vector.push (triple (a := 7, n := 1, b := b3)) ps;
+    let rs         := mut ps[0..vector.len ps];
+    let b4         := with (alloc r) (box 40);
+    let old        := mem.replace rs[0] (triple (a := 8, n := 2, b := b4));
+    let b5         := with (alloc r) (box 50);
+    rs[0] := triple (a := 9, n := 3, b := b5);
+    (failed, after_fail, old.a + old.n, read_box old.b, rs[0].a + read_box rs[0].b)
+  )

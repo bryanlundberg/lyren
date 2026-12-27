@@ -1,0 +1,176 @@
+// Non-conflicting owned vector elements through slice and mut (slice a):
+// box u32, vector u32, cell u32, owned sum in_slot, and vector-only has_block rows
+// (u32, u32, box u32) and option (entry u32 (box u32)), plus empty slices and generics.
+let r    := arena 200
+
+let tree := (
+  | leaf u32
+  | pair (tree, tree)
+)
+
+let entry := (
+  key : u32,
+  val : box u32,
+)
+
+let swap_any : mut (slice a) -> u32 -> u32 -> () / state :=
+  | xs i j when i < slice.len xs ∧ j < slice.len xs -> mem.swap xs[i] xs[j]
+  | _ _ _ -> ()
+
+let read_box : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let bump_box : mut (box u32) -> () / state :=
+  | b -> (
+    b := box (read_box b + 10);
+  )
+
+let read_cell : ref (cell u32) -> u32 / state :=
+  | c -> cell.get c
+
+let bump_cell : mut (cell u32) -> () / state :=
+  | c -> cell.set c (cell.get c + 5)
+
+let push_in : mut (vector u32) -> u32 -> () / alloc, state :=
+  | v n -> (
+    let _ := vector.push n v;
+    ()
+  )
+
+let tree_sum : ref tree -> u32 / diverge :=
+  | (leaf n)      -> n
+  | (pair (a, b)) -> tree_sum a + tree_sum b
+
+let entry_val : ref (option entry) -> u32 :=
+  | none   -> 0
+  | some e -> e.key + read_box e.val
+
+let triple_sum : ref (u32, u32, box u32) -> u32 :=
+  | (n, m, b) -> n + m + read_box b
+
+let read_first : slice (box u32) -> u32 / fail bounds :=
+  | s -> read_box s[0]
+
+let test_boxes : () -> u32 / alloc, state, fail oom, fail bounds, diverge :=
+  | () -> (
+    let xs : vector (box u32) := mut (vector.empty_in r ());
+    let empty_v   := vector.view xs;
+    let empty_r   := xs[0..0];
+    let empty_len := slice.len empty_v + slice.len empty_r;
+    let oob       := match with (attempt bounds) (read_first empty_v) with
+      | ok _  -> 0
+      | err _ -> 1;
+    let _ := vector.push (with (alloc r) (box 1)) xs;
+    let _ := vector.push (with (alloc r) (box 2)) xs;
+    let _ := vector.push (with (alloc r) (box 3)) xs;
+    let s := mut xs[0..vector.len xs];
+    swap_any s 0 2;
+    mem.swap s[1] s[1];
+    let old := mem.replace s[1] (with (alloc r) (box 20));
+    bump_box s[0];
+    s[2] := with (alloc r) (box 30);
+    let got := match slice.get 1 s with
+      | some b -> read_box b
+      | none   -> 0;
+    let got_oob := match slice.get 9 s with
+      | some _ -> 0
+      | none   -> 1;
+    empty_len + oob + got_oob + read_box old + read_box s[0] + got + read_box s[2]
+  )
+
+let test_vectors : () -> u32 / alloc, state, fail oom, diverge :=
+  | () -> (
+    let vs := mut (vector.empty_in r ());
+    let a  := mut (vector.empty_in r ());
+    let b  := mut (vector.empty_in r ());
+    push_in a 1;
+    push_in b 2;
+    push_in b 3;
+    let _ := vector.push a vs;
+    let _ := vector.push b vs;
+    let s := mut vs[0..vector.len vs];
+    swap_any s 0 1;
+    mem.swap s[0] s[0];
+    push_in s[1] 4;
+    let c := mut (vector.empty_in r ());
+    push_in c 9;
+    let old  := mem.replace s[0] c;
+    let vlen := match slice.get 0 s with
+      | some v -> vector.len v
+      | none   -> 0;
+    vector.len old + vlen + vector.len s[1]
+  )
+
+let test_cells : () -> u32 / alloc, state, fail oom, diverge :=
+  | () -> (
+    let cs := mut (vector.empty_in r ());
+    let _  := vector.push (cell 1) cs;
+    let _  := vector.push (cell 2) cs;
+    let s  := mut cs[0..vector.len cs];
+    swap_any s 0 1;
+    mem.swap s[0] s[0];
+    bump_cell s[0];
+    let old := mem.replace s[1] (cell 10);
+    s[1] := cell 20;
+    read_cell old + read_cell s[0] + read_cell s[1]
+  )
+
+let test_sums : () -> u32 / alloc, state, fail oom, diverge :=
+  | () -> (
+    let ts := mut (vector.empty_in r ());
+    let _  := vector.push (with (alloc r) (leaf 3)) ts;
+    let _  := vector.push (with (alloc r) (pair (leaf 4, leaf 5))) ts;
+    let s  := mut ts[0..vector.len ts];
+    mem.swap s[0] s[1];
+    mem.swap s[0] s[0];
+    let old := mem.replace s[1] (with (alloc r) (leaf 7));
+    s[1] := with (alloc r) (leaf 8);
+    tree_sum old + tree_sum s[0] + tree_sum s[1]
+  )
+
+let test_rows : () -> u32 / alloc, state, fail oom, diverge :=
+  | () -> (
+    let ps := mut (vector.empty_in r ());
+    let _  := vector.push (1, 10, with (alloc r) (box 10)) ps;
+    let _  := vector.push (2, 20, with (alloc r) (box 20)) ps;
+    let s  := mut ps[0..vector.len ps];
+    swap_any s 0 1;
+    mem.swap s[0] s[0];
+    let local := mut (3, 30, with (alloc r) (box 30));
+    mem.swap s[0] local;
+    let (old_n, old_m, old_b) := mem.replace s[1] (4, 40, with (alloc r) (box 40));
+    s[1] := (5, 50, with (alloc r) (box 50));
+    let es     := mut (vector.empty_in r ());
+    let ev_box := with (alloc r) (box 70);
+    let ev_ent := entry (key := 7, val := ev_box);
+    let _      := vector.push (some ev_ent) es;
+    let _      := vector.push none es;
+    let es_s   := mut es[0..vector.len es];
+    mem.swap es_s[0] es_s[1];
+    let ev := match slice.get 1 es_s with
+      | some x -> entry_val x
+      | none   -> 0;
+    let got_p := match slice.get 0 s with
+      | some x -> triple_sum x
+      | none   -> 0;
+    let (ln, lm, lb) := local;
+    let old_s := old_n + old_m + read_box old_b;
+    let loc_s := ln + lm + read_box lb;
+    old_s + triple_sum s[1] + got_p + loc_s + ev
+  )
+
+let main :=
+  | () -> (
+    let octets : vector u8 := mut (vector.empty_in r ());
+    let _ := vector.push 10 octets;
+    let _ := vector.push 20 octets;
+    swap_any (mut octets[0..vector.len octets]) 0 1;
+    (
+      test_boxes (),
+      test_vectors (),
+      test_cells (),
+      test_sums (),
+      test_rows (),
+      octets[0]
+    )
+  )

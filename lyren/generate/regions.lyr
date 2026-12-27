@@ -238,7 +238,16 @@ let admit_type : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when holds_owner ty     -> admit_regions g ty     number at
     | _ when owned ty           -> admit_region  g number 1      at
     | _ when ty = type_provider -> admit_region  g number 1      at
+    | _ when slice_served g ty  -> admit_region  g number 1      at
     | _                         -> 0
+
+// Admit an input region bit only for slices whose elements can reach a provider, so
+// u8/u32/string slices do not consume input_region_limit slots. Input slices keep 0
+// local provider bits in region_of so no callee-local provider can escape through them.
+let slice_served : bytes -> u32 -> bool :=
+  | g ty -> match is_slice ty with
+    | true  -> served_type g (slice_element g ty)
+    | false -> false
 
 // The owners of a tuple, a record or a function value, part by part.
 let admit_regions : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -265,6 +274,26 @@ let reaches_input : bytes -> u32 -> u32 -> u32 -> bool :=
   | g index summary word -> match input_region g index word with
     | 0 -> false
       | _ -> mask_has summary (input_region g index word)
+
+// Join a match arm's region into the match's result region. Merging two distinct
+// regions for a slice or exclusive loan marks region_shared so a write through the
+// joined value cannot store one candidate's provider into another. seen records
+// whether a non-never arm has already landed (agreed is already non-zero under an
+// explicit return type, and global arenas also have region 0).
+let join_arm_region : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | g ty value seen more -> match ty = type_never with
+    | true  -> 0
+    | false -> (
+      let current := region_of g value;
+      let joined  := union_of current more;
+      let next    := match true with
+        | _ when opposite seen   -> more
+        | _ when current = more  -> current
+        | _ when is_slice ty     -> doubted_region joined
+        | _ when is_exclusive ty -> doubted_region joined
+        | _                      -> joined;
+      set_region g value next
+    )
 
 // The regions of a call's result: the callee's summary names its inputs
 // and its caller's provider, which the arguments and the selected

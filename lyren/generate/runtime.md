@@ -126,7 +126,8 @@ Some of them end late or only with the program:
 
 - what a task gives that nobody awaits,
 - a text in a field of a slot, until another value takes the slot,
-- the elements of an array of texts,
+- the elements of an array of texts (overwriting an element drops the old text, while
+  dropping the whole array still leaves them),
 - a text made for `string.view` alone.
 
 No operation of the host gives `bytes`. One that reads them puts them in a vector.

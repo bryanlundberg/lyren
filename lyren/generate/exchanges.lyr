@@ -37,9 +37,15 @@ let replace_held : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let (found, value) := match generation_failed g with
       | true  -> (0, 0)
       | false -> lower g b written;
+    let _ := match true with
+      | _ when generation_failed g -> 0
+      | _ when checked_type g b written found held = 0 -> 0
+      | _ when 0 < start -> check_slice_region g block held value at
+      | _                -> 0;
     match true with
       | _ when generation_failed g -> (0, 0)
-      | _ when checked_type g b written found held = 0 -> (0, 0)
+      | _ when slice_row_block g held block ->
+        replace_row_held g b held (block, start, place) value at
       | _ -> (
         let old := read_held g b held block start place at;
         let _   := write_held g b held block start place value at;
@@ -54,14 +60,111 @@ let swap_held : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       match generation_failed g with
         | true  -> (0, 0, 0, 0)
         | false -> exchanged_place g b right;
+    let first_row  := slice_row_block g held block;
+    let second_row := slice_row_block g held other_block;
     match true with
       | _ when generation_failed g     -> (0, 0)
       | _ when opposite (held = other) -> mistyped g b right
+      | _ when first_row  -> match second_row with
+        | true  -> swap_row_pair g (b, block, start, place)
+          (other_block, other_start, other_place) at
+        | false -> swap_row_place g b held (block, start, place) other_place at
+      | _ when second_row ->
+        swap_row_place g b held (other_block, other_start, other_place) place at
       | _ -> (
-        let one := read_held g b held block start place at;
-        let two := read_held g b held other_block other_start other_place at;
-        let _   := write_held g b held block start place two at;
-        let _   := write_held g b held other_block other_start other_place one at;
+        let one  := read_held g b held block start place at;
+        let two  := read_held g b held other_block other_start other_place at;
+        let same := match true with
+          | _ when start = 0       -> false
+          | _ when other_start = 0 -> false
+          | _                      -> block = other_block;
+        let _ := match true with
+          | _ when same      -> 0
+          | _ when 0 < start -> check_slice_region g block held two at
+          | _                -> 0;
+        let _ := match true with
+          | _ when same            -> 0
+          | _ when 0 < other_start -> check_slice_region g other_block held one at
+          | _                      -> 0;
+        match generation_failed g with
+          | true  -> (0, 0)
+          | false -> (
+            let _ := write_held g b held block start place two at;
+            let _ := write_held g b held other_block other_start other_place one at;
+            (type_unit, 0)
+          )
+      )
+  )
+
+// Whether this exchange side is a slice slot holding a 1-word kept_row handle.
+let slice_row_block : bytes -> u32 -> u32 -> bool :=
+  | g held block -> match slice_has_block g held with
+    | true  -> 0 < block
+    | false -> false
+
+// Replace a slice kept_row slot: stage the new block before mutating, swap the 1-word
+// handle, then unpack the old value and free ONLY its shell via block_drop
+// (open_crate), never end_row, because the caller now owns the payload.
+// Caller replace_held already ran check_slice_region.
+let replace_row_held :
+  bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | g b held (block, start, place) value at -> (
+    let laid       := stage_element g b held value at;
+    let row        := read_old_element g b block start place type_word at;
+    let old_region := region_of g block;
+    let more       := value_region g held value;
+    let _          := set_region g block (union_of old_region more);
+    let _          := store_row_word g b block start place laid at;
+    let old        := open_crate g held row old_region true at;
+    let _          := reach_value g held old old_region;
+    (held, old)
+  )
+
+// O(1) handle swap between two slice kept_row slots (safe for self-swap s[i], s[i]).
+let swap_row_pair :
+  bytes -> (bytes, u32, u32, u32) -> (u32, u32, u32) -> u32 -> (u32, u32) :=
+  | g (b, block, start, place) (other_block, other_start, other_place) at -> (
+    let r_one := region_of g block;
+    let r_two := region_of g other_block;
+    let _     := match block = other_block with
+      | true  -> 0
+      | false -> (
+        let _ := check_slice_mask g block r_two at;
+        check_slice_mask g other_block r_one at
+      );
+    match generation_failed g with
+      | true  -> (0, 0)
+      | false -> (
+        let one := read_old_element g b block start place type_word at;
+        let two :=
+          read_old_element g b other_block other_start other_place type_word at;
+        let _ := set_region g block (union_of r_one r_two);
+        let _ := set_region g other_block (union_of r_two r_one);
+        let _ := store_row_word g b block start place two at;
+        let _ := store_row_word g b other_block other_start other_place one at;
+        (type_unit, 0)
+      )
+  )
+
+// Swap a slice kept_row slot with an unpacked local/field/vector-element place.
+let swap_row_place :
+  bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | g b held (block, start, place) record at -> (
+    let row := read_old_element g b block start place type_word at;
+    let (_, from) := read_place g (place_of_type held) record at;
+    let _ := check_slice_region g block held from at;
+    match generation_failed g with
+      | true  -> (0, 0)
+      | false -> (
+        let laid       := stage_element g b held from at;
+        let old_region := region_of g block;
+        let more       := value_region g held from;
+        let _          := set_region g block (union_of old_region more);
+        let _          := store_row_word g b block start place laid at;
+        let unpacked   := open_crate g held row old_region true at;
+        let _          := reach_value g held unpacked old_region;
+        let _          := reach_place g record unpacked (words_of held);
+        let _          := write_records g b record unpacked (words_of held) at;
         (type_unit, 0)
       )
   )
@@ -197,13 +300,17 @@ let exchanged_in_buffer : bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
       )
   )
 
-// An element of words or a row of arrays, which read_inner copies out of its block.
+// An element of words, a row of arrays, or a non-conflicting owned vector element.
 let trades_element : bytes -> u32 -> bool :=
   | g element -> match true with
-    | _ when is_array element     -> true
-    | _ when boxed_item g element -> true
-    | _ when lies_flat g element  -> true
-    | _                           -> holds_words g element
+    | _ when is_array element          -> true
+    | _ when boxed_item g element      -> true
+    | _ when lies_flat g element       -> true
+    | _ when is_vector element         -> true
+    | _ when is_cell element           -> true
+    | _ when in_slot element           -> true
+    | _ when slice_has_block g element -> true
+    | _                                -> holds_words g element
 
 let read_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b held block start place at -> match block with
@@ -212,12 +319,12 @@ let read_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       value
     )
     | _ when boxed_array g held -> take_boxes g held block at
-    | _ when boxed_item g held  -> (
-      let old := read_element g b block start place held at;
+    | _ when owned held -> (
+      let old := read_old_element g b block start place held at;
       let _   := reach_value g held old (region_of g block);
       old
     )
-    | _                         -> read_element g b block start place held at
+    | _                 -> read_old_element g b block start place held at
 
 // The records reach what their old and their new contents do.
 let reach_place : bytes -> u32 -> u32 -> u32 -> u32 :=

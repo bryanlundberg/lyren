@@ -182,8 +182,7 @@ let end_last_texts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // vector.view xs is a slice of all elements: the block of the buffer, the place 0 and
 // the length, see slices.lyr. The checker lets nothing change the vector meanwhile. A
-// slice reads elements that copy, texts and rows of texts, which lie in a block as those of
-// an array do.
+// slice reads every element whose layout matches vector storage (see lies_whole).
 let view_vector : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b target at -> (
     let (found, vector) := lend_local g b target;
@@ -199,15 +198,16 @@ let view_vector : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _                          -> emit_view g vector element at
   )
 
-// Whether a buffer holds an element of this type as the block of an array does.
+// Whether a vector buffer holds an element of this type with the same layout as a
+// slice. Non-conflicting owned types (box, vector, cell, in_slot sums, and vector-only
+// has_block rows) are accepted; conflicting layouts (option (box t), owns_texts > 8,
+// result with string, lies_flat, and zero-storage types with words such as fin 1) stay
+// rejected until vector storage is unified.
 let lies_whole : bytes -> u32 -> bool :=
-  | g element -> match element with
-    | 0 -> false
-    | _ when element = type_string     -> true
-    | _ when 0 < text_layout g element -> true
-    | _ -> match printable element with
-      | true  -> stored_words g element = words_of element
-      | false -> false
+  | g element -> match true with
+    | _ when element = 0 -> false
+    | _ when opposite (vector_contents element) -> false
+    | _ -> opposite (vector_array_conflict g element)
 
 // xs[a..b] and mut xs[a..b] of a vector are the range of its view. The checker takes
 // only a vector that a name holds or lends.
@@ -238,5 +238,6 @@ let emit_view : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let _     := emit_text     g ", 0, vector_length m ";
     let _     := emit_variable g vector;
     let _     := emit_text     g ");";
+    let _     := set_region g value (region_of g vector);
     (slice_type g element 0 at, value)
   )

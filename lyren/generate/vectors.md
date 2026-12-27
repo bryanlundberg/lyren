@@ -197,8 +197,15 @@ local provider is a fault while a vector that it serves lives, see
 
 ## Not yet
 
-- A view or a range of elements that own something, since no slice reads them. One of
-  `string` and one of rows of texts work.
+- A view or a range of the element layouts whose `vector` storage differs from that of
+  an `array`: `option (box t)`, `boxed_pair` two-word tuples/records such as
+  `(u32, box u32)` (arrays store them inline in two words while vectors keep them in a
+  block), `owns_texts > 8`, `result` with `string`, records containing arrays
+  (`lies_flat`), and zero-storage types with words such as `fin 1`, plus vector-only
+  `has_block` rows that contain an `array`. Non-conflicting owned elements (`box t`,
+  `vector t`, `cell t`, owned sums in a slot, and vector-only `has_block` rows without
+  arrays such as `option (entry k (box v))`, `(u32, u32, box u32)`, and `(box t, u32)`)
+  work as `slice` and `mut (slice a)`. `vector.append` remains copyable-only.
 - A range in the [pipeline of Coda](../coda/README.md) that starts from the solved unit.
 - An element that is an array, a loan or a function, and a vector in a cell.
 - A write in an element of an element of an element, as `xs[i][j][k] := e;`, and a range

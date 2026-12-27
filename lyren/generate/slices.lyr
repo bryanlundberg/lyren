@@ -45,6 +45,7 @@ let lower_range : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32
           | 0 -> emit_difference g b last first
           | _ -> emit_decimal g (length - 1);
         let _ := emit_text g ");";
+        let _ := set_region g value (region_of g place);
         (slice_type g element length at, value)
       )
   )
@@ -231,3 +232,51 @@ let joined_slice : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when slice_element g agreed = slice_element g ty ->
         slice_type g (slice_element g ty) 0 at
       | _                                                  -> agreed
+
+// Whether a slice or array keeps an element of this type, so reading yields a loan.
+// Arrays-only records stay excluded so their existing copy behavior is unchanged.
+let owned_slice_item : bytes -> u32 -> bool :=
+  | g ty -> match true with
+    | _ when boxed_item g ty -> true
+    | _ when owns_texts g ty -> true
+    | _ when is_vector ty    -> true
+    | _ when is_cell ty      -> true
+    | _ when in_slot ty      -> true
+    | _                      -> slice_has_block g ty
+
+// Read an element into real variables (never a deferred alias), so callers may
+// overwrite its slot or pass the handle to read_crate / end_row / open_crate safely.
+let read_old_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b block start place ty at -> match true with
+    | _ when is_array ty -> read_inner g b block start place ty at
+    | _ -> (
+      let words := words_of ty;
+      let first := begin_words g words at;
+      let _     := match is_whole g ty with
+        | true  -> emit_whole_load g b ty (of_block block) start place
+        | false -> read_words g b (block, start, place) ty 0 words 0;
+      first
+    )
+
+// Read an element from an array or slice, dereferencing a 1-word kept_row handle
+// when the slice holds a vector-only has_block row (stride 1 in the buffer).
+let read_slice_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b block start place ty at -> match slice_has_block g ty with
+    | false -> read_element g b block start place ty at
+    | true  -> (
+      let row   := read_old_element g b block start place type_word at;
+      let words := words_of ty;
+      let first := begin_words g words at;
+      let _     := read_crate g row words 0;
+      first
+    )
+
+// Store a 1-word kept_row handle into a slice slot using stride 1.
+let store_row_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b block start place value at -> (
+    let _ := note_effect g;
+    let _ := reserve_wildcard g at;
+    let _ := emit_on_line g 0 "let _ := ";
+    let _ := emit_stored g b type_word (of_block block) start place 1 0 value;
+    emit_byte g 59
+  )
