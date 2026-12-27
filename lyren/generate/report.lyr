@@ -61,37 +61,35 @@ let feature_text : u32 -> bytes :=
     | 10 -> "handler"
     | _  -> "result"
 
-// Where the literal stands that request K of the evaluator wrote for a value at
-// build time, or 0 for any other node. The parentheses of the expression hold
-// it, and its text follows the source.
-let literal_place : bytes -> u32 -> u32 :=
-  | b node -> match stage_mark b node = stage_literal with
-    | true  -> node_start b (first_child b node)
-    | false -> 0
-
-// A finding in such a literal is one at the expression. node goes over the
-// records.
-let place_in_source : bytes -> u32 -> u32 -> u32 :=
-  | b at node -> (
-    let place := literal_place b node;
-    match true with
-      | _ when opposite (node < load_word b 20) -> at
-      | _ when place = 0  -> place_in_source b at (node + 20)
-      | _ when at < place -> place_in_source b at (node + 20)
-      | _ when at < node_end b (first_child b node) -> node_start b node
-      | _                                           -> place_in_source b at (node + 20)
+// The root still spans the original source after request K appends literals.
+// A closed clause keeps its definition's span, even as the head of a call.
+let own_length : bytes -> u32 :=
+  | b -> (
+    let end := node_end b (load_word b 52);
+    match end < source_length b with
+      | true  -> end
+      | false -> source_length b
   )
 
-// Where the source itself ends. The first record with a literal has the first
-// one, which follows a space behind the source.
-let own_length : bytes -> u32 -> u32 :=
-  | b node -> (
-    let place := literal_place b node;
-    match true with
-      | _ when opposite (node < load_word b 20) -> source_length b
-      | _ when place = 0 -> own_length b (node + 20)
-      | _                -> place - 1
-  )
+// A staged name includes the space before it, which can start exactly at
+// the end of the source. An entry diagnostic always names the source itself.
+let place_in_source : bytes -> bytes -> u32 -> u32 :=
+  | b g at -> match generation_verdict g with
+    | 2 when load_word g 4 = lacking_entry -> at
+    | _ when at < own_length b             -> at
+    | _                                    -> literal_place b at syntax_node_base
+
+let literal_place : bytes -> u32 -> u32 -> u32 :=
+  | b at node -> match true with
+    | _ when opposite (node < load_word b 20) -> at
+    | _ when stage_mark b node = stage_literal -> (
+      let value := first_child b node;
+      match true with
+        | _ when at < node_start b value -> literal_place b at (node + 20)
+        | _ when at < node_end b value   -> node_start b node
+        | _                              -> literal_place b at (node + 20)
+    )
+    | _ -> literal_place b at (node + 20)
 
 let report_verdict : bytes -> bytes -> u32 :=
   | b g -> (
@@ -110,7 +108,7 @@ let report_verdict : bytes -> bytes -> u32 :=
         write_decimal detail
       );
     let _ := write 64;
-    let _ := write_decimal (place_in_source b (load_word g 8) syntax_node_base);
+    let _ := write_decimal (place_in_source b g (load_word g 8));
     let _ := write 10;
     write 256
   )

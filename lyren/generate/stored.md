@@ -141,15 +141,19 @@ let main : () -> u32 :=
   | () -> three 4
 ```
 
-is 7 in the evaluator and an unsupported value at build time here, as are clauses that a
-function of the unit gives, `comptime (compose f g)` and a table of these. Without
-`comptime` the program above works. A copy of the clauses in the place of `comptime e` would
-not do: the rows of request `E`, such as the checks and the moves, name the nodes of the
-original. So the literal should bind the locals that the value holds, as `a := 3`, and
-refer to the node of the original clauses, and the generator should lower them without
-the locals around the `comptime`, as `unit_value` does for a declaration. Clauses with
-type parameters stay out, since the value does not tell what they stand for. Nothing in
-the sources of Lyren needs this yet.
+is 7 in the evaluator and unsupported at build time here. The clauses need a
+binding for `a` with the value 3. Without `comptime` the program works.
+
+A function can return clauses without captures, as in
+[EFF.STAGE.059 and 083](../.x/tests/effects/staging/composed.lyr).
+[Request `K`](../interpret/stages.md) writes a reference to the original clauses
+so the checker's resolutions still refer to the same nodes. The reference is
+a leaf with its own sibling link. [Reachability](reach.lyr) and each
+[ranking walk](recursion.lyr) follow the shared body once. [Clause values](closures.lyr)
+use the original code without locals or type bindings from the use site.
+All uses share that syntax, so a change specific to one use must stay outside it.
+A clause with a captured input still needs its environment
+(EFF.STAGE.084). The literal carries no instantiation of type parameters.
 
 A unit has at most 512 functions in places, or limit 14 ends it. A place takes four
 or more of the 57 words of names that limit 6 gives a function, and putting a function

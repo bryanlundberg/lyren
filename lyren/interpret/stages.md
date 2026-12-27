@@ -22,9 +22,10 @@ an infinity and each NaN.
 [composed_literals.lyr](composed_literals.lyr) writes `()`, options, results, sums, records
 and functions of the unit, as a program would: `some 3`, `circle 2` or
 `point (x := 1, y := 2)`. Bytes are `bytes "a\xff"`, a function with some of its arguments
-is `add (40)`, and clauses that hold nothing are written in `comptime e` itself, where
-their names mean the same, so they stay as they are. A name in one stands for its declaration, whatever a local
-there is called. An integer of another type than
+is `add (40)`. For clauses without captures or cleanup marks, request `K` writes
+a leaf that refers to the original clause list by its node number. A function
+of the unit can return such clauses. The generator then resolves their names
+without the locals around `comptime`. An integer of another type than
 `u32` stands after the name of its type, as in `u8 7`, and in an array the first
 element alone does, as in `[u8 7, 9]`. Under the written type of a `let` a number
 needs no name, and neither does one in a record or a sum without type parameters, whose
@@ -38,7 +39,7 @@ it does with a `fin n`, whose literal is the digits alone, and with a text that 
 `option u32`.
 
 Any other value is unsupported there: a `float 16`, a `float 128` and a fast type, and
-clauses that hold a local or that a function of the unit gives, see
+clauses with captures or cleanup marks, see
 [functions as values at build time](../generate/stored.md#from-the-build). The checker
 refuses a declared `comptime [1, 2]` whose use would tell the type, as it does without
 `comptime`. A unit that binds `bits`, `f32` or `f64` itself, also as a local, has no

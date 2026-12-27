@@ -323,7 +323,11 @@ let rank_round : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let last := index - 1;
       let rank := match unranked g last with
-        | true  -> ranks_below g b last (first_child b (declared_value g last)) 1
+        | true  -> (
+          let count := known_place (load_word b 52) + 16;
+          let _     := store_word g count (load_word g count + 1);
+          ranks_below g b last (first_child b (declared_value g last)) 1
+        )
         | false -> 0;
       let more := match rank with
         | 0 -> found
@@ -347,15 +351,29 @@ let ranked_kind : bytes -> u32 -> bool :=
     | 6 -> true
     | _ -> false
 
+// Several staged values can share one clause list. A new walk of even the
+// same function needs its own mark since a callee may now have a rank.
+let ranked_clause : bytes -> bytes -> u32 -> bool :=
+  | g b node -> match node_kind b node = tree_clause with
+    | false -> false
+    | true  -> (
+      let walk := load_word g (known_place (load_word b 52) + 16);
+      let mark := known_place node + 16;
+      let seen := load_word g mark = walk;
+      let _    := store_word g mark walk;
+      seen
+    )
+
 // The rank so far, after the functions that a node, what it holds and its later
 // siblings name, or 0 once one of them has none.
 let ranks_below : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b index node rank -> match node with
-    | 0               -> rank
-    | _ when rank = 0 -> 0
+    | 0                             -> rank
+    | _ when rank = 0               -> 0
+    | _ when ranked_clause g b node -> rank
     | _ -> (
       let own   := rank_over g b index node rank;
-      let inner := ranks_below g b index (written_child b node) own;
+      let inner := ranks_below g b index (dependency_child b node) own;
       ranks_below g b index (next_sibling b node) inner
     )
 
