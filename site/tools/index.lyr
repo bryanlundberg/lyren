@@ -21,6 +21,7 @@ let {pub} analyze_prefix :=
       match scan s 0 1 0 0 with
         | 0 -> ""
         | _ -> (
+          let _ := put (s, 82945, words_of_s0 s 1);
           let _ := globals s 1;
           let _ := bindings s 1 0;
           let _ := resolve s 1;
@@ -128,6 +129,16 @@ let spelled :=
       | _                    -> false
   )
 
+// One if the program imports a word that only S0 has, or zero. Such a program has no
+// type that the index cannot follow.
+let words_of_s0 :=
+  | (s : bytes) (i : u32) : u32 -> match tag s i with
+    | 0 -> 0
+    | 1 when spelled s (i + 1) "env" -> match spelled s (i + 3) "s0" with
+      | true  -> 1
+      | false -> words_of_s0 s (i + 1)
+    | _                              -> words_of_s0 s (i + 1)
+
 let globals :=
   | (s : bytes) (i : u32) : u32 -> match tag s i with
     | 0 -> 0
@@ -145,12 +156,9 @@ let top :=
     let b    := bind + 1;
     let ty   := match tag s (i + 1) with
       | 58 -> (
-        // Explicit declarations switch snippet hints to written types only.
-        let _     := put (s, 82944, 1);
-        let after := next_type s (i + 2);
-        match tag s after with
-          | 6 -> named s (after + 1)
-          | _ -> named s (i     + 2)
+        // Explicit declarations of the full dialect leave snippet hints to written types.
+        let _ := put (s, 82944, 1 - get (s, 82945));
+        result_type s (i + 2)
       )
       | _  -> 0;
     match tag s bind with
@@ -172,6 +180,26 @@ let top :=
         | _   -> define s i 5 ty 0 10000 b
       | _ -> 0
   )
+
+// The type behind the last arrow of a signature.
+let result_type :=
+  | (s : bytes) (i : u32) : u32 -> (
+    let end := type_end s i;
+    match tag s end with
+      | 6 -> result_type s (end + 1)
+      | _ -> named s i
+  )
+
+// The arrow behind the type at i, or what else ends it.
+let {pub} type_end :=
+  | (s : bytes) (i : u32) : u32 -> match tag s i with
+    | 0  -> i
+    | 1  -> i
+    | 5  -> i
+    | 6  -> i
+    | 41 -> i
+    | 93 -> i
+    | _  -> type_end s (next_type s i)
 
 // Roles: function 1, type 2, case 3, parameter 4, value 5, builtin 6,
 // unresolved 7, module 8. The type of a case is its enclosing nominal type.
@@ -212,15 +240,33 @@ let bindings :=
     | 124 when role s owner = 1 -> (
       let d     := level s i;
       let arrow := seek s (i + 1) d 6;
-      let hint  := match tag s (owner + 1) with
-        | 58 when d = 0 -> named s (owner + 2)
-        | _             -> 0;
+      let last  := arm_end s i (arrow + 1);
+      let first := seek s (owner + 1) 0 5 + 1;
+      // An arm of the body can stand at level zero as well, further right.
+      let colon := match field_at s i 16 = field_at s first 16 with
+        | true  -> tag s (owner + 1)
+        | false -> 0;
       let _ := match tag s arrow with
-        | 6 -> pattern s (i + 1) arrow 4 hint (i + 1) (arm_end s i (arrow + 1)) 0
-        | _ -> 0;
+        | 6 when colon = 58 -> inputs s (i + 1) arrow (owner + 2) last
+        | 6                 -> pattern s (i + 1) arrow 4 0 (i + 1) last 0
+        | _                 -> 0;
       bindings s (i + 1) owner
     )
     | _                         -> bindings s (i + 1) owner
+
+// The patterns of a clause take the inputs of the signature one by one. The last one
+// goes up to the arrow.
+let inputs :=
+  | (s : bytes) (i arrow ty last : u32) : u32 -> match i < arrow with
+    | false -> 0
+    | true  -> (
+      let next := type_end s ty + 1;
+      let end  := match tag s (type_end s next) with
+        | 6 -> next_type s i
+        | _ -> arrow;
+      let _ := pattern s i end 4 (named s ty) i last 0;
+      inputs s end arrow next last
+    )
 
 let locals :=
   | (s : bytes) (i : u32) : u32 -> (

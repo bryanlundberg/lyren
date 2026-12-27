@@ -67,6 +67,20 @@ assert.equal(tuples.find(t => t.name === 'duplicate').type, 'u32 -> (u32, bool)'
 assert.equal(tuples.find(t => t.name === 'number').type, 'u32')
 assert.equal(tuples.find(t => t.name === 'valid').type, 'bool')
 
+// Each pattern of a clause takes the next input of the signature. An arm of the body at
+// level zero is no clause. Locals keep their types in a program that imports from env.s0.
+const curried = index(`let env.s0.io.(write)
+let pitch := new u32
+let play : pitch -> (bytes, u32) -> bool -> u32 :=
+  | (pitch n) (text, at) loud -> match loud with
+    | true -> write n
+    | other -> (let next := pitch at; write 0)
+`)
+const typeOf = name => curried.find(r => r.name === name && r.start === r.definition).type
+assert.equal(typeOf('play'), 'pitch -> (bytes, u32) -> bool -> u32')
+assert.deepEqual(['n', 'text', 'at', 'loud', 'other', 'next'].map(typeOf),
+  ['u32', 'bytes', 'u32', 'bool', '?', 'pitch'])
+
 const imports = index(`let env.s0.io.(write)
 let f := | (xs : [u32]) -> match xs with | [] -> 0 | [x, ..rest] -> write x
 `)
