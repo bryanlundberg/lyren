@@ -298,9 +298,10 @@ value. Status 1 means it failed and already dropped what it held.
   in a group of its own, as a match arm runs, so nothing of a skipped `b`
   happens and a failure inside it undoes only what `b` acquired before the
   expression fails and undoes the rest. When `b` has type `never`, the deciding
-  arm alone supplies a value, so `a` determines the type. `b` may not move an owned value
-  from outside, which the deciding arm would still hold. That is
-  unsupported, as for a match arm. The requests of `b` count under
+  arm alone supplies a value, so `a` determines the type. `b` may pause. As in a
+  match arm, its variables end with its group, so no later frame saves one. `b` may
+  not move an owned value from outside, which the deciding arm would still hold. That
+  is unsupported, as for a match arm. The requests of `b` count under
   `no_heap` and `no_alloc` whether it runs or not, and a call in `b` is
   checked, so it is no tail call.
 - **Text.** A `string` is a word that names its text in the machine. It moves, and the end
