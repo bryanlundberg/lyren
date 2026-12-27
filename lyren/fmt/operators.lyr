@@ -1,0 +1,100 @@
+// The breaks before the operators of lyr fmt in the full dialect, a part of the width pass
+// in width.lyr: lyren/fmt/README.md#line-width gives the rule.
+
+// The operators of a value, a body or a content that passes the limit start lines one
+// level past its line, as the steps of a pipeline do. All operators of one binding power
+// break, and a tighter one belongs to its operand.
+let fmt_operators :=
+  | (b : bytes) (node : u32) : u32 -> (
+    let power := binding_power (node_detail b node);
+    let first := first_token b node;
+    match fmt_breakable b node first with
+      | false -> fmt_kept b node
+      | true  -> (
+        let level := fmt_level b (fmt_line_start b first) + 1;
+        match fmt_gains b node first power level with
+          | false -> fmt_kept b node
+          | true  -> (
+            let _ := fmt_break_before b node power level;
+            fmt_operands b node power
+          )
+      )
+  )
+
+// Visit the operands of a node that keeps its line. The left one ends in the middle of
+// that line, so its operators stay as well.
+let fmt_kept :=
+  | (b : bytes) (node : u32) : u32 -> match fmt_joined b node with
+    | false -> fmt_wrap b node
+    | true  -> (
+      let left := first_child b node;
+      let _    := fmt_kept b left;
+      fmt_children b (next_sibling b left)
+    )
+
+let fmt_joined :=
+  | (b : bytes) (node : u32) : bool -> match node_kind b node = tree_infix with
+    | true  -> true
+    | false -> node_kind b node = tree_chain
+
+// A bar would open a clause at the start of a line, and a chain of pipes has its lines.
+let fmt_breakable :=
+  | (b : bytes) (node first : u32) : bool -> match true with
+    | _ when binding_power (node_detail b node) = 0 -> false
+    | _ when node_detail b node = 124               -> false
+    | _ when get (b, node + 3) = 2 -> false
+    | _ when fmt_heads b first     -> fmt_too_wide b first
+    | _                            -> false
+
+// Whether a token is the first one of its line, of a value or of a body.
+let fmt_heads :=
+  | (b : bytes) (first : u32) : bool -> match fmt_starts b first with
+    | true  -> true
+    | false -> match token_kind b (first - 1) = token_define with
+      | true  -> true
+      | false -> token_kind b (first - 1) = token_arrow
+
+// A single operator stays if one of its two operands would pass the limit on its own
+// line. A group in that operand breaks then, and the line goes on behind it.
+let fmt_gains :=
+  | (b : bytes) (node first power level : u32) : bool -> (
+    let left := first_child b node;
+    let sign := first_token b (next_sibling b left) - 1;
+    match true with
+      | _ when fmt_goes_on b left power      -> true
+      | _ when fmt_passes b first (sign - 1) -> false
+      | _ -> (
+        let column := fmt_column_after b sign (level * 2);
+        let ending := fmt_line_rest b (sign + 1) column;
+        let _      := fmt_spend b (load_word b fmt_stop - sign);
+        opposite (fmt_columns < ending)
+      )
+  )
+
+// Whether the left operand of a node is a node of the same chain of operators.
+let fmt_goes_on :=
+  | (b : bytes) (left power : u32) : bool -> match node_kind b left = tree_infix with
+    | true  -> binding_power (node_detail b left) = power
+    | false -> false
+
+let fmt_break_before :=
+  | (b : bytes) (node power level : u32) : u32 -> (
+    let left  := first_child b node;
+    let start := first_token b (next_sibling b left);
+    let after := token_at b (node_end b node) 0 (token_count b);
+    let _     := match fmt_goes_on b left power with
+      | true  -> fmt_break_before b left power level
+      | false -> 0;
+    let _ := fmt_spend b (after - start);
+    let _ := fmt_shift b start after;
+    set_layout b (start - 1) layout_line level
+  )
+
+let fmt_operands :=
+  | (b : bytes) (node power : u32) : u32 -> (
+    let left := first_child b node;
+    let _    := match fmt_goes_on b left power with
+      | true  -> fmt_operands b left power
+      | false -> fmt_wrap b left;
+    fmt_wrap b (next_sibling b left)
+  )

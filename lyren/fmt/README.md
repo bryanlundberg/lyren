@@ -250,8 +250,9 @@ not parse.
 
 The `fmt_next` filter is the [syntax library](../syntax/), without the
 tree printer of observe.lyr, followed by the width pass of
-[width.lyr](width.lyr) and by [next.lyr](next.lyr). These files have no modules
-yet and form one. [memory.lyr](memory.lyr) stands in front of them and imports
+[width.lyr](width.lyr) and [operators.lyr](operators.lyr), and by
+[next.lyr](next.lyr). These files have no modules yet and form one.
+[memory.lyr](memory.lyr) stands in front of them and imports
 the [alignment pass](#alignment). It also asks for two MiB, which hold the text
 and the lines of that pass beside the arena of the syntax library, and give the
 filter the instructions that a source at the token limit takes. The filter
@@ -560,6 +561,11 @@ follows the name `raw`, which the layout keeps on a line of its own.
   at that line's level. Inner groups break in turn while their lines
   still pass the limit. Only the [names of an import](#names-of-an-import)
   share lines.
+- Operators break before a group next to them, if they join a value, a body or the
+  content of a group whose line passes the limit. Each operator of the loosest
+  power starts a line, one level in, and a tighter one stays with its operands, as in
+  [operators.in](../../tests/compiler/fmt/operators.in). A single operator stays
+  if one of its two operands would not fit on a line, and `|` always does.
 - The value behind a `:=` breaks before a group in front of it. A pattern
   such as `(first, second)` and a type such as `(list route, list name)` stay
   whole unless the line passes the limit without them. The scope of a

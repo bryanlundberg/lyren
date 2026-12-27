@@ -28,6 +28,7 @@ laid out and may pass 88 columns, so it is no `.lyr` source of the tree.
 | Imports | [imports.in](imports.in), its layout and a CRLF copy | [imports.out](imports.out), the same again, and CRLF |
 | Alignment | [aligned.in](aligned.in), its layout and a CRLF copy | [aligned.out](aligned.out), the same again, and CRLF |
 | Labels | [labels.in](labels.in), its layout and a CRLF copy | [labels.out](labels.out), the same again, and CRLF |
+| Operators | [operators.in](operators.in), its layout and a CRLF copy | [operators.out](operators.out), the same again, and CRLF |
 | Tabbed string | A multiline string whose closing line indents with a tab, then its layout | Spaces in place of the tab, the same again |
 | Attachment | [attached.in](attached.in) and its layout | [attached.out](attached.out), the same again, and the same `lyr docs` page for both |
 | Recovery | [recovered.in](recovered.in), its layout, and units with a broken group, a stray `)` and a broken last declaration | [recovered.out](recovered.out) and written layouts, the same again: each broken declaration as written, the others laid out, exit 0 |
