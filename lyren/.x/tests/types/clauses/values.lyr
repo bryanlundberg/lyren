@@ -66,7 +66,7 @@ let clauses_in_clauses := (
     checker := next,
     verdict := accept,
   ),
-  execute := (status := pass, value := "921", native := pending),
+  execute := (status := pass, value := "921", native := pass),
 )
 
 let pipeline_stage := (
@@ -189,4 +189,133 @@ let logged_clause := (
     verdict := accept,
   ),
   execute := (status := pass, trace := ("empty", "number"), native := pass),
+)
+
+// The functions that the first clause gives hold all three numbers of its payload.
+let captured_payload := (
+  id := "TYP.CLAUSE.088",
+  source := raw """
+    let choose : option (u64, u64, u64) -> option u64 -> u64 :=
+      | some (a, b, c) -> (
+        | none   -> a + b
+        | some x -> x + c
+      )
+      | none -> (
+        | none -> 2
+        | _    -> 3
+      )
+
+    let main :=
+      | () -> (
+        let held := choose (some (1, 2, 3));
+        held (some 9) * 100 + choose none none * 10 + held none
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "1223", native := pass),
+)
+
+// The payload stands beside a loan. main keeps the box and drops it once.
+let payload_beside_loan := (
+  id := "TYP.CLAUSE.089",
+  source := raw """
+    let peek : ref (box u32) -> u64 :=
+      | _ -> 5
+
+    let choose : option (u64, u64) -> ref (box u32) -> bool -> u64 :=
+      | some (a, b) -> (
+        | h true  -> peek h + a
+        | h false -> b
+      )
+      | none -> (| _ _ -> 0)
+
+    let main :=
+      | () -> (
+        let h := box (u32 7);
+        let f := choose (some (3, 4));
+        f h true * 100 + f h false * 10 + choose none h true
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "840",
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+  ),
+)
+
+// The clauses that the first arm gives would lend h after the arm dropped it.
+let escaping_capture := (
+  id := "TYP.CLAUSE.090",
+  source := raw """
+    let handle := new u32
+
+    let peek : ref handle -> u64 :=
+      | _ -> 5
+
+    let choose : option (u64, u64) -> bool -> u64 :=
+      | some (a, b) -> (
+        let h := handle 7;
+        (
+          | true  -> a + peek h
+          | false -> b
+        )
+      )
+      | none -> (| _ -> 0)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 9, text := "("),
+    message := "The clauses lend h, which the arm drops.",
+  ),
+)
+
+// They may hold what the arm read from h, which it drops at each call.
+let kept_number := (
+  id := "TYP.CLAUSE.091",
+  source := raw """
+    let handle := new u32
+
+    let peek : ref handle -> u64 :=
+      | _ -> 5
+
+    let choose : option (u64, u64) -> bool -> u64 :=
+      | some (a, b) -> (
+        let h := handle 7;
+        let k := a + peek h;
+        (
+          | true  -> k
+          | false -> b
+        )
+      )
+      | none -> (| _ -> 0)
+
+    let main :=
+      | () -> choose (some (3, 4)) true * 10 + choose (some (3, 4)) false
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "84",
+    drops := ("choose", "choose"),
+    destroys := ("handle", "handle"),
+    native := pass,
+  ),
 )

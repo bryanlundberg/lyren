@@ -43,6 +43,7 @@ evaluator say of them.
 | chosen_call | An arm that ends with a call gives an option a function. | `value (13, 11)` |
 | chosen_events | Choosing runs nothing. The calls ask the provider around them, and the last one fails. | `log chosen`, `r+7`, then the events of each call and `fail oom` |
 | chosen_owner | One of the functions takes a captured box. | unsupported expression at that function |
+| chosen_payload | The functions hold what the patterns of their arms take out, two words each. | `value (43, (10, 61), (17, 10), (1, 11), (7, 2, 1), ("b", "none"))` |
 | chosen_open | The first arm gives a function with a type parameter. | unsupported instance at that arm |
 | stored_other | A function of a text for an arrow from a number. | unsupported expression at the function |
 
