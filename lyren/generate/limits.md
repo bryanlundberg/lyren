@@ -93,6 +93,23 @@ question that each call or each input asks must not walk that far.
 instead of 25 billion. `writes_input` still goes round again as long as a round finds
 another declaration.
 
+## Local names
+
+Each push records the new stack height in one of 1,024 buckets chosen
+by the [name sum](known.lyr). No live local in that bucket can be above
+the mark. The [search](expressions.lyr) starts at
+the smaller of the recorded height and the current one. A pop needs no
+update, since it removes only a suffix. The mark can lie below the floor
+of a nested function, in which case the search reads no locals.
+
+For 511 bindings of `x` that each read the input `n`, the two names have
+different buckets. Each read visits one row instead of all the preceding
+rows. A collision can still cost a walk down to the floor. Even equal
+sums need a spelling comparison, as [runs_names](../../tests/compiler/placement/runs.md)
+checks. The marks take 4,096 bytes in the existing arena.
+
+## Space and fuel
+
 [memory.lyr](memory.lyr) asks for 10 MiB, which bring 50 billion instructions. Three
 programs took 55 to 77 million of them for each kilobyte of code that they became, so
 the 20 billion of 4 MiB ended at 270 KB, and a program of limit 8 needs up to 40. With

@@ -387,34 +387,32 @@ let push_local :=
         let _      := store_word g (record + 12) entry;
         let sum    := name_sum g b name;
         let _      := store_word g (generate_local_sums + index * 4) sum;
-        let _      := put (g, generate_local_marks + sum % 1024, 1);
+        let _      := store_word g (local_mark sum) (index + 1);
         store_word g 20 (index + 1)
       )
   )
 
-// Search the locals from the innermost down to the floor. Return the
-// local index plus one, or zero. No name finds a local whose words stayed behind in an
-// earlier part, see parts.lyr.
+// A mark at or below the floor names no local in this scope. A collision
+// can lengthen the search, so compare the full sum and then the spelling.
 let find_local_from :=
-  | (g b : bytes) (name sum floor i : u32) : u32 -> match i = floor with
-    | true  -> 0
-    | false -> match load_word g (generate_local_sums - 4 + i * 4) = sum with
+  | (g b : bytes) (name sum floor i : u32) : u32 -> match floor < i with
+    | false -> 0
+    | true  -> match load_word g (generate_local_sums - 4 + i * 4) = sum with
       | false -> find_local_from g b name sum floor (i - 1)
       | true  -> match same_spelling b name (local_name g (i - 1)) with
         | true  -> i
         | false -> find_local_from g b name sum floor (i - 1)
 
+// The local index plus one, or zero. Its words must still be in this part.
 let find_local :=
   | (g b : bytes) (name : u32) : u32 -> (
-    let sum := name_sum g b name;
-    match get (g, generate_local_marks + sum % 1024) with
-      | 0 -> 0
-      | _ -> find_local_with g b name sum
-  )
-
-let find_local_with :=
-  | (g b : bytes) (name sum : u32) : u32 -> (
-    let found := find_local_from g b name sum (local_floor g) (local_count g);
+    let sum   := name_sum g b name;
+    let last  := load_word g (local_mark sum);
+    let count := local_count g;
+    let start := match last < count with
+      | true  -> last
+      | false -> count;
+    let found := find_local_from g b name sum (local_floor g) start;
     match found with
       | 0 -> 0
       | _ -> match local_left g (found - 1) with

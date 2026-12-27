@@ -76,6 +76,11 @@ five bytes per binding between two slots and a saved pair. Suite 43 checks
 colliding names, restoring a shadowed input at binding 512 and hiding a
 caller's input when checking a later declaration.
 
+The [generator](../lyren/generate/limits.md#local-names) uses the last
+push into a bucket as an upper bound on a local search. Keep the scope
+floor and the current stack height in the search. Suite 41 checks both
+shadowing and equal name sums in [runs_names](../tests/compiler/placement/runs.md).
+
 The [C0 module linker](../lyren/bootstrap/c0/core/modules.lyr) resumes
 allocation at the last alias of a name. [Suite 65](../tests/compiler/native/)
 checks the last free row and the diagnostic positions in both layouts.

@@ -11,6 +11,7 @@ The [value programs](values.md) of what the generator's guide says about
 | runs_inner | A block that is the value of a binding holds a run, and so does the rest behind a local arena. | the leaf in the arena goes before the arena closes, then `value 128` |
 | runs_many | 60 leaves that live to the end. | limit 6 at `leaf` |
 | runs_moved | A long block that is the value of a binding takes a leaf from outside. | limit 7 at the `let` that starts the part |
+| runs_names | [Local names](../../../lyren/generate/limits.md#local-names) with the same source sum across a block. | `value (12, 7, 7, 17)` |
 | runs_products | Two boxes in a pair that no name takes, and a record with three, live over the end of a part. | the names go first, then the pair, then `value 51` |
 | runs_nested | The scope of one arena lies in that of another one, with writes through elements that own boxes. | the inner vector goes before the inner arena ends, then the outer one, then `value (3, 2, 3, 40, 6)`, in parts |
 | runs_scope_fails | The last expression behind an arena fails in a part. | the vector goes, then the arena ends, then `fail bounds`, in parts |
@@ -39,3 +40,7 @@ The [value programs](values.md) of what the generator's guide says about
 The checker accepts them all but runs_arms, which it leaves unsupported `recursion`,
 long or short. The runs of all but runs_many, runs_moved and
 words_past give the same values.
+
+In runs_names, the inner `aa` is 12 and the input is 7. Starting the
+search above the current top gave `(12, 12, 7, 17)`. Comparing only
+source sums gave `(12, 7, 17, 17)`, since `aa` and `bB` both give 3,104.
