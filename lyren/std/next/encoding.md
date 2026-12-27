@@ -200,3 +200,67 @@ the damaged ones. [long.lyr](../../../tests/next/encoding/base64/long.lyr) spell
 part of a row of 45 bytes in both forms and gets it back, and compares the texts with
 those of Python. The [transcript](../../../tests/next/encoding/base64/transcript.txt)
 runs them.
+
+## Blocks with a label
+
+`env.std.encoding.pem` has the form in which certificates and keys stand in a file,
+which RFC 7468 defines. A block is a line with `-----BEGIN` and a label, the bytes in
+Base64 with 64 signs to a line, and a line with `-----END` and the same label.
+
+```text
+$ cat page.lyr
+let env.std.encoding.base64
+let env.std.encoding.hex
+let env.std.encoding.pem
+
+let main :=
+  | () -> (
+    let made := pem.encode "GREETING" (str.bytes "hello, world");
+    log made;
+    let whole := "a note\n${made}the rest";
+    match pem.find (string.view whole) with
+      | some (label, body, rest) -> log "${label}: ${read body}, then ${rest}"
+      | none -> log "no block"
+  )
+
+let read : str -> string / alloc :=
+  | body -> (
+    let room := arena 64;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    match with (attempt base64.problem) (pem.into xs body) with
+      | ok _  -> hex.encode hex.lower (vector.view xs)
+      | err _ -> "no Base64"
+  )
+$ lyr exec page.lyr
+-----BEGIN GREETING-----\naGVsbG8sIHdvcmxk\n-----END GREETING-----\n
+GREETING: 68656c6c6f2c20776f726c64, then the rest
+value ()
+```
+
+| Function | Answer |
+| --- | --- |
+| `encode label data` | The text of one block |
+| `add label data page` | Puts a block behind what a builder has |
+| `find text` | `some (label, lines, rest)` for the first whole block, or `none` |
+| `into xs lines` | Puts the bytes of the lines of a block behind those that a vector has, or fails with the problem of `base64` |
+
+- `find` passes what stands before a block, as the notes that people put around a
+  certificate. It passes a start without its end too, and a start in the middle of a
+  line. Call it again with the rest for the next block.
+- `into` takes lines that end with a line feed or with a carriage return and a line
+  feed, and blanks at the ends of a line. Each line holds whole groups of four signs,
+  as every writer makes them. After a line with a filler only blank lines may come.
+- The offset of a problem counts from the start of the lines.
+- The headers of RFC 1421, as `Proc-Type`, are not read. `into` reports their first
+  sign that is none of Base64.
+- The label of `encode` is the caller's. One with a line feed or five hyphens makes a
+  text that `find` reads otherwise.
+
+```text
+find (encode label data) = some (label, lines, "") and into gives data for lines
+```
+
+The [cases](../../../tests/next/encoding/pem/cases.lyr) use signs that Python's `base64`
+gives. The [transcript](../../../tests/next/encoding/pem/transcript.txt) runs them with
+the evaluator and as a native program, and ends with the error for bytes in the place
+of a text.

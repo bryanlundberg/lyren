@@ -1,0 +1,96 @@
+// Both directions of env.std.encoding.pem. Python's base64 gave the signs: 48 bytes of
+// x are sixteen times eHh4, one x is eA== and four are eHh4eA==.
+let env.std.encoding.base64
+let env.std.encoding.hex
+let env.std.encoding.pem
+let env.std.text
+
+let env.std.testing.(expect, it, missed, suite)
+
+let main :=
+  | () -> with suite (
+    with (it "writes 64 signs to a line") (
+      spells 0   0 "";
+      spells 1   0 "eA==\n";
+      spells 48  1 "";
+      spells 49  1 "eA==\n";
+      spells 100 2 "eHh4eA==\n"
+    );
+    with (it "finds a block and what stands around it") (
+      finds "-----BEGIN A-----\neA==\n-----END A-----\n" "A|eA==\n|";
+      finds "-----BEGIN A B-----\n-----END A B-----"     "A B||";
+      finds "note\n-----BEGIN A-----\neA==\n-----END A-----\nrest" "A|eA==\n|rest";
+      finds "-----BEGIN A-----\r\neA==\r\n-----END A-----\r\nrest" "A|eA==\r\n|rest"
+    );
+    with (it "finds the blocks one after another") (
+      finds two "A||-----BEGIN B-----\n-----END B-----\n";
+      finds "-----BEGIN B-----\n-----END B-----\n" "B||"
+    );
+    with (it "passes what is no whole block") (
+      finds "" "none";
+      finds "no block" "none";
+      finds "-----BEGIN A-----\neA==\n" "none";
+      finds "-----BEGIN A-----\neA==\n-----END B-----\n" "none";
+      finds "-----BEGIN A-----eA==\n-----END A-----\n"   "none";
+      finds "-----BEGIN A-----\neA==-----END A-----\n"   "none";
+      finds "-----BEGIN A\n-----\n-----END A\n-----\n"   "none";
+      finds "x -----BEGIN A-----\n-----END A-----\n"     "none";
+      finds "x -----BEGIN A-----\n-----BEGIN B-----\n-----END B-----\n" "B||"
+    );
+    with (it "reads the lines of a block") (
+      reads "eA==\n" "78";
+      reads "eHh4\neA==\n" "78787878";
+      reads "eHh4\r\neA==\r\n"     "78787878";
+      reads "  eHh4  \n\teA==\n\n" "78787878";
+      reads "eHh4eHh4" "787878787878";
+      reads "" ""
+    );
+    with (it "says where a line is wrong") (
+      reads "eHh4\neH*4\n" "has no sign of its form at offset 7";
+      reads "eHh4\n  e\n"  "ends too early at offset 8";
+      reads "eA==\neHh4\n" "has no sign of its form at offset 5";
+      reads "Proc-Type: 4,ENCRYPTED\n" "has no sign of its form at offset 4"
+    );
+    with (it "reads what it wrote") (returns ())
+  )
+
+// Two blocks without bytes.
+let two :
+  str := "-----BEGIN A-----\n-----END A-----\n-----BEGIN B-----\n-----END B-----\n"
+
+let row : str := "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\n"
+
+// The block of n bytes x has so many full rows and a last one.
+let spells : u32 -> u32 -> str -> () / alloc, fail oom, missed :=
+  | n rows last -> (
+    let data   := text.repeat n    "x";
+    let middle := text.repeat rows row;
+    let full   := string.view middle;
+    let wanted := "-----BEGIN DATA-----\n${full}${last}-----END DATA-----\n";
+    expect (pem.encode "DATA" (str.bytes (string.view data))) wanted
+  )
+
+let returns : () -> () / alloc, fail oom, missed :=
+  | () -> (
+    let made := pem.encode "DATA" (str.bytes "hello, world");
+    match pem.find (string.view made) with
+      | some (label, body, _) -> (
+        expect "${label}" "DATA";
+        reads body "68656c6c6f2c20776f726c64"
+      )
+      | none -> expect "none" "a block"
+  )
+
+let finds : str -> str -> () / missed :=
+  | source wanted -> match pem.find source with
+    | some (label, body, rest) -> expect "${label}|${body}|${rest}" "${wanted}"
+    | none -> expect "none" "${wanted}"
+
+let reads : str -> str -> () / alloc, missed :=
+  | body wanted -> (
+    let room := arena 256;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    match with (attempt base64.problem) (pem.into xs body) with
+      | ok _    -> expect (hex.encode hex.lower (vector.view xs)) "${wanted}"
+      | err why -> expect (base64.message why) "${wanted}"
+  )

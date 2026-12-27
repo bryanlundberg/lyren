@@ -237,7 +237,7 @@ A function on a type of numbers belongs into the module of that type, as
 | `encoding.html` | Go `html` | Library: [entities](encoding/README.md#texts-inside-of-other-texts), written only, and [escaped static pages](doc/README.md) | `storage` | none | small |
 | `encoding.html.template` | Go `html/template` | None | `text.template` module | caller's | large |
 | `encoding.mime` | Go `mime`, `mime/multipart`, `mime/quotedprintable`, `net/mail` | Library: [fields, media types, quoted-printable and parts](encoding/mime/README.md), without addresses and encoded words | `views`, `net.line` module | none | medium |
-| `encoding.pem` | Go `encoding/pem` | None | `encoding.base64` module | none | small |
+| `encoding.pem` | Go `encoding/pem` | Next dialect: [blocks of RFC 7468](next/encoding.md#blocks-with-a-label), without the headers of RFC 1421 | `encoding.base64` module | none | small |
 | `encoding.asn1` | Go `encoding/asn1` | None | `integers`, `storage` | none | medium |
 | `encoding.charset` | `iconv.h`, multibyte part of `wchar.h` and `stdlib.h` | None | `storage`, `views` | alloc | large |
 

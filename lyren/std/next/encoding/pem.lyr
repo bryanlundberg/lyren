@@ -1,0 +1,169 @@
+// env.std.encoding.pem: bytes between two lines that name them, as certificates and
+// keys stand in a file.
+//
+// A block starts with the line -----BEGIN and a label, and ends with -----END and the
+// same label. Between them stand the bytes in Base64, 64 signs to a line. This is the
+// form of RFC 7468. The headers of the older RFC 1421, as Proc-Type, are not read.
+let env.std.encoding.base64
+let env.std.text
+let env.std.text.builder
+let env.std.text.builder.(builder)
+
+// The text of one block.
+let {pub} encode : str -> bytes -> string / alloc, fail oom :=
+  | label data -> (
+    let room := arena 4294967295;
+    let page := mut (builder.empty_in room);
+    add label data page;
+    builder.text page
+  )
+
+// Put a block behind what a builder has. The label is the caller's. One with a line
+// feed or with five hyphens in it makes a text that find reads otherwise.
+let {pub} add : str -> bytes -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | label data page -> (
+    builder.add "-----BEGIN " page;
+    builder.add label         page;
+    builder.add "-----\n"     page;
+    rows (div (slice.len data) 48 + 1) 0 data page;
+    builder.add "-----END " page;
+    builder.add label       page;
+    builder.add "-----\n"   page
+  )
+
+// The first block of a text: its label, the lines between its two ends, and the text
+// behind it. What stands before the block is passed, as the notes that people put
+// around a certificate. none says that no whole block is left.
+let {pub} find : str -> option (str, str, str) :=
+  | source -> sought (str.len source) source
+
+// Put the bytes of the lines of a block behind those that a vector has. Each line
+// holds whole groups of four signs, and blanks at its ends do not count. The offset of
+// a problem is the one in the lines.
+let {pub} into :
+  mut {r} (vector u8) -> str -> () / alloc, state r, fail base64.problem :=
+  | xs body -> lines (str.len body + 1) 0 false xs body
+
+// 48 bytes make the 64 signs of a line.
+let rows : u32 -> u32 -> bytes -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 _ _ _ -> ()
+  | n from data page when from < slice.len data -> (
+    let stop := row_end from data;
+    row from stop data page;
+    rows (n - 1) stop data page
+  )
+  | _ _ _ _ -> ()
+
+// Where the row of an offset ends. The difference comes after the comparison that
+// keeps it above zero.
+let row_end : u32 -> bytes -> u32 :=
+  | from data when from < slice.len data ∧ 48 < slice.len data - from -> from + 48
+  | _ data -> slice.len data
+
+let row : u32 -> u32 -> bytes -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | from stop data page when from < stop ∧ stop ≤ slice.len data -> (
+    base64.add base64.standard data[from..stop] page;
+    builder.add "\n" page
+  )
+  | _ _ _ _ -> ()
+
+// left is above the number of starts that a text can hold.
+let sought : u32 -> str -> option (str, str, str) :=
+  | 0 _ -> none
+  | left source -> match text.cut "-----BEGIN " source with
+    | none -> none
+    | some (before, after) -> (
+      match block before after with
+        | some found -> some found
+        | none       -> sought (left - 1) after
+    )
+
+// The block whose first line starts between two texts, if that line starts a line and
+// all that follows is in order.
+let block : str -> str -> option (str, str, str) :=
+  | before after when str.len before < 1 ∨ text.ends "\n" before ->
+    labelled (text.cut "-----" after)
+  | _ _ -> none
+
+let labelled : option (str, str) -> option (str, str, str) :=
+  | some (label, _) when text.has "\n" label -> none
+  | some (label, tail) -> inside label (line_end tail)
+  | none               -> none
+
+let inside : str -> option str -> option (str, str, str) :=
+  | label (some inner) -> ended label (text.cut "-----END " inner)
+  | _ none             -> none
+
+// The lines and the rest, once the last line with the same label is found.
+let ended : str -> option (str, str) -> option (str, str, str) :=
+  | label (some (body, last)) when str.len body < 1 ∨ text.ends "\n" body ->
+    closed label body (text.drop_start label last)
+  | _ _ -> none
+
+let closed : str -> str -> option str -> option (str, str, str) :=
+  | label body (some dashes) -> rested label body (text.drop_start "-----" dashes)
+  | _ _ none                 -> none
+
+let rested : str -> str -> option str -> option (str, str, str) :=
+  | label body (some rest) -> some (label, body, past_end rest)
+  | _ _ none               -> none
+
+// What follows the end of a line, or none if the line goes on.
+let line_end : str -> option str :=
+  | tail -> match text.drop_start "\n" tail with
+    | some inner -> some inner
+    | none       -> text.drop_start "\r\n" tail
+
+let past_end : str -> str :=
+  | rest -> match line_end rest with
+    | some next -> next
+    | none      -> rest
+
+// Read the line that starts at an offset, then those behind it. closed says that a
+// line with a filler came before, which only blank lines may follow.
+let lines :
+  u32 -> u32 -> bool -> mut {r} (vector u8) -> str ->
+    () / alloc, state r, fail base64.problem :=
+  | 0 _ _ _ _ -> ()
+  | _ from _ _ body when str.len body ≤ from -> ()
+  | left from shut xs body -> (
+    let stop := line_stop (str.len body + 1) from body;
+    let line := text.trim (part from stop body);
+    let at   := from + lead (part from stop body);
+    match (str.len line, shut) with
+      | (0, _)    -> ()
+      | (_, true) -> fail (base64.problem (at := at, what := base64.stray))
+      | _         -> one at xs line;
+    lines (left - 1) (stop + 1) (shut ∨ text.ends "=" line) xs body
+  )
+
+// The offset of the line feed that ends a line, or the length of the text.
+let line_stop : u32 -> u32 -> str -> u32 :=
+  | 0 at _ -> at
+  | left at body when at < str.len body ∧ (byte at body < 10 ∨ 10 < byte at body) ->
+    line_stop (left - 1) (at + 1) body
+  | _ at _ -> at
+
+// How many blanks stand before the signs of a line.
+let lead : str -> u32 :=
+  | line -> str.len line - str.len (text.trim_start line)
+
+// Read one line, and count a problem from the start of the lines.
+let one :
+  u32 -> mut {r} (vector u8) -> str -> () / alloc, state r, fail base64.problem :=
+  | at xs line ->
+    match with (attempt base64.problem) (base64.into base64.standard xs line) with
+      | ok _    -> ()
+      | err why -> fail (base64.problem (at := at + why.at, what := why.what))
+
+let byte : u32 -> str -> u8 :=
+  | at body -> match str.get at body with
+    | some c -> c
+    | none   -> 0
+
+let part : u32 -> u32 -> str -> str :=
+  | from stop body -> match str.slice from stop body with
+    | ok found -> found
+    | err _    -> ""
+
+let env.module := env.std.encoding.pem
