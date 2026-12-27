@@ -29,6 +29,7 @@ evaluator say of them.
 | stored_long | Two locals take four words. | `value 4` |
 | stored_partial | A call of a local function with three of its four arguments, where the function holds three locals. | `value 76547` |
 | stored_words | The function holds a tuple, a text and numbers of 64 bits. | `log abc`, `log 9000000000 8000000000`, then `value 75321` |
+| stored_views | A function holds a `str`, a `bytes` and a byte literal, two words each. | `value ("abc", bytes "ab", bytes "cde", 4)` |
 | stored_typed | The function holds an input, a record, an option and what a call gave. | `value 5000000131` |
 | stored_untold | Two locals of two words each come out of a call that writes no result. | unsupported expression at the function |
 | stored_inside | A function holds another place with a function. | unsupported expression at the function |

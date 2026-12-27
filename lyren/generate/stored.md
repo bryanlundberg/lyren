@@ -42,7 +42,10 @@ in places of one arrow are such a choice.
   is known. So a function that holds five words makes every place of its unit six words
   wide. [measures.lyr](measures.lyr) tells the words of a local from what is written: the
   type of an input or a binding, the result of a function, the head of a call and the
-  parts of a tuple. Anything else counts as one word.
+  parts of a tuple. A plain text literal can be a two-word `str` when the generator
+  reads the checker's answer. Collection reserves both words before that answer
+  is available. A text with holes or a written `string` takes one word. A `bytes`
+  literal takes two. Anything else that the source leaves unknown counts as one word.
 - It copies, so it goes to another name, into a second place and through a loan of its
   sum. A captured owner stays with its scope and is dropped there once, since the
   function only holds a loan of it.
