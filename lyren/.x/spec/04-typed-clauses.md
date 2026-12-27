@@ -100,6 +100,20 @@ first form only. Its clause takes the type of each name from the signature or
 another function type that is expected there. If one input of a clause has a
 type, all of them need one.
 
+A function type names its inputs in groups. `(n : nat) -> n = n` and
+`∀ (n : nat) -> n = n` are one type, and so are the forms with braces and usages.
+Write `∀` in a statement and leave it out in the type of a function. A name reaches
+to the end of the type behind the arrow of its group. With a comma the parentheses
+hold a type of pairs, so `(x : a, y : b x) -> c` has one input and `c` does not know
+`x`. A group with a type and no comma needs an arrow or another group behind it.
+
+```lyren
+let apply : {a b : type 0} (f : (x : a) -> b) (x : a) -> b :=
+  | f x -> f x
+
+let one_type : ((n : nat) -> n = n) = (∀ (n : nat) -> n = n) := refl
+```
+
 A clause below a signature takes one input after the other from it, with the
 type and the [usage](#usage-annotations) that the signature states. The names in
 the clause can differ from those in the signature, and neither can catch the

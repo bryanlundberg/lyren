@@ -188,8 +188,8 @@ group       = "(" binder+ ":" (expr | "level") ")" | implicit
 implicit    = "{" binder+ ":" (expr | "level") "}"
 binder      = name ["@" quantity]
 quantity    = "0" | "1" | name | "(" quantity ")"
-expr        = clause [clause] | "∀" group+ "->" expr | equality ["->" expr]
-result      = "∀" group+ "->" result | equality
+expr        = clause [clause] | ["∀"] group+ "->" expr | equality ["->" expr]
+result      = ["∀"] group+ "->" result | equality
 equality    = pipeline ["=" pipeline]
 pipeline    = join ("|>" application)*
 join        = meet ("∨" meet)*
@@ -358,7 +358,7 @@ check these and apply the laws to implication on `type 0` and to Leibniz
 equality on `u32`, deducing `same 2 3` from `same 1 2` and `same 1 3`.
 The fragment has no `prop`, so a relation takes its values in `type u`.
 `elim` gives induction over a [declared sum](sums.md), but not over `nat`.
-Each `∀` needs a type.
+Each input of a `∀` needs a type.
 
 ## Opaque definitions
 

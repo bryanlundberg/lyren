@@ -5,9 +5,9 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 let env.package.dependent.arena
 let env.package.dependent.arena.(at_pos, here, node, reject, source, store32, token)
-let env.package.dependent.numbers
 let env.package.dependent.modules
 let env.package.dependent.pairs
+let env.package.dependent.paths
 let env.package.dependent.paths.(equality)
 let env.package.dependent.sums
 let env.package.steps
@@ -211,7 +211,7 @@ let {super} skip : bytes -> u32 -> u32 -> (u32, u32) :=
 
 // A comment ends at its line break: LF, CRLF or a lone CR. Editors start a line
 // at each of them, so what they show as code is read as code.
-let comment : bytes -> u32 -> u32 :=
+let {super} comment : bytes -> u32 -> u32 :=
   | b i -> match source b i with
     | 0  -> i
     | 10 -> i
@@ -384,11 +384,12 @@ let {super} expression : bytes -> bool -> u32 :=
       | 124 when arrows       -> clauses b
       | 21 -> (
         let start := here b;
-        let next  := advance b;
-        restart b (group b 11 (opening b) arrows) start
+        let _     := advance b;
+        quantified b start arrows
       )
-      | _  -> (
-        let head := equality b (pipeline b (disjunction b));
+      | _ when pairs.starts_input b -> quantified b (here b) arrows
+      | _ -> (
+        let head := paths.disjunction b |> pipeline b |> equality b;
         match arrow_allowed b arrows with
           | false -> head
           | true  -> (
@@ -398,6 +399,10 @@ let {super} expression : bytes -> bool -> u32 :=
       );
     arena.unnest b result
   )
+
+// The groups of a function type. They read alike behind a sign and without one.
+let quantified : bytes -> u32 -> bool -> u32 :=
+  | b start arrows -> restart b (group b 11 (opening b) arrows) start
 
 // A wrapper keeps a nested lambda distinct from another binder group.
 // With two primitive heads, a third variable clause always overlaps.
@@ -450,7 +455,7 @@ let further_clause : bytes -> u32 -> u32 -> u32 :=
 let clause : bytes -> u32 -> u32 :=
   | b start -> restart b (group b 12 (opening b) true) start
 
-// The first binder of a clause or quantifier starts at its bar or keyword.
+// The first binder of a clause or quantifier starts at its bar, its sign or its group.
 let restart : bytes -> u32 -> u32 -> u32 :=
   | b binder start -> match binder with
     | 0 -> 0
@@ -558,29 +563,6 @@ let {super} bind_group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _   -> 0;
       bind_group b kind close (arena.second b names) domain binder
     )
-
-// Dimensions join by || (59), which is looser than && (58), and that is looser than a
-// comparison.
-let {super} disjunction : bytes -> u32 :=
-  | b -> disjoined b (conjoined b (numbers.comparison b))
-
-let disjoined : bytes -> u32 -> u32 :=
-  | b left -> match token b with
-    | 27 -> (
-      let sign  := advance b;
-      let right := conjoined b (numbers.comparison b);
-      disjoined b (node b 59 (at_pos b left) left right 0)
-    )
-    | _  -> left
-
-let conjoined : bytes -> u32 -> u32 :=
-  | b left -> match token b with
-    | 26 -> (
-      let sign  := advance b;
-      let right := numbers.comparison b;
-      conjoined b (node b 58 (at_pos b left) left right 0)
-    )
-    | _  -> left
 
 // x |> f a is the application f a x. Each stage is a whole application.
 let {super} pipeline : bytes -> u32 -> u32 :=
