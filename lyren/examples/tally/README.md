@@ -70,7 +70,8 @@ start at 1, and a number has at most six digits. The program does not check that
 a witness is true, only how the counts follow from it.
 
 The [native tests](../../../tests/compiler/semantics/tally.lyr) compile the program
-once and replay edits in different orders, refused edits, stages 3 and 4, and 256
-witnesses of one rule, whose count needs a second byte. The
+once and replay edits in different orders, refused edits and sheets, the last rule
+and line that have room, stages 3 and 4, and 256 witnesses of one rule, whose
+count needs a second byte. The
 [incremental proof](../../compiler/examples/dependent/incremental.lyr) shows why
 changing one count agrees with counting again.
