@@ -216,6 +216,7 @@ let fr_compute_room :=
       (load_word o out_bump_off - 1)
     | _ -> (
       let n := load_word f fr_fn_count_off;
+      let _ := fr_resolve_edges f n (load_word f fr_edge_count_off);
       let _ := fr_zero_words f fr_dfs_base 0 (n * 4);
       let (has_nt, _, _) := fr_tarjan_all e f 0 n 0 0 false prog;
       match elaborate_failed e with
@@ -253,65 +254,65 @@ let fr_tarjan_all :=
       | _ when 0 < fr_dfs_get f u 0 -> fr_tarjan_all e f (u + 1) n timer sp
         has_nt prog
       | _ -> (
-        let (nt1, t1, sp1) := fr_tarjan_dfs e f u n timer sp has_nt prog;
+        let (nt1, t1, sp1) := fr_tarjan_dfs e f u timer sp has_nt prog;
         fr_tarjan_all e f (u + 1) n t1 sp1 nt1 prog
       )
 
 let fr_tarjan_dfs :=
-  | (e f : bytes) (u n timer sp : u32) (has_nt prog : bool) : (bool, u32, u32) -> (
+  | (e f : bytes) (u timer sp : u32) (has_nt prog : bool) : (bool, u32, u32) -> (
     let t1 := timer + 1;
     let _  := fr_dfs_set f u  0  t1;
     let _  := fr_dfs_set f u  4  t1;
     let _  := fr_dfs_set f u  8  1;
     let _  := fr_dfs_set f sp 12 u;
     let (nt1, t2, sp1) := fr_tarjan_edges e f u (load_word f (fr_fn_row u + 16))
-      n t1 (sp + 1) has_nt prog;
+      t1 (sp + 1) has_nt prog;
     match true with
       | _ when elaborate_failed e -> (nt1, t2, sp1)
       | _ when fr_dfs_get f u 4 = fr_dfs_get f u 0 -> (
-        let (nt2, sp2) := fr_close_scc e f u n sp1 nt1 prog;
+        let (nt2, sp2) := fr_close_scc e f u sp1 nt1 prog;
         (nt2, t2, sp2)
       )
       | _                                          -> (nt1, t2, sp1)
   )
 
 let fr_tarjan_edges :=
-  | (e f : bytes) (u edge n timer sp : u32) (has_nt prog : bool)
+  | (e f : bytes) (u edge timer sp : u32) (has_nt prog : bool)
     : (bool, u32, u32) -> match edge with
     | 0 -> (has_nt, timer, sp)
     | _ when elaborate_failed e -> (has_nt, timer, sp)
     | _ -> (
       let erow := fr_edge_row (edge - 1);
       let next := load_word f erow;
-      let v    := fr_find_fn_idx f (load_word f (erow + 4)) 0 n;
+      let v    := load_word f (erow + 4);
       match v = fr_fn_limit with
-        | true  -> fr_tarjan_edges e f u next n timer sp has_nt prog
+        | true  -> fr_tarjan_edges e f u next timer sp has_nt prog
         | false -> match fr_dfs_get f v 0 with
           | 0 -> (
-            let (nt1, t1, sp1) := fr_tarjan_dfs e f v n timer sp has_nt prog;
+            let (nt1, t1, sp1) := fr_tarjan_dfs e f v timer sp has_nt prog;
             let _ := fr_lower_low f u (fr_dfs_get f v 4);
-            fr_tarjan_edges e f u next n t1 sp1 nt1 prog
+            fr_tarjan_edges e f u next t1 sp1 nt1 prog
           )
           | _ -> (
             let _ := match fr_dfs_get f v 8 with
               | 1 -> fr_lower_low f u (fr_dfs_get f v 0)
               | _ -> 0;
-            fr_tarjan_edges e f u next n timer sp has_nt prog
+            fr_tarjan_edges e f u next timer sp has_nt prog
           )
     )
 
 // Complete the SCC rooted at `root`: mark members with `on = 2`, check for
 // non-tail intra-SCC edges, compute finite `scc_room`, and pop the stack.
 let fr_close_scc :=
-  | (e f : bytes) (root n sp : u32) (has_nt prog : bool) : (bool, u32) -> (
+  | (e f : bytes) (root sp : u32) (has_nt prog : bool) : (bool, u32) -> (
     let base  := fr_mark_scc f root sp;
-    let nt_in := fr_scc_has_nontail f base sp n;
+    let nt_in := fr_scc_has_nontail f base sp;
     let _     := match nt_in with
       | false -> 0
       | true  -> match prog with
         | true  -> unsupported e missing_memory (load_word f (fr_fn_row root + 12))
         | false -> 0;
-    let room  := fr_scc_room f base sp n 0;
+    let room  := fr_scc_room   f base sp 0;
     let _     := fr_finish_scc f base sp room;
     let nt_ok := match nt_in with
       | true  -> true
@@ -330,30 +331,30 @@ let fr_mark_scc :=
   )
 
 let fr_scc_has_nontail :=
-  | (f : bytes) (i sp n : u32) : bool -> match i < sp with
+  | (f : bytes) (i sp : u32) : bool -> match i < sp with
     | false -> false
     | true  -> (
       let u := fr_dfs_get f i 12;
-      match fr_edges_have_intra_nt f (load_word f (fr_fn_row u + 16)) n with
+      match fr_edges_have_intra_nt f (load_word f (fr_fn_row u + 16)) with
         | true  -> true
-        | false -> fr_scc_has_nontail f (i + 1) sp n
+        | false -> fr_scc_has_nontail f (i + 1) sp
     )
 
 let fr_edges_have_intra_nt :=
-  | (f : bytes) (edge n : u32) : bool -> match edge with
+  | (f : bytes) (edge : u32) : bool -> match edge with
     | 0 -> false
     | _ -> (
       let erow := fr_edge_row (edge - 1);
       let next := load_word f erow;
-      match fr_edge_is_intra_nt f erow n with
+      match fr_edge_is_intra_nt f erow with
         | true  -> true
-        | false -> fr_edges_have_intra_nt f next n
+        | false -> fr_edges_have_intra_nt f next
     )
 
 let fr_edge_is_intra_nt :=
-  | (f : bytes) (erow n : u32) : bool -> match load_word f (erow + 8) with
+  | (f : bytes) (erow : u32) : bool -> match load_word f (erow + 8) with
     | 0 -> (
-      let v := fr_find_fn_idx f (load_word f (erow + 4)) 0 n;
+      let v := load_word f (erow + 4);
       match v < fr_fn_limit with
         | true  -> fr_dfs_get f v 8 = 2
         | false -> false
@@ -361,7 +362,7 @@ let fr_edge_is_intra_nt :=
     | _ -> false
 
 let fr_scc_room :=
-  | (f : bytes) (i sp n best : u32) : u32 -> match i < sp with
+  | (f : bytes) (i sp best : u32) : u32 -> match i < sp with
     | false -> best
     | true  -> (
       let u    := fr_dfs_get f i 12;
@@ -369,23 +370,23 @@ let fr_scc_room :=
       let nf   := load_word f (frow + 4);
       let stg  := load_word f (frow + 8);
       let b1   := larger best (nf + stg);
-      let b2   := fr_scc_edges_room f (load_word f (frow + 16)) nf n b1;
-      fr_scc_room f (i + 1) sp n b2
+      let b2   := fr_scc_edges_room f (load_word f (frow + 16)) nf b1;
+      fr_scc_room f (i + 1) sp b2
     )
 
 let fr_scc_edges_room :=
-  | (f : bytes) (edge nf n best : u32) : u32 -> match edge with
+  | (f : bytes) (edge nf best : u32) : u32 -> match edge with
     | 0 -> best
     | _ -> (
       let erow := fr_edge_row (edge - 1);
       let next := load_word f erow;
-      let nb   := fr_edge_room_need f erow nf n best;
-      fr_scc_edges_room f next nf n nb
+      let nb   := fr_edge_room_need f erow nf best;
+      fr_scc_edges_room f next nf nb
     )
 
 let fr_edge_room_need :=
-  | (f : bytes) (erow nf n best : u32) : u32 -> (
-    let v := fr_find_fn_idx f (load_word f (erow + 4)) 0 n;
+  | (f : bytes) (erow nf best : u32) : u32 -> (
+    let v := load_word f (erow + 4);
     match true with
       | _ when v = fr_fn_limit      -> best
       | _ when fr_dfs_get f v 8 = 2 -> best
@@ -413,12 +414,57 @@ let fr_max_req_room :=
     | true  -> fr_max_req_room f (i + 1) n
       (larger best (load_word f (fr_fn_row i + 20)))
 
-let fr_find_fn_idx :=
-  | (f : bytes) (fn_id i n : u32) : u32 -> match i < n with
-    | false -> fr_fn_limit
-    | true  -> match load_word f (fr_fn_row i) = fn_id with
-      | true  -> i
-      | false -> fr_find_fn_idx f fn_id (i + 1) n
+// Replace each target id once, after the last function and before Tarjan.
+// A target without a row gets fr_fn_limit and contributes no frame.
+// Borrow 2*n + 1 bucket heads and n links from the DFS table. The
+// reference row makes n positive, so 3*n + 1 fits in its 4*n words.
+// Count from one so that row zero can be a target too.
+let fr_resolve_edges :=
+  | (f : bytes) (n count : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let width := 2 * n + 1;
+      let links := fr_dfs_base + width * 4;
+      let _     := fr_zero_words f fr_dfs_base 0 width;
+      let _     := fr_index_rows f width links n;
+      fr_resolve_from f width links count
+    )
+
+// Earlier rows take precedence over later ones with the same id.
+let fr_index_rows :=
+  | (f : bytes) (width links left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let i    := left - 1;
+      let head := fr_bucket (load_word f (fr_fn_row i)) width;
+      let _    := store_word f (links + i * 4) (load_word f head);
+      let _    := store_word f head left;
+      fr_index_rows f width links i
+    )
+
+let fr_bucket :=
+  | (fn_id width : u32) : u32 -> fr_dfs_base + (fn_id % width) * 4
+
+let fr_resolve_from :=
+  | (f : bytes) (width links left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at   := fr_edge_row (left - 1) + 4;
+      let id   := load_word f at;
+      let head := load_word f (fr_bucket id width);
+      let _    := store_word f at (fr_lookup_row f links id head);
+      fr_resolve_from f width links (left - 1)
+    )
+
+let fr_lookup_row :=
+  | (f : bytes) (links id head : u32) : u32 -> match head with
+    | 0 -> fr_fn_limit
+    | _ -> (
+      let i := head - 1;
+      match load_word f (fr_fn_row i) = id with
+        | true  -> i
+        | false -> fr_lookup_row f links id (load_word f (links + i * 4))
+    )
 
 let fr_fn_row :=
   | (idx : u32) : u32 -> fr_fn_table_base + idx * 24

@@ -32,6 +32,12 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    places and closures. [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192.
+   In [`forward_frames`](memory_programs.txt) four cells are live at once.
+   Both modes need four 64-byte frames and the answer is 20. Library mode
+   needs the last edge to account for the fourth frame. Program mode has
+   six rows in the frame graph. With 13 buckets the program entry and the
+   row for calls through references share buckets 0 and 1 with `main` and
+   `first`. Both lookups must compare the full function id.
    [entry_refusals.lyr](entry_refusals.lyr) holds
    what Program mode refuses. Missing or non-unit `main` entries and non-printable
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`

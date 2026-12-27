@@ -95,6 +95,11 @@ prelude word. [RUN.UNIT.318–329](../lyren/.x/tests/evaluation/units/lent_owner
 show it. RUN.UNIT.327 is the control. It moves the owner into the option,
 so the next use of the owner is refused.
 
+The [frame graph](../lyren/coda/frame_graph.lyr) resolves call targets
+after the last function, before finding strongly connected components.
+[Suite 75](../tests/compiler/coda/next/README.md) checks four live frames
+and two pairs of ids in shared buckets.
+
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`
 pass revisits the users of a changed value and keeps one argument from
