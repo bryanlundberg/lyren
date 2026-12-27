@@ -131,8 +131,8 @@ let fx_public :=
     | 123 when fx_word b (i + 2) "pub" -> token_kind b (i + 3) = 125
     | _                                -> false
 
-// Resolve descriptors only in a single unit without imports. A name
-// bound by user code cannot be interpreted as a prelude descriptor.
+// Resolve descriptors only in a single unit, whose imports take words of env.core. A name
+// bound by user code or by such an import cannot be interpreted as a prelude descriptor.
 // Check both earlier and later declarations before erasing a header.
 let fx_validate :=
   | (b : bytes) (i depth : u32) : u32 -> match true with
@@ -143,11 +143,44 @@ let fx_validate :=
       match true with
         | _ when token_count b < head + 2 -> 0
         | _ when 0 < depth                -> fx_validate b (i + 1) depth
-        | _ when token_kind b (head + 1) = 46 -> fx_bad b head
-        | _ when fx_shadowed b head           -> fx_bad b head
-        | _                                   -> fx_validate b (i + 1) 0
+        | _ when token_kind b (head + 1) = 46 ->
+          fx_behind b head (fx_import b head)
+        | _ when fx_shadowed b head -> fx_bad b head
+        | _                         -> fx_validate b (i + 1) 0
     )
     | _ -> fx_validate b (i + 1) (fx_depth (token_kind b i) depth)
+
+let fx_behind :=
+  | (b : bytes) (head next : u32) : u32 -> match next with
+    | 0 -> fx_bad b head
+    | _ -> fx_validate b next 0
+
+// The token behind an import from env.core, as env.core.num or env.core.num.(word := u32),
+// that binds no name of a descriptor. Zero for any other import and for a header.
+let fx_import :=
+  | (b : bytes) (head : u32) : u32 -> match true with
+    | _ when token_count b < head + 8                -> 0
+    | _ when opposite (fx_word b head "env")         -> 0
+    | _ when opposite (fx_word b (head + 2) "core")  -> 0
+    | _ when opposite (token_kind b (head + 3) = 46) -> 0
+    | _ when opposite (token_kind b (head + 4) = 1)  -> 0
+    | _ when token_kind b (head + 5) = 46 -> match token_kind b (head + 6) with
+      | 40 -> fx_imported b (head + 7)
+      | _  -> 0
+    | _ when fx_shadowed b (head + 4)     -> 0
+    | _ when fx_boundary b (head + 5)     -> head + 5
+    | _                                   -> 0
+
+let fx_imported :=
+  | (b : bytes) (i : u32) : u32 -> match token_kind b i with
+    | 41 -> i + 1
+    | 44 -> fx_imported b (i + 1)
+    | 1  -> match fx_shadowed b i with
+      | true  -> 0
+      | false -> match token_kind b (i + 1) with
+        | 9 -> fx_imported b (i + 3)
+        | _ -> fx_imported b (i + 1)
+    | _  -> 0
 
 let fx_shadowed :=
   | (b : bytes) (head : u32) : bool -> match true with

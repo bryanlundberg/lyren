@@ -66,7 +66,9 @@ that application before the argument that resolves the choice arrives.
 
 ## What runs today
 
-The full front end accepts top-level notation in one unit without imports.
+The full front end accepts top-level notation in one unit that imports nothing but words
+of [env.core](modules.md#declared-words). No such import may bind the name of a group or
+of a descriptor, as `sum` or `left`.
 Each group names one lower and one upper bound. It can refer to a later
 group. The parser checks transitive reachability and rejects cycles.
 Two distinct groups between the same bounds have no relative order.

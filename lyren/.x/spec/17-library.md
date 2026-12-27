@@ -90,7 +90,9 @@ Each of these modules is a file of [std/core](../../std/core/), as `env.core.num
 
 Only syntax needs no import: the keywords, `env`, `new`, `foreign`, `layout` and its
 modifiers, and the sorts `type`, `level`, `usage` and `effect`. A word behind a dot, as
-`await` in `job.await`, belongs to the type in front of it.
+`await` in `job.await`, belongs to the type in front of it. The words that
+[declare an operator](02-language.md#declaring-operator-groups), as `precedence` and `sum`,
+have their meaning in that declaration alone.
 
 The [modules of a unit](../../elaborate/modules.md#declared-words) say what the full
 dialect has of this. The words are still in scope without an import until all files name
