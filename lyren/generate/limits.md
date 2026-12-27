@@ -105,10 +105,11 @@ program, so one as large as limit 8 allows takes at most 1 MiB for them. A unit 
 small functions gives 98 KB of code. One that reads and writes JSON gives 203 and takes
 297 of the rows of limit 1, and
 [one with CSV, base64, sums and a map](../../tests/next/units/many.lyr)
-as well gives 315 and takes 500. The generator's joined unit has about 56 % of the
-1,310,719 input bytes and 46 % of the 327,678 tokens that the [wide
-compiler](../bootstrap/c0/core/README.md#units-with-more-tokens) reads, and the collect
-filter's 13 % and 11 %, with the text and fragment decoders. In one unit, before the
+as well gives 315 and takes 500. On 27 December 2026 the generator's
+joined unit had 83 % of the 1,572,863 input bytes and 79 % of the 327,678 tokens that the
+[wide compiler](../bootstrap/c0/core/README.md#units-with-more-tokens) reads and gave
+79 % of its 455,000 instructions. The collect filter's had 15 % of the bytes and of the
+tokens, with the text and fragment decoders. In one unit, before the
 collect filter took the declarations, generation had 81,152 bytes and 21,964 tokens, so
 the next feature had no room. The parser's node builders, which took 1,626 bytes and 525
 tokens of each, stay out of the syntax arena that both join, and so do the registers and
