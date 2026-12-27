@@ -396,6 +396,15 @@ of the reason behind the line of `C`, then each type after a TAB:
 rejected type@39 expects	u32	string
 ```
 
+For a call that exceeds a written row, `unlisted` gives one missing effect
+and the name at the call, as in `unlisted	diverge	between`. The place is
+still the signature. [The call](writes.lyr) records the effect after
+substitution. [Nested computations](effects.lyr) save and restore that call
+with their row. A handler can therefore answer a request without its argument
+being blamed for an effect that escapes elsewhere. The checker falls back to
+`row` when it has no such call, for instance for a failure with a payload or
+an operation with type arguments.
+
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
 `stated` it is the source of an equality. Where a type lacks a field, the names of those

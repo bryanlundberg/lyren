@@ -1,0 +1,72 @@
+// Messages about effects missing from a written row.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let unlisted_text : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 :=
+  | out text name head -> match true with
+    | _ when opposite (has_part name) -> unnamed_effect out
+    | _ when has_part head -> (
+      let _ := put_text out "Calling " 0;
+      let _ := put_part out text head;
+      let _ := put_text out " requires the unlisted effect " 0;
+      let _ := put_part out text name;
+      put_text out ". Include it in the effect row after /" 0
+    )
+    | _ -> unnamed_effect out
+
+// A signature leaves out an effect that the body has. Its row stands behind the last
+// slash of the body's type, outside of any parentheses. One with an unknown part, as _
+// is, cannot be written. The first text is the type of the signature.
+let row_text : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 :=
+  | out text written found -> (
+    let (_, stop) := found;
+    let slash := match get (text, stop - 1) with
+      | 95 -> 0
+      | _  -> row_start_of text found stop;
+    match slash with
+      | 0 -> unnamed_effect out
+      | _ when ends_alike text written (slash, stop) ->
+        put_text out "The effects of the body do not agree with its type" 0
+      | _ -> (
+        let _ := put_text out "The body has effects that its type does not name. Write "
+          0;
+        let _ := put_range out text slash stop;
+        put_text out " behind the result type" 0
+      )
+  )
+
+let unnamed_effect : bytes -> u32 :=
+  | out ->
+    put_text out "The body has an effect that its type does not name" 0
+
+// Where the row of a type starts, looking back from i, or zero.
+let row_start_of : bytes -> (u32, u32) -> u32 -> u32 :=
+  | text ty i -> (
+    let (from, stop) := ty;
+    match true with
+      | _ when i < from + 2           -> 0
+      | _ when get (text, i - 1) = 62 -> 0
+      | _ when opposite (get (text, i - 1) = 47) -> row_start_of text ty (i - 1)
+      | _ when closes_open text i stop 0         -> 0
+      | _                                        -> i - 1
+  )
+
+// Whether a parenthesis closes from i on that opened before i.
+let closes_open : bytes -> u32 -> u32 -> u32 -> bool :=
+  | text i stop open -> match i with
+    | _ when i = stop -> false
+    | _ -> match get (text, i) with
+      | 40               -> closes_open text (i + 1) stop (open + 1)
+      | 41 when open = 0 -> true
+      | 41               -> closes_open text (i + 1) stop (open - 1)
+      | _                -> closes_open text (i + 1) stop open
+
+let ends_alike : bytes -> (u32, u32) -> (u32, u32) -> bool :=
+  | text whole end -> (
+    let (from, stop) := whole;
+    let (at, last)   := end;
+    match stop - from < last - at with
+      | true  -> false
+      | false -> same_part text (stop - (last - at)) at last
+  )
