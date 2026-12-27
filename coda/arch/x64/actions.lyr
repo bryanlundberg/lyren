@@ -66,10 +66,10 @@ let {pub} instruction :=
           |> jumps.to_known b branches.jump tables.stop
       | words.load16    -> load b at v two   (distances.of b at) to
       | words.load64    -> load b at v eight (distances.of b at) to
-      | words.load128   -> load_wide b at v (distances.of b at) to
+      | words.load128   -> load_wide b at v sixteen (distances.of b at) to
       | words.store16   -> store b at two   (distances.of b at) to
       | words.store64   -> store b at eight (distances.of b at) to
-      | words.store128  -> store_wide b at v (distances.of b at) to
+      | words.store128  -> store_wide b at v sixteen (distances.of b at) to
       | words.copying   -> ask b at tables.copy to
       | words.filling   -> ask b at tables.fill to
 
@@ -142,11 +142,14 @@ let is_in_register :=
 
 // The access has to happen even if nobody reads the result, since it can trap.
 let {pub} load :=
-  | (b : bytes) (at v : u32) (many : width) (more to : u32) : u32 -> (
-    let d := values.target b v;
-    let (from, next) := reach b (cells.load b (at + 2)) many more to;
-    fetch b d many from next |> values.keep b v d
-  )
+  | (b : bytes) (at v : u32) (many : width) (more to : u32) : u32 ->
+    match marks.kind b v with
+      | _ when marks.kind b v = marks.word -> (
+        let d := values.target b v;
+        let (from, next) := reach b (cells.load b (at + 2)) many more to;
+        fetch b d many from next |> values.keep b v d
+      )
+      | _                                  -> load_wide b at v many more to
 
 let {pub} fetch :=
   | (b : bytes) (d : u32) (many : width) (from : encoder.place) (to : u32) : u32 ->
@@ -158,18 +161,19 @@ let {pub} fetch :=
       | sixteen -> text.stop "unsupported instruction"
 
 let load_wide :=
-  | (b : bytes) (at v more to : u32) : u32 -> (
+  | (b : bytes) (at v : u32) (many : width) (more to : u32) : u32 -> (
     let d := wides.target b v;
-    let (from, next) := reach b (cells.load b (at + 2)) sixteen more to;
-    wides.load b marks.vector d from next |> wides.keep b v d
+    let (from, next) := reach b (cells.load b (at + 2)) many more to;
+    wides.load b (marks.kind b v) d from next |> wides.keep b v d
   )
 
 let store_wide :=
-  | (b : bytes) (at v more to : u32) : u32 -> (
+  | (b : bytes) (at v : u32) (many : width) (more to : u32) : u32 -> (
     let (target, then) :=
-      wides.before b at v to |> reach b (cells.load b (at + 2)) sixteen more;
-    let (x, next) := wides.in_register b (cells.load b (at + 4)) wides.second then;
-    wides.store b marks.vector x target next
+      wides.before b at v to |> reach b (cells.load b (at + 2)) many more;
+    let x := cells.load b (at + 4);
+    let (r, next) := wides.in_register b x wides.second then;
+    wides.store b (marks.kind b x) r target next
   )
 
 let {pub} store :=
@@ -180,13 +184,24 @@ let {pub} store :=
         let (target, next) := reach b (cells.load b (at + 2)) many more to;
         store_literal b (constants.low b v) many target next
       )
-      | false -> match values.register b v with
-        | 16 -> store_brought b at v many more to
-        | _  -> (
-          let (target, next) := reach b (cells.load b (at + 2)) many more to;
-          store_register b (values.register b v) many target next
-        )
+      | false -> match is_carried b v with
+        | true  -> store_wide b at 0 many more to
+        | false -> store_word b at v many more to
   )
+
+let store_word :=
+  | (b : bytes) (at v : u32) (many : width) (more to : u32) : u32 ->
+    match values.register b v with
+      | 16 -> store_brought b at v many more to
+      | _  -> (
+        let (target, next) := reach b (cells.load b (at + 2)) many more to;
+        store_register b (values.register b v) many target next
+      )
+
+let is_carried :=
+  | (b : bytes) (v : u32) : bool -> match marks.kind b v with
+    | _ when marks.kind b v = marks.word -> false
+    | _                                  -> true
 
 // Whether the instruction can hold the value. Two instructions for the halves of a long one
 // would leave the first half in the memory if the second one traps.

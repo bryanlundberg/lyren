@@ -126,6 +126,16 @@ an operand in a register first.
 - There is no conversion of an unsigned word of 64 bits. If its highest bit is set, half of
   the number is converted and doubled, with the lost bit kept for the rounding.
 
+### Words with the bits of a float
+
+An access moves [words](../../graph/floats.md), so a sum in the memory goes through `load64`,
+`from_bits`, `fadd`, `bits` and `store64`. A word that comes from `bits`, an access or an edge
+and only goes to `from_bits`, a store or an edge lives where a float does, and no instruction
+moves it there and back. [carried.lyr](carried.lyr) finds these words. One of 32 bits stays a
+word if an edge brings it to one, since that has to have zeros above it.
+
+### Operations on vectors
+
 Most operations on vectors are one instruction, or two if the first operand is still needed.
 These take more, because SSE2 lacks them:
 
@@ -339,6 +349,7 @@ the files of the unit.
 | [moves.lyr](moves.lyr) | Moves that happen at once |
 | [compute.lyr](compute.lyr) | Operations and comparisons |
 | [wides.lyr](wides.lyr) | Where an instruction finds a float or a vector, and how one gets the NaN of Coda |
+| [carried.lyr](carried.lyr) | Words that live [where a float does](#words-with-the-bits-of-a-float) |
 | [packed.lyr](packed.lyr) | The instructions of SSE2 on vectors |
 | [floats.lyr](floats.lyr) | Operations on floats |
 | [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | Those on vectors |

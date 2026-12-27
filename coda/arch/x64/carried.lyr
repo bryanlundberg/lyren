@@ -1,0 +1,205 @@
+// Words that are only the bits of a float. An access has words and no floats, so the sum of
+// two numbers in the memory comes out of `load64` and `from_bits` and goes back through
+// `bits` and `store64`, and a program that knows no floats keeps its own as words over the
+// edges of a loop. In a register for words such a value would move there and back.
+//
+// It gets the kind of the float instead, and all that follows takes it for one. That holds
+// for a word that comes from `bits`, an access or an edge and goes to `from_bits`, a store
+// or an edge. Everything else needs it as a word: an operation, an address, a call, a
+// return. A literal stands where it is used, in either kind.
+//
+// An edge can bring a value from one kind of register to the other. But a word of 32 bits
+// has zeros above it and an f32 can have anything there. So such a value stays a word if
+// an edge brings it to one.
+//
+// Only a word that `bits` or `from_bits` touches gains something, or one that an edge
+// brings to such an input.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.marks
+
+let env.package.graph.nans
+
+let env.package.machine.operands
+
+// A byte for each value, where nans.lyr had its table: whether something needs the word,
+// and whether a float register would save a move.
+let row :=
+  | (v : u32) : u32 -> nans.table + v
+
+let barred := 1
+
+let gains  := 2
+
+let has :=
+  | (b : bytes) (v which : u32) : bool -> get (b, row v) / which % 2 = 1
+
+// Return 1 if that is new.
+let mark :=
+  | (b : bytes) (v which : u32) : u32 -> match has b v which with
+    | true  -> 0
+    | false -> (
+      let _ := put (b, row v, get (b, row v) + which);
+      1
+    )
+
+// The kinds of all values stand in marks.lyr by now.
+let {pub} function :=
+  | (b : bytes) (reached : u32) : u32 -> (
+    let count := cells.load b places.value_count;
+    let _     := forget b 0 count;
+    let _     := bar b 0 (cells.load b (flow.start b 0));
+    let _     := blocks b reached 0;
+    let _     := settle b gaining reached;
+    let _     := settle b staying reached;
+    change b 0 count
+  )
+
+let forget :=
+  | (b : bytes) (v count : u32) : u32 -> match v with
+    | _ when v = count -> 0
+    | _ -> (
+      let _ := put (b, row v, 0);
+      forget b (v + 1) count
+    )
+
+let bar :=
+  | (b : bytes) (v stop : u32) : u32 -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := mark b v barred;
+      bar b (v + 1) stop
+    )
+
+let bar_all :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := mark b (cells.load b at) barred;
+      bar_all b (at + 2) stop
+    )
+
+let blocks :=
+  | (b : bytes) (reached k : u32) : u32 -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let _    := body b (code.after_list b list) last
+        (flow.first_value b n + cells.load b list);
+      let (from, stop) := operands.at_end b last;
+      let _ := bar_all b from stop;
+      let _ := bar_called b last;
+      blocks b reached (k + 1)
+    )
+
+let bar_called :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let (from, stop) := operands.called b at;
+    bar_all b from stop
+  )
+
+let body :=
+  | (b : bytes) (at stop v : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let next := v + code.defined b at;
+      let _    := match code.operation b at with
+        | 28 -> mark b (cells.load b (at + 2)) barred
+        | 41 -> mark b (cells.load b (at + 2)) barred
+        | 34 -> mark b (cells.load b (at + 2)) barred
+        | 43 -> mark b (cells.load b (at + 2)) barred
+        | 54 -> mark b v gains
+        | 55 -> mark b (cells.load b (at + 2)) gains
+        | _  -> (
+          let (from, end) := operands.of b at;
+          let _ := bar_all b from end;
+          let _ := bar_called b at;
+          bar b v next
+        );
+      body b (code.after b at) stop next
+    )
+
+// Two questions about the operands of the edges: whether one gains what the input does, and
+// then which ones have to stay words.
+let question := (
+  | gaining
+  | staying
+)
+
+// The last blocks go first, so most functions need two rounds and one more for each loop
+// inside of another one.
+let settle :=
+  | (b : bytes) (it : question) (reached : u32) : u32 ->
+    match round b it reached reached 0 with
+      | 0 -> 0
+      | _ -> settle b it reached
+
+let round :=
+  | (b : bytes) (it : question) (reached k found : u32) : u32 -> match k with
+    | 0 -> found
+    | _ -> (
+      let n := flow.nth b reached (k - 1);
+      let (way, left) := flow.ending b n |> code.first_edge b;
+      edges b it way left found |> round b it reached (k - 1)
+    )
+
+let edges :=
+  | (b : bytes) (it : question) (way left found : u32) : u32 -> match left with
+    | 0 -> found
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let input := cells.load b way |> flow.first_value b;
+      given b it (way + 4) (code.after_edge b way) input found
+        |> edges b it following rest
+    )
+
+let given :=
+  | (b : bytes) (it : question) (at stop input found : u32) : u32 -> match at with
+    | _ when at = stop -> found
+    | _ -> (
+      let v    := cells.load b at;
+      let more := match it with
+        | gaining -> match is_carried b input with
+          | true  -> found + mark b v gains
+          | false -> found
+        | staying -> match is_carried b input with
+          | true  -> found
+          | false -> found + stays b v;
+      given b it (at + 2) stop (input + 1) more
+    )
+
+let stays :=
+  | (b : bytes) (v : u32) : u32 -> match homes.type b v with
+    | 0 -> match is_carried b v with
+      | true  -> mark b v barred
+      | false -> 0
+    | _ -> 0
+
+let is_carried :=
+  | (b : bytes) (v : u32) : bool -> get (b, row v) = gains
+
+let change :=
+  | (b : bytes) (v count : u32) : u32 -> match v with
+    | _ when v = count -> 0
+    | _ -> (
+      let _ := match is_carried b v with
+        | false -> 0
+        | true  -> match homes.type b v with
+          | 0 -> marks.set_kind b v marks.single
+          | 1 -> marks.set_kind b v marks.double
+          | _ -> 0;
+      change b (v + 1) count
+    )
