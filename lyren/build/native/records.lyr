@@ -469,14 +469,30 @@ let {pub} lf : u32 -> u32 :=
 
 // The offset after the last slash before i, or 0 without one.
 let {pub} leaf_start : bytes -> u32 -> u32 :=
-  | b i -> match i with
+  | b i -> leaf_from b 0 i
+
+let leaf_from : bytes -> u32 -> u32 -> u32 :=
+  | b start i -> match i - start with
     | 0 -> 0
-    | _ -> match get (b, i - 1) with
-      | 47 -> i
-      | _  -> leaf_start b (i - 1)
+    | n -> match get (b, i - 1) with
+      | 47 -> n
+      | _  -> leaf_from b start (i - 1)
+
+// The same for the path of a record, which needs a copy only beyond 32 KiB. A driver
+// asks this for each of its files.
+let {pub} leaf_place : u32 -> u32 :=
+  | h -> (
+    let n := length h;
+    match n with
+      | _ when 32768 < n -> leaf_start (buffer h) n
+      | _ -> (
+        let start := window_at (h + 4) 16 n;
+        leaf_from (scratch 0) start (start + n)
+      )
+  )
 
 let {pub} basename : u32 -> u32 :=
-  | h -> slice h (leaf_start (buffer h) (length h)) (length h)
+  | h -> slice h (leaf_place h) (length h)
 
 let {pub} emit_data : u32 -> u32 -> u32 :=
   | fd h -> send_store (h + 4) fd (length_only h)
@@ -605,7 +621,7 @@ let {pub} make_directories : u32 -> u32 :=
     let folder_result := make_directory_once path;
     match 0 - folder_result with
       | 2 -> (
-        let folder_start := leaf_start (buffer path) (length path);
+        let folder_start := leaf_place path;
         match folder_start with
           | 0 -> folder_result
           | 1 -> folder_result

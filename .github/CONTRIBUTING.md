@@ -265,6 +265,9 @@ bindings that merely pass a result along.
   at increasing indentation (L2).
 - Aim for **88 columns** of code. Break long calls at argument boundaries.
   Keep a line intact when wrapping would change exact bytes in a fixture.
+- The workspace task `layout` runs `lyr fmt --check` on every source and page, and
+  `lyr fmt --write` repairs what it names. A fixture whose bytes a test needs
+  stands in `fixtures` of the [root](../.config.lyr).
 - The workspace task `lint_code_width` runs the [width rule](../.x/lint/code_width.lyr).
   It reads the `lyr` blocks of Markdown too. No source directive is needed.
   Keep new files free of lint headers.

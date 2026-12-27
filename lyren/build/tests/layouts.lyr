@@ -1,0 +1,189 @@
+// lyr fmt without a FILE, joined after copies.lyr. It takes what Git tracks in the
+// workspace or would add, but for what the root names in verbatim.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _      := initialize_driver 0;
+    let driver := under (arg 1) "lyr";
+    let dir    := loose_workspace (under (arg 2) "loose layouts");
+    let _      := chosen_files driver dir;
+    let _      := kept_answers driver dir;
+    let _      := other_dialect driver dir;
+    let _      := folders_alone driver (under (arg 2) "outer layouts");
+    let _      := refused_requests driver dir (arg 2);
+    out (literal "Layout checks passed.\n")
+  )
+
+let loose := "let f:=| x y ->x+y\n"
+
+let page  := "# Page\n\n```lyren\nlet f:=| x y ->x+y\n```\n"
+
+let package :=
+  "let env.std.build.(package, s0)\n\nlet {pub} app := package (dialect := s0,)\n"
+
+let nested :=
+  "let env.std.build.(workspace)\n\nlet {pub} root := workspace (members := [])\n"
+
+// Each file has a layout of its own but the configurations. Git ignores one, and a link
+// leads to a file outside.
+let loose_workspace : u32 -> u32 :=
+  | dir -> (
+    let dirs := under dir "app/data/deep\t" |> append (under dir "database\t");
+    let _    := system_call "/bin/mkdir\t-p\t" (append dirs (under dir "docs"));
+    let _    := save (under dir ".config.lyr")     (root    0);
+    let _    := save (under dir "app/.config.lyr") (literal package);
+    let _    := save (under dir "database/.config.lyr") (literal nested);
+    let _    := save_all dir loose [
+      "app/a.lyr", "app/data/kept.lyr", "app/data/deep/kept.lyr", "app/data.lyr",
+      "database/a.lyr", "docs/kept.lyr", "docs/ignored.lyr", "docs/a.txt",
+    ];
+    let _ := save (under dir "docs/page.md") (literal page);
+    let _ := git dir "init\t-q";
+    let _ := save (under dir ".git/info/exclude") (literal "ignored.lyr\n.work\n");
+    let _ := git dir "add\t.";
+    let _ := save (under dir "docs/new one.lyr") (literal loose);
+    let _ := save (under dir "../outside.lyr")   (literal loose);
+    let _ := system_call "/bin/ln\t-s\t../../outside.lyr\t" (under dir "docs/link.lyr");
+    dir
+  )
+
+let root : u32 -> u32 :=
+  | _ -> (
+    let words   := literal "let env.std.build.(member, workspace)\n\n";
+    let start   := literal "let {pub} root := workspace (\n";
+    let app     := literal "(name := \"app\", path := \"app\")],\n";
+    let members := append (literal "  members  := [member ") app;
+    let kept    := literal "  verbatim := [\"app/data\", \"docs/kept.lyr\"],\n)\n";
+    append words (cat start members kept)
+  )
+
+let save_all : u32 -> bytes -> [bytes] -> u32 :=
+  | dir text leaves -> match leaves with
+    | [] -> 0
+    | [leaf, ..rest] -> (
+      let _ := save (under dir leaf) (literal text);
+      save_all dir text rest
+    )
+
+let git : u32 -> bytes -> u32 :=
+  | dir args -> must_run (append (literal "/usr/bin/git\t") (literal args)) 0 dir
+
+// The paths start at the root, wherever the command runs. Git lists what it does not
+// know yet first. A name with the start of another one is not below it.
+let chosen_files : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let all :=
+      "docs/new one.lyr\napp/a.lyr\napp/data.lyr\ndatabase/a.lyr\ndocs/page.md\n";
+    let _    := printed_names driver dir "\tfmt\t--check" 1 all;
+    let _    := printed_names driver (under dir "app/data") "\tfmt\t--check" 1 all;
+    let _    := ensure (is (file (under dir "app/a.lyr")) loose) "--check wrote.\n";
+    let _    := printed_names driver dir "\tfmt\t--write" 0 all;
+    let _    := printed_names driver dir "\tfmt\t--check" 0 "";
+    let laid := file (under dir "app/a.lyr");
+    let _    := ensure (is laid "let f:=\n  | x y ->x+y\n") "Not the layout of S0.\n";
+    let _    := stays dir "app/data/kept.lyr";
+    let _    := stays dir "app/data/deep/kept.lyr";
+    let _    := stays dir "docs/kept.lyr";
+    let _    := stays dir "docs/ignored.lyr";
+    let _    := stays dir "docs/a.txt";
+    let _    := stays dir "../outside.lyr";
+    let made := host_open (0, 0, buffer (under dir "database/.work"));
+    ensure (2147483647 < made) "fmt wrote into another workspace.\n"
+  )
+
+let stays : u32 -> bytes -> u32 :=
+  | dir leaf -> match is (file (under dir leaf)) loose with
+    | true  -> 0
+    | false -> (
+      let _ := log (append (literal leaf) (lf 0));
+      fail "fmt changed a file that is not its own.\n"
+    )
+
+let printed_names : u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
+  | driver dir args status expected ->
+    prints_names driver dir args status (literal expected)
+
+let prints_names : u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | driver dir args status expected -> (
+    let (printed, _) := answered driver dir args status;
+    match same printed expected with
+      | true  -> 0
+      | false -> (
+        let _ := log printed;
+        fail "fmt named the wrong files.\n"
+      )
+  )
+
+// A file that Git knows as it is keeps its answer. One that differs from its object has
+// none, and neither has a new one.
+let kept_answers : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let _     := git dir "add\t.";
+    let _     := printed_names driver dir "\tfmt\t--check" 0 "";
+    let stamp := under dir ".work/fmt.key";
+    let kept  := file stamp;
+    let path  := under dir "app/a.lyr";
+    let ready := file path;
+    let _     := save path (literal loose);
+    let _     := printed_names driver dir "\tfmt\t--check" 1 "app/a.lyr\n";
+    let _     := git dir "add\t.";
+    let _     := printed_names driver dir "\tfmt\t--check" 1 "app/a.lyr\n";
+    let _     := ensure (same (file stamp) kept) "A failed check changed its keys.\n";
+    let _     := save path ready;
+    let _     := git dir "add\t.";
+    printed_names driver dir "\tfmt\t--check" 0 ""
+  )
+
+// The configurations decide on the dialect, and the root on what stays as it is. So the
+// answers end with either.
+let other_dialect : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let _    := edit dir "app/.config.lyr" "(package, s0)" "(full, package)";
+    let _    := edit dir "app/.config.lyr" "dialect := s0" "dialect := full";
+    let own  := "app/a.lyr\napp/data.lyr\n";
+    let _    := printed_names driver dir "\tfmt\t--check" 1 own;
+    let _    := printed_names driver dir "\tfmt\t--write" 0 own;
+    let laid := file (under dir "app/a.lyr");
+    let _    := ensure (is laid "let f :=\n  | x y -> x + y\n") "Not that of app.\n";
+    let _    := edit dir ".config.lyr" ", \"docs/kept.lyr\"" "";
+    printed_names driver dir "\tfmt\t--check" 1 "docs/kept.lyr\n"
+  )
+
+// A checkout can ignore the whole workspace, and a copy need not be in any. Then every
+// file in the folders counts, but for those in .work.
+let folders_alone : u32 -> u32 -> u32 :=
+  | driver outer -> (
+    let _   := system_call "/bin/mkdir\t" outer;
+    let _   := git outer "init\t-q";
+    let _   := save (under outer ".git/info/exclude") (literal "inner\n");
+    let dir := loose_workspace (under outer "inner");
+    let _   := moved_away dir;
+    let all :=
+      "app/a.lyr\napp/data.lyr\ndatabase/a.lyr\ndocs/ignored.lyr\ndocs/new one.lyr\n";
+    let names := append (literal all) (literal "docs/page.md\n");
+    let _     := prints_names driver dir "\tfmt\t--check" 1 names;
+    let _     := save (under dir ".work/kept.lyr") (literal loose);
+    let _     := moved_away outer;
+    let _     := prints_names driver dir "\tfmt\t--write" 0 names;
+    let _     := stays dir ".work/kept.lyr";
+    printed_names driver dir "\tfmt\t--check" 0 ""
+  )
+
+let moved_away : u32 -> u32 :=
+  | dir -> (
+    let from := append (under dir ".git") (literal "\t");
+    system_call "/bin/mv\t" (append from (under dir "no git"))
+  )
+
+// A choice of the layout needs its files, and only a workspace stands for them.
+let refused_requests : u32 -> u32 -> u32 -> u32 :=
+  | driver dir work -> (
+    let _ := refuses driver dir "\tfmt" "fmt needs an argument.";
+    let _ := refuses driver dir "\tfmt\t--dialect\ts0\t--check" "a source file";
+    let _ := refuses driver dir "\tfmt\t--blocks\t--check" "a source file";
+    let _ := refuses driver work "\tfmt\t--check" "No workspace found.";
+    0
+  )

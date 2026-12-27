@@ -1,0 +1,173 @@
+// lyr fmt --check and lyr fmt --write without a FILE take each Lyren source and
+// each Markdown page that Git tracks or would add. Outside of a checkout they take all
+// that are in the folders of the workspace. What the root names in verbatim keeps its
+// bytes. A stamp has the keys of the files that were laid out, so a further run looks
+// only at what has changed since.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let format_workspace : format_mode -> u32 :=
+  | mode -> (
+    let (dir, _, rows, _) := find_root (current_path 0) false;
+    let patterns := laid_patterns (buffer rows);
+
+    let (place, known) := known_configs dir;
+    let configs := with_fields 0 (config_texts dir known 0);
+    let filters := [tool "fmt_next", tool "fmt", patterns, configs];
+    let head    := one_field (with_fields 0 (own_tools filters));
+    let stamp   := literal ".work/fmt.key";
+    let kept    := cache_file dir stamp 0;
+    let keys    := open_keys (own_stamp kept head) (length head) 0;
+    let listed  := new_names keys (listed_files place dir patterns) (length head);
+    let root    := append dir (literal "/");
+    let files   := present_files root listed;
+    match format_named by_place "\xfe" mode files (length root) with
+      | 0 -> (
+        let clean := next_stamp keys;
+        match clean with
+          | 0 -> 0
+          | _ when clean = kept -> 0
+          | _                   -> cache_file dir stamp clean
+      )
+      | _ -> format_verdict mode
+  )
+
+// Git leaves out what the rows of the root name, each a file or a directory with all
+// that is below it.
+let laid_patterns : bytes -> u32 :=
+  | rows -> (
+    let found := open_pieces "patterns\x00";
+    let first := "\x00--\x00*.lyr\x00*.md";
+    let _     := add_piece found first 0 (size first);
+    let _     := verbatim_patterns rows 0 found;
+    close_pieces found
+  )
+
+let verbatim_patterns : bytes -> u32 -> pieces -> u32 :=
+  | rows i found -> match get (rows, i) with
+    | 0 -> 0
+    | _ when column_is rows i "verbatim" -> (
+      let but := "\x00:(exclude,literal)";
+      let end := line_end rows i;
+      let _   := add_piece found but 0 (size but);
+      let _   := add_piece found rows (stop rows i + 1) end;
+      verbatim_patterns rows (end + 1) found
+    )
+    | _ ->
+      verbatim_patterns rows (line_end rows i + 1) found
+
+let listed_files : file_listing -> u32 -> u32 -> u32 :=
+  | place dir patterns -> match place with
+    | in_checkout -> git_files dir patterns
+    | in_folders  -> (
+      let names := names_in dir patterns;
+      let found := open_pieces "entries\x00";
+      let _     := new_entries (buffer names) 0 (length names) found;
+      close_pieces found
+    )
+
+// Nothing keeps the key of a file that no checkout knows, so its entry is that of a new
+// one.
+let new_entries : bytes -> u32 -> u32 -> pieces -> u32 :=
+  | names i last found -> match i < last with
+    | false -> 0
+    | true  -> (
+      let end := zero_before names i last + 1;
+      let _   := add_piece found "? "  0 2;
+      let _   := add_piece found names i end;
+      new_entries names end last found
+    )
+
+// A copy of a workspace, such as an archive of its files, need not be a checkout.
+let file_listing := (
+  | in_checkout
+  | in_folders
+)
+
+// The dialect of a file depends on the configurations around it. So their texts stand
+// in the head of the stamp. A checkout that does not know even these ignores the
+// workspace, as Git does with a copy below .work.
+let known_configs : u32 -> (file_listing, u32) :=
+  | dir -> (
+    let paths   := literal "\x00--\x00.config.lyr\x00**/.config.lyr";
+    let options := literal "\x00ls-files\x00-z\x00-c\x00-o\x00--exclude-standard";
+    let known   := match checkout_around dir with
+      | true  -> git_names dir (append options paths)
+      | false -> literal "";
+    match length known with
+      | 0 -> (in_folders, names_in dir paths)
+      | _ -> (in_checkout, known)
+  )
+
+// The root of a workspace can be a folder of a larger checkout.
+let checkout_around : u32 -> bool :=
+  | dir -> match dir with
+    | 0 -> false
+    | _ -> match path_status (append dir (literal "/.git")) with
+      | absent_path  -> checkout_around (parent_dir dir)
+      | blocked_path -> true
+      | present_path -> true
+
+// Git also finds the files with a line below a folder that it does not track.
+let names_in : u32 -> u32 -> u32 :=
+  | dir patterns -> (
+    let search  := literal "\x00grep\x00--no-index\x00-lze\x00";
+    let outputs := literal "\x00:(exclude,glob)**/.work/**";
+    git_names dir (cat search patterns outputs)
+  )
+
+let git_names : u32 -> u32 -> u32 :=
+  | dir options -> (
+    let program := cat (literal "/usr/bin/git\x00-C\x00") dir options;
+    match end_of (filter_result (buffer program) 0) with
+      | finished names -> names
+      | stopped _      -> fail "Cannot list the files with /usr/bin/git.\n"
+  )
+
+let config_texts : u32 -> u32 -> u32 -> [u32] :=
+  | dir names i -> match length names - i with
+    | 0 -> []
+    | _ -> (
+      let end  := zero_in names i (length names);
+      let leaf := slice names i end;
+      let text := optional (cat dir (literal "/") leaf);
+      [leaf, text, ..config_texts dir names (end + 1)]
+    )
+
+// The paths of the listed names, a word each. A link is no file here, so nothing behind
+// it changes.
+let present_files : u32 -> u32 -> bytes :=
+  | root names -> (
+    let paths  := alloc (listed_names names 0 0 * 4);
+    let window := alloc 32768;
+    let count  := set_files root names window paths 0 0;
+    let files  := alloc (count * 4);
+    let _      := copy_words paths 0 files 0;
+    files
+  )
+
+let listed_names : u32 -> u32 -> u32 -> u32 :=
+  | names i count -> match length names - i with
+    | 0 -> count
+    | _ -> listed_names names (zero_in names i (length names) + 1) (count + 1)
+
+// Return how many files there are. The window has the path that the system reads.
+let set_files : u32 -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | root names window paths i count -> match length names - i with
+    | 0 -> count
+    | _ -> (
+      let end  := zero_in names i (length names);
+      let path := append root (slice names i end);
+      let n    := chunk (length path, 32767);
+      let _    := read_store (path + 4) window 0 n;
+      let _    := put (window, n, 0);
+      let next := match path_status window with
+        | absent_path  -> count
+        | blocked_path -> count
+        | present_path -> (
+          let _ := store_word paths (count * 4) path;
+          count + 1
+        );
+      set_files root names window paths (end + 1) next
+    )

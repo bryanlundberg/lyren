@@ -15,7 +15,7 @@ let fmt_command : u32 -> u32 :=
     )
 
 // One file goes to stdout as it would be laid out. Behind --write and --check
-// stands any number of files.
+// stands any number of files, or none for the whole workspace.
 let format_command : dialect_choice -> bytes -> u32 -> u32 :=
   | choice form at -> (
     let first := option at;
@@ -28,8 +28,8 @@ let format_command : dialect_choice -> bytes -> u32 -> u32 :=
         let _ := match option files with
           | 0 -> 0
           | _ -> second_file first (option files);
-        let forms := formatters_for choice form at files;
-        out (laid_out forms at (source_file first))
+        let forms := formatters_for choice form (options_from at files) 0;
+        out (laid_out forms 0 (source_file first))
       )
   )
 
@@ -42,45 +42,35 @@ let second_file : u32 -> u32 -> u32 :=
       fatal 0 0 (cat (literal "Without --write or --check, lyr ") (option 1) end)
     )
 
-let formatters_for : dialect_choice -> bytes -> u32 -> u32 -> formatters :=
-  | choice form first past -> (
-    let spoken := alloc past;
-    let _      := spoken_by spoken choice first (literal "/") in_full;
-    formatters (tool "fmt_next", tool "fmt", form, spoken)
+let formatters_for : dialect_choice -> bytes -> bytes -> u32 -> formatters :=
+  | choice form files shown ->
+    formatters (tool "fmt_next", tool "fmt", form, (files, choice, shown))
+
+// The files of the command line from one argument to another, a word each.
+let options_from : u32 -> u32 -> bytes :=
+  | first past -> (
+    let files := alloc ((past - first) * 4);
+    let _     := set_options files first 0;
+    files
   )
 
-// Files next to each other are often in one folder, which is looked up once.
-let spoken_by : bytes -> dialect_choice -> u32 -> u32 -> source_dialect -> u32 :=
-  | spoken choice i folder there -> match size spoken - i with
+let set_options : bytes -> u32 -> u32 -> u32 :=
+  | files first i -> match size files / 4 - i with
     | 0 -> 0
     | _ -> (
-      let path  := option i;
-      let above := parent_dir path;
-      let named := dialect_in choice path;
-      let (last, now) := match named with
-        | by_name _ -> (folder, there)
-        | by_place  -> match same above folder with
-          | true  -> (folder, there)
-          | false -> (above, dialect_there path);
-      let one := match named with
-        | by_name known -> known
-        | by_place      -> now;
-      let _ := match one with
-        | in_full -> put (spoken, i, 0)
-        | in_s0   -> put (spoken, i, 1);
-      spoken_by spoken choice (i + 1) last now
+      let _ := store_word files (i * 4) (option (first + i));
+      set_options files first (i + 1)
     )
 
 let laid_out : formatters -> u32 -> u32 -> u32 :=
   | forms i source -> (
-    let formatters (_, _, _, spoken) := forms;
-    let path    := option i;
-    let dialect := match get (spoken, i) with
-      | 0 -> in_full
-      | _ -> in_s0;
-    match written_in path ".md" with
-      | true  -> laid_page forms dialect path source
-      | false -> laid_in   forms dialect path source
+    let formatters (_, _, _, (files, choice, shown)) := forms;
+    let path    := load_word files (i * 4);
+    let dialect := dialect_of choice path;
+    let leaf    := slice path shown (length path);
+    match written_in leaf ".md" with
+      | true  -> laid_page forms dialect leaf source
+      | false -> laid_in   forms dialect leaf source
   )
 
 let written_in : u32 -> bytes -> bool :=
@@ -106,7 +96,8 @@ let format_source : u32 -> bytes -> u32 -> u32 -> u32 :=
         | _ when starts text "N15@" ->
           rejected path source (append (literal "\x02") text)
         | _ when starts text "E2@"  -> rejected path source text
-        | _                         -> rejected path 0 text
+        | _ when length text = 0    -> rejected path 0 0
+        | _                         -> rejected path 0 (cat path (literal ": ") text)
 
 // What happens to a file with another layout: it gets the new one, or the
 // command fails in the end. Both print its path on a line of stdout.
@@ -116,20 +107,32 @@ let format_mode := (
 )
 
 let format_files : dialect_choice -> bytes -> format_mode -> u32 -> u32 :=
-  | choice form mode first -> (
-    let _ := match option first with
-      | 0 -> wants "a source file"
-      | _ -> 0;
-    let past  := past_files first;
-    let forms := formatters_for choice form first past;
-    let moved := match past - first with
-      | 1 -> format_one forms mode first
-      | _ -> format_lanes forms mode first past;
-    match mode with
-      | rewrites -> 0
-      | compares -> match moved with
+  | choice form mode first -> match option first with
+    | 0 -> match first with
+      | 3 -> format_workspace mode
+      | _ -> wants "a source file"
+    | _ -> (
+      let files := options_from first (past_files first);
+      match format_named choice form mode files 0 with
         | 0 -> 0
-        | _ -> process_exit 1
+        | _ -> format_verdict mode
+    )
+
+let format_verdict : format_mode -> u32 :=
+  | mode -> match mode with
+    | rewrites -> 0
+    | compares -> process_exit 1
+
+// Return how many of the files have another layout. A name is shown without so many of
+// its first bytes.
+let format_named :
+  dialect_choice -> bytes -> format_mode -> bytes -> u32 -> u32 :=
+  | choice form mode files shown -> (
+    let forms := formatters_for choice form files shown;
+    match size files / 4 with
+      | 0    -> 0
+      | 1    -> format_one forms mode
+      | past -> format_lanes forms mode past
   )
 
 let past_files : u32 -> u32 :=
@@ -138,37 +141,37 @@ let past_files : u32 -> u32 :=
     | _ -> past_files (i + 1)
 
 // A single file needs no lane.
-let format_one : formatters -> format_mode -> u32 -> u32 :=
-  | forms mode i -> (
+let format_one : formatters -> format_mode -> u32 :=
+  | forms mode -> (
     let fd   := io_result (host_memfd "rows\x00");
-    let _    := lay_out_group forms fd i (i + 1);
+    let _    := lay_out_group forms fd 0 1;
     let rows := read_fd fd;
-    settle_rows mode rows (length rows) 0 0
+    settle_rows forms mode rows (length rows) 0 0
   )
 
 // The files are laid out in lanes, a few of them at a time, and nothing is
 // written before all lanes have ended. So no lane reads a file while it changes,
 // also if the file has two names here.
-let format_lanes : formatters -> format_mode -> u32 -> u32 -> u32 :=
-  | forms mode first past -> (
-    let count := (past - first + group_files - 1) / group_files;
-    let (firsts, ends)   := format_groups first past count;
+let format_lanes : formatters -> format_mode -> u32 -> u32 :=
+  | forms mode past -> (
+    let count := (past + group_files - 1) / group_files;
+    let (firsts, ends)   := format_groups past count;
     let lanes := lanes_for from_machine count;
     let (results, shown) := run_lanes (layouts forms) firsts ends count lanes;
-    let moved := settle_groups mode results shown 0 0;
+    let moved := settle_groups forms mode results shown 0 0;
     match shown with
       | _ when shown = count -> moved
-      | _                    -> stopped_group mode results shown
+      | _                    -> stopped_group forms mode results shown
   )
 
 let group_files := 8
 
-// The first argument of each group and the one behind its last.
-let format_groups : u32 -> u32 -> u32 -> (bytes, bytes) :=
-  | first past count -> (
+// The first file of each group and the one behind its last.
+let format_groups : u32 -> u32 -> (bytes, bytes) :=
+  | past count -> (
     let firsts := alloc (count * 4);
     let ends   := alloc (count * 4);
-    let _      := set_groups firsts ends past first 0;
+    let _      := set_groups firsts ends past 0 0;
     (firsts, ends)
   )
 
@@ -182,13 +185,14 @@ let set_groups : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       set_groups firsts ends past end (at + 4)
     )
 
-// A lane writes a row for each of its files with another layout: the argument
-// that names the file, as a word, and the layout as a record.
+// A lane writes a row for each of its files with another layout: the number of the
+// file, as a word, and the layout as a record.
 let lay_out_group : formatters -> u32 -> u32 -> u32 -> u32 :=
   | forms fd i end -> match end - i with
     | 0 -> 0
     | _ -> (
-      let source := source_file (option i);
+      let formatters (_, _, _, (files, _, _)) := forms;
+      let source := source_file (load_word files (i * 4));
       let laid   := laid_out forms i source;
       let _      := match same source laid with
         | true  -> 0
@@ -203,37 +207,38 @@ let lay_out_group : formatters -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Take the rows of the groups from i on, and count them.
-let settle_groups : format_mode -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | mode results count i moved -> match count - i with
+let settle_groups : formatters -> format_mode -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | forms mode results count i moved -> match count - i with
       | 0 -> moved
       | _ -> (
         let rows := load_word results (i * result_size + 4);
-        let more := settle_rows mode rows (length rows) 0 0;
-        settle_groups mode results count (i + 1) (moved + more)
+        let more := settle_rows forms mode rows (length rows) 0 0;
+        settle_groups forms mode results count (i + 1) (moved + more)
       )
 
 // Rows are in the records themselves, where a handle is the place of a length.
-// So the one of a layout needs no copy, and the argument reads like a length.
-let settle_rows : format_mode -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | mode rows end at moved -> match end - at with
+// So the one of a layout needs no copy, and the number reads like a length.
+let settle_rows : formatters -> format_mode -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | forms mode rows end at moved -> match end - at with
     | 0 -> moved
     | _ -> (
-      let row  := rows + 4 + at;
-      let path := option (length row);
+      let row := rows + 4 + at;
+      let formatters (_, _, _, (files, _, shown)) := forms;
+      let path := load_word files (length row * 4);
       let laid := row + 4;
-      let _    := out (append path (lf 0));
+      let _    := out (append (slice path shown (length path)) (lf 0));
       let _    := match mode with
         | rewrites -> write_file path laid
         | compares -> 0;
-      settle_rows mode rows end (at + 8 + length laid) (moved + 1)
+      settle_rows forms mode rows end (at + 8 + length laid) (moved + 1)
     )
 
 // The files before the one that ended its group are done as well.
-let stopped_group : format_mode -> bytes -> u32 -> u32 :=
-  | mode results i -> (
+let stopped_group : formatters -> format_mode -> bytes -> u32 -> u32 :=
+  | forms mode results i -> (
     let at := i * result_size;
     let _  := match ending_of (load_word results at) with
-      | target_failed   -> settle_groups mode results (i + 1) i 0
+      | target_failed   -> settle_groups forms mode results (i + 1) i 0
       | target_killed _ -> 0
       | target_passed   -> 0
       | still_running   -> 0;

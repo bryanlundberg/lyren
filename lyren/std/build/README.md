@@ -129,6 +129,7 @@ declaration type registers anything by itself.
 | `workspace` | `members`, `tools`, `profiles`, `tasks` | Lists that default to `[]` |
 |  | `cache` | The [budget](../../build/README.md#budget-of-the-cache) of `.work`, such as `kib 64`, `mib 512` or `gib 2`. The default is `mib 512` |
 |  | `dialect` | The [dialect](../../build/next.md#dialects) of all sources whose package names none, `full` or `s0` |
+|  | `verbatim` | Files and directories below the root, as paths without `.` and `..`, that [`lyr fmt`](../../fmt/README.md) leaves out when it lays out the workspace |
 | `member` | `name`, `path`, `tasks` | A package's directory and the tasks that it owns |
 | `profile` | `name`, `backend` | One way to build |
 | `task` | `name`, `action`, `after` | An action and the tasks that must finish first |

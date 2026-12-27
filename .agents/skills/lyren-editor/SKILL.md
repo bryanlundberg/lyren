@@ -25,8 +25,9 @@ cmp "$work/once.lyr" "$work/twice.lyr"
   before the path goes before that. `fmt --blocks` turns the
   sequences of S0 into [blocks](../../../lyren/fmt/blocks.md) and stands in the
   same place. `fmt --write FILE...` lays files out in place, `fmt --check
-  FILE...` names those that would change. Never redirect onto the input. For
-  broken trees check preservation and unaffected siblings.
+  FILE...` names those that would change. Without a FILE they take the whole
+  workspace but for the fixtures in `verbatim` of its root. Never redirect onto
+  the input. For broken trees check preservation and unaffected siblings.
 - LSP Content-Length counts UTF-8 bytes. Positions use zero-based UTF-16
   code units. Test ASCII, a supplementary scalar, a combining mark and CRLF.
   Apply edits in notification order. A stale version or invalid range must

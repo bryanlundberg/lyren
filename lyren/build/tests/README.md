@@ -124,6 +124,12 @@ suite depend on `dialect := full` libraries lowered through `next_module`, check
 execution, standalone `.b0lib` output, cache reuse and invalidation on source and
 `next_module` changes, border checks, visibility and `N30`/`N38` refusal diagnostics.
 
+[layouts.lyr](layouts.lyr) runs `lyr fmt --check` and `--write` without a file. It makes
+a workspace with a package in S0, a directory and a file in `verbatim`, a file that Git
+ignores, one that it does not know yet and a link that leads outside. It checks which
+files are named and changed from the root and from below it, that a changed file is
+looked at again, and that another dialect or another `verbatim` starts anew.
+
 [join.lyr](join.lyr) joins [one file](join/comments.in) with
 [join.sh](../../../.x/join.sh). Each line that holds only a comment must come out
 empty, so that the others keep their numbers. A multiline string must keep its

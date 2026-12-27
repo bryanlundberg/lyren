@@ -47,6 +47,15 @@ $ lyr fmt --write sample.lyr other.lyr
 sample.lyr
 ```
 
+Without a file both take the whole workspace: each `.lyr` and `.md` file that Git
+tracks or would add, from the root down. What the [root](../std/build/README.md) names
+in `verbatim` keeps its bytes, for a fixture whose layout is a part of the test. Paths
+start at the root, also where the command runs in a directory below it. A workspace
+outside of a checkout, or one that its checkout ignores, has no list, so there they take
+every file in its folders but for `.work`. `.work/fmt.key` keeps the Git objects of the
+files that passed, so the next run lays out only what has changed since. Another formatter, another configuration and another list
+start anew. This repository checks itself so with its `layout` task.
+
 Several files are laid out at the same time, one group of eight for each
 processor, but the paths come in the order of the arguments. `--write` changes
 the files after the last of them is laid out. The first file that cannot be read
@@ -339,7 +348,7 @@ exits with status 1:
 
 ```text
 $ lyr fmt deep.lyr
-lyr: Depth limit at byte 16
+lyr: deep.lyr: Depth limit at byte 16
 ```
 
 The parser limit is `source`, `token`, `node`, `depth`, `repair`, `step`
