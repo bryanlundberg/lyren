@@ -55,15 +55,22 @@ name the rule that each rejection breaks.
 
 The rows of the former views.jsonl, one public oracle per scenario under
 the [view contract](../../lyren/.x/spec/10-elaboration.md#borrowed-views),
-are now INF.VIEW.001 to 022 in the [view shards](../../lyren/.x/tests/inference/views/),
-with their former IDs as `legacy` and their sources byte for byte. Each
-is an expression checked in the `environment` that its case names, the
-row's context, which the shard comments define. Each accepted row's core
-adjustment is the case's `observation`, and each rejection names a rule,
-a place and, as its message, the row's failed obligation. A missing
-checker feature, broken setup or parser failure is unsupported. All are
-pending, and all are required for publication, beyond the internal
-built-in milestone of [builtins.lyr](../../lyren/.x/tests/inference/views/builtins.lyr).
+are now INF.VIEW.001 to 022 in the [view shards](../../lyren/.x/tests/inference/views/).
+Each keeps its former ID as `legacy`.
+
+The [built-ins](../../lyren/.x/tests/inference/views/builtins.lyr) are seven
+whole programs. In 003 an exclusive array loan lends the array for reading.
+The next write through the parent changes the first element to 9 in both
+the evaluator and the native program. In 005 the checker refuses to lend
+a shared array exclusively at `shared` in `edit shared`.
+
+The other five built-ins still need an implicit array-to-slice view.
+As a control, `read buf[0..8]` checks where `read buf` is unsupported.
+Keep the range out of the case so the checker has to supply the view.
+In 006 a refusal at the first argument leaves the overlap untested.
+The remaining fifteen cases still name an `environment` for a user projection
+or its evidence. All 22 are required for publication. See
+[#3294](https://github.com/ubugeeei-prod/lyren/issues/3294).
 
 ## Higher-rank parameters
 
