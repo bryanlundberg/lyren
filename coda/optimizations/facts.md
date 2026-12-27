@@ -78,8 +78,11 @@ unsupported today, because it reads no storage under a pure signature.
 | If wrong | A stale value is read, or a store is lost. |
 | Prior work | [Stacked Borrows][stacked], which gives such optimizations a dynamic meaning for Rust |
 
-```lyren
-let slot := (value : u32, limit : u32,)
+```lyren full
+let slot := (
+  value : u32,
+  limit : u32,
+)
 
 let publish :=
   | (from : ref slot) (into : mut (cell u32)) : bool / state -> (
@@ -309,14 +312,12 @@ equation without a proof changes nothing.
 | If wrong | A wrong result, only for some inputs. |
 | Prior work | [egg][egg] for the search among equal forms |
 
-```lyren
+```lyren full
 let associative :=
-  | (f : u32 -> u32 -> u32) : type 0 ->
-    ∀ (a b c : u32) -> f (f a b) c = f a (f b c)
+  | (f : u32 -> u32 -> u32) : type 0 -> ∀ (a b c : u32) -> f (f a b) c = f a (f b c)
 
 let fold_right :=
-  | (f : u32 -> u32 -> u32) (h @ 0 : associative f) (a b c : u32) : u32 ->
-    f a (f b c)
+  | (f : u32 -> u32 -> u32) (h @ 0 : associative f) (a b c : u32) : u32 -> f a (f b c)
 ```
 
 Whoever calls `fold_right` hands over a proof, and it costs nothing at run

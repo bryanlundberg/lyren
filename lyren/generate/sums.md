@@ -46,12 +46,18 @@ array, a vector, or a tuple, a record, an option or a result with [owners](holde
 
 ## Type parameters
 
-```lyren
+```lyren full
 let either :=
-  | a b -> (| left a | right b)
+  | a b -> (
+    | left  a
+    | right b
+  )
 
-let assoc  :=
-  | k v -> (| empty | entry ((k, v), assoc k v))
+let assoc :=
+  | k v -> (
+    | empty
+    | entry ((k, v), assoc k v)
+  )
 ```
 
 - A sum may have several type parameters. Each may stand for a number, a bool, a

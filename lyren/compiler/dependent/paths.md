@@ -250,14 +250,21 @@ let join :=
 equivalence is a map f with an inverse g and three proofs. They say that each y comes
 from one x alone, which is g y.
 
-```lyren
+```lyren full
 let itself :=
   | (a : type 0) : a = a -> (
-    ua (| (x : a) -> x) (| (x : a) -> x) (| (y : a) -> refl)
-      (| (y x : a) (q : y = x) -> q)
-      (| (y x : a) (q : y = x) -> elim (
-        | (z : a) (r : y = z) -> path {| i -> y = r i} refl r
-      ) refl q)
+    ua (
+      | (x : a) -> x
+    ) (
+      | (x : a) -> x
+    ) (
+      | (y : a) -> refl
+    ) (
+      | (y x : a) (q : y = x) -> q
+    ) (
+      | (y x : a) (q : y = x) ->
+        elim (| (z : a) (r : y = z) -> path {| i -> y = r i} refl r) refl q
+    )
   )
 
 let start :=

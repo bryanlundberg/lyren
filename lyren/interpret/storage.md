@@ -9,13 +9,17 @@ RUN.STORE cases of [boxes](../.x/tests/evaluation/units/storage.lyr) and
 [scopes](../.x/tests/evaluation/units/arenas.lyr) and the `box_` cases of
 the [execution suite](../../tests/compiler/execution/) observe them.
 
-```lyren
+```lyren full
 let first  := new u32
 
 let second := new u32
 
 let main :=
-  | () -> (let a := box (first 1); let b := box (second 2); 3)
+  | () -> (
+    let a := box (first  1);
+    let b := box (second 2);
+    3
+  )
 ```
 
 ```text

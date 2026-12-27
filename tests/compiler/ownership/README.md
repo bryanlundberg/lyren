@@ -15,13 +15,14 @@ seeds are always the same, so the next run draws it again.
 
 ## What a program looks like
 
-```lyren
+```lyren full
 let work :=
   | (h0 : one) (h1 : mut two) (h2 : ref three) : u32 -> (
     let h0 := mut h0;
     let h3 := view h1;
     let h4 := future (size h3);
-    let h5 := | () -> h4.await + size h2;
+    let h5 :=
+      | () -> h4.await + size h2;
     let h6 := mut h0;
     3
   )

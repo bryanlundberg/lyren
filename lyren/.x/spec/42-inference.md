@@ -128,9 +128,7 @@ let inferred := probe (some (u8 7))
 
 let written  := probe {f := option} (some (u8 7))
 
-let fixed    := probe {f := (
-  | _ -> option u8
-)} (some (u8 7))
+let fixed    := probe {f := (| _ -> option u8)} (some (u8 7))
 ```
 
 Both `option` and the constant function send `u8` to `option u8`.

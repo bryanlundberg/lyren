@@ -408,7 +408,7 @@ the scopes, and EFF.FAIL.264 and 265 take tuples.
 `err x` as `fail x` does, at the offset of `e`. EFF.FAIL.141 to 145 trace
 both.
 
-```lyren
+```lyren full
 let handle := new u32
 
 let reason := new u32
@@ -417,7 +417,13 @@ let risky :=
   | (h : handle) : u32 -> fail (reason 7)
 
 let keep :=
-  | (h : handle) : u32 -> (with attempt (risky (handle 2); log "after"); 3)
+  | (h : handle) : u32 -> (
+    with attempt (
+      risky (handle 2);
+      log "after"
+    );
+    3
+  )
 
 let main :=
   | () -> keep (handle 1)

@@ -46,7 +46,7 @@ let witness :=
 A pair type with labels is a structure: its data come first, and the laws about them are
 components like any other.
 
-```lyren
+```lyren full
 let monoid : type 1 := (
   carrier : type 0,
   op      : carrier -> carrier -> carrier,
@@ -57,10 +57,13 @@ let monoid : type 1 := (
 
 let sums : monoid := (
   carrier := nat,
-  op      := | x y -> x + y,
-  one     := 0,
-  left    := | x -> refl,
-  right   := | x -> refl,
+  op      :=
+    | x y -> x + y,
+  one  := 0,
+  left :=
+    | x -> refl,
+  right :=
+    | x -> refl,
 )
 
 let square :=

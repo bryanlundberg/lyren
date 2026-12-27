@@ -124,11 +124,18 @@ unsupported `region`, also in some correct programs:
   as in this program. The scope may run it after the body. So may a task that is
   forked in an `attempt` inside the scope, since a failure may drop it.
 
-```lyren
+```lyren full
 let main :=
   | () -> with scope (
     let p := arena 1;
-    let _ := fork (future (with (alloc p) (let b := box 1; 3)));
+    let _ := fork (
+      future (
+        with (alloc p) (
+          let b := box 1;
+          3
+        )
+      )
+    );
     3
   )
 ```

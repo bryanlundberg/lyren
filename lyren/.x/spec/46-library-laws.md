@@ -75,7 +75,7 @@ widening or conversion through an unrelated type is permitted.
 let env.std.iter.(exact, fold)
 
 let parity : exact u8 3 -> u8 :=
-  | xs -> xs |> fold 0 (_^_)
+  | xs -> xs |> fold 0 (_ ^ _)
 ```
 
 The iterator fixes the next element to u8. The expected accumulator

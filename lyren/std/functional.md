@@ -70,13 +70,13 @@ has one unit at most. A left unit `e` and a right unit `i` are the same.
 
 **Checked**
 
-```lyren
+```lyren full
 let units_agree :=
   | {u : level} {a : type u} {f : a -> a -> a} {e : a} (left : left_unit f e) {i : a}
     (right : right_unit f i) : e = i ->
-    start e
-      |> to (f e i) (symm (right e))
-      |> to i (left i)
+      start e
+        |> to (f e i) (symm (right e))
+        |> to i (left i)
 ```
 
 `start` and `to` are two ordinary functions over `refl` and `trans`. The
@@ -369,7 +369,7 @@ shrunk value still satisfies whatever the generator guarantees.
 
 **Target**
 
-```lyren
+```lyren full
 let outcome :=
   | (claim : a -> prop) -> (
     | held   nat
@@ -379,9 +379,7 @@ let outcome :=
 let reversed_twice :=
   | (xs : list u8) -> reverse (reverse xs) = xs
 
-let tested := check 100 (lists any_byte) (
-  | xs -> decide (reversed_twice xs)
-)
+let tested := check 100 (lists any_byte) (| xs -> decide (reversed_twice xs))
 
 let proven : ∀ (xs : list u8) -> reversed_twice xs := reverse_reverse
 ```

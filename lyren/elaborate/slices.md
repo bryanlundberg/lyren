@@ -63,10 +63,9 @@ replay](../../tests/compiler/judgments/adjacent.md) has what is not.
 `slice.at i xs` lends the element at `i : fin n` of a `slice t n`, so nothing is left to
 prove or to fail:
 
-```lyren
+```lyren full
 let fourth : slice u32 -> u32 -> u32 :=
-  | xs i when i ≤ slice.len xs ∧ 4 ≤ slice.len xs - i ->
-    slice.at 3 xs[i..i + 4] + 0
+  | xs i when i ≤ slice.len xs ∧ 4 ≤ slice.len xs - i -> slice.at 3 xs[i..i + 4] + 0
   | _ _ -> 0
 ```
 

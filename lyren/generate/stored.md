@@ -4,15 +4,22 @@ How the [generator](README.md) keeps a function in a sum, a record, a tuple, an 
 a result or an array, and how it calls one from there. [Function
 values](lowering.md) that a function only takes or gives need none of this.
 
-```lyren
-let pass := (name : string, run : u32 -> u32)
+```lyren full
+let pass := (
+  name : string,
+  run  : u32 -> u32
+)
 
 let main :=
   | () -> (
     let k      := 3;
     let passes := [
       pass (name := "inc", run := inc),
-      pass (name := "mul", run := | (n : u32) -> n * k)
+      pass (
+        name := "mul",
+        run  :=
+          | (n : u32) -> n * k
+      )
     ];
     passes[1].run (passes[0].run 4)
   )
@@ -121,10 +128,14 @@ or more of the 57 words of names that limit 6 gives a function, and putting a fu
 there as many again, so a local literal of a table is short. A [constant
 table](arrays.md#constant-tables) that the unit declares takes no names:
 
-```lyren
+```lyren full
 let passes : array pass 2 := [
-  pass (name := "inc",    run := inc),
-  pass (name := "square", run := | (n : u32) -> n * n)
+  pass (name := "inc", run := inc),
+  pass (
+    name := "square",
+    run  :=
+      | (n : u32) -> n * n
+  )
 ]
 ```
 

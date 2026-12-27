@@ -292,10 +292,13 @@ An input of type `mut t` and each name that a pattern gives a part of it stand f
 place, as [chapter 08](../.x/spec/08-recursion.md#stable-projections) asks. A place has a
 size as any other value until something may write there:
 
-```lyren
+```lyren full
 let double : mut list -> u32 / state :=
   | nil -> 0
-  | cons ((x : mut u32), (rest : mut list)) -> (x := x * 2; 1 + double rest)
+  | cons ((x : mut u32), (rest : mut list)) -> (
+    x := x * 2;
+    1 + double rest
+  )
 ```
 
 - **What a write reaches.** The place, all above it and all below it. The names of one

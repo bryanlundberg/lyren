@@ -115,11 +115,13 @@ step for each, the settling filter ran out of fuel there without a verdict.
 By [chapter 26](../.x/spec/26-destruction.md#patterns-through-a-loan) a match on a loan
 looks at the value through it and moves nothing out.
 
-```lyren
+```lyren full
 let append : mut list -> u32 -> () / state, alloc, fail oom, diverge :=
   | xs n -> match xs with
     | cons (_, (rest : mut list)) -> append rest n
-    | nil -> (xs := cons (n, nil);)
+    | nil -> (
+      xs := cons (n, nil);
+    )
 ```
 
 - A name binds a part that copies by value and any other as a `ref`. Behind a `mut` the

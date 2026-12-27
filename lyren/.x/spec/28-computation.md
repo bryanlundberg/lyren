@@ -369,7 +369,7 @@ let ticking : u32 -> (() -> a / (clock, e)) -> a / e :=
 
 let main : () -> (u32, u32) :=
   | () -> with (ticking 5) (
-    let (first, _)  := take_time ();
+    let (first, _) := take_time ();
     let (second, _) := take_time ();
     (first, second)
   )

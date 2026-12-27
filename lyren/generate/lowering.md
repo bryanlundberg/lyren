@@ -571,9 +571,13 @@ value. Status 1 means it failed and already dropped what it held.
   declared provider lives as long as the program, so `swap` below may store
   a leaf of `r` in any cell:
 
-  ```lyren
+  ```lyren full
   let swap : ref {q} (cell t) -> u32 / state q :=
-    | c -> (let _ := with (alloc r); cell.set c (leaf 2); 5)
+    | c -> (
+      let _ := with (alloc r);
+      cell.set c (leaf 2);
+      5
+    )
   ```
 
 - **Pointers and writes.** `with unsafe (e)` is `e`. A write to a place ends every

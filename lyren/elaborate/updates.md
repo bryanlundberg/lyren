@@ -92,12 +92,13 @@ without a copy. The places may stand in nested products, as in `(x, (p.y, z)) :=
 
 ## Functions in a place
 
-```lyren
+```lyren full
 let main :=
   | () -> (
     let f : u32 -> u32 := mut (| n -> n + 1);
     let a := f 1;
-    f := | n -> n * 10 + a;
+    f :=
+      | n -> n * 10 + a;
     (a, f 4)
   )
 ```
@@ -135,11 +136,14 @@ loan which ends first is an ownership error there, see
 the value has an exclusive loan of `x`, or of the field or the element that it writes,
 from where it is made to its last use.
 
-```lyren
+```lyren full
 let main :=
   | () -> (
     let x : u32 := mut 1;
-    let add := | (n : u32) -> (x := x + n;);
+    let add :=
+      | (n : u32) -> (
+        x := x + n;
+      );
     add 2;
     add 7;
     x

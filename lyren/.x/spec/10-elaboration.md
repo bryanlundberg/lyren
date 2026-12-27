@@ -419,8 +419,7 @@ returns exactly the requested number of bytes on success.
 
 ```lyren
 let packet :=
-  | (read : unit -> nat / io)
-    (take : (k : nat) -> array u8 k / io)
+  | (read : unit -> nat / io) (take : (k : nat) -> array u8 k / io)
     : (size : nat, array u8 size) / io -> (
       let n := read ();
       let data : array u8 n := take n;
@@ -527,8 +526,7 @@ value nor a requirement that the argument be known at compile time.
 
 ```lyren
 let at :=
-  | {n @ 0 : nat} (xs : ref (array u8 n)) (i : nat) {h @ 0 : i < n} : u8 ->
-    xs[i]
+  | {n @ 0 : nat} (xs : ref (array u8 n)) (i : nat) {h @ 0 : i < n} : u8 -> xs[i]
 
 let invalid :=
   | (n @ 0 : nat) : nat -> n

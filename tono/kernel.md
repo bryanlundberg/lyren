@@ -74,8 +74,10 @@ and `right`:
 
 So the six nodes for [`a <= a * a`](bounds.md#rule-13) become this proof:
 
-```lyren
-elim (| (e : or (a ≤ 0) (1 ≤ a)) -> a ≤ a * a) (
+```lyren full
+elim (
+  | (e : or (a ≤ 0) (1 ≤ a)) -> a ≤ a * a
+) (
   | c5 -> other a (a * a) (| n2 -> 1 * n2 + 1 * c5)
 ) (
   | c5 -> other a (a * a) (| n4 -> 1 * n4 + 1 * c5 * c5 + 1 * c5)
@@ -102,14 +104,24 @@ A goal with laws or constructors is stated for every type that has them.
 The constructors of a carrier come with its induction principle, one more
 binder with a case for each of them. For `0 + n = n` the statement is
 
-```lyren
-∀ (c0 : type 0) (v0 : c0) (v1 : c0 -> c0) (v2 : c0 -> c0 -> c0) (v3 : c0)
-  (i16 :
-    ∀ (x : c0) (p : c0 -> type 0) (m0 : p v0)
-      (m1 : ∀ (a0 : c0) (r0 : p a0) -> p (v1 a0)) -> p x)
-  (h1 : ∀ (v6 : c0) -> v2 v6 v0 = v6)
-  (h2 : ∀ (v6 v7 : c0) -> v2 v6 (v1 v7) = v1 (v2 v6 v7)) ->
-  v2 v0 v3 = v3
+```lyren full
+∀ (
+  c0 : type 0
+) (
+  v0 : c0
+) (
+  v1 : c0 -> c0
+) (
+  v2 : c0 -> c0 -> c0
+) (
+  v3 : c0
+) (
+  i16 : ∀ (
+    x : c0
+  ) (p : c0 -> type 0) (m0 : p v0) (m1 : ∀ (a0 : c0) (r0 : p a0) -> p (v1 a0)) -> p x
+) (
+  h1 : ∀ (v6 : c0) -> v2 v6 v0 = v6
+) (h2 : ∀ (v6 v7 : c0) -> v2 v6 (v1 v7) = v1 (v2 v6 v7)) -> v2 v0 v3 = v3
 ```
 
 Rule 8 applies a law to its elements. Rule 9 names the claim about an input
@@ -119,26 +131,26 @@ principle is no axiom. The host supplies it with `elim` when it uses the
 proof for its own type, so it cannot use a proof that leaves out one of its
 constructors:
 
-```lyren
+```lyren full
 let num : type 0 := (
   | zero
   | succ num
 )
 
 let plus :=
-  | (m n : num) : num ->
-    elim (| (x : num) -> num) m (| (x r : num) -> succ r) n
+  | (m n : num) : num -> elim (| (x : num) -> num) m (| (x r : num) -> succ r) n
 
 let by_cases :=
   | (x : num) (p : num -> type 0) (m0 : p zero)
-    (m1 : ∀ (a0 : num) (r0 : p a0) -> p (succ a0)) : p x ->
-    elim p m0 m1 x
+    (m1 : ∀ (a0 : num) (r0 : p a0) -> p (succ a0)) : p x -> elim p m0 m1 x
 
 let zero_plus :=
   | (n : num) : plus zero n = n ->
-    goal_proof num zero (| (x : num) -> succ x) plus n by_cases
-      (| (m : num) : plus m zero = m -> refl)
-      (| (m k : num) : plus m (succ k) = succ (plus m k) -> refl)
+    goal_proof num zero (
+      | (x : num) -> succ x
+    ) plus n by_cases (
+      | (m : num) : plus m zero = m -> refl
+    ) (| (m k : num) : plus m (succ k) = succ (plus m k) -> refl)
 ```
 
 The statement binds a variable only when the constructors, the goal or a

@@ -21,15 +21,16 @@ An update to region r has effect `state r`. Hide it at a function boundary only 
 
 ```lyren
 let combine :=
-  | (read : unit -> result u8 u16 / io)
-    (parse : u8 -> result u8 u32) -> (
-      let bytes := read ()?;
-      parse bytes?
-    )
+  | (read : unit -> result u8 u16 / io) (parse : u8 -> result u8 u32) -> (
+    let bytes := read ()?;
+    parse bytes?
+  )
 
 let check :=
-  | (x : result u8 u16) (y : result u8 u32) ->
-    with attempt (let _ := x?; y?)
+  | (x : result u8 u16) (y : result u8 u32) -> with attempt (
+    let _ := x?;
+    y?
+  )
 ```
 
 Calling combine with both arguments returns a byte and can request

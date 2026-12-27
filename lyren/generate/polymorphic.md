@@ -38,12 +38,14 @@ let main :=
 A [local function](../elaborate/declarations.md#local-functions) with letters of its own
 stays open in the same way, and each use finds its instance:
 
-```lyren
+```lyren full
 let main : () -> (u32, bool) :=
   | () -> (
     let base := 5;
-    let count : a -> u32 := | _ -> base;
-    let same  : a -> a   := | x -> x;
+    let count : a -> u32 :=
+      | _ -> base;
+    let same : a -> a :=
+      | x -> x;
     (count "x" + same 3, same true)
   )
 ```

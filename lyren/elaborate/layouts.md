@@ -48,8 +48,12 @@ silently.
 `mem` needs no import, as `ptr` needs none, and a declaration of that name
 hides it.
 
-```lyren
-let header      := (magic : u32, version : u16, flags : u8,)
+```lyren full
+let header := (
+  magic   : u32,
+  version : u16,
+  flags   : u8,
+)
 
 let wire_header := layout packed header
 

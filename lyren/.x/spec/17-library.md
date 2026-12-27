@@ -53,7 +53,10 @@ An alias preserves the original identity and access requirements. Re-exporting a
 Use [one traversal protocol](43-operations.md#one-traversal-protocol) across containers and generated sequences. Resolve `from` through an explicit operations argument, a unique applicable local dictionary or the defining origin. Diagnose ambiguity. Keep alternative orderings explicit. Users need only supply the primitive operations and evidence required by the derived functions.
 
 ```lyren
-let span := (lo : nat, hi : nat)
+let span := (
+  lo : nat,
+  hi : nat
+)
 
 let advance_span : span -> step span nat :=
   | s when s.lo < s.hi -> emit (s.lo, span (lo := s.lo + 1, hi := s.hi))

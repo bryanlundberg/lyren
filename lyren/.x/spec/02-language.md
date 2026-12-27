@@ -443,8 +443,7 @@ They introduce no reserved words. Recognize their resolved origins in
 a declaration header. Do not run user code to discover grammar.
 
 ```lyren
-let {pub} middle :=
-  precedence (above := sum, below := product, associativity := left)
+let {pub} middle := precedence (above := sum, below := product, associativity := left)
 
 let {pub} (_⊗_) := operator middle tensor_product
 ```
@@ -507,7 +506,7 @@ supplies two successive inputs in source order. The parenthesized
 operator names the same binding with both inputs still open.
 
 ```lyren
-let subtract : u8 -> u8 -> u8 := (_-_)
+let subtract : u8 -> u8 -> u8 := (_ - _)
 
 let from_ten := subtract 10
 

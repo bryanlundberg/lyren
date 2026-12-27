@@ -99,8 +99,11 @@ call. Each word has a record in the table of the cells, and what reads the place
 loan. The same holds for an [option or a result](holders.md#places). A box or a sum in a
 slot has one record, and only where the scope writes it by `b := e;`.
 
-```lyren
-let pair := (left : box u32, right : box u32)
+```lyren full
+let pair := (
+  left  : box u32,
+  right : box u32
+)
 
 let main :=
   | () -> (

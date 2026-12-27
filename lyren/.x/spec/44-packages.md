@@ -164,12 +164,9 @@ and its source unit together. Here the feature belongs to the member.
 ```lyren
 let env.workspace.catalog
 
-let tracing := feature (
-  deps    := (trace := catalog.trace,),
-  sources := ["trace.lyr"],
-)
+let tracing := feature (deps := (trace := catalog.trace,), sources := ["trace.lyr"],)
 
-let app := lib (
+let app     := lib (
   source   := "app.lyr",
   deps     := (json := catalog.json,),
   features := (tracing := tracing,),
@@ -235,12 +232,9 @@ The range includes 3.2.0 and excludes 4.0.0.
 ```lyren
 let env.std.build.(lib, supplied, github, range)
 
-let ui := supplied (github "acme/ui" (range "3.2.0" "4.0.0"))
+let ui        := supplied (github "acme/ui" (range "3.2.0" "4.0.0"))
 
-let inspector := lib (
-  source := "inspector.lyr",
-  deps   := (ui := ui,),
-)
+let inspector := lib (source := "inspector.lyr", deps := (ui := ui,),)
 ```
 
 In the application configuration, bind the provider once and pass the

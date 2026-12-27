@@ -206,7 +206,7 @@ tag codes that `slot_place` takes need no lookup. A name of S0 has only
 lowercase letters, digits and underscores. So a function with another name, as
 `readFile` or `α`, is `lrx_` and the offset of that name.
 
-```lyren
+```lyren full
 let lr_sample :=
   | (m : bytes) : (u32, u32) -> (
     // leaf
@@ -230,9 +230,7 @@ let lr_sample :=
                 let _ := slot_drop m v2;
                 (1, 0)
               )
-              | _ -> (
-                (0, v6)
-              )
+              | _ -> ((0, v6))
           )
       )
   )
@@ -311,16 +309,12 @@ The evaluator's [panic-free fallback](../.x/tests/execution/interpret/panic_free
 matches an option of a word, and its `payload none` reports `value 0`
 natively too. An option is a value, never a slot:
 
-```lyren
+```lyren full
 let lr_payload :=
   | (m : bytes) (v1 v2 : u32) : (u32, u32) -> (
     match v1 with
-      | 2 -> (
-        (0, v2)
-      )
-      | _ -> (
-        (0, 0)
-      )
+      | 2 -> ((0, v2))
+      | _ -> ((0, 0))
   )
 ```
 

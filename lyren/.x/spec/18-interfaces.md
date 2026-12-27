@@ -204,7 +204,8 @@ argument introduce evidence at a definition. No new keyword is needed.
 ```lyren
 let {pub} ticket := new u32
 
-let {pub} score := | t -> (run : t -> u32,)
+let {pub} score :=
+  | t -> (run : t -> u32,)
 
 let {pub} read : {d : score t} -> t -> u32 :=
   | x -> d.run x
@@ -215,6 +216,7 @@ let {pub} {points : score ticket} :=
 let bonus : score ticket := (run := (| _ -> u32 9),)
 
 let a := read (ticket 2)
+
 let b := read {d := bonus} (ticket 2)
 ```
 

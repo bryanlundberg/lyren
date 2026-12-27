@@ -21,14 +21,14 @@ let once : slice u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
   | _ _ _ _ -> 0
 
 let rounds : slice u32 -> u32 -> u32 -> u32 / diverge :=
-  | _ 0 acc -> acc
+  | _ 0 acc  -> acc
   | xs n acc -> rounds xs (n - 1)
     (once xs (1020 + 4 * (n & 1)) (1024 - 4 * ((n + 1) & 1)) acc)
 
 let main :=
   | () ->
     let xs := mut (stack.array u32 1024)
-    let _ := fill (mut xs[0..1024]) 0
+    let _  := fill (mut xs[0..1024]) 0
     rounds xs[0..1024] 1000000 1
 ```
 

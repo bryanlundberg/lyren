@@ -24,20 +24,18 @@ Moving file out would leave the destructor unable to close it.
 
 ## Declaring a destructor
 
-A module-level `let drop : file -> () / log := | f -> ...` with one
-owned nominal input defines cleanup for that head in its defining module.
-Resolve by head identity, once per type, independently of import order.
-Reject duplicates, foreign heads, copying types, bare type variables,
-borrowed receivers, additional inputs and non-unit results. A generic
-head must cover all its instances uniformly. Local names do not register
-cleanup. A custom destructor cannot make an otherwise copying type move.
+A module-level `let drop : file -> () / log := | f -> ...` with one owned nominal
+input defines cleanup for that head in its defining module. Resolve by head identity,
+once per type, independently of import order. Reject duplicates, foreign heads,
+copying types, bare type variables, borrowed receivers, additional inputs and non-unit
+results. A generic head must cover all its instances uniformly. Local names do not
+register cleanup. A custom destructor cannot make an otherwise copying type move.
 
-Check the body under the ordinary cleanup restrictions, including all
-transitive calls. No escaping failure, divergence or suspension. Charge
-allowed effects on every exit that runs cleanup. Consume the cleanup
-duty before entering the body, then destroy remaining live fields once.
-Do not recursively schedule the same receiver's destructor. A backend
-without this support must stop at the declaration.
+Check the body under the ordinary cleanup restrictions, including all transitive
+calls. No escaping failure, divergence or suspension. Charge allowed effects on every
+exit that runs cleanup. Consume the cleanup duty before entering the body, then
+destroy remaining live fields once. Do not recursively schedule the same receiver's
+destructor. A backend without this support must stop at the declaration.
 
 ## The checked interface
 
@@ -74,21 +72,21 @@ or new keyword is required. Use the [interface contract](18-interfaces.md) for p
 
 ## Field projection functions
 
-Check [a named path](02-language.md#projections-and-pipelines) and its
-fresh clause by the same place judgment. For example, given a noncopyable
-name and a copyable flag,
+Check [a named path](02-language.md#projections-and-pipelines) and its fresh clause by
+the same place judgment. For example, given a noncopyable name and a copyable flag,
 
 ```lyren
-let person := (name : box u8, active : bool)
+let person := (
+  name   : box u8,
+  active : bool
+)
 
-let take : person -> box u8 :=
-  .name
+let take : person -> box u8 := .name
 
 let view : ref person -> ref (box u8) :=
   | p -> p.name
 
-let edit : mut person -> mut (box u8) :=
-  .name
+let edit : mut person -> mut (box u8) := .name
 ```
 
 1. Determine the input from the application or signature. Walk the path
@@ -129,17 +127,16 @@ The caller cannot use p again. This holds even for `p |> take`. Passing
 p to view borrows it instead. A successful return retains the loan,
 while a failure without a surviving reference releases it after cleanup.
 
-In `users |> from |> filter .active |> map .name`, the
-[iterator contracts](19-services.md) supply the callback domains.
-For owned people the predicate reads the flag under a shared loan.
-End that loan before dropping a rejected person or transferring an
-accepted one to map. A shared traversal yields borrowed people instead.
-The predicate can read through the shared references and map can return
-a shared view of each name within its source lifetime. A loan valid only
-for one step cannot be collected past that step. Never clone a name,
-extend a loan or change traversal mode to satisfy a sink. Fusion preserves
-pull order, early stop, remaining drops and all observable effects.
-The projection itself requires no heap storage or dynamic dispatch.
+In `users |> from |> filter .active |> map .name`, the [iterator
+contracts](19-services.md) supply the callback domains. For owned people the predicate
+reads the flag under a shared loan. End that loan before dropping a rejected person or
+transferring an accepted one to map. A shared traversal yields borrowed people
+instead. The predicate can read through the shared references and map can return a
+shared view of each name within its source lifetime. A loan valid only for one step
+cannot be collected past that step. Never clone a name, extend a loan or change
+traversal mode to satisfy a sink. Fusion preserves pull order, early stop, remaining
+drops and all observable effects. The projection itself requires no heap storage or
+dynamic dispatch.
 
 See [equivalent clauses](../tests/ownership/projections/receivers.lyr),
 [place and call boundaries](../tests/ownership/projections/places.lyr),
@@ -209,26 +206,24 @@ The [cases](../tests/inference/operators/loans.lyr) use each of these.
 
 ## Initially empty places
 
-`let slot : u32 := mut mem.uninit` reserves a typed local with all
-initialization bits clear. Require an independently known layout.
-This is the sole initializer context for mem.uninit. It provides no
-value to return, pass, capture or store. No unsafe effect is needed.
-Use the regular moved-out state for every projection. A first write
-initializes without dropping old bytes. A replacement observes ordinary
-drop rules. Read or lend only initialized projections. A whole-place
-access requires all required parts on every incoming path. On early
-exit clean up exactly the parts live on that path. An empty place has
-no destructor. Use slots or spare for variable-length construction.
+`let slot : u32 := mut mem.uninit` reserves a typed local with all initialization bits
+clear. Require an independently known layout. This is the sole initializer context for
+mem.uninit. It provides no value to return, pass, capture or store. No unsafe effect
+is needed. Use the regular moved-out state for every projection. A first write
+initializes without dropping old bytes. A replacement observes ordinary drop rules.
+Read or lend only initialized projections. A whole-place access requires all required
+parts on every incoming path. On early exit clean up exactly the parts live on that
+path. An empty place has no destructor. Use slots or spare for variable-length
+construction.
 
 ## Initialization and loans
 
-For each owned projection distinguish definitely live, definitely absent
-and path-dependent. Reads and moves require definite liveness. A whole
-use requires every required component. Reinitialization of an absent
-field restores its liveness only after the initializer succeeds. Check
-write permission and the resulting aggregate invariants. At a join,
-retain live facts common to all predecessors and conditional cleanup
-for the rest. A loop must hold at its back edge as well as its entry.
+For each owned projection distinguish definitely live, definitely absent and
+path-dependent. Reads and moves require definite liveness. A whole use requires every
+required component. Reinitialization of an absent field restores its liveness only
+after the initializer succeeds. Check write permission and the resulting aggregate
+invariants. At a join, retain live facts common to all predecessors and conditional
+cleanup for the rest. A loop must hold at its back edge as well as its entry.
 
 Shared loans can overlap. A reserved exclusive loan allows temporary
 shared readers only until activation. Reject overlapping moves, writes
@@ -241,13 +236,12 @@ that checks bounds at runtime. Distinct syntax alone proves nothing.
 ## Borrow checking
 
 **Full-language contract.** Keep the [existing syntax](21-resources.md#usage-and-lifetime).
-For overlapping ordinary storage, permit any number of shared loans or
-one active exclusive loan. Two independently usable exclusive loans are
-forbidden even when neither callee writes. A shared loan also excludes an
-active exclusive loan. Ownership alone never overrides a live conflict.
-Check every access through its authorizing path, including implicit calls.
-Interior mutation requires its own checked protocol. It cannot issue two
-overlapping exclusive references.
+For overlapping ordinary storage, permit any number of shared loans or one active
+exclusive loan. Two independently usable exclusive loans are forbidden even when
+neither callee writes. A shared loan also excludes an active exclusive loan. Ownership
+alone never overrides a live conflict. Check every access through its authorizing
+path, including implicit calls. Interior mutation requires its own checked protocol.
+It cannot issue two overlapping exclusive references.
 
 | Operation through an independent path | Shared loan | Exclusive reservation | Active exclusive loan |
 | --- | --- | --- | --- |
@@ -256,25 +250,23 @@ overlapping exclusive references.
 | Activate or immediately borrow exclusively | Reject | Reject another loan | Reject |
 | Write, move out, destroy or release | Reject | Reject | Reject |
 
-The table assumes overlap and otherwise valid operations. A reborrow
-derives a child from the authorizing loan. Suspend conflicting parent
-rights throughout the child use, including uses through aliases. Restore
-only still-valid rights after the child ends. Independent sibling fields
-may be borrowed exclusively together. A whole object overlaps every
-field. Unknown indices overlap unless a checked split or valid proof
-establishes disjoint ranges. Preserve dependent and representation
-invariants even for physically disjoint bytes.
+The table assumes overlap and otherwise valid operations. A reborrow derives a child
+from the authorizing loan. Suspend conflicting parent rights throughout the child use,
+including uses through aliases. Restore only still-valid rights after the child ends.
+Independent sibling fields may be borrowed exclusively together. A whole object
+overlaps every field. Unknown indices overlap unless a checked split or valid proof
+establishes disjoint ranges. Preserve dependent and representation invariants even for
+physically disjoint bytes.
 
 ### Location-sensitive loans and non-lexical regions
 
 Use the [rustc MIR pipeline](https://rustc-dev-guide.rust-lang.org/borrow-check.html)
-for moves and constraint generation. Use the location-sensitive
-[Polonius loan rules](https://rust-lang.github.io/polonius/rules/loans.html)
-as the semantic baseline for loan flow. An origin here is a set of
-possible loans at a program point, distinct from the allocation origin
-in the [pointer contract](23-provenance.md). Use Lyren's typed control-flow
-graph before optimization. No external solver or runtime loan table is
-required.
+for moves and constraint generation. Use the location-sensitive [Polonius loan
+rules](https://rust-lang.github.io/polonius/rules/loans.html) as the semantic baseline
+for loan flow. An origin here is a set of possible loans at a program point, distinct
+from the allocation origin in the [pointer contract](23-provenance.md). Use Lyren's
+typed control-flow graph before optimization. No external solver or runtime loan table
+is required.
 
 1. Lower each body to ordered operations on places. Identify storage roots,
    field, variant, dereference and index projections, loan issuance, uses,
@@ -440,19 +432,24 @@ from an edge of the control flow, never from the body of a callee.
 
 ### Evidence across mutation
 
-A proof about an [immutable observation](10-elaboration.md#runtime-indices)
-keeps its meaning for the lifetime of its context. A separate judgment
-connects a place at a program point to the value a legal load would return.
-Track that connection only while justified. A mutable place cannot occur
-as a live index in a type.
+A proof about an [immutable observation](10-elaboration.md#runtime-indices) keeps its
+meaning for the lifetime of its context. A separate judgment connects a place at a
+program point to the value a legal load would return. Track that connection only while
+justified. A mutable place cannot occur as a live index in a type.
 
 ```lyren
 let select :=
   | (xs : ref (array u8 4)) (flag : bool) -> (
     let i := mut (nat 2);
     let _ := match flag with
-      | true  -> (i := 0; ())
-      | false -> (i := 3; ());
+      | true  -> (
+        i := 0;
+        ()
+      )
+      | false -> (
+        i := 3;
+        ()
+      );
     let now : nat := i;
     xs[now]
   )
@@ -464,12 +461,11 @@ one constant by an unconstrained natural adds `fail bounds`. Reading a
 copy saved before the match still gives two.
 
 **Evidence at a point.** For a demanded predicate P, record that a load
-of place p satisfies P, together with the observations on which that
-derivation depends. This is a static judgment. It performs no load.
-For example, a bound on an index into a slice depends on the index and
-initialized extent. Writing an initialized element leaves that extent
-alone but can invalidate a predicate about the element. A static array
-extent follows from its type. A right to read still requires live,
+of place p satisfies P, together with the observations on which that derivation
+depends. This is a static judgment. It performs no load. For example, a bound on an
+index into a slice depends on the index and initialized extent. Writing an initialized
+element leaves that extent alone but can invalidate a predicate about the element. A
+static array extent follows from its type. A right to read still requires live,
 initialized storage and a compatible loan.
 
 1. Identify storage by allocation and incarnation. Track projected fields,
@@ -512,14 +508,13 @@ branch in erased code. A local hypothesis may discharge its edge but
 cannot escape in the result. Exclude an edge only by checked impossibility.
 No selection by source order, optimization or profile is permitted.
 
-Use a finite set of goals from uses, contracts and declared invariants at
-the typed graph's program points. Propagate store equations and projections
-with shared value names at joins. Check loop candidates by induction with
-an independent entry proof and preservation on every back edge, including
-retry. Start with entry-supported candidates and remove unsupported ones
-to a fixed point. Include zero iterations where possible. Never unfold a
-loop to guess a bound. Recheck final witnesses with their surviving
-premises. A cycle without a base or a timed-out search supplies no proof.
+Use a finite set of goals from uses, contracts and declared invariants at the typed
+graph's program points. Propagate store equations and projections with shared value
+names at joins. Check loop candidates by induction with an independent entry proof and
+preservation on every back edge, including retry. Start with entry-supported
+candidates and remove unsupported ones to a fixed point. Include zero iterations where
+possible. Never unfold a loop to guess a bound. Recheck final witnesses with their
+surviving premises. A cycle without a base or a timed-out search supplies no proof.
 
 **Interference.** A shared handle to mutable contents supplies no stability
 by itself. Each atomic or volatile load has its own observation. End a
@@ -531,13 +526,12 @@ Pinning controls location and sendability controls migration. Neither
 establishes content stability. A cancelled edge gets no ready postcondition.
 
 **Use.** Missing mandatory evidence is an error. For an ordinary
-[checked operation](30-execution.md), use its existing refutation and
-typed failure rules. Losing a connection alone proves no violation.
-Emit no version counters, locks, compensating rereads or equality tests.
-Eliminate a guard only for the exact evaluated operands covered by the
-witness. Keep operand effects and all independent access checks. Invalidate
-cached derivations when any contributing edge, alias, contract, cleanup
-or suspension dependency changes. Require agreement with a clean check.
+[checked operation](30-execution.md), use its existing refutation and typed failure
+rules. Losing a connection alone proves no violation. Emit no version counters, locks,
+compensating rereads or equality tests. Eliminate a guard only for the exact evaluated
+operands covered by the witness. Keep operand effects and all independent access
+checks. Invalidate cached derivations when any contributing edge, alias, contract,
+cleanup or suspension dependency changes. Require agreement with a clean check.
 
 [Conformance cases](../tests/README.md#finding-work) use MEM.FACT for
 stores, projections, joins and the inferred bounds effect.
@@ -613,52 +607,50 @@ nested projections. A shared reference alone grants no direct write.
 A live borrow of x may survive a write to y when their storage and
 invariants are disjoint. A live shared borrow of p or y blocks that write.
 
-Evaluate the replacement once before overwriting the field. If evaluation
-fails, the assignment has performed no store or implicit drop. Effects of
-the right side still stand. On replacement, drop the old live field once
-under its normal cleanup rules. An absent field has no old value to drop.
-Do not run the enclosing destructor, repeat initializers, copy sibling
-owners or invalidate loans to independent fields. To keep the old value
-use [mem.replace](21-resources.md).
+Evaluate the replacement once before overwriting the field. If evaluation fails, the
+assignment has performed no store or implicit drop. Effects of the right side still
+stand. On replacement, drop the old live field once under its normal cleanup rules. An
+absent field has no old value to drop. Do not run the enclosing destructor, repeat
+initializers, copy sibling owners or invalidate loans to independent fields. To keep
+the old value use [mem.replace](21-resources.md).
 
-Require the resulting value to satisfy its invariants. For a length n
-and a live field of type `array u8 n`, changing n alone to an incompatible
-length fails. Construct and assign a valid whole replacement when the
-fields must change together. Check the same conditions across module
-boundaries and after optimization.
+Require the resulting value to satisfy its invariants. For a length n and a live field
+of type `array u8 n`, changing n alone to an incompatible length fails. Construct and
+assign a valid whole replacement when the fields must change together. Check the same
+conditions across module boundaries and after optimization.
 
 [Target observations](../tests/defaults/products.jsonl) distinguish these
 writes from constructing a new product.
 
 ## Exit paths
 
-Construction failure follows [partial initialization](25-placement.md).
-Before publication there is no complete-object destructor. Once published,
-retain its cleanup obligation through partial moves, even if it requires
-no fields. A whole move transfers that obligation. Explicit whole-value
-drop requires a whole value. Automatic residual cleanup uses a restricted
-receiver with only the checked projections. Never fabricate a full
-reference, inspect a hole or pass incomplete storage across a whole-value ABI.
+Construction failure follows [partial initialization](25-placement.md). Before
+publication there is no complete-object destructor. Once published, retain its
+cleanup obligation through partial moves, even if it requires no fields. A whole
+move transfers that obligation. Explicit whole-value drop requires a whole value.
+Automatic residual cleanup uses a restricted receiver with only the checked
+projections. Never fabricate a full reference, inspect a hole or pass incomplete
+storage across a whole-value ABI.
 
-On normal exit, failure, early escape, cancellation or supported unwinding,
-run applicable cleanups once in reverse acquisition order. At an owner's
-cleanup run its custom destructor first, then remaining live fields in
-reverse declaration order, recursively. A field consumed during custom
-destruction is no longer live. A moved field belongs to its new owner.
-Reinitializing a field never registers a second whole-object destructor.
-An unhandled linear duty rejects the program. Ordinary destruction cannot
-fail or suspend. Explicit resource scopes handle those cases separately.
+On normal exit, failure, early escape, cancellation or supported unwinding, run
+applicable cleanups once in reverse acquisition order. At an owner's cleanup run its
+custom destructor first, then remaining live fields in reverse declaration order,
+recursively. A field consumed during custom destruction is no longer live. A moved
+field belongs to its new owner. Reinitializing a field never registers a second
+whole-object destructor. An unhandled linear duty rejects the program. Ordinary
+destruction cannot fail or suspend. Explicit resource scopes handle those cases
+separately.
 
-Remove statically known drop tests. For a path-dependent cleanup, specialize
-control flow or retain only the necessary state. No fixed runtime mask
-belongs to the value layout. Check externally observable order at every
-optimization level. Never promise free conditional cleanup.
+Remove statically known drop tests. For a path-dependent cleanup, specialize control
+flow or retain only the necessary state. No fixed runtime mask belongs to the value
+layout. Check externally observable order at every optimization level. Never promise
+free conditional cleanup.
 
 [Scenarios](../tests/destruction.jsonl) start from the file example unless
-specified. Each is independent. Check semantic observations and rejection
-reasons, not diagnostic strings. The [finite model](../tests/drop_model.lyr)
-checks the core two-field permission rule. It does not check the compiler.
+specified. Each is independent. Check semantic observations and rejection reasons,
+not diagnostic strings. The [finite model](../tests/drop_model.lyr) checks the core
+two-field permission rule. It does not check the compiler.
 
-Run `lyr exec lyren/.x/tests/drop_model.lyr` from the repository root. The
-S0 model writes 1 if all sixteen combinations agree with the oracle and
-0 on the first mismatch. Check both the exit status and the output.
+Run `lyr exec lyren/.x/tests/drop_model.lyr` from the repository root. The S0 model
+writes 1 if all sixteen combinations agree with the oracle and 0 on the first
+mismatch. Check both the exit status and the output.
