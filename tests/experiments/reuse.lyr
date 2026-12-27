@@ -5,11 +5,19 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.std.io.print
 
+let scope    := new (u32, u32)
+
 let contract := new (u32, u32, u32)
 
-let trace    := (
+// A proof carries its own guarantee. Both routes share a subject and observation.
+let route := (
+  | lost
+  | proves u32
+)
+
+let trace := (
   | unknown
-  | recorded (bool, bool)
+  | recorded (route, route)
 )
 
 let decision := (
@@ -20,20 +28,22 @@ let decision := (
 
 let main : u32 -> u32 :=
   | _ -> (
-    let a    := contract (0, 0, 0);
-    let live := recorded (true, true);
-    let _    := match propose a a unknown with
+    let key  := scope (0, 0);
+    let live := recorded (proves 2, proves 3);
+    let _    := match propose key (contract (0, 0, 0)) (withdraw 8 unknown 1) with
       | unresolved -> print.line "unknown"
       | _          -> write 256;
-    let _ := match propose a (contract (1, 0, 5)) live with
+    let _ := match propose key (contract (1, 0, 5)) live with
       | miss -> print.line "subject miss"
       | _    -> write 256;
-    let _ := match propose a (contract (0, 1, 5)) live with
+    let _ := match propose key (contract (0, 1, 5)) live with
       | miss -> print.line "observation miss"
       | _    -> write 256;
-    sweep 0 0 0
+    let _ := sweep 0 0 0;
+    combinations 0 0 0 0
   )
 
+// First reproduce the matrix where the two routes prove the same law.
 let sweep : u32 -> u32 -> u32 -> u32 :=
   | a b total -> match true with
     | _ when a = 6 -> (
@@ -46,25 +56,114 @@ let sweep : u32 -> u32 -> u32 -> u32 :=
       sweep (a + 1) 0 total
     )
     | _ -> (
-      let counter := witness a b 0;
-      let n       := withdrawals a b (counter = 27) 0;
-      let _       := match n with
+      let n := compare a a b;
+      let _ := match n with
         | 0 -> print.text "."
         | 5 -> print.text "+"
         | _ -> write 256;
       sweep a (b + 1) (total + n)
     )
 
-// Fresh implication check. Each base-three numeral gives a whole function.
-// A witness satisfies the old contract and fails the new one.
-let witness : u32 -> u32 -> u32 -> u32 :=
-  | a b f -> match f with
+// Six choices each for the arithmetic claim, the kernel claim and the target.
+// Both routes survive one mask, arithmetic alone one and kernel alone three.
+// Keeping the initial guarantee while either route lives would accept all five
+// whenever any mask passes. A single passing mask means both proofs are needed.
+let combinations : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | row kept joint stale -> match row with
+    | 216 -> (
+      let _ := print.text    "two laws ";
+      let _ := print.decimal kept;
+      let _ := print.line    " / 6912";
+      let _ := print.text    "need both ";
+      let _ := print.decimal joint;
+      let _ := print.text    "\nstale reuses ";
+      let _ := print.decimal stale;
+      print.line ""
+    )
+    | _   -> (
+      let n := compare (row / 36) (row / 6 % 6) (row % 6);
+      match n with
+        | 0 -> combinations (row + 1) kept joint stale
+        | 1 -> combinations (row + 1) (kept + 1) (joint + 1) (stale + 4)
+        | _ -> combinations (row + 1) (kept + n) joint (stale + 5 - n)
+    )
+
+// Keep the two dependency lists fixed through all withdrawals for one target.
+let evidence := new (u32, [u32])
+
+let compare : u32 -> u32 -> u32 -> u32 :=
+  | a b target -> (
+    let pair   := evidence (a, [1, 2, 4, 16]);
+    let kernel := evidence (b, [1, 8, 16]);
+    let both   := recorded (proves a, proves b);
+    withdrawals pair kernel (contract (0, 0, target)) both 0
+  )
+
+let withdrawals : evidence -> evidence -> contract -> trace -> u32 -> u32 :=
+  | a b target prior mask -> match mask with
+    | 32 -> 0
+    | _  -> (
+      let routes   := withdraw mask prior 1;
+      let outcome  := propose (scope (0, 0)) target routes;
+      let expected := fresh a b target mask;
+      let n        := match outcome with
+        | unresolved -> mismatch a b target mask
+        | reuse -> match expected with
+          | true  -> 1
+          | false -> mismatch a b target mask
+        | miss  -> match expected with
+          | false -> 0
+          | true  -> mismatch a b target mask;
+      n + withdrawals a b target prior (mask + 1)
+    )
+
+let mismatch : evidence -> evidence -> contract -> u32 -> u32 :=
+  | first second next mask -> (
+    let evidence (a, _) := first;
+    let evidence (b, _) := second;
+    let contract (_, _, target) := next;
+    let _ := print.text    "disagreement on pair, kernel, target, mask: ";
+    let _ := print.decimal a;
+    let _ := print.text    " ";
+    let _ := print.decimal b;
+    let _ := print.text    " ";
+    let _ := print.decimal target;
+    let _ := print.text    " ";
+    let _ := print.decimal mask;
+    let _ := print.line    "";
+    write 256
+  )
+
+// Rebuild each dependency list independently and test whole functions.
+// No surviving proof means a miss even for the unconstrained target.
+let fresh : evidence -> evidence -> contract -> u32 -> bool :=
+  | first second next mask -> (
+    let evidence (a, left) := first;
+    let evidence (b, right) := second;
+    let contract (_, _, target) := next;
+    let pair   := present mask left;
+    let kernel := present mask right;
+    match pair with
+      | true  -> match kernel with
+        | true  -> witness a b target 0 = 27
+        | false -> witness a a target 0 = 27
+      | false -> match kernel with
+        | true  -> witness b b target 0 = 27
+        | false -> false
+  )
+
+// Each base-three numeral gives a whole function. A witness satisfies both
+// surviving claims and fails the target.
+let witness : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b target f -> match f with
     | 27 -> 27
     | _  -> match satisfies a f 0 with
-      | false -> witness a b (f + 1)
+      | false -> witness a b target (f + 1)
       | true  -> match satisfies b f 0 with
-        | false -> f
-        | true  -> witness a b (f + 1)
+        | false -> witness a b target (f + 1)
+        | true  -> match satisfies target f 0 with
+          | false -> f
+          | true  -> witness a b target (f + 1)
 
 let satisfies : u32 -> u32 -> u32 -> bool :=
   | law f x -> match x with
@@ -85,28 +184,6 @@ let satisfies : u32 -> u32 -> u32 -> bool :=
         | false -> false
     )
 
-let withdrawals : u32 -> u32 -> bool -> u32 -> u32 :=
-  | a b valid mask -> match mask with
-    | 32 -> 0
-    | _  -> (
-      let routes  := withdraw mask (recorded (true, true)) 1;
-      let outcome := propose (contract (0, 0, a)) (contract (0, 0, b)) routes;
-      let fresh   := match valid with
-        | false -> false
-        | true  -> match present mask [1, 2, 4, 16] with
-          | true  -> true
-          | false -> present mask [1, 8, 16];
-      let n := match outcome with
-        | unresolved -> write 256
-        | reuse -> match fresh with
-          | true  -> 1
-          | false -> write 256
-        | miss  -> match fresh with
-          | false -> 0
-          | true  -> write 256;
-      n + withdrawals a b valid (mask + 1)
-    )
-
 // Invalidate the routes affected by each withdrawal, one at a time.
 let withdraw : u32 -> trace -> u32 -> trace :=
   | mask prior bit -> match bit with
@@ -117,10 +194,10 @@ let withdraw : u32 -> trace -> u32 -> trace :=
         | _ -> match prior with
           | unknown -> unknown
           | recorded (pair, kernel) -> match bit with
-            | 2 -> recorded (false, kernel)
-            | 4 -> recorded (false, kernel)
-            | 8 -> recorded (pair,  false)
-            | _ -> recorded (false, false);
+            | 2 -> recorded (lost, kernel)
+            | 4 -> recorded (lost, kernel)
+            | 8 -> recorded (pair, lost)
+            | _ -> recorded (lost, lost);
       withdraw mask next (bit * 2)
     )
 
@@ -131,24 +208,29 @@ let present : u32 -> [u32] -> bool :=
       | 0 -> present mask rest
       | _ -> false
 
-let propose : contract -> contract -> trace -> decision :=
+let propose : scope -> contract -> trace -> decision :=
   | old next routes -> (
-    let contract (s, o, a) := old;
-    let contract (t, p, b) := next;
+    let scope (s, o) := old;
+    let contract (t, p, target) := next;
     match s = t with
       | false -> miss
       | true  -> match o = p with
         | false -> miss
         | true  -> match routes with
-          | unknown -> unresolved
-          | recorded (pair, kernel) -> match subset (allowed a) (allowed b) with
-            | false -> miss
-            | true  -> match pair with
-              | true  -> reuse
-              | false -> match kernel with
-                | true  -> reuse
-                | false -> miss
+          | unknown                 -> unresolved
+          | recorded (pair, kernel) -> combine pair kernel (allowed target)
   )
+
+// Intersect the guarantees of live proofs only. A missing proof imposes
+// no restriction, but at least one proof has to remain.
+let combine : route -> route -> u32 -> decision :=
+  | pair kernel target -> match pair with
+    | lost     -> match kernel with
+      | lost     -> miss
+      | proves b -> implies (allowed b) (allowed b) target
+    | proves a -> match kernel with
+      | lost     -> implies (allowed a) (allowed a) target
+      | proves b -> implies (allowed a) (allowed b) target
 
 // Independent table. Each octal digit holds the allowed output set for
 // one input. Low to high, the identity relation has digits 1, 2, 4.
@@ -161,8 +243,10 @@ let allowed : u32 -> u32 :=
     | 4 -> 1 + 8 * 2 + 64 * 7
     | _ -> 7 + 8 * 7 + 64 * 7
 
-let subset : u32 -> u32 -> bool :=
-  | a b -> match true with
-    | _ when a = 0         -> true
-    | _ when b % 2 < a % 2 -> false
-    | _                    -> subset (a / 2) (b / 2)
+// A forbidden observation refutes implication only if both proofs allow it.
+let implies : u32 -> u32 -> u32 -> decision :=
+  | a b target -> match true with
+    | _ when a = 0 -> reuse
+    | _ when b = 0 -> reuse
+    | _ when target % 2 < (a % 2) * (b % 2) -> miss
+    | _                                     -> implies (a / 2) (b / 2) (target / 2)

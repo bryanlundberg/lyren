@@ -234,15 +234,34 @@ implies the new column. The first two are equivalent. The two bounds
 are incomparable. Restricting the domain preserves identity, while
 extending it requires a fresh check.
 
-Check inclusion of allowed observations against a search for a refuting
-function among all 27. For each ordered pair try all 32 withdrawals from
+Run the short experiments with `-- 4077`. Try all 32 withdrawals from
 the [two proof routes](../../lyren/.x/runner/artifacts/withdrawals.lyr).
-Compare incremental invalidation with rebuilding both dependency lists.
-Losing translation or operand evidence invalidates both. Twenty of 36
-implications hold and five masks per implication keep a route, for 100
-reuses in 1,152 decisions. Subject and observation mismatches miss even
-for the weakest target. An unknown trace stays unresolved. This model
-makes no claim about an unbounded domain or the production cache.
+The incremental check intersects the observations that the surviving proofs
+allow and checks inclusion in the target. A fresh check rebuilds both
+dependency lists and searches the 27 functions for one that meets the
+surviving guarantees and violates the target. At least one proof must
+survive. Subject and observation mismatches miss even for the weakest
+target. An unknown trace stays unresolved.
+
+First give both routes the same guarantee. Twenty of 36 implications hold
+and five masks per implication keep a route, for 100 reuses in 1,152
+decisions. Then choose the arithmetic guarantee, kernel guarantee and
+target independently. Both checks agree on all 6 × 6 × 6 × 32 decisions.
+
+| Surviving proofs | Masks | Reuses per mask |
+| --- | ---: | ---: |
+| Both | 1 | 172 |
+| Arithmetic alone | 1 | 120 |
+| Kernel alone | 3 | 120 |
+| Neither | 27 | 0 |
+
+Of the 652 valid reuses, 10 require both proofs. For example, `y ≤ x` and
+`x ≤ y` together imply identity. Withdraw the kernel proof of `x ≤ y` and
+the constant zero function refutes identity at `x = 1`. Keeping the initial
+guarantee while either route survives would allow 172 × 5 = 860 reuses,
+including 208 without sufficient evidence. Losing translation or operand
+evidence invalidates both routes. These counts describe only this finite
+model. The production cache is unchanged.
 
 ## [4078](https://github.com/ubugeeei-prod/lyren/issues/4078) · Assumptions and linear combinations
 
