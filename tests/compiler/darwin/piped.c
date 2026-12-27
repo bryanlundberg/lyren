@@ -1,7 +1,8 @@
-/* Start a program whose stderr is a pipe that nobody reads: piped WAY PROGRAM ARGUMENT...
-   With the way `ignored` the system ignores SIGPIPE when the program starts, and with
-   `default` a write there would end it. The shell cannot take back a signal that its own
-   caller ignores, as the runner of the suite does. */
+/* Start a program whose stderr is a pipe nobody reads:
+   piped WAY PROGRAM ARGUMENT...
+   With `ignored` the system ignores SIGPIPE on start; with `default` a write ends it.
+   The shell cannot take back a signal that its own caller ignores, as the suite runner
+   does. */
 #include <signal.h>
 #include <string.h>
 #include <unistd.h>
