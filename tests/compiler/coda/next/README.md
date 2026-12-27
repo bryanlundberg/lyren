@@ -25,6 +25,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    order. [`ref_columns`](ref_programs.txt) puts a callback between two
    others with the same signature. The outer two must give `(2 + 3) * 4`
    in that order. On failure, trap references fill the unused columns.
+   [`gathered_parts`](ref_programs.txt) captures a pair, a number and a
+   unit. The unit leaves the length at three, so the links must follow
+   positions even when lengths tie. With input 10, the record in a cell
+   holds 13, (11, 12), a unit, 14 and the default 13 + 14. A labeled
+   tuple reverses the first four numbers for [`inspect`](ref_cases.txt).
    [`read_xs` and `read_ys`](array_programs.txt) use the guard of
    [TYP.ARRAY.111](../../../../lyren/.x/tests/types/arrays/proofs.lyr)
    with two arrays of equal length. [The replay](frames.lyr) requires the

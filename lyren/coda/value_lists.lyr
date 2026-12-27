@@ -1,0 +1,83 @@
+// Assemble the flat values of arguments, tuple parts and fields. Evaluating
+// each part can append other lists in between. Reserve each growing prefix
+// as before so the same part runs out of space at the same source position.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A short prefix holds the values themselves. A longer one holds just
+// (previous start, previous count, new part start). The count of the new
+// part is the difference of the two prefix lengths. It can be zero.
+// The source lists stay intact until the function is done.
+let ir_link_words := 3
+
+let ir_collect_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f prev n part count at -> match n + count < ir_link_words with
+    | true  -> ir_join_values e f prev n part count at
+    | false -> (
+      let dest := ir_reserve_values e f (n + count) at;
+      match elaborate_failed e with
+        | true  -> 0
+        | false -> (
+          let _ := ir_vlist_set f dest prev;
+          let _ := ir_vlist_set f (dest + 1) n;
+          let _ := ir_vlist_set f (dest + 2) part;
+          dest
+        )
+    )
+
+let ir_finish_parts : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f start count -> match true with
+    | _ when elaborate_failed e    -> (0, 0)
+    | _ when count < ir_link_words -> (start, count)
+    | _ -> (
+      let _ := ir_fill_parts f start count start;
+      (start, count)
+    )
+
+// Read all three words before filling the last reservation in place.
+// Earlier links and every source precede it. Each step follows an older
+// reservation, even when a zero-word part leaves the count unchanged.
+let ir_fill_parts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f start count dest -> match count < ir_link_words with
+    | true  -> ir_copy_values f start dest count
+    | false -> (
+      let prev := ir_vlist_at f start;
+      let n    := ir_vlist_at f (start + 1);
+      let part := ir_vlist_at f (start + 2);
+      let _    := ir_copy_values f part (dest + n) (count - n);
+      ir_fill_parts f prev n dest
+    )
+
+// Defaults can read the earlier fields before the record is complete.
+// Keep those prefixes ready for binding.
+let ir_join_values : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f prev n part count at -> (
+    let dest := ir_reserve_values e f (n + count) at;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let _ := ir_copy_values f prev dest n;
+        let _ := ir_copy_values f part (dest + n) count;
+        dest
+      )
+  )
+
+let ir_reserve_values : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f count at -> (
+    let dest := ir_vlist_start f;
+    match ir_vlist_limit - dest < count with
+      | true  -> (
+        let _ := store_word f ir_vlist_count_off ir_vlist_limit;
+        exhausted e limit_steps at
+      )
+      | false -> (
+        let _ := store_word f ir_vlist_count_off (dest + count);
+        dest
+      )
+  )
+
+let ir_copy_values : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f start dest count ->
+    out_copy f f (ir_vlist_base + 4 * start) (ir_vlist_base + 4 * dest)
+      (ir_vlist_base + 4 * (dest + count))

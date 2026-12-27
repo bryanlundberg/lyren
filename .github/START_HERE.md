@@ -125,6 +125,10 @@ signed order in an inner switch and the arms of both switches.
 switch sorts. [`fail_columns`](../tests/compiler/coda/next/failure_programs.txt)
 checks interleaved fields and [`ref_columns`](../tests/compiler/coda/next/ref_programs.txt)
 checks repeated callback signatures.
+[Value lists](../lyren/coda/value_lists.lyr) keep links in reserved
+prefixes until the last part arrives.
+[`gathered_parts`](../tests/compiler/coda/next/ref_programs.txt) covers
+an empty final argument and a default that reads earlier fields.
 The [frame graph](../lyren/coda/frame_graph.lyr) finds strongly connected
 components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.

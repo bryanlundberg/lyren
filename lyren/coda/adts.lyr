@@ -226,13 +226,14 @@ let lower_given_fields :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f field given acc_s acc_c at -> match true with
       | _ when elaborate_failed e -> (0, 0)
-      | _ when field = 0          -> (acc_s, acc_c)
+      | _ when field = 0          -> ir_finish_parts e f acc_s acc_c
       | _ when opposite (gives_field b e field given) ->
         lower_given_fields b e f (next_field e field) given acc_s acc_c at
       | _ -> (
         let val := next_sibling b (first_child b given);
         let (ps, pc) := lower_expr b e f val false;
-        let merged_s := add_field_words e f field acc_s acc_c ps pc at;
+        let _        := keep_field e f field ps pc at;
+        let merged_s := ir_collect_part e f acc_s acc_c ps pc at;
         lower_given_fields b e f (next_field e field) (next_sibling b given)
           merged_s (acc_c + pc) at
       )
@@ -247,9 +248,7 @@ let lower_omitted_fields :
       | _ when field = 0          -> (acc_s, acc_c)
       | _ when gives_field b e field given -> (
         let cnt      := coda_flat_count e f (field_type e field) at;
-        let merged_s := ir_vlist_start f;
-        let _        := ir_vlist_push_range e f acc_s acc_c at;
-        let _        := ir_vlist_push_range e f vs    cnt   at;
+        let merged_s := ir_join_values e f acc_s acc_c vs cnt at;
         lower_omitted_fields b e f all_fields (next_field e field)
           (next_sibling b given) (vs + cnt) merged_s (acc_c + cnt) at
       )
@@ -258,24 +257,17 @@ let lower_omitted_fields :
         | init -> (
           let _ := coda_bind_earlier_fields b e f all_fields field acc_s at;
           let (ps, pc) := lower_expr b e f init false;
-          let merged_s := add_field_words e f field acc_s acc_c ps pc at;
+          let _        := keep_field e f field ps pc at;
+          let merged_s := ir_join_values e f acc_s acc_c ps pc at;
           lower_omitted_fields b e f all_fields (next_field e field) given vs
             merged_s (acc_c + pc) at
         )
 
-// The list with the words of one more field behind it. The value belongs to the record
-// that is being made, so a failure on the way drops it.
-let add_field_words :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f field acc_s acc_c ps pc at -> match ir_blk_ended f (ir_cur_blk f) with
+// A failure in a later field must drop this value.
+let keep_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f field ps pc at -> match ir_blk_ended f (ir_cur_blk f) with
     | true  -> unsupported e missing_expression at
-    | false -> (
-      let _        := dr_push_inflight e f (field_type e field) ps pc at;
-      let merged_s := ir_vlist_start f;
-      let _        := ir_vlist_push_range e f acc_s acc_c at;
-      let _        := ir_vlist_push_range e f ps    pc    at;
-      merged_s
-    )
+    | false -> dr_push_inflight e f (field_type e field) ps pc at
 
 let gives_all_fields : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e field given -> match field with
@@ -306,7 +298,7 @@ let coda_bind_earlier_fields :
 let lower_labeled_parts :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f part acc_s acc_c at -> match part with
-    | 0 -> (acc_s, acc_c)
+    | 0 -> ir_finish_parts e f acc_s acc_c
     | _ when opposite (node_kind b part = tree_assignment) -> (
       let _ := unsupported e missing_expression (node_start b part);
       (0, 0)
@@ -318,9 +310,7 @@ let lower_labeled_parts :
         | true  -> (unsupported e missing_expression at, 0)
         | false -> (
           let _        := dr_push_inflight e f (coda_node_type b e val) ps pc at;
-          let merged_s := ir_vlist_start f;
-          let _        := ir_vlist_push_range e f acc_s acc_c at;
-          let _        := ir_vlist_push_range e f ps    pc    at;
+          let merged_s := ir_collect_part e f acc_s acc_c ps pc at;
           lower_labeled_parts b e f (next_sibling b part) merged_s (acc_c + pc) at
         )
     )
