@@ -100,7 +100,10 @@ let main :=
   unsupported or an effect error anywhere else. See [proofs](#proofs-about-a-length). An
   index that is no integer, or a negative one, is a type error, and so is `vector.len xs` or
   `vector.capacity xs` as an index of the same `xs`, since no element stands
-  there. A numeral above the greatest `u32` is unsupported.
+  there. A call that returns a shared vector loan has no stable length to compare
+  with another call, so an inferred row includes `fail bounds`. Indexing borrows
+  the vector through the result. Its owner still drops it on success or failure.
+  A numeral above the greatest `u32` is unsupported.
 - **Elements.** An element stays in the vector past the call that put it there.
   One that may hold a loan, a future or a provider, also in a record, a sum or a
   cell, is unsupported, since the type of the vector has no place for its region.
