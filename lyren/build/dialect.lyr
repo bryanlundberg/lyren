@@ -139,18 +139,27 @@ let keep_root :=
 let found_root :=
   | (folder : u32) : (u32, u32, u32, u32) -> (
     let start := slice folder 0 (product_end (buffer folder) 0);
-    let row   := root_above start false;
-    match row with
-      | 0 -> find_root folder true
-      | _ -> kept_root row
+    match root_above start false with
+      | known_above row -> kept_root row
+      | root_ahead      -> find_root folder true
+      | nothing_above   -> (0, 0, 0, 0)
   )
 
-// The row of the next known folder above, or 0 if a workspace comes first. Behind the
-// configuration of a package only a workspace is still its root, and only the row of a
-// workspace has a section.
+// What the walk up meets first: a folder whose root is known, by its row, a
+// configuration that makes a root here, or no configuration at all.
+let root_search := (
+  | known_above u32
+  | root_ahead
+  | nothing_above
+)
+
+// Behind the configuration of a package only a workspace is still its root, and only the
+// row of a workspace has a section.
 let root_above :=
-  | (dir : u32) (packaged_below : bool) : u32 -> match dir with
-    | 0 -> 0
+  | (dir : u32) (packaged_below : bool) : root_search -> match dir with
+    | 0 -> match packaged_below with
+      | true  -> root_ahead
+      | false -> nothing_above
     | _ -> (
       let row     := root_row_of dir root_table 8;
       let section := load_word (scratch 0) (row + 8);
@@ -159,13 +168,13 @@ let root_above :=
           let source := optional (config_path dir);
           match source with
             | 0 -> root_above (parent_dir dir) packaged_below
-            | _ when mentions (buffer source) "workspace" 0 -> 0
+            | _ when mentions (buffer source) "workspace" 0 -> root_ahead
             | _ -> root_above (parent_dir dir) true
         )
-        | _ when 0 < section -> row
+        | _ when 0 < section -> known_above row
         | _ -> match packaged_below with
-          | true  -> 0
-          | false -> row
+          | true  -> root_ahead
+          | false -> known_above row
     )
 
 // The row of a folder whose root is known, or 0.
