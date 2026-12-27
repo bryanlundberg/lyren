@@ -571,9 +571,10 @@ Captures of an owner's resource or future that the walk cannot place,
 partial applications of a callee that owns its captures, captures of a
 view of a future, suspension itself, loans kept inside other values apart from
 [array loans, shared loans of owners and exclusive scalar loans](ownership.md)
-in options and shared loans of owners in results and sums without a name, the
-exclusivity of a `mut` loan
-taken as a value or by a type letter, patterns of products
+in options and shared loans of owners in results and sums without a name,
+calls that give a loan type in braces as in
+[letter_written](../../tests/compiler/execution/cases/letter_written.lyr),
+the exclusivity of a `mut` loan taken as a value or by a type letter, patterns of products
 with labels that no record declares, moving a field that does not copy out by value,
 leading-dot projections that lack a written function type, what the
 [handlers](../elaborate/handlers.md) of a program do not take, destructors with effects
