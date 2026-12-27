@@ -499,26 +499,12 @@ value. Status 1 means it failed and already dropped what it held.
   does not [end first](arrays.md#values), lent a cell that it made or adds to the call's
   value, stays a step, and so does one that a handler protects. The records of written
   locals end before a call that takes none.
-- **Groups.** S0 keeps a frame for a tail call of another function, while
-  R044's own case, `even` and `odd` calling each other, needs constant
-  depth too. So functions that call each other, directly or through others,
-  become one S0 function that calls itself. It takes the first member's
-  name, and its first input selects the member by its place in the unit:
-
-  ```lyren
-  let lr_even :=
-    | (m : bytes) (v0 v1 : u32) : (u32, u32) -> match v0 with
-      // even
-      | 0 -> ...
-      // odd
-      | _ -> ...
-  ```
-
-  `odd (n - 1)` in tail position becomes `lr_even m 1 v3`, and
-  `even 100001` returns. The group takes the inputs of its widest member,
-  and a call passes zeros for those its callee lacks. Each member keeps the
-  frame words of a function of its own beside those inputs, since S0 takes
-  an arm's back at its end.
+- **Groups.** Functions that call each other, directly or through others, are S0
+  functions of their own. C0 runs a tail call of another function in constant depth as
+  well, so `even 100001` returns with R044's own case, `even` and `odd` calling each
+  other. Each keeps its own inputs, so an input that all of them hand on stays where it
+  is, and Coda sees what every call gives. A group only matters to a call that cannot
+  fail: the ones that lead back are not decided yet.
 - **Restrictions.** `no_heap` and `no_alloc` are build conditions on the
   work main reaches, not declaration attributes. Each function records
   its first slot request and its first one that no provider it installed

@@ -14,8 +14,6 @@
 //                   call gets a mark, called_unfailing
 //   pauses.lyr      which functions pause. A draft takes none for one that does. One
 //                   that calls such a function has a flag too, see settle_pauses
-//   recursion.lyr   the group of the function. A callee has all of its group once a
-//                   function outside of it writes the call
 //   ends_draft      all else, as what tasks, handlers and layout queries ask. There the
 //                   draft ends, and the rest of the function only gets its type
 //
@@ -38,14 +36,10 @@
 //   4    how many bytes the kept drafts take
 //   8    how many uses the unfinished drafts have noted
 //   12   how many bytes of parts waited when the function began, see parts.lyr
-//   16   how often a function has joined a group
-//   20   the leader of the last group whose width was asked for, plus one, what the
-//        register 16 was then, and the width, see group_width
 //
 // Then come what the functions around wait with, see keep_writing, the uses and two words
 // for each declaration: where its draft starts in the room behind them, plus one, and how
-// long the text is. A draft has the number of its uses, what the register 16 was when it
-// began, the uses and the text.
+// long the text is. A draft has the number of its uses, the uses and the text.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
@@ -55,7 +49,7 @@ let generate_draft_base := generate_known_base + generate_known_size
 // For each function around the one that is being lowered.
 let generate_writing_size := 88
 
-let generate_draft_kept   := generate_draft_base + 32
+let generate_draft_kept   := generate_draft_base + 16
 
 let generate_draft_uses    :=
   generate_draft_kept + (generate_nesting_limit + 1) * generate_writing_size
@@ -136,7 +130,6 @@ let lower_drafted :=
     | 2 -> (
       let start := output_size g;
       let uses  := draft_word g 8;
-      let joins := draft_word g 16;
       let laid  := part_word g 12;
       let kept  := keep_writing g;
       let _     := store_word g (draft_record index) 0;
@@ -146,7 +139,7 @@ let lower_drafted :=
         | _ when generation_failed g              -> 0
         | _ when opposite (load_word g 44 = 2)    -> 0
         | _ when opposite (part_word g 12 = laid) -> 0
-        | _ -> keep_draft g index start uses joins;
+        | _                                       -> keep_draft g index start uses;
       let _ := restore_writing g kept;
       ty
     )
@@ -179,11 +172,11 @@ let restore_writing :=
 
 // Without room for it the function has no draft.
 let keep_draft :=
-  | (g : bytes) (index start uses joins : u32) : u32 -> (
+  | (g : bytes) (index start uses : u32) : u32 -> (
     let used   := draft_word g 4;
     let count  := draft_word g 8 - uses;
     let length := output_size g - start;
-    let text   := used + 8 + count * 4;
+    let text   := used + 4 + count * 4;
     let end    := text + (length + 3) / 4 * 4;
     match generate_output_limit < end with
       | true  -> 0
@@ -191,12 +184,11 @@ let keep_draft :=
         let at   := generate_draft_text + used;
         let from := generate_output_base + start;
         let _    := store_word g at count;
-        let _    := store_word g (at + 4) joins;
         let _    := copy_text g g from (from + length) (generate_draft_text + text);
         let _    := store_word g (draft_record index) (used + 1);
         let _    := store_word g (draft_record index + 4) length;
         let _    := set_draft g 4 end;
-        copy_between g g (generate_draft_uses + uses * 4) (at + 8) (count * 4)
+        copy_between g g (generate_draft_uses + uses * 4) (at + 4) (count * 4)
       )
   )
 
@@ -206,8 +198,8 @@ let write_function :=
     | false -> lower_function g b index
     | true  -> (
       let at   := draft_place g index;
-      let text := at + 8 + load_word g at * 4;
-      let _    := use_again g (at + 8) text;
+      let text := at + 4 + load_word g at * 4;
+      let _    := use_again g (at + 4) text;
       emit_all g g text (text + load_word g (draft_record index + 4))
     )
 
@@ -228,10 +220,7 @@ let draft_holds :=
   | (g : bytes) (index : u32) : bool -> match true with
     | _ when load_word g (draft_record index) = 0   -> false
     | _ when 0 < pause_flags g index % gives_status -> false
-    | _ when opposite (grouped g index)             -> calls_hold g index 0
-    | _ when load_word g (draft_place g index + 4) = draft_word g 16 ->
-      calls_hold g index 0
-    | _                                                              -> false
+    | _                                             -> calls_hold g index 0
 
 let calls_hold :=
   | (g : bytes) (index callee : u32) : bool -> match callee < declared_count g with
