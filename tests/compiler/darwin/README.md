@@ -156,8 +156,9 @@ The runner ignores that signal itself, and a program that it starts would inheri
 
 Then the object of each is linked with [interrupted.c](interrupted.c), whose `read`,
 `write` and `close` fail with `EINTR` at first. The first two go on and the close does
-not. With a first stack of 64 KiB the program of Coda says that it is out of stack,
-before it reads.
+not. With a first stack of 48 KiB and no environment the program of Coda says that it is
+out of stack, before it reads. It asks for three pages of 16 KiB below what it has used.
+With 64 KiB the answer would depend on the size of the environment.
 
 The lifter has to refuse [mixed.lyr](mixed.lyr), which reads one byte of its input and
 then a slice. The program of the process linker gets the bytes right behind the first.
