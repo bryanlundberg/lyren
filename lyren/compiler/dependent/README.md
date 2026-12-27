@@ -376,11 +376,11 @@ let four : u32 := idle 4
 An open law puts its whole proof into each proof that uses it, and the checker compares
 such terms again and again:
 
-| [Laws about an order](../examples/dependent/bounds.lyr) | Instructions of the budget of 5 billion |
+| [Laws about an order](../examples/dependent/bounds.lyr) | Instructions on aarch64 macOS |
 | --- | --- |
-| All proofs open | 7.0 billion, so the check does not end |
-| `trans` and `cong` open, the laws opaque | 2.1 billion |
-| All proofs opaque | 1.1 billion |
+| All proofs open | 334 million |
+| `trans` and `cong` open, the laws opaque | 138 million |
+| All proofs opaque | 92 million |
 
 The type of an opaque definition is what its statement says. An input that only the body
 leaves unused counts as used, so the body can change without its users.
