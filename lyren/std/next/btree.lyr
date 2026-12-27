@@ -13,8 +13,12 @@
 //
 // Nodes that go out of use wait in a chain for the next split, so the vectors never get
 // shorter. A test says of an item whether it comes before what the caller looks for.
-// btree_edit.lyr has what changes a tree.
-let env.core.array.(vector)
+//
+// A search asks for the item in the middle of a node first and then for one after the
+// other in one half. To halve that again takes fewer steps but no less time, since a
+// processor cannot guess the way. The slots are no slice, since native code has none of
+// items that own a box or a vector.
+let env.core.array.(slice, vector)
 let env.core.bool.(bool, false, true)
 let env.core.effect.(diverge)
 let env.core.mem.(provider, ref)
@@ -64,18 +68,30 @@ let {pub} place := (
 )
 
 let {pub} seek : (ref a -> ordering / e) -> ref (btree a) -> place / diverge, e :=
-  | order t -> sought order t (t.root * 16)
+  | order t -> sought (compared order) t.slots (vector.view t.links) (t.root * 16)
 
-let sought : (ref a -> ordering / e) -> ref (btree a) -> u32 -> place / diverge, e :=
-  | order t s when s < vector.len t.slots -> (
-    match compared order t.slots[s] with
-      | less    -> sought order t (s + 1)
-      | equal   -> at s
-      | greater -> match child_at s t with
-        | 0xf0000000 -> gap s
-        | next       -> sought order t (next * 16)
+// Search the node whose first slot is s.
+let sought :
+  (ref b -> ordering / e) -> ref (vector b) -> slice u32 -> u32 -> place / diverge, e :=
+  | order slots links s when s + 7 < vector.len slots -> (
+    match order slots[s + 7] with
+      | less    -> sought_from order slots links (s + 8)
+      | equal   -> at (s + 7)
+      | greater -> sought_from order slots links s
   )
-  | _ _ _ -> gap nowhere
+  | _ _ _ _ -> gap nowhere
+
+let sought_from :
+  (ref b -> ordering / e) -> ref (vector b) -> slice u32 -> u32 -> place / diverge, e :=
+  | order slots links s when s < vector.len slots -> (
+    match order slots[s] with
+      | less    -> sought_from order slots links (s + 1)
+      | equal   -> at s
+      | greater -> match child_in s links with
+        | 0xf0000000 -> gap s
+        | next       -> sought order slots links (next * 16)
+  )
+  | _ _ _ _ -> gap nowhere
 
 // The end of a node comes after everything.
 let compared : (ref a -> ordering / e) -> ref (option a) -> ordering / e :=
@@ -86,6 +102,10 @@ let compared : (ref a -> ordering / e) -> ref (option a) -> ordering / e :=
 // The child in front of the item at a slot, or nowhere in a leaf.
 let {pub} child_at : u32 -> ref (btree a) -> u32 :=
   | s t when s < vector.len t.links -> t.links[s]
+  | _ _ -> nowhere
+
+let child_in : u32 -> slice u32 -> u32 :=
+  | s links when s < slice.len links -> links[s]
   | _ _ -> nowhere
 
 let {pub} up_of : u32 -> ref (btree a) -> u32 :=
@@ -108,21 +128,38 @@ let opened : ref {r} (option a) -> option (ref {r} a) :=
 // The slot of the first item that does not pass, or nowhere. Those that pass come before
 // all others.
 let {pub} bound : (ref a -> bool / e) -> ref (btree a) -> u32 / diverge, e :=
-  | test t -> bound_in test t (t.root * 16) nowhere
-
-let bound_in : (ref a -> bool / e) -> ref (btree a) -> u32 -> u32 -> u32 / diverge, e :=
-  | test t s best when s < vector.len t.slots -> (
-    match passed test t.slots[s] with
-      | yes  -> bound_in test t (s + 1) best
-      | no   -> below test t s s
-      | past -> below test t s best
+  | test t -> (
+    let root := t.root * 16;
+    bound_in (passed test) t.slots (vector.view t.links) root nowhere
   )
-  | _ _ _ best -> best
 
-let below : (ref a -> bool / e) -> ref (btree a) -> u32 -> u32 -> u32 / diverge, e :=
-  | test t s best -> match child_at s t with
+let bound_in :
+  (ref b -> answer / e) -> ref (vector b) -> slice u32 -> u32 -> u32 ->
+    u32 / diverge, e :=
+  | test slots links s best when s + 7 < vector.len slots -> (
+    match test slots[s + 7] with
+      | yes -> bound_from test slots links (s + 8) best
+      | _   -> bound_from test slots links s best
+  )
+  | _ _ _ _ best -> best
+
+let bound_from :
+  (ref b -> answer / e) -> ref (vector b) -> slice u32 -> u32 -> u32 ->
+    u32 / diverge, e :=
+  | test slots links s best when s < vector.len slots -> (
+    match test slots[s] with
+      | yes  -> bound_from test slots links (s + 1) best
+      | no   -> below test slots links s s
+      | past -> below test slots links s best
+  )
+  | _ _ _ _ best -> best
+
+let below :
+  (ref b -> answer / e) -> ref (vector b) -> slice u32 -> u32 -> u32 ->
+    u32 / diverge, e :=
+  | test slots links s best -> match child_in s links with
     | 0xf0000000 -> best
-    | next       -> bound_in test t (next * 16) best
+    | next       -> bound_in test slots links (next * 16) best
 
 let {pub} answer := (
   | yes
@@ -139,18 +176,32 @@ let {pub} passed : (ref a -> bool / e) -> ref (option a) -> answer / e :=
 
 // The slot of the last item that passes, or nowhere.
 let {pub} last_in : (ref a -> bool / e) -> ref (btree a) -> u32 / diverge, e :=
-  | test t -> last_from test t (t.root * 16) nowhere
+  | test t -> (
+    let root := t.root * 16;
+    last_below (passed test) t.slots (vector.view t.links) root nowhere
+  )
+
+let last_below :
+  (ref b -> answer / e) -> ref (vector b) -> slice u32 -> u32 -> u32 ->
+    u32 / diverge, e :=
+  | test slots links s best when s + 7 < vector.len slots -> (
+    match test slots[s + 7] with
+      | yes -> last_from test slots links (s + 8) (s + 7)
+      | _   -> last_from test slots links s best
+  )
+  | _ _ _ _ best -> best
 
 let last_from :
-  (ref a -> bool / e) -> ref (btree a) -> u32 -> u32 -> u32 / diverge, e :=
-  | test t s best when s < vector.len t.slots -> (
-    match passed test t.slots[s] with
-      | yes -> last_from test t (s + 1) s
-      | _   -> match child_at s t with
+  (ref b -> answer / e) -> ref (vector b) -> slice u32 -> u32 -> u32 ->
+    u32 / diverge, e :=
+  | test slots links s best when s < vector.len slots -> (
+    match test slots[s] with
+      | yes -> last_from test slots links (s + 1) s
+      | _   -> match child_in s links with
         | 0xf0000000 -> best
-        | next       -> last_from test t (next * 16) best
+        | next       -> last_below test slots links (next * 16) best
   )
-  | _ _ _ best -> best
+  | _ _ _ _ best -> best
 
 let {pub} first : ref (btree a) -> u32 / diverge :=
   | t -> filled (lowest t.root t) t

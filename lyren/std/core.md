@@ -108,9 +108,11 @@ What is left, in the order of what it costs:
   `xs[i][j]` reads the number, the block and the item, one after another, where the other
   three have the length and the place of the inner row in the outer one. `roads` takes
   twice the time of Go, most of it for the memory.
-- A search in a node of `sorted_map` reads for each item where the slots lie and how many
-  there are, since Coda moves no load out of a loop. About half of the instructions of
-  `spans` are in that loop. It takes twice the time of Rust, which has both in registers.
+- A search in a node of `sorted_map` reads for each item where the slots lie and how
+  many there are, since Coda moves no load out of a loop. Rust has both in registers.
+  Child links are passed as a slice, but native code has no slice of items that own a
+  box or a vector. The table has the time of `spans` from before a search began at the
+  eighth slot of a node.
 - Each access to the memory compares the address with its end, and a function asks whether
   the stack has room unless that [is sure](../../coda/graph/frames.md#room-that-surely-is-there).
 - `deque` keeps its first slot and its size in the memory, as each record behind a `mut` is

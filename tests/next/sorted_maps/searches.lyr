@@ -1,0 +1,99 @@
+// Every search for each number in sets of 0 to 299 even numbers, so it ends at each
+// slot of nodes with any item count. What it must find comes from arithmetic alone.
+// Each set is asked again after every third item went out.
+let env.core.bool.(bool, false, true)
+let env.core.effect.(diverge, fail, log, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, mut, ref)
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+let env.std.cmp.(ordering, words)
+let env.std.sorted_set
+let env.std.sorted_set.(sorted_set)
+
+let r := arena 8000000
+
+let main :=
+  | () -> log "${sizes 0 0} wrong answers"
+
+let sizes : u32 -> u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n wrong when n < 300 -> (
+    let s : sorted_set u32 := mut (sorted_set.empty_in r);
+    fill n n s;
+    let full := asked 0 n 1 0 s;
+    thin 0 n s;
+    sizes (n + 1) (wrong + full + asked 0 n 3 0 s)
+  )
+  | _ wrong -> wrong
+
+let order : ref u32 -> ref u32 -> ordering :=
+  | x y -> words (u32 x) (u32 y)
+
+// Put 2, 4 to 2n in. 7919 is a prime, so its multiples reach each of the n places.
+let fill : u32 -> u32 -> mut (sorted_set u32) -> () / alloc, fail oom, state, diverge :=
+  | i n s when 0 < i ∧ 0 < n -> (
+    let _ := sorted_set.insert order (rem (i * 7919) n * 2 + 2) s;
+    fill (i - 1) n s
+  )
+  | _ _ _ -> ()
+
+// Take 2, 8, 14 and so on out.
+let thin : u32 -> u32 -> mut (sorted_set u32) -> () / state, diverge :=
+  | i n s when i < n -> (
+    let _ := sorted_set.remove order (i * 2 + 2) s;
+    thin (i + 3) n s
+  )
+  | _ _ _ -> ()
+
+// Whether x is in the set: 1 for all even numbers, 3 for those that thin leaves.
+let is_in : u32 -> u32 -> u32 -> bool :=
+  | x n _ when x < 2 ∨ n * 2 < x -> false
+  | x _ step -> match (rem x 2, step, rem x 6) with
+    | (1, _, _) -> false
+    | (_, 3, 2) -> false
+    | _         -> true
+
+let asked : u32 -> u32 -> u32 -> u32 -> ref (sorted_set u32) -> u32 / diverge :=
+  | x n step wrong s when x < n * 2 + 4 -> (
+    let has := match sorted_set.contains order x s with
+      | true  -> 1
+      | false -> 0;
+    let own := match is_in x n step with
+      | true  -> 1
+      | false -> 0;
+    let a := unlike has own;
+    let b := unlike (seen (sorted_set.first_from order x s)) (next_in x n step);
+    let c := unlike (seen (sorted_set.first_after order x s)) (next_in (x + 1) n step);
+    let d := unlike (seen (sorted_set.last_up_to  order x s)) (last_in  x n step);
+    let e := unlike (seen (sorted_set.last_before order x s)) (front_of x n step);
+    asked (x + 1) n step (wrong + a + b + c + d + e) s
+  )
+  | _ _ _ wrong _ -> wrong
+
+// The first number from x on that is in the set, or 0.
+let next_in : u32 -> u32 -> u32 -> u32 / diverge :=
+  | x n step when x ≤ n * 2 -> (
+    match is_in x n step with
+      | true  -> x
+      | false -> next_in (x + 1) n step
+  )
+  | _ _ _ -> 0
+
+// The last one up to x, or 0.
+let last_in : u32 -> u32 -> u32 -> u32 / diverge :=
+  | 0 _ _    -> 0
+  | x n step -> match is_in x n step with
+    | true  -> x
+    | false -> last_in (x - 1) n step
+
+let front_of : u32 -> u32 -> u32 -> u32 / diverge :=
+  | 0 _ _    -> 0
+  | x n step -> last_in (x - 1) n step
+
+let seen : option (ref u32) -> u32 :=
+  | some x -> u32 x
+  | none   -> 0
+
+let unlike : u32 -> u32 -> u32 :=
+  | x y when x = y -> 0
+  | _ _            -> 1

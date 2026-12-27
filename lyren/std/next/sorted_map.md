@@ -101,10 +101,12 @@ item in place of the entry. Its `insert` tells whether the item is new.
 
 ## Storage
 
-[btree.lyr](btree.lyr) and [btree_edit.lyr](btree_edit.lyr) have what both share, a B-tree.
-Seven to fifteen entries lie one behind the other in a node, and only the root has fewer. A
-search compares the key with the entries of one node on each level. A million keys have at
-most seven levels, where the [tree](tree.md) of one entry a node has twenty and more.
+[btree.lyr](btree.lyr) and [btree_edit.lyr](btree_edit.lyr) have what both share, a
+B-tree. Seven to fifteen entries lie one behind the other in a node, and only the root
+has fewer. A search looks into one node on each level. It tests the eighth slot first
+and then scans in front of that or behind it (so the order of comparisons can differ
+and the eighth slot may be compared twice). A million keys have at most seven levels,
+where the [tree](tree.md) of one entry a node has twenty and more.
 
 A node is no value of its own. Its number leads to sixteen slots of one vector and to as
 many places for its children in a second one. A split takes a node from the end of both or
