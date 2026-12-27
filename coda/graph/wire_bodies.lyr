@@ -1,0 +1,296 @@
+// Write the bodies of the functions of a module of Wire v2. They wait one behind the other
+// without their lengths, since the section starts with the length of all. The number of an
+// operation is that of the graph and a step that its group has in common, as in
+// wire_code.lyr.
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.orders
+
+let env.package.graph.wire_entries
+
+let env.package.graph.wire_gather
+
+let env.package.graph.wire_layout
+
+let env.package.graph.wire_sink
+
+let env.package.graph.wire_space
+
+let env.package.graph.words
+
+let total :=
+  | (b : bytes) : u32 -> cells.load4 b wire_space.function_count
+
+// Let all of them wait.
+let {pub} make_all :=
+  | (b : bytes) : u32 -> make_from b 0 (total b)
+
+let make_from :=
+  | (b : bytes) (k stop : u32) : u32 -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let start  := wire_sink.position b;
+      let extent := wire_gather.field b k 6 |> wire_layout.find b;
+      let _      := wire_gather.field b k 2 |> wire_sink.fixed2 b;
+      let _      := wire_sink.number b extent;
+      let _      := wire_gather.field b k 4 |> wire_sink.number b;
+      let _      := wire_gather.field b k 5 |> wire_sink.number b;
+      let _      := blocks b 0 extent 0;
+      let _      := wire_gather.set_field b k 6 start;
+      let _      := wire_gather.set_field b k 7 (wire_sink.position b - start);
+      make_from b (k + 1) stop
+    )
+
+// Write the section, and put the offset of each body in place of where it waits.
+let {pub} write_all :=
+  | (b : bytes) : u32 -> (
+    let _ := size_from b 0 (total b) 0 |> wire_sink.open b 12;
+    write_from b 0 (total b)
+  )
+
+let size_from :=
+  | (b : bytes) (k stop sum : u32) : u32 -> match k with
+    | _ when k = stop -> sum
+    | _ -> (
+      let taken := wire_gather.field b k 7;
+      size_from b (k + 1) stop (sum + taken + wire_sink.extent taken)
+    )
+
+let write_from :=
+  | (b : bytes) (k stop : u32) : u32 -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let place := wire_gather.field b k 6;
+      let taken := wire_gather.field b k 7;
+      let at    := wire_sink.position b;
+      let _     := wire_sink.number b taken;
+      let _     := wire_sink.empty  b at;
+      let _     := cells.load4 b wire_space.offset |> wire_gather.set_field b k 6;
+      let _     := wire_sink.pour b place (place + taken);
+      write_from b (k + 1) stop
+    )
+
+// The next value has the number `next` in the module.
+let blocks :=
+  | (b : bytes) (k count next : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let n     := wire_layout.block b k;
+      let first := flow.start  b n;
+      let last  := flow.ending b n;
+      let _     := match k with
+        | 0 -> 0
+        | _ -> (
+          let _ := cells.load b first |> wire_sink.number b;
+          parameters b (first + 2) (code.after_list b first)
+        );
+      let start := code.after_list b first;
+      let _     := counted b start last 0 |> wire_sink.number b;
+      let more  := instructions b start last (next + cells.load b first);
+      let _     := ending b last more;
+      blocks b (k + 1) count more
+    )
+
+let parameters :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := wire_sink.byte b 0;
+      let _ := cells.load b at |> wire_entries.number b |> wire_sink.number b;
+      parameters b (at + 2) stop
+    )
+
+// A literal is no instruction in the module.
+let counted :=
+  | (b : bytes) (at stop sum : u32) : u32 -> match at with
+    | _ when at = stop -> sum
+    | _ -> match code.operation b at with
+      | 0 -> counted b (code.after b at) stop sum
+      | _ -> counted b (code.after b at) stop (sum + 1)
+
+let instructions :=
+  | (b : bytes) (at stop next : u32) : u32 -> match at with
+    | _ when at = stop -> next
+    | _ -> match code.operation b at with
+      | 0 -> instructions b (code.after b at) stop next
+      | _ -> (
+        let _ := instruction b at next;
+        let (behind, more) := code.step b at next;
+        instructions b behind stop more
+      )
+
+let instruction :=
+  | (b : bytes) (at next : u32) : u32 -> (
+    let op := code.operation b at;
+    match code.form b at with
+      | words.literal -> 0
+      | words.pair    -> simple b at (op + 15) next
+      | words.single  -> simple b at (op + 15) next
+      | words.acting  -> simple b at (action_number op) next
+      | words.joining -> simple b at (op + 63) next
+      | words.on_floats   -> (
+        let _ := wire_sink.byte b (op + 2);
+        let _ := match words.states_type op with
+          | true  -> code.result_type b at |> wire_sink.byte b
+          | false -> 0;
+        operands b (at + 2) (code.after b at) next
+      )
+      | words.charging    -> (
+        let _ := wire_sink.byte b (op + 82);
+        cells.load4 b (at + 2) |> wire_sink.number b
+      )
+      | words.calling     -> call b at 80  next
+      | words.spawning    -> call b at 133 next
+      | words.referring   -> (
+        let _ := wire_sink.byte b 81;
+        callee b at
+      )
+      | words.calling_ref -> through b at 82 next
+      | words.atomic     -> (
+        let _ := wire_sink.byte b (op + 63);
+        let _ := code.terms b at |> terms b op;
+        operands b (at + 4) (code.after b at) next
+      )
+      | words.on_vectors -> 0
+      | words.formless   -> 0
+  )
+
+// An operation with nothing but its operands.
+let simple :=
+  | (b : bytes) (at number next : u32) : u32 -> (
+    let _ := wire_sink.byte b number;
+    operands b (at + 2) (code.after b at) next
+  )
+
+let operands :=
+  | (b : bytes) (at stop next : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := wire_layout.write_operand b (cells.load b at) next;
+      operands b (at + 2) stop next
+    )
+
+// The number in the module of an operation on the memory or the streams.
+let action_number :=
+  | (op : u32) : u32 -> match op with
+    | 27 -> 96
+    | 40 -> 97
+    | 28 -> 98
+    | 41 -> 99
+    | 33 -> 100
+    | 42 -> 101
+    | 34 -> 102
+    | 43 -> 103
+    | 44 -> 104
+    | 45 -> 105
+    | 29 -> 112
+    | 32 -> 113
+    | 38 -> 114
+    | 39 -> 115
+    | 31 -> 116
+    | _  -> 120
+
+let callee :=
+  | (b : bytes) (at : u32) : u32 ->
+    cells.load b (at + 2) |> wire_gather.identity b |> wire_sink.number b
+
+// A call, a thread or a tail call.
+let call :=
+  | (b : bytes) (at number next : u32) : u32 -> (
+    let _ := wire_sink.byte b number;
+    let _ := callee b at;
+    list b (at + 4) next
+  )
+
+// The signature of the reference is that of its value, so the module leaves it out.
+let through :=
+  | (b : bytes) (at number next : u32) : u32 -> (
+    let _ := wire_sink.byte b number;
+    let _ := operands b (at + 2) (at + 4) next;
+    list b (at + 6) next
+  )
+
+let list :=
+  | (b : bytes) (at next : u32) : u32 -> (
+    let _ := cells.load b at |> wire_sink.number b;
+    operands b (at + 2) (code.after_list b at) next
+  )
+
+// What a read-modify-write computes stands in front of the width, and a compare-and-swap
+// has a second order.
+let terms :=
+  | (b : bytes) (op these : u32) : u32 -> (
+    let _ := match op with
+      | 67 -> orders.operation these |> computed |> wire_sink.byte b
+      | _  -> 0;
+    let _ := match op with
+      | 69 -> 0
+      | _  -> orders.width these |> wire_sink.byte b;
+    let _ := orders.order_number these |> wire_sink.byte b;
+    match op with
+      | 68 -> orders.failure_number these |> wire_sink.byte b
+      | _  -> 0
+  )
+
+let computed :=
+  | (op : u32) : u32 -> match op with
+    | _ when op < 3 -> op
+    | _             -> op - 5
+
+let ending :=
+  | (b : bytes) (at next : u32) : u32 -> match code.finish b at with
+    | words.trap     -> wire_sink.byte b 0
+    | words.return   -> (
+      let _ := wire_sink.byte b 1;
+      list b (at + 2) next
+    )
+    | words.jump     -> (
+      let _ := wire_sink.byte b 2;
+      edge b (at + 2) next
+    )
+    | words.switch   -> switch b at next
+    | words.tail     -> call b at 4 next
+    | words.tail_ref -> through b at 5 next
+    | words.endless  -> 0
+
+let edge :=
+  | (b : bytes) (at next : u32) : u32 -> (
+    let _ := cells.load b at |> wire_layout.number b |> wire_sink.number b;
+    list b (at + 2) next
+  )
+
+// The keys stand in front of all edges. The first one is signed, and the others say how far
+// they are behind the one before, without the step of one that each needs at least.
+let switch :=
+  | (b : bytes) (at next : u32) : u32 -> (
+    let count := cells.load b (at + 4);
+    let _     := wire_sink.byte b 3;
+    let _     := operands b (at + 2) (at + 4) next;
+    let _     := wire_sink.number b count;
+    let _     := wire_sink.byte   b 0;
+    let first := cells.load4 b (at + 6);
+    let _     := wire_sink.signed b first;
+    let _     := keys b (code.after_edge b (at + 10)) (count - 1) first;
+    edges b (at + 6) count next
+  )
+
+let keys :=
+  | (b : bytes) (at left before : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let key := cells.load4 b at;
+      let _   := wire_sink.number b (key - before - 1);
+      keys b (code.after_edge b (at + 4)) (left - 1) key
+    )
+
+let edges :=
+  | (b : bytes) (at left next : u32) : u32 -> match left with
+    | 0 -> edge b at next
+    | _ -> (
+      let _ := edge b (at + 4) next;
+      edges b (code.after_edge b (at + 4)) (left - 1) next
+    )

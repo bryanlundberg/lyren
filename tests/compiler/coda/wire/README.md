@@ -1,6 +1,6 @@
 # Frames and tables of Wire v2
 
-[Suites of Coda](../README.md) · [The reader](../../../../coda/graph/wire.md)
+[Suites of Coda](../README.md) · [Reader and writer](../../../../coda/graph/wire.md)
 
 Suite 85 runs [replay.lyr](replay.lyr). [builder.lyr](builder.lyr) writes a module from a
 text with the content of each section, and makes the frames and the directory on its own. It
@@ -16,7 +16,7 @@ give modules to the tools themselves.
 | [numbers.txt](numbers.txt) | `KIND \| BYTES \| ANSWER` | Integers of up to 32 bits (`u`), signed (`s`) and of up to 64 bits (`w`) as two halves |
 | [graphs.txt](graphs.txt) | `NAME \| MODULE \| EDITS \| BYTES \| ANSWER` | What `verify` says: `valid`, which is silence, or the whole refusal |
 | [runs.txt](runs.txt) | `NAME \| MODULE \| EDITS \| REQUEST \| ANSWER` | What `evaluate` says, with a request as in [runs.txt](../graph/README.md#runs) of suite 51 |
-| [prints.txt](prints.txt) | `NAME \| MODULE \| EDITS \| BYTES \| TEXT \| TOOLS` | The module in Wire v1 as `optimize` prints it, with `; ` between the lines. Each of the tools has to make the same from both formats |
+| [prints.txt](prints.txt) | `NAME \| MODULE \| EDITS \| BYTES \| TEXT \| TOOLS` | The module in Wire v1 as `convert` prints it, with `; ` between the lines. Each of the tools has to make the same from both formats |
 
 - MODULE is a text here without its extension. The head of builder.lyr has its words.
 - EDITS is `-` or `OLD => NEW; OLD => NEW`, which replaces the first OLD each time before
@@ -30,3 +30,33 @@ row in the directory. The tables of constants do not outlive the names of values
 The cases `cw01` to `cw21` are those of the vectors, and `02 00` in numbers.txt is CW05. CW02,
 CW04, CW13, CW14 and CW20 need profiles that the graph does not have. The other cases about
 one rule differ from a valid module only in what breaks it.
+
+## The way back
+
+Suite 86 runs [written.lyr](written.lyr), which takes modules from Wire v1 to Wire v2 and
+back with `convert`. The way ends in the same bytes unless the text has something that Wire
+v2 [cannot say](../../../../coda/graph/wire.md#the-way-back), and then a line says what.
+
+| Table | A line | What it states |
+| --- | --- | --- |
+| [written.txt](written.txt) | `NAME \| RESULT` | What comes back for a module of the graph suites or an example. The head of written.lyr has the results |
+| [kept.txt](kept.txt) | `NAME \| MODULE \| EDITS \| WITHOUT` | A module of builder.lyr that comes back from Wire v1 with the same bytes. WITHOUT is `-` or more edits, which take out what the graph does not keep |
+| [most.txt](most.txt) | `NAME \| WRITER \| REQUEST \| RESULT` | A module at a limit: `back`, or the refusal of `convert`. WRITER is [limits.lyr](../graph/limits.lyr) or [literals.lyr](literals.lyr) |
+
+A new module without a line in written.txt fails the suite, and so does a line with a weaker
+result than the one that holds. Most lines are `moved`: a literal of the text has several
+uses, none, or stands further up. [moved.lyr](moved.lyr) puts the literals in front of their
+uses in the text alone, without the graph, and the result has to be the same bytes. One
+line has an order of blocks too, since a block of that module stands in front of its
+dominator.
+
+For each module of written.txt the bytes of Wire v2 also have to be valid, the same after
+one more round and after `write`, and all passes and `narrow` have to make the same module
+from both formats. `convert` writes the bytes of cw01.hex from the text of that module.
+
+The runs of the graph suites give the same answers from Wire v2, but for two kinds that the
+suite leaves out. A `const` is a step in Wire v1 only, so answers about the budget differ.
+`thread_send_store` is a race, and its threads take other turns with fewer steps.
+
+At last two writers with a mistake have to be noticed: one that keeps the blocks in the
+order of the graph, and one that does not sort the constants.

@@ -1,0 +1,186 @@
+// The order of the blocks of a function in Wire v2 and the numbers of its values there. A
+// block has to stand behind those that dominate it, which the graph does not ask for. The
+// blocks keep their order as far as that allows. The module does not count literals, so all
+// values behind one have other numbers.
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.wire_literals
+
+let env.package.graph.wire_sink
+
+let env.package.graph.wire_space
+
+// Find out both for the function at a place, and return how many blocks it has.
+let {pub} find :=
+  | (b : bytes) (function : u32) : u32 -> (
+    let count := code.blocks b function |> cells.load b;
+    let _     := flow.survey  b function;
+    let _     := flow.analyse b count;
+    let _     := cells.clear b wire_space.numbers (wire_space.numbers + 2 * count);
+    let _     := place_from b 0 count 0;
+    let _     := first_values b 0 count 0;
+    let _     := number_from b 0 count 0;
+    count
+  )
+
+// The block of the graph that is number k in the module.
+let {pub} block :=
+  | (b : bytes) (k : u32) : u32 -> cells.load b (wire_space.sequence + 2 * k)
+
+// The number in the module of a block of the graph.
+let {pub} number :=
+  | (b : bytes) (n : u32) : u32 -> cells.load b (wire_space.numbers + 2 * n) - 1
+
+let is_placed :=
+  | (b : bytes) (n : u32) : bool -> 0 < cells.load b (wire_space.numbers + 2 * n)
+
+// So many blocks have their place already.
+let place_from :=
+  | (b : bytes) (n count placed : u32) : u32 -> match n with
+    | _ when n = count     -> 0
+    | _ when is_placed b n -> place_from b (n + 1) count placed
+    | _                    -> climb b n none placed |> place_from b (n + 1) count
+
+// Go up from a block to the last one that has no place yet, and note the way back.
+let none := 65535
+
+let climb :=
+  | (b : bytes) (n below placed : u32) : u32 -> (
+    let _ := cells.store b (wire_space.chain + 2 * n) below;
+    match needs_none b n with
+      | true  -> descend b n placed
+      | false -> climb b (flow.parent b n) n placed
+  )
+
+// The entry and a block that no path reaches have none above them.
+let needs_none :=
+  | (b : bytes) (n : u32) : bool -> match n with
+    | 0 -> true
+    | _ -> match flow.order b n with
+      | 0 -> true
+      | _ -> flow.parent b n |> is_placed b
+
+let descend :=
+  | (b : bytes) (n placed : u32) : u32 -> (
+    let _    := cells.store b (wire_space.sequence + 2 * placed) n;
+    let _    := cells.store b (wire_space.numbers + 2 * n) (placed + 1);
+    let next := cells.load b (wire_space.chain + 2 * n);
+    match next with
+      | _ when next = none -> placed + 1
+      | _                  -> descend b next (placed + 1)
+  )
+
+// The first value of each block in the numbers of the graph.
+let first_values :=
+  | (b : bytes) (n count v : u32) : u32 -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let at := flow.start b n;
+      let _  := flow.set_first_value b n v;
+      behind b (code.after_list b at) (flow.ending b n) (v + cells.load b at)
+        |> first_values b (n + 1) count
+    )
+
+let behind :=
+  | (b : bytes) (at stop v : u32) : u32 -> match at with
+    | _ when at = stop -> v
+    | _ -> (
+      let (next, w) := code.step b at v;
+      behind b next stop w
+    )
+
+// What stands for a value: twice its number in the module, or the place of its literal and
+// one more. Every place is even.
+let entry :=
+  | (v : u32) : u32 -> wire_space.values + 4 * v
+
+let number_from :=
+  | (b : bytes) (k count w : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let n     := block b k;
+      let at    := flow.start b n;
+      let v     := flow.first_value b n;
+      let given := cells.load b at;
+      let _     := define b v given w;
+      body b (code.after_list b at) (flow.ending b n) (v + given) (w + given)
+        |> number_from b (k + 1) count
+    )
+
+let define :=
+  | (b : bytes) (v left w : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store4 b (entry v) (2 * w);
+      define b (v + 1) (left - 1) (w + 1)
+    )
+
+let body :=
+  | (b : bytes) (at stop v w : u32) : u32 -> match at with
+    | _ when at = stop -> w
+    | _ -> (
+      let (next, after) := code.step b at v;
+      match code.operation b at with
+        | 0 -> (
+          let _ := cells.store4 b (entry v) (at + 1);
+          body b next stop after w
+        )
+        | _ -> (
+          let _ := define b v (after - v) w;
+          body b next stop after (w + after - v)
+        )
+    )
+
+// Note the literal that an operand names, and return its type. The answer for any other
+// value and for a literal that was noted before is 0, as for a word.
+let {pub} use :=
+  | (b : bytes) (v : u32) : u32 -> (
+    let x := cells.load4 b (entry v);
+    match x % 2 with
+      | 0                -> 0
+      | _ when noted < x -> 0
+      | _ -> (
+        let _ := wire_literals.use b (x - 1);
+        let _ := cells.store4 b (entry v) (x + noted);
+        code.type b (x - 1)
+      )
+  )
+
+// More than each place.
+let noted := 2147483648
+
+// Write an operand. A value counts back from the next one, whose number is `next`.
+let {pub} write_operand :=
+  | (b : bytes) (v next : u32) : u32 -> (
+    let x := cells.load4 b (entry v);
+    match x % 2 with
+      | 0 -> 2 * (next - 1) - x |> wire_sink.number b
+      | _ -> 2 * wire_literals.number b (x - 1) + 1 |> wire_sink.number b
+  )
+
+// Whether a path from the entry comes back to a block on it. An edge that does not lead to a
+// lower number closes a loop, see flow.lyr.
+let {pub} has_cycle :=
+  | (b : bytes) (n count : u32) : bool -> match n with
+    | _ when n = count -> false
+    | _ -> match flow.order b n with
+      | 0 -> has_cycle b (n + 1) count
+      | _ -> (
+        let (edge, left) := flow.ending b n |> code.first_edge b;
+        match goes_back b (flow.order b n) edge left with
+          | true  -> true
+          | false -> has_cycle b (n + 1) count
+      )
+
+let goes_back :=
+  | (b : bytes) (order edge left : u32) : bool -> match left with
+    | 0 -> false
+    | _ when flow.order b (cells.load b edge) < order -> (
+      let (next, rest) := code.next_edge b edge left;
+      goes_back b order next rest
+    )
+    | _                                               -> true

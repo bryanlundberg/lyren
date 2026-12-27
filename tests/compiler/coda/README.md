@@ -19,6 +19,7 @@ with one case in a line, so most new cases need no code.
 | 83 | [component/replay.lyr](component/replay.lyr) | Components with the ones of modules that have only what their world reaches, and runs in the engine of the Wasm suite |
 | 84 | [api/replay.lyr](api/replay.lyr) | Sources in the full dialect as components of a world, with the ones of sources that have only what it needs |
 | 85 | [wire/replay.lyr](wire/replay.lyr) | What the reader of [Wire v2](wire/README.md) says about the frames and tables of modules, and what the tools do with them |
+| 86 | [wire/written.lyr](wire/written.lyr) | What the writer of [Wire v2](wire/README.md#the-way-back) makes of every module of the graph suites, and what comes back |
 
 The pages of the [graph](graph/README.md), the [machine](machine/README.md), the
 [lifter](lift/README.md), [programs for Linux](linux/README.md),

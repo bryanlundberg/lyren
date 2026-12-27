@@ -46,11 +46,10 @@ escapes, since no name needs one.
 
 ### Values
 
-Values are numbered from zero through the whole function in the order of
-the text: the inputs of block 0, the results of its instructions one after
-the other, the inputs of block 1, and so on. A call defines as many values
-as its function has results. Some [actions](#actions) define none. Every other
-instruction defines one.
+Values are numbered from zero through the whole function in the order of the text: the
+inputs of block 0, the results of its instructions one after the other, the inputs of
+block 1, and so on. A call defines as many values as its function has results. Some
+[actions](#actions) define none. Every other instruction defines one.
 
 An operand is the number of an earlier value. The value also has to be
 visible: it belongs to the same block or to one that dominates it, which
@@ -414,10 +413,10 @@ requires WASI Preview 1 for any `"wasm"` [import](imports.md#in-webassembly). A
 
 ## Optimize a module
 
-[optimize_main.lyr](optimize_main.lyr) verifies a module, runs passes over it
-and prints the result as a module. The first line has the word `write` and
-then the passes in their order. With `report` it prints what they did. With
-`some` it runs as many of them as [fit](#size-of-a-request).
+[optimize_main.lyr](optimize_main.lyr) verifies a module, runs passes over it and writes
+the result as a module, [in the format](wire.md#the-way-back) of its input. The first line
+has the word `write` and then the passes in their order. With `report` it prints what they
+did. With `some` it runs as many of them as [fit](#size-of-a-request).
 
 ```sh
 { echo 'write fold dead'; cat coda/examples/sum.json; } | "$P/optimize"
@@ -607,7 +606,7 @@ room: a pass can make it three times as large at most.
 ## Files
 
 The [configuration](.config.lyr) lists the [modules](../../lyren/build/packages.md#modules)
-of `coda/graph` and its six programs.
+of `coda/graph` and its seven programs.
 
 | Program | Target |
 | --- | --- |
@@ -617,6 +616,7 @@ of `coda/graph` and its six programs.
 | [wasi_main.lyr](wasi_main.lyr) | `//coda/graph:compile_wasi` |
 | [optimize_main.lyr](optimize_main.lyr) | `//coda/graph:optimize` runs passes and checks each new function |
 | [halves_main.lyr](halves_main.lyr) | `//coda/graph:narrow` writes a module [without words of 64 bits](halves.md) |
+| [convert_main.lyr](convert_main.lyr) | `//coda/graph:convert` translates a module to [Wire v2](wire.md#the-way-back) or back |
 
 | File | Contents |
 | --- | --- |

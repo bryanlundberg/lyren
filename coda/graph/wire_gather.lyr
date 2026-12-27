@@ -1,0 +1,357 @@
+// What the functions of a module of Wire v2 need: their signatures, their constants, their
+// flags and the profiles. The rules are those of wire_flags.lyr, which knows the same from
+// the module. Every form that the format cannot have yet ends the tool here, in front of
+// the first byte of its output.
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.imports
+
+let env.package.graph.names
+
+let env.package.graph.signatures
+
+let env.package.graph.wire
+
+let env.package.graph.wire_entries
+
+let env.package.graph.wire_flags
+
+let env.package.graph.wire_layout
+
+let env.package.graph.wire_literals
+
+let env.package.graph.wire_pool
+
+let env.package.graph.wire_space
+
+let env.package.graph.words
+
+// Take the functions from one place to another.
+let {pub} module :=
+  | (b : bytes) (at stop : u32) : u32 -> (
+    let _     := cells.clear b wire_space.profiles wire_space.evidence;
+    let _     := wire_pool.begin     b;
+    let _     := wire_literals.begin b;
+    let first := name_imports b imports.first 0;
+    let count := name_functions b at stop first - first;
+    let _     := cells.store4 b wire_space.function_count count;
+    let _     := wire_pool.add_origins    b;
+    let _     := wire_entries.look_inside b;
+    let _     := functions b 0 at stop;
+    let _     := foreign b imports.first;
+    let _     := wire_pool.settle     b;
+    let _     := wire_literals.settle b;
+    wire_entries.settle b
+  )
+
+let {pub} row :=
+  | (k : u32) : u32 -> wire_space.functions + 32 * k
+
+let {pub} field :=
+  | (b : bytes) (k i : u32) : u32 -> cells.load4 b (row k + 4 * i)
+
+let {pub} set_field :=
+  | (b : bytes) (k i n : u32) : u32 -> cells.store4 b (row k + 4 * i) n
+
+// The number in the module of a function by its name in the graph.
+let {pub} identity :=
+  | (b : bytes) (n : u32) : u32 -> cells.load b (wire_space.identities + 2 * n)
+
+let give :=
+  | (b : bytes) (at k : u32) : u32 -> (
+    let n := cells.load b at;
+    let _ := cells.store b (wire_space.identities + 2 * n) k;
+    wire_pool.add_name b n
+  )
+
+let name_imports :=
+  | (b : bytes) (at k : u32) : u32 -> match at with
+    | _ when at = imports.stop b -> k
+    | _ -> (
+      let _ := give b at k;
+      name_imports b (imports.after b at) (k + 1)
+    )
+
+// A function gets its name and its signature first, since any other one can call it.
+let name_functions :=
+  | (b : bytes) (at stop k : u32) : u32 -> match at with
+    | _ when at = stop -> k
+    | _ -> (
+      let _    := give b at k;
+      let own  := k - imports.count b;
+      let type := wire_entries.intern b (code.inputs b at) (code.results b at);
+      let _    := set_field b own 0 k;
+      let _    := set_field b own 1 type;
+      let _    := set_field b own 6 at;
+      name_functions b (flow.survey b at) stop (k + 1)
+    )
+
+let functions :=
+  | (b : bytes) (k at stop : u32) : u32 -> match k with
+    | _ when k = cells.load4 b wire_space.function_count -> 0
+    | _ -> (
+      let _     := cells.clear b wire_space.evidence (wire_space.evidence + 8);
+      let _     := field b k 1 |> wire_entries.use b;
+      let _     := field b k 1 |> note_signature b;
+      let count := field b k 6 |> wire_layout.find b;
+      let _     := cells.clear b (row k + 16) (row k + 24);
+      let _     := blocks b k 0 count;
+      let _     := match wire_layout.has_cycle b 0 count with
+        | true  -> note b wire_flags.cycle
+        | false -> 0;
+      let _ := flags_from b wire_flags.cycle 0 |> set_field b k 2;
+      let _ := set_field b k 3 count;
+      functions b (k + 1) at stop
+    )
+
+let flags_from :=
+  | (b : bytes) (flag sum : u32) : u32 -> (
+    let more := 2 * sum + get (b, wire_space.evidence + flag);
+    match flag with
+      | 0 -> more
+      | _ -> flags_from b (flag - 1) more
+  )
+
+let note :=
+  | (b : bytes) (flag : u32) : u32 -> put (b, wire_space.evidence + flag, 1)
+
+let needs :=
+  | (b : bytes) (profile : u32) : u32 -> put (b, wire_space.profiles + profile, 1)
+
+let note_floats :=
+  | (b : bytes) : u32 -> (
+    let _ := needs b wire.has_floats;
+    note b wire_flags.floats
+  )
+
+let note_references :=
+  | (b : bytes) : u32 -> (
+    let _ := needs b wire.has_references;
+    note b wire_flags.references
+  )
+
+// A value has this type.
+let note_type :=
+  | (b : bytes) (type : u32) : u32 -> match type with
+    | _ when type < 2            -> 0
+    | _ when type = words.vector -> wire.unsupported 0
+    | _ -> (
+      let _ := match signatures.is_one type with
+        | true  -> note_references b
+        | false -> 0;
+      match wire_entries.has_float b type with
+        | true  -> note_floats b
+        | false -> 0
+    )
+
+// The function has this signature or names one that has it.
+let note_signature :=
+  | (b : bytes) (type : u32) : u32 -> (
+    let _ := match wire_entries.has_inner b type with
+      | true  -> note_references b
+      | false -> 0;
+    match wire_entries.has_float b type with
+      | true  -> note_floats b
+      | false -> 0
+  )
+
+let note_types :=
+  | (b : bytes) (list : u32) : u32 ->
+    note_from b (list + 2) (code.after_list b list)
+
+let note_from :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> note_type b;
+      note_from b (at + 2) stop
+    )
+
+let note_callee :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let n     := cells.load b (at + 2);
+    let place := names.code b n;
+    match code.is_import b place with
+      | true  -> (
+        let _ := code.results b place |> note_types b;
+        code.inputs b place |> note_types b
+      )
+      | false -> field b (identity b n - imports.count b) 1 |> note_signature b
+  )
+
+// Add up the values and the instructions too. The inputs of the entry are those of the
+// signature.
+let blocks :=
+  | (b : bytes) (k n count : u32) : u32 -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let _    := match n with
+        | 0 -> 0
+        | _ -> parameters b (list + 2) (code.after_list b list);
+      let _ := cells.load b list |> raise b k 4;
+      let _ := instructions b k (code.after_list b list) last;
+      let _ := ending b last;
+      blocks b k (n + 1) count
+    )
+
+let raise :=
+  | (b : bytes) (k i more : u32) : u32 -> field b k i + more |> set_field b k i
+
+let parameters :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let type := cells.load b at;
+      let _    := note_type b type;
+      let _    := match signatures.is_one type with
+        | true  -> wire_entries.use b type
+        | false -> 0;
+      parameters b (at + 2) stop
+    )
+
+let instructions :=
+  | (b : bytes) (k at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let (next, given) := code.step b at 0;
+      let _ := match code.operation b at with
+        | 0 -> 0
+        | _ -> (
+          let _ := raise b k 4 given;
+          let _ := raise b k 5 1;
+          let _ := evidence b at;
+          let (one, from, last) := code.operands b at;
+          use_all b one from last
+        );
+      instructions b k next stop
+    )
+
+let use_all :=
+  | (b : bytes) (one at stop : u32) : u32 -> (
+    let _ := match one with
+      | 0 -> 0
+      | _ -> use_from b one (one + 2);
+    use_from b at stop
+  )
+
+let use_from :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> wire_layout.use b |> note_type b;
+      use_from b (at + 2) stop
+    )
+
+let evidence :=
+  | (b : bytes) (at : u32) : u32 -> match code.form b at with
+    | words.literal   -> 0
+    | words.pair      -> 0
+    | words.single    -> 0
+    | words.charging  -> 0
+    | words.acting    -> code.operation b at |> action b
+    | words.on_floats -> note_floats b
+    | words.calling     -> (
+      let _ := note b wire_flags.calls;
+      note_callee b at
+    )
+    | words.referring   -> (
+      let _ := note_references b;
+      note_callee b at
+    )
+    | words.calling_ref -> (
+      let _ := through b;
+      code.signature b at |> signatures.results b |> note_types b
+    )
+    | words.atomic     -> (
+      let _ := needs b wire.has_atomics;
+      let _ := note b wire_flags.atomics;
+      match code.operation b at with
+        | 69 -> 0
+        | _  -> note b wire_flags.memory
+    )
+    | words.spawning   -> (
+      let _ := needs b wire.has_threads;
+      let _ := note b wire_flags.calls;
+      note_callee b at
+    )
+    | words.joining    -> needs b wire.has_threads
+    | words.on_vectors -> wire.unsupported 0
+    | words.formless   -> 0
+
+let through :=
+  | (b : bytes) : u32 -> (
+    let _ := note_references b;
+    note b wire_flags.calls
+  )
+
+let action :=
+  | (b : bytes) (op : u32) : u32 -> (
+    let _ := match op with
+      | 38 -> needs b wire.has_streams
+      | 39 -> needs b wire.has_streams
+      | 98 -> wire.unsupported 0
+      | 99 -> wire.unsupported 0
+      | _  -> 0;
+    match words.statement_of op with
+      | words.its_memory -> note b wire_flags.memory
+      | words.its_room   -> 0
+      | words.nothing    -> 0
+  )
+
+let ending :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _ := match code.finish b at with
+      | words.tail     -> (
+        let _ := note b wire_flags.calls;
+        note_callee b at
+      )
+      | words.tail_ref -> through b
+      | words.return   -> 0
+      | words.jump     -> 0
+      | words.switch   -> 0
+      | words.trap     -> 0
+      | words.endless  -> 0;
+    let (one, from, last) := code.last_operands b at;
+    let _ := use_all b one from last;
+    let (edge, left) := code.first_edge b at;
+    edges b edge left
+  )
+
+let edges :=
+  | (b : bytes) (at left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := use_from b (at + 4) (code.after_edge b at);
+      let (next, rest) := code.next_edge b at left;
+      edges b next rest
+    )
+
+// Foreign code can have floats that no function names.
+let foreign :=
+  | (b : bytes) (at : u32) : u32 -> match at with
+    | _ when at = imports.stop b -> 0
+    | _ -> (
+      let _ := code.results b at |> foreign_types b;
+      let _ := code.inputs  b at |> foreign_types b;
+      imports.after b at |> foreign b
+    )
+
+let foreign_types :=
+  | (b : bytes) (list : u32) : u32 ->
+    foreign_from b (list + 2) (code.after_list b list)
+
+let foreign_from :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := match cells.load b at |> words.is_float with
+        | true  -> needs b wire.has_floats
+        | false -> 0;
+      foreign_from b (at + 2) stop
+    )

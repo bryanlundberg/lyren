@@ -1,0 +1,154 @@
+// Write the bytes of a module of Wire v2. The length of a section stands in front of it, so
+// its content waits in a store until it is whole. Tables whose length is known go out at
+// once.
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.wire_frames
+
+let env.package.graph.wire_space
+
+let {pub} begin :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.store4 b wire_space.end    wire_space.store;
+    let _ := cells.store4 b wire_space.offset 0;
+    cells.store4 b wire_space.section_count 0
+  )
+
+// The place behind all that waits.
+let {pub} position :=
+  | (b : bytes) : u32 -> cells.load4 b wire_space.end
+
+// Let a byte wait.
+let {pub} byte :=
+  | (b : bytes) (x : u32) : u32 -> (
+    let at := cells.load4 b wire_space.end;
+    match at < wire_space.stop with
+      | true  -> (
+        let _ := put (b, at, x);
+        cells.store4 b wire_space.end (at + 1)
+      )
+      | false -> text.stop "unsupported size"
+  )
+
+let {pub} fixed2 :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := byte b (n % 256);
+    byte b (n / 256)
+  )
+
+let {pub} fixed4 :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := fixed2 b (n % 65536);
+    fixed2 b (n / 65536)
+  )
+
+// An integer of up to 32 bits in its shortest form, see wire.lyr.
+let {pub} number :=
+  | (b : bytes) (n : u32) : u32 -> match n with
+    | _ when n < 128       -> byte b (2 * n + 1)
+    | _ when n < 16384     -> (
+      let _ := byte b (n % 64 * 4 + 2);
+      byte b (n / 64)
+    )
+    | _ when n < 2097152   -> (
+      let _ := byte b (n % 32 * 8 + 4);
+      fixed2 b (n / 32)
+    )
+    | _ when n < 268435456 -> (
+      let _ := byte b (n % 16 * 16 + 8);
+      let _ := fixed2 b (n / 16 % 65536);
+      byte b (n / 1048576)
+    )
+    | _                    -> (
+      let _ := byte b (n % 8 * 32 + 16);
+      fixed4 b (n / 8)
+    )
+
+// How many bytes that takes.
+let {pub} extent :=
+  | (n : u32) : u32 -> match n with
+    | _ when n < 128       -> 1
+    | _ when n < 16384     -> 2
+    | _ when n < 2097152   -> 3
+    | _ when n < 268435456 -> 4
+    | _                    -> 5
+
+// The sign stands in the lowest bit.
+let {pub} signed :=
+  | (b : bytes) (n : u32) : u32 -> match n < 2147483648 with
+    | true  -> number b (2 * n)
+    | false -> number b (2 * (4294967295 - n) + 1)
+
+// Write a byte that need not wait.
+let {pub} out :=
+  | (b : bytes) (x : u32) : u32 -> (
+    let _ := write x;
+    cells.store4 b wire_space.offset (cells.load4 b wire_space.offset + 1)
+  )
+
+let {pub} out4 :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := write (n % 256);
+    let _ := write (n / 256   % 256);
+    let _ := write (n / 65536 % 256);
+    let _ := write (n / 16777216);
+    cells.store4 b wire_space.offset (cells.load4 b wire_space.offset + 4)
+  )
+
+// Write what waits from one place to another.
+let {pub} pour :=
+  | (b : bytes) (at stop : u32) : u32 -> (
+    let _ := pour_from b at stop;
+    cells.store4 b wire_space.offset (cells.load4 b wire_space.offset + stop - at)
+  )
+
+let pour_from :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := write (get (b, at));
+      pour_from b (at + 1) stop
+    )
+
+// Write everything from a place on, which then is free again.
+let {pub} empty :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _ := position b |> pour b at;
+    cells.store4 b wire_space.end at
+  )
+
+// Write what stands in front of a section with so many bytes, and note it for the
+// directory.
+let {pub} open :=
+  | (b : bytes) (id taken : u32) : u32 -> (
+    let k     := cells.load4 b wire_space.section_count;
+    let row   := wire_space.sections + 12 * k;
+    let first := id + 256 * wire_frames.flags id;
+    let _     := cells.store4 b row first;
+    let _     := cells.load4 b wire_space.offset |> cells.store4 b (row + 4);
+    let _     := cells.store4 b (row + 8) taken;
+    let _     := cells.store4 b wire_space.section_count (k + 1);
+    let at    := position b;
+    let _     := fixed2 b first;
+    let _     := number b taken;
+    let _     := empty b at;
+    wire_frames.alignment id |> pad b
+  )
+
+let pad :=
+  | (b : bytes) (step : u32) : u32 -> match cells.load4 b wire_space.offset % step with
+    | 0 -> 0
+    | _ -> (
+      let _ := out b 0;
+      pad b step
+    )
+
+// Write a section whose content waits from a place on.
+let {pub} section :=
+  | (b : bytes) (id at : u32) : u32 -> (
+    let stop := position b;
+    let _    := open b id (stop - at);
+    empty b at
+  )

@@ -1,0 +1,145 @@
+// The order of the tables of Wire v2. A list has the numbers of rows in four bytes each, and
+// sorting it leaves the rows where they are. The reader has the same rules, but it only
+// compares neighbours.
+let env.package.graph.cells
+
+let env.package.graph.places
+
+let env.package.graph.wire
+
+let env.package.graph.wire_constants
+
+let env.package.graph.wire_space
+
+let {pub} table := (
+  | of_strings
+  | of_types
+  | of_constants
+)
+
+// Sort so many numbers from a place on. A heap has the last of them at its top.
+let {pub} sort :=
+  | (b : bytes) (by : table) (at count : u32) : u32 -> (
+    let _ := heap b by at (count / 2) count;
+    drain b by at count
+  )
+
+let heap :=
+  | (b : bytes) (by : table) (at left count : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := sift b by at (left - 1) count;
+      heap b by at (left - 1) count
+    )
+
+let drain :=
+  | (b : bytes) (by : table) (at count : u32) : u32 -> match count with
+    | 0 -> 0
+    | 1 -> 0
+    | _ -> (
+      let _ := swap b at (at + 4 * (count - 1));
+      let _ := sift b by at 0 (count - 1);
+      drain b by at (count - 1)
+    )
+
+let swap :=
+  | (b : bytes) (left right : u32) : u32 -> (
+    let x := cells.load4 b left;
+    let _ := cells.load4 b right |> cells.store4 b left;
+    cells.store4 b right x
+  )
+
+// Move entry i down until none below it comes later.
+let sift :=
+  | (b : bytes) (by : table) (at i count : u32) : u32 -> (
+    let first := 2 * i + 1;
+    match first < count with
+      | false -> 0
+      | true  -> (
+        let child := later b by at first count;
+        match is_before b by at i child with
+          | false -> 0
+          | true  -> (
+            let _ := swap b (at + 4 * i) (at + 4 * child);
+            sift b by at child count
+          )
+      )
+  )
+
+// The later one of two entries below another, if there are two.
+let later :=
+  | (b : bytes) (by : table) (at first count : u32) : u32 ->
+    match first + 1 < count with
+      | false -> first
+      | true  -> match is_before b by at first (first + 1) with
+        | true  -> first + 1
+        | false -> first
+
+let is_before :=
+  | (b : bytes) (by : table) (at i k : u32) : bool ->
+    precedes b by (cells.load4 b (at + 4 * i)) (cells.load4 b (at + 4 * k))
+
+// Whether row x comes in front of row y. Neither does if they are equal.
+let {pub} precedes :=
+  | (b : bytes) (by : table) (x y : u32) : bool -> match by with
+    | of_strings   ->
+      letters_precede b (wire_space.strings + 12 * x) (wire_space.strings + 12 * y)
+    | of_types     ->
+      bytes_precede b (wire_space.types + 16 * x) (wire_space.types + 16 * y)
+    | of_constants ->
+      value_precedes b (wire_space.constants + 16 * x) (wire_space.constants + 16 * y)
+
+let letters_precede :=
+  | (b : bytes) (left right : u32) : bool -> (
+    let from  := cells.load4 b left;
+    let other := cells.load4 b right;
+    precede_from b from (step from) other (step other) (cells.load4 b (left + 4))
+      (cells.load4 b (right + 4))
+  )
+
+// The names of functions are bytes, and the origin of an import has a cell for each letter.
+let {pub} step :=
+  | (place : u32) : u32 -> match place < places.code with
+    | true  -> 1
+    | false -> 2
+
+let precede_from :=
+  | (b : bytes) (from more other further left right : u32) : bool -> match right with
+    | 0               -> false
+    | _ when left = 0 -> true
+    | _ -> (
+      let x := get (b, from);
+      let y := get (b, other);
+      match x = y with
+        | true  ->
+          precede_from b (from + more) more (other + further) further (left - 1)
+            (right - 1)
+        | false -> x < y
+    )
+
+let bytes_precede :=
+  | (b : bytes) (left right : u32) : bool ->
+    wire.precedes b (cells.load4 b left) (cells.load4 b (left + 4))
+      (cells.load4 b right) (cells.load4 b (right + 4))
+
+// Constants of one type stand together. The rest is the rule of the reader.
+let value_precedes :=
+  | (b : bytes) (left right : u32) : bool -> (
+    let type  := cells.load4 b (left  + 8);
+    let other := cells.load4 b (right + 8);
+    match type = other with
+      | false -> type < other
+      | true  -> match type % 2 with
+        | 0 -> (
+          let x := cells.load4 b left  |> wire_constants.short_key type;
+          let y := cells.load4 b right |> wire_constants.short_key type;
+          x < y
+        )
+        | _ -> (
+          let (low, high)   := wire_constants.key b type left;
+          let (next, above) := wire_constants.key b type right;
+          match high = above with
+            | true  -> low < next
+            | false -> high < above
+        )
+  )

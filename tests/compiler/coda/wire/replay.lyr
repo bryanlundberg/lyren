@@ -7,8 +7,8 @@
 //
 // The tools of coda/graph take the same modules. graphs.txt has what the verifier says
 // about one and prints.txt what the module is in Wire v1, and then the other tools have to
-// make the same from both. The lines of runs.txt are `NAME | MODULE | EDITS | REQUEST |
-// ANSWER` for the interpreter.
+// make the same from both. Suite 86 is about the way back. The lines of runs.txt are
+// `NAME | MODULE | EDITS | REQUEST | ANSWER` for the interpreter.
 let main :=
   | (_ : u32) -> (
     let _       := select_output 2;
@@ -62,9 +62,6 @@ let answer_line :=
     | evaluated -> run_line dir line
     | printed   -> print_line dir line
 
-let own_file :=
-  | (leaf : bytes) : bytes -> append_bytes "tests/compiler/coda/wire/" leaf
-
 let build_tools :=
   | (dir : bytes) : u32 -> (
     let _ := build_tool dir (own_file "builder.lyr") "builder";
@@ -75,6 +72,7 @@ let build_tools :=
     let _ := build_graph dir "wasi";
     let _ := build_graph dir "halves";
     let _ := build_graph dir "optimize";
+    let _ := build_graph dir "convert";
     let _ := build_wide dir "coda/component/component_main.lyr" "component";
     build_wide dir "coda/targets/x64_linux.files" "program"
   )
@@ -87,80 +85,6 @@ let writes_vector :=
     append_bytes "c" (octets hex)
       |> same made
       |> require_named "the builder does not write CW01"
-  )
-
-let require_named :=
-  | (name : bytes) (right : bool) : u32 -> require right name
-
-// The bytes of two digits each, with a space or a line break behind them.
-let octets :=
-  | (hex : bytes) : bytes -> (
-    let count := (size hex + 1) / 3;
-    let made  := alloc count;
-    let _     := octets_from hex made 0 count;
-    made
-  )
-
-let octets_from :=
-  | (hex made : bytes) (k count : u32) : u32 -> match k with
-    | _ when k = count -> 0
-    | _ -> (
-      let _ := put (made, k, octet hex (3 * k));
-      octets_from hex made (k + 1) count
-    )
-
-let octet :=
-  | (hex : bytes) (i : u32) : u32 -> 16 * nibble hex i + nibble hex (i + 1)
-
-let nibble :=
-  | (hex : bytes) (i : u32) : u32 -> match get (hex, i) with
-    | _ when get (hex, i) < 58 -> get (hex, i) - 48
-    | _                        -> get (hex, i) - 87
-
-// Write the module of a line behind the letter for frames.lyr, and return its path.
-let module_of :=
-  | (dir letter name edits change : bytes) : bytes -> (
-    let text    := append_bytes name ".txt" |> own_file |> load;
-    let request := append_bytes dir "request";
-    let made    := append_bytes dir "module";
-    let _       := with_edits text edits |> append_bytes letter |> save request;
-    let _       := run dir (append_bytes dir "builder") request made 0;
-    let _       := match same change "-" with
-      | true  -> 0
-      | false -> change_byte made change;
-    made
-  )
-
-let with_edits :=
-  | (text edits : bytes) : bytes -> match same edits "-" with
-    | true  -> text
-    | false -> (
-      let stop  := find edits 59 0;
-      let edit  := slice edits 0 stop;
-      let arrow := place_of edit " => " 0;
-      let new   := slice edit (arrow + 4) (size edit);
-      let next  := edited text (slice edit 0 arrow) new;
-      match size edits - stop with
-        | 0 -> next
-        | _ -> slice edits (stop + 2) (size edits) |> with_edits next
-    )
-
-// Offsets do not count the letter in front of the module.
-let change_byte :=
-  | (path change : bytes) : u32 -> (
-    let module := load path;
-    let space  := find change 32 0;
-    let at     := number_from change 0 0 + 1;
-    match get (change, 0) with
-      | 99 -> slice module 0 (number_from change (space + 1) 0 + 1) |> save path
-      | _  -> (
-        let new  := alloc 1;
-        let _    := put (new, 0, octet change (space + 1));
-        let rest := match at < size module with
-          | true  -> slice module (at + 1) (size module)
-          | false -> alloc 0;
-        append_bytes (append_bytes (slice module 0 at) new) rest |> save path
-      )
   )
 
 let module_line :=
@@ -213,15 +137,6 @@ let graph_line :=
       | false -> observe_file dir tool input 1 (append_bytes answer "\n")
   )
 
-// The tools take a module without a letter in front.
-let bare_module :=
-  | (dir name edits change : bytes) : bytes -> (
-    let made := module_of dir "c" name edits change |> load;
-    let path := append_bytes dir "bare";
-    let _    := slice made 1 (size made) |> save path;
-    path
-  )
-
 let run_line :=
   | (dir line : bytes) : u32 -> (
     let request := part line 3;
@@ -232,22 +147,21 @@ let run_line :=
       |> observe_file dir (append_bytes dir "run") input 0
   )
 
-// Print the module in the text of Wire v1. The last part of the line names the tools that
-// take the module, and each one has to make the same from the text.
+// Translate the module to Wire v1. The last part of the line names the tools that take the
+// module, and each one has to make the same from the text.
 let print_line :=
   | (dir line : bytes) : u32 -> (
     let module := bare_module dir (part line 1) (part line 2) (part line 3);
-    let input  := with_request dir "write" module;
-    let tool   := append_bytes dir "optimize";
+    let tool   := append_bytes dir "convert";
     let answer := part line 4 |> lines_of;
     match get (answer, 0) with
       | 123 -> (
         let text := append_bytes dir "text";
-        let _    := observe_file dir tool input 0 answer;
+        let _    := observe_file dir tool module 0 answer;
         let _    := save text answer;
         every_tool dir (part line 5) module text
       )
-      | _   -> observe_file dir tool input 1 answer
+      | _   -> observe_file dir tool module 1 answer
   )
 
 let every_tool :=
@@ -259,10 +173,15 @@ let every_tool :=
       | _ -> every_tool dir (slice names (stop + 1) (size names)) module text
   )
 
+// A tool that writes a module answers in the format of its input. The one of Wire v1 is
+// translated then.
 let makes_same :=
   | (dir name module text : bytes) : u32 -> (
     let made   := made_from dir name module "made";
-    let wanted := made_from dir name text   "wanted";
+    let answer := made_from dir name text   "answer";
+    let wanted := match get (answer, 0) with
+      | 123 -> made_from dir "convert" (append_bytes dir "answer") "wanted"
+      | _   -> answer;
     same made wanted
       |> require_named (append_bytes "the formats make a difference to " name)
   )

@@ -1,0 +1,88 @@
+// The modules of Wire v2 that suites 85 and 86 share. A line of their tables names a text for
+// builder.lyr and says what to change in it.
+
+// The tools take a module without a letter in front.
+let bare_module :=
+  | (dir name edits change : bytes) : bytes -> (
+    let made := module_of dir "c" name edits change |> load;
+    let path := append_bytes dir "bare";
+    let _    := slice made 1 (size made) |> save path;
+    path
+  )
+
+// Write the module of a line behind the letter for frames.lyr, and return its path.
+let module_of :=
+  | (dir letter name edits change : bytes) : bytes -> (
+    let text    := append_bytes name ".txt" |> own_file |> load;
+    let request := append_bytes dir "request";
+    let made    := append_bytes dir "module";
+    let _       := with_edits text edits |> append_bytes letter |> save request;
+    let _       := run dir (append_bytes dir "builder") request made 0;
+    let _       := match same change "-" with
+      | true  -> 0
+      | false -> change_byte made change;
+    made
+  )
+
+let with_edits :=
+  | (text edits : bytes) : bytes -> match same edits "-" with
+    | true  -> text
+    | false -> (
+      let stop  := find edits 59 0;
+      let edit  := slice edits 0 stop;
+      let arrow := place_of edit " => " 0;
+      let new   := slice edit (arrow + 4) (size edit);
+      let next  := edited text (slice edit 0 arrow) new;
+      match size edits - stop with
+        | 0 -> next
+        | _ -> slice edits (stop + 2) (size edits) |> with_edits next
+    )
+
+// Offsets do not count the letter in front of the module.
+let change_byte :=
+  | (path change : bytes) : u32 -> (
+    let module := load path;
+    let space  := find change 32 0;
+    let at     := number_from change 0 0 + 1;
+    match get (change, 0) with
+      | 99 -> slice module 0 (number_from change (space + 1) 0 + 1) |> save path
+      | _  -> (
+        let new  := alloc 1;
+        let _    := put (new, 0, octet change (space + 1));
+        let rest := match at < size module with
+          | true  -> slice module (at + 1) (size module)
+          | false -> alloc 0;
+        append_bytes (append_bytes (slice module 0 at) new) rest |> save path
+      )
+  )
+
+let own_file :=
+  | (leaf : bytes) : bytes -> append_bytes "tests/compiler/coda/wire/" leaf
+
+// The bytes of two digits each, with a space or a line break behind them.
+let octets :=
+  | (hex : bytes) : bytes -> (
+    let count := (size hex + 1) / 3;
+    let made  := alloc count;
+    let _     := octets_from hex made 0 count;
+    made
+  )
+
+let octets_from :=
+  | (hex made : bytes) (k count : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := put (made, k, octet hex (3 * k));
+      octets_from hex made (k + 1) count
+    )
+
+let octet :=
+  | (hex : bytes) (i : u32) : u32 -> 16 * nibble hex i + nibble hex (i + 1)
+
+let nibble :=
+  | (hex : bytes) (i : u32) : u32 -> match get (hex, i) with
+    | _ when get (hex, i) < 58 -> get (hex, i) - 48
+    | _                        -> get (hex, i) - 87
+
+let require_named :=
+  | (name : bytes) (right : bool) : u32 -> require right name

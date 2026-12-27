@@ -1,0 +1,462 @@
+// Put each literal of a module of Wire v1 in front of its use. Wire v2 has literals only as
+// operands, so a module that comes back from there has one instruction `const` for each
+// use, right in front of it, and none without a use. This program does the same to the
+// text. It knows nothing of the graph or of Wire v2, and needs the text as the printer lays
+// it out.
+//
+// The first line of the input has the new order of the blocks of the only function, as in
+// `0 2 1`, or is empty. The module follows.
+let env.memory := 7
+
+// The text, the values of a function and the order of its blocks. A value has the place of
+// its literal or 0, the place of its results if it is a reference or 0, and its new number.
+let source := 64
+
+let values := 524288
+
+let order  := 1310720
+
+// The first value and the number of values that an item at each place of the text defines.
+let defined := 1376256
+
+let room    := 5570560
+
+// Cells: the next value, the next new number, whether the body has an instruction yet, the
+// number of blocks in the first line, and the literals of the instruction so far.
+let old     := 0
+
+let new     := 4
+
+let begun   := 8
+
+let blocks  := 12
+
+let fetched := 16
+
+// The instructions without a result, and those whose numbers are no values.
+let silent   :=
+  "\"store8\" \"store16\" \"store32\" \"store64\" \"atomic_store\" \"write\" \"check\" \"stop\" "
+
+let quiet    := "\"spend\" \"enter\" \"leave\" \"copy\" \"fill\" \"join\" \"fence\" "
+
+let verbatim := "\"ref\" \"spend\" \"enter\" \"leave\" \"fence\" "
+
+let main :=
+  | (_ : u32) : u32 -> (
+    let b    := alloc room;
+    let _    := first_line b 0 0 (read 0);
+    let stop := load b source (read 0);
+    let at   := find b "\"functions\":[" source + 16;
+    let _    := copy b source at;
+    let last := functions b at;
+    copy b last stop
+  )
+
+let first_line :=
+  | (b : bytes) (count n x : u32) : u32 -> match x with
+    | 10 when count + n = 0 -> put4 (b, blocks, 0)
+    | 10 -> (
+      let _ := put4 (b, order + 4 * count, n);
+      put4 (b, blocks, count + 1)
+    )
+    | 32 -> (
+      let _ := put4 (b, order + 4 * count, n);
+      first_line b (count + 1) 0 (read 0)
+    )
+    | _  -> first_line b count (10 * n + x - 48) (read 0)
+
+let load :=
+  | (b : bytes) (at x : u32) : u32 -> match x with
+    | 4294967295 -> at
+    | _ -> (
+      let _ := put (b, at, x);
+      load b (at + 1) (read 0)
+    )
+
+// Each function stands behind a line break and two spaces, and its blocks behind a line
+// break and four. Return the place behind the last function.
+let functions :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let first := find b "\"blocks\":[" at + 15;
+    let _     := put4 (b, old, 0);
+    let stop  := number b first + 5;
+    let _     := put4 (b, new, 0);
+    let _     := copy b at (first - 5);
+    let _     := match get4 (b, blocks) with
+      | 0 -> in_place b first
+      | _ -> in_order b first 0;
+    let _ := show "\n  ]}";
+    match get (b, stop) with
+      | 44 -> (
+        let _ := show ",\n  ";
+        functions b (stop + 4)
+      )
+      | _  -> stop
+  )
+
+// Number the values as they are. Return the place behind the last block.
+let number :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let first := get4 (b, old);
+    let _     := define_all b (args_of at + 1);
+    let _     := noted b at first;
+    let body  := body_of b at;
+    let _     := number_all b (body + 1);
+    let stop  := behind_block b at;
+    match get (b, stop) with
+      | 44 -> number b (stop + 6)
+      | _  -> stop
+  )
+
+// Keep which values came with the item at a place, where the first one had this number.
+let noted :=
+  | (b : bytes) (at first : u32) : u32 -> (
+    let _ := put4 (b, defined + 8 * at, first);
+    put4 (b, defined + 8 * at + 4, get4 (b, old) - first)
+  )
+
+let args_of :=
+  | (at : u32) : u32 -> at + 8
+
+let body_of :=
+  | (b : bytes) (at : u32) : u32 -> skip b (args_of at) + 8
+
+let behind_block :=
+  | (b : bytes) (at : u32) : u32 -> skip b (end_of b at) + 1
+
+let end_of :=
+  | (b : bytes) (at : u32) : u32 -> skip b (body_of b at) + 7
+
+// Define a value for each type of a list, from its first item on.
+let define_all :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 93 -> 0
+    | 44 -> define_all b (at + 1)
+    | _  -> (
+      let _ := match get (b, at) with
+        | 91 -> define b 0 (skip b (at + 6) + 1)
+        | _  -> define b 0 0;
+      define_all b (skip b at)
+    )
+
+// A reference has the type `["fn",[...],[...]]`, whose second list has the results.
+let define :=
+  | (b : bytes) (literal results : u32) : u32 -> (
+    let v := get4 (b, old);
+    let _ := put4 (b, values + 12 * v, literal);
+    let _ := put4 (b, values + 12 * v + 4, results);
+    put4 (b, old, v + 1)
+  )
+
+let number_all :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 93 -> 0
+    | 44 -> number_all b (at + 1)
+    | _  -> (
+      let first := get4 (b, old);
+      let _     := number_results b at (at + 1);
+      let _     := noted b at first;
+      number_all b (skip b at)
+    )
+
+let number_results :=
+  | (b : bytes) (at op : u32) : u32 -> (
+    let next := skip b op + 1;
+    match true with
+      | _ when is_among b op "\"const\" " -> define b at 0
+      | _ when is_among b op "\"call\" "  -> define_all b (results_of b next + 1)
+      | _ when is_among b op "\"ref\" "   -> define b 0 (results_of b next)
+      | _ when is_among b op "\"call_ref\" "   -> (
+        let row := values + 12 * integer b next 0;
+        define_all b (get4 (b, row + 4) + 1)
+      )
+      | _ when is_among b op "\"atomic_cas\" " -> (
+        let _ := define b 0 0;
+        define b 0 0
+      )
+      | _ when is_among b op silent -> 0
+      | _ when is_among b op quiet  -> 0
+      | _                           -> define b 0 0
+  )
+
+// The list of results of the import or the function whose name stands here in quotes.
+let results_of :=
+  | (b : bytes) (name : u32) : u32 -> find b "\"results\":" (named b name source) + 10
+
+let named :=
+  | (b : bytes) (name from : u32) : u32 -> (
+    let at := find b "\"name\":" from + 7;
+    match alike b name at with
+      | true  -> at
+      | false -> named b name at
+  )
+
+let alike :=
+  | (b : bytes) (left right : u32) : bool -> match get (b, left + 1) with
+    | _ when get (b, left + 1) = get (b, right + 1) -> match get (b, left + 1) with
+      | 34 -> true
+      | _  -> alike b (left + 1) (right + 1)
+    | _                                             -> false
+
+let in_place :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _    := block b at;
+    let stop := behind_block b at;
+    match get (b, stop) with
+      | 44 -> (
+        let _ := write 44;
+        in_place b (stop + 6)
+      )
+      | _  -> 0
+  )
+
+let in_order :=
+  | (b : bytes) (first k : u32) : u32 -> (
+    let _ := get4 (b, order + 4 * k) |> block_at b first |> block b;
+    match get4 (b, blocks) - k with
+      | 1 -> 0
+      | _ -> (
+        let _ := write 44;
+        in_order b first (k + 1)
+      )
+  )
+
+let block_at :=
+  | (b : bytes) (at k : u32) : u32 -> match k with
+    | 0 -> at
+    | _ -> block_at b (behind_block b at + 6) (k - 1)
+
+// The literals of the end belong to the body.
+let block :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let body := body_of b at;
+    let end  := end_of b at;
+    let _    := show "\n    ";
+    let _    := copy b at (body + 1);
+    let _    := rename b at;
+    let _    := put4 (b, begun, 0);
+    let _    := instructions b (body + 1);
+    let _    := fetch b end;
+    let _    := show "],\"end\":";
+    let _    := rewritten b end;
+    write 125
+  )
+
+let instructions :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 93 -> 0
+    | 44 -> instructions b (at + 1)
+    | _  -> (
+      let _ := match is_among b (at + 1) "\"const\" " with
+        | true  -> 0
+        | false -> (
+          let _ := fetch b at;
+          let _ := separate b;
+          let _ := rewritten b at;
+          rename b at
+        );
+      instructions b (skip b at)
+    )
+
+// Give the next new numbers to the values of an item.
+let rename :=
+  | (b : bytes) (at : u32) : u32 ->
+    rename_from b (get4 (b, defined + 8 * at)) (get4 (b, defined + 8 * at + 4))
+
+let rename_from :=
+  | (b : bytes) (v count : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := put4 (b, values + 12 * v + 8, fresh b);
+      rename_from b (v + 1) (count - 1)
+    )
+
+let fresh :=
+  | (b : bytes) : u32 -> (
+    let v := get4 (b, new);
+    let _ := put4 (b, new, v + 1);
+    v
+  )
+
+// Write a comma if the body has an instruction already.
+let separate :=
+  | (b : bytes) : u32 -> match get4 (b, begun) with
+    | 0 -> put4 (b, begun, 1)
+    | _ -> write 44
+
+// Write the literals of an instruction or an end in front of it, in the order of its
+// operands. Their numbers start at the one that is kept here.
+let fetch :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _ := put4 (b, fetched, get4 (b, new));
+    parts b at true
+  )
+
+let rewritten :=
+  | (b : bytes) (at : u32) : u32 -> parts b at false
+
+let parts :=
+  | (b : bytes) (at : u32) (only_literals : bool) : u32 ->
+    match is_among b (at + 1) verbatim with
+      | true  -> text b at only_literals
+      | false -> list b at 0 only_literals
+
+// A list with so many numbers in front that are no operands. The last one of these is a
+// block, and the one before it the value of a case. Lists of cases have lists inside.
+let list :=
+  | (b : bytes) (at front : u32) (only_literals : bool) : u32 -> (
+    let _ := put_byte 91 only_literals;
+    items b (at + 1) front only_literals
+  )
+
+let items :=
+  | (b : bytes) (at front : u32) (only_literals : bool) : u32 -> match get (b, at) with
+    | 93 -> put_byte 93 only_literals
+    | 44 -> (
+      let _ := put_byte 44 only_literals;
+      items b (at + 1) front only_literals
+    )
+    | 34 -> (
+      let _ := text b at only_literals;
+      items b (skip b at) front only_literals
+    )
+    | 91 -> (
+      let _ := match get (b, at + 1) with
+        | 91               -> list b at 2 only_literals
+        | _ when 1 < front -> list b at 2 only_literals
+        | _                -> list b at 1 only_literals;
+      items b (skip b at) front only_literals
+    )
+    | _  -> (
+      let _ := match front with
+        | 0 -> operand b (integer b at 0) only_literals
+        | 1 -> block_number b (integer b at 0) only_literals
+        | _ -> text b at only_literals;
+      items b (skip b at) (less front) only_literals
+    )
+
+let less :=
+  | (n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> n - 1
+
+let text :=
+  | (b : bytes) (at : u32) (only_literals : bool) : u32 -> match only_literals with
+    | true  -> 0
+    | false -> copy b at (skip b at)
+
+let put_byte :=
+  | (x : u32) (only_literals : bool) : u32 -> match only_literals with
+    | true  -> 0
+    | false -> write x
+
+let operand :=
+  | (b : bytes) (v : u32) (only_literals : bool) : u32 ->
+    match get4 (b, values + 12 * v) with
+      | _ when only_literals -> fetch_one b (get4 (b, values + 12 * v))
+      | 0 -> get4 (b, values + 12 * v + 8) |> decimal
+      | _ -> (
+        let next := get4 (b, fetched);
+        let _    := put4 (b, fetched, next + 1);
+        decimal next
+      )
+
+let fetch_one :=
+  | (b : bytes) (literal : u32) : u32 -> match literal with
+    | 0 -> 0
+    | _ -> (
+      let _ := separate b;
+      let _ := fresh b;
+      copy b literal (skip b literal)
+    )
+
+let block_number :=
+  | (b : bytes) (k : u32) (only_literals : bool) : u32 -> match get4 (b, blocks) with
+    | _ when only_literals -> 0
+    | 0 -> decimal k
+    | _ -> place_in_order b k 0 |> decimal
+
+let place_in_order :=
+  | (b : bytes) (k i : u32) : u32 -> match get4 (b, order + 4 * i) with
+    | _ when get4 (b, order + 4 * i) = k -> i
+    | _                                  -> place_in_order b k (i + 1)
+
+// The place behind the text, the number or the list that stands here.
+let skip :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 34 -> behind_text b (at + 1)
+    | 91 -> behind_list b (at + 1)
+    | _  -> behind_number b at
+
+let behind_text :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 34 -> at + 1
+    | _  -> behind_text b (at + 1)
+
+let behind_list :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 93 -> at + 1
+    | 44 -> behind_list b (at + 1)
+    | _  -> behind_list b (skip b at)
+
+let behind_number :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 44 -> at
+    | 93 -> at
+    | _  -> behind_number b (at + 1)
+
+let integer :=
+  | (b : bytes) (at n : u32) : u32 -> match get (b, at) - 48 with
+    | _ when get (b, at) - 48 < 10 -> integer b (at + 1) (10 * n + get (b, at) - 48)
+    | _                            -> n
+
+// Whether the word at a place, with its quotes, is one of these.
+let is_among :=
+  | (b : bytes) (at : u32) (words : bytes) : bool -> is_from b at words 0
+
+let is_from :=
+  | (b : bytes) (at : u32) (words : bytes) (i : u32) : bool -> match size words - i with
+    | 0 -> false
+    | _ when stands b at words i (skip b at - at) -> true
+    | _                                           -> is_from b at words (i + 1)
+
+let stands :=
+  | (b : bytes) (at : u32) (words : bytes) (i count : u32) : bool -> match count with
+    | 0 -> true
+    | _ when size words < i + 1           -> false
+    | _ when get (b, at) = get (words, i) -> stands b (at + 1) words (i + 1) (count - 1)
+    | _                                   -> false
+
+// The place of the next such text at or behind a place.
+let find :=
+  | (b wanted : bytes) (at : u32) : u32 ->
+    match stands b at wanted 0 (size wanted) with
+    | true  -> at
+    | false -> find b wanted (at + 1)
+
+let copy :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := get (b, at) |> write;
+      copy b (at + 1) stop
+    )
+
+let show :=
+  | (letters : bytes) : u32 -> show_from letters 0
+
+let show_from :=
+  | (letters : bytes) (i : u32) : u32 -> match size letters - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := get (letters, i) |> write;
+      show_from letters (i + 1)
+    )
+
+let decimal :=
+  | (n : u32) : u32 -> (
+    let _ := match n with
+      | _ when n < 10 -> 0
+      | _             -> decimal (n / 10);
+    write (48 + n % 10)
+  )

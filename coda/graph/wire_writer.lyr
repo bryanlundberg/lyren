@@ -1,0 +1,193 @@
+// Write the module of the graph in Wire v2, see wire.md. The first walk over the functions
+// finds out what the tables have, and the second one makes the bodies. Whatever has no
+// place in the format or in the tables here ends the tool before the first byte of output.
+// The graph has to be a valid one, since its operations have their types from check.lyr.
+let env.package.graph.cells
+
+let env.package.graph.imports
+
+let env.package.graph.names
+
+let env.package.graph.places
+
+let env.package.graph.segments
+
+let env.package.graph.wire_bodies
+
+let env.package.graph.wire_entries
+
+let env.package.graph.wire_foreign
+
+let env.package.graph.wire_gather
+
+let env.package.graph.wire_literals
+
+let env.package.graph.wire_pool
+
+let env.package.graph.wire_sink
+
+let env.package.graph.wire_space
+
+// The functions stand from one place to another.
+let {pub} module :=
+  | (b : bytes) (at stop : u32) : u32 -> (
+    let _ := wire_sink.begin b;
+    let _ := wire_gather.module b at stop;
+    let _ := wire_bodies.make_all b;
+    let _ := header     b;
+    let _ := config     b;
+    let _ := wire_pool.write_all     b;
+    let _ := wire_entries.write_all  b;
+    let _ := wire_literals.write_all b;
+    let _ := wire_foreign.write_all  b;
+    let _ := signatures b;
+    let _ := exports    b;
+    let _ := data       b;
+    let _ := wire_bodies.write_all   b;
+    directory b
+  )
+
+// The eight letters of the format, its version, the profiles and four bytes of zero.
+let header :=
+  | (b : bytes) : u32 -> (
+    let _ := wire_sink.out4 b 1094995779;
+    let _ := wire_sink.out4 b 169478669;
+    let _ := profiles_from b 9 0 * 65536 + 2 |> wire_sink.out4 b;
+    wire_sink.out4 b 0
+  )
+
+// Four of them only depend on the sections.
+let profiles_from :=
+  | (b : bytes) (k sum : u32) : u32 -> (
+    let bit := match k with
+      | 0 -> cells.load4 b places.memory |> one_if_any
+      | 1 -> cells.load4 b places.room   |> one_if_any
+      | 2 -> segments.total b |> one_if_any
+      | 3 -> imports.count  b |> one_if_any
+      | _ -> get (b, wire_space.profiles + k);
+    match k with
+      | 0 -> 2 * sum + bit
+      | _ -> profiles_from b (k - 1) (2 * sum + bit)
+  )
+
+let one_if_any :=
+  | (n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> 1
+
+let config :=
+  | (b : bytes) : u32 -> (
+    let pages := cells.load4 b places.memory;
+    let room  := cells.load4 b places.room;
+    let flags := one_if_any pages + 2 * one_if_any room;
+    let at    := wire_sink.position b;
+    match flags with
+      | 0 -> 0
+      | _ -> (
+        let _ := wire_sink.byte b flags;
+        let _ := number_if_any b pages;
+        let _ := number_if_any b room;
+        wire_sink.section b 1 at
+      )
+  )
+
+let number_if_any :=
+  | (b : bytes) (n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> wire_sink.number b n
+
+let signatures :=
+  | (b : bytes) : u32 -> (
+    let at    := wire_sink.position b;
+    let count := cells.load4 b wire_space.function_count;
+    let _     := wire_sink.number b count;
+    let _     := signatures_from b 0 count;
+    wire_sink.section b 6 at
+  )
+
+// No function has needs, which come with vectors. The directory repeats both numbers.
+let signatures_from :=
+  | (b : bytes) (k count : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let name := wire_gather.field b k 0 |> wire_pool.number    b;
+      let type := wire_gather.field b k 1 |> wire_entries.number b;
+      let _    := wire_gather.set_field b k 0 name;
+      let _    := wire_gather.set_field b k 1 type;
+      let _    := wire_sink.number b name;
+      let _    := wire_sink.number b type;
+      let _    := wire_sink.byte   b 0;
+      signatures_from b (k + 1) count
+    )
+
+let exports :=
+  | (b : bytes) : u32 -> (
+    let at    := wire_sink.position b;
+    let count := cells.load b places.export_count;
+    let _     := wire_sink.number b count;
+    let _     := exports_from b 0 count;
+    wire_sink.section b 7 at
+  )
+
+let exports_from :=
+  | (b : bytes) (k count : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := names.exported b k |> wire_gather.identity b |> wire_sink.number b;
+      let _ := wire_sink.byte b 0;
+      exports_from b (k + 1) count
+    )
+
+// The addresses and lengths of all segments come first and then their bytes.
+let data :=
+  | (b : bytes) : u32 -> match segments.total b with
+    | 0 -> 0
+    | _ -> (
+      let count := segments_from b (segments.first b) 0;
+      let _     := wire_sink.open b 8 (4 + 8 * count + segments.total b);
+      let _     := wire_sink.out4 b count;
+      let _     := headers_from b (segments.first b);
+      contents_from b (segments.first b)
+    )
+
+let segments_from :=
+  | (b : bytes) (at count : u32) : u32 -> match at with
+    | _ when at = segments.end b -> count
+    | _                          -> segments_from b (segments.after b at) (count + 1)
+
+let headers_from :=
+  | (b : bytes) (at : u32) : u32 -> match at with
+    | _ when at = segments.end b -> 0
+    | _ -> (
+      let next := segments.after b at;
+      let _    := segments.address b at |> wire_sink.out4 b;
+      let _    := wire_sink.out4 b (next - segments.content at);
+      headers_from b next
+    )
+
+let contents_from :=
+  | (b : bytes) (at : u32) : u32 -> match at with
+    | _ when at = segments.end b -> 0
+    | _ -> (
+      let next := segments.after b at;
+      let _    := wire_sink.pour b (segments.content at) next;
+      contents_from b next
+    )
+
+// Repeat where each section and each function stands. The last twelve bytes are the length
+// and the letters of the format from the last to the first.
+let directory :=
+  | (b : bytes) : u32 -> (
+    let count     := cells.load4 b wire_space.section_count;
+    let functions := cells.load4 b wire_space.function_count;
+    let length    := 12 + 12 * count + 32 * functions;
+    let _         := wire_sink.open b 255 (length + 8);
+    let _         := wire_sink.out4 b count;
+    let rows      := wire_space.sections;
+    let _         := wire_sink.pour b rows (rows + 12 * count);
+    let _         := wire_sink.out4 b functions;
+    let _         := wire_sink.pour b (wire_gather.row 0) (wire_gather.row functions);
+    let _         := wire_sink.out4 b length;
+    let _         := wire_sink.out4 b 218765834;
+    wire_sink.out4 b 1129268289
+  )

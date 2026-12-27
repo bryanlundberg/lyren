@@ -25,7 +25,7 @@ LLVM.
 
 > **Pre-alpha.** [Wire v1](graph/README.md) runs today. [Owned memory](#owned-memory) has
 > tools of its own, and [Wire v2](.x/spec/README.md#pages) is approved. The tools
-> [read a part of it](graph/wire.md).
+> [read and write a part of it](graph/wire.md).
 
 ## A first look
 

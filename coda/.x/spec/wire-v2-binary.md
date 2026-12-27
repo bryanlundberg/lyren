@@ -4,7 +4,7 @@
 [Roadmap](roadmap.md) · [Decisions](decisions.md#adr-084) · [Contracts](contracts.md)
 
 Status: approved ([ADR-084](decisions.md#adr-084)). The tools
-[read a part](../../graph/wire.md) of it and none writes it yet.
+[read and write a part](../../graph/wire.md) of it.
 
 Wire v2 replaces the JSON exchange format of [Wire v1](../../graph/README.md) with a
 canonical, self-framed binary module (`.cw`) and a lossless 1:1

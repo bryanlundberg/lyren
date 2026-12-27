@@ -1,14 +1,15 @@
-# Reading Wire v2
+# Wire v2 in the graph
 
 [Wire v1](README.md) · [Binary format](../.x/spec/wire-v2-binary.md) ·
-[Records](../.x/spec/wire-v2-records.md) · [Suite 85](../../tests/compiler/coda/wire/README.md)
+[Records](../.x/spec/wire-v2-records.md) · [Suites 85 and 86](../../tests/compiler/coda/wire/README.md)
 
 Every tool that takes a module of [Wire v1](README.md) also takes a `.cw` module in the
 same place of its input. [reader.lyr](reader.lyr) looks at the first byte: 0x43 begins a
 module of Wire v2. These files then write the cells that a text of Wire v1 would give, and
-[check.lyr](check.lyr) decides about both. `optimize` and `narrow` still print Wire v1.
+[check.lyr](check.lyr) decides about both. `optimize` and `narrow` answer in the format of
+their input, and `convert` [translates](#the-way-back) from one to the other.
 
-The reader takes F0, F1, P2, M2, the flat atomic forms and `spawn` with `join`.
+Reader and writer take F0, F1, P2, M2, the flat atomic forms and `spawn` with `join`.
 
 | File | Contents |
 | --- | --- |
@@ -27,7 +28,22 @@ The reader takes F0, F1, P2, M2, the flat atomic forms and `spawn` with `join`.
 | [wire_cells.lyr](wire_cells.lyr) | Operands and results, and the literals for constants |
 | [wire_flags.lyr](wire_flags.lyr) | What the flags of a function have to say |
 | [wire_names.lyr](wire_names.lyr) | The optional names of values and blocks |
-| [wire_places.lyr](wire_places.lyr) | Where the tables stand |
+| [wire_places.lyr](wire_places.lyr) | Where the tables of the reader stand |
+
+These files write a module, and use the numbers and orders of the reader:
+
+| File | Contents |
+| --- | --- |
+| [format.lyr](format.lyr) | The format that a graph came in |
+| [wire_writer.lyr](wire_writer.lyr) | The order of writing, the header and the directory |
+| [wire_gather.lyr](wire_gather.lyr) | What a module uses: its strings, types, constants, profiles and flags |
+| [wire_layout.lyr](wire_layout.lyr) | The order of the blocks and the numbers of the values |
+| [wire_bodies.lyr](wire_bodies.lyr) | Blocks, instructions and endings |
+| [wire_foreign.lyr](wire_foreign.lyr) | Imports |
+| [wire_pool.lyr](wire_pool.lyr), [wire_entries.lyr](wire_entries.lyr), [wire_literals.lyr](wire_literals.lyr) | The strings, types and constants without a second one of each |
+| [wire_order.lyr](wire_order.lyr) | A sort in place, and which entry comes first |
+| [wire_sink.lyr](wire_sink.lyr) | Bytes, integers and frames of sections |
+| [wire_space.lyr](wire_space.lyr) | Where the tables of the writer stand |
 
 `wire_reader.module` reads a module that has the input for itself. `wire_reader.program`
 takes the first byte, which a tool has read to tell the format, and leaves the byte behind
@@ -55,6 +71,39 @@ without reader.lyr still finds them.
 - A block has to stand behind those that dominate it. The first check of a function refuses
   another order with `G1` at the first instruction of the block. A pass can still leave its
   blocks in any order.
+
+## The way back
+
+```sh
+lyr build //coda/graph:convert --profile release
+P=.work/release/coda+graph
+"$P/convert" < coda/examples/sum.json > sum.cw
+"$P/convert" < sum.cw
+```
+
+`convert` verifies the module, so a refusal is the same line as that of `verify`. A module
+has one form in Wire v2. What comes from there comes back from Wire v1 with the same bytes,
+but for the optional names, which the graph [does not keep](#the-graph-of-a-module). The
+text of Wire v1 comes back with the same bytes too if it has the layout of the printer and
+these two hold:
+
+- Each literal has one use and stands right in front of it, in the order of the operands.
+  Wire v2 has no instruction for a literal, only operands. So one that nothing uses is not
+  in the module, one with three uses comes back three times, and one that stands further up
+  comes back at its use. Results, effects and traps are the same, but a run in Wire v2 has
+  fewer steps, since `const` is one in Wire v1.
+- No block stands in front of one that dominates it. Wire v1 allows it if no operand asks
+  for the other order. The writer puts such a block behind them and moves no other one.
+
+[written.txt](../../tests/compiler/coda/wire/written.txt) says for each module of the
+repository which of these holds.
+
+The writer uses the graph up: it leaves the number of each literal in its cells. It has read
+the whole graph before the first byte goes out, so an answer from below stands alone. It
+does not verify. A tool calls it with a graph that check.lyr has accepted.
+
+A module can be too large for its own reader. Each constant that an operand names becomes
+an instruction of the graph there, and 65,536 values are the most for a function.
 
 ## Answers
 
@@ -99,5 +148,10 @@ These lines are no verdict about a module:
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than those of Wire v1 |
 | `unsupported names` | A letter outside of ASCII in a name of a value or block. The tools have no tables of Unicode |
 | `unsupported size` | More than 65,536 strings, 4,096 functions with the imports, signatures nested deeper than 16, or 128 KiB for their lists. A function that is too large for Wire v1, a number of 2^31 or more in `spend`, `enter`, `leave` or a system call, and more than 4 MiB of names |
+
+The writer has two of them. `unsupported profile` stands for a vector, which is F5.
+`unsupported size` stands for more than 65,536 constants, 2,048 signatures or 1 MiB of
+strings, for signatures nested deeper than 16 with that of the function itself, and for
+bodies that take more room than [wire_space.lyr](wire_space.lyr) has.
 
 The bits of the header have to be exact: each profile that the module needs and no other.
