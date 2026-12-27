@@ -215,7 +215,7 @@ A function on a type of numbers belongs into the module of that type, as
 | `net` | `sys/socket.h`, `sys/un.h`, `netinet/in.h`, `netinet/tcp.h`, `net/if.h`, Go `net` | Next dialect: [TCP over IPv4](next/tcp.md) | `services`, `destructors`, `tasks`, `io` module | net | large |
 | `net.address` | `arpa/inet.h`, `netinet/in.h`, Go `net/netip` | Next dialect: [addresses](next/address.md) and [blocks](next/address.md#blocks). Library: [addresses and blocks](net/README.md#addresses), without zones | `integers`, `views` | none | small |
 | `net.resolve` | `netdb.h`, Go `net` | None | `services` | net | medium |
-| `net.url` | Go `net/url` | Library: [parts, links and queries](net/README.md#urls) | `views`, `text.builder` module | none | small |
+| `net.url` | Go `net/url` | Next dialect: [texts with %](next/encoding.md#texts-inside-of-a-url) alone. Library: [parts, links and queries](net/README.md#urls) | `views`, `text.builder` module | none | small |
 | `net.http` | Go `net/http`, `net/http/httptrace`, `net/http/httputil` | Library: [messages as values](net/http/README.md), without connections | `net`, `task` modules, `net.tls` for HTTPS | net | large |
 | `net.http.cookie` | Go `net/http/cookiejar` | Library: [the fields and the rules for hosts and paths](net/http/README.md#cookies), without a store | `map`, `time` modules | none | small |
 | `net.http.gateway` | Go `net/http/cgi`, `net/http/fcgi` | None | `net.http`, `process` modules | net, process | small |

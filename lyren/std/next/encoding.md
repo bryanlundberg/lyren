@@ -330,3 +330,62 @@ same character. The
 [transcript](../../../tests/next/encoding/html/transcript.txt) runs them with the
 evaluator and as a native program, and ends with the error for bytes in the place of a
 text.
+
+## Texts inside of a URL
+
+`env.std.encoding.percent` writes a text for any part of a URL, as RFC 3986 does in its
+section 2.1. Letters, digits and `-`, `.`, `_`, `~` stay. Every other byte is `%` and
+two hexadecimal digits.
+
+```text
+$ cat page.lyr
+// The program of the page: a name goes into a query, and two queries are read.
+let env.std.encoding.hex
+let env.std.encoding.percent
+
+let main :=
+  | () -> (
+    let name := percent.encode "caf\u{e9} & tea/2";
+    log "https://example.org/search?q=${name}";
+    log (read "caf%C3%A9%20%26%20tea%2f2");
+    log (read "100%")
+  )
+
+let read : str -> string / alloc :=
+  | source -> match with (attempt hex.problem) (percent.text source) with
+    | ok found -> found
+    | err why  -> "${source} ${hex.message why}"
+$ lyr exec page.lyr
+https://example.org/search?q=caf%C3%A9%20%26%20tea%2F2
+café & tea/2
+100% ends within a byte at offset 4
+```
+
+| Function | Type | Answer |
+| --- | --- | --- |
+| `encode t` | `str -> string` | The text for a URL, with capitals in the digits |
+| `into xs t` | `mut {r} (vector u8) -> str -> () / alloc, state r, fail hex.problem` | Puts the bytes that `t` stands for behind those of `xs` |
+| `text t` | `str -> string / alloc, fail hex.problem` | The text that `t` stands for |
+
+- A problem is the one of `hex`, and `hex.message` says it in words. Its offset is
+  that of the wrong digit in the text. For bytes that are no text it is the offset in
+  the bytes.
+- A `%` without two digits behind it is a problem. Python's `unquote` leaves it as it
+  is.
+- A `+` stays a `+` in both directions. The forms of HTML write a blank that way, and
+  a URL does not.
+- `encode` writes every reserved character with a `%`, also `/` and `:`. Encode the
+  parts of a URL one by one and put the marks between them.
+- `encode` takes a text. Nothing here writes bytes that are no text.
+
+```text
+text (encode t) = t
+encode (x + y) = encode x + encode y
+```
+
+A [program](../../../tests/next/encoding/percent/percent_laws.lyr) tries five laws on
+10 texts. The [cases](../../../tests/next/encoding/percent/cases.lyr) have the texts
+that Python's `urllib.parse.quote` gives with no safe character. The
+[transcript](../../../tests/next/encoding/percent/transcript.txt) runs them with the
+evaluator and as a native program, and ends with the error for bytes in the place of a
+text.

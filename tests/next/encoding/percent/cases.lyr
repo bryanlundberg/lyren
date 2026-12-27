@@ -1,0 +1,84 @@
+// Both directions of env.std.encoding.percent. Python's urllib.parse.quote with no
+// safe character gave the texts with %, and its unquote_to_bytes the texts without.
+// Python leaves a % without two digits as it is. This module fails there.
+let env.std.encoding.hex
+let env.std.encoding.percent
+
+let env.std.testing.(expect, it, missed, suite)
+
+let main :=
+  | () -> with suite (
+    with (it "keeps letters, digits and four more characters") (
+      spells "" "";
+      spells "abcXYZ019-._~" "abcXYZ019-._~"
+    );
+    with (it "writes every other byte as % and two capitals") (
+      spells " "       "%20";
+      spells "a b"     "a%20b";
+      spells "&=+?#/%" "%26%3D%2B%3F%23%2F%25";
+      spells "100%"    "100%25";
+      spells "a+b"     "a%2Bb";
+      spells "~!*'()"  "~%21%2A%27%28%29";
+      spells "@:[]"    "%40%3A%5B%5D";
+      spells "\n\t"    "%0A%09";
+      spells "\u{0}\u{7f}" "%00%7F"
+    );
+    with (
+      it "writes each byte of a character of more bytes"
+    ) (spells "é日😀" "%C3%A9%E6%97%A5%F0%9F%98%80");
+    with (it "reads digits in either case and leaves the rest") (
+      means "%41%42c"   "ABc";
+      means "caf%c3%A9" "café";
+      means "%2525"     "%25";
+      means "a+b"       "a+b";
+      means "%7e"       "~";
+      means "" ""
+    );
+    with (it "says where a text is damaged") (
+      means "%"    "ends within a byte at offset 1";
+      means "100%" "ends within a byte at offset 4";
+      means "%4"   "ends within a byte at offset 2";
+      means "%zz"  "has no hexadecimal digit at offset 1";
+      means "a%4z" "has no hexadecimal digit at offset 3";
+      means "%%41" "has no hexadecimal digit at offset 1";
+      means "%é"   "has no hexadecimal digit at offset 1"
+    );
+    with (it "refuses bytes that are no text and gives them as bytes") (
+      means "%ff"   "stands for bytes that are no text at offset 0";
+      means "ab%c3" "stands for bytes that are no text at offset 2";
+      bytes_of "%ff%00a" "ff0061"
+    );
+    with (it "keeps what stood in a vector") (vectors ())
+  )
+
+let spells : str -> string -> () / missed :=
+  | text wanted -> expect (percent.encode text) wanted
+
+let means : str -> string -> () / alloc, missed :=
+  | source wanted -> match with (attempt hex.problem) (percent.text source) with
+    | ok found -> expect found wanted
+    | err why  -> expect (hex.message why) wanted
+
+let bytes_of : str -> string -> () / alloc, missed :=
+  | source wanted -> (
+    let room := arena 64;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    match with (attempt hex.problem) (percent.into xs source) with
+      | ok _    -> expect (hex.encode hex.lower (vector.view xs)) wanted
+      | err why -> expect (hex.message why) wanted
+  )
+
+// A second text comes behind the first, and a damaged one leaves what it read.
+let vectors : () -> () / alloc, missed :=
+  | () -> (
+    let room := arena 64;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    put xs "a%20" "fine";
+    put xs "b%2"  "ends within a byte at offset 3";
+    expect (hex.encode hex.lower (vector.view xs)) "612062"
+  )
+
+let put : mut {r} (vector u8) -> str -> string -> () / alloc, state r, missed :=
+  | xs source wanted -> match with (attempt hex.problem) (percent.into xs source) with
+    | ok _    -> expect "fine" wanted
+    | err why -> expect (hex.message why) wanted

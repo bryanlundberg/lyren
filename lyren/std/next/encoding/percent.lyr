@@ -1,0 +1,84 @@
+// env.std.encoding.percent: text inside of a URL. RFC 3986 keeps letters, digits and
+// the four characters - . _ ~ as they are. Every other byte stands there as % and two
+// hexadecimal digits, so the text can be any part of the URL.
+//
+// encode writes capitals, and a reader takes both. A + stays a +: the forms of HTML
+// write a blank that way, and a URL does not. What is wrong is a problem of
+// env.std.encoding.hex with its offset.
+let env.std.encoding.hex
+
+// The text for any part of a URL.
+let {pub} encode : str -> string :=
+  | text -> spelled text 0 0 ""
+
+// Put the bytes that a text stands for behind those that a vector has.
+let {pub} into : mut {r} (vector u8) -> str -> () / alloc, state r, fail hex.problem :=
+  | xs text -> read (str.len text) 0 xs text
+
+// The text that a text stands for.
+let {pub} text : str -> string / alloc, fail hex.problem :=
+  | source -> (
+    let room := arena 4294967295;
+    let xs   := mut (vector.empty_in room ());
+    into xs source;
+    match str.from_utf8 (vector.view xs) with
+      | ok made -> "${made}"
+      | err at  -> fail (hex.problem (at := at, what := hex.no_text))
+  )
+
+// from is where the text that made does not hold yet starts. A byte that stays is one
+// character, so every cut stands between two characters. The text stands among the
+// first four inputs, where the checker sees that at comes closer to its end.
+let spelled : str -> u32 -> u32 -> string -> string :=
+  | text from at made when at < str.len text ∧ stays (byte at text) ->
+    spelled text from (at + 1) made
+  | text from at made when at < str.len text -> (
+    let high := hex.digit hex.upper (byte at text >> 4);
+    let low  := hex.digit hex.upper (byte at text);
+    let more := "${made}${part from at text}%${high}${low}";
+    spelled text (at + 1) (at + 1) more
+  )
+  | text from at made -> "${made}${part from at text}"
+
+// The second arm never runs.
+let byte : u32 -> str -> u8 :=
+  | at text -> match str.get at text with
+    | some c -> c
+    | none   -> 0
+
+// Whether a byte is a letter, a digit or one of - . _ ~.
+let stays : u8 -> bool :=
+  | 45                 -> true
+  | 46                 -> true
+  | 95                 -> true
+  | 126                -> true
+  | c when c - 48 < 10 -> true
+  | c when c - 65 < 26 -> true
+  | c when c - 97 < 26 -> true
+  | _                  -> false
+
+// The second arm never runs.
+let part : u32 -> u32 -> str -> str :=
+  | from stop text -> match str.slice from stop text with
+    | ok found -> found
+    | err _    -> ""
+
+// left counts the bytes of the text, which are no fewer than those that it stands for.
+let read :
+  u32 -> u32 -> mut {r} (vector u8) -> str -> () / alloc, state r, fail hex.problem :=
+  | left at xs text when 0 < left ∧ at < str.len text ∧ byte at text - 37 < 1 -> (
+    kept at (hex.byte_at (at + 1) text) xs;
+    read (left - 1) (at + 3) xs text
+  )
+  | left at xs text when 0 < left ∧ at < str.len text -> (
+    kept at (byte at text) xs;
+    read (left - 1) (at + 1) xs text
+  )
+  | _ _ _ _ -> ()
+
+let kept : u32 -> u8 -> mut {r} (vector u8) -> () / alloc, state r, fail hex.problem :=
+  | at byte xs -> match vector.push byte xs with
+    | ok _  -> ()
+    | err _ -> fail (hex.problem (at := at, what := hex.no_room))
+
+let env.module := env.std.encoding.percent

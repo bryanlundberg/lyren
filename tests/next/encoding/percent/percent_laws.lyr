@@ -1,0 +1,176 @@
+// The laws of env.std.encoding.percent for each text of the list below. main writes
+// each law that held and fails at one that did not. The characters of a text are
+// counted with env.std.text.utf8, and its bytes are compared one by one.
+let env.demo.laws.(broken, held, law, outcome)
+let env.std.encoding.hex
+let env.std.encoding.percent
+let env.std.text.utf8
+
+let main :=
+  | () -> (
+    every returned
+      |> law "text (encode t) = t"
+      |> log;
+    every plain
+      |> law "encode t has letters, digits, - . _ ~ and % alone"
+      |> log;
+    every sized
+      |> law "str.len (encode t) = str.len t + 2 for each byte that does not stay"
+      |> log;
+    every added
+      |> law "encode (x + y) = encode x + encode y"
+      |> log;
+    every either
+      |> law "into reads the bytes of t from encode t with small letters too"
+      |> log
+  )
+
+let returned : str -> bool / alloc :=
+  | t -> (
+    let written := percent.encode t;
+    match with (attempt hex.problem) (percent.text (string.view written)) with
+      | ok read -> decide_bool (string.view read = t)
+      | err _   -> false
+  )
+
+let plain : str -> bool / alloc :=
+  | t -> (
+    let written := percent.encode t;
+    utf8.fold allowed true (string.view written)
+  )
+
+let allowed : bool -> u32 -> bool :=
+  | so_far c -> so_far ∧ (stays c ∨ c - 37 < 1)
+
+// Whether a character is a letter, a digit or one of - . _ ~.
+let stays : u32 -> bool :=
+  | 45                 -> true
+  | 46                 -> true
+  | 95                 -> true
+  | 126                -> true
+  | c when c - 48 < 10 -> true
+  | c when c - 65 < 26 -> true
+  | c when c - 97 < 26 -> true
+  | _                  -> false
+
+// A character below 128 is one byte. Each other one has as many bytes as the text is
+// longer than its characters, and none of them stays.
+let sized : str -> bool / alloc :=
+  | t -> (
+    let written := percent.encode t;
+    let kept    := utf8.fold staying 0 t;
+    decide_bool (str.len (string.view written) + 2 * kept = 3 * str.len t)
+  )
+
+let staying : u32 -> u32 -> u32 :=
+  | sum c when stays c -> sum + 1
+  | sum _              -> sum
+
+let added : str -> bool / alloc :=
+  | x -> added_from 0 x
+
+let added_from : u32 -> str -> bool / alloc :=
+  | n x -> match (n < 10, sums x (sample n)) with
+    | (false, _)    -> true
+    | (true, true)  -> added_from (n + 1) x
+    | (true, false) -> false
+
+let sums : str -> str -> bool / alloc :=
+  | x y -> (
+    let both   := "${x}${y}";
+    let whole  := percent.encode (string.view both);
+    let first  := percent.encode x;
+    let second := percent.encode y;
+    let parts  := "${string.view first}${string.view second}";
+    decide_bool (string.view whole = string.view parts)
+  )
+
+let either : str -> bool / alloc :=
+  | t -> (
+    let written := percent.encode t;
+    let small   := lowered (string.view written);
+    reads t (string.view written) ∧ reads t (string.view small)
+  )
+
+// The letters A to F as a to f. encode writes no other capital behind a %, and a
+// capital of the text itself is no digit of a byte, so it stays.
+let lowered : str -> string :=
+  | t -> lower_from (str.len t) t 0 ""
+
+// left counts the characters of the text, which are no fewer than the steps.
+let lower_from : u32 -> str -> u32 -> string -> string :=
+  | left t at made when 0 < left ∧ at < str.len t ∧ marks at t -> (
+    let more := "${made}%${small (at + 1) t}${small (at + 2) t}";
+    lower_from (left - 1) t (at + 3) more
+  )
+  | left t at made when 0 < left ∧ at < str.len t ->
+    lower_from (left - 1) t (at + 1) "${made}${one at t}"
+  | _ _ _ made -> made
+
+let marks : u32 -> str -> bool :=
+  | at t -> is_mark (str.get at t)
+
+let is_mark : option u8 -> bool :=
+  | some 37 -> true
+  | _       -> false
+
+// The digit at an offset, with a small letter for a capital.
+let small : u32 -> str -> str :=
+  | at t -> small_of (str.get at t) (one at t)
+
+let small_of : option u8 -> str -> str :=
+  | (some 65) _ -> "a"
+  | (some 66) _ -> "b"
+  | (some 67) _ -> "c"
+  | (some 68) _ -> "d"
+  | (some 69) _ -> "e"
+  | (some 70) _ -> "f"
+  | _ as_it_is  -> as_it_is
+
+// The second arm never runs: a cut of an encoded text stands between two characters.
+let one : u32 -> str -> str :=
+  | at t -> match str.slice at (at + 1) t with
+    | ok found -> found
+    | err _    -> ""
+
+let reads : str -> str -> bool / alloc :=
+  | t source -> (
+    let room := arena 256;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    match with (attempt hex.problem) (percent.into xs source) with
+      | err _ -> false
+      | ok _  -> same (vector.view xs) (str.bytes t)
+  )
+
+let same : bytes -> bytes -> bool :=
+  | a b -> decide_bool (slice.len a = slice.len b) ∧ alike (slice.len a) 0 a b
+
+let alike : u32 -> u32 -> bytes -> bytes -> bool :=
+  | 0 _ _ _ -> true
+  | left i a b when i < slice.len a ∧ i < slice.len b ->
+    decide_bool (a[i] = b[i]) ∧ alike (left - 1) (i + 1) a b
+  | _ _ _ _ -> false
+
+let every : (str -> bool / alloc) -> outcome / alloc :=
+  | holds -> every_from 0 holds
+
+let every_from : u32 -> (str -> bool / alloc) -> outcome / alloc :=
+  | n holds -> match (n < 10, holds (sample n)) with
+    | (false, _)    -> held
+    | (true, true)  -> every_from (n + 1) holds
+    | (true, false) -> broken
+
+// Texts where all stays, where none stays (with the neighbors of the letters and
+// digits), with a % and with what looks like a byte
+// already, with capitals from A to F, and with characters of more than one byte.
+let sample : u32 -> str :=
+  | 0 -> ""
+  | 1 -> "abcXYZ019-._~"
+  | 2 -> " &=+?#/:@[`{"
+  | 3 -> "100%"
+  | 4 -> "%41%zz%"
+  | 5 -> "ABCDEF abcdef"
+  | 6 -> "\u{e9}\u{65e5}\u{1f600}"
+  | 7 -> "\u{0}\u{7f}\u{80}"
+  | 8 -> "a b\nc"
+  | _ -> "https://example.org/a b?q=\u{e9}#x"
