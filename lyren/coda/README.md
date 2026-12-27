@@ -279,6 +279,11 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
    value keeps its entry, since an assignment can fill the place again, also in one arm
    of a `match` only. `lower_lent` drops at the end of the scope what is made for a loan.
    [owner_cycles.lyr](owner_cycles.lyr) finds the types that hold themselves.
+   Each declaration starts at most one search per module. Keep its answer
+   in two bits. Every four declarations share a visit mask and the index
+   of the last root to touch it. A new root ignores the old mask, so each
+   search pays only for the parts it reaches. A type can lead to a cycle
+   without belonging to it. Only cache the answer for the root.
 11. [heap.lyr](heap.lyr) implements the flat-memory bump allocator (including
    8-byte-aligned allocation for 64-bit atomics), `cell`/`box` operations, and
    recursive-sum nodes. [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr) and

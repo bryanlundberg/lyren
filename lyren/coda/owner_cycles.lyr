@@ -5,55 +5,48 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-let own_met      := 1
-
-let own_straight := 2
-
-let own_cyclic   := 4
-
 // Whether to refuse a request for a block that holds a value of this type.
 let own_never_ends :=
   | (e f : bytes) (ty at : u32) : bool -> match fr_is_prog f with
     | false -> false
     | true  -> dr_type_has e f ty at true
 
-// Whether the sum or record `index` holds itself. The answer is kept.
+// Each root starts only one search. Searches never nest, so the other
+// answers in this byte stay put. Each pair of bits holds 0 for unknown,
+// 1 if the root cannot reach itself and 2 if it can.
 let own_cycle :=
   | (e f : bytes) (index : u32) : bool -> (
-    let known := get (f, own_known_base + index);
-    match true with
-      | _ when mask_has known own_straight -> false
-      | _ when mask_has known own_cyclic   -> true
+    let addr    := own_known_base + index / 4;
+    let bit     := coda_pow2 (2 * (index % 4));
+    let answers := get (f, addr);
+    match answers / bit % 4 with
+      | 1 -> false
+      | 2 -> true
       | _ -> (
-        let _   := own_forget f 0 (declaration_count e);
-        let hit := own_part_holds e f index index;
-        let now := match hit with
-          | true  -> own_cyclic
-          | false -> own_straight;
-        let _ := put (f, own_known_base + index, now);
+        let hit    := own_part_holds e f index index;
+        let result := match hit with
+          | true  -> 2
+          | false -> 1;
+        let _ := put (f, addr, answers + result * bit);
         hit
       )
   )
 
-let own_forget :=
-  | (f : bytes) (i n : u32) : u32 -> match i < n with
-    | false -> 0
-    | true  -> (
-      let known := get (f, own_known_base + i);
-      let _     := match mask_has known own_met with
-        | true  -> put (f, own_known_base + i, known - own_met)
-        | false -> 0;
-      own_forget f (i + 1) n
-    )
-
-// Whether the declared parts of `part` lead to `index`. Each is read once.
+// The root index takes ten bits at the limit of 1024 declarations.
+// The four low bits mark visits only for that root. A fresh arena
+// has no bits set, including for root zero. Mark before following edges.
 let own_part_holds :=
   | (e f : bytes) (part index : u32) : bool -> (
-    let known := get (f, own_known_base + part);
-    match mask_has known own_met with
+    let addr := own_seen_base + part / 4 * 2;
+    let row  := load_half f addr;
+    let seen := match row / 16 = index with
+      | true  -> row % 16
+      | false -> 0;
+    let bit := coda_pow2 (part % 4);
+    match coda_has_bit seen bit with
       | true  -> false
       | false -> (
-        let _ := put (f, own_known_base + part, known + own_met);
+        let _ := store_half f addr (16 * index + seen + bit);
         match family_record e part with
           | true  -> own_fields_hold e f (declared_first e part) index
           | false -> own_ctors_hold e f part (first_constructor e part) index

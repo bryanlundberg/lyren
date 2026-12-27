@@ -118,6 +118,10 @@ The [closure dispatchers](../lyren/coda/closure_emit.lyr) reuse that
 classification when it spends no checker steps and allocates no types.
 [`ref_dispatch`](../tests/compiler/coda/next/ref_programs.txt) puts
 32-bit and 64-bit results under the same dispatch key.
+The [owner cycle search](../lyren/coda/owner_cycles.lyr) records its root
+alongside the visited declarations.
+[`kept_inner_box`](../tests/compiler/coda/next/entry_refusals.lyr)
+checks that a second search can start at a type reached by the first.
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`
