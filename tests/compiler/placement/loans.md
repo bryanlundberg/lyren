@@ -26,6 +26,7 @@ evaluator say of them.
 | lent_clause | A clause holds the loan of a record and lends it and its fields. | `heap-2 heap-1`, then `value 43` |
 | lent_holder | Matches on loans of an option, a result and a sum in a part, with a guard and with a binder for the sum inside. | Six slots, each once, then `value (272, 7, 4, 10)` |
 | lent_late | The argument after a lent option fails. An option of the scope stays, and one made for the call goes. | `heap+3 a+8 a!9 a-8 heap-3`, then `value 8` |
+| lent_imported | An import from `env.core.mem` does not make the unit one that writes through a loan. | `value 3` |
 | lent_sum | Loans of declared sums with a box, by themselves and in a part. | `heap-9 heap-1 heap-5 heap-4`, then `value 1328` |
 | lent_generic | The loan of a record with type parameters, opened by a pattern. | `heap-5 heap-1`, then `value 24` |
 | lent_returned | A function gives the loan of a tuple back. | `heap+1 heap-1`, then `value 3` |
