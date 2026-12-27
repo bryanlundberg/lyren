@@ -36,6 +36,12 @@ value and past it. [quotients.lyr](programs/quotients.lyr) has the division, for
 lifter has to know a function through all that it calls. The last of seven functions
 differs in one number for the second quotient, so that one stays as it is.
 
+[ends.lyr](programs/ends.lyr) asks for memory three times, and the first request gets
+[the end of it](../../../../coda/lift/README.md#the-end-of-the-memory). So the module calls
+`alloc` twice. In [again.lyr](programs/again.lyr) the main function calls itself, so its
+request has to stay a call. The lines of `runs.txt` read the last byte of the first value and
+those behind it, and show that each value keeps its bytes.
+
 [reals.files](programs/reals.files) joins the runtime of generated programs with
 [reals.lyr](programs/reals.lyr), which computes the fifteen operations on
 [floating numbers](../../../../coda/lift/README.md#floating-numbers) for each two of 18

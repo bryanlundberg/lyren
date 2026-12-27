@@ -73,6 +73,17 @@ A segment is a piece of code that runs as a whole unless it traps. It begins
 with a function or a block, behind a call and behind a byte that was read or
 written.
 
+## The end of the memory
+
+One request for memory gets the last bytes of it, at an address that is a
+literal: the first one of at least 65,536 bytes that the main function makes before its first
+call and its first branch, if only the entry calls that function. So it runs once, before any
+other request. `alloc` hands out the bytes in front of it, and the program gets as many as
+before. A program of the full dialect asks for its whole machine this way.
+
+A lowerer can then leave a comparison with the size of that value to the processor, see
+[x86-64](../arch/x64/README.md#checks-that-an-access-makes).
+
 ## Words of 64 bits
 
 S0 has no word of more than 32 bits. A program that the

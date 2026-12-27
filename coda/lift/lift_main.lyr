@@ -32,10 +32,13 @@ let env.package.lift.body
 
 let main :=
   | (_ : u32) -> (
-    let b := alloc room.extent;
-    let _ := image.take b |> asked b |> functions.find b;
-    let _ := start b;
-    let _ := each b 0 (functions.count b);
+    let b    := alloc room.extent;
+    let stop := image.take b |> asked b;
+    let _    := find_main b (runtime.call_of_main + 1) stop;
+    let _    := functions.find b stop;
+    let _    := start b;
+    let _    := each b 0 (functions.count b);
+    let _    := more_memory b;
     text.show "\n]}\n"
   )
 
@@ -57,6 +60,19 @@ let calls :=
       calls b (i + 1) stop
     )
 
+// Look behind the call of the entry for another one to the main function.
+let find_main :=
+  | (b : bytes) (i stop : u32) : u32 -> match i with
+    | _ when i = stop -> stop
+    | _ when image.operand b i = image.operand b runtime.call_of_main -> (
+      let _ := match image.code_at b i with
+        | 12 -> put (b, room.calls_main, 1)
+        | 14 -> put (b, room.calls_main, 1)
+        | _  -> 0;
+      find_main b (i + 1) stop
+    )
+    | _ -> find_main b (i + 1) stop
+
 let each :=
   | (b : bytes) (n stop : u32) : u32 -> match n with
     | _ when n = stop -> 0
@@ -65,8 +81,7 @@ let each :=
       each b (n + 1) stop
     )
 
-// The entry of the image, which sets the end of the used memory, and its
-// routine for more of it.
+// The entry of the image, which sets the end of the used memory.
 let start :=
   | (b : bytes) : u32 -> (
     let (zero, given) := match runtime.takes_zero b with
@@ -93,11 +108,16 @@ let start :=
     let _ := text.show "]";
     let _ := separated b;
     let _ := runtime.after_main b |> charge b;
-    let _ := text.show "],\"end\":[\"return\"]}]},\n";
-    let _ := text.show "  {\"name\":\"alloc\",\"results\":[\"i32\"],\"blocks\":[\n";
+    text.show "],\"end\":[\"return\"]}]}"
+  )
+
+// The routine for more memory. body.lyr can have given the last bytes away.
+let more_memory :=
+  | (b : bytes) : u32 -> (
+    let _ := text.show ",\n  {\"name\":\"alloc\",\"results\":[\"i32\"],\"blocks\":[\n";
     let _ := text.show "    {\"args\":[\"i32\"],\"body\":[[\"const\",\"i32\",8],";
     let _ := text.show "[\"load32\",1],[\"const\",\"i32\",";
-    let _ := text.decimal (image.memory b + 1);
+    let _ := text.decimal (image.memory b + 1 - cells.load4 b room.last_bytes);
     let _ := text.show "],[\"sub\",3,2],[\"lt_u\",0,4],[\"check\",5],";
     text.show "[\"add\",2,0],[\"store32\",1,6]],\"end\":[\"return\",2]}]}"
   )
