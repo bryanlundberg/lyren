@@ -141,8 +141,8 @@ Checking an existing local image against a blob still uses operation 52.
   blob GETs. A match in its recent slot, any missing or ambiguous action,
   or a repeated digest keeps the usual path. The client can reuse its
   connection. The transfers are sequential, each with its own timeout.
-  One SHA-256 process checks the staged bodies in order. A failed transfer
-  or malformed provider reply sends the group to compilation. A digest
+  Up to 8 MiB in total share one hash process. Larger groups hash in parallel.
+  A failed transfer or provider error drops the whole group. A digest
   mismatch drops just that image. Neither failure retries the GET.
   Larger batches retain concurrent downloads.
 
@@ -649,10 +649,10 @@ names from a fresh directory writer using the same tools. Both sets of
 95 keys matched. The grouped provider read four inputs 23 times and three
 inputs once. A warm repeat added no calls. These counts exclude blob checks.
 
-## One hash process per cold image group
+## Grouping cold image checks
 
 Repeat the [cold restore comparison](#reusing-a-connection-for-cold-images)
-against `2995cc689`. Replay the 24 groups from one request log through
+at `7eae48d0f` against `2995cc689`. Replay the 24 groups from one log through
 operation 59 with the [wrapper](tests/cache_batch.md#check-the-local-hash-provider).
 The 95 body checks used 24 processes instead of 95, with identical frames.
 Both versions used 119 GETs, 48 connections and 16,120,800 response bytes.
@@ -663,4 +663,4 @@ Both versions used 119 GETs, 48 connections and 16,120,800 response bytes.
 | CGI +25 ms per index | 3.050 → 2.930 s | 2.422 → 2.309 s | 3.292 → 4.185 s |
 
 All 4,940 restored images matched clean builds. Elapsed time fell in six
-and seven pairs respectively. The delay only models index service time.
+and seven pairs. The [8 MiB cutoff](native/tools/README.md) keeps these groups.

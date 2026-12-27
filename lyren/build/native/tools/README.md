@@ -160,10 +160,38 @@ or out of order. The driver selects by digest. A failed client process
 returns no records. Keep the client's status and size reports on stderr
 so that an image can contain arbitrary bytes. Require one complete report
 per key and consume the exact response size. Stage each slice in a private
-file and pass all the descriptor names to one SHA-256 process. The
-[same row check](digest.lyr) as for action keys must succeed for the entire
-list before emitting any record. Compare each digest with its own key.
-A mismatch omits only that image, even between two valid images.
+file. For up to 8 MiB total, pass all descriptor names to one SHA-256
+process and apply the [same row check](digest.lyr) as for action keys.
+For larger groups start an independent stdin check for each file while
+staging the next. In both cases require all provider results before
+emitting any record. Compare each digest with its own key. A mismatch
+omits only that image, even between two valid images.
+
+The cutoff is a local measurement, separate from the 16 MiB per-file
+protocol limit. Replay operation 59 with four distinct equal-size
+bodies on macOS, alternating `2995cc689` and `7eae48d0f` for 13 pairs.
+Use zero-filled files with different first bytes, request them in order
+and compare every frame to the file and its independently computed key.
+
+| Total | Median elapsed, parallel | One process | Faster with one process |
+| --- | ---: | ---: | ---: |
+| 4 MiB | 58 ms | 58 ms | 6/13 |
+| 8 MiB | 107 ms | 103 ms | 6/13 |
+| 16 MiB | 65 ms | 67 ms | 4/13 |
+| 32 MiB | 93 ms | 101 ms | 1/13 |
+| 64 MiB | 185 ms | 202 ms | 1/13 |
+
+Host load varied across sizes. Compare within each row. In a separate
+64 MiB trial, retaining concurrent checks above the cutoff took 162 ms
+against 155 ms for `2995cc689` and won seven of 13 pairs. The
+[boundary replay](../../tests/cache_batch.md#check-the-local-hash-provider)
+counts launches at 8 MiB and one byte above it.
+
+The [95-target workload](../../shared_cache.md#grouping-cold-image-checks)
+still fits in 24 small groups. In 13 more pairs against `2995cc689`
+with other local tests running, median client CPU moved from 3.443 to
+3.389 s and elapsed time from 2.020 to 1.955 s. Eight restores were
+faster. The slowest rose from 3.997 to 4.971 s. All images matched.
 
 Operations 53–59 are [opt-in HTTP requests](../../shared_cache.md#http-store).
 The [adapter](http.lyr) uses the host's `/usr/bin/curl` as a bootstrap

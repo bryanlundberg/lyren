@@ -246,7 +246,8 @@ To exercise the same faults on downloads, run the block with
 with port 18764 free. Three bodies must use a single provider. Corrupt
 the middle body and require both other frames byte for byte. A bad
 provider reply must suppress the whole group. A zero-length middle
-body must reject the transfer before the provider starts.
+body must reject the transfer before the provider starts. At 8 MiB
+total the two slices share one process. One byte more requires two.
 
 ```sh
 (
@@ -347,6 +348,33 @@ INDEX
   "$tools/lyr-tools" 59 "$url" 3>&2 <../keys >reply
   test ! -s reply
   test "$(wc -l <calls)" -eq 1
+  dd if=/dev/zero of=a bs=1048576 count=4 2>/dev/null
+  cp a b
+  printf 'x' | dd of=b bs=1 conv=notrunc 2>/dev/null
+  for count in 1 2; do
+    if [ "$count" = 2 ]; then printf 'y' >>b; fi
+    for f in a b; do
+      shasum -a 256 "$f" | awk '{printf "%s",$1}' >"$f.key"
+      cp "$f" "$store/$(cat "$f.key")"
+    done
+    cat a.key b.key >keys
+    {
+      if [ "$count" = 1 ]; then printf '\100'; else printf '\101'; fi
+      printf '\000\100\000'
+      cat b.key b
+      printf '\100\000\100\000'
+      cat a.key a
+    } >expected
+    : >calls
+    "$tools/lyr-tools" 59 "$url" 3>&2 <keys >reply
+    cmp expected reply
+    test "$(wc -l <calls)" -eq "$count"
+  done
+  cd ../failed
+  : >calls
+  "$tools/lyr-tools" 59 "$url" 3>&2 <../good/keys >reply
+  test ! -s reply
+  test "$(wc -l <calls)" -eq 2
 )
 ```
 
