@@ -41,6 +41,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    live in arrays. Only the fourth can use `tail_ref`. Taking a matching
    link as proof of equality loses that instruction even though the
    four calls still give 5, 7, 9 and 3.
+   [`ref_registry`](ref_programs.txt) uses bounds 2, 235 and 65523. Their
+   dispatcher keys 4, 237 and 4 share bucket 272 for one argument.
+   The first three calls give 357 and the reverse order gives 753.
+   Equating keys gives 353353. Dropping the rest of a chain can give
+   357753 with five dispatchers, so [the replay](replay.lyr) requires three.
    [`ref_dispatch`](ref_programs.txt) puts a partial application and a
    lambda with domain `fin 256` beside a lambda with domain `fin 65777`.
    The bounds have the same remainder modulo 65521. The first pair

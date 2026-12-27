@@ -411,6 +411,19 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     bounds the number of explicit arguments. A call through a returned
     function takes only the remaining arguments. The saved word per
     dispatcher leaves room for the heads and links.
+    Dispatcher registration also has an index. Two halfwords in a closure
+    entry hold either the start and count of its captures or the number of
+    arguments supplied and the target flag of a partial application. Each
+    row now takes 28 bytes. The last 2 KiB of the original 16 KiB hold 512
+    heads and 512 links without moving the capture table.
+    For a known key, take the high nine bits of its product with 40503
+    modulo 65536, add 31 times the argument count and reduce modulo 511.
+    This spreads consecutive keys and strides such as 512. Keep each chain
+    in insertion order. A matching key and arity still require the full
+    type comparison. An unknown key needs the original ordered scan.
+    Registering one sets a flag in slot zero so every subsequent search
+    also takes that path. [`ref_registry`](../../tests/compiler/coda/next/ref_programs.txt)
+    exercises two keys in one bucket and two different types under one key.
 30. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
     partial-application wrappers, and `cl_apply_<d>` dispatchers.
     Closing and emitting dispatchers both visit entries in tag order.

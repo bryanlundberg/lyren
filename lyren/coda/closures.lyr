@@ -41,9 +41,19 @@ let cl_indexed_off    := cl_base + 12
 
 let cl_entry_base     := cl_base + 16
 
-let cl_cap_base       := cl_entry_base + 16384
+// A lambda stores its capture start and count in two halfwords.
+// A partial stores its supplied argument count and target flag there.
+// Both fit by cl_cap_limit and syntax_node_limit. The saved word per
+// entry leaves 2 KiB for dispatcher heads and links in the same 16 KiB.
+let cl_entry_bytes := 28
 
-let cl_disp_base      := cl_cap_base   + 16384
+let cl_disp_heads  := cl_entry_base + cl_entry_limit * cl_entry_bytes
+
+let cl_disp_links  := cl_disp_heads + 1024
+
+let cl_cap_base    := cl_entry_base + 16384
+
+let cl_disp_base   := cl_cap_base   + 16384
 
 // The argument count is bounded by syntax_node_limit. It shares a
 // word with the arrow key. The space saved holds bucket heads and
@@ -59,6 +69,9 @@ let cl_reset : bytes -> u32 :=
     let _ := match load_word f cl_count_off with
       | 0 -> 0
       | _ -> clear_words f cl_head_base cl_link_base;
+    let _ := match load_word f cl_disp_count_off with
+      | 0 -> 0
+      | _ -> clear_words f cl_disp_heads cl_disp_links;
     let _ := store_word f cl_count_off     0;
     let _ := store_word f cl_cap_count_off 0;
     let _ := store_word f cl_indexed_off   0;
@@ -86,8 +99,8 @@ let lower_lambda : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
           | false -> match load_word f (row + 24) with
             | 0 -> ir_vlist_one e f (emit_const32 e f (tag * 2 + 1) at) at
             | _ -> (
-              let cs     := load_word f (row + 16);
-              let cc     := load_word f (row + 20);
+              let cs     := load_half f (row + 16);
+              let cc     := load_half f (row + 18);
               let pbytes := cl_caps_bytes e f cs 0 cc 0 at;
               let addr   := cl_alloc_env e f (4 + pbytes) at;
               let _      := emit_store32 e f addr (emit_const32 e f tag at) at;
@@ -101,8 +114,8 @@ let lower_p2_lambda : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f tag row at -> match load_word f (row + 24) with
     | 0 -> p2_make_pair e f (cl_fn_base + tag) (emit_const32 e f 0 at) at
     | _ -> (
-      let cs     := load_word f (row + 16);
-      let cc     := load_word f (row + 20);
+      let cs     := load_half f (row + 16);
+      let cc     := load_half f (row + 18);
       let pbytes := cl_caps_bytes e f cs 0 cc 0 at;
       let addr   := cl_alloc_env e f pbytes at;
       let _      := cl_store_caps e f cs 0 cc addr 0 at;
@@ -457,7 +470,8 @@ let cl_arrow_bytes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // Register or look up a dispatch entry for (call_ty, arity).
 let cl_register_dispatch : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f call_ty arity at -> (
-    let found := cl_find_dispatch e f call_ty arity;
+    let key := p2_dispatch_key e call_ty;
+    let (found, link) := cl_lookup_dispatch e f call_ty arity key;
     match 0 < found with
       | true  -> found - 1
       | false -> (
@@ -467,9 +481,10 @@ let cl_register_dispatch : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           | true  -> (
             let row := cl_disp_row n;
             let _   := store_word f row (resolve e call_ty);
-            let _   := store_half f (row + 4) arity;
-            let _   := store_half f (row + 6) (p2_dispatch_key e call_ty);
+            let _   := store_word f (row + 4) (key * 65536 + arity);
             let _   := store_word f (row + 8) at;
+            let _   := store_half f (cl_disp_links + n * 2) 0;
+            let _   := store_half f link (n + 1);
             let _   := store_word f cl_disp_count_off (n + 1);
             n
           )
@@ -478,10 +493,54 @@ let cl_register_dispatch : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let cl_find_dispatch : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f call_ty arity -> (
-    let n   := load_word f cl_disp_count_off;
     let key := p2_dispatch_key e call_ty;
-    cl_find_dispatch_from e f (resolve e call_ty) arity key 0 n
+    let (found, _) := cl_lookup_dispatch e f call_ty arity key;
+    found
   )
+
+// Return the one-based dispatcher id and, on a miss, the link to fill.
+// An unknown key may match any key in insertion order. Scan all rows for
+// that query. Inserting such a row writes a nonzero id to slot zero,
+// forcing the same scan for every later query until cl_reset.
+//
+// Use the top nine bits of a 16-bit Fibonacci hash. The multiplier
+// is floor(65536 / phi) and the arity multiplier is coprime to 511.
+let cl_lookup_dispatch :
+  bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f ty k key -> (
+    let t := resolve e ty;
+    match true with
+      | _ when key = 0 -> cl_scan_dispatch e f t k key
+      | _ when 0 < load_half f cl_disp_heads -> cl_scan_dispatch e f t k key
+      | _ -> (
+        let hash := key * 40503 % 65536 / 128;
+        let head := cl_disp_heads + 2 + ((hash + 31 * k) % 511) * 2;
+        cl_lookup_chain e f t (key * 65536 + k) head
+      )
+  )
+
+let cl_scan_dispatch :
+  bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f ty k key -> (
+    let n := load_word f cl_disp_count_off;
+    (cl_find_dispatch_from e f ty k key 0 n, cl_disp_heads)
+  )
+
+// Append on a miss so a collision preserves the order of type comparisons.
+// A matching word says only that both arity and arrow key agree.
+let cl_lookup_chain :
+  bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f ty code link -> match load_half f link with
+    | 0  -> (0, link)
+    | id -> (
+      let row  := cl_disp_row (id - 1);
+      let same := match load_word f (row + 4) = code with
+        | false -> false
+        | true  -> cl_same_type e (load_word f row) ty;
+      match same with
+        | true  -> (id, link)
+        | false -> cl_lookup_chain e f ty code (cl_disp_links + 2 * (id - 1))
+    )
 
 let cl_find_dispatch_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f call_ty arity key i n -> match i < n with
@@ -522,8 +581,8 @@ let cl_find_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when opposite (load_word f (row + 4) = source) -> false
         | _ when kind = cl_kind_lambda -> inst_cl_inst f tag = detail
         | _ when kind = cl_kind_decl   -> true
-        | _ when opposite (load_word f (row + 16) = detail) -> false
-        | _ -> load_word f (row + 20) = flag;
+        | _ when opposite (load_half f (row + 16) = detail) -> false
+        | _ -> load_half f (row + 18) = flag;
       match same with
         | true  -> link
         | false -> cl_find_from f kind source detail flag
@@ -545,10 +604,10 @@ let cl_push_entry :
         let _   := store_word f (row + 4) source;
         let _   := store_word f (row + 8) (resolve e fn_ty);
         let _   := store_word f (row + 12) arity;
-        let _   := store_word f (row + 16) cs;
-        let _   := store_word f (row + 20) cc;
+        let _   := store_half f (row + 16) cs;
+        let _   := store_half f (row + 18) cc;
         let _   := store_word f (row + 24) has_env;
-        let _   := store_word f (row + 28) at;
+        let _   := store_word f (row + 20) at;
         let _   := inst_set_cl_extra f n 0 0;
         let _   := store_half f (cl_link_base + n * 2) (load_half f bucket);
         let _   := store_half f bucket (n + 1);
