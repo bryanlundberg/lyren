@@ -47,6 +47,8 @@ let env.package.graph.once
 
 let env.package.graph.loads
 
+let env.package.graph.pairs
+
 let env.package.graph.checks
 
 let env.package.graph.gather
@@ -97,6 +99,7 @@ let {pub} pass := (
   | threading
   | inlining
   | embedding
+  | expanding
   | moving
   | looping
   | jumping
@@ -108,6 +111,7 @@ let {pub} pass := (
   | widening
   | crossing
   | lacking
+  | pairing
 )
 
 // What a pass costs for each unit of work, in thousands of units of the budget. A
@@ -133,6 +137,7 @@ let {pub} cost : pass -> u32 :=
     | threading     -> 33
     | inlining      -> 28
     | embedding     -> 20
+    | expanding     -> 20
     | moving        -> 20
     | looping       -> 21
     | jumping       -> 21
@@ -144,6 +149,7 @@ let {pub} cost : pass -> u32 :=
     | widening      -> 30
     | crossing      -> 30
     | lacking       -> 24
+    | pairing       -> 26
 
 // To read, to check and to print the module. One that consists of loads takes up to 35. The
 // passes that are dear for such modules, `loads` and `checks`, pay for the rest.
@@ -178,6 +184,8 @@ let {pub} number_at : bytes -> u32 -> u32 :=
     | _ when text.is_word b at "seek"     -> 22
     | _ when text.is_word b at "bare"     -> 23
     | _ when text.is_word b at "gather"   -> 24
+    | _ when text.is_word b at "pairs"    -> 31
+    | _ when text.is_word b at "expand"   -> 25
     | _ when text.is_word b at "ahead"    -> 28
     | _ when text.is_word b at "abreast"  -> 29
     | _ when text.is_word b at "across"   -> 30
@@ -209,6 +217,8 @@ let {pub} numbered : u32 -> pass :=
     | 21 -> halting
     | 22 -> seeking
     | 24 -> gathering
+    | 25 -> expanding
+    | 31 -> pairing
     | 28 -> guarding
     | 29 -> widening
     | 30 -> crossing
@@ -241,6 +251,7 @@ let {pub} prepare : bytes -> pass -> u32 -> u32 -> u32 :=
     | threading     -> 0
     | inlining      -> inline.choose b (starts.count b)
     | embedding     -> embed.choose b (most / (base_cost + cost_behind))
+    | expanding     -> embed.expand b (most / (base_cost + cost_behind))
     | moving        -> move.choose b left
     | looping       -> 0
     | jumping       -> 0
@@ -252,6 +263,7 @@ let {pub} prepare : bytes -> pass -> u32 -> u32 -> u32 :=
     | widening      -> 0
     | crossing      -> 0
     | lacking       -> 0
+    | pairing       -> 0
 
 // Whether the functions can only be checked together, since the calls and the inputs
 // change at the same time.
@@ -279,6 +291,7 @@ let {pub} is_reading : pass -> bool :=
     | threading     -> true
     | inlining      -> true
     | embedding     -> true
+    | expanding     -> true
     | moving        -> true
     | looping       -> true
     | jumping       -> true
@@ -289,6 +302,7 @@ let {pub} is_reading : pass -> bool :=
     | widening      -> true
     | crossing      -> true
     | lacking       -> true
+    | pairing       -> true
 
 // Whether a pass looks at one function and changes only that, so it can follow another
 // such pass before the next function has its turn. The summary of all functions, which two
@@ -312,6 +326,7 @@ let {pub} is_local : pass -> bool :=
     | threading     -> true
     | inlining      -> false
     | embedding     -> false
+    | expanding     -> false
     | moving        -> false
     | looping       -> true
     | jumping       -> true
@@ -323,6 +338,7 @@ let {pub} is_local : pass -> bool :=
     | widening      -> true
     | crossing      -> true
     | lacking       -> true
+    | pairing       -> true
 
 // Whether a pass can take its turn at a function right after another one, before the next
 // function has its own. `frames` has to find each function as `prepare` found it, or a
@@ -346,6 +362,7 @@ let {pub} can_follow : pass -> bool :=
     | threading     -> true
     | inlining      -> false
     | embedding     -> false
+    | expanding     -> false
     | moving        -> false
     | looping       -> true
     | jumping       -> true
@@ -357,6 +374,7 @@ let {pub} can_follow : pass -> bool :=
     | widening      -> true
     | crossing      -> true
     | lacking       -> true
+    | pairing       -> true
 
 // Whether a pass can stop behind any function and go on there in the next request, see
 // groups.md. `inline` and `move` can then write a little more in place of calls, and `dead`
@@ -395,6 +413,7 @@ let {pub} is_lasting : pass -> bool :=
     | threading     -> true
     | inlining      -> false
     | embedding     -> false
+    | expanding     -> false
     | moving        -> false
     | looping       -> true
     | jumping       -> true
@@ -406,6 +425,7 @@ let {pub} is_lasting : pass -> bool :=
     | widening      -> false
     | crossing      -> false
     | lacking       -> false
+    | pairing       -> true
 
 // Whether a pass changes only functions that call one with a mark.
 let {pub} is_for_calls : pass -> bool :=
@@ -427,6 +447,7 @@ let {pub} is_for_calls : pass -> bool :=
     | threading     -> false
     | inlining      -> true
     | embedding     -> true
+    | expanding     -> true
     | moving        -> true
     | looping       -> false
     | jumping       -> false
@@ -438,6 +459,7 @@ let {pub} is_for_calls : pass -> bool :=
     | widening      -> false
     | crossing      -> false
     | lacking       -> false
+    | pairing       -> false
 
 // Whether a pass can work on what another one has just found in a function, before anybody
 // writes that. The numbers are those below: 0 is `fold`, 1 `ranges`, 2 `dead`, 3 `share` and
@@ -500,6 +522,8 @@ let number_of : pass -> u32 :=
     | widening      -> 29
     | crossing      -> 30
     | lacking       -> 0
+    | pairing       -> 31
+    | expanding     -> 25
 
 // What a pass pays at this price. One that can use more pays for that.
 let {pub} paid : bytes -> pass -> u32 -> u32 :=
@@ -543,6 +567,7 @@ let {pub} keep_code : bytes -> pass -> u32 -> u32 :=
     | threading     -> 0
     | inlining      -> 0
     | embedding     -> 0
+    | expanding     -> 0
     | moving        -> 0
     | looping       -> 0
     | jumping       -> 0
@@ -554,6 +579,7 @@ let {pub} keep_code : bytes -> pass -> u32 -> u32 :=
     | widening      -> 0
     | crossing      -> 0
     | lacking       -> 0
+    | pairing       -> 0
 
 // Whether the new functions can do with those that kept their code.
 let {pub} is_right : bytes -> bool :=
@@ -579,6 +605,7 @@ let {pub} stays : bytes -> pass -> u32 -> bool :=
     | threading     -> true
     | inlining      -> true
     | embedding     -> true
+    | expanding     -> true
     | moving        -> true
     | looping       -> true
     | jumping       -> true
@@ -590,6 +617,7 @@ let {pub} stays : bytes -> pass -> u32 -> bool :=
     | widening      -> true
     | crossing      -> true
     | lacking       -> true
+    | pairing       -> true
 
 // Find out what changes in a function that was checked, and note it in
 // stand.lyr. Return how many changes there are.
@@ -616,6 +644,7 @@ let {pub} find : bytes -> pass -> u32 -> u32 :=
       | threading     -> thread.function b reached count values
       | inlining      -> inline.function b reached 0 0
       | embedding     -> embed.function b reached
+      | expanding     -> embed.function b reached
       | moving        -> move.function b reached
       | looping       -> loop.function b at reached false
       | jumping       -> loop.function b at reached true
@@ -627,4 +656,5 @@ let {pub} find : bytes -> pass -> u32 -> u32 :=
       | widening      -> abreast.function b reached count values
       | crossing      -> across.function b reached count values
       | lacking       -> fold.without b count
+      | pairing       -> pairs.function b reached count
   )
