@@ -1,0 +1,92 @@
+// Where the walk of the group filter reads a name otherwise than the checker does. That
+// filter needs neither of these names, see occurrences.lyr for the rest.
+
+// The filter hangs the parts of a signature below each clause, so the walk reads the
+// last item in let next : item -> item := | item -> item + 1 as the input. No name of a
+// signature is one: it stands for a declaration here, or for nothing, as a letter does.
+let free_signatures :=
+  | (b e g : bytes) (node : u32) : u32 -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let ty := first_child b node;
+      let _  := match node_kind b node = tree_signature with
+        | true  -> free_types b e g ty (node_end b ty)
+        | false -> 0;
+      free_signatures b e g (node + 20)
+    )
+
+let free_types :=
+  | (b e g : bytes) (ty end : u32) : u32 -> match ty with
+    | 0 -> 0
+    | _ -> (
+      let _ := match node_kind b ty = tree_name with
+        | true  -> free_type b e g ty end
+        | false -> free_types b e g (first_child b ty) end;
+      free_types b e g (next_sibling b ty) end
+    )
+
+// An input stands behind the end of the signature, and any other local in front of it.
+let free_type :=
+  | (b e g : bytes) (name end : u32) : u32 -> (
+    let start := node_start b name;
+    match true with
+      | _ when opposite (stands_at g start) -> 0
+      | _ when origin_of g start < end      -> 0
+      | _ -> (
+        let word := length_at g start * occurrence_unit;
+        let _    := store_word g (occurrence_row start) word;
+        find_type b e g name
+      )
+  )
+
+// The head of a pattern, as ticket in | (ticket n) -> n. The walk knows only the
+// constructors of the sums in the document. It takes a type of its own, or what an
+// import gives, for one more input. An ascription holds a list of inputs instead, as
+// (a b : u32) does.
+let find_heads :=
+  | (b e g : bytes) (node : u32) : u32 -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_ascription with
+        | true  -> 0
+        | false -> find_head b e g (first_child b node);
+      find_heads b e g (node + 20)
+    )
+
+let find_head :=
+  | (b e g : bytes) (part : u32) : u32 -> match part with
+    | 0 -> 0
+    | _ -> (
+      let head := first_child b part;
+      let _    := match true with
+        | _ when opposite (node_kind b part = tree_apply) -> 0
+        | _ when opposite (node_kind b head = tree_name)  -> 0
+        | _ when introduces g (node_start b head)         -> find_type b e g head
+        | _                                               -> 0;
+      find_head b e g (next_sibling b part)
+    )
+
+let introduces :=
+  | (g : bytes) (at : u32) : bool -> match stands_at g at with
+    | true  -> origin_of g at = at
+    | false -> false
+
+// Such a head hid the declaration from what stands behind it. So a use whose origin
+// stands for another name stands for that one, too.
+let follow_heads :=
+  | (g : bytes) (left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at     := left - 1;
+      let origin := match stands_at g at with
+        | true  -> origin_of g at
+        | false -> at;
+      let _ := match true with
+        | _ when introduces g origin           -> 0
+        | _ when opposite (stands_at g origin) -> 0
+        | _ -> (
+          let word := length_at g at * occurrence_unit + origin_of g origin + 1;
+          store_word g (occurrence_row at) word
+        );
+      follow_heads g at
+    )

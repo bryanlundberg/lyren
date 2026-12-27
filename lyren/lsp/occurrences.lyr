@@ -56,7 +56,7 @@ let query_result :=
       | false -> drain after;
     let root  := load_tree b;
     let e     := alloc elaborate_shared;
-    let g     := alloc (occurrence_base + syntax_source_limit * 4);
+    let g     := alloc (occurrence_base + occurrence_label * 4);
     let known := match true with
       | _ when opposite (size uri = after) -> false
       | _ when root = 0                 -> false
@@ -94,8 +94,16 @@ let names_module :=
       | _ when node_fact b name = 0       -> false
       | _ when opposite (selects b value) -> false
       | _ when opposite (node_kind b last = tree_name) -> false
-      | _ -> opposite (source_byte b (node_end b name) = 46)
+      | _ -> opposite (before_dot b (node_end b name))
   )
+
+// Whether a dot comes next, after blanks if there are any.
+let before_dot :=
+  | (b : bytes) (at : u32) : bool -> match source_byte b at with
+    | 46 -> true
+    | 32 -> before_dot b (at + 1)
+    | 10 -> before_dot b (at + 1)
+    | _  -> false
 
 let note_label :=
   | (b g : bytes) (name : u32) : u32 -> (
@@ -190,6 +198,9 @@ let read_names :=
       let _ := find_imports b e g syntax_node_base;
       let _ := note_declarations b e g 0;
       let _ := read_uses b e g 0;
+      let _ := free_signatures b e g syntax_node_base;
+      let _ := find_heads b e g syntax_node_base;
+      let _ := follow_heads g (source_length b);
       let _ := part_clauses    b g syntax_node_base;
       let _ := part_signatures b g syntax_node_base;
       true
@@ -367,16 +378,39 @@ let find_element :=
       | _ -> note_name b g name (declaration_name e (declared - 1))
   )
 
-// The name of an operation in a row and in a clause of a handler.
+// The name of an operation in a row, as in u32 / (ask, e), and in a clause of a handler,
+// where it is the head of a pattern. An input there may have the name of another
+// operation, as k in | (ask n k) -> n.
 let find_operations :=
   | (b e g : bytes) (node : u32) : u32 -> match node < load_word b 20 with
     | false -> 0
     | true  -> (
-      let _ := match node_kind b node = tree_name with
-        | true  -> find_operation_name b e g node
-        | false -> 0;
+      let first := first_child b node;
+      let _     := match node_kind b node with
+        | 6 when node_detail b node = 47 ->
+          find_row b e g (next_sibling b first)
+        | 7  -> find_operation b e g first
+        | 36 -> find_row b e g first
+        | _  -> 0;
       find_operations b e g (node + 20)
     )
+
+let find_row :=
+  | (b e g : bytes) (part : u32) : u32 -> match part with
+    | 0 -> 0
+    | _ -> (
+      let _ := find_operation b e g part;
+      let _ := match node_kind b part with
+        | 8 -> find_row b e g (first_child b part)
+        | 9 -> find_row b e g (first_child b part)
+        | _ -> 0;
+      find_row b e g (next_sibling b part)
+    )
+
+let find_operation :=
+  | (b e g : bytes) (part : u32) : u32 -> match node_kind b part = tree_name with
+    | true  -> find_operation_name b e g part
+    | false -> 0
 
 let find_operation_name :=
   | (b e g : bytes) (name : u32) : u32 -> (

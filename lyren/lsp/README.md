@@ -332,6 +332,7 @@ let area : shape -> u32 -> u32 :=
 | --- | --- |
 | A local, an input, a letter of a type | At its binder. The last `n` belongs to the last clause. The binder of `(x : t) -> ...` holds for the signature alone |
 | `shape`, `plain`, `area` | At the declaration or the constructor, also when that comes later |
+| The head of a pattern, as `meters` in `(meters n)` for `let meters := new u32` | At that type, or at the import that gives the name |
 | An operation, as `ask` in a row, in a clause of a handler or in a call | At its declaration |
 | An imported name | At the import in this document, since no other file is read. An import from a module of the same document leads on to its declaration, also under a new name |
 | `option` in `option.map` | At `let env.std.option`. In `option u32` it is the type of the prelude and has none |
@@ -340,6 +341,12 @@ let area : shape -> u32 -> u32 :=
 A word of the prelude, the name after the dot of a selection and the rest of a
 computation, as `k` in `| (ask () k) -> k 1`, give `null`. So do the names of
 a handler whose clauses have a shape that the parse filter does not join.
+
+No name of a signature is an input of the clauses below it, so in
+`let next : item -> item := | item -> item + 1` the first two lead to the
+declaration of `item`, and a letter there gives `null`. The result that a clause
+writes itself can name its inputs, as in `| (n : nat) : n = n -> refl`. So a type there
+that is called like an input leads to the input, although the checker reads the type.
 
 Hover over a string literal shows its contents as the
 [syntax library](../syntax/README.md#literal-contents) reads them, in
