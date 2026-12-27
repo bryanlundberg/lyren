@@ -12,21 +12,23 @@ let link_suite :=
     let signature := literal "let {pub} visible := // to all\n  | (n : u32) -> ";
     let inferred  := append signature (literal "(let item := (n + 1); item)");
     let entry     := literal "let main := | (_ : u32) -> visible 0";
-    let _         := link_case tools 2 inferred entry 0;
+    let _         := typed_link tools 2 inferred entry 0;
     let bad       := literal "let main := | (_ : u32) -> hidden 42";
     let name      := append (literal "let hidden := new u32\n") inferred;
     let value     := append (literal "let hidden := 42\n") inferred;
-    let _         := reject_link tools 2 name  bad "2\tE26@27\n";
-    let _         := reject_link tools 2 value bad "2\tE26@27\n";
+    let _         := reject_link tools 2 name  bad "2\tE26@50\n";
+    let _         := reject_link tools 2 value bad "2\tE26@50\n";
     let visible   := literal "let {pub} visible : u32 -> u32 := | n -> n\n";
     let lib       := append visible (literal "let hidden : u32 -> u32 := | n -> n");
     let call      := literal "let main : u32 -> u32 := | _ -> hidden 0";
-    let result    := link_case tools 1 lib call 0;
+    let result    := typed_link tools 1 lib call 0;
+    let blank     := literal "\n                      \n";
+    let linked    := cat (append blank lib) blank call;
+    let _         := ensure (same result linked) "Changed a source.\n";
     let both      := cat lib (lf 0) call;
-    let _         := ensure (same result (append (lf 0) both)) "Changed a source.\n";
-    let _         := reject_link tools 2 lib call "2\tE26@32\n";
+    let _         := reject_link tools 2 lib call "2\tE26@55\n";
     let twice     := cat call (lf 0) (literal "let visible := 42\n");
-    let _         := reject_link tools 2 lib  twice "2\tE15@45\n";
+    let _         := reject_link tools 2 lib  twice "2\tE15@68\n";
     let _         := reject_link tools 1 both 0     "2\tE22@0\n";
     many_files tools
   )
@@ -40,7 +42,7 @@ let many_files :=
     let four    := cat pair pair (append pair pair);
     let below   := append (literal "B") (numbered 0 (literal "let {pub} x := 1\n"));
     let between := rows_between 1 (append four (literal "let y := p0.x\n"));
-    let entry   := literal "let main := | (_ : u32) -> 0\n";
+    let entry   := number_file (literal "let main := | (_ : u32) -> 0\n");
     let request := cat below between (numbered 159 entry);
     let _       := filter_case tools "interfaces" request 0;
     0
@@ -58,6 +60,17 @@ let numbered :=
     let row := cat id (literal "\t1\t%kit:p") (decimal n);
     cat row (literal ".lyr\n") (counted text)
   )
+
+// Both files import u32 on their first line, which has 23 bytes. The answer has spaces
+// there.
+let typed_link :=
+  | (tools pkg first second status : u32) : u32 ->
+    link_case tools pkg (number_file first) (number_file second) status
+
+let number_file :=
+  | (source : u32) : u32 -> match length source with
+    | 0 -> 0
+    | _ -> append (literal "let env.core.num.(u32)\n") source
 
 // The library is a file of package 1 and its client one of pkg. Both follow
 // their row and their size.
@@ -99,14 +112,17 @@ let filter_case :=
 
 let reject_link :=
   | (tools pkg first second : u32) (message : bytes) : u32 -> (
-    let err := link_case tools pkg first second 1;
-    match err with
-      | _ when is err message -> 0
-      | _ -> (
-        let _ := log err;
-        fail "Expected another message from interface resolution.\n"
-      )
+    let err := typed_link tools pkg first second 1;
+    refused_link err message
   )
+
+let refused_link :=
+  | (err : u32) (message : bytes) : u32 -> match err with
+    | _ when is err message -> 0
+    | _ -> (
+      let _ := log err;
+      fail "Expected another message from interface resolution.\n"
+    )
 
 // The step of a block is no declaration, although it stands outside of all
 // brackets. The library has a step x as well.
@@ -126,8 +142,9 @@ let block_cases :=
       let program := append start (literal steps);
       let _       := match size message with
         | 0 -> (
-          let linked := link_case tools 2 library program 0;
-          let whole  := cat (lf 0) library (append (lf 0) program);
+          let linked := typed_link tools 2 library program 0;
+          let blank  := literal "\n                      \n";
+          let whole  := cat (append blank library) blank program;
           ensure (same linked whole) "Changed a source with blocks.\n"
         )
         | _ -> reject_link tools 2 library program message;
@@ -146,22 +163,25 @@ let block_case : u32 -> (bytes, bytes) :=
   | 1 -> ("    let _ := write 79\n    let _ := write 10\n    next 0\n", "")
   | 2 -> ("    let half := 1\n    half\n\nlet half := 2\n", "")
   | _ -> (
-    "    let half := 1\n    half\n\nlet half := 2\n\nlet half := 3\n", "2\tE15@76\n"
+    "    let half := 1\n    half\n\nlet half := 2\n\nlet half := 3\n", "2\tE15@99\n"
   )
 
 // The program asks for memory at the top of its own file. The header opens the
 // unit on the line that is free there and leaves spaces, so no place moves.
 let memory_suite :=
   | (tools : u32) : u32 -> (
+    let types   := literal "let env.core.num.(u32)\n";
+    let spaces  := literal "                      \n";
     let library := literal "let {pub} visible : u32 -> u32 := | n -> n\n";
-    let program := literal "\nlet main : u32 -> u32 := | _ -> visible 0\n";
+    let program := literal "let main : u32 -> u32 := | _ -> visible 0\n";
     let header  := literal "let env.memory := 15\n";
-    let asking  := append (literal "let env.memory := 15")   program;
-    let blank   := append (literal "\n                    ") program;
-    let linked  := link_case tools 2 library asking 0;
-    let moved   := same linked (cat header library blank);
+    let blank   := literal "\n                    \n";
+    let asking  := cat header types program;
+    let linked  := link_case tools 2 (append types library) asking 0;
+    let below   := cat header spaces library;
+    let moved   := same linked (cat below blank (append spaces program));
     let _       := ensure moved "The header does not open the unit.\n";
-    refused_memory tools (cat library program (lf 0)) library 0
+    refused_memory tools (cat types library program) (append types library) 0
   )
 
 let refused_memory :=
@@ -171,7 +191,7 @@ let refused_memory :=
       let (below, above, message) := wrong_memory i;
       let first  := append (literal below) library;
       let second := append (literal above) program;
-      let _      := reject_link tools 2 first second message;
+      let _      := refused_link (link_case tools 2 first second 1) message;
       refused_memory tools program library (i + 1)
     )
 

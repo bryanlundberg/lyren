@@ -44,7 +44,7 @@ let main :=
 // layout or atomic behavior of code emitted for a particular target.
 let profile_model :=
   | (driver : u32) (name expected : bytes) : u32 -> (
-    let prefix := append driver (literal "\texec\tlyren/.x/tests/");
+    let prefix := append driver (literal "\t--ai\texec\tlyren/.x/tests/");
     let cmd    := append prefix (literal name);
     let actual := must_run cmd 0 0;
     match actual with
@@ -63,20 +63,21 @@ let executable_clauses :=
 
     let f        := literal "let f := | (n : u32) -> n | (b : bool) -> 1\n";
     let wildcard := literal "let main := | (_ : u32) -> f 0\n";
-    let _        := save path (append f wildcard);
+    let _        := save path (with_types (append f wildcard));
     let _        := must_run check 0 root;
     let result   := must_run exec  0 root;
     let _        := ensure (length result = 0) "Unexpected wildcard output.\n";
 
     let named      := literal "let main := | (_input : u32) -> f\n";
-    let _          := save path (append f named);
+    let _          := save path (with_types (append f named));
     let unresolved := executable_diagnostic root exec;
     let _          := require_field unresolved "\"code\":\"E42\"";
-    let _          := require_field unresolved "\"offset\":76,";
+    let _          := require_field unresolved "\"offset\":138,";
 
     let write_f := literal "let f := | (n : u32) -> write n | (b : bool) -> write 66\n";
     let entry   := literal "let main := | (input : u32) -> f true\n";
-    let _       := save path (append write_f entry);
+    let writes  := literal "let env.s0.io.(write)\n";
+    let _       := save path (append writes (with_types (append write_f entry)));
     let _       := must_run check 0 root;
     ensure (is (must_run exec 0 root) "B") "Lost S0 write in overload.\n"
   )
@@ -120,10 +121,11 @@ let clause_calls :=
     let _     := check_and_run root driver (cat again body later);
     let error := executable_diagnostic root force;
     let _     := require_field error "\"code\":\"E32\"";
-    let _     := require_field error "\"offset\":34,";
+    let _     := require_field error "\"offset\":96,";
 
     let allocation := cat head (literal "size (alloc n)") tail;
-    let _          := check_and_run root driver allocation;
+    let memory     := literal "let env.s0.mem.(alloc, size)\n";
+    let _          := check_and_run root driver (append memory allocation);
     let _ := require_field (executable_diagnostic root force) "\"code\":\"E32\"";
 
     // The parameter is in scope before the later declaration. C0 rejects
@@ -138,16 +140,16 @@ let clause_calls :=
 
     // next and other52 share a starting slot in the short input table.
     let other   := literal "\nlet other52 := | (n : u32) : u32 -> n\n";
-    let _       := save (under root "calls.lyr") (append body other);
+    let _       := save (under root "calls.lyr") (with_types (append body other));
     let exec    := append driver (literal "\t--ai\texec\tcalls.lyr");
     let missing := executable_diagnostic root exec;
     let _       := require_field missing "\"code\":\"E32\"";
-    require_field missing "\"offset\":26,"
+    require_field missing "\"offset\":88,"
   )
 
 let check_and_run :=
   | (root driver source : u32) : u32 -> (
-    let _      := save (under root "calls.lyr") source;
+    let _      := save (under root "calls.lyr") (with_types source);
     let check  := append driver (literal "\t--ai\tcheck\tcalls.lyr");
     let _      := must_run check 0 root;
     let exec   := append driver (literal "\t--ai\texec\tcalls.lyr");
@@ -198,10 +200,11 @@ let failed_builds :=
     let _        := ensure (length result = 0) "Unexpected output.\n";
 
     let invalid := file (literal "tests/dependent/reject/proof.lyr");
-    let _       := save source (append invalid (scalar_program "identity_s0.lyr"));
+    let both    := append invalid (scalar_program "identity_s0.lyr");
+    let _       := save source (one_file (arg 2) both);
     let error   := executable_diagnostic root build;
     let _       := require_field error "\"code\":\"E38\"";
-    let _       := require_field error "\"line\":2,\"column\":50,\"offset\":62";
+    let _       := require_field error "\"line\":8,\"column\":50,\"offset\":233";
     let _       := require_field error "Expected (p 1), found (p 0).";
 
     let _       := save source (literal "let main := | (t : type 0) -> t\n");

@@ -13,7 +13,7 @@ the type mismatch E11 and only at a place inside the program, never inside
 the library. The listing records this place in the file of the program:
 
 ```text
-integer rejected E11 at line 16, column 54
+integer rejected E11 at line 18, column 54
 ```
 
 A program's first line must repeat its row's id and scenario. A row

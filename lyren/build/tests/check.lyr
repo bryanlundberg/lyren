@@ -36,26 +36,32 @@ let dialect_checks :=
     let _         := check_input dir driver "proof.lyr" proof 0;
     let bad       := "let f := | (p : u32 -> type 0) (x : p 0) : p 1 -> x";
     let expected  := expected_report "proof.txt";
-    let _         := check_case dir driver "bad-proof.lyr" bad expected;
+    let _         := typed_case dir driver "bad-proof.lyr" bad expected;
     let names := literal "let level := u32\n\nlet type := | (x : level) -> x + 1\n\n";
-    let use   := append names (literal "let f := | (_ : level) -> type 0");
+    let use   := with_types (append names (literal "let f := | (_ : level) -> type 0"));
     let _     := check_input dir driver "names.lyr" use 0;
     let group := "// (a : type 0)\nlet f := | (type x : u32) -> type + x";
 
-    let _    := check_case dir driver "group.lyr" group 0;
+    let _    := typed_case dir driver "group.lyr" group 0;
     let add  := literal "let add := | (a b : u32) -> a + b\n\n";
     let body := append add (literal "let f := | (type : u32) (x : u32) -> add type x");
-    let _    := check_input dir driver "arg.lyr" body 0;
-    let quoted := "let f := | (_ : u32) -> bytes \"\\\" : level type 0 forall (\"";
-    let _      := check_case dir driver "quoted.lyr" quoted 0;
-    let forced := literal "\tcheck\t--dependent\tproof.lyr";
-    let ok     := reports dir driver forced 0;
-    let _      := ensure (length ok = 0) "Unexpected dependent output.\n";
-    let strict := literal "\tcheck\t--dependent\tnames.lyr";
-    let actual := reports dir driver strict 1;
-    let want   := expected_report "forced.txt";
+    let _    := check_input dir driver "arg.lyr" (with_types body) 0;
+    let quoted   := "let f := | (_ : u32) -> bytes \"\\\" : level type 0 forall (\"";
+    let bytes_of := literal "let env.s0.mem.(bytes)\n";
+    let text     := with_types (literal quoted) |> append bytes_of;
+    let _        := check_input dir driver "quoted.lyr" text 0;
+    let forced   := literal "\tcheck\t--dependent\tproof.lyr";
+    let ok       := reports dir driver forced 0;
+    let _        := ensure (length ok = 0) "Unexpected dependent output.\n";
+    let strict   := literal "\tcheck\t--dependent\tnames.lyr";
+    let actual   := reports dir driver strict 1;
+    let want     := expected_report "forced.txt";
     ensure (same actual want) "Wrong forced dialect diagnostic.\n"
   )
+
+let typed_case :=
+  | (dir driver : u32) (name source : bytes) (expected : u32) : u32 ->
+    check_input dir driver name (with_types (literal source)) expected
 
 let check_input :=
   | (dir driver : u32) (name : bytes) (source expected : u32) : u32 -> (
@@ -94,10 +100,6 @@ let expected_report :=
   | (name : bytes) : u32 ->
     file (append (literal "lyren/build/tests/check/") (literal name))
 
-let check_case :=
-  | (dir driver : u32) (name source : bytes) (expected : u32) : u32 ->
-    check_input dir driver name (literal source) expected
-
 let evidence_checks :=
   | (dir driver : u32) : u32 -> (
     let _ := evidence_case dir driver "evidence.lyr" 0;
@@ -133,20 +135,20 @@ let evidence_case :=
 let clause_checks :=
   | (dir driver : u32) : u32 -> (
     let checked  := "tests/compiler/clauses/checked.lyr";
-    let _        := clause_file dir driver checked "108\tconvert\tbool -> u32\n";
+    let _        := clause_file dir driver checked "232\tconvert\tbool -> u32\n";
     let dispatch := "tests/compiler/clauses/dispatch.lyr";
-    let _        := clause_file dir driver dispatch "258\tvalue\tbytes\n";
+    let _        := clause_file dir driver dispatch "370\tvalue\tbytes\n";
 
     // The report's messages change, and with them the offset of digit.
     let report := "lyren/compiler/clauses/report.lyr";
     let _      := clause_file dir driver report "\tdigit\tu32 -> u32\n";
 
     let overlap := literal "let f := | (x : u32) -> x | (b : u32) -> b";
-    let _       := save (join dir (literal "overlap.lyr")) overlap;
+    let _       := save (join dir (literal "overlap.lyr")) (with_types overlap);
     let cmd     := append driver (literal "\t--ai\ttypes\toverlap.lyr");
     let error   := buffer (check_result dir cmd 1);
     let _       := ensure (contains error 0 "\"code\":\"E40\"") "Expected E40.\n";
-    ensure (contains error 0 "\"offset\":26,") "Wrong overlap offset.\n"
+    ensure (contains error 0 "\"offset\":88,") "Wrong overlap offset.\n"
   )
 
 let clause_file :=
@@ -233,9 +235,9 @@ let large_suites :=
   | (dir driver : u32) : u32 -> (
     let padding := doubled (literal "// padding\n");
     let comment := cat padding padding padding;
-    let _       := large_suite dir driver comment "12289";
+    let _       := large_suite dir driver comment "12292";
     let twice   := append comment comment;
-    large_suite dir driver (cat twice twice comment) "61441"
+    large_suite dir driver (cat twice twice comment) "61444"
   )
 
 // The suite runs all the same, and a hot line has the place of the function in
@@ -246,7 +248,8 @@ let large_suite :=
     let opening := "env.test (\n  let env.test.(expect, to_be);\n\n";
     let divides := "  | it \"divides\"\n    | expect (halve 8) to_be 4\n)\n";
     let source  := cat (literal halve) (literal opening) (literal divides);
-    let _       := save (join dir (literal "large.lyr")) (append comment source);
+    let whole   := with_types (append comment source);
+    let _       := save (join dir (literal "large.lyr")) whole;
     let plain   := command dir (append driver (literal "\ttest\tlarge.lyr"));
     let report  := "ok divides\n1 passed\n";
     let _       := ensure (is plain report) "Wrong report of a large suite.\n";
@@ -268,7 +271,8 @@ let dialect_errors :=
     let proof    := literal "let id := | (a : type 0) (x : a) -> x\n\n";
     let entry    := literal "let main := | (_ : u32) -> write 65";
     let source   := cat proof (literal "let n := id u32 true\n\n") entry;
-    check_input dir driver "mixed.lyr" source (expected_report "mixed.txt")
+    let whole    := append (literal "let env.s0.io.(write)\n") (with_types source);
+    check_input dir driver "mixed.lyr" whole (expected_report "mixed.txt")
   )
 
 let editor_checks :=
@@ -318,27 +322,32 @@ let require_reply :=
 
 let source_checks :=
   | (dir driver : u32) : u32 -> (
-    let ok       := "let main : u32 -> u32 := | _ -> write 256";
-    let _        := check_case dir driver "ok.lyr" ok 0;
+    let write_it := literal "let env.s0.io.(write)\n";
+    let ok       := literal "let main : u32 -> u32 := | _ -> write 256";
+    let _        := check_input dir driver "ok.lyr" (append write_it (with_types ok)) 0;
     let fragment := "let id : u32 -> u32 := | x -> x";
-    let _        := check_case dir driver "fragment.lyr" fragment 0;
+    let _        := typed_case dir driver "fragment.lyr" fragment 0;
     let bad      := "let main : u32 -> u32 := | _ -> false";
-    let _        := check_case dir driver "bad.lyr" bad (expected_report "type.txt");
+    let _        := typed_case dir driver "bad.lyr" bad (expected_report "type.txt");
     let unknown  := "// first\r\nlet main : u32 -> u32 := | _ -> bad // name\n";
 
-    let _      := check_case dir driver "a\"b.lyr" unknown (expected_report "name.txt");
+    let _      := typed_case dir driver "a\"b.lyr" unknown (expected_report "name.txt");
     let byte   := byte_report "byte.lyr" (literal "? ");
     let _      := check_case dir driver "byte.lyr" "\xff\x00" byte;
     let early  := byte_report "early.lyr" (blank_excerpt 0);
     let _      := check_case dir driver "early.lyr" (alloc 262144) early;
     let syntax := expected_report "syntax.txt";
-    let _      := check_case dir driver "syntax.lyr" "let id : u32 ->" syntax;
+    let _      := typed_case dir driver "syntax.lyr" "let id : u32 ->" syntax;
 
     // The configuration evaluator locates its error in the module. The
     // packaged checks below read this file again.
     let module := expected_report "module.txt";
     check_case dir driver ".config.lyr" "let bad = nope" module
   )
+
+let check_case :=
+  | (dir driver : u32) (name source : bytes) (expected : u32) : u32 ->
+    check_input dir driver name (literal source) expected
 
 // Keep trailing spaces visible in the two sanitised source excerpts.
 let byte_report :=
@@ -402,8 +411,9 @@ let imported_profile :=
     let root   := literal "let {pub} root := workspace (profiles := [dev])\n";
     let _      := save (join folder (literal ".config.lyr")) (cat names native root);
     let next   := literal "let {pub} next :=\n  | (n : u32) : u32 -> n + n / n\n";
-    let _      := save (join folder (literal "tools/words.lyr")) next;
-    let words  := literal "let env.package.words.(next)\n\n";
+    let _      := save (join folder (literal "tools/words.lyr")) (with_types next);
+    let from   := literal "let env.s0.io.(write)\nlet env.package.words.(next)\n\n";
+    let words  := append (literal "let env.core.num.(u32)\n") from;
     let entry  := literal "let main :=\n  | (_ : u32) : u32 -> write (next 64)\n";
     let _      := save (join folder (literal "tools/run.lyr")) (append words entry);
     let args   := append driver (literal "\tprofile\timports/tools/run.lyr");
@@ -416,15 +426,15 @@ let imported_profile :=
 // the program's input, which is a directory here and cannot be read.
 let refused_profile :=
   | (dir driver : u32) : u32 -> (
-    let part   := literal "a_name_of_two_to_the_power_of_8_";
-    let half   := cat part part (append part part);
-    let head   := cat (literal "let ") half half;
-    let body   := literal " :=\n  | (_ : u32) : u32 -> 0\n\n";
-    let entry  := literal "let main :=\n  | (_ : u32) : u32 -> 0\n";
-    let _      := save (join dir (literal "long.lyr")) (cat head body entry);
-    let args   := append driver (literal "\tprofile\tlong.lyr");
-    let code   := capture_in args dir dir;
-    let _      := ensure (code = 1) "Expected a refused profile.\n";
+    let part  := literal "a_name_of_two_to_the_power_of_8_";
+    let half  := cat part part (append part part);
+    let head  := cat (literal "let ") half half;
+    let body  := literal " :=\n  | (_ : u32) : u32 -> 0\n\n";
+    let entry := literal "let main :=\n  | (_ : u32) : u32 -> 0\n";
+    let _    := save (join dir (literal "long.lyr")) (with_types (cat head body entry));
+    let args := append driver (literal "\tprofile\tlong.lyr");
+    let code := capture_in args dir dir;
+    let _    := ensure (code = 1) "Expected a refused profile.\n";
     let reason := "lyr: origins: a name exceeds 255 bytes\n";
     ensure (is (stream 2) reason) "Wrong refusal of a profile.\n"
   )
@@ -618,13 +628,15 @@ let checker_fixture :=
     let _ := copy_helper src dir "configure.lyr"  384;
     let _ := copy_helper src dir "diagnostics"    448;
     let _ := copy_helper src dir "diagnostics.id" 384;
+    let _ := copy_helper src dir "interfaces"     448;
+    let _ := copy_helper src dir "interfaces.id"  384;
     let _ := copy_helper src dir "specialize"     448;
     let _ := copy_helper src dir "specialize.id"  384;
     join dir (literal "lyr")
   )
 
 // A broken package must never fall back to the project or PATH. Copy only
-// the helpers that diagnostics, configurations and dependent checks need.
+// the helpers that diagnostics, configurations, imports and dependent checks need.
 let copy_helper :=
   | (src dir : u32) (name : bytes) (mode : u32) : u32 -> (
     let source := append src (literal name);

@@ -270,7 +270,7 @@ let redirect_target :=
     let path     := join dir (literal "app/.config.lyr");
     let original := file path;
     let next     := join dir (literal "app/next.lyr");
-    let created  := save next (literal "let main : u32 -> u32 :=\n  | _ -> write 66\n");
+    let created  := save next (io_program "write 66\n");
     let changed  := edit_file path "\"main.lyr\"" "\"next.lyr\"";
     let output   := command dir (lyr "test\t//app:main");
     let current  := ensure (is output "B") "Stale target after member edit.";
@@ -346,24 +346,20 @@ let binary_tests :=
     let good     := native_artifact dir ".work/dev/app/main";
     let stamp    := append path (literal ".key");
     let key      := file stamp;
-    let broken   := save source (literal (
-      "let main : u32 -> u32 :=\n  | _ -> missing 0\n"
-    ));
+    let broken   := save source (io_program "missing 0\n");
     let compile_error := failed_test dir "--ai\ttest\t//app:main"
       "\"code\":\"E19\"";
     let intact := ensure (same (file path) good)
       "Failed build replaced the executable.";
     let unchanged := ensure (same (file stamp) key) "Failed build replaced the key.";
-    let trap := save source (literal "let main : u32 -> u32 :=\n  | _ -> write 256\n");
+    let trap      := save source (io_program "write 256\n");
     let runtime_error := failed_test dir args ".work/dev/app/main failed (";
     let _             := add_smoke_task (join dir (literal ".config.lyr"));
-    let changed       := save source (literal (
-      "let main : u32 -> u32 :=\n  | _ -> write 65\n"
-    ));
-    let run     := command dir (lyr "run\tsmoke");
-    let current := ensure (is run "A") "Label task ran stale output.";
-    let direct  := command dir (literal ".work/dev/app/main");
-    let updated := ensure (same run direct)
+    let changed       := save source (io_program "write 65\n");
+    let run           := command dir (lyr "run\tsmoke");
+    let current       := ensure (is run "A") "Label task ran stale output.";
+    let direct        := command dir (literal ".work/dev/app/main");
+    let updated       := ensure (same run direct)
       "Label task did not rebuild the executable.";
     save source saved
   )
@@ -415,16 +411,13 @@ let running_program :=
     let saved   := file source;
     let request := lyr "build\t//app:main";
     let program := literal ".work/dev/app/main";
-    let _       := save source (literal (
-      "let main : u32 -> u32 :=\n  | _ -> (\n    let _ := write 97;\n    let _ := read 0;\n    write 98\n  )\n"
-    ));
-    let _ := command dir request;
+    let steps := "(\n    let _ := write 97;\n    let _ := read 0;\n    write 98\n  )\n";
+    let _     := save source (io_program steps);
+    let _     := command dir request;
     let (pid, feed, answer) := start_program dir program;
     let b := alloc 2;
     let _ := read_all answer b 0 1;
-    let _ := save source (literal (
-      "let main : u32 -> u32 :=\n  | _ -> write 99\n"
-    ));
+    let _ := save source (io_program "write 99\n");
     let _ := command dir request;
     let _ := write_all feed "\n" 0 1;
     let _ := read_all answer b 1 1;
@@ -434,6 +427,13 @@ let running_program :=
     let _ := ensure (equal_chunk b 0 "ab" 0 2) "A build changed a program.\n";
     let _ := ensure (is (command dir program) "c") "The earlier program started.\n";
     save source saved
+  )
+
+// A program of S0 whose main has this body.
+let io_program :=
+  | (body : bytes) : u32 -> (
+    let words := literal "let env.core.num.(u32)\nlet env.s0.io.(read, write)\n\n";
+    cat words (literal "let main : u32 -> u32 :=\n  | _ -> ") (literal body)
   )
 
 // Start program in dir with a pipe on each side. Return the process, the
@@ -582,23 +582,29 @@ let profile_tests :=
       "[halves, suite (name := \"counted\", source := \"counted.lyr\", deps := [halves]), suite"
     );
     let _       := edit_file config "[suite" suites;
-    let library := "// Halves.\nlet halve :=\n  | (n : u32) : u32 -> (n + n) / 4\n";
-    let _       := save (join dir (literal "app/halves.lyr")) (literal library);
+    let library := "let halve :=\n  | (n : u32) : u32 -> (n + n) / 4\n";
+    let first   := append (literal "// Halves.\n") (numbered library);
+    let _       := save (join dir (literal "app/halves.lyr")) first;
     let quarter := "let quarter :=\n  | (n : u32) : u32 -> halve (halve n)\n\n";
     let opening := "env.test (\n  let env.test.(expect, to_be);\n\n";
     let divides := "  | it \"divides\"\n    | expect (quarter 8) to_be 2\n)\n";
-    let source  := cat (literal quarter) (literal opening) (literal divides);
+    let source  := cat (numbered quarter) (literal opening) (literal divides);
     let _       := save (join dir (literal "app/counted.lyr")) source;
-    let flat    := profiled_places dir "\nhot 2 of 3 halve app/halves.lyr:2:5\n"
-      "\nhot 1 of 3 quarter app/counted.lyr:1:5\n";
-    let _ := edit_file (join dir (literal "app/halves.lyr")) "let" "let {package}";
+    let flat    := profiled_places dir "\nhot 2 of 3 halve app/halves.lyr:4:5\n"
+      "\nhot 1 of 3 quarter app/counted.lyr:3:5\n";
+    let halved  := join dir (literal "app/halves.lyr");
+    let _       := edit_file halved "let halve" "let {package} halve";
     let counted := join dir (literal "app/counted.lyr");
     let _ := edit_file counted "let quarter"     "let env.package.halves\n\nlet halve";
     let _ := edit_file counted "halve (halve n)" "halves.halve (halves.halve n)";
     let _ := edit_file counted "quarter 8"       "halve 8";
-    profiled_places dir "\nhot 2 of 3 halve app/halves.lyr:2:15\n"
-      "\nhot 1 of 3 halve app/counted.lyr:3:5\n"
+    profiled_places dir "\nhot 2 of 3 halve app/halves.lyr:4:15\n"
+      "\nhot 1 of 3 halve app/counted.lyr:5:5\n"
   )
+
+let numbered :=
+  | (source : bytes) : u32 ->
+    append (literal "let env.core.num.(u32)\n\n") (literal source)
 
 let profiled_places :=
   | (dir : u32) (library own : bytes) : u32 -> (
