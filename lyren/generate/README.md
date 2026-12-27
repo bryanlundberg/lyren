@@ -407,8 +407,8 @@ which the parse filter put into the image. The collect filter compares the
 signature with what the clause writes, and the generator checks the body
 against the result, so `let f : u32 -> string := | x -> x` is rejected for type
 at the body, where the checker rejects it too. The result may name the effects
-`log`, `state`, `state r`, `fail e`, `async`, `diverge`, `alloc`, `unsafe`, those of
-the [host](../elaborate/host.md) and effect parameters, one or several, as in
+`log`, `state`, `state r`, `fail e`, `async`, `sync`, `diverge`, `alloc`, `unsafe`,
+those of the [host](../elaborate/host.md) and effect parameters, one or several, as in
 `ref {r} (cell u32) -> u32 / log, state r` or `(a -> b / e) -> a -> b / e`. The
 generator only takes the type of a failure from them: the checker decides
 whether the body stays within them. A signature that differs from its clause,
@@ -609,9 +609,8 @@ these, the other prelude words that the checker reads, as `nat`, an integer with
 point or an exponent, a box of `()`, a
 match whose arms do not all give a text literal where a `str` is checked, a hole of another type than an integer or a
 text, as a bool, and freeing a built text. Recursion through a
-function without a written result type is unsupported, as is an effect other than `log`,
-`state`, `fail e`, `async`, `diverge`, `unsafe`, those of the host and a parameter that
-a signature writes, and an implicit input `{e : effect}`. The checker asks for
+function without a written result type and an implicit input `{e : effect}` are
+unsupported. The checker asks for
 `diverge`, as in `u32 -> u32 / diverge`, of recursion that nothing certifies.
 Termination is not checked here, and the program of a test does not bound its call
 depth. See the [placement replay](../../tests/compiler/placement/README.md).
