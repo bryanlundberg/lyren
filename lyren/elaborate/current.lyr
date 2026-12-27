@@ -22,7 +22,7 @@ let current_step  := 83576
 let current_apart := 83580
 
 // The settling filter has no word of the checker, so the rows from i on tell it whether
-// any place has such a type, and whether any refinement has states.
+// any place has such a type.
 let tell_stepped :=
   | (b e : bytes) (i count : u32) : u32 -> match i < count with
     | false -> 0
@@ -35,12 +35,17 @@ let tell_stepped :=
         | 0 -> 0
         | _ when is_stepped e ty -> store_word e stepped_made 1
         | _                      -> 0;
-      let _ := match ty with
-        | 0 -> 0
-        | _ when refines_states e ty -> store_word e tags_told 1
-        | _                          -> 0;
       tell_stepped b e (i + 1) count
     )
+
+// The types from t on tell whether any refinement has states. A value of one brings a
+// fact also where nothing asks for its own proof.
+let tell_states :=
+  | (e : bytes) (t : u32) : u32 -> match true with
+    | _ when opposite (t < load_word e 12)                 -> 0
+    | _ when opposite (load_word e t % 256 = type_refined) -> tell_states e (t + 16)
+    | _ when refines_states e t -> store_word e tags_told 1
+    | _                         -> tell_states e (t + 16)
 
 let forget_current :=
   | (e : bytes) : u32 -> store_word e current_local 0
@@ -173,6 +178,14 @@ let place_form :=
     | 0 -> 0
     | _ -> value_form e (shown_type e (stated_type b e written))
 
+// Whether the prover reads what is in such a place: a number or a state.
+let place_told :=
+  | (b e : bytes) (written : u32) : bool -> match place_form b e written with
+    | 0 -> match stated_type b e written with
+      | 0 -> false
+      | _ -> 0 < cases_of e (shown_type e (stated_type b e written))
+    | _ -> true
+
 // Whether an operand gives an integer, itself or as such a place.
 let reads_integer :=
   | (b e : bytes) (written : u32) : bool -> match gives_integer b e written with
@@ -203,9 +216,9 @@ let read_operand :=
     let kept := keep_current e;
     match true with
       | _ when load_word e stepped_made = 0 -> read_value b e p written
-      | _ when meaning = 0             -> read_value b e p written
-      | _ when 0 < refined_row e node  -> read_value b e p written
-      | _ when place_form b e node = 0 -> read_value b e p written
+      | _ when meaning = 0            -> read_value b e p written
+      | _ when 0 < refined_row e node -> read_value b e p written
+      | _ when opposite (place_told b e node) -> read_value b e p written
       | _ when stepped_in b e node = 0 -> (
         let step := read_value b e p written;
         let _    := set_current e kept;
@@ -227,7 +240,7 @@ let any_refined :=
     let carrier := carrier_of e ty;
     let step    := match type_kind e carrier = type_product with
       | true  -> some_product e p carrier
-      | false -> some_number  e p carrier;
+      | false -> some_part    e p carrier;
     let _ := state_predicate b e p ty step |> steps.hold p;
     step
   )
@@ -253,7 +266,7 @@ let state_step :=
     let before  := first_child b inputs;
     let _       := note_input b e p before old;
     let _       := note_input b e p (next_sibling b before) new;
-    read_value b e p (next_sibling b inputs)
+    read_condition b e p (next_sibling b inputs)
   )
 
 // x := e; and x.y := e; with the row of a step, see ask_step. The place was read behind e.

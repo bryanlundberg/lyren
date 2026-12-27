@@ -1,0 +1,241 @@
+// The states of a sum with payloads, as in let job := (| idle | running u32 | done). For
+// the prover such a value is a product: the place of its constructor among the others,
+// then a part for the payload of each constructor that has one. Only the part of the
+// constructor that is there says something, and any other is some value.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, slack)
+
+// How many constructors a sum with payloads that the prover reads has, or zero.
+let cases_of :=
+  | (e : bytes) (ty : u32) : u32 -> match load_word e tags_told with
+    | 0 -> 0
+    | _ -> case_count e ty
+
+// The declaration of the constructor of such a sum that a name denotes, counted from one,
+// or zero.
+let case_named :=
+  | (e : bytes) (meaning : u32) : u32 -> (
+    let constructor := meaning - declared_meaning - 1;
+    match true with
+      | _ when opposite (names_declaration meaning) -> 0
+      | _ when opposite (declaration_kind e constructor = kind_constructor) -> 0
+      | _ when cases_of e (sum_of_case e constructor) = 0 -> 0
+      | _                                                 -> constructor + 1
+  )
+
+let sum_of_case :=
+  | (e : bytes) (constructor : u32) : u32 -> (
+    let ty := declaration_type e constructor;
+    match type_kind e ty = type_arrow with
+      | true  -> resolve e (type_second e ty)
+      | false -> ty
+  )
+
+let first_case :=
+  | (e : bytes) (constructor : u32) : u32 ->
+    first_constructor e (type_second e (sum_of_case e constructor))
+
+// Some value of a component: a number, a state or a value of such a sum.
+let some_part :=
+  | (e p : bytes) (ty : u32) : u32 -> match cases_of e ty with
+    | 0 -> some_number e p ty
+    | _ -> (
+      let index := type_second e ty;
+      let tag   := steps.add_below p (cases_of e ty);
+      some_payloads e p index (first_constructor e index) nowhere 0
+        |> steps.add_pair p tag
+    )
+
+// The parts for the payloads from one constructor on. The one of chosen is given.
+let some_payloads :=
+  | (e p : bytes) (index constructor chosen given : u32) : u32 -> (
+    let payload := payload_of_case e constructor;
+    let later   := later_constructor e index constructor;
+    let own     := match payload with
+      | 0 -> 0
+      | _ when constructor = chosen               -> given
+      | _ when type_kind e payload = type_product -> some_product e p payload
+      | _                                         -> some_number  e p payload;
+    let rest := match later with
+      | 0 -> 0
+      | _ -> some_payloads e p index later chosen given;
+    match own with
+      | 0 -> rest
+      | _ -> steps.add_pair p own rest
+  )
+
+// The value that a constructor makes of its payload, whose step is zero without one.
+let made_case :=
+  | (e p : bytes) (constructor payload : u32) : u32 -> (
+    let index := type_second e (sum_of_case e constructor);
+    let first := first_constructor e index;
+    let tag   := steps.add_number p (constructor - first) steps.exact_form;
+    some_payloads e p index first constructor payload |> steps.add_pair p tag
+  )
+
+// running e reads e. A constructor alone that has a payload is a function.
+let read_case :=
+  | (b e p : bytes) (head : u32) : u32 -> (
+    let constructor := case_named e (marked_meaning e (unwrapped b head)) - 1;
+    match next_sibling b head with
+      | 0 -> steps.add_unread p
+      | _ -> read_value b e p (next_sibling b head) |> made_case e p constructor
+  )
+
+let read_plain_case :=
+  | (e p : bytes) (constructor : u32) : u32 -> match payload_of_case e constructor with
+    | 0 -> made_case e p constructor 0
+    | _ -> steps.add_unread p
+
+// The pattern of a constructor with the argument, which is zero without one.
+let read_case_pattern :=
+  | (b e p : bytes) (head argument : u32) (value : steps.part) : u32 -> (
+    let constructor := case_named e (marked_meaning e head) - 1;
+    let (tag, payloads) := steps.components p value;
+    let first := first_case e constructor;
+    let own   := steps.add_number p (constructor - first) steps.exact_form;
+    let there := steps.compare_states p (steps.step_of p tag) own;
+    match argument with
+      | 0 -> there
+      | _ -> payload_part e p first constructor payloads
+        |> read_pattern b e p argument
+        |> both_told p there
+  )
+
+// The part of a constructor among those from another one on.
+let payload_part :=
+  | (e p : bytes) (from constructor : u32) (payloads : steps.part) : steps.part -> (
+    let (first, rest) := steps.components p payloads;
+    match payload_of_case e from with
+      | _ when from = constructor -> first
+      | 0 -> payload_part e p (from + 1) constructor payloads
+      | _ -> payload_part e p (from + 1) constructor rest
+  )
+
+// The condition of a refinement: one statement, or the match that arms.lyr made of
+// several clauses. A condition writes nothing, so what is known of a place stays.
+let read_condition :=
+  | (b e p : bytes) (body : u32) : u32 -> (
+    let kept := keep_current e;
+    let step := match node_kind b body = 17 with
+      | false -> read_value b e p body
+      | true  -> (
+        let subject := first_child b body;
+        let value   := read_value b e p subject;
+        read_cases b e p (first_child b (next_sibling b subject)) value
+      );
+    let _ := set_current e kept;
+    match steps.told p step with
+      | 1 -> never p
+      | _ -> step
+  )
+
+// A false statement of numbers, which a search refutes.
+let never :=
+  | (p : bytes) : u32 -> (
+    let none := steps.add_number p 0 steps.exact_form;
+    steps.compare p steps.less none none
+  )
+
+// What the clauses from one on say of a value that no clause before it matches. A known
+// state leaves only the clauses for it.
+let read_cases :=
+  | (b e p : bytes) (clause value : u32) : u32 -> match true with
+    | _ when slack () < reading_calls -> steps.add_unread p
+    | _ when clause = 0               -> steps.add_truth p 0
+    | _ -> (
+      let inputs := first_child b clause;
+      let fits   := read_pattern b e p inputs (steps.known value);
+      match steps.told p fits with
+        | 1 -> read_cases b e p (next_sibling b clause) value
+        | 2 -> read_value b e p (next_sibling b inputs)
+        | _ -> (
+          let said   := read_value b e p (next_sibling b inputs) |> both_told p fits;
+          let others := read_cases b e p (next_sibling b clause) value;
+          both_told p (steps.deny p fits) others |> steps.add_either p said
+        )
+    )
+
+let both_told :=
+  | (p : bytes) (left right : u32) : u32 -> match steps.told p left with
+    | 1 -> left
+    | 2 -> right
+    | _ -> match steps.told p right with
+      | 1 -> right
+      | 2 -> left
+      | _ -> steps.add_both p left right
+
+// In an arm for a constructor the subject is a value of that state. What its refinement
+// says of this value is a fact there, since a search does not take apart what the
+// condition says of every state. Return the step of that value, or zero.
+let know_case :=
+  | (b e p : bytes) (subject pattern step : u32) : u32 -> (
+    let node := unwrapped b subject;
+    let (head, _) := pattern_parts b pattern;
+    let named := case_named e (marked_meaning e head);
+    let ty    := case_refined b e node;
+    match node_kind b node with
+      | 9 when node_kind b head = tree_tuple ->
+        know_parts b e p (first_child b node) (first_child b head) (steps.known step)
+      | _ when named = 0 -> 0
+      | _ when ty = 0    -> 0
+      | _ -> (
+        let constructor := named - 1;
+        let tag         := constructor - first_case e constructor;
+        let (_, payloads) := steps.components p (steps.known step);
+        let made  := steps.add_number p tag steps.exact_form;
+        let value := steps.step_of p payloads |> steps.add_pair p made;
+        let _     := state_predicate b e p ty value |> steps.hold p;
+        let _     := match load_word e current_step = step with
+          | true  -> store_word e current_step value
+          | false -> 0;
+        value
+      )
+  )
+
+let know_parts :=
+  | (b e p : bytes) (part pattern : u32) (value : steps.part) : u32 -> match part with
+    | 0 -> 0
+    | _ when pattern = 0 -> 0
+    | _ -> (
+      let (first, rest) := steps.components p value;
+      let _ := know_case b e p part pattern (steps.step_of p first);
+      know_parts b e p (next_sibling b part) (next_sibling b pattern) rest
+    )
+
+// Behind the arm the place has some state again.
+let leave_case :=
+  | (e : bytes) (told step : u32) : u32 -> match told with
+    | 0 -> 0
+    | _ when load_word e current_step = told -> store_word e current_step step
+    | _                                      -> 0
+
+// The refinement of a value of such a sum, also behind a loan, or zero. One whose proof
+// is still asked for would prove itself. A match may mark a name with the carrier, so
+// the binder tells too.
+let case_refined :=
+  | (b e : bytes) (node : u32) : u32 -> (
+    let meaning := match node_kind b node = tree_name with
+      | true  -> marked_meaning e node
+      | false -> 0;
+    match true with
+      | _ when 0 < refined_row e node     -> 0
+      | _ when 0 < refined_cases b e node -> refined_cases b e node
+      | _ when meaning = 0                -> 0
+      | _ when meaning < declared_meaning ->
+        refined_cases b e (syntax_node_base + (meaning - 1) * 20)
+      | _                                 -> 0
+  )
+
+let refined_cases :=
+  | (b e : bytes) (node : u32) : u32 -> match stated_type b e node with
+    | 0 -> 0
+    | _ -> (
+      let ty := lent_type e (stated_type b e node);
+      match is_refined e ty with
+        | false -> 0
+        | true  -> match cases_of e (carrier_of e ty) with
+          | 0 -> 0
+          | _ -> ty
+    )

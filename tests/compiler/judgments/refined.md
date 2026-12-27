@@ -25,5 +25,5 @@ holds the programs that the chapters decide, and
 | [refined_inline](cases/refined_inline.lyr) | refined_guard | A refinement needs a declaration of its own here. Unsupported. |
 | [refined_truth](cases/refined_truth.lyr) | refined_guard | Only integers are refined yet. Unsupported. |
 | [refined_function_test](cases/refined_function_test.lyr) | refined_guard | The predicate cannot call a function yet. Unsupported. |
-| [refined_clauses](cases/refined_clauses.lyr) | refined_guard | A predicate has one clause here. Unsupported. |
+| [refined_clauses](cases/refined_clauses.lyr) | refined_guard | The second clause of the predicate takes nine. |
 | [refined_atomic](cases/refined_atomic.lyr) | refined_guard | Another thread can write nine before the sum, so it could leave ten. Unsupported. |

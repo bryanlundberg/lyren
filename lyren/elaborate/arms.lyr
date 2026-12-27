@@ -52,6 +52,26 @@ let join_untyped :=
       | _                            -> make_clause b set 0 count parts
   )
 
+// Join multi-clause declarations without a signature when they form one typed matrix.
+let join_declarations :=
+  | (b : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := match node_kind b node = tree_declaration with
+        | false -> 0
+        | true  -> (
+          let head := first_child b node;
+          let name := match in_braces b head with
+            | true  -> next_sibling b head
+            | false -> head;
+          let value := next_sibling b name;
+          match node_kind b value = tree_clauses with
+            | true  -> join_untyped b value
+            | false -> 0
+        );
+      join_declarations b (next_sibling b node)
+    )
+
 let typed_parts :=
   | (b : bytes) (first k count : u32) : bool -> match count - k with
     | 0 -> true
@@ -99,6 +119,70 @@ let join_clauses :=
       | _ when crowded b first subject    -> 0
       | _                                 -> make_clause b set ty count subject
   )
+
+// refine t (| idle -> true | running n -> n < 4) (| idle (running n) -> n = 0 | _ _ ->
+// false) has a value for each input of its two sets, and every one is a part.
+let join_conditions :=
+  | (b : bytes) (call : u32) : u32 -> (
+    let first  := next_condition b (first_child b call);
+    let second := match first with
+      | 0 -> 0
+      | _ -> next_sibling b first;
+    let _ := join_condition b first 1;
+    join_condition b second 2
+  )
+
+let spells_refine :=
+  | (b : bytes) (head : u32) : bool ->
+    spells b head (packed 114 101 102 105) (packed 110 101 0 0)
+
+let next_condition :=
+  | (b : bytes) (head : u32) : u32 -> match next_sibling b head with
+    | 0 -> 0
+    | _ -> next_sibling b (next_sibling b head)
+
+let join_condition :=
+  | (b : bytes) (written count : u32) : u32 -> (
+    let set   := condition_set b written;
+    let first := first_child b set;
+    match true with
+      | _ when written = 0 -> 0
+      | _ when opposite (node_kind b set = tree_clauses) -> 0
+      | _ when next_sibling b first = 0             -> 0
+      | _ when opposite (fits_inputs b first count) -> 0
+      | _ when crowded b first count                -> 0
+      | _ -> (
+        let _ := test_input b 0;
+        let _ := test_input b 1;
+        make_clause b set 0 count count
+      )
+  )
+
+// A group holds the set, as in refine u32 (| s -> s < 4).
+let condition_set :=
+  | (b : bytes) (written : u32) : u32 -> match node_kind b written with
+    | 8 -> condition_set b (first_child b written)
+    | _ -> written
+
+let test_input :=
+  | (b : bytes) (k : u32) : u32 -> (
+    let _ := store_word b (input_words + k * 4) 0;
+    store_word b (type_words + k * 4) 0
+  )
+
+// Whether each clause has a pattern for each input. The pattern of one input may be a
+// constructor and its payload without parentheses.
+let fits_inputs :=
+  | (b : bytes) (clause count : u32) : bool -> match clause with
+    | 0 -> true
+    | _ -> (
+      let atoms := node_count b (first_child b (first_child b clause)) 0;
+      match true with
+        | _ when atoms = 0     -> false
+        | _ when count = 1     -> fits_inputs b (next_sibling b clause) count
+        | _ when atoms = count -> fits_inputs b (next_sibling b clause) count
+        | _                    -> false
+    )
 
 // How many parts the subject of a set has that only its guards tell apart, or zero
 // for one without a guard.

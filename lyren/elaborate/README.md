@@ -193,8 +193,10 @@ proofs of a unit and gives it the verdict `internal` if they are in doubt.
 [sized.lyr](sized.lyr) that of a vector which may change,
 [field_lengths.lyr](field_lengths.lyr) those that a field holds and
 [field_writes.lyr](field_writes.lyr) which of them a write can change,
-[predicates.lyr](predicates.lyr) what a refinement tells of a value. After masks.lyr
-come these.
+[predicates.lyr](predicates.lyr) what a refinement tells of a value,
+[cases.lyr](cases.lyr) what its clauses say of a state with a payload,
+[current.lyr](current.lyr) what is in a place now and [starts.lyr](starts.lyr) what a new
+record puts there. After masks.lyr come these.
 
 1. [scope.lyr](scope.lyr) and spellings.lyr, the eleventh of the list above, find the
    declaration that a name in a layout query refers to.
@@ -499,8 +501,8 @@ where full Lyren would give the match the type that may log. The loans that
 values keep are followed inside one clause. Each is a loan of a whole name, or
 of some of its elements, and not of a field in it, and a call's result keeps
 loans by its type alone, see [kept loans](loans.md), which lists the uses that
-are unsupported. [Refinements](refinements.md) of anything but integers are missing
-too. A clause value that owns a future and never runs still ends
+are unsupported. [Refinements](refinements.md) of anything but integers and
+[sums](transitions.md) are missing too. A clause value that owns a future and never runs still ends
 that future's loan unchecked. The checker never runs a program. The [reference
 evaluator](../interpret/), which runs what the checker accepted, cannot run
 every pointer operation. The [guard

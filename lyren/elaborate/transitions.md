@@ -61,6 +61,48 @@ there. In a guard or in `decide_bool` such an `=` stays unsupported, so match in
 the [prover](../prove/README.md) a state is the place of its constructor among the others,
 see [tags.lyr](tags.lyr).
 
+## States with a payload
+
+A constructor may have an integer as its payload, or a product of integers without labels.
+Then a condition is written in clauses, as a table of the steps:
+
+```lyren
+let job := (
+  | idle
+  | running u32
+  | done
+)
+
+let run := refine job
+  (| (running n) -> n < 4
+   | _           -> true)
+  (| idle        (running n) -> n = 0
+   | (running a) (running b) -> b = a + 1
+   | (running _) done        -> true
+   | _           _           -> false)
+
+let machine := (now : run, count : u32)
+
+let advance : mut machine -> () / state :=
+  | m -> match m.now with
+    | idle                 -> (m.now := running 0;)
+    | running n when n < 3 -> (m.now := running (n + 1);)
+    | running n            -> (m.now := done;)
+    | done                 -> ()
+```
+
+The first clause that matches decides, so the last one forbids every other step. Clauses
+that leave a value out are an error. `running (n + 2)` in the second arm is
+`unsupported expression`, as nothing proves that step.
+
+In an arm for `running n` the condition for that state holds for `n`, so `n` can enter
+another type whose condition follows from it. A name for a payload never changes. Write
+the whole state.
+
+Clauses work for numbers and for states without a payload too. arms.lyr makes one `match`
+of them, and [cases.lyr](cases.lyr) reads it for the prover. Two states of such a sum have
+no `=`, so match both.
+
 ## Owned states need none of this
 
 A state that one owner hands on fits a type for each state. `linear` makes sure that each
@@ -145,7 +187,10 @@ A `mut phase` is no `mut u32`, and neither is it a loan of another refinement.
 
 ## Not yet
 
-- States with a payload, as `running u32`. Put the state and the number in one product.
+- A payload that is no integer, such as a text or an owned value, and one with labels. A
+  sum with type parameters.
+- `rejected type` for most steps from a state that was read. The conditions of the other
+  states are facts that the search leaves out, so it refutes nothing there.
 - An atomic cell of a sum. Its states are numbers, which may have names, as
   `let idle : u32 := 0`. A constant that is written `u32 0` is not read by the prover.
 - The value that a local starts with, but for the case above. Read the place before the

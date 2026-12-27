@@ -13,14 +13,14 @@ let read_match :=
     let step    := read_operand b e p subject;
     let _       := steps.open_block p;
     let kept    := keep_current e;
-    let _       :=
-      read_arms b e p (first_child b (next_sibling b subject)) step kept true;
-    let _ := steps.close_block p;
+    let first   := first_child b (next_sibling b subject);
+    let _       := read_arms b e p first subject step kept true;
+    let _       := steps.close_block p;
     some_value b e p node
   )
 
 let read_arms :=
-  | (b e p : bytes) (arm step : u32) (kept : (u32, u32, u32)) (same : bool)
+  | (b e p : bytes) (arm subject step : u32) (kept : (u32, u32, u32)) (same : bool)
     : u32 -> match arm with
     | 0 -> match same with
       | true  -> set_current e kept
@@ -30,6 +30,7 @@ let read_arms :=
       let _     := steps.open_block p;
       let fits  := read_pattern b e p (first_child b arm) (steps.known step);
       let _     := steps.hold p fits;
+      let told  := know_case b e p subject (first_child b arm) step;
       let guard := clause_guard b arm;
       let taken := match guard with
         | 0 -> fits
@@ -41,12 +42,13 @@ let read_arms :=
       let _ := read_value b e p (last_sibling b (first_child b arm));
       let _ := steps.close_block p;
       let _ := steps.fail p taken;
+      let _ := leave_case e told step;
       let _ := join_current e kept;
       let (before, _, _) := kept;
       let still := match load_word e current_local = before with
         | true  -> same
         | false -> false;
-      read_arms b e p (next_sibling b arm) step kept still
+      read_arms b e p (next_sibling b arm) subject step kept still
     )
 
 // Give the names of a pattern the parts of the value that it matches, and return the
@@ -57,7 +59,9 @@ let read_pattern :=
     let (head, argument) := pattern_parts b pattern;
     match node_kind b head with
       | _ when slack () < reading_calls -> steps.add_unread p
-      | _ when 0 < stated   -> read_pattern b e p (first_child b stated) value
+      | _ when 0 < stated -> read_pattern b e p (first_child b stated) value
+      | _ when 0 < case_named e (marked_meaning e head) ->
+        read_case_pattern b e p head argument value
       | _ when 0 < argument -> (
         let _ := know_inputs b e p argument;
         steps.add_unread p
@@ -67,7 +71,7 @@ let read_pattern :=
       | _ when numeral_node b head -> match gives_integer b e head with
         | true  -> (
           let step := steps.step_of p value;
-          steps.compare p steps.equal step (read_value b e p head)
+          steps.compare_states p step (read_value b e p head)
         )
         | false -> match lends_integer b e head with
           | true  -> (
@@ -117,5 +121,5 @@ let read_components :=
     | _ -> (
       let (first, rest) := steps.components p value;
       let fits := read_pattern b e p pattern first;
-      steps.add_both p fits (read_components b e p (next_sibling b pattern) rest)
+      both_told p fits (read_components b e p (next_sibling b pattern) rest)
     )

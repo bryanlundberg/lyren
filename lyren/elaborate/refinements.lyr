@@ -28,7 +28,7 @@ let refinable :=
 let refines_part :=
   | (e : bytes) (ty : u32) : bool -> match integer_type e ty with
     | true  -> true
-    | false -> 0 < state_count e ty
+    | false -> is_state e ty
 
 let refines_components :=
   | (e : bytes) (component : u32) : bool -> match component with
@@ -76,7 +76,7 @@ let refined_type :=
       )
   )
 
-// A predicate is one clause without a guard. The first has one input, and the second,
+// A predicate is one clause without a guard, which arms.lyr may have made of several. The first has one input, and the second,
 // which says what may follow a value, has two. The body is a condition, as that of a guard
 // is, and the prover has to read it at each value, so it holds numbers, comparisons and
 // what joins them alone. Such a body is total and pure.
@@ -98,25 +98,59 @@ let check_predicate :=
       | _ when node_kind b body = tree_result -> unsupported e missing_type_form at
       | _ -> (
         let mark := binding_count e;
-        let _    := bind_values b e pattern carrier;
-        let _    := check_claim b e body;
+        let made := node_kind b body = 17;
+        let _    := bind_values b e pattern carrier made;
+        let _    := match made with
+          | true  -> check_cases b e body
+          | false -> check_claim b e body;
         pop_bindings b e mark
       )
   )
 
 // Each input of a predicate is a value of the carrier.
 let bind_values :=
-  | (b e : bytes) (pattern carrier : u32) : u32 -> match pattern with
+  | (b e : bytes) (pattern carrier : u32) (made : bool) : u32 -> match pattern with
     | 0 -> 0
     | _ when elaborate_failed e -> 0
-    | _ when opposite (names_value b pattern carrier e) ->
+    | _ when opposite (names_value b e pattern carrier made) ->
       unsupported e missing_pattern (node_start b pattern)
     | _ -> (
       let domain := bind_parameter b e pattern carrier;
       let _      := match unify e carrier domain with
         | true  -> 0
         | false -> reject_rule e rule_type (node_start b pattern);
-      bind_values b e (next_sibling b pattern) carrier
+      bind_values b e (next_sibling b pattern) carrier made
+    )
+
+// The match that arms.lyr made of clauses: each one takes the values apart, and what it
+// says of the parts is a condition. The clauses have to cover the carrier.
+let check_cases :=
+  | (b e : bytes) (node : u32) : u32 -> match node_detail b node with
+    | 0 -> unsupported e missing_expression (node_start b node)
+    | _ -> (
+      let written := first_child b node;
+      let held    := loan_count e;
+      let subject := synth b e written use_consume;
+      let _       :=
+        check_case b e (first_child b (next_sibling b written)) subject held;
+      defer b e (covers_subject node) subject
+    )
+
+let check_case :=
+  | (b e : bytes) (clause subject held : u32) : u32 -> match clause with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let patterns := first_child b clause;
+      let body     := next_sibling b patterns;
+      let mark     := binding_count e;
+      let _        := match_subject b e patterns subject held;
+      let _        := match node_kind b body with
+        | 16 -> unsupported e missing_type_form (node_start b body)
+        | 15 -> unsupported e missing_type_form (node_start b body)
+        | _  -> check_claim b e body;
+      let _ := pop_bindings b e mark;
+      check_case b e (next_sibling b clause) subject held
     )
 
 let check_claim :=
@@ -137,11 +171,13 @@ let check_claim :=
 
 // The predicate names a number, or each component of a product.
 let names_value :=
-  | (b : bytes) (pattern carrier : u32) (e : bytes) : bool -> (
+  | (b e : bytes) (pattern carrier : u32) (made : bool) : bool -> (
     let inner := unwrapped b pattern;
-    match type_kind e carrier = type_product with
-      | false -> node_kind b (written_name b pattern) = tree_name
-      | true  -> match node_kind b inner = tree_tuple with
+    match type_kind e carrier with
+      | _ when made -> true
+      | _ when opposite (type_kind e carrier = type_product) ->
+        node_kind b (written_name b pattern) = tree_name
+      | _ -> match node_kind b inner = tree_tuple with
         | true  -> names_components b (first_child b inner)
         | false -> false
   )

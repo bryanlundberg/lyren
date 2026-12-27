@@ -77,7 +77,9 @@ call. Then each argument of that type needs its proof.
 Two uses of one declaration are one type. Two declarations are two types, and a value
 goes from one to the other with a proof.
 
-The predicate is one clause with one input. Its body holds numbers, states, constants, the
+The predicate has one input and one clause or several. The clauses take the value apart as
+those of a function do: they run in order, they have to cover the carrier, and none of
+them has a guard. The body of each holds numbers, states, constants, the
 operators on numbers, comparisons, `∧`, `∨`, `¬` and a division by a known number other
 than zero. A body like this ends, has no effects and can be read by the prover. An
 arithmetic operation in it wraps as anywhere else.
@@ -114,12 +116,12 @@ relation, itself a refinement, as its carrier.
 
 ## Not yet
 
-- A refinement of anything but an integer type, a sum without payloads or a product of them
-  without labels, such as a record or a product in a product. The book also refines `type u` and `a -> b`,
-  whose predicates are propositions.
+- A refinement of anything but an integer type, a [sum](transitions.md#states-with-a-payload)
+  or a product of them without labels, such as a record or a product in a product. The
+  book also refines `type u` and `a -> b`, whose predicates are propositions.
 - What a loan of a product says about its parts, as in a match on a `ref ledger`.
 - `refine` inside another type. Give it a declaration.
-- Predicates that are named, call functions or have several clauses.
+- Predicates that are named, call functions or have guards.
 - An open numeral that meets the type after it was read, as in `let x := some 3` before
   `x` goes to an `option positive`. Write the type at the `let`.
 - A generic function that gets such a function after a plain number, for the same reason,

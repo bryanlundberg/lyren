@@ -6,8 +6,8 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// Nonzero once a value of the unit needs the proof of a refinement of states. In any
-// other unit the prover reads no sum.
+// Nonzero if a refinement of the unit has states. In any other unit the prover reads no
+// sum.
 let tags_told := 83584
 
 // How many states a type has, or zero for any other type.
@@ -29,10 +29,60 @@ let count_states :=
         | 0 -> before + 1
         | _ -> count_states e index (constructor + 1) (before + 1)
 
+// How many constructors a sum has of which one or more have a payload, each an integer or
+// a product of integers without labels, or zero for any other type. See cases.lyr.
+let case_count :=
+  | (e : bytes) (ty : u32) : u32 -> (
+    let index := type_second e ty;
+    match true with
+      | _ when opposite (type_kind e ty = type_sum) -> 0
+      | _ when 0 < type_first e ty -> 0
+      | _ when opposite (sum_shape e index = sum_inline) -> 0
+      | _ when 0 < state_count e ty -> 0
+      | _                           -> count_cases e index (first_constructor e index) 0
+  )
+
+let count_cases :=
+  | (e : bytes) (index constructor before : u32) : u32 ->
+    match reads_payload e constructor with
+      | false -> 0
+      | true  -> match later_constructor e index constructor with
+        | 0 -> before + 1
+        | _ -> count_cases e index (constructor + 1) (before + 1)
+
+let reads_payload :=
+  | (e : bytes) (constructor : u32) : bool -> (
+    let payload := payload_of_case e constructor;
+    match payload with
+      | 0 -> true
+      | _ when type_kind e payload = type_product -> all_integers e payload
+      | _                                         -> integer_type e payload
+  )
+
+let all_integers :=
+  | (e : bytes) (component : u32) : bool -> match component with
+    | 0 -> true
+    | _ when 0 < type_effects e component -> false
+    | _ -> match integer_type e (resolve e (type_first e component)) with
+      | true  -> all_integers e (type_second e component)
+      | false -> false
+
+// The type of the payload of a constructor, or zero.
+let payload_of_case :=
+  | (e : bytes) (constructor : u32) : u32 -> (
+    let ty := declaration_type e constructor;
+    match type_kind e ty = type_arrow with
+      | false -> 0
+      | true  -> resolve e (type_first e ty)
+  )
+
+let is_state :=
+  | (e : bytes) (ty : u32) : bool -> 0 < state_count e ty + case_count e ty
+
 let holds_states :=
   | (e : bytes) (component : u32) : bool -> match component with
     | 0 -> false
-    | _ when 0 < state_count e (resolve e (type_first e component)) -> true
+    | _ when is_state e (resolve e (type_first e component)) -> true
     | _ -> holds_states e (type_second e component)
 
 // Whether a refinement selects states.
@@ -41,4 +91,4 @@ let refines_states :=
     | false -> false
     | true  -> match type_kind e (carrier_of e ty) = type_product with
       | true  -> holds_states e (carrier_of e ty)
-      | false -> 0 < state_count e (carrier_of e ty)
+      | false -> is_state e (carrier_of e ty)
