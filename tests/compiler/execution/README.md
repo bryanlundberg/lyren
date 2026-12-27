@@ -240,11 +240,11 @@ Each case changes one thing next to a row or another case.
 | [letter_held](cases/letter_held.lyr) | letter_clause | They lend it too when their maker holds the function and the loan in captures, lends a temporary, or gives the function some arguments: `value 34`. Before: `invalid 1`. |
 | [shown_part](cases/shown_part.lyr) | letter_held | A pattern that looks through a loan names the box in a list and takes nothing, so `main` drops both boxes. |
 | [letter_made](cases/letter_made.lyr) | letter_clause | A constructor takes what it is given, and neither what one makes nor an owner is a loan, so the clause values own their handles: `value 3`. |
-| [letter_untold](cases/letter_untold.lyr) | letter_clause | The walk cannot tell how `compose more probe` takes the handle: `unsupported 5`. |
-| [letter_call](cases/letter_call.lyr) | letter_untold | Nor how `left` does beside what a call gives: `unsupported 5`. |
-| [letter_empty](cases/letter_empty.lyr) | letter_untold | Nor how `right` does beside a `none` in a capture, which may be lent or owned: `unsupported 5`. |
-| [letter_shadow](cases/letter_shadow.lyr) | lend_shadow | Nor how `f` does, since an input of the clause value hides the `f` of `own`: `unsupported 5`. |
-| [letter_local](cases/letter_local.lyr) | letter_shadow | Nor when a local of its body does. |
+| [letter_untold](cases/letter_untold.lyr) | letter_clause | The arguments do not show how `compose more probe` takes the handle, but the checker marks it as lent: `value 6`. Before: `unsupported 5`. |
+| [letter_call](cases/letter_call.lyr) | letter_untold | So it does for `left` beside what a call gives: `value 10`. Before: `unsupported 5`. |
+| [letter_empty](cases/letter_empty.lyr) | letter_untold | And for `right` beside a `none` in a capture, which may be lent or owned: `value 10`. Before: `unsupported 5`. |
+| [letter_shadow](cases/letter_shadow.lyr) | lend_shadow | And for `f`, though an input of the clause value hides the `f` of `own`: `value 10`. Before: `unsupported 5`. |
+| [letter_local](cases/letter_local.lyr) | letter_shadow | A local of the body hides `f` and takes the handle. There is no loan to mark, and the walk cannot tell: `unsupported 5`. |
 | [letter_frames](cases/letter_frames.lyr) | lend_frames | The walk to such a letter fits in the frames at the depth limit, and the call then ends with `limit 7`. |
 | [letter_types](cases/letter_types.lyr) | call_budget | Calls that search long function types for a letter end with `limit 6` while native fuel is left. |
 | [letter_inputs](cases/letter_inputs.lyr) | call_budget | So do calls that search the arguments of 24 inputs for one. |
@@ -252,7 +252,7 @@ Each case changes one thing next to a row or another case.
 | [letter_written](cases/letter_written.lyr) | letter_named | No argument shows the loan that a call writes in braces as `{item := ref handle}`: `unsupported 2`. |
 | [letter_identity](cases/letter_identity.lyr) | letter_written | Nor that a function in braces gives its own input, which may be a loan: `unsupported 2`. |
 | [letter_inside](cases/letter_inside.lyr) | letter_untold | The walk cannot tell how a call takes the handle that writes in braces a function to a loan: `unsupported 5`. |
-| [letter_given](cases/letter_given.lyr) | letter_inside | Nor how `apply` does when such a call is its first argument: `unsupported 5`. |
+| [letter_given](cases/letter_given.lyr) | letter_inside | When such a call is the first argument of `apply`, the checker marks the handle as lent: `value 5`. Before: `unsupported 5`. |
 | [set_order](cases/set_order.lyr) | argument_order | An overload set's argument runs first, then its value, a seconds handle, selects the seconds candidate, which runs and gives 2. |
 | [set_failure](cases/set_failure.lyr) | argument_failure | A failing argument of a set ends the call before any candidate is selected. |
 | [set_widths](cases/set_widths.lyr) | set_order | `u8 7` carries its width, so of a u8 and a u32 candidate only the u8 one takes it, as the checker chose by the type: 1. |

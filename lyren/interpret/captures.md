@@ -51,7 +51,8 @@ walk reads the arguments before that one as they are written, as `size` in
 declared function, alone or with some of its arguments, or a constructor.
 Any other argument that may show the loan, as `view r` in
 `(| () -> left (view r) h)`, a loan that the call writes in braces and a
-name that a pattern of the body binds leave the use untold. The walk goes past
+name that a pattern of the body binds leave the use untold. A name that the checker
+[marks as lent](ownership.md) needs none of that. The walk goes past
 a local of the body, as `n` in `(| () -> (let n := size h; n + 1))`,
 unless its name is a declaration's or `cell`. A local with the owner's name hides it from
 the next statement of its scope on. It goes past any

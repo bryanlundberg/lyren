@@ -83,7 +83,8 @@ join these files in this order.
     [array_copies.lyr](array_copies.lyr) copies them,
     [stored_arrays.lyr](stored_arrays.lyr) keeps `stack.array` in a sparse
     16-way trie, unless they are the loans of [array_loans.lyr](array_loans.lyr).
-    [lent_names.lyr](lent_names.lyr) lends a local to a letter or into an option.
+    [lent_names.lyr](lent_names.lyr) lends a local to a letter or into an option, a
+    result or a sum without a name.
 23. [slices.lyr](slices.lyr) makes the slices `xs[a..b]` and runs `slice.get`.
 24. [locals.lyr](locals.lyr) runs sequences, binds their locals and drops
     them when they end. An application runs there too, since the input
@@ -570,8 +571,8 @@ Captures of an owner's resource or future that the walk cannot place,
 partial applications of a callee that owns its captures, captures of a
 view of a future, suspension itself, loans kept inside other values apart from
 [array loans, shared loans of owners and exclusive scalar loans](ownership.md)
-in options, a type letter whose loan only a signature, a function's result or a part of
-an argument shows, whose place then moves, the exclusivity of a `mut` loan
+in options and shared loans of owners in results and sums without a name, the
+exclusivity of a `mut` loan
 taken as a value or by a type letter, patterns of products
 with labels that no record declares, moving a field that does not copy out by value,
 leading-dot projections that lack a written function type, what the

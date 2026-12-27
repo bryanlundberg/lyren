@@ -25,6 +25,11 @@ frame ends, in reverse order of acquisition, and a view never does.
   next 32 inputs. A name that braces bind works as a letter does. A call that
   writes a loan in braces, as `{a := ref t}`, or a function that may give one,
   as `{f := (| t -> t)}`, is unsupported 2, since no argument shows it.
+- Where no argument shows the loan, the checker does. In `some h` for an
+  `option (ref handle)`, or `same h` for `same : t -> t` and a result `ref handle`,
+  the answers to request `E` name the `h` that stays with its owner, and that use
+  gives a loan. See
+  [RUN.UNIT.318–327](../.x/tests/evaluation/units/lent_owners.lyr).
 - A view lends what its owner holds only while that lives. Using a view
   whose resource was dropped, as when a clause value or a partial
   application keeps the view longer than the owner, ends the run as
@@ -74,7 +79,8 @@ frame ends, in reverse order of acquisition, and a view never does.
   record, which drops the other fields when it ends. A write fills the field again and
   drops nothing then. In a unit that names `ptr.from_mut` such a write is unsupported 1.
   An option can keep a shared loan of an owner, an exclusive loan of a number
-  or a truth value, or an array loan (below). A loan of a resource kept in a
+  or a truth value, or an array loan (below). `ok`, `err`, `inl` and `inr` can keep a
+  shared loan of an owner. A loan of a resource kept in a
   field, a cell, a representation or `main`'s value is still unsupported 3.
 - A clause value runs in a frame of its own, like a declared function,
   and its drops count for the declaration that calls it.

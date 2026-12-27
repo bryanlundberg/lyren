@@ -1,6 +1,7 @@
-// A local that let x := mut e; made and that a call lends exclusively, where the use does
-// not show it: the input has the type of a letter, as in id x, or the loan goes into
-// another value, as in some x. The checker names such uses, see lend_to_letter there.
+// A local that a call lends where the use does not show it: the input has the type of a
+// letter, as in id x, or the loan goes into another value, as in some x. The checker names
+// such uses. An exclusive loan is one of a local that let x := mut e; made, see
+// lend_to_letter there, and an owner may be lent for reading, see lend_shared.
 
 // Whether an owned local is lent to a letter or into another value, which the checker
 // tells. A name that holds a loan already passes that on as any use of it does. A clause
@@ -16,6 +17,56 @@ let lends_name :=
           | 0 -> 0 < lookup_capture b v place (load_word v 64)
           | _ -> run_binding_state v (found - 1) = held_owner
       )
+
+// Whether the checker marked the use of a name as a loan. Every name asks this, so it is
+// one comparison.
+let marks_loan :=
+  | (v : bytes) (name : u32) : bool -> 0 < load_word v (scalar_row name)
+
+let evaluate_marked :=
+  | (b v : bytes) (name how : u32) : u32 -> match true with
+    | _ when demands_loan v name      -> name_demanded b v name how
+    | _ when lends_owner b v name how -> lend_owner b v name
+    | _ -> taken_apart b v name how (evaluate_name b v name how)
+
+// The mark of a name whose owner a letter lends for reading, as a in some a where the
+// type asks for an option (ref t), see lend_shared in lyren/elaborate. An exclusive loan
+// has the mark that demands_loan reads.
+let lent_shared := 3
+
+let lends_shared :=
+  | (v : bytes) (name : u32) : bool -> load_word v (scalar_row name) = lent_shared
+
+// Whether a use of a name would move an owner that it only lends. A view gives a loan
+// anyway, and what owns nothing is as good as a loan of it.
+let lends_owner :=
+  | (b v : bytes) (name how : u32) : bool -> match true with
+    | _ when opposite (how = take_consume)  -> false
+    | _ when opposite (lends_shared v name) -> false
+    | _ -> (
+      let found := local_use b v name;
+      match found with
+        | 0 -> owns_captured v (lookup_capture b v name (load_word v 64))
+        | _ -> match run_binding_state v (found - 1) = held_owner with
+          | true  -> leaves_place v (found - 1) (run_binding_value v (found - 1))
+          | false -> false
+    )
+
+let owns_captured :=
+  | (v : bytes) (capture : u32) : bool -> match capture with
+    | 0 -> false
+    | _ -> value_kind v capture = value_owned
+
+// The owner stays in its place, and the value around the loan drops nothing of it.
+let lend_owner :=
+  | (b v : bytes) (name : u32) : u32 -> (
+    let at    := node_start b name;
+    let value := evaluate_name b v name take_loan;
+    match true with
+      | _ when run_halted v        -> 0
+      | _ when whole_array v value -> lent_array v value at
+      | _                          -> plain_value v value_loan value at
+  )
 
 // The loan of such a local, which holds this value. If the unit writes no whole place,
 // nobody can tell it from the value.

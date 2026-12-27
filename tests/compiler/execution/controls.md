@@ -174,6 +174,9 @@ Each of these changes made the replay fail when its cases were added.
 - Not asking whether a pattern of the body binds the function's name. Cases
   letter_shadow and letter_local then complete, and in letter_local own's
   frame drops the handle that `close` takes.
+- Before the checker marked a name that a letter lends for reading, cases
+  letter_untold, letter_call, letter_empty, letter_shadow and letter_given stopped
+  as `unsupported 5`.
 - Taking the handle where the walk cannot tell. Cases letter_untold,
   letter_call and letter_empty then complete with it dropped in the wrong
   frame, or end `invalid 1`.
