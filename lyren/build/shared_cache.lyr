@@ -1,0 +1,130 @@
+// A second lookup after a local miss. Only a fresh compilation can fill
+// an empty slot. A local hit after a body comparison has a different key.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let cache_slot := (
+  | disk_slot u32
+  | http_slot u32
+)
+
+let shared_result := (
+  | unshared
+  | fetched   u32
+  | fill_slot (cache_slot, u32)
+)
+
+// B and T are the two B0 modes. A mixed unit includes the joined sources
+// and the identities of the filters that translate them to S0.
+let shared_lookup : u32 -> u32 -> [u32] -> shared_result :=
+  | mode target input -> match mode with
+    | 66 -> lookup_b0 target input
+    | 84 -> lookup_b0 target input
+    | _  -> unshared
+
+let lookup_b0 : u32 -> [u32] -> shared_result :=
+  | target input -> (
+    let (_, access) := cache_options 0;
+    match access with
+      | local_only -> unshared
+      | use_shared (store, can_write) -> (
+        let schema := literal "lyren-b0-v1\x00";
+        let fields := with_fields schema [target, ..input];
+        match record_byte store 0 with
+          | 47 -> read_shared store can_write (shared_digest fields)
+          | _  -> read_http (cache_origin store) can_write fields
+      )
+  )
+
+// The helper uses the bootstrap SHA-256 provider. Only lowercase hexadecimal
+// can become a filename. The short polynomial stamp of .work stays local.
+let shared_digest : u32 -> u32 :=
+  | data -> (
+    let row := call_tools 52 0 0 data;
+    match length row with
+      | 64 -> row
+      | _  -> 0
+  )
+
+let image_limit := 16777216
+
+let read_shared : u32 -> bool -> u32 -> shared_result :=
+  | store can_write action -> match action with
+    | 0 -> unshared
+    | _ -> (
+      let path  := cat store (literal "/") action;
+      let data  := read_slot (buffer path) (image_limit + 64);
+      let image := verified_image action data;
+      match image with
+        | 0 when can_write -> fill_slot (disk_slot path, action)
+        | 0                -> unshared
+        | _                -> fetched image
+    )
+
+// A single file holds SHA-256(action || image) in hex followed by the B0
+// bytes. Binding the action detects an intact entry in the wrong slot.
+let verified_image : u32 -> u32 -> u32 :=
+  | action data -> match length data with
+    | _ when 64 < length data -> (
+      let image := slice data 64 (length data);
+      let stamp := shared_digest (append action image);
+      match same stamp (slice data 0 64) with
+        | true  -> image
+        | false -> 0
+    )
+    | _                       -> 0
+
+// Mixed units read their files again to lower full modules. Skip publication
+// if the snapshot that named the slot changed. Plain units compile that
+// snapshot directly.
+let share_built :
+  shared_result -> u32 -> planning -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | result image planned b selector mixed data -> match result with
+    | unshared  -> 0
+    | fetched _ -> 0
+    | fill_slot (slot, action) -> (
+      let stable := match mixed with
+        | false -> true
+        | true  -> (
+          let first := line_end b 0 + 1;
+          let (now, _, _) := sources b first planned selector for_cache_key;
+          same data now
+        );
+      match stable with
+        | true  -> share_product slot action image
+        | false -> 0
+    )
+
+let share_product : cache_slot -> u32 -> u32 -> u32 :=
+  | slot action image -> match length image with
+    | 0 -> 0
+    | _ when image_limit < length image -> 0
+    | _ -> match slot with
+      | http_slot origin -> call_tools 54 origin action image
+      | disk_slot path   -> (
+        let stamp := shared_digest (append action image);
+        match stamp with
+          | 0 -> 0
+          | _ -> install_shared path (append stamp image)
+      )
+
+// A reader opens just one generation. Create a private sibling exclusively
+// and rename only after write and close succeed. Losing a race is harmless.
+let install_shared : u32 -> u32 -> u32 :=
+  | path data -> (
+    let (_, ns) := host_monotonic 0;
+    let beside := cat path (literal ".tmp.") (digits ns);
+    let fd     := host_open (193, 384, buffer beside);
+    match fd with
+      | _ when 2147483647 < fd -> 0
+      | _ -> (
+        let written := write_chunks fd (data + 4) (length_only data);
+        let closed  := host_close fd;
+        match written with
+          | 0 when closed = 0 -> match replace_file beside path with
+            | 0 -> 0
+            | _ -> remove_file beside
+          | _                 -> remove_file beside
+      )
+  )

@@ -275,6 +275,11 @@ space and the total line of `wc`. A build with products of an earlier name evict
 was not used for the longest time, a warm build evicts nothing, and the build after
 an eviction leaves the files of a cold one. A running task keeps all of them.
 Through a link to the `.work` of another workspace nothing goes.
+The same suite uses a [shared directory](../shared_cache.md) between separate
+copies of the package and mixed fixtures. It compares the restored bytes, runs
+the resulting program and checks edits, a revert, a failed build and corruption.
+It also checks HTTP origin parsing offline. For real transfers use the
+[opt-in loopback replay](#replay-an-http-cache-on-macos).
 
 ### Check a large eviction reply
 
@@ -493,3 +498,66 @@ The [check job](../../../.github/workflows/check.yml) builds the fixture
 executable before running the packaged CLI. Each invocation gets a fresh
 directory. The trace records execution separately from reading a tool identity
 for a cache key, so a warm build can assert which work it skipped.
+
+## Replay an HTTP cache on macOS
+
+Run `./x boot` first. The [fixture](cache_httpd.conf) uses the system
+Apache server with a private document root. Run this Bash block from the
+repository root only on a trusted single-user test host with port 18764
+free. Local processes can write to the store during the test. It serves
+only the [B0 cache paths](../shared_cache.md#http-store).
+
+```bash
+(
+  set -eu
+  lyr=$(cat .work/boot-path)
+  url=http://127.0.0.1:18764
+  d=$(mktemp -d "$PWD/.work/http.XXXXXXXX")
+  store=$d/objects/lyren-b0-v1
+  mkdir -p "$store/ac" "$store/cas"
+  for client in producer consumer damaged duplicate denied; do
+    cp -R lyren/build/tests/packages "$d/$client"
+  done
+  /usr/sbin/httpd -X -d "$d" -f "$PWD/lyren/build/tests/cache_httpd.conf" &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || true' EXIT
+  for i in {1..100}; do
+    kill -0 "$pid"
+    [ ! -s "$d/httpd.pid" ] || break
+    sleep 0.05
+  done
+  test "$(cat "$d/httpd.pid")" = "$pid"
+  cd "$d"
+  image=.work/dev/app/run.b0
+  (cd producer && "$lyr" --write-shared-cache "$url" build //app:run)
+  (cd consumer && "$lyr" --shared-cache "$url" build //app:run 2>../hit)
+  grep Restored hit
+  cmp "producer/$image" "consumer/$image"
+  (cd consumer && "$lyr" --shared-cache "$url" build //app:run 2>../warm)
+  grep Reused warm
+  test "$(awk '{print $1 $3}' requests.log | paste -sd, -)" = \
+    GET404,PUT201,PUT201,GET200,GET200
+
+  printf '\n// another action\n' >>duplicate/app/main.lyr
+  (cd duplicate && "$lyr" --write-shared-cache "$url" build //app:run)
+  test "$(ls "$store/ac" | wc -l)" -eq 2
+  blob=$(shasum -a 256 "producer/$image" | awk '{print $1}')
+  test "$(ls "$store/cas")" = "$blob"
+  printf damaged >"$store/cas/$blob"
+  (cd damaged && "$lyr" --shared-cache "$url" build //app:run 2>../miss)
+  grep Built miss
+  cmp "producer/$image" "damaged/$image"
+  test "$(cat "$store/cas/$blob")" = damaged
+
+  mv "$store/cas" "$store/away"
+  printf '\n// no blob directory\n' >>denied/app/main.lyr
+  (cd denied && "$lyr" --write-shared-cache "$url" build //app:run)
+  tail -1 requests.log | grep '^PUT /lyren-b0-v1/cas/.* 409 '
+  test "$(ls "$store/ac" | wc -l)" -eq 2
+)
+```
+
+The first GET misses even when the 404 page exceeds 128 bytes. The second
+client restores identical bytes. Its warm build sends no request. Two
+different actions share one blob. The reader leaves damage in place and
+a failed blob PUT leaves no new index row.

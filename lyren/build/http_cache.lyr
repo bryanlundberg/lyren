@@ -1,0 +1,61 @@
+// The caller supplies an origin, never credentials or a URL template. Only
+// the loopback fixture may use plain HTTP. Check this before any lookup.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let valid_cache : u32 -> bool :=
+  | store -> match record_byte store 0 with
+    | 47 -> true
+    | _ when 280 < length store -> false
+    | _ -> (
+      let origin := cache_origin store;
+      match origin with
+        | _ when starts origin "http://127.0.0.1:" ->
+          cache_port (buffer origin) 17 0
+        | _ when starts origin "https://" -> cache_host (buffer origin) 8 0
+        | _                               -> false
+    )
+
+let cache_origin : u32 -> u32 :=
+  | store -> (
+    let last := length store - 1;
+    match record_byte store last with
+      | 47 -> slice store 0 last
+      | _  -> store
+  )
+
+// Number of bytes in the current host label, or zero after a dot.
+let cache_host : bytes -> u32 -> u32 -> bool :=
+  | b i n -> match get (b, i) with
+    | _ when 63 < n               -> false
+    | _ when get (b, i) - 48 < 10 -> cache_host b (i + 1) (n + 1)
+    | _ when get (b, i) - 65 < 26 -> cache_host b (i + 1) (n + 1)
+    | _ when get (b, i) - 97 < 26 -> cache_host b (i + 1) (n + 1)
+    | _ when n = 0                -> false
+    | 45 -> cache_host b (i + 1) (n + 1)
+    | _ when get (b, i - 1) = 45 -> false
+    | 46 -> cache_host b (i + 1) 0
+    | 58 -> cache_port b (i + 1) 0
+    | 0  -> true
+    | _  -> false
+
+let cache_port : bytes -> u32 -> u32 -> bool :=
+  | b i n -> match get (b, i) with
+    | _ when 65535 < n -> false
+    | 0                -> 0 < n
+    | _ when get (b, i) - 48 < 10 -> cache_port b (i + 1) (10 * n + get (b, i) - 48)
+    | _                           -> false
+
+// One helper invocation handles both hashes and both GETs. It returns
+// the action alone on a miss, followed by the verified B0 on a hit.
+// An empty reply disables publication, even for a writer.
+let read_http : u32 -> bool -> u32 -> shared_result :=
+  | origin can_write fields -> (
+    let data := call_tools 53 origin 0 fields;
+    let n    := length data;
+    match n with
+      | 64 when can_write           -> fill_slot (http_slot origin, data)
+      | _ when n - 65 < image_limit -> fetched (slice data 64 n)
+      | _                           -> unshared
+  )

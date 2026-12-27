@@ -278,6 +278,11 @@ While a build replaces a product, the key is empty and locked. So an interrupted
 build leaves nothing that counts, and two builds of one target cannot mix a
 product with the key of the other.
 
+For S0 programs and suites targeting B0, a caller can also opt into a
+[trusted shared directory or HTTP store](shared_cache.md).
+Use `--shared-cache DIR|URL` to read or `--write-shared-cache DIR|URL` to
+read and publish new builds. The local key and the sources in it stay here.
+
 After an S0 library edit a [linked program or suite](body_keys.lyr) can
 still reuse its product. Its own source, the plan, all tool identities and
 any full-dialect inputs must match exactly. The driver links the old and new

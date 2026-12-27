@@ -271,8 +271,7 @@ let program_place : u32 -> run_place :=
     | _ when is (arg (first_word 0)) "--linked" -> in_file
     | _                                         -> in_memory
 
-// The SIZE of lyr --cache SIZE, or 0. This pair is the last one before the
-// command.
+// The SIZE of lyr --cache SIZE, or 0. The shared cache flag may follow it.
 let cache_size : u32 -> u32 :=
   | _ -> (
     let at := cache_word 0;
@@ -286,6 +285,28 @@ let cache_word : u32 -> u32 :=
     | in_memory -> first_word 0
     | in_file   -> first_word 0 + 1
 
+// Only the caller can authorize a shared store. A workspace cannot
+// enable it or give its builds permission to write there.
+let sharing := (
+  | local_only
+  | use_shared (u32, bool)
+)
+
+let cache_options : u32 -> (u32, sharing) :=
+  | _ -> (
+    let at   := cache_word 0;
+    let next := match is (arg at) "--cache" with
+      | true  -> at + 2
+      | false -> at;
+    let flag := arg next;
+    match flag with
+      | _ when is flag "--shared-cache" ->
+        (next + 2, use_shared (arg (next + 1), false))
+      | _ when is flag "--write-shared-cache" ->
+        (next + 2, use_shared (arg (next + 1), true))
+      | _                                     -> (next, local_only)
+  )
+
 // Argument i of a command. The command itself is number 1, although the words
 // above can stand before it. Its place never changes, so look for it once.
 let option : u32 -> u32 :=
@@ -293,11 +314,12 @@ let option : u32 -> u32 :=
     let kept := load_word (scratch 0) command_cell;
     match kept with
       | 0 -> (
-        let at    := cache_word 0;
-        let place := match at with
-          | _ when is (arg at) "--cache" -> at + 2
-          | _                            -> at;
+        let (place, access) := cache_options 0;
         let _ := store_word (scratch 0) command_cell place;
+        let _ := match access with
+          | local_only -> 0
+          | use_shared (store, _) -> ensure (valid_cache store)
+                   "Expected an absolute directory, HTTPS origin or loopback HTTP URL.";
         arg (place + i - 1)
       )
       | _ -> arg (kept + i - 1)
@@ -326,6 +348,7 @@ let product_state := (
   | made
   | made_through_coda
   | reused
+  | restored
 )
 
 let report_build : u32 -> u32 -> product_state -> u32 :=
@@ -336,19 +359,22 @@ let report_build : u32 -> u32 -> product_state -> u32 :=
         let _ := match state with
           | made              -> note "   Built  "
           | made_through_coda -> note "   Built  "
+          | restored          -> note "Restored  "
           | reused            -> note "  Reused  ";
         let _ := log path;
         let _ := log (append (literal "  ") count);
         match state with
-          | made              -> note " bytes\n"
           | made_through_coda -> note " bytes through Coda\n"
+          | made              -> note " bytes\n"
           | reused            -> note " bytes\n"
+          | restored          -> note " bytes\n"
       )
       | agent  -> (
         let _ := match state with
           | made -> note "{\"build\":\"miss\",\"bytes\":"
           | made_through_coda -> note "{\"build\":\"miss\",\"through\":\"coda\",\"bytes\":"
-          | reused -> note "{\"build\":\"hit\",\"bytes\":";
+          | restored -> note "{\"build\":\"hit\",\"through\":\"shared\",\"bytes\":"
+          | reused   -> note "{\"build\":\"hit\",\"bytes\":";
         let _ := log count;
         note "}\n"
       )

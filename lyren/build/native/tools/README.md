@@ -71,7 +71,7 @@ generator with empty input and save its 771-byte stdout as mode 0700.
 
 For `lyr-tools`, use `tool_source` to combine the common prefix,
 `lyren/std/text/utf8.lyr`, the generated checker binding, `argv.lyr`, `policy.lyr`,
-`query.lyr`, `output.lyr`, `command.lyr`, `checker.lyr`, `store.lyr`,
+`query.lyr`, `output.lyr`, `command.lyr`, `checker.lyr`, `http.lyr`, `store.lyr`,
 `module.lyr`, the driver's `native/paths.lyr`, `select.lyr`, `project.lyr` and
 `main.lyr` in order.
 
@@ -120,6 +120,17 @@ the CLI diagnostic renderer for human or JSON output.
 | 49 | Run `lyr new` or `lyr init` with inherited streams. |
 | 50 | Resolve the root's tool pins, or list the store. |
 | 51 | List, lock or verify the package inputs for `lyr pkg` and `--frozen`. |
+| 52 | Hash binary stdin for a [shared B0 entry](../../shared_cache.md) with the bootstrap SHA-256 provider. Return 64 hex digits or no bytes on provider failure. |
+| 53 | Given an origin, hash framed stdin locally. Return the action digest followed by the verified B0, the digest alone on a miss, or nothing if unavailable. |
+| 54 | Given an origin and action digest, upload the B0 on stdin, then its index row. Return no bytes. |
+
+Operations 53 and 54 are [opt-in HTTP requests](../../shared_cache.md#http-store).
+The [adapter](http.lyr) uses the host's `/usr/bin/curl` as a bootstrap
+dependency, with an empty environment and no config file. The package
+does not ship curl or its TLS libraries. The host operator maintains them.
+Keep the adapter behind this boundary until the driver has a native HTTPS
+client with equivalent limits. The helper only gives the image, its digest
+and the action digest to the remote store.
 
 For operation 26 a leading equals byte distinguishes an empty value from
 an absent variable. Only ENOENT yields the missing kind for operation 27.

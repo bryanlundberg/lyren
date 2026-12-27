@@ -1,0 +1,128 @@
+// The HTTP store has two fixed namespaces. Metadata repeats the action so
+// an intact row from another slot misses. Only a lowercase digest from it
+// can enter the second URL. The server and all writers must be trusted.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+
+let http_reply := (
+  | offline
+  | absent
+  | received u32
+)
+
+// Operation 53. Only the local hash provider reads the framed sources.
+// Give the HTTP client a separate, empty input. Reuse it to hash the B0.
+let fetch_http : u32 -> u32 :=
+  | origin -> (
+    let action := cache_digest 0;
+    match action with
+      | 0 -> 0
+      | _ -> (
+        let fd     := io_result (host_memfd "blob\x00");
+        let answer := request_http (action_url origin action) fd index_get;
+        match answer with
+          | offline -> 0
+          | absent  -> out action
+          | received row -> match length row with
+            | 128 when same action (slice row 0 64) ->
+              fetch_blob origin action (slice row 64 128) fd
+            | _                                     -> out action
+      )
+  )
+
+let fetch_blob : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | origin action blob fd -> match digest_digits (buffer blob) 0 with
+    | false -> out action
+    | true  -> match request_http (blob_url origin blob) fd image_get with
+      | offline -> 0
+      | absent  -> out action
+      | received image -> (
+        let _ := emit_data fd image;
+        let _ := position_fd fd 0;
+        let _ := out action;
+        match same blob (cache_digest fd) with
+          | true  -> out image
+          | false -> 0
+      )
+
+// Operation 54. Publish the index only after the store acknowledges
+// the blob. The caller only sends freshly compiled B0 bytes on stdin.
+let publish_http : u32 -> u32 -> u32 :=
+  | origin action -> (
+    let blob := cache_digest 0;
+    match blob with
+      | 0 -> 0
+      | _ -> (
+        let _ := position_fd 0 0;
+        match request_http (blob_url origin blob) 0 store_put with
+          | offline    -> 0
+          | absent     -> 0
+          | received _ -> (
+            let fd := io_result (host_memfd "index\x00");
+            let _  := emit_data fd (append action blob);
+            let _  := position_fd fd 0;
+            let _  := request_http (action_url origin action) fd store_put;
+            0
+          )
+      )
+  )
+
+let action_url : u32 -> u32 -> u32 :=
+  | origin action -> cat origin (literal "/lyren-b0-v1/ac/") action
+
+let blob_url : u32 -> u32 -> u32 :=
+  | origin blob -> cat origin (literal "/lyren-b0-v1/cas/") blob
+
+let http_operation := (
+  | index_get
+  | image_get
+  | store_put
+)
+
+// Use the host client with no config, environment, redirects or retries.
+// A failed transfer, including a timeout, must never publish a partial body.
+// With --fail a 404 can also trip the body limit on the error page.
+// Accept the status alone in either case. Other failures disable writes.
+let request_http : u32 -> u32 -> http_operation -> http_reply :=
+  | url fd op -> (
+    let client := literal "/usr/bin/curl\x00--disable\x00--silent\x00--globoff\x00";
+    let proto  := literal "--proto\x00=http,https\x00--fail\x00";
+    let times  := literal "--connect-timeout\x001\x00--max-time\x003\x00";
+    let report := literal "--write-out\x00%{http_code}\x00--max-filesize\x00";
+    let opts   := cat (cat client proto times) report (http_options op);
+    let argv   := cat opts (literal "--url\x00") url;
+    let (status, reply, _) := captured (buffer argv) fd;
+    match status with
+      | 0 -> match op with
+        | index_get -> downloaded reply 128
+        | image_get -> downloaded reply 16777216
+        | store_put -> uploaded reply
+      | _ when is reply "404" -> absent
+      | _                     -> offline
+  )
+
+let http_options : http_operation -> u32 :=
+  | index_get -> literal "128\x00"
+  | image_get -> literal "16777216\x00"
+  | store_put -> (
+    let put_body := literal "4096\x00--request\x00PUT\x00--data-binary\x00@-\x00";
+    let binary   := literal "--header\x00Content-Type: application/octet-stream\x00";
+    let discard  := literal "--header\x00Expect:\x00--output\x00/dev/null\x00";
+    cat put_body binary discard
+  )
+
+let downloaded : u32 -> u32 -> http_reply :=
+  | reply limit -> (
+    let n := length reply - 3;
+    match n with
+      | _ when limit < n -> offline
+      | _ when is (slice reply n (n + 3)) "200" -> received (slice reply 0 n)
+      | _                                       -> offline
+  )
+
+let uploaded : u32 -> http_reply :=
+  | reply -> match reply with
+    | _ when is reply "200" -> received 0
+    | _ when is reply "201" -> received 0
+    | _ when is reply "204" -> received 0
+    | _                     -> offline
