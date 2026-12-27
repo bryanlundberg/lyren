@@ -247,7 +247,7 @@ Conversions whose destination type is not implied by their operand (`from_u`, `f
 | `0x80..0x8F` | Flat F3 | `0x80 atomic_load`, `0x81 atomic_store`, `0x82 atomic_rmw` (`xchg/add/sub/and/or/xor`), `0x83 atomic_cas`, `0x84 fence`, `0x85 spawn`, `0x86 join`, `0x87 wait`, `0x88 wake` |
 | `0x90..0xAF` | Owned F2 & F3 | `0x90 slot`, `0x91 free`, `0x92 offset`, `0x93 address` (carries `address_observation` effect; never constant-folded), `0x94 load_at(ty,align)`, `0x95 store_at(ty,align)`, `0x96 copy_at`, `0x97 fill_at`, `0x98 copy_in`, `0x99 copy_out`, `0x9A split`, `0x9B merge`, `0xA0..0xA3 atomic_*_at`, `0xA4 share`, `0xA5 unshare`, `0xA6 volatile_load`, `0xA7 volatile_store` |
 | `0xB0..0xBF` | F4 | `0xB0 empty`, `0xB1 pack`, `0xB2 unpack` (ending), `0xB3 null`, `0xB4 some`, `0xB5 if_some` (ending) |
-| `0xF0 <subop>` | SIMD & CPU (F5) | `splat`, `lane`, `set_lane`, `shuffle`, `vadd`, `vsub`, `vmul`, `vdiv`, `vsqrt`, `vand`, `vor`, `vxor`, `vshl`, `vshr_u`, `vshr_s`, `veq`, `vlt_u`, `vlt_s`, `vfeq`, `vflt`, `vfle`, `vselect`, `vbits`, `load128`, `store128` (unaligned flat access per [vectors.md](vectors.md#2-instructions)), `feature` |
+| `0xF0 <subop>` | SIMD & CPU (F5) | `splat`, `lane`, `set_lane`, `shuffle`, `vadd`, `vsub`, `vmul`, `vdiv`, `vsqrt`, `vand`, `vor`, `vxor`, `vshl`, `vshr_u`, `vshr_s`, `veq`, `vlt_u`, `vlt_s`, `vfeq`, `vflt`, `vfle`, `vselect`, `vbits`, `load128`, `store128` (unaligned flat access per [vectors.md](vectors.md#2-instructions)), `feature`, `vfmin`, `vfmax` |
 | `0xF1..0xFE` | Future pages | Reserved (`D6`) |
 | `0xFF` | Sentinel | Always refused (`D6`) |
 

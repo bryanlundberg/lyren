@@ -90,8 +90,9 @@ takes no step in Wire v2.
 
 Three things have no Wire v2 here and answer `unsupported wire@0`: a module with
 [vectors](../elaborate/lanes.md) or with [features of the
-processor](#features-of-the-processor), which the writer of Coda refuses too, and
-[World mode](#world-mode), which writes a world in front of its module. Beyond
+processor](#features-of-the-processor), which only the [writer of
+Coda](../../coda/graph/wire.md) has so far, and [World mode](#world-mode), which writes a
+world in front of its module. Beyond
 [the limits of JSON](#supported-fragment), a module can have 4,095 functions, 512
 signatures, 16,384 constants and 65,536 places that name a constant, a type or a function.
 More answer `limit steps`. The text of JSON has no limit here, so a module that is too

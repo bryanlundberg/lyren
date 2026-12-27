@@ -132,11 +132,12 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    refused cleanly by `next_coda` with exit 1 and the expected verdict and
    source offset.
 6. [formats.lyr](formats.lyr) asks `next_coda` for each program above in Wire v2 too and
-   compares it with what `//coda/graph:convert` makes of the JSON, byte by byte. Where
-   `convert` refuses vectors, `next_coda` has to refuse them as well. The refusals have to
-   be the same in both formats, and World mode has to refuse Wire v2. A generated module
-   of 420 functions nearly fills the buffer for JSON. It also shows that there is memory
-   for the texts of `next_coda`, which come out of the same room as its tables.
+   compares it with what `//coda/graph:convert` makes of the JSON, byte by byte. A
+   program with vectors only `convert` can write, and `next_coda` has to refuse it. The
+   refusals have to be the same in both formats, and World mode has to refuse Wire v2. A
+   generated module of 420 functions nearly fills the buffer for JSON. It also shows
+   that there is memory for the texts of `next_coda`, which come out of the same room as
+   its tables.
 7. The `semantics_shift` negative control mutates `next_coda` to drop the
    dynamic shift count guard (`ir_end_switch` -> `ir_end_jump`) and verifies
    that `shift_left 1 32` stops trapping and returns `1` instead, confirming

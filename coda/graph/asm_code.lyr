@@ -10,6 +10,8 @@ let env.package.graph.cells
 
 let env.package.graph.code
 
+let env.package.graph.lanes
+
 let env.package.graph.names
 
 let env.package.graph.notation
@@ -21,6 +23,8 @@ let env.package.graph.wire_cells
 let env.package.graph.wire_places
 
 let env.package.graph.words
+
+let env.package.graph.asm_lanes
 
 let env.package.graph.asm_names
 
@@ -78,15 +82,18 @@ let {pub} operand : bytes -> u32 -> u32 :=
       )
   )
 
-// A literal that begins with a word, which was read already: the bits of a float.
+// A literal that begins with a word, which was read already: the bits of a float or a
+// vector.
 let literal_word : bytes -> u32 -> u32 :=
   | b at -> (
     let type := asm_words.must_find b notation.first_type 5 at;
-    let _    := match type with
-      | _ when type = words.vector -> asm_text.unsupported b "unsupported profile"
-      | _                          -> asm_text.must b (1 < type) asm_text.bad_word at;
-    let (_, low, high) := asm_numbers.bits b type;
-    wire_cells.constant b type low high
+    match type with
+      | _ when type = words.vector -> asm_lanes.literal b
+      | _ -> (
+        let _ := asm_text.must b (1 < type) asm_text.bad_word at;
+        let (_, low, high) := asm_numbers.bits b type;
+        wire_cells.constant b type low high
+      )
   )
 
 let waiting_operand : bytes -> u32 -> u32 :=
@@ -204,7 +211,9 @@ let starts_with_word : bytes -> u32 -> u32 :=
       let _  := asm_text.word     b;
       match asm_text.here b with
         | 35 -> literal_word b at |> infix b k
-        | _  -> named b k at
+        | _  -> match asm_words.find b (notation.first_type + words.vector) 1 with
+          | 0 -> literal_word b at |> infix b k
+          | _ -> named b k at
     )
 
 // A call gives as many results as the first one of the same function, or as that has if
@@ -393,11 +402,7 @@ let below : bytes -> u32 :=
 // An instruction by its word, which was read already and began at an offset.
 let named : bytes -> u32 -> u32 -> u32 :=
   | b k at -> (
-    let n := asm_words.find b 0 (2 * notation.ascii_words);
-    let _ := match n < asm_words.none with
-      | true  -> 0
-      | false -> foreign b at;
-    let op := n % notation.ascii_words;
+    let op := operation b at;
     match words.form_of op with
       | words.single    -> prefixed b k op op 0
       | words.on_floats -> on_floats b k op at
@@ -425,21 +430,67 @@ let named : bytes -> u32 -> u32 -> u32 :=
       | words.calling     -> asm_text.refuse b asm_text.bad_word at
       | words.referring   -> asm_text.refuse b asm_text.bad_word at
       | words.calling_ref -> asm_text.refuse b asm_text.bad_word at
-      | words.on_vectors  -> asm_text.refuse b asm_text.bad_word at
-      | words.testing     -> asm_text.refuse b asm_text.bad_word at
-      | words.formless    -> asm_text.refuse b asm_text.bad_word at
+      | words.on_vectors  -> on_vectors b k op
+      | words.testing  -> (
+        let _ := asm_lanes.question b;
+        1
+      )
+      | words.formless -> asm_text.refuse b asm_text.bad_word at
+  )
+
+// The operation of the word that was read last.
+let operation : bytes -> u32 -> u32 :=
+  | b at -> (
+    let n := asm_words.find b 0 (2 * notation.ascii_words);
+    match n < asm_words.none with
+      | true  -> n % notation.ascii_words
+      | false -> (
+        let k := asm_words.find b notation.first_lanes notation.lane_words;
+        let _ := match k < asm_words.none with
+          | true  -> 0
+          | false -> foreign b at;
+        notation.ascii_words + k
+      )
+  )
+
+// The number of a lane stands behind the vector that has it, and belongs to the cell of
+// the operation.
+let on_vectors : bytes -> u32 -> u32 -> u32 :=
+  | b k op -> (
+    let _     := put (b, places.vectors, 1);
+    let shape := match lanes.has_shape op with
+      | true  -> asm_lanes.shape b op
+      | false -> 0;
+    let place := cells.load4 b wire_places.waiting_end;
+    let _     := wire_cells.put_cell b (op + 256 * shape);
+    let _     := match op with
+      | _ when op = lanes.shuffle_word -> (
+        let _ := asm_lanes.chosen b;
+        asm_text.mark b 44
+      )
+      | _                              -> asm_text.spaces b;
+    let _ := match lanes.names_lane op with
+      | false -> listed b k (lanes.taken op) 0
+      | true  -> (
+        let _    := waiting_operand b k;
+        let lane := lanes.lane_count shape |> asm_lanes.lane b;
+        let _    := cells.store b place (op + 256 * shape + 2048 * lane);
+        match lanes.taken op with
+          | 1 -> 0
+          | _ -> (
+            let _ := asm_text.mark b 44;
+            waiting_operand b k
+          )
+      );
+    1
   )
 
 // Instructions that the format has and the graph does not.
-let of_memory  := "wait wake slot free off addr ld st cpy_at fill_at cpy_in cpy_out "
+let of_memory := "wait wake slot free off addr ld st cpy_at fill_at cpy_in cpy_out "
 
-let of_owners  := "split merge ald_at ast_at armw_at acas_at share unshare invoke "
+let of_owners := "split merge ald_at ast_at armw_at acas_at share unshare invoke "
 
-let of_trees   := "empty pack null some unpack if_some alloc "
-
-let of_vectors := "vld vst v128 ld128 st128 cpu splat lane set_lane shuffle vselect "
-
-let of_lanes := "vadd vsub vmul vdiv vsqrt vand vor vxor vshl vshr_u vshr_s veq vlt_u "
+let of_trees  := "empty pack null some unpack if_some alloc "
 
 let foreign : bytes -> u32 -> u32 :=
   | b at -> match is_foreign b with
@@ -451,9 +502,7 @@ let is_foreign : bytes -> bool :=
     asm_words.is_among b of_memory
       |> or (asm_words.is_among b of_owners)
       |> or (asm_words.is_among b of_trees)
-      |> or (asm_words.is_among b of_vectors)
-      |> or (asm_words.is_among b of_lanes)
-      |> or (asm_words.is_among b "vlt_s vfeq vflt vfle vbits ")
+      |> or (asm_words.is_among b "vld vst ")
 
 let or : bool -> bool -> bool :=
   | one other -> match one with

@@ -1,0 +1,110 @@
+// The instructions of Wire v2 behind the byte f0: the operations on vectors, their access
+// to the memory, and the question for a feature of the processor.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.places
+
+let env.package.graph.lanes
+
+let env.package.graph.wire
+
+let env.package.graph.wire_cells
+
+let env.package.graph.wire_flags
+
+let env.package.graph.wire_numbers
+
+let env.package.graph.wire_strings
+
+let env.package.graph.words
+
+let {pub} instruction : bytes -> u32 :=
+  | b -> (
+    let at := wire.position b;
+    let n  := wire.byte     b;
+    let _  := wire.must (n < wire_numbers.count) 6 at;
+    let _  := wire.needs b wire.has_vectors;
+    let _  := wire_flags.note b wire_flags.vectors;
+    let op := wire_numbers.operation n;
+    match op with
+      | _ when op = words.feature -> feature b
+      | _ -> (
+        let _ := put (b, places.vectors, 1);
+        match op - 98 < 2 with
+          | true  -> access b op
+          | false -> operation b op
+      )
+  )
+
+let feature : bytes -> u32 :=
+  | b -> (
+    let _ := put (b, places.needy, 1);
+    let _ := wire_cells.put_cell b words.feature;
+    let (_, k) := wire_strings.feature b;
+    let _ := wire_cells.put_cell b k;
+    let _ := wire_cells.put_cell b 0;
+    let _ := wire_cells.finish_instruction b;
+    wire_cells.define b 0
+  )
+
+let access : bytes -> u32 -> u32 :=
+  | b op -> (
+    let _ := wire_flags.note b wire_flags.memory;
+    let _ := wire_cells.put_cell b op;
+    let _ := words.taken op |> wire_cells.operands b;
+    let _ := wire_cells.finish_instruction b;
+    match words.given op with
+      | 0 -> 0
+      | _ -> words.given_type op |> wire_cells.define b
+  )
+
+// The shape and the lane stand in the upper byte of the cell, see code.lyr.
+let operation : bytes -> u32 -> u32 :=
+  | b op -> (
+    let shape := match lanes.has_shape op with
+      | true  -> its_shape b op
+      | false -> 0;
+    let lane := match lanes.names_lane op with
+      | true  -> lanes.lane_count shape |> below b
+      | false -> 0;
+    let _ := wire_cells.put_cell b (op + 256 * shape + 2048 * lane);
+    let _ := match op with
+      | _ when op = lanes.shuffle_word -> byte_pairs b 8
+      | _                              -> 0;
+    let _ := lanes.taken op |> wire_cells.operands b;
+    let _ := wire_cells.finish_instruction b;
+    lanes.given_type op shape |> wire_cells.define b
+  )
+
+let its_shape : bytes -> u32 -> u32 :=
+  | b op -> (
+    let at    := wire.position b;
+    let shape := wire.byte     b;
+    let _     := wire.must (lanes.allows op shape) 6 at;
+    let _     := match lanes.is_floating shape with
+      | false -> 0
+      | true  -> (
+        let _ := wire.needs b wire.has_floats;
+        wire_flags.note b wire_flags.floats
+      );
+    shape
+  )
+
+let below : bytes -> u32 -> u32 :=
+  | b count -> (
+    let at := wire.position b;
+    let x  := wire.byte     b;
+    let _  := wire.must (x < count) 6 at;
+    x
+  )
+
+// Two bytes of a shuffle in one cell. Each is one of 32 in both of its vectors.
+let byte_pairs : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let low := below b 32;
+      let _   := wire_cells.put_cell b (low + 256 * below b 32);
+      byte_pairs b (left - 1)
+    )

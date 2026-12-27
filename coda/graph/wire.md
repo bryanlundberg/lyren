@@ -11,7 +11,7 @@ their input, and `convert` [translates](#the-way-back) from one to the other.
 [`coda_dis`](dis.md) prints a module of either format as the text of Wire v2, and
 [`coda_asm`](asm.md) makes a `.cw` module of that.
 
-Reader and writer take F0, F1, P2, M2, the flat atomic forms and `spawn` with `join`.
+Reader and writer take F0, F1, P2, M2, the flat atomic forms, `spawn` with `join`, and F5.
 Of F2 the reader checks [the table of types](#owned-memory) so far.
 
 | File | Contents |
@@ -29,7 +29,9 @@ Of F2 the reader checks [the table of types](#owned-memory) so far.
 | [wire_blocks.lyr](wire_blocks.lyr) | The numbers in front of a body, its blocks and their endings |
 | [wire_code.lyr](wire_code.lyr) | Instructions |
 | [wire_calls.lyr](wire_calls.lyr) | Calls, references and threads |
+| [wire_lanes.lyr](wire_lanes.lyr) | Operations on [vectors](vectors.md), and `feature` |
 | [wire_cells.lyr](wire_cells.lyr) | Operands and results, and the literals for constants |
+| [wire_numbers.lyr](wire_numbers.lyr) | The byte of each operation on vectors and the names of [features](features.md), which the writer and the tools for the text use too |
 | [wire_flags.lyr](wire_flags.lyr) | What the flags of a function have to say |
 | [wire_names.lyr](wire_names.lyr) | The optional names of values and blocks |
 | [wire_places.lyr](wire_places.lyr) | Where the tables of the reader stand |
@@ -76,6 +78,8 @@ modules in both formats and list every case where the answers differ.
 - A type stands once in the module, so `verify` takes signatures whose text in Wire v1 would
   be far too long. `signatures.find_weights` finds how long. A tool that prints Wire v1 asks
   for it before it counts its work, and then says `unsupported size`.
+- Wire v2 calls a feature by the name of the processor in Lyren, `x64.avx2`. In the graph and
+  in Wire v1 the same one is `x86_64.avx2`.
 - The names of values and blocks have no place in the graph. The reader checks them and
   leaves them out, so [a printer](dis.md) has to keep them itself.
 - A block has to stand behind those that dominate it. The first check of a function refuses
@@ -137,6 +141,8 @@ not give a code to each fault, so the reader takes these:
 | A body with another number of values or instructions than it says | D9 at that number |
 | A function or a constant in a body that is not there | D8 |
 | A parameter, a type, a width, an order or an operation with an unknown byte | D6 |
+| A shape that an operation on vectors does not have, a lane or a byte of a shuffle that no vector has | D6 |
+| Needs without a feature, or not in ascending order, and a feature whose name has not the form `x64.avx2` | D8 |
 | A switch without a key or with a flag | D5 |
 | No segment of start data, or names without a string | D4 |
 | Segments that are empty, overlap, have the wrong order or leave the memory | D8 |
@@ -155,16 +161,17 @@ These lines are no verdict about a module:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The header claims F3 with owned memory, F4 or F5, or the module has a part of these or of F2 |
+| `unsupported profile` | The header claims F3 with owned memory or F4, or the module has a part of these or of F2, or `wait` or `wake` |
+| `unsupported feature` | A feature with a right name that the graph does not have |
 | `unsupported export` | An export for C. The graph has no such form |
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than those of Wire v1 |
 | `unsupported names` | A letter outside of ASCII in a name of a value or block. The tools have no tables of Unicode |
-| `unsupported size` | More than 65,536 strings, 4,096 functions with the imports, signatures nested deeper than 16, or 128 KiB for their lists. Outcomes of more than about 3.8 KB. A function that is too large for Wire v1, a number of 2^31 or more in `spend`, `enter`, `leave` or a system call, and more than 4 MiB of names |
+| `unsupported size` | More than 65,536 strings, constants of more than 512 KiB, 4,096 functions with the imports, signatures nested deeper than 16, or 128 KiB for their lists. Outcomes of more than about 3.8 KB. A function that is too large for Wire v1, a number of 2^31 or more in `spend`, `enter`, `leave` or a system call, and more than 4 MiB of names |
 
-The writer has two of them. `unsupported profile` stands for a vector, which is F5.
-`unsupported size` stands for more than 65,536 constants, 2,048 signatures or 1 MiB of
-strings, for signatures nested deeper than 16 with that of the function itself, and for
-bodies that take more room than [wire_space.lyr](wire_space.lyr) has.
+The writer has one of them. `unsupported size` stands for more than 65,536 constants, 2,048
+signatures or 1 MiB of strings, for signatures nested deeper than 16 with that of the
+function itself, and for bodies that take more room than [wire_space.lyr](wire_space.lyr)
+has.
 
 The bits of the header have to be exact: each profile that the module needs and no other.
 

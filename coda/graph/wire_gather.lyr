@@ -1,7 +1,6 @@
 // What the functions of a module of Wire v2 need: their signatures, their constants, their
 // flags and the profiles. The rules are those of wire_flags.lyr, which knows the same from
-// the module. Every form that the format cannot have yet ends the tool here, in front of
-// the first byte of its output.
+// the module.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -11,9 +10,13 @@ let env.package.graph.cells
 
 let env.package.graph.code
 
+let env.package.graph.features
+
 let env.package.graph.flow
 
 let env.package.graph.imports
+
+let env.package.graph.lanes
 
 let env.package.graph.names
 
@@ -39,12 +42,9 @@ let env.package.graph.words
 let {pub} module : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> (
     let _     := cells.clear b wire_space.profiles wire_space.evidence;
-    let _     := wire_pool.begin     b;
+    let _     := wire_pool.begin b;
     let _     := wire_literals.begin b (stop - at);
     let first := name_imports b imports.first 0;
-    let _     := match get (b, places.needy) with
-      | 0 -> 0
-      | _ -> wire.unsupported 0;
     let count := name_functions b at stop first - first;
     let _     := cells.store4 b wire_space.function_count count;
     let _     := wire_pool.add_origins    b;
@@ -105,16 +105,37 @@ let functions : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _     := cells.clear b wire_space.evidence (wire_space.evidence + 8);
       let _     := field b k 1 |> wire_entries.use b;
       let _     := field b k 1 |> note_signature b;
+      let set   := field b k 6 |> cells.load b |> names.needs b;
+      let _     := note_needs b set 0;
       let count := field b k 6 |> wire_layout.find b;
       let _     := cells.clear b (row k + 16) (row k + 24);
       let _     := blocks b k 0 count;
       let _     := match wire_layout.has_cycle b 0 count with
         | true  -> note b wire_flags.cycle
         | false -> 0;
-      let _ := flags_from b wire_flags.cycle 0 |> set_field b k 2;
+      let _ := set_field b k 2 (flags_from b wire_flags.cycle 0 + needs_step * set);
       let _ := set_field b k 3 count;
       functions b (k + 1) at stop
     )
+
+// The features that a function needs stand above its flags until its signature is written.
+let {pub} needs_step := 65536
+
+let note_needs : bytes -> u32 -> u32 -> u32 :=
+  | b set k -> match k with
+    | _ when k = words.feature_count -> 0
+    | _ -> (
+      let _ := match features.has set k with
+        | true  -> note_feature b k
+        | false -> 0;
+      note_needs b set (k + 1)
+    )
+
+let note_feature : bytes -> u32 -> u32 :=
+  | b k -> (
+    let _ := note_vectors b;
+    wire_pool.add_feature b k
+  )
 
 let flags_from : bytes -> u32 -> u32 -> u32 :=
   | b flag sum -> (
@@ -142,19 +163,32 @@ let note_references : bytes -> u32 :=
     note b wire_flags.references
   )
 
+let note_vectors : bytes -> u32 :=
+  | b -> (
+    let _ := needs b wire.has_vectors;
+    note b wire_flags.vectors
+  )
+
 // A value has this type.
 let note_type : bytes -> u32 -> u32 :=
   | b type -> match type with
-    | _ when type < 2            -> 0
-    | _ when type = words.vector -> wire.unsupported 0
+    | _ when type < 2 -> 0
     | _ -> (
       let _ := match signatures.is_one type with
         | true  -> note_references b
         | false -> 0;
-      match wire_entries.has_float b type with
-        | true  -> note_floats b
-        | false -> 0
+      note_inside b type
     )
+
+let note_inside : bytes -> u32 -> u32 :=
+  | b type -> (
+    let _ := match wire_entries.has_vector b type with
+      | true  -> note_vectors b
+      | false -> 0;
+    match wire_entries.has_float b type with
+      | true  -> note_floats b
+      | false -> 0
+  )
 
 // The function has this signature or names one that has it.
 let note_signature : bytes -> u32 -> u32 :=
@@ -162,9 +196,7 @@ let note_signature : bytes -> u32 -> u32 :=
     let _ := match wire_entries.has_inner b type with
       | true  -> note_references b
       | false -> 0;
-    match wire_entries.has_float b type with
-      | true  -> note_floats b
-      | false -> 0
+    note_inside b type
   )
 
 let note_types : bytes -> u32 -> u32 :=
@@ -227,9 +259,9 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when at = stop -> 0
     | _ -> (
       let (next, given) := code.step b at 0;
-      let _ := match code.operation b at with
-        | 0 -> 0
-        | _ -> (
+      let _ := match code.is_literal b at with
+        | true  -> 0
+        | false -> (
           let _ := raise b k 4 given;
           let _ := raise b k 5 1;
           let _ := evidence b at;
@@ -287,9 +319,14 @@ let evidence : bytes -> u32 -> u32 :=
       let _ := note b wire_flags.calls;
       note_callee b at
     )
-    | words.testing    -> 0
+    | words.testing    -> cells.load b (at + 2) |> note_feature b
     | words.joining    -> needs b wire.has_threads
-    | words.on_vectors -> wire.unsupported 0
+    | words.on_vectors -> (
+      let _ := note_vectors b;
+      match code.shape b at |> lanes.is_floating with
+        | true  -> note_floats b
+        | false -> 0
+    )
     | words.formless   -> 0
 
 let through : bytes -> u32 :=
@@ -303,8 +340,8 @@ let action : bytes -> u32 -> u32 :=
     let _ := match op with
       | 38 -> needs b wire.has_streams
       | 39 -> needs b wire.has_streams
-      | 98 -> wire.unsupported 0
-      | 99 -> wire.unsupported 0
+      | 98 -> note_vectors b
+      | 99 -> note_vectors b
       | _  -> 0;
     match words.statement_of op with
       | words.its_memory -> note b wire_flags.memory

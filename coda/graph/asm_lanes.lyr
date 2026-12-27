@@ -1,0 +1,129 @@
+// What the vector forms of `.coda` have beside their operands: shapes, lanes, the list of a
+// shuffle, the bits of a literal and the features of a processor.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.lanes
+
+let env.package.graph.notation
+
+let env.package.graph.wire_cells
+
+let env.package.graph.wire_numbers
+
+let env.package.graph.words
+
+let env.package.graph.asm_numbers
+
+let env.package.graph.asm_places
+
+let env.package.graph.asm_text
+
+let env.package.graph.asm_words
+
+// Read the shape of an operation behind its dot.
+let {pub} shape : bytes -> u32 -> u32 :=
+  | b op -> (
+    let _     := asm_text.take b 46;
+    let at    := asm_text.position b;
+    let _     := asm_text.word     b;
+    let whole := asm_words.find b notation.first_width 4;
+    let which := match whole with
+      | _ when whole < 4 -> whole
+      | _                -> 4 + asm_words.find b (notation.first_type + 2) 2;
+    let _ := asm_text.must b (lanes.allows op which) asm_text.bad_word at;
+    which
+  )
+
+// Read the number of a lane in brackets.
+let {pub} lane : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := asm_text.mark b 91;
+    let k := below b count;
+    let _ := asm_text.spaces b;
+    let _ := asm_text.take b 93;
+    k
+  )
+
+let below : bytes -> u32 -> u32 :=
+  | b count -> (
+    let at := asm_text.position b;
+    let k  := asm_numbers.index b;
+    let _  := asm_text.must b (k < count) asm_text.bad_number at;
+    k
+  )
+
+// Read the sixteen bytes that a shuffle takes. Two wait in one cell.
+let {pub} chosen : bytes -> u32 :=
+  | b -> (
+    let _ := asm_text.mark b 91;
+    let _ := pairs b 8;
+    asm_text.take b 93
+  )
+
+let pairs : bytes -> u32 -> u32 :=
+  | b left -> (
+    let low := below b 32;
+    let _   := asm_text.mark b 44;
+    let _   := wire_cells.put_cell b (low + 256 * below b 32);
+    let _   := asm_text.spaces b;
+    match left with
+      | 1 -> 0
+      | _ -> (
+        let _ := asm_text.mark b 44;
+        pairs b (left - 1)
+      )
+  )
+
+// Read the four numbers of a literal in parentheses, the lowest first, and return the
+// number of its value in the graph.
+let {pub} literal : bytes -> u32 :=
+  | b -> (
+    let _ := asm_text.mark b 40;
+    let _ := quarter b 0;
+    let _ := asm_text.mark b 44;
+    let _ := quarter b 1;
+    let _ := asm_text.mark b 44;
+    let _ := quarter b 2;
+    let _ := asm_text.mark b 44;
+    let _ := quarter b 3;
+    let _ := asm_text.spaces b;
+    let _ := asm_text.take b 41;
+    wire_cells.vector b asm_places.vector
+  )
+
+let quarter : bytes -> u32 -> u32 :=
+  | b i -> asm_numbers.word b |> cells.store4 b (asm_places.vector + 4 * i)
+
+// Read the name of a feature. One of the right form that the graph lacks is no fault.
+let {pub} feature : bytes -> u32 :=
+  | b -> (
+    let at   := asm_text.position    b;
+    let _    := asm_text.dotted_word b;
+    let stop := places.string + cells.load b places.string_size;
+    let k    := wire_numbers.feature_at b places.string stop;
+    let _    := match k < words.feature_count with
+      | true  -> 0
+      | false -> (
+        let is_name := wire_numbers.has_form b places.string stop;
+        let _       := asm_text.must b is_name asm_text.bad_word at;
+        asm_text.unsupported b "unsupported feature"
+      );
+    k
+  )
+
+// Read the question for a feature, whose word was read already.
+let {pub} question : bytes -> u32 :=
+  | b -> (
+    let _ := put (b, places.needy, 1);
+    let _ := asm_text.mark b 40;
+    let _ := wire_cells.put_cell b words.feature;
+    let _ := feature b |> wire_cells.put_cell b;
+    let _ := wire_cells.put_cell b 0;
+    let _ := asm_text.spaces b;
+    asm_text.take b 41
+  )

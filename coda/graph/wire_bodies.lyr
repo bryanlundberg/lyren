@@ -11,6 +11,8 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
+let env.package.graph.lanes
+
 let env.package.graph.orders
 
 let env.package.graph.wire_entries
@@ -18,6 +20,10 @@ let env.package.graph.wire_entries
 let env.package.graph.wire_gather
 
 let env.package.graph.wire_layout
+
+let env.package.graph.wire_numbers
+
+let env.package.graph.wire_pool
 
 let env.package.graph.wire_sink
 
@@ -38,7 +44,8 @@ let make_from : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let start  := wire_sink.position b;
       let extent := wire_gather.field b k 6 |> wire_layout.find b;
-      let _      := wire_gather.field b k 2 |> wire_sink.fixed2 b;
+      let flags  := wire_gather.field b k 2 % wire_gather.needs_step;
+      let _      := wire_sink.fixed2 b flags;
       let _      := wire_sink.number b extent;
       let _      := wire_gather.field b k 4 |> wire_sink.number b;
       let _      := wire_gather.field b k 5 |> wire_sink.number b;
@@ -111,16 +118,16 @@ let parameters : bytes -> u32 -> u32 -> u32 :=
 let counted : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at stop sum -> match at with
     | _ when at = stop -> sum
-    | _ -> match code.operation b at with
-      | 0 -> counted b (code.after b at) stop sum
-      | _ -> counted b (code.after b at) stop (sum + 1)
+    | _ -> match code.is_literal b at with
+      | true  -> counted b (code.after b at) stop sum
+      | false -> counted b (code.after b at) stop (sum + 1)
 
 let instructions : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at stop next -> match at with
     | _ when at = stop -> next
-    | _ -> match code.operation b at with
-      | 0 -> instructions b (code.after b at) stop next
-      | _ -> (
+    | _ -> match code.is_literal b at with
+      | true  -> instructions b (code.after b at) stop next
+      | false -> (
         let _ := instruction b at next;
         let (behind, more) := code.step b at next;
         instructions b behind stop more
@@ -133,8 +140,13 @@ let instruction : bytes -> u32 -> u32 -> u32 :=
       | words.literal -> 0
       | words.pair    -> simple b at (op + 15) next
       | words.single  -> simple b at (op + 15) next
-      | words.acting  -> simple b at (action_number op) next
-      | words.testing -> 0
+      | words.acting  -> match op - 98 < 2 with
+        | true  -> on_vectors b at op next
+        | false -> simple b at (action_number op) next
+      | words.testing -> (
+        let _ := prefixed b op;
+        cells.load b (at + 2) |> wire_pool.write_feature b
+      )
       | words.joining -> simple b at (op + 63) next
       | words.on_floats   -> (
         let _ := wire_sink.byte b (op + 2);
@@ -159,9 +171,39 @@ let instruction : bytes -> u32 -> u32 -> u32 :=
         let _ := code.terms b at |> terms b op;
         operands b (at + 4) (code.after b at) next
       )
-      | words.on_vectors -> 0
+      | words.on_vectors -> on_vectors b at op next
       | words.formless   -> 0
   )
+
+// The byte of all operations on vectors, and that of this one.
+let prefixed : bytes -> u32 -> u32 :=
+  | b op -> (
+    let _ := wire_sink.byte b 240;
+    wire_numbers.of_operation op |> wire_sink.byte b
+  )
+
+let on_vectors : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at op next -> (
+    let _ := prefixed b op;
+    let _ := match lanes.has_shape op with
+      | true  -> code.shape b at |> wire_sink.byte b
+      | false -> 0;
+    let _ := match lanes.names_lane op with
+      | true  -> code.lane b at |> wire_sink.byte b
+      | false -> 0;
+    let first := code.first_vector b at;
+    let _     := pairs b (at + 2) first;
+    operands b first (code.after b at) next
+  )
+
+// Two bytes of a shuffle stand in one cell.
+let pairs : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> wire_sink.fixed2 b;
+      pairs b (at + 2) stop
+    )
 
 // An operation with nothing but its operands.
 let simple : bytes -> u32 -> u32 -> u32 -> u32 :=

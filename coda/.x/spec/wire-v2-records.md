@@ -207,8 +207,13 @@ Every other opcode and subopcode is reserved.
 09..0B         V V               0C..14        L V V
 15 vselect     V V V             16 vbits      L V
 17 load128     V                 18 store128   V V
-19 feature     S
+19 feature     S                 1A vfmin      L V V
+1B vfmax       L V V
 ~~~
+
+The S of `feature` and of needs is a canonical Lyren name as in the
+[text](wire-v2-text.md), such as `x64.avx2`. A well-formed name that a reader lacks
+is no verdict. A shape, a lane or a byte of a shuffle out of its range is D6 there.
 
 ## Flags
 

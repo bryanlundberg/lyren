@@ -1,0 +1,85 @@
+// What the reader and the writer of Wire v2 both know about vectors and the features of a
+// processor: the byte behind f0 for each operation, and the names of the features.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.words
+
+// The operations of the graph from `splat` to `vbits` have this order in the format too.
+// Only `vfmin` and `vfmax`, which came later, stand behind all others there.
+let {pub} count := 28
+
+let splat       := 72
+
+let vfmin       := 81
+
+let vand        := 83
+
+let load128     := 98
+
+let {pub} of_operation : u32 -> u32 :=
+  | op -> match op with
+    | _ when op < vfmin   -> op - splat
+    | _ when op < vand    -> op - vfmin   + 26
+    | _ when op < load128 -> op - vand    + 9
+    | _                   -> op - load128 + 23
+
+let {pub} operation : u32 -> u32 :=
+  | n -> match n with
+    | _ when n < 9  -> splat + n
+    | _ when n < 23 -> vand + n - 9
+    | _ when n < 26 -> load128 + n - 23
+    | _             -> vfmin + n - 26
+
+// Letter i of the name of feature k, or 0 behind the last one. Wire v2 calls an
+// architecture by the name that Lyren has for it, so the only feature of words.lyr is
+// `x64.avx2` here and `x86_64.avx2` in Wire v1. A byte literal would take new storage each
+// time. No name has more than 15 letters.
+let {pub} letter : u32 -> u32 -> u32 :=
+  | k i -> match 16 * k + i with
+    | 0 -> 120
+    | 1 -> 54
+    | 2 -> 52
+    | 3 -> 46
+    | 4 -> 97
+    | 5 -> 118
+    | 6 -> 120
+    | 7 -> 50
+    | _ -> 0
+
+// The feature whose name stands from one place to another, or `words.feature_count` for one
+// that the graph does not have.
+let {pub} feature_at : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> feature_from b at stop 0
+
+let feature_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop k -> match k with
+    | _ when k = words.feature_count -> k
+    | _ when is_name b k 0 at stop   -> k
+    | _                              -> feature_from b at stop (k + 1)
+
+let is_name : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b k i at stop -> match at with
+    | _ when at = stop                -> letter k i = 0
+    | _ when get (b, at) = letter k i -> is_name b k (i + 1) (at + 1) stop
+    | _                               -> false
+
+// Whether a name has the form `ARCHITECTURE.FEATURE`: two words of small letters, digits
+// and `_`, each with a letter in front.
+let {pub} has_form : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> word_from b at stop true false
+
+let word_from : bytes -> u32 -> u32 -> bool -> bool -> bool :=
+  | b at stop starts is_second -> match at with
+    | _ when at = stop -> match starts with
+      | true  -> false
+      | false -> is_second
+    | _ -> match get (b, at) with
+      | _ when get (b, at) - 97 < 26 -> word_from b (at + 1) stop false is_second
+      | _ when starts                -> false
+      | 95 -> word_from b (at + 1) stop false is_second
+      | 46 -> match is_second with
+        | true  -> false
+        | false -> word_from b (at + 1) stop true true
+      | _ when get (b, at) - 48 < 10 -> word_from b (at + 1) stop false is_second
+      | _                            -> false

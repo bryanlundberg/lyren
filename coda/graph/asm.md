@@ -25,6 +25,7 @@ and blocks, and the bytes are those that it had read if this writer made them.
 | [asm.lyr](asm.lyr) | The module, its declarations and exports |
 | [asm_blocks.lyr](asm_blocks.lyr) | Functions, blocks and endings |
 | [asm_code.lyr](asm_code.lyr) | Operands and instructions |
+| [asm_lanes.lyr](asm_lanes.lyr) | Shapes, lanes, the literals of [vectors](vectors.md), and features |
 | [asm_imports.lyr](asm_imports.lyr) | The `imp` lines |
 | [asm_types.lyr](asm_types.lyr) | Types and the `type` lines |
 | [asm_names.lyr](asm_names.lyr), [asm_named.lyr](asm_named.lyr) | The names of values and blocks, and their section |
@@ -47,6 +48,8 @@ Where the [specification](../.x/spec/wire-v2-text.md) leaves a choice, the tool 
   is `-1:i32`. There is no sign in front of `0x` and no zero in front of a decimal number.
 - A decimal fraction rounds to the nearest float, and to the even one of two. One that
   rounds to an infinity, or to zero although it is none, is out of range.
+- Each number of `v128(1, 2, 3, 0x9)` in decimal or behind `0x`, without a sign. The numbers of
+  lanes and those in the list of a `shuffle` are decimal.
 - `(i32) → (i32)` for `(i32) → i32`.
 - A value or block with a name has only that. Its number in the place of the name is
   refused, and so is a number at a definition that is not the next one.
@@ -94,7 +97,8 @@ These are no verdicts about a text:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | Owned memory, trees or vectors |
+| `unsupported profile` | Owned memory, trees, `wait` or `wake` |
+| `unsupported feature` | A feature in `cpu` or `!need` that the graph does not have |
 | `unsupported import`, `unsupported export` | A form that Wire v1 does not have either |
 | `unsupported names` | See above |
 | `unsupported size` | A module beyond the [limits of the graph](README.md#refusals), a text of more than 10 MiB, more than 65,535 names or 1 MiB of them, 200,000 definitions with one, 1,024 bytes in one, 4,096 digits in a number, or too much work in all |

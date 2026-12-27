@@ -10,9 +10,13 @@ let env.package.graph.words
 
 let env.package.graph.code
 
+let env.package.graph.lanes
+
 let env.package.graph.names
 
 let env.package.graph.orders
+
+let env.package.graph.wire_numbers
 
 let env.package.graph.dis_places
 
@@ -39,11 +43,13 @@ let operand : bytes -> u32 -> u32 :=
   )
 
 let literal : bytes -> u32 -> u32 :=
-  | b at -> (
-    let high := code.high b at;
-    let low  := cells.load4 b (at + 2);
-    dis_numbers.literal b (code.type b at) low high
-  )
+  | b at -> match code.operation b at with
+    | 0 -> (
+      let high := code.high b at;
+      let low  := cells.load4 b (at + 2);
+      dis_numbers.literal b (code.type b at) low high
+    )
+    | _ -> dis_numbers.vector b (at + 2)
 
 // Operands from one place up to another with commas between them. Bit k of `brackets`
 // says that operand k is an address.
@@ -117,8 +123,13 @@ let {pub} instruction : bytes -> u32 -> u32 :=
         arguments b (at + 4)
       )
       | words.joining    -> prefix b op (at + 2) next
-      | words.testing    -> 0
-      | words.on_vectors -> 0
+      | words.testing    -> (
+        let _ := dis_out.mnemonic b op;
+        let _ := dis_out.emit     b 40;
+        let _ := cells.load b (at + 2) |> feature b;
+        dis_out.emit b 41
+      )
+      | words.on_vectors -> on_vectors b at op next
       | words.formless   -> 0
   )
 
@@ -152,6 +163,63 @@ let on_floats : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := dis_out.space b;
         operands b (at + 2) next 0 0
       )
+
+let {pub} feature : bytes -> u32 -> u32 :=
+  | b k -> letters b k 0
+
+let letters : bytes -> u32 -> u32 -> u32 :=
+  | b k i -> match wire_numbers.letter k i with
+    | 0 -> 0
+    | x -> (
+      let _ := dis_out.emit b x;
+      letters b k (i + 1)
+    )
+
+// An operation on vectors names its shape behind a dot. The number of a lane stands behind
+// the vector that has it, and a shuffle has a list in front of its operands.
+let on_vectors : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at op next -> (
+    let _ := dis_out.mnemonic b op;
+    let _ := match lanes.has_shape op with
+      | true  -> code.shape b at |> shape_word |> dotted b
+      | false -> 0;
+    let _     := dis_out.space b;
+    let first := code.first_vector b at;
+    match lanes.names_lane op with
+      | true  -> (
+        let _ := cells.load b first |> operand b;
+        let _ := dis_out.emit b 91;
+        let _ := code.lane b at |> dis_out.decimal b;
+        let _ := dis_out.emit b 93;
+        operands b (first + 2) next 0 1
+      )
+      | false -> (
+        let count := match op with
+          | _ when op = lanes.shuffle_word -> chosen b (at + 2) 0
+          | _                              -> 0;
+        operands b first next 0 count
+      )
+  )
+
+let shape_word : u32 -> u32 :=
+  | shape -> match shape < 4 with
+    | true  -> notation.first_width + shape
+    | false -> notation.first_type + shape - 2
+
+// The sixteen bytes of a shuffle from a place on.
+let chosen : bytes -> u32 -> u32 -> u32 :=
+  | b at i -> match i with
+    | 16 -> (
+      let _ := dis_out.emit b 93;
+      i
+    )
+    | _  -> (
+      let _ := match i with
+        | 0 -> dis_out.emit     b 91
+        | _ -> dis_out.separate b i;
+      let _ := get (b, at + i) |> dis_out.decimal b;
+      chosen b at (i + 1)
+    )
 
 // Loads, stores, copies and streams, with their addresses in brackets.
 let acting : bytes -> u32 -> u32 -> u32 -> u32 :=

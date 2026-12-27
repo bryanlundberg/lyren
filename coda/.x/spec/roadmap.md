@@ -161,7 +161,7 @@ formats permanently.
 | **3. Bootstrap producer (`lift`)** | `coda/lift` | Emit `.cw` from `lift`; run `./x boot` and `coda_tools.lyr` end-to-end over `.cw` | Bit-identical or differentially verified native/Wasm outputs across all compiler filters and drawn programs |
 | **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier, with F3 owned sync and F4; store stripped `.cw` (no `0x80 NAMES`) in LYRA Kind 4 and `.work/next/.cache/` | CW14 and CW20 pass; `coda/ownership` standalone reader retired; cache hit identity verified across stripped `.cw` |
 | **5. Retire Wire v1** | `coda/graph`, `tests/compiler/coda/`, docs | Convert the 255 test fixtures and 4 examples to `.coda`/`.cw` via `coda_dis`/`coda_asm`; update remaining 18 doc/guide files; delete Wire v1 JSON reader/printer from `coda/graph` | Zero `"version":1` producers or readers remain in-tree; full CI (`check.yml` + `mac.yml`) passes with one verifier and one exchange format |
-| **6. F5, `wait` and `wake`** | `coda/graph` | Add the F5 forms and `wait`/`wake`, which Wire v1 lacks, so Phase 5 does not wait for them | CW02, CW04 and CW13 pass. No vector uses `wait` or `wake` yet, so add one first |
+| **6. F5, `wait` and `wake`** | `coda/graph` | The F5 forms are done. Add `wait`/`wake`, which Wire v1 lacks, so Phase 5 does not wait for them | [CW22 to CW25](../tests/wire-v2.md#cw22-vectors-beside-the-other-flat-profiles) pass, of which CW25 has `wait` and `wake`. CW02, CW04 and CW13 pass too, once phase 4 has added the F2 and F4 that they also have |
 
 ### When does Wire v1 end?
 

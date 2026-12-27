@@ -30,7 +30,31 @@ let defined := 2424832
 // need not go through the whole text.
 let names_at := 3997696
 
-let room     := 4259840
+// The lists of words, each with a zero behind it. A text in the source takes new memory
+// whenever its line runs, which is too much for a line that runs for every instruction.
+let lists    := 4259840
+
+let of_const := lists
+
+let of_call  := lists + 128
+
+let of_ref   := lists + 256
+
+let of_far   := lists + 384
+
+let of_swap  := lists + 512
+
+let silent   := lists + 640
+
+let quiet    := lists + 768
+
+let verbatim := lists + 896
+
+let of_lanes := lists + 1024
+
+let of_bytes := lists + 1152
+
+let room     := lists + 1280
 
 // Cells: the next value, the next new number, whether the body has an instruction yet, the
 // place of the order of this function, and the literals of the instruction so far.
@@ -47,17 +71,16 @@ let fetched := 16
 // Stands behind each order, and once more behind the last.
 let gap := 4294967295
 
-// The instructions without a result, and those whose numbers are no values.
-let silent   :=
-  "\"store8\" \"store16\" \"store32\" \"store64\" \"atomic_store\" \"write\" \"check\" \"stop\" "
+// `list` gets one of these for an instruction with the number of a lane or a list of bytes
+// in front of its operands.
+let lane_first := 8
 
-let quiet    := "\"spend\" \"enter\" \"leave\" \"copy\" \"fill\" \"join\" \"fence\" "
-
-let verbatim := "\"ref\" \"spend\" \"enter\" \"leave\" \"fence\" "
+let list_first := 9
 
 let main : u32 -> u32 :=
   | _ -> (
     let b    := alloc room;
+    let _    := list_words b;
     let _    := first_line b order 0 (read 0);
     let _    := put4 (b, turn, order);
     let stop := load b source (read 0);
@@ -67,6 +90,37 @@ let main : u32 -> u32 :=
     let last := functions b at;
     copy b last stop
   )
+
+// The first five instructions define values in ways of their own. `silent` and `quiet`
+// have no result, and the numbers of `verbatim` are no values.
+let list_words : bytes -> u32 :=
+  | b -> (
+    let _     := keep b of_const "\"const\" "      0;
+    let _     := keep b of_call  "\"call\" "       0;
+    let _     := keep b of_ref   "\"ref\" "        0;
+    let _     := keep b of_far   "\"call_ref\" "   0;
+    let _     := keep b of_swap  "\"atomic_cas\" " 0;
+    let store := keep b silent "\"store8\" \"store16\" \"store32\" \"store64\" " 0;
+    let _     := keep b store  "\"atomic_store\" \"write\" \"check\" \"stop\" "  0;
+    let plain := keep b quiet  "\"store128\" \"spend\" \"enter\" \"leave\" "     0;
+    let _     := keep b plain    "\"copy\" \"fill\" \"join\" \"fence\" "  0;
+    let names := keep b verbatim "\"ref\" \"spend\" \"enter\" \"leave\" " 0;
+    let _     := keep b names    "\"fence\" \"feature\" " 0;
+    let _     := keep b of_lanes "\"lane\" \"set_lane\" " 0;
+    keep b of_bytes "\"shuffle\" " 0
+  )
+
+// Return the place behind the text.
+let keep : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b at words i -> match i = size words with
+    | true  -> (
+      let _ := put (b, at + i, 0);
+      at + i
+    )
+    | false -> (
+      let _ := put (b, at + i, get (words, i));
+      keep b at words (i + 1)
+    )
 
 let list_names : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b word at stop count -> match stop - at < size word with
@@ -199,20 +253,20 @@ let number_results : bytes -> u32 -> u32 -> u32 :=
   | b at op -> (
     let next := skip b op + 1;
     match true with
-      | _ when is_among b op "\"const\" " -> define b at 0
-      | _ when is_among b op "\"call\" "  -> define_all b (results_of b next + 1)
-      | _ when is_among b op "\"ref\" "   -> define b 0 (results_of b next)
-      | _ when is_among b op "\"call_ref\" "   -> (
+      | _ when is_among b op of_const -> define b at 0
+      | _ when is_among b op of_call  -> define_all b (results_of b next + 1)
+      | _ when is_among b op of_ref   -> define b 0 (results_of b next)
+      | _ when is_among b op of_far   -> (
         let row := values + 12 * integer b next 0;
         define_all b (get4 (b, row + 4) + 1)
       )
-      | _ when is_among b op "\"atomic_cas\" " -> (
+      | _ when is_among b op of_swap  -> (
         let _ := define b 0 0;
         define b 0 0
       )
-      | _ when is_among b op silent -> 0
-      | _ when is_among b op quiet  -> 0
-      | _                           -> define b 0 0
+      | _ when is_among b op silent   -> 0
+      | _ when is_among b op quiet    -> 0
+      | _                             -> define b 0 0
   )
 
 // The list of results of the import or the function whose name stands here in quotes.
@@ -283,7 +337,7 @@ let instructions : bytes -> u32 -> u32 :=
     | 93 -> 0
     | 44 -> instructions b (at + 1)
     | _  -> (
-      let _ := match is_among b (at + 1) "\"const\" " with
+      let _ := match is_among b (at + 1) of_const with
         | true  -> 0
         | false -> (
           let _ := fetch b at;
@@ -333,7 +387,11 @@ let rewritten : bytes -> u32 -> u32 :=
 let parts : bytes -> u32 -> bool -> u32 :=
   | b at only_literals -> match is_among b (at + 1) verbatim with
       | true  -> text b at only_literals
-      | false -> list b at 0 only_literals
+      | false -> match is_among b (at + 1) of_lanes with
+        | true  -> list b at lane_first only_literals
+        | false -> match is_among b (at + 1) of_bytes with
+          | true  -> list b at list_first only_literals
+          | false -> list b at 0 only_literals
 
 // A list with so many numbers in front that are no operands. The last one of these is a
 // block, and the one before it the value of a case. Lists of cases have lists inside.
@@ -354,6 +412,10 @@ let items : bytes -> u32 -> u32 -> bool -> u32 :=
       let _ := text b at only_literals;
       items b (skip b at) front only_literals
     )
+    | 91 when front = list_first -> (
+      let _ := text b at only_literals;
+      items b (skip b at) 0 only_literals
+    )
     | 91 -> (
       let _ := match get (b, at + 1) with
         | 91               -> list b at 2 only_literals
@@ -372,7 +434,8 @@ let items : bytes -> u32 -> u32 -> bool -> u32 :=
 let less : u32 -> u32 :=
   | n -> match n with
     | 0 -> 0
-    | _ -> n - 1
+    | _ when n < lane_first -> n - 1
+    | _                     -> 0
 
 let text : bytes -> u32 -> bool -> u32 :=
   | b at only_literals -> match only_literals with
@@ -446,15 +509,15 @@ let integer : bytes -> u32 -> u32 -> u32 :=
     | _ when get (b, at) - 48 < 10 -> integer b (at + 1) (10 * n + get (b, at) - 48)
     | _                            -> n
 
-// Whether the word at a place, with its quotes, is one of these.
-let is_among : bytes -> u32 -> bytes -> bool :=
-  | b at words -> is_from b at words 0
+// Whether the word at a place, with its quotes, is in the list at another one.
+let is_among : bytes -> u32 -> u32 -> bool :=
+  | b at from -> is_from b at (skip b at - at) from
 
-let is_from : bytes -> u32 -> bytes -> u32 -> bool :=
-  | b at words i -> match size words - i with
+let is_from : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at length word -> match get (b, word) with
     | 0 -> false
-    | _ when stands b at words i (skip b at - at) -> true
-    | _                                           -> is_from b at words (i + 1)
+    | _ when stands b at b word length -> true
+    | _                                -> is_from b at length (word + 1)
 
 let stands : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
   | b at words i count -> match count with

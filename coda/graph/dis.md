@@ -55,6 +55,10 @@ A reader of the text can rely on them.
   exponent, so it can have hundreds of digits. It has a `.`, as in `2.0:f64`. Infinities
   are `+inf` and `-inf`. A NaN and the negative zero are written with their bits, as in
   `f32#0x80000000`.
+- A vector is `v128(0x00000001, 0x00000002, 0x00000003, 0x00000009)`, the lowest 32 bits first
+  and always with eight digits.
+- A function that needs features has them in front of its `{`, as in
+  `@wide(%0: v128) → i32 !need(x64.avx2) {`.
 
 ## Modules of Wire v1
 
@@ -72,7 +76,7 @@ The tool prints nothing else then. It adds these:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The module has vectors, or a profile that the reader does not take |
+| `unsupported profile` | A profile that the reader does not take |
 | `unsupported request` | See above |
 | `unsupported size` | More work than the [limit](#the-limit) allows |
 
