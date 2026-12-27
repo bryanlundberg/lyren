@@ -8,17 +8,28 @@ let links_of :=
   | (b : bytes) (i wanted known : u32) : (u32, u32) ->
     links_through b i (size b) wanted known
 
-// A file too large to join can still be for another module. Read just its headers
-// in blocks. Keep the preceding byte and look ahead far enough to compare a header
-// starting at the last byte of the block with the whole module name.
-let large_headers :=
+// The modules that the headers of a file name. The file may be for another module, so it
+// goes through one room, a block at a time, and leaves no copy. In front of a block stands
+// the byte before it. Behind it the room reaches far enough for a header that starts at
+// its last byte, since the path of a file has at most 4,096 bytes on any host.
+let header_block := 32768
+
+let header_reach := 8192
+
+let headers_of :=
+  | (room : bytes) (source : u32) : u32 -> (
+    let _ := put (room, 0, 10);
+    headers_from room (source + 4) (length source) (literal "")
+  )
+
+let headers_from :=
   | (b : bytes) (at left own : u32) : u32 -> (
     let n  := chunk (left, size b - 2);
     let fd := data_fd 0;
     let _  := position_fd fd at;
     let _  := read_all fd b 1 n;
     let _  := put (b, n + 1, 0);
-    let k  := chunk (left, 32768);
+    let k  := chunk (left, header_block);
     let first := next_let b 1;
     let more  := match first with
       | 0 -> own
@@ -30,7 +41,7 @@ let large_headers :=
       | 0 -> more
       | _ -> (
         let _ := put (b, 0, get (b, k));
-        large_headers b (at + k) (left - k) more
+        headers_from b (at + k) (left - k) more
       )
   )
 
@@ -219,6 +230,7 @@ let with_package :=
     )
 
 // Write more lines behind those of the text, or into twice the room if it has too little.
+// Behind the end of the text may stand what a longer one left.
 let with_lines :=
   | (text : bytes) (more : u32) : bytes -> (
     let end  := text_end_from text 0;
@@ -232,6 +244,7 @@ let with_lines :=
       );
     let _ := length more;
     let _ := read_all (data_fd 0) room end n;
+    let _ := put (room, end + n, 0);
     room
   )
 
