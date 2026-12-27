@@ -1,6 +1,6 @@
 // Callback values, overload selection and recursive callback swaps:
 // - The prelude's log as a first-class function value string -> ().
-// - Multi-clause overload sets selected by the expected arrow domain.
+// - Multi-clause overload sets selected by an arrow domain or a numeric argument.
 // - Recursive template calls that only swap a function input for a closed
 //   top-level function of the unit.
 // - Arrow-standing type parameters and known shape bindings for partial
@@ -126,6 +126,34 @@ let closed_unit_function : bytes -> u32 -> bool :=
         | true  -> true
         | false -> shape_code g ty < unit_count g + 1
 
+// Read the domain without running an operand. The ordinary call still owns
+// evaluation, including a pipeline input that must run before the first argument.
+let call_overload :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b ty code start early node -> (
+    let at := node_start b node;
+    let wanted := match true with
+      | _ when 0 < ty    -> 0
+      | _ when start = 0 -> 0
+      | _ -> explicit_number g b (unwrapped b start);
+    let selected := select_overload g b code wanted at;
+    match selected with
+      | 0 -> failed_pair (lacking g lacking_input at)
+      | _ -> call_defined g b 0 0 selected start early node
+  )
+
+let explicit_number : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> match node_kind b node = tree_apply with
+    | false -> 0
+    | true  -> (
+      let written := first_child b node;
+      let head    := meant_head g b written;
+      match true with
+        | _ when 0 < find_local g b written -> 0
+        | _ when 0 < find_declared g b head -> 0
+        | _ -> number_word b head
+    )
+
 // Whether code names a multi-clause overload set of the unit.
 let multi_clause : bytes -> bytes -> u32 -> bool :=
   | g b code -> match true with
@@ -150,41 +178,53 @@ let meet_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b row arrow ty at -> (
     let code   := shape_code g ty;
     let wanted := known_type g b row (first_child b arrow);
-    let value  := code_value g code;
-    let picked := match true with
-      | _ when 0 < supplied_count g ty -> 0
-      | _ when wanted = 0              -> 0
-      | _ -> unique_clause g b (first_child b value) wanted 0;
-    match picked with
+    let selected := match supplied_count g ty with
+      | 0 -> select_overload g b code wanted at
+      | _ -> 0;
+    match selected with
       | 0 -> 0
-      | _ -> (
-        let index := overload_declaration g b (code - 1) picked at;
-        match generation_failed g with
-          | true  -> 0
-          | false -> meet_arrow g b row arrow (named_function g (index + 1) at) at
-      )
+      | _ -> meet_arrow g b row arrow (named_function g selected at) at
   )
 
+let select_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b code wanted at -> match wanted with
+    | 0 -> 0
+    | _ -> (
+      let clauses := first_child b (code_value g code);
+      let picked  := unique_clause g b clauses wanted 0;
+      match picked with
+        | 0 -> 0
+        | _ -> (
+          let index := overload_declaration g b (code - 1) picked at;
+          match generation_failed g with
+            | true  -> 0
+            | false -> index + 1
+        )
+    )
+
+// Skipping a matching guarded clause would select its fallback unconditionally.
 let unique_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b clause wanted found -> match clause with
     | 0 -> found
-    | _ when clause_matches g b clause wanted -> match found with
-      | 0 -> unique_clause g b (next_sibling b clause) wanted clause
-      | _ -> 0
+    | _ when clause_matches g b clause wanted -> (
+      let after := next_sibling b (first_child b clause);
+      let body  := match node_kind b after = tree_result with
+        | true  -> next_sibling b after
+        | false -> after;
+      match true with
+        | _ when 0 < found -> 0
+        | _ when node_kind b body = tree_guard -> 0
+        | _ -> unique_clause g b (next_sibling b clause) wanted clause
+    )
     | _ -> unique_clause g b (next_sibling b clause) wanted found
 
 let clause_matches : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b clause wanted -> (
     let patterns := first_child b clause;
     let first    := first_child b patterns;
-    let after    := next_sibling b patterns;
-    let body     := match node_kind b after = tree_result with
-      | true  -> next_sibling b after
-      | false -> after;
-    let written := input_written b first;
+    let written  := input_written b first;
     match true with
       | _ when first = 0 -> false
-      | _ when node_kind b body = tree_guard -> false
       | _ when unit_group b first            -> wanted = type_unit
       | _ when written = 0                 -> false
       | _ when names_parameter g b written -> false
