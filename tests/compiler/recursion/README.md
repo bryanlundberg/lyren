@@ -46,6 +46,15 @@ After the cases the suite writes a function of 511 locals, each of which
 reads the input behind all the others. The group filter must accept it, and
 with one local more it must end with `limit bindings`.
 
+The suite then writes 32 rings of ten functions and a last ring of eleven.
+Each function calls the next with its one input unchanged. Each ten-member
+ring fits the [closure budget](../../../lyren/elaborate/recursion.md)
+with 100 graphs and 57,471 steps including the first idempotent loop check.
+Only the last ring exceeds the budget, at `f320`. The filter must print
+`limit calls@18984`. In a separate function of four inputs one call
+shrinks the fourth and the other loops forever on zero. Their graphs
+differ only in the last entry. Rejection must point at the second call.
+
 ## Controls
 
 Each of these changes made the replay fail.
@@ -166,6 +175,11 @@ Each of these changes made the replay fail.
 - Walking through all the locals for each name, as the filters did: from
   400 locals on the group filter runs out of native fuel without a
   verdict, `recursion-groups exit 1`.
+- Searching all prior graphs linearly ran out of native fuel before the
+  last ring on Apple silicon. Charging a full scan even for a match gave
+  `limit calls@4`. Charging no comparisons let all 33 rings pass.
+- Comparing only the first three rows of each graph accepts the loop on
+  zero as total.
 
 ## Run one program
 

@@ -144,16 +144,72 @@ let mark_recursive :=
       mark_recursive g (index + 1) stop
     )
 
+// After Tarjan's search, reuse the first half of its frames. Each slot
+// keeps the group root plus one above the graph number. Each root runs
+// once and occupies at most half the slots, so a probe always finds room.
+let graph_slots := 2 * group_graph_limit
+
 let find_components :=
   | (e g : bytes) : u32 -> (
     let declared := declaration_count e;
     let _        := search_from e g 0 declared;
+    let _        := clear_words g group_frame_base (group_frame_base + 4 * graph_slots);
     mark_recursive g 0 declared
   )
 
-// The closure of a group's size-change graphs under composition, which
-// termination.lyr reads: a loop of calls is the composition of the graphs
-// along it. The graph records and the closure's budget are termination.lyr's.
+// The closure of a group's size-change graphs under composition. A loop
+// of calls is the composition of their graphs, see termination.lyr.
+// Charge each meeting, entry and comparison. Exhaustion points at the
+// group's root since no one call is to blame.
+let closure_work_limit := 65536
+
+let closure_step :=
+  | (e g : bytes) : bool -> closure_cost e g 1
+
+let closure_cost :=
+  | (e g : bytes) (cost : u32) : bool -> (
+    let taken := load_word g 52 + cost;
+    let _     := store_word g 52 taken;
+    match true with
+      | _ when elaborate_failed e -> false
+      | _ when closure_work_limit < taken -> (
+        let _ := exhausted e limit_calls (load_word g 60);
+        false
+      )
+      | _                                 -> true
+  )
+
+// Return an empty slot or zero on a hit, and the number of comparisons
+// the linear search would make. Only endpoints enter the key because
+// settle_bounds can change entries. Linear probing in insertion order
+// still finds the first match if two graphs become equal.
+let graph_slot :=
+  | (g : bytes) (root graph key : u32) : (u32, u32) -> (
+    let slot := group_frame_base + 4 * (key % graph_slots);
+    let held := load_word g slot;
+    let old  := held % 65536;
+    match true with
+      | _ when opposite (held / 65536 = root + 1) -> (slot, graph)
+      | _ when same_graph g old graph             -> (0, old + 1)
+      | _                                         -> graph_slot g root graph (key + 1)
+  )
+
+// Add the open graph unless the group already has it.
+let add_graph :=
+  | (e g : bytes) (at : u32) : u32 -> (
+    let graph := graph_count g;
+    let root  := load_word g 32;
+    let key   := 31 * graph_caller g graph + graph_callee g graph;
+    let (slot, cost) := graph_slot g root graph key;
+    match true with
+      | _ when opposite (closure_cost e g cost) -> 0
+      | _ when slot = 0 -> 0
+      | _ when graph = group_graph_limit -> exhausted e limit_calls at
+      | _ -> (
+        let _ := store_word g slot ((root + 1) * 65536 + graph);
+        store_word g 44 (graph + 1)
+      )
+  )
 
 // Through one input between two calls: unknown unless both steps relate. A step
 // that changes the size decides, but one up and one down lead anywhere.

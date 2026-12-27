@@ -361,7 +361,17 @@ name.
 Its limits are the checker's, 8,192 references between declarations,
 recorded once per declaration, and per group of functions 512 graphs and
 65,536 steps of their closure, each meeting of two graphs, entry and
-comparison taking one. Its own arena takes 87,892 bytes beside the
+comparison in insertion order taking one. The [index](components.lyr)
+uses the first 4,096 bytes of the search frames once the component search
+ends. A slot belongs to one group root and holds a graph number. Only the
+caller and callee determine where probing starts, since settling bounds
+can change the entries. A match needs both endpoints and all 16 entries.
+Probing finds identical graphs in insertion order, so the first call
+keeps its source position. A hit on graph number `i` costs `i + 1`
+comparisons, counting from zero. A miss costs the number of graphs
+already present. Collisions leave these costs unchanged.
+
+Its own arena takes 87,892 bytes beside the
 syntax arena and the checker's. The search visits each declaration and
 follows each reference once. On Apple silicon, 200 functions naming 40
 others each, 8,000 references, took 0.29 s of user time to read, parse

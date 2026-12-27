@@ -387,17 +387,74 @@ let write_locals :=
       write_locals fd (count - 1)
     )
 
+let program_verdict :=
+  | (dir buffer said program : bytes) : bytes -> (
+    let image := append_bytes dir "recursion-image";
+    let parse := append_bytes dir "recursion-parse";
+    let _     := run dir parse (request_input dir buffer "I" program) image 0;
+    stage dir buffer said "recursion-groups" "G" image
+  )
+
 // The group filter's verdict on that program must start with the expected
 // words.
 let locals_verdict :=
   | (dir buffer said : bytes) (count : u32) (expected : bytes) : u32 -> (
-    let program := locals_program dir count;
-    let image   := append_bytes dir "recursion-image";
-    let parse   := append_bytes dir "recursion-parse";
-    let _       := run dir parse (request_input dir buffer "I" program) image 0;
-    let line    := stage dir buffer said "recursion-groups" "G" image;
-    let start   := slice_text line 0 (size expected);
+    let line  := program_verdict dir buffer said (locals_program dir count);
+    let start := slice_text line 0 (size expected);
     case_require "many locals" line (same_bytes start expected) "another verdict"
+  )
+
+// Each function calls the next on the same input. The last closes the ring.
+let write_ring :=
+  | (fd first i stop : u32) : u32 -> (
+    let next := match i + 1 = stop with
+      | true  -> first
+      | false -> i + 1;
+    let name := append_bytes "let f" (digits i);
+    let head := " : u32 -> u32 / diverge :=\n  | (x : u32) -> f";
+    let call := append_bytes (digits next) " x\n\n";
+    let line := append_bytes name (append_bytes head call);
+    let _    := write_part fd line 0 (size line);
+    match i + 1 = stop with
+      | true  -> 0
+      | false -> write_ring fd first (i + 1) stop
+  )
+
+// Each ring of ten fits the closure budget. Only the last group, of
+// eleven, may exhaust it. Its root f320 starts at byte 18,984.
+let write_rings :=
+  | (fd first : u32) : u32 -> match first with
+    | 320 -> write_ring fd first first (first + 11)
+    | _   -> (
+      let _ := write_ring fd first first (first + 10);
+      write_rings fd (first + 10)
+    )
+
+let rings_verdict :=
+  | (dir buffer said : bytes) : u32 -> (
+    let program := append_bytes dir "recursion-rings.lyr";
+    let fd      := checked (open_file program 577 384) program;
+    let _       := write_rings fd 0;
+    let _       := checked (host_close fd) program;
+    let line    := program_verdict dir buffer said program;
+    let right   := same_bytes line "limit calls@18984";
+    case_require "rings" line right "expected the limit at f320"
+  )
+
+// Only the last of the sixteen entries distinguishes the shrinking call
+// from the one that loops forever on zero.
+let fourth_input :=
+  | (dir buffer said : bytes) : u32 -> (
+    let path   := append_bytes dir "recursion-fourth.lyr";
+    let nat    := "let nat := (\n  | zero\n  | succ nat\n)\n\n";
+    let head   := "let f : nat -> nat -> nat -> nat -> nat :=\n";
+    let step   := "  | (x : nat) (y : nat) (z : nat) (succ w) -> f x y z w\n";
+    let loop   := "  | (x : nat) (y : nat) (z : nat) zero -> f x y z zero\n";
+    let source := append_bytes (append_bytes nat head) (append_bytes step loop);
+    let _      := save path source;
+    let line   := program_verdict dir buffer said path;
+    let right  := same_bytes line "rejected termination@179";
+    case_require "fourth input" line right "expected the loop on zero"
   )
 
 let main :=
@@ -415,6 +472,8 @@ let main :=
     let _      := complete_tally t 1;
     let _      := locals_verdict dir buffer said 511 "accepted";
     let _      := locals_verdict dir buffer said 512 "limit bindings@";
+    let _      := rings_verdict dir buffer said;
+    let _      := fourth_input dir buffer said;
     let recursion_tally (seen, neighbors, legacies, counts) := t;
     let checked_cases := digits (half counts 0);
     let pending_cases := digits (half counts 2);

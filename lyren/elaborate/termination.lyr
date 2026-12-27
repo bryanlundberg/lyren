@@ -62,13 +62,14 @@ let open_graph :=
     graph
   )
 
+// Compare the sixteen relation bytes four at a time, skipping the origin.
 let same_entries :=
   | (g : bytes) (left right k : u32) : bool -> match k = 16 with
     | true  -> true
     | false -> (
       let at := 12 + k;
-      match get (g, graph_row left + at) = get (g, graph_row right + at) with
-        | true  -> same_entries g left right (k + 1)
+      match load_word g (graph_row left + at) = load_word g (graph_row right + at) with
+        | true  -> same_entries g left right (k + 4)
         | false -> false
     )
 
@@ -77,43 +78,6 @@ let same_graph :=
     | _ when opposite (graph_caller g left = graph_caller g right) -> false
     | _ when opposite (graph_callee g left = graph_callee g right) -> false
     | _ -> same_entries g left right 0
-
-// The closure of a group's graphs grows with the square of its calls, and
-// each meeting, entry and comparison costs a few microseconds. It has a
-// budget of its own, far below the native fuel, and a group that spends
-// it ends with limit calls. No one call is to blame for that, so such a
-// limit points at the group's root, whose offset register 60 holds.
-let closure_work_limit := 65536
-
-let closure_step :=
-  | (e g : bytes) : bool -> (
-    let taken := load_word g 52 + 1;
-    let _     := store_word g 52 taken;
-    match true with
-      | _ when elaborate_failed e -> false
-      | _ when closure_work_limit < taken -> (
-        let _ := exhausted e limit_calls (load_word g 60);
-        false
-      )
-      | _                                 -> true
-  )
-
-let known_graph :=
-  | (e g : bytes) (graph i : u32) : bool -> match true with
-    | _ when opposite (i < graph)        -> false
-    | _ when opposite (closure_step e g) -> true
-    | _ when same_graph g i graph        -> true
-    | _                                  -> known_graph e g graph (i + 1)
-
-// Add the open graph unless the group already has it.
-let add_graph :=
-  | (e g : bytes) (at : u32) : u32 -> (
-    let graph := graph_count g;
-    match true with
-      | _ when known_graph e g graph 0   -> 0
-      | _ when graph = group_graph_limit -> exhausted e limit_calls at
-      | _                                -> store_word g 44 (graph + 1)
-  )
 
 // The arguments from node on. One in braces, as {a := u8}, names an
 // implicit input and takes no position.
@@ -179,7 +143,7 @@ let relate_arguments :=
         | _ when 3 < input -> 0
         | _ when size_relation sized = size_middle ->
           set_entry g graph j input size_smaller
-        | _                -> set_entry g graph j input (sized % 64);
+        | _ -> set_entry g graph j input (sized % 64);
       relate_arguments b e g graph (next_sibling b argument) (j + 1)
     )
 
