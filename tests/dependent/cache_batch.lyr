@@ -150,3 +150,97 @@ let disputed :
 let reversed :
   permute row answers (more (0, empty)) =
     more ((first, 4), more ((second, 4), empty)) := refl
+
+// Project one index batch onto one blob. A worker on another digest or
+// a completed local hit cannot join. A pending check may still do so.
+// Its eventual answer is arbitrary and is hidden from dispatch.
+let answer : type 0 := (
+  | away
+  | wants nat
+)
+
+let phase : type 0 := (
+  | decided answer
+  | checking answer
+)
+
+let delivery : type 0 := (
+  | wait
+  | send (rows nat)
+)
+
+let include_lane :=
+  | (a : answer) (xs : rows nat) : rows nat ->
+    elim (| (d : answer) -> rows nat) xs (| (i : nat) -> more (i, xs)) a
+
+let collect :=
+  | (a : answer) (r : delivery) : delivery ->
+    elim (| (p : delivery) -> delivery) wait
+      (| (xs : rows nat) -> send (include_lane a xs)) r
+
+let dispatch :=
+  | (xs : rows phase) : delivery ->
+    elim (| (ys : rows phase) -> delivery) (send empty)
+      (| (p : (phase, rows phase)) (r : delivery) ->
+        elim (| (s : phase) -> delivery)
+          (| (a : answer) -> collect a r) (| (a : answer) -> wait) p.0) xs
+
+let eventual :=
+  | (s : phase) : answer ->
+    elim (| (p : phase) -> answer) (| (a : answer) -> a) (| (a : answer) -> a) s
+
+let recipients :=
+  | (xs : rows phase) : rows nat ->
+    elim (| (ys : rows phase) -> rows nat) empty
+      (| (p : (phase, rows phase)) (r : rows nat) ->
+        include_lane (eventual p.0) r) xs
+
+// A send must name exactly the same recipients as waiting for every check.
+let complete :=
+  | (r : delivery) (xs : rows nat) : type 0 ->
+    elim (| (p : delivery) -> type 0) (wait = wait)
+      (| (ys : rows nat) -> ys = xs) r
+
+let collect_safe := opaque
+  | (a : answer) (r : delivery) (xs : rows nat) :
+    (complete r xs -> complete (collect a r) (include_lane a xs)) ->
+    elim (| (p : delivery) ->
+      complete p xs -> complete (collect a p) (include_lane a xs))
+      (| (h : wait = wait) -> h)
+      (| (ys : rows nat) (h : ys = xs) ->
+        elim (| (zs : rows nat) (q : ys = zs) ->
+          include_lane a ys = include_lane a zs) refl h) r
+
+let dispatch_safe := opaque
+  | (xs : rows phase) : complete (dispatch xs) (recipients xs) ->
+    elim (| (ys : rows phase) -> complete (dispatch ys) (recipients ys)) refl
+      (| (p : (phase, rows phase))
+        (ih : complete (dispatch p.1) (recipients p.1)) ->
+        elim (| (s : phase) ->
+          complete (dispatch (more (s, p.1))) (recipients (more (s, p.1))))
+          (| (a : answer) -> collect_safe a (dispatch p.1) (recipients p.1) ih)
+          (| (a : answer) -> refl) p.0) xs
+
+let settle :=
+  | (xs : rows phase) : rows phase ->
+    elim (| (ys : rows phase) -> rows phase) empty
+      (| (p : (phase, rows phase)) (r : rows phase) ->
+        more (decided (eventual p.0), r)) xs
+
+// Once these checks resolve, no other digest can block this group.
+let dispatch_ready := opaque
+  | (xs : rows phase) : dispatch (settle xs) = send (recipients xs) ->
+    elim (| (ys : rows phase) -> dispatch (settle ys) = send (recipients ys))
+      refl (| (p : (phase, rows phase))
+        (ih : dispatch (settle p.1) = send (recipients p.1)) ->
+        elim (| (d : delivery) (q : dispatch (settle p.1) = d) ->
+          collect (eventual p.0) (dispatch (settle p.1)) =
+            collect (eventual p.0) d) refl ih) xs
+
+let independent :
+  dispatch (more (decided away, more (decided (wants 1), empty))) =
+    send (more (1, empty)) := refl
+
+let still_needed :
+  dispatch (more (checking (wants 2), more (decided (wants 1), empty))) =
+    wait := refl

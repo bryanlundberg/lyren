@@ -727,6 +727,42 @@ consumers have distinct keys. Two have the same image.
   test "$(grep -c '/batch 200 384' seen)" = 1
   test "$(grep -c "/cas/$blob " seen)" = 1
   check_batch cold Reused,Reused,Reused 0
+
+  # Hold the third local comparison until the first two targets are installed.
+  # Their shared download must not need a decision about a different digest.
+  cp -R orig held
+  mkdir -p held/.work/dev/app
+  cp clean/.work/dev/app/other.b0 held/.work/dev/app/
+  cp -R "$work/workspace-tools" slow
+  mv slow/lyr-tools slow/real
+  cat >slow/lyr-tools <<'SH'
+#!/bin/sh
+set -eu
+here=${0%/*}
+if [ "$1" = 52 ]; then
+  input="$here/input.$$"
+  /bin/cat >"$input"
+  if /usr/bin/cmp -s "$input" "$here/../clean/.work/dev/app/other.b0"; then
+    app="$here/../held/.work/dev/app"
+    for i in $(/usr/bin/seq 1 100); do
+      if [ -s "$app/direct.b0" ] && [ -s "$app/through.b0" ]; then
+        echo ready >"$here/ready"
+        break
+      fi
+      /bin/sleep 0.02
+    done
+  fi
+  exec "$here/real" "$@" <"$input"
+fi
+exec "$here/real" "$@"
+SH
+  chmod 700 slow/lyr-tools
+  lyr=$dir/slow/lyr
+  check_batch held Restored,Restored,Restored 2
+  test "$(grep -c "/cas/$blob " seen)" = 1
+  test -s slow/ready
+  lyr=$work/lyr
+
   cp "$second" original
   cp "$first" "$second"
   check_batch duplicate Built,Built,Restored 2
