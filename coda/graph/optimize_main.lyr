@@ -4,8 +4,7 @@
 //
 // All passes can be too much work for a large module. `some` in the place of `write` runs
 // as many as fit. If passes are left, the output is the request for them, with the module
-// as it is by then. So a module in the output means that nothing is left to do. `all` alone
-// stands for `some` and the usual passes.
+// as it is by then. So a module in the output means that nothing is left to do.
 //
 // A pass writes every function that it changes again, and the verifier checks the new code.
 // What it refuses is dropped, and the function stays as it was. So a wrong pass can give
@@ -50,17 +49,13 @@ let env.package.graph.shelf
 
 let env.package.graph.passes
 
+let env.package.graph.wanted
+
 let env.package.graph.segments
 
 let env.package.graph.imports
 
 let env.package.graph.signatures
-
-let env.package.graph.wire_space
-
-// The passes that make a program fast, see README.md.
-let usual :=
-  "some ranges halt inputs inline fold share thread line embed uncalled fold share thread line embed inline uncalled loads given fold share ranges thread dead line embed inline uncalled fold share ranges thread dead line loads embed inline uncalled move uncalled move uncalled jumps inputs fold share ranges thread dead given frames once line fold loads share ranges checks hoist charges dead "
 
 // A pass goes through each function, so the work of the module counts again for each
 // pass, as it is by then. This much fits the budget of a native tool.
@@ -104,13 +99,6 @@ let saved := stand.rest + 28
 // change it.
 let scratch := shelf.extent
 
-// The number of the pass whose word begins at each byte of the line, and the line itself.
-let numbers   := scratch + most_code
-
-let line_room := 400
-
-let line      := numbers + line_room
-
 // What the output is.
 let output := (
   | new_module
@@ -120,15 +108,15 @@ let output := (
 
 let main :=
   | (_ : u32) -> (
-    let b     := alloc wire_space.stop;
-    let last  := take b line |> request_end b;
-    let first := after b line;
-    let _     := name_passes b first last;
-    let kind  := match line with
-      | _ when text.is_word b line "write"  -> new_module
-      | _ when text.is_word b line "some"   -> next_request
-      | _ when text.is_word b line "report" -> changes
-      | _                                   -> no_output 0;
+    let b     := alloc wanted.extent;
+    let last  := wanted.take b;
+    let first := wanted.after b wanted.line;
+    let _     := wanted.name_passes b first last;
+    let kind  := match wanted.line with
+      | _ when text.is_word b wanted.line "write"  -> new_module
+      | _ when text.is_word b wanted.line "some"   -> next_request
+      | _ when text.is_word b wanted.line "report" -> changes
+      | _                                          -> no_output 0;
     let _    := segments.keep b;
     let _    := reader.module b;
     let _    := segments.must_fit b;
@@ -142,9 +130,10 @@ let main :=
       | _                       -> most_work - base;
     let _ := match first with
       | _ when first = last -> check.module b
-      | _ when left < passes.cost (named b first) * starts.total b -> check.module b
-      | _ when passes.is_reading (named b first) -> shelf.verify b most_code
-      | _                                        -> check.module b;
+      | _ when left < passes.cost (wanted.named b first) * starts.total b ->
+        check.module b
+      | _ when passes.is_reading (wanted.named b first) -> shelf.verify b most_code
+      | _                                               -> check.module b;
     let spare := match kind with
       | next_request -> small_work b (starts.count b) 0 * base_saving
       | changes      -> 0
@@ -154,13 +143,17 @@ let main :=
       | _ when word = last -> 0
       | _ -> match kind with
         | new_module   -> too_much 0
-        | next_request -> request b first word last
+        | next_request -> must_go_on first word
         | changes      -> too_much 0;
     let at  := starts.first b;
     let end := starts.stop  b;
     match kind with
       | new_module   -> format.module b at end
-      | next_request -> format.module b at end
+      | next_request -> (
+        let _ := format.prepare b at end;
+        let _ := wanted.write_rest b word last;
+        format.write_all b at end
+      )
       | changes -> (
         let _ := text.show    "cells ";
         let _ := text.decimal had;
@@ -173,82 +166,17 @@ let main :=
 let too_much :=
   | (_ : u32) : u32 -> text.stop "unsupported size"
 
-// Write the line that asks for the passes from one word on. The same request
-// again would never end.
-let request :=
-  | (b : bytes) (first word last : u32) : u32 -> match word with
+// The same request again would never end.
+let must_go_on :=
+  | (first word : u32) : u32 -> match word with
     | _ when word = first -> too_much 0
-    | _ -> (
-      let _ := text.show "some ";
-      letters b word (last - 1)
-    )
-
-let letters :=
-  | (b : bytes) (at stop : u32) : u32 -> match stop - at with
-    | 0 -> write 10
-    | _ -> (
-      let _ := write (get (b, at));
-      letters b (at + 1) stop
-    )
+    | _                   -> 0
 
 let no_output :=
   | (_ : u32) : output -> (
     let _ := text.stop "malformed request";
     changes
   )
-
-// Read the line and return its end. Each word has a space behind it.
-let take :=
-  | (b : bytes) (at : u32) : u32 -> (
-    let x := read 0;
-    let _ := match at with
-      | _ when at < line + line_room -> 0
-      | _                            -> text.stop "malformed request";
-    match x with
-      | 10 -> (
-        let _ := put (b, at, 32);
-        at + 1
-      )
-      | _ when 126 < x -> text.stop "malformed request"
-      | _ -> (
-        let _ := put (b, at, x);
-        take b (at + 1)
-      )
-  )
-
-// Spell out `all`, and return the end of the line.
-let request_end :=
-  | (b : bytes) (last : u32) : u32 -> match last - line with
-    | 4 when text.is_word b line "all" -> spell b 0
-    | _                                -> last
-
-let spell :=
-  | (b : bytes) (i : u32) : u32 -> match size usual - i with
-    | 0 -> line + i
-    | _ -> (
-      let _ := put (b, line + i, get (usual, i));
-      spell b (i + 1)
-    )
-
-let after :=
-  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
-    | 32 -> at + 1
-    | _  -> after b (at + 1)
-
-// Every word has to name a pass, before the module is read.
-let name_passes :=
-  | (b : bytes) (word last : u32) : u32 -> match word with
-    | _ when word < last -> (
-      let _ := put (b, numbers + (word - line), passes.number_at b word);
-      name_passes b (after b word) last
-    )
-    | _                  -> 0
-
-let named :=
-  | (b : bytes) (word : u32) : passes.pass -> number b word |> passes.numbered
-
-let number :=
-  | (b : bytes) (word : u32) : u32 -> get (b, numbers + (word - line))
 
 // The base price covers the general dominator algorithm. Small functions
 // usually take the short path in flow.analyse. Count only the cells and
@@ -327,8 +255,8 @@ let prepare :=
   | (b : bytes) (word behind : u32) : u32 -> match word with
     | _ when word = behind -> 0
     | _ -> (
-      let _ := passes.prepare b (named b word) most_work;
-      prepare b (after b word) behind
+      let _ := passes.prepare b (wanted.named b word) most_work;
+      prepare b (wanted.after b word) behind
     )
 
 // Return the word behind the passes that go over a function one after the other, and
@@ -336,28 +264,28 @@ let prepare :=
 // A report has all functions of a pass together.
 let together :=
   | (b : bytes) (kind : output) (word last left : u32) : (u32, u32) -> (
-    let it   := named b word;
+    let it   := wanted.named b word;
     let cost := passes.cost it * starts.total b;
     match left with
       | _ when left < cost -> (word, 0)
       | _ -> match kind with
-        | changes      -> (after b word, cost)
-        | new_module   -> with_next b it (after b word) last left cost
-        | next_request -> with_next b it (after b word) last left cost
+        | changes      -> (wanted.after b word, cost)
+        | new_module   -> with_next b it (wanted.after b word) last left cost
+        | next_request -> with_next b it (wanted.after b word) last left cost
   )
 
 let with_next :=
   | (b : bytes) (it : passes.pass) (word last left cost : u32) : (u32, u32) ->
     match word with
       | _ when word = last -> (word, cost)
-      | _ -> match is_pair it (named b word) with
+      | _ -> match is_pair it (wanted.named b word) with
         | false -> (word, cost)
         | true  -> (
-          let next := named b word;
+          let next := wanted.named b word;
           let sum  := cost + passes.cost next * starts.total b;
           match left with
             | _ when left < sum -> (word, cost)
-            | _                 -> with_next b next (after b word) last left sum
+            | _                 -> with_next b next (wanted.after b word) last left sum
         )
 
 let is_pair :=
@@ -412,7 +340,7 @@ let functions :=
       let load := starts.effort b k;
       let f    := cells.load b at;
       let _    := leave_room b (starts.stop b - next) to;
-      match passes.stays b (named b word) f with
+      match passes.stays b (wanted.named b word) f with
         | false -> (
           let _ := report b kind word f changed 1;
           functions b kind word behind (k + 1) to made sum
@@ -447,7 +375,7 @@ let outcome := (
 // Run the passes over function f. Return the places of its code and behind it then.
 let through :=
   | (b : bytes) (kind : output) (f word behind at next to : u32) : (u32, u32) ->
-    match passes.is_reading (named b word) with
+    match passes.is_reading (wanted.named b word) with
       | false -> (at, next)
       | true  -> run b kind f word behind at next to scratch others
 
@@ -478,9 +406,9 @@ let run :=
         (at, next)
       )
       | _ -> (
-        let it   := named b word;
-        let rest := after b word;
-        match is_idle b it f (number b word) at next with
+        let it   := wanted.named b word;
+        let rest := wanted.after b word;
+        match is_idle b it f (wanted.number b word) at next with
           | true  -> (
             let _ := keep_saving b kind it at next;
             run b kind f rest behind at next to spare has
@@ -490,7 +418,7 @@ let run :=
             let _ := report b kind word f how count;
             match how with
               | unchanged -> (
-                let _ := note_idle b it f (number b word);
+                let _ := note_idle b it f (wanted.number b word);
                 let _ := keep_saving b kind it at next;
                 run b kind f rest behind at next to spare its_values
               )

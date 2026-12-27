@@ -1,0 +1,99 @@
+// The line in front of a module for the optimizer: `write`, `some` or `report` and then the
+// passes in their order. `all` alone stands for `some` and the usual passes.
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes, get, put, size)
+let env.package.graph.passes
+
+let env.package.graph.text
+
+let env.package.graph.wire_space
+
+// The passes that make a program fast, see README.md.
+let usual :=
+  "some ranges halt inputs inline fold share thread line embed uncalled fold share thread line embed inline uncalled loads given fold share ranges thread dead line embed inline uncalled fold share ranges thread dead line loads embed inline uncalled move uncalled move uncalled jumps inputs fold share ranges thread dead given frames once line fold loads share ranges checks hoist charges dead "
+
+// The number of the pass whose word begins at each byte of the line, and the line itself. A
+// part of it goes out in front of the module, but not before the writer has found a place
+// for everything. So its tables end here.
+let numbers      := wire_space.stop
+
+let room         := 400
+
+let {pub} line   := numbers + room
+
+let {pub} extent := line + room
+
+// Read the line and return its end.
+let {pub} take :=
+  | (b : bytes) : u32 -> take_from b line |> spell_all b
+
+// Each word has a space behind it.
+let take_from :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let x := read 0;
+    let _ := match at with
+      | _ when at < line + room -> 0
+      | _                       -> text.stop "malformed request";
+    match x with
+      | 10 -> (
+        let _ := put (b, at, 32);
+        at + 1
+      )
+      | _ when 126 < x -> text.stop "malformed request"
+      | _ -> (
+        let _ := put (b, at, x);
+        take_from b (at + 1)
+      )
+  )
+
+let spell_all :=
+  | (b : bytes) (last : u32) : u32 -> match last - line with
+    | 4 when text.is_word b line "all" -> spell b 0
+    | _                                -> last
+
+let spell :=
+  | (b : bytes) (i : u32) : u32 -> match size usual - i with
+    | 0 -> line + i
+    | _ -> (
+      let _ := put (b, line + i, get (usual, i));
+      spell b (i + 1)
+    )
+
+// The place of the next word.
+let {pub} after :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 32 -> at + 1
+    | _  -> after b (at + 1)
+
+// Every word has to name a pass, before the module is read.
+let {pub} name_passes :=
+  | (b : bytes) (word last : u32) : u32 -> match word with
+    | _ when word < last -> (
+      let _ := put (b, numbers + (word - line), passes.number_at b word);
+      name_passes b (after b word) last
+    )
+    | _                  -> 0
+
+let {pub} named :=
+  | (b : bytes) (word : u32) : passes.pass -> number b word |> passes.numbered
+
+let {pub} number :=
+  | (b : bytes) (word : u32) : u32 -> get (b, numbers + (word - line))
+
+// Write the line that asks for the passes from one word on, if any are left.
+let {pub} write_rest :=
+  | (b : bytes) (word last : u32) : u32 -> match word with
+    | _ when word = last -> 0
+    | _ -> (
+      let _ := text.show "some ";
+      letters b word (last - 1)
+    )
+
+let letters :=
+  | (b : bytes) (at stop : u32) : u32 -> match stop - at with
+    | 0 -> write 10
+    | _ -> (
+      let _ := write (get (b, at));
+      letters b (at + 1) stop
+    )

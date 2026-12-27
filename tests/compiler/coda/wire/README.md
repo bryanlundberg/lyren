@@ -58,5 +58,7 @@ The runs of the graph suites give the same answers from Wire v2, but for two kin
 suite leaves out. A `const` is a step in Wire v1 only, so answers about the budget differ.
 `thread_send_store` is a race, and its threads take other turns with fewer steps.
 
-At last two writers with a mistake have to be noticed: one that keeps the blocks in the
-order of the graph, and one that does not sort the constants.
+Then two writers with a mistake have to be noticed: one that keeps the blocks in the order
+of the graph, and one that does not sort the constants. At last `optimize` folds a module
+that then has too many constants while passes are left. The refusal stands alone, without
+the request for these passes.
