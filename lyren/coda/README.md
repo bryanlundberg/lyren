@@ -365,6 +365,16 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
 28. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
 29. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
+    Registration searches a chain of tags by declaration id, lambda and
+    enclosing instance, or partial target and supplied arity. A target can
+    be a declaration or a tag with the same number. Check the full key on
+    every hit. [`fn_targets`](../../tests/compiler/coda/next/closure_programs.txt)
+    exercises both targets in one bucket. Each new entry takes the next tag
+    and goes at the head of its chain. Each dispatcher stores its argument
+    count and domain key in two halfwords. The [node limit](../syntax/arena.lyr)
+    bounds the number of explicit arguments. A call through a returned
+    function takes only the remaining arguments. The saved word per
+    dispatcher leaves room for the heads and links.
 30. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
     partial-application wrappers, and `cl_apply_<d>` dispatchers.
     Closing and emitting dispatchers both visit entries in tag order.

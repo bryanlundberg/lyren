@@ -122,6 +122,10 @@ The [owner cycle search](../lyren/coda/owner_cycles.lyr) records its root
 alongside the visited declarations.
 [`kept_inner_box`](../tests/compiler/coda/next/entry_refusals.lyr)
 checks that a second search can start at a type reached by the first.
+The [closure table](../lyren/coda/closures.lyr) indexes entries in chains
+without changing tag order.
+[`fn_targets`](../tests/compiler/coda/next/closure_programs.txt) distinguishes
+three partial applications in one chain.
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`

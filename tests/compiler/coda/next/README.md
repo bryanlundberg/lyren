@@ -36,6 +36,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    The bounds have the same remainder modulo 65521. The first pair
    returns 12 and 3. The last returns a `u64` just above 2³²,
    which earns 8 only if all its bits survive. The result is 1238.
+   In [`fn_targets`](closure_programs.txt), declaration 0 and closure
+   tag 0 each take two arguments before the last one. Tag 1 takes one.
+   All three partial applications share bucket 2. The last calls give
+   4, 8 and 7. Ignoring the target flag gives 477. Looking only at the
+   newest entry exhausts the table while closing the dispatchers.
 2. Every row in [cases.txt](cases.txt) is checked in `//coda/graph:evaluate`, after
    `//coda/graph:optimize` (re-verified with `//coda/graph:verify`), after
    `//coda/graph:halves`, which writes it without an `i64` for processors of 32 bits,

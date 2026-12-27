@@ -43,10 +43,20 @@ let cl_cap_base       := cl_entry_base + 16384
 
 let cl_disp_base      := cl_cap_base   + 16384
 
-let cl_arena_total    := cl_disp_base + 8192
+// The argument count is bounded by syntax_node_limit. It shares a
+// word with the domain key. The space saved holds bucket heads and
+// links. Both store a tag plus one, with zero for the end.
+let cl_head_base   := cl_disp_base + cl_disp_limit * 12
+
+let cl_link_base   := cl_head_base + 1024
+
+let cl_arena_total := cl_link_base + 2 * cl_entry_limit
 
 let cl_reset : bytes -> u32 :=
   | f -> (
+    let _ := match load_word f cl_count_off with
+      | 0 -> 0
+      | _ -> clear_words f cl_head_base cl_link_base;
     let _ := store_word f cl_count_off     0;
     let _ := store_word f cl_cap_count_off 0;
     let _ := store_word f flt_work_off     0;
@@ -107,30 +117,16 @@ let cl_register_lambda : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let cl_register_lambda_ex : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
   | b e f lam allow_fail at -> (
-    let cid      := inst_cur f;
-    let existing := cl_find_lambda f lam cid 0 (load_word f cl_count_off);
+    let cid := inst_cur f;
+    let (existing, bucket) := cl_find_entry f cl_kind_lambda lam cid 0;
     match 0 < existing with
       | true  -> existing - 1
-      | false -> cl_add_lambda b e f lam cid allow_fail at
+      | false -> cl_add_lambda b e f lam cid bucket allow_fail at
   )
 
-let cl_find_lambda : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | f lam cid i n -> match i < n with
-    | false -> 0
-    | true  -> (
-      let row := cl_entry_row i;
-      match true with
-        | _ when opposite (load_word f row = cl_kind_lambda) ->
-          cl_find_lambda f lam cid (i + 1) n
-        | _ when opposite (load_word f (row + 4) = lam) ->
-          cl_find_lambda f lam cid (i + 1) n
-        | _ when opposite (inst_cl_inst f i = cid) ->
-          cl_find_lambda f lam cid (i + 1) n
-        | _                                        -> i + 1
-    )
-
-let cl_add_lambda : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | b e f lam cid allow_fail at -> (
+let cl_add_lambda :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e f lam cid bucket allow_fail at -> (
     let clause := only_clause b lam;
     let fn_ty  := coda_node_type b e lam;
     match true with
@@ -164,7 +160,7 @@ let cl_add_lambda : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 
               | true  -> 1
               | false -> 0;
             let tag := cl_push_entry e f cl_kind_lambda lam eff_ty arity cs cc
-              has_env at;
+              has_env bucket at;
             let _ := match elaborate_failed e with
               | true  -> 0
               | false -> inst_set_cl_extra f tag cid fbit;
@@ -291,7 +287,7 @@ let lower_decl_value :
 
 let cl_register_decl : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f fn_id fn_ty arity at -> (
-    let existing := cl_find_entry f cl_kind_decl fn_id 0 0;
+    let (existing, bucket) := cl_find_entry f cl_kind_decl fn_id 0 0;
     match 0 < existing with
       | true  -> existing - 1
       | false -> (
@@ -299,7 +295,7 @@ let cl_register_decl : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u3
         match true with
           | _ when elaborate_failed e -> 0
           | _ when arity = 0          -> unsupported e missing_clause_set at
-          | _ -> cl_push_entry e f cl_kind_decl fn_id fn_ty arity 0 0 0 at
+          | _ -> cl_push_entry e f cl_kind_decl fn_id fn_ty arity 0 0 0 bucket at
       )
   )
 
@@ -464,7 +460,7 @@ let cl_register_partial :
     let flag := match is_decl with
       | true  -> 1
       | false -> 0;
-    let existing := cl_find_partial f target_id is_decl supplied_k;
+    let (existing, bucket) := cl_find_entry f cl_kind_partial target_id supplied_k flag;
     match 0 < existing with
       | true  -> existing - 1
       | false -> (
@@ -479,7 +475,7 @@ let cl_register_partial :
           | 0 -> 0
           | _ -> 1;
         cl_push_entry e f cl_kind_partial target_id fn_ty arity supplied_k flag
-          has_env at
+          has_env bucket at
       )
   )
 
@@ -541,9 +537,9 @@ let cl_register_dispatch : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           | true  -> (
             let row := cl_disp_row n;
             let _   := store_word f row (resolve e call_ty);
-            let _   := store_word f (row + 4) arity;
+            let _   := store_half f (row + 4) arity;
+            let _   := store_half f (row + 6) (p2_dispatch_key e call_ty);
             let _   := store_word f (row + 8) at;
-            let _   := store_word f (row + 12) (p2_dispatch_key e call_ty);
             let _   := store_word f cl_disp_count_off (n + 1);
             n
           )
@@ -563,60 +559,53 @@ let cl_find_dispatch_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
     | true  -> (
       let row   := cl_disp_row i;
       let found := match true with
-        | _ when opposite (load_word f (row + 4) = arity)  -> false
-        | _ when p2_may_match key (load_word f (row + 12)) ->
+        | _ when opposite (load_half f (row + 4) = arity) -> false
+        | _ when p2_may_match key (load_half f (row + 6)) ->
           cl_same_type e (load_word f row) call_ty
-        | _                                                -> false;
+        | _                                               -> false;
       match found with
         | true  -> i + 1
         | false -> cl_find_dispatch_from e f call_ty arity key (i + 1) n
     )
 
-let cl_find_partial : bytes -> u32 -> bool -> u32 -> u32 :=
-  | f target_id is_decl supplied_k -> (
-    let flag := match is_decl with
-      | true  -> 1
-      | false -> 0;
-    cl_find_partial_from f target_id flag supplied_k 0 (load_word f cl_count_off)
+// Declarations use their id alone. Add the enclosing instance for
+// lambdas and the supplied arity for partial applications. The prime
+// 509 fits 512 slots and spreads aligned syntax nodes across them.
+// Return the tag plus one, or zero, and the same bucket for insertion.
+let cl_find_entry : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | f kind source detail flag -> (
+    let bucket := cl_head_base + 2 * ((source + detail) % 509);
+    let link   := load_half f bucket;
+    (cl_find_from f kind source detail flag link, bucket)
   )
 
-let cl_find_partial_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | f target_id flag supplied_k i n -> match i < n with
-    | false -> 0
-    | true  -> (
-      let row := cl_entry_row i;
-      match true with
-        | _ when opposite (load_word f row = cl_kind_partial)   ->
-          cl_find_partial_from f target_id flag supplied_k (i + 1) n
-        | _ when opposite (load_word f (row + 4) = target_id)   ->
-          cl_find_partial_from f target_id flag supplied_k (i + 1) n
-        | _ when opposite (load_word f (row + 16) = supplied_k) ->
-          cl_find_partial_from f target_id flag supplied_k (i + 1) n
-        | _ when opposite (load_word f (row + 20) = flag) ->
-          cl_find_partial_from f target_id flag supplied_k (i + 1) n
-        | _                                               -> i + 1
+// A declaration id and a closure tag can be equal. Compare the
+// target flag as well as the supplied arity of a partial application.
+let cl_find_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f kind source detail flag link -> match link with
+    | 0 -> 0
+    | _ -> (
+      let tag  := link - 1;
+      let row  := cl_entry_row tag;
+      let same := match true with
+        | _ when opposite (load_word f row = kind)         -> false
+        | _ when opposite (load_word f (row + 4) = source) -> false
+        | _ when kind = cl_kind_lambda -> inst_cl_inst f tag = detail
+        | _ when kind = cl_kind_decl   -> true
+        | _ when opposite (load_word f (row + 16) = detail) -> false
+        | _ -> load_word f (row + 20) = flag;
+      match same with
+        | true  -> link
+        | false -> cl_find_from f kind source detail flag
+          (load_half f (cl_link_base + tag * 2))
     )
 
-let cl_find_entry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | f kind source i extra ->
-    cl_find_entry_from f kind source i (load_word f cl_count_off) extra
-
-let cl_find_entry_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | f kind source i n extra -> match i < n with
-    | false -> 0
-    | true  -> (
-      let row := cl_entry_row i;
-      match true with
-        | _ when opposite (load_word f row = kind) ->
-          cl_find_entry_from f kind source (i + 1) n extra
-        | _ when opposite (load_word f (row + 4) = source) ->
-          cl_find_entry_from f kind source (i + 1) n extra
-        | _                                                -> i + 1
-    )
-
+// Registration only adds missing entries. Prepend to the bucket
+// without changing the tag order used by emission.
 let cl_push_entry :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f kind source fn_ty arity cs cc has_env at -> (
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 :=
+  | e f kind source fn_ty arity cs cc has_env bucket at -> (
     let n := load_word f cl_count_off;
     match n < cl_entry_limit with
       | false -> exhausted e limit_steps at
@@ -631,6 +620,8 @@ let cl_push_entry :
         let _   := store_word f (row + 24) has_env;
         let _   := store_word f (row + 28) at;
         let _   := inst_set_cl_extra f n 0 0;
+        let _   := store_half f (cl_link_base + n * 2) (load_half f bucket);
+        let _   := store_half f bucket (n + 1);
         let _   := store_word f cl_count_off (n + 1);
         n
       )
