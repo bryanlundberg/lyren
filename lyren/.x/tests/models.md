@@ -184,8 +184,23 @@ ordering of memory.
 
 The [cache model](../runner/artifacts/) replays the first six
 [artifact cases](artifacts.jsonl) by the rules for
-[storage pressure](../spec/34-artifacts.md#storage-pressure). The other four
-are about invalidation and compatibility. They stay pending.
+[storage pressure](../spec/34-artifacts.md#storage-pressure). It also checks
+`artifacts_proof` against the reuse rules in that chapter. Dictionary lookup,
+inline bodies and edition compatibility stay pending.
+
+The [proof timeline](../runner/artifacts/evidence.lyr) gives the evidence
+key three revision numbers, for the signature, the opaque proof and the
+observation model. The client only reads the signature. A miss calls for
+rechecking and a lease permits reuse. Adjacent cases keep every input fixed,
+change the signature or change the observation model.
+
+The [withdrawal check](../runner/artifacts/withdrawals.lyr) compares incremental
+invalidation with fresh cache queries for all 32 subsets of five inputs.
+One proof uses two arithmetic checks and another uses a kernel. Both depend
+on the same translation and operand check. With those two shared inputs
+intact, the kernel suffices in four cases and the arithmetic checks alone in
+one more. An unavailable dependency record leaves the answer unknown.
+These dependencies describe a hypothetical load.
 
 Its [store](../runner/artifacts/store.lyr) has a disk with one manifest and
 objects, and a memory with the builds that are open. A timeline gives the

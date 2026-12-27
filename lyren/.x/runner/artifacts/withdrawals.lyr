@@ -1,0 +1,108 @@
+// Two ways to justify a load. One needs both arithmetic replays, the other
+// a kernel reconstruction. They share a translation and an operand check.
+// Each bit names one input whose old evidence can be withdrawn.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.io.print
+let env.package.num.digits.(decimal)
+let env.package.text.copy.(concat)
+
+let env.runner.artifacts.event.(asks, ends, opens)
+let env.runner.artifacts.object.(object)
+let env.runner.artifacts.product.(entry, product)
+let env.runner.artifacts.run
+let env.runner.notes.(count)
+
+let translation := 1
+
+let first_check := 2
+
+let second_check := 4
+
+let kernel := 8
+
+let operand := 16
+
+// An empty list of withdrawals leaves both routes open. With no record of
+// the dependencies we cannot decide whether either route is still sound.
+let routes := (
+  | unknown
+  | recorded (bool, bool)
+)
+
+let {pub} show : u32 -> u32 :=
+  | _ -> (
+    let _ := print.line "beside artifacts_proof: withdraw inputs of two proofs";
+    let _ := match withdraw translation unknown with
+      | unknown    -> print.line "  holds unavailable trace stays unknown"
+      | recorded _ -> print.line "  fails unavailable trace stays unknown";
+    let kept := compare 1 0 (recorded (true, true));
+    concat ["  retained the guarantee in ", decimal kept, " of 32 cases"] |> print.line
+  )
+
+// Fork at each input. Only the branch that loses it updates the routes.
+let compare : u32 -> u32 -> routes -> u32 :=
+  | bit mask remaining -> match bit with
+    | 32 -> (
+      let expected := fresh mask;
+      match remaining with
+        | recorded (local, other) -> match local with
+          | true  -> check mask expected true
+          | false -> check mask expected other
+        | unknown -> mismatch mask
+    )
+    | _ -> (
+      let kept := compare (bit * 2) mask remaining;
+      kept + compare (bit * 2) (mask + bit) (withdraw bit remaining)
+    )
+
+// Reverse dependencies. Losing a shared input invalidates both routes.
+let withdraw : u32 -> routes -> routes :=
+  | bit remaining -> match remaining with
+    | unknown -> unknown
+    | recorded (local, other) -> match bit with
+      | _ when bit = first_check  -> recorded (false, other)
+      | _ when bit = second_check -> recorded (false, other)
+      | _ when bit = kernel       -> recorded (local, false)
+      | _                         -> recorded (false, false)
+
+// Independently rebuild both keys from the inputs each proof reads. A lease
+// on either of the original entries suffices.
+let fresh : u32 -> bool :=
+  | mask -> (
+    let local := [translation, first_check, second_check, operand];
+    let other := [translation, kernel, operand];
+    let case_ := run.timeline (
+      name := "withdrawal", scenario := "", budget := 10,
+      entries := [entry (key local 0, 1), entry (key other 0, 1)],
+      events := [opens 1, asks (1, key local mask), asks (1, key other mask), ends 1],
+    );
+    let run.run (turns, _) := run.replay case_;
+    0 < count "lease " (run.notes turns)
+  )
+
+let key : [u32] -> u32 -> product :=
+  | inputs mask -> product (key := revisions inputs mask, objects := [object (1, 1)])
+
+let revisions : [u32] -> u32 -> bytes :=
+  | inputs mask -> match inputs with
+    | [] -> ""
+    | [bit, ..rest] -> concat [
+      decimal bit, "=", decimal (mask / bit % 2), "/", revisions rest mask,
+    ]
+
+let check : u32 -> bool -> bool -> u32 :=
+  | mask expected found -> match expected with
+    | true  -> match found with
+      | true  -> 1
+      | false -> mismatch mask
+    | false -> match found with
+      | true  -> mismatch mask
+      | false -> 0
+
+let mismatch : u32 -> u32 :=
+  | mask -> (
+    let _ := concat ["  fails withdrawal mask ", decimal mask] |> print.line;
+    0
+  )
