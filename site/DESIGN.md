@@ -39,14 +39,24 @@ In the reader, use a near-black ground, warm paper text and a small gold
 star in the chapter gutter. Reserve gold for orientation and execution.
 Keep the glyph separate from the chapter title so search sees only text.
 
+[palette.css](ui/palette.css) holds the colors and faces. The site build puts it in
+front of `site.css`, and `./x dashboard` puts it into the
+[dashboard](../.x/progress/README.md#the-look) of the project. Change a value there and
+nowhere else. The site and the dashboard are dark in both settings of the system.
+
 | Use | Token | Value |
 | --- | --- | --- |
-| Sky and editor ground | night | #0b101d |
-| Type and reading surface | paper | #f5f3eb |
-| Body text | ink | #121824 |
-| Links and selected plate | blue | #2546a2 |
-| Editorial rules | line | #cccfcf |
-| Inspector values | light | #adc5ff |
+| Ground of a page | night | #0c0c11 |
+| Ground of a menu or panel | surface | #141419 |
+| Headings and the one filled button | paper | #f5f3eb |
+| Body text | text | #dedbd5 |
+| Captions and labels | muted | #a09fa8 |
+| Rules between rows | line | #303037 |
+| Edge of a control | control | #52515a |
+| Links and focus | blue | #c9c5e4 |
+| Orientation and execution | star | #e8c58d |
+| Failure | error | #ffad99 |
+| Text on a light plate | ink | #121824 |
 
 Use upright Bodoni Moda for the wordmark, English display type
 and the cover line. IBM Plex Sans and the platform Japanese face carry the
