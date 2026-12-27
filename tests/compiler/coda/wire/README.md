@@ -82,4 +82,4 @@ A line of [assembled.txt](assembled.txt) is `NAME | TEXT | EDITS | ANSWER`:
 - Anything else is the whole refusal, and nothing may stand beside it.
 
 At the end stand names of 1,024 and 1,025 bytes, a text of 10 MiB and one with a byte more,
-and 4,097 names of functions.
+4,097 names of functions, and names that all want the same slot of a table.
