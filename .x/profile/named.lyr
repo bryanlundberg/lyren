@@ -1,0 +1,456 @@
+// named INSTALL DIR SOURCE makes a program whose functions a profile can name, and writes
+// it to DIR/NAME with what origins says of it in DIR/NAME.names. INSTALL is what a boot
+// made. SOURCE is one of
+//
+// - the name of a tool, such as optimize, which comes from INSTALL/units,
+// - a file .unit in S0 with all of its modules, as .x/join.sh writes it,
+// - a file .lyr in the full dialect, which goes the way of lyr build.
+//
+// The code is that of the program that ships, see README.md.
+let env.core.array.(slice)
+let env.core.bool.(bool, false, true)
+let env.core.effect.(attempt, diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, mut, ref)
+let env.core.num.(u8, u32)
+let env.core.option.(none, option, some)
+let env.core.result.(err, ok, result)
+let env.core.text.(bytes, str, string)
+let env.std.fs
+let env.std.fs.path
+let env.std.host.(argument, command, exit, failure, now, print_error, program)
+let env.std.host.(io_error, reason, success, tool)
+let env.std.host.(with_argument, with_input_from, with_output_to)
+let env.std.process
+let env.std.text
+let env.std.vector
+
+let room := arena 500000000
+
+// What each step needs: the tools of the boot and the files of this program, which all
+// start with the same path.
+let work := (
+  install : string,
+  dir     : string,
+  out     : string,
+)
+
+// What is left to do without the first pass of a request: the other ones, or nothing if
+// that was the last one. Then the module of the request is the answer.
+let rest := (
+  | again
+  | finished
+  | stuck
+)
+
+let main :
+  () ->
+  exit / async, clock, fs.read, fs.write, io, process, state, alloc, fail oom,
+    diverge :=
+  | () -> match (argument 0, argument 1, argument 2) with
+    | (some install, some dir, some source) -> (
+      let name := path.name (string.view source);
+      let made := match (text.drop_end ".lyr" name, text.drop_end ".unit" name) with
+        | (some stem, _) -> (
+          let out := "${dir}/${stem}";
+          let w   := work (install := install, dir := dir, out := out);
+          first (has_lowerer w) (| () -> from_source source w)
+        )
+        | (_, some stem) -> (
+          let out := "${dir}/${stem}";
+          let w   := work (install := install, dir := dir, out := out);
+          first (has_lowerer w) (| () -> from_unit source w)
+        )
+        | _ -> (
+          let out  := "${dir}/${name}";
+          let unit := "${install}/units/${name}";
+          let w    := work (install := install, dir := dir, out := out);
+          first (has_lowerer w) (| () -> from_unit unit w)
+        );
+      match made with
+        | true  -> success
+        | false -> failure 1
+    )
+    | _ -> refused "arguments" "Expected INSTALL DIR SOURCE"
+
+// Go on only if the step before went well.
+let first : bool -> (() -> bool / e) -> bool / e :=
+  | true next -> next ()
+  | false _   -> false
+
+// The lowerer that writes the table of functions. The driver leaves its image in .work.
+let has_lowerer : ref work -> bool / async, fs.read, fs.write, io, process :=
+  | w -> match done w.dir (fs.create_dir_all w.dir) with
+    | false -> false
+    | true  -> (
+      let label : string := "//coda/targets:x64_linux_named";
+      let built :=
+        program "${w.install}/workspace-tools/lyr"
+          |> with_argument "build"
+          |> with_argument label
+          |> with_output_to "${w.dir}/build.log"
+          |> process.run;
+      match built with
+        | ok 0 -> native ".work/dev/coda+targets/x64_linux_named.b0" (lowerer w) w
+        | _    -> (
+          let _ := print_error "named: ${label} does not build\n";
+          false
+        )
+    )
+
+let done : ref string -> result () io_error -> bool / io :=
+  | _ (ok _) -> true
+  | path (err cause) -> (
+    let _ := print_error "named: ${path}: ${reason cause}\n";
+    false
+  )
+
+let built : ref string -> ref work -> bool / async, io, process :=
+  | source w ->
+    program "${w.dir}/install/lyr"
+      |> with_argument "build"
+      |> with_argument "--dialect"
+      |> with_argument "full"
+      |> with_argument source
+      |> with_argument "--out"
+      |> with_argument w.out
+      |> ended_well "lyr build"
+
+let ended_well : ref string -> command -> bool / async, io, process :=
+  | what start -> match process.run start with
+    | ok 0 -> true
+    | _    -> (
+      let _ := print_error "named: ${what} failed\n";
+      false
+    )
+
+// 493 is what chmod calls 755.
+let native :
+  ref string -> ref string -> ref work -> bool / async, fs.write, io, process :=
+  | image to w -> match through "filter" image to w with
+    | true  -> done to (fs.set_permissions 493 to)
+    | false -> false
+
+// Run a tool of the install from one file to another. A tool that refuses its input says
+// why in its output.
+let through :
+  ref string -> ref string -> ref string -> ref work -> bool / async, io, process :=
+  | name from to w -> run_to "${w.install}/workspace-tools/${name}" from to
+
+let run_to : ref string -> ref string -> ref string -> bool / async, io, process :=
+  | path from to -> (
+    match status_of path from to with
+      | 0 -> true
+      | _ -> (
+        let _ := print_error "named: ${path} refuses ${from}, see ${to}\n";
+        false
+      )
+  )
+
+let status_of : ref string -> ref string -> ref string -> u8 / async, io, process :=
+  | path from to -> (
+    let ended :=
+      program path
+        |> with_input_from from
+        |> with_output_to to
+        |> process.run;
+    match ended with
+      | ok status -> status
+      | err cause -> (
+        let _ := print_error "named: ${path}: ${reason cause}\n";
+        127
+      )
+  )
+
+let lowerer : ref work -> string :=
+  | w -> "${w.dir}/x64_linux_named"
+
+// The way of a file in the full dialect is lyr build with two other tools: the lowerer
+// that writes the table, and a bind that keeps what it reads. The driver knows its tools
+// by a digest in a file. The time in the text of bind makes it another tool each time,
+// so the driver runs it even for a source that it has seen.
+let from_source :
+  ref string -> ref work ->
+    bool / async, clock, fs.read, fs.write, io, process, state, alloc, fail oom :=
+  | source w -> match other_tools w with
+    | false -> false
+    | true  -> match built source w with
+      | false -> false
+      | true  -> names_of_bound w
+
+let other_tools : ref work -> bool / async, clock, fs.read, fs.write, io, process :=
+  | w -> match same_tools w with
+    | false -> false
+    | true  -> match (new_lowerer w, new_bind w) with
+      | (true, true) -> identified "bind" w ∧ identified "x64_linux" w
+      | _            -> false
+
+// Hard links, since the driver looks for its tools beside its own file.
+let same_tools : ref work -> bool / async, fs.read, fs.write, io, process :=
+  | w -> (
+    let tools := "${w.dir}/install";
+    let old   := match fs.exists tools with
+      | true  -> done tools (fs.remove_dir_all tools)
+      | false -> true;
+    match old with
+      | false -> false
+      | true  ->
+        tool "cp"
+          |> with_argument "-al"
+          |> with_argument "${w.install}/workspace-tools"
+          |> with_argument tools
+          |> ended_well "cp"
+  )
+
+let new_lowerer : ref work -> bool / fs.read, fs.write, io :=
+  | w -> (
+    let path := "${w.dir}/install/x64_linux";
+    let _    := fs.remove_file path;
+    match copied (lowerer w) path with
+      | true  -> done path (fs.set_permissions 493 path)
+      | false -> false
+  )
+
+let copied : ref string -> ref string -> bool / fs.read, fs.write, io :=
+  | from to -> done to (fs.copy from to)
+
+let new_bind : ref work -> bool / clock, fs.write, io :=
+  | w -> (
+    let path := "${w.dir}/install/bind";
+    let keep := "tee '${w.dir}/bound' | '${w.install}/workspace-tools/bind'";
+    let _    := fs.remove_file path;
+    match done path (fs.write_text path "#!/bin/sh\n# ${now ()}\n${keep}\n") with
+      | true  -> done path (fs.set_permissions 493 path)
+      | false -> false
+  )
+
+let identified : ref string -> ref work -> bool / async, fs.write, io, process :=
+  | name w -> (
+    let path := "${w.dir}/install/${name}";
+    match digest_of path with
+      | none      -> false
+      | some text -> keep_digest "${path}.id" text
+  )
+
+let digest_of : ref string -> option string / async, process :=
+  | path -> match process.output (tool "sha256sum" |> with_argument path) with
+    | err _    -> none
+    | ok ended -> first_word (string.view ended.text)
+
+let first_word : str -> option string :=
+  | line -> match text.cut " " line with
+    | some (word, _) -> some "${word}"
+    | none           -> none
+
+// The links of the install share the old file, so it goes first.
+let keep_digest : ref string -> ref string -> bool / fs.write, io :=
+  | path digest -> (
+    let _ := fs.remove_file path;
+    done path (fs.write_text path digest)
+  )
+
+// The byte 2 tells origins that this is the input of bind.
+let names_of_bound :
+  ref work -> bool / async, fs.read, fs.write, io, process, state, alloc, fail oom :=
+  | w -> (
+    let request := "${w.out}.unit";
+    match done request (fs.write_text request "\u{2}") with
+      | false -> false
+      | true  -> match added "${w.dir}/bound" request with
+        | false -> false
+        | true  -> through "origins" request "${w.out}.names" w
+  )
+
+// Put a file behind another one.
+let added :
+  ref string -> ref string -> bool / fs.read, fs.write, io, state, alloc, fail oom :=
+  | from to -> (
+    let data : vector u8 := mut (vector.empty_in room ());
+    match fs.read_into from data with
+      | err cause -> done from (err cause)
+      | ok _      -> done to (fs.append to (vector.view data))
+  )
+
+// The way of a tool: C0, the lifter, the passes as far as there is room for them, and the
+// lowerer. This is what the boot does with the unit.
+let from_unit :
+  ref string -> ref work ->
+    bool / async, fs.read, fs.write, io, process, state, alloc, fail oom, diverge :=
+  | unit w -> match through "c0_wide" unit "${w.out}.b0" w with
+    | false -> false
+    | true  -> match through "origins" unit "${w.out}.names" w with
+      | false -> false
+      | true  -> match lifted w with
+        | false -> false
+        | true  -> improved_and_lowered w
+
+// The 2 in front of an image asks for a module in Wire v2, which the boot takes too.
+let lifted :
+  ref work -> bool / async, fs.read, fs.write, io, process, state, alloc, fail oom :=
+  | w -> match done "request" (fs.write_text "${w.out}.lift" "2") with
+    | false -> false
+    | true  -> match added "${w.out}.b0" "${w.out}.lift" with
+      | false -> false
+      | true  -> through "lift" "${w.out}.lift" "${w.out}.module" w
+
+let improved_and_lowered :
+  ref work ->
+    bool / async, fs.read, fs.write, io, process, state, alloc, fail oom, diverge :=
+  | w -> match first (asks_all w) (| () -> share_first w) with
+    | false -> false
+    | true  -> match improved w with
+      | false -> false
+      | true  -> match copied "${w.out}.answer" "${w.out}.lines" with
+        | false -> false
+        | true  -> lowered w
+
+let asks_all : ref work -> bool / fs.read, fs.write, io, state, alloc, fail oom :=
+  | w -> match done "request" (fs.write_text "${w.out}.request" "all\n") with
+    | false -> false
+    | true  -> added "${w.out}.module" "${w.out}.request"
+
+// If the answer to `all` still has its first pass, that one alone was too much. Then the
+// boot shares repeated computations first, see .x/coda_tools.lyr, and asks once more.
+let share_first :
+  ref work ->
+    bool / async, fs.read, fs.write, io, process, state, alloc, fail oom, diverge :=
+  | w -> (
+    let request := "${w.out}.request";
+    let answer  := "${w.out}.answer";
+    let tool    := "${w.install}/workspace-tools/optimize";
+    match status_of tool request answer with
+      | 0 -> (
+        match has_first_pass answer with
+          | false -> true
+          | true  -> match asks_share w with
+            | false -> false
+            | true  -> shared w (status_of tool request answer)
+      )
+      | _ -> true
+  )
+
+let asks_share : ref work -> bool / fs.read, fs.write, io, state, alloc, fail oom :=
+  | w -> match done "request" (fs.write_text "${w.out}.request" "write share\n") with
+    | false -> false
+    | true  -> added "${w.out}.module" "${w.out}.request"
+
+let shared : ref work -> u8 -> bool / fs.read, fs.write, io, state, alloc, fail oom :=
+  | w 0 -> first (copied "${w.out}.answer" "${w.out}.module") (| () -> asks_all w)
+  | w _ -> asks_all w
+
+let has_first_pass : ref string -> bool / fs.read, state, alloc, fail oom, diverge :=
+  | path -> (
+    let data : vector u8 := mut (vector.empty_in room ());
+    match fs.open path (| (file : ref fs.handle) -> fs.read_from file 12 data) with
+      | err _ -> false
+      | ok _  -> starts_with_text (bytes "some ranges ") (vector.view data) 0
+  )
+
+let starts_with_text : bytes -> bytes -> u32 -> bool / diverge :=
+  | wanted data i -> match decide_bool (i = slice.len wanted) with
+    | true  -> true
+    | false -> match decide_bool (byte i data = byte i wanted) with
+      | true  -> starts_with_text wanted data (i + 1)
+      | false -> false
+
+// An answer that is no module is the next request. If a pass has no room for the module,
+// the request goes on without it.
+let improved :
+  ref work ->
+    bool / async, fs.read, fs.write, io, process, state, alloc, fail oom, diverge :=
+  | w -> (
+    let request := "${w.out}.request";
+    let answer  := "${w.out}.answer";
+    match status_of "${w.install}/workspace-tools/optimize" request answer with
+      | 0 -> (
+        match starts_with 115 answer with
+          | false -> true
+          | true  -> match done answer (fs.rename answer request) with
+            | true  -> improved w
+            | false -> false
+      )
+      | _ -> match without_first request answer with
+        | again    -> improved w
+        | finished -> true
+        | stuck    -> refused_pass request
+  )
+
+let starts_with : u8 -> ref string -> bool / fs.read, state, alloc, fail oom :=
+  | wanted path -> (
+    let data : vector u8 := mut (vector.empty_in room ());
+    match fs.open path (| (file : ref fs.handle) -> fs.read_from file 1 data) with
+      | err _ -> false
+      | ok _  -> decide_bool (byte 0 (vector.view data) = wanted)
+  )
+
+let byte : u32 -> bytes -> u8 :=
+  | i data when i < slice.len data -> data[i]
+  | _ _ -> 0
+
+let without_first :
+  ref string -> ref string ->
+    rest / fs.read, fs.write, io, state, alloc, fail oom, diverge :=
+  | request answer -> (
+    let data : vector u8 := mut (vector.empty_in room ());
+    match done request (counted (fs.read_into request data)) with
+      | false -> stuck
+      | true  -> (
+        let whole := vector.view data;
+        let end   := word_end 5 whole;
+        let on    := behind (end + 1) whole;
+        match (starts_some whole, byte end whole) with
+          | (false, _) -> stuck
+          | (_, 32)    -> (
+            match done request (fs.write_text request "some ") with
+              | false -> stuck
+              | true  -> after again (done request (fs.append request on))
+          )
+          | _          -> after finished (done answer (fs.write answer on))
+      )
+  )
+
+let counted : result u32 io_error -> result () io_error :=
+  | ok _      -> ok ()
+  | err cause -> err cause
+
+let word_end : u32 -> bytes -> u32 / diverge :=
+  | i data -> match byte i data with
+    | 10 -> i
+    | 32 -> i
+    | 0  -> i
+    | _  -> word_end (i + 1) data
+
+let behind : u32 -> bytes -> bytes :=
+  | i data when i ≤ slice.len data -> data[i..slice.len data]
+  | _ _ -> bytes ""
+
+let starts_some : bytes -> bool :=
+  | data -> decide_bool (byte 0 data = 115)
+
+let after : rest -> bool -> rest :=
+  | next true -> next
+  | _ false   -> stuck
+
+let refused_pass : ref string -> bool / io :=
+  | request -> (
+    let _ := print_error "named: optimize refuses ${request}\n";
+    false
+  )
+
+// An answer that starts with [ is what the next run needs behind the module.
+let lowered :
+  ref work ->
+    bool / async, fs.read, fs.write, io, process, state, alloc, fail oom, diverge :=
+  | w -> match run_to (lowerer w) "${w.out}.lines" w.out with
+    | false -> false
+    | true  -> match starts_with 91 w.out with
+      | false -> done w.out (fs.set_permissions 493 w.out)
+      | true  -> match copied "${w.out}.answer" "${w.out}.lines" with
+        | false -> false
+        | true  -> first (added w.out "${w.out}.lines") (| () -> lowered w)
+
+let refused : ref string -> ref string -> exit / io :=
+  | what why -> (
+    let _ := print_error "named: ${what}: ${why}\n";
+    failure 1
+  )

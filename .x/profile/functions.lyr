@@ -1,0 +1,536 @@
+// functions PROGRAM PROFILE [NAMES [ROWS [EVENT]]] tells what each function of a program
+// cost. README.md tells how to make the three files:
+//
+// - PROGRAM is an ELF file with a table of functions, as x64_linux_named writes it.
+// - PROFILE comes from callgrind with --dump-instr=yes.
+// - NAMES is what origins says of the unit, or - for the names in the table.
+//
+// A row has the cost of the function itself and its share, how often it was entered, the
+// cost of one entry, the share with all that it calls, and who calls it most. EVENT is
+// Ir if it is missing, or another one that callgrind counts, such as D1mr.
+let env.core.arith.(div, mod)
+let env.core.array.(slice)
+let env.core.bool.(bool, false, true)
+let env.core.effect.(attempt, diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, mut, ref)
+let env.core.num.(u8, u32, u64)
+let env.core.option.(none, option, some)
+let env.core.result.(err, ok, result)
+let env.core.text.(bytes, str, string)
+let env.std.cmp.(equal, greater, less, ordering)
+let env.std.fmt
+let env.std.fs
+let env.std.host.(argument, exit, failure, print, print_error, reason, success)
+let env.std.parse
+let env.std.vector
+
+let room := arena 1000000000
+
+// What the rows need of a function: where its code starts and where its name stands.
+let spot := (
+  start : u32,
+  name  : u32,
+)
+
+// One line of the profile about calls: who calls whom, how often and at what cost.
+let edge := (
+  callee : u32,
+  caller : u32,
+  calls  : u64,
+  cost   : u64,
+)
+
+// The sums of the functions, in the order of their addresses. The item 0 stands for the
+// code in front of all of them, which starts the program.
+let sums := (
+  places  : vector spot,
+  own     : vector u64,
+  entered : vector u64,
+  whole   : vector u64,
+  edges   : vector edge,
+)
+
+let main : () -> exit / io, fs.read, state, alloc, fail oom, diverge :=
+  | () -> match (argument 0, argument 1) with
+    | (some program, some profile) -> (
+      let elf   : vector u8 := mut (vector.empty_in room ());
+      let lines : vector u8 := mut (vector.empty_in room ());
+      let names : vector u8 := mut (vector.empty_in room ());
+      let named := taken_names (argument 2) names;
+      match (taken program elf, taken profile lines, named) with
+        | (true, true, true) ->
+          tell (vector.view elf) (vector.view lines) (vector.view names)
+        | _                  -> failure 1
+    )
+    | _ -> refused "arguments" "Expected PROGRAM PROFILE [NAMES [ROWS [EVENT]]]"
+
+let taken : string -> mut (vector u8) -> bool / io, fs.read, state, alloc, fail oom :=
+  | path data -> match fs.read_into path data with
+    | ok _ -> true
+    | err cause -> (
+      let _ := print_error "functions: ${path}: ${reason cause}\n";
+      false
+    )
+
+let taken_names :
+  option string -> mut (vector u8) -> bool / io, fs.read, state, alloc, fail oom :=
+  | none _           -> true
+  | (some "-")  _    -> true
+  | (some path) data -> taken path data
+
+let tell :
+  bytes -> bytes -> bytes -> exit / io, state, alloc, fail oom, diverge :=
+  | elf lines names -> (
+    let all := mut (
+      sums (
+        places  := vector.empty_in room (),
+        own     := vector.empty_in room (),
+        entered := vector.empty_in room (),
+        whole   := vector.empty_in room (),
+        edges   := vector.empty_in room (),
+      )
+    );
+    vector.push (spot (start := 0, name := 0)) all.places;
+    let titles := read_table elf 0 all.places;
+    in_order all.places;
+    zeros (vector.len all.places) all;
+    let event := match argument 4 with
+      | none      -> 0
+      | some name -> column_of (string.view name) lines;
+    match (vector.len all.places, event) with
+      | (1, _)          -> refused "PROGRAM" "It has no table of functions"
+      | (_, 0xffffffff) -> refused "EVENT"   "The profile does not count it"
+      | _ -> (
+        read_costs event lines all;
+        report elf titles names all
+      )
+  )
+
+// All addresses and places in these files fit 32 bits. The answer is where the names of
+// the functions start. A section of kind 2 has the functions, and names that one.
+let read_table :
+  bytes -> u32 -> mut (vector spot) -> u32 / state, alloc, fail oom, diverge :=
+  | elf i places when i < half 60 elf -> (
+    let row := word 40 elf + 64 * i;
+    match word (row + 4) elf with
+      | 2 -> (
+        let from := word (row + 24) elf;
+        let stop := from + word (row + 32) elf;
+        read_places elf (from + 24) stop places;
+        word (word 40 elf + 64 * word (row + 40) elf + 24) elf
+      )
+      | _ -> read_table elf (i + 1) places
+  )
+  | _ _ _ -> 0
+
+let half : u32 -> bytes -> u32 :=
+  | i data -> byte i data + 256 * byte (i + 1) data
+
+// A byte of the data, or zero behind its end.
+let byte : u32 -> bytes -> u32 :=
+  | i data when i < slice.len data -> u32 data[i]
+  | _ _ -> 0
+
+let row : u32 -> u64 -> string -> ref sums -> () / io :=
+  | f total name all -> (
+    let own     := read f all.own;
+    let entered := read f all.entered;
+    let each    := parted (own * 10) entered;
+    let whole   := capped total (higher own (read f all.whole));
+    let first   := "${fmt.right 12 "${own}"} ${share own total}";
+    let second  := "${fmt.right 12 "${entered}"} ${fmt.right 7 (tenths each)}";
+    line "${first} ${second}       ${share whole total}  ${name}"
+  )
+
+let read : u32 -> ref (vector u64) -> u64 :=
+  | i xs when i < vector.len xs -> xs[i]
+  | _ _ -> 0
+
+// A quotient, or 0 for a function that nobody enters.
+let parted : u64 -> u64 -> u64 :=
+  | n by when 0 < by -> div n by
+  | _ _              -> 0
+
+// A function that calls itself through others has its calls in the sum more than once.
+let capped : u64 -> u64 -> u64 :=
+  | most n when most < n -> most
+  | _ n -> n
+
+let higher : u64 -> u64 -> u64 :=
+  | a b when a < b -> b
+  | a _            -> a
+
+let share : u64 -> u64 -> string :=
+  | part total ->
+    "${fmt.right 5 (tenths (parted (part * 1000 + div total 2) total))}%"
+
+let tenths : u64 -> string :=
+  | n -> "${div n 10}.${mod n 10}"
+
+let line : string -> () / io :=
+  | text -> (
+    let _ := print "${text}\n";
+    ()
+  )
+
+let word : u32 -> bytes -> u32 :=
+  | i data -> half i data + 65536 * half (i + 2) data
+
+let read_places :
+  bytes -> u32 -> u32 -> mut (vector spot) -> () / state, alloc, fail oom, diverge :=
+  | elf at stop places when at < stop -> (
+    match byte (at + 4) elf & 15 with
+      | 2 -> (
+        let start := word (at + 8) elf;
+        vector.push (spot (start := start, name := word at elf)) places;
+      )
+      | _ -> ();
+    read_places elf (at + 24) stop places
+  )
+  | _ _ _ _ -> ()
+
+let in_order : mut (vector spot) -> () / state, diverge :=
+  | places -> vector.sort_unstable by_start places
+
+let by_start : ref spot -> ref spot -> ordering :=
+  | a b -> ordered a.start b.start
+
+let ordered : u32 -> u32 -> ordering :=
+  | a b when a < b -> less
+  | a b when b < a -> greater
+  | _ _            -> equal
+
+let zeros : u32 -> mut sums -> () / state, alloc, fail oom, diverge :=
+  | 0 _   -> ()
+  | n all -> (
+    vector.push 0 all.own;
+    vector.push 0 all.entered;
+    vector.push 0 all.whole;
+    zeros (n - 1) all
+  )
+
+// The column of an event, or 0xffffffff without one.
+let column_of : str -> bytes -> u32 / diverge :=
+  | name lines -> events_line name 0 lines
+
+let events_line : str -> u32 -> bytes -> u32 / diverge :=
+  | name at lines when at < slice.len lines -> (
+    match starts "events: " at lines with
+      | true  -> event_from name 0 (at + 8) lines
+      | false -> events_line name (line_end at lines + 1) lines
+  )
+  | _ _ _ -> 0xffffffff
+
+let starts : str -> u32 -> bytes -> bool :=
+  | wanted at lines -> starts_from 0 (str.bytes wanted) at lines
+
+let starts_from : u32 -> bytes -> u32 -> bytes -> bool :=
+  | i wanted at lines when i < slice.len wanted -> (
+    match decide_bool (u32 wanted[i] = byte (at + i) lines) with
+      | true  -> starts_from (i + 1) wanted at lines
+      | false -> false
+  )
+  | _ _ _ _ -> true
+
+let event_from : str -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | name n at lines -> match byte at lines with
+    | 10 -> 0xffffffff
+    | 0  -> 0xffffffff
+    | _  -> (
+      let behind := byte (at + str.len name) lines;
+      match starts name at lines ∧ (behind < 33) with
+        | true  -> n
+        | false -> event_from name (n + 1) (skip_word at lines) lines
+    )
+
+let skip_word : u32 -> bytes -> u32 :=
+  | at lines when at < slice.len lines -> (
+    match lines[at] with
+      | 32 -> at + 1
+      | 10 -> at
+      | _  -> skip_word (at + 1) lines
+  )
+  | at _ -> at
+
+let line_end : u32 -> bytes -> u32 :=
+  | at lines when at < slice.len lines -> (
+    match lines[at] with
+      | 10 -> at
+      | _  -> line_end (at + 1) lines
+  )
+  | at _ -> at
+
+let refused : string -> string -> exit / io :=
+  | what why -> (
+    let _ := print_error "functions: ${what}: ${why}\n";
+    failure 1
+  )
+
+// The profile is a text. A line that starts with a digit, a sign or a star has an address,
+// a line of source and what that cost. Each address can be a step from the one before. The
+// line behind calls= has the cost of these calls.
+let read_costs :
+  u32 -> bytes -> mut sums -> () / state, alloc, fail oom, diverge :=
+  | event lines all -> read_line event lines 0 0 (0, 0) all
+
+// The calls of the line before are how many there were and the address they go to.
+let read_line :
+  u32 -> bytes -> u32 -> u32 -> (u64, u32) -> mut sums ->
+    () / state, alloc, fail oom, diverge :=
+  | event lines at address (calls, target) all when at < slice.len lines -> (
+    let next := line_end at lines + 1;
+    match byte at lines with
+      | 99 when starts "calls=" at lines -> (
+        let (count, behind) := number (at + 6) 0 lines;
+        let (to, _)         := position (behind + 1) address lines;
+        read_line event lines next address (count, to) all
+      )
+      | first when is_position first     -> (
+        let (here, behind) := position at address lines;
+        let cost := column event (skip_word (behind + 1) lines) lines;
+        match calls with
+          | 0 -> (
+            let first := column 0 (skip_word (behind + 1) lines) lines;
+            add_cost here cost first all
+          )
+          | _ -> add_calls here target calls cost all;
+        read_line event lines next here (0, 0) all
+      )
+      | _ -> read_line event lines next address (calls, target) all
+  )
+  | _ _ _ _ _ _ -> ()
+
+let number : u32 -> u64 -> bytes -> (u64, u32) / diverge :=
+  | at sum lines -> match byte at lines - 48 with
+    | digit when digit < 10 -> number (at + 1) (sum * 10 + u64 digit) lines
+    | _                     -> (sum, at)
+
+// The address that a line has, and the place behind it.
+let position : u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | at old lines -> match byte at lines with
+    | 42 -> (old, at + 1)
+    | 43 -> (
+      let (step, behind) := small (at + 1) 0 lines;
+      (old + step, behind)
+    )
+    | 45 -> (
+      let (step, behind) := small (at + 1) 0 lines;
+      (old - step, behind)
+    )
+    | _  -> hexadecimal (at + 2) 0 lines
+
+// The same for a number that fits 32 bits.
+let small : u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | at sum lines -> match byte at lines - 48 with
+    | digit when digit < 10 -> small (at + 1) (sum * 10 + digit) lines
+    | _                     -> (sum, at)
+
+let hexadecimal : u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | at sum lines -> match byte at lines with
+    | c when c - 48 < 10 -> hexadecimal (at + 1) (sum * 16 + c - 48) lines
+    | c when c - 97 < 6  -> hexadecimal (at + 1) (sum * 16 + c - 87) lines
+    | _                  -> (sum, at)
+
+let is_position : u32 -> bool :=
+  | 42    -> true
+  | 43    -> true
+  | 45    -> true
+  | first -> (47 < first) ∧ (first < 58)
+
+// The number in a column. callgrind leaves zeros at the end of a line out.
+let column : u32 -> u32 -> bytes -> u64 / diverge :=
+  | 0 at lines -> (
+    let (cost, _) := number at 0 lines;
+    cost
+  )
+  | n at lines -> column (n - 1) (skip_word at lines) lines
+
+let add_cost : u32 -> u64 -> u64 -> mut sums -> () / state, diverge :=
+  | address cost first all -> (
+    let f := function_at address all.places;
+    add f cost all.own;
+    match decide_bool (start_of f all.places = address) with
+      | true  -> add f first all.entered
+      | false -> ()
+  )
+
+// The last function that starts at an address or in front of it.
+let function_at : u32 -> ref (vector spot) -> u32 / diverge :=
+  | address places -> vector.bound (| (p : ref spot) -> p.start ≤ address) places - 1
+
+let add : u32 -> u64 -> mut (vector u64) -> () / state :=
+  | i more xs when i < vector.len xs -> (
+    xs[i] := xs[i] + more;
+  )
+  | _ _ _ -> ()
+
+let start_of : u32 -> ref (vector spot) -> u32 :=
+  | f places when f < vector.len places -> places[f].start
+  | _ _ -> 0
+
+let add_calls :
+  u32 -> u32 -> u64 -> u64 -> mut sums -> () / state, alloc, fail oom, diverge :=
+  | from to calls cost all -> (
+    let caller := function_at from all.places;
+    let callee := function_at to   all.places;
+    vector.push (
+      edge (callee := callee, caller := caller, calls := calls, cost := cost)
+    ) all.edges;
+    match decide_bool (caller = callee) with
+      | true  -> ()
+      | false -> add callee cost all.whole
+  )
+
+// The rows, the most expensive function first.
+let report :
+  bytes -> u32 -> bytes -> mut sums -> exit / io, state, alloc, fail oom, diverge :=
+  | elf titles names all -> (
+    let total := total_of 0 0 all.own;
+    let order : vector u32 := mut (vector.empty_in room ());
+    numbers 0 (vector.len all.own) order;
+    vector.sort (
+      | (a : ref u32) (b : ref u32) ->
+        costlier (read (u32 a) all.own) (read (u32 b) all.own)
+    ) order;
+    vector.sort by_call all.edges;
+    let known : vector spot := mut (vector.empty_in room ());
+    read_names names 0 0 known;
+    in_order known;
+    line "Total ${fmt.grouped "," "${total}"}";
+    line
+      "        Self  Share      Entries    Each   With calls  Function (most calls)";
+    rows 0 (rows_wanted ()) total elf titles names known order all;
+    success
+  )
+
+let total_of : u32 -> u64 -> ref (vector u64) -> u64 / diverge :=
+  | i sum xs when i < vector.len xs -> total_of (i + 1) (sum + xs[i]) xs
+  | _ sum _ -> sum
+
+let numbers : u32 -> u32 -> mut (vector u32) -> () / state, alloc, fail oom, diverge :=
+  | i n order when i < n -> (
+    vector.push i order;
+    numbers (i + 1) n order
+  )
+  | _ _ _ -> ()
+
+let costlier : u64 -> u64 -> ordering :=
+  | a b when b < a -> less
+  | a b when a < b -> greater
+  | _ _            -> equal
+
+let by_call : ref edge -> ref edge -> ordering :=
+  | a b -> match ordered a.callee b.callee with
+    | equal -> ordered a.caller b.caller
+    | other -> other
+
+// origins says subject OFFSET NAME for a function and then body START STOP for each part
+// of the image that has its code.
+let read_names :
+  bytes -> u32 -> u32 -> mut (vector spot) -> () / state, alloc, fail oom, diverge :=
+  | names at name known when at < slice.len names -> (
+    let next := line_end at names + 1;
+    match (starts "subject " at names, starts "body " at names) with
+      | (true, _) -> read_names names next (skip_word (at + 8) names) known
+      | (_, true) -> (
+        let (record, _) := small (at + 5) 0 names;
+        vector.push (spot (start := record, name := name)) known;
+        read_names names next name known
+      )
+      | _         -> read_names names next name known
+  )
+  | _ _ _ _ -> ()
+
+let rows :
+  u32 -> u32 -> u64 -> bytes -> u32 -> bytes -> ref (vector spot) ->
+    ref (vector u32) -> ref sums -> () / io, diverge :=
+  | i most total elf titles names known order all when i < vector.len order -> (
+    let f := order[i];
+    match (i < most) ∧ (0 < read f all.own) with
+      | false -> ()
+      | true  -> (
+        let name := name_of f elf titles names known all;
+        let from := most_from f all;
+        let who  := match from with
+          | 0xffffffff -> ""
+          | caller     -> " (${name_of caller elf titles names known all})";
+        row f total "${name}${who}" all;
+        rows (i + 1) most total elf titles names known order all
+      )
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+// The name in the source, if the table has fN and origins knows the record N, or else
+// the name in the table.
+let name_of :
+  u32 -> bytes -> u32 -> bytes -> ref (vector spot) -> ref sums -> string / diverge :=
+  | 0 _ _ _ _ _ -> "the start"
+  | f elf titles names known all when f < vector.len all.places -> (
+    let title := titles + all.places[f].name;
+    let (record, _) := small (title + 1) 0 elf;
+    let i := vector.bound (| (p : ref spot) -> p.start < record) known;
+    match decide_bool (byte title elf = 102) with
+      | true when start_of i known = record -> (
+        match i < vector.len known with
+          | true  -> between known[i].name names
+          | false -> between title elf
+      )
+      | _                                   -> between title elf
+  )
+  | _ _ _ _ _ _ -> "?"
+
+// The word at a place, up to a blank, the end of a line or a zero.
+let between : u32 -> bytes -> string / diverge :=
+  | from data -> (
+    let to := word_end from data;
+    match (from ≤ to) ∧ (to ≤ slice.len data) with
+      | false -> "?"
+      | true  -> match str.from_utf8 data[from..to] with
+        | ok text -> "${text}"
+        | err _   -> "?"
+  )
+
+let word_end : u32 -> bytes -> u32 / diverge :=
+  | at data -> match 32 < byte at data with
+    | true  -> word_end (at + 1) data
+    | false -> at
+
+// The function that calls another one most often, without the other one itself.
+let most_from : u32 -> ref sums -> u32 / diverge :=
+  | f all -> (
+    let first := vector.bound (| (e : ref edge) -> e.callee < f) all.edges;
+    most_calls f first (0xffffffff, 0) (0xffffffff, 0) all.edges
+  )
+
+// The best caller so far, and the one of the edges just read, with their calls. The edges
+// of one caller are neighbors.
+let most_calls :
+  u32 -> u32 -> (u32, u64) -> (u32, u64) -> ref (vector edge) -> u32 / diverge :=
+  | f i best (caller, calls) edges when i < vector.len edges -> (
+    let e := ref edges[i];
+    match (decide_bool (e.callee = f), decide_bool (e.caller = caller)) with
+      | (false, _)   -> first_of (better best (caller, calls))
+      | (true, true) -> most_calls f (i + 1) best (caller, calls + e.calls) edges
+      | _ -> (
+        let now := better best (caller, calls);
+        match decide_bool (e.caller = f) with
+          | true  -> most_calls f (i + 1) now (0xffffffff, 0) edges
+          | false -> most_calls f (i + 1) now (e.caller, e.calls) edges
+      )
+  )
+  | _ _ best last _ -> first_of (better best last)
+
+let first_of : (u32, u64) -> u32 :=
+  | (a, _) -> a
+
+let better : (u32, u64) -> (u32, u64) -> (u32, u64) :=
+  | (a, m) (_, n) when n ≤ m -> (a, m)
+  | _ other -> other
+
+let rows_wanted : () -> u32 / io :=
+  | () -> match argument 3 with
+    | none -> 30
+    | some text -> match parse.natural 100000 (string.view text) with
+      | ok n when n < 100001 -> u32 n
+      | _                    -> 30

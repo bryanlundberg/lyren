@@ -23,7 +23,8 @@ an address gives its record. [Attribute](#attribute-a-seed-lowered-tool)
 the cost to B0 functions that way. The [compact
 programs](../../../lyren/compiler/backends/native/README.md#compact-linux-programs)
 of a boot and what `link` builds, such as lyr or the corpus runner, have no
-such slots. Report them per process.
+such slots. Build them with [names](../../../.x/profile/README.md) instead: the code is
+the same, and a table of symbols tells the functions apart.
 
 To see which functions of the compiler do the work, count their entries.
 `lyr test --profile //bootstrap:spec` compiles a small program, and

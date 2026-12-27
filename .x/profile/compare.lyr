@@ -1,0 +1,276 @@
+// compare BASE HEAD ROUNDS DIR INPUT... runs two builds of a program with each input and
+// prints a row for it. An input is the file that the programs read.
+//
+// First both have to give the same status and output, or the row says so and the program
+// ends with 1. Then callgrind counts the instructions of one run each. Last come the
+// rounds: each one runs both programs, and every other one starts with HEAD. The files
+// go to DIR, which may be on a disk: only the first runs write there.
+let env.core.arith.(div, mod)
+let env.core.bool.(bool, false, true)
+let env.core.effect.(attempt, diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, mut, ref)
+let env.core.num.(u8, u32, u64)
+let env.core.option.(none, option, some)
+let env.core.result.(err, ok, result)
+let env.core.text.(bytes, str, string)
+let env.std.cmp.(equal, greater, less, ordering)
+let env.std.fmt
+let env.std.fs
+let env.std.fs.path
+let env.std.host.(argument, command, exit, failure, now, print, print_error, program)
+let env.std.host.(success, tool)
+let env.std.host.(with_argument, with_input_from, with_output_to)
+let env.std.parse
+let env.std.process
+let env.std.text
+let env.std.vector
+
+let room := arena 500000000
+
+// The two programs and what every row needs.
+let pair := (
+  base   : string,
+  head   : string,
+  rounds : u32,
+  dir    : string,
+)
+
+let main :
+  () ->
+  exit / async, clock, fs.read, fs.write, io, process, state, alloc, fail oom,
+    diverge :=
+  | () -> match (argument 0, argument 1, argument 2, argument 3) with
+    | (some base, some head, some count, some dir) -> (
+      let both := pair (
+        base := base, head := head, rounds := natural (string.view count), dir := dir,
+      );
+      let _ := fs.create_dir_all both.dir;
+      line "| Input | Output | Ir base | Ir head | Change | ms base | ms head | MiB |";
+      line "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |";
+      match rows 4 true both with
+        | true  -> success
+        | false -> failure 1
+    )
+    | _ -> (
+      let _ := print_error "compare: Expected BASE HEAD ROUNDS DIR INPUT...\n";
+      failure 1
+    )
+
+let natural : str -> u32 :=
+  | text -> match parse.natural 1000 text with
+    | ok n when n < 1001 -> u32 n
+    | _                  -> 0
+
+let line : ref string -> () / io :=
+  | text -> (
+    let _ := print "${text}\n";
+    ()
+  )
+
+let rows :
+  u32 -> bool -> ref pair ->
+    bool / async, clock, fs.read, io, process, state, alloc, fail oom, diverge :=
+  | i fine both -> match argument i with
+    | none -> fine
+    | some input -> (
+      let same := row input both;
+      rows (i + 1) (fine ∧ same) both
+    )
+
+let row :
+  ref string -> ref pair ->
+    bool / async, clock, fs.read, io, process, state, alloc, fail oom, diverge :=
+  | input both -> (
+    let name := "${path.name (string.view input)}";
+    match equal_runs input both with
+      | false -> (
+        line "| ${name} | **different** | | | | | | |";
+        false
+      )
+      | true  -> (
+        let base := instructions both.base input both;
+        let head := instructions both.head input both;
+        let time := times input both;
+        let size := memory both.head input both;
+        line "| ${name} | same | ${counts base head} | ${time} | ${size} |";
+        true
+      )
+  )
+
+// Whether both programs end alike and write the same bytes. cmp reads them, so an output
+// can have any length.
+let equal_runs : ref string -> ref pair -> bool / async, process :=
+  | input both -> (
+    let base := ended both.base input "${both.dir}/base.out";
+    let head := ended both.head input "${both.dir}/head.out";
+    match decide_bool (base = head) ∧ (base < 256) with
+      | false -> false
+      | true  -> same_files "${both.dir}/base.out" "${both.dir}/head.out"
+  )
+
+// The status of a run, or 256 if the program does not start.
+let ended : ref string -> ref string -> ref string -> u32 / async, process :=
+  | path input to -> (
+    let ended :=
+      program path
+        |> with_input_from input
+        |> with_output_to to
+        |> process.run;
+    match ended with
+      | ok status -> u32 status
+      | err _     -> 256
+  )
+
+let same_files : ref string -> ref string -> bool / async, process :=
+  | a b -> (
+    let ended :=
+      tool "cmp"
+        |> with_argument "-s"
+        |> with_argument a
+        |> with_argument b
+        |> process.run;
+    match ended with
+      | ok 0 -> true
+      | _    -> false
+  )
+
+// callgrind writes "summary: N" for the first event, which is Ir.
+let instructions :
+  ref string -> ref string -> ref pair -> u64 / async, fs.read, process :=
+  | path input both -> (
+    let kept := "${both.dir}/callgrind";
+    match process.run (counted path input kept) with
+      | err _ -> 0
+      | ok _  -> summary_in kept
+  )
+
+let counted : ref string -> ref string -> ref string -> command :=
+  | path input kept ->
+    tool "valgrind"
+      |> with_argument "-q"
+      |> with_argument "--tool=callgrind"
+      |> with_argument "--callgrind-out-file=${kept}"
+      |> with_argument path
+      |> with_input_from input
+      |> with_output_to "/dev/null"
+
+let summary_in : ref string -> u64 / fs.read :=
+  | kept -> match fs.read_to_string kept with
+    | err _   -> 0
+    | ok text -> number_behind "\nsummary: " (string.view text)
+
+let number_behind : str -> str -> u64 :=
+  | mark whole -> match text.cut mark whole with
+    | none -> 0
+    | some (_, rest) -> match text.cut "\n" rest with
+      | none -> 0
+      | some (digits, _) -> match parse.natural 1000000000000000 digits with
+        | ok n  -> n
+        | err _ -> 0
+
+// The shortest time of each program and the one in the middle, in milliseconds.
+let times :
+  ref string -> ref pair ->
+    string / async, clock, process, state, alloc, fail oom, diverge :=
+  | input both -> (
+    let base : vector u64 := mut (vector.empty_in room ());
+    let head : vector u64 := mut (vector.empty_in room ());
+    round 0 input both base head;
+    "${told base} | ${told head}"
+  )
+
+let round :
+  u32 -> ref string -> ref pair -> mut (vector u64) -> mut (vector u64) ->
+    () / async, clock, process, state, alloc, fail oom, diverge :=
+  | i input both base head when i < both.rounds -> (
+    match mod i 2 with
+      | 0 -> (
+        vector.push (timed both.base input) base;
+        vector.push (timed both.head input) head;
+      )
+      | _ -> (
+        vector.push (timed both.head input) head;
+        vector.push (timed both.base input) base;
+      );
+    round (i + 1) input both base head
+  )
+  | _ _ _ _ _ -> ()
+
+let timed : ref string -> ref string -> u64 / async, clock, process :=
+  | path input -> (
+    let start := now ();
+    let _     := ended path input "/dev/null";
+    now () - start
+  )
+
+let told : mut (vector u64) -> string / state, diverge :=
+  | spent -> (
+    vector.sort rising spent;
+    "${milliseconds 0 spent} (${milliseconds (div (vector.len spent) 2) spent})"
+  )
+
+let rising : ref u64 -> ref u64 -> ordering :=
+  | a b -> ordered (u64 a) (u64 b)
+
+let ordered : u64 -> u64 -> ordering :=
+  | a b when a < b -> less
+  | a b when b < a -> greater
+  | _ _            -> equal
+
+let milliseconds : u32 -> ref (vector u64) -> string :=
+  | i spent when i < vector.len spent -> tenths (div spent[i] 100000) ""
+  | _ _ -> "?"
+
+let tenths : u64 -> ref string -> string :=
+  | n unit -> "${div n 10}.${mod n 10}${unit}"
+
+// GNU time knows the most memory that a run had at once.
+let memory : ref string -> ref string -> ref pair -> string / async, fs.read, process :=
+  | path input both -> (
+    let kept := "${both.dir}/memory";
+    match process.run (weighed path input kept) with
+      | err _ -> "?"
+      | ok _  -> weight_in kept
+  )
+
+let weighed : ref string -> ref string -> ref string -> command :=
+  | path input kept ->
+    weigher kept
+      |> with_argument path
+      |> with_input_from input
+      |> with_output_to "/dev/null"
+
+let weigher : ref string -> command :=
+  | kept ->
+    tool "time"
+      |> with_argument "-q"
+      |> with_argument "-f"
+      |> with_argument "KiB %M"
+      |> with_argument "-o"
+      |> with_argument kept
+
+let weight_in : ref string -> string / fs.read :=
+  | kept -> match fs.read_to_string kept with
+    | err _   -> "?"
+    | ok text -> mebibytes (number_behind "KiB " (string.view text))
+
+let mebibytes : u64 -> string :=
+  | 0 -> "?"
+  | n -> tenths (div (n * 10) 1024) ""
+
+let counts : u64 -> u64 -> string :=
+  | base head -> (
+    let first  := fmt.grouped "," "${base}";
+    let second := fmt.grouped "," "${head}";
+    "${first} | ${second} | ${change base head}"
+  )
+
+// How much less or more it is than the base, in percent.
+let change : u64 -> u64 -> string :=
+  | base head when head ≤ base -> "-${percent (base - head) base}"
+  | base head -> "+${percent (head - base) base}"
+
+let percent : u64 -> u64 -> string :=
+  | part whole when 0 < whole -> tenths (div (part * 1000) whole) "%"
+  | _ _ -> "?"
