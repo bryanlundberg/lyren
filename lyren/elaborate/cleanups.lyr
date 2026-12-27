@@ -1,20 +1,22 @@
 // Delayed cleanup, chapter 21. let _ := with defer e; runs the rest of its sequence and
 // then e, also when the rest fails. No other reader knows defer. The parse filter writes
 //
-//   (let r := with attempt (rest); e; r?)
+//   (let r := with attempt (rest); let w := with attempt (e;); let v := r?; w?; v)
 //
 // in its place. So e stands once, after the rest, and each stage reads there what it
-// uses and moves. The rest of an earlier defer holds this one, which gives the reverse
-// order. The scope has the detail scope_keeps, and the checker refuses what may leave the
-// rest without a result, see kept_work.lyr.
+// uses and moves. r? stands before w?, so a failure of e only counts if the rest gave a
+// value. The rest of an earlier defer holds this one, which gives the reverse order. The
+// scopes have the details scope_keeps and scope_works, and the checker refuses what may
+// leave one without a result, see kept_work.lyr.
 //
 // attempt has the span of defer. A local of that name hides it, which the checker finds.
 // Tables of types find a node by where it starts, so the new nodes start at different
-// letters of defer. r has the rest of defer e, which no name has, and an inner r of the
-// same text ends with its scope.
+// letters of defer. The second attempt and the three names have the rest of defer e from
+// one of its letters on, which no name has. An inner r of the same text ends with its
+// scope.
 
 // The most nodes that take the place of one scope.
-let cleanup_nodes := 7
+let cleanup_nodes := 20
 
 // What a handler keeps for later, the e of defer e, or zero for any other handler. defer
 // has no code, so any other name of a unit may be spelled that way.
@@ -73,27 +75,64 @@ let keep_work :=
         let work     := next_sibling b named;
         let body     := next_sibling b handler;
         let start    := node_start b place;
-        let stop     := node_end   b place;
         let end      := node_end   b scope;
-        let given    := new_node b tree_name 1 (start + 1) stop;
-        let taken    := copy_node b given;
-        let tried    := new_node b tree_try 63 start stop;
-        let patterns := new_node b tree_patterns 0 (start + 1) stop;
-        let binding  := new_node b tree_binding  0 (start + 2) end;
-        let rest     := new_node b tree_scope scope_keeps (start + 3) end;
+        let run      := kept_name b place 2;
         let sequence := new_node b tree_sequence 0 start end;
         let _        := put (b, named + 3, 40);
+        let _        := put (b, run   + 3, 40);
         let _        := store_word b (named + 16) body;
         let _        := store_word b (body  + 16) 0;
-        let _        := hold b rest     named;
-        let _        := hold b patterns given;
-        let _        := store_word b (patterns + 16) rest;
-        let _        := hold b binding patterns;
-        let _        := hold b tried   taken;
-        let _        := store_word b (work    + 16) tried;
-        let _        := store_word b (binding + 16) work;
-        let _        := hold b sequence binding;
+        let _        := store_word b (work  + 16) 0;
+        let _        := store_word b (run + 16) (discarded b work);
+        let rest     := new_node b tree_scope scope_keeps (start + 3) end;
+        let after    := new_node b tree_scope scope_works (start + 4) end;
+        let ended    := kept_name b place 1;
+        let worked   := kept_name b place 3;
+        let value    := kept_name b place 4;
+        let first    := kept_binding b ended  (hold      b rest  named);
+        let second   := kept_binding b worked (hold      b after run);
+        let third    := kept_binding b value  (raised_by b ended place);
+        let last     := raised_by b worked work;
+        let _        := store_word b (first  + 16) second;
+        let _        := store_word b (second + 16) third;
+        let _        := store_word b (third  + 16) last;
+        let _        := store_word b (last + 16) (copy_node b value);
+        let _        := hold b sequence first;
         let _        := put (b, scope, tree_group);
         let _        := put (b, scope + 1, 40);
         hold b scope sequence
       )
+
+// A name that no source has, from this letter of defer on to the end of e.
+let kept_name :=
+  | (b : bytes) (place letter : u32) : u32 ->
+    new_node b tree_name 1 (node_start b place + letter) (node_end b place)
+
+let kept_binding :=
+  | (b : bytes) (name value : u32) : u32 -> (
+    let start    := node_start b name;
+    let end      := node_end   b value;
+    let patterns := new_node b tree_patterns 0 start (node_end b name);
+    let binding  := new_node b tree_binding 0 start end;
+    let _        := hold b patterns name;
+    let _        := store_word b (patterns + 16) value;
+    hold b binding patterns
+  )
+
+// The name with a ? behind it. A verdict there shows this place of the source.
+let raised_by :=
+  | (b : bytes) (name shown : u32) : u32 -> (
+    let tried := new_node b tree_try 63 (node_start b shown) (node_end b shown);
+    copy_node b name |> hold b tried
+  )
+
+// (e;)
+let discarded :=
+  | (b : bytes) (work : u32) : u32 -> (
+    let start    := node_start b work;
+    let end      := node_end   b work;
+    let sequence := new_node b tree_sequence 1  start end;
+    let group    := new_node b tree_group    40 start end;
+    let _        := hold b sequence work;
+    hold b group sequence
+  )

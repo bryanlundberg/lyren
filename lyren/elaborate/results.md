@@ -261,26 +261,30 @@ end with it, and what stands before it is not protected.
 fails. The parse filter writes it as [cleanups.lyr](cleanups.lyr) says:
 
 ```text
-(let r := with attempt (rest); e; r?)
+(let r := with attempt (rest); let w := with attempt (e;); let v := r?; w?; v)
 ```
 
 So `e` reads and moves what is there after the rest, and a value that must be consumed
-has one use on each way out. The rest keeps the type and the row of effects that are
-expected of the whole. The effects of `e` are those of the function around it. The value
-of `e` is discarded. `with (defer e) (body)` says the same for a body in parentheses.
-Any other place of `defer`, as `let x := with defer e;`, names nothing.
+has one use on each way out. A failure of `e` drops the value of the rest and leaves in
+its place. If the rest has failed already, that failure stays the primary one by
+[chapter 29](../.x/spec/29-concurrency.md#recovery), and the one of `e` is dropped. Work
+that was delayed earlier still runs in both cases. The rest keeps the type and the row of
+effects that are expected of the whole. The effects of `e` are those of the function around
+it. The value of `e` is discarded.
 
-The form holds for a rest that ends with a value or with one known failure. The checker
-reports unsupported `effects` for what it would get wrong, see
+`with (defer e) (body)` says the same for a body in parentheses. Any other place of
+`defer`, as `let x := with defer e;`, names nothing.
+
+The form holds for a rest and an `e` that each end with a value or with one known
+failure. The checker reports unsupported `effects` for what it would get wrong, see
 [kept_work.lyr](kept_work.lyr):
 
 | What | Why |
 | --- | --- |
-| A rest with failures of several types, or of one that nothing tells | `r?` would raise their sum |
+| A rest or an `e` with failures of several types, or of one that nothing tells | `r?` or `w?` would raise their sum |
 | A rest or an `e` that may suspend | A cancelled task would leave without `e` |
 | A rest or an `e` with an operation that never comes back | It passes every `attempt` |
 | A rest or an `e` with the effects of a callback | They may be any of these |
-| An `e` that may fail | An earlier failure has to stay the primary one, see [chapter 29](../.x/spec/29-concurrency.md#recovery) |
 
 A destructor does not run this way yet. [EFF.FAIL](../.x/tests/effects/failure/deferred.lyr)
 shows each rule.

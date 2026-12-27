@@ -1,8 +1,8 @@
 // The check of defer e, chapter 21, which the parse filter wrote as
 //
-//   (let r := with attempt (rest); e; r?)
+//   (let r := with attempt (rest); let w := with attempt (e;); let v := r?; w?; v)
 //
-// see cleanups.lyr. The attempt stands for no handler of the source. So the rest keeps
+// see cleanups.lyr. No attempt stands for a handler of the source. So the rest keeps
 // the type and the row that are expected of the whole, and what leaves it in another way
 // than by its end or by one failure would leave e behind. The types of several failures
 // would become a sum, which r? would raise instead of what was raised.
@@ -15,35 +15,49 @@ let kept_row  := 83556
 let keeps_work :=
   | (b : bytes) (scope : u32) : bool -> node_with b scope 28 scope_keeps
 
-// The three elements of the sequence. Return the type of the last one.
+let runs_kept :=
+  | (b : bytes) (scope : u32) : bool -> match keeps_work b scope with
+    | true  -> true
+    | false -> node_with b scope 28 scope_works
+
+// The elements of the sequence. Return the type of the last one.
 let run_kept :=
   | (b e : bytes) (binding expected : u32) : u32 -> (
-    let work  := next_sibling b binding;
-    let tried := next_sibling b work;
-    let _     := store_word e kept_goal expected;
-    let _     := store_word e kept_row (load_word e allowed_row + 1);
-    let _     := bind_local b e binding;
-    let _     := match elaborate_failed e with
+    let work := next_sibling b binding;
+    let _    := bind_kept b e binding expected;
+    let _    := match elaborate_failed e with
       | true  -> 0
-      | false -> check_work b e work;
-    match expected with
-      | _ when elaborate_failed e -> 0
-      | 0 -> synth b e tried use_consume
-      | _ -> checked_as b e tried expected
+      | false -> bind_kept b e work (prim type_unit);
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> synth_sequence b e (next_sibling b work) 0 expected
   )
 
-// The scope around the rest. A local of the name defer is no such handler.
-let attempt_rest :=
+let bind_kept :=
+  | (b e : bytes) (binding goal : u32) : u32 -> (
+    let _ := store_word e kept_goal goal;
+    let _ := store_word e kept_row (load_word e allowed_row + 1);
+    bind_local b e binding
+  )
+
+// The scope around the rest or around e. A local of the name defer is no such handler.
+let attempt_kept :=
   | (b e : bytes) (scope expected : u32) : u32 -> (
     let handler := first_child b scope;
-    let at      := node_start b handler;
-    let given   := load_word e kept_goal;
-    let row     := load_word e kept_row - 1;
-    let _       := store_word e kept_goal 0;
-    let goal    := match given with
+    let held    := next_sibling b handler;
+    let first   := keeps_work b scope;
+    let at      := match first with
+      | true  -> node_start b handler
+      | false -> node_start b held;
+    let given := load_word e kept_goal;
+    let row   := load_word e kept_row - 1;
+    let _     := store_word e kept_goal 0;
+    let goal  := match given with
       | 0 -> expected
       | _ -> new_type e type_result given (fresh_meta e at) 0 at;
-    let body   := kept_rest (next_sibling b handler, row);
+    let body := match first with
+      | true  -> kept_rest  (held, row)
+      | false -> kept_after (held, row);
     let marker := arena_mark e;
     let saved  := body_effects e;
     let _      := restore_effects e marker;
@@ -78,10 +92,11 @@ let hides_raised :=
       | false -> type_kind e known = type_meta
   )
 
-// e runs in the computation around the rest, as an element whose value is discarded. Its
-// own failure would have to give way to an earlier one, see chapter 29.
+// e is an element whose value is discarded, so its scope gives (). An effect that the row
+// around the rest leaves out is an error at e.
 let check_work :=
-  | (b e : bytes) (work : u32) : u32 -> (
+  | (b e : bytes) (group : u32) : u32 -> (
+    let work    := first_child b (first_child b group);
     let at      := node_start b (unwrapped b work);
     let base    := loan_count e;
     let around  := open_given e;
@@ -102,9 +117,10 @@ let check_work :=
         let _ := note_reason e reason_row 0 0;
         reject_rule e rule_effect at
       )
-      | _ when may_have e word effect_fail -> unsupported e missing_effect_set at
-      | _ when may_abandon e word          -> unsupported e missing_effect_set at
-      | _                                  -> add_effect_word e word
+      | _ -> (
+        let _ := add_effect_word e word;
+        mark_type e group (prim type_unit)
+      )
   )
 
 // Whether the row that the signature writes leaves out an effect of e.
