@@ -1,0 +1,470 @@
+// Write the body of a function of builder.lyr in Wire v2, but for the gaps of wire2.lyr.
+//
+// A literal is no instruction there. An operand names its constant, and all values behind
+// it have lower numbers. The numbers of operations are those of the table in
+// coda/.x/spec/wire-v2-binary.md. An operand that is no constant counts back from the next
+// value.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let w2_add_func : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> (
+    let k := load_word o w2_func_count_off;
+    match k < w2_func_limit with
+      | false -> w2_fill o
+      | true  -> (
+        let _     := store_word o w2_func_count_off (k + 1);
+        let _     := w2_name_func b e o k id;
+        let entry := ir_blk_row (load_word f ir_emit_base);
+        let type  := p2_intern_sig_from_atype e f (load_word f entry)
+          (load_word f (entry + 4)) (load_word f ir_fres_start_off)
+          (load_word f ir_fres_count_off) 0;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> (
+            let _ := w2_set_func o k 3 type;
+            w2_body e o f k (load_word f ir_emit_count_off)
+          )
+      )
+  )
+
+let w2_body : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e o f k count -> (
+    let _ := store_word o w2_flags_off 0;
+    let _ := w2_func o k 3 |> w2_note_sig e o f;
+    let _ := w2_set_func o k 5 count;
+    let _ := w2_set_func o k 6 (w2_number_blocks f 0 count 0);
+    let _ := w2_set_func o k 8 (w2_end o);
+    let _ := w2_set_func o k 10 (load_word o w2_gap_count_off);
+    let _ := w2_blocks e o f 0 count 0 0 |> w2_set_func o k 7;
+    let _ := w2_set_func o k 9 (w2_end o);
+    let _ := w2_set_func o k 11 (load_word o w2_gap_count_off);
+    let _ := w2_clear_colors o (load_word f ir_blk_count_off);
+    let _ := match w2_visit o f (load_word f ir_emit_base) with
+      | true  -> w2_note o w2_has_cycle
+      | false -> 0;
+    w2_set_func o k 4 (load_word o w2_flags_off)
+  )
+
+// What a signature says about a function that has it or names one that does.
+let w2_note_sig : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f sig -> (
+    let row := p2_sig_row sig;
+    let _   := w2_note_types e o f (load_word f row) (load_word f (row + 4));
+    w2_note_types e o f (load_word f (row + 8)) (load_word f (row + 12))
+  )
+
+let w2_note_types : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e o f at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := w2_note_type e o f (p2_sig_type_get f at);
+      w2_note_types e o f (at + 1) (count - 1)
+    )
+
+let w2_note_type : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f type -> match type with
+    | 0 -> 0
+    | 1 -> 0
+    | 2 -> w2_note o w2_uses_floats
+    | 3 -> w2_note o w2_uses_floats
+    | 4 -> w2_refuse e
+    | _ -> (
+      let _ := w2_note o w2_uses_refs;
+      w2_note_sig e o f (type - 5)
+    )
+
+// Number the blocks as they stand, and the values without the literals. What stands for a
+// value is twice its number, or for a literal twice its instruction plus one. Return how
+// many values there are.
+let w2_number_blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f k count next -> match k < count with
+    | false -> next
+    | true  -> (
+      let blk := load_word f (ir_emit_base + k * 4);
+      let _   := store_word f (ir_bnum_base + blk * 4) k;
+      let row := ir_blk_row blk;
+      w2_number_range f (load_word f (row + 8)) (load_word f (row + 4)) next
+        |> w2_number_insts f (load_word f (row + 12))
+        |> w2_number_blocks f (k + 1) count
+    )
+
+let w2_number_insts : bytes -> u32 -> u32 -> u32 :=
+  | f idx next -> match idx with
+    | 0 -> next
+    | _ -> (
+      let row    := ir_inst_row idx;
+      let vstart := load_word f (row + 20);
+      let after  := match w2_is_literal (load_word f (row + 4)) with
+        | true  -> (
+          let _ := store_word f (ir_vnum_base + vstart * 4) (2 * idx + 1);
+          next
+        )
+        | false -> w2_number_range f vstart (load_word f (row + 24)) next;
+      w2_number_insts f (load_word f row) after
+    )
+
+let w2_is_literal : u32 -> bool :=
+  | op -> match op with
+    | _ when op < 3 -> true
+    | 34            -> true
+    | 35            -> true
+    | _             -> false
+
+let w2_number_range : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f vid count next -> match count with
+    | 0 -> next
+    | _ -> (
+      let _ := store_word f (ir_vnum_base + vid * 4) (2 * next);
+      w2_number_range f (vid + 1) (count - 1) (next + 1)
+    )
+
+// Return how many instructions the blocks have.
+let w2_blocks : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f k count next sum -> match k < count with
+    | false -> sum
+    | true  -> (
+      let row    := load_word f (ir_emit_base + k * 4) |> ir_blk_row;
+      let inputs := load_word f (row + 4);
+      let _      := match k with
+        | 0 -> 0
+        | _ -> (
+          let _ := w2_number o inputs;
+          w2_params e o f (load_word f row) inputs
+        );
+      let head := load_word f (row + 12);
+      let own  := w2_count_insts f head 0;
+      let _    := w2_number o own;
+      let last := w2_insts e o f head (next + inputs);
+      let _    := w2_ending o f row last;
+      w2_blocks e o f (k + 1) count last (sum + own)
+    )
+
+// No input has a grant, which a byte in front of its type tells.
+let w2_params : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e o f at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let type := ir_atype_get f at;
+      let _    := w2_note_type e o f type;
+      let _    := w2_put  o 0;
+      let _    := w2_type o type;
+      w2_params e o f (at + 1) (count - 1)
+    )
+
+let w2_type : bytes -> u32 -> u32 :=
+  | o type -> match type < 5 with
+    | true  -> w2_number o type
+    | false -> w2_gap o w2_gap_type (type - 5)
+
+let w2_count_insts : bytes -> u32 -> u32 -> u32 :=
+  | f idx sum -> match idx with
+    | 0 -> sum
+    | _ -> (
+      let row := ir_inst_row idx;
+      let own := match w2_is_literal (load_word f (row + 4)) with
+        | true  -> 0
+        | false -> 1;
+      w2_count_insts f (load_word f row) (sum + own)
+    )
+
+// Return the number of the next value.
+let w2_insts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e o f idx next -> match idx with
+    | 0 -> next
+    | _ -> (
+      let row   := ir_inst_row idx;
+      let op    := load_word f (row + 4);
+      let after := match w2_is_literal op with
+        | true  -> next
+        | false -> (
+          let _ := w2_inst e o f row op next;
+          next + load_word f (row + 24)
+        );
+      w2_insts e o f (load_word f row) after
+    )
+
+let w2_inst : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e o f row op next -> (
+    let a := load_word f (row + 8);
+    let c := load_word f (row + 12);
+    let d := load_word f (row + 16);
+    match op with
+      | 23 -> w2_call o f 80 a next c d
+      | 25 -> w2_call o f 80 (rt_fn_base + a) next c d
+      | 52 -> (
+        let _ := w2_note o w2_uses_refs;
+        let _ := w2_put  o 81;
+        w2_gap o w2_gap_func a
+      )
+      | 53 -> w2_through o f 82 a next c d
+      | 64 -> (
+        let _ := w2_put o 118;
+        w2_number o a
+      )
+      | 65 -> (
+        let _ := w2_put o 119;
+        w2_number o a
+      )
+      | _ when 66 < op     -> w2_refuse e
+      | _ when op - 54 < 5 -> w2_atomic o f op a c d next
+      | _ when op - 48 < 4 -> (
+        let _ := w2_note o w2_uses_floats;
+        let _ := w2_opcode op |> w2_put o;
+        let _ := w2_put o a;
+        w2_operand o f c next
+      )
+      | _                  -> w2_plain o f op a c d next
+  )
+
+// An operation with nothing but its operands.
+let w2_plain : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o f op a c d next -> (
+    let _ := match true with
+      | _ when w2_touches op -> w2_note o w2_uses_memory
+      | _ when op - 36 < 12  -> w2_note o w2_uses_floats
+      | _                    -> 0;
+    let _ := match op - 59 < 2 with
+      | true  -> w2_need o 16
+      | false -> 0;
+    let _ := w2_opcode op |> w2_put o;
+    let n := w2_arity op;
+    let _ := match n with
+      | 0 -> 0
+      | _ -> w2_operand o f a next;
+    let _ := match 1 < n with
+      | true  -> w2_operand o f c next
+      | false -> 0;
+    match n with
+      | 3 -> w2_operand o f d next
+      | _ -> 0
+  )
+
+let w2_touches : u32 -> bool :=
+  | op -> match op with
+    | 29                 -> false
+    | 59                 -> true
+    | _ when op - 26 < 8 -> true
+    | _                  -> op - 61 < 3
+
+let w2_arity : u32 -> u32 :=
+  | op -> match op with
+    | 28                 -> 2
+    | 30                 -> 2
+    | 32                 -> 2
+    | 62                 -> 2
+    | 33                 -> 3
+    | 59                 -> 3
+    | 63                 -> 3
+    | 66                 -> 0
+    | _ when op < 20     -> 2
+    | _ when op - 36 < 7 -> 2
+    | _                  -> 1
+
+let w2_opcode : u32 -> u32 :=
+  | op -> match op with
+    | 24             -> 113
+    | 26             -> 98
+    | 27             -> 96
+    | 28             -> 102
+    | 29             -> 116
+    | 30             -> 100
+    | 31             -> 99
+    | 32             -> 103
+    | 33             -> 104
+    | 43             -> 52
+    | 46             -> 60
+    | 47             -> 61
+    | 48             -> 58
+    | 49             -> 59
+    | 50             -> 62
+    | 51             -> 63
+    | 59             -> 114
+    | 60             -> 115
+    | 61             -> 97
+    | 62             -> 101
+    | 63             -> 105
+    | 66             -> 120
+    | _ when op < 23 -> op + 13
+    | _ when op < 40 -> op + 12
+    | _ when op < 43 -> op + 13
+    | _              -> op + 12
+
+let w2_operand : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | o f vid next -> (
+    let x := load_word f (ir_vnum_base + vid * 4);
+    match x % 2 with
+      | 0 -> w2_number o (2 * (next - 1) - x)
+      | _ -> (
+        let row  := ir_inst_row (x / 2);
+        let low  := load_word f (row + 8);
+        let high := load_word f (row + 12);
+        let type := match load_word f (row + 4) with
+          | 1  -> 0
+          | 2  -> 1
+          | 34 -> 2
+          | _  -> 3;
+        let _ := match type < 2 with
+          | true  -> 0
+          | false -> w2_note o w2_uses_floats;
+        w2_const o type low high |> w2_gap o w2_gap_const
+      )
+  )
+
+// A call or a tail call. What the signature of the other function says comes with the
+// gap, since that function may not be there yet.
+let w2_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o f code id next at count -> (
+    let _ := w2_note o w2_has_call;
+    let _ := w2_put  o code;
+    let _ := w2_gap o w2_gap_func id;
+    w2_list o f at count next
+  )
+
+let w2_list : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o f at count next -> (
+    let _ := w2_number o count;
+    w2_operands o f at count next
+  )
+
+let w2_operands : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o f at count next -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := w2_operand o f (ir_vlist_at f at) next;
+      w2_operands o f (at + 1) (count - 1) next
+    )
+
+let w2_through : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o f code vid next at count -> (
+    let _ := w2_note o w2_uses_refs;
+    let _ := w2_note o w2_has_call;
+    let _ := w2_put  o code;
+    let _ := w2_operand o f vid next;
+    w2_list o f at count next
+  )
+
+// The orders of next_coda begin with 1, and the terms of a form share one word: its width,
+// four times the order, and 32 times what it computes or the order of a failure.
+let w2_atomic : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o f op terms c d next -> (
+    let _ := w2_note o w2_uses_atomics;
+    let _ := w2_put o (op + 74);
+    match op with
+      | 58 -> w2_put o (terms - 1)
+      | _  -> (
+        let _ := w2_note o w2_uses_memory;
+        let _ := match op with
+          | 56 -> w2_put o (terms / 32)
+          | _  -> 0;
+        let _ := w2_put o (terms % 4);
+        let _ := w2_put o (terms / 4 % 8 - 1);
+        match op with
+          | 54 -> w2_operand o f c next
+          | 57 -> (
+            let _ := w2_put o (terms / 32 - 1);
+            w2_operands o f c 3 next
+          )
+          | _  -> (
+            let _ := w2_operand o f c next;
+            w2_operand o f d next
+          )
+      )
+  )
+
+let w2_ending : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | o f row next -> (
+    let x    := load_word f (row + 24);
+    let at   := load_word f (row + 28);
+    let more := load_word f (row + 32);
+    match load_word f (row + 20) with
+      | 1 -> (
+        let _ := w2_put o 1;
+        w2_list o f x at next
+      )
+      | 2 -> (
+        let _ := w2_put o 2;
+        w2_edge o f x at more next
+      )
+      | 3 -> (
+        let _ := w2_put o 3;
+        let _ := w2_operand o f x next;
+        let _ := w2_number o more;
+        let _ := w2_put    o 0;
+        let _ := w2_keys  o f at more 0;
+        let _ := w2_cases o f at more next;
+        w2_edge o f (load_word f (row + 36)) (load_word f (row + 40))
+          (load_word f (row + 44)) next
+      )
+      | 4 -> w2_call    o f 4 x next at more
+      | 6 -> w2_through o f 5 x next at more
+      | _ -> w2_put o 0
+  )
+
+let w2_edge : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o f blk at count next -> (
+    let _ := w2_number o (ir_final_blk f blk);
+    w2_list o f at count next
+  )
+
+// The keys ascend and stand in front of all edges. The first one is signed, and each other
+// one says how many numbers it leaves out behind the one before.
+let w2_keys : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o f at count k -> match k < count with
+    | false -> 0
+    | true  -> (
+      let key := load_word f (ir_case_row (at + k));
+      let _   := match k with
+        | 0 -> w2_number o (w2_zigzag key)
+        | _ -> w2_number o (key - load_word f (ir_case_row (at + k - 1)) - 1);
+      w2_keys o f at count (k + 1)
+    )
+
+let w2_cases : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o f at count next -> match count with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_case_row at;
+      let _   := w2_edge o f (load_word f (row + 4)) (load_word f (row + 8))
+        (load_word f (row + 12)) next;
+      w2_cases o f (at + 1) (count - 1) next
+    )
+
+let w2_clear_colors : bytes -> u32 -> u32 :=
+  | o count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (o, w2_color_base + count - 1, 0);
+      w2_clear_colors o (count - 1)
+    )
+
+// Whether a way from a block comes back to a block on it. Those have the color 1, and a
+// block whose ways are all known has 2.
+let w2_visit : bytes -> bytes -> u32 -> bool :=
+  | o f blk -> (
+    let _     := put (o, w2_color_base + blk, 1);
+    let row   := ir_blk_row blk;
+    let found := match load_word f (row + 20) with
+      | 2 -> w2_meets o f (load_word f (row + 24))
+      | 3 -> match w2_case_meets o f (load_word f (row + 28))
+        (load_word f (row + 32)) with
+        | true  -> true
+        | false -> w2_meets o f (load_word f (row + 36))
+      | _ -> false;
+    let _ := put (o, w2_color_base + blk, 2);
+    found
+  )
+
+let w2_meets : bytes -> bytes -> u32 -> bool :=
+  | o f blk -> match get (o, w2_color_base + blk) with
+    | 0 -> w2_visit o f blk
+    | 1 -> true
+    | _ -> false
+
+let w2_case_meets : bytes -> bytes -> u32 -> u32 -> bool :=
+  | o f at count -> match count with
+    | 0 -> false
+    | _ -> match w2_meets o f (load_word f (ir_case_row at + 4)) with
+      | true  -> true
+      | false -> w2_case_meets o f (at + 1) (count - 1)

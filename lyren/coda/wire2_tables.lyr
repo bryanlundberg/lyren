@@ -1,0 +1,349 @@
+// The tables of a module in Wire v2 once all functions are there: which strings, types and
+// constants it has, their order and their numbers. A list has rows in four bytes each, and
+// sorting it leaves the rows where they are.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let w2_by_name  := 0
+
+let w2_by_bytes := 1
+
+let w2_by_value := 2
+
+// The import has the row behind those of the functions, and its number comes first.
+let w2_settle_names :=
+  | (b e o : bytes) : u32 -> (
+    let count := load_word o w2_func_count_off;
+    let more  := match coda_has_bit (load_word o out_rt_off) host_bit_exit with
+      | false -> 0
+      | true  -> (
+        let _ := w2_name_func b e o count (rt_fn_base + host_rt_exit);
+        1
+      );
+    let _ := store_word o w2_import_off more;
+    let _ := w2_list_rows o w2_name_base 0 (count + more);
+    let _ := w2_sort o w2_by_name w2_name_base (count + more);
+    let _ := w2_number_names o 0 (count + more);
+    w2_file_funcs o 0 (count + more)
+  )
+
+let w2_list_rows :=
+  | (o : bytes) (at k count : u32) : u32 -> match k < count with
+    | false -> 0
+    | true  -> (
+      let _ := store_word o (at + 4 * k) k;
+      w2_list_rows o at (k + 1) count
+    )
+
+// Sort so many rows. A heap has the last of them at its top.
+let w2_sort :=
+  | (o : bytes) (by at count : u32) : u32 -> (
+    let _ := w2_heap o by at (count / 2) count;
+    w2_drain o by at count
+  )
+
+let w2_drain :=
+  | (o : bytes) (by at count : u32) : u32 -> match count < 2 with
+    | true  -> 0
+    | false -> (
+      let _ := w2_swap o at (at + 4 * (count - 1));
+      let _ := w2_sift o by at 0 (count - 1);
+      w2_drain o by at (count - 1)
+    )
+
+let w2_swap :=
+  | (o : bytes) (left right : u32) : u32 -> (
+    let x := load_word o left;
+    let _ := store_word o left (load_word o right);
+    store_word o right x
+  )
+
+// Move entry i down until none below it comes later.
+let w2_sift :=
+  | (o : bytes) (by at i count : u32) : u32 -> (
+    let first := 2 * i + 1;
+    match first < count with
+      | false -> 0
+      | true  -> (
+        let child := w2_later o by at first count;
+        match w2_entry_precedes o by at i child with
+          | false -> 0
+          | true  -> (
+            let _ := w2_swap o (at + 4 * i) (at + 4 * child);
+            w2_sift o by at child count
+          )
+      )
+  )
+
+let w2_entry_precedes :=
+  | (o : bytes) (by at i k : u32) : bool -> (
+    let x := load_word o (at + 4 * i);
+    let y := load_word o (at + 4 * k);
+    match by with
+      | 0 -> w2_bytes_precede o (w2_func o x 0) (w2_func o x 1) (w2_func o y 0)
+        (w2_func o y 1)
+      | 1 -> w2_bytes_precede o (w2_kind o x 0) (w2_kind o x 1) (w2_kind o y 0)
+        (w2_kind o y 1)
+      | _ ->
+        w2_value_precedes o (w2_const_base + 16 * x) (w2_const_base + 16 * y)
+  )
+
+// Constants of one type stand together. Integers have the order 0, -1, 1, -2 and so on,
+// and floats that of their bits.
+let w2_value_precedes :=
+  | (o : bytes) (left right : u32) : bool -> (
+    let type  := load_word o (left  + 8);
+    let other := load_word o (right + 8);
+    match type = other with
+      | false -> type < other
+      | true  -> (
+        let (low, high)   := w2_value_key o type left;
+        let (next, above) := w2_value_key o type right;
+        match high = above with
+          | true  -> low < next
+          | false -> high < above
+      )
+  )
+
+let w2_value_key :=
+  | (o : bytes) (type at : u32) : (u32, u32) -> (
+    let low  := load_word o at;
+    let high := load_word o (at + 4);
+    match type with
+      | 0 -> (w2_zigzag low, 0)
+      | 1 when high < 2147483648 -> (2 * low, 2 * high + low / 2147483648)
+      | 1 -> (
+        let x := 4294967295 - low;
+        (2 * x + 1, 2 * (4294967295 - high) + x / 2147483648)
+      )
+      | _ -> (low, high)
+  )
+
+let w2_bytes_precede :=
+  | (o : bytes) (at stop other last : u32) : bool -> match true with
+    | _ when other = last -> false
+    | _ when at = stop    -> true
+    | _ when get (o, at) = get (o, other) ->
+      w2_bytes_precede o (at + 1) stop (other + 1) last
+    | _                                   -> get (o, at) < get (o, other)
+
+let w2_later :=
+  | (o : bytes) (by at first count : u32) : u32 -> match first + 1 < count with
+    | false -> first
+    | true  -> match w2_entry_precedes o by at first (first + 1) with
+      | true  -> first + 1
+      | false -> first
+
+let w2_heap :=
+  | (o : bytes) (by at left count : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := w2_sift o by at (left - 1) count;
+      w2_heap o by at (left - 1) count
+    )
+
+let w2_number_names :=
+  | (o : bytes) (k count : u32) : u32 -> match k < count with
+    | false -> 0
+    | true  -> (
+      let _ := w2_set_func o (load_word o (w2_name_base + 4 * k)) 12 k;
+      w2_number_names o (k + 1) count
+    )
+
+// Slots for finding a function by its id. There are twice as many as functions.
+let w2_file_funcs :=
+  | (o : bytes) (k count : u32) : u32 -> match k < count with
+    | false -> 0
+    | true  -> (
+      let _ := store_word o (w2_func o k 2 |> w2_slot_of o) (k + 1);
+      w2_file_funcs o (k + 1) count
+    )
+
+let w2_slot_of :=
+  | (o : bytes) (id : u32) : u32 -> w2_slot_from o id (id * 2654435761 / 524288)
+
+let w2_slot_from :=
+  | (o : bytes) (id slot : u32) : u32 -> (
+    let at  := w2_slot_base + 4 * slot;
+    let row := load_word o at;
+    match true with
+      | _ when row = 0 -> at
+      | _ when w2_func o (row - 1) 2 = id -> at
+      | _                                 -> w2_slot_from o id ((slot + 1) % 8192)
+  )
+
+// The number of a function in the module.
+let w2_identity :=
+  | (o : bytes) (id : u32) : u32 -> (
+    let row := w2_row_of o id;
+    match row = load_word o w2_func_count_off with
+      | true  -> 0
+      | false -> row + load_word o w2_import_off
+  )
+
+let w2_row_of :=
+  | (o : bytes) (id : u32) : u32 -> load_word o (w2_slot_of o id) - 1
+
+let w2_kind :=
+  | (o : bytes) (type field : u32) : u32 ->
+    load_word o (w2_type_base + 20 * type + 4 * field)
+
+// Take the signatures of the functions, those that the gaps name and what stands inside of
+// both. One height comes behind the other, and the bytes of a type need the numbers of
+// those inside.
+let w2_settle_types :=
+  | (o f : bytes) : u32 -> (
+    let count := load_word f p2_sig_count_off;
+    let _     := w2_use_sigs o 0 (load_word o w2_func_count_off);
+    let _     := w2_use_gaps o 0 (load_word o w2_gap_count_off);
+    let used  := w2_use_inner o f count 0;
+    let _     := w2_heights   o f 0     count;
+    let _     := w2_levels o f 1 count 0 used;
+    store_word o w2_type_count_off used
+  )
+
+let w2_use_sigs :=
+  | (o : bytes) (k count : u32) : u32 -> match k < count with
+    | false -> 0
+    | true  -> (
+      let _ := w2_set_kind o (w2_func o k 3) 4 1;
+      w2_use_sigs o (k + 1) count
+    )
+
+let w2_set_kind :=
+  | (o : bytes) (type field n : u32) : u32 ->
+    store_word o (w2_type_base + 20 * type + 4 * field) n
+
+let w2_use_gaps :=
+  | (o : bytes) (k count : u32) : u32 -> match k < count with
+    | false -> 0
+    | true  -> (
+      let what := load_word o (w2_gap_base + 8 * k + 4);
+      let _    := match what % 4 = w2_gap_type with
+        | true  -> w2_set_kind o (what / 4) 4 1
+        | false -> 0;
+      w2_use_gaps o (k + 1) count
+    )
+
+// A signature inside of another one has a lower row. Return how many are in use.
+let w2_use_inner :=
+  | (o f : bytes) (type sum : u32) : u32 -> match type with
+    | 0 -> sum
+    | _ -> match w2_kind o (type - 1) 4 with
+      | 0 -> w2_use_inner o f (type - 1) sum
+      | _ -> (
+        let row := p2_sig_row (type - 1);
+        let _   := w2_use_list o f (load_word f row) (load_word f (row + 4));
+        let _   := w2_use_list o f (load_word f (row + 8)) (load_word f (row + 12));
+        w2_use_inner o f (type - 1) (sum + 1)
+      )
+
+let w2_use_list :=
+  | (o f : bytes) (at count : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let type := p2_sig_type_get f at;
+      let _    := match type < 5 with
+        | true  -> 0
+        | false -> w2_set_kind o (type - 5) 4 1;
+      w2_use_list o f (at + 1) (count - 1)
+    )
+
+let w2_heights :=
+  | (o f : bytes) (type count : u32) : u32 -> match type < count with
+    | false -> 0
+    | true  -> (
+      let row  := p2_sig_row type;
+      let most := w2_highest o f (load_word f row) (load_word f (row + 4)) 0
+        |> w2_highest o f (load_word f (row + 8)) (load_word f (row + 12));
+      let _ := w2_set_kind o type 3 (most + 1);
+      w2_heights o f (type + 1) count
+    )
+
+let w2_highest :=
+  | (o f : bytes) (at count most : u32) : u32 -> match count with
+    | 0 -> most
+    | _ -> (
+      let type := p2_sig_type_get f at;
+      let own  := match type < 5 with
+        | true  -> 0
+        | false -> w2_kind o (type - 5) 3;
+      let next := match most < own with
+        | true  -> own
+        | false -> most;
+      w2_highest o f (at + 1) (count - 1) next
+    )
+
+let w2_levels :=
+  | (o f : bytes) (level count taken used : u32) : u32 -> match taken < used with
+    | false -> 0
+    | true  -> (
+      let next := w2_take_level o f level 0 count taken;
+      let _    := w2_sort o w2_by_bytes (w2_type_order + 4 * taken) (next - taken);
+      let _    := w2_number_types o taken next;
+      w2_levels o f (level + 1) count next used
+    )
+
+// Leave the bytes of all types of one height in the store, and put them on the list.
+let w2_take_level :=
+  | (o f : bytes) (level type count taken : u32) : u32 -> match type < count with
+    | false -> taken
+    | true  -> match w2_kind o type 4 * w2_kind o type 3 = level with
+      | false -> w2_take_level o f level (type + 1) count taken
+      | true  -> (
+        let row := p2_sig_row type;
+        let _   := w2_set_kind o type 0 (w2_end o);
+        let _   := w2_type_list o f (load_word f row) (load_word f (row + 4));
+        let _   := w2_type_list o f (load_word f (row + 8)) (load_word f (row + 12));
+        let _   := w2_set_kind o type 1 (w2_end o);
+        let _   := store_word o (w2_type_order + 4 * taken) type;
+        w2_take_level o f level (type + 1) count (taken + 1)
+      )
+
+// Both the tag of a signature and that of ordinary results are 0.
+let w2_type_list :=
+  | (o f : bytes) (at count : u32) : u32 -> (
+    let _ := w2_put    o 0;
+    let _ := w2_number o count;
+    w2_type_numbers o f at count
+  )
+
+let w2_type_numbers :=
+  | (o f : bytes) (at count : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let type := p2_sig_type_get f at;
+      let _    := match type < 5 with
+        | true  -> w2_number o type
+        | false -> w2_number o (w2_kind o (type - 5) 2);
+      w2_type_numbers o f (at + 1) (count - 1)
+    )
+
+// The numbers below 16 are those of plain types.
+let w2_number_types :=
+  | (o : bytes) (k count : u32) : u32 -> match k < count with
+    | false -> 0
+    | true  -> (
+      let _ := w2_set_kind o (load_word o (w2_type_order + 4 * k)) 2 (16 + k);
+      w2_number_types o (k + 1) count
+    )
+
+let w2_settle_consts :=
+  | (o : bytes) : u32 -> (
+    let count := load_word o w2_const_count_off;
+    let _     := w2_list_rows o w2_const_order 0 count;
+    let _     := w2_sort o w2_by_value w2_const_order count;
+    w2_number_consts o 0 count
+  )
+
+let w2_number_consts :=
+  | (o : bytes) (k count : u32) : u32 -> match k < count with
+    | false -> 0
+    | true  -> (
+      let row  := w2_const_base + 16 * load_word o (w2_const_order + 4 * k);
+      let _    := store_word o (row + 12) k;
+      let kind := w2_kinds_base + 4 * load_word o (row + 8);
+      let _    := store_word o kind (load_word o kind + 1);
+      w2_number_consts o (k + 1) count
+    )

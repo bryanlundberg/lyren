@@ -1,0 +1,92 @@
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// What lowering refuses has the same answer in both formats.
+let refused_in_both :=
+  | (dir pair out name : bytes) : u32 ->
+    require (compare_files (in_wire dir "2" pair 1) out = 0)
+      (append_bytes "the refusal depends on the format: " name)
+
+// Run next_coda with some bytes in front of its input, and return the path of its answer.
+let in_wire :=
+  | (dir front pair : bytes) (status : u32) : bytes -> (
+    let input := append_bytes dir "wire-pair";
+    let fd    := checked (open_file input 577 384) input;
+    let _     := write_part fd front 0 (size front);
+    let _     := source_part fd (alloc 4096) pair;
+    let _     := checked (host_close fd) input;
+    let made  := append_bytes dir "made.cw";
+    let _     := run dir (append_bytes dir "coda-emit") input made status;
+    made
+  )
+
+// A large module in both formats. World mode, which puts a world in front of its module,
+// only has JSON.
+let run_wide_module :=
+  | (dir : bytes) : u32 -> (
+    let buf    := alloc 131072;
+    let src    := append_bytes dir "wide.lyr";
+    let stop   := wide_functions buf 0 0;
+    let _      := save src (slice buf 0 stop);
+    let pair   := append_bytes dir "wide-pair";
+    let marked := append_bytes dir "next-checked";
+    let _      := prepare_pair dir buf src (append_bytes dir "wide.tree") marked "" pair
+      true "wide";
+    let json := append_bytes dir "wide.json";
+    let _    := run dir (append_bytes dir "coda-emit") pair json 0;
+    let _    := observe_file dir (append_bytes dir "check") json 0 "";
+    let _    := written_in_both dir pair json "wide";
+    let made := in_wire dir "2W" pair 1;
+    require (same (load made) "unsupported wire@0\n") "World mode has no Wire v2"
+  )
+
+// Hold next_coda to one module in both formats. A '2' in front of its input asks for Wire
+// v2, and `convert` of //coda/graph makes the same bytes of the JSON. It refuses vectors,
+// and so does next_coda, each in its own words.
+let written_in_both :=
+  | (dir pair json name : bytes) : u32 -> (
+    let want   := append_bytes dir "want.cw";
+    let from   := append_bytes dir "both-convert";
+    let status := run_status from json want;
+    let made   := in_wire dir "2" pair status;
+    match status with
+      | 0 -> require (compare_files made want = 0)
+        (append_bytes "next_coda and convert write different modules of " name)
+      | _ -> (
+        let _ := require (same (load want) "unsupported profile\n")
+          (append_bytes "convert must only refuse vectors: " name);
+        require (same (load made) "unsupported wire@0\n")
+          (append_bytes "next_coda must refuse vectors in Wire v2: " name)
+      )
+  )
+
+let run_status :=
+  | (tool input output : bytes) : u32 -> (
+    let error := append_bytes output ".stderr";
+    match wait_process (spawn (arg (tool, no_args)) input output error false) with
+      | exited n   -> n
+      | signaled n -> unexpected tool " signal " n
+      | failed n   -> unexpected tool " errno "  n
+  )
+
+// So many functions that their JSON nearly fills the buffer of 256 KiB. next_coda also
+// needs memory for each text that it prints, so this shows that there is enough. The last
+// constants differ in each function, and their numbers take two and three bytes.
+let wide_count := 420
+
+let wide_functions :=
+  | (buf : bytes) (at i : u32) : u32 -> match i with
+    | _ when i = wide_count -> at
+    | _ -> (
+      let a := copy_into buf at "let {pub} f" 0;
+      let b := copy_into buf a (digits i) 0;
+      let c := copy_into buf b " : u32 -> u32 -> u32 :=\n  | a b -> (\n" 0;
+      let d := copy_into buf c "    let x := (a + 3) * (b + " 0;
+      let e := copy_into buf d (digits (i * 97 + 11)) 0;
+      let f := copy_into buf e ");\n    let y := match a < b with\n" 0;
+      let g := copy_into buf f "      | true  -> x - 5 + a\n      | false -> x * " 0;
+      let h := copy_into buf g (digits (i * 70001 + 13)) 0;
+      let k := copy_into buf h " + b;\n    y + x - 77\n  )\n\n" 0;
+      wide_functions buf k (i + 1)
+    )

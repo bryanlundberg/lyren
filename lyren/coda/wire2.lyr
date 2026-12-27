@@ -1,0 +1,285 @@
+// The module in Wire v2, which a leading '2' asks for. JSON stays the default.
+//
+// wire2_code.lyr writes the body of each function from the records of builder.lyr, just
+// where func_print.lyr would print it. Three kinds of numbers are not known by then: those
+// of constants, of types and of functions, since the tables have an order of their own. A
+// body leaves them out and notes the place, what it needs and its row here. Once the last
+// function is there, wire2_tables.lyr puts the tables in order and wire2_write.lyr fills
+// the gaps and writes the sections. Nothing goes out before that, so a refusal stands
+// alone.
+//
+// The bytes are those that //coda/graph:convert makes of the JSON. Names of functions stay
+// in the text buffer of output.lyr. The other tables stand behind its arena, which JSON
+// does not touch.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+let w2_base := out_arena_size
+
+// Whether the input asks for this format, and whether a table has no room left.
+let w2_asked_off := w2_base
+
+let w2_full_off  := w2_base + 4
+
+// The place behind the last byte in the store.
+let w2_end_off         := w2_base + 8
+
+let w2_gap_count_off   := w2_base + 12
+
+let w2_const_count_off := w2_base + 16
+
+let w2_func_count_off  := w2_base + 20
+
+let w2_exp_count_off   := w2_base + 24
+
+// The flags of the function at hand, and the profiles of the module.
+let w2_flags_off      := w2_base + 28
+
+let w2_profiles_off   := w2_base + 32
+
+let w2_type_count_off := w2_base + 36
+
+// How many bytes went out, how many sections, and 1 if the module has an import.
+let w2_sent_off     := w2_base + 40
+
+let w2_sections_off := w2_base + 44
+
+let w2_import_off   := w2_base + 48
+
+// The number of constants of each type.
+let w2_kinds_base   := w2_base + 52
+
+let w2_section_base := w2_base + 68
+
+// Each function has a row of words: the first and the last place of its name, its id among
+// the functions of next_coda, its signature, its flags, how many blocks, values and
+// instructions it has, the first and the last place of its body and of its gaps, the
+// number of its name, and the offset and the length of its body in the module.
+let w2_func_base  := w2_section_base + 192
+
+let w2_func_limit := 4095
+
+let w2_slot_base  := w2_func_base + (w2_func_limit + 1) * 60
+
+let w2_name_base  := w2_slot_base + 32768
+
+let w2_exp_base   := w2_name_base + (w2_func_limit + 1) * 4
+
+// A constant has its two halves, its type and its number. A slot holds a row plus one.
+let w2_const_base  := w2_exp_base + (elaborate_declaration_limit + 1) * 4
+
+let w2_const_limit := 16384
+
+let w2_const_order := w2_const_base  + w2_const_limit * 16
+
+let w2_const_slots := w2_const_order + w2_const_limit * 4
+
+// A type has the row of its signature in refs.lyr: the first and the last place of its
+// bytes, its number, its height and whether something uses it.
+let w2_type_base  := w2_const_slots + 131072
+
+let w2_type_order := w2_type_base  + p2_sig_limit * 20
+
+let w2_color_base := w2_type_order + p2_sig_limit * 4
+
+// Eight bytes for each gap: its place in the store, and four times a row plus its kind.
+let w2_gap_base   := w2_color_base + ir_block_limit
+
+let w2_gap_limit  := 65536
+
+let w2_store_base := w2_gap_base + w2_gap_limit * 8
+
+let w2_store_stop := w2_store_base + 720896
+
+// What the small sections of wire2_write.lyr may need behind the bodies.
+let w2_store_spare := 65536
+
+let w2_arena_total := w2_store_stop
+
+let w2_gap_const   := 0
+
+let w2_gap_type    := 1
+
+let w2_gap_func    := 2
+
+// The flags of a function by their values.
+let w2_uses_memory  := 1
+
+let w2_uses_floats  := 2
+
+let w2_uses_atomics := 4
+
+let w2_uses_refs    := 8
+
+let w2_has_call     := 64
+
+let w2_has_cycle    := 128
+
+// `unsupported wire@0`: vectors, which the writer of Coda does not have either, and World
+// mode.
+let missing_wire := 16
+
+let w2_ask : bytes -> u32 :=
+  | o -> (
+    let _ := store_word o w2_asked_off 1;
+    store_word o w2_end_off w2_store_base
+  )
+
+let w2_refuse : bytes -> u32 :=
+  | e -> unsupported e missing_wire 0
+
+// Text around the functions, which only JSON has.
+let out_frame : bytes -> bytes -> u32 :=
+  | o text -> match w2_is_asked o with
+    | true  -> 0
+    | false -> out_say o text
+
+let w2_is_asked : bytes -> bool :=
+  | o -> 0 < load_word o w2_asked_off
+
+// An integer of up to 32 bits in its shortest form. The zeros at the low end of the first
+// byte tell how many follow.
+let w2_number : bytes -> u32 -> u32 :=
+  | o n -> match true with
+    | _ when n < 128     -> w2_put  o (2 * n + 1)
+    | _ when n < 16384   -> w2_put2 o (4 * n + 2)
+    | _ when n < 2097152 -> (
+      let _ := w2_put o (n % 32 * 8 + 4);
+      w2_put2 o (n / 32)
+    )
+    | _ when n < 268435456 -> (
+      let _ := w2_put2 o (n % 4096 * 16 + 8);
+      w2_put2 o (n / 4096)
+    )
+    | _ -> (
+      let _ := w2_put o (n % 8 * 32 + 16);
+      let _ := w2_put2 o (n / 8);
+      w2_put2 o (n / 524288)
+    )
+
+let w2_put : bytes -> u32 -> u32 :=
+  | o byte -> (
+    let at := w2_end o;
+    match at < w2_store_stop with
+      | false -> w2_fill o
+      | true  -> (
+        let _ := put (o, at, byte);
+        store_word o w2_end_off (at + 1)
+      )
+  )
+
+let w2_end : bytes -> u32 :=
+  | o -> load_word o w2_end_off
+
+let w2_fill : bytes -> u32 :=
+  | o -> store_word o w2_full_off 1
+
+let w2_put2 : bytes -> u32 -> u32 :=
+  | o n -> (
+    let _ := w2_put o (n % 256);
+    w2_put o (n / 256 % 256)
+  )
+
+// How many bytes that takes.
+let w2_extent : u32 -> u32 :=
+  | n -> match true with
+    | _ when n < 128       -> 1
+    | _ when n < 16384     -> 2
+    | _ when n < 2097152   -> 3
+    | _ when n < 268435456 -> 4
+    | _                    -> 5
+
+// The sign stands in the lowest bit, so numbers near zero are short.
+let w2_zigzag : u32 -> u32 :=
+  | n -> match n < 2147483648 with
+    | true  -> 2 * n
+    | false -> 2 * (4294967295 - n) + 1
+
+let w2_note : bytes -> u32 -> u32 :=
+  | o flag -> store_word o w2_flags_off (coda_add_bit (load_word o w2_flags_off) flag)
+
+let w2_need : bytes -> u32 -> u32 :=
+  | o profile ->
+    store_word o w2_profiles_off (coda_add_bit (load_word o w2_profiles_off) profile)
+
+let w2_gap : bytes -> u32 -> u32 -> u32 :=
+  | o kind row -> (
+    let k := load_word o w2_gap_count_off;
+    match k < w2_gap_limit with
+      | false -> w2_fill o
+      | true  -> (
+        let at := w2_gap_base + 8 * k;
+        let _  := store_word o at (w2_end o);
+        let _  := store_word o (at + 4) (4 * row + kind);
+        store_word o w2_gap_count_off (k + 1)
+      )
+  )
+
+let w2_func : bytes -> u32 -> u32 -> u32 :=
+  | o k field -> load_word o (w2_func_row k + 4 * field)
+
+let w2_func_row : u32 -> u32 :=
+  | k -> w2_func_base + 60 * k
+
+// Give row k a function by its id among those of next_coda, and its name.
+let w2_name_func : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o k id -> (
+    let _ := w2_set_func o k 0 (out_text_base + load_word o out_used_off);
+    let _ := out_fn_name b e o id;
+    let _ := w2_set_func o k 1 (out_text_base + load_word o out_used_off);
+    w2_set_func o k 2 id
+  )
+
+let w2_set_func : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o k field n -> store_word o (w2_func_row k + 4 * field) n
+
+let w2_add_export : bytes -> u32 -> u32 :=
+  | o id -> (
+    let k := load_word o w2_exp_count_off;
+    let _ := store_word o (w2_exp_base + 4 * k) id;
+    store_word o w2_exp_count_off (k + 1)
+  )
+
+// The row of a constant. Each value has one, and there are twice as many slots as rows.
+let w2_const : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o type low high -> (
+    let hash := (low + 31 * high + 7 * type) * 2654435761 / 131072;
+    w2_const_from o type low high hash
+  )
+
+let w2_const_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o type low high slot -> (
+    let at  := w2_const_slots + 4 * slot;
+    let row := load_word o at;
+    match true with
+      | _ when row = 0 -> w2_add_const o type low high at
+      | _ when w2_is_const o (row - 1) type low high -> row - 1
+      | _ -> w2_const_from o type low high ((slot + 1) % 32768)
+  )
+
+let w2_is_const : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | o row type low high -> (
+    let at := w2_const_base + 16 * row;
+    match load_word o at = low with
+      | false -> false
+      | true  -> match load_word o (at + 4) = high with
+        | false -> false
+        | true  -> load_word o (at + 8) = type
+  )
+
+let w2_add_const : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o type low high slot -> (
+    let k := load_word o w2_const_count_off;
+    match k < w2_const_limit with
+      | false -> w2_fill o
+      | true  -> (
+        let at := w2_const_base + 16 * k;
+        let _  := store_word o at low;
+        let _  := store_word o (at + 4) high;
+        let _  := store_word o (at + 8) type;
+        let _  := store_word o slot (k + 1);
+        let _  := store_word o w2_const_count_off (k + 1);
+        k
+      )
+  )

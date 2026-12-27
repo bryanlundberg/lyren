@@ -70,31 +70,45 @@ these units once
 
 ## Wire v2
 
-JSON is the default. For a module of [Wire v2](../../coda/graph/wire.md), pass the
-finished module to `//coda/graph:convert`:
+JSON is the default. A `'2'` in front of the input asks for a module of
+[Wire v2](../../coda/graph/wire.md), in Library and in Program mode:
 
 ```bash
-lyr build //coda/graph:convert --profile release
-cat marked tree | next_coda > module.json &&
-  .work/release/coda+graph/convert < module.json > module.cw
+printf 2 | cat - marked tree | next_coda > module.cw
+printf 2P | cat - marked tree | next_coda > program.cw
 ```
 
-Keep the two steps apart, so that a refusal of `next_coda` does not reach `convert`.
-`next_coda` cannot hold the writer itself: a program has at most 15 MiB, the arenas
-of this filter take about 3.7 MiB of it, and the graph with the tables of the writer
-takes 12.8 MiB.
+The bytes are those that `//coda/graph:convert` makes of the JSON, without the optional
+names. [Suite 75](../../tests/compiler/coda/next/README.md) compares the two for each
+program. `verify` has not seen the module here, while `convert` verifies what it reads.
+The [literals](../../coda/graph/wire.md#the-way-back) stand in the operands, so `const`
+takes no step in Wire v2.
 
-The second step has [its own limits](../../coda/graph/wire.md#answers). A module with
-[vectors](../elaborate/lanes.md) answers `unsupported profile`, and a written module
-can be too large for the reader
-([issue 3819](https://github.com/ubugeeei-prod/lyren/issues/3819)). [World
-mode](#world-mode) writes a world in front of its module, which `convert` does not take.
-The [literals](../../coda/graph/wire.md#the-way-back) of the module come back in other
-places, and `const` takes no step in Wire v2.
+Two things have no Wire v2 here and answer `unsupported wire@0`: a module with
+[vectors](../elaborate/lanes.md), which the writer of Coda refuses too, and
+[World mode](#world-mode), which writes a world in front of its module. Beyond
+[the limits of JSON](#supported-fragment), a module can have 4,095 functions, 512
+signatures, 16,384 constants and 65,536 places that name a constant, a type or a function.
+More answer `limit steps`. The text of JSON has no limit here, so a module that is too
+large for it can still come as Wire v2. It can also be too large for the
+[reader](https://github.com/ubugeeei-prod/lyren/issues/3819).
 
-[Suite 75](../../tests/compiler/coda/next/README.md) gives each module to the graph
-tools in [both formats](../../tests/compiler/coda/README.md#both-formats) and compares
-the answers.
+[wire2_code.lyr](wire2_code.lyr) writes each function from the same records as the JSON.
+The numbers of constants, types and functions follow from the order of the whole tables,
+so a body leaves gaps for them until the last function is there.
+
+Both formats take the same time to write, and `convert` adds 0.8 to 3.4 ms. On x86-64
+Linux, medians of 60 runs with 0.65 ms for starting a process:
+
+| Module | JSON | `.cw` | To JSON | To `.cw` | JSON and `convert` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `held_copies` of suite 75, Program mode | 29,847 B | 4,684 B | 1.15 ms | 1.16 ms | 2.17 ms |
+| 391 functions | 201,345 B | 53,060 B | 6.43 ms | 6.30 ms | 9.12 ms |
+
+Reading is another matter. The graph reader clears all of its tables behind a module of
+Wire v2, whatever its size. `verify` takes 2.05 ms for the first module in Wire v2 and
+0.53 ms in JSON, and 2.69 against 1.15 ms for the second. So a driver that passes `.cw`
+to the graph tools gets slower until that is gone.
 
 ## World mode
 
@@ -400,8 +414,16 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
 39. [reach.lyr](reach.lyr) finds the roots in the user's world.
 40. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     stderr failure reporting (`send` + `stop 1`),
-    and Wire v1 runtime helper and `main` wrapper emission.
+    and the choice of runtime helpers and the `main` wrapper.
 41. [main.lyr](main.lyr) is the filter entry point.
+42. [int_rt.lyr](int_rt.lyr) emits on-demand Wire v1 helpers that print integers and
+    truth values.
+43. [wire2.lyr](wire2.lyr) holds the tables of a module in [Wire v2](#wire-v2),
+    [wire2_code.lyr](wire2_code.lyr) writes the bodies,
+    [wire2_tables.lyr](wire2_tables.lyr) puts names, types and constants in order, and
+    [wire2_write.lyr](wire2_write.lyr) fills the gaps and writes the sections. A new
+    operation of [builder.lyr](builder.lyr) needs a line in `func_print.lyr` and one in
+    `wire2_code.lyr`.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is
