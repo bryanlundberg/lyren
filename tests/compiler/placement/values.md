@@ -464,6 +464,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | tuple_ends | Tuples that end a body, also one where a list waits for its drop, which comes first. | `heap-N`, then `value (4, (5, 5), (0, false, 1))` |
 | enum_main | A constructor of an enumeration, whose name the program prints. | `value bright` |
 | enum_arms | A match on two of them at once, and guards beside constructors. | `value ((true, false, true), (1, 3, 2, 4))` |
+| enum_full | A sum of 256 constructors, the last of which has the tag 255. | `value (1, 2, 3, 4, c255)` |
 | enum_held | Enumerations in a record, an option, a result, a field, a box and a cell. | `heap+1`, the cells of two lists, then `value (lamp (name "desk", state dim, watts 8), (some dim, none), ok off, err 6, dim, bright)` |
 | enum_array | An array of them. | `value [off, bright, dim]` |
 | enum_cover | Two arms for three constructors. | rejected coverage at `match` |
@@ -647,13 +648,12 @@ array_guessed and widths, which run there and whose verdicts are the generator's
 rejects array_outside, length, element, mixed and word at the same offsets and
 leaves the others unsupported.
 
-It accepts the programs of options, marks and fields, nominal_opened,
-clauses_guarded, words_held, words_many, tuple_ends, enum_main, enum_arms, enum_held,
-and open_told, whose runs give the same values and logs, and also option_guessed,
-option_array, option_wider, marks_past and unit_doubled, whose verdicts
-are the generator's own. It rejects enum_cover and enum_other at the same offsets and
-leaves the other four open programs unsupported. Its verdict on enum_array is that of
-enum_main, and so is the run.
+It accepts the programs of options, marks and fields, nominal_opened, clauses_guarded,
+words_held, words_many, tuple_ends, enum_main, enum_arms, enum_full, enum_held and
+open_told, whose runs give the same values and logs, and also option_guessed,
+option_array, option_wider, marks_past and unit_doubled, whose verdicts are the
+generator's own. It rejects enum_cover and enum_other at the same offsets and leaves the
+other four open programs unsupported. Its verdict and run of enum_array are enum_main's.
 
 The programs of [functions that call each other](cycles.md), of
 [results and failures](results.md), of [slices](slices.md), of
