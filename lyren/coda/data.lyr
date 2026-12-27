@@ -28,49 +28,83 @@ let data_pool_limit := 262144
 
 let data_arena_end  := data_buf_base + data_pool_limit
 
-let data_reset :=
-  | (f : bytes) : u32 -> store_word f data_used_off 0
+// The fresh arena starts with a zero cursor and empty slots. Between
+// the declaration and Wire traversals the DFS table is free. Each of
+// its 8,192 words holds a flat address, or zero for an empty slot.
+let data_slots := 8192
 
 // Intern `len` bytes from `src[src_off .. src_off + len)` as a deduplicated
 // static string record in flat memory, returning its 4-byte-aligned address
 // (`>= heap_base`). Marks the function as using flat memory at `at`.
 let data_intern_string :=
   | (e f src : bytes) (src_off len at : u32) : u32 -> (
-    let _     := ir_use_memory f at;
-    let _     := fr_use_bump f at;
-    let used  := load_word f data_used_off;
-    let found := data_find_string f src src_off len 0 used;
-    match 0 < found with
-      | true  -> found
-      | false -> data_append_string e f src src_off len used at
+    let _   := ir_use_memory f at;
+    let _   := fr_use_bump f at;
+    let sum := slice_sum src src_off (src_off + len) 0;
+    let (found, slot) := data_probe f src src_off len sum 1;
+    match found with
+      | 0 -> (
+        let used := load_word f data_used_off;
+        let addr := data_append_string e f src src_off len used at;
+        let _    := match slot with
+          | 0 -> 0
+          | _ -> store_word f slot addr;
+        addr
+      )
+      | _ -> found
   )
+
+// Return the matching address or the empty slot for an insertion.
+// Triangular offsets visit distinct slots modulo a power of two. Slots
+// never move or clear. A string that overflowed its probe sequence will
+// always reach the full scan again, even when the table fills up.
+let data_probe :=
+  | (f src : bytes) (src_off len i step : u32) : (u32, u32) ->
+    match 32 < step with
+      | true  -> (
+        let used := load_word f data_used_off;
+        (data_find_string f src src_off len 0 used, 0)
+      )
+      | false -> (
+        let slot := fr_bucket i data_slots;
+        let addr := load_word f slot;
+        match addr with
+          | 0 -> (0, slot)
+          | _ -> (
+            let pos := data_buf_base + (addr - heap_base);
+            match data_matches f pos (load_word f pos) src src_off len with
+              | true  -> (addr, 0)
+              | false -> data_probe f src src_off len (i + step) (step + 1)
+          )
+      )
 
 let data_find_string :=
   | (f src : bytes) (src_off len off used : u32) : u32 -> match off < used with
     | false -> 0
     | true  -> (
-      let rec_len := data_load_le32 f (data_buf_base + off);
+      let pos     := data_buf_base + off;
+      let rec_len := load_word f pos;
       let next    := off + data_record_size rec_len;
-      match rec_len = len with
+      match data_matches f pos rec_len src src_off len with
+        | true  -> heap_base + off
         | false -> data_find_string f src src_off len next used
-        | true  -> match data_same_bytes f (data_buf_base + off + 4) src src_off 0 len
-          with
-          | true  -> heap_base + off
-          | false -> data_find_string f src src_off len next used
     )
 
-let data_load_le32 :=
-  | (f : bytes) (at : u32) : u32 ->
-    get (f, at) + get (f, at + 1) * 256 + get (f, at + 2) * 65536 +
-      get (f, at + 3) * 16777216
+let data_matches :=
+  | (f : bytes) (pos rec_len : u32) (src : bytes) (src_off len : u32) : bool ->
+    match rec_len = len with
+      | false -> false
+      | true  -> data_same_bytes f src (pos + 4) src_off len
 
 let data_same_bytes :=
-  | (f : bytes) (f_at : u32) (src : bytes) (src_off i len : u32) : bool ->
-    match i < len with
-      | false -> true
-      | true  -> match get (f, f_at + i) = get (src, src_off + i) with
-        | false -> false
-        | true  -> data_same_bytes f f_at src src_off (i + 1) len
+  | (f src : bytes) (left right len : u32) : bool -> match true with
+    | _ when 3 < len -> match load_word f left = load_word src right with
+      | false -> false
+      | true  -> data_same_bytes f src (left + 4) (right + 4) (len - 4)
+    | _ when len = 0 -> true
+    | _ -> match get (f, left) = get (src, right) with
+      | false -> false
+      | true  -> data_same_bytes f src (left + 1) (right + 1) (len - 1)
 
 let data_append_string :=
   | (e f src : bytes) (src_off len used at : u32) : u32 ->
@@ -82,8 +116,8 @@ let data_append_string :=
           | true  -> exhausted e limit_steps at
           | false -> (
             let dst := data_buf_base + used;
-            let _   := data_store_le32 f dst len;
-            let _   := data_copy_bytes f (dst + 4) src src_off 0 len;
+            let _   := store_word f dst len;
+            let _   := data_copy_bytes f src (dst + 4) src_off len;
             let _   := data_zero_bytes f (dst + 4 + len) (rec_size - 4 - len);
             let _   := store_word f data_used_off (used + rec_size);
             heap_base + used
@@ -93,22 +127,17 @@ let data_append_string :=
 let data_record_size :=
   | (len : u32) : u32 -> 4 + (len + 3) / 4 * 4
 
-let data_store_le32 :=
-  | (f : bytes) (at n : u32) : u32 -> (
-    let _ := put (f, at, n % 256);
-    let _ := put (f, at + 1, n / 256   % 256);
-    let _ := put (f, at + 2, n / 65536 % 256);
-    put (f, at + 3, n / 16777216)
-  )
-
 let data_copy_bytes :=
-  | (f : bytes) (dst : u32) (src : bytes) (src_off i len : u32) : u32 ->
-    match i < len with
-      | false -> 0
-      | true  -> (
-        let _ := put (f, dst + i, get (src, src_off + i));
-        data_copy_bytes f dst src src_off (i + 1) len
-      )
+  | (f src : bytes) (dst start len : u32) : u32 -> match true with
+    | _ when 3 < len -> (
+      let _ := store_word f dst (load_word src start);
+      data_copy_bytes f src (dst + 4) (start + 4) (len - 4)
+    )
+    | _ when len = 0 -> 0
+    | _ -> (
+      let _ := put (f, dst, get (src, start));
+      data_copy_bytes f src (dst + 1) (start + 1) (len - 1)
+    )
 
 let data_zero_bytes :=
   | (f : bytes) (at count : u32) : u32 -> match count with

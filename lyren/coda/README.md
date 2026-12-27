@@ -258,6 +258,14 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
    `fence` to Wire v1 Flat F3 atomic forms.
 11. [data.lyr](data.lyr) interns deduplicated static string records and emits the
    F0 `"data"` segment with the pre-initialized bump cursor at address `0`.
+   Between the declaration and Wire traversals, the 8,192 words of the
+   [DFS table](frame_graph.lyr) index the records by a
+   [hash of the decoded bytes](../syntax/arena.lyr). The first traversal
+   clears its rows on return. The second clears them on entry. Each probe
+   advances one slot farther than the last, comparing lengths and bytes
+   at occupied slots. After 32 probes, scan the pool. Slots stay occupied
+   throughout lowering, so the same string always reaches the same record,
+   even if the index fills up. A new record always goes at the end.
 12. [arrays.lyr](arrays.lyr) implements arrays in frames (`[a, b]`,
    `stack.array`), places (`x`, `p.f`, `xs[i]`, assignments), and slices
    (`xs[a..b]`, `slice.len`/`get`/`at`).

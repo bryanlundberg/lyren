@@ -15,6 +15,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    and [the instance check](frames.lyr) requires exactly four specializations.
    [`nominal_slots`](union_programs.txt) calls constructors at positions 7
    and 8, on opposite sides of a byte boundary in the queue flags.
+   In [`str_data_slots`](string_programs.txt), a call and a cell make the
+   declaration scan use the first word of the table. The empty string,
+   `ksg` and `tdo` then hash to slot zero. [The data check](frames.lyr)
+   expects one record per string at addresses 4, 8 and 16, with a bump
+   cursor of 20. Duplicating a record can still give the right answer, 42.
 2. Every row in [cases.txt](cases.txt) is checked in `//coda/graph:evaluate`, after
    `//coda/graph:optimize` (re-verified with `//coda/graph:verify`), after
    `//coda/graph:halves`, which writes it without an `i64` for processors of 32 bits,

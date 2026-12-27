@@ -104,6 +104,10 @@ cycles, a chain of 512 functions, four live frames and shared buckets.
 The [worklist](../lyren/coda/instances.lyr) indexes specializations by
 declaration and first binding. [Eight calls](../tests/compiler/coda/next/instance_programs.txt)
 reuse four instances even when their types share buckets.
+Between the two graph traversals, the [literal pool](../lyren/coda/data.lyr)
+uses the same space to look up decoded strings.
+[`str_data_slots`](../tests/compiler/coda/next/string_programs.txt) checks
+that three strings with the same starting slot keep their first addresses.
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`
