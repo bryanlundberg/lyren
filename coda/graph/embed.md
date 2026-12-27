@@ -21,6 +21,10 @@ consist of such functions, one for each arm and for each step of a fold.
 A tail call in the function becomes a call. It takes the frame that the function had, so
 no run needs more frames.
 
+The usual order [runs it four times](../../.x/bench/optimizer.md#a-row-with-two-ends--2026-12-26)
+as `gather`, see [below](#small-modules). Programs have small functions that call each other.
+More of them are light each time.
+
 ## How large the code gets
 
 All of these hold at once:
@@ -42,6 +46,17 @@ All of these hold at once:
 Half as a limit for the module gave the fastest tools on 2026-12-26 for about the same
 size. With a third, `lower` took 2 % more instructions than before the rule. With three
 quarters, `link` had 37 % more bytes than before and was no faster.
+
+## Small modules
+
+`gather` does the same with the limits for the weight, the blocks and the length of a
+function four times as high, and the module may grow by three times its work. It does so in
+a module of less than 60,000 units of work and is `embed` in any other one. The program of a
+user is that small, and the tools of this repository are not. Its loops call functions that
+the generator wrote one for each arm, and a value of several words goes through the memory at
+each of these calls. `nbody` of [Are We Fast Yet](../../.x/bench/awfy/README.md) took 0.6
+times as long with it, `bounce` 0.8 and `towers` 0.7, and none of the twelve took longer than
+the noise of the machine.
 
 ## A small change can move a whole weight
 

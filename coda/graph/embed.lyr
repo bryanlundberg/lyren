@@ -42,8 +42,18 @@ let most_code := 120
 // the values that each block needs, and in a large function these lists get long.
 let most_grown := 96
 
+// For `gather` all of these limits are so many times as high, and the module may grow by
+// three times its size. It does so in a module of less work than this, which is a program
+// and no compiler, and is `embed` in any other one.
+let small       := 60000
+
+let small_times := 4
+
 // The work that the calls may still bring, in all three quarters of what the module had.
 let work_left := places.notes
+
+// How many times as high the limits are.
+let times_here := places.notes + 4
 
 // The work that all calls of the functions of one weight bring, and the work of those of
 // these functions that nobody calls then.
@@ -55,7 +65,7 @@ let saved_by :=
 
 // The weight of each function by its name, whether an export, a tail call or a reference
 // needs it in any case, and in two bytes the number of its calls.
-let weights := brought_by (most_ever + 1)
+let weights := brought_by (most_ever * small_times + 1)
 
 let needed  := weights + places.name_room
 
@@ -68,24 +78,43 @@ let calls_of :=
 // greatest weight whose calls, with those of the lighter ones, still leave the module small
 // enough. So no choice depends on the order of the functions.
 let {pub} choose :=
-  | (b : bytes) (space : u32) : u32 -> (
+  | (b : bytes) (space : u32) : u32 -> choose_with b space 1
+
+// The same with the higher limits, where the module is small.
+let {pub} gather :=
+  | (b : bytes) (space : u32) : u32 -> match starts.total b < small with
+    | true  -> choose_with b space small_times
+    | false -> choose_with b space 1
+
+let choose_with :=
+  | (b : bytes) (space times : u32) : u32 -> (
     let had   := starts.total b;
     let count := starts.count b;
-    let _     := cells.store4 b work_left (had / 4 * 3);
-    let _     := mark_all b count;
-    let _     := measure b count;
-    let _     := forget_common b count;
-    let _     := clear b 1;
-    let _     := bring b count;
+    let grown := match times with
+      | 1 -> had / 2
+      | _ -> had * 3;
+    let work := match times with
+      | 1 -> had / 4 * 3
+      | _ -> grown + grown / 2;
+    let _ := cells.store4 b times_here times;
+    let _ := cells.store4 b work_left  work;
+    let _ := mark_all b count;
+    let _ := measure b count;
+    let _ := forget_common b count;
+    let _ := clear b 1;
+    let _ := bring b count;
     match space with
-      | _ when space < had           -> forget b 0 count
-      | _ when space - had < had / 2 -> forget b (heaviest b 0 (space - had)) count
-      | _                            -> forget b (heaviest b 0 (had / 2)) count
+      | _ when space < had         -> forget b 0 count
+      | _ when space - had < grown -> forget b (heaviest b 0 (space - had)) count
+      | _                          -> forget b (heaviest b 0 grown) count
   )
+
+let scaled :=
+  | (b : bytes) (limit : u32) : u32 -> limit * cells.load4 b times_here
 
 let clear :=
   | (b : bytes) (weight : u32) : u32 -> match weight with
-    | _ when most_ever < weight -> 0
+    | _ when most_ever * small_times < weight -> 0
     | _ -> (
       let _ := cells.store4 b (brought_by weight) 0;
       let _ := cells.store4 b (saved_by   weight) 0;
@@ -158,7 +187,7 @@ let forget_common :=
       let weight := get (b, weights + f);
       let _      := match most < weight with
         | false -> 0
-        | true  -> match most_copied < weight * copies b f with
+        | true  -> match scaled b most_copied < weight * copies b f with
           | true  -> names.set_mark b f 0
           | false -> 0;
       forget_common b (left - 1)
@@ -187,7 +216,7 @@ let add :=
 
 let heaviest :=
   | (b : bytes) (weight left : u32) : u32 -> match weight with
-    | _ when weight = most_ever -> weight
+    | _ when weight = scaled b most_ever -> weight
     | _ -> (
       let more := brought_by (weight + 1) |> cells.load4 b;
       let free := left + (saved_by (weight + 1) |> cells.load4 b);
@@ -223,7 +252,7 @@ let mark_all :=
       let _     := put (b, weights + f, 0);
       let _     := cells.store b (calls_of f) 0;
       let own   := match count with
-        | _ when most_blocks < count -> 0
+        | _ when scaled b most_blocks < count -> 0
         | _ -> weigh_blocks b f (list + 2) 0 count count 0 false;
       let _ := match own with
         | 0 -> 0
@@ -247,8 +276,8 @@ let weigh_blocks :=
         let first := code.after_list b at;
         let (last, more, longer) := weigh b f first weight length;
         match more with
-          | _ when most_ever < more   -> 0
-          | _ when most_code < longer -> 0
+          | _ when scaled b most_ever < more   -> 0
+          | _ when scaled b most_code < longer -> 0
           | _ -> (
             let next := code.after_ending b last;
             match way_on b f last n with
@@ -261,7 +290,7 @@ let weigh_blocks :=
 // Return the ending of a block, the weight and the length. Too much weight ends this.
 let weigh :=
   | (b : bytes) (f at weight length : u32) : (u32, u32, u32) -> match weight with
-    | _ when most_ever < weight -> (at, weight, length)
+    | _ when scaled b most_ever < weight -> (at, weight, length)
     | _ -> (
       let next := code.after     b at;
       let op   := code.operation b at;
@@ -270,7 +299,7 @@ let weigh :=
         | _ when words.is_charge op -> weigh b f next weight (length + 1)
         | _ when next = at          -> (at, weight, length)
         | _ when words.is_call op -> match cells.load b (at + 2) with
-          | _ when cells.load b (at + 2) = f -> (at, most_ever + 1, length)
+          | _ when cells.load b (at + 2) = f -> (at, scaled b most_ever + 1, length)
           | _                                -> weigh b f next (weight + 1) (length + 1)
         | _                       -> weigh b f next (weight + 1) (length + 1)
     )
@@ -318,7 +347,7 @@ let {pub} function :=
     let rest := cells.load4 b work_left;
     match rest with
       | _ when rest < load -> 0
-      | _ when most_grown < reached + guests -> 0
+      | _ when scaled b most_grown < reached + guests -> 0
       | _ -> (
         let _ := cells.store4 b work_left (rest - load);
         count

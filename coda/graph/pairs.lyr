@@ -1,0 +1,180 @@
+// Two accesses of 32 bits that lie side by side become one of 64 (M5 in
+// coda/optimizations/memory.md). A program that knows no words of 64 bits keeps such a word
+// as two halves and moves each on its own:
+//
+//   low  = load32 a        store32 a       (wrap x)
+//   high = load32 (a + 4)  store32 (a + 4) (wrap (x shr_u 32))
+//   x    = extend_u low or (extend_u high shl 32)
+//
+// The `or` becomes a `load64` if nothing changes the memory from the first load up to it.
+// The two loads stay, since they may trap, and dead.lyr takes them if they are inside of the
+// memory. The second store becomes a `store64`, and the first one goes, if nothing reads the
+// memory or can end the run between the two. A check there can: the run traps then, and
+// nobody sees the memory of that.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.packed
+
+let env.package.graph.addresses.(operand, parts_of)
+
+// Return how many pairs became one access.
+let {pub} function :=
+  | (b : bytes) (reached count : u32) : u32 -> (
+    let last := flow.ending b (count - 1);
+    let _    := code.after_ending b last |> stand.open_fronts b;
+    blocks b reached 0 0
+  )
+
+let blocks :=
+  | (b : bytes) (reached k found : u32) : u32 -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start b n;
+      let from := code.after_list b list;
+      let v    := flow.first_value b n + cells.load b list;
+      instructions b (from, flow.ending b n) from v from 0 found
+        |> blocks b reached (k + 1)
+    )
+
+// `calm` is the place behind the last instruction that may change the memory, and `open` the
+// last store of 32 bits if nothing behind it looks at the memory, or 0.
+let instructions :=
+  | (b : bytes) ((first, last) : (u32, u32)) (at v calm open found : u32) : u32 ->
+    match at with
+      | _ when at = last -> found
+      | _ -> (
+        let (next, more) := code.step b at v;
+        match kind_of b at with
+          | computes -> match joins b at calm with
+            | true  -> instructions b (first, last) next more calm open (found + 1)
+            | false -> instructions b (first, last) next more calm open found
+          | checks   -> instructions b (first, last) next more calm open found
+          | looks    -> instructions b (first, last) next more calm 0    found
+          | changes  -> instructions b (first, last) next more next 0    found
+          | stores   -> match ends_store b open at with
+            | true  -> instructions b (first, last) next more next 0 (found + 1)
+            | false -> instructions b (first, last) next more next at found
+      )
+
+let kind := (
+  | computes
+  | checks
+  | looks
+  | stores
+  | changes
+)
+
+let kind_of :=
+  | (b : bytes) (at : u32) : kind -> match code.form b at with
+    | words.literal -> computes
+    | words.single  -> computes
+    | words.pair    -> match code.operation b at - 4 < 4 with
+      | true  -> looks
+      | false -> computes
+    | words.on_floats   -> match code.operation b at |> words.can_miss with
+      | true  -> looks
+      | false -> computes
+    | words.referring   -> computes
+    | words.on_vectors  -> computes
+    | words.charging    -> looks
+    | words.calling     -> changes
+    | words.calling_ref -> changes
+    | words.atomic   -> changes
+    | words.spawning -> changes
+    | words.joining  -> changes
+    | words.formless -> changes
+    | words.acting   -> match code.operation b at |> words.action_of with
+      | words.check     -> checks
+      | words.load8     -> looks
+      | words.load16    -> looks
+      | words.load32    -> looks
+      | words.load64    -> looks
+      | words.load128   -> looks
+      | words.input     -> looks
+      | words.room_left -> looks
+      | words.output    -> looks
+      | words.sending   -> looks
+      | words.stopping  -> looks
+      | words.store32   -> stores
+      | words.store8    -> changes
+      | words.store16   -> changes
+      | words.store64   -> changes
+      | words.store128  -> changes
+      | words.copying   -> changes
+      | words.filling   -> changes
+
+// Whether this is the `or` of two words of 64 bits, which has the number 265 in the cells,
+// and can load the word itself.
+let joins :=
+  | (b : bytes) (at calm : u32) : bool -> match cells.load b at with
+    | 265 -> (
+      let (x, y) := packed.halves_at b at;
+      match true with
+        | _ when x = packed.nothing -> false
+        | _ when y = packed.nothing -> false
+        | _ -> load_both b at (load_of b x calm at) (load_of b y calm at)
+    )
+    | _   -> false
+
+let load_both :=
+  | (b : bytes) (at low high : u32) : bool -> match low * high with
+    | 0 -> false
+    | _ -> match is_beside b low high with
+      | false -> false
+      | true  -> (
+        let _ := cells.load b (low + 2) |> stand.load_whole b at;
+        true
+      )
+
+// The load of 32 bits between two places that gives a value, or 0.
+let load_of :=
+  | (b : bytes) (v from stop : u32) : u32 -> (
+    let place := stand.definition b v;
+    match true with
+      | _ when place < from -> 0
+      | _ when place < stop -> match code.operation b place with
+        | 28 -> place
+        | _  -> 0
+      | _                   -> 0
+  )
+
+// Whether the address of the second access is four bytes behind that of the first.
+let is_beside :=
+  | (b : bytes) (low high : u32) : bool -> (
+    let (from, times, sum) := operand b (low  + 2) |> parts_of b;
+    let (base, scale, far) := operand b (high + 2) |> parts_of b;
+    match far = sum + 4 with
+      | false -> false
+      | true  -> match base = from with
+        | true  -> scale = times
+        | false -> false
+  )
+
+// Whether a store writes the upper half of the word whose lower half the open one writes.
+let ends_store :=
+  | (b : bytes) (open at : u32) : bool -> match open with
+    | 0 -> false
+    | _ -> match is_beside b open at with
+      | false -> false
+      | true  -> (
+        let whole := packed.word_of b (operand b (open + 4)) (operand b (at + 4));
+        match whole = packed.nothing with
+          | true  -> false
+          | false -> (
+            let _ := stand.settle b open;
+            let _ := stand.store_whole b at (cells.load b (open + 2)) whole;
+            true
+          )
+      )

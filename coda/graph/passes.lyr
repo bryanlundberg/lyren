@@ -47,6 +47,8 @@ let env.package.graph.once
 
 let env.package.graph.loads
 
+let env.package.graph.pairs
+
 let env.package.graph.checks
 
 let env.package.graph.hoist
@@ -86,12 +88,14 @@ let {pub} pass := (
   | threading
   | inlining
   | embedding
+  | gathering
   | moving
   | looping
   | jumping
   | dropping
   | giving
   | halting
+  | pairing
 )
 
 // What a pass costs for each unit of work, in thousands of units of the budget. A
@@ -116,12 +120,14 @@ let {pub} cost :=
     | threading     -> 33
     | inlining      -> 28
     | embedding     -> 20
+    | gathering     -> 20
     | moving        -> 20
     | looping       -> 21
     | jumping       -> 21
     | dropping      -> 6
     | giving        -> 22
     | halting       -> 20
+    | pairing       -> 26
 
 // To read, to check and to print the module. One that consists of loads takes up to 35. The
 // passes that are dear for such modules, `loads` and `checks`, pay for the rest.
@@ -153,6 +159,8 @@ let {pub} number_at :=
     | _ when text.is_word b at "uncalled" -> 19
     | _ when text.is_word b at "given"    -> 20
     | _ when text.is_word b at "halt"     -> 21
+    | _ when text.is_word b at "pairs"    -> 22
+    | _ when text.is_word b at "gather"   -> 23
     | _                                   -> text.stop "unknown pass"
 
 let {pub} numbered :=
@@ -178,7 +186,9 @@ let {pub} numbered :=
     | 18 -> jumping
     | 19 -> dropping
     | 20 -> giving
-    | _  -> halting
+    | 21 -> halting
+    | 22 -> pairing
+    | _  -> gathering
 
 // Look at all functions before any changes. In the usual order `thread` is the dearest of
 // the passes right behind `embed`, and most is what all passes of a run may cost. `checks`
@@ -201,12 +211,14 @@ let {pub} prepare :=
     | threading     -> 0
     | inlining      -> inline.choose b (starts.count b)
     | embedding     -> embed.choose b (most / (base_cost + cost threading))
+    | gathering     -> embed.gather b (most / (base_cost + cost threading))
     | moving        -> move.choose b
     | looping       -> 0
     | jumping       -> 0
     | dropping      -> uncalled.choose b
     | giving        -> given.choose b
     | halting       -> halt.choose b
+    | pairing       -> 0
 
 // Whether the functions can only be checked together, since the calls and the inputs
 // change at the same time.
@@ -233,11 +245,13 @@ let {pub} is_reading :=
     | threading     -> true
     | inlining      -> true
     | embedding     -> true
+    | gathering     -> true
     | moving        -> true
     | looping       -> true
     | jumping       -> true
     | giving        -> true
     | halting       -> true
+    | pairing       -> true
 
 // Whether a pass looks at one function and changes only that, so it can follow another
 // such pass before the next function has its turn. The summary of all functions, which two
@@ -260,12 +274,14 @@ let {pub} is_local :=
     | threading     -> true
     | inlining      -> false
     | embedding     -> false
+    | gathering     -> false
     | moving        -> false
     | looping       -> true
     | jumping       -> true
     | dropping      -> false
     | giving        -> false
     | halting       -> false
+    | pairing       -> true
 
 // Whether a pass can take its turn at a function right after another one, before the next
 // function has its own. `frames` has to find each function as `prepare` found it, or a
@@ -288,12 +304,14 @@ let {pub} can_follow :=
     | threading     -> true
     | inlining      -> false
     | embedding     -> false
+    | gathering     -> false
     | moving        -> false
     | looping       -> true
     | jumping       -> true
     | dropping      -> false
     | giving        -> false
     | halting       -> false
+    | pairing       -> true
 
 // Whether a pass that found nothing in a function finds nothing again as long as the code
 // of that function stays. The others ask what the other functions do.
@@ -315,12 +333,14 @@ let {pub} is_lasting :=
     | threading     -> true
     | inlining      -> false
     | embedding     -> false
+    | gathering     -> false
     | moving        -> false
     | looping       -> true
     | jumping       -> true
     | dropping      -> false
     | giving        -> false
     | halting       -> false
+    | pairing       -> true
 
 // Whether a pass changes only functions that call one with a mark.
 let {pub} is_for_calls :=
@@ -341,12 +361,14 @@ let {pub} is_for_calls :=
     | threading     -> false
     | inlining      -> true
     | embedding     -> true
+    | gathering     -> true
     | moving        -> true
     | looping       -> false
     | jumping       -> false
     | dropping      -> false
     | giving        -> false
     | halting       -> false
+    | pairing       -> false
 
 // Whether a pass can work on what another one has just found in a function, before anybody
 // writes that. The numbers are those below: 0 is `fold`, 1 `ranges`, 2 `dead`, 3 `share` and
@@ -403,6 +425,8 @@ let number_of :=
     | dropping      -> 19
     | giving        -> 20
     | halting       -> 21
+    | pairing       -> 22
+    | gathering     -> 23
 
 // The change is done or given up.
 let {pub} finish :=
@@ -430,12 +454,14 @@ let {pub} keep_code :=
     | threading     -> 0
     | inlining      -> 0
     | embedding     -> 0
+    | gathering     -> 0
     | moving        -> 0
     | looping       -> 0
     | jumping       -> 0
     | dropping      -> 0
     | giving        -> 0
     | halting       -> 0
+    | pairing       -> 0
 
 // Whether the new functions can do with those that kept their code.
 let {pub} is_right :=
@@ -460,12 +486,14 @@ let {pub} stays :=
     | threading     -> true
     | inlining      -> true
     | embedding     -> true
+    | gathering     -> true
     | moving        -> true
     | looping       -> true
     | jumping       -> true
     | dropping      -> names.mark b f = 1
     | giving        -> true
     | halting       -> true
+    | pairing       -> true
 
 // Find out what changes in a function that was checked, and note it in
 // stand.lyr. Return how many changes there are.
@@ -491,10 +519,12 @@ let {pub} find :=
       | threading     -> thread.function b reached count values
       | inlining      -> inline.function b reached 0 0
       | embedding     -> embed.function b reached
+      | gathering     -> embed.function b reached
       | moving        -> move.function b reached
       | looping       -> loop.function b at reached false
       | jumping       -> loop.function b at reached true
       | dropping      -> 0
       | giving        -> given.function b at
       | halting       -> halt.function b reached 0 0
+      | pairing       -> pairs.function b reached count
   )

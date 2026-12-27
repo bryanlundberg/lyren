@@ -1,0 +1,109 @@
+// Which loads are surely inside of the memory. Such a load does nothing but give its value.
+// The address of one is a literal, or a check that a way to it has passed says that it is
+// small enough.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.addresses
+
+let env.package.graph.addresses.(operand, parts_of)
+
+// The last checks of an address below a literal: in sixteen bytes the value that the
+// address starts from, how many times that counts, what is added, and the literal.
+let checks     := stand.known_checks
+
+let check_room := 32
+
+// How many there were.
+let total := checks + 16 * check_room
+
+// Mark all of them.
+let {pub} mark_all :=
+  | (b : bytes) (reached : u32) : u32 -> blocks b reached 0 0
+
+// What the block before says holds in this one if that is the block above it.
+let blocks :=
+  | (b : bytes) (reached k before : u32) : u32 -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let _ := match k with
+        | 0 -> cells.store4 b total 0
+        | _ -> match flow.parent b n = before with
+          | true  -> 0
+          | false -> cells.store4 b total 0;
+      let _ := flow.start b n |> code.after_list b |> marks b (flow.ending b n);
+      blocks b reached (k + 1) n
+    )
+
+let marks :=
+  | (b : bytes) (last at : u32) : u32 -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let _ := match code.operation b at with
+        | 27 -> mark b at 1
+        | 28 -> mark b at 4
+        | 31 -> remember b at
+        | 40 -> mark b at 2
+        | 41 -> mark b at 8
+        | _  -> 0;
+      code.after b at |> marks b last
+    )
+
+let remember :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let test := operand b (at + 2) |> stand.definition b;
+    match test with
+      | 0 -> 0
+      | _ -> match addresses.is_below b test with
+        | false -> 0
+        | true  -> (
+          let count := cells.load4 b total;
+          let place := checks + 16 * (count % check_room);
+          let (from, times, sum) := operand b (test + 2) |> parts_of b;
+          let _ := cells.store4 b place from;
+          let _ := cells.store4 b (place + 4) times;
+          let _ := cells.store4 b (place + 8) sum;
+          let _ := cells.load b (test + 4) |> addresses.low b
+            |> cells.store4 b (place + 12);
+          cells.store4 b total (count + 1)
+        )
+    )
+
+let mark :=
+  | (b : bytes) (at width : u32) : u32 -> (
+    let count := cells.load4 b total;
+    let left  := match count < check_room with
+      | true  -> count
+      | false -> check_room;
+    match is_checked b at width left with
+      | true  -> stand.set_free b at
+      | false -> 0
+  )
+
+let is_checked :=
+  | (b : bytes) (at width left : u32) : bool -> match left with
+    | 0 -> addresses.is_inside b at width 0 0 0 0 0
+    | _ -> (
+      let place := checks + 16 * (left - 1);
+      let from  := cells.load4 b place;
+      let times := cells.load4 b (place + 4);
+      let far   := cells.load4 b (place + 8);
+      let limit := cells.load4 b (place + 12);
+      match addresses.is_inside b at width 1 from times far limit with
+        | true  -> true
+        | false -> is_checked b at width (left - 1)
+    )
+
+let {pub} is_free :=
+  | (b : bytes) (at : u32) : bool -> stand.is_free b at

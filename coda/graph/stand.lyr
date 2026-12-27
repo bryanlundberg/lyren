@@ -75,6 +75,9 @@ let with_literal  := said + 2
 
 let with_changes  := said + 3
 
+// 516 bytes for inside.lyr. What paired.lyr found stays, since `dead` can ask for it.
+let {pub} known_checks := rest + 64
+
 // Eight bytes for each literal. If there are more, the others are unknown.
 let literals     := places.own + 123904
 
@@ -86,7 +89,8 @@ let base         := 32768
 // pure call that starts there goes, or what becomes of a charge that starts
 // there (0 stays, 1 goes, 2 new amount, 3 also the opposite). In a function with charges in
 // front of other instructions, 4 and 5 are an `enter` and a `leave` there, and 6 is
-// another number to compare with. For a remainder, 7 names an earlier quotient.
+// another number to compare with. For a remainder, 7 names an earlier quotient, and 8 and 9
+// are an `or` and a store that become an access of 64 bits.
 // The code of a function that a pass changes has at most
 // 65,536 cells.
 let settled := literals + 8 * literal_room
@@ -387,6 +391,13 @@ let {pub} mark_of :=
 let {pub} is_settled :=
   | (b : bytes) (at : u32) : bool -> get (b, settled_at b at) = 1
 
+// A load that is surely inside of the memory.
+let {pub} set_free :=
+  | (b : bytes) (at : u32) : u32 -> put (b, settled_at b at, 10)
+
+let {pub} is_free :=
+  | (b : bytes) (at : u32) : bool -> get (b, settled_at b at) = 10
+
 // What becomes of a charge at a place: it stays, goes, or takes a new amount, and an
 // `enter` can become a `leave` or the other way round.
 // New amounts live at places.notes (four bytes for each cell of the function,
@@ -487,6 +498,29 @@ let {pub} is_compared :=
 
 let {pub} compared_with :=
   | (b : bytes) (at : u32) : u32 -> cells.load4 b (charge_at b at)
+
+// Two accesses of 32 bits that become one of 64, see pairs.lyr: an `or` that loads the
+// word from an address, or a store that writes all of a word.
+let {pub} access := (
+  | no_access
+  | whole_load  u32
+  | whole_store (u32, u32)
+)
+
+let {pub} load_whole :=
+  | (b : bytes) (at address : u32) : u32 -> note b at 8 address
+
+let {pub} store_whole :=
+  | (b : bytes) (at address word : u32) : u32 -> note b at 9 (address + 65536 * word)
+
+let {pub} access_at :=
+  | (b : bytes) (at : u32) : access -> match get (b, settled_at b at) with
+    | 8 -> cells.load4 b (charge_at b at) |> whole_load
+    | 9 -> (
+      let both := cells.load4 b (charge_at b at);
+      whole_store (both % 65536, both / 65536)
+    )
+    | _ -> no_access
 
 // Instructions hoisted from a loop into a preheader block. These tables live
 // at places.notes while hoist runs and rewrite emits the function.

@@ -83,6 +83,7 @@ of each function stay.
 | [room](modules/room.json) | What is left of the room for frames |
 | [sends](modules/sends.json) | Bytes for a stream from each end of the memory, behind waiting output and in the middle of units, and a run that ends with a status |
 | [flat](modules/flat.json) | Accesses of two and eight bytes, `copy` and `fill` at each end of the memory, over each other and between other actions |
+| [accesses](modules/accesses.json) | What `loads`, `pairs` and `dead` do with accesses of a word and of its halves, and beside each rule a function that differs in one address, one order or one limit, where they do nothing |
 | [data](modules/data.json) | Start data at both ends of the memory, two segments that touch, and the zeros around them |
 | [scattered](modules/scattered.json) | Segments a few bytes apart, on both sides of the distance at which [programs](../../../../coda/system/README.md#start-data) copy them apart, over the end of a page and at the end of the memory |
 | [unread](modules/unread.json) | Start data in a module without a load |

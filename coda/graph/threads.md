@@ -124,13 +124,14 @@ and not of the format:
 
 | Pass | With threads |
 | --- | --- |
-| `loads`, `given` | Forget the memory at both forms, as at an [atomic form](atomics.md#in-the-passes) |
+| `loads`, `pairs`, `given` | Forget the memory at both forms, as at an [atomic form](atomics.md#in-the-passes) |
 | `dead`, `pure`, `share`, `hoist` | Leave each `spawn` and `join` where it is, also if nobody reads the handle. A function with one acts |
+| `dead` | Drops a load inside of the memory that nobody reads. A race of such a load no longer shows |
 | `charges` | Joins no `enter` over one. A `leave` may move, since no other thread sees the room |
 | `thread` | Lets no edge go through a block with one, so none is copied |
 | `uncalled`, `given` | A function that a `spawn` names stays, and it keeps all its inputs |
 | [`move`](tails.md) | A `spawn` keeps its target from moving into a tail call |
-| `inline`, `embed` | Take nothing into the place of a `spawn`. A function that has one can go to the place of its call |
+| `inline`, `embed`, `gather` | Take nothing into the place of a `spawn`. A function that has one can go to the place of its call |
 
 A pass can change how many transitions a thread takes. So a module whose answer depends on
 the order of its threads can give another one behind the passes, and both are right.

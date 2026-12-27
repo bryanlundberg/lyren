@@ -7,14 +7,20 @@
 // So a word of memory is the same at two places with one state, if one of them
 // dominates the other.
 //
+// A store changes only the bytes at its address. So its state has a link to the one before
+// it, and what was known then still holds for an address that shares no byte with that of
+// the store. Two addresses tell this if they start from the same value and add different
+// numbers, see addresses.lyr.
+//
 // A fact says which value stands at an address in one state:
-// - `store32(addr, val)` gives `val` for a `load32`.
+// - `store32(addr, val)` gives `val` for a `load32`, and `store64` one for a `load64`.
 // - `store8(addr, val)` gives `val` for a `load8` only if it is provably in `0..255`,
 //   because `store8` truncates modulo 256.
-// - `load32(addr)` and `load8(addr)` give their result, or take the value of a fact and go.
-//   The access before was at the same address, so all these bytes are inside of the memory.
-// - `store16`, `store64`, `copy`, `fill` and the atomic forms, a relaxed one and a fence
-//   too, give none, and `load16` and `load64` neither give nor take one.
+// - `load32(addr)`, `load64(addr)` and `load8(addr)` give their result, or take the value
+//   of a fact and go. The access before was at the same address, so all these bytes are
+//   inside of the memory.
+// - `store16`, `copy`, `fill` and the atomic forms, a relaxed one and a fence too, give
+//   none, and `load16` neither gives nor takes one.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -30,27 +36,24 @@ let env.package.graph.flow
 
 let env.package.graph.stand
 
-// The facts of a block stand behind those of the block above it. Ten bytes for each: the
-// width of the access, the value with the address, the one that stands there, the state,
-// and the fact before this one in the list of the address.
+let env.package.graph.addresses
+
+let env.package.graph.addresses.(differs, operand, parts_of)
+
+// The facts of a block stand behind those of the block above it. Sixteen bytes for each:
+// how many bytes the access has, the three parts of the address in two, two and four bytes,
+// the value that stands there, the state, and the fact before this one in its list.
 let facts     := places.notes
 
-let fact_room := 16384
+let fact_room := 8192
 
-// The last fact of each list plus one, or 0. Literals share a list if they end in the same
-// bits. Behind those each value has one for itself.
-let lists      := facts + 10 * fact_room
+// The last fact of each list plus one, or 0. The parts of an address choose the list.
+let lists      := facts + 16 * fact_room
 
-let literals   := 512
-
-let list_count := literals + places.value_room
+let list_count := 4096
 
 // How many facts of a list a load looks at.
-let most_seen := 2
-
-let byte8     := 1
-
-let wide32    := 2
+let most_seen := 6
 
 // Six bytes for each block: the state that its edges bring, or 0 before the first one, and
 // then the state and the number of facts at its end.
@@ -61,21 +64,34 @@ let states := rows + 6 * places.block_room
 // How many facts there are, with those of blocks that are not above this one.
 let height := states + 4
 
+// Twelve bytes for each of the first states: the state in front of the store that made it,
+// or 0 for one that nothing is known of, and the bytes and the address of that store.
+let links     := states + 8
+
+let link_room := 8192
+
+// How many stores a load looks past.
+let most_passed := 48
+
 // The state of a block whose edges bring several.
 let mixed := 1
 
 let row :=
   | (n : u32) : u32 -> rows + 6 * n
 
+let link :=
+  | (state : u32) : u32 -> links + 12 * state
+
 // Return how many loads were forwarded.
 let {pub} function :=
-  | (b : bytes) (reached count values : u32) : u32 -> match find_load b reached 0 with
+  | (b : bytes) (reached count _ : u32) : u32 -> match find_load b reached 0 with
     | false -> 0
     | true  -> (
-      let _ := cells.clear b lists (lists + 2 * (literals + values));
+      let _ := cells.clear b lists (lists + 2 * list_count);
       let _ := cells.clear b rows (row count);
       let _ := cells.store4 b states mixed;
       let _ := cells.store4 b height 0;
+      let _ := cells.store b (link mixed) 0;
       let _ := mark_loops b reached 0;
       blocks b reached 0 0
     )
@@ -90,18 +106,43 @@ let find_load :=
         | false -> find_load b reached (k + 1)
     )
 
-// Whether there is a load of a byte or of 32 bits.
+// Whether there is a load of a byte or of 32 or 64 bits.
 let has_load :=
   | (b : bytes) (at last : u32) : bool -> match at with
     | _ when at = last -> false
     | _ when code.operation b at - 27 < 2 -> true
+    | _ when code.operation b at = 41     -> true
     | _                                   -> has_load b (code.after b at) last
 
 let new_state :=
   | (b : bytes) : u32 -> (
     let state := cells.load4 b states + 1;
     let _     := cells.store4 b states state;
+    let _     := match state < link_room with
+      | true  -> cells.store b (link state) 0
+      | false -> 0;
     state
+  )
+
+// The state behind a store of so many bytes.
+let stored_state :=
+  | (b : bytes) (at state width : u32) : u32 -> (
+    let new := new_state b;
+    let _   := match new < link_room with
+      | false -> 0
+      | true  -> (
+        let (from, times, sum) := operand b (at + 2) |> parts_of b;
+        match times < 65536 with
+          | false -> 0
+          | true  -> (
+            let _ := cells.store b (link new) state;
+            let _ := cells.store b (link new + 2) width;
+            let _ := cells.store b (link new + 4) from;
+            let _ := cells.store b (link new + 6) times;
+            cells.store4 b (link new + 8) sum
+          )
+      );
+    new
   )
 
 // In the order of the blocks a way back to a loop goes up.
@@ -154,8 +195,8 @@ let forget :=
     | _ when all = count -> cells.store4 b height count
     | _ -> (
       let slot := fact (all - 1);
-      let list := cells.load b (slot + 2) |> list_of b;
-      let _    := cells.load b (slot + 8) |> cells.store b list;
+      let list := list_of (cells.load b (slot + 2)) (cells.load4 b (slot + 6));
+      let _    := cells.load b (slot + 14) |> cells.store b list;
       forget b (all - 1) count
     )
 
@@ -212,16 +253,13 @@ let other :=
       | words.joining     -> changed b n next last more count found
       | words.formless    -> changed b n next last more count found
       | words.acting -> match code.operation b at |> words.action_of with
-        | words.load8     -> load b n at last v state count found byte8
-        | words.load32    -> load b n at last v state count found wide32
-        | words.store8    -> (
-          let after := new_state b;
-          instructions b n next last more after (on_store8 b at after count) found
-        )
-        | words.store32   -> (
-          let after := new_state b;
-          instructions b n next last more after (on_store32 b at after count) found
-        )
+        | words.load8     -> load b n at last v state count found 1
+        | words.load32    -> load b n at last v state count found 4
+        | words.load64    -> load b n at last v state count found 8
+        | words.store8    -> store b n at last v state count found 1
+        | words.store16   -> store b n at last v state count found 2
+        | words.store32   -> store b n at last v state count found 4
+        | words.store64   -> store b n at last v state count found 8
         | words.input     -> instructions b n next last more state count found
         | words.room_left -> instructions b n next last more state count found
         | words.check     -> instructions b n next last more state count found
@@ -229,11 +267,8 @@ let other :=
         | words.sending   -> instructions b n next last more state count found
         | words.stopping  -> instructions b n next last more state count found
         | words.load16    -> instructions b n next last more state count found
-        | words.load64    -> instructions b n next last more state count found
         | words.load128   -> instructions b n next last more state count found
-        | words.store16   -> changed b n next last more count found
-        | words.store64   -> changed b n next last more count found
-        | words.store128  -> changed b n next last more count found
+        | words.store128  -> store b n at last v state count found 16
         | words.copying   -> changed b n next last more count found
         | words.filling   -> changed b n next last more count found
     )
@@ -244,13 +279,16 @@ let changed :=
     instructions b n at last v (new_state b) count found
 
 let load :=
-  | (b : bytes) (n at last v state count found kind : u32) : u32 -> (
-    let addr  := operand b (at + 2);
-    let next  := code.after b at;
-    let known := list_of b addr |> cells.load b |> lookup b kind addr state most_seen;
+  | (b : bytes) (n at last v state count found width : u32) : u32 -> (
+    let next := code.after b at;
+    let (from, times, sum) := operand b (at + 2) |> parts_of b;
+    let known := match times < 65536 with
+      | false -> 0
+      | true  -> list_of from sum |> cells.load b
+        |> lookup b width (from, times, sum) state most_seen;
     match known with
       | 0 -> (
-        let more := record b count kind addr v state;
+        let more := record b count width (from, times, sum) v state;
         instructions b n next last (v + 1) state more found
       )
       | _ -> (
@@ -260,95 +298,107 @@ let load :=
       )
   )
 
-// What a store tells. Return the number of facts then.
-let on_store8 :=
-  | (b : bytes) (at state count : u32) : u32 -> (
-    let addr := operand b (at + 2);
-    let val  := operand b (at + 4);
-    match is_byte b val with
-      | true  -> record b count byte8 addr val state
-      | false -> count
+// A store of a byte tells the value only if that is one, and one of two bytes or of a
+// vector tells none.
+let store :=
+  | (b : bytes) (n at last v state count found width : u32) : u32 -> (
+    let after := stored_state b at state width;
+    let value := operand b (at + 4);
+    let tells := match width with
+      | 1  -> is_byte b value
+      | 2  -> false
+      | 16 -> false
+      | _  -> true;
+    let more := match tells with
+      | true  -> record b count width (operand b (at + 2) |> parts_of b) value after
+      | false -> count;
+    instructions b n (code.after b at) last v after more found
   )
-
-let on_store32 :=
-  | (b : bytes) (at state count : u32) : u32 -> (
-    let addr := operand b (at + 2);
-    let val  := operand b (at + 4);
-    record b count wide32 addr val state
-  )
-
-let operand :=
-  | (b : bytes) (at : u32) : u32 -> cells.load b at |> stand.carrier b
 
 // The list with the facts of an address.
 let list_of :=
-  | (b : bytes) (addr : u32) : u32 -> (
-    let r := stand.resolve b addr;
-    match stand.meaning_of r with
-      | stand.known -> (
-        let end := stand.low b r / 4 % literals;
-        lists + 2 * end
-      )
-      | stand.other_value -> lists + 2 * (literals + r)
-  )
+  | (from sum : u32) : u32 -> lists + (from * 61 + sum / 4) % list_count * 2
 
 // Look for the value at an address, from one fact of its list on. Return it plus one, or 0.
 let lookup :=
-  | (b : bytes) (kind addr state left one : u32) : u32 -> match left * one with
+  | (b : bytes) (width : u32) ((from, times, sum) : (u32, u32, u32))
+    (state left one : u32) : u32 -> match left * one with
     | 0 -> 0
     | _ -> (
       let slot := fact (one - 1);
-      match cells.load b (slot + 6) = state with
-        | false -> 0
-        | true  -> match matches_row b slot kind addr with
-          | true  -> cells.load b (slot + 4) + 1
-          | false -> cells.load b (slot + 8) |> lookup b kind addr state (left - 1)
+      match is_at b slot width (from, times, sum) with
+        | false ->
+          cells.load b (slot + 14) |> lookup b width (from, times, sum) state (left - 1)
+        | true  -> (
+          let then := cells.load b (slot + 12);
+          match is_kept b width (from, times, sum) then state most_passed with
+            | true  -> cells.load b (slot + 10) + 1
+            | false -> 0
+        )
     )
 
-let matches_row :=
-  | (b : bytes) (slot kind addr : u32) : bool -> match cells.load b slot = kind with
-    | false -> false
-    | true  -> same_addr b addr (cells.load b (slot + 2))
+let is_at :=
+  | (b : bytes) (slot width : u32) ((from, times, sum) : (u32, u32, u32)) : bool ->
+    match cells.load4 b (slot + 6) = sum with
+      | false -> false
+      | true  -> match cells.load b (slot + 2) = from with
+        | false -> false
+        | true  -> match cells.load b (slot + 4) = times with
+          | false -> false
+          | true  -> cells.load b slot = width
 
-let same_addr :=
-  | (b : bytes) (a1 a2 : u32) : bool -> match a1 = a2 with
+// Whether the bytes at an address are the same in the later one of two states.
+let is_kept :=
+  | (b : bytes) (width : u32) ((from, times, sum) : (u32, u32, u32))
+    (then state left : u32) : bool -> match state = then with
     | true  -> true
-    | false -> same_literal b a1 a2
+    | false -> match state < link_room with
+      | false -> false
+      | true  -> (
+        let place  := link state;
+        let before := cells.load b place;
+        match before * left with
+          | 0 -> false
+          | _ -> match is_apart b place width (from, times, sum) with
+            | false -> false
+            | true  -> is_kept b width (from, times, sum) then before (left - 1)
+      )
 
-let same_literal :=
-  | (b : bytes) (a1 a2 : u32) : bool -> (
-    let r1 := stand.resolve b a1;
-    match stand.meaning_of r1 with
-      | stand.other_value -> false
-      | stand.known       -> has_low b a2 (stand.low b r1)
-  )
-
-let has_low :=
-  | (b : bytes) (v want : u32) : bool -> (
-    let r := stand.resolve b v;
-    match stand.meaning_of r with
-      | stand.other_value -> false
-      | stand.known       -> stand.low b r = want
+// Whether the store of a link shares no byte with an address, as far as the two tell.
+let is_apart :=
+  | (b : bytes) (place width : u32) ((from, times, sum) : (u32, u32, u32)) : bool -> (
+    let base  := cells.load b (place + 4);
+    let scale := cells.load b (place + 6);
+    let far   := sum - cells.load4 b (place + 8);
+    match true with
+      | _ when differs from base scale times  -> false
+      | _ when far < cells.load b (place + 2) -> false
+      | _ when 0 - far < width                -> false
+      | _                                     -> true
   )
 
 let record :=
-  | (b : bytes) (count kind addr val state : u32) : u32 -> match count with
+  | (b : bytes) (count width : u32) ((from, times, sum) : (u32, u32, u32))
+    (val state : u32) : u32 -> match count with
     | _ when count = fact_room -> count
+    | _ when 65535 < times     -> count
     | _ -> (
       let slot := fact count;
-      let list := list_of b addr;
-      let _    := cells.store b slot kind;
-      let _    := cells.store b (slot + 2) addr;
-      let _    := cells.store b (slot + 4) val;
-      let _    := cells.store b (slot + 6) state;
-      let _    := cells.load b list |> cells.store b (slot + 8);
+      let list := list_of from sum;
+      let _    := cells.store b slot width;
+      let _    := cells.store  b (slot + 2)  from;
+      let _    := cells.store  b (slot + 4)  times;
+      let _    := cells.store4 b (slot + 6)  sum;
+      let _    := cells.store  b (slot + 10) val;
+      let _    := cells.store  b (slot + 12) state;
+      let _    := cells.load b list |> cells.store b (slot + 14);
       let _    := cells.store  b list   (count + 1);
       let _    := cells.store4 b height (count + 1);
       count + 1
     )
 
 let fact :=
-  | (k : u32) : u32 -> facts + 10 * k
+  | (k : u32) : u32 -> facts + 16 * k
 
 // Whether an i32 value is provably in 0..255 so store8 does not truncate it.
 let is_byte :=

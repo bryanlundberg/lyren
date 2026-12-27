@@ -1,0 +1,117 @@
+// What a pass knows about the address of an access: where it starts from, and what a check
+// in front of it says.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.stand
+
+// How many additions of a literal lead from an address to its base.
+let most_steps := 4
+
+// The value that an operand stands for in the end.
+let {pub} operand :=
+  | (b : bytes) (at : u32) : u32 -> cells.load b at |> stand.carrier b
+
+// Whether each of so many bytes is in the memory if the open check holds. The last address
+// with so many bytes behind it is not below any that the access can have.
+let {pub} is_inside :=
+  | (b : bytes) (at width asks base times far limit : u32) : bool -> (
+    let last := cells.load4 b places.memory * 65536 - width;
+    let (from, scale, there) := operand b (at + 2) |> parts_of b;
+    let more := there - far;
+    match from with
+      | 0               -> there < last + 1
+      | _ when asks = 0 -> false
+      | _ when differs from base scale times -> false
+      | _ -> match more with
+        | _ when last < more             -> false
+        | _ when last - more < limit - 1 -> false
+        | _                              -> true
+  )
+
+let {pub} parts_of :=
+  | (b : bytes) (v : u32) : (u32, u32, u32) -> base_of b v 1 0 most_steps
+
+// An address as 1 more than the value that it starts from, how many times that counts, and
+// what is added. A literal starts from 0. An item of a list has the address `4 * (x + 3)`,
+// and `4 * x + 12` is the same word, also where a sum or a product wraps.
+let base_of :=
+  | (b : bytes) (v times sum steps : u32) : (u32, u32, u32) -> (
+    let r := stand.resolve b v;
+    match stand.meaning_of r with
+      | stand.known -> (0, 0, sum + times * stand.low b r)
+      | stand.other_value -> match steps with
+        | 0 -> (r + 1, times, sum)
+        | _ -> made b r times sum (steps - 1)
+  )
+
+let made :=
+  | (b : bytes) (r times sum steps : u32) : (u32, u32, u32) -> (
+    let at := stand.definition b r;
+    match at with
+      | 0 -> (r + 1, times, sum)
+      | _ -> match code.operation b at with
+        | 1 -> added b at r times sum steps
+        | 2 -> lowered b at r times sum steps
+        | 3 -> scaled b at r times sum steps
+        | _ -> (r + 1, times, sum)
+  )
+
+let added :=
+  | (b : bytes) (at r times sum steps : u32) : (u32, u32, u32) -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match literal b y with
+      | true  -> base_of b x times (sum + times * low b y) steps
+      | false -> match literal b x with
+        | true  -> base_of b y times (sum + times * low b x) steps
+        | false -> (r + 1, times, sum)
+  )
+
+let lowered :=
+  | (b : bytes) (at r times sum steps : u32) : (u32, u32, u32) -> (
+    let y := cells.load b (at + 4);
+    match literal b y with
+      | true  -> base_of b (cells.load b (at + 2)) times (sum - times * low b y) steps
+      | false -> (r + 1, times, sum)
+  )
+
+let scaled :=
+  | (b : bytes) (at r times sum steps : u32) : (u32, u32, u32) -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match literal b y with
+      | true  -> base_of b x (times * low b y) sum steps
+      | false -> match literal b x with
+        | true  -> base_of b y (times * low b x) sum steps
+        | false -> (r + 1, times, sum)
+  )
+
+let literal :=
+  | (b : bytes) (v : u32) : bool -> match stand.resolve b v |> stand.meaning_of with
+    | stand.known       -> true
+    | stand.other_value -> false
+
+let {pub} low :=
+  | (b : bytes) (v : u32) : u32 -> stand.resolve b v |> stand.low b
+
+// Whether this compares a word of 32 bits with a literal by `lt_u`.
+let {pub} is_below :=
+  | (b : bytes) (at : u32) : bool -> match code.operation b at with
+    | 16 when code.type b at = 0 -> cells.load b (at + 4) |> literal b
+    | _                          -> false
+
+let {pub} differs :=
+  | (from base scale times : u32) : bool -> match from with
+    | _ when from = base -> match scale = times with
+      | true  -> false
+      | false -> true
+    | _                  -> true

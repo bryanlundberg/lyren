@@ -28,7 +28,7 @@ takes the value of an earlier one, or of a store, if
 
 - both have the same address and the same width,
 - the earlier one dominates it,
-- and both have the same state.
+- and both have the same state, or only stores beside the address come between.
 
 A block starts with the state that all its edges bring. It starts with a new one if they
 disagree, even if each way did the same store. The first block of a loop does so too, since
@@ -36,12 +36,37 @@ a round may write. Behind that block the loop knows what it has read.
 
 The access before did not trap, so all the bytes are in the memory, and the load that goes
 could not have trapped. A `store8` tells what a `load8` gives only if its word is surely
-below 256. `load16` and `load64` stay, and tell nothing.
+below 256. `load16` stays, and tells nothing.
 
-Each address has a list of its own accesses, and a load looks at the last two. A pass that
+Two addresses are the same if they start from the same value, times the same literal, and
+add the same number, see [addresses.lyr](addresses.lyr). If they only add other numbers, the
+distance tells whether a store touches the bytes of a load. So each state that a store made
+has a link to the one before it. A load follows up to 48 of these links, as long as each
+store lies beside its bytes, to the state in which the earlier access was. A store at an
+address that starts from another value may be anywhere, and there the way ends.
+
+The address chooses one of 4,096 lists of accesses, and a load looks at the last six. A pass that
 goes through all accesses in front of a load pays for each of them. In a module whose loads
 take turns at 64 addresses that was so dear that the tool spent its budget and gave no
 answer, although it had taken the [request](README.md#size-of-a-request).
+
+## Two halves in the memory
+
+A program that knows no words of 64 bits keeps such a word as two halves, and moves each on
+its own. `pairs` makes one access of the two:
+
+- The `or` that puts the halves of two loads together becomes a `load64`, if nothing can
+  change the memory from the first load up to it. The two loads stay, since they may trap,
+  until `dead` finds that they are inside of the memory.
+- A `store32` of the upper half becomes a `store64` of the word, and the one of the lower
+  half goes, if no instruction between them reads the memory, does something that shows, or
+  can trap by itself. A `check` may stand there. If it fails, nobody sees the memory again.
+
+## A load that nobody reads
+
+`dead` drops one if the address is a literal inside of the memory, or if a check on the way
+from the block above compares the same value with a literal that leaves room for all bytes,
+see [inside.lyr](inside.lyr).
 
 ## A check that is there already
 
@@ -95,8 +120,11 @@ foresees each of these checks, so the time gets hardly shorter.
 | File | Contents |
 | --- | --- |
 | [loads.lyr](loads.lyr) | The states of the memory, and the facts of each block above those of its dominators |
+| [pairs.lyr](pairs.lyr) | Two halves in the memory |
+| [inside.lyr](inside.lyr) | Which loads are surely inside of the memory |
+| [addresses.lyr](addresses.lyr) | Where an address starts from and what it adds, and what a check says about it |
 | [checks.lyr](checks.lyr) | Checks that are there already, and one for several |
 | [stand.lyr](stand.lyr) | Actions that go, and other numbers in comparisons |
 
-The modules `loads`, `reread` and `rechecked` of the
+The modules `loads`, `reread`, `accesses` and `rechecked` of the
 [suite](../../tests/compiler/coda/graph/README.md#passes) have a function for each rule.

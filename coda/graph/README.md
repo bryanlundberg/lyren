@@ -426,7 +426,7 @@ did. With `some` it runs as many of them as [fit](#size-of-a-request).
 | Pass | What it does | Rows of the [plan](../optimizations/values.md) |
 | --- | --- | --- |
 | `fold` | Computes operations on literals. Replaces one that always gives an input or the same number, such as `x * 1` or `x - x`. Cancels [offsets](../../tests/compiler/coda/graph/modules/offsets.json) in `(x + y) - y` and `(x - y) + y` with either order of the addition, even when the word wraps. Takes away [halves](shorter.md#halves-of-a-word) of a word that meet again. A switch on a literal becomes a jump. Finds tests with a [shorter form](shorter.md) | S1, S2 |
-| `dead` | Leaves out instructions, dead calls to proven pure and total functions, a `room` that nobody reads, and inputs of blocks that nothing needs | S5, I6 |
+| `dead` | Leaves out instructions, dead calls to proven pure and total functions, a `room` and a load inside of the memory that nobody reads, and inputs of blocks that nothing needs | S5, I6 |
 | `share` | Uses an earlier value again if it has the same operation and operands and its block dominates this one. A [dominating quotient](reduction.md#quotient-and-remainder) can also give a remainder. The order of the operands of `add` and the like does not matter. It compares at most three unequal pairs for each value of the function, so an equal value may stay in a function where many have one hash | S4 |
 | `pure` | Uses the results of an earlier call to the same proven pure and total function with equal operands when its block dominates this one | S4, I6 |
 | `ranges` | Finds the least and the greatest number that a value can have, and decides operations, checks and switches by them | S7, S12, C4, K1 |
@@ -436,7 +436,8 @@ did. With `some` it runs as many of them as [fit](#size-of-a-request).
 | `charges` | Joins two `spend`, `enter` or `leave` charges of one kind in a block if their sum is at most 2147483647 and nothing between them forbids it, as the [charge rules](../.x/spec/semantics.md#charges) allow | K5 |
 | `frames` | Lets charges for room [wait](frames.md) until somebody can tell, and drops those that cancel out or surely find enough | K5 |
 | `once` | Asks a question [in front of a loop](frames.md#a-question-asked-once) if its answer is the same in every round | [L7](../optimizations/loops.md) |
-| `loads` | Takes the word of an earlier `store32`, `load32` or `load8`, or of a `store8` that is surely a byte, [instead of a load](checks.md#what-a-load-knows) at the same address, if no store and no call can come between. `load16` and `load64` stay | [M6](../optimizations/memory.md) |
+| `loads` | Takes the word of an earlier store or load of as many bytes [instead of a load](checks.md#what-a-load-knows) at the same address, if no call and no store that may touch it can come between. A `store8` has to store what is surely a byte. `load16` stays | [M6](../optimizations/memory.md) |
+| `pairs` | Makes two accesses of 32 bits [one of 64](checks.md#two-halves-in-the-memory), if they move the halves of one word | [M5](../optimizations/memory.md) |
 | `checks` | Drops a check that is there already, and lets [one check stand for several](checks.md#one-check-for-two) of neighbouring addresses | K1 |
 | `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block. Also recognizes [two integer reductions](reduction.md) | [L2, L5, L13](../optimizations/loops.md) |
 
@@ -463,8 +464,9 @@ runs](../../tests/compiler/coda/graph/README.md#passes) finds that.
   with several results.
 - An [action](#actions) stays, and so does the order of the actions. Only a check goes that
   never fails or for which [another one stands](checks.md), and a load that an
-  earlier access at the same address dominates. Any other load may trap
-  even when nobody reads it, and any store or call clears known memory facts.
+  earlier access at the same address dominates or that nobody reads and that is
+  [surely inside](inside.lyr) of the memory. Any other load may trap. A call clears
+  known memory facts, and a store those of the bytes that it may touch.
 - A loop that decides nothing stays. It may run forever.
 - [Inputs](inputs.lyr) starts with the inputs of reachable blocks after the
   entry. When a value stands for an input, only the inputs that received it
@@ -493,10 +495,11 @@ The [passes on calls](#passes-on-calls) come before all of these, as
 A program of C0 needs fewer of them. The line `all` stands for `some` with these:
 
 ```text
-ranges halt inputs inline share thread line embed uncalled fold share thread line
-embed inline uncalled loads given fold share ranges dead line embed uncalled thread
-line loads embed inline move move uncalled jumps inputs share ranges dead thread
-frames given once loads fold share ranges checks line hoist charges dead
+ranges halt inputs inline share thread line gather uncalled fold share thread line
+gather inline uncalled loads given fold share ranges dead line gather uncalled thread
+line loads gather inline move move uncalled jumps inputs share ranges dead thread frames
+given once loads fold share ranges pairs fold loads dead share fold checks line hoist
+charges dead
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it.
@@ -531,7 +534,7 @@ all passes fit. Else it is the request for the passes that are left, with the
 module behind it, and goes into the tool once more:
 
 ```text
-some loads given fold share ranges dead line embed uncalled thread line loads embed ...
+some loads given fold share ranges dead line gather uncalled thread line loads gather ...
 {"version":1,"exports":["main"],"functions":[
 ...
 ```
@@ -553,6 +556,7 @@ These passes change how functions call each other.
 | `inline` | Writes a function in the place of each call to it, if it has one block, at most 32 instructions, no call, also none through a reference, and a `return` | [I1](../optimizations/program.md) |
 | `given` | Drops an input of a function if every call gives it the same number and it has no [reference](references.md#in-the-passes). The function gets a literal instead | [I3](../optimizations/program.md) |
 | `embed` | Writes a function with up to 20 blocks in the place of the calls to it, if it is light or [has few of them](embed.md). It may call others, but not itself, and no edge may lead back | [I1](../optimizations/program.md) |
+| `gather` | The same as `embed`, with [higher limits](embed.md#small-modules) in a small module | [I1](../optimizations/program.md) |
 | `move` | Writes a function in the place of the only [tail call](tails.md) to it, if nothing else needs it | [C9](../optimizations/values.md) |
 | `jumps`, `loop` | `jumps` replaces a [triangular sum](reduction.md#triangular-sum) with its closed form and other self tail calls with jumps. `loop` makes a jump where [that pays in WebAssembly](tails.md#loops) | [C9](../optimizations/values.md) |
 | `halt` | Ends a block with a `trap` behind a check of the literal 0 and behind a call to a function that never comes back | [C2](../optimizations/values.md), [I6](../optimizations/program.md) |
@@ -567,9 +571,6 @@ was.
 `embed` ends the block of the call in front of what the function's first block decides.
 What stands behind the call gets a new block, whose inputs are the results. The pass also
 takes the bodies as they were before it. [Its page](embed.md) says how large the code gets.
-
-The usual order [runs it four times](../../.x/bench/optimizer.md#a-row-with-two-ends--2026-12-26).
-Programs have small functions that call each other. More of them are light each time.
 
 `given` counts an input that a function hands on as what its own callers give it, so a
 number goes through chains and rings of calls. An export can get any input, and its inputs
@@ -594,7 +595,7 @@ the rest of its code, and `ranges` knows more behind the test in front of it. Th
 literal 0 has to stand in the block of the check. So `ranges` comes first, since it
 writes one there for a test that always fails.
 
-In the report `inline`, `embed`, `move`, `jumps` and `loop` count calls, `thread` counts
+In the report `inline`, `embed`, `gather`, `move`, `jumps` and `loop` count calls, `thread` counts
 edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the inputs that
 a function loses, its calls that give less and the load. `uncalled` has a line with the
 number 1 for each function that goes. `too large` stands for a function that would
