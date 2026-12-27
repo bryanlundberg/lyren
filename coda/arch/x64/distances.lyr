@@ -5,6 +5,7 @@
 //
 //   check (lt_u s L)      s is less than L behind this
 //   switch (lt_u s L)     s is less than L in a block that only this way leads to
+//   load8 s               s is less than the size of the memory behind this
 //
 // A value can also be small by its operation: a byte is at most 255, and a remainder, a
 // mask, a shift or a product by a literal has a greatest number as well.
@@ -334,7 +335,10 @@ let fold_body : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := match code.operation b at with
         | 31 -> cells.load b (at + 2) |> learn b n
         | _  -> match is_access b at with
-          | true  -> shorten b n at
+          | true  -> (
+            let _ := shorten b n at;
+            reached_by b n at
+          )
           | false -> 0;
       fold_body b n (code.after b at) stop
     )
@@ -369,7 +373,7 @@ let learn : bytes -> u32 -> u32 -> u32 :=
     match at with
       | 0 -> 0
       | _ when is_limit b at -> (
-        let limit := cells.load b (at + 4);
+        let limit := cells.load b (at + 4) |> constants.low b;
         cells.load b (at + 2) |> note b n limit
       )
       | _                    -> 0
@@ -392,11 +396,48 @@ let note : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _     := cells.store b (fact i) n;
         let _     := cells.store b (fact i + 2) s;
         let _     := cells.load b place |> cells.store b (fact i + 4);
-        let _     := constants.low b limit |> cells.store4 b (fact i + 6);
+        let _     := cells.store4 b (fact i + 6) limit;
         let _     := cells.store b place i;
         cells.store b fact_count (i + 1)
       )
   )
+
+// An access that did not trap says that its operand is an address in the memory, in what
+// comes after it. The newest facts say that already if it is there again.
+let reached_by : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> (
+    let s := cells.load b (at + 2);
+    match constants.is_known b s with
+      | true  -> 0
+      | false -> (
+        let newest := root_of b s |> known |> cells.load b;
+        match is_said b n s newest most_looks with
+          | true  -> 0
+          | false -> note b n (extent b) s
+      )
+  )
+
+// The size of the memory, or 0 for 2^32 bytes. A fact with the limit 0 says nothing.
+let extent : bytes -> u32 :=
+  | b -> cells.load4 b places.memory * 65536
+
+let is_said : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n s i left -> match i with
+    | 0               -> false
+    | _ when left = 0 -> false
+    | _ -> match says b n s i with
+      | true  -> true
+      | false -> is_said b n s (cells.load b (fact i + 4)) (left - 1)
+
+let says : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n s i -> match cells.load b (fact i + 2) = s with
+    | true  -> holds b n i
+    | false -> false
+
+// Whether what fact i says is so in block n.
+let holds : bytes -> u32 -> u32 -> bool :=
+  | b n i ->
+    flow.dominates b (cells.load b (fact i)) n
 
 // Let the access here take an earlier value, if nothing else needs its sum.
 let shorten : bytes -> u32 -> u32 -> u32 :=
@@ -496,7 +537,7 @@ let is_near : bytes -> u32 -> u32 -> u32 -> bool :=
   | b n i d -> match cells.load4 b (fact i + 6) with
     | 0 -> false
     | _ -> match cells.load4 b (fact i + 6) - 1 |> is_below d with
-      | true  -> flow.dominates b (cells.load b (fact i)) n
+      | true  -> holds b n i
       | false -> false
 
 let take : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
