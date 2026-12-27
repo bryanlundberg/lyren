@@ -72,9 +72,11 @@ words of each, which hold its two's complement, so `i16 (-3) & 255` is
 253. `~a` flips the bits within the width: `~(u8 5)` is 250 and
 `~(i8 5)` is -6. `a << n` drops the bits that leave the width, so
 `u8 255 << 1` is 254 and `i8 64 << 1` is -128, and `a >> n` of an unsigned
-number brings in zeros. The width of a shift comes from `a` alone. A
-count that is not below it raises `invalid_shift`, and `>>` of a signed number,
-which the checker never accepts, is unsupported 1. The
+number brings in zeros. A signed right shift copies the sign bit, so
+`i8 (-3) >> 1` is -2, as [chapter 15](../.x/spec/15-numeric.md#shifts-and-numeric-conversions)
+requires. The width comes from `a` alone. A count outside the width at run
+time raises `invalid_shift`. The
+[arithmetic cases](../.x/tests/types/arithmetic/runtime.lyr) and
 [RUN.NUM bits](../.x/tests/evaluation/numbers/bits.lyr) pin these runs, and
 [bits_widths](../../tests/compiler/execution/cases/bits_widths.lyr)
 compares each width with Python's integers.

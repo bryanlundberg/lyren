@@ -191,9 +191,9 @@ have the rules for [guards and patterns](guards.md) and for
   looks for a proof, as for both shifts of `(x << n) | (x >> (32 - n))` after an arm
   for 0 and `when n < 32`. A count that is never below the width is a type error too.
   Without a proof either way it needs a [check](effects.md#checks) that requests
-  `fail invalid_shift`. That is an effect error where the row does not name it. `>>` on
-  a signed type is unsupported, since no chapter says whether it copies the sign bit. A
-  numeral on the left is unsupported. At a width that is no power of two a count close
+  `fail invalid_shift`. That is an effect error where the row does not name it.
+  The same count rules apply to signed and unsigned operands. A numeral on
+  the left is unsupported. At a width that is no power of two a count close
   to it is read only when it is spelled in decimal digits.
 - **Division.** `x / y` on two numbers of one floating type has that type.
   It follows the rule of `+` and needs no evidence about `y`, since

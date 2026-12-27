@@ -39,18 +39,21 @@ let joined_words : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 // The bits that leave a word at either end enter the other one. A division
 // by two to the 31 less the count, then by two, stands for one by two to
 // the 32 less the count, which no word holds at a count of zero.
-let shifted_words : u32 -> u32 -> u32 -> bool -> (u32, u32) :=
-  | low high count left -> match count < 32 with
-    | false -> match left with
-      | true  -> (0, low * power_of_two (count - 32))
-      | false -> (high / power_of_two (count - 32), 0)
-    | true  -> (
-      let scale := power_of_two count;
-      let rest  := power_of_two (31 - count);
-      match left with
+let shifted_words : bytes -> u32 -> u32 -> bool -> (u32, u32) :=
+  | v value count left -> (
+    let low   := value_first v value;
+    let high  := value_third v value;
+    let scale := power_of_two (count % 32);
+    let rest  := power_of_two (31 - count % 32);
+    let fill  := number_word v value 2;
+    match count < 32 with
+      | false -> match left with
+        | true  -> (0, low * scale)
+        | false -> (high / scale + fill * rest * 2, fill)
+      | true -> match left with
         | true  -> (low * scale, high * scale + low / rest / 2)
-        | false -> (low / scale + high * rest * 2, high / scale)
-    )
+        | false -> (low / scale + high * rest * 2, high / scale + fill * rest * 2)
+  )
 
 // The scalar of an operand that ran, which alone types the result: as the
 // source writes it, or as its value carries it.
@@ -66,9 +69,7 @@ let operand_width : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // A shift runs its left operand, then its count. One that is not below the width raises
 // the failure invalid_shift. The bits that leave the width are lost, as the wrap
-// of a product loses them. No chapter says what enters a signed number on
-// the left, so >> on one never runs. Nor does a count such as 1.0, which
-// literals.lyr keeps as the bits of a floating number.
+// of a product loses them.
 let evaluate_shift : bytes -> bytes -> u32 -> u32 :=
   | b v node -> (
     let left  := first_child b node;
@@ -84,23 +85,15 @@ let evaluate_shift : bytes -> bytes -> u32 -> u32 :=
       | _ when value_kind v count = value_literal ->
         lacking v lacking_expression at
       | _ when word_bits word = 0 -> lacking v lacking_expression at
-      | _ when opposite (shifts_in_zeros word leftward) ->
-        lacking v lacking_expression at
       | _ when opposite (index_within v count (word_bits word)) ->
         raise v (shared_value shared_shift) at
       | _ when opposite (kept_word word) ->
         wide_shift v first (value_first v count) leftward word at
       | _ -> (
-        let (low, high) := shifted_words (value_first v first)
-          (value_third v first) (value_first v count) leftward;
+        let (low, high) := shifted_words v first (value_first v count) leftward;
         fixed v word low high at
       )
   )
-
-let shifts_in_zeros : u32 -> bool -> bool :=
-  | word leftward -> match leftward with
-    | true  -> true
-    | false -> opposite (signed_word word)
 
 let evaluate_complement : bytes -> bytes -> u32 -> u32 :=
   | b v node -> (

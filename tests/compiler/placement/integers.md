@@ -20,7 +20,7 @@ the evaluator say of them.
 | quad_negative | `u128 (-1)`. | rejected type at the numeral |
 | quad_joined | `i128 1 + u128 2`. | rejected type at `u128` |
 | quad_count | `u128 1 << 128`. | rejected type at `128` |
-| quad_right | `i128 1 >> 1`: no chapter says what enters a signed number on the left. | unsupported expression at `i128` |
+| quad_right | `i128 1 >> 1` shifts out the only set bit and copies a zero sign bit. | `value 0` |
 | quad_divided | The four divisions of `u128` and `i128` by inputs: digits that the highest words overestimate, every mix of signs, the least number by -1 and random pairs. | the lines that Python's integers give |
 | quad_proved | Divisors that a numeral, an arm for zero or a guard keeps from zero in functions without an effect, and an attempt around another one. | seven logs, then `value (true, false)` |
 | quad_zero | A divisor of zero after a log. | `log before`, then `fail zero_divisor` |
@@ -33,6 +33,6 @@ The checker accepts every program here that passes but quad_failed, which it
 leaves unsupported for an expression, and quad_refused, for its effects. It
 accepts quad_past, whose limit is the generator's own, and rejects quad_over,
 quad_hex_over, quad_under, quad_negative, quad_joined and quad_count as the
-generator does, or at the parenthesis before the sign. It leaves quad_right
-unsupported at the same offset. The evaluator gives the same values and logs for
+generator does, or at the parenthesis before the sign.
+The evaluator gives the same values and logs for
 all that pass and 25 for quad_past.

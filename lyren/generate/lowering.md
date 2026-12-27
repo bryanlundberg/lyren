@@ -251,10 +251,11 @@ value. Status 1 means it failed and already dropped what it held.
   `u64` is `(0, word_and v2 2146435072)`, and one with two names calls `wide_and`,
   `wide_or` or `wide_xor`. Its shift takes bits from the word beside: `a >> 7` is
   `(v1 / 128 + v2 * 33554432, v2 / 128)`. A count of the width or more is a type error,
-  as in the checker. `>>` of a signed number is unsupported there and here. Any other
+  as in the checker. Any other
   count without a proof is checked and fails with `invalid_shift`, see `mark_places` in
   [conversions.lyr](conversions.lyr). Then `a << n` is `a * word_power n`, and `a >> n`
-  is `a / word_power n`, with a factor for each bit of `n`. A `u64` calls `wide_up` or
+  on an unsigned word is `a / word_power n`. A signed right shift copies the sign
+  bit into the vacated positions, including any whole words. A `u64` calls `wide_up` or
   `wide_down`, and a `u128` `up_u128` or `down_u128`, which move whole words from 32 on.
 - **Equality.** `decide_bool (a = b)` of two integers of one type or two bools
   compares them as an order does, both halves of a 64-bit integer, and `&&`, `||`

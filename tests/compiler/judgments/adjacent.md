@@ -131,7 +131,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [shift_dynamic](cases/shift_dynamic.lyr) | difference | A count that nothing bounds needs the check of [chapter 30](../../../lyren/.x/spec/30-execution.md#operation-preconditions), and the pure signature does not name its failure: an effect error at the count. |
 | [shift_near](cases/shift_near.lyr) | shift_dynamic | Below `n ≤ 32` the count can be 32, so it needs the check. |
 | [shift_never](cases/shift_never.lyr) | shift_near | The guard lets no count below the width through: a type error at the count. |
-| [shift_signed](cases/shift_signed.lyr) | difference | No chapter says whether `>>` copies the sign bit of a signed number. |
+| [shift_signed](cases/shift_signed.lyr) | difference | The checker accepts `i8 (-8) >> 1`. The fixture defines `half` but has no `main` to run. |
 | [shift_signed_width](cases/shift_signed_width.lyr) | shift_signed | A count of the whole width is a type error on a signed number too. |
 | [shift_fraction](cases/shift_fraction.lyr) | shift_signed_width | No integer count is 1.5. |
 | [shift_numerals](cases/shift_numerals.lyr) | minus_numerals | The type of `1` comes from what surrounds the shift, which this fragment does not solve. |

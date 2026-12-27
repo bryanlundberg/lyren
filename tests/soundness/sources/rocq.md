@@ -60,7 +60,7 @@ guards no proof.
 | Mechanism | There | Here |
 | --- | --- | --- |
 | A carry that gets lost | #11321, #11323 | `product_loses_its_carry`, `word_wraps_to_zero`, `double_word_wraps_to_zero`, and 3,000 drawn equations and orders against exact arithmetic |
-| An operation at the edge of its type | #10031, #10046, #19402, #22462 | N: `least_by_minus_one`, `least_modulo_minus_one`, `negated_minimum`, `index_guard_shifted`. `>>` on signed numbers is unsupported until its meaning at each shift is written down |
+| An operation at the edge of its type | #10031, #10046, #19402, #22462 | N: `least_by_minus_one`, `least_modulo_minus_one`, `negated_minimum`, `index_guard_shifted`. Signed `>>` copies the sign bit, as checked by [TYP.ARITH.001](../../../lyren/.x/tests/types/arithmetic/runtime.lyr) |
 | The law of an operation is wrong | #12483, #16096, #22462 | No law is assumed. The prover has rules for integers and none for floats: N, `order_misses_nan`, `nan_takes_no_arm` |
 | Primitive arrays | #15070, #16829, #22716, #22772, #22921, #22935, #22940 | Absent in the kernel. An array there would need one length for every reader |
 

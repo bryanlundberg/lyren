@@ -173,8 +173,7 @@ let emit_scaled : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // A numeral of the width or more is no count of a shift: a type error, as in the
-// checker. Any other count is lowered by lower_moved. >> of a signed number is not read
-// yet, since no chapter says what it shifts in.
+// checker. Any other count is lowered by lower_moved.
 let lower_shift : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
     let left  := first_child b node;
@@ -186,22 +185,18 @@ let lower_shift : bytes -> bytes -> u32 -> (u32, u32) :=
       | 0 -> count < integer_bits ty
       | _ -> false;
     let leftward := node_detail b node = operator_shift_left;
-    let unread   := match leftward with
-      | true  -> false
-      | false -> signed_integer ty;
     match true with
       | _ when generation_failed g        -> (0, 0)
       | _ when opposite (integer_type ty) -> not_lowered g (node_start b left)
       | _ when status = 2                 -> lower_moved g b node ty first
       | _ when opposite valid             -> failed_pair (outside_type g b right ty)
-      | _ when unread -> not_lowered g (node_start b left)
       | _ -> (
         let at     := node_start b node;
         let words  := words_of ty;
         let result := begin_words g words at;
         let _      := match leftward with
           | true  -> shift_up g b ty first count words 0
-          | false -> shift_down g b first count words 0;
+          | false -> shift_down g b ty first count words 0;
         let _ := emit_byte g 59;
         (ty, result)
       )
@@ -215,14 +210,10 @@ let lower_moved : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let left     := first_child b node;
     let right    := sibling_of b left;
     let leftward := node_detail b node = operator_shift_left;
-    let unread   := match leftward with
-      | true  -> false
-      | false -> signed_integer ty;
     let (counted, given) := lower_number g b right;
     match true with
       | _ when generation_failed g            -> (0, 0)
       | _ when opposite (counts_bits counted) -> not_lowered g (node_start b right)
-      | _ when unread -> not_lowered g (node_start b left)
       | _ -> (
         let words := words_of ty;
         let at    := node_start b node;
@@ -237,8 +228,8 @@ let lower_moved : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
           | 1 -> emit_moved g b ty first count leftward
           | _ -> (
             let _ := match leftward with
-              | true  -> call_mover g helper_up   (integer_form ty)
-              | false -> call_mover g helper_down (integer_form ty);
+              | true  -> call_mover g helper_up   ty
+              | false -> call_mover g helper_down ty;
             let _ := emit_values g b first words;
             emit_values g b count 1
           );
@@ -247,13 +238,12 @@ let lower_moved : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
-// A number of 64 bits has a function of the runtime, which Coda knows.
+// The runtime right shift of 64 bits always fills with zeros.
 let call_mover : bytes -> u32 -> u32 -> u32 :=
-  | g kind form -> match form % 65536 with
-    | 64 -> match kind = helper_up with
-      | true  -> emit_text g "wide_up"
-      | false -> emit_text g "wide_down"
-    | _  -> call_helper g kind form
+  | g kind ty -> match integer_bits ty with
+    | 64 when kind = helper_up -> emit_text g "wide_up"
+    | 64 when opposite (signed_integer ty) -> emit_text g "wide_down"
+    | _ -> call_helper g kind (integer_form ty)
 
 let counts_bits : u32 -> bool :=
   | ty -> match is_fin ty with
@@ -275,9 +265,17 @@ let emit_moved : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     let _ := emit_text g "word_power";
     let _ := emit_byte g 32;
     let _ := emit_operand g b count;
-    match clip with
-      | true  -> emit_cut g ty
-      | false -> 0
+    match true with
+      | _ when clip -> emit_cut g ty
+      | _ when leftward -> 0
+      | _ when signed_integer ty -> (
+        let _ := emit_text g " + ";
+        let _ := emit_operand g b operand;
+        let _ := emit_text g " / 2147483648 * (4294967295 - 4294967295 / word_power ";
+        let _ := emit_operand g b count;
+        emit_byte g 41
+      )
+      | _ -> 0
   )
 
 // The number a0, a1 and so on moved by n bits, which is below its width. As long as n
@@ -298,6 +296,11 @@ let emit_mover : bytes -> u32 -> u32 -> u32 :=
     let _ := emit_kept g kind words 0;
     let _ := match kind with
       | 18 -> 0
+      | _ when signed_integer ty -> (
+        let _ := emit_text g " (0 - ";
+        let _ := emit_letter g 97 (words - 1);
+        emit_text g " / 2147483648)"
+      )
       | _  -> emit_text g " 0";
     let _ := emit_text g " (n - 32)\n    | true  -> (\n      let p := ";
     let _ := emit_text g "word_power";
@@ -343,7 +346,9 @@ let emit_moved_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when up   -> match i with
           | 0 -> 0
           | _ -> emit_beside g (i - 1) " / q / 2"
-        | _ when last -> 0
+        | _ when last -> match signed_integer ty with
+          | true  -> emit_beside g i " / 2147483648 * (4294967295 - 4294967295 / p)"
+          | false -> 0
         | _           -> emit_beside g (i + 1) " * q * 2";
       let _ := match clip with
         | true  -> emit_cut g ty
@@ -389,8 +394,8 @@ let shift_up : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       shift_up g b ty operand count words (i + 1)
     )
 
-let shift_down : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b operand count words i -> match i = words with
+let shift_down : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand count words i -> match i = words with
     | true  -> end_list g words
     | false -> (
       let from := i + count / 32;
@@ -405,7 +410,19 @@ let shift_down : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let _ := emit_text g " + ";
           emit_scaled g b (operand + from + 1) 42 (two_to (32 - count % 32))
         );
-      shift_down g b operand count words (i + 1)
+      let _ := match true with
+        | _ when opposite (signed_integer ty) -> 0
+        | _ when from + 1 < words -> 0
+        | _ -> (
+          let mask := match from < words with
+            | true  -> 4294967295 - 4294967295 / two_to (count % 32)
+            | false -> 4294967295;
+          let _ := emit_text g " + ";
+          let _ := emit_operand g b (operand + words - 1);
+          let _ := emit_text g " / 2147483648 * ";
+          emit_decimal g mask
+        );
+      shift_down g b ty operand count words (i + 1)
     )
 
 let two_to : u32 -> u32 :=
