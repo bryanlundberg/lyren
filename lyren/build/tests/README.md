@@ -128,7 +128,10 @@ execution, standalone `.b0lib` output, cache reuse and invalidation on source an
 a workspace with a package in S0, a directory and a file in `verbatim`, a file that Git
 ignores, one that it does not know yet and a link that leads outside. It checks which
 files are named and changed from the root and from below it, that a changed file is
-looked at again, and that another dialect or another `verbatim` starts anew.
+looked at again, and that another dialect or another `verbatim` starts anew. A second
+workspace names labels in `embedded`. [given.txt](layouts/given.txt) has a text for each
+reason to keep its bytes, and [one.txt](layouts/one.txt) and [two.txt](layouts/two.txt)
+are its layouts where all labels and where two of them are named.
 
 [join.lyr](join.lyr) joins [one file](join/comments.in) with
 [join.sh](../../../.x/join.sh). Each line that holds only a comment must come out

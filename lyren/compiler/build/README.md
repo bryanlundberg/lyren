@@ -10,15 +10,16 @@ The workspace driver evaluates member modules this way, as described in
 | --- | --- |
 | [root.lyr](root.lyr) | C0 mode: select the root by type and print the program that evaluates it |
 | [host.lyr](host.lyr) | Comptime host: read the request, publish package rows |
+| [layout.lyr](layout.lyr) | What a workspace says about `lyr fmt`, checked and published |
 | [workspace.lyr](workspace.lyr) | Comptime host: publish a workspace's rows |
 
 ## Evaluate a module
 
-Join `lyren/std/build/build.lyr`, `host.lyr`, `workspace.lyr` and behind `--`
-the module with [join.sh](../../../.x/join.sh). It closes each of the first
-three with a [header](../../.x/spec/s0/modules.md) such as
-`let env.module := env.std.build`. The paths of the other two are
-`env.deps.compiler.build.host` and `env.deps.compiler.build.workspace`.
+Join `lyren/std/build/build.lyr`, `host.lyr`, `layout.lyr`, `workspace.lyr` and
+behind `--` the module with [join.sh](../../../.x/join.sh). It closes each of the
+first four with a [header](../../.x/spec/s0/modules.md) such as
+`let env.module := env.std.build`. The paths of the others are
+`env.deps.compiler.build.host` and so on.
 The module sees only what it imports from these paths. Build the front
 end from the nine [C0 core sources](../../bootstrap/c0/core/) followed by
 `root.lyr`.

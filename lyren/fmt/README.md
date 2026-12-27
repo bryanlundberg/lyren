@@ -56,6 +56,34 @@ every file in its folders but for `.work`. `.work/fmt.key` keeps the Git objects
 files that passed, so the next run lays out only what has changed since. Another formatter, another configuration and another list
 start anew. This repository checks itself so with its `layout` task.
 
+### Programs in raw texts
+
+A test often has a program in a raw text. The root names these texts by a path and by
+the label in front of them:
+
+```lyren
+let env.std.build.(full, raw_text, workspace)
+
+let {pub} root := workspace (
+  embedded := [raw_text (path := "tests/cases", label := "source", dialect := full)],
+)
+```
+
+Then `lyr fmt` lays out each `source := raw """` in a file at or below `tests/cases`
+behind the file itself. The text is laid out alone, as if the column of its closing
+quotes were the first, so its lines have less room than those of a file. It keeps its
+bytes if
+
+- the line above its label is the comment `// verbatim`,
+- the formatter stops at a limit in it, or a line stands left of the closing quotes,
+- a line of its layout would go past column 88.
+
+The last two say nothing, since such a text can be there because of just that. A text
+with a mistake keeps the bytes of the declaration around the mistake, as in a file.
+A test that names a line of the text, such as `at := (line := 4, text := "x")` in the
+[conformance cases](../.x/tests/README.md), moves by hand with its text.
+`--dialect` leaves all of them alone, since the root gives them a dialect of their own.
+
 Several files are laid out at the same time, one group of eight for each
 processor, but the paths come in the order of the arguments. `--write` changes
 the files after the last of them is laid out. The first file that cannot be read

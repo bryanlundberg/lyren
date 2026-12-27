@@ -361,18 +361,22 @@ function dir_of(path, d) {
 }
 
 # Dialect declared in dir/.config.lyr or an ancestor, matching lyren/build/dialect.lyr.
-function dir_dialect(dir, cfg, row, found) {
+# A raw_text of the root has a dialect as well, which is that of the text alone.
+function dir_dialect(dir, cfg, row, text, found) {
     if (dir in dialect_cache) return dialect_cache[dir]
     cfg = (dir == "." ? ".config.lyr" : dir "/.config.lyr")
-    found = ""
+    text = found = ""
     if (exists(cfg)) {
         while ((getline row < cfg) > 0) {
-            if (row ~ /^[ \t]*\/\//) continue
-            if (row ~ /dialect[ \t]*:=[ \t]*full([^a-zA-Z0-9_]|$)/) { found = "full"; break }
-            if (row ~ /dialect[ \t]*:=[ \t]*s0([^a-zA-Z0-9_]|$)/) { found = "s0"; break }
+            gsub(/"[^"]*"/, "", row)
+            sub(/\/\/.*/, "", row)
+            text = text " " row
         }
         close(cfg)
     }
+    gsub(/raw_text[ \t]*\([^()]*\)/, "", text)
+    if (match(text, /dialect[ \t]*:=[ \t]*(full|s0)([^a-zA-Z0-9_]|$)/))
+        found = (substr(text, RSTART, RLENGTH) ~ /full/ ? "full" : "s0")
     if (found == "") found = (dir == "." ? "s0" : dir_dialect(dir_of(dir)))
     dialect_cache[dir] = found
     return found

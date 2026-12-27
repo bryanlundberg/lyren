@@ -1,0 +1,222 @@
+// Raw texts that are programs. The root of a workspace names them in embedded, each with
+// a path and the label in front of the text:
+//
+//   source := raw """
+//     let f := | x -> x
+//     """
+//
+// Once a file has its layout, each of these texts is laid out alone in the dialect that
+// the root gives it. A text keeps its bytes below a line // verbatim, where a line of its
+// layout would end behind column 88, and where the formatter stops at a limit. The last
+// two say nothing, because what is odd about such a text can be the subject of a test.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+
+let raw_opening := "raw \"\"\""
+
+// --dialect names no workspace, and a configuration is not read before it has a layout.
+let laid_texts : formatters -> source_dialect -> u32 -> u32 -> u32 :=
+  | forms dialect path laid -> (
+    let formatters (_, _, _, (_, choice, _)) := forms;
+    match dialect_in choice path with
+      | by_name _ -> laid
+      | by_place  -> (
+        let text := buffer laid;
+        match opened_text text 0 with
+          | false -> laid
+          | true  -> listed_texts forms dialect path laid text
+      )
+  )
+
+// Whether a line opens a raw text.
+let opened_text : bytes -> u32 -> bool :=
+  | text i -> (
+    let next := page_line_end text i;
+    match next with
+      | _ when i = next               -> false
+      | _ when opens_text text i next -> true
+      | _                             -> opened_text text next
+  )
+
+// The opening ends its line, and in a comment it opens nothing.
+let opens_text : bytes -> u32 -> u32 -> bool :=
+  | text i next -> match next - i with
+    | room when room < size raw_opening + 1                 -> false
+    | _ when get (text, past_spaces text i 4294967295) = 47 -> false
+    | _ -> starts_at text (next - 1 - size raw_opening) raw_opening 0
+
+// The text of the file, what is done of it, the rows of the root with the place of the
+// file below it, and one window in which each text is put together. The driver gives no
+// memory back, so a window for each text would take all of it.
+let text_page := new (formatters, source_dialect, bytes, pieces, (bytes, bytes), bytes)
+
+let listed_texts : formatters -> source_dialect -> u32 -> u32 -> bytes -> u32 :=
+  | forms dialect path laid text -> (
+    let whole := whole_path path;
+    let (dir, _, rows, _) := root_around (parent_dir whole);
+    match dir with
+      | 0 -> laid
+      | _ -> (
+        let place := buffer (slice whole (length dir + 1) (length whole));
+        let known := buffer rows;
+        match next_text known place 0 with
+          | 0 -> laid
+          | _ -> (
+            let found := open_pieces "texts\x00";
+            let about := (known, place);
+            let page  := text_page (forms, dialect, text, found, about, alloc 32772);
+            let _     := text_lines page 0 false;
+            close_pieces found
+          )
+      )
+  )
+
+// The column of the label in the next row about this file, or 0 if there is none.
+let next_text : bytes -> bytes -> u32 -> u32 :=
+  | rows place i -> match get (rows, i) with
+    | 0 -> 0
+    | _ when column_is rows i "embedded" -> (
+      let path := stop rows i    + 1;
+      let tag  := stop rows path + 1;
+      match lies_below rows path (tag - 1) place 0 with
+        | true  -> tag
+        | false -> next_text rows place (line_end rows i + 1)
+    )
+    | _                                  -> next_text rows place (line_end rows i + 1)
+
+// A file is below its own path, and a name with the start of another one is not below it.
+// A zero byte stands behind the place.
+let lies_below : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
+  | rows i end place j -> match i with
+    | _ when i = end -> match get (place, j) with
+      | 0  -> true
+      | 47 -> true
+      | _  -> false
+    | _ when get (rows, i) = get (place, j) -> lies_below rows (i + 1) end place (j + 1)
+    | _                                     -> false
+
+// Copy the lines from byte i on. kept tells that the line above asks for the bytes of a
+// text.
+let text_lines : text_page -> u32 -> bool -> u32 :=
+  | page i kept -> (
+    let text_page (_, _, text, found, (rows, place), _) := page;
+    let next := page_line_end text i;
+    let _    := add_piece found text i next;
+    match next with
+      | _ when i = next -> 0
+      | _ when opens_text text i next -> (
+        let close := text_close text next;
+        let tag   := match kept with
+          | true  -> 0
+          | false -> labels_text rows place 0 text (past_spaces text i 4294967295);
+        let _ := match tag with
+          | 0 -> add_piece found text next close
+          | _ -> laid_text page (text_dialect page tag) next close;
+        text_lines page close false
+      )
+      | _                             -> text_lines page next (asks_verbatim text i)
+  )
+
+let asks_verbatim : bytes -> u32 -> bool :=
+  | text i -> (
+    let from := past_spaces text i 4294967295;
+    match starts_at text from "//" 0 with
+      | true  -> 0 < after_word text (from + 2) "verbatim"
+      | false -> false
+  )
+
+// The line with the quotes that end the text, or the end of the file.
+let text_close : bytes -> u32 -> u32 :=
+  | text i -> (
+    let next := page_line_end text i;
+    match next with
+      | _ when i = next -> i
+      | _ when starts_at text (past_spaces text i 4294967295) "\"\"\"" 0 -> i
+      | _ -> text_close text next
+  )
+
+// The column of the label that stands at byte at, or 0 if no row about this file has it.
+let labels_text : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
+  | rows place i text at -> match next_text rows place i with
+      | 0   -> 0
+      | tag -> match same_label rows tag (stop rows tag) text at with
+        | true  -> tag
+        | false -> labels_text rows place (line_end rows tag + 1) text at
+
+// The label of the row, spaces and the sign in front of the text.
+let same_label : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
+  | rows i end text at -> match i with
+      | _ when i < end -> match get (rows, i) = get (text, at) with
+        | true  -> same_label rows (i + 1) end text (at + 1)
+        | false -> false
+      | _ -> (
+        let sign := past_spaces text at 4294967295;
+        match sign with
+          | _ when sign = at -> false
+          | _                -> starts_at text sign ":= raw \"\"\"\n" 0
+      )
+
+let text_dialect : text_page -> u32 -> source_dialect :=
+  | page tag -> (
+    let text_page (_, dialect, _, _, (rows, _), _) := page;
+    let named := stop rows tag + 1;
+    match true with
+      | _ when column_is rows named "full" -> in_full
+      | _ when column_is rows named "s0"   -> in_s0
+      | _                                  -> dialect
+  )
+
+let laid_text : text_page -> source_dialect -> u32 -> u32 -> u32 :=
+  | page dialect i end -> (
+    let text_page (forms, _, text, found, _, window) := page;
+    let depth := past_spaces text end 4294967295 - end;
+    match indented text depth i end with
+      | false -> add_piece found text i end
+      | true  -> (
+        let _      := store_word window 32768 0;
+        let lonely := pieces (io_result (host_memfd "text\x00"), window);
+        let _      := lines_moved lonely text depth 0 i end;
+        match alone_laid forms dialect (close_pieces lonely) with
+          | stopped _     -> add_piece found text i end
+          | finished laid -> (
+            let inner := buffer laid;
+            match fits_page inner 0 depth depth with
+              | false -> add_piece found text i end
+              | true  -> lines_moved found inner 0 depth 0 (size inner - 1)
+          )
+      )
+  )
+
+// Each line but the empty ones has at least the spaces in front of the quotes that end
+// the text.
+let indented : bytes -> u32 -> u32 -> u32 -> bool :=
+  | text depth i end -> match i with
+    | _ when i < end -> (
+      let from := past_spaces text i depth;
+      let next := page_line_end text i;
+      match from with
+        | _ when from - i = depth      -> indented text depth next end
+        | _ when get (text, from) = 10 -> indented text depth next end
+        | _                            -> false
+    )
+    | _              -> true
+
+let alone_laid : formatters -> source_dialect -> u32 -> filter_end :=
+  | (formatters (full, plain, form, _)) dialect source -> (
+    let result := match dialect with
+      | in_full -> run_image full source
+      | in_s0   -> run_image plain (append (literal form) source);
+    end_of result
+  )
+
+// Whether every line ends within its columns. A character has one byte below 128 or from
+// 192 on.
+let fits_page : bytes -> u32 -> u32 -> u32 -> bool :=
+  | text i depth used -> match size text - 1 - i with
+    | 0 -> true
+    | _ -> match get (text, i) with
+      | 10 -> fits_page text (i + 1) depth depth
+      | _ when get (text, i) / 64 = 2 -> fits_page text (i + 1) depth used
+      | _ when 88 = used              -> false
+      | _                             -> fits_page text (i + 1) depth (used + 1)

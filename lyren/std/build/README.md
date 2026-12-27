@@ -130,6 +130,9 @@ declaration type registers anything by itself.
 |  | `cache` | The [budget](../../build/README.md#budget-of-the-cache) of `.work`, such as `kib 64`, `mib 512` or `gib 2`. The default is `mib 512` |
 |  | `dialect` | The [dialect](../../build/next.md#dialects) of all sources whose package names none, `full` or `s0` |
 |  | `verbatim` | Files and directories below the root, as paths without `.` and `..`, that [`lyr fmt`](../../fmt/README.md) leaves out when it lays out the workspace |
+|  | `embedded` | The [programs in raw texts](../../fmt/README.md#programs-in-raw-texts) that `lyr fmt` lays out, a `raw_text` for each label |
+| `raw_text` | `path`, `label` | A file or a directory below the root, and the name in front of its raw texts that are programs |
+|  | `dialect` | That of the texts, `full` or `s0`. Without it they have the dialect of their file |
 | `member` | `name`, `path`, `tasks` | A package's directory and the tasks that it owns |
 | `profile` | `name`, `backend` | One way to build |
 | `task` | `name`, `action`, `after` | An action and the tasks that must finish first |
