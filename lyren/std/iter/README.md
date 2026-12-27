@@ -185,11 +185,12 @@ releasing it means here. `unzip` fills the regions of sinks.lyr.
 the pipeline, without pulling it: how many items `t` emits before its end on
 normal exhaustion. A span or listing knows what lies between its cursor and
 its bound; a transform and a counter keep the count, since a skip or an
-overflow does not change what normal exhaustion would emit; a filter or
-filter_map loses it, and so does the scalar source, whose scalars are not
-counted in advance. take gives the smaller of its budget and an exact input,
-and a spent budget is exactly 0 whatever its input; chain adds its input's
-rest to all of other, or after the switch gives other's rest. skip takes the
+overflow does not change what normal exhaustion would emit; filter and
+filter_map preserve only exact zero. The scalar source has no exact count
+because its scalars are not counted in advance. take gives the smaller of
+its budget and an exact input. A spent budget is exactly 0 whatever its
+input. chain adds its input's rest to all of other, or after the switch
+gives other's rest. skip takes the
 items it must still drop from an exact input, down to 0; take_while and
 skip_while are not exact until their test has failed, then take_while is
 exactly 0 and skip_while its input's rest. map_while and scan are exact only
@@ -351,9 +352,9 @@ passes, with the index `position_of` would give that item, and never
 pulls the items before it. A take or a skip over an exact input is
 searched in the stretch it leaves, a step_by over one by its aligned
 back pulls, and a chain of exact parts from other back into the input.
-A filter is not exact, and a cycle and the other stages that keep
-state have no ends, so for them the search answers `not_searchable`
-before any pull.
+A filter needs proof of an empty input to be exact. Without that proof,
+or for a stage without ends such as a cycle, the search answers
+`not_searchable` before any pull.
 
 The [operations programs](../../.x/tests/operations/README.md) check
 take, count, fold and zip against their rows, find and any against the
