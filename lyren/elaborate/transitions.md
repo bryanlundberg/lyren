@@ -134,8 +134,8 @@ the relation has to allow `new = old` if the program does it.
 | `atomic.compare_exchange c e d` and its weak form | the step from `e` to `d` |
 | `atomic.store`, `atomic.swap`, `atomic.fetch_add` and the other updates | the step from each number that meets the first condition |
 | `mutex.write g e` | the step from what `g` was last known to hold |
-| `x := e`, `x.y := e`, `xs[0] := e` | the step from what the place was last known to hold |
-| `xs[i] := e`, `x.y.z := e` | the step from each value of the type |
+| `x := e`, `x.y := e`, `xs[0] := e`, `x.y.z := e` | the step from what the place was last known to hold |
+| `xs[i] := e` | the step from each value of the type |
 
 Another thread can write an atomic cell between any two operations. So only a comparison
 knows the number that it replaces.
@@ -162,6 +162,11 @@ let start : mut pair -> () / state :=
 
 A pattern that opens a record says what is in a field if a state without a payload stands
 there. An arm behind it does not know that the pattern failed.
+
+A place may be some steps away from its local, as `m.inner.left` or `m.cells[0]`. A loan of
+`m.inner` ends what is known of `m.inner.left`, and leaves what is known of `m.cells[0]`.
+[place_paths.lyr](place_paths.lyr) compares two such places. No step may go through a loan,
+as a field `mut t` does.
 
 An element of an array or a slice is such a place if its index is a numeral, as in `xs[0]`.
 Any other index may stand for each element. So a write to `xs[i]` or a loan of it ends what
@@ -248,8 +253,8 @@ A `mut phase` is no `mut u32`, and neither is it a loan of another refinement.
 
 ## Not yet
 
-- An element of an array that stands in a record, as `m.cells[0]`, and one with an index
-  that is no numeral.
+- An element with an index that is no numeral.
+- A pattern that opens a record which is no local itself, as in `match m.inner with`.
 - An element that a local starts with. Read it before the first write.
 - A payload that is no integer, such as a text or an owned value, and one with labels. A
   sum with type parameters.

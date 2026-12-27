@@ -1,7 +1,7 @@
 // What a proof knows of the numbers in places that may change, for the refinements that
 // say which number may follow another one, see transitions.md. A place that was read or
-// written lately has a step here. It is a local, a field of a local, an element of a local
-// with a numeral for its index, or the contents of the mutex whose guard a local has.
+// written lately has a step here. It is a local, a part of a local as place_paths.lyr
+// has it, or the contents of the mutex whose guard such a place has.
 //
 // Whatever this file does not know forgets all places: a name that may change and stands
 // anywhere else, a function, and parts that may run later or in another order. Two names
@@ -80,35 +80,8 @@ let forget_rows : bytes -> u32 -> u32 :=
 let type_of_row : bytes -> bytes -> u32 -> u32 :=
   | b e node -> load_word b (unsettled_base + refined_row e node * 12 - 4) |> resolve e
 
-// The local that a place names and the part of it, or zeros. The part is the name of a
-// field, the numeral of an element, or zero for the local itself. Any other index may
-// stand for each element, so it names none.
-let place_named : bytes -> bytes -> u32 -> (u32, u32) :=
-  | b e written -> (
-    let place := unwrapped b written;
-    let part  := match node_kind b place with
-      | 26 -> next_sibling b (first_child b place)
-      | 30 -> unwrapped b (place_index b place)
-      | _  -> 0;
-    let meaning := match part with
-      | 0 -> named_root e b place
-      | _ -> named_root e b (unwrapped b (first_child b place));
-    match node_kind b place with
-      | _ when meaning = 0 -> (0, 0)
-      | 30 when opposite (plain_count b part) -> (0, 0)
-      | _                                     -> (meaning, part)
-  )
-
-// The local that a name stands for, or zero.
-let named_root : bytes -> bytes -> u32 -> u32 :=
-  | e b node -> match node_kind b node = tree_name with
-    | false -> 0
-    | true  -> match marked_meaning e node < declared_meaning with
-      | true  -> marked_meaning e node
-      | false -> 0
-
 // Whether a row has the place, or for other fields whether it has another one of the same
-// local, which no write to the place changes.
+// local, which no write to the place changes. See place_paths.lyr for both.
 let row_names : bytes -> bytes -> u32 -> (u32, u32) -> bool :=
   | b e row place -> (
     let (meaning, field) := place;
@@ -118,16 +91,8 @@ let row_names : bytes -> bytes -> u32 -> (u32, u32) -> bool :=
       | _ when field = known -> true
       | _ when field = 0     -> false
       | _ when known = 0     -> false
-      | _                    -> same_part b field known
+      | _                    -> compare_parts b field known = parts_same
   )
-
-// Whether two parts of one local are the same field or element.
-let same_part : bytes -> u32 -> u32 -> bool :=
-  | b one other -> match node_kind b one = node_kind b other with
-    | false -> false
-    | true  -> match node_kind b one = tree_number with
-      | true  -> word_value b one = word_value b other
-      | false -> same_name b one other
 
 // Whether a write to the place leaves what a row says.
 let stays_known : bytes -> bytes -> u32 -> (u32, u32) -> bool :=
@@ -148,8 +113,7 @@ let other_field : bytes -> bytes -> u32 -> (u32, u32) -> bool :=
       | _ when opposite (load_word e row = meaning) -> false
       | _ when field = 0 -> false
       | _ when known = 0 -> false
-      | _ when opposite (node_kind b field = node_kind b known) -> false
-      | _ -> opposite (same_part b field known)
+      | _                -> compare_parts b field known = parts_apart
   )
 
 // The number of the row that has the place, or most_places.
@@ -280,17 +244,19 @@ let wraps_value : bytes -> u32 -> bool :=
     | code when code - 33 < 7 -> true
     | code -> result_word code
 
-// An element. Reading it as a value may forget nothing of the whole, see read_sized. So
-// what is known of the element ends here, or of each one if the index is no numeral. A
-// number that says nothing of the next one is no such place.
-let read_element : bytes -> bytes -> bytes -> u32 -> u32 :=
+// An element, or a field that is no single number or state. Reading it as a value may
+// forget nothing of the whole, see read_sized, or all of it. But a use of it or a loan
+// reaches this part alone. If an index is no numeral, that is the nearest place around it.
+let read_owned_part : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> match load_word e stepped_made with
-    | 0 -> read_element_of b e p node
+    | 0 -> read_whole_part b e p node
     | _ -> (
-      let named := place_named b e node;
+      let named := match reaches_itself b e node with
+        | true  -> place_named b e node
+        | false -> (0, 0);
       let (meaning, _) := named;
       let kept := keep_current e;
-      let step := read_element_of b e p node;
+      let step := read_whole_part b e p node;
       let _    := match meaning with
         | 0 -> forget_elements b e node
         | _ -> (
@@ -303,10 +269,47 @@ let read_element : bytes -> bytes -> bytes -> u32 -> u32 :=
       step
     )
 
+let read_whole_part : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match node_kind b node = tree_index with
+    | true  -> read_element_of b e p node
+    | false -> read_children   b e p node
+
+// A field that holds a function or a loan may reach other places.
+let reaches_itself : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node = tree_index with
+    | true  -> true
+    | false -> owns_numbers e (stated_type b e node) most_steps
+
+// Whether a type has numbers, truth values and refinements of such, in records and arrays.
+let owns_numbers : bytes -> u32 -> u32 -> bool :=
+  | e ty left -> (
+    let r := resolve e ty;
+    match type_kind e r with
+      | _ when left = 0 -> false
+      | _ when ty = 0   -> false
+      | 66              -> true
+      | 6               -> owns_numbers e (type_second e r) (left - 1)
+      | 16              -> own_numbers e (type_first e r) (left - 1)
+      | _ when type_kind e r = type_array -> owns_numbers e (type_first e r) (left - 1)
+      | _ when type_kind e r = type_bool  -> true
+      | _                                 -> integer_type e r
+  )
+
+let own_numbers : bytes -> u32 -> u32 -> bool :=
+  | e field left -> match field with
+    | 0 -> true
+    | _ -> match owns_numbers e (field_type e field) left with
+      | true  -> own_numbers e (next_field e field) left
+      | false -> false
+
 let forget_elements : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> match named_root e b (unwrapped b (first_child b node)) with
-    | 0       -> 0
-    | meaning -> forget_written b e (meaning, 0) 0
+  | b e node -> (
+    let around := place_around b e node;
+    let (meaning, _) := around;
+    match meaning with
+      | 0 -> 0
+      | _ -> forget_written b e around 0
+  )
 
 let holds_no_state : bytes -> bytes -> u32 -> bool :=
   | b e node -> match stepped_in b e node with
