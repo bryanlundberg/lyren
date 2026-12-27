@@ -348,6 +348,9 @@ a `const` cell into the graph for a constant operand.
   cells and work. A tool answers `unsupported size` for a module that they push over.
 - `value_cnt`, `inst_cnt`, relative `ValRef`, `NAMES` and the places of refusals count
   only what the `.cw` module has, without these cells.
+- No [grant](wire-v2-records.md#types-and-grants) names a cell, since `.cw` has no
+  definition for it. A pass skips a fold or substitution that would make one do so. A
+  writer that meets such a grant, as from a Wire v1 module, answers `unsupported`.
 
 ## 11. Open points
 
