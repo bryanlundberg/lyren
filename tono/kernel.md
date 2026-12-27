@@ -56,11 +56,9 @@ let either : nat -> nat -> type 0 :=
 
 let other := opaque
   | (x y : nat) (no : y < x -> 1 ≤ 0) : x ≤ y ->
-    elim (
-      | (e : either x y) -> x ≤ y
-    ) (
-      | (h : x ≤ y) -> h
-    ) (| (h : y < x) -> elim (| (q : 1 ≤ 0) -> x ≤ y) (no h)) (decide y x)
+    elim (| (e : either x y) -> x ≤ y) (| (h : x ≤ y) -> h) (
+      | (h : y < x) -> elim (| (q : 1 ≤ 0) -> x ≤ y) (no h)
+    ) (decide y x)
 ```
 
 A disjunction is a declared sum of the prelude, `or a b`, with the constructors `left`
@@ -75,9 +73,7 @@ and `right`:
 So the six nodes for [`a <= a * a`](bounds.md#rule-13) become this proof:
 
 ```lyren full
-elim (
-  | (e : or (a ≤ 0) (1 ≤ a)) -> a ≤ a * a
-) (
+elim (| (e : or (a ≤ 0) (1 ≤ a)) -> a ≤ a * a) (
   | c5 -> other a (a * a) (| n2 -> 1 * n2 + 1 * c5)
 ) (
   | c5 -> other a (a * a) (| n4 -> 1 * n4 + 1 * c5 * c5 + 1 * c5)
@@ -171,23 +167,14 @@ The constructors of a carrier come with its induction principle, one more
 binder with a case for each of them. For `0 + n = n` the statement is
 
 ```lyren full
-∀ (
-  c0 : type 0
-) (
-  v0 : c0
-) (
-  v1 : c0 -> c0
-) (
-  v2 : c0 -> c0 -> c0
-) (
-  v3 : c0
-) (
-  i16 : ∀ (
-    x : c0
-  ) (p : c0 -> type 0) (m0 : p v0) (m1 : ∀ (a0 : c0) (r0 : p a0) -> p (v1 a0)) -> p x
-) (
-  h1 : ∀ (v6 : c0) -> v2 v6 v0 = v6
-) (h2 : ∀ (v6 v7 : c0) -> v2 v6 (v1 v7) = v1 (v2 v6 v7)) -> v2 v0 v3 = v3
+∀ (c0 : type 0) (v0 : c0) (v1 : c0 -> c0) (v2 : c0 -> c0 -> c0) (v3 : c0) (
+  i16 :
+    ∀ (x : c0) (p : c0 -> type 0) (m0 : p v0)
+        (m1 : ∀ (a0 : c0) (r0 : p a0) -> p (v1 a0)) ->
+      p x
+) (h1 : ∀ (v6 : c0) -> v2 v6 v0 = v6) (
+  h2 : ∀ (v6 v7 : c0) -> v2 v6 (v1 v7) = v1 (v2 v6 v7)
+) -> v2 v0 v3 = v3
 ```
 
 Rule 8 applies a law to its elements. Rule 9 names the claim about an input
@@ -213,9 +200,7 @@ let by_cases :
 
 let zero_plus : ∀ (n : num) -> plus zero n = n :=
   | n ->
-    goal_proof num zero (
-      | (x : num) -> succ x
-    ) plus n by_cases (
+    goal_proof num zero (| (x : num) -> succ x) plus n by_cases (
       | (m : num) : plus m zero = m -> refl
     ) (| (m k : num) : plus m (succ k) = succ (plus m k) -> refl)
 ```

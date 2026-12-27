@@ -82,9 +82,9 @@ let vec :=
 
 let append :=
   | (a : type 0) (m : num) (ys : vec a m) ->
-    elim (
-      | (n : num) (x : vec a n) -> vec a (plus n m)
-    ) ys (| {n : num} (x : (a, vec a n)) (r : vec a (plus n m)) -> cons (x.0, r))
+    elim (| (n : num) (x : vec a n) -> vec a (plus n m)) ys (
+      | {n : num} (x : (a, vec a n)) (r : vec a (plus n m)) -> cons (x.0, r)
+    )
 
 let one : vec u32 (succ zero) := cons (1, nil)
 
@@ -170,10 +170,7 @@ let of_tree :=
 let of_forest :=
   | (x : forest nat) -> bool
 
-let first_and_empty := elim (
-  of_tree,
-  of_forest
-) (
+let first_and_empty := elim (of_tree, of_forest) (
   | (x : (nat, forest nat)) (r : bool) -> x.0
 ) true (| (x : (tree nat, forest nat)) (r : nat) (s : bool) -> false)
 

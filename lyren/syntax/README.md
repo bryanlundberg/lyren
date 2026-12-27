@@ -645,7 +645,7 @@ the specification spells no row of several there yet. Names use the ranges
 above, not the full Unicode identifier properties, and are not normalized to
 NFC. The layout knows no widths, so it neither wraps long lines nor aligns
 related ones. [lyr fmt](../fmt/README.md#next-dialect) does both: it
-[breaks the lines](../fmt/README.md#line-width) that pass 88 columns between
+[breaks the lines](../fmt/width.md) that pass 88 columns between
 `syntax_lay_out` and `syntax_write`, and [aligns](../fmt/README.md#alignment) the
 text that they give.
 [The editor](../lsp/README.md#sources-in-the-full-dialect) reports syntax errors from

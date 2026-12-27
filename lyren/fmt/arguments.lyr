@@ -1,0 +1,97 @@
+// The breaks of an application and of a typed name for lyr fmt in the full dialect, a
+// part of the width pass in width.lyr: lyren/fmt/width.md gives the rules.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Visit the head and the arguments of an application. Where a line of them passes the
+// limit, the widest group on it breaks first, and what follows that group starts from
+// its closing delimiter.
+let fmt_arguments : bytes -> u32 -> u32 :=
+  | b item -> match item with
+    | 0 -> 0
+    | _ -> (
+      let first  := first_token b item;
+      let chosen := match fmt_too_wide b first with
+        | false -> 0
+        | true  -> (
+          let line   := fmt_line_start b first;
+          let column := match first - line with
+            | 0 -> 0
+            | _ -> fmt_through b (line + 1) (first - 1) (fmt_first b line);
+          let _ := fmt_spend b (first - line);
+          fmt_widest b item column (0, 0)
+        );
+      match chosen with
+        | 0 -> (
+          let _ := fmt_wrap b item;
+          fmt_arguments b (next_sibling b item)
+        )
+        | _ -> (
+          let _ := fmt_open b chosen;
+          let _ := fmt_until b item chosen;
+          let _ := fmt_wrap b chosen;
+          fmt_arguments b (next_sibling b chosen)
+        )
+    )
+
+// The widest group of the items from item on, or the last one of several, among those
+// that open on the line which the item continues at column. Zero without one.
+let fmt_widest : bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b item column best -> (
+    let (chosen, most) := best;
+    match item with
+      | 0 -> chosen
+      | _ -> (
+        let first  := first_token b item;
+        let opened := match fmt_starts b first with
+          | true  -> fmt_first b first
+          | false -> fmt_advance b first column;
+        let after := token_at b (node_end b item) 0 (token_count b);
+        let ended := fmt_whole_width b (first + 1) after opened;
+        let _     := fmt_spend b (after - first);
+        match true with
+          | _ when fmt_columns < opened -> chosen
+          | _ when ended = 0            -> chosen
+          | _ -> (
+            let width := ended - opened;
+            let next  := match true with
+              | _ when opposite (fmt_grouped b item) -> best
+              | _ when hidden b first                -> best
+              | _ when width < most -> best
+              | _                   -> (item, width);
+            fmt_widest b (next_sibling b item) ended next
+          )
+      )
+  )
+
+// The column after the tokens from i to end, or zero if one of them starts a line.
+let fmt_whole_width : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end column -> match true with
+    | _ when i = end        -> column
+    | _ when fmt_starts b i -> 0
+    | _                     -> fmt_whole_width b (i + 1) end (fmt_advance b i column)
+
+// A name with a function type, as an input or a field, whose line passes the limit: the
+// type leaves the line and breaks after its arrows, like the type of a declaration.
+let fmt_typed : bytes -> u32 -> u32 :=
+  | b node -> (
+    let name  := first_child b node;
+    let kind  := last_child b name;
+    let line  := first_token b node;
+    let first := first_token b kind;
+    let after := token_at b (node_end b node) 0 (token_count b);
+    let _     := match true with
+      | _ when opposite (fmt_function b kind) -> 0
+      | _ when opposite (fmt_starts b line)   -> 0
+      | _ when fmt_starts b first             -> 0
+      | _ when opposite (fmt_passes b line (after - 1)) -> 0
+      | _ -> (
+        let level := fmt_level b line + 1;
+        let _     := fmt_spend b (after - first);
+        let _     := fmt_shift b (first + 1) after;
+        let _     := set_layout b first layout_line level;
+        fmt_steps_of b kind (level + 1) (after - 1)
+      );
+    fmt_children b name
+  )

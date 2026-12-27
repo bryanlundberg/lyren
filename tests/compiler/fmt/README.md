@@ -5,7 +5,7 @@ driver and filters of the package. The Linux bootstrap job stages it
 from the [workspace fixtures](../../../lyren/build/tests/workspace.lyr).
 Each expected layout was written from the
 [layout rules](../../../lyren/syntax/README.md#layout), the
-[width rules](../../../lyren/fmt/README.md#line-width) and the
+[width rules](../../../lyren/fmt/width.md) and the
 [record rule](../../../lyren/fmt/README.md#records) before the
 formatter ran.
 
@@ -29,6 +29,8 @@ laid out and may pass 88 columns, so it is no `.lyr` source of the tree.
 | Alignment | [aligned.in](aligned.in), its layout and a CRLF copy | [aligned.out](aligned.out), the same again, and CRLF |
 | Labels | [labels.in](labels.in), its layout and a CRLF copy | [labels.out](labels.out), the same again, and CRLF |
 | Operators | [operators.in](operators.in), its layout and a CRLF copy | [operators.out](operators.out), the same again, and CRLF |
+| Applications | [arguments.in](arguments.in), its layout and a CRLF copy | [arguments.out](arguments.out), the same again, and CRLF |
+| A type alone | [quantified.in](quantified.in), a file whose first token starts the long line, its layout and a CRLF copy | [quantified.out](quantified.out), the same again, and CRLF |
 | Tabbed string | A multiline string whose closing line indents with a tab, then its layout | Spaces in place of the tab, the same again |
 | Attachment | [attached.in](attached.in) and its layout | [attached.out](attached.out), the same again, and the same `lyr docs` page for both |
 | Recovery | [recovered.in](recovered.in), its layout, and units with a broken group, a stray `)` and a broken last declaration | [recovered.out](recovered.out) and written layouts, the same again: each broken declaration as written, the others laid out, exit 0 |
