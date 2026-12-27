@@ -53,7 +53,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
    or an input `n` of a declaration, and [carriers.lyr](carriers.lyr) the type that a
    refinement selects from.
 5. [nodes.lyr](nodes.lyr) reads numerals, patterns and records in a tree,
-   which needs no type.
+   which needs no type. [bindings.lyr](bindings.lyr) tells the metadata of an export
+   from a constant.
 6. [masks.lyr](masks.lyr) holds effect sets and what the other files read and
    make them with. [marks.lyr](marks.lyr) notes the type and the meaning of
    each node for the filters behind the checker, which read them with

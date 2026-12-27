@@ -25,13 +25,19 @@ for types alone. A record is a type of its own, so neither `point (x := 1)` nor
 its type is a product with the same labels. `join` keeps the labels of its
 children, see [rules.md](rules.md).
 
-A declaration without a signature whose value is `(x := 1, y := 2)` declares a
-record. A signature makes that value a constant, so
-`let p : (x : u8, y : u8) := (x := 1, y := 2)` is a product as a local `p` is:
-`p.x` reads a component, `p` is neither a type nor a constructor, no component may
-name the label of an earlier one, and one that needs `p` itself is a cycle of
-values, as [named.lyr](../.x/tests/types/products/named.lyr) shows. The rule reads
-no type, since `groups.lyr`, the [evaluator](../interpret/products.lyr) and the
+A declaration whose value is `(x := u8 1, y := u8 2)` is a constant, with a signature
+or without one, as
+[chapter 7](../.x/spec/07-defaults.md#values-at-module-scope) says. So `p` is a product
+as a local `p` is: `p.x` reads a component, `p` is neither a type nor a constructor,
+no component may name the label of an earlier one, and one that needs `p` itself is a
+cycle of values, as [named.lyr](../.x/tests/types/products/named.lyr) and
+[measures.lyr](../.x/tests/types/stability/measures.lyr) show. A record has a component
+that states its type, as `(x : u8 := 1, y := x)`. The metadata of an
+[export](../.x/spec/35-abi.md#binding-and-target-selection) has none and still
+declares a record, see [bindings.lyr](bindings.lyr).
+
+The rule reads no type, since `groups.lyr`, the
+[evaluator](../interpret/products.lyr) and the
 [generator](../generate/collect.lyr) decide it before they know one: each component
 is a name, `:=` and an expression. A change of it has to change all of them. So a
 signature that names a record makes a constant too.
