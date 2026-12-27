@@ -130,14 +130,16 @@ let ends_behind : u32 -> () / alloc, missed :=
     both n "AAA\n" (stops n 3 stray);
     ends base64.standard n "AA"  (stops n 2 early);
     ends base64.standard n "AA=" (stops n 3 early);
-    ends base64.standard n "AA==" (read n 1);
+    ends base64.standard n "Wg==" (read n 1);
     ends base64.standard n "AB=="  (stops n 1 loose);
     ends base64.standard n "AA==A" (stops n 4 stray);
     ends base64.standard n "AAA"   (stops n 3 early);
-    ends base64.standard n "AAA=" (read n 2);
-    ends base64.url n "AA" (read n 1);
+    ends base64.standard n "Wnk=" (read n 2);
+    ends base64.standard n "AAB=" (stops n 2 loose);
+    ends base64.url n "Wg" (read n 1);
     ends base64.url n "AB" (stops n 1 loose);
-    ends base64.url n "AAA" (read n 2);
+    ends base64.url n "Wnk" (read n 2);
+    ends base64.url n "AAB"  (stops n 2 loose);
     ends base64.url n "AA==" (stops n 2 stray)
   )
 
@@ -154,22 +156,27 @@ let both : u32 -> str -> ref string -> () / alloc, missed :=
   )
 
 // The 15 bytes and their 20 signs do not divide a run, so a run that is lost or read
-// twice moves the bytes behind it. Bytes of a group with a problem may be there or not,
-// and there are fewer than three.
+// twice moves the bytes behind it. Valid endings supply Z or Zy. A bad last group
+// can leave fewer than three bytes. Only its complete prefix is specified.
 let ends : base64.form -> u32 -> str -> ref string -> () / alloc, missed :=
   | form n tail wanted -> (
     let signs  := text.repeat 103 "MDEyMzQ1Njc4OWFiY2Rl";
     let clear  := text.repeat 103 "0123456789abcde";
     let source := "${front (4 * n) (string.view signs)}${tail}";
+    let full   := "${front (3 * n) (string.view clear)}Zy";
     let room   := arena 8192;
     let xs : vector u8 := mut (vector.empty_in room ());
-    let ended := match with (
+    let prefix := 3 * n;
+    let (ended, check) := match with (
       attempt base64.problem
     ) (base64.into form xs (string.view source)) with
-      | ok _    -> "${slice.len (vector.view xs)} bytes"
-      | err why -> base64.message why;
+      | ok _    -> (
+        let length := slice.len (vector.view xs);
+        ("${length} bytes", length)
+      )
+      | err why -> (base64.message why, prefix);
     let data  := vector.view xs;
-    let kept  := begins 0 (3 * n) data (str.bytes (string.view clear));
+    let kept  := begins 0 check data (str.bytes (string.view full));
     let found := "${ended}, ${div (slice.len data) 3} groups, ${told kept}";
     expect "${n} groups and ${tail}: ${found}" "${n} groups and ${tail}: ${wanted}"
   )
