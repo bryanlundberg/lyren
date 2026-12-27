@@ -48,6 +48,8 @@ also in front of what a program reads and of the rest of a lowerer. Of the turns
 lowerer it compares the program in the end, since a rest names its module. The suite gets the
 answer of the first run, so its own expectations stay as they are. A module in an answer
 has to be the one of Wire v2 too.
+`wrap` is not compared: it writes its answer from the JSON text of a second copy of the
+module.
 
 Where the two answers differ, the stand-in finds out why:
 
@@ -69,6 +71,7 @@ reason. The `differs` lines have these:
 | `text_byte_after` | Something stands behind the module, so both refuse it, each at an offset of its own format |
 | `no_bracket`, `number_missing`, `number_more`, `number_too_large` | The refusal of a rest counts from the start of the input, which the shorter module moves |
 | `halted_waits` | Two threads take other turns, since a literal is no step |
+| `priced` | A literal is no instruction, so a module of Wire v2 has less work and fewer bytes of records |
 | `far_across`, `far_trap` | riscv64 writes the far jumps of an island in the order of the name numbers, which the two readers give [differently](../../../coda/graph/wire.md#the-graph-of-a-module). Both programs end the same |
 
 Nothing fails for a line that no case uses any more. Suites 74 and 76 to 79 compare only

@@ -74,7 +74,8 @@ let compare :=
   | (dir name buf chunk : bytes) (at status : u32) : u32 -> (
     let stop := stop_of dir chunk "both.in" at;
     let _    := part_of dir chunk "both.in" at stop "both.module";
-    match converted dir "both.module" "both.cw" with
+    let made := converted dir "both.module" "both.cw";
+    match made with
       | 0 -> (
         let tail := tail_in dir buf "both.in" stop;
         // A large module makes a lowerer stop without being asked.
@@ -87,10 +88,23 @@ let compare :=
             | true  -> turn dir name buf chunk at status tail
             | false -> plain dir name buf chunk at status (behind name tail)
       )
-      // `convert` verifies, so it has to refuse as the tool does.
-      | _ -> match alike dir "both.out1" "both.cw" with
-        | true  -> 0
-        | false -> logged dir name "unwritten" buf "both.cw"
+      | _ -> refused dir name buf status made
+  )
+
+// `convert` verifies, so it has to refuse as the tool does.
+let refused :=
+  | (dir name buf : bytes) (status refusal : u32) : u32 -> match refusal with
+    | _ when 199 < refusal    -> broken dir name
+    | _ when refusal = status -> match alike dir "both.out1" "both.cw" with
+      | true  -> 0
+      | false -> logged dir name "unwritten" buf "both.cw"
+    | _                       -> logged dir name "unwritten" buf "both.cw"
+
+// No line of formats.txt stands for a `convert` that was killed or did not start.
+let broken :=
+  | (dir name : bytes) : u32 -> (
+    let line := append_bytes name " | convert did not run to its end\n";
+    appended dir "both.unlisted" line
   )
 
 let plain :=
@@ -98,10 +112,10 @@ let plain :=
     let _     := joined dir chunk "both.in2" at "both.cw" rest;
     let other := run_on dir name "both.in2" "both.out2" "both.err2";
     match other = status with
-      | false -> unlike dir name buf chunk at rest
+      | false -> unlike dir name buf chunk at other rest
       | true  -> match agrees dir name buf chunk "both.out1" "both.out2" with
         | true  -> 0
-        | false -> unlike dir name buf chunk at rest
+        | false -> unlike dir name buf chunk at other rest
   )
 
 let converted :=
@@ -153,13 +167,13 @@ let alike :=
 // need less of it. And a text can give one literal several uses, which Wire v2 cannot, so
 // the text that `convert` writes of the module is another one.
 let unlike :=
-  | (dir name buf chunk : bytes) (at : u32) (rest : bytes) : u32 -> (
+  | (dir name buf chunk : bytes) (at other : u32) (rest : bytes) : u32 -> (
     let fuel := match is_run name with
       | true  -> ample dir name chunk
       | false -> false;
     match fuel with
       | true  -> logged dir name "fuel" buf "both.out2"
-      | false -> match as_written dir name buf chunk at rest with
+      | false -> match as_written dir name buf chunk at other rest with
         | true  -> logged dir name "literals" buf "both.out2"
         | false -> match begins_at (head_of dir "both.out2") "unsupported size" 0 0 with
           | true  -> logged dir name "room"    buf "both.out2"
@@ -190,15 +204,17 @@ let refueled :=
   )
 
 let as_written :=
-  | (dir name buf chunk : bytes) (at : u32) (rest : bytes) : bool ->
+  | (dir name buf chunk : bytes) (at other : u32) (rest : bytes) : bool ->
     match converted dir "both.cw" "both.canon" with
       | 0 -> (
         let lead := match is_run name with
           | true  -> append_bytes "\n" rest
           | false -> rest;
-        let _ := joined dir chunk "both.in3" at "both.canon" lead;
-        let _ := run_on dir name "both.in3" "both.out3" "both.err3";
-        agrees dir name buf chunk "both.out3" "both.out2"
+        let _    := joined dir chunk "both.in3" at "both.canon" lead;
+        let done := run_on dir name "both.in3" "both.out3" "both.err3";
+        match done = other with
+          | true  -> agrees dir name buf chunk "both.out3" "both.out2"
+          | false -> false
       )
       | _ -> false
 
@@ -298,10 +314,10 @@ let turned :=
 let same_end :=
   | (dir name buf chunk : bytes) (at status other : u32) (rest : bytes) : u32 ->
     match other = status with
-      | false -> unlike dir name buf chunk at rest
+      | false -> unlike dir name buf chunk at other rest
       | true  -> match alike dir "both.out1" "both.out2" with
         | true  -> 0
-        | false -> unlike dir name buf chunk at rest
+        | false -> unlike dir name buf chunk at other rest
 
 // Give a lowerer its own rest until it has the program.
 let finished :=
@@ -344,7 +360,7 @@ let crafted :=
     match is_rest (head_of dir "both.out1") with
       | true  -> match done = status with
         | true  -> 0
-        | false -> unlike dir name buf chunk at rest
+        | false -> unlike dir name buf chunk at done rest
       | false -> (
         let last := finished dir name buf chunk at done;
         same_end dir name buf chunk at status last rest
