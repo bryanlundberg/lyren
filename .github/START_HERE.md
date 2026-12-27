@@ -126,6 +126,9 @@ The [closure dispatchers](../lyren/coda/closure_emit.lyr) reuse that
 classification when it spends no checker steps and allocates no types.
 [`ref_dispatch`](../tests/compiler/coda/next/ref_programs.txt) puts
 32-bit and 64-bit results under the same dispatch key.
+The [P2 scan](../lyren/coda/ref_plan.lyr) skips plain inputs when
+locating a frame move. [`ref_frame`](../tests/compiler/coda/next/ref_programs.txt)
+checks a final array input and a single signature with twenty inputs.
 The [signature table](../lyren/coda/refs.lyr) indexes P2 callbacks and
 Wire v2 functions in its existing 8 KiB.
 [`ref_signatures`](../tests/compiler/coda/next/ref_programs.txt) checks

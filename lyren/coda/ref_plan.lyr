@@ -399,12 +399,12 @@ let p2_scan_type : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
         | 8  -> p2_scan_type e f (type_first e t) in_heap (depth - 1)
         | 9  -> p2_scan_type e f (type_first e t) in_heap (depth - 1)
         | 10 -> (
-          let _ := match true with
-            | _ when in_heap              -> p2_mark_defunc e f t
-            | _ when p2_moves_frame e t 0 -> p2_mark_defunc e f t
-            | _                           -> 0;
-          let _ := p2_scan_type e f (type_first e t) in_heap (depth - 1);
-          p2_scan_type e f (type_second e t) in_heap (depth - 1)
+          let start := match in_heap with
+            | true  -> t
+            | false -> p2_frame_start e t;
+          match start with
+            | 0 -> 0
+            | _ -> p2_scan_arrows e f t start in_heap depth
         )
         | 15 -> p2_scan_type e f (type_first e t) true (depth - 1)
         | 28 -> p2_scan_type e f (type_first e t) true (depth - 1)
@@ -422,6 +422,46 @@ let p2_scan_type : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
         | 46 -> p2_scan_type e f (type_first e t) true (depth - 1)
         | 52 -> p2_scan_type e f (type_first e t) true (depth - 1)
         | _  -> 0
+  )
+
+// Plain inputs neither move a frame nor contain a function to scan.
+// Skip their shared prefix once outside memory. Return the first
+// arrow still worth checking, or zero for an entirely plain type.
+let p2_frame_start : bytes -> u32 -> u32 :=
+  | e t -> match p2_frame_leaf e (resolve e (type_first e t)) with
+    | false -> t
+    | true  -> (
+      let rest := resolve e (type_second e t);
+      match true with
+        | _ when rest = 0 -> t
+        | _ when type_kind e rest = type_arrow -> p2_frame_start e rest
+        | _ when p2_frame_leaf e rest          -> 0
+        | _                                    -> t
+    )
+
+// A fin is a leaf for these two walks even when its bound is open.
+let p2_frame_leaf : bytes -> u32 -> bool :=
+  | e t -> match true with
+    | _ when t = 0              -> false
+    | _ when type_kind e t = 36 -> true
+    | _                         -> p2_plain_input e t
+
+// Ask about the remaining type at every arrow. Looking at a record
+// can allocate fields. A frame move marks each full arrow, including
+// its plain inputs. Keep the original depth charge for each layer.
+let p2_scan_arrows : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f t start in_heap depth -> (
+    let _ := match true with
+      | _ when in_heap -> p2_mark_defunc e f t
+      | _ when p2_moves_frame e start 0 -> p2_mark_defunc e f t
+      | _                               -> 0;
+    match true with
+      | _ when t = start -> (
+        let _ := p2_scan_type e f (type_first e t) in_heap (depth - 1);
+        p2_scan_type e f (type_second e t) in_heap (depth - 1)
+      )
+      | _ when depth = 1 -> 0
+      | _ -> p2_scan_arrows e f (resolve e (type_second e t)) start false (depth - 1)
   )
 
 // Whether a call of arrow t moves an array or a cell. Its bytes lie in a frame, and only

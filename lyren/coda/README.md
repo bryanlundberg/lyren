@@ -484,6 +484,14 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     exercises two different callbacks with the same hash.
 32. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
     exports, flat-memory containers, captures, and curried arities.
+    Outside flat memory, a prefix of plain inputs cannot move a frame
+    or contain another function. Find the first arrow that needs a frame
+    check once. Repeat that check for each skipped input because looking
+    up fields can allocate types. Mark the whole arrow at each step when
+    the call moves an array or a cell. A function stored in memory still
+    needs a tag even if all its inputs and its result are plain.
+    When [measuring signature depth](refs.lyr), count a curried arrow
+    once. Its inputs and result all have the same remaining depth budget.
     The visit table uses two bits per declaration. Scanning a nominal type
     or a sum outside flat memory cannot rule out another visit inside it,
     where a stored function needs a tag. Set the bit before following fields

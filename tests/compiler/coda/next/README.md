@@ -35,6 +35,13 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `ksg` and `tdo` then hash to slot zero. [The data check](frames.lyr)
    expects one record per string at addresses 4, 8 and 16, with a bump
    cursor of 20. Duplicating a record can still give the right answer, 42.
+   [`ref_frame`](ref_programs.txt) starts both callbacks with `u32` and
+   `fin 7`. The first takes an array next, so it needs a tag for the whole
+   arrow. The second has twenty inputs at one signature level. Six are
+   units to keep the lowered parameter count within the [Wasm test
+   engine's limit](../../wasm/engine/section.lyr). Both marking only the
+   suffix and counting each input as another level can still return 47.
+   [The checks](replay.lyr) require both `cl_apply_` and `tail_ref`.
    [`ref_signatures`](ref_programs.txt) passes two different callback
    types to [the signature table](../../../../lyren/coda/refs.lyr).
    Including the environment word, both types hash to `0x23c82386`

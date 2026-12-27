@@ -230,26 +230,27 @@ let p2_is_p2_arrow : bytes -> bytes -> u32 -> bool :=
 // row, then just the matching bucket, always in insertion order.
 // ref_plan.lyr keeps the index together with its reset.
 let p2_check_defunc : bytes -> bytes -> u32 -> bool -> bool :=
-  | e f t remember -> (
-    let n     := load_word f p2_defunc_count_off;
-    let width := p2_buckets - 2;
-    let key   := p2_arrow_key e t (64 * width);
-    let stop  := load_half f p2_first_base;
-    let (bucket, hint) := match key < p2_buckets with
-      | true  -> (key, 0)
-      | false -> p2_bucket f (key - 2) width stop;
-    let slot := p2_first_base + 2 * bucket;
-    let (seen, link) := match true with
-      | _ when slot = p2_first_base       -> (p2_defunc_has e f t 0 n, slot)
-      | _ when p2_defunc_has e f t 0 stop -> (true, 0)
-      | _                                 -> p2_in_bucket e f t slot stop hint;
-    let _ := match true with
-      | _ when seen                -> 0
-      | _ when opposite remember   -> 0
-      | _ when n = p2_defunc_limit -> 0
-      | _                          -> p2_append f t n link hint;
-    seen
-  )
+  | e f t remember -> match load_word f p2_defunc_count_off with
+    | 0 when opposite remember -> false
+    | n -> (
+      let width := p2_buckets - 2;
+      let key   := p2_arrow_key e t (64 * width);
+      let stop  := load_half f p2_first_base;
+      let (bucket, hint) := match key < p2_buckets with
+        | true  -> (key, 0)
+        | false -> p2_bucket f (key - 2) width stop;
+      let slot := p2_first_base + 2 * bucket;
+      let (seen, link) := match true with
+        | _ when slot = p2_first_base       -> (p2_defunc_has e f t 0 n, slot)
+        | _ when p2_defunc_has e f t 0 stop -> (true, 0)
+        | _                                 -> p2_in_bucket e f t slot stop hint;
+      let _ := match true with
+        | _ when seen                -> 0
+        | _ when opposite remember   -> 0
+        | _ when n = p2_defunc_limit -> 0
+        | _                          -> p2_append f t n link hint;
+      seen
+    )
 
 // cl_same_pair compares inputs in order. Look past a plain input
 // only if comparing it cannot settle a bound or spend steps. Stop
@@ -373,12 +374,7 @@ let p2_arrow_depth : bytes -> u32 -> u32 -> u32 :=
         | 7  -> p2_arrow_depth e (type_first e t) (fuel - 1)
         | 8  -> p2_arrow_depth e (type_first e t) (fuel - 1)
         | 9  -> p2_arrow_depth e (type_first e t) (fuel - 1)
-        | 10 -> (
-          let k  := p2_arrow_arity e t;
-          let d1 := p2_domains_depth e t k (fuel - 1) 0;
-          let d2 := p2_arrow_depth e (cl_arrow_after e t k) (fuel - 1);
-          1 + p2_max d1 d2
-        )
+        | 10 -> 1 + p2_signature_depth e t (fuel - 1) 0
         | 33 -> p2_max (p2_arrow_depth e (type_first e t) (fuel - 1))
           (p2_arrow_depth e (type_second e t) (fuel - 1))
         | 43 -> p2_sum_depth e t (fuel - 1)
@@ -401,14 +397,17 @@ let p2_sum_depth : bytes -> u32 -> u32 -> u32 :=
       | _                                     -> 0
   )
 
-let p2_domains_depth : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e ty k fuel acc -> match k with
-    | 0 -> acc
-    | _ -> (
-      let t := resolve e ty;
-      let d := p2_arrow_depth e (type_first e t) fuel;
-      p2_domains_depth e (type_second e t) (k - 1) fuel (p2_max acc d)
-    )
+// A curried arrow is one signature. All inputs and the result share
+// the same remaining fuel. Visit them in order, even after a deep input.
+let p2_signature_depth : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t fuel acc -> (
+    let d    := p2_max acc (p2_arrow_depth e (type_first e t) fuel);
+    let rest := resolve e (type_second e t);
+    match true with
+      | _ when rest = 0 -> d
+      | _ when type_kind e rest = type_arrow -> p2_signature_depth e rest fuel d
+      | _                                    -> p2_max d (p2_arrow_depth e rest fuel)
+  )
 
 let p2_fields_depth : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e field fuel acc -> match field with
