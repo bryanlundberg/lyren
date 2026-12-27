@@ -540,7 +540,8 @@ some loads given fold share ranges dead line embed uncalled thread line loads em
 
 If the first of these passes is too much alone, the answer is `unsupported size`. The
 boot then [leaves it out](../../lyren/build/native_darwin.md#a-pass-that-is-too-much) and
-sends the others.
+sends the others. For `all` and `bare` the answer is then the request with the names of
+their passes, so that the boot knows the first one.
 
 ### Bounds of numbers
 

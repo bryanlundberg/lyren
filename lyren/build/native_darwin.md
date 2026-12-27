@@ -445,9 +445,10 @@ makes the filter:
 Coda leaves ranges out of next_generate: unsupported size
 ```
 
-If the first pass of `all` exceeds the budget, there is no remaining list yet.
-The boot runs `write share` to merge duplicate computations and retries `all` once.
-A second refusal or any other error stops Coda for this filter.
+The filter does the same and is a little larger and slower. If the first pass of
+`all` is too much, none of them has run. Then the boot runs `write share` once, which
+merges repeated computations, and asks for `all` again. Only if this is not enough does
+it go on without the first pass. Any other refusal still stops Coda for this filter.
 [tool_sizes.lyr](../../.x/tool_sizes.lyr) still limits the size.
 
 If a tool does something wrong, find out first whether Coda is the reason. This

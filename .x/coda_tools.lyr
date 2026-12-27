@@ -82,35 +82,36 @@ let module_of : u32 -> bytes -> u32 -> step :=
 // it is left out then.
 let improved : u32 -> bytes -> u32 -> step :=
   | coda name request -> match coda_step coda "optimize" request with
-      | given answer -> next_passes coda name answer
+      | given answer -> match true with
+        | _ when is (slice answer 0 1) "{"      -> given answer
+        | _ when is (slice request 0 4) "all\n" -> share_first coda name request answer
+        | _                                     -> improved coda name answer
       | refused (program, why) -> match is why "unsupported size" with
         | false -> refused (program, why)
-        | true  -> match true with
-          | _ when is (slice request 0 5) "some " -> without_first coda name request
-          | _ when is (slice request 0 4) "all\n" -> share_first coda name request
-          | _                                     -> refused (program, why)
+        | true  -> match is (slice request 0 5) "some " with
+          | false -> refused (program, why)
+          | true  -> without_first coda name request
 
-let next_passes : u32 -> bytes -> u32 -> step :=
-  | coda name answer -> match is (slice answer 0 1) "{" with
-    | true  -> given answer
+// If the answer to `all` still has its first pass, this one alone was too much and none
+// has run. Merge repeated computations once, then ask for all of them again. The second
+// answer goes on as any other, also without the first pass.
+let share_first : u32 -> bytes -> u32 -> u32 -> step :=
+  | coda name request answer -> match is (slice answer 0 12) "some ranges " with
     | false -> improved coda name answer
+    | true  -> (
+      let module := slice request 4 (length request);
+      match coda_step coda "optimize" (append (literal "write share\n") module) with
+        | refused _     -> improved coda name answer
+        | given smaller -> append (literal "all\n") smaller |> all_once coda name
+    )
 
-// If the first pass of all exceeds the budget there is no list to shorten.
-// Share repeated computations once, then retry the complete order. Pass a
-// second refusal back to the caller even if it is another size refusal.
-let share_first : u32 -> bytes -> u32 -> step :=
-  | coda name request -> (
-    let module := slice request 4 (length request);
-    let share  := append (literal "write share\n") module;
-    match coda_step coda "optimize" share with
-      | refused why   -> refused why
-      | given smaller -> (
-        let again := append (literal "all\n") smaller;
-        match coda_step coda "optimize" again with
-          | refused why  -> refused why
-          | given answer -> next_passes coda name answer
-      )
-  )
+// Ask for all passes, and for the rest of them, but not to share once more.
+let all_once : u32 -> bytes -> u32 -> step :=
+  | coda name request -> match coda_step coda "optimize" request with
+      | refused why  -> refused why
+      | given answer -> match is (slice answer 0 1) "{" with
+        | true  -> given answer
+        | false -> improved coda name answer
 
 // Go on without the first pass of a request, or give its module if no other is left.
 // The line of a request has at most 400 bytes. The module is too long for the arena.

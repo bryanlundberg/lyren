@@ -154,7 +154,8 @@ so. `check_left_out` tries this with a module of the
 [writer of limits](../../../tests/compiler/coda/graph/limits.lyr). Before a list
 exists, `check_first_pass` compares `r73` with `R6000`, which has the same reachable
 code and 6,000 repeated literals. Only the latter needs an initial `share`.
-The calls in `r74` still exceed the budget after sharing and must stop.
+The calls in `r74` still exceed the budget after sharing, so the first pass stays
+out and the others go on.
 `check_floats` runs the reference rows of
 [floats](../../../coda/graph/floats.md) as programs of this machine, since no filter has
 floats. `check_references` does the same for [references](../../../coda/graph/references.md)
