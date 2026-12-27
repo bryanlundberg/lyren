@@ -278,3 +278,93 @@ let main : () -> (u32, i64, u32, u32) / alloc, state, fail oom :=
     let d := push_two (u64 10, u64 20) (u64 30, u64 40);
     (a, b, c, d)
   )
+
+=== req_tail_owners
+// The arguments of a tail call go where the inputs are. The owners that are left there
+// are dropped before that. Else the call would lose its new boxes and read what the heap
+// writes into free blocks.
+let peek : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let sum : ref (array (box u32) 2) -> u32 :=
+  | xs -> peek xs[0] * 10 + peek xs[1]
+
+let last : array (box u32) 2 -> u32 -> u32 :=
+  | xs n -> sum xs + n
+
+let turn : array (box u32) 2 -> u32 -> u32 / alloc, fail oom :=
+  | xs n -> (
+    let m := n + sum xs;
+    last [box 3, box 4] m
+  )
+
+let swap :
+  array (box u32) 2 -> array (box u32) 2 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | xs ys n -> match n with
+    | 0 -> sum xs * 1000 + sum ys
+    | _ -> swap ys [box n, box (n + 100)] (n - 1)
+
+let main : () -> (u32, u32, u32) / alloc, fail oom, diverge :=
+  | () -> (
+    turn [box 1, box 2] 1000,
+    turn [box 5, box 6] 2000,
+    swap [box 1, box 2] [box 3, box 4] 9
+  )
+
+=== req_generic_owners
+// An instance drops the owners of its own types: parts of a pair, inputs that take
+// turns, and arrays of boxes that a tail call replaces.
+let fst : (a, b) -> a :=
+  | (x, _) -> x
+
+let snd : (a, b) -> b :=
+  | (_, y) -> y
+
+let count : a -> a -> u32 -> u32 / diverge :=
+  | x y n -> match n with
+    | 0 -> 77
+    | _ -> count y x (n - 1)
+
+let lose : a -> (u32 -> a / e) -> u32 -> u32 / diverge, e :=
+  | x f n -> match n with
+    | 0 -> 88
+    | _ -> lose (f n) f (n - 1)
+
+let mk : u32 -> array (box u32) 2 / alloc, fail oom :=
+  | n -> [box n, box (n + 1)]
+
+let mb : u32 -> box u32 / alloc, fail oom :=
+  | n -> box n
+
+let main : () -> (u32, u32, u32, u32, u32, u32) / alloc, fail oom, diverge :=
+  | () -> (
+    let box a := fst (box (u32 1), box (u64 2));
+    let box b := snd (box (box (u32 3)), box (u32 4));
+    let c := count (box (u32 1)) (box 2) 5;
+    let d := count [box (u32 1), box 3] [box 2, box 4] 5;
+    let e := lose (box (u32 1)) mb 6;
+    let f := lose [box (u32 1), box 3] mk 7;
+    (a, b, c, d, e, f)
+  )
+
+=== req_closure_owners
+// Functions without a name take a box, leave one behind unread and make one.
+let app : (box u32 -> u32) -> u32 -> u32 / alloc, fail oom :=
+  | f n -> f (box n) + f (box (n + 1))
+
+let made : (u32 -> box u32 / e) -> u32 -> u32 / e :=
+  | f n -> (
+    let box a := f n;
+    let box b := f (n + 1);
+    a * 100 + b
+  )
+
+let main : () -> (u32, u32, u32) / alloc, fail oom :=
+  | () -> (
+    let k := 7;
+    let a := app (
+      | b -> match b with
+        | box n -> n * k
+    ) 5;
+    (a, app (| b -> k) 6, made (| n -> box (n * k)) 3)
+  )

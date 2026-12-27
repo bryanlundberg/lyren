@@ -3,12 +3,17 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Prepare owned in-memory inputs for a call to `callee_ty` with `arg_n`
-// arguments `(args_s, args_c)`. Returns the updated argument vlist.
+// arguments `(args_s, args_c)`. Returns the updated argument vlist. A tail call also
+// drops the owners that are left here.
 let fr_prepare_call_args :=
   | (e f : bytes) (callee_ty arg_n args_s args_c : u32) (is_tail : bool)
     (at : u32) : (u32, u32) -> (
     let (raw_b, _, sc) := fr_arrows_in_stats e callee_ty arg_n 0 1 0 at;
     match sc with
+      | 0 when is_tail -> (
+        let _ := dr_emit_drops_keep e f 0 at;
+        (args_s, args_c)
+      )
       | 0 -> (args_s, args_c)
       | _ -> (
         let k_bytes := round_up raw_b 8;
@@ -26,19 +31,22 @@ let fr_prepare_call_args :=
       )
   )
 
+// The new arguments go where the own inputs are. An owner among these is dropped before
+// that, and after the arguments were read, which may be in a box that it drops. So the
+// arguments wait below the frame. No drop function has a frame, so they are safe there.
 let fr_prepare_tail_args :=
   | (e f : bytes) (callee_ty arg_n args_s args_c k_bytes sc at : u32)
     : (u32, u32) -> (
     let _   := store_word f fr_tused_off 1;
     let top := load_word f fr_tvid_off;
     let dst := emit_binary e f op_sub top (emit_const32 e f k_bytes at) at;
-    match sc = 1 with
-      | true  -> (
+    match sc with
+      | 1 when opposite (dr_has_live f) -> (
         let (nvs, _) := fr_mat_call_arrows e f callee_ty arg_n args_s args_c
           0 dst 0 true at;
         (nvs, args_c)
       )
-      | false -> (
+      | _ -> (
         let prev_s := load_word f fr_stage_off;
         let _      := store_word f fr_stage_off (larger prev_s k_bytes);
         let floor  := fr_emit_floor e f at;
@@ -46,6 +54,7 @@ let fr_prepare_tail_args :=
           (emit_const32 e f k_bytes at) at;
         let (_, _) := fr_mat_call_arrows e f callee_ty arg_n args_s args_c
           0 stg 0 false at;
+        let _ := dr_emit_drops_keep e f 0 at;
         let _ := coda_copy_bytes e f dst stg k_bytes true at;
         let (nvs, _) := fr_rewrite_call_addrs e f callee_ty arg_n args_s args_c
           0 dst 0 at;
