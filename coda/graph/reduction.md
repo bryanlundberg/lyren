@@ -66,6 +66,10 @@ that cannot trap, one `load8` and checks. Each check and each switch is one of t
 - A test: the byte is not equal to a number, or not less than a literal up to 128. There
   can be eight of them, also as the cases of one switch.
 
+As long as the loop goes on, each switch has to lead straight to the next block. If a loop
+writes one thing for some bytes and another one for the rest, two ways meet again in a
+later block, and the pass leaves the loop as it is.
+
 So a turn has no effect that anybody can see, and block 1 with a later i goes on as if the
 turns before had run. [eight.lyr](eight.lyr) writes four blocks behind those of the
 function, and the way into the loop leads to the first one:
