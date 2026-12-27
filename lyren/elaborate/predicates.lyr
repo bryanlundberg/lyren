@@ -76,3 +76,32 @@ let binds_refined :=
     | true  -> match stated_type b e node with
       | 0 -> false
       | _ -> type_kind e (stated_type b e node) = type_refined
+
+// An update of an atomic cell of a refinement, with its row at the head. Other threads
+// may have written the cell since anyone read it, so of the number there only the
+// predicate is known. The sum has to have it again, for each such number. The lesser and
+// the greater of two numbers are one of them, so the operand has to have it.
+let keep_refined :=
+  | (b e p : bytes) (node head : u32) : u32 -> (
+    let cell    := next_sibling b head;
+    let operand := next_sibling b cell;
+    let ty      := load_word b (unsettled_base + refined_row e head * 12 - 4);
+    let form    := carrier_of e ty |> integer_form e;
+    let _       := read_value b e p cell;
+    let given   := read_value b e p operand;
+    let _       := steps.open_block p;
+    let old     := steps.add_free p form;
+    let _       := state_predicate b e p ty old |> steps.hold p;
+    let made    := match atomic_update b (next_sibling b (first_child b head)) with
+      | 43  -> steps.compute p steps.sum        old given form
+      | 45  -> steps.compute p steps.difference old given form
+      | 38  -> steps.compute p steps.masked     old given form
+      | 124 -> steps.compute p steps.joined     old given form
+      | 94  -> steps.compute p steps.crossed    old given form
+      | 60  -> given
+      | 62  -> given
+      | _   -> steps.add_unread p;
+    let _ := steps.ask p steps.valid (state_predicate b e p ty made) 0 head;
+    let _ := steps.close_block p;
+    some_value b e p node
+  )

@@ -71,9 +71,18 @@ let evaluate_atomic :=
           | true  -> 0
           | false -> update_atomic v operator cell operand at
       )
-      | compares_atomic -> lacking v lacking_call at
+      | compares_atomic -> (
+        let (cell, expected) := atomic_operand b v argument at;
+        let third   := next_sibling b (next_sibling b argument);
+        let desired := match run_halted v with
+          | true  -> 0
+          | false -> evaluate b v third take_consume;
+        match run_halted v with
+          | true  -> 0
+          | false -> compare_cell v cell expected desired at
+      )
       | fences_memory   -> shared_value shared_unit
-      | no_atomic       -> lacking v lacking_call at
+      | no_atomic -> lacking v lacking_call at
   )
 
 // The cell that the first operand lends and the value of the second one.
@@ -117,6 +126,29 @@ let store_atomic :=
         shared_value shared_unit
       )
       | _ -> lacking v lacking_expression at
+  )
+
+// Write the desired number if the cell holds the expected one, and give the old number
+// under ok or error. The weak form may fail for equal numbers and never does so here.
+let compare_cell :=
+  | (v : bytes) (cell expected desired at : u32) : u32 -> (
+    let old   := value_first v cell;
+    let width := match value_second v old with
+      | 0 -> value_second v expected
+      | _ -> value_second v old;
+    let _ := settled_operand v old width at;
+    let _ := match run_halted v with
+      | true  -> 0
+      | false -> settled_operand v expected width at;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when same_number v old expected -> (
+        let _ := store_atomic v cell desired at;
+        match run_halted v with
+          | true  -> 0
+          | false -> made_result v word_ok old at
+      )
+      | _                                 -> made_result v word_err old at
   )
 
 // Replace the number of a cell and give the one before it. A swap only stores.

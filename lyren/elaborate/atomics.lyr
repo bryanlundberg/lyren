@@ -20,7 +20,8 @@ let atomic_type_of :=
     match true with
       | _ when elaborate_failed e          -> 0
       | _ when 0 < next_sibling b argument -> unsupported e missing_type_form at
-      | _ when atomic_width e held         -> new_type e type_atomic held 0 0 at
+      | _ when atomic_width e (carrier_of e held) ->
+        new_type e type_atomic held 0 0 at
       | _ -> unsupported e missing_type_form (node_start b argument)
   )
 
@@ -46,20 +47,76 @@ let synth_atomic :=
 // and no result of an operation is a function.
 let operate_atomic :=
   | (b e : bytes) (head : u32) (call : atomic_call) (argument : u32) : u32 -> (
-    let at    := node_start b head;
     let order := sibling_after b argument (atomic_operands call);
     match order with
-      | 0 -> unsupported e missing_expression at
+      | 0 -> unsupported e missing_expression (node_start b head)
       | _ -> (
-        let callee := atomic_callee e call at;
-        let (result, lent) := apply_arguments b e head callee argument order 0 1;
-        let ended := end_loans e lent result;
-        let cell  := type_first e (type_first e callee);
-        let _     := ask_cell e (type_first e cell);
-        let _     := check_order b e call order;
-        apply_all b e head ended (next_sibling b order)
+        let result := atomic_operation b e head call argument order;
+        let _      := check_order b e call order;
+        apply_all b e head result (next_sibling b order)
       )
   )
+
+// Check the operands in front of the first order and give the type of the result.
+let atomic_operation :=
+  | (b e : bytes) (head : u32) (call : atomic_call) (argument order : u32) : u32 -> (
+    let callee := atomic_callee e call (node_start b head);
+    let second := next_sibling b argument;
+    let (rest, taken) := apply_arguments b e head callee argument second 0 1;
+    let held := match elaborate_failed e with
+      | true  -> 0
+      | false -> type_first e (type_first e (type_first e callee)) |> resolve e;
+    let left := operands_of_refined e call held rest (node_start b head);
+    let (result, lent) := apply_arguments b e head left second order taken 2;
+    let ended := end_loans e lent result;
+    let _     := match held with
+      | 0 -> 0
+      | _ -> ask_cell e held;
+    let _ := match left = rest with
+      | true  -> 0
+      | false -> ask_joined b e head call held;
+    ended
+  )
+
+// The cell of an operation is known, and rest is the type of what is left of it. What
+// the predicate of a refinement says holds in its cell for every thread. So a store, a
+// swap and a comparison write a refined value alone. Any other update joins a number of
+// the carrier with whatever refined number is there, and a comparison may expect any
+// number of the carrier.
+let operands_of_refined :=
+  | (e : bytes) (call : atomic_call) (held rest at : u32) : u32 -> match true with
+    | _ when held = 0 -> rest
+    | _ when opposite (is_refined e held) -> rest
+    | _ when 0 < joins_old call ->
+      new_type e type_arrow (carrier_of e held) held effect_sync at
+    | _ when atomic_operands call = 3 ->
+      new_type e type_arrow (carrier_of e held) (type_second e (resolve e rest)) 0 at
+    | _                               -> rest
+
+// The prover has to show the predicate for each number that an update may leave, see
+// keep_refined. The row is at the head, which is no value.
+let ask_joined :=
+  | (b e : bytes) (head : u32) (call : atomic_call) (held : u32)
+    : u32 -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when joins_old call = 0 -> 0
+    | _ -> (
+      let _ := store_word e elaborate_unproved 1;
+      defer b e (proves_refinement head) held
+    )
+
+// The operator of an update that joins the old number with its operand, or zero.
+let joins_old :=
+  | (call : atomic_call) : u32 -> match call with
+    | makes_atomic  -> 0
+    | loads_atomic  -> 0
+    | stores_atomic -> 0
+    | updates_atomic operator -> match operator with
+      | 61 -> 0
+      | _  -> operator
+    | compares_atomic -> 0
+    | fences_memory   -> 0
+    | no_atomic       -> 0
 
 // atomic.fence takes an order alone, touches no cell and gives unit.
 let fence_atomic :=
@@ -72,10 +129,9 @@ let fence_atomic :=
     )
 
 // compare_exchange and its weak form take the cell, the expected and the desired
-// number and the orders of success and of failure. Chapter 22 gives the old number
-// tagged success or failure and names neither the type nor its constructors, so a
-// call that its rules admit is unsupported. A pair of orders that they refuse is
-// an error whatever the result is.
+// number and the orders of success and of failure. The result t t has the old number
+// under ok if the desired one is in the cell now, and under error if nothing was
+// written.
 let compare_atomic :=
   | (b e : bytes) (head argument : u32) : u32 -> (
     let at      := node_start b head;
@@ -87,12 +143,10 @@ let compare_atomic :=
     match whole with
       | false -> unsupported e missing_expression at
       | true  -> (
-        let callee := atomic_callee e compares_atomic at;
-        let (_, lent) := apply_arguments b e head callee argument success 0 1;
-        let _ := end_loans e lent 0;
-        let _ := check_order b e compares_atomic success;
-        let _ := check_failure_order b e success failure;
-        unsupported e missing_expression at
+        let result := atomic_operation b e head compares_atomic argument success;
+        let _      := check_order b e compares_atomic success;
+        let _      := check_failure_order b e success failure;
+        result
       )
   )
 
@@ -138,9 +192,7 @@ let ask_cell :=
 // store     : ref (atomic t) -> t -> () / sync
 // swap      : ref (atomic t) -> t -> t / sync
 // fetch_add : ref (atomic t) -> t -> t / sync, and so its siblings
-//
-// What a comparison gives has no type here, see compare_atomic, so the last arrow
-// of its three only checks the operands.
+// compare_exchange : ref (atomic t) -> t -> t -> result t t / sync
 let atomic_callee :=
   | (e : bytes) (call : atomic_call) (at : u32) : u32 -> (
     let held := fresh_meta e at;
@@ -154,9 +206,12 @@ let atomic_callee :=
           | loads_atomic     -> held
           | stores_atomic    -> prim type_unit
           | updates_atomic _ -> held
-          | compares_atomic  -> new_type e type_arrow held held effect_sync at
+          | compares_atomic  -> (
+            let result := new_type e type_result held held 0 at;
+            new_type e type_arrow held result effect_sync at
+          )
           | fences_memory    -> held
-          | no_atomic        -> held;
+          | no_atomic -> held;
         let stored := new_type e type_arrow held given effect_sync at;
         new_type e type_arrow lent stored 0 at
       )

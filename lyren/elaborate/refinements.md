@@ -75,6 +75,9 @@ name of its carrier, so a value costs what one of the carrier does, and the divi
 anything itself. It refuses a unit with a refinement as an `unsupported declaration`
 unless the settling filter says that the checker accepted it.
 
+An `atomic positive` keeps its predicate [for every
+thread](atomics.md#conditions-that-hold-for-every-thread).
+
 ## Open in the specification
 
 No chapter decides these, so the checker reports them as unsupported.
@@ -103,7 +106,6 @@ relation, itself a refinement, as its carrier.
   unless its result is expected to be a refinement.
 - `twice step 3` where a `u32` is expected and `step` takes a `small`: the type that is
   expected makes the parameter a `u32`. Write `twice {a := small} step 3`.
-- `atomic positive`, whose sums would write unproved numbers.
 - Proofs that the prover does not find, such as `mod (x + 2) 2 = 0` from
   `mod x 2 = 0`.
 

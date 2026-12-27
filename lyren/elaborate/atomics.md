@@ -49,7 +49,7 @@ order means between threads.
 | `atomic.swap` | `ref (atomic t) -> t -> t` | all five |
 | `atomic.fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor`, `fetch_min`, `fetch_max` | `ref (atomic t) -> t -> t` | all five |
 | `atomic.fence` | `()` is what it gives | `acquire`, `release`, `acq_rel`, `seq_cst` |
-| `atomic.compare_exchange`, `compare_exchange_weak` | `ref (atomic t) -> t -> t -> ?` | see below |
+| `atomic.compare_exchange`, `compare_exchange_weak` | `ref (atomic t) -> t -> t -> result t t` | see below |
 
 - A shared loan is enough, and an exclusive one is reborrowed. The loan lasts
   until the operands have run, as in any call.
@@ -66,9 +66,8 @@ order means between threads.
   `relaxed` after any order, `acquire` after `acquire`, `acq_rel` and `seq_cst`,
   and `seq_cst` after `seq_cst` alone. Any other pair is a type error at the order
   of failure.
-- The chapter gives the old number of a comparison "tagged success or failure" and
-  names neither the type nor its constructors. So a call with legal operands and
-  orders is still `unsupported expression`.
+- A comparison gives the number that the cell held before, as `ok n` if it wrote the
+  desired one and as `err n` if it wrote nothing.
 - The chapter has no dispatch on an order at run time. An order under another
   name, one that a match gives and an operation without its order are
   `unsupported expression`.
@@ -76,3 +75,33 @@ order means between threads.
   program may use them. A local or a declaration that takes the name of an order
   hides it.
 - The [generator](../generate/) lowers none of this and says `unsupported`.
+
+## Conditions that hold for every thread
+
+`t` may be a [refinement](refinements.md) of such an integer. Then each number that any
+thread reads there meets its condition, whatever the orders are, as nobody can write
+another one:
+
+```lyren
+let seats := refine u32 (| n -> n < 9)
+
+let take : ref (atomic seats) -> bool / (sync, diverge) :=
+  | c -> match atomic.load c relaxed with
+    | n when n < 8 -> (
+      match atomic.compare_exchange_weak c n (n + 1) acq_rel relaxed with
+        | ok _  -> true
+        | err _ -> take c
+    )
+    | _ -> false
+```
+
+- `atomic.new`, a store, a swap and the desired number of a comparison take a `seats`, so
+  the prover has to show the condition there. The expected number may be any `u32`.
+- `fetch_add` and the other updates take a `u32`. The prover has to show that the sum
+  meets the condition for each old number that does. `fetch_and c 7` and `fetch_max c 8`
+  do so here. `fetch_add c 1` does not, also behind the guard `n < 8` on an earlier load,
+  since another thread can write in between. The message says so.
+- What an operation gives is a `seats`, so `xs[n]` needs no check for nine elements.
+- A `ref (atomic seats)` is no `ref (atomic u32)`, whose holder could store 99.
+- The condition speaks of one cell. Nothing relates two cells or a cell and the data that
+  it guards, and nothing says that a loop ends.

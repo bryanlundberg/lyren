@@ -26,4 +26,4 @@ holds the programs that the chapters decide, and
 | [refined_truth](cases/refined_truth.lyr) | refined_guard | Only integers are refined yet. Unsupported. |
 | [refined_function_test](cases/refined_function_test.lyr) | refined_guard | The predicate cannot call a function yet. Unsupported. |
 | [refined_clauses](cases/refined_clauses.lyr) | refined_guard | A predicate has one clause here. Unsupported. |
-| [refined_atomic](cases/refined_atomic.lyr) | refined_guard | An atomic sum would write a number that nothing proved. Unsupported. |
+| [refined_atomic](cases/refined_atomic.lyr) | refined_guard | Another thread can write nine before the sum, so it could leave ten. Unsupported. |

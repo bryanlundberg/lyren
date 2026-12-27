@@ -1,7 +1,7 @@
 # Judgments on atomic cells
 
 What the [rules for atomic cells](../../../lyren/elaborate/atomics.md) leave
-unsupported, with the columns of the
+unsupported and what stands next to it, with the columns of the
 [adjacent cases](README.md#adjacent-cases).
 
 | Case | Next to | Shows |
@@ -18,5 +18,5 @@ unsupported, with the columns of the
 | [atomic_plain](cases/atomic_plain.lyr) | atomic_member | `a + 1` reads the cell as an ordinary place. |
 | [atomic_top](cases/atomic_top.lyr) | atomic_plain | Every thread shares a top-level value. No chapter says that an atomic cell may be one. |
 | [atomic_shared](cases/atomic_shared.lyr) | atomic_top | A cell of a `u8` and one of a `u16` take the number that one function gives. Without a signature the function has one type here, so this is unsupported and no type error. |
-| [atomic_compared](cases/atomic_compared.lyr) | atomic_shared | These orders are legal. Chapter 22 gives the old number tagged success or failure and names no type for that. |
-| [atomic_compared_weak](cases/atomic_compared_weak.lyr) | atomic_compared | So does the weak form. |
+| [atomic_compared](cases/atomic_compared.lyr) | atomic_shared | The cell holds no 0, so the comparison gives its 7 under `err`. |
+| [atomic_compared_weak](cases/atomic_compared_weak.lyr) | atomic_compared | The weak form gives the same type, here 7 under `ok`. |

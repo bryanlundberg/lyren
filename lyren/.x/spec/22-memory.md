@@ -76,9 +76,17 @@ corresponding atomic communication specified by N4861 to publish data.
 Comparison uses storage identity of the supported scalar, independent of
 overloaded equality. compare_exchange and compare_exchange_weak take the
 cell, expected, desired, success order and failure order. Return the old
-value tagged success or failure. Success is one RMW. Failure reads only.
+value as a `result t t`, under ok on success and under err on failure. Success is one RMW. Failure reads only.
 Only weak may fail on equality. No ABA protection is implied. Use this
 portable subset even if a backend accepts stronger failure orders.
+
+A cell may hold a [refinement](09-types.md#propositions-and-equality) of such an
+integer. Its predicate then holds for every value that any thread reads there, in
+each order: the first value and every written one need evidence. A store, a swap and
+the desired value of a comparison enter the refinement as any value does. The
+expected value need not. Any other update needs evidence that it keeps the predicate
+for every old value that has it. A guard on an earlier load is none, since another
+thread may write in between. A loan of such a cell is no loan of a cell of the integer.
 
 | Success | Valid failure |
 | --- | --- |
