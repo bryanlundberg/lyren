@@ -403,9 +403,9 @@ of the reason behind the line of `C`, then each type after a TAB:
 rejected type@39 expects	u32	string
 ```
 
-For a call that exceeds a written row, `unlisted` gives one missing effect
-and the name at the call, as in `unlisted	diverge	between`. The place is
-still the signature. [The call](writes.lyr) records the effect after
+For a call that exceeds a written row, `unlisted` gives one missing effect, the name
+at the call and the [whole row](whole_rows.lyr) of the body, as in
+`unlisted	diverge	between	 / log, diverge`. The place is still the signature. [The call](writes.lyr) records the effect after
 substitution. [Nested computations](effects.lyr) save and restore that call
 with their row. A handler can therefore answer a request without its argument
 being blamed for an effect that escapes elsewhere. The checker falls back to
