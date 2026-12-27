@@ -287,10 +287,10 @@ Both assume the digest on a valid row is the hash of the input for its
 label. The [provider replay](tests/cache_batch.md#check-the-local-hash-provider)
 also exercises status, framing and ordering faults in a real process.
 
-`frames_safe` applies this result to body verification. In request order
-the group either emits nothing or retains exactly the frames selected
-by independent checks. The comparison must witness equal digests on a
-match. The model abstracts away the order of writes to the pipe.
+`frames_safe` permits only a miss or the independently checked frames
+in request order. Every match requires evidence of equal digests.
+`frames_ready` rules out a group miss for the expected labels under
+reflexive comparison. These proofs omit the order of writes to the pipe.
 
 This model does not verify the [body analysis](../compiler/body_key.lyr),
 driver, IPC, HTTP parser, hash provider, producer authentication or atomic storage.
