@@ -25,6 +25,7 @@ the module header that gives its import path.
 | [num/arithmetic.lyr](num/arithmetic.lyr) | `env.std.num.arithmetic`, see [steps that fail](#steps-that-fail) |
 | [text.lyr](text.lyr) and [five below it](text/) | `env.std.text`, and in it `ascii`, `place`, `utf8` and `utf16`, see [texts](text.md), and `builder`, see [texts that grow](builder.md) |
 | [parse.lyr](parse.lyr) | `env.std.parse`, see [numbers from texts](parse.md) |
+| [flags.lyr](flags.lyr) | `env.std.flags`, see [options of a command line](flags.md) |
 | [fmt.lyr](fmt.lyr) | `env.std.fmt`, see [numbers as texts](fmt.md) |
 | [fs.lyr](fs.lyr) | `env.std.fs`, see [files and directories](fs.md) |
 | [fs/path.lyr](fs/path.lyr) | `env.std.fs.path`, see [paths of files](path.md) |

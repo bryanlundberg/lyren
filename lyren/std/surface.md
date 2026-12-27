@@ -185,7 +185,7 @@ A function on a type of numbers belongs into the module of that type, as
 | `process.command` | `spawn.h`, `sys/wait.h`, `fork` and `exec` of `unistd.h`, `system` of `stdlib.h`, `popen` of `stdio.h`, Go `os/exec` | Next dialect: [run, pipes, time limits](next/process.md). Tool: [pipe, start, wait](../build/native_darwin.md#process-boundary) | `services`, `destructors`, `tasks` | process | medium |
 | `process.signal` | `signal.h`, Go `os/signal` | None | `services`, `tasks` | process | medium |
 | `process.usage` | `sys/resource.h`, `sys/times.h` | None | `services` | process | small |
-| `flags` | `getopt` of `unistd.h`, `getsubopt` of `stdlib.h`, Go `flag` | Library: [switches and settings](flags/README.md). Tool: [options of the command line](../build/) | `parameters`, `views`, `parse` module | none | small |
+| `flags` | `getopt` of `unistd.h`, `getsubopt` of `stdlib.h`, Go `flag` | Library: [switches and settings](flags/README.md). Next dialect: [options of a command line](next/flags.md). Tool: [options of the command line](../build/) | `parameters`, `views`, `parse` module | none | small |
 | `os` | `sys/utsname.h`, `sysconf` of `unistd.h`, `sys/types.h`, Go `runtime`, `syscall` | Tool: [Linux and macOS calls](../build/native/tools/README.md) | `services`, `foreign` for raw system calls | host | medium |
 | `os.user` | `pwd.h`, `grp.h`, user ids of `unistd.h`, Go `os/user` | None | `services` | host | small |
 | `ffi` | `devctl.h`, Go `runtime/cgo` | Tool: [C boundary](../../tests/compiler/abi/README.md) | `foreign`, `pointers` | unsafe | large |

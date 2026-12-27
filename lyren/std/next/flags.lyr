@@ -1,0 +1,138 @@
+// env.std.flags: the options of a command line. A program lists the options that it
+// knows and gets back what the arguments say. One dash means the same as two.
+//
+// A switch stands alone, as --dry-run. A setting has a value, as --seed 4 or --seed=4.
+// A program lists both without the dashes. After -- every argument is an operand, and
+// so is - alone. Letters do not combine: -ab is one option with the name ab.
+let env.std.list
+let env.std.list.(cons, list, nil)
+let env.std.text
+
+// An option that a program knows. option is the name of another type, so this is flag.
+let {pub} flag := (
+  | switch  str
+  | setting str
+)
+
+// An option with its name and its value, which is empty for a switch, or an argument
+// that is no option.
+let {pub} item := (
+  | given   (str, str)
+  | operand str
+)
+
+// What is wrong with the first option that parse refuses: it is not in the list, it
+// is a setting at the end of the arguments, or it is a switch with a value.
+let {pub} flaw := (
+  | unknown
+  | no_value
+  | extra_value
+)
+
+// The name is a text of its own, so a problem outlives the arguments.
+let {pub} problem := (
+  name : string,
+  what : flaw,
+)
+
+// Every option with its value and every operand, in their order.
+let {pub} parse :
+  ref (list flag) -> list str -> list item / alloc, fail oom, fail problem :=
+  | options arguments -> list.reverse (stepped options arguments nil)
+
+// done holds the items so far, the last one first.
+let stepped :
+  ref (list flag) -> list str -> list item ->
+    list item / alloc, fail oom, fail problem :=
+  | _ nil done -> done
+  | options (cons (first, rest)) done -> match shape_of first with
+    | word        -> stepped options rest (cons (operand first, done))
+    | only_dashes -> list.fold kept done rest
+    | plain name -> (
+      match use_of name options with
+        | not_listed   -> fail (problem (name := "${name}", what := unknown))
+        | stands_alone -> stepped options rest (cons (given (name, ""), done))
+        | needs_value  -> (
+          match rest with
+            | nil -> fail (problem (name := "${name}", what := no_value))
+            | cons (value, after) ->
+              stepped options after (cons (given (name, value), done))
+        )
+    )
+    | assigned (name, value) -> (
+      match use_of name options with
+        | not_listed   -> fail (problem (name := "${name}", what := unknown))
+        | stands_alone -> fail (problem (name := "${name}", what := extra_value))
+        | needs_value  -> stepped options rest (cons (given (name, value), done))
+    )
+
+let kept : list item -> str -> list item / alloc, fail oom :=
+  | done argument -> cons (operand argument, done)
+
+// How an argument is written.
+let shape := (
+  | word
+  | only_dashes
+  | plain    str
+  | assigned (str, str)
+)
+
+// A dash alone is a word, which often stands for the input.
+let shape_of : str -> shape :=
+  | argument when str.len argument < 2 -> word
+  | argument -> match (text.drop_start "--" argument, text.drop_start "-" argument) with
+    | (some body, _) when str.len body < 1 -> only_dashes
+    | (some body, _)    -> named body
+    | (none, some body) -> named body
+    | (none, none)      -> word
+
+let named : str -> shape :=
+  | body -> match text.cut "=" body with
+    | some (name, value) -> assigned (name, value)
+    | none               -> plain body
+
+let use := (
+  | not_listed
+  | stands_alone
+  | needs_value
+)
+
+let use_of : str -> ref (list flag) -> use :=
+  | _ nil -> not_listed
+  | name (cons (switch listed, later))  -> (
+    match decide_bool (listed = name) with
+      | true  -> stands_alone
+      | false -> use_of name later
+  )
+  | name (cons (setting listed, later)) -> (
+    match decide_bool (listed = name) with
+      | true  -> needs_value
+      | false -> use_of name later
+  )
+
+// The value of the last option with a name, so that a later argument wins over an
+// earlier one. A switch has the empty text.
+let {pub} value_of : str -> ref (list item) -> option str :=
+  | name all -> later_of name none all
+
+let later_of : str -> option str -> ref (list item) -> option str :=
+  | _ last nil -> last
+  | name last (cons (operand _, later)) -> later_of name last later
+  | name last (cons (given (other, value), later)) -> (
+    match decide_bool (other = name) with
+      | true  -> later_of name (some value) later
+      | false -> later_of name last later
+  )
+
+// The arguments that are no options, in their order.
+let {pub} operands : list item -> list str / alloc, fail oom :=
+  | all -> list.reverse (list.fold others nil all)
+
+let others : list str -> item -> list str / alloc, fail oom :=
+  | done (operand argument) -> cons (argument, done)
+  | done (given   _)        -> done
+
+let {pub} message : flaw -> str :=
+  | unknown     -> "is no option of this program"
+  | no_value    -> "needs a value"
+  | extra_value -> "takes no value"
