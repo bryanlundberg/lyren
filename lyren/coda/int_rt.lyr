@@ -1,0 +1,146 @@
+// Wire v1 runtime helpers that print integers and truth values with `write`.
+//
+// Emits only the helpers of a module's bitmask (bits 0..4 of `out_rt_off`):
+//   1     rt_bool(b: i32) -> ()
+//   2     rt_u32(n: i32) -> ()
+//   4     rt_i32(n: i32) -> ()
+//   8     rt_u64(n: i64) -> ()
+//   16    rt_i64(n: i64) -> ()
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+let coda_emit_int_helpers :=
+  | (b e o f : bytes) (mask : u32) : u32 -> (
+    let _ := match coda_has_bit mask 1 with
+      | true  -> coda_emit_rt_bool b e o f
+      | false -> 0;
+    let _ := match coda_has_bit mask 2 with
+      | true  -> coda_emit_rt_dec b e o f "rt_u32" coda_i32
+      | false -> 0;
+    let _ := match coda_has_bit mask 4 with
+      | true  -> coda_emit_rt_signed b e o f "rt_i32" coda_i32 2
+      | false -> 0;
+    let _ := match coda_has_bit mask 8 with
+      | true  -> coda_emit_rt_dec b e o f "rt_u64" coda_i64
+      | false -> 0;
+    match coda_has_bit mask 16 with
+      | true  -> coda_emit_rt_signed b e o f "rt_i64" coda_i64 4
+      | false -> 0
+  )
+
+let coda_emit_rt_bool :=
+  | (b e o f : bytes) : u32 -> (
+    let bv    := ir_begin_rt e f 1 coda_i32 0 0;
+    let f_blk := ir_new_block e f 0 0 0;
+    let t_blk := ir_new_block e f 0 0 0;
+    let _     := ir_switch_zero e f bv f_blk t_blk 0 0;
+    let _     := ir_enter_block f f_blk;
+    let _     := ir_write_word e f "false" 0;
+    let _     := ir_end_return f 0 0;
+    let _     := ir_enter_block f t_blk;
+    let _     := ir_write_word e f "true" 0;
+    let _     := ir_end_return f 0 0;
+    ir_print_rt_func b e o f "rt_bool"
+  )
+
+let ir_write_word :=
+  | (e f text : bytes) (i : u32) : u32 -> match size text - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := emit_write e f (emit_const32 e f (get (text, i)) 0) 0;
+      ir_write_word e f text (i + 1)
+    )
+
+// End the current block with a switch to `zero` for 0 and to `other` with the values of
+// a list for any other number.
+let ir_switch_zero :=
+  | (e f : bytes) (value zero other vstart vcount : u32) : u32 -> (
+    let cs := ir_case_start f;
+    let _  := ir_push_case e f 0 zero 0 0 0;
+    ir_end_switch f value cs 1 other vstart vcount
+  )
+
+// Raise a power of ten while the number divided by ten is not below it. Then write one
+// digit for each power.
+let coda_emit_rt_dec :=
+  | (b e o f name : bytes) (type : u32) : u32 -> (
+    let n    := ir_begin_rt e f 1 type 0 0;
+    let ten  := ir_int_const e f type 10;
+    let most := emit_binary e f op_div_u n ten 0;
+    let one  := ir_int_const e f type 1;
+    let zero := match type = coda_i64 with
+      | true  -> ir_int_const e f type 0
+      | false -> 0;
+    let raise := ir_new_typed_block e f type 1;
+    let more  := ir_new_block e f 0 0 0;
+    let digit := ir_new_typed_block e f type 2;
+    let done  := ir_new_block e f 0 0 0;
+    let show  := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f raise (ir_vlist_push e f one 0) 1;
+    let _     := ir_enter_block     f raise;
+    let power := ir_blk_args_vstart f raise;
+    let small := emit_binary e f op_lt_u most power 0;
+    let first := ir_vlist_push e f n     0;
+    let _     := ir_vlist_push e f power 0;
+    let _     := ir_switch_zero e f small more digit first 2;
+    let _     := ir_enter_block f more;
+    let next  := emit_binary e f op_mul power ten 0;
+    let _     := ir_end_jump f raise (ir_vlist_push e f next 0) 1;
+    let _     := ir_enter_block     f digit;
+    let left  := ir_blk_args_vstart f digit;
+    let unit  := left + 1;
+    let _     := match type = coda_i64 with
+      | true  -> ir_switch_zero e f (emit_binary e f op_eq unit zero 0) show done 0 0
+      | false -> ir_switch_zero e f unit done show 0 0;
+    let _    := ir_enter_block f done;
+    let _    := ir_end_return f 0 0;
+    let _    := ir_enter_block f show;
+    let _    := ir_write_digit e f type (emit_binary e f op_div_u left unit 0);
+    let rest := emit_binary e f op_rem_u left unit 0;
+    let args := ir_vlist_push e f rest 0;
+    let _    := ir_vlist_push e f (emit_binary e f op_div_u unit ten 0) 0;
+    let _    := ir_end_jump f digit args 2;
+    ir_print_rt_func b e o f name
+  )
+
+let ir_int_const :=
+  | (e f : bytes) (type n : u32) : u32 -> match type = coda_i64 with
+    | true  -> emit_const64 e f n 0 0
+    | false -> emit_const32 e f n 0
+
+let ir_write_digit :=
+  | (e f : bytes) (type n : u32) : u32 -> (
+    let low := match type = coda_i64 with
+      | true  -> emit_unary e f op_wrap n 0
+      | false -> n;
+    emit_write e f (emit_binary e f op_add low (emit_const32 e f 48 0) 0) 0
+  )
+
+let ir_new_typed_block :=
+  | (e f : bytes) (type count : u32) : u32 -> (
+    let start := load_word f ir_atype_count_off;
+    let _     := ir_push_atype e f type 0;
+    let _     := match count with
+      | 1 -> 0
+      | _ -> ir_push_atype e f type 0;
+    ir_new_block e f start count 0
+  )
+
+// Write a sign in front of a negative number and leave the rest to the helper `rest_id`.
+let coda_emit_rt_signed :=
+  | (b e o f name : bytes) (type rest_id : u32) : u32 -> (
+    let n     := ir_begin_rt e f 1 type 0 0;
+    let zero  := ir_int_const e f type 0;
+    let under := emit_binary e f op_lt_s n zero 0;
+    let plain := ir_new_block e f 0 0 0;
+    let minus := ir_new_block e f 0 0 0;
+    let _     := ir_switch_zero e f under plain minus 0 0;
+    let _     := ir_enter_block f plain;
+    let _     := ir_end_tail f (rt_fn_base + rest_id) (ir_vlist_push e f n 0) 1;
+    let _     := ir_enter_block f minus;
+    let _     := emit_write e f (emit_const32 e f 45 0) 0;
+    let above := emit_binary e f op_sub zero n 0;
+    let _     := ir_end_tail f (rt_fn_base + rest_id) (ir_vlist_push e f above 0) 1;
+    ir_print_rt_func b e o f name
+  )
