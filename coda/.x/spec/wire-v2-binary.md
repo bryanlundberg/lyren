@@ -1,7 +1,7 @@
 # Wire v2 binary format (`.cw`)
 
 [Contents](README.md) · [Text notation](wire-v2-text.md) ·
-[Decisions](decisions.md#adr-084) · [Contracts](contracts.md)
+[Roadmap](roadmap.md) · [Decisions](decisions.md#adr-084) · [Contracts](contracts.md)
 
 Status: proposed. No tool reads Wire v2 yet. It awaits project review under
 [roles and review](../../../.github/CONTRIBUTING.md#roles-and-review).
@@ -18,15 +18,15 @@ as unsupported. Wire v1 and its JSON readers keep their contracts.
 
 ## 1. Goals and boundaries
 
-1. **In-memory pipeline first; single verification path.** In-process compiler stages
-   (lowering, verification, optimization passes, and code generation) connect directly
-   over the in-memory IR graph without serializing and reparsing between stages. `.cw` is
-   the canonical format for persistence, content-addressed caching (LYRA Kind 4),
-   standalone cross-process tool boundaries (`verify`, `evaluate`, `optimize`, `compile`,
-   `compile_wasi`, `narrow`, and native lowerers), and external front ends. `.coda` is a
-   human-readable dump and test notation with no second verifier; `coda_dis` dumps `.cw`
-   or in-memory IR as `.coda`, and `coda_asm` assembles test fixtures into `.cw`
-   ([ADR-084](decisions.md#adr-084)).
+1. **Canonical binary exchange; single verification path.** Today `next_coda`, `lift`,
+   `optimize`, `compile`, `compile_wasi`, `compile_component`, and the native lowerers
+   are separate standalone programs exchanging modules over pipes (combining stages into
+   one in-process graph is an independent architectural change that does not require a
+   new format). `.cw` replaces JSON at those pipe boundaries, in content-addressed build
+   caches (LYRA Kind 4), and for external front ends; see the
+   [measurements and migration roadmap](roadmap.md). `.coda` is a human-readable dump and
+   test notation with no second verifier; `coda_dis` dumps `.cw` as `.coda`, and
+   `coda_asm` assembles test fixtures into `.cw` ([ADR-084](decisions.md#adr-084)).
 2. **Streaming and random access.** A module consists of a fixed header, strictly ordered
    self-framed sections for one-pass pipe reading, and a mandatory trailing index
    (`0xFF TRAILER`) for O(1) `mmap` seeking, LPT parallel code generation, and identical
@@ -166,7 +166,7 @@ Section {
 | ID | Name | bit 0 | Align | Contents and canonical rules |
 | --- | --- | :---: | :---: | --- |
 | `0x01` | `CONFIG` | 1 | 1B | `cfg_flags: u8` (`bit0: HAS_MEMORY`, `bit1: HAS_ROOM`, others 0; `0` is refused). `HAS_MEMORY` carries `memory_pages: uvarint32` (`1..65536`); `HAS_ROOM` carries `room_bytes: uvarint32` (`1..2147483647`) |
-| `0x02` | `STRTAB` | 1 | 4B | `count: u32`, `offsets[count+1]: u32`, `utf8_bytes[]`. `offsets[0] == 0`, monotonic, `offsets[count] == bytes_len`. Valid UTF-8, no `Bidi_Control`, strictly ascending unsigned UTF-8 byte order, unique, no unused entries (`D8`). Empty `""` is allowed only when referenced by a Wasm import `(module, name)`. Defined function and import `@name` entries match `^[a-z][a-z_0-9]{0,95}$` |
+| `0x02` | `STRTAB` | 1 | 4B | `count: u32`, `offsets[count+1]: u32`, `utf8_bytes[]`. `offsets[0] == 0`, monotonic, `offsets[count] == bytes_len`. Valid UTF-8, no `Bidi_Control`, strictly ascending unsigned UTF-8 byte order, unique, no unused entries (`D8`). Empty `""` is allowed only when referenced by a Wasm import `(module, name)`. Defined function, import `@name`, mapping, and protocol `$name` entries match `^[a-z][a-z_0-9]{0,95}$` |
 | `0x03` | `TYPETAB` | 1 | 1B | Closed, function-independent composite types only: `TAG_FN`, `TAG_OR`, `TAG_PTR(align >= 2, power of two)`, signature-level `TAG_OWN(k / in_k)`, signature-level `TAG_STATE(grant... using k / in_k)`, F4 tree and nullable pointer. `TAG_OR` is valid only as a function, import, or `fn` result list (`>= 2` outcomes, non-nested). `ptr(1)` uses primitive `0x05`. Grants inside `TAG_STATE` are sorted by `(place, from, to, mode)`. DAG order by height then encoded bytes per the record grammar, unique, no unused entries (`D8`) |
 | `0x04` | `CONSTPOOL` | 1 | 8B | 24-byte header `n_i32, n_i64, n_f32, n_f64, n_v128, pad=0` (each `u32`; non-zero `pad` is `D8`), followed by tightly packed raw-bit arrays in descending alignment order: `v128[n_v128]` (16B LE `u64` pairs), `i64[n_i64]`, `f64[n_f64]`, `i32[n_i32]`, `f32[n_f32]`. **Logical flat constant ID space** is `[i32..., i64..., f32..., f64..., v128...]` so small `i32` constants occupy 1-byte IDs `0..63`. Order: `i32`/`i64` strictly ascending zigzag; `f32`/`f64`/`v128` strictly ascending unsigned raw bits (preserving `-0.0` vs `+0.0` and every NaN payload per [ADR-076](decisions.md#adr-076)). Unique, no unused entries (`D8`) |
 | `0x05` | `IMPORTS` | 1 | 1B | External function declarations occupying unified function IDs `0 .. imp_cnt - 1`. Each entry: `name_str`, `from` (`c(sym)` / `linux(n)` / `wasm(mod,name)` / `start(argc\|arg_size\|arg_copy\|exit\|environment_size\|environment_copy)`), boundary arg/result lists only (internal Coda types derive deterministically), optional F2 `choose`, `reach` (`args`/`all`) |

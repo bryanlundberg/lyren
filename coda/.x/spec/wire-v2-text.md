@@ -1,7 +1,7 @@
 # Wire v2 text notation (`.coda`)
 
 [Contents](README.md) · [Binary format](wire-v2-binary.md) ·
-[Decisions](decisions.md#adr-084) · [Contracts](contracts.md)
+[Roadmap](roadmap.md) · [Decisions](decisions.md#adr-084) · [Contracts](contracts.md)
 
 Status: proposed. No tool reads Wire v2 yet. It awaits project review under
 [roles and review](../../../.github/CONTRIBUTING.md#roles-and-review).
@@ -14,10 +14,11 @@ one-token lookahead and flat single-instruction SSA lines.
 
 ## 1. Role and correspondence with `.cw`
 
-- **Human dump and test notation.** In-process compiler stages connect directly in memory
-  and never serialize/reparse through `.coda` on the compilation hot path. `.coda` exists
-  as a human-readable dump and inspection format (`coda_dis`), plus a lossless input
-  format for hand-authored tests and debugging (`coda_asm`).
+- **Human dump and test notation.** Compiler tools exchange canonical `.cw` across
+  pipes and artifacts (and any future in-process stage fusion uses the in-memory graph
+  directly), never serializing or reparsing through `.coda` on the compilation path.
+  `.coda` exists as a human-readable dump and inspection format (`coda_dis`), plus a
+  lossless input format for hand-authored tests and debugging (`coda_asm`).
 - **Single verifier.** `.coda` carries no independent verification rules. `coda_asm`
   parses `.coda` into canonical `.cw`, and `coda_dis` prints `.cw` or in-memory IR as
   `.coda`.

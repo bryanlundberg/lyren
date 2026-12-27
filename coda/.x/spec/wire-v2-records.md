@@ -53,8 +53,11 @@ Use [grant rules](types.md#31-grants-in-a-type). Place tags 0 and 1 mean
 same-list position and function input in a result. Tag 2 means an earlier
 dominating value at block entry, indexed by distance d as in ValRef. Tag 3
 is invalid. Check scaled amounts exactly. Require positive scale. Sort grants
-by encoded place, start, end and mode in sequence. Reject duplicates and
-overlaps. Apply the [sharing rules](memory.md) to shared grants. Require
+by encoded place, start, end and mode in sequence. Reject duplicate entries.
+Two `r` ranges in one call-input or result list may overlap as permitted by
+[lending rules](memory.md#6-lending-to-a-call); reject any overlap involving
+`rw`, `w`, or shared modes, and any overlap in block states. Apply the
+[sharing rules](memory.md) to shared grants. Require
 atomic access and restrict writes to shared.rw. Reserve TAG_STATE for
 nonempty lists. Use primitive 08 for state[].
 The only valid child of nullable is a ptr type. No nested outcomes.
@@ -102,7 +105,10 @@ admit only i32, i64, f32, f64 and F2 types allowed by the host contract.
 Choose is present as a byte even when absent semantically. Only two outcomes
 allow a nonzero selector. Require strictly increasing feature strings by ID.
 
-Mapping widths use bits 0 through 3 for 8, 16, 32 and 64 bits. Require a
+Mapping and protocol `name_str` entries must match `^[a-z][a-z_0-9]{0,95}$`
+and be unique across mappings and protocols (refused with `D8` otherwise) so
+every `$name` round-trips 1:1 with `.coda`. Mapping widths use bits 0 through
+3 for 8, 16, 32 and 64 bits. Require a
 nonempty mask, other bits zero, nonzero size, aligned base and a power-of-two
 alignment. Reject overlap and wrapping endpoints. Protocol T names a function
 signature describing the grants taken and returned. The signature wrapper
@@ -166,8 +172,10 @@ B4 some            V                 B5 if_some        V Edge Edge
 
 Keys is the complete [switch key stream](wire-v2-binary.md#7-func_body-relative-valref-and-switch).
 Read exactly case_cnt edges in key order then the default. Alloc edges are
-success then failure. Invoke edges follow outcome order. Edge arguments
-follow implicit results at the target. Null takes its underlying ptr type.
+success then failure. Invoke edges follow outcome order. At the target block,
+explicit edge arguments come first and implicit results follow them, matching
+[instruction rules](instructions.md#outcomes) (for `alloc`, `invoke`,
+`invoke_ref`, `unpack` and `if_some`). Null takes its underlying ptr type.
 Use the [thread contract](../../graph/threads.md) including G12, zero on
 spawn failure, one consuming join per handle and the acquire on completion.
 Forbid transfer of F2 or F4 values by flat spawn. Wait and wake use the

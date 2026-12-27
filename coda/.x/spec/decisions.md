@@ -68,21 +68,24 @@ invalid on another.
 
 ### ADR-069
 
-**Wire v1 uses JSON as its exchange format.** Partly. Main extends Wire v1 in JSON;
-proposed to be superseded for Wire v2 by [ADR-084](#adr-084) while keeping one verifier.
+**The extensions are forms of upstream Wire v1, and JSON is the exchange format.**
+Partly.
+
+Main has the base. This proposal adds types, instructions, endings and module fields to
+it, step by step. The text syntax of the old chapters is only a notation, and a
+canonical binary form waits until an artifact needs one. Upstream has a reader, a
+verifier, an interpreter and passes, and the closed format refuses a new form until a
+tool knows it.
+Rejected: a second format with a converter. Every rule would exist twice.
 
 ### ADR-084
 
-**Wire v2 connects stages in memory, persists `.cw`, and dumps `.coda` for humans.**
-Proposed. In-process stages (lowering, verifier, optimizer, codegen) share the in-memory
-IR graph without serialize/reparse overhead. [`.cw`](wire-v2-binary.md) is the canonical
-format for persistence, LYRA Kind 4 caching and cross-process boundaries (16-byte header,
-strictly ordered self-framed sections, `PrefixVarInt`, `CONSTPOOL` with bit-0 tagged
-relative `ValRef`, closed `TYPETAB`, grouped opcodes with `0xF0..0xFE` pages, and a
-mandatory Zero-Trust `0xFF TRAILER`). [`.coda`](wire-v2-text.md) is strictly a human
-dump and test notation (Unicode-first, 1:1 ASCII aliases, no second verifier). One
-version covers F0–F5; recursive [shapes](wire-v2-records.md#shapes) stay separate from
-the type DAG; [vectors](../tests/wire-v2.md) pin bytes. Rejected: JSON for Wire v2.
+**Wire v2 replaces JSON on pipes and in artifacts with canonical `.cw` and `.coda` dumps.**
+Proposed. Would supersede [ADR-069](#adr-069) for Wire v2 (revisiting ADR-036/037 and
+proposing `.cw` without `0x80 NAMES` for [ADR-046](#adr-046)) only upon owner approval;
+settled [extension contracts](extensions.md) and Wire v1 stay on `main` until then.
+[`.cw`](wire-v2-binary.md) is canonical binary for pipes and artifacts; [`.coda`](wire-v2-text.md)
+is a 1:1 dump with no second verifier. See [roadmap](roadmap.md) and [vectors](../tests/wire-v2.md).
 
 ### ADR-075
 
@@ -655,7 +658,7 @@ Points about the forms of tokens are in [types](types.md) and [memory](memory.md
 | Which passes follow, and in which order? (ADR-044) | The [plan](optimization.md) needs passes for checks, loops and vectors. Each one needs a contract and a check first |
 | May a profile be an input? (ADR-043) | No, until that decision changes. Then the profile has to be part of the cache key |
 | Do limits on allocations or work need a field? (ADR-034) | The old text had seven fields for each function. The new forms have none |
-| What does the IR section of a container hold? (ADR-046) | Wire v1 JSON today; proposed canonical `.cw` without `0x80 NAMES` ([ADR-084](#adr-084)) |
+| What does the IR section of a container hold? (ADR-046) | JSON or a later binary form. Nobody has decided (proposed: canonical `.cw` without `0x80 NAMES`, [ADR-084](#adr-084)) |
 
 [graph]: ../../graph/README.md
 [order]: ../../optimizations/order.md#questions
