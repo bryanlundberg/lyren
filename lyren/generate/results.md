@@ -26,9 +26,14 @@ let main :=
   [sum that copies](sums.md) of these. `e` may be `never`. One that holds an
   owner, as a list, a box, an array or a cell, has [a page of its own](holders.md).
   One that holds a function is unsupported.
-- Any other result copies too, and it requests no slot. It takes one word for its tag, 0
-  for `ok` and 1 for `err`, and as many as the longer of its two sides takes, 40 in
-  all at most. The words that the shorter side leaves over are zero.
+- Either arm can carry a slice of a block by storing its block, offset and length.
+  Matching the result gives `slice.get` and `slice.at` access to the same elements.
+  Writes through a mutable slice update the block. See the
+  [range cases](../.x/tests/types/slice/results.lyr).
+  Printing a result with such a slice as a payload is unsupported.
+- A result copies when both payload types copy. It takes one word for its tag and
+  enough words for the larger payload, up to 40 words in all. The tag is 0 for `ok`
+  and 1 for `err`. Unused words are zero. The result needs no slot of its own.
 - Its type has a record in the table of [products.lyr](products.lyr), so equal types
   are equal words. A result goes wherever an option of that length goes.
 - `ok x` and `err x` take the type that is expected where they stand and tell `x`
