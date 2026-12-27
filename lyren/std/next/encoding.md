@@ -245,8 +245,11 @@ value ()
 | `into xs lines` | Puts the bytes of the lines of a block behind those that a vector has, or fails with the problem of `base64` |
 
 - `find` passes what stands before a block, as the notes that people put around a
-  certificate. It passes a start without its end too, and a start in the middle of a
-  line. Call it again with the rest for the next block.
+  certificate. It passes a start without its end too, and a start or an end that is
+  no whole line. Lines with another start in them are no block, and the search goes on
+  from that start. Call it again with the rest for the next block.
+- A text of many starts without an end costs the square of its length, since `find`
+  looks for the end again from each start.
 - `into` takes lines that end with a line feed or with a carriage return and a line
   feed, and blanks at the ends of a line. Each line holds whole groups of four signs,
   as every writer makes them. After a line with a filler only blank lines may come.

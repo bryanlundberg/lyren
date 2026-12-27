@@ -35,7 +35,7 @@ let {pub} add : str -> bytes -> mut {r} builder -> () / alloc, fail oom, state r
 // behind it. What stands before the block is passed, as the notes that people put
 // around a certificate. none says that no whole block is left.
 let {pub} find : str -> option (str, str, str) :=
-  | source -> sought (str.len source) source
+  | source -> sought (str.len source) true source
 
 // Put the bytes of the lines of a block behind those that a vector has. Each line
 // holds whole groups of four signs, and blanks at its ends do not count. The offset of
@@ -67,23 +67,24 @@ let row : u32 -> u32 -> bytes -> mut {r} builder -> () / alloc, fail oom, state 
   )
   | _ _ _ _ -> ()
 
-// left is above the number of starts that a text can hold.
-let sought : u32 -> str -> option (str, str, str) :=
-  | 0 _ -> none
-  | left source -> match text.cut "-----BEGIN " source with
+// left is above the number of starts that a text can hold. fresh says that the text
+// starts a line, which what follows a start that came to nothing does not.
+let sought : u32 -> bool -> str -> option (str, str, str) :=
+  | 0 _ _ -> none
+  | left fresh source -> match text.cut "-----BEGIN " source with
     | none -> none
     | some (before, after) -> (
-      match block before after with
+      match block fresh before after with
         | some found -> some found
-        | none       -> sought (left - 1) after
+        | none       -> sought (left - 1) false after
     )
 
 // The block whose first line starts between two texts, if that line starts a line and
 // all that follows is in order.
-let block : str -> str -> option (str, str, str) :=
-  | before after when str.len before < 1 ∨ text.ends "\n" before ->
-    labelled (text.cut "-----" after)
-  | _ _ -> none
+let block : bool -> str -> str -> option (str, str, str) :=
+  | true before after when str.len before < 1 -> labelled (text.cut "-----" after)
+  | _ before after when text.ends "\n" before -> labelled (text.cut "-----" after)
+  | _ _ _ -> none
 
 let labelled : option (str, str) -> option (str, str, str) :=
   | some (label, _) when text.has "\n" label -> none
@@ -94,8 +95,10 @@ let inside : str -> option str -> option (str, str, str) :=
   | label (some inner) -> ended label (text.cut "-----END " inner)
   | _ none             -> none
 
-// The lines and the rest, once the last line with the same label is found.
+// The lines and the rest, once the last line with the same label is found. Lines with
+// another start in them are none of a block, and the search goes on from that start.
 let ended : str -> option (str, str) -> option (str, str, str) :=
+  | _ (some (body, _)) when text.has "-----BEGIN " body -> none
   | label (some (body, last)) when str.len body < 1 ∨ text.ends "\n" body ->
     closed label body (text.drop_start label last)
   | _ _ -> none
@@ -104,8 +107,14 @@ let closed : str -> str -> option str -> option (str, str, str) :=
   | label body (some dashes) -> rested label body (text.drop_start "-----" dashes)
   | _ _ none                 -> none
 
+// The last line ends with the text or with the end of a line.
 let rested : str -> str -> option str -> option (str, str, str) :=
-  | label body (some rest) -> some (label, body, past_end rest)
+  | label body (some rest) when str.len rest < 1 -> some (label, body, rest)
+  | label body (some rest) -> finished label body (line_end rest)
+  | _ _ none               -> none
+
+let finished : str -> str -> option str -> option (str, str, str) :=
+  | label body (some next) -> some (label, body, next)
   | _ _ none               -> none
 
 // What follows the end of a line, or none if the line goes on.
@@ -113,11 +122,6 @@ let line_end : str -> option str :=
   | tail -> match text.drop_start "\n" tail with
     | some inner -> some inner
     | none       -> text.drop_start "\r\n" tail
-
-let past_end : str -> str :=
-  | rest -> match line_end rest with
-    | some next -> next
-    | none      -> rest
 
 // Read the line that starts at an offset, then those behind it. closed says that a
 // line with a filler came before, which only blank lines may follow.
