@@ -20,7 +20,6 @@ other nonzero exit as a CI failure even if a report can be rendered.
 
 ```bash
 "$work/runner" "$work" --adapter "$work/literals" > adapter.log
-bash .x/join.sh .x/{laws,coverage}.lyr > "$work/coverage.lyr"
 {
   xargs cat < lyren/.x/spec/rules.files
   echo
@@ -34,7 +33,7 @@ bash .x/join.sh .x/{laws,coverage}.lyr > "$work/coverage.lyr"
   jq -r '[.id,.expect.status] | @tsv' "$work/rows"
   echo
   cat adapter.log
-} | "$work/lyr" exec "$work/coverage.lyr" > report.md
+} | "$work/lyr" exec .x/coverage.lyr > report.md
 ```
 
 For the table of rules alone, end the input with the empty line behind
