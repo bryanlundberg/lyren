@@ -233,11 +233,83 @@ let permutation := (
   | swap_pair
 )
 
+// One domain bit per input, in the order 00, 01, 10, 11. A proposal can
+// change the order of the pair but cannot change what counts as a solution.
+let proposal := new (
+  order    : permutation,
+  domain   : u32 := 15,
+  exact    : bool := true,
+  premises : u32 := 0,
+)
+
+let outcome := (
+  | changed_contract
+  | unresolved u32
+  | verified
+)
+
 let pair_checks : u32 -> u32 -> u32 :=
   | dir driver -> (
-    let _ := pair_trial dir driver keep_pair;
-    pair_trial dir driver swap_pair
+    // Keeping only 00 and 11 would hide both counterexamples to identity.
+    let _ := refuse_pair dir driver (proposal (order := keep_pair, domain := 9));
+    let _ := refuse_pair dir driver (proposal (order := keep_pair, exact := false));
+    let _ := refuse_pair dir driver (proposal (order := keep_pair, premises := 1));
+    let start := proposal (order := keep_pair);
+    let _ := match repair_pair dir driver start 0 with
+      | unresolved row -> ensure (is row "01 01 10") "Wrong first counterexample.\n"
+      | _ -> fail "Expected an unresolved pair with no repair budget.\n";
+    match repair_pair dir driver start 1 with
+      | verified -> 0
+      | _        -> fail "One repair should suffice for pair reversal.\n"
   )
+
+let refuse_pair : u32 -> u32 -> proposal -> u32 :=
+  | dir driver request -> match repair_pair dir driver request 1 with
+    | changed_contract -> 0
+    | _ -> fail "A proposal changed the reversal requirement.\n"
+
+let repair_pair : u32 -> u32 -> proposal -> u32 -> outcome :=
+  | dir driver request rounds -> match approved_pair request with
+    | false -> changed_contract
+    | true  -> (
+      let proposal (order := order, ..) := request;
+      let seen := pair_trial dir driver order;
+      let row  := first_difference seen 0;
+      match true with
+        | _ when row = 0           -> verified
+        | _ when rounds = 0        -> unresolved row
+        | _ when is row "01 01 10" -> try_swap dir driver rounds
+        | _ when is row "10 10 01" -> try_swap dir driver rounds
+        | _                       -> unresolved row
+    )
+
+let approved_pair : proposal -> bool :=
+  | (proposal (domain := domain, exact := exact, premises := extra, ..)) ->
+    match domain with
+      | 15 when extra = 0 -> exact
+      | _                 -> false
+
+// Either off-diagonal counterexample rules out identity. Rebuild and run
+// the other candidate and check its proof against the same fixed equation.
+let try_swap : u32 -> u32 -> u32 -> outcome :=
+  | dir driver rounds -> (
+    let next := proposal (order := swap_pair);
+    repair_pair dir driver next (rounds - 1)
+  )
+
+// Each checked line has three bit pairs separated by spaces and a newline.
+// Compare the candidate and library columns, keeping the first differing row.
+let first_difference : u32 -> u32 -> u32 :=
+  | table index -> match index with
+    | 4 -> 0
+    | _ -> (
+      let at    := index * 9;
+      let found := slice table (at + 3) (at + 5);
+      let right := slice table (at + 6) (at + 8);
+      match same found right with
+        | true  -> first_difference table (index + 1)
+        | false -> slice table at (at + 8)
+    )
 
 let pair_trial : u32 -> u32 -> permutation -> u32 :=
   | dir driver order -> (

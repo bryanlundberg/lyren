@@ -269,6 +269,12 @@ pass the double reversal law. Only the swap proves the exact equation
 orders with `vector.reverse` on all four pairs of bits, in the evaluator and
 in native code. This checks the correspondence for two items only.
 
+The repair check starts with identity. Its first differing row is `01 01 10`
+(input, candidate output, library output). With no repair budget the driver
+returns that row. One retry selects the other permutation and reruns both
+the proofs and the client. The driver rejects proposals that keep only
+`00` and `11`, drop the exact equation or add a premise.
+
 [transcript.lyr](transcript.lyr) replays [next/transcript.txt](../../../tests/next/transcript.txt)
 in the directory of its sources. Each line `$ ARGS` runs `lyr ARGS`, and
 its stdout, stderr and exit status must be the lines that follow. A library
