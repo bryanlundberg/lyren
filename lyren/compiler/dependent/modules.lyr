@@ -12,7 +12,7 @@
 // kernel nor a later module can tell them from the names of a unit.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, size)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, here, load32, node, second, store32, third)
 let env.package.dependent.syntax
@@ -44,21 +44,59 @@ let {super} directive :=
       | _ when arena.failed b        -> 0
       | 22 when spells_module b from -> close b (closed_path b)
       | 46 -> (
-        let _      := advance b;
-        let module := find b (spelled b from end);
-        let _      := expect b 40;
-        import_names b module
+        let _ := advance b;
+        match declares_words b from end with
+          | true  -> skip_words b (expect b 40)
+          | false -> (
+            let module := find b (spelled b from end);
+            let _      := expect b 40;
+            import_names b module
+          )
       )
       | _  -> bind b (last_step b from end) (find b (spelled b from end))
   )
 
-// Take one step of a path and give its end.
+// The checker knows the words of S0 by itself, as C0 does. So an import of them brings
+// nothing, and the linker of the build has checked it. A source on its own can have one.
+let declares_words :=
+  | (b : bytes) (from end : u32) : bool -> match end - from with
+    | 8 -> spells b from "core.num"
+    | 9 -> spells b from "core.bool"
+    | 5 -> spells b from "s0.io"
+    | 6 -> spells b from "s0.mem"
+    | _ -> false
+
+let spells :=
+  | (b : bytes) (from : u32) (path : bytes) : bool -> spells_from b from path 0
+
+let spells_from :=
+  | (b : bytes) (from : u32) (path : bytes) (i : u32) : bool -> match i with
+    | _ when i = size path -> true
+    | _ when arena.source b (from + i) = get (path, i) ->
+      spells_from b from path (i + 1)
+    | _                                                -> false
+
+// Only names and commas stand in the list.
+let skip_words :=
+  | (b : bytes) (_ : u32) : u32 -> match arena.token b with
+    | 41 -> advance b
+    | 44 -> skip_words b (advance b)
+    | _ when arena.failed b -> 0
+    | _ when starts_word b  -> skip_words b (advance b)
+    | _                     -> expect b 41
+
+// Take one step of a path and give its end. A word like bool can be one too.
 let step :=
   | (b : bytes) : u32 -> (
     let end := load32 b 12;
-    let _   := expect b 1;
+    let _   := match starts_word b with
+      | true  -> advance b
+      | false -> expect b 1;
     end
   )
+
+let starts_word :=
+  | (b : bytes) : bool -> arena.source b (here b) - 97 < 26
 
 // The end of a path. A list of names stands behind a dot and a parenthesis.
 let path_end :=

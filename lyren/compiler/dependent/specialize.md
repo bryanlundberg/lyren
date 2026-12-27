@@ -283,7 +283,7 @@ nested calls three ways. The first argument of `k` nests 11 calls, so the
 prefix of `k` and the root nest 12 and still print in place. The second
 argument nests 24 calls and becomes two locals of exactly 12. Compare the
 output with
-[nesting_s0.lyr](../../../tests/dependent/specialize/nesting_s0.lyr), then
+[nesting_s0.out](../../../tests/dependent/specialize/nesting_s0.out), then
 append [nesting_check.lyr](../../../tests/dependent/specialize/nesting_check.lyr)
 and build the result. It checks `3*x - y + 9` at every byte of `x` and at
 `4294967295` and succeeds silently. A lost call, exchanged inputs or
