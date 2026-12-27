@@ -10,10 +10,11 @@
 //     partial or over-applied indirect calls, or first-class references to
 //     curried declarations whose declared arity differs from full arrow arity).
 //
-// Never emits refusal verdicts so normal lowering reports exact source offsets.
+// p2_scan_expr rejects oversized types at the expression. Keep the
+// traversal order so the first such refusal keeps its source offset.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 
 let p2_analyze_module :=
   | (b e o f : bytes) (first : u32) (prog : bool) : u32 -> (
@@ -31,6 +32,7 @@ let p2_reset :=
     let _ := store_word f p2_sig_type_used_off 0;
     let _ := store_word f p2_trap_count_off    0;
     let _ := store_word f p2_off_off 0;
+    let _ := clear_words f p2_visit_base p2_arena_total;
     store_word f p2_visit_count_off 0
   )
 
@@ -388,15 +390,11 @@ let p2_ctor_in_frame :=
 let p2_scan_nominal :=
   | (e f : bytes) (t : u32) (in_heap : bool) (depth : u32) : u32 -> (
     let index := type_first e t;
-    let key   := index * 2 + p2_heap_flag in_heap;
-    match p2_visit_seen f key 0 (load_word f p2_visit_count_off) with
+    match p2_seen_before f index in_heap with
       | true  -> 0
-      | false -> (
-        let _ := p2_visit_add f key;
-        match 0 < fields_of e t with
-          | true  -> p2_scan_fields e f (fields_of   e t) in_heap depth
-          | false -> p2_scan_type   e f (type_second e t) in_heap depth
-      )
+      | false -> match 0 < fields_of e t with
+        | true  -> p2_scan_fields e f (fields_of   e t) in_heap depth
+        | false -> p2_scan_type   e f (type_second e t) in_heap depth
   )
 
 let p2_scan_fields :=
@@ -416,46 +414,46 @@ let p2_scan_sum :=
         p2_scan_fields e f (fields_of e t) in_heap depth
       | _ when sum_shape e index = sum_handle -> (
         let _ := p2_scan_type e f (type_first e t) true depth;
-        p2_scan_sum_ctors e f index (index * 2 + 1) true depth
+        p2_scan_sum_ctors e f index true depth
       )
       | _ when sum_shape e index = sum_inline -> (
         let _ := p2_scan_type e f (type_first e t) in_heap depth;
-        p2_scan_sum_ctors e f index (index * 2 + p2_heap_flag in_heap) in_heap depth
+        p2_scan_sum_ctors e f index in_heap depth
       )
       | _                                     -> 0
   )
 
 let p2_scan_sum_ctors :=
-  | (e f : bytes) (index key : u32) (in_heap : bool) (depth : u32) : u32 ->
-    match p2_visit_seen f key 0 (load_word f p2_visit_count_off) with
+  | (e f : bytes) (index : u32) (in_heap : bool) (depth : u32) : u32 ->
+    match p2_seen_before f index in_heap with
       | true  -> 0
-      | false -> (
-        let _ := p2_visit_add f key;
-        p2_scan_ctors e f index (first_constructor e index) in_heap depth
-      )
+      | false -> p2_scan_ctors e f index (first_constructor e index) in_heap depth
 
-let p2_heap_flag :=
-  | (in_heap : bool) : u32 -> match in_heap with
-    | true  -> 1
-    | false -> 0
-
-let p2_visit_seen :=
-  | (f : bytes) (idx i n : u32) : bool -> match i < n with
-    | false -> false
-    | true  -> match load_word f (p2_visit_base + i * 4) = idx with
-      | true  -> true
-      | false -> p2_visit_seen f idx (i + 1) n
-
-let p2_visit_add :=
-  | (f : bytes) (idx : u32) : u32 -> (
-    let n := load_word f p2_visit_count_off;
-    match n < p2_visit_limit with
-      | false -> 0
+// Remember a declaration before descending into its fields or constructors.
+// Revisit it in the other context because an arrow in memory needs a tag.
+// Keep the first 512 pairs. At capacity a hit still skips the walk and
+// a miss still walks the type without adding it to the set.
+let p2_seen_before :=
+  | (f : bytes) (index : u32) (in_heap : bool) : bool ->
+    match index < elaborate_declaration_limit with
+      | false -> false
       | true  -> (
-        let _ := store_word f (p2_visit_base + n * 4) idx;
-        store_word f p2_visit_count_off (n + 1)
+        let shift := 2 * (index % 4);
+        let bit   := match in_heap with
+          | true  -> coda_pow2 (shift + 1)
+          | false -> coda_pow2 shift;
+        let addr := p2_visit_base + index / 4;
+        let seen := get (f, addr);
+        let n    := load_word f p2_visit_count_off;
+        match true with
+          | _ when coda_has_bit seen bit -> true
+          | _ when n = p2_visit_limit    -> false
+          | _ -> (
+            let _ := put (f, addr, seen + bit);
+            let _ := store_word f p2_visit_count_off (n + 1);
+            false
+          )
       )
-  )
 
 let p2_scan_ctors :=
   | (e f : bytes) (index ctor : u32) (in_heap : bool) (depth : u32) : u32 ->

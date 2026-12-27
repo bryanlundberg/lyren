@@ -20,6 +20,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `ksg` and `tdo` then hash to slot zero. [The data check](frames.lyr)
    expects one record per string at addresses 4, 8 and 16, with a bump
    cursor of 20. Duplicating a record can still give the right answer, 42.
+   [`ref_visits`](ref_programs.txt) puts a record with a function field
+   inside a sum, then stores that sum in an array. The
+   [P2 scan](../../../../lyren/coda/ref_plan.lyr) has already visited both
+   declarations outside memory. Revisiting them for the array lets the
+   first handler add 7 to 5.
 2. Every row in [cases.txt](cases.txt) is checked in `//coda/graph:evaluate`, after
    `//coda/graph:optimize` (re-verified with `//coda/graph:verify`), after
    `//coda/graph:halves`, which writes it without an `i64` for processors of 32 bits,

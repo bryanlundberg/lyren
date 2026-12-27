@@ -108,6 +108,9 @@ Between the two graph traversals, the [literal pool](../lyren/coda/data.lyr)
 uses the same space to look up decoded strings.
 [`str_data_slots`](../tests/compiler/coda/next/string_programs.txt) checks
 that three strings with the same starting slot keep their first addresses.
+The [P2 scan](../lyren/coda/ref_plan.lyr) tracks two visits per declaration.
+[`ref_visits`](../tests/compiler/coda/next/ref_programs.txt) checks a function
+that reaches flat memory through both a sum and a record.
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`

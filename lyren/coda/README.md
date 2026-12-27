@@ -307,6 +307,11 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     and `cl_trap_<k>` placeholder functions.
 30. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
     exports, flat-memory containers, captures, and curried arities.
+    The visit table uses two bits per declaration. Scanning a nominal type
+    or a sum outside flat memory cannot rule out another visit inside it,
+    where a stored function needs a tag. Set the bit before following fields
+    or constructors. Keep the first 512 distinct pairs and continue walking
+    uncached pairs in the same order after that.
 31. [loans.lyr](loans.lyr) tells the place that a name or a call of type `mut t` lends
     from the value in it, reads the value for a use or for a closure, moves arrays and
     cells out of a place, and
