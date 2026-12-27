@@ -215,66 +215,111 @@ let lower_record_literal : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32,
 let lower_record_fields :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f fields given at -> (
-    let (vs, vc) := lower_given_fields b e f fields given 0 0 at;
+    let (vs, vc, gaps) := lower_given_fields b e f fields given 0 0 0 at;
     match true with
-      | _ when elaborate_failed e                -> (0, 0)
-      | _ when gives_all_fields b e fields given -> (vs, vc)
-      | _ -> lower_omitted_fields b e f fields fields given vs 0 0 at
+      | _ when elaborate_failed e -> (0, 0)
+      | _ when gaps = 0           -> (vs, vc)
+      | _ -> (
+        let head := match true with
+          | _ when gaps = 1 -> 0
+          | _ when coda_plain_fields e fields -> field_name b (field_element e fields)
+          | _                                 -> 0;
+        lower_omitted_fields b e f fields fields given vs 0 0 head (fields, 0) at
+      )
   )
 
+// Count the gaps during the first label walk. One needs no binding reuse.
 let lower_given_fields :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f field given acc_s acc_c at -> match true with
-      | _ when elaborate_failed e -> (0, 0)
-      | _ when field = 0          -> ir_finish_parts e f acc_s acc_c
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32) :=
+  | b e f field given acc_s acc_c gaps at -> match true with
+      | _ when elaborate_failed e -> (0, 0, 0)
+      | _ when field = 0 -> (
+        let (vs, vc) := ir_finish_parts e f acc_s acc_c;
+        (vs, vc, gaps)
+      )
       | _ when opposite (gives_field b e field given) ->
-        lower_given_fields b e f (next_field e field) given acc_s acc_c at
+        lower_given_fields b e f (next_field e field) given acc_s acc_c (gaps + 1) at
       | _ -> (
         let val := next_sibling b (first_child b given);
         let (ps, pc) := lower_expr b e f val false;
         let _        := keep_field e f field ps pc at;
         let merged_s := ir_collect_part e f acc_s acc_c ps pc at;
         lower_given_fields b e f (next_field e field) (next_sibling b given)
-          merged_s (acc_c + pc) at
+          merged_s (acc_c + pc) gaps at
       )
 
-// Put the words of the written values, which start at vs, and those of the defaults into
-// the order of the fields.
+// A binding can keep pointing to an older copy of the same values.
+// The cursor gives the first unbound field and its word offset. Advance
+// it only up to the default we just evaluated. The next default still
+// needs to bind this field and any written fields that come after it.
 let lower_omitted_fields :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    (u32, u32) :=
-  | b e f all_fields field given vs acc_s acc_c at -> match true with
+    (u32, u32) -> u32 -> (u32, u32) :=
+  | b e f fields field given vs acc_s acc_c head cursor at -> match true with
       | _ when elaborate_failed e -> (0, 0)
       | _ when field = 0          -> (acc_s, acc_c)
       | _ when gives_field b e field given -> (
         let cnt      := coda_flat_count e f (field_type e field) at;
         let merged_s := ir_join_values e f acc_s acc_c vs cnt at;
-        lower_omitted_fields b e f all_fields (next_field e field)
-          (next_sibling b given) (vs + cnt) merged_s (acc_c + cnt) at
+        lower_omitted_fields b e f fields (next_field e field)
+          (next_sibling b given) (vs + cnt) merged_s (acc_c + cnt) head cursor at
       )
       | _ -> match field_initializer b (field_element e field) with
         | 0    -> (unsupported e missing_expression at, 0)
         | init -> (
-          let _ := coda_bind_earlier_fields b e f all_fields field acc_s at;
+          let (from, skip) := cursor;
+          let _     := coda_bind_earlier_fields b e f from field (acc_s + skip) at;
+          let saved := coda_field_start f head;
           let (ps, pc) := lower_expr b e f init false;
+          let next := match true with
+            | _ when head = 0  -> (fields, 0)
+            | _ when acc_c = 0 -> (fields, 0)
+            | _ when saved = coda_field_start f head -> (field, acc_c)
+            | _                                      -> (fields, 0);
           let _        := keep_field e f field ps pc at;
           let merged_s := ir_join_values e f acc_s acc_c ps pc at;
-          lower_omitted_fields b e f all_fields (next_field e field) given vs
-            merged_s (acc_c + pc) at
+          lower_omitted_fields b e f fields (next_field e field) given vs
+            merged_s (acc_c + pc) head next at
         )
+
+// The first visit still checks the width of every bound field. Only
+// skip repeated visits for fixed scalar and unit types. Counting a
+// compound type can also instantiate a payload or validate its effects.
+let coda_plain_fields : bytes -> u32 -> bool :=
+  | e field -> match field with
+    | 0 -> true
+    | _ -> (
+      let ty    := field_type e field;
+      let plain := match type_kind e ty with
+        | 1  -> true
+        | 3  -> true
+        | 4  -> true
+        | 18 -> true
+        | 38 -> true
+        | 39 -> true
+        | _  -> integer_type e ty;
+      match plain with
+        | false -> false
+        | true  -> coda_plain_fields e (next_field e field)
+    )
+
+// Any nested construction that binds these same fields must start with
+// the first one. After a nonempty prefix its list must start later.
+// If that binding changed, restart from the first field.
+let coda_field_start : bytes -> u32 -> u32 :=
+  | f head -> match head with
+    | 0 -> 0
+    | _ -> (
+      let (start, _) := ir_lookup_node f head;
+      start
+    )
 
 // A failure in a later field must drop this value.
 let keep_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f field ps pc at -> match ir_blk_ended f (ir_cur_blk f) with
     | true  -> unsupported e missing_expression at
     | false -> dr_push_inflight e f (field_type e field) ps pc at
-
-let gives_all_fields : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e field given -> match field with
-    | 0 -> true
-    | _ -> match gives_field b e field given with
-      | false -> false
-      | true  -> gives_all_fields b e (next_field e field) (next_sibling b given)
 
 // Whether the written part `given` is for this field. The parts stand in the order of the
 // fields.

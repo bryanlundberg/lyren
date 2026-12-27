@@ -403,9 +403,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    gives every link, queue flag and counter its initial zero.
 7. [builder.lyr](builder.lyr) builds per-function SSA/CFG blocks (including `enter`,
    `room`, `leave`, `fill`, `load16`, `store16`).
-   [value_lists.lyr](value_lists.lyr) reserves space for each prefix.
-   Links in prefixes of three or more words let the last one collect all
-   values in linear time. Record defaults need complete prefixes as they run.
+   [value_lists.lyr](value_lists.lyr) reserves each prefix. Links in prefixes
+   of at least three words let the last one collect all values in linear time.
    The tables above the builder in `f` survive `ir_reset`. In the
    [closure](closures.lyr), [frame](frames.lyr), [P2](refs.lyr) and
    [instance](instances.lyr) regions, each `_pos` counts bytes from
@@ -483,7 +482,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 23. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`.
 24. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
-    records (with default initializers), projections and pattern classification.
+    records, projections and pattern classification. Defaults see all earlier
+    fields and can reuse scalar bindings until the first one changes.
 25. [columns.lyr](columns.lyr) borrows the value number table to count words by
     kind for the result and each failure. It keeps the largest count of each kind
     and takes consecutive columns in field order for packing and unpacking.

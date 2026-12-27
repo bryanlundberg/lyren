@@ -129,6 +129,9 @@ checks repeated callback signatures.
 prefixes until the last part arrives.
 [`gathered_parts`](../tests/compiler/coda/next/ref_programs.txt) covers
 an empty final argument and a default that reads earlier fields.
+[Record defaults](../lyren/coda/adts.lyr) reuse earlier scalar bindings.
+[`bound_fields`](../tests/compiler/coda/next/union_programs.txt) checks
+the word offset across a unit and an override in a second construction.
 The [frame graph](../lyren/coda/frame_graph.lyr) finds strongly connected
 components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.

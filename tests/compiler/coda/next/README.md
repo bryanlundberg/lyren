@@ -30,6 +30,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    positions even when lengths tie. With input 10, the record in a cell
    holds 13, (11, 12), a unit, 14 and the default 13 + 14. A labeled
    tuple reverses the first four numbers for [`inspect`](ref_cases.txt).
+   [`bound_fields`](union_programs.txt) uses earlier fields across a unit
+   and an explicit step. In the first record, 2 and 3 give a pair sum of 5.
+   The step of 6 gives 11 and the last field totals 27. The second record
+   overrides `next` with 1 and takes the first sum as its step, giving
+   16 and 37. [Both cases](cases.txt) check the same two constructions.
    [`read_xs` and `read_ys`](array_programs.txt) use the guard of
    [TYP.ARRAY.111](../../../../lyren/.x/tests/types/arrays/proofs.lyr)
    with two arrays of equal length. [The replay](frames.lyr) requires the
