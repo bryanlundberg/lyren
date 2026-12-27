@@ -106,6 +106,15 @@ One that only the result names may be that of a call whose arguments did not agr
 what a cell, a vector or an exclusive loan holds stays as it is, also in the result of a
 closure: another name of that place would still offer the function for any region.
 
+The same functions may go through a type letter that stands for `ref {z} t -> ref {z} t`.
+In `(ap thru (pick x)) x` and `thru (last same (pick x)) x` the letter gets this type from
+`thru` or `same`, and `pick x` tells the call that `z` is `r`. In `(comp thru pick) x x`
+with `comp : (b -> c) -> (a -> b) -> a -> c`, `pick` is a function for the region of
+`thru`. This holds where the head and the arguments of the call are declared functions,
+calls of them, literals and names whose types leave no region open, see
+[letter_regions.lyr](letter_regions.lyr). In `ap (put v) (pick y)` with a cell `v` of
+functions the type of `put v` does not show the cell, so that is `unsupported region`.
+
 Generic calls share the parts of a type, so `grow (grow (pick y))` may name `s` more often
 than any program writes it. Each region is decided once for a call, and a shared part is
 changed once. So a long chain of such calls costs little more than a short one.

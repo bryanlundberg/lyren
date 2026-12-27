@@ -68,7 +68,9 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
    gives the result of a call the region of what it was passed, or of what a function
    with some of its arguments holds, and takes from a clause without a written result the
    regions that it cannot promise. [inner_regions.lyr](inner_regions.lyr) reads the region
-   of a loan inside an argument. [region_names.lyr](region_names.lyr) finds the names.
+   of a loan inside an argument, [letter_regions.lyr](letter_regions.lyr) lets a function
+   tell its region through a type letter, and [region_names.lyr](region_names.lyr) finds
+   the names.
 8. [numerals.lyr](numerals.lyr) and [open_texts.lyr](open_texts.lyr) solve the type of a
    literal from what uses it, and give it the default last.
 9. [candidates.lyr](candidates.lyr) selects a candidate of an overload set
