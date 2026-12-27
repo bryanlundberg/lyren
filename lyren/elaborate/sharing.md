@@ -112,10 +112,12 @@ caller must establish send of `a`. Substituting `cell u32` works and `rc u32`
 fails.
 
 A raw pointer says nothing about who else reaches its place, and it copies. Two tasks
-with one pointer could write at once, as in MEM.SHARE.255. So it stays with its worker,
+with one pointer could write at once, as in MEM.SHARE.257. So it stays with its worker,
 also inside of an option or an `arc`. `with unsafe` permits the access and does not
-change that. A task can take a pointer to a place of its own, as in MEM.SHARE.256, and
-a future that nobody forks may hold one.
+change that. A task can take a pointer to a place of its own, as in MEM.SHARE.258, and
+a future that stays on that worker may hold one. When a second future captures the
+first, it takes the same pointer with it. Forking the second is rejected (MEM.SHARE.260),
+while awaiting both locally is allowed (MEM.SHARE.261).
 
 ## Suspension
 
