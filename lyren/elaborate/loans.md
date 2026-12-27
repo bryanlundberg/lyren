@@ -79,6 +79,19 @@ region. Each arm of a `match` tells its own. A callback that holds no loan, as `
 tells nothing, and `x` alone decides. A callback with an effect that holds a loan is
 `unsupported region`.
 
+A function may also pass on a callback that it was given. In
+
+```lyren
+let run : (ref {r} t -> ref {r} t) -> ref {r} t -> ref {r} t := | f x -> thru f x
+```
+
+`f` takes and gives loans of `r` alone, so `z` can only be `r`. The call chooses that
+before it checks an argument, see [chosen_regions.lyr](chosen_regions.lyr). Then every
+argument of `z` has to be a loan of `r`, one before `f` too, and the state of `z` in a row
+is that of `r`. So `f` may have effects here. The callback has to be the name of an input
+or a local. In `thru (pick x)` with a written type `ref {r} t -> ref {r} t`, and in
+`twice (pick x) f x`, the function that holds a loan is a `rejected type` still.
+
 Generic calls share the parts of a type, so `grow (grow (pick y))` may name `s` more often
 than any program writes it. Each region is decided once for a call, and a shared part is
 changed once. So a long chain of such calls costs little more than a short one.

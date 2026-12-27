@@ -1,0 +1,128 @@
+// A callback that is passed on. By chapter 26 a call chooses the regions of its callee. In
+//
+//   let run : (ref {r} t -> ref {r} t) -> ref {r} t -> ref {r} t := | f x -> thru f x
+//
+// f takes a loan of r alone, so the region z of thru can be no other one. The call
+// chooses it before it checks an argument: the callee has r in place of z wherever its
+// type names z, also in its rows. Then every argument of z has to be a loan of r, those
+// before f too. An f with an effect may keep what it takes behind a loan of r, and
+// nothing that ends earlier gets there.
+//
+// What the callback takes and what it gives choose, since both have to be z itself. What
+// a function that it takes would take itself may be a loan of any region. A region that a
+// function fixed when it took a loan, see kept_for in masks.lyr, is not left to the call.
+let chosen_regions :=
+  | (b e : bytes) (argument callee : u32) : u32 -> match true with
+    | _ when elaborate_failed e -> callee
+    | _ when callee = 0         -> callee
+    | _ when load_word e 84 = 0 -> callee
+    | _ -> (
+      let first := load_word e 60;
+      let _     := ask_callbacks b e argument callee first;
+      let made  := match load_word e 60 = first with
+        | true  -> callee
+        | false -> changed_regions b e (by_choice first) callee;
+      let _ := store_word e 60 first;
+      made
+    )
+
+// Add a row for each region that an argument chooses, from the first argument on.
+let ask_callbacks :=
+  | (b e : bytes) (argument callee first : u32) : u32 -> (
+    let f := resolve e callee;
+    match true with
+      | _ when argument = 0 -> 0
+      | _ when opposite (type_kind e f = type_arrow)               -> 0
+      | _ when opposite (elaborate_step e (node_start b argument)) -> 0
+      | _ -> (
+        let given := passed_callback b e argument;
+        let _     := match given with
+          | 0 -> 0
+          | _ -> choose_for e (type_first e f) given first;
+        ask_callbacks b e (next_sibling b argument) (type_second e f) first
+      )
+  )
+
+// The type of an argument that names a local function, or zero.
+let passed_callback :=
+  | (b e : bytes) (argument : u32) : u32 -> (
+    let place := unwrapped b argument;
+    let found := match node_kind b place = tree_name with
+      | true  -> find_local b e place
+      | false -> 0;
+    let ty := match found with
+      | 0 -> 0
+      | _ -> resolve e (binding_type e (found - 1));
+    match type_kind e ty = type_arrow with
+      | true  -> ty
+      | false -> 0
+  )
+
+// Each input of the callback and its last result.
+let choose_for :=
+  | (e : bytes) (wanted given first : u32) : u32 -> (
+    let left  := resolve e wanted;
+    let right := resolve e given;
+    let both  := match type_kind e left = type_arrow with
+      | true  -> type_kind e right = type_arrow
+      | false -> false;
+    match true with
+      | _ when opposite both                 -> choose_regions e left right true first
+      | _ when opposite (elaborate_step e 0) -> 0
+      | _ -> (
+        let _ := choose_regions e (type_first e left) (type_first e right) true first;
+        choose_for e (type_second e left) (type_second e right) first
+      )
+  )
+
+// What a place holds that may be written agrees both ways, so nothing below one chooses.
+let choose_regions :=
+  | (e : bytes) (wanted given : u32) (chooses : bool) (first : u32) : u32 -> (
+    let left  := resolve e wanted;
+    let right := resolve e given;
+    let kind  := type_kind e left;
+    let _     := match chooses with
+      | false -> 0
+      | true  -> choose_region e (named_region (loan_region e left))
+        (named_region (loan_region e right)) first;
+    match true with
+      | _ when opposite (holds_part kind)          -> 0
+      | _ when opposite (kind = type_kind e right) -> 0
+      | _ when kind = type_mut       -> 0
+      | _ when kind = type_cell      -> 0
+      | _ when opposite (branch e 0) -> 0
+      | _ -> (
+        let below := match kind = type_arrow with
+          | true  -> opposite chooses
+          | false -> chooses;
+        let _ := ascend e (
+          choose_regions e (type_first e left) (type_first e right) below first
+        );
+        match holds_second kind with
+          | true  ->
+            choose_regions e (type_second e left) (type_second e right) chooses first
+          | false -> 0
+      )
+  )
+
+let choose_region :=
+  | (e : bytes) (stated given first : u32) : u32 -> match true with
+    | _ when opposite (left_to_call e stated) -> 0
+    | _ when opposite (region_bound e given)  -> 0
+    | _ when 0 < find_solution e stated first -> 0
+    | _                                       -> add_row e stated given
+
+let left_to_call :=
+  | (e : bytes) (region : u32) : bool ->
+    match region - first_region < region_untold - first_region with
+      | true  -> opposite (region_bound e region)
+      | false -> false
+
+// What takes the place of a region of the callee.
+let region_of_choice :=
+  | (e : bytes) (first region : u32) : u32 -> (
+    let row := find_solution e region first;
+    match row with
+      | 0 -> region
+      | _ -> load_word e (row + 4)
+  )
