@@ -115,10 +115,15 @@ test('The standalone viewer can open and compare files without any build tools',
 
 test('The served viewer picks up a new JSON file on reload', async t => {
   const page = await open(t, new URL('about:blank'))
+  await page.clock.install()
+  let reads = 0
   let value = snapshot
   await page.route('http://localhost/**', route => {
     const path = new URL(route.request().url()).pathname.slice(1)
-    if (path === 'progress.json') return route.fulfill({ json: value })
+    if (path === 'progress.json') {
+      reads++
+      return route.fulfill({ json: value })
+    }
     if (['index.html','style.css','snapshot.js','dashboard.js'].includes(path)) {
       return route.fulfill({ path: '.x/dashboard/' + path })
     }
@@ -126,6 +131,9 @@ test('The served viewer picks up a new JSON file on reload', async t => {
   })
   await page.goto('http://localhost/index.html')
   await page.locator('.revision').filter({hasText:snapshot.revision.slice(0, 9)}).waitFor()
+  await page.clock.fastForward(10000)
+  assert.equal(reads, 1)
+  assert.equal(await page.locator('#watch, [data-action=follow]').count(), 0)
   value = { ...snapshot, revision: 'b'.repeat(40) }
   await page.reload()
   await page.locator('.revision').filter({hasText:'bbbbbbbbb'}).waitFor()
@@ -133,6 +141,119 @@ test('The served viewer picks up a new JSON file on reload', async t => {
   await page.reload()
   await page.getByRole('alert').filter({hasText:'schemaVersion'}).waitFor()
   assert.equal(await page.locator('.tiles').count(), 0)
+})
+
+async function watchPage(t) {
+  const page = await open(t, new URL('about:blank'))
+  await page.setContent('<!doctype html><html lang="en" data-watch></html>')
+  await page.clock.install({time:0})
+  await page.clock.pauseAt(60000)
+  await page.evaluate(() => {
+    window.requests = []
+    window.fetch = (path, options) => new Promise((resolve, reject) => {
+      const tag = new Headers(options.headers).get('If-None-Match')
+      requests.push([path, options.cache, tag])
+      options.signal.addEventListener('abort', () => reject(options.signal.reason))
+      window.reply = ({body, status, headers}) => {
+        if (!status) reject(new TypeError('Disconnected'))
+        else resolve(new Response(body, {status, headers}))
+      }
+    })
+  })
+  for (const name of ['snapshot.js', 'dashboard.js']) {
+    await page.addScriptTag({path:'.x/dashboard/' + name})
+  }
+  const reply = (status, value, stale = false) => {
+    const headers = {}
+    if (value) headers.ETag = '"' + value.revision + '"'
+    if (stale) headers['X-Lyren-Stale'] = '1'
+    return page.evaluate(answer => window.reply(answer),
+      {status, headers, body:value ? JSON.stringify(value) : null})
+  }
+  const requests = () => page.evaluate(() => window.requests)
+  const tick = () => page.clock.fastForward(3000)
+  return {page, reply, requests, tick}
+}
+
+test('Watch retries serially and keeps the last valid revision when stale', async t => {
+  const {page, reply, requests, tick} = await watchPage(t)
+  const first = ['/progress.json', 'no-store', null]
+  const next = ['/progress.json', 'no-store', '"' + snapshot.revision + '"']
+  await tick()
+  assert.deepEqual(await requests(), [first])
+  await reply(503)
+  await page.getByText(/Retrying/).waitFor()
+  await tick()
+  await page.clock.fastForward(15000)
+  await tick()
+  assert.deepEqual(await requests(), [first, first, first])
+  await reply(200, snapshot, true)
+  const revision = await page.locator('.revision').elementHandle()
+  const status = page.getByRole('status', {name:'Updates'})
+  assert.match(await status.innerText(), /Following origin\/main.*stale/i)
+  const invalid = {...snapshot, revision:'d'.repeat(40), caseCount:-1}
+  for (const [code, value] of [[304], [0], [200, invalid]]) {
+    await tick()
+    await reply(304)
+    assert.equal(await status.innerText(), 'Following origin/main')
+    await tick()
+    await reply(code, value, code === 304)
+    await status.filter({hasText:/stale/i}).waitFor()
+  }
+  await tick()
+  assert.deepEqual((await requests()).slice(3), Array(7).fill(next))
+  assert.ok(await revision.evaluate(node => node.isConnected))
+  await reply(304)
+  assert.equal(await status.innerText(), 'Following origin/main')
+})
+
+test('Watch updates preserve the comparison, filters and search selection', async t => {
+  const {page, reply, tick} = await watchPage(t)
+  await reply(200, snapshot)
+  await choose(page, 'compare', {...snapshot, revision:'c'.repeat(40)})
+  await page.locator('aside').waitFor()
+  await visit(page, 'Cases')
+  await page.locator('select[name=status]').selectOption('pending')
+  const input = page.getByRole('searchbox')
+  await input.fill(pending[0].id)
+  await input.evaluate(node => node.setSelectionRange(1, 3))
+  const hash = page.url()
+  const update = structuredClone(snapshot)
+  update.revision = 'b'.repeat(40)
+  const row = update.shards.flatMap(s => s.cases).find(c => c.id === pending[0].id)
+  row.detail = 'Changed upstream'
+  await tick()
+  await reply(200, update)
+  await page.locator('.revision').filter({hasText:'bbbbbbbbb'}).waitFor()
+  assert.equal(await page.locator('tbody .detail').first().innerText(), row.detail)
+  assert.equal(page.url(), hash)
+  assert.match(await page.locator('aside').innerText(), /ccccccccc/)
+  assert.equal(await page.locator('select[name=status]').inputValue(), 'pending')
+  assert.equal(await input.inputValue(), pending[0].id)
+  const selection = await input.evaluate(node =>
+    [document.activeElement === node, node.selectionStart, node.selectionEnd])
+  assert.deepEqual(selection, [true, 1, 3])
+})
+
+test('Opening a local snapshot pauses even an outstanding watch request', async t => {
+  const {page, reply, requests, tick} = await watchPage(t)
+  await reply(200, snapshot)
+  await choose(page, 'open', {schemaVersion:999})
+  await page.getByRole('alert').filter({hasText:'schemaVersion'}).waitFor()
+  await tick()
+  await choose(page, 'open', {...snapshot, revision:'b'.repeat(40)})
+  const resume = page.getByRole('button', {name:'Follow origin/main'})
+  await resume.waitFor()
+  await reply(200, {...snapshot, revision:'d'.repeat(40)})
+  await tick()
+  assert.equal((await requests()).length, 2)
+  assert.equal(await page.locator('.revision').innerText(), 'bbbbbbbbb')
+  await resume.click()
+  assert.deepEqual((await requests()).at(-1), ['/progress.json', 'no-store', null])
+  await reply(200, snapshot)
+  const current = snapshot.revision.slice(0, 9)
+  await page.locator('.revision').filter({hasText:current}).waitFor()
+  assert.equal(await resume.count(), 0)
 })
 
 test('The collector preserves direct, file, rule and work area links', async () => {
@@ -207,10 +328,13 @@ async function visit(page, name) {
 
 test('The page has the colors and faces of the site and loads nothing', async t => {
   const page = await open(t, new URL('about:blank'))
+  await page.clock.install()
   const asked = []
   page.on('request', r => asked.push(r.url()))
   await page.goto(new URL('dashboard.html', work).href)
   await page.locator('.tiles').waitFor()
+  await page.clock.fastForward(10000)
+  assert.equal(await page.locator('#watch, [data-action=follow]').count(), 0)
   assert.deepEqual(asked.filter(x => !/^(data|blob):/.test(x)), [page.url()])
   const palette = await readFile(new URL('../../site/ui/palette.css', import.meta.url), 'utf8')
   for (const [, name, value] of palette.matchAll(/(--[a-z]+): (.+);/g)) {

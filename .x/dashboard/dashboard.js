@@ -11,7 +11,8 @@ const link = (page, label, args) =>
 const away = 'target="_blank" rel="noopener"'
 const source = (path, label) => `<a class="external" ${away}
   href="${repo}/blob/${data.revision}/${esc(path)}">${esc(label)}</a>`
-let data, previous
+const watchMode = document.documentElement.hasAttribute('data-watch')
+let data, previous, watch
 const root = document.createElement('div')
 root.className = 'enter'
 document.body.append(root)
@@ -34,6 +35,13 @@ const actions = `<button data-action="open">Open JSON</button>
   <button data-action="compare">Compare</button>
   <button data-action="download">Download JSON</button>`
 
+function watchLabel() {
+  if (!watchMode) return ''
+  if (!watch) return `Local JSON ·
+    <button class="more" data-action="follow">Follow origin/main</button><br>`
+  return `<b id="watch" role="status" aria-label="Updates">${watch.message}</b><br>`
+}
+
 function render() {
   const [key, query] = location.hash.slice(1).split('?')
   const page = has(pages, key) ? key : 'overview'
@@ -45,7 +53,8 @@ function render() {
     <header class="mast wrap"><a href="#overview" class="word">${mark}Lyren</a>
     <nav aria-label="Primary">${nav}</nav><a class="revision" ${away}
     href="${repo}/commit/${data.revision}">${short(data)}</a></header>
-    <main><section class="cover wrap"><p class="eyebrow">Snapshot of ${date(data)}</p>
+    <main><section class="cover wrap">
+    <p class="eyebrow">${watchLabel()}Snapshot of ${date(data)}</p>
     ${page === 'overview' ? headline() : `<h1 tabindex="-1">${pages[page]}</h1>
     <div class="actions">${actions}</div>`}</section>
     <div class="wrap"><div role="alert"></div>
@@ -457,8 +466,10 @@ function witness(text) {
 
 function errorMessage(err) {
   if (!data) {
+    const intro = watchLabel() ||
+      'Open a snapshot created with <code>./x progress</code>.'
     root.innerHTML = `<main class="wrap welcome">${mark}<h1>Lyren progress</h1>
-      <p class="lede">Open a snapshot created with <code>./x progress</code>.</p>
+      <p class="lede">${intro}</p>
       <div class="actions">
       <button class="paper" data-action="open">Open JSON</button></div>
       <p role="alert"></p></main>`
@@ -474,7 +485,15 @@ function openFile(compare) {
     try {
       const snapshot = readSnapshot(await input.files[0].text())
       if (compare) previous = snapshot
-      else { data = snapshot; previous = null }
+      else {
+        if (watch) {
+          clearTimeout(watch.timer)
+          watch.controller.abort()
+          watch = null
+        }
+        data = snapshot
+        previous = null
+      }
       if (location.hash !== '#overview') location.hash = 'overview'
       else render()
     } catch (err) { errorMessage(err) }
@@ -485,6 +504,7 @@ function openFile(compare) {
 root.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action
   if (action === 'open' || action === 'compare') openFile(action === 'compare')
+  if (action === 'follow') follow()
   if (action === 'clear') { previous = null; render() }
   if (action === 'skip') { event.preventDefault(); $('h1').focus() }
   if (action === 'download') {
@@ -513,7 +533,74 @@ async function load([place, ...others]) {
   throw new Error('Could not load progress.json.')
 }
 
+function follow() {
+  const message = data ? 'Local JSON · Connecting to origin/main…' :
+    'Waiting for origin/main…'
+  watch = { message }
+  if (data) render()
+  else errorMessage()
+  poll(watch)
+}
+
+async function poll(session) {
+  const { etag } = session
+  const headers = etag ? { 'If-None-Match': etag } : {}
+  session.controller = new AbortController()
+  const timeout = setTimeout(() => session.controller.abort(), 15000)
+  let next, stale
+  try {
+    const response = await fetch('/progress.json', {
+      cache: 'no-store', headers, signal: session.controller.signal
+    })
+    if (response.status === 200) {
+      const snapshot = readSnapshot(await response.text())
+      const tag = response.headers.get('ETag')
+      requireField(tag === `"${snapshot.revision}"`, 'ETag')
+      session.etag = tag
+      next = snapshot
+    } else if (response.status !== 304 || !etag) {
+      throw new Error('Could not load progress.json.')
+    }
+    stale = response.headers.get('X-Lyren-Stale') === '1'
+  } catch {
+    stale = true
+  }
+  clearTimeout(timeout)
+  // Opening a file can retire this request while its response is being read.
+  if (session !== watch) return
+  const message = session.etag ?
+    'Following origin/main' + (stale ? ' · Stale snapshot' : '') :
+    (data ? 'Local JSON · ' : '') + 'Retrying origin/main…'
+  if (next) {
+    session.message = message
+    refresh(next)
+  } else if (session.message !== message) {
+    session.message = message
+    $('#watch').textContent = message
+  }
+  session.timer = setTimeout(() => poll(session), 3000)
+}
+
+function refresh(snapshot) {
+  const active = document.activeElement
+  const keys = ['name', 'data-action', 'data-step', 'type', 'href', 'tabindex']
+  const key = keys.find(name => active.hasAttribute(name))
+  const scope = active.closest('nav') ? 'nav ' : ''
+  const { selectionStart, selectionEnd, selectionDirection } = active
+  if (data) root.classList.remove('enter')
+  data = snapshot
+  render()
+  if (!key) return
+  const value = CSS.escape(active.getAttribute(key))
+  const control = $(`${scope}${active.localName}[${key}="${value}"]`)
+  control?.focus({ preventScroll: true })
+  if (control?.type === 'search') {
+    control.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+  }
+}
+
 async function start() {
+  if (watchMode) return follow()
   try {
     const saved = document.getElementById('snapshot')
     if (saved) data = readSnapshot(saved.textContent)

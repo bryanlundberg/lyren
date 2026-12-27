@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import {
-  mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync
+  mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -15,7 +15,7 @@ const manifest = 'lyren/.x/runner/shards.txt'
 const issues = '.x/progress/issues.txt'
 
 test('Watch keeps the last good snapshot of main', {timeout:180_000}, async t => {
-  const lyr = realpathSync(readFileSync(join(root, '.work/boot-path'), 'utf8').trim())
+  const lyr = resolve(root, readFileSync(join(root, '.work/boot-path'), 'utf8').trim())
   const dir = mkdtempSync(join(root, '.work/watch-test-'))
   const origin = join(dir, 'origin')
   const client = join(dir, 'client')

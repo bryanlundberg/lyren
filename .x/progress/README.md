@@ -12,6 +12,27 @@ Use [the boot guide](../setup.md) for the first step.
 Choose `./x tui` for a terminal or `./x dashboard` to package a portable
 HTML file. Both read the same saved snapshot. Each works independently.
 
+## Follow main
+
+After `./x boot`, run `./x dashboard --watch` and open the printed loopback
+URL. Leave the command running. It needs Git, tar and Node 24. It fetches
+the `main` branch of `origin` on startup and every 30 seconds after a check
+finishes. Change the interval or port with, for example,
+`./x dashboard --watch --interval 15 --port 4174`. Port zero asks the system
+for a free port. Stop the server with Ctrl-C.
+
+The host updates only the remote-tracking branch `origin/main`. It reads
+the corpus, rules and handoff from one commit at a time in a private
+directory. It uses the local collector and viewer. Your current branch,
+index, edits and saved files in `.work` stay in place. The live view uses
+the issue links in the commit without querying GitHub for their states.
+
+The page shows the measured revision and keeps your search and comparison
+when the revision changes. If a fetch or collection fails, it marks the
+last good snapshot as stale and tries again. If you open a local JSON file,
+select **Follow origin/main** to resume. Restart the command after updating
+the local tools to read a newer corpus format.
+
 ## Generate data
 
 Only `./x progress` updates `.work/progress.json`. The
@@ -157,6 +178,7 @@ Use Node 24 with Playwright and Chromium for the
 ./x progress
 expect .x/dashboard/terminal.test.exp
 ./x dashboard
+node --test .x/dashboard/watch.test.mjs
 node --test .x/dashboard/dashboard.test.mjs
 ```
 
