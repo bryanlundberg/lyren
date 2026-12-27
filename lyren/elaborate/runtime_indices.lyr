@@ -332,7 +332,10 @@ let solve_square : bytes -> u32 -> u32 -> u32 -> bool :=
       let r := integer_sqrt target;
       match r * r = target with
         | true  -> settles_as e unknown r
-        | false -> false
+        | false -> (
+          let _ := note_reason e reason_square target 0;
+          false
+        )
     )
     | _ when is_factor e target  -> (
       let c := factor_left  e target;
@@ -398,33 +401,38 @@ let check_index_use : bytes -> u32 -> u32 -> u32 :=
       let unknown := type_first e about;
       let val     := settled_index e (index_at e unknown);
       match true with
-        | _ when 0 < terms_of e val type_meta ->
-          match blocked_in_waiting e (load_half e index_waiting) val with
-            | true  -> reject_rule e rule_type start
-            | false -> reject_rule e rule_ambiguous start
+        | _ when 0 < terms_of e val type_meta -> (
+          let reason := blocking_reason e (load_half e index_waiting) val;
+          match reason with
+            | 0 -> reject_because e reason_dimension 0 rule_ambiguous start
+            | _ -> reject_because e reason 0 rule_type start
+        )
         | _ when get (e, about + 1) = 0        -> 0
         | _ when has_note e unknown note_given -> 0
         | _ when index_available e val         -> 0
         | _                                    -> reject_rule e rule_usage start
     )
 
-// Whether any waiting nonlinear equation references an unknown inside index.
-let blocked_in_waiting : bytes -> u32 -> u32 -> bool :=
+// Find a pending product involving this unknown. A repeated factor
+// against a symbolic target needs a square length.
+let blocking_reason : bytes -> u32 -> u32 -> u32 :=
   | e number index -> match number with
-    | 0 -> false
+    | 0 -> 0
     | _ -> (
-      let t         := elaborate_type_base + (number - 1) * 16;
-      let left      := settled_index e (type_first  e t);
-      let right     := settled_index e (type_second e t);
-      let nonlinear := match is_factor e left with
-        | true  -> true
-        | false -> is_factor e right;
-      let touches := match nonlinear with
-        | false -> false
-        | true  -> shares_index_meta e index left right;
-      match touches with
-        | true  -> true
-        | false -> blocked_in_waiting e (type_effects e t) index
+      let t       := elaborate_type_base + (number - 1) * 16;
+      let left    := settled_index e (type_first  e t);
+      let right   := settled_index e (type_second e t);
+      let product := match true with
+        | _ when is_factor e left  -> left
+        | _ when is_factor e right -> right
+        | _                        -> 0;
+      match product with
+        | 0 -> blocking_reason e (type_effects e t) index
+        | _ when shares_index_meta e index left right ->
+          match factor_left e product = factor_right e product with
+            | true  -> reason_root
+            | false -> reason_factors
+        | _ -> blocking_reason e (type_effects e t) index
     )
 
 let shares_index_meta : bytes -> u32 -> u32 -> u32 -> bool :=

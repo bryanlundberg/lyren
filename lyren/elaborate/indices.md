@@ -58,8 +58,8 @@ let at : {n : nat} -> ref (array u32 n) -> fin n -> u32 :=
 - In the body `n` equals only itself. An index `i : fin n` is below the length of
   `xs`. A numeral or an index of another type is `unsupported expression`, as no
   proof reads such a length yet.
-- `at {n := 4}` gives the number itself. A number that nothing tells is
-  `unsupported generic` at the name of the function.
+- `at {n := 4}` gives the number itself. An undetermined index can be
+  supplied this way at the call.
 - `{n @ 0 : nat}` says the same and lets no value of `n` reach the body, see
   [usages](usages.md). `{n @ 1 : nat}` is `unsupported binder`.
 
@@ -82,14 +82,32 @@ let first : {n : nat} -> ref (array u32 (n + 1)) -> u32 :=
   is `rejected type`. For `array u8 (2 * n)` so is an array with an odd length.
 - `array u8 (n + m)` alone does not tell two inputs. The sum waits until another argument
   tells one of them, in either order, or until a second sum with the same two does. What
-  still waits when the declaration ends is `unsupported generic` at the name of the
-  function. `n + m = 0` makes both zero.
+  remains undetermined in this case is `rejected ambiguous` at the call.
+  `n + m = 0` makes both zero.
 - No input is below zero. So `xs[0]` is in range where the length is `n + 1`, and so is an
   `i : fin n`. `xs[0]` for the length `n` is `unsupported expression`.
-- The product of two inputs and a difference with an input are `unsupported type`, and
-  so is a sum whose numbers no word holds.
+- A difference with an input is `unsupported type`, and so is a sum whose numbers
+  no word holds.
 
-[TYP.INDEX.034](../.x/tests/types/indices/sums.lyr) and the cases after it show each.
+### Why a length fails
+
+The checker reports the constraint that remains after cancellation.
+For `2*n + 1 = 6`, it is 5 that must be a multiple of 2. For `n*n = 15`,
+the target must be a perfect square. Both failures point at the argument.
+The [reason](README.md#reasons) carries these numbers as decimal fields
+in request W. Request C keeps the rule and offset.
+
+A product can wait for more information. For `n*m = 12`, another argument
+of length `m = 3` gives `n = 4`. Without it the product blocks inference.
+For `n*0 = 0` every natural number fits, so the call is ambiguous. An
+explicit argument such as `split {n := 4} xs` can supply a missing factor.
+For `n*n = k` with arbitrary `k`, the checker needs a square length such as
+`j*j` to recover `j`.
+
+See the [affine cases](../.x/tests/types/indices/sums.lyr),
+[squares](../.x/tests/inference/indices/squares.lyr),
+[systems](../.x/tests/inference/indices/systems.lyr) and
+[editor sessions](../../tests/compiler/lsp/next_fixes.lyr).
 
 ## Functions for every length
 
