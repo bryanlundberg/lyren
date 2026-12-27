@@ -1,0 +1,185 @@
+// The laws of env.std.encoding.binary for each number of the list below, in both
+// orders. main writes each law that held and fails at one that did not. The bytes are
+// compared one by one with slice.len and an index, so no law leans on a reader alone.
+let env.demo.laws.(broken, held, law, outcome)
+let env.std.encoding.binary
+
+let main :=
+  | () -> (
+    every read_again
+      |> law "u16_at, u32_at and u64_at give what the three writers put before"
+      |> log;
+    every turned
+      |> law "the bytes of big are those of little from the last to the first"
+      |> log;
+    every lowest_first
+      |> law "little puts the lowest byte first, and each next byte is 256 times more"
+      |> log;
+    every ends
+      |> law "a reader gives none exactly where fewer bytes are left than it takes"
+      |> log
+  )
+
+// What both orders say, since every law holds for each of them.
+let both : (binary.order -> u64 -> bool / alloc) -> u64 -> bool / alloc :=
+  | holds n -> holds binary.little n ∧ holds binary.big n
+
+let read_again : u64 -> bool / alloc :=
+  | n -> both again n
+
+let again : binary.order -> u64 -> bool / alloc :=
+  | way n -> (
+    let room := arena 64;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    match with (attempt binary.problem) (three way n xs) with
+      | err _ -> false
+      | ok _  -> (
+        let data := vector.view xs;
+        is16 (
+          low16 n
+        ) (
+          binary.u16_at way 0 data
+        ) ∧ is32 (
+          low32 n
+        ) (binary.u32_at way 2 data) ∧ is64 n (binary.u64_at way 6 data)
+      )
+  )
+
+// The lowest 16 bits, the lowest 32 bits and all 64 bits of a number, one after
+// another.
+let three :
+  binary.order -> u64 -> mut {r} (vector u8) ->
+    () / alloc, state r, fail binary.problem :=
+  | way n xs -> (
+    binary.put_u16 way (low16 n) xs;
+    binary.put_u32 way (low32 n) xs;
+    binary.put_u64 way n xs
+  )
+
+let low16 : u64 -> u16 :=
+  | n -> u16 (n & 65535)
+
+let low32 : u64 -> u32 :=
+  | n -> u32 (n & 4294967295)
+
+let is16 : u16 -> option u16 -> bool :=
+  | n (some m) -> decide_bool (n = m)
+  | _ none     -> false
+
+let is32 : u32 -> option u32 -> bool :=
+  | n (some m) -> decide_bool (n = m)
+  | _ none     -> false
+
+let is64 : u64 -> option u64 -> bool :=
+  | n (some m) -> decide_bool (n = m)
+  | _ none     -> false
+
+let turned : u64 -> bool / alloc :=
+  | n -> (
+    let room := arena 64;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    match with (attempt binary.problem) (twice n xs) with
+      | err _ -> false
+      | ok _  -> mirrored 8 0 (vector.view xs)
+  )
+
+let twice : u64 -> mut {r} (vector u8) -> () / alloc, state r, fail binary.problem :=
+  | n xs -> (
+    binary.put_u64 binary.little n xs;
+    binary.put_u64 binary.big    n xs
+  )
+
+// Whether the byte i of the first eight is the byte 15 - i of all sixteen.
+let mirrored : u32 -> u32 -> bytes -> bool :=
+  | 0 _ _ -> true
+  | left i data when i < slice.len data ∧ 15 - i < slice.len data ∧ i < 16 ->
+    decide_bool (data[i] = data[15 - i]) ∧ mirrored (left - 1) (i + 1) data
+  | _ _ _ -> false
+
+let lowest_first : u64 -> bool / alloc :=
+  | n -> (
+    let room := arena 64;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    match with (attempt binary.problem) (binary.put_u64 binary.little n xs) with
+      | err _ -> false
+      | ok _  -> decide_bool (summed 8 7 (vector.view xs) 0 = n)
+  )
+
+// The number of eight bytes, from the highest one down.
+let summed : u32 -> u32 -> bytes -> u64 -> u64 :=
+  | 0 _ _ made -> made
+  | left i data made when i < slice.len data ->
+    summed (left - 1) (i - 1) data (made * 256 + u64 data[i])
+  | _ _ _ made -> made
+
+let ends : u64 -> bool / alloc :=
+  | n -> both cut n
+
+// For each length from 0 to 9 and each offset from 0 to 10.
+let cut : binary.order -> u64 -> bool / alloc :=
+  | way n -> (
+    let room := arena 64;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    match with (attempt binary.problem) (three way n xs) with
+      | err _ -> false
+      | ok _  -> lengths 10 0 way (vector.view xs)
+  )
+
+let lengths : u32 -> u32 -> binary.order -> bytes -> bool :=
+  | 0 _ _ _ -> true
+  | left size way data when size ≤ slice.len data ->
+    offsets 11 0 way data[0..size] ∧ lengths (left - 1) (size + 1) way data
+  | _ _ _ _ -> false
+
+let offsets : u32 -> u32 -> binary.order -> bytes -> bool :=
+  | 0 _ _ _ -> true
+  | left at way data ->
+    fits 2 at data (
+      some16 (binary.u16_at way at data)
+    ) ∧ fits 4 at data (
+      some32 (binary.u32_at way at data)
+    ) ∧ fits 8 at data (
+      some64 (binary.u64_at way at data)
+    ) ∧ offsets (left - 1) (at + 1) way data
+
+// Whether a reader gave a number exactly if so many bytes stand from the offset on.
+let fits : u32 -> u32 -> bytes -> bool -> bool :=
+  | width at data true  -> at + width ≤ slice.len data
+  | width at data false -> slice.len data < at + width
+
+let some16 : option u16 -> bool :=
+  | some _ -> true
+  | none   -> false
+
+let some32 : option u32 -> bool :=
+  | some _ -> true
+  | none   -> false
+
+let some64 : option u64 -> bool :=
+  | some _ -> true
+  | none   -> false
+
+let every : (u64 -> bool / alloc) -> outcome / alloc :=
+  | holds -> every_from 0 holds
+
+let every_from : u32 -> (u64 -> bool / alloc) -> outcome / alloc :=
+  | n holds -> match (n < 12, holds (sample n)) with
+    | (false, _)    -> held
+    | (true, true)  -> every_from (n + 1) holds
+    | (true, false) -> broken
+
+// The ends of each width, numbers whose bytes all differ, and one that reads the same
+// in both orders.
+let sample : u32 -> u64 :=
+  | 0  -> 0
+  | 1  -> 1
+  | 2  -> 255
+  | 3  -> 256
+  | 4  -> 65535
+  | 5  -> 65536
+  | 6  -> 4294967295
+  | 7  -> 4294967296
+  | 8  -> 18446744073709551615
+  | 9  -> 72623859790382856
+  | 10 -> 9223372036854775808
+  | _  -> 1234605616436508552

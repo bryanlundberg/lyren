@@ -49,6 +49,11 @@ u32_at order 0 (the bytes that put_u32 order n puts) = some n
 u32_at big at data = u32_at little at (the same four bytes in the other order)
 ```
 
+A [program](../../../tests/next/encoding/binary/binary_laws.lyr) tries four laws on 12
+numbers in both orders: the readers give what the writers put, the bytes of `big` are
+those of `little` turned around, `little` puts the lowest byte first, and a reader
+gives `none` exactly where too few bytes are left.
+
 The [cases](../../../tests/next/encoding/binary/cases.lyr) have numbers and bytes that
 Python's `int.from_bytes` and `to_bytes` give. The
 [transcript](../../../tests/next/encoding/binary/transcript.txt) runs them with the
