@@ -3,8 +3,9 @@
 Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
 
 1. Every program in [programs.txt](programs.txt) (and its sibling program
-   tables, including [float_programs.txt](float_programs.txt) and
-   [atomic_programs.txt](atomic_programs.txt)) runs through
+   tables, including [float_programs.txt](float_programs.txt),
+   [atomic_programs.txt](atomic_programs.txt) and
+   [instance_programs.txt](instance_programs.txt)) runs through
    `lsp_parse` (`I`), `lsp_check` (`M`), `lsp_settle` (`C`), `next_coda`, and
    `//coda/graph:verify`. Its `main` value in `//coda/graph:evaluate` is
    compared directly against the Lyren reference evaluator (`next_run` +
@@ -29,7 +30,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    prelude/user failures (`main failed with ...\n` via `send` on stream 2 and
    `stop 1`, which WebAssembly lacks), layouts, and frames with cells, arrays, `mut`
    places and closures. [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
-   array and 1,000,000 that make a cell and an array, each in 64 bytes of room.
+   array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
+   1,000,000 tail calls of a generic function over an array in 192.
    [entry_refusals.lyr](entry_refusals.lyr) holds
    what Program mode refuses. Missing or non-unit `main` entries and non-printable
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`

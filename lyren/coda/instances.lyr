@@ -1,0 +1,626 @@
+// Reachable-only worklist, generic instance table, growing-key cycle detection,
+// and closure-instance metadata for next_coda.
+//
+// Unified Wire v1 function ID namespace:
+//   0 .. 1023            monomorphic top-level declarations
+//   1024 .. 999999       sealed nominal constructor candidates (owner*32 + pos)
+//   1000000 .. 1999999   lifted lambdas & partial wrappers (`cl_<tag>`)
+//   2000000 .. 2999999   closure dispatchers (`cl_apply_<d>`)
+//   3000000              Program-mode `main` wrapper
+//   4000000 .. 4000511   monomorphized generic/specialized instances (`gi_<k>`)
+
+let inst_fn_base     := 4000000
+
+let inst_limit       := 512
+
+let inst_tpool_limit := 4096
+
+let inst_epool_limit := 2048
+
+let inst_kpool_limit := 1024
+
+let inst_queue_limit := 2048
+
+// 32 constructors for each declaration.
+let inst_ctor_limit    := 32768
+
+let inst_max_depth     := 24
+
+let inst_tmp_depth_lim := 8
+
+let inst_tmp_stride    := 832
+
+let inst_base          := p2_arena_total
+
+let inst_count_off     := inst_base
+
+let inst_tpool_off     := inst_base + 4
+
+let inst_epool_off     := inst_base + 8
+
+let inst_kpool_off     := inst_base + 12
+
+let inst_qhead_off     := inst_base + 16
+
+let inst_qtail_off     := inst_base + 20
+
+let inst_cur_off       := inst_base + 24
+
+let inst_cl_emit_off   := inst_base + 28
+
+let inst_seen_off      := inst_base + 32
+
+let inst_tmp_sp_off    := inst_base + 36
+
+let inst_decl_q_base   := inst_base + 40
+
+let inst_ctor_q_base   := inst_decl_q_base + 1024
+
+let inst_queue_base    := inst_ctor_q_base + inst_ctor_limit
+
+let inst_row_base      := inst_queue_base + 8192
+
+let inst_tpool_base    := inst_row_base + 24576
+
+let inst_epool_base    := inst_tpool_base + 32768
+
+let inst_kpool_base    := inst_epool_base + 16384
+
+let inst_cl_extra_base := inst_kpool_base + 24576
+
+let inst_tmp_base      := inst_cl_extra_base + 4096
+
+let inst_arena_total   := inst_tmp_base + 6656
+
+// Reset all instance, worklist, and closure-extra tables at module start.
+let inst_reset :=
+  | (f : bytes) : u32 -> (
+    let _ := store_word f inst_count_off   0;
+    let _ := store_word f inst_tpool_off   0;
+    let _ := store_word f inst_epool_off   0;
+    let _ := store_word f inst_kpool_off   0;
+    let _ := store_word f inst_qhead_off   0;
+    let _ := store_word f inst_qtail_off   0;
+    let _ := store_word f inst_cur_off     0;
+    let _ := store_word f inst_cl_emit_off 0;
+    let _ := store_word f inst_seen_off    0;
+    let _ := store_word f inst_tmp_sp_off  0;
+    let _ := fr_zero_bytes f inst_decl_q_base 0 1024;
+    let _ := fr_zero_words f inst_ctor_q_base 0 8192;
+    fr_zero_words f inst_cl_extra_base 0 1024
+  )
+
+let inst_set_cur :=
+  | (f : bytes) (id : u32) : u32 -> store_word f inst_cur_off id
+
+// Separate the function that is about to be printed from the last one.
+let inst_begin_print :=
+  | (o f : bytes) : u32 -> (
+    let seen := load_word f inst_seen_off;
+    let _    := store_word f inst_seen_off (seen + 1);
+    match seen with
+      | 0 -> 0
+      | _ -> out_put o 44
+  )
+
+let inst_has_work :=
+  | (f : bytes) : bool ->
+    load_word f inst_qhead_off < load_word f inst_qtail_off
+
+let inst_pop_work :=
+  | (f : bytes) : u32 -> (
+    let h  := load_word f inst_qhead_off;
+    let id := load_word f (inst_queue_base + h * 4);
+    let _  := store_word f inst_qhead_off (h + 1);
+    id
+  )
+
+// Enqueue a monomorphic top-level declaration once on the worklist.
+let inst_enqueue_mono :=
+  | (e f : bytes) (decl at : u32) : u32 ->
+    match decl < elaborate_declaration_limit with
+      | false -> 0
+      | true  -> match get (f, inst_decl_q_base + decl) with
+        | 0 -> (
+          let _ := put (f, inst_decl_q_base + decl, 1);
+          inst_push_work e f decl at
+        )
+        | _ -> 0
+
+// Enqueue every constructor candidate of a `{pub}` sealed nominal type.
+let inst_enqueue_nominal_all :=
+  | (e f : bytes) (owner ty at : u32) : u32 ->
+    inst_enqueue_ctor_list e f owner (constructors_of e ty) 0 at
+
+let inst_enqueue_ctor_list :=
+  | (e f : bytes) (owner cand pos at : u32) : u32 -> match cand with
+    | 0 -> 0
+    | _ -> (
+      let _ := inst_enqueue_ctor e f owner pos at;
+      inst_enqueue_ctor_list e f owner (type_second e cand) (pos + 1) at
+    )
+
+// Enqueue a sealed nominal constructor candidate `(owner, pos)` once.
+let inst_enqueue_ctor :=
+  | (e f : bytes) (owner pos at : u32) : u32 -> (
+    let slot := owner * 32 + pos;
+    let id   := elaborate_declaration_limit + slot;
+    match get (f, inst_ctor_q_base + slot) with
+      | 0 -> (
+        let _ := put (f, inst_ctor_q_base + slot, 1);
+        inst_push_work e f id at
+      )
+      | _ -> 0
+  )
+
+// Closure-entry metadata: enclosing instance ID (`0` or `1 + inst_idx`) and
+// `allow_fail` flag (`1` for fallible lambdas specialized into known-fn params).
+let inst_cl_inst :=
+  | (f : bytes) (tag : u32) : u32 -> load_word f (inst_cl_extra_base + tag * 8)
+
+let inst_cl_fail :=
+  | (f : bytes) (tag : u32) : u32 -> load_word f (inst_cl_extra_base + tag * 8 + 4)
+
+let inst_set_cl_extra :=
+  | (f : bytes) (tag inst_id fail_flag : u32) : u32 -> (
+    let row := inst_cl_extra_base + tag * 8;
+    let _   := store_word f row inst_id;
+    store_word f (row + 4) fail_flag
+  )
+
+// Whether declaration `decl` is polymorphic (generic kind 5, or clause-bound
+// `{e : effect}` / open type/index/effect parameters in its declared type).
+let inst_decl_is_poly :=
+  | (e : bytes) (decl : u32) : bool -> match declaration_kind e decl with
+    | 5 -> true
+    | 2 -> coda_type_has_open e (declaration_type e decl)
+    | _ -> false
+
+// Whether any input arrow of monomorphic `decl` has a catchable failure.
+let inst_decl_takes_fail_arrow :=
+  | (e : bytes) (decl : u32) : bool ->
+    inst_arrows_take_fail e (resolve e (declaration_type e decl))
+
+let inst_arrows_take_fail :=
+  | (e : bytes) (ty : u32) : bool -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> false
+      | true  -> match inst_arrow_has_fail e (type_first e t) with
+        | true  -> true
+        | false -> inst_arrows_take_fail e (type_second e t)
+  )
+
+let inst_arrow_has_fail :=
+  | (e : bytes) (ty : u32) : bool -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> false
+      | true  -> match row_has (type_effects e t) effect_fail with
+        | true  -> true
+        | false -> inst_arrow_has_fail e (type_second e t)
+  )
+
+// The words of an input. A function that can fail only comes as a known callee, and what
+// is passed for it is its environment.
+let inst_input_words :=
+  | (e f : bytes) (dom at : u32) : u32 -> match inst_arrow_has_fail e dom with
+    | true  -> 1
+    | false -> coda_flat_count e f dom at
+
+// Underlying declaration index for a mono decl or specialized instance `fn_id`,
+// or `most_word` for non-declaration functions (closures, dispatchers, etc.).
+let inst_decl_of_fn :=
+  | (f : bytes) (fn_id : u32) : u32 -> match true with
+    | _ when fn_id < elaborate_declaration_limit -> fn_id
+    | _ when inst_fn_base - 1 < fn_id -> inst_get_decl f (fn_id - inst_fn_base)
+    | _                               -> most_word
+
+// Concrete function type of a mono declaration or specialized instance `fn_id`.
+let inst_fn_type :=
+  | (e f : bytes) (fn_id : u32) : u32 -> match inst_fn_base - 1 < fn_id with
+    | true  -> inst_get_ty f (fn_id - inst_fn_base)
+    | false -> resolve e (declaration_type e fn_id)
+
+let inst_restore_cur :=
+  | (e f : bytes) : u32 -> inst_activate_or_clear e f (inst_cur f)
+
+// Activate `inst_id` (`0` = clear, `1 + idx` = instance `idx`).
+let inst_activate_or_clear :=
+  | (e f : bytes) (inst_id : u32) : u32 -> match inst_id with
+    | 0 -> coda_subst_clear e
+    | _ -> inst_activate_subst e f (inst_id - 1)
+
+// Load instance `idx`'s permanent substitution tables from `f` into `e`.
+let inst_activate_subst :=
+  | (e f : bytes) (idx : u32) : u32 -> (
+    let row    := inst_row idx;
+    let tstart := load_word f (row + 8);
+    let tcnt   := load_word f (row + 12);
+    let estart := load_word f (row + 16);
+    let ecnt   := load_word f (row + 20);
+    let kstart := load_word f (row + 24);
+    let kcnt   := load_word f (row + 28);
+    let _      := inst_copy_t_to_e e f tstart 0 tcnt;
+    let _      := inst_copy_e_to_e e f estart 0 ecnt;
+    let _      := inst_copy_k_to_e e f kstart 0 kcnt;
+    coda_subst_set_active e tcnt ecnt kcnt
+  )
+
+let inst_copy_t_to_e :=
+  | (e f : bytes) (start i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let src := inst_tpool_row (start + i);
+      let dst := coda_subst_trow i;
+      let _   := store_word e dst (load_word f src);
+      let _   := store_word e (dst + 4) (load_word f (src + 4));
+      inst_copy_t_to_e e f start (i + 1) n
+    )
+
+let inst_copy_e_to_e :=
+  | (e f : bytes) (start i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let src := inst_epool_row (start + i);
+      let dst := coda_subst_erow i;
+      let _   := store_word e dst (load_word f src);
+      let _   := store_word e (dst + 4) (load_word f (src + 4));
+      inst_copy_e_to_e e f start (i + 1) n
+    )
+
+let inst_copy_k_to_e :=
+  | (e f : bytes) (start i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let src := inst_kpool_row (start + i);
+      let dst := coda_subst_krow i;
+      let _   := store_word e dst (load_word f src);
+      let _   := store_word e (dst + 4)  (load_word f (src + 4));
+      let _   := store_word e (dst + 8)  (load_word f (src + 8));
+      let _   := store_word e (dst + 12) (load_word f (src + 12));
+      let _   := store_word e (dst + 16) (load_word f (src + 16));
+      let _   := store_word e (dst + 20) (load_word f (src + 20));
+      inst_copy_k_to_e e f start (i + 1) n
+    )
+
+// Look up or insert a candidate instance described by scratch frame `fr` in `f`.
+// Detects growing polymorphic-recursion cycles on the ancestor chain and refuses
+// cleanly with `unsupported generic@<at>`. Returns `(inst_fn_id, inst_ty)`.
+let inst_intern :=
+  | (b e f : bytes) (decl fr inst_ty key_size at : u32) : (u32, u32) -> (
+    let found := inst_find_existing b e f decl fr 0 (load_word f inst_count_off);
+    match 0 < found with
+      | true  -> (inst_fn_base + found - 1, inst_get_ty f (found - 1))
+      | false -> inst_add_new e f decl fr inst_ty key_size at
+  )
+
+let inst_add_new :=
+  | (e f : bytes) (decl fr inst_ty key_size at : u32) : (u32, u32) -> (
+    let parent := inst_cur f;
+    let depth  := match parent with
+      | 0 -> 1
+      | _ -> inst_get_depth f (parent - 1) + 1;
+    let cnt  := load_word f inst_count_off;
+    let tcnt := load_word f fr;
+    let ecnt := load_word f (fr + 4);
+    let kcnt := load_word f (fr + 8);
+    let ts   := load_word f inst_tpool_off;
+    let es   := load_word f inst_epool_off;
+    let ks   := load_word f inst_kpool_off;
+    match true with
+      | _ when inst_max_depth < depth -> (unsupported e missing_generic at, 0)
+      | _ when inst_grows_ancestor f decl parent key_size ->
+        (unsupported e missing_generic at, 0)
+      | _ when opposite (cnt < inst_limit)  ->
+        (unsupported e missing_generic at, 0)
+      | _ when inst_tpool_limit < ts + tcnt -> (exhausted e limit_steps at, 0)
+      | _ when inst_epool_limit < es + ecnt -> (exhausted e limit_steps at, 0)
+      | _ when inst_kpool_limit < ks + kcnt -> (exhausted e limit_steps at, 0)
+      | _ -> (
+        let _     := inst_copy_t_from_tmp f fr ts 0 tcnt;
+        let _     := inst_copy_e_from_tmp f fr es 0 ecnt;
+        let _     := inst_copy_k_from_tmp f fr ks 0 kcnt;
+        let _     := store_word f inst_tpool_off (ts + tcnt);
+        let _     := store_word f inst_epool_off (es + ecnt);
+        let _     := store_word f inst_kpool_off (ks + kcnt);
+        let row   := inst_row cnt;
+        let _     := store_word f row decl;
+        let _     := store_word f (row + 4)  inst_ty;
+        let _     := store_word f (row + 8)  ts;
+        let _     := store_word f (row + 12) tcnt;
+        let _     := store_word f (row + 16) es;
+        let _     := store_word f (row + 20) ecnt;
+        let _     := store_word f (row + 24) ks;
+        let _     := store_word f (row + 28) kcnt;
+        let _     := store_word f (row + 32) parent;
+        let _     := store_word f (row + 36) key_size;
+        let _     := store_word f (row + 40) depth;
+        let _     := store_word f (row + 44) at;
+        let _     := store_word f inst_count_off (cnt + 1);
+        let fn_id := inst_fn_base + cnt;
+        let _     := inst_push_work e f fn_id at;
+        (fn_id, inst_ty)
+      )
+  )
+
+// Walk the instantiation chain to catch growing cycles (`f a -> ... -> f (a, a)`).
+let inst_grows_ancestor :=
+  | (f : bytes) (decl parent new_size : u32) : bool -> match parent with
+    | 0 -> false
+    | _ -> (
+      let pidx := parent - 1;
+      let hit  := match inst_get_decl f pidx = decl with
+        | true  -> inst_get_key_size f pidx < new_size
+        | false -> false;
+      match hit with
+        | true  -> true
+        | false -> inst_grows_ancestor f decl (inst_get_parent f pidx) new_size
+    )
+
+let inst_copy_t_from_tmp :=
+  | (f : bytes) (fr dst_start i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let src := fr + 16 + i * 8;
+      let dst := inst_tpool_row (dst_start + i);
+      let _   := store_word f dst (load_word f src);
+      let _   := store_word f (dst + 4) (load_word f (src + 4));
+      inst_copy_t_from_tmp f fr dst_start (i + 1) n
+    )
+
+let inst_copy_e_from_tmp :=
+  | (f : bytes) (fr dst_start i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let src := fr + 272 + i * 8;
+      let dst := inst_epool_row (dst_start + i);
+      let _   := store_word f dst (load_word f src);
+      let _   := store_word f (dst + 4) (load_word f (src + 4));
+      inst_copy_e_from_tmp f fr dst_start (i + 1) n
+    )
+
+let inst_copy_k_from_tmp :=
+  | (f : bytes) (fr dst_start i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let src := fr + 400 + i * 24;
+      let dst := inst_kpool_row (dst_start + i);
+      let _   := store_word f dst (load_word f src);
+      let _   := store_word f (dst + 4)  (load_word f (src + 4));
+      let _   := store_word f (dst + 8)  (load_word f (src + 8));
+      let _   := store_word f (dst + 12) (load_word f (src + 12));
+      let _   := store_word f (dst + 16) (load_word f (src + 16));
+      let _   := store_word f (dst + 20) (load_word f (src + 20));
+      inst_copy_k_from_tmp f fr dst_start (i + 1) n
+    )
+
+let inst_find_existing :=
+  | (b e f : bytes) (decl fr i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> match inst_matches_row b e f decl fr i with
+      | true  -> i + 1
+      | false -> inst_find_existing b e f decl fr (i + 1) n
+
+let inst_matches_row :=
+  | (b e f : bytes) (decl fr idx : u32) : bool -> (
+    let row  := inst_row idx;
+    let tcnt := load_word f fr;
+    let ecnt := load_word f (fr + 4);
+    let kcnt := load_word f (fr + 8);
+    match true with
+      | _ when opposite (load_word f row = decl)        -> false
+      | _ when opposite (load_word f (row + 12) = tcnt) -> false
+      | _ when opposite (load_word f (row + 20) = ecnt) -> false
+      | _ when opposite (load_word f (row + 28) = kcnt) -> false
+      | _ when opposite (inst_same_tlist e f fr (load_word f (row + 8)) 0 tcnt)  ->
+        false
+      | _ when opposite (inst_same_elist e f fr (load_word f (row + 16)) 0 ecnt) ->
+        false
+      | _ -> inst_same_klist f fr (load_word f (row + 24)) 0 kcnt
+  )
+
+let inst_same_tlist :=
+  | (e f : bytes) (fr tstart i n : u32) : bool -> match i < n with
+    | false -> true
+    | true  -> (
+      let a  := fr + 16 + i * 8;
+      let c  := inst_tpool_row (tstart + i);
+      let p  := load_word f a;
+      let v1 := load_word f (a + 4);
+      let v2 := load_word f (c + 4);
+      let eq := match true with
+        | _ when opposite (p = load_word f c)          -> false
+        | _ when coda_param_sort e p = coda_sort_index -> v1 = v2
+        | _                                            -> inst_same_type e v1 v2;
+      match eq with
+        | true  -> inst_same_tlist e f fr tstart (i + 1) n
+        | false -> false
+    )
+
+let inst_same_elist :=
+  | (e f : bytes) (fr estart i n : u32) : bool -> match i < n with
+    | false -> true
+    | true  -> (
+      let a  := fr + 272 + i * 8;
+      let c  := inst_epool_row (estart + i);
+      let eq := match load_word f a = load_word f c with
+        | false -> false
+        | true  -> inst_same_eff e (load_word f (a + 4)) (load_word f (c + 4));
+      match eq with
+        | true  -> inst_same_elist e f fr estart (i + 1) n
+        | false -> false
+    )
+
+let inst_same_klist :=
+  | (f : bytes) (fr kstart i n : u32) : bool -> match i < n with
+    | false -> true
+    | true  -> (
+      let a  := fr + 400 + i * 24;
+      let c  := inst_kpool_row (kstart + i);
+      let eq := match true with
+        | _ when opposite (load_word f a = load_word f c)             -> false
+        | _ when opposite (load_word f (a + 4) = load_word f (c + 4)) -> false
+        | _ -> load_word f (a + 8) = load_word f (c + 8);
+      match eq with
+        | true  -> inst_same_klist f fr kstart (i + 1) n
+        | false -> false
+    )
+
+// Structural type equality for instance keys (extends `coda_same_type` with
+// `type_arrow` including effects and `type_function`).
+let inst_same_type :=
+  | (e : bytes) (first second : u32) : bool -> (
+    let l := resolve e first;
+    let r := resolve e second;
+    match true with
+      | _ when l = r -> true
+      | _ when l = 0 -> false
+      | _ when r = 0 -> false
+      | _ when opposite (descend_by e 4 0) -> false
+      | _ -> (
+        let ok := inst_same_type_in e l r;
+        let _  := ascend_by e 4 0;
+        ok
+      )
+  )
+
+let inst_same_type_in :=
+  | (e : bytes) (l r : u32) : bool -> match true with
+    | _ when coda_is_int e l -> coda_same_int e l r
+    | _ when coda_is_int e r -> false
+    | _ when opposite (type_kind e l = type_kind e r) -> false
+    | _ -> match type_kind e l with
+      | 10 -> inst_same_arrow e l r
+      | 49 -> inst_same_type e (type_second e l) (type_second e r)
+      | 27 -> match same_layout e l r with
+        | true  -> inst_same_type e (type_first e l) (type_first e r)
+        | false -> false
+      | _  -> inst_same_compound e (type_kind e l) l r
+
+let inst_same_arrow :=
+  | (e : bytes) (l r : u32) : bool -> match true with
+    | _ when opposite (inst_same_type e (type_first e l) (type_first e r))   ->
+      false
+    | _ when opposite (inst_same_type e (type_second e l) (type_second e r)) ->
+      false
+    | _ -> inst_same_eff e (type_effects e l) (type_effects e r)
+
+let inst_same_compound :=
+  | (e : bytes) (kind l r : u32) : bool -> match kind with
+    | 7  -> inst_same_type e (type_first e l) (type_first e r)
+    | 8  -> inst_same_type e (type_first e l) (type_first e r)
+    | 9  -> inst_same_type e (type_first e l) (type_first e r)
+    | 15 -> inst_same_type e (type_first e l) (type_first e r)
+    | 28 -> match type_second e l = type_second e r with
+      | true  -> inst_same_type e (type_first e l) (type_first e r)
+      | false -> false
+    | 29 -> inst_same_type e (type_first e l) (type_first e r)
+    | 30 -> inst_same_type e (type_first e l) (type_first e r)
+    | 33 -> match type_effects e l = type_effects e r with
+      | false -> false
+      | true  -> match inst_same_type e (type_first e l) (type_first e r) with
+        | true  -> inst_same_type e (type_second e l) (type_second e r)
+        | false -> false
+    | 43 -> match type_second e l = type_second e r with
+      | false -> false
+      | true  -> match type_first e l = 0 with
+        | true  -> type_first e r = 0
+        | false -> inst_same_type e (type_first e l) (type_first e r)
+    | 44 -> inst_same_component e l r
+    | 46 -> match index_of e l = index_of e r with
+      | true  -> inst_same_type e (type_first e l) (type_first e r)
+      | false -> false
+    | _  -> coda_same_kind e kind l r
+
+let inst_same_component :=
+  | (e : bytes) (l r : u32) : bool ->
+    match component_label e l = component_label e r with
+      | false -> false
+      | true  -> match inst_same_type e (type_first e l) (type_first e r) with
+        | false -> false
+        | true  -> match type_second e l = 0 with
+          | true  -> type_second e r = 0
+          | false -> inst_same_type e (type_second e l) (type_second e r)
+
+// Two effect words are equal for instance keys when they have the same failure
+// payloads (order-independent) and the same non-region/non-fail effect bits.
+let inst_same_eff :=
+  | (e : bytes) (w1 w2 : u32) : bool -> match w1 = w2 with
+    | true  -> true
+    | false -> match true with
+      | _ when opposite (inst_eff_subset e (names_of w1) (names_of w2)) -> false
+      | _ when opposite (inst_eff_subset e (names_of w2) (names_of w1)) -> false
+      | _ -> match row_has w1 effect_fail with
+        | true  -> row_has w2 effect_fail
+        | false -> opposite (row_has w2 effect_fail)
+
+let inst_eff_subset :=
+  | (e : bytes) (src dst : u32) : bool -> match src with
+    | 0 -> true
+    | _ -> (
+      let name := first_name e src;
+      let ok   := match is_payload name with
+        | false -> true
+        | true  -> inst_eff_has_payload e dst (resolve e (named_payload name));
+      match ok with
+        | true  -> inst_eff_subset e (later_names e src) dst
+        | false -> false
+    )
+
+let inst_eff_has_payload :=
+  | (e : bytes) (names wanted : u32) : bool -> match names with
+    | 0 -> false
+    | _ -> (
+      let name := first_name e names;
+      let hit  := match is_payload name with
+        | true  -> inst_same_type e (resolve e (named_payload name)) wanted
+        | false -> false;
+      match hit with
+        | true  -> true
+        | false -> inst_eff_has_payload e (later_names e names) wanted
+    )
+
+let inst_cur :=
+  | (f : bytes) : u32 -> load_word f inst_cur_off
+
+let inst_push_work :=
+  | (e f : bytes) (fn_id at : u32) : u32 -> (
+    let t := load_word f inst_qtail_off;
+    match t < inst_queue_limit with
+      | false -> exhausted e limit_steps at
+      | true  -> (
+        let _ := store_word f (inst_queue_base + t * 4) fn_id;
+        store_word f inst_qtail_off (t + 1)
+      )
+  )
+
+let inst_get_decl :=
+  | (f : bytes) (idx : u32) : u32 -> load_word f (inst_row idx)
+
+let inst_get_ty :=
+  | (f : bytes) (idx : u32) : u32 -> load_word f (inst_row idx + 4)
+
+let inst_get_parent :=
+  | (f : bytes) (idx : u32) : u32 -> load_word f (inst_row idx + 32)
+
+let inst_get_key_size :=
+  | (f : bytes) (idx : u32) : u32 -> load_word f (inst_row idx + 36)
+
+let inst_get_depth :=
+  | (f : bytes) (idx : u32) : u32 -> load_word f (inst_row idx + 40)
+
+let inst_get_at :=
+  | (f : bytes) (idx : u32) : u32 -> load_word f (inst_row idx + 44)
+
+let inst_row :=
+  | (idx : u32) : u32 -> inst_row_base + idx * 48
+
+let inst_tpool_row :=
+  | (i : u32) : u32 -> inst_tpool_base + i * 8
+
+let inst_epool_row :=
+  | (i : u32) : u32 -> inst_epool_base + i * 8
+
+let inst_kpool_row :=
+  | (i : u32) : u32 -> inst_kpool_base + i * 24

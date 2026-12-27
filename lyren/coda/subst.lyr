@@ -1,0 +1,599 @@
+// Active type/index/effect/known-callee substitution environment for next_coda
+// generic instantiation.
+//
+// Lives in the unused binding table region of `e` (24576..25600, inside
+// `elaborate_binding_base..elaborate_snapshot_base`), so `coda_node_type b e`
+// applies active substitutions transparently everywhere in next_coda without
+// altering function signatures across the lowering passes.
+
+let coda_subst_base     := 24576
+
+let coda_subst_flag_off := 24576
+
+let coda_subst_tcnt_off := 24580
+
+let coda_subst_ecnt_off := 24584
+
+let coda_subst_kcnt_off := 24588
+
+let coda_subst_tbase    := 24592
+
+let coda_subst_tlimit   := 32
+
+let coda_subst_ebase    := 24848
+
+let coda_subst_elimit   := 16
+
+let coda_subst_kbase    := 24976
+
+let coda_subst_klimit   := 16
+
+let coda_sort_type      := 0
+
+let coda_sort_small     := 1
+
+let coda_sort_level     := 2
+
+let coda_sort_ctor      := 3
+
+let coda_sort_index     := 4
+
+let coda_subst_clear :=
+  | (e : bytes) : u32 -> (
+    let _ := store_word e coda_subst_flag_off 0;
+    let _ := store_word e coda_subst_tcnt_off 0;
+    let _ := store_word e coda_subst_ecnt_off 0;
+    store_word e coda_subst_kcnt_off 0
+  )
+
+let coda_subst_set_active :=
+  | (e : bytes) (tcnt ecnt kcnt : u32) : u32 -> (
+    let _ := store_word e coda_subst_tcnt_off tcnt;
+    let _ := store_word e coda_subst_ecnt_off ecnt;
+    let _ := store_word e coda_subst_kcnt_off kcnt;
+    store_word e coda_subst_flag_off 1
+  )
+
+let coda_next_explicit :=
+  | (b : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> coda_explicit_from b (next_sibling b node)
+
+let coda_count_explicit :=
+  | (b : bytes) (node : u32) : u32 -> match coda_explicit_from b node with
+    | 0 -> 0
+    | _ -> 1 + coda_count_explicit b (next_sibling b (coda_explicit_from b node))
+
+// Look up a substituted type parameter by source spelling (for `mem.size_of a`).
+let coda_subst_lookup_name :=
+  | (b e : bytes) (name : u32) : u32 -> match coda_subst_active e with
+    | false -> 0
+    | true  -> coda_subst_find_name b e name 0 (load_word e coda_subst_tcnt_off)
+
+let coda_subst_find_name :=
+  | (b e : bytes) (name i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let row   := coda_subst_trow i;
+      let param := load_word e row;
+      let sort  := coda_param_sort e param;
+      let fits  := match sort < coda_sort_level with
+        | true  -> same_name b name (type_first e param)
+        | false -> false;
+      match fits with
+        | true  -> load_word e (row + 4)
+        | false -> coda_subst_find_name b e name (i + 1) n
+    )
+
+// Apply the active substitution in `e` to type `ty`. When no substitution is
+// active, returns `resolve e ty` in O(1) without allocating any type record.
+let coda_subst_type :=
+  | (e : bytes) (ty : u32) : u32 -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0 -> 0
+      | _ when opposite (coda_subst_active e) -> t
+      | _ when opposite (descend_by e 4 0)    -> t
+      | _                                     -> ascend_by e 4 (coda_subst_in e t)
+  )
+
+let coda_subst_in :=
+  | (e : bytes) (t : u32) : u32 -> (
+    let kind := type_kind e t;
+    match kind with
+      | 42 -> coda_subst_param   e t
+      | 36 -> coda_subst_fin     e t
+      | 46 -> coda_subst_array   e t
+      | 48 -> coda_subst_applied e t
+      | _ when opposite (holds_part kind) -> t
+      | _                                 -> coda_subst_compound e t kind
+  )
+
+let coda_subst_param :=
+  | (e : bytes) (t : u32) : u32 -> (
+    let found := coda_subst_find_t e t 0 (load_word e coda_subst_tcnt_off);
+    match found with
+      | 0 -> t
+      | _ -> load_word e (found + 4)
+  )
+
+let coda_subst_fin :=
+  | (e : bytes) (t : u32) : u32 -> (
+    let old := index_of e t;
+    let rep := coda_subst_index e old;
+    match rep = type_first e t with
+      | true  -> t
+      | false -> new_type e (noted_word e t) rep 0 0 0
+  )
+
+let coda_subst_array :=
+  | (e : bytes) (t : u32) : u32 -> (
+    let old_el  := resolve e (type_first e t);
+    let new_el  := coda_subst_type e old_el;
+    let old_len := index_of e t;
+    let new_len := coda_subst_index e old_len;
+    match true with
+      | _ when opposite (new_el = old_el) ->
+        new_type e (noted_word e t) new_el new_len (type_effects e t) 0
+      | _ when opposite (new_len = type_second e t) ->
+        new_type e (noted_word e t) new_el new_len (type_effects e t) 0
+      | _                                           -> t
+  )
+
+let coda_subst_applied :=
+  | (e : bytes) (t : u32) : u32 -> (
+    let old_a := resolve e (type_first  e t);
+    let old_f := resolve e (type_second e t);
+    let new_a := coda_subst_type e old_a;
+    let new_f := coda_subst_type e old_f;
+    match type_kind e new_f = type_function with
+      | true  -> resolve e (with_arguments e (type_second e new_f)
+        (type_first e new_f) new_a 0)
+      | false -> match true with
+        | _ when opposite (new_a = old_a) ->
+          new_type e (noted_word e t) new_a new_f (type_effects e t) 0
+        | _ when opposite (new_f = old_f) ->
+          new_type e (noted_word e t) new_a new_f (type_effects e t) 0
+        | _                               -> t
+  )
+
+let coda_subst_compound :=
+  | (e : bytes) (t kind : u32) : u32 -> (
+    let raw1 := type_first e t;
+    let old1 := resolve e raw1;
+    let new1 := match raw1 with
+      | 0 -> 0
+      | _ -> coda_subst_type e old1;
+    let raw2 := type_second e t;
+    let old2 := match holds_second kind with
+      | true  -> resolve e raw2
+      | false -> raw2;
+    let new2 := match holds_second kind with
+      | true  -> match raw2 with
+        | 0 -> 0
+        | _ -> coda_subst_type e old2
+      | false -> raw2;
+    let old_eff := type_effects e t;
+    let new_eff := match latent_effects e t with
+      | 0 -> old_eff
+      | _ -> coda_subst_eff e old_eff;
+    let same := match true with
+      | _ when opposite (new1 = old1)       -> false
+      | _ when opposite (new2 = old2)       -> false
+      | _ when opposite (new_eff = old_eff) -> false
+      | _                                   -> true;
+    match same with
+      | true  -> t
+      | false -> new_type e (noted_word e t) new1 new2 new_eff 0
+  )
+
+// Substitute index parameters (`sort_index`) inside closed, linear-sum, or
+// factor index expressions.
+let coda_subst_index :=
+  | (e : bytes) (idx : u32) : u32 -> (
+    let s := settled_index e idx;
+    match true with
+      | _ when closed_index s                 -> s
+      | _ when opposite (coda_subst_active e) -> s
+      | _ when opposite (descend_by e 4 0)    -> s
+      | _                                     -> ascend_by e 4 (coda_subst_index_in e s)
+  )
+
+let coda_subst_index_in :=
+  | (e : bytes) (s : u32) : u32 -> match is_factor e s with
+    | true  -> (
+      let l := coda_subst_index e (factor_left  e s);
+      let r := coda_subst_index e (factor_right e s);
+      product_index e l r
+    )
+    | false -> (
+      let (rec, cnt, rest) := index_term e s;
+      match rec with
+        | 0 -> rest
+        | _ -> (
+          let found := coda_subst_find_t e rec 0 (load_word e coda_subst_tcnt_off);
+          let term  := match found with
+            | 0 -> index_at e rec
+            | _ -> load_word e (found + 4);
+          let scaled := scaled_index e term cnt;
+          let tail   := coda_subst_index e rest;
+          added_index e scaled tail
+        )
+    )
+
+// Substitute effect row variables (`is_row`) and payload types (`is_payload`)
+// inside an effect word.
+let coda_subst_eff :=
+  | (e : bytes) (word : u32) : u32 -> match true with
+    | _ when word = 0 -> 0
+    | _ when opposite (coda_subst_active e) -> word
+    | _ -> coda_subst_eff_names e (names_of word) (coda_base_eff_bits e word)
+
+// Fixed effect bits of `word` excluding `effect_fail` and `effect_state` if
+// those are carried by explicit payload/region names (they are re-added as
+// names are merged).
+let coda_base_eff_bits :=
+  | (e : bytes) (word : u32) : u32 -> (
+    let bits  := effect_bits word;
+    let names := names_of word;
+    let b1    := match tells e names effect_fail with
+      | true  -> bits - effect_fail
+      | false -> bits;
+    match tells e names effect_state with
+      | true  -> b1 - effect_state
+      | false -> b1
+  )
+
+let coda_subst_eff_names :=
+  | (e : bytes) (names acc : u32) : u32 -> match names with
+    | 0 -> acc
+    | _ -> (
+      let name := first_name e names;
+      let own  := coda_subst_eff_one e name;
+      coda_subst_eff_names e (later_names e names) (coda_merge_eff_words e acc own)
+    )
+
+let coda_subst_eff_one :=
+  | (e : bytes) (name : u32) : u32 -> match true with
+    | _ when is_row name     -> (
+      let found := coda_subst_find_e e name 0 (load_word e coda_subst_ecnt_off);
+      match found with
+        | 0 -> name_effects name
+        | _ -> load_word e (found + 4)
+    )
+    | _ when is_payload name ->
+      named_payload name |> coda_subst_type e |> failure_of
+    | _                      -> name_effects name
+
+// Merge two effect words (union of bits and deduplicated union of names).
+let coda_merge_eff_words :=
+  | (e : bytes) (left right : u32) : u32 -> match true with
+    | _ when left = 0     -> right
+    | _ when right = 0    -> left
+    | _ when left = right -> left
+    | _ -> (
+      let bits  := mask_union (effect_bits left) (effect_bits right) 1;
+      let names := coda_merge_eff_names e (names_of right) (names_of left);
+      with_names bits names
+    )
+
+let coda_merge_eff_names :=
+  | (e : bytes) (src dst : u32) : u32 -> match src with
+    | 0 -> dst
+    | _ -> (
+      let name := first_name e src;
+      let next := match coda_eff_has_name e dst name with
+        | true  -> dst
+        | false -> put_name e name dst;
+      coda_merge_eff_names e (later_names e src) next
+    )
+
+let coda_eff_has_name :=
+  | (e : bytes) (names wanted : u32) : bool -> match names with
+    | 0 -> false
+    | _ when first_name e names = wanted -> true
+    | _ -> coda_eff_has_name e (later_names e names) wanted
+
+let coda_subst_find_t :=
+  | (e : bytes) (param i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let row := coda_subst_trow i;
+      match load_word e row = param with
+        | true  -> row
+        | false -> coda_subst_find_t e param (i + 1) n
+    )
+
+let coda_subst_find_e :=
+  | (e : bytes) (evar i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let row := coda_subst_erow i;
+      match load_word e row = evar with
+        | true  -> row
+        | false -> coda_subst_find_e e evar (i + 1) n
+    )
+
+// Whether `ty` contains any unbound type/index/effect parameter or open meta.
+let coda_type_has_open :=
+  | (e : bytes) (ty : u32) : bool -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0 -> false
+      | _ when opposite (descend_by e 4 0) -> true
+      | _ -> (
+        let open := coda_type_open_in e t;
+        let _    := ascend_by e 4 0;
+        open
+      )
+  )
+
+let coda_type_open_in :=
+  | (e : bytes) (t : u32) : bool -> (
+    let kind := type_kind e t;
+    match kind with
+      | 11 -> true
+      | 42 -> true
+      | 48 -> true
+      | 57 -> true
+      | 36 -> opposite (closed_index (index_of e t))
+      | 46 -> match opposite (closed_index (index_of e t)) with
+        | true  -> true
+        | false -> coda_type_has_open e (type_first e t)
+      | _ when opposite (holds_part kind) -> false
+      | _                                 -> coda_type_open_parts e t kind
+  )
+
+let coda_type_open_parts :=
+  | (e : bytes) (t kind : u32) : bool -> match true with
+    | _ when 0 < type_first e t -> match coda_type_has_open e (type_first e t) with
+      | true  -> true
+      | false -> coda_type_open_rest e t kind
+    | _                         -> coda_type_open_rest e t kind
+
+let coda_type_open_rest :=
+  | (e : bytes) (t kind : u32) : bool -> (
+    let eff_open := match latent_effects e t with
+      | 0 -> false
+      | _ -> coda_eff_has_open e (type_effects e t);
+    match true with
+      | _ when eff_open -> true
+      | _ when holds_second kind -> match 0 < type_second e t with
+        | true  -> coda_type_has_open e (type_second e t)
+        | false -> false
+      | _                        -> false
+  )
+
+let coda_eff_has_open :=
+  | (e : bytes) (word : u32) : bool -> coda_eff_names_open e (names_of word)
+
+let coda_eff_names_open :=
+  | (e : bytes) (names : u32) : bool -> match names with
+    | 0 -> false
+    | _ -> (
+      let name := first_name e names;
+      let bad  := match true with
+        | _ when is_row name     -> type_second e (name * 16) = 0
+        | _ when is_payload name -> coda_type_has_open e (named_payload name)
+        | _                      -> false;
+      match bad with
+        | true  -> true
+        | false -> coda_eff_names_open e (later_names e names)
+    )
+
+// Structural size of a concrete type (used for growing-key cycle detection).
+let coda_type_size :=
+  | (e : bytes) (ty : u32) : u32 -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0 -> 0
+      | _ when opposite (descend_by e 4 0) -> 1024
+      | _                                  -> ascend_by e 4 (coda_type_size_in e t)
+  )
+
+let coda_type_size_in :=
+  | (e : bytes) (t : u32) : u32 -> (
+    let kind := type_kind e t;
+    match holds_part kind with
+      | false -> 1
+      | true  -> (
+        let s1 := match type_first e t with
+          | 0 -> 0
+          | _ -> coda_type_size e (type_first e t);
+        let s2 := match holds_second kind with
+          | true  -> match type_second e t with
+            | 0 -> 0
+            | _ -> coda_type_size e (type_second e t)
+          | false -> 0;
+        let tot := 1 + s1 + s2;
+        match 1024 < tot with
+          | true  -> 1024
+          | false -> tot
+      )
+  )
+
+// Attach extra concrete effect word `extra` onto the `k`-th arrow of `ty`.
+let inst_with_final_eff :=
+  | (e : bytes) (ty k extra : u32) : u32 -> (
+    let t := resolve e ty;
+    match true with
+      | _ when extra = 0 -> t
+      | _ when k = 0     -> t
+      | _ when opposite (type_kind e t = type_arrow) -> t
+      | _ when k = 1 -> (
+        let merged := coda_merge_eff_words e (type_effects e t) extra;
+        new_type e (noted_word e t) (type_first e t) (type_second e t) merged 0
+      )
+      | _ -> (
+        let rest := inst_with_final_eff e (type_second e t) (k - 1) extra;
+        new_type e (noted_word e t) (type_first e t) rest (type_effects e t) 0
+      )
+  )
+
+// Collect concrete failure effects raised inside a lambda's body (`check_against`
+// marks a lambda checked against an effect-polymorphic parameter with the call's
+// open effect variable rather than its inferred failure row).
+//
+// An index, a division, a shift, a conversion and an allocation fail with a failure of the
+// language. Each of those that somebody handles here goes into the row, whatever the body
+// does: one that the row lacks would end the program and not reach its handler. A failure of
+// the program that this walk does not see is refused where the body raises it.
+let inst_scan_lambda_fails :=
+  | (b e f : bytes) (lam : u32) : u32 -> (
+    let clause := only_clause b lam;
+    match clause with
+      | 0 -> 0
+      | _ ->
+        inst_scan_expr_fails b e f (clause_body b clause) 0
+        |> inst_handled_fails e f 1
+    )
+
+let inst_handled_fails :=
+  | (e f : bytes) (which acc : u32) : u32 -> match 5 < which with
+    | true  -> acc
+    | false -> (
+      let own := match eff_has_handler e f (fixed_failure which) with
+        | true  -> failure_of (fixed_failure which)
+        | false -> 0;
+      inst_handled_fails e f (which + 1) (coda_merge_eff_words e acc own)
+    )
+
+let inst_scan_expr_fails :=
+  | (b e f : bytes) (node depth : u32) : u32 -> match true with
+    | _ when node = 0   -> 0
+    | _ when 64 < depth -> 0
+    | _ -> match node_kind b node with
+      | 12 -> 0
+      | 17 -> inst_scan_match_fails b e f node (depth + 1)
+      | 28 -> 0
+      | 7  -> inst_scan_apply_fails b e f node (depth + 1)
+      | 31 -> inst_scan_try_fails   b e f node (depth + 1)
+      | _  -> inst_scan_list_fails b e f (first_child b node) 0 (depth + 1)
+
+let inst_scan_match_fails :=
+  | (b e f : bytes) (node depth : u32) : u32 -> (
+    let subj := first_child b node;
+    let arms := next_sibling b subj;
+    let s1   := inst_scan_expr_fails b e f subj depth;
+    inst_scan_arms_fails b e f (first_child b arms) s1 depth
+  )
+
+let inst_scan_arms_fails :=
+  | (b e f : bytes) (arm acc depth : u32) : u32 -> match arm with
+    | 0 -> acc
+    | _ -> (
+      let s1 := inst_scan_expr_fails b e f (clause_body b arm) depth;
+      inst_scan_arms_fails b e f (next_sibling b arm)
+        (coda_merge_eff_words e acc s1) depth
+    )
+
+let inst_scan_list_fails :=
+  | (b e f : bytes) (child acc depth : u32) : u32 -> match child with
+    | 0 -> acc
+    | _ -> (
+      let sub := inst_scan_expr_fails b e f child depth;
+      inst_scan_list_fails b e f (next_sibling b child)
+        (coda_merge_eff_words e acc sub) depth
+    )
+
+let inst_scan_try_fails :=
+  | (b e f : bytes) (node depth : u32) : u32 -> (
+    let op  := first_child b node;
+    let sub := inst_scan_expr_fails b e f op depth;
+    let oty := resolve e (coda_node_type b e op);
+    let own := match type_kind e oty = type_result with
+      | true  -> failure_of (resolve e (type_second e oty))
+      | false -> 0;
+    coda_merge_eff_words e sub own
+  )
+
+let inst_scan_apply_fails :=
+  | (b e f : bytes) (node depth : u32) : u32 -> (
+    let head := first_child b node;
+    let arg  := next_sibling b head;
+    let sub  := inst_scan_list_fails b e f arg 0 depth;
+    let own  := match node_kind b head = tree_name with
+      | false -> inst_scan_expr_fails b e f head depth
+      | true  -> inst_scan_head_fails b e f head arg;
+    coda_merge_eff_words e sub own
+  )
+
+let inst_scan_head_fails :=
+  | (b e f : bytes) (head arg : u32) : u32 -> match marked_meaning e head with
+    | means_prelude -> inst_scan_prelude_fails b e f head arg
+    | means_local binder -> (
+      let krow := coda_subst_lookup_known e binder;
+      match krow with
+        | 0 -> 0
+        | _ -> inst_only_fails e (load_word e (krow + 20))
+    )
+    | means_declared idx -> match declaration_kind e idx with
+      | 2 -> inst_only_fails e (coda_call_effects b e (coda_explicit_from b arg)
+        (resolve e (declaration_type e idx)) 0)
+      | _ -> 0
+    | means_nothing -> 0
+
+let inst_scan_prelude_fails :=
+  | (b e f : bytes) (head arg : u32) : u32 -> match true with
+    | _ when word_code b head = 15 -> match arg with
+      | 0 -> 0
+      | _ -> (
+        let ety := coda_node_type b e arg;
+        match ety with
+          | 0 -> 0
+          | _ -> failure_of ety
+      )
+    | _                            -> 0
+
+let inst_only_fails :=
+  | (e : bytes) (word : u32) : u32 ->
+    inst_only_fail_names e (names_of word) 0
+
+let inst_only_fail_names :=
+  | (e : bytes) (names acc : u32) : u32 -> match names with
+    | 0 -> acc
+    | _ -> (
+      let name := first_name e names;
+      let next := match is_payload name with
+        | true  -> coda_merge_eff_words e acc (name_effects name)
+        | false -> acc;
+      inst_only_fail_names e (later_names e names) next
+    )
+
+// Look up a known-callee parameter binding by local binder AST node, or 0.
+let coda_subst_lookup_known :=
+  | (e : bytes) (binder : u32) : u32 -> match coda_subst_active e with
+    | false -> 0
+    | true  -> coda_subst_find_k e binder 0 (load_word e coda_subst_kcnt_off)
+
+let coda_subst_find_k :=
+  | (e : bytes) (binder i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let row := coda_subst_krow i;
+      match load_word e row = binder with
+        | true  -> row
+        | false -> coda_subst_find_k e binder (i + 1) n
+    )
+
+let coda_subst_active :=
+  | (e : bytes) : bool -> 0 < load_word e coda_subst_flag_off
+
+let coda_subst_trow :=
+  | (i : u32) : u32 -> coda_subst_tbase + i * 8
+
+let coda_subst_erow :=
+  | (i : u32) : u32 -> coda_subst_ebase + i * 8
+
+let coda_subst_krow :=
+  | (i : u32) : u32 -> coda_subst_kbase + i * 24
+
+let coda_param_sort :=
+  | (e : bytes) (param : u32) : u32 -> get (e, param + 1)
+
+// Skip braced implicit binders/arguments (`{a : type}`, `{n := 4}`, `{h @ 0 : p}`).
+let coda_explicit_from :=
+  | (b : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ when braced b node -> coda_explicit_from b (next_sibling b node)
+    | _                    -> node

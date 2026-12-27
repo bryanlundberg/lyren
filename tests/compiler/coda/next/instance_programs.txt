@@ -1,0 +1,266 @@
+=== inst_types
+// Generic functions specialized across scalars, wide ints, tuples, records,
+// options, results, inline sums, cells, and arrays.
+let box2 := (
+  x : u32,
+  y : i64,
+)
+
+let choice := | a -> (
+  | empty
+  | one a
+  | two (a, a)
+)
+
+let id : a -> a :=
+  | x -> x
+
+let swap : (a, b) -> (b, a) :=
+  | (x, y) -> (y, x)
+
+let unwrap_or : option a -> a -> a :=
+  | opt def -> match opt with
+    | some x -> x
+    | none   -> def
+
+let map_ok : (a -> b) -> result a e -> result b e :=
+  | f r -> match r with
+    | ok x  -> ok (f x)
+    | err e -> err e
+
+let pick_choice : choice a -> a -> a :=
+  | c def -> match c with
+    | empty      -> def
+    | one x      -> x
+    | two (x, _) -> x
+
+let make_cell : a -> cell a :=
+  | x -> cell x
+
+let {pub} main : () -> u32 / state, fail out_of_range :=
+  | () -> (
+    let a  := id (u32 10);
+    let b  := id (i64 5000000000);
+    let c  := id true;
+    let p  := id (box2 (x := 3, y := 4));
+    let (s1, s2) := swap (u32 7, i64 8);
+    let empty_opt : option u32 := none;
+    let u1 := unwrap_or (some (u32 20)) 0;
+    let u2 := unwrap_or empty_opt 5;
+    let ok_val : result u32 bool := ok (u32 9);
+    let r1 := map_ok (| (n : u32) -> n + 1) ok_val;
+    let r2 := match r1 with
+      | ok n  -> n
+      | err _ -> 0;
+    let ch := pick_choice (two (u32 11, u32 12)) 0;
+    let cl := make_cell (u32 100);
+    let old := cell.replace cl 200;
+    let xs : array u32 4 := id [1, 2, 3, 4];
+    let flag := match c with
+      | true  -> u32 1
+      | false -> 0;
+    a + u32 (b - 4999999990) + flag + p.x + u32 p.y + u32 s1 + s2 +
+      u1 + u2 + r2 + ch + old + cell.get cl + xs[0] + xs[3]
+  )
+
+=== inst_effects
+// Effect-polymorphic functions specialized at pure, prelude `fail zero_divisor`,
+// user `fail u32`, capturing fallible lambda, and clause-bound `{e : effect}`.
+let inc : u32 -> u32 :=
+  | x -> x + 1
+
+let safe_div : u32 -> u32 / fail zero_divisor :=
+  | x -> div 100 x
+
+let check_pos : u32 -> u32 / fail u32 :=
+  | x -> match x with
+    | 0 -> fail (u32 77)
+    | _ -> x * 2
+
+let apply : (u32 -> u32 / e) -> u32 -> u32 / e :=
+  | f x -> f x
+
+let apply_poly : (a -> b / e) -> a -> b / e :=
+  | f x -> f x
+
+let apply_nested : (a -> b / e) -> a -> b / e :=
+  | f x -> apply_poly f x
+
+let apply_clause :=
+  | {e : effect} (f : u32 -> u32 / e) (x : u32) : u32 / e -> f x
+
+let {pub} main : () -> u32 :=
+  | () -> (
+    let p1 := apply inc 41;
+    let p2 := apply_clause inc 9;
+    let r1 := with attempt (apply safe_div 5);
+    let r2 := with attempt (apply safe_div 0);
+    let r3 := with attempt (apply_nested check_pos 6);
+    let r4 := with attempt (apply_nested check_pos 0);
+    let k  := u32 13;
+    let r5 := with attempt (apply_poly (| (n : u32) -> match n with
+      | 0 -> fail k
+      | _ -> n + k) 0);
+    let r6 := with attempt (apply_clause (| n -> match n with
+      | 0 -> fail (k + 1)
+      | _ -> n + k) 7);
+    let v1 := match r1 with | ok n -> n | err _ -> 999;
+    let v2 := match r2 with | ok n -> n | err _ -> 3;
+    let v3 := match r3 with | ok n -> n | err _ -> 999;
+    let v4 := match r4 with | ok n -> n | err e -> e;
+    let v5 := match r5 with | ok n -> n | err e -> e;
+    let v6 := match r6 with | ok n -> n | err e -> e;
+    p1 + p2 + v1 + v2 + v3 + v4 + v5 + v6
+  )
+
+=== inst_indices
+// Compile-time numeric/index parameters `{n : nat}` on `array u32 n` and
+// explicit braced type arguments `{a := u32}`.
+let first_u32 : {n : nat} -> ref (array u32 n) -> u32 / fail bounds :=
+  | xs -> xs[0]
+
+let sum_two : {n : nat} -> ref (array u32 n) -> u32 / fail bounds :=
+  | xs -> xs[0] + xs[1]
+
+let pass_arr : {n : nat} -> array u32 n -> array u32 n :=
+  | xs -> xs
+
+let id_explicit : {a : type} -> a -> a :=
+  | x -> x
+
+let {pub} main : () -> u32 / fail bounds :=
+  | () -> (
+    let a : array u32 3 := [10, 20, 30];
+    let b : array u32 2 := [100, 200];
+    let c := pass_arr a;
+    let x := id_explicit {a := u32} 5;
+    first_u32 a + first_u32 b + sum_two b + c[2] + x
+  )
+
+=== inst_higher_order
+// Higher-order generics: compose, apply_twice, passing generic `id` as a
+// first-class value, partial application of generics, and lambdas inside generics.
+let id : a -> a :=
+  | x -> x
+
+let inc : u32 -> u32 :=
+  | x -> x + 1
+
+let dbl : u32 -> u32 :=
+  | x -> x * 2
+
+let is_pos : u32 -> bool :=
+  | x -> 0 < x
+
+let compose : (b -> c) -> (a -> b) -> a -> c :=
+  | f g x -> f (g x)
+
+let apply_twice : (a -> a) -> a -> a :=
+  | f x -> f (f x)
+
+let pair_with : a -> b -> (a, b) :=
+  | x y -> (x, y)
+
+let wrap_call : a -> (a -> b) -> b :=
+  | x f -> (
+    let h := | () -> f x;
+    h ()
+  )
+
+let {pub} main : () -> u32 / fail out_of_range :=
+  | () -> (
+    let c1 := compose dbl inc 5;
+    let c2 := match compose is_pos inc 0 with
+      | true  -> u32 1
+      | false -> 0;
+    let k  := u32 3;
+    let t1 := apply_twice (| (x : u32) -> x + k) 4;
+    let t2 := apply_twice id 19;
+    let w1 := wrap_call (u32 8) (| (n : u32) -> n * 3);
+    let w2 := match wrap_call (i64 5000000000) (| (n : i64) -> 0 < n) with
+      | true  -> u32 2
+      | false -> 0;
+    let mk1 := pair_with (u32 10);
+    let mk2 := pair_with (u32 20);
+    let (p1, p2) := mk1 true;
+    let (q1, q2) := mk2 (i64 30);
+    let p2n := match p2 with | true -> u32 1 | false -> 0;
+    c1 + c2 + t1 + t2 + w1 + w2 + p1 + p2n + q1 + u32 q2
+  )
+
+=== inst_recursion
+// Recursive, parameter-swapping, mutually recursive, and effect-polymorphic
+// recursive generic functions.
+let repeat_apply : (a -> a) -> u32 -> a -> a / diverge :=
+  | f n x -> match n with
+    | 0 -> x
+    | _ -> repeat_apply f (n - 1) (f x)
+
+let swap_count : a -> b -> u32 -> u32 / diverge :=
+  | x y n -> match n with
+    | 0 -> 1
+    | _ -> 1 + swap_count y x (n - 1)
+
+let ping : a -> u32 -> a / diverge :=
+  | x n -> match n with
+    | 0 -> x
+    | _ -> pong x (n - 1)
+
+let pong : a -> u32 -> a / diverge :=
+  | x n -> match n with
+    | 0 -> x
+    | _ -> ping x (n - 1)
+
+let repeat_eff : (u32 -> u32 / e) -> u32 -> u32 -> u32 / e, diverge :=
+  | f n x -> match n with
+    | 0 -> x
+    | _ -> repeat_eff f (n - 1) (f x)
+
+let dec_checked : u32 -> u32 / fail u32 :=
+  | x -> match x with
+    | 0 -> fail (u32 55)
+    | _ -> x - 1
+
+let {pub} main : () -> u32 / diverge, fail out_of_range :=
+  | () -> (
+    let r1 := repeat_apply (| (x : u32) -> x + 2) 5 (u32 10);
+    let (p1, p2) := repeat_apply (| ((a, b) : (u32, u32)) -> (b, a + 1)) 4
+      (u32 1, u32 2);
+    let sw := swap_count (u32 1) true 6;
+    let pg := ping (u32 42) 5 + u32 (ping (i64 7) 4);
+    let e1 := repeat_eff (| x -> x + 3) 4 1;
+    let e2 := match with attempt (repeat_eff dec_checked 5 2) with
+      | ok n  -> n
+      | err e -> e;
+    r1 + p1 + p2 + sw + pg + e1 + e2
+  )
+
+=== inst_dead_code
+// Reachable-only lowering: unused generic, i128, f64, io, and arena declarations
+// in both imported and local modules do not refuse the unit.
+let {pub} lib_id : a -> a :=
+  | x -> x
+
+let {pub} lib_unused_huge : i128 -> i128 :=
+  | x -> x + 1
+
+let {pub} lib_unused_float : f64 -> f64 :=
+  | x -> x
+
+let {pub} lib_unused_io : u32 -> u32 / io :=
+  | x -> x
+
+let env.module := env.demo.lib
+
+let env.demo.lib.(lib_id)
+
+let local_unused_generic : a -> b -> a :=
+  | x _ -> x
+
+let local_unused_huge : i128 -> i128 :=
+  | x -> x + 1
+
+let local_unused_arena := arena 2
+
+let {pub} main : () -> u32 / fail out_of_range :=
+  | () -> lib_id (u32 40) + u32 (lib_id (i64 2))

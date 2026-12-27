@@ -1,0 +1,656 @@
+// Call-site and value-site parameter extraction for generic instantiation.
+//
+// Scratch frame layout inside `f` at `inst_tmp_base + sp * inst_tmp_stride`:
+//   +0     tcnt (0..32)
+//   +4     ecnt (0..16)
+//   +8     kcnt (0..16)
+//   +12    reserved
+//   +16    tbase: 32 x 8 bytes (param_record, concrete_val_or_index)
+//   +272   ebase: 16 x 8 bytes (evar_id, concrete_eff_word)
+//   +400   kbase: 16 x 24 bytes (binder, target_fn_id, has_env, ty, arity, eff)
+
+// Resolve a call to declared function `decl` (mono or generic) with explicit
+// argument list `exp_arg` (`arg_n` args, `arity` formal params).
+// Returns `(fn_id, concrete_fn_ty)`.
+let inst_for_call :=
+  | (b e f : bytes) (node decl exp_arg arg_n arity at : u32) : (u32, u32) -> (
+    let poly      := inst_decl_is_poly e decl;
+    let take_fail := match arg_n = arity with
+      | true  -> inst_decl_takes_fail_arrow e decl
+      | false -> false;
+    match true with
+      | _ when poly ->
+        inst_specialize_call b e f node decl exp_arg arg_n arity at
+      | _ when take_fail ->
+        inst_specialize_call b e f node decl exp_arg arg_n arity at
+      | _ -> (
+        let _ := inst_enqueue_mono e f decl at;
+        (decl, resolve e (declaration_type e decl))
+      )
+  )
+
+// Resolve a first-class value reference to declared function `decl` at `node`.
+// Returns `(fn_id, concrete_fn_ty, arity)`.
+let inst_for_value :=
+  | (b e f : bytes) (node decl at : u32) : (u32, u32, u32) -> (
+    let arity := cl_decl_arity b e decl;
+    match inst_decl_is_poly e decl with
+      | false -> (
+        let _ := inst_enqueue_mono e f decl at;
+        (decl, resolve e (declaration_type e decl), arity)
+      )
+      | true  -> (
+        let use_ty := coda_node_type b e node;
+        let (fn_id, inst_ty) := inst_specialize_by_ty b e f decl use_ty 0 0 0 0 at;
+        (fn_id, inst_ty, arity)
+      )
+  )
+
+let inst_specialize_call :=
+  | (b e f : bytes) (node decl exp_arg arg_n arity at : u32) : (u32, u32) -> (
+    let head    := first_child b node;
+    let head_ty := coda_node_type b e head;
+    let node_ty := coda_node_type b e node;
+    inst_specialize_by_ty b e f decl head_ty exp_arg arg_n arity node_ty at
+  )
+
+let inst_specialize_by_ty :=
+  | (b e f : bytes) (decl head_ty exp_arg arg_n arity node_ty at : u32)
+    : (u32, u32) -> (
+    let sp := load_word f inst_tmp_sp_off;
+    match sp < inst_tmp_depth_lim with
+      | false -> (unsupported e missing_generic at, 0)
+      | true  -> (
+        let fr  := inst_tmp_base + sp * inst_tmp_stride;
+        let _   := store_word f inst_tmp_sp_off (sp + 1);
+        let res := inst_build_frame b e f fr decl head_ty exp_arg arg_n
+          arity node_ty at;
+        let _ := store_word f inst_tmp_sp_off sp;
+        res
+      )
+  )
+
+let inst_build_frame :=
+  | (b e f : bytes) (fr decl head_ty exp_arg arg_n arity node_ty at : u32)
+    : (u32, u32) -> (
+    let decl_ty := resolve e (declaration_type e decl);
+    let _       := store_word f fr 0;
+    let _       := store_word f (fr + 4) 0;
+    let _       := store_word f (fr + 8) 0;
+    let _       := inst_collect_params e f fr decl_ty at;
+    let _       := inst_match_type e f fr decl_ty head_ty at;
+    let _       := match arg_n with
+      | 0 -> 0
+      | _ -> inst_match_args b e f fr decl_ty exp_arg node_ty at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> inst_finalize_frame b e f fr decl decl_ty exp_arg arg_n arity at
+  )
+
+let inst_finalize_frame :=
+  | (b e f : bytes) (fr decl decl_ty exp_arg arg_n arity at : u32) : (u32, u32) ->
+    match inst_frame_complete e f fr at with
+      | false -> (unsupported e missing_generic at, 0)
+      | true  -> (
+        let _       := inst_load_tmp_into_e e f fr;
+        let inst_ty := coda_subst_type e decl_ty;
+        let _       := inst_restore_cur e f;
+        match coda_type_has_open e inst_ty with
+          | true  -> (unsupported e missing_generic at, 0)
+          | false -> (
+            let _ := match arg_n = arity with
+              | true  -> inst_collect_known_args b e f fr decl inst_ty exp_arg at
+              | false -> 0;
+            match elaborate_failed e with
+              | true  -> (0, 0)
+              | false -> (
+                let ksz := inst_frame_key_size e f fr;
+                inst_intern b e f decl fr inst_ty ksz at
+              )
+          )
+      )
+
+// Copy scratch frame `fr`'s type and effect bindings into `e`'s active subst
+// (with kcnt = 0) to materialize `inst_ty`.
+let inst_load_tmp_into_e :=
+  | (e f : bytes) (fr : u32) : u32 -> (
+    let tcnt := load_word f fr;
+    let ecnt := load_word f (fr + 4);
+    let _    := inst_copy_tmp_t_to_e e f fr 0 tcnt;
+    let _    := inst_copy_tmp_e_to_e e f fr 0 ecnt;
+    coda_subst_set_active e tcnt ecnt 0
+  )
+
+let inst_copy_tmp_t_to_e :=
+  | (e f : bytes) (fr i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let src := fr + 16 + i * 8;
+      let dst := coda_subst_trow i;
+      let _   := store_word e dst (load_word f src);
+      let _   := store_word e (dst + 4) (load_word f (src + 4));
+      inst_copy_tmp_t_to_e e f fr (i + 1) n
+    )
+
+let inst_copy_tmp_e_to_e :=
+  | (e f : bytes) (fr i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let src := fr + 272 + i * 8;
+      let dst := coda_subst_erow i;
+      let _   := store_word e dst (load_word f src);
+      let _   := store_word e (dst + 4) (load_word f (src + 4));
+      inst_copy_tmp_e_to_e e f fr (i + 1) n
+    )
+
+// Pre-collect every type, index, and effect parameter in `decl_ty` in fixed
+// deterministic order so keys for the same declaration always align.
+let inst_collect_params :=
+  | (e f : bytes) (fr ty at : u32) : u32 -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0              -> 0
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (descend_by e 4 at) -> 0
+      | _ -> ascend_by e 4 (inst_collect_params_in e f fr t at)
+  )
+
+let inst_collect_params_in :=
+  | (e f : bytes) (fr t at : u32) : u32 -> (
+    let kind := type_kind e t;
+    match kind with
+      | 42 -> inst_add_tparam e f fr t at
+      | 36 -> inst_collect_idx_params e f fr (index_of e t) at
+      | 46 -> (
+        let _ := inst_collect_params e f fr (type_first e t) at;
+        inst_collect_idx_params e f fr (index_of e t) at
+      )
+      | _ when opposite (holds_part kind) -> 0
+      | _ -> (
+        let _ := match type_first e t with
+          | 0 -> 0
+          | _ -> inst_collect_params e f fr (type_first e t) at;
+        let _ := match holds_second kind with
+          | false -> 0
+          | true  -> match type_second e t with
+            | 0 -> 0
+            | _ -> inst_collect_params e f fr (type_second e t) at;
+        match latent_effects e t with
+          | 0 -> 0
+          | _ -> inst_collect_eff_params e f fr (names_of (type_effects e t)) at
+      )
+  )
+
+let inst_collect_idx_params :=
+  | (e f : bytes) (fr idx at : u32) : u32 -> (
+    let s := settled_index e idx;
+    match true with
+      | _ when closed_index s -> 0
+      | _ when is_factor e s  -> (
+        let _ := inst_collect_idx_params e f fr (factor_left e s) at;
+        inst_collect_idx_params e f fr (factor_right e s) at
+      )
+      | _ -> (
+        let (rec, _, rest) := index_term e s;
+        match rec with
+          | 0 -> 0
+          | _ -> (
+            let _ := match type_kind e rec = type_parameter with
+              | true  -> inst_add_tparam e f fr rec at
+              | false -> 0;
+            inst_collect_idx_params e f fr rest at
+          )
+      )
+  )
+
+let inst_collect_eff_params :=
+  | (e f : bytes) (fr names at : u32) : u32 -> match names with
+    | 0 -> 0
+    | _ -> (
+      let name := first_name e names;
+      let _    := match true with
+        | _ when is_row name     -> inst_add_eparam e f fr name at
+        | _ when is_payload name ->
+          inst_collect_params e f fr (named_payload name) at
+        | _                      -> 0;
+      inst_collect_eff_params e f fr (later_names e names) at
+    )
+
+let inst_add_tparam :=
+  | (e f : bytes) (fr param at : u32) : u32 -> (
+    let cnt := load_word f fr;
+    match 0 < inst_tmp_find_t f fr param 0 cnt with
+      | true  -> 0
+      | false -> match cnt < coda_subst_tlimit with
+        | false -> unsupported e missing_generic at
+        | true  -> (
+          let row  := fr + 16 + cnt * 8;
+          let init := match coda_param_sort e param = coda_sort_index with
+            | true  -> index_open
+            | false -> 0;
+          let _ := store_word f row param;
+          let _ := store_word f (row + 4) init;
+          store_word f fr (cnt + 1)
+        )
+  )
+
+let inst_add_eparam :=
+  | (e f : bytes) (fr evar at : u32) : u32 -> (
+    let cnt := load_word f (fr + 4);
+    match 0 < inst_tmp_find_e f fr evar 0 cnt with
+      | true  -> 0
+      | false -> match cnt < coda_subst_elimit with
+        | false -> unsupported e missing_generic at
+        | true  -> (
+          let row := fr + 272 + cnt * 8;
+          let _   := store_word f row evar;
+          let _   := store_word f (row + 4) 0;
+          store_word f (fr + 4) (cnt + 1)
+        )
+  )
+
+// Structurally match pattern type `pat` against concrete type `val`, recording
+// bindings into scratch frame `fr`.
+let inst_match_type :=
+  | (e f : bytes) (fr pat val at : u32) : u32 -> (
+    let p := resolve e pat;
+    let v := inst_norm_ty e (resolve e val);
+    match true with
+      | _ when p = 0              -> 0
+      | _ when v = 0              -> 0
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (descend_by e 4 at) -> 0
+      | _ -> ascend_by e 4 (inst_match_type_in e f fr p v at)
+  )
+
+let inst_norm_ty :=
+  | (e : bytes) (t : u32) : u32 -> match type_kind e t with
+    | 50 -> prim type_u32
+    | _  -> t
+
+let inst_match_type_in :=
+  | (e f : bytes) (fr p v at : u32) : u32 -> (
+    let pk := type_kind e p;
+    let vk := type_kind e v;
+    match pk with
+      | 42              -> inst_bind_tparam e f fr p v
+      | 48              -> inst_match_applied e f fr p v at
+      | 36 when vk = 36 -> inst_match_index e f fr (index_of e p) (index_of e v)
+      | 46 when vk = 46 -> (
+        let _ := inst_match_type e f fr (type_first e p) (type_first e v) at;
+        inst_match_index e f fr (index_of e p) (index_of e v)
+      )
+      | 10 when vk = 10 -> (
+        let _ := inst_match_type e f fr (type_first  e p) (type_first  e v) at;
+        let _ := inst_match_type e f fr (type_second e p) (type_second e v) at;
+        inst_match_eff e f fr (type_effects e p) (type_effects e v)
+      )
+      | 14 when vk = 14 -> (
+        let _ := inst_match_type e f fr (type_first e p) (type_first e v) at;
+        inst_match_eff e f fr (type_effects e p) (type_effects e v)
+      )
+      | 43 when vk = 43 -> match type_second e p = type_second e v with
+        | false -> 0
+        | true  -> inst_match_type e f fr (type_first e p) (type_first e v) at
+      | _ when pk = vk  -> match holds_part pk with
+        | false -> 0
+        | true  -> (
+          let _ := inst_match_type e f fr (type_first e p) (type_first e v) at;
+          match holds_second pk with
+            | false -> 0
+            | true  -> inst_match_type e f fr (type_second e p) (type_second e v) at
+        )
+      | _               -> 0
+  )
+
+// Match `f a` (kind 48) against a concrete single-parameter type constructor.
+let inst_match_applied :=
+  | (e f : bytes) (fr p v at : u32) : u32 -> (
+    let fp := resolve e (type_second e p);
+    let ap := resolve e (type_first  e p);
+    let vk := type_kind e v;
+    match type_kind e fp = type_parameter with
+      | false -> 0
+      | true  -> (
+        let ctor_ok := match vk with
+          | 7  -> true
+          | 15 -> true
+          | 29 -> true
+          | 30 -> true
+          | 43 -> 0 < type_first e v
+          | _  -> false;
+        match ctor_ok with
+          | false -> 0
+          | true  -> (
+            let dummy := new_type e type_parameter 0 0 0 at;
+            let body  := match vk with
+              | 43 -> new_type e (noted_word e v) dummy (type_second e v)
+                (type_effects e v) at
+              | _  -> new_type e (noted_word e v) dummy 0 0 at;
+            let tfun := new_type e type_function dummy body 0 at;
+            let _    := inst_bind_tparam e f fr fp tfun;
+            inst_match_type e f fr ap (type_first e v) at
+          )
+      )
+  )
+
+let inst_bind_tparam :=
+  | (e f : bytes) (fr param val : u32) : u32 -> (
+    let found := inst_tmp_find_t f fr param 0 (load_word f fr);
+    match found with
+      | 0 -> 0
+      | _ -> (
+        let cur := load_word f (found + 4);
+        match true with
+          | _ when cur = 0 -> store_word f (found + 4) val
+          | _ when coda_type_has_open e cur -> match coda_type_has_open e val with
+            | false -> store_word f (found + 4) val
+            | true  -> 0
+          | _                               -> 0
+      )
+  )
+
+let inst_match_index :=
+  | (e f : bytes) (fr p_idx v_idx : u32) : u32 -> (
+    let p := settled_index e p_idx;
+    let v := settled_index e v_idx;
+    match true with
+      | _ when closed_index p            -> 0
+      | _ when opposite (closed_index v) -> 0
+      | _ when is_factor e p             -> 0
+      | _ -> (
+        let (rec, cnt, rest) := index_term e p;
+        match true with
+          | _ when rec = 0 -> 0
+          | _ when opposite (closed_index rest) -> 0
+          | _ when v < rest -> 0
+          | _ when opposite ((v - rest) % cnt = 0) -> 0
+          | _ -> (
+            let found := inst_tmp_find_t f fr rec 0 (load_word f fr);
+            match found with
+              | 0 -> 0
+              | _ -> store_word f (found + 4) ((v - rest) / cnt)
+          )
+      )
+  )
+
+// Match effect word `p_word` against `v_word`, extracting concrete bits and
+// payloads (ignoring any temporary call-site `is_row` copies).
+let inst_match_eff :=
+  | (e f : bytes) (fr p_word v_word : u32) : u32 -> (
+    let ev := inst_first_row_name e (names_of p_word);
+    match ev with
+      | 0 -> 0
+      | _ -> (
+        let found := inst_tmp_find_e f fr ev 0 (load_word f (fr + 4));
+        match found with
+          | 0 -> 0
+          | _ -> (
+            let contrib := inst_eff_diff e v_word p_word;
+            let cur     := load_word f (found + 4);
+            store_word f (found + 4) (coda_merge_eff_words e cur contrib)
+          )
+      )
+  )
+
+let inst_first_row_name :=
+  | (e : bytes) (names : u32) : u32 -> match names with
+    | 0 -> 0
+    | _ when is_row (first_name e names) -> first_name e names
+    | _                                  -> inst_first_row_name e (later_names e names)
+
+// Subtract concrete payload/bit effects already fixed in `pat_word` from `val_word`.
+let inst_eff_diff :=
+  | (e : bytes) (val_word pat_word : u32) : u32 ->
+    inst_eff_diff_names e (names_of val_word) pat_word
+      (inst_bits_diff (coda_base_eff_bits e val_word)
+        (coda_base_eff_bits e pat_word) 1 0)
+
+let inst_eff_diff_names :=
+  | (e : bytes) (names pat_word acc : u32) : u32 -> match names with
+    | 0 -> acc
+    | _ -> (
+      let name := first_name e names;
+      let skip := match is_payload name with
+        | true  -> inst_eff_has_payload e (names_of pat_word)
+          (resolve e (named_payload name))
+        | false -> is_row name;
+      let next := match skip with
+        | true  -> acc
+        | false -> coda_merge_eff_words e acc (name_effects name);
+      inst_eff_diff_names e (later_names e names) pat_word next
+    )
+
+let inst_bits_diff :=
+  | (a b bit acc : u32) : u32 -> match a < bit with
+    | true  -> acc
+    | false -> (
+      let keep := match mask_has a bit with
+        | false -> 0
+        | true  -> match mask_has b bit with
+          | true  -> 0
+          | false -> bit;
+      inst_bits_diff a b (bit * 2) (acc + keep)
+    )
+
+// Match each explicit argument type and the call result type against `decl_ty`
+// so effect variables (which `settle_rows` does not rewrite onto `head`) are
+// bound accurately from concrete argument and result types.
+let inst_match_args :=
+  | (b e f : bytes) (fr decl_ty arg node_ty at : u32) : u32 -> (
+    let arrow := resolve e decl_ty;
+    match true with
+      | _ when arg = 0 -> inst_match_type e f fr arrow node_ty at
+      | _ when opposite (type_kind e arrow = type_arrow) -> 0
+      | _ -> (
+        let raw_ty := coda_node_type b e arg;
+        let inner  := unwrapped b arg;
+        let arg_ty := match node_kind b inner = tree_clauses with
+          | false -> raw_ty
+          | true  -> (
+            let clause := only_clause b inner;
+            let arity  := match clause with
+              | 0 -> 0
+              | _ -> coda_count_explicit b (first_child b (first_child b clause));
+            inst_with_final_eff e raw_ty arity (inst_scan_lambda_fails b e f inner)
+          );
+        let _ := inst_match_type e f fr (type_first e arrow) arg_ty at;
+        inst_match_args b e f fr (type_second e arrow) (coda_next_explicit b arg)
+          node_ty at
+      )
+  )
+
+// Verify every type and index parameter in scratch frame `fr` has a concrete
+// closed binding.
+let inst_frame_complete :=
+  | (e f : bytes) (fr at : u32) : bool ->
+    inst_frame_t_ok e f fr 0 (load_word f fr)
+
+let inst_frame_t_ok :=
+  | (e f : bytes) (fr i n : u32) : bool -> match i < n with
+    | false -> true
+    | true  -> (
+      let row   := fr + 16 + i * 8;
+      let param := load_word f row;
+      let val   := load_word f (row + 4);
+      let ok    := match coda_param_sort e param = coda_sort_index with
+        | true  -> closed_index val
+        | false -> match val with
+          | 0 -> false
+          | _ -> opposite (coda_type_has_open e val);
+      match ok with
+        | true  -> inst_frame_t_ok e f fr (i + 1) n
+        | false -> false
+    )
+
+// Total structural key size across type/index bindings for growing-cycle check.
+let inst_frame_key_size :=
+  | (e f : bytes) (fr : u32) : u32 ->
+    inst_frame_key_sum e f fr 0 (load_word f fr) 0
+
+let inst_frame_key_sum :=
+  | (e f : bytes) (fr i n acc : u32) : u32 -> match i < n with
+    | false -> acc
+    | true  -> (
+      let row   := fr + 16 + i * 8;
+      let param := load_word f row;
+      let val   := load_word f (row + 4);
+      let add   := match coda_param_sort e param = coda_sort_index with
+        | true  -> 1
+        | false -> coda_type_size e val;
+      inst_frame_key_sum e f fr (i + 1) n (acc + add)
+    )
+
+// Specialize any parameter whose concrete domain is a fallible arrow
+// (`type_arrow` with `effect_fail`) to the call site's statically known callee.
+let inst_collect_known_args :=
+  | (b e f : bytes) (fr decl inst_ty exp_arg at : u32) : u32 -> (
+    let clause := only_clause b (declaration_value e decl);
+    match clause with
+      | 0 -> 0
+      | _ -> (
+        let pat := coda_explicit_from b (first_child b (first_child b clause));
+        inst_known_walk b e f fr inst_ty pat exp_arg at
+      )
+  )
+
+let inst_known_walk :=
+  | (b e f : bytes) (fr ty pat arg at : u32) : u32 -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when pat = 0            -> 0
+    | _ when arg = 0            -> 0
+    | _ -> (
+      let arrow := resolve e ty;
+      match type_kind e arrow = type_arrow with
+        | false -> 0
+        | true  -> (
+          let dom := resolve e (type_first e arrow);
+          let _   := match inst_arrow_has_fail e dom with
+            | false -> 0
+            | true  -> inst_try_bind_known b e f fr pat arg at;
+          inst_known_walk b e f fr (type_second e arrow)
+            (coda_next_explicit b pat) (coda_next_explicit b arg) at
+        )
+    )
+
+let inst_try_bind_known :=
+  | (b e f : bytes) (fr pat arg at : u32) : u32 -> (
+    let binder := coda_param_binder b e pat;
+    match binder with
+      | 0 -> 0
+      | _ -> (
+        let (ok, tid, henv, cty, carity, ceff) := inst_resolve_known_arg b e f arg at;
+        match ok with
+          | false -> 0
+          | true  -> inst_push_kparam e f fr binder tid henv cty carity ceff at
+      )
+  )
+
+let inst_resolve_known_arg :=
+  | (b e f : bytes) (arg at : u32) : (bool, u32, u32, u32, u32, u32) -> (
+    let inner := unwrapped b arg;
+    match node_kind b inner with
+      | 1  -> match marked_meaning e inner with
+        | means_local lb     -> (
+          let krow := coda_subst_lookup_known e lb;
+          match krow with
+            | 0 -> (false, 0, 0, 0, 0, 0)
+            | _ -> (
+              true,
+              load_word e (krow + 4),
+              load_word e (krow + 8),
+              load_word e (krow + 12),
+              load_word e (krow + 16),
+              load_word e (krow + 20)
+            )
+        )
+        | means_declared idx -> match declaration_kind e idx with
+          | 2 -> inst_known_decl b e f inner idx at
+          | 5 -> inst_known_decl b e f inner idx at
+          | _ -> (false, 0, 0, 0, 0, 0)
+        | means_prelude -> (false, 0, 0, 0, 0, 0)
+        | means_nothing -> (false, 0, 0, 0, 0, 0)
+      | 12 -> inst_known_lambda b e f inner at
+      | _  -> (false, 0, 0, 0, 0, 0)
+  )
+
+let inst_known_decl :=
+  | (b e f : bytes) (node idx at : u32) : (bool, u32, u32, u32, u32, u32) -> (
+    let (fn_id, fn_ty, arity) := inst_for_value b e f node idx at;
+    match true with
+      | _ when elaborate_failed e -> (false, 0, 0, 0, 0, 0)
+      | _ when arity = 0          -> (false, 0, 0, 0, 0, 0)
+      | _ -> (true, fn_id, 0, fn_ty, arity, inst_final_arrow_eff e fn_ty arity)
+  )
+
+let inst_known_lambda :=
+  | (b e f : bytes) (lam at : u32) : (bool, u32, u32, u32, u32, u32) -> (
+    let tag := cl_register_lambda_ex b e f lam true at;
+    match elaborate_failed e with
+      | true  -> (false, 0, 0, 0, 0, 0)
+      | false -> (
+        let row   := cl_entry_row tag;
+        let fn_ty := load_word f (row + 8);
+        let arity := load_word f (row + 12);
+        let henv  := load_word f (row + 24);
+        (true, cl_fn_base + tag, henv, fn_ty, arity,
+          inst_final_arrow_eff e fn_ty arity)
+      )
+  )
+
+let inst_final_arrow_eff :=
+  | (e : bytes) (ty k : u32) : u32 -> (
+    let arrow := resolve e ty;
+    match true with
+      | _ when k = 0 -> 0
+      | _ when opposite (type_kind e arrow = type_arrow) -> 0
+      | _ when k = 1 -> type_effects e arrow
+      | _            -> inst_final_arrow_eff e (type_second e arrow) (k - 1)
+  )
+
+let inst_push_kparam :=
+  | (e f : bytes) (fr binder tid henv cty carity ceff at : u32) : u32 -> (
+    let cnt := load_word f (fr + 8);
+    match cnt < coda_subst_klimit with
+      | false -> unsupported e missing_generic at
+      | true  -> (
+        let row := fr + 400 + cnt * 24;
+        let _   := store_word f row binder;
+        let _   := store_word f (row + 4)  tid;
+        let _   := store_word f (row + 8)  henv;
+        let _   := store_word f (row + 12) cty;
+        let _   := store_word f (row + 16) carity;
+        let _   := store_word f (row + 20) ceff;
+        store_word f (fr + 8) (cnt + 1)
+      )
+  )
+
+let coda_param_binder :=
+  | (b e : bytes) (pat : u32) : u32 -> (
+    let (head, held) := pattern_parts b pat;
+    match true with
+      | _ when 0 < held                 -> 0
+      | _ when node_kind b head = 21    -> first_child b head
+      | _ when coda_binds_name b e head -> head
+      | _                               -> 0
+  )
+
+let inst_tmp_find_t :=
+  | (f : bytes) (fr param i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let row := fr + 16 + i * 8;
+      match load_word f row = param with
+        | true  -> row
+        | false -> inst_tmp_find_t f fr param (i + 1) n
+    )
+
+let inst_tmp_find_e :=
+  | (f : bytes) (fr evar i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let row := fr + 272 + i * 8;
+      match load_word f row = evar with
+        | true  -> row
+        | false -> inst_tmp_find_e f fr evar (i + 1) n
+    )

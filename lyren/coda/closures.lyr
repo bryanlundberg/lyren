@@ -101,15 +101,35 @@ let cl_alloc_env :=
     | false -> fr_alloc_slot e f (heap_min_bytes nbytes) 8 at
 
 let cl_register_lambda :=
-  | (b e f : bytes) (lam at : u32) : u32 -> (
-    let existing := cl_find_entry f cl_kind_lambda lam 0 0;
+  | (b e f : bytes) (lam at : u32) : u32 ->
+    cl_register_lambda_ex b e f lam false at
+
+let cl_register_lambda_ex :=
+  | (b e f : bytes) (lam : u32) (allow_fail : bool) (at : u32) : u32 -> (
+    let cid      := inst_cur f;
+    let existing := cl_find_lambda f lam cid 0 (load_word f cl_count_off);
     match 0 < existing with
       | true  -> existing - 1
-      | false -> cl_add_lambda b e f lam at
+      | false -> cl_add_lambda b e f lam cid allow_fail at
   )
 
+let cl_find_lambda :=
+  | (f : bytes) (lam cid i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let row := cl_entry_row i;
+      match true with
+        | _ when opposite (load_word f row = cl_kind_lambda) ->
+          cl_find_lambda f lam cid (i + 1) n
+        | _ when opposite (load_word f (row + 4) = lam) ->
+          cl_find_lambda f lam cid (i + 1) n
+        | _ when opposite (inst_cl_inst f i = cid) ->
+          cl_find_lambda f lam cid (i + 1) n
+        | _                                        -> i + 1
+    )
+
 let cl_add_lambda :=
-  | (b e f : bytes) (lam at : u32) : u32 -> (
+  | (b e f : bytes) (lam cid : u32) (allow_fail : bool) (at : u32) : u32 -> (
     let clause := only_clause b lam;
     let fn_ty  := coda_node_type b e lam;
     match true with
@@ -117,13 +137,19 @@ let cl_add_lambda :=
       | _ when opposite (type_kind e fn_ty = type_arrow) ->
         unsupported e missing_type_form at
       | _ -> (
-        let pats  := first_child b (first_child b clause);
-        let arity := cl_count_siblings b pats;
-        let _     := coda_flat_count e f fn_ty at;
+        let pats   := coda_explicit_from b (first_child b (first_child b clause));
+        let arity  := coda_count_explicit b pats;
+        let eff_ty := match allow_fail with
+          | false -> fn_ty
+          | true  -> inst_with_final_eff e fn_ty arity
+            (inst_scan_lambda_fails b e f lam);
+        let _ := match allow_fail with
+          | true  -> 0
+          | false -> coda_flat_count e f eff_ty at;
         match true with
           | _ when elaborate_failed e -> 0
           | _ when arity = 0          -> unsupported e missing_clause_set at
-          | _ when cl_arrow_after e fn_ty arity = 0 ->
+          | _ when cl_arrow_after e eff_ty arity = 0 ->
             unsupported e missing_type_form at
           | _ -> (
             let cs      := load_word f cl_cap_count_off;
@@ -133,7 +159,15 @@ let cl_add_lambda :=
             let has_env := match pbytes with
               | 0 -> 0
               | _ -> 1;
-            cl_push_entry e f cl_kind_lambda lam fn_ty arity cs cc has_env at
+            let fbit := match allow_fail with
+              | true  -> 1
+              | false -> 0;
+            let tag := cl_push_entry e f cl_kind_lambda lam eff_ty arity cs cc
+              has_env at;
+            let _ := match elaborate_failed e with
+              | true  -> 0
+              | false -> inst_set_cl_extra f tag cid fbit;
+            tag
           )
       )
   )
@@ -171,9 +205,10 @@ let cl_collect_name :=
 let cl_add_cap :=
   | (b e f : bytes) (node binder cs cc at : u32) : u32 -> (
     let bty := coda_node_type b e binder;
-    let ty  := match bty with
-      | 0 -> coda_node_type b e node
-      | _ -> bty;
+    let ty  := match true with
+      | _ when 0 < coda_subst_lookup_known e binder -> prim type_u32
+      | _ when bty = 0 -> coda_node_type b e node
+      | _              -> bty;
     let _ := coda_flat_count e f ty at;
     match true with
       | _ when elaborate_failed e                -> cc
@@ -222,33 +257,31 @@ let cl_store_caps :=
       cl_store_caps e f cs (i + 1) cc addr (off + heap_type_bytes e f ty at) at
     )
 
-// Lower a first-class reference to a top-level function declaration.
+// Lower a first-class reference to a top-level function or to an instance of one.
 let lower_decl_value :=
-  | (b e f : bytes) (index at : u32) : (u32, u32) -> (
-    let tag := cl_register_decl b e f index at;
+  | (b e f : bytes) (fn_id fn_ty arity at : u32) : (u32, u32) -> (
+    let tag := cl_register_decl b e f fn_id fn_ty arity at;
     match elaborate_failed e with
       | true  -> (0, 0)
       | false -> (
-        let fn_ty := load_word f (cl_entry_row tag + 8);
-        match p2_is_p2_arrow e f fn_ty with
+        let kept := load_word f (cl_entry_row tag + 8);
+        match p2_is_p2_arrow e f kept with
           | true  -> p2_make_pair e f (cl_fn_base + tag) (emit_const32 e f 0 at) at
           | false -> ir_vlist_one e f (emit_const32 e f (tag * 2 + 1) at) at
       )
   )
 
 let cl_register_decl :=
-  | (b e f : bytes) (index at : u32) : u32 -> (
-    let existing := cl_find_entry f cl_kind_decl index 0 0;
+  | (b e f : bytes) (fn_id fn_ty arity at : u32) : u32 -> (
+    let existing := cl_find_entry f cl_kind_decl fn_id 0 0;
     match 0 < existing with
       | true  -> existing - 1
       | false -> (
-        let fn_ty := resolve e (declaration_type e index);
-        let arity := cl_decl_arity b e index;
-        let _     := coda_flat_count e f fn_ty at;
+        let _ := coda_flat_count e f fn_ty at;
         match true with
           | _ when elaborate_failed e -> 0
           | _ when arity = 0          -> unsupported e missing_clause_set at
-          | _ -> cl_push_entry e f cl_kind_decl index fn_ty arity 0 0 0 at
+          | _ -> cl_push_entry e f cl_kind_decl fn_id fn_ty arity 0 0 0 at
       )
   )
 
@@ -289,7 +322,7 @@ let lower_over_decl :=
     (at : u32) : (u32, u32) -> (
     let rem_ty := cl_arrow_after e dty arity;
     let _      := coda_flat_count e f dty at;
-    let after  := cl_nth_sibling b arg arity;
+    let after  := cl_nth_explicit b arg arity;
     let piped  := node_detail b node = call_piped;
     let last   := match piped with
       | true  -> last_sibling b arg
@@ -325,8 +358,23 @@ let lower_over_decl :=
 let lower_closure_call :=
   | (b e f : bytes) (node head arg ty : u32) (tail : bool) (at : u32)
     : (u32, u32) -> (
+    let known := match node_kind b head = tree_name with
+      | false -> 0
+      | true  -> match marked_meaning e head with
+        | means_local binder -> coda_subst_lookup_known e binder
+        | means_declared _   -> 0
+        | means_prelude      -> 0
+        | means_nothing      -> 0;
+    match 0 < known with
+      | true  -> lower_known_fn_call    b e f node known arg ty tail at
+      | false -> lower_dyn_closure_call b e f node head  arg ty tail at
+  )
+
+let lower_dyn_closure_call :=
+  | (b e f : bytes) (node head arg ty : u32) (tail : bool) (at : u32)
+    : (u32, u32) -> (
     let head_ty := coda_unloan e (coda_node_type b e head);
-    let arg_n   := cl_count_siblings b arg;
+    let arg_n   := coda_count_explicit b arg;
     let _       := match type_kind e head_ty = type_arrow with
       | true  -> coda_flat_count e f head_ty at
       | false -> unsupported e missing_expression at;
@@ -397,7 +445,7 @@ let cl_register_partial :=
       | true  -> existing - 1
       | false -> (
         let orig_ty := match is_decl with
-          | true  -> resolve e (declaration_type e target_id)
+          | true  -> inst_fn_type e f target_id
           | false -> load_word f (cl_entry_row target_id + 8);
         let t_env := match is_decl with
           | true  -> 0
@@ -572,7 +620,7 @@ let cl_decl_arity :=
     let clause := only_clause b (declaration_value e index);
     match clause with
       | 0 -> 0
-      | _ -> cl_count_siblings b (first_child b (first_child b clause))
+      | _ -> coda_count_explicit b (first_child b (first_child b clause))
   )
 
 let cl_count_siblings :=
@@ -580,11 +628,14 @@ let cl_count_siblings :=
     | 0 -> 0
     | _ -> 1 + cl_count_siblings b (next_sibling b node)
 
-let cl_nth_sibling :=
-  | (b : bytes) (node n : u32) : u32 -> match true with
-    | _ when n = 0    -> node
-    | _ when node = 0 -> 0
-    | _               -> cl_nth_sibling b (next_sibling b node) (n - 1)
+let cl_nth_explicit :=
+  | (b : bytes) (node n : u32) : u32 -> (
+    let cur := coda_explicit_from b node;
+    match true with
+      | _ when n = 0   -> cur
+      | _ when cur = 0 -> 0
+      | _              -> cl_nth_explicit b (next_sibling b cur) (n - 1)
+  )
 
 // Advance `k` arrows through `ty`, returning 0 if fewer than `k` arrows exist.
 let cl_arrow_after :=

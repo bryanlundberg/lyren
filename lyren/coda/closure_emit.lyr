@@ -10,18 +10,78 @@
 //   4. Emit every `cl_apply_<d>` dispatch function (skipping tag reads & memory
 //      loads when a dispatch has a single candidate or only non-capturing targets).
 
-let coda_emit_closures :=
-  | (b e o f : bytes) : u32 -> (
-    let _ := cl_emit_lambdas b e o f 0;
-    coda_end_closures b e o f
+// Lower a direct call to a statically known function parameter (including
+// fallible callbacks specialized into effect-polymorphic instances).
+let lower_known_fn_call :=
+  | (b e f : bytes) (node krow arg ty : u32) (tail : bool) (at : u32)
+    : (u32, u32) -> (
+    let binder  := load_word e krow;
+    let tid     := load_word e (krow + 4);
+    let has_env := load_word e (krow + 8) = 1;
+    let cty     := load_word e (krow + 12);
+    let arity   := load_word e (krow + 16);
+    let ceff    := load_word e (krow + 20);
+    let exp_arg := coda_explicit_from  b arg;
+    let arg_n   := coda_count_explicit b exp_arg;
+    match arg_n = arity with
+      | false -> (unsupported e missing_expression at, 0)
+      | true  -> (
+        let (as_, ac) := lower_call_args b e f node exp_arg cty at;
+        let env_vid := match has_env with
+          | false -> 0
+          | true  -> (
+            let (evs, _) := ir_lookup_node f binder;
+            ir_vlist_at f evs
+          );
+        eff_call_direct b e f tid exp_arg cty arity as_ ac ty ceff
+          has_env env_vid tail at
+      )
   )
 
-// What comes behind the last lambda.
-let coda_end_closures :=
+// Materialize the 1-word `env_ptr` (or `0` when non-capturing) for a lambda
+// argument passed to a known-callee parameter.
+let lower_lambda_env :=
+  | (b e f : bytes) (lam at : u32) : (u32, u32) -> (
+    let tag := cl_register_lambda_ex b e f lam true at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let row := cl_entry_row tag;
+        match load_word f (row + 24) with
+          | 0 -> ir_vlist_one e f (emit_const32 e f 0 at) at
+          | _ -> (
+            let cs     := load_word f (row + 16);
+            let cc     := load_word f (row + 20);
+            let pbytes := cl_caps_bytes e f cs 0 cc 0 at;
+            let addr   := cl_alloc_env e f (4 + pbytes) at;
+            let _      := emit_store32 e f addr (emit_const32 e f tag at) at;
+            let _      := cl_store_caps e f cs 0 cc addr 4 at;
+            ir_vlist_one e f addr at
+          )
+      )
+  )
+
+// Drain any newly discovered `cl_kind_lambda` entries (may enqueue more
+// instances or nested lambdas).
+let cl_emit_pending_lambdas :=
   | (b e o f : bytes) : u32 -> (
-    let _ := match elaborate_failed e with
-      | true  -> 0
-      | false -> cl_close_dispatches e f;
+    let i := load_word f inst_cl_emit_off;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (i < load_word f cl_count_off) -> 0
+      | _ -> (
+        let _ := store_word f inst_cl_emit_off (i + 1);
+        let _ := match load_word f (cl_entry_row i) = cl_kind_lambda with
+          | true  -> cl_emit_one_lambda b e o f i
+          | false -> 0;
+        cl_emit_pending_lambdas b e o f
+      )
+  )
+
+// Phases 2-4: close dispatches, emit partial wrappers, and emit dispatchers.
+let coda_finish_closures :=
+  | (b e o f : bytes) : u32 -> (
+    let _ := cl_close_dispatches e f;
     let _ := match elaborate_failed e with
       | true  -> 0
       | false -> cl_emit_partials b e o f 0;
@@ -36,23 +96,14 @@ let coda_end_closures :=
       | false -> p2_emit_traps o f 0
   )
 
-// Phase 1: emit every lifted lambda, iterating until newly discovered nested
-// lambdas have all been emitted.
-let cl_emit_lambdas :=
-  | (b e o f : bytes) (i : u32) : u32 -> match true with
-    | _ when elaborate_failed e -> 0
-    | _ when opposite (i < load_word f cl_count_off) -> 0
-    | _ -> (
-      let _ := match load_word f (cl_entry_row i) = cl_kind_lambda with
-        | true  -> cl_emit_one_lambda b e o f i
-        | false -> 0;
-      cl_emit_lambdas b e o f (i + 1)
-    )
-
 let cl_emit_one_lambda :=
   | (b e o f : bytes) (tag : u32) : u32 -> (
     let _       := ir_reset f;
     let _       := eff_reset f;
+    let cid     := inst_cl_inst f tag;
+    let a_fail  := inst_cl_fail f tag = 1;
+    let _       := inst_activate_or_clear e f cid;
+    let _       := inst_set_cur f cid;
     let row     := cl_entry_row tag;
     let lam     := load_word f (row + 4);
     let fn_ty   := load_word f (row + 8);
@@ -61,7 +112,7 @@ let cl_emit_one_lambda :=
     let has_env := load_word f (row + 24);
     let at      := load_word f (row + 28);
     let clause  := only_clause b lam;
-    let pats    := first_child b (first_child b clause);
+    let pats    := coda_explicit_from b (first_child b (first_child b clause));
     let is_p2   := p2_is_p2_arrow e f fn_ty;
     let astart  := load_word f ir_atype_count_off;
     let env_n   := match is_p2 with
@@ -70,9 +121,11 @@ let cl_emit_one_lambda :=
         | 0 -> 0
         | _ -> ir_push_atype e f coda_i32 at;
     let (pcount, res_ty, eff_word) := coda_flatten_params b e f fn_ty pats 0 at;
-    let _ := match eff_word_has_fail e f eff_word at with
-      | true  -> unsupported e missing_effect_set at
-      | false -> 0;
+    let _ := match a_fail with
+      | true  -> 0
+      | false -> match eff_word_has_fail e f eff_word at with
+        | true  -> unsupported e missing_effect_set at
+        | false -> 0;
     let (out_b, _) := fr_out_bytes_align e res_ty at;
     let out_n := match out_b with
       | 0 -> 0
@@ -81,8 +134,10 @@ let cl_emit_one_lambda :=
     let rstart := load_word f ir_atype_count_off;
     let rcount := match elaborate_failed e with
       | true  -> 0
-      | false -> coda_flatten_type e f res_ty at;
-    match true with
+      | false -> match a_fail with
+        | true  -> eff_setup_fn b e f res_ty eff_word at
+        | false -> coda_flatten_type e f res_ty at;
+    let _ := match true with
       | _ when elaborate_failed e -> 0
       | _ when 128 < acount       -> exhausted e limit_bindings at
       | _ when 128 < rcount       -> exhausted e limit_bindings at
@@ -112,15 +167,23 @@ let cl_emit_one_lambda :=
         let _      := ir_vlist_push_seq e f (a_v0 + env_n) pcount at;
         let _      := coda_bind_params b e f fn_ty pats vstart at;
         let _      := lower_expr b e f (clause_body b clause) true;
-        let _      := match elaborate_failed e with
-          | true  -> 0
-          | false -> fr_finalize_func e f fn_id at;
-        match elaborate_failed e with
-          | true  -> 0
-          | false -> (
-            let _ := out_put o 44;
-            ir_print_func b e o f fn_id
-          )
+        cl_finish_func b e o f fn_id at
+      );
+    let _ := coda_subst_clear e;
+    inst_set_cur f 0
+  )
+
+// Close the frame of a function and print it, unless its body was refused.
+let cl_finish_func :=
+  | (b e o f : bytes) (fn_id at : u32) : u32 -> (
+    let _ := match elaborate_failed e with
+      | true  -> 0
+      | false -> fr_finalize_func e f fn_id at;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let _ := inst_begin_print o f;
+        ir_print_func b e o f fn_id
       )
   )
 
@@ -174,7 +237,8 @@ let cl_close_one_disp :=
       let c_ty    := load_word f (crow + 8);
       let m       := load_word f (crow + 12);
       let _       := match true with
-        | _ when p2_is_p2_arrow e f c_ty                -> 0
+        | _ when p2_is_p2_arrow e f c_ty -> 0
+        | _ when 0 < inst_cl_fail f c    -> 0
         | _ when opposite (cl_same_type e c_ty call_ty) -> 0
         | _ when m = k -> 0
         | _ when m < k -> (
@@ -213,7 +277,7 @@ let cl_emit_one_partial :=
     let has_env := load_word f (row + 24);
     let at      := load_word f (row + 28);
     let orig_ty := match is_decl with
-      | true  -> resolve e (declaration_type e target)
+      | true  -> inst_fn_type e f target
       | false -> load_word f (cl_entry_row target + 8);
     let t_has_e := match is_decl with
       | true  -> false
@@ -264,13 +328,7 @@ let cl_emit_one_partial :=
         let _     := ir_vlist_push_range e f svs svc at;
         let _     := ir_vlist_push_seq e f (a_v0 + env_n) (pcount + out_n) at;
         let _     := ir_end_tail f t_fn_id all_s (tvc + svc + pcount + out_n);
-        let _     := fr_finalize_func e f fn_id at;
-        match elaborate_failed e with
-          | true  -> 0
-          | false -> (
-            let _ := out_put o 44;
-            ir_print_func b e o f fn_id
-          )
+        cl_finish_func b e o f fn_id at
       )
   )
 
@@ -336,13 +394,7 @@ let cl_emit_one_dispatch :=
           | 0 -> 0
           | _ -> fr_set_out_vid f (arg0 + pcount);
         let _ := cl_emit_disp_body e f call_ty k fn_v arg0 (pcount + out_n) at;
-        let _ := fr_finalize_func e f fn_id at;
-        match elaborate_failed e with
-          | true  -> 0
-          | false -> (
-            let _ := out_put o 44;
-            ir_print_func b e o f fn_id
-          )
+        cl_finish_func b e o f fn_id at
       )
   )
 
@@ -377,11 +429,13 @@ let cl_collect_matches :=
       | true  -> (
         let crow := cl_entry_row i;
         let c_ty := load_word f (crow + 8);
-        match p2_is_p2_arrow e f c_ty with
-          | true  -> cl_collect_matches e f call_ty base (i + 1) n cnt env_c imm_c at
-          | false -> match cl_same_type e c_ty call_ty with
-            | false -> cl_collect_matches e f call_ty base (i + 1) n cnt env_c imm_c at
-            | true  -> cl_record_match e f call_ty base i n cnt env_c imm_c at
+        let ok   := match true with
+          | _ when p2_is_p2_arrow e f c_ty -> false
+          | _ when 0 < inst_cl_fail f i    -> false
+          | _                              -> cl_same_type e c_ty call_ty;
+        match ok with
+          | false -> cl_collect_matches e f call_ty base (i + 1) n cnt env_c imm_c at
+          | true  -> cl_record_match e f call_ty base i n cnt env_c imm_c at
       )
 
 let cl_record_match :=

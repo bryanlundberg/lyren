@@ -130,6 +130,7 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 | Explicit integer conversions (`u8 x`, `i64 y`, ...) | `wrap`, `extend_u`, `extend_s` or identity, with runtime range checks raising `out_of_range` when `fail out_of_range` is handled |
 | Multi-module units | Earlier closed modules lower as mangled internal helpers in one Wire v1 module; only the final module exports `{pub}` and `main` |
 | `main : () -> exit` in Program mode (`let exit := ( \| success \| failure u8 )`) | Coda [F0](../../coda/graph/imports.md#services-of-the-process) `["start", "exit"]` import (`rt_exit`) with `success` -> `0` and `failure c` -> `c`; prints no `value ...\n` line, omits `"memory"` when pure/`log`-only, and runs on all six Linux targets and WASI Preview 1 (`compile_wasi`) |
+| Generic declarations & reachable-only lowering | Worklist-driven monomorphization from `main` (Program mode) or `{pub}`/`main` roots (Library mode); unreachable declarations are never instantiated or refused. Specializes type parameters, effect row parameters (`e`), compile-time `{n : nat}` index parameters, higher-order/known-callee fallible arguments, and non-growing direct or mutual generic recursion (`gi_<k>`). Each instance gets its own call-graph node (`"room"`) and failure row. A module with such a declaration has the dispatchers `cl_apply` only and no references of P2. Exported `{pub}` generic functions and growing polymorphic recursion (`nest a -> nest (a, a)`) refuse with `unsupported generic@<offset>` |
 | Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, and any combination of catchable `fail E` (including prelude failures `zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`, up to 16 distinct domains per function row) |
 
 All `{pub}` declarations (and `main` if declared) of the final module are exported.
@@ -180,87 +181,92 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
 1. [memory.lyr](memory.lyr) sets the 5 MiB arena budget.
 2. [output.lyr](output.lyr) buffers Wire v1 JSON (including `"memory"` and `"room"`)
    and validates/formats names.
-3. [extents.lyr](../compiler/layout/extents.lyr), [layouts.lyr](../elaborate/layouts.lyr),
+3. [subst.lyr](subst.lyr) maintains the active type/index/effect/known-callee
+   substitution environment during instance lowering and scans lambda failure rows.
+4. [extents.lyr](../compiler/layout/extents.lyr), [layouts.lyr](../elaborate/layouts.lyr),
    [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr), and
    [layout_store.lyr](layout_store.lyr) implement Chapter 24 layout queries
    (`mem.size_of`/`align_of`/`offset_of`, `layout c/packed/(align n)`), niche-encoded
    options, and compact in-memory loads, stores, and overlap-safe copies.
-4. [types.lyr](types.lyr) checks and flattens supported types, sums, records and effects.
-5. [builder.lyr](builder.lyr) builds per-function SSA/CFG blocks (including `enter`,
+5. [types.lyr](types.lyr) checks and flattens supported types, sums, records and effects.
+6. [instances.lyr](instances.lyr) and [inst_match.lyr](inst_match.lyr) implement the
+   reachable-only worklist, monomorphic instance interning (`gi_<k>`), call-site
+   type/index/effect/known-callee extraction, and growing polymorphic recursion detection.
+7. [builder.lyr](builder.lyr) builds per-function SSA/CFG blocks (including `enter`,
    `room`, `leave`, `fill`, `load16`, `store16`).
-6. [func_print.lyr](func_print.lyr) renumbers their values and blocks in
+8. [func_print.lyr](func_print.lyr) renumbers their values and blocks in
    dominance-preserving emission order, and prints Wire v1 JSON.
-7. [heap.lyr](heap.lyr) implements the flat-memory bump allocator (including
+9. [heap.lyr](heap.lyr) implements the flat-memory bump allocator (including
    8-byte-aligned allocation for 64-bit atomics), `cell`/`box` operations, and
    recursive-sum nodes. [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr) and
    [layout_store.lyr](layout_store.lyr) place values as chapter 24 says, and
    [frames.lyr](frames.lyr), [frame_calls.lyr](frame_calls.lyr), [frame_scan.lyr](frame_scan.lyr) and
    [frame_graph.lyr](frame_graph.lyr) give each function its frame, move owned arrays
    and cells between frames, and find the `"room"` of the whole graph of calls.
-8. [atomics.lyr](atomics.lyr) lowers `atomic t`, `atomic.new`, `load`, `store`,
+10. [atomics.lyr](atomics.lyr) lowers `atomic t`, `atomic.new`, `load`, `store`,
    `swap`, `fetch_{add,sub,and,or,xor,min,max}` (CAS loop for min/max), and
    `fence` to Wire v1 Flat F3 atomic forms.
-9. [data.lyr](data.lyr) interns deduplicated static string records and emits the
+11. [data.lyr](data.lyr) interns deduplicated static string records and emits the
    F0 `"data"` segment with the pre-initialized bump cursor at address `0`.
-10. [arrays.lyr](arrays.lyr) implements arrays in frames (`[a, b]`,
+12. [arrays.lyr](arrays.lyr) implements arrays in frames (`[a, b]`,
    `stack.array`), places (`x`, `p.f`, `xs[i]`, assignments), and slices
    (`xs[a..b]`, `slice.len`/`get`/`at`).
-11. [vectors.lyr](vectors.lyr) implements arena providers (`arena n`),
+13. [vectors.lyr](vectors.lyr) implements arena providers (`arena n`),
     growable vectors (`vector.empty_in`/`push`/`pop`/`len`/`capacity`/`view`),
     and general `len`.
-12. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
+14. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and `string.view`/`str.len`/`str.get`.
-13. [str_rt.lyr](str_rt.lyr) emits on-demand Wire v1 `rt_str_*` helpers for
+15. [str_rt.lyr](str_rt.lyr) emits on-demand Wire v1 `rt_str_*` helpers for
     allocation, copying (more than 32 bytes with `copy`), decimal formatting, byte comparison, and spelled printing.
-14. [err_rt.lyr](err_rt.lyr) emits on-demand Wire v1 `rt_err_*` helpers for
+16. [err_rt.lyr](err_rt.lyr) emits on-demand Wire v1 `rt_err_*` helpers for
     Program-mode stderr formatting via `send` (stream 2).
-15. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
-16. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to Wire v1 F1 instructions.
-17. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
+17. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
+18. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to Wire v1 F1 instructions.
+19. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
     comparison, logical and checked conversion operations.
-18. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
+20. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`.
-19. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
+21. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
     records (with default initializers), projections and pattern classification.
-20. [columns.lyr](columns.lyr) finds the word columns that the result and the
+22. [columns.lyr](columns.lyr) finds the word columns that the result and the
     failures of a function share, and packs and unpacks them.
-21. [failures.lyr](failures.lyr) implements canonical failure-row sorting
+23. [failures.lyr](failures.lyr) implements canonical failure-row sorting
     and structural type equality.
-22. [effects.lyr](effects.lyr) lowers catchable `fail e`, prelude failures,
+24. [effects.lyr](effects.lyr) lowers catchable `fail e`, prelude failures,
     multi-failure rows, `with attempt` / `with (attempt E)` / `let _ := with attempt;`,
     `x?`, and tagged-return calling/propagation conventions.
-23. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
-24. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
+25. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
+26. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
-25. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
+27. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
     partial-application wrappers, and `cl_apply_<d>` dispatchers.
-26. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
+28. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
     `ref` / `call_ref` / `tail_ref` indirect calls, declaration trampolines,
     and `cl_trap_<k>` placeholder functions.
-27. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
+29. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
     exports, flat-memory containers, captures, and curried arities.
-28. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
+30. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
     bindings, tuples, calls and tail calls.
-29. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
+31. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
     copies of values that hold flat-memory arrays, and nominal types with
     constructor clauses.
-30. [program_print.lyr](program_print.lyr) checks printable Program-mode types
+32. [program_print.lyr](program_print.lyr) checks printable Program-mode types
     and emits CFG/SSA value-printing IR (for stdout and stderr) for scalars (including `f32`/`f64`),
     `string`/`str`, tuples, labeled products, `new t` (including constructor
     clauses), records, record families, `option`, `result`, `(a | b)`, copy sums,
     and prelude failures.
-31. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
+33. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
-32. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
+34. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
     imports and the end of a `main : () -> exit` for Program mode.
-33. [world.lyr](world.lyr) implements World mode (`W`): what the source offers, the
+35. [world.lyr](world.lyr) implements World mode (`W`): what the source offers, the
     functions around those with a string, and the end of a call.
-34. [reach.lyr](reach.lyr) finds the roots in the user's world and lowers what they reach.
-35. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
+36. [reach.lyr](reach.lyr) finds the roots in the user's world.
+37. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     stderr failure reporting (`send` + `stop 1`),
     and Wire v1 runtime helper and `main` wrapper emission.
-36. [main.lyr](main.lyr) is the filter entry point.
+38. [main.lyr](main.lyr) is the filter entry point.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is

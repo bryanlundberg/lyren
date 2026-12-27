@@ -6,8 +6,7 @@
 // is a word there is a root. No more is read of WIT here: a comment that has the name
 // costs a function that compile_component drops, and nothing is lost by it.
 //
-// A function is reached once its name is written, see out_quoted_fn, and a closure knows
-// its function before it writes that name.
+// What a root reaches stands in the worklist of instances.lyr.
 
 let reach_read :=
   | (text : bytes) (i : u32) : u32 -> match i < world_text_limit with
@@ -31,7 +30,7 @@ let reach_says :=
       match end - i with
         | 0 -> reach_says b text name (i + 1) stop
         | _ when reach_same_word b text name i end 0 -> true
-        | _ -> reach_says b text name end stop
+        | _                                          -> reach_says b text name end stop
     )
 
 let reach_word_end :=
@@ -55,65 +54,4 @@ let reach_same_word :=
       match own = get (text, i + k) with
         | true  -> reach_same_word b text name i end (k + 1)
         | false -> false
-    )
-
-// Write the functions with a name that stands somewhere already, and the lambdas of these,
-// until no new name appears. Return the number of functions.
-let reach_write :=
-  | (b e o f : bytes) (first closures seen : u32) : u32 -> (
-    let now  := reach_write_named b e o f first seen;
-    let _    := cl_emit_lambdas b e o f closures;
-    let last := load_word f cl_count_off;
-    let _    := reach_note_closures o f closures last;
-    match true with
-      | _ when elaborate_failed e -> now
-      | _ when opposite (now = seen)      -> reach_write b e o f first last now
-      | _ when opposite (closures = last) -> reach_write b e o f first last now
-      | _                                 -> now
-  )
-
-let reach_write_named :=
-  | (b e o f : bytes) (node seen : u32) : u32 -> match node with
-    | 0 -> seen
-    | _ when elaborate_failed e -> seen
-    | _ -> (
-      let name  := coda_bound_name b node;
-      let index := find_declaration b e name - 1;
-      let state := get (o, out_reach_base + index);
-      let next  := match out_decl_mode o index with
-        | 0 -> reach_write_type b e o f index state seen (node_start b name)
-        | _ when state = 1 -> (
-          let _ := put (o, out_reach_base + index, 2);
-          let _ := match seen with
-            | 0 -> 0
-            | _ -> out_put o 44;
-          let _ := coda_lower_decl b e o f index (node_start b name);
-          seen + 1
-        )
-        | _ -> seen;
-      reach_write_named b e o f (next_sibling b node) next
-    )
-
-// The functions of a sealed type have no name of a declaration, so they always come.
-let reach_write_type :=
-  | (b e o f : bytes) (index state seen at : u32) : u32 -> match state with
-    | 2 -> seen
-    | _ -> match coda_is_sealed_nominal e index with
-      | false -> seen
-      | true  -> (
-        let _ := put (o, out_reach_base + index, 2);
-        coda_emit_nominal_ctors b e o f index seen at
-      )
-
-let reach_note_closures :=
-  | (o f : bytes) (i stop : u32) : u32 -> match i < stop with
-    | false -> 0
-    | true  -> (
-      let row    := cl_entry_row i;
-      let source := load_word f (row + 4);
-      let _      := match load_word f row with
-        | 1 -> out_note_name o source
-        | 3 when load_word f (row + 20) = 1 -> out_note_name o source
-        | _ -> 0;
-      reach_note_closures o f (i + 1) stop
     )

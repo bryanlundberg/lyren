@@ -6,9 +6,50 @@
 
 let run_frame_stress :=
   | (dir : bytes) : u32 -> (
-    let _ := stress_turn_10m dir;
-    let _ := stress_cells_1m dir;
-    stress_layout_packed dir
+    let _ := stress_turn_10m      dir;
+    let _ := stress_cells_1m      dir;
+    let _ := stress_layout_packed dir;
+    let _ := stress_generic_turn  dir;
+    run_native_instance_checks dir
+  )
+
+let stress_generic_turn :=
+  | (dir : bytes) : u32 -> (
+    let s0  := "let id : a -> a :=\n  | x -> x\n\n";
+    let s1  := "let step : (a -> a) -> u32 -> a -> a / diverge :=\n";
+    let s2  := "  | f n x -> match n with\n    | 0 -> x\n";
+    let s3  := "    | _ -> step f (n - 1) (f x)\n\n";
+    let s4  := "let rot3 : array u32 3 -> array u32 3 :=\n";
+    let s5  := "  | xs -> [xs[1], xs[2], xs[0]]\n\n";
+    let s6  := "let main : () -> (u32, i64) / diverge :=\n  | () -> (\n";
+    let s7  := "    let r := step rot3 1000000 [u32 10, 20, 30];\n";
+    let s8  := "    let v := step (| (x : i64) -> x + 1) 1000000 (i64 0);\n";
+    let s9  := "    (id r[1], id v)\n  )\n";
+    let p0  := append_bytes (append_bytes s0 s1) (append_bytes s2 s3);
+    let p1  := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
+    let src := append_bytes (append_bytes p0 p1) (append_bytes s8 s9);
+    let hdr := "{\"version\":1,\"memory\":1,\"room\":192,";
+    run_native_prog_expect dir "gen_turn1m" src hdr "value (30, 1000000)\n"
+  )
+
+let run_native_instance_checks :=
+  | (dir : bytes) : u32 -> (
+    let pure_hdr := "{\"version\":1,\"exports\":[";
+    let mem_hdr  := "{\"version\":1,\"memory\":";
+    let _ := require (equal_prefix (load (prog_json dir "inst_recursion")) pure_hdr 24)
+      "inst_recursion pure module must omit memory field";
+    let _ := require (equal_prefix (load (prog_json dir "inst_dead_code")) pure_hdr 24)
+      "inst_dead_code pure module must omit memory field";
+    let _ := require (equal_prefix (load (prog_json dir "inst_types")) mem_hdr 22)
+      "inst_types frame module must emit memory field";
+    let _ := require (equal_prefix (load (prog_json dir "inst_indices")) mem_hdr 22)
+      "inst_indices frame module must emit memory field";
+    let _ := native_one dir "inst_types"        "20000 main";
+    let _ := native_one dir "inst_effects"      "20000 main";
+    let _ := native_one dir "inst_indices"      "20000 main";
+    let _ := native_one dir "inst_higher_order" "20000 main";
+    let _ := native_one dir "inst_recursion"    "20000 main";
+    native_one dir "inst_dead_code" "5000 main"
   )
 
 let stress_layout_packed :=
