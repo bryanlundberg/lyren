@@ -60,6 +60,10 @@ parse (text a) = a
 text (parse t) = t, if t is in the form of RFC 5952
 ```
 
+A [program](../../../tests/next/net/address/address_laws.lyr) tries five laws on 16
+addresses that it makes from their words: `parse (text a) = a`, that `text` gives the
+same text for what it reads again, and three laws of `unmapped` and `kind_of`.
+
 Python's `ipaddress` gives the texts of the
 [cases](../../../tests/next/net/address/cases.lyr). The wrong texts with their offsets
 and the kinds are those of the [S0 library](../net/address_spec.lyr). The
