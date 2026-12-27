@@ -242,7 +242,7 @@ declaration of `nil`. Several checks refuse case 146.
 
 A filter of its own holds [evidence that no source leads to](../../../lyren/compiler/dependent/tests/cases.records.lyr), so
 that a fault of the elaborator could not pass either. Each run must exit 1 with
-E38 at the position that [damaged.lyr](damaged.lyr) lists and LF, apart from case 31.
+E38 at the position that [damaged.lyr](damaged.lyr) lists and LF, apart from cases 31 and 38.
 
 | Byte | Evidence |
 | --- | --- |
@@ -275,6 +275,13 @@ E38 at the position that [damaged.lyr](damaged.lyr) lists and LF, apart from cas
 | 35 | Clear the obligation byte of an opaque definition |
 | 36 | Let an opaque definition hold the input x of `main` |
 | 37 | Let one be its own value and bear the mark of a verified one |
+| 38 | Keep both prefixes of a three-input call, which gives 0 and K |
+| 39 | Give the type input a truth value |
+| 40 | Give the input of that type a number instead of a truth value |
+| 41 | Give the unused last input a truth value instead of a number |
+| 42 | Make the second prefix its own head |
+| 43 | Record the preceding lambda as the next one |
+| 44 | Change the result to the other value of the right type |
 
 Case 0 starts from a rule `p k -> q k` for each k and a proof of `p k` for one k.
 It makes a new key for k and stores it in the older application `p k`.

@@ -102,9 +102,9 @@ request byte.
 bash .x/join.sh lyren/compiler/dependent/{dialect,arena,syntax,terms,faces}.lyr \
   lyren/compiler/dependent/{substitution,arithmetic,monomials,products,composition}.lyr \
   lyren/compiler/dependent/{transport,glue,kernel,kernel_paths,kernel_sums,higher}.lyr \
-  lyren/compiler/dependent/{kernel_glue,kernel_ends,kernel_uses,uses,numbers,paths}.lyr \
+  lyren/compiler/dependent/{kernel_glue,kernel_ends,kernel_uses,calls,uses,numbers,paths}.lyr \
   lyren/compiler/dependent/{univalence,modules,pairs,sums,groups,check}.lyr \
-  lyren/compiler/dependent/{declarations,facts,display}.lyr \
+  lyren/compiler/dependent/{signatures,declarations,facts,display}.lyr \
   lyren/compiler/dependent/{specialize,executable}.lyr > cli.lyr
 # c0_wide, lower and ld the unit, then:
 printf 'Tlet observed : type 1 := type 0' | ./cli

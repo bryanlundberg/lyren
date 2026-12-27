@@ -230,6 +230,9 @@ variables the same comparison still runs out of space.
 The [sum rules](../lyren/compiler/dependent/sums.md#sharing-a-closed-method)
 reuse small closed motives and methods. Suite 35 checks a composition
 of two folds with 80 additions each and a step that captures an input.
+[Transparent calls](../lyren/compiler/dependent/trusted.md#delayed-unfolding)
+can delay opening the body across explicit inputs. Suite 20 checks that
+the kernel still catches a wrong argument, even an unused one.
 
 When a long natural equality hides the right side of a goal for `refl`,
 the [diagnostic](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)

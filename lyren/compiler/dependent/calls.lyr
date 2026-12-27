@@ -1,0 +1,119 @@
+// A transparent call can have more explicit inputs already on the way.
+// Save them until there is a use for the body. Only the call head in
+// check.lyr may hold such a prefix (92). A prefix holds its previous
+// head, an argument and the next lambda of the original clause.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.dependent.arena
+let env.package.dependent.arena.(failed, first, node, second, tag_of, third)
+let env.package.dependent.kernel
+let env.package.dependent.substitution
+let env.package.dependent.terms.(inserted_locals, typed)
+
+let {super} supplied : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b env fn value more -> (
+    let result := substitution.instance b (second b fn) value;
+    let head   := first b fn;
+    match tag_of b head with
+      | 12 -> reduce_call b env head value result more
+      | 92 -> reduce_call b env head value result more
+      | _  -> typed b (substitution.apply b head value) result
+  )
+
+// Stop at a function argument. Substituting it can reveal another
+// redex, so compute it before accepting more inputs and keep the
+// resource boundary of higher-order calls. Stop at implicit inputs,
+// computed heads and partial applications that escape as well.
+let reduce_call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b env head arg result more -> (
+    let body := third b (clause b head);
+    match tag_of b body with
+      | _ when tag_of b arg = 12 -> finish b env head arg result body
+      | 12 when more -> match tag_of b result with
+        | 11 when arena.braces b (first b result) = 0 ->
+          typed b (node b 92 0 head arg body) result
+        | _ -> finish b env head arg result body
+      | _            -> finish b env head arg result body
+  )
+
+let clause : bytes -> u32 -> u32 :=
+  | b head -> match tag_of b head with
+    | 92 -> third b head
+    | _  -> head
+
+// The evidence (32) still owns the final result and its lexical scope.
+// For a single input it is itself the substitution environment.
+let finish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env head arg result body -> (
+    let redex    := node b 32 0 head arg 0;
+    let bindings := match tag_of b head with
+      | 92 -> collect b head arg 0
+      | _  -> redex;
+    let normal := substitution.subst b bindings body;
+    let scope  := inserted_locals b (arena.load32 b (arena.levels b)) env;
+    let entry  := node b 19 redex normal result scope;
+    match failed b with
+      | true  -> 0
+      | false -> (
+        let _ := arena.store32 b (redex + 16) entry;
+        entry
+      )
+  )
+
+let collect : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head arg tail -> (
+    let key := first b (clause b head);
+    let env := node b 25 0 key arg tail;
+    match tag_of b head with
+      | 92 -> collect b (first b head) (second b head) env
+      | _  -> env
+  )
+
+// The kernel checks each saved call in scratch by ordinary single
+// substitution. Neither the collected environment nor a cached result
+// of the elaborator is evidence. Every prefix link must be older.
+let {super} replay : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b scope prior redex -> (
+    let entry := third b redex;
+    let head  := replay_head b scope (first b redex) redex;
+    let arg   := second b redex;
+    let _     := kernel.verify_input b scope prior head arg;
+    match tag_of b entry with
+      | _ when failed b -> 0
+      | 19 when arena.at_pos b entry = redex -> (
+        let env := match head = first b redex with
+          | true  -> redex
+          | false -> node b 25 0 (first b head) arg 0;
+        let normal := first b entry;
+        match substitution.compare_open b env (third b head) 0 normal with
+          | true  -> kernel.verify_typed b scope normal (second b entry)
+          | false -> kernel.invalid_evidence b
+      )
+      | _                                    -> kernel.invalid_evidence b
+  )
+
+let replay_head : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b scope prefix end -> match tag_of b prefix with
+    | 92 when prefix < end -> (
+      let _      := arena.enter b;
+      let result := match failed b with
+        | true  -> 0
+        | false -> replay_step b scope prefix;
+      arena.leave b result
+    )
+    | 92 -> kernel.invalid_evidence b
+    | _  -> prefix
+
+let replay_step : bytes -> u32 -> u32 -> u32 :=
+  | b scope prefix -> (
+    let prev := first b prefix;
+    let head := replay_head b scope prev prefix;
+    let arg  := second b prefix;
+    let _    := kernel.verify_input b scope 0 head arg;
+    match true with
+      | _ when failed b -> 0
+      | _ when third b prefix = third b (clause b prev) ->
+        substitution.instance b head arg
+      | _                                               -> kernel.invalid_evidence b
+  )

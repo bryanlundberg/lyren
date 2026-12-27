@@ -3,6 +3,7 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(at_pos, first, node, reject_at, second, tag_of, third)
+let env.package.dependent.calls
 let env.package.dependent.kernel.(distinct_heads)
 let env.package.dependent.kernel_sums.(head_of)
 let env.package.dependent.numbers
@@ -49,7 +50,7 @@ let {super} contextual : bytes -> u32 -> u32 -> u32 -> u32 :=
 let {super} placed : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env term expected -> (
     let _     := probe b env term expected;
-    let entry := synthesize b env term expected;
+    let entry := synthesize b env term expected false;
 
     let ty := second b entry;
     match tag_of b ty with
@@ -89,8 +90,8 @@ let {super} reached : bytes -> u32 -> bool :=
       | _                                                             -> true
   )
 
-let synthesize : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env term expected -> (
+let synthesize : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b env term expected more -> (
     let depth := arena.enter b;
 
     let pos    := at_pos b term;
@@ -120,7 +121,7 @@ let synthesize : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
       | _ when terms.scalar_type kind -> typed b term (universe b (terms.level b 0 0))
       | _ when kind - 7 < 2           -> typed b term (node b 6 pos 0 0 0)
-      | 10 -> call b env (first b term) (second b term) expected
+      | 10 -> call b env (first b term) (second b term) expected more
       | 11 -> quantified b env term
       | 46 -> quantified b env term
       | 45 when tag_of b expected = 46 -> pairs.package b env term expected
@@ -146,9 +147,9 @@ let synthesize : bytes -> u32 -> u32 -> u32 -> u32 :=
     arena.leave b result
   )
 
-let call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env head arg expected -> (
-    let fn := synthesize b env head 0;
+let call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b env head arg expected more -> (
+    let fn := synthesize b env head 0 true;
     let ty := second b fn;
     match tag_of b ty with
       | 36 -> paths.at   b env fn   arg
@@ -181,7 +182,7 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> reject_at b 36 arg
         | _ -> named_call b env fn arg
       | _ when terms.implicit_input b ty -> implicit_call b env fn arg expected
-      | _                                -> applied b env fn (argument b env fn arg)
+      | _ -> calls.supplied b env fn (argument b env fn arg) more
   )
 
 // The split guarantees one u32 and one bool arm. For a scalar input
@@ -218,30 +219,7 @@ let mark_choice : bytes -> u32 -> bool -> u32 :=
     | _  -> 0
 
 let {super} applied : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn value -> (
-    let result := substitution.instance b (second b fn) value;
-    let head   := first b fn;
-    match tag_of b head with
-      | 12 -> reduce_call b env head value result
-      | _  -> typed b (substitution.apply b head value) result
-  )
-
-// Keep a transparent call's result even if the caller later discards it.
-// The substitution and result point to each other. Only the result
-// carries the lexical scope, separate from the substitution.
-let reduce_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env head arg result -> (
-    let redex  := node b 32 0 head arg 0;
-    let normal := substitution.subst b redex (third b head);
-    let scope  := terms.inserted_locals b (arena.load32 b (arena.levels b)) env;
-    let entry  := node b 19 redex normal result scope;
-    match arena.failed b with
-      | true  -> 0
-      | false -> (
-        let _ := arena.store32 b (redex + 16) entry;
-        entry
-      )
-  )
+  | b env fn value -> calls.supplied b env fn value false
 
 // Positional arguments fill explicit inputs only. A named argument
 // {x := v} fills the next input if it is implicit and named x. Its label

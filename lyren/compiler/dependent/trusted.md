@@ -97,7 +97,7 @@ kernel_glue.lyr and glue.lyr, so a unit without `ua` rests on neither.
 | --- | --- |
 | `prepare_evidence`, `check_fields` | Is each declaration, sum and call on the list, and does each field name a record below the end? |
 | `verify_entry`, `verify_typed`, `verify_value` | Is the recorded type a type, and does the value have it? |
-| `call_scope`, `verify_input`, `replay_reduction` | Do function, argument and result of a call match in the scope of the call? |
+| `call_scope`, `verify_input`, [`replay`](calls.lyr) | Do function, argument and result of a call match in the scope of the call? |
 | `derive_step` and the rules below it | Which type has the term? There is one rule for each kind of term. |
 | `verify_side`, `verify_overlap`, `scope_on` | Is each side of a box a point of its type that starts at the base, and do two sides agree, on each cell and in its scope? |
 | `verify_map`, `verify_equivalence`, `verify_uniqueness` | Is each side of a glued type an equivalence to its type, on each cell and in its scope? |
@@ -111,6 +111,29 @@ kernel_glue.lyr and glue.lyr, so a unit without `ua` rests on neither.
 | `derive_recursion` | Has an induction over nat a motive, two methods and a number of the right types? |
 | `verify_usage` and the rules below it | Does a body use an erased input nowhere, and one with `@ 1` or `@ q` at most once and at that usage, as far as the [normal form](../../.x/spec/12-kernel.md#usage-in-a-normal-form) shows it? |
 | `verify_sum`, `derive_induction` | Is the sum well formed without a usage at a parameter, and has an induction one motive for each sum and one method for each constructor? |
+
+## Delayed unfolding
+
+When checking `f a b c`, the type of each argument must be known before
+the next one checks. If the value of `f` is a lambda with more lambdas
+inside it, its body can wait. [check.lyr](check.lyr) tells
+[calls.lyr](calls.lyr) when another argument follows. A prefix (92)
+keeps the preceding head, the argument and the next lambda. At the last
+input the checker opens the body once with all the bindings, by key.
+The original occurrence still names `f` and the type of this use.
+
+An escaping partial application gets a normal value. A function argument
+can expose a new call in the body, so the checker reduces that step
+immediately. An implicit input, a computed head or a choice of clauses
+also needs the ordinary path. An opaque name has no lambda to open.
+
+A prefix belongs only to the head of a call record (32). It never
+enters the language of normal values. The [kernel](kernel.lyr) walks
+the prefixes from the first argument on, checks each input against
+its instantiated domain and substitutes one argument at a time. It
+checks the final reduction by conversion, including a call whose
+result the caller discards. [Suite 20](../../../tests/compiler/evidence/mutations.md)
+changes individual arguments, the saved head and the result.
 
 ## What the kernel cannot see
 
@@ -126,7 +149,9 @@ a unit that should fail.
   along a path, is the word of the elaborator, with the count in [uses.lyr](uses.lyr).
   The same holds for each use that computing drops, as in `x * 0`.
 - **Completeness.** The kernel checks the declarations and calls that it finds among the
-  records. `read_unit`, `check_unit` and `reduce_call` have to hand over all of them.
+  records. `read_unit`, `check_unit` and [`reduce_call`](calls.lyr) have to hand
+  over all of them. A delayed call records the prefix arguments and one final
+  result. The kernel reconstructs the intermediate calls in scratch space.
 - **Names.** Only the elaborator knows that a name is unknown, declared twice or hidden
   by an inner one. A unit can declare a name of the prelude such as `nat` itself.
 - **The dialect.** [dialect.lyr](dialect.lyr) decides whether a source comes here at
