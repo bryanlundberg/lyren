@@ -422,6 +422,23 @@ return a missing value and checks the refusal. The first run also puts
 the blocks of 48 functions on the shelf, which has no room for all of them,
 and compares what comes back with what it put there.
 
+[priced.lyr](priced.lyr) compares the reader's counts with the
+[work](../../../../coda/graph/work.lyr) of walking the code. Check each
+function's end and work, the total including imports and the number of
+bytes of complete records. The verifier then needs its tables back.
+[pointed](modules/pointed.json) reaches a call by reference in the
+second function. [references](modules/references.json) has signatures
+in lists of types, so the whole module needs a walk. In `r2` two
+functions each make 128 calls to a function with 128 results.
+
+In the `p` cases of [apart.lyr](apart.lyr), `f0` calls `f1` twice with
+another call in between. That takes two words for the two callees.
+Then 163 functions call 162 different functions each. Including the
+end of each function, `p46` takes exactly 26,622 words of four bytes.
+In `p47` the last function no longer fits. In `p48` even the preceding
+one needs a walk, including its last call to `f1`. The work for `pN`
+is 82,912 plus three cells for each of the N extra calls.
+
 The suite also builds the optimizer with eleven mistakes. One makes `x - 0` give
 0, and the sweep has to notice it. The second counts new values wrongly. The
 verifier has to refuse that code, and the old code has to stay. The third takes

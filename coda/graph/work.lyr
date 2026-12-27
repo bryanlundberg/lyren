@@ -13,6 +13,8 @@ let env.package.graph.words
 
 let env.package.graph.text
 
+let env.package.graph.names
+
 let env.package.graph.code
 
 let env.package.graph.imports
@@ -21,14 +23,114 @@ let env.package.graph.signatures
 
 let {pub} block_cost := 16
 
+// Imports and signatures use the first 32 KiB of the value table
+// (boundary.lyr and types.lyr). Borrow its last 16 KiB to index
+// each callee's latest record. All calls to it in one function
+// give the same number of results, even across blocks. Look that up
+// once after reading, when forward references have been resolved.
+// Keep only whole functions before a call by reference or a full table.
+let cursor      := places.blocks
+
+let slots       := cursor - 4 * places.name_room
+
+let complete    := cursor + 4
+
+let {pub} first := complete + 4
+
+let {pub} begin :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.store4 b cursor first;
+    cells.store4 b complete first
+  )
+
+let {pub} stop_recording :=
+  | (b : bytes) : u32 -> cells.store4 b cursor 0
+
+// A function ends at an even byte address. Each odd word is one
+// distinct callee and its multiplicity. At least six bytes per call
+// in a function of at most 480,000 leave the count well below 2^19.
+let step := 2 * places.name_room
+
+// Each slot starts at zero. A record belongs to this caller exactly
+// when its address is at or above the end of the last complete record.
+let {pub} call :=
+  | (b : bytes) (f : u32) : u32 -> (
+    let at := cells.load4 b cursor;
+    match at with
+      | 0 -> 0
+      | _ -> (
+        let slot := slots + 4 * f;
+        let last := cells.load4 b slot;
+        match last with
+          | _ when last < cells.load4 b complete -> append b at slot f
+          | _ -> cells.store4 b last (cells.load4 b last + step)
+      )
+  )
+
+let append :=
+  | (b : bytes) (at slot f : u32) : u32 -> match at with
+    | _ when places.own < at + 8 -> stop_recording b
+    | _ -> (
+      let _ := cells.store4 b slot at;
+      let _ := cells.store4 b at (step + 2 * f + 1);
+      cells.store4 b cursor (at + 4)
+    )
+
+let {pub} finish :=
+  | (b : bytes) : u32 -> (
+    let at := cells.load4 b cursor;
+    match at with
+      | 0 -> 0
+      | _ when at = places.own -> stop_recording b
+      | _ -> (
+        let _ := cells.store4 b at (cells.load4 b places.code_end);
+        let _ := cells.store4 b complete (at + 4);
+        cells.store4 b cursor (at + 4)
+      )
+  )
+
+// A signature adds work for each occurrence in a list of types. Read
+// those lists from the code as usual when there is any signature.
+let {pub} limit :=
+  | (b : bytes) : u32 -> match signatures.has_any b with
+    | true  -> first
+    | false -> cells.load4 b complete
+
+// Return the place of the next function, the work and the next record.
+let {pub} recorded :=
+  | (b : bytes) (at pos : u32) : (u32, u32, u32) -> (
+    let count := code.blocks b at |> cells.load b;
+    calls b at pos (block_cost * count)
+  )
+
+let calls :=
+  | (b : bytes) (at pos sum : u32) : (u32, u32, u32) -> (
+    let item := cells.load4 b pos;
+    match item % 2 with
+      | 0 -> (item, sum + (item - at) / 2, pos + 4)
+      | _ -> (
+        let callee := names.code b (item / 2 % places.name_room);
+        let more   := code.results b callee |> cells.load b;
+        calls b at (pos + 4) (sum + item / step * more)
+      )
+  )
+
 // The work for a module that was read, unless it is more than so much.
 let {pub} within :=
   | (b : bytes) (most : u32) : u32 -> (
-    let sum := imports.work b + of b (imports.stop b) (cells.load4 b places.code_end);
+    let sum := initial b (imports.stop b) first (limit b) (imports.work b);
     match most with
       | _ when most < sum -> text.stop "unsupported size"
       | _                 -> sum
   )
+
+let initial :=
+  | (b : bytes) (at pos last sum : u32) : u32 -> match pos with
+    | _ when pos = last -> sum + of b at (cells.load4 b places.code_end)
+    | _ -> (
+      let (next, more, rest) := recorded b at pos;
+      initial b next rest last (sum + more)
+    )
 
 // The work for the functions from one place to another.
 let {pub} of :=

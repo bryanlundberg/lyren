@@ -123,6 +123,10 @@ for the first pass when it fits the budget and reads functions. A new pass
 that returns 0 must leave the tables as it found them.
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks the size limit and
 restores the blocks after a function moves.
+Before verification, [work.lyr](../coda/graph/work.lyr) uses the reader's
+counts of direct calls per caller and callee. [Suite 52](../tests/compiler/coda/graph/priced.lyr)
+compares the work for each function with a scan of its code, including
+the first function that runs out of room for counts.
 The [Wire reader](../coda/graph/text.lyr) matches required fields as they
 arrive and selects a [scalar type](../coda/graph/types.lyr) by two bytes
 before checking the rest. [Verifier cases](../tests/compiler/coda/graph/README.md)
