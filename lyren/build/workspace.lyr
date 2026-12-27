@@ -257,8 +257,7 @@ let build_changed :
     let planning (dir := dir, ..) := planned;
     let b     := buffer plan;
     let mode  := get (b, 0);
-    let end   := line_end b 0;
-    let first := end + 1;
+    let first := line_end b 0 + 1;
     let kind  := unit_kind_of b;
     let (selector, linker, keys) := unit_tools plan b mode kind;
     let (data, full, last) :=
@@ -278,34 +277,30 @@ let build_changed :
     let (local, previous) := match input with
       | []       -> (0, 0)
       | [_, .._] -> kept_product path input keys;
-    let shared := match local with
-      | 0 -> shared_lookup mode target input
-      | _ -> unshared;
-    let (saved, hit) := match shared with
-      | fetched image -> (publish_product path mode image input, restored)
-      | unshared      -> (local, reused)
-      | fill_slot _   -> (0,     reused);
-    let (unit, old) := match saved with
+    // Try the store before linking only if no local comparison is possible.
+    let early := match previous with
+      | 0 when local = 0 -> shared_lookup mode target input path
+      | _                -> unshared;
+    let saved := match early with
+      | fetched image -> image
+      | unshared      -> local
+      | fill_slot _   -> 0;
+    let (unit, prior) := match saved with
       | 0 -> build_uncached path dir b (first, mode, kind)
                (linker, keys, target) (data, full, input, previous)
       | _ -> (0, saved);
-    let state := match old with
-      | 0 -> made
-      | _ -> hit;
+    // Only a failed comparison can add a lookup here. Keep the full key.
+    let shared := match previous with
+      | 0                -> early
+      | _ when prior = 0 -> shared_lookup mode target input path
+      | _                -> unshared;
+    let old := match shared with
+      | fetched image -> publish_product path mode image input
+      | unshared      -> prior
+      | fill_slot _   -> 0;
     let image := match old with
       | 0 -> (
-        let core := match kind with
-          | native_suite -> (
-            let expanded := suite_unit target unit;
-            compile mode expanded (literal "<expanded suite>")
-          )
-          | plain_unit   -> compile mode unit target;
-        let result := match mode with
-          // Only an x86-64 ELF executable with file-backed code comes back.
-          | 68 -> link_task dir (slice plan 1 end) core
-          | 67 -> optimized_component dir source target core
-          | _ when is_component mode -> component dir source mode core
-          | _                        -> core;
+        let result  := compile_product dir source plan target unit;
         let _       := wasm_flags plan b |> checked_wasm dir source mode result;
         let product := publish_product path mode result input;
         let _       := share_built shared product planned b selector has_full data;
@@ -315,6 +310,12 @@ let build_changed :
         let _ := wasm_flags plan b |> checked_wasm dir source mode old;
         old
       );
+    let state := match shared with
+      | fetched _   -> restored
+      | fill_slot _ -> made
+      | unshared    -> match prior with
+        | 0 -> made
+        | _ -> reused;
     let _ := report_build path (length image) state;
     image
   )
@@ -339,6 +340,24 @@ let build_uncached :
         consumer_hit path input previous keys current (module_rows ready written [])
       | _                       -> 0;
     (current, prior)
+  )
+
+let compile_product : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | dir source plan target unit -> (
+    let b    := buffer plan;
+    let mode := get (b, 0);
+    let core := match unit_kind_of b with
+      | native_suite -> (
+        let expanded := suite_unit target unit;
+        compile mode expanded (literal "<expanded suite>")
+      )
+      | plain_unit   -> compile mode unit target;
+    match mode with
+      // Only an x86-64 ELF executable with file-backed code comes back.
+      | 68 -> link_task dir (slice plan 1 (line_end b 0)) core
+      | 67 -> optimized_component dir source target core
+      | _ when is_component mode -> component dir source mode core
+      | _                        -> core
   )
 
 let product_tools : u32 -> unit_kind -> bool -> [u32] :=

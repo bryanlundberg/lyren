@@ -59,10 +59,20 @@ SHA-256 hex throughout. This is a Lyren protocol.
 | `/lyren-b0-v1/ac/A` | 64 bytes of action digest A followed by 64 bytes of blob digest B, no newline |
 | `/lyren-b0-v1/cas/B` | Raw B0 image with digest B, 1 byte to 16 MiB |
 
-On a local miss, [the helper](native/tools/http.lyr) hashes the inputs
-locally to get A, fetches its index row, checks A and the spelling of B,
-then fetches the blob and checks its digest before installation. Multiple
-actions can name the same blob. The server should return 200 for a GET,
+An exact local hit or a successful [consumer comparison](body_keys.lyr)
+needs no request. A cold target can try the store before linking. After
+a library edit the driver first compares the consumers when it can. If
+that fails, [the helper](native/tools/http.lyr) still hashes the complete
+inputs to get A. It fetches the index row and checks A and the spelling of B.
+
+Different actions can name the same blob. If the previous B0 is available,
+the helper checks a private copy against B. On a match it returns that copy
+without a blob GET. Otherwise it fetches and checks the blob. Both paths
+report `Restored` and install the verified bytes under the new local key.
+The local candidate stays on the client. An index miss or a failed check
+cannot authorize it.
+
+The server should return 200 for a GET,
 404 for a missing object and 200, 201 or 204 after a complete PUT. Support
 repeated PUTs of identical content. A writer uploads the blob first.
 An unsuccessful blob PUT leaves the index untouched.
@@ -105,6 +115,51 @@ Native executables, standalone files, library products, configuration rows
 and test results stay outside this cache. See the [regression cases](tests/budget.lyr)
 and the [longer-term artifact contract](../.x/spec/34-artifacts.md).
 
+## What a cache hit must establish
+
+Check the [model](../../tests/dependent/shared_cache.lyr) with a packed driver.
+
+```sh
+lyr check --dependent tests/dependent/shared_cache.lyr
+```
+
+For one pinned request, `restore` proves that a hit gives exactly the image
+of a clean build. It takes three premises.
+
+1. A trusted producer built the named product from the snapshot that supplied
+   the action key. A digest alone cannot supply this evidence.
+2. Equal action keys for these two snapshots imply equal build outcomes.
+   `from_observations` gives a sufficient condition when the key captures
+   every [observation](../.x/spec/33-build.md#planning-and-execution) the build uses.
+3. Matching digests bind the received bytes to this product. The model assumes
+   this for the pair at hand. It makes no universal claim about a hash function.
+
+`gate` checks the row, request, bytes and generation before returning a token.
+`transparent` proves by induction that any finite sequence of replies, checked
+for the current generation, preserves both the generation and the clean
+outcome. A miss continues to the next reply or falls back to the clean build,
+including failure. In `any_delivery` the checker computes the comparisons for
+a small compiler with an identity digest.
+
+`transfer_local` requires that the previous and current outcomes agree
+under the current policy. The comparison of reachable bodies must justify
+that premise. For each action, `delta_safe` preserves the result, while
+`no_request` and `full_request` distinguish a local hit from a lookup of
+the full key. After a valid index response, `blob_safe` applies the same rule
+to the local copy and the digest. The [tests](tests/budget.lyr) require a
+real hit and reject both bad evidence and an unnecessary request.
+
+This model does not verify the [body analysis](../compiler/body_key.lyr),
+driver, hash provider, producer authentication, atomic storage or progress.
+The prototype assumes stable sources and stable trust in the store and its writers.
+For mixed units, [comparing the inputs before and after](shared_cache.lyr)
+cannot establish what the compiler read [in between](../../tests/dependent/reject/shared_cache.lyr).
+To lift that assumption, key and compile the same immutable snapshot.
+To support revocation, recheck the generation under the installation lock
+and bind the local product to its trust policy on every reuse path.
+Today a [restored image](workspace.lyr) gets an ordinary local key.
+Turning off network access does not revoke earlier restores.
+
 ## Whole workspace replay on a shared directory
 
 On 28 December 2026, on an Apple M5 running macOS 26.6.2 with this driver
@@ -143,3 +198,59 @@ invocations for each hash and GET. Its median restore took 1.537 s.
 
 The ranges overlap. This measures reuse on one host. It does not establish
 a speedup over compilation or predict the cost of a remote TLS connection.
+
+## Incremental HTTP lookups
+
+[Tracking issue #3948](https://github.com/ubugeeei-prod/lyren/issues/3948)
+tracks selective lookups and the remaining evidence. On 28 December 2026
+the same Apple M5, macOS 26.6.2, httpd 2.4.67 and curl 8.7.1 ran the
+[loopback fixture](tests/README.md#replay-an-http-cache-on-macos).
+Compare the driver from `04912ea95` with the change that introduced
+`delta_safe`. Pack each with `./x boot`. Each uses its own keys.
+
+| Edit | GETs before → after | Response bytes before → after | Median ms before → after | p95 ms before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Warm, unchanged | 0 → 0 | 0 → 0 | 58 → 56 | 74 → 62 |
+| No local products | 6 → 6 | 4,346 → 4,346 | 121 → 123 | 138 → 152 |
+| Unused body | 6 → 0 | 4,346 → 0 | 120 → 92 | 146 → 102 |
+| One leaf | 2 → 2 | 1,477 → 1,477 | 75 → 78 | 92 → 100 |
+| Two callers of three | 6 → 4 | 4,346 → 2,934 | 119 → 141 | 142 → 164 |
+| New public name | 4 → 2 | 2,879 → 256 | 98 → 108 | 107 → 127 |
+| Two callers, index misses | 3 → 2 | 708 → 472 | 128 → 117 | 176 → 132 |
+| Two callers of twelve | 24 → 4 | 17,054 → 2,934 | 161 → 133 | 220 → 226 |
+| New public name, twelve programs | 22 → 11 | 15,587 → 1,408 | 149 → 169 | 177 → 231 |
+
+Use the [three consumers](../../.x/bench/workspace.md#rebuilds-after-library-edits).
+Copy [packages](tests/packages/) and overlay [writes](tests/writes/) on its
+`app` directory. Use `lyr build --jobs 1` for the first seven rows. For
+the last two, add nine copies of `other` named `othera` through `otheri`,
+all depending on the facade, and use four jobs.
+
+1. Build the original workspace locally. For each trial copy its `.work`
+   to a fresh copy of the edited workspace, except for the cold row.
+2. Apply one edit from the original sources. In `shared/constant.lyr`,
+   change 3735928559 to 3735928558 for the unused edit or `n + 1` to
+   `n + 2` for the callers. For misses use `n + 7`. For the leaf change
+   `answer 0` to `answer 0 + 1` in `app/direct.lyr`. For the interface
+   append a public `extra : u32 -> u32` returning its input to the facade.
+3. Seed each version except the misses from an empty workspace with
+   `--write-shared-cache`. Time only the build with `--shared-cache`.
+   Count the requests and sum the last column of the access log, including
+   error bodies. Compare every B0 with an independent clean build.
+4. Alternate the two driver orders in paired runs. These are 21 pairs per
+   row in two series of 9 and 12. The p95 is the 20th sorted observation.
+
+All images agreed. The unused edit was faster in all 21 pairs, the two
+callers of twelve in 17. When most consumers need a lookup, checking
+both versions before fetching can cost more than it saves on loopback.
+A different local image also costs an extra hash. The prototype copies
+at most 16 MiB of candidate data per lookup before framing it for the
+helper. These tests do not measure a remote network or peak memory.
+
+A separate run used all 95 workspace targets with four jobs. After an
+initial restore (190 GETs), an unchanged build sent none. Changing 65
+to 67 in [the example](../compiler/examples/example.lyr) needed one
+index miss and one build. Reverting needed two GETs. Adding the same
+comment on a fresh producer and the warm consumer needed only one index
+GET after publication. The next build sent none. All 95 images matched
+the corresponding clean builds.

@@ -123,8 +123,14 @@ the CLI diagnostic renderer for human or JSON output.
 | 52 | Hash binary stdin for a [shared B0 entry](../../shared_cache.md) with the bootstrap SHA-256 provider. Return 64 hex digits or no bytes on provider failure. |
 | 53 | Given an origin, hash framed stdin locally. Return the action digest followed by the verified B0, the digest alone on a miss, or nothing if unavailable. |
 | 54 | Given an origin and action digest, upload the B0 on stdin, then its index row. Return no bytes. |
+| 55 | As for 53, with a candidate B0 prefixed to stdin. Only fetch the blob if the candidate fails its digest check. |
 
-Operations 53 and 54 are [opt-in HTTP requests](../../shared_cache.md#http-store).
+Operation 55 consumes a little-endian u32 byte count and that many bytes
+(1 byte to 16 MiB) before hashing the remainder exactly as
+53 does. Only the index row of this action can name the expected digest.
+Return the same copy that was checked. A miss never uploads the candidate.
+
+Operations 53–55 are [opt-in HTTP requests](../../shared_cache.md#http-store).
 The [adapter](http.lyr) uses the host's `/usr/bin/curl` as a bootstrap
 dependency, with an empty environment and no config file. The package
 does not ship curl or its TLS libraries. The host operator maintains them.

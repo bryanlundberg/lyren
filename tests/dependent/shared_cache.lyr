@@ -1,0 +1,375 @@
+// Conditional correctness of shared B0 reuse. The consumer checks a row
+// under one pinned request and policy. See lyren/build/shared_cache.md.
+// The last section instantiates the model with a small, pure compiler.
+
+let reverse_path :=
+  | {a : type 0} {x y : a} (h : x = y) : y = x ->
+    elim (| (z : a) (q : x = z) -> z = x) refl h
+
+let chain :=
+  | {a : type 0} {x y : a} (h : x = y) {z : a} (k : y = z) : x = z ->
+    elim (| (w : a) (q : y = w) -> x = w) h k
+
+let outcome :=
+  | (image : type 0) : type 0 -> (
+    | failed
+    | built image
+  )
+
+// The following are evidence about one publication, not fields received
+// over the wire. A trusted builder or independent replay must supply them.
+// In particular the producer ran on the exact snapshot used to name the row.
+let issued :=
+  | (snap key image digest : type 0)
+    (clean : snap -> outcome image) (action : snap -> key) (hash : image -> digest)
+    (k : key) (d : digest) (source : snap) (product : image) : type 0 ->
+    (action source = k, (clean source = built product, hash product = d))
+
+// Restrict the two semantic assumptions to the snapshots and bytes in
+// this lookup. Neither function needs to be globally injective.
+let restore :=
+  | (snap key image digest : type 0)
+    (clean : snap -> outcome image) (action : snap -> key) (hash : image -> digest)
+    (request source : snap) (k : key) (d : digest) (product payload : image)
+    (origin : issued snap key image digest clean action hash k d source product)
+    (key_ok : action request = k) (blob_ok : hash payload = d)
+    (complete : action request = action source -> clean request = clean source)
+    (binding : hash payload = hash product -> payload = product)
+    : clean request = built payload ->
+    chain (complete (chain key_ok (reverse_path origin.0))) (
+      chain origin.1.0 (
+        elim (| (other : image) (q : payload = other) ->
+          built other = built payload
+        ) refl (binding (chain blob_ok (reverse_path origin.1.1)))
+      )
+    )
+
+// A token is usable only at the generation at which it was checked.
+// A new input snapshot or a policy change advances this local generation.
+// The epoch test belongs at the point of installation.
+let token :=
+  | (image : type 0) (want : outcome image) (now : nat) : type 0 ->
+    (seen : nat, (seen = now, (payload : image, want = built payload)))
+
+let pair_equal :=
+  | {x y : nat} (h : x = y) {a : type 0} {v w : a} (k : v = w)
+    : (x, v) = (y, w) ->
+    elim (| (j : nat) (q : x = j) -> (x, v) = (j, w))
+      (elim (| (b : a) (q : v = b) -> (x, v) = (x, b)) refl k) h
+
+// Each observation is untrusted. It may arrive in any order, including
+// duplicates. An observation can also be a timeout or missing data.
+let history :=
+  | (wire : type 0) : type 0 -> (
+    | fallback
+    | try_reply (wire, history wire)
+  )
+
+let decision :=
+  | (a : type 0) : type 0 -> (
+    | miss
+    | hit a
+  )
+
+let require :=
+  | {a : type 0} (v : decision a) (b : type 0) (next : a -> decision b)
+    : decision b ->
+    elim (| (x : decision a) -> decision b) miss next v
+
+// Policy evidence is local to one generation and binds the entire row.
+// The bridge from that evidence to a real publication is a trust assumption.
+let gate :=
+  | (snap key image digest : type 0)
+    (clean : snap -> outcome image) (action : snap -> key) (hash : image -> digest)
+    (request source : snap) (k : key) (d : digest) (product payload : image)
+    (seen now : nat) (trusted : nat -> key -> digest -> type 0)
+    (authorize : trusted seen k d ->
+      issued snap key image digest clean action hash k d source product)
+    (complete : action request = action source -> clean request = clean source)
+    (binding : hash payload = hash product -> payload = product)
+    (trust : decision (trusted seen k d)) (match_key : decision (action request = k))
+    (match_blob : decision (hash payload = d)) (fresh : decision (seen = now))
+    : decision (token image (clean request) now) ->
+    require trust (token image (clean request) now) (| (e : trusted seen k d) ->
+      require match_key (token image (clean request) now) (| (a : action request = k) ->
+        require match_blob (token image (clean request) now) (
+          | (b : hash payload = d) ->
+            require fresh (token image (clean request) now) (| (f : seen = now) ->
+              hit (seen, (f, (payload,
+                restore snap key image digest clean action hash
+                  request source k d product payload (authorize e) a b complete binding
+              )))
+            )
+        )
+      )
+    )
+
+let select :=
+  | (image : type 0) (want : outcome image) (now : nat)
+    (rest : (nat, outcome image)) (v : decision (token image want now))
+    : (nat, outcome image) ->
+    elim (| (x : decision (token image want now)) -> (nat, outcome image))
+      rest (| (t : token image want now) -> (t.0, built t.1.1.0)) v
+
+let select_safe :=
+  | (image : type 0) (want : outcome image) (now : nat)
+    (rest : (nat, outcome image)) (ih : (now, want) = rest)
+    (v : decision (token image want now)) :
+    (now, want) = select image want now rest v ->
+    elim (| (x : decision (token image want now)) ->
+      (now, want) = select image want now rest x
+    ) ih (| (t : token image want now) ->
+      pair_equal (reverse_path t.1.0) t.1.1.1
+    ) v
+
+// The consumer checks each raw reply under its own current policy.
+// No server-side check or delivery guarantee is assumed.
+let replay :=
+  | (wire image : type 0) (want : outcome image) (now : nat)
+    (check : wire -> decision (token image want now)) (xs : history wire)
+    : (nat, outcome image) ->
+    elim (| (ys : history wire) -> (nat, outcome image))
+      (now, want)
+      (| (pair : (wire, history wire)) (rest : (nat, outcome image)) ->
+        select image want now rest (check pair.0))
+      xs
+
+let safe :=
+  | (wire image : type 0) (want : outcome image) (now : nat)
+    (check : wire -> decision (token image want now)) (xs : history wire) : type 0 ->
+    (now, want) = replay wire image want now check xs
+
+// Every finite history yields the same generation and build outcome.
+let transparent :=
+  | (wire image : type 0) (want : outcome image) (now : nat)
+    (check : wire -> decision (token image want now)) (xs : history wire)
+    : safe wire image want now check xs ->
+    elim (safe wire image want now check) refl
+      (| (pair : (wire, history wire)) (ih : safe wire image want now check pair.1) ->
+        select_safe image want now (replay wire image want now check pair.1)
+          ih (check pair.0))
+      xs
+
+// If execution factors through the observations, matching observations
+// are enough. This factorization is a concrete obligation of the driver.
+let from_observations :=
+  | (snap inputs image : type 0)
+    (observe : snap -> inputs) (run : inputs -> outcome image)
+    (x y : snap) (same : observe x = observe y) :
+    run (observe x) = run (observe y) ->
+    elim (| (other : inputs) (q : observe x = other) ->
+      run (observe x) = run other
+    ) refl same
+
+// A concrete instance. The first field is the input, the second a worker
+// identifier that cannot affect the output. The toy digest is the identity.
+let snapshot : type 0 := (nat, nat)
+
+let observe_input :=
+  | (s : snapshot) : nat -> s.0
+
+let compile_input :=
+  | (n : nat) : outcome nat -> built (n + 1)
+
+let compile :=
+  | (s : snapshot) : outcome nat -> compile_input (observe_input s)
+
+let exact :=
+  | (n : nat) : nat -> n
+
+let client : snapshot := (3, 8)
+
+let worker : snapshot := (3, 9)
+
+let recognized :=
+  | (epoch k d : nat) : type 0 ->
+    (epoch = 1,
+      issued snapshot nat nat nat compile observe_input exact k d worker 4)
+
+let receipt : recognized 1 3 4 := (refl, (refl, (refl, refl)))
+
+// Compute the checks in the example. The success branch carries equality.
+let same_as :=
+  | (x : nat) : type 0 -> ∀ (y : nat) -> decision (x = y)
+
+let zero_case : same_as 0 :=
+  elim (| (y : nat) -> decision (0 = y)) (hit refl)
+    (| (y : nat) (prev : decision (0 = y)) -> miss)
+
+let next_case :=
+  | (x : nat) (check : same_as x) : same_as (x + 1) ->
+    elim (| (y : nat) -> decision (x + 1 = y)) miss
+      (| (y : nat) (prev : decision (x + 1 = y)) ->
+        require (check y) (x + 1 = y + 1) (| (h : x = y) ->
+          hit (elim (| (z : nat) (q : x = z) -> x + 1 = z + 1) refl h)
+        )
+      )
+
+let same_nat :=
+  | (x : nat) : same_as x -> elim same_as zero_case next_case x
+
+// The local policy recognizes a single row. Neither the sender nor the
+// service supplies a proof of its own trustworthiness.
+let inspect :=
+  | (request : snapshot) (payload now : nat) (trust : decision (recognized 1 3 4))
+    : decision (token nat (compile request) now) ->
+    gate snapshot nat nat nat compile observe_input exact
+      request worker 3 4 4 payload 1 now recognized
+      (| (e : recognized 1 3 4) -> e.1)
+      (from_observations snapshot nat nat observe_input compile_input request worker)
+      (| (h : exact payload = exact 4) -> h)
+      trust (same_nat (observe_input request) 3)
+      (same_nat (exact payload) 4) (same_nat 1 now)
+
+let accepted : token nat (compile client) 1 := (1, (refl, (4, refl)))
+
+let reply : type 0 := (
+  | missing
+  | delivered nat
+)
+
+let local_check : reply -> decision (token nat (compile client) 1) :=
+  elim (| (r : reply) -> decision (token nat (compile client) 1))
+    miss (| (payload : nat) -> inspect client payload 1 (hit receipt))
+
+let any_delivery :=
+  | (xs : history reply) :
+    replay reply nat (compile client) 1 local_check xs = (1, built 4) ->
+    reverse_path (transparent reply nat (compile client) 1 local_check xs)
+
+let did_hit : local_check (delivered 4) = hit accepted := refl
+
+// Even a distinguishable continuation must be skipped on a hit.
+let used_remote :
+  select nat (compile client) 1 (1, failed) (local_check (delivered 4))
+    = (1, built 4) := refl
+
+let no_origin : inspect client 4 1 miss = miss := refl
+
+let bad_bytes : local_check (delivered 0) = miss := refl
+
+let wrong_input : inspect (2, 8) 4 1 (hit receipt) = miss := refl
+
+let expired : inspect client 4 2 (hit receipt) = miss := refl
+
+let retries : history reply :=
+  try_reply (missing, try_reply (delivered 0, try_reply (delivered 4, fallback)))
+
+let hit_result :
+  replay reply nat (compile client) 1 local_check retries = (1, built 4) := refl
+
+let refuse :=
+  | (r : reply) : decision (token nat failed 2) -> miss
+
+let still_failed : replay reply nat failed 2 refuse retries = (2, failed) := refl
+
+// A local product can satisfy a new request if the previous result still
+// applies. The comparison of the two consumers must justify 'same'. The
+// local stamp and product must still match when read together under lock.
+let transfer_local :=
+  | (image : type 0) (want prior : outcome image) (now : nat)
+    (same : want = prior) (local : token image prior now)
+    : token image want now ->
+    (local.0, (local.1.0, (local.1.1.0, chain same local.1.1.1)))
+
+// Record the action sent to the index. An exact hit and a checked local
+// comparison both supply a token. Only a miss needs the full action key.
+let contact :=
+  | (key : type 0) : type 0 -> (
+    | skip
+    | ask key
+  )
+
+let lookup :=
+  | (wire image key : type 0) (want : outcome image) (now : nat) (k : key)
+    (check : wire -> decision (token image want now)) (replies : key -> history wire)
+    (local : decision (token image want now)) : (contact key, (nat, outcome image)) ->
+    elim (| (v : decision (token image want now)) ->
+      (contact key, (nat, outcome image))
+    ) (ask k, replay wire image want now check (replies k))
+      (| (t : token image want now) -> (skip, (t.0, built t.1.1.0)))
+      local
+
+// For every action, the log contains its full key exactly on a local miss.
+// Both routes deliver the generation and outcome of a clean build.
+let delta :=
+  | (wire image key : type 0) (want : outcome image) (now : nat) (k : key)
+    (check : wire -> decision (token image want now)) (replies : key -> history wire)
+    (local : decision (token image want now)) : type 0 ->
+    (lookup wire image key want now k check replies local).1 = (now, want)
+
+let delta_safe :=
+  | (wire image key : type 0) (want : outcome image) (now : nat) (k : key)
+    (check : wire -> decision (token image want now)) (replies : key -> history wire)
+    (local : decision (token image want now))
+    : delta wire image key want now k check replies local ->
+    elim (delta wire image key want now k check replies)
+      (reverse_path (transparent wire image want now check (replies k)))
+      (| (t : token image want now) ->
+        pair_equal t.1.0 (reverse_path t.1.1.1))
+      local
+
+let no_request :=
+  | (wire image key : type 0) (want : outcome image) (now : nat) (k : key)
+    (check : wire -> decision (token image want now)) (replies : key -> history wire)
+    (t : token image want now) :
+    (lookup wire image key want now k check replies (hit t)).0 = skip -> refl
+
+let full_request :=
+  | (wire image key : type 0) (want : outcome image) (now : nat) (k : key)
+    (check : wire -> decision (token image want now)) (replies : key -> history wire) :
+    (lookup wire image key want now k check replies miss).0 = ask k -> refl
+
+// Model two library functions. The complete key includes both bodies.
+// This consumer observes only the first. Editing the second changes the key
+// and still permits a local hit. A different first body needs a lookup.
+let before_edit : snapshot := (3, 7)
+
+let after_edit : snapshot := (3, 8)
+
+let retained : token nat (compile before_edit) 1 := (1, (refl, (4, refl)))
+
+let edited :=
+  | (s : snapshot) (same : observe_input s = observe_input before_edit)
+    : token nat (compile s) 1 ->
+    transfer_local nat (compile s) (compile before_edit) 1
+      (from_observations snapshot nat nat observe_input compile_input
+        s before_edit same) retained
+
+let offline :=
+  | (key : snapshot) : history reply -> fallback
+
+let unchanged_body :
+  lookup reply nat snapshot (compile after_edit) 1 after_edit local_check offline
+    (hit (edited after_edit refl)) = (skip, (1, built 4)) := refl
+
+let caller : snapshot := (2, 8)
+
+let absent_row :=
+  | (r : reply) : decision (token nat (compile caller) 1) -> miss
+
+let changed_body :
+  lookup reply nat snapshot (compile caller) 1 caller absent_row offline miss
+    = (ask caller, (1, built 3)) := refl
+
+// Once the index row is accepted, apply the same rule to its digest.
+// A copy of the old file is just a payload candidate. It must pass the
+// same gate as a download, independent of its original action.
+let blob_request :=
+  | (copy : nat) (replies : nat -> history reply) :
+    (contact nat, (nat, outcome nat)) ->
+    lookup reply nat nat (compile client) 1 4 local_check replies
+      (inspect client copy 1 (hit receipt))
+
+let blob_safe :=
+  | (copy : nat) (replies : nat -> history reply) :
+    (blob_request copy replies).1 = (1, built 4) ->
+    delta_safe reply nat nat (compile client) 1 4 local_check replies
+      (inspect client copy 1 (hit receipt))
+
+let available :=
+  | (digest : nat) : history reply -> try_reply (delivered digest, fallback)
+
+let only_index : blob_request 4 available = (skip, (1, built 4)) := refl
+
+let need_blob : blob_request 3 available = (ask 4, (1, built 4)) := refl

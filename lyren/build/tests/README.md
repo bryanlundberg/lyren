@@ -281,6 +281,14 @@ the resulting program and checks edits, a revert, a failed build and corruption.
 It also checks HTTP origin parsing offline. For real transfers use the
 [opt-in loopback replay](#replay-an-http-cache-on-macos).
 
+The suite checks the [conditional cache proof](../shared_cache.md#what-a-cache-hit-must-establish)
+with the dependent checker. It requires E37 at the expected equality for
+the wrong payload check, a token from another generation, reuse after a
+changed call or a [different input](../../../tests/dependent/reject/shared_cache.lyr)
+between two matching key reads. A producer with an exact match for an
+unused edit must lose to the consumer's checked local image. Damage to
+that image forces a restore.
+
 ### Check a large eviction reply
 
 The [row iterator](../capacity/entries.lyr) returns an index. Allocating
@@ -543,6 +551,32 @@ only the [B0 cache paths](../shared_cache.md#http-store).
   test "$(ls "$store/ac" | wc -l)" -eq 2
   blob=$(shasum -a 256 "producer/$image" | awk '{print $1}')
   test "$(ls "$store/cas")" = "$blob"
+  # A checked edit needs no index request, even with publication enabled.
+  before=$(wc -l <requests.log)
+  cp consumer/shared/constant.lyr original
+  sed 's/3735928559/3735928558/' original >consumer/shared/constant.lyr
+  (cd consumer && "$lyr" --write-shared-cache "$url" build //app:run 2>../unused)
+  grep Reused unused
+  test "$(wc -l <requests.log)" -eq "$before"
+  cp original consumer/shared/constant.lyr
+
+  # This new action names the bytes already held. Ask only for the row.
+  cp duplicate/app/main.lyr consumer/app/main.lyr
+  (cd consumer && "$lyr" --shared-cache "$url" build //app:run 2>../row)
+  grep Restored row
+  test "$(wc -l <requests.log)" -eq "$((before + 1))"
+  tail -1 requests.log | grep '^GET /lyren-b0-v1/ac/.* 200 128$'
+  cmp "duplicate/$image" "consumer/$image"
+
+  # A damaged candidate cannot satisfy that same digest on a revert.
+  cp producer/app/main.lyr consumer/app/main.lyr
+  printf damaged >"consumer/$image"
+  (cd consumer && "$lyr" --shared-cache "$url" build //app:run 2>../repair)
+  grep Restored repair
+  test "$(wc -l <requests.log)" -eq "$((before + 3))"
+  tail -1 requests.log | grep "^GET /lyren-b0-v1/cas/$blob 200 "
+  cmp "producer/$image" "consumer/$image"
+
   printf damaged >"$store/cas/$blob"
   (cd damaged && "$lyr" --shared-cache "$url" build //app:run 2>../miss)
   grep Built miss

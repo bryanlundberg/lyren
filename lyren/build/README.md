@@ -295,7 +295,9 @@ Library products and dependent programs still require an exact match.
 
 Before reuse the driver checks the original key and product again under the
 lock. It leaves both files untouched, so another build after the same edit
-repeats the comparison. See the [rebuild measurements][library-edits].
+repeats the comparison. A successful comparison skips the shared lookup.
+See the [rebuild measurements][library-edits] and the
+[checks for shared reuse](shared_cache.md#what-a-cache-hit-must-establish).
 
 [library-edits]: ../../.x/bench/workspace.md#rebuilds-after-library-edits
 
