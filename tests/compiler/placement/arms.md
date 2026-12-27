@@ -23,6 +23,8 @@ goes, so the lines of a run show the order.
 | given_turns | Three tasks that pause in an arm and after it, while a box may be gone. | `heap-3 heap-2`, `heap-23 heap-22 heap-21`, `heap-13 heap-11`, then `value (1, 12, 5)` |
 | given_long | A function goes on in parts while a box may be gone. | `heap-3 heap-2` and `heap-3 heap-2 heap-1`, then `value (1, 41)` |
 | given_part | The match stands in such a part, and the box is older than the part. | limit 7 at `let` |
+| given_before | One arm of a match in the left operand of `∧` moves a box. | `heap-5` once in each call, then `value (1, 2)` |
+| given_behind | The match is the right operand, which does not always run. | unsupported expression at `odd` |
 
 Two more look at a value through a loan, and their arms take nothing:
 
