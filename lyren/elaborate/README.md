@@ -28,6 +28,9 @@ A written function type gives a leading field path its receiver. For example,
 `let side : mut (left : u32, right : u32) -> mut u32 := .right` checks as
 `| p -> p.right`. A chain such as `.user.name` keeps the loan through both
 fields. See the [projection cases](../.x/tests/ownership/projections/places.lyr).
+In a pipeline such as `person |> apply .age`, the stage takes the same
+clause as `person |> apply (| p -> p.age)`. The [piped input](../.x/tests/inference/pipelines/inputs.lyr)
+can give the clause its receiver type through the signature of `apply`.
 
 The list [check.files](check.files) names the files of the first and
 [settle.files](settle.files) those of the second, see [Add a file](#add-a-file). Both
@@ -486,7 +489,7 @@ randomness, usage annotations, linear values in parts, captures and awaits,
 [destructors](declarations.md#destructors) beyond locals and direct unary calls,
 updates of [products with labels](products.md) that no
 record declares, positional and spread record arguments, leading-dot projections
-whose input comes only from a call or pipeline, labeled or
+as standalone stages or inferred from ordinary calls, labeled or
 `lazy` payloads, a record with parameters that holds one of its
 own type, a loan or a cell by its declaration, selections inside an import list,
 a selected name in a pattern that is no constructor, scopes beyond one module
