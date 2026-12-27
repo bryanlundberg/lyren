@@ -38,10 +38,87 @@ let in_child :=
     let pid := checked (host_fork 0) "case fork";
     match pid with
       | 0 -> (
+        let _ := noted dir line;
         let _ := answer_line dir line use;
+        let _ := agreed dir;
         process_exit 0
       )
       | _ -> expect_exit pid 0 (slice line 0 (find line 124 0))
+  )
+
+// End with the differences between the formats that both.lyr did not find in formats.txt.
+let agreed :=
+  | (dir : bytes) : u32 -> (
+    let path := append_bytes dir "both.unlisted";
+    let fd   := open_file path 0 0;
+    match fd < 2147483648 with
+      | false -> 0
+      | true  -> (
+        let _ := host_close fd;
+        let _ := show "formats.txt has no line for these differences:\n";
+        load path |> fail
+      )
+  )
+
+// Leave the name of the case where both.lyr reads it. Only a child does this, since the
+// memory that it takes would add up in the parent.
+let noted :=
+  | (dir line : bytes) : u32 ->
+    find line 124 0 |> before_spaces line |> slice line 0
+      |> save (append_bytes dir "both.case")
+
+let before_spaces :=
+  | (line : bytes) (stop : u32) : u32 -> match stop with
+    | 0 -> 0
+    | _ -> match get (line, stop - 1) with
+      | 32 -> before_spaces line (stop - 1)
+      | _  -> stop
+
+// Hold each of these tools of DIR to one answer for both formats from here on. both.lyr
+// stands in for each, and build_graph made `convert` for it.
+let in_both_formats :=
+  | (dir names : bytes) : u32 -> (
+    let _ := build_wide dir "coda/graph/convert_main.lyr"  "both-convert";
+    let _ := build_host dir "tests/compiler/coda/both.lyr" "both";
+    stand_in dir names 0
+  )
+
+// The same for a suite that also wants the engine, in one line.
+let engine_in_both :=
+  | (dir names : bytes) : u32 -> (
+    let _ := in_both_formats dir names;
+    build_engine dir
+  )
+
+// A tool that calls the host, which only the binder and the linker of processes give it.
+// Both are in the directory that the suites run in.
+let build_host :=
+  | (dir path name : bytes) : u32 -> (
+    let unit  := join_tool dir path name;
+    let table := append_bytes unit ".table";
+    let _     := run dir "./bind" unit table 0;
+    build dir "./link" table (append_bytes dir name)
+  )
+
+let stand_in :=
+  | (dir names : bytes) (at : u32) : u32 -> match at with
+    | _ when at = size names -> 0
+    | _ when size names < at -> 0
+    | _ -> (
+      let stop := at + find (slice names at (size names)) 32 0;
+      let tool := append_bytes dir (slice names at stop);
+      let _    := moved tool (append_bytes tool ".real");
+      let _    := moved (append_bytes dir "both") tool;
+      stand_in dir names (stop + 1)
+    )
+
+let moved :=
+  | (from to : bytes) : u32 -> (
+    let empty := "/dev/null";
+    let error := append_bytes from ".stderr";
+    let args  := arg ("/bin/cp", arg (from, arg (to, no_args)));
+    let pid   := spawn args empty empty error false;
+    expect_exit pid 0 "cp"
   )
 
 // Say how many lines gave their answers.

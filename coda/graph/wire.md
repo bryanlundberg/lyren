@@ -55,6 +55,9 @@ The tables take the second space for code and what each tool needs alone. Tools 
 zeros there, so reader.lyr wipes them once the module is read. Whoever calls wire_reader.lyr
 without reader.lyr still finds them.
 
+The [suites of Coda](../../tests/compiler/coda/README.md#both-formats) give each tool their
+modules in both formats and list every case where the answers differ.
+
 ## The graph of a module
 
 `places.is_second` marks a graph from Wire v2. A pass keeps the mark.
@@ -64,7 +67,9 @@ without reader.lyr still finds them.
 - The literals take room in the graph like other instructions, so they count for the limits
   of a tool. They cost no fuel and no turn of a thread, and no refusal counts them: the
   index in `G2@main.0.1` is that of the module.
-- Name n of the graph is function n of the module, with the imports first.
+- Name n of the graph is function n of the module, with the imports first. A text numbers a
+  name where it stands first. So a lowerer that goes by these numbers can order code in
+  another way, such as the far jumps of an island of riscv64.
 - A type stands once in the module, so `verify` takes signatures whose text in Wire v1 would
   be far too long. `signatures.find_weights` finds how long. A tool that prints Wire v1 asks
   for it before it counts its work, and then says `unsupported size`.

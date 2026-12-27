@@ -1,0 +1,447 @@
+// Stand in for a tool that takes a module, and hold it to one answer for both formats.
+let env.memory := 15
+
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+
+let env.deps.compiler.backends.native.host_process.(host_close)
+
+let env.deps.compiler.backends.native.process.(process_exit)
+
+let env.deps.driver.native.host.(append_bytes, arg, no_args, spawn)
+
+let env.deps.driver.native.host.(compare_files, open_file)
+
+let env.deps.driver.native.host.(exited, failed, signaled, wait_process)
+
+let env.package.compiler.native.checks.(checked, path_arg, save)
+
+let env.package.compiler.native.texts.(slice)
+
+let env.package.compiler.native.units.(source_part, write_part)
+
+let env.package.compiler.coda.both_files.(received, head_of, digits_stop, tail_in)
+
+let env.package.compiler.coda.both_files.(part_of, ranged, past_break, past_spaces)
+
+let env.package.compiler.coda.both_files.(equal, kept, appended, listed, begins_at)
+
+let env.package.compiler.coda.both_files.(line_of, copied, loaded, after_slash)
+
+let env.package.compiler.coda.both_files.(module_at, stop_of)
+
+let room := 3145728
+
+let main :=
+  | (_ : u32) -> (
+    let self   := path_arg 0;
+    let dir    := slice self 0 (after_slash self (size self));
+    let name   := slice self (size dir) (size self);
+    let buf    := alloc room;
+    let chunk  := alloc 65536;
+    let _      := received chunk (append_bytes dir "both.in");
+    let status := run_on dir name "both.in" "both.out1" "both.err1";
+    let head   := head_of dir "both.in";
+    let at     := module_at head 0;
+    let _      := match at = size head with
+      | true  -> 0
+      | false -> compare dir name buf chunk at status;
+    let _ := source_part 1 chunk (append_bytes dir "both.out1");
+    let _ := source_part 2 chunk (append_bytes dir "both.err1");
+    process_exit status
+  )
+
+let run_on :=
+  | (dir name input output error : bytes) : u32 -> (
+    let real := append_bytes dir (append_bytes name ".real");
+    let from := append_bytes dir input;
+    started real from (append_bytes dir output) (append_bytes dir error)
+  )
+
+let started :=
+  | (exe input output error : bytes) : u32 -> (
+    let pid := spawn (arg (exe, no_args)) input output error false;
+    match wait_process pid with
+      | exited n   -> n
+      | failed n   -> 200
+      | signaled n -> 201
+  )
+
+// Run the tool on the module of Wire v2 in the place of the text, and note how the two
+// answers differ.
+let compare :=
+  | (dir name buf chunk : bytes) (at status : u32) : u32 -> (
+    let stop := stop_of dir chunk "both.in" at;
+    let _    := part_of dir chunk "both.in" at stop "both.module";
+    match converted dir "both.module" "both.cw" with
+      | 0 -> (
+        let tail := tail_in dir buf "both.in" stop;
+        // A large module makes a lowerer stop without being asked.
+        let large := match is_run name with
+          | true  -> false
+          | false -> is_rest (head_of dir "both.out1");
+        match is_turn name tail with
+          | true  -> turn dir name buf chunk at status tail
+          | false -> match large with
+            | true  -> turn dir name buf chunk at status tail
+            | false -> plain dir name buf chunk at status (behind name tail)
+      )
+      // `convert` verifies, so it has to refuse as the tool does.
+      | _ -> match alike dir "both.out1" "both.cw" with
+        | true  -> 0
+        | false -> logged dir name "unwritten" buf "both.cw"
+  )
+
+let plain :=
+  | (dir name buf chunk : bytes) (at status : u32) (rest : bytes) : u32 -> (
+    let _     := joined dir chunk "both.in2" at "both.cw" rest;
+    let other := run_on dir name "both.in2" "both.out2" "both.err2";
+    match other = status with
+      | false -> unlike dir name buf chunk at rest
+      | true  -> match agrees dir name buf chunk "both.out1" "both.out2" with
+        | true  -> 0
+        | false -> unlike dir name buf chunk at rest
+  )
+
+let converted :=
+  | (dir input output : bytes) : u32 -> (
+    let writer := append_bytes dir "both-convert";
+    let from   := append_bytes dir input;
+    started writer from (append_bytes dir output) (append_bytes dir "both.err3")
+  )
+
+// Whether the answers to a module and to its other format are the same. A module in an
+// answer is in the format of the input.
+let agrees :=
+  | (dir name buf chunk first second : bytes) : bool -> (
+    let head := head_of dir first;
+    match module_at head 0 = size head with
+      | false -> same_module dir buf chunk first second
+      | true  -> alike dir first second
+  )
+
+let same_module :=
+  | (dir buf chunk first second : bytes) : bool -> (
+    let at   := module_at (head_of dir first) 0;
+    let stop := stop_of dir chunk first at;
+    let _    := part_of dir chunk first at stop "both.made";
+    match converted dir "both.made" "both.made.cw" with
+      | 0 -> (
+        let tail := tail_in dir buf first stop;
+        let left := slice tail (past_spaces tail 0) (size tail);
+        let _    := wanted dir chunk first at left;
+        alike dir "both.wanted" second
+      )
+      | _ -> false
+  )
+
+// The answer in the other format: the text before the module, that module as `convert`
+// writes it and what follows.
+let wanted :=
+  | (dir chunk first : bytes) (at : u32) (rest : bytes) : u32 ->
+    put_together dir chunk "both.wanted" first at "both.made.cw" rest
+
+let alike :=
+  | (dir first second : bytes) : bool -> (
+    let right := append_bytes dir second;
+    let diff  := compare_files (append_bytes dir first) right;
+    checked diff right = 0
+  )
+
+// Say why two answers differ. A run of Wire v2 pays no fuel for a literal, so it may only
+// need less of it. And a text can give one literal several uses, which Wire v2 cannot, so
+// the text that `convert` writes of the module is another one.
+let unlike :=
+  | (dir name buf chunk : bytes) (at : u32) (rest : bytes) : u32 -> (
+    let fuel := match is_run name with
+      | true  -> ample dir name chunk
+      | false -> false;
+    match fuel with
+      | true  -> logged dir name "fuel" buf "both.out2"
+      | false -> match as_written dir name buf chunk at rest with
+        | true  -> logged dir name "literals" buf "both.out2"
+        | false -> match begins_at (head_of dir "both.out2") "unsupported size" 0 0 with
+          | true  -> logged dir name "room"    buf "both.out2"
+          | false -> logged dir name "differs" buf "both.out2"
+  )
+
+let ample :=
+  | (dir name buf : bytes) : bool -> (
+    let _      := refueled dir buf "both.in"  "both.in4";
+    let _      := refueled dir buf "both.in2" "both.in5";
+    let first  := run_on dir name "both.in4" "both.out4" "both.err4";
+    let second := run_on dir name "both.in5" "both.out5" "both.err5";
+    match first = second with
+      | true  -> alike dir "both.out4" "both.out5"
+      | false -> false
+  )
+
+// The same request with all the fuel there is.
+let refueled :=
+  | (dir chunk input output : bytes) : u32 -> (
+    let head := head_of dir input;
+    let path := append_bytes dir output;
+    let fd   := checked (open_file path 577 384) path;
+    let _    := write_part fd "4000000000" 0 10;
+    let from := append_bytes dir input;
+    let _    := ranged fd chunk from (digits_stop head 0) 4294967295;
+    checked (host_close fd) path
+  )
+
+let as_written :=
+  | (dir name buf chunk : bytes) (at : u32) (rest : bytes) : bool ->
+    match converted dir "both.cw" "both.canon" with
+      | 0 -> (
+        let lead := match is_run name with
+          | true  -> append_bytes "\n" rest
+          | false -> rest;
+        let _ := joined dir chunk "both.in3" at "both.canon" lead;
+        let _ := run_on dir name "both.in3" "both.out3" "both.err3";
+        agrees dir name buf chunk "both.out3" "both.out2"
+      )
+      | _ -> false
+
+// Write the text before the module of the input, a form of the module and what follows.
+let joined :=
+  | (dir chunk leaf : bytes) (at : u32) (form rest : bytes) : u32 ->
+    put_together dir chunk leaf "both.in" at form rest
+
+let put_together :=
+  | (dir chunk leaf front : bytes) (at : u32) (form rest : bytes) : u32 -> (
+    let path := append_bytes dir leaf;
+    let fd   := checked (open_file path 577 384) path;
+    let _    := ranged fd chunk (append_bytes dir front) 0 at;
+    let _    := source_part fd chunk (append_bytes dir form);
+    let _    := write_part fd rest 0 (size rest);
+    checked (host_close fd) path
+  )
+
+// What follows a module of Wire v2. `reader.program` takes one line break behind a text,
+// and the others take all spaces.
+let behind :=
+  | (name tail : bytes) : bytes -> (
+    let from := match is_run name with
+      | false -> past_spaces tail 0
+      | true  -> past_break  tail 0;
+    slice tail from (size tail)
+  )
+
+let is_run :=
+  | (name : bytes) : bool -> match size name with
+    | 3 -> get (name, 0) = 114
+    | _ -> false
+
+// A request to lower in turns: a list of numbers behind a module for a lowerer.
+let is_turn :=
+  | (name tail : bytes) : bool -> match is_run name with
+    | true  -> false
+    | false -> (
+      let at := past_spaces tail 0;
+      match at = size tail with
+        | true  -> false
+        | false -> get (tail, at) = 91
+    )
+
+// The turns of one module belong together. A turn that goes on from the last rest only
+// has to lead to the same program in the end. Any other rest is one that a suite made of
+// that rest, so the module of Wire v2 gets the like of its own.
+let turn :=
+  | (dir name buf chunk : bytes) (at status : u32) (tail : bytes) : u32 -> (
+    let text  := slice tail (past_spaces tail 0) (size tail);
+    let _     := save (append_bytes dir "both.tail") text;
+    let first := match size text = 0 with
+      | true  -> true
+      | false -> list_only text 0;
+    match first with
+      | true  -> (
+        let _ := save (append_bytes dir "both.turn.first") text;
+        let _ := copied chunk dir "both.module" "both.turn.module";
+        let _ := save (append_bytes dir "both.turn.count") "x";
+        turned dir name buf chunk at status
+      )
+      | false -> match same_turns dir "both.module" with
+        | false -> plain dir name buf chunk at status text
+        | true  -> match alike dir "both.tail" "both.turn.rest" with
+          | true  -> (
+            let _ := appended dir "both.turn.count" "x";
+            turned dir name buf chunk at status
+          )
+          | false -> crafted dir name buf chunk at status text
+  )
+
+// A turn request has one number.
+let list_only :=
+  | (text : bytes) (i : u32) : bool -> match i = size text with
+    | true  -> false
+    | false -> match get (text, i) with
+      | 93 -> true
+      | 44 -> false
+      | _  -> list_only text (i + 1)
+
+let same_turns :=
+  | (dir leaf : bytes) : bool -> match kept dir "both.turn.rest" with
+    | false -> false
+    | true  -> alike dir leaf "both.turn.module"
+
+let turned :=
+  | (dir name buf chunk : bytes) (at status : u32) : u32 ->
+    match is_rest (head_of dir "both.out1") with
+      | true  -> copied chunk dir "both.out1" "both.turn.rest"
+      | false -> (
+        let _     := joined dir chunk "both.in2" at "both.cw" "";
+        let other := run_on dir name "both.in2" "both.out2" "both.err2";
+        let last  := finished dir name buf chunk at other;
+        same_end dir name buf chunk at status last ""
+      )
+
+let same_end :=
+  | (dir name buf chunk : bytes) (at status other : u32) (rest : bytes) : u32 ->
+    match other = status with
+      | false -> unlike dir name buf chunk at rest
+      | true  -> match alike dir "both.out1" "both.out2" with
+        | true  -> 0
+        | false -> unlike dir name buf chunk at rest
+
+// Give a lowerer its own rest until it has the program.
+let finished :=
+  | (dir name buf chunk : bytes) (at status : u32) : u32 ->
+    match is_rest (head_of dir "both.out2") with
+      | false -> status
+      | true  -> (
+        let next := run_rest dir name buf chunk at;
+        finished dir name buf chunk at next
+      )
+
+let run_rest :=
+  | (dir name buf chunk : bytes) (at : u32) : u32 -> (
+    let _    := copied chunk dir "both.out2" "both.next";
+    let rest := loaded buf (append_bytes dir "both.next");
+    let _    := joined dir chunk "both.in2" at "both.cw" rest;
+    run_on dir name "both.in2" "both.out2" "both.err2"
+  )
+
+let is_rest :=
+  | (head : bytes) : bool -> match 1 < size head with
+    | false -> false
+    | true  -> match get (head, 0) with
+      | 91 -> get (head, 1) - 48 < 10
+      | _  -> false
+
+let crafted :=
+  | (dir name buf chunk : bytes) (at status : u32) (text : bytes) : u32 -> (
+    let first := loaded buf (append_bytes dir "both.turn.first");
+    let _     := joined dir chunk "both.in2" at "both.cw" first;
+    let _     := run_on dir name "both.in2" "both.out2" "both.err2";
+    let count := loaded buf (append_bytes dir "both.turn.count") |> size;
+    let _     := replayed dir name buf chunk at (count - 1);
+    let _     := copied chunk dir "both.out2" "both.next";
+    let ours  := loaded buf (append_bytes dir "both.turn.rest");
+    let other := loaded buf (append_bytes dir "both.next");
+    let rest  := renamed text ours other;
+    let _     := joined dir chunk "both.in2" at "both.cw" rest;
+    let done  := run_on dir name "both.in2" "both.out2" "both.err2";
+    match is_rest (head_of dir "both.out1") with
+      | true  -> match done = status with
+        | true  -> 0
+        | false -> unlike dir name buf chunk at rest
+      | false -> (
+        let last := finished dir name buf chunk at done;
+        same_end dir name buf chunk at status last rest
+      )
+  )
+
+let replayed :=
+  | (dir name buf chunk : bytes) (at left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := run_rest dir name buf chunk at;
+      replayed dir name buf chunk at (left - 1)
+    )
+
+// Put the numbers and the bytes of the other rest where a text has those of the first
+// one: all of them, one byte less or one more.
+let renamed :=
+  | (text first second : bytes) : bytes ->
+    match size text = 0 with
+      | true  -> text
+      | false -> (
+        let head := slice text 0 1;
+        append_bytes head (numbers text first second 1 1 1)
+      )
+
+let numbers :=
+  | (text first second : bytes) (i j k : u32) : bytes -> (
+    let a := digits_stop text   i;
+    let b := digits_stop first  j;
+    let c := digits_stop second k;
+    match i < a with
+      | false -> data_of text first second i j k
+      | true  -> (
+        let mine := slice text i a;
+        let made := match equal mine (slice first j b) 0 with
+          | true  -> slice second k c
+          | false -> mine;
+        match a < size text with
+          | false -> made
+          | true  -> match get (text, a) with
+            | 44 -> (
+              let more := numbers text first second (a + 1) (b + 1) (c + 1);
+              append_bytes (append_bytes made ",") more
+            )
+            | _  -> append_bytes made (data_of text first second a b c)
+      )
+  )
+
+// From the bracket on. `first` may have more numbers than the text, so go to its bracket.
+let data_of :=
+  | (text first second : bytes) (i j k : u32) : bytes -> (
+    let mine   := slice text i (size text);
+    let ours   := slice first  (bracket first  j) (size first);
+    let theirs := slice second (bracket second k) (size second);
+    match true with
+      | _ when size mine = 0             -> mine
+      | _ when equal mine ours 0         -> theirs
+      | _ when size mine + 1 = size ours -> slice theirs 0 (size theirs - 1)
+      | _ when size mine = size ours + 1 ->
+        slice mine (size ours) (size mine) |> append_bytes theirs
+      | _                                -> mine
+  )
+
+let bracket :=
+  | (text : bytes) (i : u32) : u32 -> match i = size text with
+    | true  -> i
+    | false -> match get (text, i) with
+      | 93 -> i
+      | _  -> bracket text (i + 1)
+
+// Note a difference in a line `CASE | TOOL | KIND | ANSWER`, where ANSWER is the first line
+// of what the module of Wire v2 gets, or of the refusal of `convert`. A difference that the literals alone make needs no
+// entry, since the answers to the text of `convert` show it. Every other one has to stand
+// in formats.txt, and both.unlisted collects those that do not.
+let logged :=
+  | (dir name kind buf answer : bytes) : u32 -> (
+    let which := loaded buf (append_bytes dir "both.case");
+    let other := head_of dir answer |> line_of;
+    let shown := match size other with
+      | 0 -> "-"
+      | _ -> other;
+    let front := append_bytes which " | ";
+    let back  := append_bytes "| " kind
+      |> with_more " | "
+      |> with_more shown
+      |> with_more "\n";
+    let line := append_bytes front name |> with_more " " |> with_more back;
+    let _    := appended dir "both.log" line;
+    match get (kind, 0) = 108 with
+      | true  -> 0
+      | false -> (
+        let table := loaded buf "tests/compiler/coda/formats.txt";
+        match listed table front name back 0 with
+          | true  -> 0
+          | false -> appended dir "both.unlisted" line
+      )
+  )
+
+let with_more :=
+  | (more text : bytes) : bytes -> append_bytes text more

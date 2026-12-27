@@ -1,0 +1,291 @@
+// The files and bytes of both.lyr. A module can be longer than its memory, so whole
+// parts of a file only stream through a buffer.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+
+let env.deps.compiler.backends.native.host_process.(host_close, host_read)
+
+let env.deps.driver.native.host.(append_bytes)
+
+let env.deps.driver.native.host.(open_file, transfer)
+
+let env.package.compiler.native.checks.(checked, require)
+
+let env.package.compiler.native.texts.(slice)
+
+let env.package.compiler.native.units.(source_part, write_part)
+
+// Copy standard input to a file.
+let {package} received :=
+  | (chunk path : bytes) : u32 -> (
+    let fd := checked (open_file path 577 384) path;
+    let _  := pumped fd chunk;
+    checked (host_close fd) path
+  )
+
+let pumped :=
+  | (fd : u32) (chunk : bytes) : u32 -> (
+    let n := checked (host_read (0, 0, size chunk, chunk)) "stdin";
+    match n with
+      | 0 -> 0
+      | _ -> (
+        let _ := write_part fd chunk 0 n;
+        pumped fd chunk
+      )
+  )
+
+// The start of a file, which has the text in front of a module.
+let {package} head_of :=
+  | (dir leaf : bytes) : bytes -> (
+    let path := append_bytes dir leaf;
+    let fd   := checked (open_file path 0 0) path;
+    let head := alloc 4096;
+    let n    := checked (transfer true fd head 0) path;
+    let _    := checked (host_close fd) path;
+    slice head 0 n
+  )
+
+let {package} digits_stop :=
+  | (text : bytes) (i : u32) : u32 -> match i = size text with
+    | true  -> i
+    | false -> match get (text, i) - 48 < 10 with
+      | true  -> digits_stop text (i + 1)
+      | false -> i
+
+// What stands behind a place of a file. A tail is short, but for the rest of a lowerer.
+let {package} tail_in :=
+  | (dir buf leaf : bytes) (stop : u32) : bytes -> (
+    let _ := part_of dir (alloc 65536) leaf stop 4294967295 "both.tail";
+    loaded buf (append_bytes dir "both.tail")
+  )
+
+let {package} part_of :=
+  | (dir chunk from : bytes) (start stop : u32) (to : bytes) : u32 -> (
+    let path := append_bytes dir to;
+    let fd   := checked (open_file path 577 384) path;
+    let _    := ranged fd chunk (append_bytes dir from) start stop;
+    checked (host_close fd) path
+  )
+
+// Write the bytes of a file from one place to another, or to its end.
+let {package} ranged :=
+  | (to : u32) (chunk path : bytes) (from stop : u32) : u32 -> (
+    let fd := checked (open_file path 0 0) path;
+    let _  := ranged_from to fd chunk 0 from stop;
+    checked (host_close fd) path
+  )
+
+let ranged_from :=
+  | (to fd : u32) (chunk : bytes) (seen from stop : u32) : u32 -> match seen < stop with
+    | false -> 0
+    | true  -> (
+      let n := checked (host_read (fd, 0, size chunk, chunk)) "read";
+      match n with
+        | 0 -> 0
+        | _ -> (
+          let first := match from < seen with
+            | true  -> 0
+            | false -> least (from - seen) n;
+          let last := least (stop - seen) n;
+          let _    := write_part to chunk first last;
+          ranged_from to fd chunk (seen + n) from stop
+        )
+    )
+
+let least :=
+  | (a b : u32) : u32 -> match a < b with
+    | true  -> a
+    | false -> b
+
+let {package} past_break :=
+  | (text : bytes) (i : u32) : u32 -> match i = size text with
+    | true  -> i
+    | false -> match get (text, i) with
+      | 10 -> i + 1
+      | _  -> i
+
+let {package} past_spaces :=
+  | (text : bytes) (i : u32) : u32 -> match i = size text with
+    | true  -> i
+    | false -> match get (text, i) - 33 < 223 with
+      | true  -> i
+      | false -> past_spaces text (i + 1)
+
+let {package} equal :=
+  | (a b : bytes) (i : u32) : bool -> match size a = size b with
+    | false -> false
+    | true  -> match i = size a with
+      | true  -> true
+      | false -> match get (a, i) = get (b, i) with
+        | true  -> equal a b (i + 1)
+        | false -> false
+
+let {package} kept :=
+  | (dir leaf : bytes) : bool -> (
+    let fd := open_file (append_bytes dir leaf) 0 0;
+    match fd < 2147483648 with
+      | true  -> (
+        let _ := host_close fd;
+        true
+      )
+      | false -> false
+  )
+
+let {package} appended :=
+  | (dir leaf text : bytes) : u32 -> (
+    let path := append_bytes dir leaf;
+    let fd   := checked (open_file path 1089 384) path;
+    let _    := write_part fd text 0 (size text);
+    checked (host_close fd) path
+  )
+
+// Whether a row of the table begins with the case, names the tool among its words and
+// ends with the rest.
+let {package} listed :=
+  | (table front tool back : bytes) (at : u32) : bool -> match at < size table with
+    | false -> false
+    | true  -> (
+      let here := match begins_at table front at 0 with
+        | true  -> named table tool back (at + size front)
+        | false -> false;
+      match here with
+        | true  -> true
+        | false -> next_line table at |> listed table front tool back
+    )
+
+let named :=
+  | (table tool back : bytes) (at : u32) : bool -> match at < size table with
+    | false -> false
+    | true  -> match get (table, at) with
+      | 124 -> false
+      | _   -> (
+        let stop := word_end table at;
+        match stop = at + size tool with
+          | false -> named table tool back (stop + 1)
+          | true  -> match begins_at table tool at 0 with
+            | false -> named table tool back (stop + 1)
+            | true  -> begins_at table back (bar table stop) 0
+      )
+
+let word_end :=
+  | (text : bytes) (i : u32) : u32 -> match i < size text with
+    | false -> i
+    | true  -> match get (text, i) with
+      | 32 -> i
+      | _  -> word_end text (i + 1)
+
+let bar :=
+  | (text : bytes) (i : u32) : u32 -> match i < size text with
+    | false -> i
+    | true  -> match get (text, i) with
+      | 124 -> i
+      | _   -> bar text (i + 1)
+
+let next_line :=
+  | (text : bytes) (i : u32) : u32 -> match i < size text with
+    | false -> i
+    | true  -> match get (text, i) with
+      | 10 -> i + 1
+      | _  -> next_line text (i + 1)
+
+let {package} begins_at :=
+  | (text word : bytes) (i k : u32) : bool -> match k = size word with
+    | true  -> true
+    | false -> match i + k < size text with
+      | false -> false
+      | true  -> match get (text, i + k) = get (word, k) with
+        | true  -> begins_at text word i (k + 1)
+        | false -> false
+
+let {package} line_of :=
+  | (text : bytes) : bytes -> slice text 0 (line_stop text 0)
+
+let line_stop :=
+  | (text : bytes) (i : u32) : u32 -> match i = size text with
+    | true  -> i
+    | false -> match i = 60 with
+      | true  -> i
+      | false -> match get (text, i) - 32 < 95 with
+        | true  -> line_stop text (i + 1)
+        | false -> i
+
+let {package} copied :=
+  | (buf dir from to : bytes) : u32 -> (
+    let path := append_bytes dir to;
+    let fd   := checked (open_file path 577 384) path;
+    let _    := source_part fd buf (append_bytes dir from);
+    checked (host_close fd) path
+  )
+
+let {package} loaded :=
+  | (buf path : bytes) : bytes -> (
+    let fd := checked (open_file path 0 0) path;
+    let n  := checked (transfer true fd buf 0) path;
+    let _  := checked (host_close fd) path;
+    let _  := require (n < size buf) path;
+    slice buf 0 n
+  )
+
+let {package} after_slash :=
+  | (path : bytes) (at : u32) : u32 -> match at with
+    | 0 -> 0
+    | _ -> match get (path, at - 1) with
+      | 47 -> at
+      | _  -> after_slash path (at - 1)
+
+// The place of the module, or the size of the text.
+let {package} module_at :=
+  | (text : bytes) (i : u32) : u32 -> match i + 11 < size text with
+    | false -> size text
+    | true  -> match begins_at text "{\"version\":" i 0 with
+      | true  -> i
+      | false -> module_at text (i + 1)
+
+// The place behind the brace that closes the one at `at`, or the length of the file. A
+// state is four times the depth, plus 1 inside of a string and 2 behind a backslash there.
+let {package} stop_of :=
+  | (dir chunk leaf : bytes) (at : u32) : u32 -> (
+    let path := append_bytes dir leaf;
+    let fd   := checked (open_file path 0 0) path;
+    let stop := scanned fd chunk 0 at 0;
+    let _    := checked (host_close fd) path;
+    stop
+  )
+
+let scanned :=
+  | (fd : u32) (chunk : bytes) (seen at state : u32) : u32 -> (
+    let n := checked (host_read (fd, 0, size chunk, chunk)) "read";
+    match n with
+      | 0 -> seen
+      | _ -> (
+        let start := match at < seen with
+          | true  -> 0
+          | false -> least (at - seen) n;
+        let (found, next) := braces chunk start n state;
+        match found = n with
+          | true  -> scanned fd chunk (seen + n) at next
+          | false -> seen + found + 1
+      )
+  )
+
+// The place of the closing brace in the chunk or its end, and the state there.
+let braces :=
+  | (chunk : bytes) (i n state : u32) : (u32, u32) -> match i < n with
+    | false -> (n, state)
+    | true  -> (
+      let x := get (chunk, i);
+      match state % 4 with
+        | 2 -> braces chunk (i + 1) n (state - 1)
+        | 1 -> match x with
+          | 34 -> braces chunk (i + 1) n (state - 1)
+          | 92 -> braces chunk (i + 1) n (state + 1)
+          | _  -> braces chunk (i + 1) n state
+        | _ -> match x with
+          | 34  -> braces chunk (i + 1) n (state + 1)
+          | 123 -> braces chunk (i + 1) n (state + 4)
+          | 125 -> match state with
+            | 4 -> (i, 0)
+            | _ -> braces chunk (i + 1) n (state - 4)
+          | _   -> braces chunk (i + 1) n state
+    )

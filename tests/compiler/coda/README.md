@@ -38,6 +38,43 @@ their name in one of the tables. Those that nothing can run yet stand in
 [pending.txt](graph/pending.txt) with the reason. Suite 51 fails if one has no
 line at all.
 
+## Both formats
+
+A tool that takes a module answers the same for Wire v1 and [Wire v2](../../../coda/graph/wire.md).
+The suites above check this with their own cases. After building its tools, a suite names
+those that read a module in `in_both_formats`, and [both.lyr](both.lyr) stands in for each.
+It gives the tool its input as it is, and again with the module translated by `convert`,
+also in front of what a program reads and of the rest of a lowerer. Of the turns of a
+lowerer it compares the program in the end, since a rest names its module. The suite gets the
+answer of the first run, so its own expectations stay as they are. A module in an answer
+has to be the one of Wire v2 too.
+
+Where the two answers differ, the stand-in finds out why:
+
+| Kind | Meaning | Needs a line |
+| --- | --- | --- |
+| `literals` | Wire v2 has the answer to the text that `convert` writes of the module. That text has one literal for each use, see [the way back](../../../coda/graph/wire.md#the-way-back) | No |
+| `fuel` | A run answers the same with all the fuel there is. A literal of Wire v2 costs none | Yes |
+| `room` | The literals take room in the graph, and the module of Wire v2 has too much | Yes |
+| `unwritten` | `convert` has no module of Wire v2, and its refusal is not the answer of the tool: the graph has no such profile, or a size is over a limit of the format | Yes |
+| `differs` | None of these | Yes |
+
+A line of [formats.txt](formats.txt) is `CASE | TOOLS | KIND | ANSWER`, where ANSWER is the
+first line of what the module of Wire v2 gets, `-` for a program. A case with a difference
+that has no line fails and prints it. A line can name several tools, and a new one needs a
+reason. The `differs` lines have these:
+
+| Cases | Reason |
+| --- | --- |
+| `text_byte_after` | Something stands behind the module, so both refuse it, each at an offset of its own format |
+| `no_bracket`, `number_missing`, `number_more`, `number_too_large` | The refusal of a rest counts from the start of the input, which the shorter module moves |
+| `halted_waits` | Two threads take other turns, since a literal is no step |
+| `far_across`, `far_trap` | riscv64 writes the far jumps of an island in the order of the name numbers, which the two readers give [differently](../../../coda/graph/wire.md#the-graph-of-a-module). Both programs end the same |
+
+Nothing fails for a line that no case uses any more. Suites 74 and 76 to 79 compare only
+their own lowerer, since suite 69 gives `run` and `optimize` the same inputs. Suites 85 and
+86 give the tools modules of Wire v2 by themselves and do not use the stand-in.
+
 Outside of these suites, the [workspace fixture](../../../lyren/build/tests/coda.lyr)
 builds the tools as a package, and the
 [WASI checks](../../../.x/wasi_tests.lyr) run compiled code in Wasmtime, also all that has
