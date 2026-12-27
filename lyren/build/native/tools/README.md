@@ -19,8 +19,9 @@ process files, which [join.sh](../../../../.x/join.sh) puts in front of it.
 
 The driver starts with [memory.lyr](../../../cli/memory.lyr), whose header asks
 for more [memory](../../../.x/spec/s0/README.md#memory) and must be the first
-line of the unit. After the record store come these sources in order, relative
-to `lyren/build/`.
+line of the unit. The [driver_inputs function](../../../../.x/workspace.lyr)
+lists the full source order. The main groups after the record store are
+relative to `lyren/build/`.
 
 1. `native/paths.lyr`
 2. `native/tools/argv.lyr`, `native/tools/fields.lyr`, `native/tools/bridge.lyr`
@@ -37,6 +38,8 @@ to `lyren/build/`.
    `build/new.lyr`, `build/commands.lyr` and `cli/main.lyr`
 
 Paths with `cli/` or `build/` and the command modules are relative to `lyren/`.
+In group 6 insert the cache sources `body_keys.lyr`, `shared_cache.lyr` and
+`http_cache.lyr` in that order between `packages.lyr` and `toolchain.lyr`.
 
 Join the listing with [join.sh](../../../../.x/join.sh), which empties the lines
 that hold only a comment, and bind it with the
