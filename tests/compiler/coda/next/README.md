@@ -10,6 +10,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `//coda/graph:verify`. Its `main` value in `//coda/graph:evaluate` is
    compared directly against the Lyren reference evaluator (`next_run` +
    `next_observe`).
+   [`inst_interleaved`](instance_programs.txt) calls two functions at two
+   types each, then repeats all four calls with new values. The answer is 36
+   and [the instance check](frames.lyr) requires exactly four specializations.
+   [`nominal_slots`](union_programs.txt) calls constructors at positions 7
+   and 8, on opposite sides of a byte boundary in the queue flags.
 2. Every row in [cases.txt](cases.txt) is checked in `//coda/graph:evaluate`, after
    `//coda/graph:optimize` (re-verified with `//coda/graph:verify`), after
    `//coda/graph:halves`, which writes it without an `i64` for processors of 32 bits,

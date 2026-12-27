@@ -12,9 +12,13 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-let inst_fn_base     := 4000000
+let inst_fn_base := 4000000
 
-let inst_limit       := 512
+let inst_limit   := 512
+
+// The first prime above the declaration limit. For a fixed first
+// binding, distinct declarations always land in distinct buckets.
+let inst_buckets     := 1031
 
 let inst_tpool_limit := 4096
 
@@ -33,6 +37,8 @@ let inst_tmp_depth_lim := 8
 
 let inst_tmp_stride    := 832
 
+// The counters, queue flags and links start at zero in the fresh
+// arena that main allocates for this module.
 let inst_base          := p2_arena_total
 
 let inst_count_off     := inst_base
@@ -59,7 +65,11 @@ let inst_decl_q_base   := inst_base + 40
 
 let inst_ctor_q_base   := inst_decl_q_base + 1024
 
-let inst_queue_base    := inst_ctor_q_base + inst_ctor_limit
+let inst_head_base     := inst_ctor_q_base + inst_ctor_limit / 8
+
+let inst_next_base     := inst_head_base + inst_buckets * 4
+
+let inst_queue_base    := inst_next_base + inst_limit   * 4
 
 let inst_row_base      := inst_queue_base + 8192
 
@@ -74,24 +84,6 @@ let inst_cl_extra_base := inst_kpool_base + 24576
 let inst_tmp_base      := inst_cl_extra_base + 4096
 
 let inst_arena_total   := inst_tmp_base + 6656
-
-// Reset all instance, worklist, and closure-extra tables at module start.
-let inst_reset :=
-  | (f : bytes) : u32 -> (
-    let _ := store_word f inst_count_off   0;
-    let _ := store_word f inst_tpool_off   0;
-    let _ := store_word f inst_epool_off   0;
-    let _ := store_word f inst_kpool_off   0;
-    let _ := store_word f inst_qhead_off   0;
-    let _ := store_word f inst_qtail_off   0;
-    let _ := store_word f inst_cur_off     0;
-    let _ := store_word f inst_cl_emit_off 0;
-    let _ := store_word f inst_seen_off    0;
-    let _ := store_word f inst_tmp_sp_off  0;
-    let _ := fr_zero_bytes f inst_decl_q_base 0 1024;
-    let _ := fr_zero_words f inst_ctor_q_base 0 8192;
-    fr_zero_words f inst_cl_extra_base 0 1024
-  )
 
 let inst_set_cur :=
   | (f : bytes) (id : u32) : u32 -> store_word f inst_cur_off id
@@ -147,13 +139,19 @@ let inst_enqueue_ctor_list :=
 let inst_enqueue_ctor :=
   | (e f : bytes) (owner pos at : u32) : u32 -> (
     let slot := owner * 32 + pos;
-    let id   := elaborate_declaration_limit + slot;
-    match get (f, inst_ctor_q_base + slot) with
-      | 0 -> (
-        let _ := put (f, inst_ctor_q_base + slot, 1);
-        inst_push_work e f id at
+    match slot < inst_ctor_limit with
+      | false -> exhausted e limit_steps at
+      | true  -> (
+        let addr  := inst_ctor_q_base + slot / 8;
+        let bit   := coda_pow2 (slot % 8);
+        let flags := get (f, addr);
+        match flags / bit % 2 with
+          | 0 -> (
+            let _ := put (f, addr, flags + bit);
+            inst_push_work e f (elaborate_declaration_limit + slot) at
+          )
+          | _ -> 0
       )
-      | _ -> 0
   )
 
 // Closure-entry metadata: enclosing instance ID (`0` or `1 + inst_idx`) and
@@ -291,15 +289,42 @@ let inst_copy_k_to_e :=
 // Detects growing polymorphic-recursion cycles on the ancestor chain and refuses
 // cleanly with `unsupported generic@<at>`. Returns `(inst_fn_id, inst_ty)`.
 let inst_intern :=
-  | (b e f : bytes) (decl fr inst_ty key_size at : u32) : (u32, u32) -> (
-    let found := inst_find_existing b e f decl fr 0 (load_word f inst_count_off);
-    match 0 < found with
-      | true  -> (inst_fn_base + found - 1, inst_get_ty f (found - 1))
-      | false -> inst_add_new e f decl fr inst_ty key_size at
-  )
+  | (e f : bytes) (decl fr inst_ty key_size at : u32) : (u32, u32) ->
+    match decl < elaborate_declaration_limit with
+      | false -> (exhausted e limit_steps at, 0)
+      | true  -> (
+        let key    := inst_first_key e f fr % inst_buckets;
+        let bucket := (decl + 31 * key) % inst_buckets;
+        let head   := inst_head_base + bucket * 4;
+        let (found, link) := inst_find_existing e f decl fr head;
+        match found with
+          | 0 -> inst_add_new e f decl fr inst_ty key_size at link
+          | _ -> (inst_fn_base + found - 1, inst_get_ty f (found - 1))
+      )
+
+// Equal bindings can have different type addresses. Hash only the
+// index compared by inst_same_tlist, the owner compared by
+// coda_same_kind or the array length compared by inst_same_compound.
+// Leave all other forms together for the full comparison.
+let inst_first_key :=
+  | (e f : bytes) (fr : u32) : u32 -> match load_word f fr with
+    | 0 -> 0
+    | _ -> (
+      let param := load_word f (fr + 16);
+      let val   := load_word f (fr + 20);
+      match coda_param_sort e param = coda_sort_index with
+        | true  -> val
+        | false -> (
+          let ty := resolve e val;
+          match type_kind e ty with
+            | 6  -> type_first e ty
+            | 46 -> index_of e ty
+            | _  -> 0
+        )
+    )
 
 let inst_add_new :=
-  | (e f : bytes) (decl fr inst_ty key_size at : u32) : (u32, u32) -> (
+  | (e f : bytes) (decl fr inst_ty key_size at link : u32) : (u32, u32) -> (
     let parent := inst_cur f;
     let depth  := match parent with
       | 0 -> 1
@@ -341,6 +366,7 @@ let inst_add_new :=
         let _     := store_word f (row + 40) depth;
         let _     := store_word f (row + 44) at;
         let _     := store_word f inst_count_off (cnt + 1);
+        let _     := store_word f link (cnt + 1);
         let fn_id := inst_fn_base + cnt;
         let _     := inst_push_work e f fn_id at;
         (fn_id, inst_ty)
@@ -398,15 +424,21 @@ let inst_copy_k_from_tmp :=
       inst_copy_k_from_tmp f fr dst_start (i + 1) n
     )
 
+// Search one bucket in insertion order and compare the full key on
+// every hit. Each link holds one plus a row number. On a miss, return
+// the empty link where the next instance of this bucket belongs.
 let inst_find_existing :=
-  | (b e f : bytes) (decl fr i n : u32) : u32 -> match i < n with
-    | false -> 0
-    | true  -> match inst_matches_row b e f decl fr i with
-      | true  -> i + 1
-      | false -> inst_find_existing b e f decl fr (i + 1) n
+  | (e f : bytes) (decl fr link : u32) : (u32, u32) -> (
+    let found := load_word f link;
+    match found with
+      | 0 -> (0, link)
+      | _ -> match inst_matches_row e f decl fr (found - 1) with
+        | true  -> (found, link)
+        | false -> inst_find_existing e f decl fr (inst_next_base + (found - 1) * 4)
+  )
 
 let inst_matches_row :=
-  | (b e f : bytes) (decl fr idx : u32) : bool -> (
+  | (e f : bytes) (decl fr idx : u32) : bool -> (
     let row  := inst_row idx;
     let tcnt := load_word f fr;
     let ecnt := load_word f (fr + 4);

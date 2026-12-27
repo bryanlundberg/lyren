@@ -221,6 +221,14 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
 6. [instances.lyr](instances.lyr) and [inst_match.lyr](inst_match.lyr) implement the
    reachable-only worklist, monomorphic instance interning (`gi_<k>`), call-site
    type/index/effect/known-callee extraction, and growing polymorphic recursion detection.
+   A lookup chooses a bucket by declaration and the first type or index
+   binding. It uses a numeric index, a nominal owner or an array length
+   when available. Equal types may have different addresses. Compare full
+   keys in insertion order so the first matching row keeps its id. A miss
+   gives the empty link to fill once the depth and pool checks pass.
+   The 32 constructor flags per declaration take four bytes.
+   Each module gets a fresh arena. [S0 allocation](../.x/spec/s0/README.md)
+   gives every link, queue flag and counter its initial zero.
 7. [builder.lyr](builder.lyr) builds per-function SSA/CFG blocks (including `enter`,
    `room`, `leave`, `fill`, `load16`, `store16`).
 8. [func_print.lyr](func_print.lyr) renumbers their values and blocks in

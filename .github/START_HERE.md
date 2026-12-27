@@ -101,6 +101,9 @@ components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.
 [Suite 75](../tests/compiler/coda/next/README.md) checks intersecting
 cycles, a chain of 512 functions, four live frames and shared buckets.
+The [worklist](../lyren/coda/instances.lyr) indexes specializations by
+declaration and first binding. [Eight calls](../tests/compiler/coda/next/instance_programs.txt)
+reuse four instances even when their types share buckets.
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`
