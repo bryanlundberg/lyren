@@ -136,8 +136,8 @@ also starts a second search between two draws. The
 depends on the data. A witness can always be added, but only a non-empty
 group can lose one. For each of four neighbouring classes and three kinds
 of witness, each starting count is zero, one or two. All 27 triples allow
-an addition and 18 allow a removal.
-All 540 edits must give the same four counts as a fresh tally.
+an addition and 18 allow a removal. All 540 edits must give the same
+four counts as a fresh tally.
 
 - The limit counts rows. If even one remains, the case fails. A body without
   draws has one row and needs a limit of at least one.
