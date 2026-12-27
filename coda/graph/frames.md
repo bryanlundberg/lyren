@@ -69,6 +69,10 @@ Where ways meet, as much has to wait on each of them. If they disagree, each pay
 goes on. That can cost a block that had no charge before, but none pays more often than it
 did in 120,000 runs of random modules that were compared.
 
+To find these places the pass goes through the blocks several times. What a block heard
+before a place was found may no longer be so. So each time starts with only the places that
+were found until then. Otherwise one disagreement would lead to others behind it.
+
 ## Room that surely is there
 
 Most functions are only reached through a few calls after another. A module says how much

@@ -132,6 +132,7 @@ on [written modules](written_modules.md) has their letters.
 | [leaving](modules/leaving.json) | Loops with several ways out, whose edges move other values, two at once, out of two loops and behind units that are not paid |
 | [laden](modules/laden.json) | A loop between many values that live across it, so there is no register for each |
 | [frames](modules/frames.json) | Functions that give back all room that they take, over branches, loops and calls |
+| [frames_chain](modules/frames_chain.json) | A loop inside of another one that calls behind it. The inner one gives back what it takes, so its charges [wait](../../../../coda/graph/frames.md), although the two ways into the outer one owe different amounts |
 | [unlike](modules/unlike.json) | A function that takes 65,535 bytes of room on one way and fewer on the other |
 | [nested](modules/nested.json) | Two calls that fill the room, tail calls in a circle, and cycles of calls whose charges show no bound |
 | [wide](modules/wide.json) | More calls than a stack of 8 MiB holds, and all of them have room |
