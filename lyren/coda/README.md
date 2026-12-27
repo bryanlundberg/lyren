@@ -103,6 +103,16 @@ large for it can still come as Wire v2. It can also be too large for the
 The numbers of constants, types and functions follow from the order of the whole tables,
 so a body leaves gaps for them until the last function is there.
 
+[wire2_tables.lyr](wire2_tables.lyr) sorts row numbers for names, signatures of
+one height and constants. It takes an ascending or descending run at a time and
+reverses descending runs. A table already in either order needs one comparison
+per adjacent pair. Every run except a possible last singleton has at least two
+rows, so halving the bound on runs takes at most 13 splits for 16,384 rows.
+Each merge copies the left run into the first half of the constant hash table.
+All constants have been interned by then. The rows themselves stay in place.
+Compare names and encoded types four bytes at a time for equality. The first
+unequal byte or the end of a shorter prefix still decides the order.
+
 Both formats take the same time to write, and `convert` adds 0.8 to 3.4 ms. On x86-64
 Linux, medians of 60 runs with 0.65 ms for starting a process:
 

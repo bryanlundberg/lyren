@@ -152,6 +152,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    generated module of 420 functions nearly fills the buffer for JSON. It also shows
    that there is memory for the texts of `next_coda`, which come out of the same room as
    its tables.
+   [`wire_order`](programs.txt) mixes descending and ascending runs of lengths
+   3, 2 and 2. The name `node` precedes both `nodeazzz` and `nodebaaa`. After
+   the common four bytes, comparing `azzz` and `baaa` as little-endian words
+   reverses their byte order. The result 30 checks the calls, and the byte
+   comparison with `convert` checks the order of the tables.
 7. The `semantics_shift` negative control mutates `next_coda` to drop the
    dynamic shift count guard (`ir_end_switch` -> `ir_end_jump`) and verifies
    that `shift_left 1 32` stops trapping and returns `1` instead, confirming

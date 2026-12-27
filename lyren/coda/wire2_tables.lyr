@@ -36,58 +36,106 @@ let w2_list_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
       w2_list_rows o at (k + 1) count
     )
 
-// Sort so many rows. A heap has the last of them at its top.
+// Each monotone run except possibly the last has at least two rows.
+// Halving this upper bound gives at most 13 splits for 16,384 rows.
 let w2_sort : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | o by at count -> (
-    let _ := w2_heap o by at (count / 2) count;
-    w2_drain o by at count
-  )
-
-let w2_drain : bytes -> u32 -> u32 -> u32 -> u32 :=
   | o by at count -> match count < 2 with
     | true  -> 0
-    | false -> (
-      let _ := w2_swap o at (at + 4 * (count - 1));
-      let _ := w2_sift o by at 0 (count - 1);
-      w2_drain o by at (count - 1)
+    | false -> w2_runs o by at (at + 4 * count) ((count + 1) / 2)
+
+// Sort up to this many runs. Return the first unread byte so the
+// next call can pick up there without keeping a list of boundaries.
+let w2_runs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o by at stop runs -> match runs with
+    | 1 -> w2_run o by at stop
+    | _ -> (
+      let half := runs / 2;
+      let mid  := w2_runs o by at stop half;
+      match mid = stop with
+        | true  -> mid
+        | false -> (
+          let last := w2_runs o by mid stop (runs - half);
+          // All bodies are in. The 32,768 constant slots have no more
+          // lookups, and even the longest left run fits in half of them.
+          let temp := w2_const_slots;
+          let _    := w2_copy_rows o at mid temp;
+          let _    := w2_merge o by temp (temp + (mid - at)) mid last at;
+          last
+        )
     )
 
-let w2_swap : bytes -> u32 -> u32 -> u32 :=
-  | o left right -> (
-    let x := load_word o left;
-    let _ := store_word o left (load_word o right);
-    store_word o right x
-  )
+let w2_run : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o by at stop -> match at + 4 < stop with
+    | false -> stop
+    | true  -> (
+      let down := w2_precedes o by (load_word o (at + 4)) (load_word o at);
+      let last := w2_run_end o by (at + 8) stop down;
+      let _    := match down with
+        | false -> 0
+        | true  -> w2_reverse o at (last - 4);
+      last
+    )
 
-// Move entry i down until none below it comes later.
-let w2_sift : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | o by at i count -> (
-    let first := 2 * i + 1;
-    match first < count with
-      | false -> 0
-      | true  -> (
-        let child := w2_later o by at first count;
-        match w2_entry_precedes o by at i child with
-          | false -> 0
-          | true  -> (
-            let _ := w2_swap o (at + 4 * i) (at + 4 * child);
-            w2_sift o by at child count
-          )
-      )
-  )
+let w2_run_end : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | o by at stop down -> match at < stop with
+    | false -> stop
+    | true  -> (
+      let less := w2_precedes o by (load_word o at) (load_word o (at - 4));
+      let same := match down with
+        | true  -> less
+        | false -> opposite less;
+      match same with
+        | false -> at
+        | true  -> w2_run_end o by (at + 4) stop down
+    )
 
-let w2_entry_precedes : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | o by at i k -> (
-    let x := load_word o (at + 4 * i);
-    let y := load_word o (at + 4 * k);
-    match by with
-      | 0 -> w2_bytes_precede o (w2_func o x 0) (w2_func o x 1) (w2_func o y 0)
-        (w2_func o y 1)
-      | 1 -> w2_bytes_precede o (w2_kind o x 0) (w2_kind o x 1) (w2_kind o y 0)
-        (w2_kind o y 1)
-      | _ ->
-        w2_value_precedes o (w2_const_base + 16 * x) (w2_const_base + 16 * y)
-  )
+let w2_reverse : bytes -> u32 -> u32 -> u32 :=
+  | o at last -> match at < last with
+    | false -> 0
+    | true  -> (
+      let x := load_word o at;
+      let _ := store_word o at (load_word o last);
+      let _ := store_word o last x;
+      w2_reverse o (at + 4) (last - 4)
+    )
+
+let w2_copy_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o at stop dest -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let _ := store_word o dest (load_word o at);
+      w2_copy_rows o (at + 4) stop (dest + 4)
+    )
+
+// Only the left half is in scratch space. Each unread row on the
+// left leaves one place before the first unread row on the right.
+// Once the left runs out, the rest of the right is already in place.
+let w2_merge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o by left mid right stop dest -> match true with
+    | _ when left = mid   -> 0
+    | _ when right = stop -> w2_copy_rows o left mid dest
+    | _ -> (
+      let x := load_word o left;
+      let y := load_word o right;
+      match w2_precedes o by y x with
+        | true  -> (
+          let _ := store_word o dest y;
+          w2_merge o by left mid (right + 4) stop (dest + 4)
+        )
+        | false -> (
+          let _ := store_word o dest x;
+          w2_merge o by (left + 4) mid right stop (dest + 4)
+        )
+    )
+
+let w2_precedes : bytes -> u32 -> u32 -> u32 -> bool :=
+  | o by x y -> match by with
+    | 0 -> w2_bytes_precede o (w2_func o x 0) (w2_func o x 1) (w2_func o y 0)
+      (w2_func o y 1)
+    | 1 -> w2_bytes_precede o (w2_kind o x 0) (w2_kind o x 1) (w2_kind o y 0)
+      (w2_kind o y 1)
+    | _ ->
+      w2_value_precedes o (w2_const_base + 16 * x) (w2_const_base + 16 * y)
 
 // Constants of one type stand together. Integers have the order 0, -1, 1, -2 and so on,
 // and floats that of their bits.
@@ -120,28 +168,23 @@ let w2_value_key : bytes -> u32 -> u32 -> (u32, u32) :=
       | _ -> (low, high)
   )
 
+// Whole words can only prove equality. At a difference, byte order
+// decides, including when one string ends inside the next word.
 let w2_bytes_precede : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | o at stop other last -> match true with
+    | _ when stop < at + 4    -> w2_bytes_tail o at stop other last
+    | _ when last < other + 4 -> w2_bytes_tail o at stop other last
+    | _ when load_word o at = load_word o other ->
+      w2_bytes_precede o (at + 4) stop (other + 4) last
+    | _                                         -> w2_bytes_tail o at stop other last
+
+let w2_bytes_tail : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | o at stop other last -> match true with
     | _ when other = last -> false
     | _ when at = stop    -> true
     | _ when get (o, at) = get (o, other) ->
-      w2_bytes_precede o (at + 1) stop (other + 1) last
+      w2_bytes_tail o (at + 1) stop (other + 1) last
     | _                                   -> get (o, at) < get (o, other)
-
-let w2_later : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | o by at first count -> match first + 1 < count with
-    | false -> first
-    | true  -> match w2_entry_precedes o by at first (first + 1) with
-      | true  -> first + 1
-      | false -> first
-
-let w2_heap : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | o by at left count -> match left with
-    | 0 -> 0
-    | _ -> (
-      let _ := w2_sift o by at (left - 1) count;
-      w2_heap o by at (left - 1) count
-    )
 
 let w2_number_names : bytes -> u32 -> u32 -> u32 :=
   | o k count -> match k < count with

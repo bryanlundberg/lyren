@@ -130,6 +130,10 @@ The [signature table](../lyren/coda/refs.lyr) indexes P2 callbacks and
 Wire v2 functions in its existing 8 KiB.
 [`ref_signatures`](../tests/compiler/coda/next/ref_programs.txt) checks
 two callback types that agree on all 32 hash bits.
+The [Wire v2 table sort](../lyren/coda/wire2_tables.lyr) merges ordered
+runs using the constant slots after the last function.
+[`wire_order`](../tests/compiler/coda/next/programs.txt) checks a prefix
+and two names whose byte and little-endian orders disagree.
 The [owner cycle search](../lyren/coda/owner_cycles.lyr) records its root
 alongside the visited declarations.
 [`kept_inner_box`](../tests/compiler/coda/next/entry_refusals.lyr)
