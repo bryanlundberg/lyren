@@ -59,17 +59,22 @@ are now INF.VIEW.001 to 022 in the [view shards](../../lyren/.x/tests/inference/
 Each keeps its former ID as `legacy`.
 
 The [built-ins](../../lyren/.x/tests/inference/views/builtins.lyr) are seven
-whole programs. In 003 an exclusive array loan lends the array for reading.
-The next write through the parent changes the first element to 9 in both
-the evaluator and the native program. In 005 the checker refuses to lend
-a shared array exclusively at `shared` in `edit shared`.
+whole programs, and 023 to 027 are new ones beside them.
+In 003 an exclusive array loan lends the array for reading. The next write
+through the parent changes the first element to 9 in both the evaluator and
+the native program. In 005 the checker refuses to lend a shared array
+exclusively at `shared` in `edit shared`.
 
-The other five built-ins still need an implicit array-to-slice view.
-As a control, `read buf[0..8]` checks where `read buf` is unsupported.
-Keep the range out of the case so the checker has to supply the view.
+The view keeps the element type and the length of the array, so the checker
+refuses what no view could lend, although it supplies none: octets of an array
+of words in 007 and seven or nine of eight elements in 024, 025 and 027.
+
+The built-ins 001, 002, 004, 006 and 026 still need an implicit array-to-slice
+view. As a control, `last buf[0..8]` in 023 runs where `read buf` is unsupported.
+Keep the range out of the other cases so the checker has to supply the view.
 In 006 a refusal at the first argument leaves the overlap untested.
 The remaining fifteen cases still name an `environment` for a user projection
-or its evidence. All 22 are required for publication. See
+or its evidence. All 27 are required for publication. See
 [#3294](https://github.com/ubugeeei-prod/lyren/issues/3294).
 
 ## Higher-rank parameters

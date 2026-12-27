@@ -146,9 +146,14 @@ Each of these is unsupported.
 
 - An index or a range that nothing proves where no row tells whether it may
   [fail](effects.md#checks) and a proof could still follow.
-- An array where a slice is expected, since
+- An array, or a loan of one, where a slice of the same elements is expected, since
   [chapter 10](../.x/spec/10-elaboration.md#borrowed-views) withholds that view
-  until user views exist, and a slice where a result states a `ref` of one.
+  until user views exist. The view would keep the element type and the length, so
+  another element type, a `slice u8 7` for an `array u8 8` and shared access where a
+  `mut (slice t)` belongs are type errors already. A length that is still an input
+  leaves the question open. [INF.VIEW](../.x/tests/inference/views/builtins.lyr) shows
+  both answers.
+- A slice where a result states a `ref` of one.
 - A range of an array in an element of a vector, of one behind a loan in a field, of one
   in a packed record, of a text or of an array without a name,
   `slice.split_at` and `xs[a..b] := e`.

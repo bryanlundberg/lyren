@@ -96,10 +96,10 @@ let hides_length : bytes -> u32 -> u32 -> bool :=
       | _                                      -> false
   )
 
-// A slice t or a ref of one is expected. An array needs the view that chapter
-// 10 withholds until user views exist, and no chapter says whether a slice may
-// stand for a ref of one outside a call, so both are unsupported and no type
-// error.
+// A slice t or a ref of one is expected. An array with the same elements needs
+// the view that chapter 10 withholds until user views exist, and no chapter says
+// whether a slice may stand for a ref of one outside a call, so both are
+// unsupported and no type error.
 let check_slice : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e node expected how -> (
     let found  := resolve e (synth b e node how);
@@ -108,13 +108,37 @@ let check_slice : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | 8 -> resolve e (type_first e target)
       | _ -> target;
     let lacks := match type_kind e wanted with
-      | 28 when type_kind e found  = type_array -> true
-      | 28 when type_kind e target = type_ref   -> type_kind e found = type_slice
-      | _                                       -> false;
+      | 28 when views_array e target found    -> true
+      | 28 when type_kind e target = type_ref -> type_kind e found = type_slice
+      | _                                     -> false;
     match lacks with
       | true  -> 0 < unsupported e missing_expression (node_start b node)
       | false -> fits_slice e target found
   )
+
+// Whether the target is a slice, or a loan of one, of the elements that an array
+// lends, itself or through a loan of it. By chapter 10 that slice has the element
+// type and the length of the array, and shared access never becomes exclusive.
+let views_array : bytes -> u32 -> u32 -> bool :=
+  | e target found -> (
+    let slice := lent_type e target;
+    let array := match type_kind e found with
+      | 8 when type_kind e target = type_mut -> found
+      | _                                    -> lent_type e found;
+    match type_kind e slice with
+      | _ when opposite (type_kind e array = type_array) -> false
+      | 28 when lengths_meet (type_second e slice) (stated_extent e array) ->
+        lends_as e target (type_first e slice) (type_first e array)
+      | _                                                                  -> false
+  )
+
+// Whether two lengths, counted from one, may be the same. Zero is one that a slice
+// hides or that an array leaves open.
+let lengths_meet : u32 -> u32 -> bool :=
+  | wanted given -> match wanted with
+    | 0                -> true
+    | _ when given = 0 -> true
+    | _                -> wanted = given
 
 // The value of a bound that is a numeral. One that no length reaches, below
 // zero, with a fraction or past a word, is refuted.
