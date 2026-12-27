@@ -6,7 +6,7 @@ Suite 85 runs [replay.lyr](replay.lyr). [builder.lyr](builder.lyr) writes a modu
 text with the content of each section, and makes the frames and the directory on its own. It
 shares no code with the reader, and it has to write the bytes of the
 [vector CW01](../../../../coda/.x/tests/wire-v2.md#cw01-return-a-constant), which are in
-[cw01.hex](cw01.hex). [frames.lyr](frames.lyr) reads the module. The last three tables
+[cw01.hex](cw01.hex). [frames.lyr](frames.lyr) reads the module. The last four tables
 give modules to the tools themselves.
 
 | Table | A line | What it states |
@@ -17,8 +17,10 @@ give modules to the tools themselves.
 | [graphs.txt](graphs.txt) | `NAME \| MODULE \| EDITS \| BYTES \| ANSWER` | What `verify` says: `valid`, which is silence, or the whole refusal |
 | [runs.txt](runs.txt) | `NAME \| MODULE \| EDITS \| REQUEST \| ANSWER` | What `evaluate` says, with a request as in [runs.txt](../graph/README.md#runs) of suite 51 |
 | [prints.txt](prints.txt) | `NAME \| MODULE \| EDITS \| BYTES \| TEXT \| TOOLS` | The module in Wire v1 as `convert` prints it, with `; ` between the lines. Each of the tools has to make the same from both formats |
+| [text.txt](text.txt) | `NAME \| MODULE \| EDITS \| BYTES \| REQUEST \| ANSWER` | What [coda_dis](../../../../coda/graph/dis.md) prints. REQUEST is `-` or `ascii`. ANSWER is a refusal, or `text` for the file `text/NAME.coda` |
 
-- MODULE is a text here without its extension. The head of builder.lyr has its words.
+- MODULE is a text here without its extension. The head of builder.lyr has its words. In
+  text.txt a name with `.` is a file of [text](text/), a module of Wire v1.
 - EDITS is `-` or `OLD => NEW; OLD => NEW`, which replaces the first OLD each time before
   the module is built. So the lengths and the directory fit the change.
 - BYTES is `-`, `OFFSET BYTE` for one byte that changes afterwards, or `cut OFFSET`. The

@@ -3,8 +3,8 @@
 [Contents](README.md) · [Binary format](wire-v2-binary.md) ·
 [Roadmap](roadmap.md) · [Decisions](decisions.md#adr-084) · [Contracts](contracts.md)
 
-Status: approved ([ADR-084](decisions.md#adr-084)), not implemented. No tool reads
-Wire v2 yet.
+Status: approved ([ADR-084](decisions.md#adr-084)), partly implemented.
+[`coda_dis`](../../graph/dis.md) prints this notation. No tool reads it yet.
 
 `.coda` is the lossless, 1:1 human-readable surface notation for
 [Wire v2 `.cw`](wire-v2-binary.md). It aligns with Lyren's Unicode-first symbol

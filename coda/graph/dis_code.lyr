@@ -1,0 +1,301 @@
+// The instructions and endings of coda_dis. A value of the graph has a row in a table:
+// twice its number in the module, or twice the place of its literal plus one. The text
+// has a literal where the value is used.
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.names
+
+let env.package.graph.orders
+
+let env.package.graph.dis_places
+
+let env.package.graph.dis_out
+
+let env.package.graph.dis_numbers
+
+let env.package.graph.dis_names
+
+let env.package.graph.dis_types
+
+let {pub} set_row :=
+  | (b : bytes) (v row : u32) : u32 -> cells.store4 b (dis_places.values + 4 * v) row
+
+// Write the operand that is value v of the graph.
+let operand :=
+  | (b : bytes) (v : u32) : u32 -> (
+    let row := cells.load4 b (dis_places.values + 4 * v);
+    match row % 2 with
+      | 0 -> dis_names.value b (row / 2)
+      | _ -> literal b (row / 2)
+  )
+
+let literal :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let high := code.high b at;
+    let low  := cells.load4 b (at + 2);
+    dis_numbers.literal b (code.type b at) low high
+  )
+
+// Operands from one place up to another with commas between them. Bit k of `brackets`
+// says that operand k is an address.
+let operands :=
+  | (b : bytes) (at stop brackets k : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := dis_out.separate b k;
+      let _ := match brackets % 2 with
+        | 0 -> cells.load b at |> operand b
+        | _ -> (
+          let _ := dis_out.emit b 91;
+          let _ := cells.load b at |> operand b;
+          dis_out.emit b 93
+        );
+      operands b (at + 2) stop (brackets / 2) (k + 1)
+    )
+
+// A list behind its count, in parentheses.
+let arguments :=
+  | (b : bytes) (list : u32) : u32 -> (
+    let _ := dis_out.emit b 40;
+    let _ := operands b (list + 2) (code.after_list b list) 0 0;
+    dis_out.emit b 41
+  )
+
+let {pub} function_name :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := dis_out.emit b 64;
+    text_at b (names.spelling b n)
+  )
+
+let text_at :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 0 -> 0
+    | _ -> (
+      let _ := dis_out.emit b (get (b, at));
+      text_at b (at + 1)
+    )
+
+// The text of an instruction behind its results. A literal has none.
+let {pub} instruction :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let op   := code.operation b at;
+    let next := code.after     b at;
+    match code.form b at with
+      | words.literal  -> 0
+      | words.pair     -> infix b op (at + 2)
+      | words.single   -> prefix b op (at + 2) next
+      | words.calling  -> (
+        let _ := cells.load b (at + 2) |> function_name b;
+        arguments b (at + 4)
+      )
+      | words.acting   -> acting b op (at + 2) next
+      | words.charging -> (
+        let _ := dis_out.mnemonic b op;
+        let _ := dis_out.space b;
+        cells.load4 b (at + 2) |> dis_out.decimal b
+      )
+      | words.on_floats   -> on_floats b at op next
+      | words.referring   -> (
+        let _ := dis_out.mnemonic b op;
+        cells.load b (at + 2) |> function_name b
+      )
+      | words.calling_ref -> through b (at + 2) (at + 6)
+      | words.atomic     -> atomic b at op next
+      | words.spawning   -> (
+        let _ := dis_out.mnemonic b op;
+        let _ := dis_out.space b;
+        let _ := cells.load b (at + 2) |> function_name b;
+        arguments b (at + 4)
+      )
+      | words.joining    -> prefix b op (at + 2) next
+      | words.on_vectors -> 0
+      | words.formless   -> 0
+  )
+
+let infix :=
+  | (b : bytes) (op at : u32) : u32 -> (
+    let _ := cells.load b at |> operand b;
+    let _ := dis_out.space b;
+    let _ := dis_out.mnemonic b op;
+    let _ := dis_out.space b;
+    cells.load b (at + 2) |> operand b
+  )
+
+let prefix :=
+  | (b : bytes) (op at stop : u32) : u32 -> (
+    let _ := dis_out.mnemonic b op;
+    let _ := dis_out.space b;
+    operands b at stop 0 0
+  )
+
+// A float operation on two values stands between them. Four name the type of their
+// result.
+let on_floats :=
+  | (b : bytes) (at op next : u32) : u32 -> match words.taken op with
+    | 2 -> infix b op (at + 2)
+    | _ -> match words.states_type op with
+      | false -> prefix b op (at + 2) next
+      | true  -> (
+        let _ := dis_out.mnemonic b op;
+        let _ := dis_out.emit     b 46;
+        let _ := dis_out.say b (dis_out.first_type + code.result_type b at);
+        let _ := dis_out.space b;
+        operands b (at + 2) next 0 0
+      )
+
+// Loads, stores, copies and streams, with their addresses in brackets.
+let acting :=
+  | (b : bytes) (op at stop : u32) : u32 -> (
+    let _ := dis_out.mnemonic b op;
+    match at = stop with
+      | true  -> 0
+      | false -> (
+        let _ := dis_out.space b;
+        operands b at stop (addresses op) 0
+      )
+  )
+
+let addresses :=
+  | (op : u32) : u32 -> match words.action_of op with
+    | words.load8     -> 1
+    | words.load16    -> 1
+    | words.load32    -> 1
+    | words.load64    -> 1
+    | words.store8    -> 1
+    | words.store16   -> 1
+    | words.store32   -> 1
+    | words.store64   -> 1
+    | words.copying   -> 3
+    | words.filling   -> 1
+    | words.sending   -> 2
+    | words.load128   -> 1
+    | words.store128  -> 1
+    | words.input     -> 0
+    | words.room_left -> 0
+    | words.check     -> 0
+    | words.output    -> 0
+    | words.stopping  -> 0
+
+let through :=
+  | (b : bytes) (at list : u32) : u32 -> (
+    let _ := dis_out.emit b 40;
+    let _ := cells.load b at |> operand b;
+    let _ := dis_out.emit b 41;
+    arguments b list
+  )
+
+// An atomic form names what it computes, its width and its orders, behind dots.
+let atomic :=
+  | (b : bytes) (at op next : u32) : u32 -> (
+    let these := code.terms b at;
+    let _     := dis_out.mnemonic b op;
+    let _     := match op with
+      | 67 -> orders.operation these |> compute_word |> dotted b
+      | _  -> 0;
+    let _ := match op with
+      | 69 -> 0
+      | _  -> dotted b (dis_out.first_width + orders.width these);
+    let _ := dotted b (dis_out.first_order + orders.order_number these);
+    let _ := match op with
+      | 68 -> dotted b (dis_out.first_order + orders.failure_number these)
+      | _  -> 0;
+    match op with
+      | 69 -> 0
+      | _  -> (
+        let _ := dis_out.space b;
+        operands b (at + 4) next 1 0
+      )
+  )
+
+let dotted :=
+  | (b : bytes) (word : u32) : u32 -> (
+    let _ := dis_out.emit b 46;
+    dis_out.say b word
+  )
+
+let compute_word :=
+  | (op : u32) : u32 -> (
+    let k := match op with
+      | 0 -> 0
+      | 1 -> 1
+      | 2 -> 2
+      | 8 -> 3
+      | 9 -> 4
+      | _ -> 5;
+    dis_out.first_compute + k
+  )
+
+// The text of the ending at a place.
+let {pub} ending :=
+  | (b : bytes) (at : u32) : u32 -> match code.finish b at with
+    | words.return   -> (
+      let _ := dis_out.symbol b dis_out.back;
+      match cells.load b (at + 2) with
+        | 0 -> 0
+        | _ -> (
+          let _ := dis_out.space b;
+          operands b (at + 4) (code.after_list b (at + 2)) 0 0
+        )
+    )
+    | words.jump     -> (
+      let _ := dis_out.symbol b dis_out.arrow;
+      let _ := dis_out.space b;
+      edge b (at + 2)
+    )
+    | words.switch   -> (
+      let _ := dis_out.emit b 63;
+      let _ := dis_out.space b;
+      let _ := cells.load b (at + 2) |> operand b;
+      let _ := dis_out.space b;
+      let _ := dis_out.emit b 123;
+      let _ := dis_out.space b;
+      cases b (at + 6) (cells.load b (at + 4))
+    )
+    | words.tail     -> (
+      let _ := dis_out.symbol b dis_out.tail;
+      let _ := dis_out.space b;
+      let _ := cells.load b (at + 2) |> function_name b;
+      arguments b (at + 4)
+    )
+    | words.trap     -> dis_out.symbol b dis_out.trap
+    | words.tail_ref -> (
+      let _ := dis_out.symbol b dis_out.tail;
+      let _ := dis_out.space b;
+      through b (at + 2) (at + 6)
+    )
+    | words.endless  -> 0
+
+// A block and what it gets, without parentheses if that is nothing.
+let edge :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _ := cells.load b at |> dis_names.block b;
+    match cells.load b (at + 2) with
+      | 0 -> 0
+      | _ -> arguments b (at + 2)
+  )
+
+let cases :=
+  | (b : bytes) (at left : u32) : u32 -> match left with
+    | 0 -> (
+      let _ := dis_out.emit b 95;
+      let _ := arm b at;
+      let _ := dis_out.space b;
+      dis_out.emit b 125
+    )
+    | _ -> (
+      let _ := cells.load4 b at |> dis_numbers.signed b;
+      let _ := arm b (at + 4);
+      let _ := dis_out.emit b 44;
+      let _ := dis_out.space b;
+      cases b (code.after_edge b (at + 4)) (left - 1)
+    )
+
+let arm :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _ := dis_out.spaced b dis_out.arm;
+    edge b at
+  )

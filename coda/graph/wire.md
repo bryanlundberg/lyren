@@ -8,6 +8,7 @@ same place of its input. [reader.lyr](reader.lyr) looks at the first byte: 0x43 
 module of Wire v2. These files then write the cells that a text of Wire v1 would give, and
 [check.lyr](check.lyr) decides about both. `optimize` and `narrow` answer in the format of
 their input, and `convert` [translates](#the-way-back) from one to the other.
+[`coda_dis`](dis.md) prints a module of either format as the text of Wire v2.
 
 Reader and writer take F0, F1, P2, M2, the flat atomic forms and `spawn` with `join`.
 
@@ -67,7 +68,7 @@ without reader.lyr still finds them.
   be far too long. `signatures.find_weights` finds how long. A tool that prints Wire v1 asks
   for it before it counts its work, and then says `unsupported size`.
 - The names of values and blocks have no place in the graph. The reader checks them and
-  leaves them out, so a printer has to keep them itself.
+  leaves them out, so [a printer](dis.md) has to keep them itself.
 - A block has to stand behind those that dominate it. The first check of a function refuses
   another order with `G1` at the first instruction of the block. A pass can still leave its
   blocks in any order.

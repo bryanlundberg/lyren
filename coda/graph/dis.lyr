@@ -1,0 +1,253 @@
+// Print a checked module of the graph as the text of Wire v2, see dis.md. The first 72
+// words of dis_out.lyr are the mnemonics of the operations.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.names
+
+let env.package.graph.segments
+
+let env.package.graph.imports
+
+let env.package.graph.dis_places
+
+let env.package.graph.dis_out
+
+let env.package.graph.dis_numbers
+
+let env.package.graph.dis_names
+
+let env.package.graph.dis_types
+
+let env.package.graph.dis_code
+
+let env.package.graph.dis_imports
+
+// The NAMES section stands before `names_stop` in its table, or that is 0.
+let {pub} module :=
+  | (b : bytes) (names_stop : u32) : u32 -> (
+    let _ := dis_names.begin b names_stop;
+    let _ := dis_out.say b dis_out.coda_word;
+    let _ := dis_out.space b;
+    let _ := dis_out.emit b 50;
+    let _ := dis_out.space b;
+    let _ := dis_out.emit b 123;
+    let _ := dis_out.line b;
+    let _ := amounts b;
+    let _ := dis_types.bindings b;
+    let _ := segments_from b (segments.first b);
+    let _ := dis_imports.all b;
+    let _ := exports b 0 (cells.load b places.export_count);
+    let _ := functions b (imports.stop b) (imports.count b);
+    let _ := dis_out.emit b 125;
+    dis_out.line b
+  )
+
+let amounts :=
+  | (b : bytes) : u32 -> (
+    let _ := amount b dis_out.memory_word (cells.load4 b places.memory);
+    amount b dis_out.room_word (cells.load4 b places.room)
+  )
+
+let amount :=
+  | (b : bytes) (word n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := dis_out.indent b 2;
+      let _ := dis_out.say    b word;
+      let _ := dis_out.space b;
+      let _ := dis_out.decimal b n;
+      dis_out.line b
+    )
+
+// A segment of start data as hex digits.
+let segments_from :=
+  | (b : bytes) (at : u32) : u32 -> match cells.load4 b places.data_size with
+    | 0 -> 0
+    | _ when at = segments.end b -> 0
+    | _ -> (
+      let next := segments.after b at;
+      let _    := dis_out.indent b 2;
+      let _    := dis_out.say b dis_out.data_word;
+      let _    := dis_out.space b;
+      let _    := segments.address b at |> dis_out.decimal b;
+      let _    := dis_out.space b;
+      let _    := dis_out.emit b 61;
+      let _    := dis_out.space b;
+      let _    := dis_out.emit b 120;
+      let _    := dis_out.emit b 34;
+      let _    := octets b (segments.content at) next;
+      let _    := dis_out.emit b 34;
+      let _    := dis_out.line b;
+      segments_from b next
+    )
+
+let octets :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := dis_numbers.hex b (get (b, at)) 2;
+      octets b (at + 1) stop
+    )
+
+let exports :=
+  | (b : bytes) (k count : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := dis_out.indent b 2;
+      let _ := dis_out.say b dis_out.export_word;
+      let _ := dis_out.space b;
+      let _ := names.exported b k |> dis_code.function_name b;
+      let _ := dis_out.line b;
+      exports b (k + 1) count
+    )
+
+// The functions from a place on. f is the number of the first one in the module, where
+// the imports come first.
+let functions :=
+  | (b : bytes) (at f : u32) : u32 -> match at with
+    | _ when at = cells.load4 b places.code_end -> 0
+    | _ -> (
+      let next := function b at f;
+      functions b next (f + 1)
+    )
+
+let function :=
+  | (b : bytes) (at f : u32) : u32 -> (
+    let _     := dis_names.function b f;
+    let list  := code.blocks b at;
+    let start := list + 2;
+    let _     := dis_out.indent b 2;
+    let _     := cells.load b at |> dis_code.function_name b;
+    let _     := dis_out.emit b 40;
+    let given := parameters b (start + 2) (cells.load b start) 0 0;
+    let _     := dis_out.emit b 41;
+    let _     := dis_out.spaced b dis_out.arrow;
+    let _     := code.results b at |> dis_types.results b;
+    let _     := dis_out.space b;
+    let _     := dis_out.emit b 123;
+    let _     := dis_out.line b;
+    let _     := label b 0;
+    let _     := dis_out.emit b 58;
+    let _     := dis_out.line b;
+    let next  := contents b (code.after_list b start) given given;
+    let more  := blocks b next 1 (cells.load b list) (value_behind b) (module_behind b);
+    let _     := dis_out.indent b 2;
+    let _     := dis_out.emit   b 125;
+    let _     := dis_out.line b;
+    more
+  )
+
+let label :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := dis_out.indent b 2;
+    dis_names.block b n
+  )
+
+// The parameters of a block from value v of the graph and m of the module, which are
+// the same for those of a function. Return the number behind them.
+let parameters :=
+  | (b : bytes) (at left v k : u32) : u32 -> match left with
+    | 0 -> v
+    | _ -> (
+      let _ := dis_out.separate b k;
+      let _ := dis_code.set_row b v (2 * v);
+      let _ := dis_names.value b v;
+      let _ := dis_out.emit    b 58;
+      let _ := dis_out.space b;
+      let _ := cells.load b at |> dis_types.type b;
+      parameters b (at + 2) (left - 1) (v + 1) 1
+    )
+
+// The same for a block that is not the first one, where the numbers can differ.
+let more_parameters :=
+  | (b : bytes) (at left v m k : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := dis_out.separate b k;
+      let _ := dis_code.set_row b v (2 * m);
+      let _ := dis_names.value b m;
+      let _ := dis_out.emit    b 58;
+      let _ := dis_out.space b;
+      let _ := cells.load b at |> dis_types.type b;
+      more_parameters b (at + 2) (left - 1) (v + 1) (m + 1) 1
+    )
+
+let blocks :=
+  | (b : bytes) (at n count v m : u32) : u32 -> match n with
+    | _ when n = count -> at
+    | _ -> (
+      let taken := cells.load b at;
+      let _     := label b n;
+      let _     := match taken with
+        | 0 -> 0
+        | _ -> (
+          let _ := dis_out.emit b 40;
+          let _ := more_parameters b (at + 2) taken v m 0;
+          dis_out.emit b 41
+        );
+      let _    := dis_out.emit b 58;
+      let _    := dis_out.line b;
+      let body := code.after_list b at;
+      let next := contents b body (v + taken) (m + taken);
+      blocks b next (n + 1) count (value_behind b) (module_behind b)
+    )
+
+// Where the numbers of the next block start stands in two cells behind the block at
+// hand.
+let value_behind :=
+  | (b : bytes) : u32 -> cells.load4 b dis_places.value_behind
+
+let module_behind :=
+  | (b : bytes) : u32 -> cells.load4 b dis_places.module_behind
+
+// The instructions and the ending from a place on. Return the place behind the ending.
+let contents :=
+  | (b : bytes) (at v m : u32) : u32 -> (
+    let next := code.after b at;
+    match next with
+      | _ when next = at -> (
+        let _ := dis_out.indent  b 4;
+        let _ := dis_code.ending b at;
+        let _ := dis_out.line b;
+        let _ := cells.store4 b dis_places.value_behind  v;
+        let _ := cells.store4 b dis_places.module_behind m;
+        code.after_ending b at
+      )
+      | _ -> match code.operation b at with
+        | 0 -> (
+          let _ := dis_code.set_row b v (2 * at + 1);
+          contents b next (v + 1) m
+        )
+        | _ -> (
+          let count := code.defined b at;
+          let _     := dis_out.indent b 4;
+          let _     := binders b v m count 0;
+          let _     := dis_code.instruction b at;
+          let _     := dis_out.line b;
+          contents b next (v + count) (m + count)
+        )
+  )
+
+// The names of the results in front of `:=`, if there are any.
+let binders :=
+  | (b : bytes) (v m count k : u32) : u32 -> match k with
+    | _ when k = count -> match count with
+      | 0 -> 0
+      | _ -> (
+        let _ := dis_out.space b;
+        let _ := dis_out.emit b 58;
+        let _ := dis_out.emit b 61;
+        dis_out.space b
+      )
+    | _ -> (
+      let _ := dis_out.separate b k;
+      let _ := dis_code.set_row b (v + k) (2 * (m + k));
+      let _ := dis_names.value b (m + k);
+      binders b v m count (k + 1)
+    )

@@ -1,0 +1,131 @@
+// The names of values and blocks from the NAMES section, which the reader has checked
+// and copied, see wire_names.lyr. Its functions ascend, as the graph has them.
+let env.package.graph.cells
+
+let env.package.graph.dis_places
+
+let env.package.graph.dis_out
+
+// An integer of the format at a place, and the place behind it.
+let number :=
+  | (b : bytes) (at : u32) : (u32, u32) -> (
+    let x := get (b, at);
+    match x with
+      | _ when x % 2 = 1  -> (x / 2, at + 1)
+      | _ when x % 4 = 2  -> (x / 4 + 64 * get (b, at + 1), at + 2)
+      | _ when x % 8 = 4  -> (x / 8 + 32 * (cells.load b (at + 1)), at + 3)
+      | _ when x % 16 = 8 -> (
+        let more := cells.load b (at + 1) + 65536 * get (b, at + 3);
+        (x / 16 + 16 * more, at + 4)
+      )
+      | _                 -> (x / 32 + 8 * cells.load4 b (at + 1), at + 5)
+  )
+
+// Note the strings of the section, if the module has one, and stand at the first
+// function.
+let {pub} begin :=
+  | (b : bytes) (stop : u32) : u32 -> match stop with
+    | 0 -> cells.store4 b dis_places.named_left 0
+    | _ -> (
+      let _ := cells.store4 b dis_places.named_before 0;
+      let (count, at) := number b dis_places.names;
+      let after := strings b at 0 count;
+      let (left, first) := number b after;
+      let _ := cells.store4 b dis_places.named_left left;
+      cells.store4 b dis_places.named_at first
+    )
+
+let strings :=
+  | (b : bytes) (at s count : u32) : u32 -> match s with
+    | _ when s = count -> at
+    | _ -> (
+      let _ := cells.store4 b (dis_places.strings + 4 * s) at;
+      let (length, first) := number b at;
+      strings b (first + length) (s + 1) count
+    )
+
+// Take the names of function f of the module, which may have none. The tables have
+// zeros but for the names of the function before, so only those are wiped.
+let {pub} function :=
+  | (b : bytes) (f : u32) : u32 -> (
+    let _ := match cells.load4 b dis_places.named_before with
+      | 0 -> 0
+      | _ -> (
+        let at := cells.load4 b dis_places.named_before;
+        let _  := cells.store4 b dis_places.named_before 0;
+        let _  := lists b at false;
+        0
+      );
+    match cells.load4 b dis_places.named_left with
+      | 0 -> 0
+      | _ -> (
+        let (n, at) := number b (cells.load4 b dis_places.named_at);
+        match n = f with
+          | false -> 0
+          | true  -> (
+            let _    := cells.store4 b dis_places.named_before at;
+            let _    := lists b at true |> cells.store4 b dis_places.named_at;
+            let left := cells.load4 b dis_places.named_left;
+            cells.store4 b dis_places.named_left (left - 1)
+          )
+      )
+  )
+
+// Set the entries of the two lists of a function, or wipe them. Return the place
+// behind.
+let lists :=
+  | (b : bytes) (at : u32) (keeps : bool) : u32 -> (
+    let blocks := list b dis_places.value_names at keeps;
+    list b dis_places.block_names blocks keeps
+  )
+
+let list :=
+  | (b : bytes) (table at : u32) (keeps : bool) : u32 -> (
+    let (count, first) := number b at;
+    entries b table first count keeps
+  )
+
+let entries :=
+  | (b : bytes) (table at count : u32) (keeps : bool) : u32 -> match count with
+    | 0 -> at
+    | _ -> (
+      let (id, next)  := number b at;
+      let (s, behind) := number b next;
+      let kept := match keeps with
+        | true  -> s + 1
+        | false -> 0;
+      let _ := cells.store4 b (table + 4 * id) kept;
+      entries b table behind (count - 1) keeps
+    )
+
+// Write the name of a value or a block, or its number.
+let {pub} value :=
+  | (b : bytes) (id : u32) : u32 -> (
+    let _ := dis_out.emit b 37;
+    write_name b dis_places.value_names id
+  )
+
+let {pub} block :=
+  | (b : bytes) (id : u32) : u32 -> (
+    let _ := dis_out.emit b 94;
+    write_name b dis_places.block_names id
+  )
+
+let write_name :=
+  | (b : bytes) (table id : u32) : u32 ->
+    match cells.load4 b (table + 4 * id) with
+      | 0 -> dis_out.decimal b id
+      | _ -> (
+        let s  := cells.load4 b (table + 4 * id);
+        let at := cells.load4 b (dis_places.strings + 4 * (s - 1));
+        let (length, first) := number b at;
+        letters b first (first + length)
+      )
+
+let letters :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := dis_out.emit b (get (b, at));
+      letters b (at + 1) stop
+    )

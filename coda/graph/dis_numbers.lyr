@@ -1,0 +1,531 @@
+// The literals of coda_dis. An integer is a signed decimal number. A float is the
+// shortest decimal that reads back as the same bits, written without an exponent, and
+// `+inf` or `-inf`. A NaN and the negative zero are written with their bits.
+let env.package.graph.cells
+
+let env.package.graph.dis_places
+
+let env.package.graph.dis_out
+
+// A signed number of 32 bits.
+let {pub} signed :=
+  | (b : bytes) (n : u32) : u32 -> match n < 2147483648 with
+    | true  -> dis_out.decimal b n
+    | false -> (
+      let _ := dis_out.emit b 45;
+      dis_out.decimal b (0 - n)
+    )
+
+// The same of 64 bits in two halves.
+let signed_wide :=
+  | (b : bytes) (low high : u32) : u32 -> match high < 2147483648 with
+    | true  -> wide b low high
+    | false -> (
+      let _     := dis_out.emit b 45;
+      let carry := match low with
+        | 0 -> 1
+        | _ -> 0;
+      wide b (0 - low) (4294967295 - high + carry)
+    )
+
+// Divide by ten in pieces of 16 bits, so no step goes above 32 bits.
+let wide :=
+  | (b : bytes) (low high : u32) : u32 -> match high with
+    | 0 -> dis_out.decimal b low
+    | _ -> (
+      let top    := high / 10;
+      let middle := high % 10 * 65536 + low / 65536;
+      let bottom := middle % 10 * 65536 + low % 65536;
+      let _      := wide b (middle / 10 * 65536 + bottom / 10) top;
+      dis_out.emit b (48 + bottom % 10)
+    )
+
+// A literal of a type of the graph with its halves: its number, a colon and the type.
+let {pub} literal :=
+  | (b : bytes) (type low high : u32) : u32 -> match type with
+    | 0 -> (
+      let _ := signed b low;
+      suffix b type
+    )
+    | 1 -> (
+      let _ := signed_wide b low high;
+      suffix b type
+    )
+    | 2 -> float32 b low
+    | _ -> float64 b low high
+
+let suffix :=
+  | (b : bytes) (type : u32) : u32 -> (
+    let _ := dis_out.emit b 58;
+    dis_out.say b (dis_out.first_type + type)
+  )
+
+let float32 :=
+  | (b : bytes) (x : u32) : u32 -> (
+    let negative := x / 2147483648;
+    let power    := x / 8388608 % 256;
+    let part     := x % 8388608;
+    match power with
+      | 255 -> match part with
+        | 0 -> infinite b negative 2
+        | _ -> bits32 b x
+      | 0   -> match part with
+        | 0 -> zero b negative 2 x 0
+        | _ -> finite b negative 2 part 0 (binary 0 149) false
+      | _   -> finite b negative 2 (part + 8388608) 0 (binary power 150)
+        (lopsided power part)
+  )
+
+let float64 :=
+  | (b : bytes) (low high : u32) : u32 -> (
+    let negative := high / 2147483648;
+    let power    := high / 1048576 % 2048;
+    let part     := high % 1048576;
+    let is_round := part + low = 0;
+    match power with
+      | 2047 -> match is_round with
+        | true  -> infinite b negative 3
+        | false -> bits64 b low high
+      | 0    -> match is_round with
+        | true  -> zero b negative 3 low high
+        | false -> finite b negative 3 low part (binary 0 1074) false
+      | _    -> finite b negative 3 low (part + 1048576) (binary power 1075)
+        (match is_round with
+          | true  -> 1 < power
+          | false -> false)
+  )
+
+// The power of two of a number's last bit. A negative one is above 2^31.
+let binary :=
+  | (power bias : u32) : u32 -> power - bias
+
+// Whether the next number below is half as far as the one above.
+let lopsided :=
+  | (power part : u32) : bool -> match part with
+    | 0 -> 1 < power
+    | _ -> false
+
+let infinite :=
+  | (b : bytes) (negative type : u32) : u32 -> (
+    let _ := match negative with
+      | 0 -> dis_out.emit b 43
+      | _ -> dis_out.emit b 45;
+    let _ := dis_out.say b dis_out.infinity;
+    suffix b type
+  )
+
+let zero :=
+  | (b : bytes) (negative type low high : u32) : u32 -> match negative with
+    | 0 -> (
+      let _ := dis_out.emit b 48;
+      let _ := dis_out.emit b 46;
+      let _ := dis_out.emit b 48;
+      suffix b type
+    )
+    | _ -> match type with
+      | 2 -> bits32 b low
+      | _ -> bits64 b low high
+
+let bits32 :=
+  | (b : bytes) (x : u32) : u32 -> (
+    let _ := dis_out.say b dis_out.f32_bits;
+    hex b x 8
+  )
+
+let bits64 :=
+  | (b : bytes) (low high : u32) : u32 -> (
+    let _ := dis_out.say b dis_out.f64_bits;
+    let _ := hex b high 8;
+    hex b low 8
+  )
+
+// So many lowest digits of a number.
+let {pub} hex :=
+  | (b : bytes) (n count : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := hex b (n / 16) (count - 1);
+      let d := n % 16;
+      match d < 10 with
+        | true  -> dis_out.emit b (48 + d)
+        | false -> dis_out.emit b (87 + d)
+    )
+
+// The shortest digits of the number m * 2^e that read back as it, by the method of
+// Steele and White as Burger and Dybvig give it. Those of the last numbers stay in a
+// table, since a module uses a constant often and each takes much work to find.
+let finite :=
+  | (b : bytes) (negative type m_low m_high e : u32) (is_lopsided : bool) : u32 -> (
+    let _ := match negative with
+      | 0 -> 0
+      | _ -> dis_out.emit b 45;
+    let slot := dis_places.cache + 40 * (mix m_low m_high e % dis_places.cache_room);
+    let _    := match is_kept b slot m_low m_high e with
+      | true  -> 0
+      | false -> (
+        let _ := shortest b m_low m_high e is_lopsided slot;
+        let _ := cells.store4 b slot m_low;
+        let _ := cells.store4 b (slot + 4) m_high;
+        cells.store4 b (slot + 8) e
+      );
+    let _ := positional b slot (cells.load4 b (slot + 12)) (get (b, slot + 16));
+    suffix b type
+  )
+
+let mix :=
+  | (low high e : u32) : u32 -> (
+    let x := low % 65521 + 31 * (low / 65536);
+    let y := high % 65521 + 31 * (high / 65536);
+    x + 127 * y + 8191 * (e % 65536)
+  )
+
+// An empty slot has zeros, and no number here has m = 0.
+let is_kept :=
+  | (b : bytes) (slot low high e : u32) : bool ->
+    match cells.load4 b slot = low with
+      | false -> false
+      | true  -> match cells.load4 b (slot + 4) = high with
+        | false -> false
+        | true  -> cells.load4 b (slot + 8) = e
+
+// The number is r / s. Those between (r - below) / s and (r + above) / s read back as
+// it, the ends too if m is even. Keep the place of the point and the digits in the
+// slot.
+let shortest :=
+  | (b : bytes) (m_low m_high e : u32) (is_lopsided : bool) (slot : u32) : u32 -> (
+    let more := match is_lopsided with
+      | true  -> 1
+      | false -> 0;
+    let up := match e < 2147483648 with
+      | true  -> e
+      | false -> 0;
+    let down  := up - e;
+    let _     := big_set b dis_places.big_r m_low m_high (up + 1 + more);
+    let _     := big_set b dis_places.big_s 1 0 (down + 1 + more);
+    let _     := big_set b dis_places.big_high 1 0 (up + more);
+    let _     := big_set b dis_places.big_low 1 0 up;
+    let even  := m_low % 2 = 0;
+    let first := jump b m_high m_low e;
+    let k     := scale_down b even (scale_up b even first);
+    let n     := generate b even (slot + 17) 0;
+    let _     := cells.store4 b (slot + 12) k;
+    put (b, slot + 16, n)
+  )
+
+// Go most of the way to the place of the point at once, from the power of two of the
+// highest bit, so only few steps of one are left. Return the place that was reached.
+let jump :=
+  | (b : bytes) (high low e : u32) : u32 -> (
+    let top := match high with
+      | 0 -> e + bits_of low
+      | _ -> e + 32 + bits_of high;
+    match top < 2147483648 with
+      | true  -> match top < 16 with
+        | true  -> 0
+        | false -> (
+          let k := top * 1233 / 4096 - 3;
+          let _ := times_power b dis_places.big_s k;
+          k
+        )
+      | false -> match 0 - top < 16 with
+        | true  -> 0
+        | false -> (
+          let k := (0 - top) * 1233 / 4096 - 3;
+          let _ := times_power b dis_places.big_r    k;
+          let _ := times_power b dis_places.big_high k;
+          let _ := times_power b dis_places.big_low  k;
+          0 - k
+        )
+  )
+
+let bits_of :=
+  | (n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> 1 + bits_of (n / 2)
+
+// Multiply x by 10^k.
+let times_power :=
+  | (b : bytes) (x k : u32) : u32 -> match k < 4 with
+    | false -> (
+      let _ := big_times b x 10000;
+      times_power b x (k - 4)
+    )
+    | true  -> match k with
+      | 0 -> 0
+      | _ -> (
+        let _ := big_times b x 10;
+        times_power b x (k - 1)
+      )
+
+// Make s large enough that r + above is below it, and count the digits before the
+// point.
+let scale_up :=
+  | (b : bytes) (even : bool) (k : u32) : u32 -> (
+    let _ := big_add b dis_places.big_sum dis_places.big_r dis_places.big_high;
+    match reaches b even with
+      | false -> k
+      | true  -> (
+        let _ := big_times b dis_places.big_s 10;
+        scale_up b even (k + 1)
+      )
+  )
+
+// Make r large enough that the first digit is not 0.
+let scale_down :=
+  | (b : bytes) (even : bool) (k : u32) : u32 -> (
+    let _ := big_add b dis_places.big_sum dis_places.big_r dis_places.big_high;
+    let _ := big_times b dis_places.big_sum 10;
+    match reaches b even with
+      | true  -> k
+      | false -> (
+        let _ := tenfold b;
+        scale_down b even (k - 1)
+      )
+  )
+
+let reaches :=
+  | (b : bytes) (even : bool) : bool -> (
+    let c := big_compare b dis_places.big_sum dis_places.big_s;
+    match even with
+      | true  -> 0 < c
+      | false -> c = 2
+  )
+
+let tenfold :=
+  | (b : bytes) : u32 -> (
+    let _ := big_times b dis_places.big_r    10;
+    let _ := big_times b dis_places.big_high 10;
+    big_times b dis_places.big_low 10
+  )
+
+// Write the digits from place `to` on, n of which stand there, and return how many
+// there are.
+let generate :=
+  | (b : bytes) (even : bool) (to n : u32) : u32 -> (
+    let _     := tenfold b;
+    let d     := digit b 0;
+    let under := big_compare b dis_places.big_r dis_places.big_low;
+    let low   := match even with
+      | true  -> under < 2
+      | false -> under = 0;
+    let _    := big_add b dis_places.big_sum dis_places.big_r dis_places.big_high;
+    let high := reaches b even;
+    match low with
+      | false -> match high with
+        | false -> (
+          let _ := put (b, to + n, d);
+          generate b even to (n + 1)
+        )
+        | true  -> last b to n (d + 1)
+      | true  -> match high with
+        | false -> last b to n d
+        | true  -> last b to n (nearer b d)
+  )
+
+let last :=
+  | (b : bytes) (to n d : u32) : u32 -> (
+    let _ := put (b, to + n, d);
+    n + 1
+  )
+
+// Both d and d + 1 read back. Take the nearer one, and the even one of two as near.
+let nearer :=
+  | (b : bytes) (d : u32) : u32 -> (
+    let _ := big_add b dis_places.big_sum dis_places.big_r dis_places.big_r;
+    let c := big_compare b dis_places.big_sum dis_places.big_s;
+    match c with
+      | 0 -> d
+      | 2 -> d + 1
+      | _ -> d + d % 2
+  )
+
+// How often s goes into r, which leaves the rest there.
+let digit :=
+  | (b : bytes) (d : u32) : u32 ->
+    match big_compare b dis_places.big_r dis_places.big_s with
+      | 0 -> d
+      | _ -> (
+        let _ := big_subtract b dis_places.big_r dis_places.big_s;
+        digit b (d + 1)
+      )
+
+// The digits 0.d1 d2 ... dn of a slot times 10^k without an exponent. k can be
+// negative.
+let positional :=
+  | (b : bytes) (slot k n : u32) : u32 -> (
+    let from := slot + 17;
+    match k - 1 < 2147483647 with
+      | false -> (
+        let _ := dis_out.emit b 48;
+        let _ := dis_out.emit b 46;
+        let _ := zeros b (0 - k);
+        figures b from (from + n)
+      )
+      | true  -> match k < n with
+        | true  -> (
+          let _ := figures b from (from + k);
+          let _ := dis_out.emit b 46;
+          figures b (from + k) (from + n)
+        )
+        | false -> (
+          let _ := figures b from (from + n);
+          let _ := zeros b (k - n);
+          let _ := dis_out.emit b 46;
+          dis_out.emit b 48
+        )
+  )
+
+let zeros :=
+  | (b : bytes) (n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := dis_out.emit b 48;
+      zeros b (n - 1)
+    )
+
+let figures :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := dis_out.emit b (48 + get (b, at));
+      figures b (at + 1) stop
+    )
+
+// A large number has the count of its limbs and then the limbs, the lowest first. Each
+// limb has 16 bits and four bytes, and the highest one is not 0. Each step over a limb
+// counts as work.
+let size_of :=
+  | (b : bytes) (x : u32) : u32 -> cells.load4 b x
+
+let set_size :=
+  | (b : bytes) (x n : u32) : u32 -> cells.store4 b x n
+
+let limb :=
+  | (b : bytes) (x i : u32) : u32 -> match i < size_of b x with
+    | true  -> cells.load4 b (x + 4 + 4 * i)
+    | false -> 0
+
+let set_limb :=
+  | (b : bytes) (x i n : u32) : u32 -> cells.store4 b (x + 4 + 4 * i) n
+
+// The number (high, low) shifted left by so many bits.
+let big_set :=
+  | (b : bytes) (x low high shift : u32) : u32 -> (
+    let at := shift / 16;
+    let _  := zero_limbs b x 0 at;
+    let _  := set_limb b x at (low % 65536);
+    let _  := set_limb b x (at + 1) (low / 65536);
+    let _  := set_limb b x (at + 2) (high % 65536);
+    let _  := set_limb b x (at + 3) (high / 65536);
+    let _  := trim b x (at + 4);
+    big_times b x (two_to (shift % 16))
+  )
+
+let zero_limbs :=
+  | (b : bytes) (x i stop : u32) : u32 -> match i with
+    | _ when i = stop -> 0
+    | _ -> (
+      let _ := set_limb b x i 0;
+      zero_limbs b x (i + 1) stop
+    )
+
+// Give x the size up to its highest limb that is not 0, which is below n.
+let trim :=
+  | (b : bytes) (x n : u32) : u32 -> match n with
+    | 0 -> set_size b x 0
+    | _ -> match cells.load4 b (x + 4 * n) with
+      | 0 -> trim b x (n - 1)
+      | _ -> set_size b x n
+
+let two_to :=
+  | (n : u32) : u32 -> match n with
+    | 0 -> 1
+    | _ -> 2 * two_to (n - 1)
+
+let big_times :=
+  | (b : bytes) (x factor : u32) : u32 -> (
+    let n := size_of b x;
+    let _ := dis_out.charge b (dis_out.limb_cost * (n + 2));
+    times_from b x factor 0 n 0
+  )
+
+let times_from :=
+  | (b : bytes) (x factor i n carry : u32) : u32 -> match i with
+    | _ when i = n -> grow b x n carry
+    | _ -> (
+      let p := cells.load4 b (x + 4 + 4 * i) * factor + carry;
+      let _ := set_limb b x i (p % 65536);
+      times_from b x factor (i + 1) n (p / 65536)
+    )
+
+// Put what is carried behind the n limbs of x.
+let grow :=
+  | (b : bytes) (x n carry : u32) : u32 -> match carry with
+    | 0 -> set_size b x n
+    | _ -> (
+      let _ := set_limb b x n (carry % 65536);
+      grow b x (n + 1) (carry / 65536)
+    )
+
+let big_add :=
+  | (b : bytes) (to x y : u32) : u32 -> (
+    let left  := size_of b x;
+    let right := size_of b y;
+    let n     := match left < right with
+      | true  -> right
+      | false -> left;
+    let _ := dis_out.charge b (dis_out.limb_cost * (n + 2));
+    add_from b to x y 0 n 0
+  )
+
+let add_from :=
+  | (b : bytes) (to x y i n carry : u32) : u32 -> match i with
+    | _ when i = n -> grow b to n carry
+    | _ -> (
+      let p := limb b x i + limb b y i + carry;
+      let _ := set_limb b to i (p % 65536);
+      add_from b to x y (i + 1) n (p / 65536)
+    )
+
+// Take y from x, which is not below it.
+let big_subtract :=
+  | (b : bytes) (x y : u32) : u32 -> (
+    let n := size_of b x;
+    let _ := dis_out.charge b (dis_out.limb_cost * (n + 2));
+    subtract_from b x y 0 n 0
+  )
+
+let subtract_from :=
+  | (b : bytes) (x y i n borrow : u32) : u32 -> match i with
+    | _ when i = n -> trim b x n
+    | _ -> (
+      let p := cells.load4 b (x + 4 + 4 * i) + 65536 - limb b y i - borrow;
+      let _ := set_limb b x i (p % 65536);
+      subtract_from b x y (i + 1) n (1 - p / 65536)
+    )
+
+// 0 if x is below y, 1 if both are equal and 2 if it is above.
+let big_compare :=
+  | (b : bytes) (x y : u32) : u32 -> (
+    let left  := size_of b x;
+    let right := size_of b y;
+    let _     := dis_out.charge b dis_out.limb_cost;
+    match left = right with
+      | true  -> compare_from b x y left
+      | false -> match left < right with
+        | true  -> 0
+        | false -> 2
+  )
+
+let compare_from :=
+  | (b : bytes) (x y i : u32) : u32 -> match i with
+    | 0 -> 1
+    | _ -> (
+      let left  := limb b x (i - 1);
+      let right := limb b y (i - 1);
+      match left = right with
+        | true  -> compare_from b x y (i - 1)
+        | false -> match left < right with
+          | true  -> 0
+          | false -> 2
+    )

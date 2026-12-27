@@ -8,7 +8,9 @@
 // The tools of coda/graph take the same modules. graphs.txt has what the verifier says
 // about one and prints.txt what the module is in Wire v1, and then the other tools have to
 // make the same from both. Suite 86 is about the way back. The lines of runs.txt are
-// `NAME | MODULE | EDITS | REQUEST | ANSWER` for the interpreter.
+// `NAME | MODULE | EDITS | REQUEST | ANSWER` for the interpreter. Those of text.txt are
+// `NAME | MODULE | EDITS | BYTES | REQUEST | ANSWER` for coda_dis, where MODULE can also be
+// a file of Wire v1 in text/ and the answer `text` stands for the file NAME.coda there.
 let main :=
   | (_ : u32) -> (
     let _       := select_output 2;
@@ -35,7 +37,9 @@ let with_tools :=
     let _      := report runs " runs got their answers from the interpreter\n";
     let prints := every_line dir (own_file "prints.txt") printed;
     let _      := report prints " modules are the right ones of Wire v1\n";
-    show "the other tools make the same from both\n"
+    let _      := show "the other tools make the same from both\n";
+    let texts  := every_line dir (own_file "text.txt") disassembled;
+    report texts " modules have the right text of Wire v2\n"
   )
 
 let task := (
@@ -48,19 +52,21 @@ let task := (
   | verified
   | evaluated
   | printed
+  | disassembled
 )
 
 let answer_line :=
   | (dir line : bytes) (use : task) : u32 -> match use with
-    | built     -> build_tools dir
-    | encoded   -> writes_vector dir
-    | counted   -> number_line dir line
-    | framed    -> module_line dir line
-    | dumped    -> dump_line dir line
-    | followed  -> leaves_rest dir
-    | verified  -> graph_line dir line
-    | evaluated -> run_line dir line
-    | printed   -> print_line dir line
+    | built        -> build_tools dir
+    | encoded      -> writes_vector dir
+    | counted      -> number_line dir line
+    | framed       -> module_line dir line
+    | dumped       -> dump_line dir line
+    | followed     -> leaves_rest dir
+    | verified     -> graph_line dir line
+    | evaluated    -> run_line dir line
+    | printed      -> print_line dir line
+    | disassembled -> text_line dir line
 
 let build_tools :=
   | (dir : bytes) : u32 -> (
@@ -73,6 +79,7 @@ let build_tools :=
     let _ := build_graph dir "halves";
     let _ := build_graph dir "optimize";
     let _ := build_graph dir "convert";
+    let _ := build_graph dir "dis";
     let _ := build_wide dir "coda/component/component_main.lyr" "component";
     build_wide dir "coda/targets/x64_linux.files" "program"
   )
@@ -203,3 +210,30 @@ let text_before :=
     | _ when same name "optimize"  -> "all\n"
     | _ when same name "component" -> world
     | _                            -> alloc 0
+
+// Print the module as the text of Wire v2.
+let text_line :=
+  | (dir line : bytes) : u32 -> (
+    let module := text_module dir (part line 1) (part line 2) (part line 3);
+    let input  := match same (part line 4) "-" with
+      | true  -> module
+      | false -> with_request dir (part line 4) module;
+    let tool   := append_bytes dir "dis";
+    let answer := part line 5;
+    match same answer "text" with
+      | true  -> append_bytes (part line 0) ".coda"
+        |> text_file
+        |> load
+        |> observe_file dir tool input 0
+      | false -> observe_file dir tool input 1 (append_bytes answer "\n")
+  )
+
+// A module of Wire v1 is a file, and one of Wire v2 comes from builder.lyr.
+let text_module :=
+  | (dir name edits change : bytes) : bytes ->
+    match find name 46 0 < size name with
+      | true  -> text_file name
+      | false -> bare_module dir name edits change
+
+let text_file :=
+  | (leaf : bytes) : bytes -> append_bytes "text/" leaf |> own_file
