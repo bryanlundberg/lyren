@@ -53,7 +53,7 @@ let main_alias :=
 let declare_modules :=
   | (b : bytes) (p depth names last : u32) : u32 -> match kind_at b p with
     | 0  -> (
-      let module := free_row b symbol_rows last_probe;
+      let module := free_row b symbol_rows symbol_rows;
       let _      := end_module b module names last;
       save b (module + 16) last
     )
@@ -168,26 +168,34 @@ let declare_name :=
     | false -> names
     | true  -> (
       let name  := word b p;
-      let alias := free_row b name last_probe;
+      let prior := word b (name + 12);
+      let start := match prior with
+        | 0 -> name
+        | _ -> prior;
+      let alias := free_row b start name;
       let _     := save b alias p;
       let _     := save b (alias + 4) (word b (name + 4));
-      let _     := save b (alias + 8) scope;
-      let _     := save b (alias + 12) (word b (name + 12));
+      let _     := save b (alias + 8)  scope;
+      let _     := save b (alias + 12) prior;
       let _     := save b (alias + 16) names;
 
       let _ := save b (name + 12) alias;
       alias
     )
 
+// No row is freed during declaration. From a name through its latest alias
+// every row is still occupied, even across the end of the table. Resume
+// there, but stop at the original name to report the same row on overflow.
+// For the root, the starting row itself may still be free.
 let free_row :=
-  | (b : bytes) (row left : u32) : u32 -> (
+  | (b : bytes) (row origin : u32) : u32 -> (
     let next := match row + 24 = symbol_end with
       | true  -> symbol_rows
       | false -> row + 24;
     match word b (next + 4) with
-      | 0               -> next
-      | _ when left = 0 -> reject 3 (word b row)
-      | _               -> free_row b next (left - 1)
+      | 0 -> next
+      | _ when next = origin -> reject 3 (word b row)
+      | _                    -> free_row b next origin
   )
 
 let {pub} public_header :=
@@ -288,19 +296,12 @@ let link_from :=
       | _                                 -> link_from b (from + 12) (to + 12) module
   )
 
+// Both positions start a twelve-byte row, so the rows coincide or are disjoint.
 let move_token :=
   | (b : bytes) (from to : u32) : u32 -> (
-    let _ := move_word b from to;
-    let _ := move_word b (from + 4) (to + 4);
-    move_word b (from + 8) (to + 8)
-  )
-
-let move_word :=
-  | (b : bytes) (from to : u32) : u32 -> (
-    let _ := put (b, to, get (b, from));
-    let _ := put (b, to + 1, get (b, from + 1));
-    let _ := put (b, to + 2, get (b, from + 2));
-    put (b, to + 3, get (b, from + 3))
+    let _ := save b to (word b from);
+    let _ := save b (to + 4) (word b (from + 4));
+    save b (to + 8) (word b (from + 8))
   )
 
 // The kind of the token at p. All names have the kind 256 here.
@@ -348,7 +349,7 @@ let link_member :=
   | (b : bytes) (from to module : u32) : u32 -> (
     let place := from + 24;
     let _     := save b to (offered b place module);
-    let _     := move_word b (place + 8) (to + 8);
+    let _     := save b (to + 8) (word b (place + 8));
     from + 36
   )
 

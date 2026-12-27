@@ -63,6 +63,10 @@ covered at that time. Look for new ones first, for example with
 | [Coverage and mutation tests](../lyren/test/) | `lyr test --coverage` shows the [branches](../lyren/test/coverage.md) of the code under test that no suite takes, and `lyr test --mutate` the [changes](../lyren/test/mutation.md) of it that none notices, in S0 and in the full dialect | Cases for the survivors of a package, such as `lyr test --mutate //std/collections:spec`. Suites in the full dialect that pass as native programs and come to a limit of the [evaluator](../lyren/test/mutation.md#the-full-dialect), which `--coverage` and `--mutate` still refuse. A run of only those cases that take the changed branch, since the slowest suites of `std/regex` need 10 to 20 seconds each |
 | [Fuzzing](../lyren/fuzz/) | `lyr fuzz lsp_parse\|lsp_check\|fmt_next` on drawn sources, 64 runs per target in CI | More seeds outside CI, a smaller source from a failing one, and the evaluator against the generator as a target |
 
+The [C0 module linker](../lyren/bootstrap/c0/core/modules.lyr) resumes
+allocation at the last alias of a name. [Suite 65](../tests/compiler/native/)
+checks the last free row and the diagnostic positions in both layouts.
+
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`
 pass revisits the users of a changed value. The [chain of 3,200

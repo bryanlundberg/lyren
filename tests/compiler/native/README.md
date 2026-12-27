@@ -150,6 +150,7 @@ reported phase there and the retained files in `DIR/suite-65`.
 | 37 | Run a program of about 100,300 instructions from the wide compiler. |
 | 38 | Compile a unit to 454,600 instructions with the wide compiler, and reject one that passes its limit of 455,000. |
 | 39 | Test the wide compiler at 16,384 and 16,385 names. |
+| 40 | Fill both symbol tables with aliases that wrap past the last slot. Check the duplicate declaration, then exhaustion at the root and at an alias. |
 
 The existing darwin_cases.lyr and darwin_frame_cases.lyr are portable B0
 fixture generators. On Linux the runner builds and runs them as Linux

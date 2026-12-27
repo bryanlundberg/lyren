@@ -54,9 +54,14 @@ Expect A followed by a newline. Discard partial output on failure.
 Typed clauses infer results in declaration order. Explicit signatures allow forward and recursive calls. See [revision 7](../../../.x/spec/s0/#uniform-definitions-in-revision-7) for nominal wrappers, aliases and examples.
 `link_modules` resolves [modules and imports](../../../.x/spec/s0/#modules-and-imports)
 between the lexer and the parser and removes their headers, so later
-passes see one unit. A unit without headers skips the pass. In any other
-each top-level name takes a second row of the symbol table and each path one,
-and the pass adds about a sixth to the steps of the compiler.
+passes see one unit. A unit without headers skips the pass. Otherwise
+each top-level name takes a second row of the symbol table and each path one.
+While declaring names, the search for a free row resumes at the latest
+alias of that spelling. No row becomes free during declaration, so all
+the searches for one spelling together make at most one trip around the table.
+[Phase 40 of suite 65](../../../../tests/compiler/native/README.md#coverage-and-failure-diagnosis)
+checks wraparound and exhaustion in both layouts.
+
 A [computed value](../../../.x/spec/s0/#computed-values) compiles to a function
 without inputs, which `computed` calls at each use. The
 [default of a field](../../../.x/spec/s0/#default-values-of-fields) is one without
