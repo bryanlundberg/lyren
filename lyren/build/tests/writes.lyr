@@ -19,7 +19,8 @@ let main :=
     // Without room the rows go again, and only the list of what was used stays.
     let whole := append used (product 0);
     let _     := build_rows driver work ("0KiB", whole, used, whole);
-    library_edits driver work
+    let _     := library_edits driver work;
+    mixed_edits driver work
   )
 
 let product :=
@@ -109,12 +110,12 @@ let milliseconds :=
     seconds * 1000 + nanoseconds / 1000000
   )
 
-// The key includes every source in the plan. Measure which edits give
-// the same product again without requiring that extra work (#3326).
+// A body edit must rebuild precisely the callers, including through a
+// re-export. Changing the interface can also rebuild an unchanged image.
 let expectation := (
   | warm
   | changed
-  | unaffected
+  | rebuilt
 )
 
 let library_edits :=
@@ -127,15 +128,51 @@ let library_edits :=
     // Both paths to answer reach increment. Only the third program calls identity.
     let lib := "shared/constant.lyr";
     let _   := edit dir lib "n + 1" "n + 2";
-    let _   := observe driver dir "increment" (changed, changed, unaffected) ("+", "A");
+    let _   := observe driver dir "increment" (changed, changed, warm) ("+", "A");
     let _   := edit dir "shared/facade.lyr" "| n -> n" "| n -> n + 1";
-    let _   := observe driver dir "identity" (warm, unaffected, changed) ("+", "B");
+    let _   := observe driver dir "identity" (warm, warm, changed) ("+", "B");
     let _   := edit dir lib "3735928559" "3735928558";
-    let unused := (unaffected, unaffected, unaffected);
-    let _      := observe driver dir "unused" unused ("+", "B");
-    let _      := invalid_body driver dir;
-    let _      := observe driver dir "restored" (warm, warm, warm) ("+", "B");
-    compare_clean driver dir (consumers work "clean")
+    let _   := observe driver dir "unused" (warm, warm, warm) ("+", "B");
+    let _   := invalid_body driver dir;
+    let _   := observe driver dir "restored" (warm, warm, warm) ("+", "B");
+    let _   := compare_clean driver dir (consumers work "clean");
+    let _   := damaged_consumer driver dir;
+    public_edits driver dir
+  )
+
+// Both programs using the facade depend on its public names and their
+// types. The inferred type of extra stays u32 for the first body edit.
+let public_edits :=
+  | (driver dir : u32) : u32 -> (
+    let path  := "shared/facade.lyr";
+    let extra := "let {pub} extra :=\n  | (_ : u32) -> 42\n\nlet {pub} identity";
+    let _     := edit dir path "let {pub} identity" extra;
+    let _     := observe driver dir "interface" (warm, rebuilt, rebuilt) ("+", "B");
+    let _     := edit dir path "-> 42" "-> 123";
+    let _     := observe driver dir "extra" (warm, warm, warm) ("+", "B");
+    let _     := edit dir path "-> 123" "-> true";
+    observe driver dir "result" (warm, rebuilt, rebuilt) ("+", "B")
+  )
+
+// Both the program and the suite read an S0 wrapper over two full-dialect
+// modules. Only the wrapper's unused body may vary on a hit.
+let mixed_edits :=
+  | (driver work : u32) : u32 -> (
+    let dir  := copy_fixture work "mixed" "mixed edits";
+    let path := "app/wrap.lyr";
+    let text := "let spare :=\n  | (n : u32) -> n + 17\n\nlet {pub} letter";
+    let _    := edit dir path "let {pub} letter" text;
+    let _    := prints driver dir "\tbuild\t//app:run" "";
+    let test := "\ttest\t//app:spec";
+    let _    := answered driver dir test 0;
+    let _    := edit dir path "n + 17" "n + 170";
+    let run  := "\ttest\t//app:run";
+    let _    := consumer driver dir ("run.b0", run, "H") warm;
+    let (_, hit) := answered driver dir test 0;
+    let _ := reports hit "Reused  ";
+    let _ := edit dir "kit/digits.lyr" "48" "47";
+    let _ := consumer driver dir ("run.b0", run, "J") changed;
+    0
   )
 
 let consumers :=
@@ -174,8 +211,10 @@ let consumer :=
       | true  -> reports err "Reused  "
       | false -> reports err "Built  ";
     let _ := match want with
-      | warm       -> ensure hit   "Rebuilt a consumer with unchanged inputs.\n"
-      | unaffected -> ensure equal "An unused body changed the image.\n"
+      | warm    -> ensure hit "Rebuilt a consumer with unchanged inputs.\n"
+      | rebuilt -> match hit with
+        | true  -> fail "Reused a consumer after an interface change.\n"
+        | false -> ensure equal "An unused name changed the image.\n"
       | changed -> match equal with
         | true  -> fail "A call still has the old body.\n"
         | false -> 0;
@@ -202,6 +241,25 @@ let invalid_body :=
     let _    := ensure (same old  (file path)) "A failed build changed the image.\n";
     let _    := ensure (same kept (file key))  "A failed build changed the key.\n";
     edit dir lib "missing" "3735928558"
+  )
+
+// The unused edit would allow reuse. A damaged product still has to
+// be replaced and a truncated stamp must never supply an old source.
+let damaged_consumer :=
+  | (driver dir : u32) : u32 -> (
+    let path := under dir ".work/dev/app/other.b0";
+    let key  := append path (literal ".key");
+    let old  := file path;
+    let _    := save path (literal "damaged");
+    let args := "\tbuild\t//app:other";
+    let (_, repair) := answered driver dir args 0;
+    let _    := reports repair "Built  ";
+    let _    := ensure (same old (file path)) "A damaged image was reused.\n";
+    let full := file key;
+    let _    := save key (slice full 0 20);
+    let (_, again) := answered driver dir args 0;
+    let _ := reports again "Built  ";
+    ensure (same full (file key)) "A short stamp was not repaired.\n"
   )
 
 let compare_clean :=

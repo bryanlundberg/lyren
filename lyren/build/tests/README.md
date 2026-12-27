@@ -209,6 +209,13 @@ product and its key. It prints the bytes of these files, how many of them were t
 the build let go again and the time. A new comment writes the product again with the
 same bytes.
 
+Its [second table](../../../.x/bench/workspace.md#rebuilds-after-library-edits)
+tracks three consumers of the [same libraries](packages/shared/). It checks
+which calls reach an edited body, the bytes the programs write, and whether
+the key and image stay intact after a rejected edit. The [mixed](mixed/)
+workspace also exercises an S0 library between a program or suite and two
+full-dialect modules.
+
 [installs.lyr](installs.lyr) runs the program that
 [removes old installs](../../bootstrap/b0/native/README.md#old-installs) after a
 boot. It makes installs of a few files for each rule and one with the whole

@@ -1,0 +1,101 @@
+// Which bodies can a consumer leave out of its product key? Check the whole
+// executable first. Follow the same calls, including tail calls, as shake.
+// Stop before relocation. Each row gives the start and exclusive end of
+// an unused expression and a scalar result type, as little-endian words.
+let main :=
+  | (_ : u32) : u32 -> (
+    let b := alloc arena_size;
+    // A copied leaf leaves no call behind. Keep calls in this analysis
+    // so a change to such a leaf still reaches each of its consumers.
+    let _     := save b at_calls (leaf_limit + 1);
+    let count := analyze b true;
+    let end   := body_rows b token_rows token_rows;
+    let base  := word b at_runtime_end;
+    let entry := word b at_main;
+    let _     := shake_clear b 0 count;
+    let _     := shake_visit b base (shake_add b (word b (entry + 16)) base 0);
+    let stop  := unused_rows b token_rows end token_rows;
+    flush (b, token_rows, stop)
+  )
+
+// The signature pass leaves the parameter cursor on the let token. Keep
+// the name, visibility, parameters and result type. Values, types and
+// overload groups have no single function body with a fixed signature.
+// Save three words per function over its spent tokens. Even symbol_slots
+// rows fit between token_rows and live_rows in layout_wide.
+let body_rows :=
+  | (b : bytes) (p dst : u32) : u32 -> match word b p with
+    | 0 -> dst
+    | _ -> (
+      let id     := word b (p  + 12);
+      let input  := word b (id + 8);
+      let cursor := word b (p  + 4);
+      let next   := body_end b (p + 24) 0;
+      let after  := match input with
+        | _ when 4294967290 < input -> dst
+        | _ when cursor < p + 24    -> dst
+        | _ when cursor < next -> (
+          let known := match word b (p + 24) with
+            | 58 -> true
+            | _  -> word b (id + 12) < 6;
+          let arrow := result_arrow b cursor next 0 known;
+          match arrow with
+            | 0 -> dst
+            | _ -> (
+              let _ := save b dst id;
+              let _ := save b (dst + 4) (word b (arrow + 8) + 2);
+              let _ := save b (dst + 8) (expression_end b (next - 12));
+              dst + 12
+            )
+        )
+        | _                    -> dst;
+      body_rows b next after
+    )
+
+// Scalar type codes are stable across units. A product or nominal type
+// refers to the arena of one analysis, so require a written result type
+// for it. A colon inside the parameters describes an input.
+let result_arrow :=
+  | (b : bytes) (p end depth : u32) (known : bool) : u32 ->
+    match word b p with
+      | _ when p = end    -> 0
+      | 137 when known    -> p
+      | 137               -> 0
+      | 40                -> result_arrow b (p + 12) end (depth + 1) known
+      | 41                -> result_arrow b (p + 12) end (depth - 1) known
+      | 58 when depth = 0 -> result_arrow b (p + 12) end depth true
+      | _                 -> result_arrow b (p + 12) end depth known
+
+// Never use the next declaration as the end. Module headers and imports
+// between them have already left the token stream. A drawn closing paren
+// has no source byte. Quoted text can have been unescaped in place.
+let expression_end :=
+  | (b : bytes) (p : u32) : u32 -> (
+    let at := word b (p + 8);
+    match word b p with
+      | 146 -> at + word b (p + 4) + 2
+      | 41 when get (b, at) = 41 -> at + 1
+      | 41 -> at
+      | 93 -> at + 1
+      | _  -> word_end b at
+  )
+
+let word_end :=
+  | (b : bytes) (i : u32) : u32 -> match letter (get (b, i)) with
+    | 37 -> i
+    | _  -> word_end b (i + 1)
+
+let unused_rows :=
+  | (b : bytes) (p end dst : u32) : u32 -> match p with
+    | _ when p = end -> dst
+    | _ when get (b, live_rows + word b (word b p + 16)) = 0 -> (
+      let result := word b (word b p + 12);
+      let tag    := match result < 6 with
+        | true  -> result
+        | false -> 0;
+      let _ := save b dst (word b (p + 4));
+      let _ := save b (dst + 4) (word b (p + 8));
+      let _ := save b (dst + 8) tag;
+      unused_rows b (p + 12) end (dst + 12)
+    )
+    | _ -> unused_rows b (p + 12) end dst

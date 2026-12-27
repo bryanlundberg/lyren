@@ -97,21 +97,72 @@ of two [libraries](../../lyren/build/tests/packages/shared/). One calls
 the facade. Both calls to `answer` reach the private helper `increment`.
 
 The test compares each product and its key before and after `lyr test` and
-checks the byte the program writes. With the B0 `dev` profile of `641dc1208`,
-three runs on macOS arm64 and one on Linux x86-64 gave the same results.
+checks the byte the program writes. The [consumer keys](../../lyren/build/body_keys.lyr)
+gave these results with the B0 `dev` profile on macOS arm64 and Linux x86-64.
 
 | Edit | Direct | Through facade | Identity only |
 | --- | --- | --- | --- |
 | None | Reused | Reused | Reused |
-| Change `increment` | Changed | Changed | Rebuilt same |
-| Change `identity` | Reused | Rebuilt same | Changed |
-| Change the unused private function | Rebuilt same | Rebuilt same | Rebuilt same |
+| Change `increment` | Changed | Changed | Reused |
+| Change `identity` | Reused | Reused | Changed |
+| Change the unused private function | Reused | Reused | Reused |
 | Restore after a rejected edit | Reused | Reused | Reused |
+| Add public `extra` to the facade | Reused | Rebuilt same | Rebuilt same |
+| Change its result from 42 to 123 | Reused | Reused | Reused |
+| Change its result from 123 to true | Reused | Rebuilt same | Rebuilt same |
 
 `Rebuilt same` means the key changed and the image stayed byte for byte
-the same. Reuse also passes in those cells. An unknown name in the unused
-function must still give E19 and leave the previous image and key intact.
-The final three images must match a clean build of the edited sources.
+the same. At `641dc1208` the first three body edits caused five such rebuilds.
+Those cells now require reuse. Adding a public name or changing its inferred
+type still invalidates both consumers of the facade. An unknown name in an
+unused body must give E19 and leave the image and key intact. After restoring
+the source all three images must match a clean build. The test also damages
+a product and truncates a key to check that the driver repairs both.
+
+### An isolated library edit
+
+The [earlier replay on #19][replay] included a change to `std/text/scan.lyr`.
+To isolate the body changes, start with a clean archive of `641dc1208`.
+In `lyren/std/text/scan.lyr` replace just the bodies of `past_name`,
+`past_snake` and `past_layout` with those from the parent of `c57746132`.
+Keep the current declarations, including `{pub}`, and the comment above
+`past_name`. Build and test all targets as below, save a copy of `.work/dev`,
+restore the file from the archive and run the same commands again. Give
+each driver its own empty cache at the start.
+
+| Driver | Changed images | Rebuilt same | Reused |
+| --- | ---: | ---: | ---: |
+| Whole sources | 16 | 29 | 101 |
+| Consumer keys | 16 | 0 | 130 |
+
+All 146 images agreed between drivers both before and after the edit.
+All 54 suites passed each time. The 29 additional hits avoided rewriting
+2,124,871 bytes of B0 images. With `lyr build //editor:server --profile release`
+the optimized Linux executable also changed from a rebuild to a hit. Both
+drivers built from `8bd004a5d`, one with the change, produced the same
+112,801 bytes.
+
+For B0, three paired runs gave the same rebuild counts. The table shows
+median wall seconds (minimum–maximum) for `lyr build --jobs 4` followed by
+`lyr test` with all 54 suite labels and `--jobs 4`. Both drivers were built
+from `8bd004a5d` on macOS arm64. Alternate which driver runs first. Start
+each sequence with the old bodies and an empty cache. For the local edit
+append a line with `// Local edit.` to `lyren/lsp/server.lyr`, then restore
+the file and rebuild `//editor:server` outside the timing before restoring
+the three scan bodies.
+
+| Build and test | Whole sources | Consumer keys |
+| --- | ---: | ---: |
+| Cold | 9.48 (5.81–11.09) | 6.62 (6.38–33.65) |
+| Unchanged | 6.67 (2.76–9.14) | 3.13 (2.76–7.27) |
+| Local edit | 3.69 (2.78–10.05) | 3.18 (2.78–6.23) |
+| Scan edit | 5.21 (4.11–18.08) | 6.42 (4.56–16.34) |
+| Repeat after scan edit | 3.52 (2.49–13.14) | 4.89 (4.78–5.15) |
+
+Host load varied substantially. The last pair overlapped a VM test.
+These runs show no reliable speedup. Both medians after the scan edit
+increased. A hit after a library edit checks both linked units and leaves
+the original stamp intact. The next build repeats that check.
 
 ### History replay for [#3326](https://github.com/ubugeeei-prod/lyren/issues/3326)
 
@@ -127,8 +178,13 @@ of 1,030,460 bytes with identical contents.
 | `//coda/graph:evaluate` | `66d01f09a` | 231,784 |
 
 All 146 final images and keys matched a clean build. All 54 suites passed
-in both runs. The [earlier replay on #19][replay] covered different commits
-and targets, so the two counts cannot establish a change in cache efficiency.
+in both runs. A second replay with the driver from `499744f95` and another
+with consumer keys based on `8bd004a5d` gave the same counts for every
+commit. The five commits above also changed declarations or dependencies.
+All 54 suites ran at each revision in this comparison and their output
+agreed. The 21 same-image rebuilds on [#19][replay] covered different
+commits and targets. Those commits use older source and configuration
+syntax, so this sample cannot establish a reduction from 21 to five.
 
 [replay]: https://github.com/ubugeeei-prod/lyren/issues/19#issuecomment-8048457024
 
@@ -143,9 +199,11 @@ git rev-list --reverse --first-parent 139c4b84b..641dc1208
 
 1. Copy the prior `.work/dev` outside the worktree. Switch to the next
    revision with the original cache in place.
-2. Run `lyr plan`, then `lyr build --jobs 4`. Build each suite from the
-   plan with `lyr build //PACKAGE:SUITE`, up to four in parallel. This
-   measures compilation. Run the suites at the endpoints.
+2. Run `lyr build --jobs 4`. The original measurement ran `lyr plan` and
+   built each suite with `lyr build //PACKAGE:SUITE`, up to four in parallel,
+   then ran the suites at the endpoints. For the two-driver comparison,
+   run `lyr test` with the 54 suite labels and `--jobs 4` at every revision.
+   Keep a separate worktree and cache for each driver.
 3. Count existing products whose keys changed. Compare each rebuilt B0
    image with its previous bytes using `cmp`. Count new products separately.
    Compare the final `.work/dev` with a clean build of the last revision.

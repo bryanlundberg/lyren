@@ -1,0 +1,157 @@
+// Only a linked S0 consumer separates its own source from its libraries.
+// Keep full-dialect modules in the fixed part. On a miss their checked
+// translations can stand for the same modules in both S0 inputs.
+let product_inputs :=
+  | (keys data last : u32) (full : [(u32, u32)]) (fixed : [u32]) : [u32] ->
+    match keys with
+      | 0 -> [data, ..fixed]
+      | _ -> (
+        let n         := length data;
+        let i         := n - last;
+        let libraries := match full with
+          | []       -> slice data 0 i
+          | [_, .._] -> with_fields 0 (s0_parts data i full []);
+        [libraries, slice data i n, keys, ..module_rows data full fixed]
+      )
+
+// Ranges were collected in reverse order. The parts before, between and
+// after the modules include all framing and may be empty.
+let s0_parts :=
+  | (data end : u32) (full : [(u32, u32)]) (rest : [u32]) : [u32] ->
+    match full with
+      | []               -> [slice data 0 end, ..rest]
+      | [(i, j), ..more] -> s0_parts data i more [slice data j end, ..rest]
+
+let module_rows :=
+  | (data : u32) (full : [(u32, u32)]) (rest : [u32]) : [u32] ->
+    match full with
+      | []               -> rest
+      | [(i, j), ..more] -> module_rows data more [slice data i j, ..rest]
+
+// The library field follows the 16-byte image digest. Its length word
+// is at offset 20 in the record, including the stamp's own length word.
+// The consumer, plan and every tool identity must still agree exactly.
+let previous_sources :=
+  | (key : u32) (input : [u32]) : u32 -> match input with
+    | [] -> 0
+    | [_, ..fixed] -> match length key with
+      | _ when length key < 20 -> 0
+      | _ -> (
+        let before := key + 20;
+        let n      := length before;
+        match n with
+          | _ when length key - 20 < n           -> 0
+          | _ when has_fields key (20 + n) fixed -> before
+          | _                                    -> 0
+      )
+
+// A damaged entry must miss without reporting a diagnostic on an old
+// source. A dependent program or a library with a different interface
+// always takes the ordinary build path.
+let consumer_hit :=
+  | (path : u32) (input : [u32]) (before keys unit : u32) (rows : [u32]) : u32 ->
+    match input with
+      | [] -> 0
+      | [_, ..fixed] -> match fixed with
+        | [] -> 0
+        | [root, .._] -> (
+          let prior := previous_input before root rows;
+          match prior with
+            | 0 -> 0
+            | _ -> match end_of (run_image (tool "interfaces") prior) with
+              | stopped _ -> 0
+              | finished linked ->
+                match same_program keys (record_byte prior 0) linked unit with
+                  | false -> 0
+                  | true  -> (
+                    let (image, _) := kept_product path [before, ..fixed] 0;
+                    image
+                  )
+        )
+
+let previous_input :=
+  | (before root : u32) (rows : [u32]) : u32 -> match rows with
+    | [] -> append before root
+    | [_, .._] -> (
+      let fd := io_result (host_memfd "previous\x00");
+      let ok := insert_modules fd before 0 rows;
+      let _  := emit_data fd root;
+      let h  := read_fd fd;
+      match ok with
+        | true  -> h
+        | false -> 0
+    )
+
+// A stamp can be truncated even in the middle of a length word.
+let insert_modules :=
+  | (fd data i : u32) (rows : [u32]) : bool -> (
+    let left := length data - i;
+    match left with
+      | _ when left < 4 -> false
+      | _ -> (
+        let part := data + 4 + i;
+        let n    := length part;
+        match n with
+          | _ when left - 4 < n -> false
+          | _ -> (
+            let _ := emit_data fd part;
+            match rows with
+              | [] -> n = left - 4
+              | [row, ..rest] -> (
+                let _ := emit_data fd row;
+                insert_modules fd data (i + 4 + n) rest
+              )
+          )
+      )
+  )
+
+let same_program :=
+  | (keys mode old now : u32) : bool -> match mode with
+    | 84 -> match end_of (run_image (tool "suite") old) with
+      | stopped _  -> false
+      | finished a -> match end_of (run_image (tool "suite") now) with
+        | stopped _  -> false
+        | finished b -> equal_consumer keys (with_runtime a) (with_runtime b)
+    | _  -> (
+      let request := match record_byte old 0 with
+        | 10 -> old
+        | _  -> append (lf 0) old;
+      match end_of (run_image (tool "specialize") request) with
+        | stopped _ -> false
+        | finished answer -> match is answer "S" with
+          | false -> false
+          | true  -> equal_consumer keys old now
+    )
+
+// Compare each retained region in the original input, including string
+// literals that C0 decodes in place. The third word of each row keeps
+// the scalar result type even when the declaration infers it.
+let equal_consumer :=
+  | (keys old now : u32) : bool -> match end_of (run_image keys now) with
+    | stopped _ -> false
+    | finished spans -> match length spans with
+      | 0 -> false
+      | _ when 0 < length spans % 12 -> false
+      | _ -> match end_of (run_image keys old) with
+        | stopped _ -> false
+        | finished prior -> match length prior = length spans with
+          | false -> false
+          | true  -> equal_parts old now (buffer prior) (buffer spans) 0 0 0
+
+let equal_parts :=
+  | (old now : u32) (a b : bytes) (i x y : u32) : bool ->
+    match size a - 1 - i with
+      | 0 -> match length old - x = length now - y with
+        | false -> false
+        | true  -> equal_data (old + 4 + x) (now + 4 + y) (length old - x)
+      | _ when load_word a (i + 8) = load_word b (i + 8) -> (
+        let left  := load_word a i;
+        let right := load_word b i;
+        match left - x = right - y with
+          | false -> false
+          | true  -> match equal_data (old + 4 + x) (now + 4 + y) (left - x) with
+            | false -> false
+            | true  -> equal_parts old now a b (i + 12)
+                         (load_word a (i + 4)) (load_word b (i + 4))
+      )
+      | _                                                -> false
