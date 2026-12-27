@@ -127,7 +127,9 @@ let lane_blob : u32 -> u32 :=
 // anonymous file for one digest or reply and a pipe for the reply size.
 // The worker and parent take turns using the file. Only the existing
 // completion pipe has multiple writers, each writing a single byte.
-// Table words are file, reader, writer, phase and pending digest.
+// Table words are file, reader, writer, phase and digest. Phase 1 parks
+// for an index row, 2 parks for an image, and 3 checks a local candidate
+// for the given blob. Phase 0 has no outstanding request or check.
 let query_size := 20
 
 let channel := new (u32, u32, bytes)
@@ -265,29 +267,25 @@ let queued_read : cache_plan -> u32 -> u32 :=
       store_word t (at + 12) (event / most_lanes)
     )
 
-// A worker either finishes or parks once per phase. Read the completion
-// pipe until every remaining worker is parked. Do not wait for a local
-// hit, a failed target or an unstarted lane to send a cache request.
+// Keep the index batch together. Between batches, service each blob as
+// soon as its own local checks finish, even while other workers compile.
 let flush_reads : cache_plan -> u32 -> u32 :=
   | plan busy -> match plan with
     | individual _ -> 0
-    | grouped (origin, t, recent) -> match pending_reads t 0 0 = busy with
-      | false -> 0
+    | grouped (origin, t, recent) -> match pending_keys t 0 0 = busy with
+      | false -> send_images origin t 0 recent
       | true -> (
         let keys := batch_keys t 0 0;
-        let rows := match keys with
-          | 0 -> 0
-          | _ -> call_tools 57 origin 0 keys;
-        let _ := send_rows t 0 rows recent;
-        send_images origin t 0 recent
+        let rows := call_tools 57 origin 0 keys;
+        send_rows t 0 rows recent
       )
 
-let pending_reads : bytes -> u32 -> u32 -> u32 :=
+let pending_keys : bytes -> u32 -> u32 -> u32 :=
   | t at count -> match size t - at with
     | 0 -> count
     | _ -> match load_word t (at + 12) with
-      | 0 -> pending_reads t (at + query_size) count
-      | _ -> pending_reads t (at + query_size) (count + 1)
+      | 1 -> pending_keys t (at + query_size) (count + 1)
+      | _ -> pending_keys t (at + query_size) count
 
 let batch_keys : bytes -> u32 -> u32 -> u32 :=
   | t at keys -> match size t - at with
@@ -310,7 +308,15 @@ let send_rows : bytes -> u32 -> u32 -> bytes -> u32 :=
             | _ when same blob (load_word recent 0) ->
               append blob (load_word recent 4)
             | _ -> blob;
-          reply_to t at (supplied data)
+          let _ := reply_to t at (supplied data);
+          // Only a bare digest can lead to a second request. The parent
+          // records it before consuming another event from the pipe.
+          match length data with
+            | 64 -> (
+              let _ := store_word t (at + 16) blob;
+              store_word t (at + 12) 3
+            )
+            | _ -> 0
         )
         | _ -> 0;
       send_rows t (at + query_size) rows recent
@@ -351,12 +357,15 @@ let send_images : u32 -> bytes -> u32 -> bytes -> u32 :=
         | 2 -> (
           let blob := load_word t (at + 16);
           match blob with
+            // dispatch_safe: no other lane can join after the last
+            // matching check asks for the image or exits its lane.
+            | _ when blob_in_phase t 0 blob 3 -> 0
             | _ when same blob (load_word recent 0) ->
               send_group t at blob (load_word recent 4)
             // The parent's record file is append-only. Stop collecting
             // images there past 64 MiB. Workers can still read directly.
             | _ when 67108864 < extent (data_fd 0) -> reply_to t at fetch_alone
-            | _ when wants_blob t (at + query_size) blob -> (
+            | _ when blob_in_phase t (at + query_size) blob 2 -> (
               let image := fetch_image origin blob;
               let _ := remember_image recent blob image;
               send_group t at blob image
@@ -375,12 +384,12 @@ let remember_image : bytes -> u32 -> u32 -> u32 :=
       store_word recent 4 image
     )
 
-let wants_blob : bytes -> u32 -> u32 -> bool :=
-  | t at blob -> match size t - at with
+let blob_in_phase : bytes -> u32 -> u32 -> u32 -> bool :=
+  | t at blob phase -> match size t - at with
     | 0 -> false
-    | _ -> match load_word t (at + 12) with
-      | 2 when same blob (load_word t (at + 16)) -> true
-      | _ -> wants_blob t (at + query_size) blob
+    | _ -> match load_word t (at + 12) - phase with
+      | 0 when same blob (load_word t (at + 16)) -> true
+      | _ -> blob_in_phase t (at + query_size) blob phase
 
 let send_group : bytes -> u32 -> u32 -> u32 -> u32 :=
   | t at blob image -> match size t - at with

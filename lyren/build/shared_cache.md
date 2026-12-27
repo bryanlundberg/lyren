@@ -99,8 +99,8 @@ For two to sixteen active lanes an unlabeled build can group unresolved
 actions. The [scheduler](../cli/lanes.lyr) counts a worker as ready when
 it finishes or sends a digest. Local hits send none. Workers wait for
 responses outside product locks. A free lane can take another job. The parent
-serves waiting workers when all remaining active workers have asked.
-A slow worker can delay the group. The extra files and maximum request
+requests index rows when all remaining active workers have asked for keys.
+A slow worker can delay this step. The extra files and maximum request
 size limit grouping to sixteen lanes. Other lane counts and single-target
 commands use ordinary read-only lookups.
 
@@ -120,8 +120,17 @@ commands use ordinary read-only lookups.
   The parent's record file only grows. Past 64 MiB new downloads go
   to the workers. A new build starts with no shared images.
 
-The [loopback fixture](tests/README.md#replay-batch-reads-on-macos) includes
-a Lyren reader for the new route and deliberately reverses the rows.
+For each bare digest returned to a worker the parent tracks one possible
+request for that blob. The worker either asks for it or exits, for instance
+after a local hit. The parent checks this group after each event. Once
+all its decisions are in, other digests and index misses cannot hold up
+the group. The parent still fetches shared images synchronously. A slow
+transfer can delay its next event. Later index batches do not join a
+download already in progress.
+
+The [loopback fixture](tests/README.md#replay-batch-reads-on-macos) reverses
+the rows and holds one local check until two unrelated consumers have
+installed their common image. It checks a single GET for that image.
 
 ## Action key and directory format
 
@@ -206,11 +215,18 @@ Keeping either the first or last conflicting row would break the exchange
 law. In the first model, `shared_body` derives two clean outcomes from
 separate claims for their actions and one check of a common payload.
 It requires byte binding for each claim. The implementation must deliver
-the exact bytes it checked. The proofs do not cover the scheduler, IPC,
-the HTTP parser or progress if a worker stops responding.
+the exact bytes it checked.
+
+`dispatch_safe` projects one batch onto one digest. A worker deciding on
+this digest has an arbitrary eventual answer. The scheduler cannot see it.
+If it dispatches, the ordered list of recipients already equals the one
+obtained after resolving every check. `dispatch_ready` proves that resolving
+the matching checks suffices to dispatch. The empty list needs no download.
+This assumes a fixed batch and a faithful projection of events, including
+exits. It says nothing about how soon each worker will decide.
 
 This model does not verify the [body analysis](../compiler/body_key.lyr),
-driver, hash provider, producer authentication, atomic storage or progress.
+driver, IPC, HTTP parser, hash provider, producer authentication or atomic storage.
 The prototype assumes stable planning, tool identities and trust in the store
 and its writers. See [how the writer pins inputs](#one-source-capture-per-action).
 To support revocation, recheck the generation under the installation lock
@@ -424,3 +440,35 @@ medians in ms were 259 → 274 on edited hits, 213 → 241 on misses and
 247 → 259 on cold hits. This includes starting a process per delay.
 It models client-side waiting only. Cross-host HTTPS, bandwidth limits
 and a persistent batch server remain unmeasured.
+
+## Waiting for one digest
+
+Compare `830cc65ae` with the per-digest scheduler on macOS using
+`--batch-shared-cache` for both. Seed the same loopback store separately
+with each driver since its identity enters the key. Alternate the order
+within pairs and compare all images to clean builds. GET counts were
+identical within each pair. Times cover the consumer command only.
+
+| Case | Pairs | GETs | Median ms | p95 ms | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two consumers and an unrelated local check | 21 | 2 | 104 → 95 | 175 → 110 | 18 |
+| Same with two added delays | 15 | 2 | 356 → 232 | 1,356 → 369 | 15 |
+| Twelve edited callers, hits | 21 | 4 | 172 → 177 | 300 → 306 | 6 |
+| Twelve edited callers, misses | 21 | 3 | 164 → 168 | 270 → 223 | 12 |
+| Cold, repeated image | 21 | 4 | 149 → 151 | 183 → 191 | 8 |
+| Warm, unchanged | 21 | 0 | 70 → 68 | 92 → 88 | 9 |
+| Cold, 95 targets | 7 | 119 | 1,860 → 2,002 | 1,981 → 2,689 | 3 |
+
+For the first two rows use the
+[three-job replay](tests/README.md#replay-batch-reads-on-macos)
+with only `other.b0` copied into each fresh client, without its key. Use
+unmodified tools first. For the timing control use the replay's private
+helper wrapper for both drivers. Replace the wait loop with one
+`/bin/sleep 0.1` before hashing that local image and add the same delay
+before operation 58. Each ran once per build. The two waits can overlap.
+One index GET and one shared download returned 1,723 bytes in total.
+
+The remaining rows use four jobs and the inputs above. The single image
+case has no unrelated digest to release. The full workspace returned
+16,120,800 bytes in both modes and the median regressed. With fewer than
+20 pairs the nearest-rank p95 is the maximum. Keep grouping opt-in.

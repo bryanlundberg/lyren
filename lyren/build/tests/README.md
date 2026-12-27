@@ -763,6 +763,14 @@ SH
   test -s slow/ready
   lyr=$work/lyr
 
+  # A matching local file ends a check without a second message. The
+  # remaining requester must still get its copy when that worker exits.
+  cp -R orig local
+  mkdir -p local/.work/dev/app
+  cp clean/.work/dev/app/through.b0 local/.work/dev/app/
+  check_batch local Restored,Restored,Restored 3
+  test "$(grep -c "/cas/$blob " seen)" = 1
+
   cp "$second" original
   cp "$first" "$second"
   check_batch duplicate Built,Built,Restored 2
