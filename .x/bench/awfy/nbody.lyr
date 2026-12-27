@@ -1,0 +1,170 @@
+// NBody of Are We Fast Yet: the sun and four planets for 250,000 steps.
+let env.std.math
+
+let env.std.vector
+
+let body := (
+  x    : f64,
+  y    : f64,
+  z    : f64,
+  vx   : f64,
+  vy   : f64,
+  vz   : f64,
+  mass : f64,
+)
+
+let days_per_year : f64 := 365.24
+
+// 4 * PI * PI
+let solar_mass : f64 := 4 * 3.141592653589793 * 3.141592653589793
+
+let main :=
+  | () -> (
+    let r      := arena 10000;
+    let bodies := mut (vector.empty_in r ());
+    vector.push (planet 0 0 0 0 0 0 1) bodies;
+    vector.push (
+      planet 4.8414314424647209 (
+        -1.16032004402742839
+      ) (
+        -0.103622044471123109
+      ) 0.00166007664274403694 0.00769901118419740425 (
+        -0.0000690460016972063023
+      ) 0.000954791938424326609
+    ) bodies;
+    vector.push (
+      planet 8.34336671824457987 4.12479856412430479 (
+        -0.403523417114321381
+      ) (
+        -0.00276742510726862411
+      ) 0.00499852801234917238 0.0000230417297573763929 0.000285885980666130812
+    ) bodies;
+    vector.push (
+      planet 12.894369562139131 (
+        -15.1111514016986312
+      ) (
+        -0.223307578892655734
+      ) 0.00296460137564761618 0.0023784717395948095 (
+        -0.0000296589568540237556
+      ) 0.0000436624404335156298
+    ) bodies;
+    vector.push (
+      planet 15.3796971148509165 (
+        -25.9193146099879641
+      ) 0.179258772950371181 0.00268067772490389322 0.00162824170038242295 (
+        -0.000095159225451971587
+      ) 0.0000515138902046611451
+    ) bodies;
+    settle (momentum 0 0 0 0 bodies) bodies;
+    advance 250000 0.01 bodies;
+    log "NBody ${verdict (energy 0 0 bodies)}"
+  )
+
+let planet : f64 -> f64 -> f64 -> f64 -> f64 -> f64 -> f64 -> body :=
+  | x y z vx vy vz mass ->
+    body (
+      x    := x,
+      y    := y,
+      z    := z,
+      vx   := vx * days_per_year,
+      vy   := vy * days_per_year,
+      vz   := vz * days_per_year,
+      mass := mass * solar_mass,
+    )
+
+// Give the sun the speed that keeps the whole system in its place.
+let settle : (f64, f64, f64) -> mut (vector body) -> () / state :=
+  | (px, py, pz) bodies when 0 < vector.len bodies -> offset px py pz bodies[0]
+  | _ _ -> ()
+
+let offset : f64 -> f64 -> f64 -> mut body -> () / state :=
+  | px py pz b -> (
+    b.vx := 0 - px / solar_mass;
+    b.vy := 0 - py / solar_mass;
+    b.vz := 0 - pz / solar_mass;
+  )
+
+let momentum :
+  u32 -> f64 -> f64 -> f64 -> ref (vector body) -> (f64, f64, f64) / diverge :=
+  | i px py pz bodies when i < vector.len bodies -> (
+    let mass := bodies[i].mass;
+    let x    := px + bodies[i].vx * mass;
+    let y    := py + bodies[i].vy * mass;
+    let z    := pz + bodies[i].vz * mass;
+    momentum (i + 1) x y z bodies
+  )
+  | _ px py pz _ -> (px, py, pz)
+
+let advance : u32 -> f64 -> mut (vector body) -> () / state, diverge :=
+  | 0 _ _ -> ()
+  | n dt bodies -> (
+    pull 0 1 dt bodies;
+    drift 0 dt bodies;
+    advance (n - 1) dt bodies
+  )
+
+// The body at i and each one from j on change the speed of one another, and then those
+// behind i do.
+let pull : u32 -> u32 -> f64 -> mut (vector body) -> () / state, diverge :=
+  | i j dt bodies when i < j ∧ j < vector.len bodies -> (
+    let dx       := bodies[i].x - bodies[j].x;
+    let dy       := bodies[i].y - bodies[j].y;
+    let dz       := bodies[i].z - bodies[j].z;
+    let squared  := dx * dx + dy * dy + dz * dz;
+    let distance := math.sqrt squared;
+    let mag      := dt / (squared * distance);
+    let mi       := bodies[i].mass;
+    let mj       := bodies[j].mass;
+    push (0 - mj) mag dx dy dz bodies[i];
+    push mi mag dx dy dz bodies[j];
+    pull i (j + 1) dt bodies
+  )
+  | i _ dt bodies when i < vector.len bodies -> pull (i + 1) (i + 2) dt bodies
+  | _ _ _ _ -> ()
+
+let push : f64 -> f64 -> f64 -> f64 -> f64 -> mut body -> () / state :=
+  | mass mag dx dy dz b -> (
+    b.vx := b.vx + dx * mass * mag;
+    b.vy := b.vy + dy * mass * mag;
+    b.vz := b.vz + dz * mass * mag;
+  )
+
+let drift : u32 -> f64 -> mut (vector body) -> () / state, diverge :=
+  | i dt bodies when i < vector.len bodies -> (
+    move dt bodies[i];
+    drift (i + 1) dt bodies
+  )
+  | _ _ _ -> ()
+
+let move : f64 -> mut body -> () / state :=
+  | dt b -> (
+    b.x := b.x + dt * b.vx;
+    b.y := b.y + dt * b.vy;
+    b.z := b.z + dt * b.vz;
+  )
+
+let verdict : f64 -> string :=
+  | e -> match ieee.equal e (-0.1690859889909308) with
+    | true  -> "1"
+    | false -> "0"
+
+let energy : u32 -> f64 -> ref (vector body) -> f64 / diverge :=
+  | i e bodies when i < vector.len bodies -> (
+    let vx     := bodies[i].vx;
+    let vy     := bodies[i].vy;
+    let vz     := bodies[i].vz;
+    let moving := 0.5 * bodies[i].mass * (vx * vx + vy * vy + vz * vz);
+    energy (i + 1) (bound i (i + 1) (e + moving) bodies) bodies
+  )
+  | _ e _ -> e
+
+// Without what binds the body at i to each one from j on.
+let bound : u32 -> u32 -> f64 -> ref (vector body) -> f64 / diverge :=
+  | i j e bodies when i < vector.len bodies ∧ j < vector.len bodies -> (
+    let dx       := bodies[i].x - bodies[j].x;
+    let dy       := bodies[i].y - bodies[j].y;
+    let dz       := bodies[i].z - bodies[j].z;
+    let distance := math.sqrt (dx * dx + dy * dy + dz * dz);
+    bound i (j + 1) (e - bodies[i].mass * bodies[j].mass / distance) bodies
+  )
+  | _ _ e _ -> e

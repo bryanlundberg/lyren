@@ -1,0 +1,102 @@
+// What the larger programs of Are We Fast Yet share, after its own small library of
+// collections. An object is a row in a vector of its kind and has the place there as
+// its name, so two objects may name each other.
+//
+// A list is the Vector of that library: a block of words with a first and a last item.
+// All lists of a program lie in one vector of words, since no item of a vector may hold
+// another one. A list that is full takes a block of twice the size and leaves its old
+// one.
+let env.std.vector
+
+// The name of no object.
+let {pub} nobody : u32 := 0xffffffff
+
+let {pub} list := (
+  start : u32,
+  room  : u32,
+  first : u32,
+  last  : u32,
+)
+
+let {pub} empty : () -> list :=
+  | () -> list (start := 0, room := 0, first := 0, last := 0)
+
+let {pub} with_room : u32 -> mut (vector u32) -> list / alloc, state, diverge :=
+  | n words -> (
+    let start := vector.len words;
+    zeros n words;
+    list (start := start, room := n, first := 0, last := 0)
+  )
+
+let {pub} zeros : u32 -> mut (vector u32) -> () / alloc, state, diverge :=
+  | 0 _     -> ()
+  | n words -> (
+    vector.push 0 words;
+    zeros (n - 1) words
+  )
+
+let {pub} size : list -> u32 :=
+  | l -> l.last - l.first
+
+// The item at i, counted from the start of the block.
+let {pub} item : u32 -> list -> ref (vector u32) -> u32 :=
+  | i l words -> word (l.start + i) words
+
+let {pub} word : u32 -> ref (vector u32) -> u32 :=
+  | i words when i < vector.len words -> words[i]
+  | _ _ -> 0
+
+let {pub} append : u32 -> list -> mut (vector u32) -> list / alloc, state, diverge :=
+  | x l words when l.last < l.room -> (
+    set (l.start + l.last) x words;
+    list (start := l.start, room := l.room, first := l.first, last := l.last + 1)
+  )
+  | x l words when l.room = 0 -> append x (with_room 10 words) words
+  | x l words -> (
+    let wide := with_room (l.room * 2) words;
+    copy l.last l.start wide.start words;
+    append x (
+      list (start := wide.start, room := wide.room, first := l.first, last := l.last)
+    ) words
+  )
+
+let {pub} set : u32 -> u32 -> mut (vector u32) -> () / state :=
+  | i x words when i < vector.len words -> (
+    words[i] := x;
+  )
+  | _ _ _ -> ()
+
+let copy : u32 -> u32 -> u32 -> mut (vector u32) -> () / state, diverge :=
+  | 0 _ _ _ -> ()
+  | n from to words -> (
+    set to (word from words) words;
+    copy (n - 1) (from + 1) (to + 1) words
+  )
+
+// Without its first item, which the caller has read.
+let {pub} rest : list -> list :=
+  | l -> list (start := l.start, room := l.room, first := l.first + 1, last := l.last)
+
+// A list as a set: it takes x only if no item is x.
+let {pub} add : u32 -> list -> mut (vector u32) -> list / alloc, state, diverge :=
+  | x l words -> match has x l.first l words with
+    | true  -> l
+    | false -> append x l words
+
+// Whether an item from i on is x.
+let {pub} has : u32 -> u32 -> list -> ref (vector u32) -> bool / diverge :=
+  | x i l words when i < l.last -> (
+    match decide_bool (item i l words = x) with
+      | true  -> true
+      | false -> has x (i + 1) l words
+  )
+  | _ _ _ _ -> false
+
+// What a field of the object at i holds, or other without such an object.
+let {pub} field : (ref a -> b / e) -> b -> u32 -> ref (vector a) -> b / e :=
+  | part _ i xs when i < vector.len xs -> part xs[i]
+  | _ other _ _ -> other
+
+let {pub} change : (mut a -> () / e) -> u32 -> mut (vector a) -> () / state, e :=
+  | act i xs when i < vector.len xs -> act xs[i]
+  | _ _ _ -> ()

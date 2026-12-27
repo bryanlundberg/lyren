@@ -1,0 +1,68 @@
+// Storage of Are We Fast Yet: a tree of arrays, seven deep with four branches each and
+// up to ten places in a leaf, 1,000 times.
+let env.std.vector
+
+let tree := (
+  | leaf  (vector u32)
+  | inner (box tree, box tree, box tree, box tree)
+)
+
+let tally := (
+  seed     : u32,
+  count    : u32,
+  leaf_sum : u32,
+)
+
+let main :=
+  | () -> log "Storage ${rounds 1000 0}"
+
+// How many rounds gave the right answer.
+let rounds : u32 -> u32 -> u32 / alloc, fail oom, state, diverge :=
+  | 0 good -> good
+  | n good -> (
+    match benchmark () with
+      | (22420, 5461) -> rounds (n - 1) (good + 1)
+      | _             -> rounds (n - 1) good
+  )
+
+let benchmark : () -> (u32, u32) / alloc, fail oom, state, diverge :=
+  | () -> (
+    let r    := arena 1000000;
+    let t    := mut (tally (seed := 74755, count := 0, leaf_sum := 0));
+    let tree := with (alloc r) (build r 7 t);
+    (t.leaf_sum + unused tree, t.count)
+  )
+
+let build : provider -> u32 -> mut tally -> tree / alloc, fail oom, state, diverge :=
+  | r 1 t     -> (
+    t.count := t.count + 1;
+    let places := mut (vector.empty_in r ());
+    fill (rem (random t) 10 + 1) places;
+    t.leaf_sum := t.leaf_sum + vector.len places;
+    leaf places
+  )
+  | r depth t -> (
+    t.count := t.count + 1;
+    let a := box (build r (depth - 1) t);
+    let b := box (build r (depth - 1) t);
+    let c := box (build r (depth - 1) t);
+    let d := box (build r (depth - 1) t);
+    inner (a, b, c, d)
+  )
+
+let fill : u32 -> mut (vector u32) -> () / alloc, state, diverge :=
+  | 0 _  -> ()
+  | n xs -> (
+    vector.push 0 xs;
+    fill (n - 1) xs
+  )
+
+let random : mut tally -> u32 / state :=
+  | t -> (
+    t.seed := t.seed * 1309 + 13849 & 65535;
+    t.seed
+  )
+
+// The tree has to last until here.
+let unused : ref tree -> u32 :=
+  | _ -> 0

@@ -1,0 +1,232 @@
+// The red-black tree of CD, after Cormen, Leiserson and Rivest as the original is. The
+// caller gives the order of the keys, and one tree has one. The original can also take
+// a key out. No aircraft of the benchmark ever leaves, so that part is not here.
+let env.som.(nobody, field, change)
+
+let env.std.cmp.(equal, greater, less, ordering)
+
+let env.std.vector
+
+let {pub} tree :=
+  | k v -> (nodes : vector (node k v), root : u32,)
+
+let {pub} node :=
+  | k v -> (key : k, value : v, left : u32, right : u32, parent : u32, is_red : bool,)
+
+let {pub} empty_in : provider -> tree k v :=
+  | p -> tree (nodes := vector.empty_in p (), root := nobody)
+
+let {pub} clear : mut (tree k v) -> () / state, diverge :=
+  | t -> (
+    vector.truncate 0 t.nodes;
+    t.root := nobody;
+  )
+
+let {pub} set_value : u32 -> v -> mut (tree k v) -> () / state :=
+  | n value t when n < vector.len t.nodes -> (
+    let _ := mem.replace t.nodes[n].value value;
+  )
+  | _ _ _ -> ()
+
+let {pub} minimum : u32 -> ref (tree k v) -> u32 / diverge :=
+  | n t -> match left n t with
+    | 0xffffffff -> n
+    | next       -> minimum next t
+
+let left : u32 -> ref (tree k v) -> u32 :=
+  | n t when n < vector.len t.nodes -> t.nodes[n].left
+  | _ _ -> nobody
+
+// The node behind n in the order of the keys, or nobody.
+let {pub} successor : u32 -> ref (tree k v) -> u32 / diverge :=
+  | n t -> match right n t with
+    | 0xffffffff -> above n (parent n t) t
+    | next       -> minimum next t
+
+let right : u32 -> ref (tree k v) -> u32 :=
+  | n t when n < vector.len t.nodes -> t.nodes[n].right
+  | _ _ -> nobody
+
+let above : u32 -> u32 -> ref (tree k v) -> u32 / diverge :=
+  | _ 0xffffffff _ -> nobody
+  | n up t -> match decide_bool (right up t = n) with
+    | true  -> above up (parent up t) t
+    | false -> up
+
+let parent : u32 -> ref (tree k v) -> u32 :=
+  | n t when n < vector.len t.nodes -> t.nodes[n].parent
+  | _ _ -> nobody
+
+// The node of a key, or nobody.
+let {pub} find :
+  (ref k -> ref k -> ordering) -> ref k -> ref (tree k v) -> u32 / diverge :=
+  | order key t -> sought order key t.root t
+
+let sought :
+  (ref k -> ref k -> ordering) -> ref k -> u32 -> ref (tree k v) -> u32 / diverge :=
+  | order key n t when n < vector.len t.nodes -> (
+    match order key t.nodes[n].key with
+      | equal   -> n
+      | less    -> sought order key t.nodes[n].left  t
+      | greater -> sought order key t.nodes[n].right t
+  )
+  | _ _ _ _ -> nobody
+
+// Put a value under a key and give back the one that stood there.
+let {pub} put :
+  (ref k -> ref k -> ordering) -> k -> v -> mut (tree k v) ->
+    option v / alloc, state, diverge :=
+  | order key value t -> match place order key nobody t.root less t with
+    | (n, _, true) -> exchange value n t.nodes
+    | (up, side, false) -> (
+      let n := vector.len t.nodes;
+      vector.push (
+        node (
+          key    := key,
+          value  := value,
+          left   := nobody,
+          right  := nobody,
+          parent := up,
+          is_red := true,
+        )
+      ) t.nodes;
+      match (up, side) with
+        | (0xffffffff, _) -> (
+          t.root := n;
+        )
+        | (_, less) -> set_left  up n t
+        | _         -> set_right up n t;
+      settle n t;
+      paint t.root false t;
+      none
+    )
+
+// The node of the key and true, or the one that it belongs below, on which side, and
+// false.
+let place :
+  (ref k -> ref k -> ordering) -> ref k -> u32 -> u32 -> ordering -> ref (tree k v) ->
+    (u32, ordering, bool) / diverge :=
+  | order key up n side t when n < vector.len t.nodes -> (
+    match order key t.nodes[n].key with
+      | equal   -> (n, equal, true)
+      | less    -> place order key n t.nodes[n].left  less    t
+      | greater -> place order key n t.nodes[n].right greater t
+  )
+  | _ _ up _ side _ -> (up, side, false)
+
+let exchange : v -> u32 -> mut (vector (node k v)) -> option v / state :=
+  | value n nodes when n < vector.len nodes -> some (mem.replace nodes[n].value value)
+  | _ _ _ -> none
+
+let set_left : u32 -> u32 -> mut (tree k v) -> () / state :=
+  | n to t -> change (
+    | (x : mut (node k v)) -> (
+      x.left := to;
+    )
+  ) n t.nodes
+
+let set_right : u32 -> u32 -> mut (tree k v) -> () / state :=
+  | n to t -> change (
+    | (x : mut (node k v)) -> (
+      x.right := to;
+    )
+  ) n t.nodes
+
+// Bring the colors in order again above a new red node.
+let settle : u32 -> mut (tree k v) -> () / state, diverge :=
+  | n t -> (
+    let up := parent n t;
+    match is_red up t with
+      | false -> ()
+      | true  -> (
+        let top     := parent up t;
+        let is_left := decide_bool (left top t = up);
+        let uncle   := match is_left with
+          | true  -> right top t
+          | false -> left top t;
+        match is_red uncle t with
+          | true  -> (
+            paint up    false t;
+            paint uncle false t;
+            paint top   true  t;
+            settle top t
+          )
+          | false -> (
+            let low := straighten n up is_left t;
+            let up  := parent low t;
+            let top := parent up  t;
+            paint up  false t;
+            paint top true  t;
+            match is_left with
+              | true  -> rotate_right top t
+              | false -> rotate_left  top t;
+            settle low t
+          )
+      )
+  )
+
+let is_red : u32 -> ref (tree k v) -> bool :=
+  | n t when n < vector.len t.nodes -> t.nodes[n].is_red
+  | _ _ -> false
+
+let paint : u32 -> bool -> mut (tree k v) -> () / state :=
+  | n red t -> change (
+    | (x : mut (node k v)) -> (
+      x.is_red := red;
+    )
+  ) n t.nodes
+
+// Let a node that lies on the inner side trade places with its parent.
+let straighten : u32 -> u32 -> bool -> mut (tree k v) -> u32 / state :=
+  | n up true t when right up t = n -> (
+    rotate_left up t;
+    up
+  )
+  | n up false t when left up t = n -> (
+    rotate_right up t;
+    up
+  )
+  | n _ _ _ -> n
+
+let rotate_left : u32 -> mut (tree k v) -> () / state :=
+  | x t -> (
+    let y     := right x t;
+    let inner := left y t;
+    set_right  x     inner t;
+    set_parent inner x     t;
+    hang y x t;
+    set_left   y x t;
+    set_parent x y t
+  )
+
+let set_parent : u32 -> u32 -> mut (tree k v) -> () / state :=
+  | n to t -> change (
+    | (x : mut (node k v)) -> (
+      x.parent := to;
+    )
+  ) n t.nodes
+
+// Let the parent of a node have another one in its place.
+let hang : u32 -> u32 -> mut (tree k v) -> () / state :=
+  | n old t -> (
+    let up := parent old t;
+    set_parent n up t;
+    match up with
+      | 0xffffffff -> (
+        t.root := n;
+      )
+      | _ -> match decide_bool (left up t = old) with
+        | true  -> set_left  up n t
+        | false -> set_right up n t
+  )
+
+let rotate_right : u32 -> mut (tree k v) -> () / state :=
+  | y t -> (
+    let x     := left y t;
+    let inner := right x t;
+    set_left   y     inner t;
+    set_parent inner y     t;
+    hang x y t;
+    set_right  x y t;
+    set_parent y x t
+  )

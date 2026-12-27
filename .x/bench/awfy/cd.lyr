@@ -1,0 +1,293 @@
+// CD of Are We Fast Yet: find where 250 aircraft come too close in 200 frames of a
+// radar.
+let env.geometry.(intersection, motion, point, within)
+let env.red_black
+let env.red_black.(tree)
+let env.som
+let env.som.(list, nobody, field)
+
+let env.std.cmp.(equal, greater, less, ordering)
+
+let env.std.math
+
+let env.std.math.angle
+
+let env.std.vector
+
+// A square of the map, named by its corner.
+let voxel := (
+  x : f64,
+  y : f64,
+)
+
+let aircraft := (
+  sign     : u32,
+  position : point,
+)
+
+let collision := (
+  a        : u32,
+  b        : u32,
+  position : point,
+)
+
+let span := (
+  still   : bool,
+  touches : bool,
+  low     : f64,
+  high    : f64,
+)
+
+// The state has the last place of each aircraft. The rest belongs to one frame. The
+// original makes that anew each time, and here a frame starts by emptying it.
+let radar := (
+  state   : tree u32 point,
+  frame   : vector aircraft,
+  motions : vector motion,
+  seen    : tree u32   bool,
+  touched : tree voxel bool,
+  map     : tree voxel list,
+  words   : vector u32,
+  found   : vector collision,
+)
+
+let voxel_size : f64 := 2
+
+let main :=
+  | () -> (
+    let r     := arena 100000000;
+    let radar := mut (
+      radar (
+        state   := red_black.empty_in r,
+        frame   := vector.empty_in r (),
+        motions := vector.empty_in r (),
+        seen    := red_black.empty_in r,
+        touched := red_black.empty_in r,
+        map     := red_black.empty_in r,
+        words   := vector.empty_in r (),
+        found   := vector.empty_in r (),
+      )
+    );
+    log "CD ${frames 0 200 250 0 radar}"
+  )
+
+let frames : u32 -> u32 -> u32 -> u32 -> mut radar -> u32 / alloc, state, diverge :=
+  | i n count sum radar when i < n -> (
+    let found := new_frame count (float i / 10) radar;
+    frames (i + 1) n count (sum + found) radar
+  )
+  | _ _ _ sum _ -> sum
+
+// How many collisions the frame at a time shows.
+let new_frame : u32 -> f64 -> mut radar -> u32 / alloc, state, diverge :=
+  | count time radar -> (
+    vector.truncate 0 radar.frame;
+    vector.truncate 0 radar.motions;
+    vector.truncate 0 radar.words;
+    vector.truncate 0 radar.found;
+    red_black.clear radar.seen;
+    red_black.clear radar.map;
+    simulate 0 count time radar.frame;
+    move_all 0 radar.frame radar.motions radar.seen radar.state;
+    let missing := missing_from (first_of radar.state) 0 radar.seen radar.state;
+    draw_all 0 radar.motions radar.touched radar.map radar.words;
+    check_all (first_of radar.map) radar.motions radar.map radar.words radar.found;
+    vector.len radar.found + missing
+  )
+
+let simulate :
+  u32 -> u32 -> f64 -> mut (vector aircraft) -> () / alloc, state, diverge :=
+  | i n time frame when i < n -> (
+    let first  := angle.cos time * 2 + float i * 3;
+    let second := angle.sin time * 2 + float i * 3;
+    vector.push (
+      aircraft (sign := i, position := point (x := time, y := first, z := 10))
+    ) frame;
+    vector.push (
+      aircraft (sign := i + 1, position := point (x := time, y := second, z := 10))
+    ) frame;
+    simulate (i + 2) n time frame
+  )
+  | _ _ _ _ -> ()
+
+let float : u32 -> f64 :=
+  | n -> bits.f64 (u64 n + 0x4330000000000000) - 0x1p52
+
+// An aircraft that is new has not moved.
+let move_all :
+  u32 -> ref (vector aircraft) -> mut (vector motion) -> mut (tree u32 bool) ->
+    mut (tree u32 point) -> () / alloc, state, diverge :=
+  | i frame motions seen state when i < vector.len frame -> (
+    let sign := frame[i].sign;
+    let to   := frame[i].position;
+    let old  := red_black.put by_sign sign to state;
+    let from := match old with
+      | some p -> p
+      | none   -> to;
+    let _ := red_black.put by_sign sign true seen;
+    vector.push (motion (sign := sign, from := from, to := to)) motions;
+    move_all (i + 1) frame motions seen state
+  )
+  | _ _ _ _ _ -> ()
+
+let by_sign : ref u32 -> ref u32 -> ordering :=
+  | x y when x < y -> less
+  | x y when y < x -> greater
+  | _ _            -> equal
+
+// How many aircraft are gone. The original takes these out of the state, and there are
+// none.
+let missing_from :
+  u32 -> u32 -> ref (tree u32 bool) -> ref (tree u32 point) -> u32 / diverge :=
+  | n missing seen state when n < vector.len state.nodes -> (
+    let next := red_black.successor n state;
+    match red_black.find by_sign state.nodes[n].key seen with
+      | 0xffffffff -> missing_from next (missing + 1) seen state
+      | _          -> missing_from next missing seen state
+  )
+  | _ missing _ _ -> missing
+
+let first_of : ref (tree k v) -> u32 / diverge :=
+  | t -> match t.root with
+    | 0xffffffff -> nobody
+    | n          -> red_black.minimum n t
+
+let draw_all :
+  u32 -> ref (vector motion) -> mut (tree voxel bool) -> mut (tree voxel list) ->
+    mut (vector u32) -> () / alloc, state, diverge :=
+  | i motions seen map words when i < vector.len motions -> (
+    draw i motions[i] seen map words;
+    draw_all (i + 1) motions seen map words
+  )
+  | _ _ _ _ _ -> ()
+
+// Put a motion into each voxel that it touches. The original makes a new tree of those
+// that it has seen, and this one empties the last.
+let draw :
+  u32 -> ref motion -> mut (tree voxel bool) -> mut (tree voxel list) ->
+    mut (vector u32) -> () / alloc, state, diverge :=
+  | i m seen map words -> (
+    red_black.clear seen;
+    spread i (corner m.from.x) (corner m.from.y) m seen map words
+  )
+
+let spread :
+  u32 -> f64 -> f64 -> ref motion -> mut (tree voxel bool) -> mut (tree voxel list) ->
+    mut (vector u32) -> () / alloc, state, diverge :=
+  | i x y m seen map words -> match touches x y m with
+    | false -> ()
+    | true  -> match red_black.put by_place (voxel (x := x, y := y)) true seen with
+      | some _ -> ()
+      | none   -> (
+        file i (voxel (x := x, y := y)) map words;
+        let s := voxel_size;
+        spread i (x - s) y m seen map words;
+        spread i (x + s) y m seen map words;
+        spread i x (y - s) m seen map words;
+        spread i x (y + s) m seen map words;
+        spread i (x - s) (y - s) m seen map words;
+        spread i (x - s) (y + s) m seen map words;
+        spread i (x + s) (y - s) m seen map words;
+        spread i (x + s) (y + s) m seen map words
+      )
+
+let touches : f64 -> f64 -> ref motion -> bool :=
+  | x y m -> match 1000 < x ∨ x < 0 ∨ 1000 < y ∨ y < 0 with
+    | true  -> false
+    | false -> meet (axis x m.from.x m.to.x) (axis y m.from.y m.to.y)
+
+let meet : span -> span -> bool :=
+  | a b -> a.touches ∧ b.touches ∧ (a.still ∨ b.still ∨ overlap a b)
+
+let overlap : span -> span -> bool :=
+  | a b ->
+    b.low ≤ a.high ∧ a.high ≤ b.high
+      ∨ b.low ≤ a.low ∧ a.low ≤ b.high
+      ∨ a.low ≤ b.low ∧ b.high ≤ a.high
+
+// When a motion from p to q is inside a voxel along one axis. The voxel begins at v and
+// reaches out by half of the distance that is too close.
+let axis : f64 -> f64 -> f64 -> span :=
+  | v p q -> (
+    let way := q - p;
+    let (low, high) := ordered way (
+      (v - 0.5 - p) / way
+    ) ((v + voxel_size + 0.5 - p) / way);
+    let still   := ieee.equal way 0;
+    let is_near := v ≤ p + 0.5 ∧ p - 0.5 ≤ v + voxel_size;
+    let touches := still ∧ is_near ∨ within low high;
+    span (still := still, touches := touches, low := low, high := high)
+  )
+
+let ordered : f64 -> f64 -> f64 -> (f64, f64) :=
+  | v low high when v < 0 -> (high, low)
+  | _ low high            -> (low, high)
+
+let by_place : ref voxel -> ref voxel -> ordering :=
+  | a b -> match numbers a.x b.x with
+    | equal -> numbers a.y b.y
+    | other -> other
+
+let numbers : f64 -> f64 -> ordering :=
+  | a b when a < b -> less
+  | a b when b < a -> greater
+  | _ _            -> equal
+
+let file :
+  u32 -> voxel -> mut (tree voxel list) -> mut (vector u32) ->
+    () / alloc, state, diverge :=
+  | i v map words -> match red_black.find by_place v map with
+    | 0xffffffff -> (
+      let one := som.append i (som.empty ()) words;
+      let _   := red_black.put by_place v one map;
+    )
+    | n -> (
+      let more := som.append i (motions_in n map) words;
+      red_black.set_value n more map
+    )
+
+let motions_in : u32 -> ref (tree voxel list) -> list :=
+  | n map when n < vector.len map.nodes -> map.nodes[n].value
+  | _ _ -> som.empty ()
+
+let corner : f64 -> f64 :=
+  | x when x < 0 -> voxel_size * math.truncate (x / voxel_size) - voxel_size
+  | x            -> voxel_size * math.truncate (x / voxel_size)
+
+// Compare the motions of each voxel that has two or more.
+let check_all :
+  u32 -> ref (vector motion) -> ref (tree voxel list) -> ref (vector u32) ->
+    mut (vector collision) -> () / alloc, state, diverge :=
+  | 0xffffffff _ _ _ _ -> ()
+  | n motions map words found -> (
+    let all := motions_in n map;
+    check 0 1 all motions words found;
+    check_all (red_black.successor n map) motions map words found
+  )
+
+let check :
+  u32 -> u32 -> list -> ref (vector motion) -> ref (vector u32) ->
+    mut (vector collision) -> () / alloc, state, diverge :=
+  | i j all motions words found when j < all.last     -> (
+    compare (som.item i all words) (som.item j all words) motions found;
+    check i (j + 1) all motions words found
+  )
+  | i _ all motions words found when i + 2 < all.last ->
+    check (i + 1) (i + 2) all motions words found
+  | _ _ _ _ _ _ -> ()
+
+let compare :
+  u32 -> u32 -> ref (vector motion) -> mut (vector collision) -> () / alloc, state :=
+  | i j motions found when i < vector.len motions ∧ j < vector.len motions -> (
+    match intersection motions[i] motions[j] with
+      | none   -> ()
+      | some p -> (
+        let hit := collision (
+          a        := motions[i].sign,
+          b        := motions[j].sign,
+          position := p
+        );
+        vector.push hit found;
+      )
+  )
+  | _ _ _ _ -> ()

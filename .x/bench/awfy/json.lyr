@@ -1,0 +1,430 @@
+// Json of Are We Fast Yet: read a text of 25,820 bytes into values, 100 times. The
+// text is request.json, and comes from the standard input.
+let env.som
+let env.som.(list, nobody, field)
+
+let env.std.host
+
+let env.std.vector
+
+// A text that was read: its first byte among the letters, and its length.
+let span := (
+  start : u32,
+  size  : u32,
+)
+
+// An object has the places of its names, those of its values and a table of 32 words.
+let value := (
+  | null
+  | true_value
+  | false_value
+  | number    span
+  | quoted    span
+  | array_of  list
+  | object_of (names : list, values : list, table : u32)
+)
+
+let parser := (
+  index   : u32,
+  current : u32,
+  line    : u32,
+  capture : u32,
+  flaws   : u32,
+  values  : vector value,
+  texts   : vector span,
+  letters : vector u8,
+  words   : vector u32,
+)
+
+// What is current behind the last byte.
+let end_of_text : u32 := 256
+
+let main :=
+  | () -> (
+    let r     := arena 1000000;
+    let input := mut (vector.empty_in r ());
+    match host.gather_input input with
+      | ok _  -> log "Json ${rounds 100 0 input}"
+      | err _ -> log "Json has no input"
+  )
+
+// How many rounds gave the right answer.
+let rounds : u32 -> u32 -> ref (vector u8) -> u32 / alloc, state, diverge :=
+  | 0 good _     -> good
+  | n good input -> (
+    match benchmark input with
+      | 156 -> rounds (n - 1) (good + 1) input
+      | _   -> rounds (n - 1) good input
+  )
+
+// How many operations the request has, or 0 for any other text.
+let benchmark : ref (vector u8) -> u32 / alloc, state, diverge :=
+  | input -> (
+    let r := arena 10000000;
+    let p := mut (
+      parser (
+        index   := nobody,
+        current := 0,
+        line    := 1,
+        capture := 0,
+        flaws   := 0,
+        values  := vector.empty_in r (),
+        texts   := vector.empty_in r (),
+        letters := vector.empty_in r (),
+        words   := vector.empty_in r (),
+      )
+    );
+    let root := parse input p;
+    match (p.flaws, value_at root p) with
+      | (0, object_of (names := names, values := values, table := table)) -> (
+        let head       := member "head" names values table p;
+        let operations := member "operations" names values table p;
+        match (value_at head p, value_at operations p) with
+          | (object_of _, array_of all) -> som.size all
+          | _                           -> 0
+      )
+      | _                                                                 -> 0
+  )
+
+let parse : ref (vector u8) -> mut parser -> u32 / alloc, state, diverge :=
+  | input p -> (
+    read input p;
+    skip input p;
+    let v := read_value input p;
+    skip input p;
+    require end_of_text p;
+    v
+  )
+
+let read : ref (vector u8) -> mut parser -> () / state :=
+  | input p -> (
+    match p.current with
+      | 10 -> (
+        p.line := p.line + 1;
+      )
+      | _  -> ();
+    p.index := p.index + 1;
+    p.current := byte_at p.index input;
+  )
+
+let byte_at : u32 -> ref (vector u8) -> u32 :=
+  | i input when i < vector.len input -> u32 input[i]
+  | _ _ -> end_of_text
+
+let skip : ref (vector u8) -> mut parser -> () / state, diverge :=
+  | input p -> match p.current with
+    | 32 -> skip_on input p
+    | 9  -> skip_on input p
+    | 10 -> skip_on input p
+    | 13 -> skip_on input p
+    | _  -> ()
+
+let skip_on : ref (vector u8) -> mut parser -> () / state, diverge :=
+  | input p -> (
+    read input p;
+    skip input p
+  )
+
+let read_value : ref (vector u8) -> mut parser -> u32 / alloc, state, diverge :=
+  | input p -> match p.current with
+    | 110 -> (
+      read input p;
+      read_required 117 input p;
+      read_required 108 input p;
+      read_required 108 input p;
+      new_value null p
+    )
+    | 116 -> (
+      read input p;
+      read_required 114 input p;
+      read_required 117 input p;
+      read_required 101 input p;
+      new_value true_value p
+    )
+    | 102 -> (
+      read input p;
+      read_required 97  input p;
+      read_required 108 input p;
+      read_required 115 input p;
+      read_required 101 input p;
+      new_value false_value p
+    )
+    | 34  -> (
+      let text := read_string input p;
+      new_value (quoted text) p
+    )
+    | 91  -> read_array  input p
+    | 123 -> read_object input p
+    | 45  -> read_number input p
+    | c when 48 ≤ c ∧ c < 58 -> read_number input p
+    | _ -> (
+      p.flaws := p.flaws + 1;
+      nobody
+    )
+
+let read_required : u32 -> ref (vector u8) -> mut parser -> () / state :=
+  | c input p -> match read_char c input p with
+    | true  -> ()
+    | false -> (
+      p.flaws := p.flaws + 1;
+    )
+
+// Read on if the byte is c.
+let read_char : u32 -> ref (vector u8) -> mut parser -> bool / state :=
+  | c input p -> match decide_bool (p.current = c) with
+    | false -> false
+    | true  -> (
+      read input p;
+      true
+    )
+
+let new_value : value -> mut parser -> u32 / alloc, state :=
+  | v p -> (
+    vector.push v p.values;
+    vector.len p.values - 1
+  )
+
+let read_string : ref (vector u8) -> mut parser -> span / alloc, state, diverge :=
+  | input p -> (
+    let start := vector.len p.letters;
+    read input p;
+    p.capture := p.index;
+    read_letters input p;
+    copy p.capture p.index input p.letters;
+    read input p;
+    span (start := start, size := vector.len p.letters - start)
+  )
+
+let read_letters : ref (vector u8) -> mut parser -> () / alloc, state, diverge :=
+  | input p -> match p.current with
+    | 34  -> ()
+    | 256 -> (
+      p.flaws := p.flaws + 1;
+    )
+    | 92  -> (
+      copy p.capture p.index input p.letters;
+      read input p;
+      read_escape p;
+      read input p;
+      p.capture := p.index;
+      read_letters input p
+    )
+    | _   -> (
+      read input p;
+      read_letters input p
+    )
+
+let copy :
+  u32 -> u32 -> ref (vector u8) -> mut (vector u8) -> () / alloc, state, diverge :=
+  | i end input letters when i < end ∧ i < vector.len input -> (
+    vector.push input[i] letters;
+    copy (i + 1) end input letters
+  )
+  | _ _ _ _ -> ()
+
+let read_escape : mut parser -> () / alloc, state :=
+  | p -> match p.current with
+    | 34  -> (
+      vector.push 34 p.letters;
+    )
+    | 47  -> (
+      vector.push 47 p.letters;
+    )
+    | 92  -> (
+      vector.push 92 p.letters;
+    )
+    | 98  -> (
+      vector.push 8 p.letters;
+    )
+    | 102 -> (
+      vector.push 12 p.letters;
+    )
+    | 110 -> (
+      vector.push 10 p.letters;
+    )
+    | 114 -> (
+      vector.push 13 p.letters;
+    )
+    | 116 -> (
+      vector.push 9 p.letters;
+    )
+    | _   -> (
+      p.flaws := p.flaws + 1;
+    )
+
+let read_array : ref (vector u8) -> mut parser -> u32 / alloc, state, diverge :=
+  | input p -> (
+    read input p;
+    skip input p;
+    match read_char 93 input p with
+      | true  -> (
+        let none := som.empty ();
+        new_value (array_of none) p
+      )
+      | false -> (
+        let all := read_items (som.empty ()) input p;
+        new_value (array_of all) p
+      )
+  )
+
+let read_items :
+  list -> ref (vector u8) -> mut parser -> list / alloc, state, diverge :=
+  | all input p -> (
+    skip input p;
+    let v    := read_value input p;
+    let more := som.append v all p.words;
+    skip input p;
+    match read_char 44 input p with
+      | true  -> read_items more input p
+      | false -> (
+        read_required 93 input p;
+        more
+      )
+  )
+
+let read_object : ref (vector u8) -> mut parser -> u32 / alloc, state, diverge :=
+  | input p -> (
+    read input p;
+    skip input p;
+    let table := vector.len p.words;
+    som.zeros 32 p.words;
+    match read_char 125 input p with
+      | true  -> (
+        let none  := som.empty ();
+        let value := object_of (names := none, values := none, table := table);
+        new_value value p
+      )
+      | false -> read_members (som.empty ()) (som.empty ()) table input p
+  )
+
+let read_members :
+  list -> list -> u32 -> ref (vector u8) -> mut parser -> u32 / alloc, state, diverge :=
+  | names values table input p -> (
+    skip input p;
+    let name := read_name input p;
+    skip input p;
+    read_required 58 input p;
+    skip input p;
+    let v := read_value input p;
+    file (slot_of (size_of name p)) (som.size names) table p;
+    let names  := som.append name names  p.words;
+    let values := som.append v    values p.words;
+    skip input p;
+    match read_char 44 input p with
+      | true  -> read_members names values table input p
+      | false -> (
+        read_required 125 input p;
+        let value := object_of (names := names, values := values, table := table);
+        new_value value p
+      )
+  )
+
+let read_name : ref (vector u8) -> mut parser -> u32 / alloc, state, diverge :=
+  | input p -> (
+    require 34 p;
+    let text := read_string input p;
+    vector.push text p.texts;
+    vector.len p.texts - 1
+  )
+
+let require : u32 -> mut parser -> () / state :=
+  | c p -> match decide_bool (p.current = c) with
+    | true  -> ()
+    | false -> (
+      p.flaws := p.flaws + 1;
+    )
+
+// The table has the place of a name plus one in the slot of its hash.
+let file : u32 -> u32 -> u32 -> mut parser -> () / state :=
+  | slot n table p -> (
+    let mark := match n < 255 with
+      | true  -> n + 1
+      | false -> 0;
+    som.set (table + slot) mark p.words
+  )
+
+let slot_of : u32 -> u32 :=
+  | size -> size * 1402589 & 31
+
+let size_of : u32 -> ref parser -> u32 :=
+  | name p -> field (| (s : ref span) -> s.size) 0 name p.texts
+
+let read_number : ref (vector u8) -> mut parser -> u32 / alloc, state, diverge :=
+  | input p -> (
+    let start := vector.len p.letters;
+    let first := p.index;
+    let _     := read_char 45 input p;
+    match read_char 48 input p with
+      | true  -> ()
+      | false -> read_digits input p;
+    match read_char 46 input p with
+      | true  -> read_digits input p
+      | false -> ();
+    match read_char 101 input p ∨ read_char 69 input p with
+      | true  -> (
+        match read_char 43 input p with
+          | true  -> ()
+          | false -> (
+            let _ := read_char 45 input p;
+          );
+        read_digits input p
+      )
+      | false -> ();
+    copy first p.index input p.letters;
+    new_value (number (span (start := start, size := vector.len p.letters - start))) p
+  )
+
+// At least one digit.
+let read_digits : ref (vector u8) -> mut parser -> () / state, diverge :=
+  | input p -> match read_digit input p with
+    | true  -> more_digits input p
+    | false -> (
+      p.flaws := p.flaws + 1;
+    )
+
+let read_digit : ref (vector u8) -> mut parser -> bool / state :=
+  | input p -> match p.current with
+    | c when 48 ≤ c ∧ c < 58 -> (
+      read input p;
+      true
+    )
+    | _                      -> false
+
+let more_digits : ref (vector u8) -> mut parser -> () / state, diverge :=
+  | input p -> match read_digit input p with
+    | true  -> more_digits input p
+    | false -> ()
+
+let value_at : u32 -> ref parser -> value :=
+  | v p when v < vector.len p.values -> p.values[v]
+  | _ _ -> null
+
+// The value under a name, or nobody.
+let member : string -> list -> list -> u32 -> ref parser -> u32 / diverge :=
+  | name names values table p -> (
+    let text := string.view name;
+    let mark := som.word (table + slot_of (str.len text)) p.words;
+    match mark with
+      | 0 -> nobody
+      | n -> (
+        let s := field span_of (
+          span (start := 0, size := 0)
+        ) (som.item (n - 1) names p.words) p.texts;
+        match decide_bool (
+          s.size = str.len text
+        ) ∧ alike 0 s.start (str.bytes text) p.letters with
+          | true  -> som.item (n - 1) values p.words
+          | false -> nobody
+      )
+  )
+
+let span_of : ref span -> span :=
+  | s -> span (start := s.start, size := s.size)
+
+let alike : u32 -> u32 -> bytes -> ref (vector u8) -> bool / diverge :=
+  | i start text letters when i < slice.len text -> (
+    match decide_bool (byte_at (start + i) letters = u32 text[i]) with
+      | true  -> alike (i + 1) start text letters
+      | false -> false
+  )
+  | _ _ _ _ -> true

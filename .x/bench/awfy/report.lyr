@@ -1,0 +1,297 @@
+// Time the programs of this directory: report LYR DIR RUNS [UPSTREAM [OTHERS]] builds
+// them below DIR, checks what each prints and gives a row for each. UPSTREAM is a
+// checkout of Are We Fast Yet, whose C++ and JavaScript run beside them. OTHERS is a
+// checkout of their ports to four more languages. README.md tells how to build both.
+// The versions of all of them come first.
+// Each round runs every program once and starts with another one, and the first round
+// does not count.
+let main :=
+  | (_ : u32) : u32 -> (
+    let _    := initialize_driver 0;
+    let lyr  := arg 1;
+    let dir  := arg 2;
+    let runs := number (buffer (arg 3)) 0 0;
+    let _    := ensure (0 < runs) "Expected LYR DIR RUNS [UPSTREAM [OTHERS]].\n";
+    let _    := print_versions 0;
+    let _    := out (literal "| Benchmark | Lyren | C++ | Rust | Go | Zig | ");
+    let _    := out (literal "MoonBit | Node |\n");
+    let _ := out (literal "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    all_rows (lyr, dir) runs 0
+  )
+
+let number :=
+  | (b : bytes) (i n : u32) : u32 -> (
+    let digit := get (b, i) - 48;
+    match digit with
+      | _ when digit < 10 -> number b (i + 1) (n * 10 + digit)
+      | _                 -> n
+  )
+
+// A line for each column that has times, and one for each checkout.
+let print_versions :=
+  | (column : u32) : u32 -> match column with
+    | _ when column = column_count -> (
+      let _ := print_checkout "Original" (arg 4);
+      let _ := print_checkout "Ports" (other_folder 0);
+      out (lf 0)
+    )
+    | _ -> (
+      let _ := match column with
+        | 0 -> print_version "Lyren" (literal "git\trev-parse\t--short\tHEAD")
+        | _ -> match harness column with
+          | 0 -> 0
+          | _ -> print_version (language column) (version_call column);
+      print_versions (column + 1)
+    )
+
+// The languages in the order of the columns. A row of the table has the command of each,
+// or zero without one, and then the times in ascending order.
+let column_count := 7
+
+let print_checkout :=
+  | (name : bytes) (folder : u32) : u32 -> match folder with
+    | 0 -> 0
+    | _ -> print_version name (cat (literal "git\t-C\t") folder
+      (literal "\tdescribe\t--tags\t--always"))
+
+// The first line that the command prints.
+let print_version :=
+  | (name : bytes) (argv : u32) : u32 -> (
+    let status := capture_in argv 0 0;
+    let text   := stream 1;
+    let line   := match status with
+      | 0 -> slice text 0 (line_end (buffer text) 0)
+      | _ -> literal "unknown";
+    out (append (cat (literal "- ") (literal name) (literal ": ")) (append line (lf 0)))
+  )
+
+let other_folder :=
+  | (_ : u32) : u32 -> match arg 4 with
+    | 0 -> 0
+    | _ -> arg 5
+
+// The program that runs the benchmarks of a language, or 0 where there is none.
+let harness :=
+  | (column : u32) : u32 -> match column with
+    | 1 -> harness_in (arg 4) "/benchmarks/C++"
+    | 2 -> harness_in (other_folder 0) "/rust"
+    | 3 -> harness_in (other_folder 0) "/go"
+    | 4 -> harness_in (other_folder 0) "/zig"
+    | 5 -> harness_in (other_folder 0) "/moonbit"
+    | _ -> node_harness 0
+
+let harness_in :=
+  | (folder : u32) (part : bytes) : u32 -> match folder with
+    | 0 -> 0
+    | _ -> (
+      let path := cat folder (literal part) (literal "/harness");
+      match capture_in (append (literal "test\t-x\t") path) 0 0 with
+        | 0 -> append path (literal "\t")
+        | _ -> 0
+    )
+
+let node_harness :=
+  | (_ : u32) : u32 -> match arg 4 with
+    | 0 -> 0
+    | _ -> match capture_in (literal "node\t--version") 0 0 with
+      | 0 -> cat (literal "node\t") (arg 4)
+        (literal "/benchmarks/JavaScript/harness.js\t")
+      | _ -> 0
+
+let language :=
+  | (column : u32) : bytes -> match column with
+    | 1 -> "C++"
+    | 2 -> "Rust"
+    | 3 -> "Go"
+    | 4 -> "Zig"
+    | 5 -> "MoonBit"
+    | _ -> "Node"
+
+// The build of a port leaves the version of its compiler beside the harness.
+let version_call :=
+  | (column : u32) : u32 -> match column with
+    | 1 -> literal "g++\t--version"
+    | 2 -> cat (literal "cat\t") (arg 5) (literal "/rust/version")
+    | 3 -> cat (literal "cat\t") (arg 5) (literal "/go/version")
+    | 4 -> cat (literal "cat\t") (arg 5) (literal "/zig/version")
+    | 5 -> cat (literal "cat\t") (arg 5) (literal "/moonbit/version")
+    | _ -> literal "node\t--version"
+
+let all_rows :=
+  | (tools : (u32, u32)) (runs i : u32) : u32 -> match i with
+    | _ when i = program_count -> 0
+    | _ -> (
+      let _ := print_row tools runs i;
+      all_rows tools runs (i + 1)
+    )
+
+let program_count := 12
+
+let print_row :=
+  | (tools : (u32, u32)) (runs i : u32) : u32 -> (
+    let (lyr, dir)   := tools;
+    let (name, call) := program_at i;
+    let stride := 4 + 4 * runs;
+    let table  := alloc (stride * column_count);
+    let _      := store_word table 0 (build_lyren lyr dir (literal name));
+    let _      := store_calls table stride call 1;
+    let _      := rounds table stride i runs 0;
+    let _      := out (cat (literal "| `") (literal name) (literal "` |"));
+    let _      := print_cells table stride 0;
+    out (lf 0)
+  )
+
+// The name of a program, and what the original calls it with how many iterations.
+let program_at :=
+  | (i : u32) : (bytes, bytes) -> match i with
+    | 0  -> ("json", "Json\t1\t100")
+    | 1  -> ("cd", "CD\t1\t250")
+    | 2  -> ("havlak", "Havlak\t1\t1500")
+    | 3  -> ("bounce", "Bounce\t1\t1500")
+    | 4  -> ("list", "List\t1\t1500")
+    | 5  -> ("mandelbrot", "Mandelbrot\t1\t500")
+    | 6  -> ("nbody", "NBody\t1\t250000")
+    | 7  -> ("permute", "Permute\t1\t1000")
+    | 8  -> ("queens", "Queens\t1\t1000")
+    | 9  -> ("sieve", "Sieve\t1\t3000")
+    | 10 -> ("storage", "Storage\t1\t1000")
+    | _  -> ("towers", "Towers\t1\t600")
+
+let build_lyren :=
+  | (lyr dir name : u32) : u32 -> (
+    let path   := cat dir (literal "/awfy-") name;
+    let build  := append lyr (literal "\tbuild\t--dialect\tfull\t");
+    let text   := cat (literal ".x/bench/awfy/") name (literal ".lyr");
+    let status := capture_in (append (cat build text (literal "\t--out\t")) path) 0 0;
+    let _      := match status with
+      | 0 -> 0
+      | _ -> (
+        let _ := log (stream 1);
+        log (stream 2)
+      );
+    let _ := ensure (status = 0) "A program does not build.\n";
+    path
+  )
+
+let store_calls :=
+  | (table : bytes) (stride : u32) (call : bytes) (column : u32) : u32 ->
+    match column with
+    | _ when column = column_count -> 0
+    | _ -> (
+      let path := harness column;
+      let argv := match path with
+        | 0 -> 0
+        | _ -> append path (literal call);
+      let _ := store_word table (column * stride) argv;
+      store_calls table stride call (column + 1)
+    )
+
+let rounds :=
+  | (table : bytes) (stride program runs i : u32) : u32 -> match i with
+    | _ when runs < i -> 0
+    | _ -> (
+      let _ := round table stride program i 0;
+      rounds table stride program runs (i + 1)
+    )
+
+let round :=
+  | (table : bytes) (stride program i j : u32) : u32 -> match j with
+    | _ when j = column_count -> 0
+    | _ -> (
+      let column := (i + j) % column_count;
+      let row    := stride * column;
+      let argv   := load_word table row;
+      let _      := match argv with
+        | 0 -> 0
+        | _ -> keep_time table row i (timed argv column program);
+      round table stride program i (j + 1)
+    )
+
+// Put the time of round i among those before it, which are in order.
+let keep_time :=
+  | (table : bytes) (row i us : u32) : u32 -> (
+    let at := row + 4 * i;
+    match i with
+      | 0 -> 0
+      | 1 -> store_word table at us
+      | _ when load_word table (at - 4) < us -> store_word table at us
+      | _ -> (
+        let _ := store_word table at (load_word table (at - 4));
+        keep_time table row (i - 1) us
+      )
+  )
+
+// The microseconds of one run. Those of a program in Lyren go from the start of its
+// process to its end, and the original tells how long its benchmark took without the
+// start.
+let timed :=
+  | (argv column program : u32) : u32 -> (
+    let (start, ns) := host_monotonic 0;
+    let status := capture_in argv (literal ".x/bench/awfy/request.json") 0;
+    let (stop, end) := host_monotonic 0;
+    let _    := ensure (status = 0) "A program failed.\n";
+    let _    := ensure (stop - start < 3600) "A program took an hour.\n";
+    let text := stream 1;
+    match column with
+      | 0 -> (
+        let line := slice text 0 (line_end (buffer text) 0);
+        let _    := ensure (same line (literal (expected program))) "A wrong answer.\n";
+        (stop - start) * 1000000 + end / 1000 - ns / 1000
+      )
+      | _ -> told (buffer text) 0 0
+  )
+
+// The first line of a program whose answers are those that the original asks for.
+let expected :=
+  | (i : u32) : bytes -> match i with
+    | 0  -> "Json 100"
+    | 1  -> "CD 10830"
+    | 2  -> "Havlak 6102 5213"
+    | 3  -> "Bounce 1500"
+    | 4  -> "List 1500"
+    | 5  -> "Mandelbrot 3233055"
+    | 6  -> "NBody 1"
+    | 7  -> "Permute 1000"
+    | 8  -> "Queens 1000"
+    | 9  -> "Sieve 3000"
+    | 10 -> "Storage 1000"
+    | _  -> "Towers 600"
+
+// The number behind the second colon, as in "Sieve: iterations=1 runtime: 71us".
+let told :=
+  | (text : bytes) (i colons : u32) : u32 -> match get (text, i) with
+    | 0  -> (
+      let _ := fail "The original gives no time.\n";
+      0
+    )
+    | 58 -> match colons with
+      | 0 -> told text (i + 1) 1
+      | _ -> number text (i + 2) 0
+    | _  -> told text (i + 1) colons
+
+let print_cells :=
+  | (table : bytes) (stride column : u32) : u32 -> match column with
+    | _ when column = column_count -> 0
+    | _ -> (
+      let _ := out (cell table stride column);
+      print_cells table stride (column + 1)
+    )
+
+// The shortest time in milliseconds and the one in the middle.
+let cell :=
+  | (table : bytes) (stride column : u32) : u32 -> (
+    let row  := stride * column;
+    let runs := stride / 4 - 1;
+    match load_word table row with
+      | 0 -> literal " |"
+      | _ -> (
+        let least  := milliseconds (load_word table (row + 4));
+        let middle := milliseconds (load_word table (row + 4 * (runs / 2 + 1)));
+        cat (append (literal " ") least) (append (literal " (") middle)
+          (literal ") |")
+      )
+  )
+
+let milliseconds :=
+  | (us : u32) : u32 ->
+    cat (digits (us / 1000)) (literal ".") (digits (us / 100 % 10))

@@ -1,0 +1,641 @@
+// Havlak of Are We Fast Yet: find the loops of a program with 5,213 blocks, 1,551
+// times.
+let env.numbers
+let env.numbers.(numbers, number_of, set_number)
+let env.som
+let env.som.(list, nobody, field, change)
+
+let env.std.vector
+
+let unvisited : u32 := 2147483647
+
+// Where the algorithm gives up.
+let most_preds : u32 := 32768
+
+let block := (
+  in_edges  : list,
+  out_edges : list,
+)
+
+// The place of a block is its name, and the first one is where the program starts.
+let graph := (
+  blocks : vector block,
+  words  : vector u32,
+)
+
+let loop := (
+  blocks   : list,
+  children : list,
+  parent   : u32,
+  is_root  : bool,
+  nesting  : u32,
+  depth    : u32,
+)
+
+let forest := (
+  loops : vector loop,
+  words : vector u32,
+)
+
+let node := (
+  parent : u32,
+  block  : u32,
+  loop   : u32,
+)
+
+let header_kind := (
+  | none_yet
+  | dead
+  | self_loop
+  | reducible
+  | irreducible
+)
+
+let finder := (
+  numbers        : numbers,
+  words          : vector u32,
+  non_back_preds : vector list,
+  back_preds     : vector list,
+  headers        : vector u32,
+  kinds          : vector header_kind,
+  last           : vector u32,
+  nodes          : vector node,
+)
+
+let main :=
+  | () -> (
+    let r := arena 1000000000;
+    let g := mut (
+      graph (blocks := vector.empty_in r (), words := vector.empty_in r ())
+    );
+    let f := mut (new_forest r);
+    simple g;
+    let h := mut (new_finder r);
+    repeat 1500 g f h;
+    parallel 10 2 g;
+    find_loops g f h;
+    repeat_alone 50 g;
+    link_roots 0 f;
+    level 0 0 f;
+    log "Havlak ${vector.len f.loops} ${vector.len g.blocks}"
+  )
+
+let new_forest : provider -> forest / alloc, state, diverge :=
+  | r -> (
+    let f := mut (
+      forest (loops := vector.empty_in r (), words := vector.empty_in r ())
+    );
+    let _ := new_loop nobody f;
+    change (
+      | (l : mut loop) -> (
+        l.is_root := true;
+      )
+    ) 0 f.loops;
+    f
+  )
+
+let new_loop : u32 -> mut forest -> u32 / alloc, state, diverge :=
+  | b f -> (
+    let blocks   := som.with_room 10 f.words;
+    let children := som.with_room 10 f.words;
+    let filled   := match b with
+      | 0xffffffff -> blocks
+      | _          -> som.add b blocks f.words;
+    vector.push (
+      loop (
+        blocks   := filled,
+        children := children,
+        parent   := nobody,
+        is_root  := false,
+        nesting  := 0,
+        depth    := 0,
+      )
+    ) f.loops;
+    vector.len f.loops - 1
+  )
+
+let simple : mut graph -> () / alloc, state, diverge :=
+  | g -> (
+    node_named 0 g;
+    let _ := base_loop 0 g;
+    node_named 1 g;
+    edge 0 2 g
+  )
+
+let node_named : u32 -> mut graph -> () / alloc, state, diverge :=
+  | name g when name < vector.len g.blocks -> ()
+  | name g -> (
+    let ins  := som.with_room 2 g.words;
+    let outs := som.with_room 2 g.words;
+    vector.push (block (in_edges := ins, out_edges := outs)) g.blocks;
+    node_named name g
+  )
+
+// A loop with two diamonds in it.
+let base_loop : u32 -> mut graph -> u32 / alloc, state, diverge :=
+  | from g -> (
+    let header := straight from g;
+    let first  := diamond header g;
+    let middle := straight first g;
+    let second := diamond middle g;
+    let footer := straight second g;
+    edge second middle g;
+    edge first  header g;
+    edge footer from   g;
+    straight footer g
+  )
+
+let straight : u32 -> mut graph -> u32 / alloc, state, diverge :=
+  | b g -> (
+    edge b (b + 1) g;
+    b + 1
+  )
+
+let edge : u32 -> u32 -> mut graph -> () / alloc, state, diverge :=
+  | from to g -> (
+    node_named from g;
+    node_named to   g;
+    let outs := som.append to (outs_of from g) g.words;
+    change (
+      | (b : mut block) -> (
+        b.out_edges := outs;
+      )
+    ) from g.blocks;
+    let ins := som.append from (ins_of to g) g.words;
+    change (
+      | (b : mut block) -> (
+        b.in_edges := ins;
+      )
+    ) to g.blocks
+  )
+
+let outs_of : u32 -> ref graph -> list :=
+  | b g -> field (| (b : ref block) -> b.out_edges) (som.empty ()) b g.blocks
+
+let ins_of : u32 -> ref graph -> list :=
+  | b g -> field (| (b : ref block) -> b.in_edges) (som.empty ()) b g.blocks
+
+let diamond : u32 -> mut graph -> u32 / alloc, state, diverge :=
+  | b g -> (
+    edge b (b + 1) g;
+    edge b (b + 2) g;
+    edge (b + 1) (b + 3) g;
+    edge (b + 2) (b + 3) g;
+    b + 3
+  )
+
+let new_finder : provider -> finder :=
+  | r ->
+    finder (
+      numbers        := numbers.empty_in r,
+      words          := vector.empty_in r (),
+      non_back_preds := vector.empty_in r (),
+      back_preds     := vector.empty_in r (),
+      headers        := vector.empty_in r (),
+      kinds          := vector.empty_in r (),
+      last           := vector.empty_in r (),
+      nodes          := vector.empty_in r (),
+    )
+
+let repeat :
+  u32 -> ref graph -> mut forest -> mut finder -> () / alloc, state, diverge :=
+  | 0 _ _ _ -> ()
+  | n g f h -> (
+    find_loops g f h;
+    repeat (n - 1) g f h
+  )
+
+let find_loops : ref graph -> mut forest -> mut finder -> () / alloc, state, diverge :=
+  | g f h -> (
+    let size := vector.len g.blocks;
+    clear h;
+    prepare size h;
+    unvisit 0 size h.numbers;
+    let path := enter 0 0 (som.empty ()) h;
+    search 0 path g h;
+    identify 0 size g h;
+    each_header size f h
+  )
+
+// The original makes a new finder for each search. This one starts anew in its old
+// storage, since a program cannot give back the storage of one that still has to write
+// into a forest.
+let clear : mut finder -> () / alloc, state, diverge :=
+  | h -> (
+    numbers.clear h.numbers;
+    vector.truncate 0 h.words;
+    vector.truncate 0 h.non_back_preds;
+    vector.truncate 0 h.back_preds;
+    vector.truncate 0 h.headers;
+    vector.truncate 0 h.kinds;
+    vector.truncate 0 h.last;
+    vector.truncate 0 h.nodes
+  )
+
+let prepare : u32 -> mut finder -> () / alloc, state, diverge :=
+  | 0 _ -> ()
+  | n h -> (
+    let preds := som.with_room 10 h.words;
+    vector.push preds h.non_back_preds;
+    vector.push (som.empty ()) h.back_preds;
+    vector.push 0        h.headers;
+    vector.push none_yet h.kinds;
+    vector.push 0        h.last;
+    vector.push (node (parent := nobody, block := nobody, loop := nobody)) h.nodes;
+    prepare (n - 1) h
+  )
+
+let unvisit : u32 -> u32 -> mut numbers -> () / alloc, state, diverge :=
+  | b size d when b < size -> (
+    set_number b unvisited d;
+    unvisit (b + 1) size d
+  )
+  | _ _ _ -> ()
+
+// Give the block b the next number, and put it on the path.
+let enter : u32 -> u32 -> list -> mut finder -> list / alloc, state, diverge :=
+  | b current path h -> (
+    change (
+      | (n : mut node) -> (
+        n.parent := current;
+        n.block := b;
+      )
+    ) current h.nodes;
+    set_number b current h.numbers;
+    let path := som.append current path h.words;
+    som.append 0 path h.words
+  )
+
+// Number the blocks in the order of a search in depth. The path has two words for each
+// block on the way to this one: its number and which of its edges comes next. The
+// original calls itself for each block, deeper than the stack of a program goes here.
+let search : u32 -> list -> ref graph -> mut finder -> () / alloc, state, diverge :=
+  | last path g h when 1 < path.last -> (
+    let current := som.item (path.last - 2) path h.words;
+    let i       := som.item (path.last - 1) path h.words;
+    let outs    := outs_of (block_of current h) g;
+    match i < outs.last with
+      | false -> (
+        som.set current last h.last;
+        search last (shorter path) g h
+      )
+      | true  -> (
+        som.set (path.start + path.last - 1) (i + 1) h.words;
+        let target := som.item i outs g.words;
+        match number_of target h.numbers with
+          | 2147483647 -> (
+            let longer := enter target (last + 1) path h;
+            search (last + 1) longer g h
+          )
+          | _          -> search last path g h
+      )
+  )
+  | _ _ _ _ -> ()
+
+let block_of : u32 -> ref finder -> u32 :=
+  | w h -> field (| (n : ref node) -> n.block) nobody w h.nodes
+
+let shorter : list -> list :=
+  | path ->
+    list (
+      start := path.start,
+      room  := path.room,
+      first := path.first,
+      last  := path.last - 2,
+    )
+
+// Tell for each block which of those before it close a loop.
+let identify : u32 -> u32 -> ref graph -> mut finder -> () / alloc, state, diverge :=
+  | w size g h when w < size -> (
+    match block_of w h with
+      | 0xffffffff -> set_kind w dead h
+      | b -> (
+        let ins := ins_of b g;
+        sort_edges ins.first ins w g h
+      );
+    identify (w + 1) size g h
+  )
+  | _ _ _ _ -> ()
+
+let set_kind : u32 -> header_kind -> mut finder -> () / state :=
+  | w kind h -> change (
+    | (k : mut header_kind) -> (
+      k := kind;
+    )
+  ) w h.kinds
+
+let sort_edges :
+  u32 -> list -> u32 -> ref graph -> mut finder -> () / alloc, state, diverge :=
+  | i ins w g h when i < ins.last -> (
+    let v := number_of (som.item i ins g.words) h.numbers;
+    match (decide_bool (v = unvisited), is_ancestor w v h) with
+      | (true, _)     -> ()
+      | (false, true) -> (
+        let more := som.append v (preds_of w h.back_preds) h.words;
+        set_preds w more h.back_preds
+      )
+      | _             -> add_non_back v w h;
+    sort_edges (i + 1) ins w g h
+  )
+  | _ _ _ _ _ -> ()
+
+let is_ancestor : u32 -> u32 -> ref finder -> bool :=
+  | w v h -> w ≤ v ∧ v ≤ som.word w h.last
+
+let preds_of : u32 -> ref (vector list) -> list :=
+  | w all ->
+    field (
+      | (l : ref list) ->
+        list (start := l.start, room := l.room, first := l.first, last := l.last,)
+    ) (som.empty ()) w all
+
+let set_preds : u32 -> list -> mut (vector list) -> () / state :=
+  | w preds all -> change (
+    | (l : mut list) -> (
+      l := preds;
+    )
+  ) w all
+
+let add_non_back : u32 -> u32 -> mut finder -> () / alloc, state, diverge :=
+  | v w h -> (
+    let more := som.add v (preds_of w h.non_back_preds) h.words;
+    set_preds w more h.non_back_preds
+  )
+
+// From the last block to the first, so inner loops come before those around them.
+let each_header : u32 -> mut forest -> mut finder -> () / alloc, state, diverge :=
+  | 0 _ _ -> ()
+  | n f h -> (
+    let w := n - 1;
+    match block_of w h with
+      | 0xffffffff -> each_header w f h
+      | b -> match collapse w b f h with
+        | true  -> each_header w f h
+        | false -> ()
+  )
+
+// Whether the algorithm goes on behind the header w.
+let collapse : u32 -> u32 -> mut forest -> mut finder -> bool / alloc, state, diverge :=
+  | w b f h -> (
+    let back := preds_of w h.back_preds;
+    let pool := sources back.first back w (som.empty ()) h;
+    let work := copied pool.first pool (som.empty ()) h;
+    match som.size pool with
+      | 0 -> ()
+      | _ -> set_kind w reducible h;
+    match chase w work pool h with
+      | (_, false)   -> false
+      | (pool, true) -> (
+        match (som.size pool, field kind_of none_yet w h.kinds) with
+          | (0, self_loop) -> found_loop w b pool f h
+          | (0, _)         -> ()
+          | _              -> found_loop w b pool f h;
+        true
+      )
+  )
+
+let sources :
+  u32 -> list -> u32 -> list -> mut finder -> list / alloc, state, diverge :=
+  | i back w pool h when i < back.last -> (
+    let v := som.item i back h.words;
+    match decide_bool (v = w) with
+      | true  -> (
+        set_kind w self_loop h;
+        sources (i + 1) back w pool h
+      )
+      | false -> (
+        let n    := find_set v h;
+        let more := som.append n pool h.words;
+        sources (i + 1) back w more h
+      )
+  )
+  | _ _ _ pool _ -> pool
+
+// The node at the end of the parents. Those on the way get the parent of the first one.
+let find_set : u32 -> mut finder -> u32 / alloc, state, diverge :=
+  | n h -> (
+    let (end, passed) := climb n (som.empty ()) h;
+    unite passed.first passed (parent_of n h) h;
+    end
+  )
+
+let climb : u32 -> list -> mut finder -> (u32, list) / alloc, state, diverge :=
+  | n passed h -> (
+    let parent := parent_of n h;
+    match (decide_bool (parent = n), decide_bool (parent = parent_of parent h)) with
+      | (true, _)     -> (n, passed)
+      | (false, true) -> climb parent passed h
+      | _ -> (
+        let more := som.append n passed h.words;
+        climb parent more h
+      )
+  )
+
+let parent_of : u32 -> ref finder -> u32 :=
+  | n h -> field (| (n : ref node) -> n.parent) nobody n h.nodes
+
+let unite : u32 -> list -> u32 -> mut finder -> () / state, diverge :=
+  | i passed parent h when i < passed.last -> (
+    set_node_parent (som.item i passed h.words) parent h;
+    unite (i + 1) passed parent h
+  )
+  | _ _ _ _ -> ()
+
+let set_node_parent : u32 -> u32 -> mut finder -> () / state :=
+  | n parent h -> change (
+    | (n : mut node) -> (
+      n.parent := parent;
+    )
+  ) n h.nodes
+
+let copied : u32 -> list -> list -> mut finder -> list / alloc, state, diverge :=
+  | i from to h when i < from.last -> (
+    let x    := som.item   i from h.words;
+    let more := som.append x to   h.words;
+    copied (i + 1) from more h
+  )
+  | _ _ to _ -> to
+
+// Go up from the ends of the loop at w until all of its blocks are in the pool.
+let chase : u32 -> list -> list -> mut finder -> (list, bool) / alloc, state, diverge :=
+  | w work pool h when work.first < work.last -> (
+    let x := som.item work.first work h.words;
+    match most_preds < som.size (preds_of x h.non_back_preds) with
+      | true  -> (pool, false)
+      | false -> (
+        let (work, pool) := reach 0 x w (som.rest work) pool h;
+        chase w work pool h
+      )
+  )
+  | _ _ pool _ -> (pool, true)
+
+let reach :
+  u32 -> u32 -> u32 -> list -> list -> mut finder ->
+    (list, list) / alloc, state, diverge :=
+  | i x w work pool h when i < som.size (preds_of x h.non_back_preds) -> (
+    let y := find_set (som.item i (preds_of x h.non_back_preds) h.words) h;
+    match (
+      is_ancestor w y h,
+      decide_bool (y = w) ∨ som.has y pool.first pool h.words
+    ) with
+      | (false, _)    -> (
+        set_kind w irreducible h;
+        add_non_back y w h;
+        reach (i + 1) x w work pool h
+      )
+      | (true, true)  -> reach (i + 1) x w work pool h
+      | (true, false) -> (
+        let work := som.append y work h.words;
+        let pool := som.append y pool h.words;
+        reach (i + 1) x w work pool h
+      )
+  )
+  | _ _ _ work pool _ -> (work, pool)
+
+let kind_of : ref header_kind -> header_kind :=
+  | k -> match k with
+    | none_yet    -> none_yet
+    | dead        -> dead
+    | self_loop   -> self_loop
+    | reducible   -> reducible
+    | irreducible -> irreducible
+
+let found_loop :
+  u32 -> u32 -> list -> mut forest -> mut finder -> () / alloc, state, diverge :=
+  | w b pool f h -> (
+    let l := new_loop b f;
+    change (
+      | (n : mut node) -> (
+        n.loop := l;
+      )
+    ) w h.nodes;
+    settle pool.first pool w l f h
+  )
+
+let settle :
+  u32 -> list -> u32 -> u32 -> mut forest -> mut finder -> () / alloc, state, diverge :=
+  | i pool w l f h when i < pool.last -> (
+    let n := som.item i pool h.words;
+    som.set n w h.headers;
+    set_node_parent n w h;
+    match field (| (n : ref node) -> n.loop) nobody n h.nodes with
+      | 0xffffffff -> add_block (block_of n h) l f
+      | inner      -> set_parent inner l f;
+    settle (i + 1) pool w l f h
+  )
+  | _ _ _ _ _ _ -> ()
+
+let add_block : u32 -> u32 -> mut forest -> () / alloc, state, diverge :=
+  | b l f -> (
+    let more := som.add b (blocks_of l f) f.words;
+    change (
+      | (l : mut loop) -> (
+        l.blocks := more;
+      )
+    ) l f.loops
+  )
+
+let blocks_of : u32 -> ref forest -> list :=
+  | l f -> field (| (l : ref loop) -> l.blocks) (som.empty ()) l f.loops
+
+let set_parent : u32 -> u32 -> mut forest -> () / alloc, state, diverge :=
+  | l parent f -> (
+    change (
+      | (l : mut loop) -> (
+        l.parent := parent;
+      )
+    ) l f.loops;
+    let more := som.add l (children_of parent f) f.words;
+    change (
+      | (l : mut loop) -> (
+        l.children := more;
+      )
+    ) parent f.loops
+  )
+
+let children_of : u32 -> ref forest -> list :=
+  | l f -> field (| (l : ref loop) -> l.children) (som.empty ()) l f.loops
+
+let parallel : u32 -> u32 -> mut graph -> () / alloc, state, diverge :=
+  | 0 _ _ -> ()
+  | n b g -> (
+    node_named (b + 1) g;
+    edge 2 (b + 1) g;
+    let last := nested 10 (b + 1) g;
+    edge last 1 g;
+    parallel (n - 1) last g
+  )
+
+let nested : u32 -> u32 -> mut graph -> u32 / alloc, state, diverge :=
+  | 0 b _   -> b
+  | n top g -> (
+    let inner := straight top g;
+    let end   := base_loops 5 inner g;
+    let below := straight end g;
+    edge end top g;
+    nested (n - 1) below g
+  )
+
+let base_loops : u32 -> u32 -> mut graph -> u32 / alloc, state, diverge :=
+  | 0 b _ -> b
+  | n b g -> base_loops (n - 1) (base_loop b g) g
+
+let repeat_alone : u32 -> ref graph -> () / alloc, state, diverge :=
+  | 0 _ -> ()
+  | n g -> (
+    alone g;
+    repeat_alone (n - 1) g
+  )
+
+let alone : ref graph -> () / alloc, state, diverge :=
+  | g -> (
+    let r := arena 1000000000;
+    let f := mut (new_forest r);
+    let h := mut (new_finder r);
+    find_loops g f h
+  )
+
+// Hang each loop without a parent on the root.
+let link_roots : u32 -> mut forest -> () / alloc, state, diverge :=
+  | l f when l < vector.len f.loops -> (
+    match field is_loose false l f.loops with
+      | true  -> set_parent l 0 f
+      | false -> ();
+    link_roots (l + 1) f
+  )
+  | _ _ -> ()
+
+let is_loose : ref loop -> bool :=
+  | l -> ¬l.is_root ∧ decide_bool (l.parent = nobody)
+
+let level : u32 -> u32 -> mut forest -> () / state, diverge :=
+  | l depth f -> (
+    change (
+      | (l : mut loop) -> (
+        l.depth := depth;
+      )
+    ) l f.loops;
+    let children := children_of l f;
+    level_each children.first children l depth f
+  )
+
+let level_each : u32 -> list -> u32 -> u32 -> mut forest -> () / state, diverge :=
+  | i children l depth f when i < children.last -> (
+    let child := som.item i children f.words;
+    level child (depth + 1) f;
+    let nesting := greater (nesting_of l f) (nesting_of child f + 1);
+    change (
+      | (l : mut loop) -> (
+        l.nesting := nesting;
+      )
+    ) l f.loops;
+    level_each (i + 1) children l depth f
+  )
+  | _ _ _ _ _ -> ()
+
+let greater : u32 -> u32 -> u32 :=
+  | x y when x < y -> y
+  | x _            -> x
+
+let nesting_of : u32 -> ref forest -> u32 :=
+  | l f -> field (| (l : ref loop) -> l.nesting) 0 l f.loops

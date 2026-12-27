@@ -1,0 +1,128 @@
+// Queens of Are We Fast Yet: eight queens on a board, none of which can take another,
+// ten times in each of 1,000 rounds.
+let env.std.vector
+
+let board := (
+  rows   : vector bool,
+  maxs   : vector bool,
+  mins   : vector bool,
+  queens : vector u32,
+)
+
+// How often a queen was looked for, and what the boards came to.
+let tally := (
+  count    : u32,
+  checksum : u32,
+)
+
+let main :=
+  | () -> log "Queens ${rounds 1000 0}"
+
+// How many rounds gave the right answer.
+let rounds : u32 -> u32 -> u32 / alloc, state, diverge :=
+  | 0 good -> good
+  | n good -> (
+    match benchmark () with
+      | (true, 1130, 20884) -> rounds (n - 1) (good + 1)
+      | _                   -> rounds (n - 1) good
+  )
+
+let benchmark : () -> (bool, u32, u32) / alloc, state, diverge :=
+  | () -> (
+    let t    := mut (tally (count := 0, checksum := 0));
+    let done := all_placed 10 t;
+    (done, t.count, t.checksum)
+  )
+
+let all_placed : u32 -> mut tally -> bool / alloc, state, diverge :=
+  | 0 _ -> true
+  | n t -> (
+    match placed t with
+      | true  -> all_placed (n - 1) t
+      | false -> false
+  )
+
+let placed : mut tally -> bool / alloc, state, diverge :=
+  | t -> (
+    let r := arena 1000;
+    let b := mut (
+      board (
+        rows   := vector.empty_in r (),
+        maxs   := vector.empty_in r (),
+        mins   := vector.empty_in r (),
+        queens := vector.empty_in r (),
+      )
+    );
+    fill true       8  b.rows;
+    fill true       16 b.maxs;
+    fill true       16 b.mins;
+    fill 0xffffffff 8  b.queens;
+    let done := place 0 b t;
+    t.checksum := (t.checksum * 31 + queen 0 b) * 31 + queen 7 b & 65535;
+    done
+  )
+
+let fill : a -> u32 -> mut (vector a) -> () / alloc, state, diverge :=
+  | _ 0 _  -> ()
+  | x n xs -> (
+    vector.push x xs;
+    fill x (n - 1) xs
+  )
+
+let place : u32 -> mut board -> mut tally -> bool / state, diverge :=
+  | c b t -> (
+    t.count := t.count + 1;
+    try_row 0 c b t
+  )
+
+// Put the queen of column c on the first row from r on that leaves a place for the
+// rest.
+let try_row : u32 -> u32 -> mut board -> mut tally -> bool / state, diverge :=
+  | r c b t when r < 8 -> (
+    match free r c b with
+      | false -> try_row (r + 1) c b t
+      | true  -> (
+        put r c b.queens;
+        mark r c false b;
+        match last_or_placed c b t with
+          | true  -> true
+          | false -> (
+            mark r c true b;
+            let next := r + 1;
+            try_row next c b t
+          )
+      )
+  )
+  | _ _ _ _ -> false
+
+let free : u32 -> u32 -> ref board -> bool :=
+  | r c b -> match is_free r b.rows with
+    | false -> false
+    | true  -> match is_free (c + r) b.maxs with
+      | false -> false
+      | true  -> is_free (c + 7 - r) b.mins
+
+let is_free : u32 -> ref (vector bool) -> bool :=
+  | i xs when i < vector.len xs -> xs[i]
+  | _ _ -> false
+
+let put : u32 -> a -> mut (vector a) -> () / state :=
+  | i x xs when i < vector.len xs -> (
+    xs[i] := x;
+  )
+  | _ _ _ -> ()
+
+let mark : u32 -> u32 -> bool -> mut board -> () / state :=
+  | r c v b -> (
+    put r v b.rows;
+    put (c + r) v b.maxs;
+    put (c + 7 - r) v b.mins
+  )
+
+let last_or_placed : u32 -> mut board -> mut tally -> bool / state, diverge :=
+  | 7 _ _ -> true
+  | c b t -> place (c + 1) b t
+
+let queen : u32 -> ref board -> u32 :=
+  | r b when r < vector.len b.queens -> b.queens[r]
+  | _ _ -> 0

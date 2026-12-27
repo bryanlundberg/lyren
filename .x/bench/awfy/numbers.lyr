@@ -1,0 +1,138 @@
+// The dictionary of Are We Fast Yet for Havlak, which numbers its blocks. Entries that
+// share a bucket form a row.
+let env.som
+let env.som.(nobody, field, change)
+
+let env.std.vector
+
+let {pub} entry := (
+  key   : u32,
+  value : u32,
+  next  : u32,
+)
+
+let {pub} numbers := (
+  buckets : vector u32,
+  entries : vector entry,
+)
+
+let {pub} empty_in : provider -> numbers :=
+  | p -> numbers (buckets := vector.empty_in p (), entries := vector.empty_in p ())
+
+// Forget everything, and start with the 16 buckets of a new dictionary.
+let {pub} clear : mut numbers -> () / alloc, state, diverge :=
+  | d -> (
+    vector.truncate 0 d.buckets;
+    vector.truncate 0 d.entries;
+    som.zeros 16 d.buckets
+  )
+
+let {pub} set_number : u32 -> u32 -> mut numbers -> () / alloc, state, diverge :=
+  | key value d -> (
+    let bucket := bucket_of key d;
+    let first  := som.word bucket d.buckets;
+    match first with
+      | 0 -> (
+        let at := new_entry key value d;
+        som.set bucket at d.buckets
+      )
+      | _ -> put_behind key value first d;
+    match vector.len d.buckets < vector.len d.entries with
+      | true  -> (
+        let old := vector.len d.buckets;
+        som.zeros old d.buckets;
+        split 0 old d
+      )
+      | false -> ()
+  )
+
+let bucket_of : u32 -> ref numbers -> u32 :=
+  | key d -> hash key & (vector.len d.buckets - 1)
+
+let hash : u32 -> u32 :=
+  | key -> key ^ (key >> 16)
+
+let new_entry : u32 -> u32 -> mut numbers -> u32 / alloc, state :=
+  | key value d -> (
+    vector.push (entry (key := key, value := value, next := 0)) d.entries;
+    vector.len d.entries
+  )
+
+let put_behind : u32 -> u32 -> u32 -> mut numbers -> () / alloc, state, diverge :=
+  | key value at d -> (
+    let found := field (| (e : ref entry) -> e.key) nobody (at - 1) d.entries;
+    match decide_bool (found = key) with
+      | true  -> change (
+        | (e : mut entry) -> (
+          e.value := value;
+        )
+      ) (at - 1) d.entries
+      | false -> match next_of at d with
+        | 0    -> (
+          let new := new_entry key value d;
+          link at new d
+        )
+        | next -> put_behind key value next d
+  )
+
+let next_of : u32 -> ref numbers -> u32 :=
+  | at d -> field (| (e : ref entry) -> e.next) 0 (at - 1) d.entries
+
+let link : u32 -> u32 -> mut numbers -> () / state :=
+  | at next d -> change (
+    | (e : mut entry) -> (
+      e.next := next;
+    )
+  ) (at - 1) d.entries
+
+// Each bucket keeps the entries without the new bit of the mask and gives the others to
+// the bucket that is old places behind it, both in their order.
+let split : u32 -> u32 -> mut numbers -> () / state, diverge :=
+  | i old d when i < old -> (
+    let first := som.word i d.buckets;
+    som.set i 0 d.buckets;
+    part first i 0 (i + old) 0 old d;
+    split (i + 1) old d
+  )
+  | _ _ _ -> ()
+
+let part :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut numbers -> () / state, diverge :=
+  | 0 _ low _ high _ d -> (
+    end_at low  d;
+    end_at high d
+  )
+  | at low_bucket low high_bucket high old d -> (
+    let next := next_of at d;
+    let bit  := hash (field (| (e : ref entry) -> e.key) 0 (at - 1) d.entries) & old;
+    match bit with
+      | 0 -> (
+        follow low at low_bucket d;
+        part next low_bucket at high_bucket high old d
+      )
+      | _ -> (
+        follow high at high_bucket d;
+        part next low_bucket low high_bucket at old d
+      )
+  )
+
+let end_at : u32 -> mut numbers -> () / state :=
+  | 0 _  -> ()
+  | at d -> link at 0 d
+
+let follow : u32 -> u32 -> u32 -> mut numbers -> () / state :=
+  | 0 at bucket d -> som.set bucket at d.buckets
+  | tail at _ d   -> link tail at d
+
+let {pub} number_of : u32 -> ref numbers -> u32 / diverge :=
+  | key d -> sought key (som.word (bucket_of key d) d.buckets) d
+
+// A bucket has the place of its first entry plus one, or zero.
+let sought : u32 -> u32 -> ref numbers -> u32 / diverge :=
+  | _ 0 _    -> nobody
+  | key at d -> (
+    let found := field (| (e : ref entry) -> e.key) nobody (at - 1) d.entries;
+    match decide_bool (found = key) with
+      | true  -> field (| (e : ref entry) -> e.value) nobody (at - 1) d.entries
+      | false -> sought key (next_of at d) d
+  )

@@ -1,0 +1,117 @@
+// Towers of Are We Fast Yet: 13 disks go from one pile to another, 600 times.
+let env.std.vector
+
+// A disk has the number of the one below it, and the last one has nobody.
+let disk := (
+  size  : u32,
+  below : u32,
+)
+
+let towers := (
+  disks : vector disk,
+  piles : vector u32,
+  moves : u32,
+)
+
+let nobody : u32 := 0xffffffff
+
+let main :=
+  | () -> log "Towers ${rounds 600 0}"
+
+// How many rounds gave the right answer.
+let rounds : u32 -> u32 -> u32 / alloc, state, diverge :=
+  | 0 good -> good
+  | n good -> (
+    match benchmark () with
+      | (8191, 0, 13, 0) -> rounds (n - 1) (good + 1)
+      | _                -> rounds (n - 1) good
+  )
+
+// How many disks moved, and how many each pile has then.
+let benchmark : () -> (u32, u32, u32, u32) / alloc, state, diverge :=
+  | () -> (
+    let r := arena 1000;
+    let t := mut (
+      towers (disks := vector.empty_in r (), piles := vector.empty_in r (), moves := 0,)
+    );
+    vector.push nobody t.piles;
+    vector.push nobody t.piles;
+    vector.push nobody t.piles;
+    build 0 13 t;
+    move_disks 13 0 1 t;
+    (t.moves, height (top 0 t) t, height (top 1 t) t, height (top 2 t) t)
+  )
+
+let build : u32 -> u32 -> mut towers -> () / alloc, state, diverge :=
+  | _ 0 _    -> ()
+  | pile n t -> (
+    vector.push (disk (size := n, below := nobody)) t.disks;
+    push (vector.len t.disks - 1) pile t;
+    build pile (n - 1) t
+  )
+
+// A disk that is too big for the pile stays out, so the pile is too low in the end.
+let push : u32 -> u32 -> mut towers -> () / state :=
+  | d pile t -> (
+    let under := top pile t;
+    match size_of under t ≤ size_of d t with
+      | true  -> ()
+      | false -> (
+        lay d under t.disks;
+        put pile d t.piles
+      )
+  )
+
+let top : u32 -> ref towers -> u32 :=
+  | pile t when pile < vector.len t.piles -> t.piles[pile]
+  | _ _ -> nobody
+
+let size_of : u32 -> ref towers -> u32 :=
+  | d t when d < vector.len t.disks -> t.disks[d].size
+  | _ _ -> nobody
+
+let lay : u32 -> u32 -> mut (vector disk) -> () / state :=
+  | d under disks when d < vector.len disks -> lie under disks[d]
+  | _ _ _ -> ()
+
+let lie : u32 -> mut disk -> () / state :=
+  | under d -> (
+    d.below := under;
+  )
+
+let put : u32 -> u32 -> mut (vector u32) -> () / state :=
+  | pile d piles when pile < vector.len piles -> (
+    piles[pile] := d;
+  )
+  | _ _ _ -> ()
+
+let move_disks : u32 -> u32 -> u32 -> mut towers -> () / state, diverge :=
+  | 1 from to t -> move_top from to t
+  | n from to t -> (
+    let other := 3 - from - to;
+    move_disks (n - 1) from other t;
+    move_top from to t;
+    move_disks (n - 1) other to t
+  )
+
+let move_top : u32 -> u32 -> mut towers -> () / state :=
+  | from to t -> (
+    push (pop from t) to t;
+    t.moves := t.moves + 1;
+  )
+
+let pop : u32 -> mut towers -> u32 / state :=
+  | pile t -> (
+    let d := top pile t;
+    put pile (below_of d t) t.piles;
+    lay d nobody t.disks;
+    d
+  )
+
+let below_of : u32 -> ref towers -> u32 :=
+  | d t when d < vector.len t.disks -> t.disks[d].below
+  | _ _ -> nobody
+
+let height : u32 -> ref towers -> u32 / diverge :=
+  | 0xffffffff _ -> 0
+  | d t          -> 1 + height (below_of d t) t
