@@ -27,7 +27,7 @@ let ledger :=
 
 let take : ledger -> ledger :=
   | (free, used) when 0 < free -> (free - 1, used + 1)
-  | p                          -> p
+  | p -> p
 ```
 
 A pattern that opens a `ledger` gives plain numbers, and the prover knows what relates

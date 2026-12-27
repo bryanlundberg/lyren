@@ -5,7 +5,7 @@ value may follow another one in the same place. So the type of a place can be a 
 machine, and the checker refuses a write that takes a step the machine does not have:
 
 ```lyren
-let phase := refine u32 (| s -> s < 4) (| old new -> (new = old) ∨ (new = old + 1))
+let phase   := refine u32 (| s -> s < 4) (| old new -> (new = old) ∨ (new = old + 1))
 
 let machine := (now : phase, count : u32)
 
@@ -75,11 +75,11 @@ let job := (
 
 let run := refine job
   (| (running n) -> n < 4
-   | _           -> true)
+   | _ -> true)
   (| idle        (running n) -> n = 0
    | (running a) (running b) -> b = a + 1
    | (running _) done        -> true
-   | _           _           -> false)
+   | _ _ -> false)
 
 let machine := (now : run, count : u32)
 

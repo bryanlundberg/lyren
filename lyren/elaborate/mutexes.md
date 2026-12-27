@@ -11,7 +11,7 @@ let ledger :=
 let take : ref (mutex ledger) -> bool / state :=
   | m -> match mutex.try_lock m with
     | ok held -> (
-      let g            := mut held;
+      let g := mut held;
       let (free, used) := mutex.get g;
       match free with
         | n when 0 < n -> (
@@ -123,7 +123,7 @@ let fix : ref (mutex u32) -> u32 -> bool / state :=
       let _ := mutex.write h n;
       repair valid h
     )
-    | _ -> false
+    | _                   -> false
 ```
 
 `repair` (also `mutex.repair`) consumes the handle and runs a named,

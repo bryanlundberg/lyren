@@ -97,7 +97,9 @@ the line break between the two declarations,
 
 ```lyren
 let shape := {n @ 0 : nat} -> array u8 (n * n) -> array u8 n
-let target := | (f : shape) (x : array u8 16) -> f x
+
+let target :=
+  | (f : shape) (x : array u8 16) -> f x
 ```
 
 the reply is
@@ -127,7 +129,9 @@ for `J`. Here the first input gives the area and the second gives one side.
 ```lyren
 let shape :=
   {n @ 0 : nat} -> {m @ 0 : nat} -> array u8 (n * m) -> array u8 m -> array u8 n
-let target := | (f : shape) (x : array u8 12) (y : array u8 3) -> f x y
+
+let target :=
+  | (f : shape) (x : array u8 12) (y : array u8 3) -> f x y
 ```
 
 ```text
@@ -164,7 +168,9 @@ gives a length the checker can already predict.
 ```lyren
 let shape :=
   {n @ 0 : nat} -> {m @ 0 : nat} -> array u8 (n * m) -> array u8 m -> array u8 n -> u8
-let call := | (f : shape) (x : array u8 12) (y : array u8 3) (z : array u8 4) -> f x y z
+
+let call :=
+  | (f : shape) (x : array u8 12) (y : array u8 3) (z : array u8 4) -> f x y z
 ```
 
 ```text
