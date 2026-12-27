@@ -203,8 +203,11 @@ text form (encode form (str.bytes t)) = t
 The [cases](../../../tests/next/encoding/base64/cases.lyr) have the texts of the RFC and
 the damaged ones. [long.lyr](../../../tests/next/encoding/base64/long.lyr) spells each
 part of a row of 45 bytes in both forms and gets it back, and compares the texts with
-those of Python. The [transcript](../../../tests/next/encoding/base64/transcript.txt)
-runs them.
+those of Python. [signs.lyr](../../../tests/next/encoding/base64/signs.lyr)
+checks each position against the alphabets of RFC 4648. It tries every
+last sign for loose bits and checks the bytes and error offsets around
+the end of a 768-byte run. The
+[transcript](../../../tests/next/encoding/base64/transcript.txt) runs them.
 
 ## Blocks with a label
 

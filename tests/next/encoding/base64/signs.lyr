@@ -1,0 +1,193 @@
+let env.std.encoding.base64
+let env.std.testing.(expect, it, missed, suite)
+let env.std.text
+
+let main :=
+  | () -> with suite (
+    with (
+      it "checks the standard alphabet in every position"
+    ) (each_byte 0 (placed base64.standard));
+    with (
+      it "checks the URL alphabet in every position"
+    ) (each_byte 0 (placed base64.url));
+    with (it "checks every last sign for loose bits") (each_byte 0 last);
+    with (it "keeps the prefix and reports the offset across runs") (
+      ends_behind 0;
+      ends_behind 1;
+      ends_behind 255;
+      ends_behind 256;
+      ends_behind 257;
+      ends_behind 512
+    )
+  )
+
+let each_byte : u32 -> (u32 -> () / e) -> () / e :=
+  | c step when c < 128 -> (
+    step c;
+    each_byte (c + 1) step
+  )
+  | _ _ -> ()
+
+// RFC 4648 assigns a value to each sign independently of its neighbours.
+let worth : base64.form -> u32 -> option u32 :=
+  | _ c when 65 ≤ c ∧ c ≤ 90  -> some (c - 65)
+  | _ c when 97 ≤ c ∧ c ≤ 122 -> some (c - 71)
+  | _ c when 48 ≤ c ∧ c ≤ 57  -> some (c + 4)
+  | base64.standard 43        -> some 62
+  | base64.standard 47        -> some 63
+  | base64.url      45        -> some 62
+  | base64.url      95        -> some 63
+  | _ _ -> none
+
+// A byte at each of the four places among signs for 0. A filler may stand at the last
+// two places of the standard form, so it is left out there.
+let placed : base64.form -> u32 -> () / alloc, fail oom, missed :=
+  | form c -> (
+    let sign := character c;
+    let it   := string.view sign;
+    let n    := worth form c;
+    group form "${it}AAA" (whole n 262144 0);
+    group form "A${it}AA" (whole n 4096   1);
+    match form with
+      | base64.standard when c = 61 -> ()
+      | _ -> (
+        group form "AA${it}A" (whole n 64 2);
+        group form "AAA${it}" (whole n 1  3)
+      )
+  )
+
+let whole : option u32 -> u32 -> u32 -> string :=
+  | (some n) unit _ -> "length 3 value ${n * unit}"
+  | none _ at       -> "has no sign of its form at offset ${at}"
+
+// Two signs have 12 bits for one byte, and three have 18 for two.
+let last : u32 -> () / alloc, fail oom, missed :=
+  | c -> (
+    let sign := character c;
+    let it   := string.view sign;
+    match worth base64.standard c with
+      | none   -> ()
+      | some n -> (
+        group base64.standard "A${it}==" (of_two   n);
+        group base64.standard "AA${it}=" (of_three n)
+      );
+    match worth base64.url c with
+      | none   -> ()
+      | some n -> (
+        group base64.url "A${it}"  (of_two   n);
+        group base64.url "AA${it}" (of_three n)
+      )
+  )
+
+let of_two : u32 -> string :=
+  | n when n & 15 = 0 -> "length 1 value ${n >> 4}"
+  | _                 -> "has bits that belong to no byte at offset 1"
+
+let of_three : u32 -> string :=
+  | n when n & 3 = 0 -> "length 2 value ${n >> 2}"
+  | _                -> "has bits that belong to no byte at offset 2"
+
+let character : u32 -> string :=
+  | c -> (
+    let one := [u8 (c & 127)];
+    match str.from_utf8 one[0..1] with
+      | ok made -> "${made}"
+      | err _   -> ""
+  )
+
+// The bytes of up to one group as one number. A text that is read has to be the one
+// that its bytes have.
+let group : base64.form -> string -> string -> () / alloc, fail oom, missed :=
+  | form source wanted -> (
+    let room := arena 64;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    match with (attempt base64.problem) (base64.into form xs (string.view source)) with
+      | err why -> expect "${source}: ${base64.message why}" "${source}: ${wanted}"
+      | ok _    -> (
+        let data  := vector.view xs;
+        let found := "length ${slice.len data} value ${number 0 0 data}";
+        expect "${source}: ${found}" "${source}: ${wanted}";
+        expect (base64.encode form data) source
+      )
+  )
+
+let number : u32 -> u32 -> bytes -> u32 :=
+  | i sum data when i < 3 ∧ i < slice.len data ->
+    number (i + 1) (sum * 256 + u32 data[i]) data
+  | _ sum _ -> sum
+
+// Each kind of end behind n whole groups. The reader takes 256 groups at once.
+let ends_behind : u32 -> () / alloc, missed :=
+  | n -> (
+    let stray := "has no sign of its form";
+    let early := "ends too early";
+    let loose := "has bits that belong to no byte";
+    both n "" (read n 0);
+    both n "A"     (stops n 1 early);
+    both n "\nAAA" (stops n 0 stray);
+    both n "A\nAA" (stops n 1 stray);
+    both n "AA\nA" (stops n 2 stray);
+    both n "AAA\n" (stops n 3 stray);
+    ends base64.standard n "AA"  (stops n 2 early);
+    ends base64.standard n "AA=" (stops n 3 early);
+    ends base64.standard n "AA==" (read n 1);
+    ends base64.standard n "AB=="  (stops n 1 loose);
+    ends base64.standard n "AA==A" (stops n 4 stray);
+    ends base64.standard n "AAA"   (stops n 3 early);
+    ends base64.standard n "AAA=" (read n 2);
+    ends base64.url n "AA" (read n 1);
+    ends base64.url n "AB" (stops n 1 loose);
+    ends base64.url n "AAA" (read n 2);
+    ends base64.url n "AA==" (stops n 2 stray)
+  )
+
+let read : u32 -> u32 -> string :=
+  | n more -> "${3 * n + more} bytes, ${n} groups, true"
+
+let stops : u32 -> u32 -> str -> string :=
+  | n at what -> "${what} at offset ${4 * n + at}, ${n} groups, true"
+
+let both : u32 -> str -> ref string -> () / alloc, missed :=
+  | n tail wanted -> (
+    ends base64.standard n tail wanted;
+    ends base64.url n tail wanted
+  )
+
+// The 15 bytes and their 20 signs do not divide a run, so a run that is lost or read
+// twice moves the bytes behind it. Bytes of a group with a problem may be there or not,
+// and there are fewer than three.
+let ends : base64.form -> u32 -> str -> ref string -> () / alloc, missed :=
+  | form n tail wanted -> (
+    let signs  := text.repeat 103 "MDEyMzQ1Njc4OWFiY2Rl";
+    let clear  := text.repeat 103 "0123456789abcde";
+    let source := "${front (4 * n) (string.view signs)}${tail}";
+    let room   := arena 8192;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    let ended := match with (
+      attempt base64.problem
+    ) (base64.into form xs (string.view source)) with
+      | ok _    -> "${slice.len (vector.view xs)} bytes"
+      | err why -> base64.message why;
+    let data  := vector.view xs;
+    let kept  := begins 0 (3 * n) data (str.bytes (string.view clear));
+    let found := "${ended}, ${div (slice.len data) 3} groups, ${told kept}";
+    expect "${n} groups and ${tail}: ${found}" "${n} groups and ${tail}: ${wanted}"
+  )
+
+let told : bool -> str :=
+  | true  -> "true"
+  | false -> "false"
+
+let front : u32 -> str -> str :=
+  | n text -> match str.slice 0 n text with
+    | ok found -> found
+    | err _    -> ""
+
+// Whether two rows have the same bytes from i to n.
+let begins : u32 -> u32 -> bytes -> bytes -> bool :=
+  | i n a b when i < n ∧ i < slice.len a ∧ i < slice.len b -> (
+    match decide_bool (a[i] = b[i]) with
+      | true  -> begins (i + 1) n a b
+      | false -> false
+  )
+  | i n _ _ -> decide_bool (i = n)
