@@ -2,14 +2,17 @@
 // linux_process.lyr and linux_files.lyr of lyren/compiler/backends/native do in machine
 // code: it traps if a range leaves its bytes or a path does not end with a NUL, asks
 // again if a signal came first, and gives the low word of the answer. One that calls
-// the library of macOS does what darwin_host.lyr there does. The imports that start other
-// programs are in starts.lyr.
+// the library of macOS does what darwin_host.lyr and darwin_files.lyr there do. So only
+// an open, a read and a write start again there if a signal came first. The imports
+// that start other programs are in starts.lyr.
 //
 // The inputs are the values from 0 on, bytes as their place and their length.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.lift.imports
+
+let env.package.lift.image
 
 let env.package.lift.names
 
@@ -46,21 +49,21 @@ let {pub} write_blocks : bytes -> u32 -> imports.import -> u32 :=
       | imports.lstat          -> facts b names.lstat
       | imports.readlink       -> read_link   b
       | imports.read_folder    -> read_folder b
-      | imports.this_folder -> calls.ask b names.getcwd 2 (0, 1, 0, 0) |> calls.narrow b
-      | imports.open_below  -> below b names.openat   720896
-      | imports.unlink_below  -> below b names.unlinkat 0
-      | imports.rmdir_below   -> below b names.rmdirat  512
-      | imports.memory_file   -> with_name b
-      | imports.seek_file     -> seek b
-      | imports.second_number -> ordered b names.dup2
-      | imports.lock_file     -> ordered b names.flock
-      | imports.same_argument -> compare_argument b
-      | imports.choose_stream -> starts.choose_stream b
-      | imports.make_pipe     -> starts.make_pipe     b
-      | imports.split         -> starts.fork b
-      | imports.await_end     -> starts.wait b
-      | imports.replace       -> starts.execute b false
-      | imports.run_command   -> starts.execute b true
+      | imports.this_folder    -> name_folder b
+      | imports.open_below     -> below b names.openat   720896
+      | imports.unlink_below   -> below b names.unlinkat 0
+      | imports.rmdir_below    -> below b names.rmdirat  512
+      | imports.memory_file    -> with_name b
+      | imports.seek_file      -> seek b
+      | imports.second_number  -> ordered b names.dup2
+      | imports.lock_file      -> ordered b names.flock
+      | imports.same_argument  -> compare_argument b
+      | imports.choose_stream  -> starts.choose_stream b
+      | imports.make_pipe      -> starts.make_pipe     b
+      | imports.split          -> starts.fork b
+      | imports.await_end      -> starts.wait b
+      | imports.replace        -> starts.execute b false
+      | imports.run_command    -> starts.execute b true
   )
 
 let leave : bytes -> u32 :=
@@ -81,10 +84,26 @@ let give_slice : bytes -> u32 :=
 // The start is in the bytes, and so are as many as the count says. Return their place.
 let inside : bytes -> u32 :=
   | b -> (
-    let _    := calls.two b codes.lt_u 4 1 |> calls.is_zero b;
-    let left := calls.two b codes.sub 4 1;
-    let _    := calls.two b codes.lt_u left 2 |> calls.is_zero b;
+    let _ := in_memory b 3 4;
+    let _ := within b 4 1 2;
     calls.two b codes.add 3 1
+  )
+
+// On macOS all of the bytes have to be in the memory, or a place in them could start
+// again at zero.
+let in_memory : bytes -> u32 -> u32 -> u32 :=
+  | b place length -> match imports.on_mac b with
+    | false -> 0
+    | true  -> (
+      let memory := image.memory b |> out.literal b;
+      within b memory place length
+    )
+
+let within : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b whole start count -> (
+    let _    := calls.two b codes.lt_u whole start |> calls.is_zero b;
+    let left := calls.two b codes.sub whole start;
+    calls.two b codes.lt_u left count |> calls.is_zero b
   )
 
 // The low words of the seconds and of the nanoseconds. The system writes them to the
@@ -248,10 +267,14 @@ let close_file : bytes -> u32 :=
     let answer := calls.call b names.close 1 (0, 0, 0, 0);
     match imports.on_mac b with
       | false -> calls.narrow b answer
-      | true  -> (
-        let failed := out.literal b 4294967295;
-        calls.two b codes.eq answer failed |> reason_of b answer |> fail b
-      )
+      | true  -> settle b answer
+  )
+
+// Give the answer of a function of the library, or its reason for a -1.
+let settle : bytes -> u32 -> u32 :=
+  | b answer -> (
+    let failed := out.literal b 4294967295;
+    calls.two b codes.eq answer failed |> reason_of b answer |> fail b
   )
 
 // A function of the library gives -1 if it fails, and any other answer goes to the
@@ -318,6 +341,7 @@ let with_paths : bytes -> u32 -> u32 :=
 // The byte in front of the second part is a NUL whose index is below most.
 let parted : bytes -> u32 -> u32 :=
   | b most -> (
+    let _     := in_memory b 1 2;
     let index := out.literal b 1 |> calls.two b codes.sub 0;
     let _     := calls.two b codes.lt_u index most |> calls.holds b;
     let _     := calls.two b codes.add 1 index
@@ -326,44 +350,99 @@ let parted : bytes -> u32 -> u32 :=
     calls.two b codes.add 1 0
   )
 
-// The record of the system takes 144 bytes. Its first one is a part of the device, which
-// nobody reads, and tells that the mode is at 24.
+// The record of the system takes 144 bytes. Its first one is a part of the device,
+// which nobody reads, and tells that the mode is at 24, or at 4 on macOS.
 let facts : bytes -> u32 -> u32 :=
   | b name -> (
     let second := parted b 2;
     let left   := calls.two b codes.sub 2 0;
     let least  := out.literal b 144;
     let _      := calls.two b codes.lt_u left least |> calls.is_zero b;
-    let answer := calls.ask b name 3 (1, second, 0, 0);
-    let mark   := out.literal b 24;
-    let _      := out.pair b codes.store8 second mark;
-    calls.narrow b answer
+    match imports.on_mac b with
+      | false -> (
+        let answer := calls.ask b name 3 (1, second, 0, 0);
+        let _      := mark b second 24;
+        calls.narrow b answer
+      )
+      | true  -> (
+        let answer := calls.call b name 3 (1, second, 0, 0);
+        let _      := mark b second 4;
+        settle b answer
+      )
   )
+
+let mark : bytes -> u32 -> u32 -> u32 :=
+  | b at place -> out.literal b place |> out.pair b codes.store8 at
 
 let read_link : bytes -> u32 :=
   | b -> (
     let second := parted b 2;
     let left   := calls.two b codes.sub 2 0;
-    calls.ask b names.readlink 4 (1, second, left, 0) |> calls.narrow b
+    match imports.on_mac b with
+      | false -> calls.ask b names.readlink 4 (1, second, left, 0) |> calls.narrow b
+      | true  -> (
+        let most := calls.one b codes.extend_u left;
+        calls.call b names.readlink 4 (1, second, most, 0)
+          |> calls.one b codes.wrap
+          |> settle b
+      )
   )
 
-// If there is a record, its first byte tells that a name is at 19. That byte is a part of
-// the number of the file, which nobody reads.
+// If there is a record, its first byte tells that a name is at 19, or at 21 on macOS.
+// That byte is a part of the number of the file, which nobody reads.
 let read_folder : bytes -> u32 :=
   | b -> (
     let from   := inside b;
-    let answer := calls.ask b names.getdents64 3 (0, from, 2, 0)
-      |> calls.one b codes.wrap;
-    let zero := out.literal b 0;
-    let next := calls.coming b;
-    let _    := calls.two b codes.lt_s zero answer |> calls.choose b next (next + 1);
-    let _    := calls.block b;
-    let _    := calls.gives b answer;
-    let _    := calls.block b;
-    let mark := out.literal b 19;
-    let _    := out.pair b codes.store8 from mark;
+    let answer := entries_at b from |> calls.one b codes.wrap;
+    let zero   := out.literal b 0;
+    let some   := calls.two b codes.lt_s zero answer;
+    let next   := calls.coming b;
+    match imports.on_mac b with
+      | false -> (
+        let _ := calls.choose b next (next + 1) some;
+        let _ := calls.block b;
+        let _ := calls.gives b answer;
+        give_entries b from 19 answer
+      )
+      | true  -> (
+        let _ := calls.choose b (next + 1) next some;
+        let _ := give_entries b from 21 answer;
+        let _ := calls.block b;
+        settle b answer
+      )
+  )
+
+// The library of macOS also writes where it is in the folder, which nobody reads. That
+// goes to a place that neither this file nor starts.lyr has for anything else.
+let entries_at : bytes -> u32 -> u32 :=
+  | b from -> match imports.on_mac b with
+    | false -> calls.ask b names.getdents64 3 (0, from, 2, 0)
+    | true  -> (
+      let count    := calls.one b codes.extend_u 2;
+      let position := out.literal b 56;
+      calls.call b names.getdents64 4 (0, from, count, position)
+    )
+
+let give_entries : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from place answer -> (
+    let _ := calls.block b;
+    let _ := mark b from place;
     calls.gives b answer
   )
+
+// The library of macOS gives a place and no length, or 0 if it fails. The program looks
+// for the NUL itself, so the answer for a place is 0.
+let name_folder : bytes -> u32 :=
+  | b -> match imports.on_mac b with
+    | false -> calls.ask b names.getcwd 2 (0, 1, 0, 0) |> calls.narrow b
+    | true  -> (
+      let room   := calls.one b codes.extend_u 1;
+      let found  := calls.call b names.getcwd 2 (0, room, 0, 0);
+      let none   := out.long_literal b 0;
+      let failed := calls.two b codes.eq found none;
+      let zero   := out.literal b 0;
+      reason_of b zero failed |> fail b
+    )
 
 // A name in a folder that is open. No name has as many bytes as a sign needs.
 let below : bytes -> u32 -> u32 -> u32 :=

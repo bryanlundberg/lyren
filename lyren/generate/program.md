@@ -211,9 +211,10 @@ tell the two apart, since `through Coda` stands for a unit that needs neither S0
 The size does.
 
 On a Mac the lifter gets `2FM` and `FM` instead, and `aarch64_macos` writes the object. A
-program that reads its input, its arguments or the clock or opens files by name has a
-[module there](../../coda/lift/README.md#on-macos). One that looks into a folder, asks
-for facts about a file, or removes or renames one goes to `link`.
+program that reads its input, its arguments or the clock, opens files by name, lists a
+folder or asks for facts about a file has a
+[module there](../../coda/lift/README.md#on-macos). One that makes, removes or renames
+files goes to `link`.
 
 ## Speed
 

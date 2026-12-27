@@ -1,0 +1,240 @@
+// Look at files and folders, see lifted.lyr. The arguments are WAY and mostly PATH and
+// numbers in decimal digits. Answers go to stderr, and names and texts to stdout. The
+// ways in capital letters break a rule of the calls. They need a PATH, too, since a
+// program without one ends before its call. A path of `w` has 40,000 octets, more than
+// other calls take, and starts with a zero octet.
+let env.memory := 1
+
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+let env.deps.compiler.backends.native.file_process.(host_entries, host_folder)
+let env.deps.compiler.backends.native.file_process.(host_lstat, host_readlink)
+let env.deps.compiler.backends.native.file_process.(host_stat)
+let env.deps.compiler.backends.native.host_process.(host_arg, host_close, host_open)
+let env.deps.compiler.backends.native.host_process.(host_write)
+let env.deps.compiler.backends.native.process.(process_exit)
+let env.deps.compiler.backends.native.report_process.(host_monotonic, host_scratch)
+let env.package.compiler.darwin.say.(say)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let path  := argument 2;
+    let split := size path;
+    let _     := match get (argument 1, 0) with
+      | 115 -> facts 0 path
+      | 108 -> facts 1 path
+      | 114 -> link_text path (number 3)
+      | 101 -> names path (number 3)
+      | 110 -> say (host_entries (number 2, 0, 4, alloc 4))
+      | 102 -> many path 100
+      | 103 -> here (number 2)
+      | 107 -> kept path
+      | 105 -> twice path
+      | 65  -> say (host_stat  (split, joined path 143))
+      | 66  -> say (host_lstat (split, joined path 143))
+      | 67  -> say (host_stat  (0,     joined path 144))
+      | 68  -> say (host_stat (split - 1, joined path 145))
+      | 69  -> say (host_lstat (split + 145, joined path 144))
+      | 70  -> say (host_readlink (0, joined path 4))
+      | 71  -> say (host_readlink (split - 1, joined path 4))
+      | 72  -> say (host_readlink (split + 5, joined path 4))
+      | 73  -> say (host_entries (99, 5, 0, alloc 4))
+      | 74  -> say (host_entries (99, 2, 3, alloc 4))
+      | 75  -> say (host_entries (99, 0 - 1, 1, alloc 4))
+      | 76  -> say (host_entries (99, 2, 0 - 1, alloc 4))
+      | 119 -> say (host_stat (40000, alloc 40144))
+      | _   -> process_exit 2;
+    process_exit 0
+  )
+
+// An argument with a zero octet behind it.
+let argument : u32 -> bytes :=
+  | k -> (
+    let text := alloc (host_arg (k, "") + 1);
+    let _    := host_arg (k, text);
+    text
+  )
+
+let number : u32 -> u32 :=
+  | k -> digits (argument k) 0 0
+
+let digits : bytes -> u32 -> u32 -> u32 :=
+  | text i n -> match get (text, i) with
+    | 0     -> n
+    | digit -> digits text (i + 1) (10 * n + digit - 48)
+
+// The path and so many points behind it, where the answer goes.
+let joined : bytes -> u32 -> bytes :=
+  | path count -> copied (points (size path + count)) path 0
+
+let points : u32 -> bytes :=
+  | count -> filled (alloc count) count
+
+let filled : bytes -> u32 -> bytes :=
+  | room left -> match left with
+    | 0 -> room
+    | _ -> (
+      let _ := put (room, left - 1, 46);
+      filled room (left - 1)
+    )
+
+let copied : bytes -> bytes -> u32 -> bytes :=
+  | room path i -> match size path - i with
+    | 0 -> room
+    | _ -> (
+      let _ := put (room, i, get (path, i));
+      copied room path (i + 1)
+    )
+
+// What a program of the full dialect reads of a record: the sign, the mode, both words
+// of the size and of the seconds, and the nanoseconds.
+let facts : u32 -> bytes -> u32 :=
+  | own path -> (
+    let room   := joined path 144;
+    let from   := size path;
+    let answer := match own with
+      | 0 -> host_stat  (from, room)
+      | _ -> host_lstat (from, room);
+    let _ := say answer;
+    let _ := say (get (room, from));
+    match answer with
+      | 0 -> (
+        let _ := say (word room (from + 4) % 65536);
+        let _ := say (word room (from + 96));
+        let _ := say (word room (from + 100));
+        let _ := say (word room (from + 48));
+        let _ := say (word room (from + 52));
+        say (word room (from + 56))
+      )
+      | _ -> 0
+  )
+
+let word : bytes -> u32 -> u32 :=
+  | room at -> (
+    let high := get (room, at + 3) * 256 + get (room, at + 2);
+    (high * 256 + get (room, at + 1)) * 256 + get (room, at)
+  )
+
+// The points that stay show how much the call wrote. The next bytes of the memory are
+// four more of them.
+let link_text : bytes -> u32 -> u32 :=
+  | path count -> (
+    let room  := joined path count;
+    let guard := points 4;
+    let _     := say (host_readlink (size path, room));
+    let _     := host_write (1, size path, count, room);
+    host_write (1, 0, 4, guard)
+  )
+
+// All names in a folder, read into so many octets behind three others. The sign stands
+// in front of each part, and an octet at its place stays at the end.
+let names : bytes -> u32 -> u32 :=
+  | path count -> (
+    let folder := host_open (0, 0, path);
+    match folder with
+      | _ when 2147483647 < folder -> say folder
+      | _ -> (
+        let _ := parts folder count (points (count + 7));
+        say (host_close folder)
+      )
+  )
+
+let parts : u32 -> u32 -> bytes -> u32 :=
+  | folder count room -> (
+    let _ := put (room, 3, 46);
+    match host_entries (folder, 3, count, room) with
+      | 0 -> (
+        let _ := host_write (2, 0, 4, room);
+        let _ := host_write (2, count + 3, 4, room);
+        say 0
+      )
+      | n when 2147483647 < n -> (
+        let _ := host_write (2, 0, 4, room);
+        say n
+      )
+      | n -> (
+        let _ := listed room 3 (n + 3) (get (room, 3));
+        parts folder count room
+      )
+  )
+
+let listed : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | room at stop sign -> match stop - at with
+    | 0 -> 0
+    | _ -> (
+      let _ := write (48 + get (room, at + sign - 1));
+      let _ := write 32;
+      let _ := shown room (at + sign);
+      let _ := write 10;
+      let n := get (room, at + 17) * 256 + get (room, at + 16);
+      listed room (at + n) stop sign
+    )
+
+let shown : bytes -> u32 -> u32 :=
+  | room at -> match get (room, at) with
+    | 0 -> 0
+    | letter -> (
+      let _ := write letter;
+      shown room (at + 1)
+    )
+
+// No descriptor stays open, so few of them are enough for this.
+let many : bytes -> u32 -> u32 :=
+  | path left -> match left with
+    | 0 -> say 0
+    | _ -> (
+      let folder := host_open (0, 0, path);
+      let answer := host_entries (folder, 0, 4096, alloc 4096);
+      match host_close folder with
+        | 0 when answer < 2147483648 -> many path (left - 1)
+        | _                          -> say answer
+    )
+
+let here : u32 -> u32 :=
+  | count -> (
+    let room   := points count;
+    let guard  := points 4;
+    let answer := host_folder room;
+    let _      := say answer;
+    let _      := match answer with
+      | 0 -> shown room 0
+      | _ -> 0;
+    host_write (1, 0, 4, guard)
+  )
+
+// The answers of the system leave what the module keeps in front of its own memory.
+let kept : bytes -> u32 :=
+  | path -> (
+    let room   := host_scratch (alloc 3);
+    let _      := put (room, 2, 7);
+    let _      := host_monotonic 0;
+    let _      := say (host_stat (1, alloc 145));
+    let folder := host_open (0, 0, path);
+    let answer := host_entries (folder, 0, 4096, alloc 4096);
+    let _      := match answer - 1 with
+      | _ when answer - 1 < 4096 -> say (host_close folder)
+      | _                        -> say answer;
+    let _ := say (host_folder (alloc 1024));
+    let (_, nanos) := host_monotonic 0;
+    let _ := say (nanos / 1000000000);
+    let _ := say (size (host_scratch ""));
+    say (get (host_scratch "", 2))
+  )
+
+// Every call two times, for looks.c.
+let twice : bytes -> u32 :=
+  | path -> (
+    let _    := facts 0 path;
+    let _    := facts 0 path;
+    let _    := facts 1 path;
+    let _    := facts 1 path;
+    let _    := link_text path 6;
+    let _    := link_text path 6;
+    let _    := say (host_entries (99, 0, 12, alloc 12));
+    let room := points 16;
+    let _    := say (host_entries (99, 2, 12, room));
+    let _    := host_write (1, 0, 16, room);
+    let _    := here 6;
+    here 6
+  )

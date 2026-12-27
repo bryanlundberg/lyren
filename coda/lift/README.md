@@ -239,6 +239,10 @@ macOS promises nothing about the numbers of its calls. Behind an `M` the module 
 | 8, `host_write` | `write`, again if a signal comes first |
 | 9, `host_close` | `close`, once |
 | 15, `host_monotonic` | `clock_gettime` with the number 6, and a `check` of the 0 |
+| 28 and 29, `host_stat` and `host_lstat` | `stat` and `lstat`, once. The first byte of the record becomes 4, the place of the mode |
+| 30, `host_readlink` | `readlink`, once |
+| 31, `host_entries` | `__getdirentries64`, once. The first byte of the records becomes 21, the place of a name |
+| 32, `host_folder` | `getcwd`, once. The answer is 0 and not a length |
 
 A program asks for a file with the flags of Linux, and the bits of macOS are others. The
 module takes the eight words that the process linker takes, as wholes, and adds the
@@ -264,6 +268,10 @@ brings the four bytes to address 16, where the time comes, too. The answer is th
 reason below zero, as on Linux. Nothing between the two calls changes `errno`: the
 output that waits has gone out before the first one.
 
+`__getdirentries64` also writes the position in the folder that it began at. The library
+does not read what was there, and no module does, so the 8 bytes at address 56 serve
+every call. The descriptor itself knows where the next one goes on.
+
 `send` would lose that reason, and a module with one leaves `SIGPIPE` as it is. A module
 for macOS has none, so its program [ignores the
 signal](../system/README.md#how-a-program-ends) and a pipe that nobody reads is an error
@@ -273,8 +281,8 @@ Each import states a `stack` of 32 KiB. That is as much as the
 [lowerer](../system/stack.lyr) leaves for the functions that it calls itself, and a
 program [makes sure of it](../system/README.md#the-stack-of-c) when it starts.
 
-Any other import is `unsupported import N`, since its flags or records differ there. So
-a program that looks into a folder goes to the process linker. So does one that reads
+Any other import is `unsupported import N`. So a program that starts another one, or that
+makes, renames or removes files, goes to the process linker. So does one that reads
 single bytes with `read` and also calls import 7 or 9, since the module has no `take`
 there. No program of the full dialect reads single bytes.
 

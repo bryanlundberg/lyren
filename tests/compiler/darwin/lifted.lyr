@@ -1,9 +1,9 @@
 // The calls that the lifter of Coda has for macOS, see coda/lift/bodies.lyr.
-// streams.lyr and opened.lyr become programs twice, by the process linker and through
-// Coda, and both have to answer as the cases here state. The arguments are the
+// streams.lyr, opened.lyr and looks.lyr become programs twice, by the process linker
+// and through Coda, and both have to answer as the cases state. The arguments are the
 // directory of a boot, the one with the programs and a fresh one, all absolute.
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(alloc, bytes, get, put)
 
 // The packaged tools and the fresh directory.
 let place := new (
@@ -34,6 +34,13 @@ let main : u32 -> u32 :=
     let _      := says at only "exec \"$0\"" "2\n\n";
     let _      := says at (again_by_coda at only "only") "exec \"$0\"" "2\n\n";
     let _      := outside at (under (arg 2) "outside");
+    let looks  := under (arg 2) "looks";
+    let _      := every_look at looks 0;
+    let _      := looks_again at looks "looks-linked";
+    let again  := again_by_coda at looks "looks";
+    let _      := every_look at again 0;
+    let _      := looks_again at again "looks-again";
+    let _      := alone at 0;
     let _      := aliases at;
     let _      := driver at (under (arg 1) "lyr");
     out (literal "Lifted programs passed.\n")
@@ -188,7 +195,14 @@ let driver : place -> u32 -> u32 :=
       "0\nvalue \"there is no such file\"\n\n";
     let path := built_by at lyr "writes" (literal "tests/compiler/darwin/writes.lyr");
     let _    := says at path "exec \"$0\" < seven" "0\nvalue (4, 0)\n\n1234";
-    let _    := says at path "exec \"$0\" < seven 2>&-" "0\nvalue (4, 2)\n\n";
+    let list := built_by at lyr "listed" (literal "tests/compiler/darwin/listed.lyr");
+    let made := "mkdir in in/a && printf 123 > in/b && ln -s b in/link && ";
+    let look := "cd in && \"$0\" \"$PWD\" | sed \"s|$(pwd -P)|here|\"";
+    let _    := says_there at list (append (literal made) (literal look))
+      (literal "0\nvalue \"a b link 3 b here\"\n\n");
+    let _ := says at list "exec \"$0\" none"
+      "0\nvalue \"there is no such file\"\n\n";
+    let _ := says at path "exec \"$0\" < seven 2>&-" "0\nvalue (4, 2)\n\n";
     let _ := says at path "exec ./piped default \"$0\" < seven" "0\nvalue (4, 1)\n\n";
     says at path "exec ./piped ignored \"$0\" < seven" "0\nvalue (4, 1)\n\n"
   )
@@ -310,9 +324,14 @@ let outside : place -> u32 -> u32 :=
 // The image with these four records for those that load the place and the length of the
 // path. The table of LRP2 has 15 imports, and `host_open` is number 6.
 let with_path : u32 -> u32 -> u32 :=
-  | table records -> (
+  | table records -> with_slice table records 15 6
+
+// The same for the last input of an import, in a table with so many of them.
+let with_slice : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | table records count import -> (
     let image := buffer table;
-    let at    := call_of image (load_word image 28) 68;
+    let first := load_word image (4 + 4 * import);
+    let at    := call_of image first (8 + 4 * count);
     cat (slice table 0 (at - 20)) records (slice table at (length table))
   )
 
@@ -337,3 +356,153 @@ let aliases : place -> u32 :=
     let script := literal "\"$0\" && stat -f %Lp made";
     says_there at path script (literal "0\n640\n\n")
   )
+
+// The cases of looks.lyr, which run as those of opened.lyr do.
+let every_look : place -> u32 -> u32 -> u32 :=
+  | at program i -> match i with
+    | 41 -> 0
+    | _  -> (
+      let (script, expected) := look_at i;
+      let _ := says_there at program (literal script) (literal expected);
+      every_look at program (i + 1)
+    )
+
+// The first call of each function fails as if a signal came first, and that is the
+// answer. The second one gets all that looks.c states.
+let looks_again : place -> u32 -> bytes -> u32 :=
+  | at program name -> (
+    let place (own := own, ..) := at;
+    let source := literal ".o\ttests/compiler/darwin/looks.c";
+    let asked  := compiled (append program source) (under own name);
+    let text   := "0\n..........link........\x15nnnnnnnnnnn....../here....\n";
+    let facts  := "0 4 33184 2 1 4 3 5 ";
+    let first  := cat (literal "-4 4 stat 2 seven ") (literal facts)
+      (literal "-4 4 lstat 2 seven ");
+    let links  := "-4 readlink 2 seven 6 4 ";
+    let rest   := "-4 entries 2 99 12 0 1 12 -4 getcwd 2 6 0 ";
+    let wanted := cat first (literal facts) (append (literal links) (literal rest));
+    says_there at asked (literal "exec \"$0\" i seven") (append (literal text) wanted)
+  )
+
+// Programs with one of the calls and nothing else that can fail. Each one ends with the
+// reason. Then the bytes go on at zero, end behind the memory of 1 MiB, or end with it.
+let alone : place -> u32 -> u32 :=
+  | at i -> match i with
+    | 5 -> 0
+    | _ -> (
+      let (name, sized, expected) := alone_at i;
+      let program := under (arg 2) name;
+      let _       := says at program "exec \"$0\"" expected;
+      let _       := says at (again_by_coda at program name) "exec \"$0\"" expected;
+      let table   := file (append program (literal ".lrp"));
+      let last    := 1048576 - load_word sized 0;
+      let _       := moved at table i (0 - 6) sized "1\n\n";
+      let _       := moved at table i (last + 1) sized "1\n\n";
+      let _       := moved at table i last sized expected;
+      alone at (i + 1)
+    )
+
+// The name of an import and its program, the bytes that it gets, and how it ends.
+let alone_at : u32 -> (bytes, bytes, bytes) :=
+  | i -> match i with
+    | 0 -> ("stat",     "\xa0\x00\x00\x00", "2\n\n")
+    | 1 -> ("lstat",    "\xa0\x00\x00\x00", "2\n\n")
+    | 2 -> ("readlink", "\x10\x00\x00\x00", "2\n\n")
+    | 3 -> ("entries",  "\x10\x00\x00\x00", "9\n\n")
+    | _ -> ("folder", "\x08\x00\x00\x00", "34\n\n")
+
+// The five are the last imports of the 33 of LRP7, from number 28 on.
+let moved : place -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | at table i start sized expected -> (
+    let swaps   := literal "\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00";
+    let second  := append (literal "\x01") (literal sized);
+    let records := cat (literal "\x01") (word_text start) (append second swaps);
+    on_both at (with_slice table records 33 (28 + i)) "moved" expected
+  )
+
+let word_text : u32 -> u32 :=
+  | n -> (
+    let text := alloc 4;
+    let _    := put (text, 0, n % 256);
+    let _    := put (text, 1, n / 256   % 256);
+    let _    := put (text, 2, n / 65536 % 256);
+    let _    := put (text, 3, n / 16777216);
+    literal text
+  )
+
+// First the facts of files, whose sign is 4, with the size and the time in two words
+// each. Then links, folders, the folder of the run, and calls that break a rule, which
+// end the program with status 1.
+let look_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 0  -> (
+      "chmod 640 seven; TZ=UTC touch -t 200102030405.06 seven; exec \"$0\" s seven",
+      "0\n\n0 4 33184 5 0 981173106 0 0 "
+    )
+    | 1  -> (
+      "chmod 640 seven; touch -d 2001-02-03T04:05:06.123456789Z seven; \"$0\" l seven",
+      "0\n\n0 4 33184 5 0 981173106 0 123456789 "
+    )
+    | 2  -> (
+      "mkfile -n 4294967298 a; TZ=UTC touch -t 210602070628.20 a; \"$0\" s a; rm a",
+      "0\n\n0 4 33152 2 1 4 1 0 "
+    )
+    | 3  -> ("mkdir -m 750 a; \"$0\" s a 2>&1 | cut -c 1-9", "0\n0 4 16872\n\n")
+    | 4  -> (
+      "chmod 640 seven; ln -s seven a; \"$0\" s a 2>&1 | cut -c 1-14",
+      "0\n0 4 33184 5 0 \n\n"
+    )
+    | 5  -> (
+      "ln -s seven a; chmod -h 700 a; \"$0\" l a 2>&1 | cut -c 1-14",
+      "0\n0 4 41408 5 0 \n\n"
+    )
+    | 6  -> ("ln -s none a; exec \"$0\" s a", "0\n\n-2 4 ")
+    | 7  -> ("exec \"$0\" l none", "0\n\n-2 4 ")
+    | 8  -> ("exec \"$0\" s seven/a", "0\n\n-20 4 ")
+    | 9  -> ("exec \"$0\" l ''", "0\n\n-2 4 ")
+    | 10 -> ("ln -s seven a; exec \"$0\" r a 6", "0\nseven.....\n5 ")
+    | 11 -> ("ln -s seven a; exec \"$0\" r a 5", "0\nseven....\n5 ")
+    | 12 -> ("ln -s seven a; exec \"$0\" r a 3", "0\nsev....\n3 ")
+    | 13 -> ("ln -s seven a; exec \"$0\" r a 0", "0\n....\n0 ")
+    | 14 -> ("exec \"$0\" r seven 4", "0\n........\n-22 ")
+    | 15 -> ("exec \"$0\" r none 4", "0\n........\n-2 ")
+    | 16 -> ("mkdir a; exec \"$0\" e a 4096", "0\n4 .\n4 ..\n\n........0 0 ")
+    | 17 -> (
+      "mkdir a a/b; >a/c; ln -s c a/d; mkfifo a/e; \"$0\" e a 4096 | LC_ALL=C sort",
+      "0\n1 e\n4 .\n4 ..\n4 b\n8 c\n: d\n\n........0 0 "
+    )
+    | 18 -> (
+      "mkdir a; (cd a; touch $(seq 1200)); \"$0\" e a 4096 | sort -u | grep -c ^8",
+      "0\n1200\n\n........0 0 "
+    )
+    | 19 -> ("mkdir a; exec \"$0\" e a 8", "0\n\n....-22 0 ")
+    | 20 -> ("mkdir a; exec \"$0\" e a 0", "0\n\n....-22 0 ")
+    | 21 -> ("exec \"$0\" e none 4096", "0\n\n-2 ")
+    | 22 -> ("exec \"$0\" e seven 4096", "0\n\n....-22 0 ")
+    | 23 -> ("exec \"$0\" n 99", "0\n\n-9 ")
+    | 24 -> ("mkdir a; ulimit -n 10; exec \"$0\" f a", "0\n\n0 ")
+    | 25 -> (
+      "pwd -P | tr '\\n' . > a; \"$0\" g 1024 > b; printf ... >> a; cmp a b",
+      "0\n\n0 "
+    )
+    | 26 -> (
+      "n=$(pwd -P | wc -c); \"$0\" g $((n - 1)); \"$0\" g $((n + 0)) > a",
+      "0\n....\n-34 0 "
+    )
+    | 27 -> ("exec \"$0\" g 0", "0\n....\n-22 ")
+    | 28 -> ("exec \"$0\" k .", "0\n\n-2 0 0 0 3 7 ")
+    | 29 -> ("exec \"$0\" A seven", "1\n\n")
+    | 30 -> ("exec \"$0\" B seven", "1\n\n")
+    | 31 -> ("exec \"$0\" C seven", "1\n\n")
+    | 32 -> ("exec \"$0\" D seven", "1\n\n")
+    | 33 -> ("exec \"$0\" E seven", "1\n\n")
+    | 34 -> (
+      "for w in F G H; do \"$0\" $w seven; echo $?; done",
+      "0\n1\n1\n1\n\n"
+    )
+    | 35 -> ("exec \"$0\" I seven", "1\n\n")
+    | 36 -> ("exec \"$0\" J seven", "1\n\n")
+    | 37 -> ("exec \"$0\" K seven", "1\n\n")
+    | 38 -> ("exec \"$0\" L seven", "1\n\n")
+    | 39 -> ("exec \"$0\" w seven", "0\n\n-2 ")
+    | _  -> ("exec \"$0\" ? seven", "2\n\n")

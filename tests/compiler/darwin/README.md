@@ -171,10 +171,22 @@ addresses, which is a trap even with flags that no call has. [only.lyr](only.lyr
 nothing else that can fail. [aliases.json](aliases.json) is a module of Coda that
 imports `open` twice under other names, with a mode and without one.
 
+[looks.lyr](looks.lyr) looks at files and folders, also as two programs. The size and the
+time of a file have to come with both of their words, and `lstat` has to tell of a link
+what `stat` tells of the file. Points around the room for an answer show that no call
+writes more than it got. A folder comes in several parts, and the byte at the start of
+the room stays at the end. A file is no folder, for which macOS gives -22. With
+[looks.c](looks.c) the first call of each function fails with `EINTR`, which is the
+answer here, since the process linker does not ask again. Each program of [alone](alone)
+calls one of the functions and nothing else that can fail. It also runs with bytes that
+go on at address zero, that end one octet behind the memory, and that end with it. Only
+the last ones reach the system.
+
 The lifter has to refuse [mixed.lyr](mixed.lyr), which reads one byte of its input and
 then a slice. The program of the process linker gets the bytes right behind the first.
 
-At last `lyr build` makes programs of [named.lyr](named.lyr) and
-[writes.lyr](writes.lyr) in the full dialect. They have to take the way through Coda.
+At last `lyr build` makes programs of [named.lyr](named.lyr), [writes.lyr](writes.lyr)
+and [listed.lyr](listed.lyr) in the full dialect. They have to take the way through Coda.
 The first one writes a file, adds to it and reads it. The second one names the error of
-a write to a closed descriptor and to a pipe that nobody reads.
+a write to a closed descriptor and to a pipe that nobody reads. The third one lists a
+folder and says where a link in it leads.
