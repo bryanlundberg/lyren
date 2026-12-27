@@ -149,6 +149,11 @@ behind it can notice a mistake here, so these are rules.
 
 ## 7. Order of work
 
+[ADR-084](decisions.md#adr-084) proposes a single Wire v2 encoding across
+these tracks. Its [F4 rules](wire-v2-records.md#shapes) and
+[acceptance vectors](../tests/wire-v2.md) await review. The table tracks
+implementation separately.
+
 Three tracks run side by side. Later steps need what stands above them in the same
 track.
 

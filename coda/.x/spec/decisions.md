@@ -79,7 +79,9 @@ header, strictly ordered self-framed sections, `PrefixVarInt`, `CONSTPOOL` with 
 tagged relative `ValRef`, closed `TYPETAB`, grouped opcodes with `0xF0..0xFE` pages, and
 a mandatory Zero-Trust `0xFF TRAILER` for streaming pipes and O(1) `mmap` indexing).
 [`.coda`](wire-v2-text.md) is a thin Unicode-first 1:1 notation with ASCII input aliases
-and no second verifier. Rejected: keeping JSON for Wire v2.
+and no second verifier. One version covers F0 through F5. Keep recursive
+[shapes](wire-v2-records.md#shapes) separate from the shared type DAG.
+[Vectors](../tests/wire-v2.md) pin the bytes. Rejected: keeping JSON for Wire v2.
 
 ### ADR-075
 

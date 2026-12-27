@@ -10,6 +10,12 @@ Wire v2 replaces the JSON exchange format of [Wire v1](../../graph/README.md) wi
 canonical, self-framed binary module (`.cw`) and a lossless 1:1
 [text notation](wire-v2-text.md) (`.coda`). All fixed-width integers are little-endian.
 
+The [record grammar](wire-v2-records.md) completes the layouts below.
+[Examples and mutations](../tests/wire-v2.md) give expected bytes. One version
+covers F0 through F5, P2 and M2. P3 producers preserve loans and owners through
+F2 grants and F4 shapes. A reader reports a valid profile it cannot execute
+as unsupported. Wire v1 and its JSON readers keep their contracts.
+
 ## 1. Goals and boundaries
 
 1. **Single verification path.** Tools (`verify`, `evaluate`, `optimize`, `compile`,
@@ -56,7 +62,7 @@ trailer = section(id = 0xFF, flags = 0x01, byte_len, [pad], trailer_payload)
   after the request newline without skipping whitespace (`0x43` requires the full 8-byte
   magic).
 - **Producer emission.** Producers with an in-memory graph (`lift`, `next_coda`,
-  `optimize`, `narrow`) emit `.cw` in two linear passes over memory (collect/sort
+  `optimize`, `narrow`) emit `.cw` in two passes over memory (collect/sort
   tables and measure section lengths, then stream header, body, and `0xFF TRAILER`
   sequentially without seeking).
 
@@ -76,14 +82,15 @@ trailer = section(id = 0xFF, flags = 0x01, byte_len, [pad], trailer_payload)
 | 2 | `HAS_DATA` | `0x08 DATA` is present |
 | 3 | `HAS_IMPORTS` | `0x05 IMPORTS` is present |
 | 4 | `HAS_SYS_IO` | `send` or `stop` appears in any function |
-| 5 | `F1_FLOATS` | `f32`/`f64` type, constant, or float operation appears |
-| 6 | `P2_FNREF` | A `fn` type appears in a value, parameter, result, or nested position (excluding top-level `FUNC_SIGS.sig_type`), or `ref`/`call_ref`/`tail_ref`/`invoke_ref` appears |
+| 5 | `F1_FLOATS` | `f32`/`f64` type, constant, width, lane or float operation appears |
+| 6 | `P2_FNREF` | A `fn` type appears in a value, parameter, result, or nested position (excluding signature wrappers for definitions and protocols), or `ref`/`call_ref`/`tail_ref`/`invoke_ref` appears |
 | 7 | `F2_OWNED` | `ptr`/`own`/`state`/`or` outcomes or owned-memory ops appear |
 | 8 | `F3_FLAT_ATOMICS` | Flat `atomic_load`/`atomic_store`/`atomic_rmw`/`atomic_cas` or `fence` appears |
-| 9 | `F3_THREADS` | `thread`, `wait`, or `wake` appears |
-| 10 | `F3_OWNED_SYNC` | Owned atomics, `share`/`unshare`, `volatile_*`, `MAPPINGS`, or `PROTOCOLS` appears |
+| 9 | `F3_THREADS` | `spawn`, `join`, `wait`, or `wake` appears |
+| 10 | `F3_OWNED_SYNC` | Owned atomics, `share`/`unshare`, `volatile_*`, shared grant modes, `MAPPINGS`, or `PROTOCOLS` appears |
 | 11 | `F5_SIMD` | `v128`, SIMD ops, `feature`, or function `needs` appears |
-| 12..15 | Reserved | Must be 0 (F4 `shape` is unassigned until settled) |
+| 12 | `F4_SHAPES` | `SHAPETAB`, a shape or nullable type, or an F4 operation appears |
+| 13..15 | Reserved | Must be 0 |
 
 Framing, decoding, and graph verification run before target `unsupported` diagnostics so
 malformed modules are never misreported as target limitations
@@ -121,13 +128,19 @@ gives `z = 8`, `k = 9`):
 
 ## 5. Section framing
 
-Sections appear in strictly ascending ID order, each at most once, and empty optional
-sections are omitted:
+Sections occur once in ascending ID order. Require STRTAB, TYPETAB, FUNC_SIGS,
+EXPORTS, FUNC_BODY and TRAILER. Require CONFIG exactly when memory or room is
+declared. Omit other tables exactly when empty. ASSUMPTIONS is forbidden.
+REQUIRED marks semantic content that must survive stripping. Even NAMES must
+validate before stripping. Refuse a wrong flag or presence with D4.
+
+`SHAPETAB` follows the bodies. Readers defer shape checks until it arrives.
+The streaming reader buffers bounded references and checks all before use.
 
 ```text
 Section {
   id:       u8         // unknown, duplicate, or out-of-order -> D4
-  flags:    u8         // bit 0: REQUIRED (1 for 0x01..0x0C and 0xFF; 0 for 0x80 NAMES)
+  flags:    u8         // bit 0: REQUIRED (1 for 0x01..0x0D and 0xFF; 0 for 0x80 NAMES)
                        // bits 1..7: must be 0 -> D4
   byte_len: uvarint32  // payload length in bytes (excludes pad)
   pad:      u8[0..7]   // zero bytes to reach fixed section alignment -> non-zero is D4
@@ -149,7 +162,7 @@ Section {
 | --- | --- | :---: | :---: | --- |
 | `0x01` | `CONFIG` | 1 | 1B | `cfg_flags: u8` (`bit0: HAS_MEMORY`, `bit1: HAS_ROOM`, others 0; `0` is refused). `HAS_MEMORY` carries `memory_pages: uvarint32` (`1..65536`); `HAS_ROOM` carries `room_bytes: uvarint32` (`1..2147483647`) |
 | `0x02` | `STRTAB` | 1 | 4B | `count: u32`, `offsets[count+1]: u32`, `utf8_bytes[]`. `offsets[0] == 0`, monotonic, `offsets[count] == bytes_len`. Valid UTF-8, no `Bidi_Control`, strictly ascending unsigned UTF-8 byte order, unique, no unused entries (`D8`). Empty `""` is allowed only when referenced by a Wasm import `(module, name)`. Defined function and import `@name` entries match `^[a-z][a-z_0-9]{0,95}$` |
-| `0x03` | `TYPETAB` | 1 | 1B | Closed, function-independent composite types only: `TAG_FN`, `TAG_OR`, `TAG_PTR(align >= 2, power of two)`, signature-level `TAG_OWN(k / in_k)`, signature-level `TAG_STATE(grant... using k / in_k)`. `TAG_OR` is valid only as a function, import, or `fn` result list (`>= 2` outcomes, non-nested). `ptr(1)` uses primitive `0x05`. Grants inside `TAG_STATE` are sorted by `(place, from, to, mode)`. Topological DAG order with deterministic structural tie-break, unique, no unused entries (`D8`) |
+| `0x03` | `TYPETAB` | 1 | 1B | Closed, function-independent composite types only: `TAG_FN`, `TAG_OR`, `TAG_PTR(align >= 2, power of two)`, signature-level `TAG_OWN(k / in_k)`, signature-level `TAG_STATE(grant... using k / in_k)`, F4 tree and nullable pointer. `TAG_OR` is valid only as a function, import, or `fn` result list (`>= 2` outcomes, non-nested). `ptr(1)` uses primitive `0x05`. Grants inside `TAG_STATE` are sorted by `(place, from, to, mode)`. DAG order by height then encoded bytes per the record grammar, unique, no unused entries (`D8`) |
 | `0x04` | `CONSTPOOL` | 1 | 8B | 24-byte header `n_i32, n_i64, n_f32, n_f64, n_v128, pad=0` (each `u32`; non-zero `pad` is `D8`), followed by tightly packed raw-bit arrays in descending alignment order: `v128[n_v128]` (16B LE `u64` pairs), `i64[n_i64]`, `f64[n_f64]`, `i32[n_i32]`, `f32[n_f32]`. **Logical flat constant ID space** is `[i32..., i64..., f32..., f64..., v128...]` so small `i32` constants occupy 1-byte IDs `0..63`. Order: `i32`/`i64` strictly ascending zigzag; `f32`/`f64`/`v128` strictly ascending unsigned raw bits (preserving `-0.0` vs `+0.0` and every NaN payload per [ADR-076](decisions.md#adr-076)). Unique, no unused entries (`D8`) |
 | `0x05` | `IMPORTS` | 1 | 1B | External function declarations occupying unified function IDs `0 .. imp_cnt - 1`. Each entry: `name_str`, `from` (`c(sym)` / `linux(n)` / `wasm(mod,name)` / `start(argc\|arg_size\|arg_copy\|exit\|environment_size\|environment_copy)`), boundary arg/result lists only (internal Coda types derive deterministically), optional F2 `choose`, `reach` (`args`/`all`) |
 | `0x06` | `FUNC_SIGS` | 1 | 1B | Lightweight headers for all defined functions `0 .. func_cnt - 1` (unified call ID `imp_cnt + i`): `name_str`, `sig_type` (`TAG_FN` in `TYPETAB`), `sig_flags` (`bit0: HAS_NEEDS`), optional `[needs_cnt, feature_str...]`. Precedes `FUNC_BODY` so mutually recursive calls verify in one pass |
@@ -159,7 +172,8 @@ Section {
 | `0x0A` | `PROTOCOLS` | 1 | 1B | Precedes `FUNC_BODY`. F3 concurrency protocols: `name_str`, `kind: u8`, `order: u8`, `scope: u8`, `grant_sig: type_id` |
 | `0x0B` | `ASSUMPTIONS` | 1 | 1B | Reserved for auditable `unsafe` external contracts (`rule.md` Q10). Refused in v2.0 (`D4`) |
 | `0x0C` | `FUNC_BODY` | 1 | 4B | `func_cnt` length-prefixed isolated function bodies (§7) |
-| `0x80` | `NAMES` | 0 | 1B | Closed optional section storing `%val` (absolute ID `0..value_cnt-1`) and `^blk` (`0..block_cnt-1`) names in its own self-contained string pool (never referencing `STRTAB`). When present, validated for UTF-8, NFC uniqueness per function, `XID`, no `Bidi_Control`, and no `Default_Ignorable_Code_Point`. Stripped when packaging into LYRA Kind 4 |
+| `0x0D` | `SHAPETAB` | 1 | 1B | F4 layouts with recursive child IDs ([records](wire-v2-records.md#shapes)) |
+| `0x80` | `NAMES` | 0 | 1B | Closed optional section storing `%val` (absolute ID `0..value_cnt-1`) and `^blk` (`0..block_cnt-1`) names in its own self-contained string pool (never referencing `STRTAB`). When present, validated for UTF-8, NFC uniqueness per namespace per function, the text identifier rules, no `Bidi_Control`, and no `Default_Ignorable_Code_Point`. Stripped when packaging into LYRA Kind 4 |
 | `0xFF` | `TRAILER` | 1 | 4B | Mandatory final section (§9). Any trailing byte after `end_magic[7]` in standalone mode is `D1` |
 
 **Primitive Type IDs (`0x00..0x0F`):** `0x00 i32`, `0x01 i64`, `0x02 f32`, `0x03 f64`,
@@ -175,7 +189,7 @@ FuncBody {
   fn_flags:  u16                // bit0: USES_MEM, bit1: USES_FLOAT, bit2: USES_ATOMICS,
                                 // bit3: USES_REF, bit4: USES_OWNED, bit5: USES_SIMD,
                                 // bit6: HAS_CALL, bit7: HAS_CYCLE (3-color DFS from block 0)
-                                // bits 8..15: must be 0. Recomputed exactly -> mismatch is G12
+                                // bits 8..15: must be 0. Recomputed exactly -> mismatch is G15
   block_cnt: uvarint32          // >= 1
   value_cnt: uvarint32          // exact total SSA values defined in this function
   inst_cnt:  uvarint32          // exact total instructions across all blocks (excluding terminators)
@@ -190,7 +204,7 @@ FuncBody {
   refuses any non-dominating use (`G1`).
 - **Block-local F2 grants.** Non-entry `BlockN` parameters carry either a closed `type_id`
   or an inline F2 `state`/`own` grant list whose places carry a 2-bit tag (`0 = param_k`,
-  `1 = in_k`, `2 = rel_val_v` resolved against `curr_v` at block entry before `param_cnt`
+  `1` reserved here for result-only `in_k`, `2 = rel_val_v` resolved against `curr_v` at block entry before `param_cnt`
   is added).
 - **`ValRef` and `curr_v` progression.** Every value operand is a `uvarint32` `ValRef`
   (immediates such as `spend`/`enter`/`leave` amounts, `slot`/`alloc`/`load_at` alignments,
@@ -223,8 +237,9 @@ Conversions whose destination type is not implied by their operand (`from_u`, `f
 | `0x30..0x4F` | Floats (F1) | `0x30 fadd`, `0x31 fsub`, `0x32 fmul`, `0x33 fdiv`, `0x34 fsqrt`, `0x35 feq`, `0x36 flt`, `0x37 fle`, `0x38 bits`, `0x39 from_bits`, `0x3A from_u(ty)`, `0x3B from_s(ty)`, `0x3C widen`, `0x3D narrow`, `0x3E to_u(ty)`, `0x3F to_s(ty)`. `0x40..0x4F` reserved (`D6`: future `fma`, rounding ops `ftrunc`/`ffloor`/`fceil`/`fnearest`/`fties_away`; non-deterministic `fmuladd` is excluded from F1) |
 | `0x50..0x5F` | Calls & refs | `0x50 call`, `0x51 ref` (P2), `0x52 call_ref` (P2) |
 | `0x60..0x7F` | Flat memory & actions | `0x60..0x63 load8/16/32/64`, `0x64..0x67 store8/16/32/64`, `0x68 copy`, `0x69 fill`, `0x70 read`, `0x71 write`, `0x72 send`, `0x73 stop`, `0x74 check`, `0x75 spend(n)`, `0x76 enter(n)`, `0x77 leave(n)`, `0x78 room` |
-| `0x80..0x8F` | Flat F3 | `0x80 atomic_load`, `0x81 atomic_store`, `0x82 atomic_rmw` (settled 6 ops `xchg/add/sub/and/or/xor`; `min_u/max_u/min_s/max_s` proposed), `0x83 atomic_cas`, `0x84 fence`, `0x85 thread`, `0x86 wait`, `0x87 wake` |
+| `0x80..0x8F` | Flat F3 | `0x80 atomic_load`, `0x81 atomic_store`, `0x82 atomic_rmw` (`xchg/add/sub/and/or/xor`), `0x83 atomic_cas`, `0x84 fence`, `0x85 spawn`, `0x86 join`, `0x87 wait`, `0x88 wake` |
 | `0x90..0xAF` | Owned F2 & F3 | `0x90 slot`, `0x91 free`, `0x92 offset`, `0x93 address` (carries `address_observation` effect; never constant-folded), `0x94 load_at(ty,align)`, `0x95 store_at(ty,align)`, `0x96 copy_at`, `0x97 fill_at`, `0x98 copy_in`, `0x99 copy_out`, `0x9A split`, `0x9B merge`, `0xA0..0xA3 atomic_*_at`, `0xA4 share`, `0xA5 unshare`, `0xA6 volatile_load`, `0xA7 volatile_store` |
+| `0xB0..0xBF` | F4 | `0xB0 empty`, `0xB1 pack`, `0xB2 unpack` (ending), `0xB3 null`, `0xB4 some`, `0xB5 if_some` (ending) |
 | `0xF0 <subop>` | SIMD & CPU (F5) | `splat`, `lane`, `set_lane`, `shuffle`, `vadd`, `vsub`, `vmul`, `vdiv`, `vsqrt`, `vand`, `vor`, `vxor`, `vshl`, `vshr_u`, `vshr_s`, `veq`, `vlt_u`, `vlt_s`, `vfeq`, `vflt`, `vfle`, `vselect`, `vbits`, `load128`, `store128` (unaligned flat access per [vectors.md](vectors.md#2-instructions)), `feature` |
 | `0xF1..0xFE` | Future pages | Reserved (`D6`) |
 | `0xFF` | Sentinel | Always refused (`D6`) |
@@ -247,10 +262,17 @@ TrailerPayload {
                                              //   inst_cnt:    u32
                                              //   body_off:    u32 (byte offset of FuncBody.fn_flags)
                                              //   body_len:    u32 (equals FuncBody.body_len)
-  trailer_len: u32                           // bytes from start of TrailerPayload to end_magic
+  trailer_len: u32                           // includes this u32, excludes end_magic
   end_magic:   u8[8]                         // 0A 1A 0A 0D 41 44 4F 43 ("\n\x1a\n\rADOC")
 }
 ```
+
+Compute with checked u64 arithmetic. Require
+`trailer_len = 12 + 12 * section_cnt + 32 * func_cnt` and
+`byte_len = trailer_len + 8`. Directories follow section and definition order.
+Offsets are absolute from module byte zero. Count defined functions only.
+Reject a truncated footer before subtraction. A standalone reader also checks
+that the framing reaches exactly EOF.
 
 - **Random access (`mmap`).** Read `EOF - 12`, verify `end_magic`, check
   `trailer_len <= file_len - 8` without wrap, jump to `EOF - 8 - trailer_len`, and
@@ -264,29 +286,36 @@ TrailerPayload {
 | Limit | Wire v2 | Notes |
 | --- | ---: | --- |
 | Module size | 256 MiB | Matches LYRA 1.0 section cap |
-| Functions + imports | 4,096 (extended: 65,536) | Smaller S0 tools answer `unsupported size` |
-| Blocks / SSA values per function | 4,096 / 16,384 (ext: 65,536 / 1,000,000) | Checked before allocation |
+| Functions + imports | 65,536 | Smaller S0 tools answer `unsupported size` |
+| Blocks / SSA values per function | 65,536 / 1,000,000 | Checked before allocation |
 | Items per type/arg list / `switch` cases | 128 / 1,024 | Inherited from Wire v1 |
-| `TYPETAB` entries / `fn` nesting depth | 2,048 / 16 (F2+: 64) | Inherited from Wire v1 / `types.md` |
+| `TYPETAB` entries / `fn` nesting depth | 2,048 / 64 | Count nested function types |
 | `CONSTPOOL` entries / `STRTAB` bytes | 65,536 / 1 MiB | Checked before allocation |
 | `memory_pages` / `DATA` bytes | 65,536 (4 GiB) / 16 MiB | Inherited from F0 |
 
-- **Work budget.** `work.lyr` accounts linearly for `STRTAB`, `TYPETAB`, `CONSTPOOL`,
-  `TRAILER`, and `NAMES` alongside instructions, blocks, imports, and `DATA`, reporting
+- **Work budget.** V2 limits here override v1 G9 sizes. Smaller tools may cap
+  functions and blocks at 4,096 each, values at 16,384 and nesting at 16.
+  Report unsupported size within the wire limits and D7 beyond them.
+  Charge work linearly for `STRTAB`, `TYPETAB`, `CONSTPOOL`,
+  `SHAPETAB`, `TRAILER`, and `NAMES` alongside instructions, blocks, imports, and `DATA`, reporting
   `unsupported size` before native instruction budgets can expire.
 - **Refusal codes.** Decoder/framing (`D1` header/magic/reserved/trailing bytes, `D2`
   `profile_flags` mismatch, `D3` non-canonical/overflow `PrefixVarInt`, `D4`
   unknown/misordered/duplicate/non-zero-pad section, `D5` `switch` wrap/empty cases, `D6`
   unknown/reserved opcode, `D7` limit exceeded, `D8` table canonical/UTF-8/Bidi fault,
   `D9` `TRAILER` mismatch, `D10` `IMPORTS`/`EXPORTS` form fault) and graph verification
-  (`G1..G7`, `G9..G11` from Wire v1 plus `G12` `fn_flags` mismatch, `G13` F2
-  linearity/grant/alignment fault, `G14` F5 unguarded `needs` call or `ref`).
+  (`G1..G7`, `G9..G12` from Wire v1 including thread restrictions, `G13` F2
+  linearity/grant/alignment fault, `G14` F5 unguarded `needs` call or `ref`, `G15` function flags, `G16` shape fault).
 - **Fuel.** Constant `ValRef` operands cost 0 fuel; every instruction and block ending
-  costs 1 fuel. Existing Wire v1 fuel expectations change accordingly.
+  costs one interpreter fuel unit before execution, including float operations.
+  Starting an export costs zero. Separately, `spend 100` consumes 100 program
+  budget units or ends exhausted without debiting them. No fuel means
+  inconclusive before the debit. Compare completed runs across versions with
+  sufficient fuel and identical program budgets ([execution](semantics.md#fuel)).
 - **Pass and backend obligations.**
   - Passes modifying values, constants, or functions (`narrow`, `inline`, `uncalled`, etc.)
     must garbage-collect and re-sort `CONSTPOOL`/`STRTAB`/`TYPETAB`, recompute
-    `profile_flags`/`fn_flags`, regenerate `0xFF TRAILER`, and either update or strip
+    shape reachability and `profile_flags`/`fn_flags`, regenerate `0xFF TRAILER`, and either update or strip
     `0x80 NAMES`.
   - Identical-function deduplication (I8) and memoization (`rtmemo`) must hash resolved
     `(type, raw_bits)` constant values rather than raw `CONSTPOOL` IDs and must never

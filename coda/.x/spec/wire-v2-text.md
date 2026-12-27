@@ -22,10 +22,17 @@ one-token lookahead and flat single-instruction SSA lines.
   Human names for `%val` and `^blk` survive round-trip when `.cw` includes the closed
   optional `0x80 NAMES` section; without it, `coda_dis` prints canonical `%0`, `%1`,
   `^0`, `^1`.
-- **No nested expressions and no type aliases.** Each line inside a block is one flat
-  instruction or one terminator. Named type aliases (`#ident`) are omitted to preserve
-  structural type equality ([ADR-008](decisions.md#adr-008)) and 1:1 `.cw`
-  correspondence.
+- **Flat expressions and shared types.** Each line inside a block is one flat
+  instruction or one terminator. A module may bind `type #k := <type>` in increasing order
+  from zero. References use earlier numbers. Equality stays structural
+  ([ADR-008](decisions.md#adr-008)). Print each composite once in TYPETAB order,
+  using its zero-based index and referring to children by index. Only the
+  defining occurrence expands one level. Parse by interning children first.
+  Reject cycles, duplicate definitions and unused bindings. A binding
+  counts as used when its interned type is reachable, including implicitly
+  through a matching function signature. A function
+  declaration spells its outer signature inline with child references.
+  This bounds printing even for a DAG with many paths to one leaf.
 
 ## 2. Lexical rules and Unicode Profile 1
 
@@ -47,10 +54,11 @@ XID) and never depends on the host locale
 
 | Sigil | Namespace | Lexical rule |
 | --- | --- | --- |
+| `$name` | Mappings and protocols | Same ASCII rule as functions, unique in the module |
 | `@name` | Functions and imports | ASCII `^[a-z][a-z_0-9]{0,95}$` (matches `.cw` `STRTAB`, keeping core S0 verifiers free of Unicode tables) |
 | `%id` | SSA values (and import arg index `%k`) | Either an unsigned decimal (`0` or `[1-9][0-9]*`, no leading zeros) or a Unicode `XID_Start`/`_` + `XID_Continue`/`_` identifier normalized to NFC (no case folding; duplicate NFC names in one function are rejected) |
 | `^id` | Basic block labels | Same numeric-or-Unicode-NFC rule as `%id` (unique within each function) |
-| `#k` | Outcome index in `← #k` | Unsigned decimal (`0`, `1`, ...) |
+| `#k` | Type index, shape index or outcome index in `← #k` | Unsigned decimal (`0`, `1`, ...) |
 | `!name` | Attributes (`!args`, `!all`, `!need(...)`) | ASCII keyword |
 | `_` | Default `switch` arm wildcard | Lone underscore only |
 
@@ -100,12 +108,14 @@ operations use `&`, `|`, and `⊕` (ASCII `xor`). Binding uses `:=` and equality
 
 ## 5. Module declarations
 
-Declarations inside `coda 2 { ... }` appear in canonical section order (each optional
+Declarations inside `coda 2 { ... }` appear in the following source order (each optional
 group omitted when empty):
 
 ```text
 memory <pages>                                 // 1..65536
 room   <bytes>                                 // 1..2147483647
+shape  #<k> := <size>@<align> { <offset>: child #<j>, ... }
+type   #<k> := <type>
 data   <addr> = x"<hex>" | b"<bytes>"          // sorted, disjoint
 imp    @<name> = <origin> (<b_args>) → <b_res> [choose <cond>] !<reach>
 export @<name> [as c "<sym>" (<b_args>) → <b_res>]
@@ -120,6 +130,11 @@ proto  $<name> = <kind> <order> <scope> <grant_sig>                    // F3
 - **Boundary types (`<b_args>`, `<b_res>`):** `i32`, `i64`, `f32`, `f64`, `s8`, `s16`,
   `u8`, `u16`, `flat.r[<len>]`, `flat.rw[<len>]`, `hid`, `hid(i64)` (plus F2 `ptr`/`own`/
   `state`), where `<len>` is a byte count or `%k × s` referencing 0-based parameter `k`.
+- For maps, list allowed widths as increasing decimal bit counts separated
+  by commas in brackets. Use the exact enumeration words from the
+  [records](wire-v2-records.md#other-sections) for direction, bus order,
+  protocol kind, order, scope and nonempty choose. A grant signature is a
+  function type. Number shapes consecutively from zero in declaration order.
 - **Reach:** `!args` or `!all`.
 
 ## 6. Types
@@ -133,10 +148,37 @@ proto  $<name> = <kind> <order> <scope> <grant_sig>                    // F3
 | `own`, `own(%p, <size>, <by>)` | F2 linear owner (`<by>` is `alloc`, `slot`, or `@import`) |
 | `state`, `state[]`, `state[%p: <from>..<to> <mode>, ...]` | F2 linear state token (`state` = block-inferred, `state[]` = explicit empty grant set; `<mode>` is `r`, `w`, `rw`; return signatures may bind result names `(%p: ptr(8), ...)` to name returned pointers/lengths in `own`/`state`) |
 
+Type and shape numbers have separate namespaces. A shape may name itself
+or a later child. See [the layout rules](wire-v2-records.md#shapes).
+`tree #k` is a linear, possibly empty tree. `nullable(<ptr-type>)` is a
+borrowed pointer option. Use `shared.r` and `shared.rw` for shared grants.
+
+A type reference can replace a composite wherever it occurs, including an
+outcome list after an arrow. For ordinary multi-result lists use parentheses
+and commas. Use the same rules for boundary results. Within a type binding
+write each outcome as a parenthesized list, even a singleton.
+
+A numeric SSA or block definition must equal its absolute ID. A named
+definition still takes one ID. Result binders belong to their own outcome,
+never to SSA or NAMES. Use `%out0`, `%out1`, ... for canonical result
+binders, and `in(%k)` for a reference to input k from a result. Within
+signature type definitions use numeric positions for same-list references.
+A grant amount is a decimal literal or a place times a positive scale
+(`%2 × 4`). A signature may use `own` or `state` without arguments only
+where inference is allowed by the grant rules.
+
 ## 7. Instructions and terminators
 
-Operands are uniformly comma-separated; result types are inferred from operands and
-operators unless the operator explicitly carries its type.
+Separate argument lists with commas. Infer result types from operands and
+operators unless the operator carries its type. Begin each block with
+`^id(<params>):`, omitting parentheses for zero parameters. Entry parameters
+appear only in the function header. Bind each result in order. A value
+operand accepts a literal wherever its type permits a pool constant.
+Owned atomics use the corresponding flat spelling with `_at` before the
+first dot and a final state operand. Print width, order and operation
+suffixes with the [record spellings](wire-v2-records.md#blocks-and-operands).
+For vector mnemonics without explicit arguments below, append the value
+operands in record order separated by commas.
 
 | Group | Syntax | Result types |
 | --- | --- | --- |
@@ -145,8 +187,10 @@ operators unless the operator explicitly carries its type.
 | Calls & refs | `@f(%a, %b)`, `%p := &@f`, `(%p)(%a, %b)` | Callee results / `fn` ref |
 | Flat memory | `ld8 [%a]`, `ld16 [%a]`, `ld32 [%a]`, `ld64 [%a]`, `st8 [%a], %v`, `st16 [%a], %v`, `st32 [%a], %v`, `st64 [%a], %v`, `mcpy [%dst], [%src], %n`, `mfill [%dst], %v, %n` | `ld8..32`: `i32` (zero-ext), `ld64`: `i64`, stores/bulk: none |
 | Actions & charges | `read`, `write %b`, `send %fd, [%a], %n`, `stop %c`, `chk %c`, `spend <n>`, `enter <n>`, `leave <n>`, `room` | `read`/`send`/`room`: `i32`, others: none |
-| Flat F3 | `ald.<W>.<ord> [%a]`, `ast.<W>.<ord> [%a], %v`, `armw.<op>.<W>.<ord> [%a], %v`, `acas.<W>.<yes>.<no> [%a], %e, %n`, `fence.<ord>`, `thread @f, %a`, `wait [%a], %b, %t`, `wake [%a], %k` | `W` in `i8`/`i16`/`i32`/`i64`; `ord` in `rlx`/`acq`/`rel`/`ar`/`sc`; `acas` returns `(old, ok: i32)` |
+| Flat F3 | `ald.<W>.<ord> [%a]`, `ast.<W>.<ord> [%a], %v`, `armw.<op>.<W>.<ord> [%a], %v`, `acas.<W>.<yes>.<no> [%a], %e, %n`, `fence.<ord>`, `spawn @f(<args>)`, `join %h`, `wait [%a], %b, %t`, `wake [%a], %k` | `spawn` gives an i32 handle, `join` consumes it, `wait` and `wake` give i32. `W` in `i8`/`i16`/`i32`/`i64`; `ord` in `rlx`/`acq`/`rel`/`ar`/`sc`; `acas` returns `(old, ok: i32)` |
 | Owned F2 & F3 | `slot <sz>@<al>, %s`, `free %p, %o, %s`, `off %p, %n`, `addr %p`, `ld.<T>@<al> [%p], %s`, `st.<T>@<al> [%p], %v, %s`, `cpy_at [%to], [%fr], %n, %s`, `fill_at [%p], %v, %n, %s`, `cpy_in [%a], [%p], %n, %s`, `cpy_out [%p], [%a], %n, %s`, `split %s, %p, %n`, `merge %s0, %s1`, `ald_at`/`ast_at`/`armw_at`/`acas_at`, `share %s`, `unshare %s`, `vld.<W> [%p], %s`, `vst.<W> [%p], %v, %s` | `T` in `i8`/`i16`/`i32`/`i64`/`f32`/`f64`/`v128`; `slot` returns `(ptr, own, state)`; `split` returns `(state, state)`; `ld.*` returns `(val, state)` |
+| F4 | `empty #k`, `pack #k(%p, %o, %s, <children...>)`, `null ptr(8)`, `some %p` | Tree, tree, nullable pointer, nullable pointer |
+| F4 endings | `unpack %t { node ↦ ^b, empty ↦ ^e }`, `if_some %q { some ↦ ^b, none ↦ ^e }` | Both edges allow extra arguments as for alloc |
 | SIMD & CPU (F5) | `splat.<L> %x`, `lane.<L> %v[<k>]`, `set_lane.<L> %v[<k>], %x`, `shuffle [<k0..15>], %v, %w`, `vadd.<L>`, `vsub.<L>`, `vmul.<L>`, `vdiv.<F>`, `vsqrt.<F>`, `vand`, `vor`, `vxor`, `vshl.<I>`, `vshr_u.<I>`, `vshr_s.<I>`, `veq.<I>`, `vlt_u.<I>`, `vlt_s.<I>`, `vfeq.<F>`, `vflt.<F>`, `vfle.<F>`, `vselect %m, %v, %w`, `vbits.<L> %v`, `ld128 [%a]`, `st128 [%a], %v`, `cpu(<arch>.<feat>)` | Uses canonical Lyren processor names (`x64.avx2`, `aarch64.neon`, etc. per [35-abi.md](../../../lyren/.x/spec/35-abi.md#names-of-targets)) |
 | Terminators | `← <vals>`, `← #<k> <vals>`, `→ ^b(<vals>)` (`→ ^b` for 0 args), `? %x { <c> ↦ ^b(<vals>), ..., _ ↦ ^d(<vals>) }`, `⇒ @f(<vals>)`, `⇒ (%r)(<vals>)`, `⊥`, `alloc %n@<al>, %s { ok ↦ ^b(<extra>), err ↦ ^e(<extra>) }`, `invoke @f(<args>) { 0 ↦ ^b(<extra>), ... }`, `invoke (%r)(<args>) { ... }` | Ends block |
 
@@ -194,7 +238,7 @@ coda 2 {
   }
 
   // F2 owned memory: named return binder for outcomes and grants
-  @box(%x: i64, %s: state[]) → (%p: ptr(8), own(%p, 8, alloc), state[%p: 0..8 rw]) | (state[]) {
+  @box(%x: i64, %s: state[]) → (%out0: ptr(8), own(%out0, 8, alloc), state[%out0: 0..8 rw]) | (state[]) {
   ^0:
     alloc 8:i64@8, %s { ok ↦ ^ok, err ↦ ^oom }
   ^ok(%p: ptr(8), %o: own, %s1: state):

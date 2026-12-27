@@ -1,6 +1,6 @@
 # Coda acceptance scenarios
 
-[F2 verifier scenarios](ownership.md) · [Extension scenarios](extensions.md)
+[Wire v2 vectors](wire-v2.md) · [F2 verifier scenarios](ownership.md) · [Extension scenarios](extensions.md)
 
 The [rule index](../spec/index.json) selects ten existing obligations from
 [execution and validation](../spec/semantics.md). The IDs below point into
