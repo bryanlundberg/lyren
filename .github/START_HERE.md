@@ -102,8 +102,10 @@ over disjoint variables expand directly, including a product of three
 12-term sums. When variables overlap, the index can group term pairs
 before building any products. When the two lists agree, the index visits
 each unordered pair once. Through degree four it cancels factors one
-at a time. [Order tests](../tests/compiler/evidence/shared.lyr) check
-for an extra factor on either side. When the product of the coefficient totals
+at a time. For longer products it removes common prefixes and counts
+each run once. [The shared tests](../tests/compiler/evidence/shared.lyr)
+cover 129 copies of one variable in each of 324 products.
+When the product of the coefficient totals
 fits in one limb, the index stores one coefficient per distinct product.
 When the degree bound leaves room, the checker reads those groups
 directly. It hashes the left factors once per row. The

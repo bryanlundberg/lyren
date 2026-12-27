@@ -230,11 +230,21 @@ This covers products of two quadratics without counting each
 variable separately. The [order tests](../../../tests/compiler/evidence/shared.lyr)
 check a surplus factor on either side.
 
-Above degree four, require the same degree and the same count of each
-variable on the left. These counts already sum to the degree, so the
-right has no other factors. This still takes at most quadratic work
-in the remaining degree per probe. Neither comparison allocates a
-shorter product, which could overwrite the live table.
+Above degree four, first require equal degrees. For `p*q = x*y`,
+drop a common prefix of p and x and one of q and y. Each step removes
+one copy of the same variable on each side. Identical tails can go
+at once. The same walk recognizes identical factor order when deciding
+whether two sums can use the square expansion.
+
+For each remaining variable on the left, count its copies in all four
+lists. Equal counts exhaust the right since the degrees are still
+equal. Only the first factor of each run needs this check. In
+`z*z*z*a` all three copies of z were counted on the first visit.
+For degree d on each side with r runs left after cancellation, the
+work per probe is O(d + r*d). Separate runs of the same variable may
+still repeat a count, and all distinct factors still take quadratic
+work. Neither comparison allocates a shorter product, which could
+overwrite the live table.
 
 For comparison, `at_most` consumes equal product records in order as
 long as each right coefficient is sufficient. At the first mismatch

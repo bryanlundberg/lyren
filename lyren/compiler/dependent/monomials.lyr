@@ -125,22 +125,24 @@ let same_factors :=
       | false -> false
     | _                                -> same_powers b x 0 y 0
 
-// Compare p*q with x*y without allocating either concatenation.
-// Through degree four, cancel individual factors. For longer products
-// the counts on the left must agree and exhaust the degree on the right.
+// Compare p*q with x*y. Cancelling equal prefixes on both sides
+// preserves equal degrees, so the remaining counts must exhaust both.
 let same_powers :=
   | (b : bytes) (p q x y : u32) : bool -> (
     let n := degree b p (degree b q 0);
     match n with
       | _ when n < 5 -> collect_four b p q x y 0 0 0 0
-      | _ when n = degree b x (degree b y 0) -> match counts_agree b p p q x y with
-        | true  -> counts_agree b q p q x y
-        | false -> false
+      | _ when n = degree b x (degree b y 0) -> (
+        let (a, c) := unmatched b p x;
+        let (d, e) := unmatched b q y;
+        match counts_agree b a 0 a d c e with
+          | true  -> counts_agree b d 0 a d c e
+          | false -> false
+      )
       | _                                    -> false
   )
 
-// Keep the factors of p*q together at the front of four arguments.
-// Zero denotes both an empty product and an unused place.
+// Pack the factors of p*q at the front. Zero marks an unused place.
 let collect_four :=
   | (b : bytes) (p q x y a c d e : u32) : bool -> match tag_of b p with
     | 0 when q = 0 -> cancel b x y a c d e
@@ -148,8 +150,7 @@ let collect_four :=
     | 1            -> collect_four b q 0 x y p a c d
     | _            -> collect_four b (second b p) q x y (first b p) a c d
 
-// Remove exactly one copy per factor of x*y. A missing copy fails
-// immediately. At the end a is zero only if no copies remain.
+// Remove one copy per factor of x*y. At the end a must be empty.
 let cancel :=
   | (b : bytes) (x y a c d e : u32) : bool -> match x with
     | 0 when y = 0 -> a = 0
@@ -172,17 +173,19 @@ let degree :=
     | 1 -> n + 1
     | _ -> degree b (second b p) (n + 1)
 
+// The first check in a run counts every copy in all four lists.
 let counts_agree :=
-  | (b : bytes) (rest p q x y : u32) : bool -> match tag_of b rest with
+  | (b : bytes) (rest prev p q x y : u32) : bool -> match tag_of b rest with
     | 0 -> true
-    | 1 -> same_count b rest p q x y
-    | _ when same_count b (first b rest) p q x y ->
-      counts_agree b (second b rest) p q x y
-    | _                                          -> false
+    | 1 -> same_count b rest prev p q x y
+    | _ when same_count b (first b rest) prev p q x y ->
+      counts_agree b (second b rest) (first b rest) p q x y
+    | _                                               -> false
 
 let same_count :=
-  | (b : bytes) (v p q x y : u32) : bool ->
-    copies b v p (copies b v q 0) = copies b v x (copies b v y 0)
+  | (b : bytes) (v prev p q x y : u32) : bool -> match v = prev with
+    | true  -> true
+    | false -> copies b v p (copies b v q 0) = copies b v x (copies b v y 0)
 
 let copies :=
   | (b : bytes) (v p count : u32) : u32 -> match tag_of b p with
@@ -356,28 +359,27 @@ let grouped :=
       )
   )
 
-// A square may share the first list for both inputs when every term
-// agrees, including its coefficient and the order of its factors.
-// Even equal sums need not share the same records.
+// A square needs equal coefficients and identical factor order.
 let same_terms :=
   | (b : bytes) (x y : u32) : bool -> match x = y with
     | true  -> true
     | false -> (
       let (p, a, xs) := parts b x;
       let (q, c, ys) := parts b y;
+      let (u, v) := unmatched b p q;
       match compare_nat b a c 0 with
-        | 0 when p = 0            -> q = 0
-        | 0 when same_order b p q -> same_terms b xs ys
-        | _                       -> false
+        | 0 when p = 0 -> q = 0
+        | 0 when u = v -> same_terms b xs ys
+        | _            -> false
     )
 
-let same_order :=
-  | (b : bytes) (p q : u32) : bool -> match tag_of b p with
-    | _ when p = q -> true
+let unmatched :=
+  | (b : bytes) (p q : u32) : (u32, u32) -> match tag_of b p with
+    | _ when p = q -> (0, 0)
     | 69 when tag_of b q = 69 -> match first b p = first b q with
-      | true  -> same_order b (second b p) (second b q)
-      | false -> false
-    | _                       -> false
+      | true  -> unmatched b (second b p) (second b q)
+      | false -> (p, q)
+    | _                       -> (p, q)
 
 // Evaluate both sums at all ones. The product bounds every partial
 // coefficient, including doubled contributions in a square. Zero

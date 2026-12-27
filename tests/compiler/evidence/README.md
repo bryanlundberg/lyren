@@ -196,6 +196,18 @@ Finally, in `(x*a+x*b+x*c)*(d*a+d*b+d*c)`, the terms `x*a*d*b` and
 `x*b*d*a` must combine. The first match for x needs the last of the
 four places. The coefficient of that product in `(a+b+c)^2*x*d` is two.
 
+For two sums A and B of eighteen variables, compare `(z*B)*(z^128*A)`
+and the product in the other order with `z^128*(A*(z*B))`. Each side
+has 324 products containing 129 copies of z. Recounting every copy
+used to exhaust the native step budget in the first order. Changing the
+last z to w must fail at byte 942 in both orders. Take z = A = B = 1
+and w = 0. The sides then have values 1 and 0.
+
+For S = a+b+c, expand `(x^2*S)*(y^2*S)` with the first two factors
+written out in each term. The coefficient of `x*x*y*y*a*b` is two.
+After cancelling the two prefixes, the orders a,b and b,a must still
+match. Reject an extra copy of that product.
+
 The distribution check compares `A*B + B*C` with `B*(A+C)` for sums of
 24 variables. A and C have twelve in common. Of 864 products, 288
 occur on both sides of the addition in opposite factor order. The
