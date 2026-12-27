@@ -3,12 +3,12 @@
 //     coda_tools TOOLS WORK JOBS [SDK LINKER] [FIRST LAST]
 //
 // Each one has to become an object file for arm64 and on Linux a program for
-// x86-64, aarch64, riscv64, loongarch64, s390x and ppc64le too, but for those that
-// refused.txt names with the reason. That file is empty as long as Coda takes all of
-// them. Then the programs have to do what others do that Coda has not made, see
-// coda_native.lyr, and so do units drawn from the seeds FIRST to LAST. A Mac needs
-// its SDK and the linker. On Linux some tools also run in Coda's interpreter, after
-// all passes.
+// x86-64, aarch64, riscv64, loongarch64, s390x and ppc64le too, from its module in both
+// formats, but for those that refused.txt names with the reason. That file is empty as
+// long as Coda takes all of them. Then the programs have to do what others do that Coda
+// has not made, see coda_native.lyr, and so do units drawn from the seeds FIRST to LAST.
+// A Mac needs its SDK and the linker. On Linux some tools also run in Coda's
+// interpreter, after all passes.
 //
 // Before all this, targets.lyr compares the table of targets with the files that
 // repeat its names, and no file of TOOLS may hold an image of C0.
@@ -316,17 +316,38 @@ let make_object : place -> bytes -> u32 -> u32 :=
 let make_program : place -> bytes -> u32 -> u32 -> u32 :=
   | at name image module -> (
     let place (work := work, coda := coda, ..) := at;
-    let _ := check_target work name (arm64_program_of coda module) "\x02\x00\xb7\x00";
-    let _ := check_target work name (loongarch64_program_of coda module)
-      "\x02\x00\x02\x01";
-    let _ := check_target work name (ppc64le_program_of coda module) "\x02\x00\x15\x00";
-    let _ := check_s390x work coda name module;
-    let _ := check_target work name (riscv64_program_of coda module) "\x02\x00\xf3\x00";
+    let _ := check_other_targets work coda name module;
+    let _ := check_second_format work coda name image;
     match program_of coda module with
       | refused why -> refuse work name why
       | given elf   -> (
         let _ := keep_program (native_dir at) (literal name) elf;
         direct_program at (literal name) image
+      )
+  )
+
+let check_other_targets : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | work coda name module -> (
+    let _ := check_target work name (arm64_program_of coda module) "\x02\x00\xb7\x00";
+    let _ := check_target work name (loongarch64_program_of coda module)
+      "\x02\x00\x02\x01";
+    let _ := check_target work name (ppc64le_program_of coda module) "\x02\x00\x15\x00";
+    let _ := check_s390x work coda name module;
+    check_target work name (riscv64_program_of coda module) "\x02\x00\xf3\x00"
+  )
+
+// Each lowerer for Linux also takes the module in Wire v2, as lift writes it behind a 2.
+// Its few bytes make a large graph, and a lowerer that pays too little for them ends with
+// `Out of fuel` for the largest tools, see prices.lyr of coda/machine.
+let check_second_format : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | work coda name image -> (
+    let request := append (literal "2") image;
+    match coda_step coda "lift" request with
+      | refused why  -> refuse work name why
+      | given module -> (
+        let _ := ensure (is (slice module 0 4) "CODA") "No module of Wire v2.\n";
+        let _ := check_other_targets work coda name module;
+        check_target work name (program_of coda module) "\x02\x00\x3e\x00"
       )
   )
 

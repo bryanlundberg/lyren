@@ -79,7 +79,8 @@ printf 2P | cat - marked tree | next_coda > program.cw
 ```
 
 The driver asks for Wire v2 with `2P`. A unit that gets no program that way, such as one
-beyond a limit below, goes the same way once more in JSON. In December 2026, a cold
+beyond a limit below, goes the same way once more in JSON, also if only `optimize` or the
+lowerer refuses the module. In December 2026, a cold
 `lyr build` on x86-64 Linux took up to 0.3 ms longer like this than with JSON alone for
 programs that took 5 to 11 ms, and no longer from a hundred functions on.
 

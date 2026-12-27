@@ -296,6 +296,9 @@ Then it replays all transcripts, on Linux and on a
 [Mac](../../../tests/compiler/darwin/README.md#run-it). typed.lyr reads its
 transcript with the same functions.
 
+[refused_modules.lyr](refused_modules.lyr) puts a filter in the place of `optimize` or of the
+lowerer that refuses each module of Wire v2. The driver has to go back to JSON then.
+
 The [check job](../../../.github/workflows/check.yml) builds the fixture
 executable before running the packaged CLI. Each invocation gets a fresh
 directory. The trace records execution separately from reading a tool identity

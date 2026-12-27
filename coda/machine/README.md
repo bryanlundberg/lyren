@@ -214,6 +214,19 @@ take up to 1.36 and 1.02 times their price. Their code is long, though. It fills
 for the code of a program after 38,000 and 57,000 million units, so no run ends with
 `Out of fuel` for them.
 
+A module of [Wire v2](../graph/wire.md) is about five times shorter than its JSON and still
+takes more units to read, 1.2 to 1.4 times as many for the tools. The results of a call have
+no byte there at all. So such a module pays less for its bytes, and pays for what its graph
+has with the prices for `unpacking`. Modules of [limits.lyr and
+literals.lyr](../../tests/compiler/coda/wire/README.md) with much of one thing spend up to
+100 % of that, and the tools up to 84 %. Many different signatures with a hundred types each
+spend more, up to 380 million units, which the rest of a run covers.
+
+With a price for the bytes alone, `next_generate` in Wire v2 ended with `Out of fuel` on
+loongarch64, ppc64le and riscv64, though its JSON became a program. So the [test of the
+tools](../../lyren/build/tests/coda_tools.lyr) gives every tool to each lowerer for Linux in
+both formats.
+
 A run has 75,000 million units and pays with 72,000 million. If a change makes a lowerer
 slower than its prices, it can end with `Out of fuel` again. The row `tests_many` of the
 [programs for Linux](../../tests/compiler/coda/linux/programs.txt) is close to that: a run
