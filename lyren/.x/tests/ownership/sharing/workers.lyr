@@ -115,7 +115,8 @@ let pointer := (
       )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := thread_transfer,
     at := (line := 3, text := "fork"),
@@ -155,5 +156,183 @@ let released := (
     status := pass,
     checker := next,
     verdict := accept,
+  ),
+)
+
+let pointer_to_write := (
+  id := "MEM.SHARE.250",
+  source := raw """
+    let send_to_worker :=
+      | (x : ptr (mut u32)) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 3, text := "fork"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+let pointer_in_option := (
+  id := "MEM.SHARE.251",
+  source := raw """
+    let send_to_worker :=
+      | (x : option (ptr u32)) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 3, text := "x"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+let pointer_in_arc := (
+  id := "MEM.SHARE.252",
+  source := raw """
+    let send_to_worker :=
+      | (x : arc (ptr u32)) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 3, text := "fork"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+// The result crosses back, so it needs send as well.
+let pointer_back := (
+  id := "MEM.SHARE.253",
+  source := raw """
+    let from_worker :=
+      | (x : ref u32) -> with scope (
+        let child := fork (future (ptr.from_ref x));
+        let p := child.await;
+        with unsafe (ptr.read p)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 3, text := "(future (ptr.from_ref x))"),
+    message := "The result cannot cross workers.",
+  ),
+)
+
+let pointer_for_letter := (
+  id := "MEM.SHARE.254",
+  source := raw """
+    let send :=
+      | (x : a) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+
+    let caller :=
+      | (x : ptr u32) -> send x
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 8, text := "send x"),
+    message := "The argument cannot cross workers.",
+  ),
+)
+
+// Both tasks have a copy of the pointer, and nothing orders their writes.
+let racing_writes := (
+  id := "MEM.SHARE.255",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 0);
+        let p := ptr.from_mut x;
+        with scope (
+          let a := fork (future (with unsafe (ptr.write p 1)));
+          let b := fork (future (with unsafe (ptr.write p 2)));
+          a.await;
+          b.await
+        );
+        x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 6, text := "fork"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+// A task makes this pointer for itself, so it never crosses.
+let pointer_of_task := (
+  id := "MEM.SHARE.256",
+  source := raw """
+    let main :=
+      | () -> with scope (
+        let child := fork (future (
+          let y := mut (u32 41);
+          let p := ptr.from_mut y;
+          with unsafe (ptr.write p 42);
+          y
+        ));
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// Nobody forks this future, so it stays with its maker.
+let pointer_in_future := (
+  id := "MEM.SHARE.257",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := u32 42;
+        let p := ptr.from_ref x;
+        let later := future (with unsafe (ptr.read p));
+        later.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
   ),
 )

@@ -100,6 +100,7 @@ refused like the cell. Every other use of `r` in the body keeps its own answer. 
 | Type | Take | Share |
 | --- | --- | --- |
 | `rc t`, `guard t`, `read_guard t` | Never | Never |
+| `ptr t`, `ptr (mut t)` | Never | Never |
 | `arc t` | send and sync of `t` | send and sync of `t` |
 | `mutex t` | send of `t` | send of `t` |
 | `rw_lock t` | send of `t` | send and sync of `t` |
@@ -109,6 +110,12 @@ can cross. An `arc (rw_lock (cell u32))` could let two readers change the
 same cell and stays local. In a function that sends an `arc (mutex a)` the
 caller must establish send of `a`. Substituting `cell u32` works and `rc u32`
 fails.
+
+A raw pointer says nothing about who else reaches its place, and it copies. Two tasks
+with one pointer could write at once, as in MEM.SHARE.255. So it stays with its worker,
+also inside of an option or an `arc`. `with unsafe` permits the access and does not
+change that. A task can take a pointer to a place of its own, as in MEM.SHARE.256, and
+a future that nobody forks may hold one.
 
 ## Suspension
 
