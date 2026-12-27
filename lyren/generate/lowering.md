@@ -297,7 +297,8 @@ value. Status 1 means it failed and already dropped what it held.
   arm that it decides is `(0, 0)` or `(0, 1)`, and the other one runs `b`
   in a group of its own, as a match arm runs, so nothing of a skipped `b`
   happens and a failure inside it undoes only what `b` acquired before the
-  expression fails and undoes the rest. `b` may not move an owned value
+  expression fails and undoes the rest. When `b` has type `never`, the deciding
+  arm alone supplies a value, so `a` determines the type. `b` may not move an owned value
   from outside, which the deciding arm would still hold. That is
   unsupported, as for a match arm. The requests of `b` count under
   `no_heap` and `no_alloc` whether it runs or not, and a call in `b` is
