@@ -1,0 +1,483 @@
+// What stays true of a value behind an exclusive loan, chapter 08 on stable
+// projections. An input of type mut t has a size as any other, and a part that a
+// pattern names is smaller. Both hold until something may write there, so this file
+// follows the places that the names of a clause stand for.
+//
+// A place has a parent, which a pattern took apart, and the number of that pattern.
+// The names of one pattern are disjoint, and two patterns on one parent may show the
+// same thing. A write reaches the place, all above and below it and what another
+// pattern shows of it. Types come later, so any use of a name counts as such a write
+// apart from these: the subject of a match, the value of a let, an argument of a
+// recursive call, whose size is read before the loan goes, the length of a place and an
+// index. An index may write elements, which keeps the length of the vector.
+//
+// Two masks hold the places that lost their size and those that lost their length. Each
+// arm of a match starts with those before it, and what any arm loses is lost behind
+// the match. A clause value may run later or more than once, so in it no place from
+// outside has a size. A binding keeps its place, counted from one, above its size.
+let place_count_at   := 87432
+
+let lost_sizes_at    := 87436
+
+let lost_lengths_at  := 87440
+
+let pattern_count_at := 87444
+
+// The place that a pattern takes apart, or zero.
+let pattern_place_at := 87448
+
+// The bindings outside the innermost clause value that is no function of the group.
+let place_floor_at := 87452
+
+// One in a guard, which only reads.
+let place_reading_at := 87456
+
+// What held before a match and what its arms lost so far, a word for each mask.
+let arms_before_at := 87460
+
+let arms_lost_at   := 87468
+
+// For each of the first four inputs whether its type is mut t, then its place.
+let exclusive_input_at := 87476
+
+let input_place_at     := 87492
+
+// A row has the parent, the pattern and the first binding that may stand for the place.
+let place_row_base := 87508
+
+let place_limit    := 32
+
+let place_tag      := 16777216
+
+let place_row :=
+  | (place : u32) : u32 -> place_row_base + (place - 1) * 12
+
+let place_parent :=
+  | (g : bytes) (place : u32) : u32 -> load_word g (place_row place)
+
+let place_pattern :=
+  | (g : bytes) (place : u32) : u32 -> load_word g (place_row place + 4)
+
+let place_bit :=
+  | (place : u32) : u32 -> match place with
+    | 1 -> 1
+    | _ -> 2 * place_bit (place - 1)
+
+let with_bit :=
+  | (mask bit : u32) : u32 -> match mask_has mask bit with
+    | true  -> mask
+    | false -> mask + bit
+
+let without_bit :=
+  | (mask bit : u32) : u32 -> match mask_has mask bit with
+    | true  -> mask - bit
+    | false -> mask
+
+let either_mask :=
+  | (left right : u32) : u32 -> match true with
+    | _ when left = 0  -> right
+    | _ when right = 0 -> left
+    | _ -> (
+      let low := match left % 2 with
+        | 0 -> right % 2
+        | _ -> 1;
+      either_mask (left / 2) (right / 2) * 2 + low
+    )
+
+// Forget all places before the clauses of a function are read.
+let reset_places :=
+  | (g : bytes) : u32 -> clear_words g place_count_at place_row_base
+
+// A new place below parent. Where the table is full, nothing keeps a size any longer,
+// since no row would show what a write through the new name reaches.
+let open_place :=
+  | (e g : bytes) (parent : u32) : u32 -> (
+    let place := load_word g place_count_at + 1;
+    match place_limit < place with
+      | true  -> (
+        let _ := store_word g lost_sizes_at   4294967295;
+        let _ := store_word g lost_lengths_at 4294967295;
+        0
+      )
+      | false -> (
+        let bit := place_bit place;
+        let _   := store_word g (place_row place) parent;
+        let _   := store_word g (place_row place + 4) (load_word g pattern_count_at);
+        let _   := store_word g (place_row place + 8) (binding_count e);
+        let _   := store_word g place_count_at place;
+        let _   := clear_bit g lost_sizes_at   bit;
+        let _   := clear_bit g lost_lengths_at bit;
+        place
+      )
+  )
+
+let clear_bit :=
+  | (g : bytes) (at bit : u32) : u32 ->
+    store_word g at (without_bit (load_word g at) bit)
+
+// Leave a scope with its bindings and their places.
+let leave_scope :=
+  | (e g : bytes) (mark : u32) : u32 -> (
+    let _ := pop_bindings e mark;
+    release_places e g
+  )
+
+let release_places :=
+  | (e g : bytes) : u32 -> (
+    let place := load_word g place_count_at;
+    match true with
+      | _ when place = 0 -> 0
+      | _ when load_word g (place_row place + 8) < binding_count e -> 0
+      | _ -> (
+        let _ := store_word g place_count_at (place - 1);
+        release_places e g
+      )
+  )
+
+// Start a pattern that takes the place apart, or zero for a value without one.
+let open_pattern :=
+  | (g : bytes) (place : u32) : u32 -> (
+    let _ := store_word g pattern_count_at (load_word g pattern_count_at + 1);
+    store_word g pattern_place_at place
+  )
+
+let close_pattern :=
+  | (g : bytes) : u32 -> store_word g pattern_place_at 0
+
+// Take each input from this one on for one of type mut t.
+let doubt_inputs :=
+  | (g : bytes) (input : u32) : u32 -> match input < 4 with
+    | false -> 0
+    | true  -> (
+      let _ := store_word g (exclusive_input_at + input * 4) 1;
+      doubt_inputs g (input + 1)
+    )
+
+// Whether the signature or the clause itself gives an input a type mut t.
+let exclusive_input :=
+  | (b e g : bytes) (pattern input : u32) : bool -> (
+    let written := input_type b pattern;
+    match true with
+      | _ when 0 < load_word g (exclusive_input_at + input * 4) -> true
+      | _ when written = 0 -> false
+      | _                  -> exclusive_type b e written 0
+  )
+
+// Start the pattern of an input. One of type mut t has a place of its own.
+let open_input :=
+  | (b e g : bytes) (pattern position : u32) : u32 -> (
+    let input := position - 1;
+    let place := match true with
+      | _ when position = 0 -> 0
+      | _ when 4 < position -> 0
+      | _ when opposite (exclusive_input b e g pattern input) -> 0
+      | _ -> (
+        let made := open_place e g 0;
+        let _    := store_word g (input_place_at + input * 4) made;
+        made
+      );
+    open_pattern g place
+  )
+
+let bind_name :=
+  | (b e g : bytes) (node sized : u32) : u32 -> (
+    let parent := load_word g pattern_place_at;
+    match true with
+      | _ when wildcard b node -> 0
+      | _ when parent = 0      -> push_binding b e node sized
+      | _ -> (
+        let place := open_place e g parent;
+        match place with
+          | 0 -> push_binding b e node 0
+          | _ -> push_binding b e node (sized + place * place_tag)
+      )
+  )
+
+// The place that a name stands for, or zero for any other expression.
+let place_of_name :=
+  | (b e : bytes) (node : u32) : u32 -> (
+    let found := find_local b e (alone b node);
+    match found with
+      | 0 -> 0
+      | _ -> size_of e (found - 1) / place_tag
+  )
+
+// The same, but zero in a clause value for a place from outside. A use there is one
+// that no rule spares.
+let place_within :=
+  | (b e g : bytes) (node : u32) : u32 -> (
+    let found := find_local b e (alone b node);
+    match true with
+      | _ when found = 0 -> 0
+      | _ when opposite (load_word g place_floor_at < found) -> 0
+      | _ -> size_of e (found - 1) / place_tag
+  )
+
+// The size of the local that a name stands for, unless its place is in a mask.
+let size_unless :=
+  | (b e g : bytes) (node mask : u32) : u32 -> (
+    let found := find_local b e node;
+    let kept  := match found with
+      | 0 -> 0
+      | _ -> size_of e (found - 1);
+    let place := kept / place_tag;
+    match true with
+      | _ when place = 0 -> kept
+      | _ when place_within b e g node = 0     -> 0
+      | _ when mask_has mask (place_bit place) -> 0
+      | _                                      -> kept % place_tag
+  )
+
+// Whether a place is another one or holds it.
+let place_above :=
+  | (g : bytes) (above place : u32) : bool -> match true with
+    | _ when above = place -> true
+    | _ when place < above -> false
+    | _                    -> place_above g above (place_parent g place)
+
+// Whether two places may share something. A parent has the lower number, and the parts
+// of one pattern follow each other, so climbing from the higher one meets the
+// other's line at its siblings.
+let places_meet :=
+  | (g : bytes) (left right : u32) : bool -> match true with
+    | _ when left = right -> true
+    | _ when left < right -> places_meet g right left
+    | _ when right = 0    -> false
+    | _ when place_parent g left = right -> true
+    | _ when place_parent g left = 0     -> false
+    | _ when place_parent g left = place_parent g right ->
+      opposite (place_pattern g left = place_pattern g right)
+    | _ -> places_meet g (place_parent g left) right
+
+// Something may write at a place. A write to its elements leaves its own length and
+// that of all above it.
+let lose_place :=
+  | (g : bytes) (place : u32) (elements : bool) : u32 ->
+    lose_from g place elements (load_word g place_count_at)
+
+let lose_from :=
+  | (g : bytes) (place : u32) (elements : bool) (other : u32) : u32 -> match other with
+    | 0 -> 0
+    | _ -> (
+      let kept := match elements with
+        | true  -> place_above g other place
+        | false -> false;
+      let _ := match places_meet g place other with
+        | false -> 0
+        | true  -> (
+          let bit := place_bit other;
+          let _   := set_bit g lost_sizes_at bit;
+          match kept with
+            | true  -> 0
+            | false -> set_bit g lost_lengths_at bit
+        );
+      lose_from g place elements (other - 1)
+    )
+
+let set_bit :=
+  | (g : bytes) (at bit : u32) : u32 ->
+    store_word g at (with_bit (load_word g at) bit)
+
+// A use that no rule spares.
+let lose_name :=
+  | (b e g : bytes) (node : u32) : u32 -> (
+    let place := place_of_name b e node;
+    match true with
+      | _ when place = 0 -> 0
+      | _ when 0 < load_word g place_reading_at -> 0
+      | _                                       -> lose_place g place false
+  )
+
+// Whether the length that an input had at the start is lost.
+let lost_length :=
+  | (g : bytes) (input : u32) : bool -> (
+    let place := load_word g (input_place_at + input * 4);
+    match place with
+      | 0 -> false
+      | _ -> mask_has (load_word g lost_lengths_at) (place_bit place)
+  )
+
+// Walk an expression in a position that spares a place.
+let walk_spared :=
+  | (b e g : bytes) (node : u32) : u32 -> match place_within b e g node with
+    | 0 -> walk b e g node
+    | _ -> 0
+
+let walk_all_spared :=
+  | (b e g : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := walk_spared b e g node;
+      walk_all_spared b e g (next_sibling b node)
+    )
+
+// The type and the value of a let.
+let walk_bound_value :=
+  | (b e g : bytes) (node : u32) : u32 -> match true with
+    | _ when node = 0                -> 0
+    | _ when next_sibling b node = 0 -> walk_spared b e g node
+    | _ -> (
+      let _ := walk b e g node;
+      walk_bound_value b e g (next_sibling b node)
+    )
+
+let walk_index :=
+  | (b e g : bytes) (node : u32) : u32 -> (
+    let base  := first_child b node;
+    let place := place_within b e g base;
+    let _     := walk_spared b e g base;
+    let _     := walk_children b e g (next_sibling b base);
+    match true with
+      | _ when place = 0 -> 0
+      | _ when 0 < load_word g place_reading_at -> 0
+      | _                                       -> lose_place g place true
+  )
+
+// A call of no member. Only the length of a place is read there, also that of a field.
+let walk_other_call :=
+  | (b e g : bytes) (node : u32) : u32 -> (
+    let head     := first_child b node;
+    let argument := next_sibling b head;
+    let reads    := match next_sibling b argument with
+      | 0 when counts_length b e head -> place_within b e g (path_root b argument)
+      | _                             -> 0;
+    match reads with
+      | 0 -> walk_children b e g head
+      | _ -> 0
+  )
+
+// The value that a path of fields starts from, as p in p.held.xs.
+let path_root :=
+  | (b : bytes) (node : u32) : u32 -> (
+    let inner := unwrapped b node;
+    match node_kind b inner = tree_select with
+      | true  -> path_root b (first_child b inner)
+      | false -> inner
+  )
+
+let any_place :=
+  | (b e g : bytes) (argument : u32) : bool -> match true with
+    | _ when argument = 0 -> false
+    | _ when 0 < place_within b e g argument -> true
+    | _ -> any_place b e g (next_sibling b argument)
+
+let passes_place :=
+  | (b e g : bytes) (node : u32) : bool -> match node with
+    | 0 -> false
+    | _ when any_place b e g (next_sibling b (first_child b node)) -> true
+    | _ -> passes_place b e g (inner_call b node)
+
+let lose_arguments :=
+  | (b e g : bytes) (argument : u32) : u32 -> match argument with
+    | 0 -> 0
+    | _ -> (
+      let place := place_within b e g argument;
+      let _     := match place with
+        | 0 -> 0
+        | _ -> lose_place g place false;
+      lose_arguments b e g (next_sibling b argument)
+    )
+
+let lose_passed :=
+  | (b e g : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := lose_arguments b e g (next_sibling b (first_child b node));
+      lose_passed b e g (inner_call b node)
+    )
+
+// A call of a member. One that takes a place reads the sizes behind all arguments,
+// since those may write there, and the callee may change the place for what follows.
+let walk_member_call :=
+  | (b e g : bytes) (node name callee returned : u32) : u32 ->
+    match passes_place b e g node with
+      | false -> (
+        let _ := record_call b e g node name callee returned;
+        walk_levels b e g node
+      )
+      | true  -> (
+        let _ := walk_levels b e g node;
+        let _ := record_call b e g node name callee returned;
+        lose_passed b e g node
+      )
+
+// Walk a clause value. No place from outside keeps a size in one that may run later.
+let walk_deferred :=
+  | (b e g : bytes) (list clause : u32) : u32 -> (
+    let floor := load_word g place_floor_at;
+    let _     := match list = load_word g 36 with
+      | true  -> 0
+      | false -> store_word g place_floor_at (binding_count e);
+    let _ := walk_clauses b e g list clause;
+    store_word g place_floor_at floor
+  )
+
+let walk_reading :=
+  | (b e g : bytes) (node : u32) : u32 -> (
+    let reading := load_word g place_reading_at;
+    let _       := store_word g place_reading_at 1;
+    let _       := walk b e g node;
+    store_word g place_reading_at reading
+  )
+
+let copy_masks :=
+  | (g : bytes) (from to : u32) : u32 -> (
+    let _ := store_word g to (load_word g from);
+    store_word g (to + 4) (load_word g (from + 4))
+  )
+
+// Each arm starts from what held before the match.
+let start_arm :=
+  | (g : bytes) : u32 -> copy_masks g arms_before_at lost_sizes_at
+
+let end_arm :=
+  | (g : bytes) : u32 -> (
+    let sizes   := load_word g lost_sizes_at;
+    let lengths := load_word g lost_lengths_at;
+    let _ := store_word g arms_lost_at (either_mask (load_word g arms_lost_at) sizes);
+    let more := either_mask (load_word g (arms_lost_at + 4)) lengths;
+    store_word g (arms_lost_at + 4) more
+  )
+
+let walk_all_arms :=
+  | (b e g : bytes) (arms subject returned : u32) : u32 -> (
+    let before_sizes   := load_word g arms_before_at;
+    let before_lengths := load_word g (arms_before_at + 4);
+    let sizes          := load_word g arms_lost_at;
+    let lengths        := load_word g (arms_lost_at + 4);
+    let _              := copy_masks g lost_sizes_at arms_before_at;
+    let _              := copy_masks g lost_sizes_at arms_lost_at;
+    let _              := walk_arms b e g arms subject returned;
+    let _              := copy_masks g arms_lost_at lost_sizes_at;
+    let _              := store_word g arms_before_at before_sizes;
+    let _              := store_word g (arms_before_at + 4) before_lengths;
+    let _              := store_word g arms_lost_at sizes;
+    store_word g (arms_lost_at + 4) lengths
+  )
+
+// Whether a type is mut t, also through an alias. steps counts the aliases, and one
+// that never ends counts as such a loan.
+let exclusive_type :=
+  | (b e : bytes) (ty steps : u32) : bool -> (
+    let node := unwrapped b ty;
+    let head := match node_kind b node = tree_apply with
+      | true  -> first_child b node
+      | false -> node;
+    let found := referent b e head;
+    match true with
+      | _ when found = 0 -> match word_code b head = word_mut with
+        | true  -> undeclared b e head
+        | false -> false
+      | _ when steps = 8 -> true
+      | _ -> exclusive_type b e (aliased_type b e (found - 1)) (steps + 1)
+  )
+
+// What a declaration stands for, past the inputs of its only clause.
+let aliased_type :=
+  | (b e : bytes) (index : u32) : u32 -> (
+    let value  := declaration_value e index;
+    let clause := only_clause b value;
+    match clause with
+      | 0 -> value
+      | _ -> clause_body b clause
+  )

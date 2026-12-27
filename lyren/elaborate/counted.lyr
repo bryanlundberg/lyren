@@ -1,26 +1,82 @@
 // The length of a slice, a text or a vector as the bound of a loop, chapter 08. While
 // every call passes the shared loan on, its length stays, and i + 1 below slice.len xs
 // comes closer to it. A mut slice may be replaced by a longer one in between, and a mut
-// vector may grow, so their length is no bound.
+// vector may grow, so their length is a bound only as long as stable.lyr keeps it.
 
 // An input whose length does not change while the function has it counts with this
 // instead of a number_form.
 let form_length := 262146
 
+// Any other loan. A field in it, as p.xs, keeps its length as long as the input stays.
+// All fields share one bound, the greatest length among them.
+let form_lent := 262147
+
 // slice.len xs, vector.len xs, str.len s or len xs of a local that keeps the size of an
-// input is a term.
+// input is a term, and so is that of a field behind a loan.
 let length_term :=
-  | (b e : bytes) (node : u32) : (u32, u32) -> (
+  | (b e g : bytes) (node : u32) : (u32, u32) -> (
     let head     := first_child b node;
     let argument := next_sibling b head;
     let counted  := match node_kind b node = tree_apply with
       | false -> 0
       | true  -> match next_sibling b argument with
-        | 0 when counts_length b e head -> local_size b e (unwrapped b argument)
+        | 0 when counts_length b e head -> counted_size b e g (unwrapped b argument)
         | _                             -> 0;
     match size_relation counted = size_equal with
       | true  -> (term_length, size_input counted)
       | false -> (term_none, 0)
+  )
+
+// The size that a place has as long as its length stays.
+let counted_size :=
+  | (b e g : bytes) (node : u32) : u32 -> (
+    let root  := path_root b node;
+    let field := opposite (root = node);
+    let mask  := match field with
+      | true  -> load_word g lost_sizes_at
+      | false -> load_word g lost_lengths_at;
+    let sized := size_unless b e g root mask;
+    let form  := kept_form g (size_input sized);
+    match true with
+      | _ when sized = 0 -> 0
+      | _ when form = form_lent -> match field with
+        | true  -> sized
+        | false -> 0
+      | _ when field              -> 0
+      | _ when form = form_length -> sized
+      | _                         -> 0
+  )
+
+// An input that keeps its length though its elements may have changed, plus one.
+let counted_input :=
+  | (b e g : bytes) (argument : u32) : u32 -> (
+    let whole := unwrapped b argument;
+    let sized := match node_kind b whole = tree_name with
+      | true  -> counted_size b e g whole
+      | false -> 0;
+    match size_relation sized = size_equal with
+      | true  -> size_input sized + 1
+      | false -> 0
+  )
+
+let relate_counted :=
+  | (b e g : bytes) (graph argument j : u32) : u32 -> (
+    let input := counted_input b e g argument;
+    match input with
+      | 0 -> 0
+      | _ -> set_entry g graph j (input - 1) size_counted
+  )
+
+// Whether a type is ref t.
+let lends_shared :=
+  | (b e : bytes) (ty : u32) : bool -> (
+    let node := alone b ty;
+    let head := first_child b node;
+    match node_kind b node = tree_apply with
+      | false -> false
+      | true  -> match word_code b head = word_ref with
+        | true  -> undeclared b e head
+        | false -> false
   )
 
 let counts_length :=
@@ -64,12 +120,13 @@ let names_vector_length :=
     | gives_view     -> false
     | no_member      -> false
 
-// Whether a type is str, bytes or slice t, or a shared loan of one or of a vector, also
+// Whether a type is str, bytes or slice t, or a loan of one or of a vector, also
 // through an alias. steps counts the aliases that were read.
 let keeps_length :=
   | (b e : bytes) (ty steps : u32) : bool -> length_stays b e ty steps false
 
-// lent tells whether ty stands behind a ref, where nothing can push to a vector.
+// lent tells whether ty stands behind a loan. A vector that a function owns is no input
+// that it passes on, and stable.lyr sees what may push to one behind mut.
 let length_stays :=
   | (b e : bytes) (ty steps : u32) (lent : bool) : bool -> (
     let node  := alone b ty;
@@ -86,6 +143,7 @@ let length_stays :=
       | 7 when undeclared b e head -> match word_code b head with
         | 44 -> true
         | 46 -> lent
+        | 10 -> length_stays b e (next_sibling b head) steps true
         | 9  -> length_stays b e (next_sibling b head) steps true
         | _  -> false
       | _                          -> false

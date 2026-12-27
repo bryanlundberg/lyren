@@ -88,11 +88,6 @@ let refer :=
       | _                        -> refer_to e g (found - 1) (node_start b node)
   )
 
-let bind_name :=
-  | (b e : bytes) (node sized : u32) : u32 -> match wildcard b node with
-    | true  -> 0
-    | false -> push_binding b e node sized
-
 // Whether a pattern's head is a constructor: one that a sum of the unit
 // declares, or a constructor of the prelude, which none of the unit's
 // names shadows. ok and err are constructors only before their argument.
@@ -143,7 +138,7 @@ let bind_payload :=
       | _ when opposite (elaborate_step e (node_start b pattern)) -> 0
       | 1 -> match constructs b e g pattern 0 with
         | true  -> refer b e g pattern
-        | false -> bind_name b e pattern sized
+        | false -> bind_name b e g pattern sized
       | 7 -> match constructs b e g head (next_sibling b head) with
         | true  -> (
           let _     := refer b e g head;
@@ -152,22 +147,20 @@ let bind_payload :=
         )
         | false -> bind_held b e g head sized
       | 9 when 0 < staged_from b head -> staged_part b e head
-      | 11 when names_exclusive b (next_sibling b head) -> bind_written b e g head 0
+      | 11 when load_word g pattern_place_at = 0 ->
+        bind_written b e g head (size_as_typed b e (next_sibling b head) sized)
       | 11 -> bind_written b e g head sized
       | 21 -> bind_written b e g head sized
       | 25 -> bind_payload b e g (next_sibling b head) sized
       | _  -> bind_payloads b e g head sized
   )
 
-// Whether a type is mut t. What such a loan shows may change while it lives, so by
-// chapter 26 a part that a pattern names with it is no strict subterm.
-let names_exclusive :=
-  | (b : bytes) (ty : u32) : bool -> (
-    let inner := unwrapped b ty;
-    match node_kind b inner = tree_apply with
-      | true  -> word_code b (first_child b inner) = word_mut
-      | false -> false
-  )
+// What a loan of type mut t shows may change while it lives. So a name of that type
+// has no size unless stable.lyr follows its place.
+let size_as_typed :=
+  | (b e : bytes) (ty sized : u32) : u32 -> match exclusive_type b e ty 0 with
+    | true  -> 0
+    | false -> sized
 
 // The parts of a pattern whose head is no constructor: a type of its own, as in
 // meters n, a numeral with its type, or a mistake.
@@ -181,7 +174,7 @@ let bind_held :=
 // is spelled the same, as cons is in (cons : (u32, lazy stream) -> stream).
 let bind_written :=
   | (b e g : bytes) (left sized : u32) : u32 -> match node_kind b left with
-    | 1 -> bind_name b e left sized
+    | 1 -> bind_name b e g left sized
     | 7 -> bind_listed b e g left sized
     | _ -> bind_payload b e g left sized
 
@@ -230,7 +223,10 @@ let walk_node :=
     let returned := place_of g node;
     match node_kind b node with
       | 1 when stages_read e g -> staged_name b e g node
-      | 1 -> refer b e g node
+      | 1 -> (
+        let _ := lose_name b e g node;
+        refer b e g node
+      )
       | 6 when binds_names b node      -> walk_bound b e g node
       | 6 when node_detail b node = 10 -> walk_arrow b e g (first_child b node)
       | 6 when connects b node         -> walk_connected b e g node
@@ -246,6 +242,7 @@ let walk_node :=
       | 24 -> walk_alternatives b e g (first_child b node)
       | 25 -> walk_assignment b e g node
       | 26 -> walk b e g (first_child b node)
+      | 30 -> walk_index b e g node
       | _  -> walk_children b e g (first_child b node)
   )
 
@@ -349,11 +346,8 @@ let walk_call :=
   | (b e g : bytes) (node name returned : u32) : u32 -> (
     let callee := member_named b e g name;
     match callee with
-      | 0 -> walk_children b e g (first_child b node)
-      | _ -> (
-        let _ := record_call b e g node name (callee - 1) returned;
-        walk_levels b e g node
-      )
+      | 0 -> walk_other_call  b e g node
+      | _ -> walk_member_call b e g node name (callee - 1) returned
   )
 
 // The arguments of a call and of each application it holds, the innermost
@@ -368,7 +362,7 @@ let walk_levels :=
         | _ -> match descend e (node_start b inner) with
           | false -> 0
           | true  -> ascend e (walk_levels b e g inner);
-      walk_children b e g (next_sibling b (first_child b node))
+      walk_all_spared b e g (next_sibling b (first_child b node))
     )
 
 // A local binding scopes over the rest of its sequence: its value and
@@ -377,7 +371,7 @@ let walk_levels :=
 // and each part of a product the size of the value's part in its position.
 let walk_sequence :=
   | (b e g : bytes) (element mark returned : u32) : u32 -> match element with
-    | 0 -> pop_bindings e mark
+    | 0 -> leave_scope e g mark
     | _ -> (
       let patterns := first_child b element;
       let next     := next_sibling b element;
@@ -387,7 +381,7 @@ let walk_sequence :=
       let _ := match node_kind b element = tree_binding with
         | true  -> (
           let value := last_sibling b patterns;
-          let _     := walk_children b e g (next_sibling b patterns);
+          let _     := walk_bound_value b e g (next_sibling b patterns);
           let _     := bind_arm b e g (first_child b patterns) value;
           note_opening b e g element value
         )
@@ -427,7 +421,11 @@ let bind_inputs :=
         | _                   -> position;
       let _    := walk_input_type b e g pattern;
       let from := binding_count e;
+      let _    := match explicit with
+        | true  -> open_input b e g pattern position
+        | false -> 0;
       let _    := bind_payload b e g pattern sized;
+      let _    := close_pattern g;
       let _    := mark_input b e pattern from;
       bind_inputs b e g (next_sibling b pattern) next
     )
@@ -436,7 +434,7 @@ let walk_set :=
   | (b e g : bytes) (list : u32) : u32 -> (
     let clause := first_child b list;
     let _      := check_heads b e clause (fewest_inputs b clause 64);
-    walk_clauses b e g list clause
+    walk_deferred b e g list clause
   )
 
 // Each clause binds its inputs for its result type, guard and body. Only
@@ -456,7 +454,7 @@ let walk_clauses :=
       let _ := place_stage b e g list clause;
       let _ := bind_inputs b e g (first_child b patterns) first;
       let _ := walk_guarded b e g (next_sibling b patterns);
-      let _ := pop_bindings e mark;
+      let _ := leave_scope e g mark;
       let _ := keep_facts g facts;
       walk_clauses b e g list (next_sibling b clause)
     )
@@ -557,7 +555,7 @@ let walk_parts :=
     | _ -> (
       let _ := walk b e g (part_type b part);
       let _ := match node_kind b part = tree_ascription with
-        | true  -> bind_name b e (first_child b part) 0
+        | true  -> bind_name b e g (first_child b part) 0
         | false -> 0;
       walk_parts b e g (next_sibling b part)
     )
@@ -594,7 +592,7 @@ let walk_fields :=
       let _ := match assigned with
         | true  -> walk b e g (next_sibling b place)
         | false -> 0;
-      let _ := bind_name b e label 0;
+      let _ := bind_name b e g label 0;
       walk_fields b e g (next_sibling b element)
     )
 

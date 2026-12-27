@@ -16,8 +16,8 @@ to the checker only once the filter accepts it. The list
 table, scope rules, limits and verdicts without any type, then these
 files and [recursion.lyr](recursion.lyr) for the filter. The checker's
 effect sets, moved states and default resolutions stay in its own files,
-so this unit does not carry them. Joined, it takes 189,600 bytes and
-38,600 tokens of the 327,678 that the wide compiler reads.
+so this unit does not carry them. Joined, it takes 226,000 bytes and
+46,100 tokens of the 327,678 that the wide compiler reads.
 
 1. [groups.lyr](groups.lyr) holds the filter's arena and reads what each
    declaration is: a sum, which declares its constructors as names of
@@ -57,6 +57,8 @@ so this unit does not carry them. Joined, it takes 189,600 bytes and
    call proves of the numbers that a function takes, [counted.lyr](counted.lyr)
    reads `slice.len xs`, `str.len s` and `len xs` there, and
    [steps.lyr](steps.lyr) decides which arguments bring one closer to a bound.
+7. [stable.lyr](stable.lyr) follows what may write behind an exclusive loan, so that a
+   part or a length there [counts only while it stays](#behind-an-exclusive-loan).
 
 The walk over the names also checks the phases of
 [values at build time](stages.md) with [phases.lyr](phases.lyr), where a
@@ -208,8 +210,8 @@ name. The filter says whether its group is total or diverges.
   A name that binds the whole subject, input or value, as a `let` of a
   sized name does, keeps the size. A rebuilt value, a call's result and
   anything else relate to no input. A payload of a coinductive sum is no
-  smaller, since its value may go on forever, and neither is one that a
-  pattern names with a type `mut t`, since a write may make it grow. Arms, inputs and local
+  smaller, since its value may go on forever. A part that a pattern names with a type
+  `mut t` is smaller [until something may write there](#behind-an-exclusive-loan). Arms, inputs and local
   bindings bind their names with one rule, in which a name with a
   written type, as `(cons : t)`, is bound even when a constructor is
   spelled the same. A product built in place, as a match subject or the
@@ -242,7 +244,8 @@ name. The filter says whether its group is total or diverges.
   function and each of its calls passes `n` on in its place. So does `i + 1` with
   `i < slice.len xs` or `i < str.len xs` for an input `xs` of the type `str`, `bytes`,
   `slice t` or a `ref` to one, and with `i < vector.len xs` for a `ref (vector t)`. A
-  vector behind `mut` may grow between two calls, so its length is no bound. Where another call changes
+  field behind a loan counts too, as in `i < vector.len p.xs`, and behind `mut` a length
+  is a bound [while nothing may change it](#behind-an-exclusive-loan). Where another call changes
   `n`, or two functions share the loop, the group is unsupported `recursion` and not
   rejected, and so is one with a numeral that is below 0, needs more than 32 bits
   or has another spelling than decimal digits, as `0xff`.
@@ -268,6 +271,38 @@ name. The filter says whether its group is total or diverges.
 - **Values.** A value in a group runs before the program and cannot
   retain `diverge`, so its group must be certified, values alone such as
   `let count : u32 := count` included.
+
+### Behind an exclusive loan
+
+An input of type `mut t` and each name that a pattern gives a part of it stand for a
+place, as [chapter 08](../.x/spec/08-recursion.md#stable-projections) asks. A place has a
+size as any other value until something may write there:
+
+```lyren
+let double : mut list -> u32 / state :=
+  | nil                                      -> 0
+  | cons ((x : mut u32), (rest : mut list)) -> (x := x * 2; 1 + double rest)
+```
+
+- **What a write reaches.** The place, all above it and all below it. The names of one
+  pattern are disjoint, so the write to `x` leaves `rest` alone. Names of two patterns on
+  one place may show the same thing, and a write through either reaches the other.
+- **What counts as a write.** The filter has no types, so each use of a name does, apart
+  from the subject of a match, the value of a `let`, which gives the place another name,
+  the base of an index, the argument of a length and an argument of a recursive call.
+  A guard only reads, which the checker makes sure of.
+- **Recursive calls.** The call compares the sizes behind its other arguments, since
+  those may write, and then counts as a write to each place that it took. So `f rest`
+  a second time has no evidence.
+- **Lengths.** `xs[i] := e` takes the size of `xs` and keeps its length. Any other write
+  takes both.
+- **Paths.** Each arm of a match starts from what held before it. Behind the match only
+  what every arm kept still holds.
+- **Clause values.** One may run later or twice. In it no place from outside has a size,
+  and a use there is a write.
+- **Gaps.** `p.n := e` counts as a write to all of `p`, and so does a read of `rest` by a
+  function that takes a `ref`. A match on a product, as `match (xs, n) with`, uses `xs`.
+  The filter follows 32 places at once and gives no size behind one more.
 
 A group whose functions all have a written result that is a sum of a
 coinductive group, as `stream` or `stream a`, and whose values all have
@@ -326,7 +361,7 @@ name.
 Its limits are the checker's, 8,192 references between declarations,
 recorded once per declaration, and per group of functions 512 graphs and
 65,536 steps of their closure, each meeting of two graphs, entry and
-comparison taking one. Its own arena takes 86,108 bytes beside the
+comparison taking one. Its own arena takes 87,892 bytes beside the
 syntax arena and the checker's. The search visits each declaration and
 follows each reference once. On Apple silicon, 200 functions naming 40
 others each, 8,000 references, took 0.29 s of user time to read, parse

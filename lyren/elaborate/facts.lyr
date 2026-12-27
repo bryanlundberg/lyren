@@ -50,9 +50,9 @@ let note_gap :=
   | (g : bytes) : u32 -> store_word g fact_gap_at 1
 
 let term_of :=
-  | (b e : bytes) (node : u32) : (u32, u32) -> (
+  | (b e g : bytes) (node : u32) : (u32, u32) -> (
     let whole := unwrapped b node;
-    let sized := local_size b e whole;
+    let sized := local_size b e g whole;
     match true with
       | _ when numeral_node b whole -> match true with
         | _ when number_size b (unsigned_number b whole) = 0 -> (term_numeral, 0)
@@ -60,7 +60,7 @@ let term_of :=
         | _ when plain_word b whole -> (term_numeral, digits_of b whole)
         | _                         -> (term_unread, 0)
       | _ when size_relation sized = size_equal -> (term_input, size_input sized)
-      | _                                       -> length_term b e whole
+      | _                                       -> length_term b e g whole
   )
 
 let add_fact :=
@@ -93,8 +93,8 @@ let add_fact :=
 let note_comparison :=
   | (b e g : bytes) (node : u32) (holds : bool) : u32 -> (
     let first := first_child b node;
-    let left  := term_of b e first;
-    let right := term_of b e (next_sibling b first);
+    let left  := term_of b e g first;
+    let right := term_of b e g (next_sibling b first);
     match node_detail b node with
       | 60 -> note_order g left  right fact_less holds
       | 62 -> note_order g right left  fact_less holds
@@ -195,7 +195,7 @@ let note_pattern :=
       | _ when node_kind b node = tree_ascription     ->
         note_pattern b e g (first_child b node) whole took
       | _ when numeral_node b node ->
-        note_equal g (term_of b e whole) (term_of b e node) took
+        note_equal g (term_of b e g whole) (term_of b e g node) took
       | _ when word = 3    -> note_condition b e g whole took
       | _ when word = 4    -> note_condition b e g whole (opposite took)
       | _ when parts = 0   -> 0
@@ -229,10 +229,12 @@ let walk_guarded :=
   | (b e g : bytes) (node : u32) : u32 -> match node with
     | 0 -> 0
     | _ -> (
-      let _ := walk b e g node;
       let _ := match node_kind b node = tree_guard with
-        | true  -> note_condition b e g (first_child b node) true
-        | false -> 0;
+        | false -> walk b e g node
+        | true  -> (
+          let _ := walk_reading b e g node;
+          note_condition b e g (first_child b node) true
+        );
       walk_guarded b e g (next_sibling b node)
     )
 
@@ -265,7 +267,8 @@ let bind_arm :=
     let sized   := size_at b e g subject;
     let parts   := product_parts b first;
     let against := product_parts b subject;
-    match true with
+    let _       := open_pattern g (place_of_name b e subject);
+    let _       := match true with
       | _ when constructs b e g first rest -> (
         let _ := refer b e g first;
         bind_payloads b e g rest (payload_size b e g first sized)
@@ -273,7 +276,8 @@ let bind_arm :=
       | _ when 0 < rest    -> bind_held     b e g first sized
       | _ when parts = 0   -> bind_payloads b e g first sized
       | _ when against = 0 -> bind_payloads b e g first sized
-      | _                  -> bind_parts    b e g parts against
+      | _                  -> bind_parts    b e g parts against;
+    close_pattern g
   )
 
 // Each part of a product pattern has the size of the subject's part in
@@ -306,6 +310,7 @@ let walk_arms :=
     | _ -> (
       let mark     := binding_count e;
       let facts    := fact_count g;
+      let _        := start_arm g;
       let patterns := first_child b arm;
       let first    := first_child b patterns;
       let after    := next_sibling b patterns;
@@ -324,7 +329,8 @@ let walk_arms :=
         | _ when takes_all b e g first ->
           note_condition b e g (first_child b after) false
         | _                            -> 0;
-      let _ := pop_bindings e mark;
+      let _ := leave_scope e g mark;
+      let _ := end_arm g;
       walk_arms b e g (next_sibling b arm) subject returned
     )
 
@@ -332,8 +338,8 @@ let walk_match :=
   | (b e g : bytes) (node returned : u32) : u32 -> (
     let subject := first_child b node;
     let facts   := fact_count g;
-    let _       := walk b e g subject;
+    let _       := walk_spared b e g subject;
     let arms    := first_child b (next_sibling b subject);
-    let _       := walk_arms b e g arms subject returned;
+    let _       := walk_all_arms b e g arms subject returned;
     keep_facts g facts
   )
