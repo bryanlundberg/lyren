@@ -29,8 +29,11 @@ current branch, index, edits and saved files in `.work` stay in place. The
 live view uses the issue links in the commit without querying GitHub for
 their states.
 
-The page shows the measured revision and keeps your search and comparison
-when the revision changes. If a fetch or collection fails, it marks the
+The page keeps your search, comparison and open work areas when the measured
+revision changes. A selected topic that no longer exists stays visible as
+unavailable until it returns or you clear the filter. The watcher keeps a
+private copy of the tools it needs so you can run another boot.
+If a fetch or collection fails, it marks the
 last good snapshot as stale and tries again. The terminal names the step that
 failed but not the output of Git. Run `git fetch origin main` to see it. The
 host cannot ask for a password, so set up a credential helper or an SSH agent.

@@ -221,6 +221,34 @@ test('Watch recovers from a malformed shard path while Cases is open', async t =
   await page.locator('.revision').filter({hasText:'bbbbbbbbb'}).waitFor()
 })
 
+test('Watch shows an active topic even while its last shard is absent', async t => {
+  const {page, reply, tick} = await watchPage(t)
+  const base = {...snapshot, issueLinks:[], issues:[]}
+  const first = base.shards.find(s => s.cases.length)
+  const topic = first.source.split('/')[0]
+  await reply(200, base)
+  await visit(page, 'Cases')
+  const menu = page.locator('select[name=topic]')
+  await menu.selectOption(topic)
+  const selected = menu.locator('option:checked')
+  const label = await selected.innerText()
+  const url = page.url()
+  const update = structuredClone({...base, revision:'c'.repeat(40)})
+  for (const shard of update.shards) {
+    if (shard.source.split('/')[0] === topic) shard.source = 'moved/' + shard.source
+  }
+  await tick()
+  await reply(200, update)
+  await page.locator('.no-results').waitFor()
+  assert.equal(await menu.inputValue(), topic)
+  assert.equal(await selected.innerText(), topic + ' (unavailable)')
+  await tick()
+  await reply(200, base)
+  await page.locator('tbody tr').first().waitFor()
+  assert.equal(await selected.innerText(), label)
+  assert.equal(page.url(), url)
+})
+
 test('Watch keeps work areas open or closed by name across a reorder', async t => {
   const {page, reply, tick} = await watchPage(t)
   const areas = ['One', 'Two "quoted"', 'Three'].map(area =>

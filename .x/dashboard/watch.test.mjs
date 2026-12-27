@@ -7,7 +7,7 @@ import {
   unlinkSync, writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -75,8 +75,10 @@ test('Watch keeps the last good snapshot of main', {timeout:180_000}, async t =>
   const client = join(dir, 'client')
   const work = join(client, '.work')
   const bin = join(dir, 'bin')
+  const boot = join(dir, 'boot')
   const env = {
-    PATH:bin + ':' + process.env.PATH, TMPDIR:dir, LYREN:lyr, GIT_ALLOW_PROTOCOL:'file',
+    PATH:bin + ':' + process.env.PATH, TMPDIR:dir, LYREN:join(boot, 'lyr'),
+    GIT_ALLOW_PROTOCOL:'file',
     GIT_CONFIG_GLOBAL:'/dev/null', GIT_CONFIG_NOSYSTEM:'1'
   }
   let watch, log = ''
@@ -104,6 +106,7 @@ test('Watch keeps the last good snapshot of main', {timeout:180_000}, async t =>
   // While the file hold exists, tar waits for a child of its own.
   const tar = execFileSync('sh', ['-c', 'command -v tar'], {encoding:'utf8'}).trim()
   mkdirSync(bin)
+  symlinkSync(dirname(lyr), boot, 'dir')
   writeFileSync(join(bin, 'tar'), `#!/bin/sh
 [ -e '${bin}/hold' ] || exec '${tar}' "$@"
 sleep 60 & echo $! > '${bin}/pid'
@@ -187,6 +190,8 @@ wait
   await request('.git/config', 404)
   await request('.work/progress.json', 404)
 
+  // Boots eventually remove the version that started the watcher.
+  unlinkSync(boot)
   const fresh = publish(issues, 'R001 #123456\n', 'test: link a rule')
   const body = await snapshot(fresh)
   assert.deepEqual(JSON.parse(body).issueLinks[0],

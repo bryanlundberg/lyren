@@ -301,9 +301,11 @@ function inline(text) {
 }
 
 function select(name, label, options, params) {
-  const items = Object.entries(options).map(([id, option]) => `<option
-    value="${esc(id)}" ${params.get(name) === id ? 'selected' : ''}>
-    ${esc(option)}</option>`)
+  const value = params.get(name)
+  const choices = Object.entries(options)
+  if (value && !has(options, value)) choices.push([value, value + ' (unavailable)'])
+  const items = choices.map(([id, option]) => `<option
+    value="${esc(id)}" ${value === id ? 'selected' : ''}>${esc(option)}</option>`)
   return `<select name="${name}" aria-label="${label}"><option value="">${label}</option>
     ${items.join('')}</select>`
 }
@@ -596,7 +598,8 @@ function keepAreaTarget(snapshot) {
 
 function refresh(snapshot) {
   const active = document.activeElement
-  const keys = ['name', 'data-action', 'data-step', 'data-area', 'type', 'href', 'tabindex']
+  const keys = ['name', 'data-action', 'data-step', 'data-area', 'type',
+    'href', 'tabindex']
   const key = keys.find(name => active.hasAttribute(name))
   const scope = active.closest('nav') ? 'nav ' : ''
   const { selectionStart, selectionEnd, selectionDirection } = active

@@ -105,7 +105,10 @@ async function watch({ port, interval }) {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-    if (req.headers.host !== '127.0.0.1:' + server.address().port) return send(403)
+    const host = req.headers.host, port = server.address().port
+    if (host !== '127.0.0.1:' + port && !(port === 80 && host === '127.0.0.1')) {
+      return send(403)
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(405)
     if (req.url === '/') {
       res.setHeader('Content-Type', 'text/html; charset=utf-8')

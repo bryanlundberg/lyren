@@ -148,8 +148,10 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
     progress_program cases "$tools/c0_wide" "$tools/darwin_arm64" "$tools/filter"
     if [ -n "$watch" ]; then
         cp .x/coverage.lyr .x/laws.lyr "$work/"
+        # A later boot can retire the installation while the viewer is still open.
+        cp -R "$tools" "$work/workspace-tools"
         dashboard > "$work/index.html"
-        printf '%s\n' "$lyr"
+        printf '%s\n' "$work/workspace-tools/lyr"
         exit
     fi
     "$work/report" "$work" "$lyr" > "$work/progress.json"
