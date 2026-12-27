@@ -1,67 +1,60 @@
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 // Keep an issue about a whole source file distinct from one that names a
 // single case. Rule ranges belong to the issue in the heading above them.
-let issue_links : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let issue_links : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
   | guide first lists shards count cases -> (
     let queue  := file (literal "lyren/.x/spec/39-open.md");
     let links  := file (literal ".x/progress/issues.txt");
     let prefix := "https://github.com/ubugeeei-prod/lyren/issues/";
     let _      := raw "],\n\"issueLinks\":[";
-    let rows   := buffer lists;
     let slots  := alloc (cases * 8 + 4);
-    let _      := index_cases rows slots 0;
-    let n      := link_batches (buffer links) rows slots count 0 0;
-    let m      := queue_links (buffer queue) (buffer shards) prefix count 0 0 n;
-    area_links (buffer guide) prefix first m
+    let start  := lists + 4;
+    let end    := start + length_only lists;
+    let _      := index_cases slots start end start 0;
+    let n      := link_batches (buffer links) (links + 4) slots end count 0 0;
+    let m      := queue_links (buffer queue) shards prefix count 0 0 n;
+    area_links guide prefix first m
   )
 
-// Each case has one T row. Index its offset plus one, leaving over half
-// the slots empty. Probe past collisions and compare the complete ID.
-// Rescanning all rows per link exhausted the report budget on MEM.SHARE.
-// The order of links in the snapshot still follows the file.
-let index_cases : bytes -> bytes -> u32 -> u32 :=
-  | rows slots i -> match get (rows, i) with
-    | 0 -> 0
-    | _ -> (
-      let end := line_end rows i;
-      let gap := delimiter rows i end 32;
-      let at  := case_slot rows rows slots i gap;
-      let _   := store_word slots at (i + 1);
-      index_cases rows slots (end + 1)
+// U has already checked that every case is unique. Keep only the addresses of
+// its IDs in the record store. Copying all T rows into the arena a second time
+// would leave no room for issue links as the corpus grows.
+let index_cases : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | slots at end start hash -> match at = end with
+    | true  -> 0
+    | false -> (
+      let n := chunk (end - at, 32768);
+      let i := window_at at 16 n;
+      let (first, h) := index_part (scratch 0) slots i (i + n) (at - i) start hash;
+      index_cases slots (at + n) end first h
     )
 
-let case_slot : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | rows b slots i end -> (
-    let at := case_hash b i end 0 % (size slots / 4) * 4;
-    probe_case rows b slots i (end - i) at
-  )
+// A window can end inside an ID. Carry its address and partial hash across
+// the boundary. Zero marks the rest of a row, which is never part of the ID.
+let index_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b slots i end base start h -> match i = end with
+    | true  -> (start, h)
+    | false -> match get (b, i) with
+      | 10               -> index_part b slots (i + 1) end base (base + i + 1) 0
+      | _ when start = 0 -> index_part b slots (i + 1) end base 0 0
+      | 32 -> (
+        let _ := keep_case slots (h % (size slots / 4) * 4) start;
+        index_part b slots (i + 1) end base 0 0
+      )
+      | c  -> index_part b slots (i + 1) end base start (h * 31 + c)
 
-let case_hash : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end h -> match i = end with
-    | true  -> h
-    | false -> case_hash b (i + 1) end (h * 31 + get (b, i))
-
-let probe_case : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | rows b slots start width at -> (
-    let row  := load_word slots at;
-    let i    := row - 1;
-    let next := (at + 4) % size slots;
-    match true with
-      | _ when row = 0 -> at
-      | _ when size rows < i + width + 1  -> probe_case rows b slots start width next
-      | _ when get (rows, i + width) = 32 -> match equal_chunk rows i b start width with
-        | true  -> at
-        | false -> probe_case rows b slots start width next
-      | _                                 -> probe_case rows b slots start width next
-  )
+let keep_case : bytes -> u32 -> u32 -> u32 :=
+  | slots at start -> match load_word slots at with
+    | 0 -> store_word slots at start
+    | _ -> keep_case slots ((at + 4) % size slots) start
 
 // As in write_cases, bound the arena spent on JSON by writing one group
 // at a time. Wait for its stdout and validation before the next group.
-let link_batches : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b rows slots count i n -> (
+let link_batches : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b links slots bound count i n -> (
     let (stop, k) := link_end b i 0;
     match k with
       | 0 -> n
@@ -69,12 +62,12 @@ let link_batches : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let pid := io_result (host_fork 0);
         match pid with
         | 0 -> (
-          let _ := explicit_links b rows slots count i stop n;
+          let _ := explicit_links b links slots bound count i stop n;
           process_exit 0
         )
         | _ -> (
           let _ := ensure (host_wait pid = 0) "Could not write issue links\n";
-          link_batches b rows slots count stop (n + k)
+          link_batches b links slots bound count stop (n + k)
         )
       )
   )
@@ -93,10 +86,10 @@ let link_end : bytes -> u32 -> u32 -> (u32, u32) :=
 
 // One exact case ID or rule ID and one #number per line. Reject a stale
 // association while the launcher can still keep the previous file.
-let explicit_links : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b rows slots count i stop n -> match get (b, i) with
+let explicit_links : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b links slots bound count i stop n -> match get (b, i) with
     | _ when i = stop -> n
-    | 10              -> explicit_links b rows slots count (i + 1) stop n
+    | 10              -> explicit_links b links slots bound count (i + 1) stop n
     | _ -> (
       let end := line_end b i;
       let gap := delimiter b i end 32;
@@ -109,14 +102,30 @@ let explicit_links : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 
           issue_link n id "rule" b i gap
         )
         | _ -> (
-          let at := case_slot rows b slots i gap;
-          let _  := ensure (0 < load_word slots at) "Unknown case in issue links\n";
+          let at    := case_hash b i gap 0 % (size slots / 4) * 4;
+          let found := known_case slots at bound (links + i) (gap + 1 - i);
+          let _     := ensure found "Unknown case in issue links\n";
           issue_link n id "case" b i gap
         );
       match get (b, end) with
         | 0 -> k
-        | _ -> explicit_links b rows slots count (end + 1) stop k
+        | _ -> explicit_links b links slots bound count (end + 1) stop k
     )
+
+let case_hash : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end h -> match i = end with
+    | true  -> h
+    | false -> case_hash b (i + 1) end (h * 31 + get (b, i))
+
+// Compare through the separating space so that an ID cannot match a prefix.
+let known_case : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | slots at stop start width -> match load_word slots at with
+    | 0 -> false
+    | row when stop < row + width ->
+      known_case slots ((at + 4) % size slots) stop start width
+    | row -> match equal_data row start width with
+      | true  -> true
+      | false -> known_case slots ((at + 4) % size slots) stop start width
 
 let queue_links : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b paths prefix count i heading n -> match get (b, i) with

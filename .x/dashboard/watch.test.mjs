@@ -182,7 +182,7 @@ wait
 
   await request('progress.json', 503)
   const initial = publish(manifest, shards, 'test: supply a valid corpus')
-  await snapshot(initial)
+  const corpus = JSON.parse(await snapshot(initial))
   assert.match((await request('', 200)).body, /<title>.*Lyren/)
   await request('', 200, 'HEAD')
   await request('', 405, 'POST')
@@ -192,12 +192,22 @@ wait
 
   // Boots eventually remove the version that started the watcher.
   unlinkSync(boot)
-  const fresh = publish(issues, 'R001 #123456\n', 'test: link a rule')
+  // Include IDs that share a slot or cross a read boundary, wherever the
+  // corpus puts them. Their links must still follow the order of issues.txt.
+  const ids = corpus.shards.flatMap(shard => shard.cases.map(c => c.id)).reverse()
+  const links = 'R001 #123456\n' + ids.map(id => id + ' #1\n').join('')
+  const fresh = publish(issues, links, 'test: link a rule and every case')
   const body = await snapshot(fresh)
-  assert.deepEqual(JSON.parse(body).issueLinks[0],
-    {number:123456, kind:'rule', target:'R001'})
+  const {issueLinks} = JSON.parse(body)
+  assert.deepEqual(issueLinks[0], {number:123456, kind:'rule', target:'R001'})
+  assert.deepEqual(issueLinks.slice(1, ids.length + 1),
+    ids.map(target => ({number:1, kind:'case', target})))
+  publish(issues, links + 'UNKNOWN.CASE.001 #1\n', 'test: link an unknown case')
+  assert.ok(await snapshot(fresh, '1') === body, 'A partial list of links escaped')
+  const repaired = publish(issues, 'R001 #123456\n', 'test: restore the links')
+  const restored = await snapshot(repaired)
   publish(manifest, 'missing final LF', 'test: break the corpus')
-  assert.ok(await snapshot(fresh, '1') === body, 'The last good snapshot changed')
+  assert.ok(await snapshot(repaired, '1') === restored, 'The last good snapshot changed')
   await snapshot(publish(manifest, shards, 'test: repair the corpus'))
   checkClient()
 

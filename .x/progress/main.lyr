@@ -28,7 +28,10 @@ let snapshot : u32 -> u32 -> u32 :=
     let _     := raw ",\"generatedAt\":";
     let _     := first_line (command "date\t-u\t+%Y-%m-%dT%H:%M:%SZ");
     let _     := raw ",\n\"shards\":[";
-    let lists := read_shards reader input shards (buffer shards) 0 0;
+    let paths := buffer shards;
+    let fd    := io_result (host_memfd "rows\x00");
+    let _     := read_shards reader input paths 0 fd;
+    let lists := read_fd fd;
     let _     := save input (append (literal "U") lists);
     let cases := totals (buffer (run reader input));
     let rules := buffer (rules_for dir driver lists);
@@ -36,22 +39,24 @@ let snapshot : u32 -> u32 -> u32 :=
     let _     := raw ",\n\"rules\":[";
     let _     := rule_rows rules 0 0 count;
     let _     := raw "],\n\"areas\":[";
-    let guide := file (literal ".github/START_HERE.md");
-    let first := handoff (buffer guide) 0;
-    let _     := areas (buffer guide) first 0;
-    let _     := issue_links guide first lists shards count cases;
+    let guide := buffer (file (literal ".github/START_HERE.md"));
+    let first := handoff guide 0;
+    let _     := areas guide first 0;
+    let _     := issue_links guide first lists paths count cases;
     raw "]}\n"
   )
 
 // Keep every claim with its source. U and rule_evidence read the same lists
 // without the paths. A case may have several claims or just a model.
-let read_shards : u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | reader input shards b i lists -> match i = length shards with
-      | true  -> lists
+// U and coverage read the concatenation once. Appending to a new immutable
+// record at each shard would copy the whole prefix on every turn.
+let read_shards : u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | reader input b i fd -> match i + 1 = size b with
+      | true  -> 0
       | false -> (
         let end  := line_end b i;
-        let _    := ensure (end < length shards) "Missing LF in shards.txt\n";
-        let leaf := slice shards i end;
+        let _    := ensure (get (b, end) = 10) "Missing LF in shards.txt\n";
+        let leaf := record_bytes b i end;
         let path := join (literal "lyren/.x/tests") leaf;
         let _    := save input (append (literal "T") (file path));
         let rows := run reader input;
@@ -61,7 +66,8 @@ let read_shards : u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
         let _    := raw ",\"cases\":[";
         let _    := write_cases rows;
         let _    := raw "]}\n";
-        read_shards reader input shards b (end + 1) (append lists rows)
+        let _    := emit_data fd rows;
+        read_shards reader input b (end + 1) fd
       )
 
 // Each child gets a fresh allocation budget for the JSON fields. Wait for

@@ -62,6 +62,12 @@ issues and an issue can cover several targets. For example, the three
 cases named in [#3114](https://github.com/ubugeeei-prod/lyren/issues/3114)
 include `RUN.PROG.142 #3114`. Unknown IDs and invalid numbers fail collection.
 
+The collector writes the case rows once, in manifest order. After the case
+reader checks uniqueness, the index stores an address for each ID. It reads
+the rows in windows so that the report does not need a second copy of every
+claim in its arena. The watch test links every case in reverse order, then
+adds an unknown ID and checks that the previous snapshot survives.
+
 The [indexer](issues.lyr) also reads the test file links and inclusive rule
 ranges under `Scope` in the [decision queue](../../lyren/.x/spec/39-open.md),
 and the issue links in the [handoff](../../.github/START_HERE.md#current-handoff).
