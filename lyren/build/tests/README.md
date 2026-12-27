@@ -261,6 +261,14 @@ changed, of one that has and of a damaged program. Its files stand in a workspac
 of their own, inside another one that lyr rejects. A check that looks beyond its own
 workspace so fails wherever the directory is, in a checkout as in `/tmp`.
 
+For the reversal law in [chapter 46](../../.x/spec/46-library-laws.md#items-in-place),
+the [CLI driver](../../../.x/cli_tests.lyr) uses the same order of two projections
+to write a function on pairs and its dependent counterpart. Both permutations
+pass the double reversal law. Only the swap proves the exact equation
+`reverse a (x, y) = (y, x)`. The [client](check/reverse.lyr) compares both
+orders with `vector.reverse` on all four pairs of bits, in the evaluator and
+in native code. This checks the correspondence for two items only.
+
 [transcript.lyr](transcript.lyr) replays [next/transcript.txt](../../../tests/next/transcript.txt)
 in the directory of its sources. Each line `$ ARGS` runs `lyr ARGS`, and
 its stdout, stderr and exit status must be the lines that follow. A library

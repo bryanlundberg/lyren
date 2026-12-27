@@ -222,7 +222,86 @@ let names_place : bytes -> bytes -> u32 :=
 let driver_checks : u32 -> u32 -> u32 :=
   | dir driver -> (
     let _ := check_tests dir driver;
+    let _ := pair_checks dir driver;
     coda_next_check dir driver
+  )
+
+// Both orders satisfy the involution law in chapter 46. Only swapping the
+// projections agrees with vector.reverse and the exact dependent equation.
+let permutation := (
+  | keep_pair
+  | swap_pair
+)
+
+let pair_checks : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let _ := pair_trial dir driver keep_pair;
+    pair_trial dir driver swap_pair
+  )
+
+let pair_trial : u32 -> u32 -> permutation -> u32 :=
+  | dir driver order -> (
+    let _ := pair_laws dir driver order;
+    let client := file (literal "lyren/build/tests/check/reverse.lyr");
+    let input  := "((x0, x1) : (u32, u32)) : (u32, u32)";
+    let body   := pair_body order input "x";
+    let _      := save (join dir (literal "pair.lyr")) (append client body);
+    let seen   := pair_run dir driver "\texec\t--dialect\tfull\tpair.lyr";
+    let native := pair_run dir driver "\texec\t--dialect\tfull\t--native\tpair.lyr";
+    let _      := ensure (same seen native) "Different native pair results.\n";
+    let wanted := match order with
+      | keep_pair -> "00 00 00\n01 01 10\n10 10 01\n11 11 11\nvalue ()\n"
+      | swap_pair -> "00 00 00\n01 10 10\n10 01 01\n11 11 11\nvalue ()\n";
+    let _ := ensure (is seen wanted) "Wrong pair or vector reversal.\n";
+    seen
+  )
+
+let pair_run : u32 -> u32 -> bytes -> u32 :=
+  | dir driver args -> (
+    let table := command dir (append driver (literal args));
+    let _     := ensure (length (stream 2) = 0) "Unexpected pair diagnostics.\n";
+    table
+  )
+
+// The same order selects variable names in the program and projections in
+// the proof. The equation to prove is fixed independently below.
+let pair_body : permutation -> bytes -> bytes -> u32 :=
+  | order signature prefix -> (
+    let start  := literal "\nlet reverse :=\n  | ";
+    let head   := cat start (literal signature) (literal " -> (");
+    let first  := append (literal prefix) (digits 0);
+    let second := append (literal prefix) (digits 1);
+    let body   := match order with
+      | keep_pair -> cat first (literal ", ") second
+      | swap_pair -> cat second (literal ", ") first;
+    cat head body (literal ")\n")
+  )
+
+let pair_laws : u32 -> u32 -> permutation -> u32 :=
+  | dir driver order -> (
+    let path  := join dir (literal "law.lyr");
+    let cmd   := append driver (literal "\tcheck\t--dependent\tlaw.lyr");
+    let body  := pair_body order "(a : type 0) (p : (a, a)) : (a, a)" "p.";
+    let args  := literal "  | (a : type 0) (x y : a) :\n";
+    let twice := literal "    reverse a (reverse a (x, y)) = (x, y) -> refl\n";
+    let weak  := cat body (literal "\nlet twice :=\n") (append args twice);
+    let _     := save path weak;
+    let check := check_result dir cmd 0;
+    let _     := ensure (length check = 0) "Pair involution had diagnostics.\n";
+    let exact := literal "    reverse a (x, y) = (y, x) -> refl\n";
+    let full  := cat weak (literal "\nlet meaning :=\n") (append args exact);
+    let _     := save path full;
+    match order with
+      | swap_pair -> (
+        let reply := check_result dir cmd 0;
+        ensure (length reply = 0) "Pair reversal had diagnostics.\n"
+      )
+      | keep_pair -> (
+        let reply := buffer (check_result dir cmd 1);
+        let _     := ensure (contains reply 0 "error[E38]") "Expected E38.\n";
+        let law   := "reverse a (x, y) = (y, x) -> refl";
+        ensure (contains reply 0 law) "The wrong equation failed.\n"
+      )
   )
 
 // A pure next-dialect unit builds through next_coda -> optimize -> host target, on
