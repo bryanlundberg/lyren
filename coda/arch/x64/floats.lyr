@@ -33,20 +33,20 @@ let env.package.arch.values
 let env.package.arch.wides
 
 // Every kind of values and every form but `spawn` and `join` has code here.
-let {pub} must_fit :=
-  | (b : bytes) : u32 -> kinds.must_have_no_threads b
+let {pub} must_fit : bytes -> u32 :=
+  | b -> kinds.must_have_no_threads b
 
 // Round to the nearest number and a tie to the even one, keep subnormal numbers, and let no
 // operation fault. A program starts with this. Linux keeps it over its calls.
-let {pub} begin :=
-  | (b : bytes) (to : u32) : u32 -> (
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b to -> (
     let place := encoder.fixed layout.aside;
     encoder.store_number b 0 8064 place to |> encoder.load_control b place
   )
 
 // Only a conversion to a word can do something if nobody reads its result.
-let {pub} instruction :=
-  | (b : bytes) (at v to : u32) : u32 -> (
+let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
     let op := code.operation b at |> words.floating_of;
     match tables.spot b v with
       | 0 -> match op with
@@ -76,8 +76,8 @@ let second := wides.second
 let spare  := encoder.register bank.spare
 
 // The types of the encoder: 1 for 64 bits.
-let compute :=
-  | (b : bytes) (op : words.floating) (at v to : u32) : u32 -> (
+let compute : bytes -> words.floating -> u32 -> u32 -> u32 -> u32 :=
+  | b op at v to -> (
     let x    := cells.load b (at + 2);
     let from := code.input_type  b at % 2;
     let type := code.result_type b at % 2;
@@ -137,14 +137,14 @@ let compute :=
 
 // The result goes to its slot if it has one. Its NaN gets the bits that the format states
 // if somebody can see them.
-let finish :=
-  | (b : bytes) (v type to : u32) : u32 -> (
+let finish : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v type to -> (
     let d := wides.target b v;
     wides.result b v (type + 1) d to |> wides.keep b v d
   )
 
-let arithmetic :=
-  | (b : bytes) (op : u32) (commutes : bool) (at v to : u32) : u32 -> (
+let arithmetic : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b op commutes at v to -> (
     let type := code.result_type b at % 2;
     let x    := cells.load b (at + 2);
     let y    := cells.load b (at + 4);
@@ -152,8 +152,8 @@ let arithmetic :=
       |> finish b v type
   )
 
-let resized :=
-  | (b : bytes) (from x v to : u32) : u32 -> (
+let resized : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from x v to -> (
     let d := wides.target b v;
     let (it, next) := alone b x d to |> wides.operand b x second;
     encoder.other_width b from d it next |> finish b v (1 - from)
@@ -161,17 +161,17 @@ let resized :=
 
 // Such an instruction leaves the upper bits of d as they are, so it waits for what was there
 // before. Zeros need no wait.
-let alone :=
-  | (b : bytes) (x d to : u32) : u32 -> match wides.register b x with
+let alone : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x d to -> match wides.register b x with
     | _ when wides.register b x = d -> to
     | _                             -> encoder.clear_float b d to
 
-let from_literal :=
-  | (b : bytes) (type x d to : u32) : u32 ->
+let from_literal : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type x d to ->
     values.literal b x bank.spare to |> encoder.load_float b type d spare
 
-let bits :=
-  | (b : bytes) (type at v to : u32) : u32 -> (
+let bits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type at v to -> (
     let x    := cells.load b (at + 2);
     let d    := values.target b v;
     let next := wides.before b at v to;
@@ -183,8 +183,8 @@ let bits :=
     values.keep b v d done
   )
 
-let ordered :=
-  | (b : bytes) (at v to : u32) : u32 -> (
+let ordered : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
     let d := values.target b v;
     let (condition, next) := compare b at to;
     encoder.set_if b d condition next |> values.keep b v d
@@ -192,8 +192,8 @@ let ordered :=
 
 // Compare for `flt` or `fle`, and say which condition then means yes. That is one about y
 // and x, since no comparison of x and y tells that x is less from a NaN.
-let {pub} compare :=
-  | (b : bytes) (at to : u32) : (u32, u32) -> (
+let {pub} compare : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at to -> (
     let type := code.input_type b at % 2;
     let (y, then)  := wides.in_register b (cells.load b (at + 4)) first to;
     let (it, next) := wides.operand b (cells.load b (at + 2)) second then;
@@ -205,8 +205,8 @@ let {pub} compare :=
 
 // The nearest float to a word with a sign. An i32 without one is a positive number of 64
 // bits, since it has zeros above it.
-let converted :=
-  | (b : bytes) (type wide x v to : u32) : u32 -> (
+let converted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type wide x v to -> (
     let d := wides.target b v;
     let (it, next) := values.anywhere b x bank.spare to;
     encoder.clear_float b d next
@@ -217,8 +217,8 @@ let converted :=
 // The processor takes a word of 64 bits for one with a sign. If the highest bit is set,
 // half of the number becomes a float, which is then doubled. The bit that the half loses
 // stays as a one at the end, and so the half is rounded as the whole number would be.
-let from_wide :=
-  | (b : bytes) (type d x to : u32) : u32 -> (
+let from_wide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type d x to -> (
     let small := values.bring b x bank.spare to
       |> encoder.clear_float b d
       |> encoder.compare_zero b 1 bank.spare
@@ -236,8 +236,8 @@ let from_wide :=
 
 // The number has to be the same if only its lower half stays, with its sign or with zeros
 // above it. What does not even fit into 64 bits has a zero there and is not zero.
-let narrow_word :=
-  | (b : bytes) (from : u32) (has_sign : bool) (d x to : u32) : u32 -> (
+let narrow_word : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b from has_sign d x to -> (
     let whole := encoder.fixed layout.aside;
     let next  := wides.bring b x first to
       |> encoder.word_of b from bank.spare first
@@ -252,8 +252,8 @@ let narrow_word :=
 
 // The smallest number can be right, or it says that the float does not fit. It is right if
 // it is the float again. A smaller float with the same number does not exist.
-let signed_word :=
-  | (b : bytes) (from d x to : u32) : u32 -> (
+let signed_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from d x to -> (
     let right := wides.bring b x first to
       |> encoder.word_of b from bank.spare first
       |> encoder.compare_number b 1 bank.spare 1
@@ -268,8 +268,8 @@ let signed_word :=
 
 // A float from 2^63 on loses so much first, and its word gets the highest bit back. If
 // there still is no positive number, the float was below zero, too large or a NaN.
-let unsigned_word :=
-  | (b : bytes) (from d x to : u32) : u32 -> (
+let unsigned_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from d x to -> (
     let right := wides.bring b x first to
       |> encoder.word_of b from bank.spare first
       |> encoder.compare_zero b 1 bank.spare
@@ -287,6 +287,5 @@ let unsigned_word :=
       |> values.move b d bank.spare
   )
 
-let trap_if :=
-  | (b : bytes) (condition to : u32) : u32 ->
-    debts.trap b (branches.jump_if condition) to
+let trap_if : bytes -> u32 -> u32 -> u32 :=
+  | b condition to -> debts.trap b (branches.jump_if condition) to

@@ -7,16 +7,16 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 // The decimal number at i, after n so far.
-let decimal_at :=
-  | (b : bytes) (i n : u32) : u32 -> (
+let decimal_at : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> (
     let digit := get (b, i) - 48;
     match digit with
       | _ when digit < 10 -> decimal_at b (i + 1) (n * 10 + digit)
       | _                 -> n
   )
 
-let field :=
-  | (b : bytes) (i end : u32) (key : bytes) : bytes -> (
+let field : bytes -> u32 -> u32 -> bytes -> bytes :=
+  | b i end key -> (
     let start := key_end b i end key;
     let _     := require (0 < start) "missing JSONL field";
     let text  := alloc (end - start);
@@ -24,21 +24,21 @@ let field :=
   )
 
 // Offset just after the first key in row [i, end), or zero if absent.
-let key_end :=
-  | (b : bytes) (i end : u32) (key : bytes) : u32 -> match i with
+let key_end : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | b i end key -> match i with
     | _ when end < i + size key   -> 0
     | _ when matches_at b i key 0 -> i + size key
     | _                           -> key_end b (i + 1) end key
 
-let matches_at :=
-  | (b : bytes) (i : u32) (key : bytes) (j : u32) : bool -> match j with
+let matches_at : bytes -> u32 -> bytes -> u32 -> bool :=
+  | b i key j -> match j with
     | _ when j = size key -> true
     | _ when get (b, i + j) = get (key, j) -> matches_at b i key (j + 1)
     | _                                    -> false
 
 // The rows escape only newlines, quotes and backslashes.
-let unescape :=
-  | (b : bytes) (i : u32) (text : bytes) (n : u32) : u32 -> match get (b, i) with
+let unescape : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b i text n -> match get (b, i) with
     | 34 -> n
     | 92 -> (
       let escaped := match get (b, i + 1) with
@@ -56,8 +56,8 @@ let unescape :=
 
 // Fork so these buffers stay out of the arena that the corpus cases
 // inherit. The largest case needs most of it.
-let verify_binders :=
-  | (dir : bytes) : u32 -> (
+let verify_binders : bytes -> u32 :=
+  | dir -> (
     let pid := checked (host_fork 0) "binder fork";
     match pid with
       | 0 -> (
@@ -67,15 +67,15 @@ let verify_binders :=
       | _ -> expect_exit pid 0 "binder rows"
   )
 
-let binder_replay :=
-  | (dir : bytes) : u32 -> (
+let binder_replay : bytes -> u32 :=
+  | dir -> (
     let cli := append_bytes dir "evidence-cli";
     let _   := usage_rejections dir cli 0;
     usage_facts dir cli
   )
 
-let usage_rejections :=
-  | (dir cli : bytes) (i : u32) : u32 -> (
+let usage_rejections : bytes -> bytes -> u32 -> u32 :=
+  | dir cli i -> (
     let (source, code) := usage_rejection i;
     match size code with
       | 0 -> 0
@@ -114,8 +114,8 @@ let usage_rejection : u32 -> (bytes, bytes) :=
 
 // Run the CLI filter on a request byte and a source. Keep stdout in
 // dir/stdout and return the exit status.
-let cli_status :=
-  | (dir cli request source : bytes) : u32 -> (
+let cli_status : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir cli request source -> (
     let input  := append_bytes dir "stdin";
     let _      := save input (append_bytes request source);
     let output := append_bytes dir "stdout";
@@ -128,15 +128,15 @@ let cli_status :=
   )
 
 // Require the exact phase code at the start of the only diagnostic.
-let rejected_as :=
-  | (dir id : bytes) (status : u32) (code : bytes) : u32 -> (
+let rejected_as : bytes -> bytes -> u32 -> bytes -> u32 :=
+  | dir id status code -> (
     let _      := require_row id (status = 1);
     let output := read_text (append_bytes dir "stdout");
     require_row id (matches_at output 0 code 0)
   )
 
-let require_row :=
-  | (id : bytes) (ok : bool) : u32 -> match ok with
+let require_row : bytes -> bool -> u32 :=
+  | id ok -> match ok with
     | true  -> 0
     | false -> (
       let _ := show id;
@@ -145,16 +145,16 @@ let require_row :=
 
 // The invocation arena keeps every buffer. Rows, fixtures and checker
 // replies here stay well below 8 KiB.
-let read_text :=
-  | (path : bytes) : bytes -> (
+let read_text : bytes -> bytes :=
+  | path -> (
     let buf := alloc 8192;
     let n   := checked (read_file path buf) path;
     slice buf 0 n
   )
 
 // The checked interface keeps braces and each usage on its own binder.
-let usage_facts :=
-  | (dir cli : bytes) : u32 -> (
+let usage_facts : bytes -> bytes -> u32 :=
+  | dir cli -> (
     let source   := read_text "tests/dependent/usage.lyr";
     let _        := require (cli_status dir cli "D" source = 0) "usage fixture failed";
     let domain   := "\xe2\x88\x80 (f : \xe2\x88\x80 (v @ q : nat) -> nat) -> ";
@@ -167,14 +167,14 @@ let usage_facts :=
     require (same_text visible implicit) "wrong implicit interface"
   )
 
-let fact_type :=
-  | (dir cli source label : bytes) : bytes -> query_type dir cli "T" source label
+let fact_type : bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir cli source label -> query_type dir cli "T" source label
 
 // A type query (T, or X for the expanded preview) starts with its success
 // marker. Return the type printed for the first fact whose label follows
 // the given offset and name.
-let query_type :=
-  | (dir cli request source label : bytes) : bytes -> (
+let query_type : bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir cli request source label -> (
     let status := cli_status dir cli request source;
     let _      := require (status = 0) "types query failed";
     let output := read_text (append_bytes dir "stdout");
@@ -183,13 +183,13 @@ let query_type :=
     slice output start (row_end output start)
   )
 
-let row_end :=
-  | (b : bytes) (i : u32) : u32 -> match i with
+let row_end : bytes -> u32 -> u32 :=
+  | b i -> match i with
     | _ when i = size b      -> i
     | _ when get (b, i) = 10 -> i
     | _                      -> row_end b (i + 1)
 
-let same_text :=
-  | (x y : bytes) : bool -> match size x with
+let same_text : bytes -> bytes -> bool :=
+  | x y -> match size x with
     | _ when size x = size y -> equal_prefix x y (size x)
     | _                      -> false

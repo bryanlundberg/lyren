@@ -17,20 +17,19 @@ let {pub} migration := (
   | ddl_error bytes
 )
 
-let {pub} install :=
-  | (db : connection) (plan : bytes) (count : u32) : u32 ->
-    match migrate db plan with
+let {pub} install : connection -> bytes -> u32 -> u32 :=
+  | db plan count -> match migrate db plan with
       | applied n         -> require (n = count) "newly installed versions"
       | ddl_error message -> stop_build "migration failed" message
       | refused reason    -> stop_build "unexpected migration rejection" reason
 
-let {pub} migrate :=
-  | (db : connection) (plan : bytes) : migration -> match decode_plan plan with
+let {pub} migrate : connection -> bytes -> migration :=
+  | db plan -> match decode_plan plan with
     | rejected      -> refused "invalid plan"
     | reply records -> transaction db plan records
 
-let transaction :=
-  | (db : connection) (plan records : bytes) : migration -> (
+let transaction : connection -> bytes -> bytes -> migration :=
+  | db plan records -> (
     let _      := require (0 < size records) "empty migration";
     let result := query db ["BEGIN", "IMMEDIATE"];
     match size result with
@@ -53,17 +52,16 @@ let transaction :=
       )
   )
 
-let history :=
-  | (db : connection) : u32 -> execute db [
+let history : connection -> u32 :=
+  | db -> execute db [
     "CREATE", "TABLE", "IF", "NOT", "EXISTS", "lyren_history", "(",
     "version", "INTEGER", "PRIMARY", "KEY,",
     "ddl", "TEXT", "NOT", "NULL,",
     "snapshot", "TEXT", "NOT", "NULL", ")", "STRICT",
   ]
 
-let prefix :=
-  | (db : connection) (plan records : bytes) (rows : [bytes]) (i : u32)
-    (previous : bytes) : migration -> match rows with
+let prefix : connection -> bytes -> bytes -> [bytes] -> u32 -> bytes -> migration :=
+  | db plan records rows i previous -> match rows with
       | [] -> match i with
         | 0 -> append_steps db plan records i 0
         | _ when same previous (snapshot db) -> append_steps db plan records i 0
@@ -80,8 +78,8 @@ let prefix :=
       )
 
 // Hex fields preserve separators, whitespace and line breaks in schema text.
-let snapshot :=
-  | (db : connection) : bytes -> (
+let snapshot : connection -> bytes :=
+  | db -> (
     let rows := query db [
       "SELECT", "hex(type),", "hex(name),", "hex(tbl_name),", "hex(sql)",
       "FROM", "sqlite_schema", "WHERE", "sql", "IS", "NOT", "NULL",
@@ -91,9 +89,8 @@ let snapshot :=
     rows
   )
 
-let append_steps :=
-  | (db : connection) (plan records : bytes) (i count : u32) : migration ->
-    match i = size records with
+let append_steps : connection -> bytes -> bytes -> u32 -> u32 -> migration :=
+  | db plan records i count -> match i = size records with
       | true  -> applied count
       | false -> (
         let _      := require (get (records, i) = 77) "migration descriptor";

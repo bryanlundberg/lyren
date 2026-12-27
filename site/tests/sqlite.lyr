@@ -20,29 +20,28 @@ let env.std.encoding.hex.(encode, decode, means, wrong)
 
 let {pub} connection := new (u32, u32, u32)
 
-let {pub} unhex :=
-  | (field : bytes) : bytes -> match decode field with
+let {pub} unhex : bytes -> bytes :=
+  | field -> match decode field with
     | means value -> value
     | wrong _     -> (let _ := stop_build "bad SQLite hex" field; "")
 
-let {pub} fields :=
-  | (row : bytes) : (bytes, bytes, bytes) -> match once "|" row with
+let {pub} fields : bytes -> (bytes, bytes, bytes) :=
+  | row -> match once "|" row with
     | whole -> bad_row row
     | parted (before := a, after := rest) -> match once "|" rest with
       | whole -> bad_row row
       | parted (before := b, after := c) -> (a, b, c)
 
-let bad_row :=
-  | (row : bytes) : (bytes, bytes, bytes) ->
-    (let _ := stop_build "bad SQLite row" row; ("", "", ""))
+let bad_row : bytes -> (bytes, bytes, bytes) :=
+  | row -> (let _ := stop_build "bad SQLite row" row; ("", "", ""))
 
-let {pub} require :=
-  | (ok : bool) (label : bytes) : u32 -> match ok with
+let {pub} require : bool -> bytes -> u32 :=
+  | ok label -> match ok with
     | true  -> 0
     | false -> stop_build "SQL check failed" label
 
-let {pub} expect :=
-  | (label actual expected : bytes) : u32 -> match same actual expected with
+let {pub} expect : bytes -> bytes -> bytes -> u32 :=
+  | label actual expected -> match same actual expected with
     | true  -> 0
     | false -> (
       let i := common actual expected;
@@ -52,18 +51,18 @@ let {pub} expect :=
       ])
     )
 
-let preview :=
-  | (s : bytes) (i : u32) : bytes -> match i = size s with
+let preview : bytes -> u32 -> bytes :=
+  | s i -> match i = size s with
     | true  -> "EOF"
     | false -> encode (slice i (i + 16) s)
 
-let {pub} contains :=
-  | (s part : bytes) : bool -> match first part s with
+let {pub} contains : bytes -> bytes -> bool :=
+  | s part -> match first part s with
     | found _ -> true
     | missing -> false
 
-let {pub} database :=
-  | () : connection -> (
+let {pub} database : () -> connection :=
+  | () -> (
     let (input, send) := host_pipe 0;
     let (recv, output) := host_pipe 0;
     let _   := check input "SQLite input";
@@ -88,8 +87,8 @@ let {pub} database :=
   )
 
 // Batch mode continues after an error but reports failure on exit.
-let {pub} finish :=
-  | (connection (pid, send, recv) : connection) (status : u32) : u32 -> (
+let {pub} finish : connection -> u32 -> u32 :=
+  | (connection (pid, send, recv)) status -> (
     let _ := check (host_close send) "SQLite input";
     let _ := check (host_close recv) "SQLite output";
     match wait_process pid with
@@ -98,14 +97,13 @@ let {pub} finish :=
       | failed _    -> stop_build "SQLite wait"   ""
   )
 
-let {pub} query :=
-  | (db : connection) (tokens : [bytes]) : bytes ->
-    exchange db (concat ["Q", encode (join " " tokens)])
+let {pub} query : connection -> [bytes] -> bytes :=
+  | db tokens -> exchange db (concat ["Q", encode (join " " tokens)])
 
 // One request at a time. Rows use only integers and hex, so the terminator
 // cannot collide with data. SQLite diagnostics arrive on the same pipe.
-let exchange :=
-  | (connection (_, send, recv) : connection) (line : bytes) : bytes -> (
+let exchange : connection -> bytes -> bytes :=
+  | (connection (_, send, recv)) line -> (
     let _       := require (size line < 8192) "SQLite request length";
     let request := concat [line, "\n"];
     let _       := check (transfer false send request 0) "SQLite request";
@@ -115,8 +113,8 @@ let exchange :=
     response recv poll (alloc 8192) 0
   )
 
-let response :=
-  | (fd : u32) (poll buf : bytes) (at : u32) : bytes -> (
+let response : u32 -> bytes -> bytes -> u32 -> bytes :=
+  | fd poll buf at -> (
     let _   := require (at < size buf) "SQLite response length";
     let _   := require (host_poll (10000, poll) = 1) "SQLite response timeout";
     let n   := check (host_read (fd, at, size buf - at, buf)) "SQLite read";
@@ -128,28 +126,26 @@ let response :=
       | _                                -> response fd poll buf end
   )
 
-let {pub} execute :=
-  | (db : connection) (tokens : [bytes]) : u32 ->
-    silent "SQLite statement" (query db tokens)
+let {pub} execute : connection -> [bytes] -> u32 :=
+  | db tokens -> silent "SQLite statement" (query db tokens)
 
-let silent :=
-  | (label result : bytes) : u32 -> match size result with
+let silent : bytes -> bytes -> u32 :=
+  | label result -> match size result with
     | 0 -> 0
     | _ -> stop_build label result
 
-let {pub} parameters :=
-  | (db : connection) : u32 ->
-    silent "clear bindings" (exchange db "C")
+let {pub} parameters : connection -> u32 :=
+  | db -> silent "clear bindings" (exchange db "C")
 
-let {pub} bind_value :=
-  | (db : connection) (index : u32) (value : bytes) : u32 -> (
+let {pub} bind_value : connection -> u32 -> bytes -> u32 :=
+  | db index value -> (
     let line := concat ["I", decimal index, " ", value];
     silent "bind integer" (exchange db line)
   )
 
 // Hex carries embedded zeroes and newlines through the single-line host protocol.
-let {pub} bind_text :=
-  | (db : connection) (index : u32) (text : bytes) : u32 -> (
+let {pub} bind_text : connection -> u32 -> bytes -> u32 :=
+  | db index text -> (
     let line := concat ["T", decimal index, " ", encode text];
     silent "bind text" (exchange db line)
   )

@@ -6,8 +6,8 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 
 // A hover request carries the cursor and the snapshot. The router, not
 // the renderer, owns the request ID and the JSON reply.
-let hover_request :=
-  | (source : bytes) (result : verdict) -> (
+let hover_request : bytes -> verdict -> bytes :=
+  | source result -> (
     // Probe the first declaration on failure to catch leaked prefix facts.
     let cursor := match result with
       | accepted (_, _, hovered (occurrence (offset, _, _), _)) -> offset
@@ -15,8 +15,8 @@ let hover_request :=
     snapshot (append_bytes "\x0d" (little_endian cursor), source, 0)
   )
 
-let snapshot :=
-  | (header : bytes, source : bytes, packets : u32) : bytes -> (
+let snapshot : (bytes, bytes, u32) -> bytes :=
+  | (header, source, packets) -> (
     let length  := little_endian (size source + 4);
     let start   := surround header length (little_endian 1);
     let total   := size start + size source + 4 * packets;
@@ -26,8 +26,8 @@ let snapshot :=
     request
   )
 
-let little_endian :=
-  | (value : u32) : bytes -> (
+let little_endian : u32 -> bytes :=
+  | value -> (
     let data := alloc 4;
     let _    := put (data, 0, value % 256);
     let _    := put (data, 1, value / 256   % 256);
@@ -36,8 +36,8 @@ let little_endian :=
     data
   )
 
-let diagnostic_request :=
-  | (source : bytes) -> (
+let diagnostic_request : bytes -> bytes :=
+  | source -> (
     let header := surround "\x08" (little_endian 5) "a.lyr";
     snapshot (header, source, 2)
   )
@@ -45,14 +45,14 @@ let diagnostic_request :=
 // The renderer answers with the hovered occurrence's fields of lyr types
 // and its two binding columns. A rejected snapshot has no row, not even
 // for an occurrence before the error.
-let hover_response :=
-  | (result : verdict) -> match result with
+let hover_response : verdict -> bytes :=
+  | result -> match result with
     | accepted (_, _, hovered (found, columns)) ->
       surround (row_fields found) columns "\n"
     | rejected _ -> ""
 
-let publication :=
-  | (source : bytes) (result : verdict) -> (
+let publication : bytes -> verdict -> bytes :=
+  | source result -> (
     let rpc := "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",";
     let params := "\"params\":{\"uri\":\"a.lyr\",\"version\":1,\"diagnostics\":[";
     let items  := match result with
@@ -61,8 +61,8 @@ let publication :=
     surround (append_bytes rpc params) items "]}}"
   )
 
-let diagnostic :=
-  | (source : bytes) (code offset : u32) (detail : bytes) : bytes -> (
+let diagnostic : bytes -> u32 -> u32 -> bytes -> bytes :=
+  | source code offset detail -> (
     let location := span (source, offset, 0);
     let fields   := ",\"source\":\"lyren\",\"severity\":1,\"code\":\"E";
     let prefix   := surround "{\"range\":" location fields;
@@ -72,8 +72,8 @@ let diagnostic :=
     surround label message "\"}"
   )
 
-let span :=
-  | (source : bytes, offset : u32, width : u32) : bytes -> (
+let span : (bytes, u32, u32) -> bytes :=
+  | (source, offset, width) -> (
     let (line, col) := line_column source offset 0 0 0;
     let ends := surround (point (line, col)) ",\"end\":" (point (line, col + width));
     surround "{\"start\":" ends "}"
@@ -81,15 +81,15 @@ let span :=
 
 // All fixtures use ASCII and LF. Count bytes from the last line break
 // independently of the renderer, using the pinned checker offset.
-let line_column :=
-  | (source : bytes) (stop i line start : u32) : (u32, u32) -> match i with
+let line_column : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | source stop i line start -> match i with
     | _ when i = stop -> (line, i - start)
     | _ when get (source, i) = 10 ->
       line_column source stop (i + 1) (line + 1) (i + 1)
     | _                           -> line_column source stop (i + 1) line start
 
-let point :=
-  | (line : u32, column : u32) : bytes -> (
+let point : (u32, u32) -> bytes :=
+  | (line, column) -> (
     let fields := surround (digits line) ",\"character\":" (digits column);
     surround "{\"line\":" fields "}"
   )

@@ -67,9 +67,8 @@ let inner := [
 ]
 
 // The child rows of a package, which end its rows.
-let children :=
-  | (parents : [(bytes, bytes, [bytes])]) (package : bytes) : bytes ->
-    match parents with
+let children : [(bytes, bytes, [bytes])] -> bytes -> bytes :=
+  | parents package -> match parents with
       | [] -> ""
       | [(name, _, names), ..rest] -> match true with
         | _ when size name = size package -> match has_at name package 0 0 with
@@ -89,20 +88,20 @@ let suites := [
   "xml",
 ]
 
-let suite_tasks :=
-  | (names : [bytes]) : bytes -> match names with
+let suite_tasks : [bytes] -> bytes :=
+  | names -> match names with
     | []             -> ""
     | [name, ..rest] -> concat "std#" name (append_bytes "\n" (suite_tasks rest))
 
-let child_rows :=
-  | (names : [bytes]) : bytes -> match names with
+let child_rows : [bytes] -> bytes :=
+  | names -> match names with
     | []             -> ""
     | [name, ..rest] -> concat "child\t" name (append_bytes "\n" (child_rows rest))
 
 // The arena of a process never frees. A child reads each package and leaves
 // only its rows, so a group can visit every member of the workspace.
-let member_rows :=
-  | (dir name path : bytes) : bytes -> (
+let member_rows : bytes -> bytes -> bytes -> bytes :=
+  | dir name path -> (
     let output := append_bytes dir "member.rows";
     let pid    := checked (host_fork 0) "member fork";
     let _      := match pid with
@@ -115,15 +114,14 @@ let member_rows :=
   )
 
 // The driver evaluates a member for the request NAME, HOST, HOST.
-let evaluated_rows :=
-  | (dir name path : bytes) : bytes -> (
+let evaluated_rows : bytes -> bytes -> bytes -> bytes :=
+  | dir name path -> (
     let program := evaluation_program dir (fixture path);
     pinned_run dir program (append_bytes name "\tx86_64\tx86_64\n") 0
   )
 
-let packages :=
-  | (dir graph : bytes) (at : u32) (left : [(bytes, bytes)]) : bytes ->
-    match left with
+let packages : bytes -> bytes -> u32 -> [(bytes, bytes)] -> bytes :=
+  | dir graph at left -> match left with
       | [] -> (
         let _ := require (has_at graph "profile\t" at 0) "member count";
         concat graph (nested_round dir nested) (nested_round dir inner)
@@ -138,8 +136,8 @@ let packages :=
 
 // The rows of a package but its child rows. The driver lists a member row for each child
 // after the packages of the round before, then reads their packages.
-let declared :=
-  | (dir name path : bytes) : bytes -> (
+let declared : bytes -> bytes -> bytes -> bytes :=
+  | dir name path -> (
     let records := member_rows dir name (append_bytes path "/.config.lyr");
     let header  := concat "package\t" name "\n";
     let _       := require (has_at records header 0 0) path;
@@ -149,18 +147,17 @@ let declared :=
     field (alloc rest) records 0 0
   )
 
-let nested_round :=
-  | (dir : bytes) (parents : [(bytes, bytes, [bytes])]) : bytes ->
-    append_bytes (nested_members parents) (nested_packages dir parents)
+let nested_round : bytes -> [(bytes, bytes, [bytes])] -> bytes :=
+  | dir parents -> append_bytes (nested_members parents) (nested_packages dir parents)
 
-let nested_members :=
-  | (parents : [(bytes, bytes, [bytes])]) : bytes -> match parents with
+let nested_members : [(bytes, bytes, [bytes])] -> bytes :=
+  | parents -> match parents with
     | [] -> ""
     | [(name, path, names), ..rest] ->
       append_bytes (member_lines name path names) (nested_members rest)
 
-let member_lines :=
-  | (parent path : bytes) (names : [bytes]) : bytes -> match names with
+let member_lines : bytes -> bytes -> [bytes] -> bytes :=
+  | parent path names -> match names with
     | [] -> ""
     | [name, ..rest] -> (
       let label := concat "member\t" parent (append_bytes "/" name);
@@ -170,14 +167,14 @@ let member_lines :=
 
 // Each package adds its rows in front of those of the packages after it. To
 // copy the whole graph for each of them would take most of the arena.
-let nested_packages :=
-  | (dir : bytes) (parents : [(bytes, bytes, [bytes])]) : bytes -> match parents with
+let nested_packages : bytes -> [(bytes, bytes, [bytes])] -> bytes :=
+  | dir parents -> match parents with
     | [] -> ""
     | [(name, path, names), ..rest] ->
       append_bytes (children_rows dir name path names) (nested_packages dir rest)
 
-let children_rows :=
-  | (dir parent path : bytes) (names : [bytes]) : bytes -> match names with
+let children_rows : bytes -> bytes -> bytes -> [bytes] -> bytes :=
+  | dir parent path names -> match names with
     | [] -> ""
     | [name, ..rest] -> (
       let own := declared dir (concat parent "/" name) (concat path "/" name);
@@ -186,22 +183,22 @@ let children_rows :=
 
 // The root is an ordinary module whose value is a workspace. The driver
 // evaluates it for the request package, HOST, HOST.
-let root_rows :=
-  | (dir : bytes) : bytes -> (
+let root_rows : bytes -> bytes :=
+  | dir -> (
     let program := root_program dir (fixture ".config.lyr");
     pinned_run dir program "package\tx86_64\tx86_64\n" 0
   )
 
 // The graph rows end before the budget of the cache.
-let graph_end :=
-  | (rows : bytes) : u32 -> locate_bytes rows "\ncache\t" 0 + 1
+let graph_end : bytes -> u32 :=
+  | rows -> locate_bytes rows "\ncache\t" 0 + 1
 
 // The section that the driver gives the task reader starts at the first empty
 // line with the tool pins. The task check of the root waits for its steps and for
 // one test of each suite of std. lyr tasks lists check before its steps and the
 // tasks of std after them.
-let root_tasks :=
-  | (dir rows : bytes) : u32 -> (
+let root_tasks : bytes -> bytes -> u32 :=
+  | dir rows -> (
     let tasks  := append_bytes dir "tasks";
     let start  := locate_bytes rows "\n\n" 0 + 1;
     let listed := field (alloc (size rows - start)) rows start 0;
@@ -212,8 +209,8 @@ let root_tasks :=
     observe dir tasks (append_bytes "\n" listed) 0 names
   )
 
-let root_graph :=
-  | (dir rows : bytes) : bytes -> (
+let root_graph : bytes -> bytes -> bytes :=
+  | dir rows -> (
     let root  := field (alloc (graph_end rows)) rows 0 0;
     let head  := "workspace\n";
     let _     := require (has_at root head 0 0) "root";
@@ -226,14 +223,14 @@ let root_graph :=
     graph
   )
 
-let workspace :=
-  | (dir : bytes) : bytes -> root_graph dir (root_rows dir)
+let workspace : bytes -> bytes :=
+  | dir -> root_graph dir (root_rows dir)
 
-let compiler_order :=
-  | (_ : u32) : bytes -> core_order 0
+let compiler_order : u32 -> bytes :=
+  | _ -> core_order 0
 
-let core_order :=
-  | (i : u32) : bytes -> (
+let core_order : u32 -> bytes :=
+  | i -> (
     let leaf := core_leaf i;
     match size leaf with
       | 0 -> ""
@@ -243,8 +240,8 @@ let core_order :=
       )
   )
 
-let checker_paths :=
-  | (_ : u32) -> (
+let checker_paths : u32 -> bytes :=
+  | _ -> (
     let arena        := "lyren/compiler/dependent/arena.lyr\n";
     let syntax       := "lyren/compiler/dependent/syntax.lyr\n";
     let terms        := "lyren/compiler/dependent/terms.lyr\n";
@@ -371,8 +368,8 @@ let plans :=
 
 // The modules of std that the router reads the messages of a client with, apart
 // from those behind column_paths.
-let json_paths :=
-  | (_ : u32) : bytes -> (
+let json_paths : u32 -> bytes :=
+  | _ -> (
     let words   := "lyren/std/cmp/cmp.lyr\n";
     let numbers := "lyren/std/num/words/words.lyr\nlyren/std/num/digits.lyr\n";
     let units   := "lyren/std/text/scalar.lyr\nlyren/std/text/utf16.lyr\n";
@@ -384,8 +381,8 @@ let json_paths :=
   )
 
 // Each request holds the whole graph, so a child asks it, as in member_rows.
-let dependency_order :=
-  | (dir planner graph : bytes) (i : u32) : u32 -> match i with
+let dependency_order : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir planner graph i -> match i with
     | 10 -> 0
     | _  -> (
       let (key, expected) := plans i;
@@ -401,8 +398,8 @@ let dependency_order :=
 
 let unread := "The planner cannot read this graph of the workspace.\n"
 
-let profiles :=
-  | (dir : bytes) : u32 -> (
+let profiles : bytes -> u32 :=
+  | dir -> (
     let plan  := append_bytes dir "plan";
     let rows  := root_rows dir;
     let _     := root_tasks dir rows;
@@ -432,8 +429,8 @@ let profiles :=
 // A build request names each unit by its place in the plan and a package by
 // the place of its first unit. A target that the plan does not hold moves
 // nothing, although its row comes first.
-let places :=
-  | (dir plan request : bytes) : u32 -> (
+let places : bytes -> bytes -> bytes -> u32 :=
+  | dir plan request -> (
     let base  := "lib/base.lyr\t1\t1\t%shared:base.lyr\n";
     let left  := "src/app/left.lyr\t2\t2\t@1\t%app:left.lyr\n";
     let right := "src/app/right.lyr\t3\t2\t@1\t%app:right.lyr\n";
@@ -448,8 +445,8 @@ let places :=
 
 // Each unit of a package with directories of variants has them in its row, the last
 // one first. Those of a nested package start below the outermost one.
-let directories :=
-  | (dir plan request : bytes) : u32 -> (
+let directories : bytes -> bytes -> bytes -> u32 :=
+  | dir plan request -> (
     let named := "package\tapp\nvariants\tarch\nvariants\tweb/arch\n";
     let base  := "\x00lib/base.lyr\t1\t1\t%shared:base.lyr\n";
     let left  := "src/app/left.lyr\t2\t2\t^web/arch\t^arch\t@1\t%app:left.lyr\n";
@@ -465,8 +462,8 @@ let directories :=
 
 // A package in a directory of variants has the row of the one around it, too, whatever
 // lies between the two. No directory of variants lies in another one.
-let nested_directories :=
-  | (dir plan : bytes) : u32 -> (
+let nested_directories : bytes -> bytes -> u32 :=
+  | dir plan -> (
     let outer := "member\tp\tp\npackage\tp\nvariants\tarch\nvariants\tos\n";
     let front := append_bytes "!//p/arch/x:a\n" outer;
     let next  := "member\tp/arch\tp/arch\npackage\tp/arch\n";
@@ -490,8 +487,8 @@ let nested_directories :=
 // They name one target under two profiles and without one, and between them the
 // library that comes first in all of its plans. A wrong request spoils the run. X and
 // P ask for Coda, for Linux and for the host.
-let several :=
-  | (dir plan request rows : bytes) : u32 -> (
+let several : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir plan request rows -> (
     let modes   := "profile\tdev\tb0\nprofile\tlinked\tx64_linux\t/bin/ld\t-s\n";
     let app     := "package\tapp\n";
     let last    := replace request app (append_bytes modes app);
@@ -527,8 +524,8 @@ let several :=
 
 // Rich suite requests keep the target or host selector before T for native and
 // Coda profiles. Bare native_optimized requests keep T.
-let suite_modes :=
-  | (dir plan all plain : bytes) : u32 -> (
+let suite_modes : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir plan all plain -> (
     let spec      := replace all "binary\trun\tmain.lyr\n" "suite\trun\tmain.lyr\n";
     let nat       := "profile\tnat\tnative\n";
     let spec_rows := replace spec "profile\tdev\t" (append_bytes nat "profile\tdev\t");
@@ -550,8 +547,8 @@ let suite_modes :=
     observe dir plan (replace spec_rows "!//app:run\n" "//app:run\tmac\n") 1 only
   )
 
-let diamond :=
-  | (dir : bytes) : u32 -> (
+let diamond : bytes -> u32 :=
+  | dir -> (
     let plan  := append_bytes dir "plan";
     let graph := case_data "diamond";
     let order :=
@@ -569,8 +566,8 @@ let diamond :=
 
 // The planner reads 524,286 bytes and not one more. Short rows need the most memory,
 // since it compares each of them with every kind of row.
-let longest :=
-  | (dir : bytes) : u32 -> (
+let longest : bytes -> u32 :=
+  | dir -> (
     let plan := append_bytes dir "plan";
     let _    := observe dir plan (short_rows 524286) 0 "d/a.lyr\n";
     let most := "A graph of a workspace can have 524286 bytes at most.\n";
@@ -578,8 +575,8 @@ let longest :=
   )
 
 // A graph of this many bytes. The last row takes what the others leave.
-let short_rows :=
-  | (total : u32) : bytes -> (
+let short_rows : u32 -> bytes :=
+  | total -> (
     let graph := alloc total;
     let start := text_at graph "//p:a\nmember\tp\td\npackage\tp\n" 0 0;
     let rows  := text_at graph "library\ta\ta.lyr\n" start 0;
@@ -590,21 +587,21 @@ let short_rows :=
     graph
   )
 
-let variant_rows :=
-  | (graph : bytes) (at last : u32) : u32 -> match at < last with
+let variant_rows : bytes -> u32 -> u32 -> u32 :=
+  | graph at last -> match at < last with
     | false -> at
     | true  -> variant_rows graph (text_at graph "variants\tv\n" at 0) last
 
-let text_at :=
-  | (graph text : bytes) (at i : u32) : u32 -> match i = size text with
+let text_at : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | graph text at i -> match i = size text with
     | true  -> at + i
     | false -> (
       let _ := put (graph, at + i, get (text, i));
       text_at graph text at (i + 1)
     )
 
-let letters :=
-  | (graph : bytes) (at end : u32) : u32 -> match at = end with
+let letters : bytes -> u32 -> u32 -> u32 :=
+  | graph at end -> match at = end with
     | true  -> end
     | false -> (
       let _ := put (graph, at, 118);

@@ -12,20 +12,20 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-let generator_source :=
-  | (leaf : bytes) : bytes -> append_bytes "lyren/generate/" leaf
+let generator_source : bytes -> bytes :=
+  | leaf -> append_bytes "lyren/generate/" leaf
 
 // Join a filter from its list below lyr, as a boot does. The generator loads the tree
 // image of a unit and the table that the collect filter makes of it.
-let filter_unit :=
-  | (dir leaf list : bytes) : bytes -> (
+let filter_unit : bytes -> bytes -> bytes -> bytes :=
+  | dir leaf list -> (
     let path := append_bytes "lyren/" (append_bytes list ".files");
     join_unit path (append_bytes dir leaf)
   )
 
 // The first bytes of a file, all of a shorter one.
-let file_head :=
-  | (path : bytes) (length : u32) : bytes -> (
+let file_head : bytes -> u32 -> bytes :=
+  | path length -> (
     let buffer := alloc length;
     let fd     := checked (open_file path 0 0) path;
     let n      := checked (transfer true fd buffer 0) path;
@@ -35,8 +35,8 @@ let file_head :=
 
 // A generated program joins after the runtime of a test, and one whose first
 // line says that it computes with floating numbers also after theirs.
-let join_program :=
-  | (unit generated : bytes) : bytes -> (
+let join_program : bytes -> bytes -> bytes :=
+  | unit generated -> (
     let base     := append_bytes (generator_source "runtime.lyr") " ";
     let texts    := append_bytes (generator_source "runtime_texts.lyr") " ";
     let shared   := append_bytes base texts;
@@ -63,8 +63,8 @@ let join_program :=
 
 // The request byte, then a source or an image, with nothing between them,
 // so the offset of a verdict counts from the start of the program.
-let request_input :=
-  | (path buffer request source : bytes) : bytes -> (
+let request_input : bytes -> bytes -> bytes -> bytes -> bytes :=
+  | path buffer request source -> (
     let fd := checked (open_file path 577 384) path;
     let _  := write_part fd request 0 1;
     let _  := source_part fd buffer source;
@@ -73,8 +73,8 @@ let request_input :=
   )
 
 // Request I of the parse filter writes the image of the source after it.
-let image_of :=
-  | (dir parser buffer program : bytes) : bytes -> (
+let image_of : bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir parser buffer program -> (
     let input := append_bytes dir "placement-parse-input";
     let image := append_bytes dir "placement-row.image";
     let _     := request_input input buffer "I" program;
@@ -83,49 +83,49 @@ let image_of :=
   )
 
 // A whole small file. One longer than the limit stops the suite.
-let read_text :=
-  | (path : bytes) (limit : u32) : bytes -> (
+let read_text : bytes -> u32 -> bytes :=
+  | path limit -> (
     let buffer := alloc limit;
     let n      := checked (read_file path buffer) path;
     span_bytes buffer 0 n
   )
 
-let line_stop :=
-  | (rows : bytes) (i : u32) : u32 -> match i with
+let line_stop : bytes -> u32 -> u32 :=
+  | rows i -> match i with
     | _ when i = size rows      -> i
     | _ when get (rows, i) = 10 -> i
     | _                         -> line_stop rows (i + 1)
 
-let spells_at :=
-  | (rows key : bytes) (i k : u32) : bool -> match k with
+let spells_at : bytes -> bytes -> u32 -> u32 -> bool :=
+  | rows key i k -> match k with
     | _ when k = size key -> true
     | _ when get (rows, i + k) = get (key, k) -> spells_at rows key i (k + 1)
     | _                                       -> false
 
 // Whether the text starts with the key.
-let starts_with :=
-  | (text key : bytes) : bool -> match size text with
+let starts_with : bytes -> bytes -> bool :=
+  | text key -> match size text with
     | _ when size text < size key -> false
     | _                           -> spells_at text key 0 0
 
 // The offset just after a key in [i, stop), or stop. A key is spelled
 // with its colon, as in "heap":, so a string value never matches it.
-let key_end :=
-  | (rows key : bytes) (i stop : u32) : u32 -> match i with
+let key_end : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | rows key i stop -> match i with
     | _ when stop < i + size key    -> stop
     | _ when spells_at rows key i 0 -> i + size key
     | _                             -> key_end rows key (i + 1) stop
 
-let blank_end :=
-  | (rows : bytes) (i stop : u32) : u32 -> match i with
+let blank_end : bytes -> u32 -> u32 -> u32 :=
+  | rows i stop -> match i with
     | _ when i = stop -> stop
     | _ -> match get (rows, i) with
       | 32 -> blank_end rows (i + 1) stop
       | 58 -> blank_end rows (i + 1) stop
       | _  -> i
 
-let quoted_end :=
-  | (rows : bytes) (i stop : u32) : u32 -> match i with
+let quoted_end : bytes -> u32 -> u32 -> u32 :=
+  | rows i stop -> match i with
     | _ when i = stop -> fail "placement rows: unterminated string"
     | _ -> match get (rows, i) with
       | 34 -> i
@@ -133,25 +133,25 @@ let quoted_end :=
       | _  -> quoted_end rows (i + 1) stop
 
 // The span of the string after "key", or the empty span at stop.
-let string_at :=
-  | (rows : bytes) (i stop : u32) : (u32, u32) -> match i with
+let string_at : bytes -> u32 -> u32 -> (u32, u32) :=
+  | rows i stop -> match i with
     | _ when i = stop -> (stop, stop)
     | _ -> match get (rows, i) with
       | 34 -> (i + 1, quoted_end rows (i + 1) stop)
       | _  -> fail_span "placement rows: expected a string"
 
-let fail_span :=
-  | (reason : bytes) : (u32, u32) -> (
+let fail_span : bytes -> (u32, u32) :=
+  | reason -> (
     let _ := fail reason;
     (0, 0)
   )
 
-let text_field :=
-  | (rows key : bytes) (i stop : u32) : (u32, u32) ->
+let text_field : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | rows key i stop ->
     string_at rows (blank_end rows (key_end rows key i stop) stop) stop
 
-let number_from :=
-  | (rows : bytes) (i stop value : u32) : u32 -> match i with
+let number_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | rows i stop value -> match i with
     | _ when i < stop -> (
       let digit := get (rows, i) - 48;
       match digit with
@@ -161,23 +161,23 @@ let number_from :=
     | _               -> value
 
 // The number after "key", or the given default when the key is absent.
-let number_field :=
-  | (rows key : bytes) (i stop otherwise : u32) : u32 -> (
+let number_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | rows key i stop otherwise -> (
     let after := key_end rows key i stop;
     match stop - after with
       | 0 -> otherwise
       | _ -> number_from rows (blank_end rows after stop) stop 0
   )
 
-let span_bytes :=
-  | (rows : bytes) (start stop : u32) : bytes -> (
+let span_bytes : bytes -> u32 -> u32 -> bytes :=
+  | rows start stop -> (
     let copy := alloc (stop - start);
     let _    := copy_span rows copy start 0;
     copy
   )
 
-let copy_span :=
-  | (rows copy : bytes) (start i : u32) : u32 -> match i with
+let copy_span : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | rows copy start i -> match i with
     | _ when i = size copy -> 0
     | _ -> (
       let _ := put (copy, i, get (rows, start + i));
@@ -186,8 +186,8 @@ let copy_span :=
 
 // Each event of the row's list on its own line, then the heap requests
 // and the outcome, as the generated program prints them.
-let event_lines :=
-  | (rows : bytes) (i stop : u32) (text : bytes) : bytes -> match i with
+let event_lines : bytes -> u32 -> u32 -> bytes -> bytes :=
+  | rows i stop text -> match i with
     | _ when i = stop -> text
     | _ -> match get (rows, i) with
       | 93 -> text
@@ -198,8 +198,8 @@ let event_lines :=
       )
       | _  -> event_lines rows (i + 1) stop text
 
-let expected_output :=
-  | (rows : bytes) (i stop : u32) : bytes -> (
+let expected_output : bytes -> u32 -> u32 -> bytes :=
+  | rows i stop -> (
     let events := key_end rows "\"events\":" i stop;
     let lines  := event_lines rows events stop "";
     let heap   := digits (number_field rows "\"heap\":" i stop 4294967295);
@@ -212,8 +212,8 @@ let expected_output :=
 // The chapter's declarations, the providers, a case's own declarations
 // and the row's expression as main. The chapter streams through the
 // shared buffer, so no row reads it into a buffer of its own.
-let row_program :=
-  | (dir buffer : bytes) (rows : bytes) (i stop : u32) : bytes -> (
+let row_program : bytes -> bytes -> bytes -> u32 -> u32 -> bytes :=
+  | dir buffer rows i stop -> (
     let path := append_bytes dir "placement-row.lyr";
     let tail := append_bytes dir "placement-row-tail.lyr";
     let r    := digits (number_field rows "\"capacity_r\":" i stop 64);
@@ -235,8 +235,8 @@ let row_program :=
   )
 
 // The generator's request byte for the row's build restriction.
-let restriction_request :=
-  | (rows : bytes) (i stop : u32) : bytes -> (
+let restriction_request : bytes -> u32 -> u32 -> bytes :=
+  | rows i stop -> (
     let (chosen, chosen_end) := text_field rows "\"restriction\":" i stop;
     match true with
       | _ when chosen = chosen_end -> "G"
@@ -255,8 +255,8 @@ let filter_output := (
   | verdict_written
 )
 
-let filtered :=
-  | (dir filter input output : bytes) : filter_output -> (
+let filtered : bytes -> bytes -> bytes -> bytes -> filter_output :=
+  | dir filter input output -> (
     let error := append_bytes dir "stderr";
     let pid   := spawn (arg (filter, no_args)) input output error false;
     let code  := match wait_process pid with
@@ -269,8 +269,8 @@ let filtered :=
   )
 
 // The request byte, the image and the table of its declarations.
-let generator_input :=
-  | (path buffer request image table : bytes) : bytes -> (
+let generator_input : bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
+  | path buffer request image table -> (
     let fd := checked (open_file path 577 384) path;
     let _  := write_part fd request 0 1;
     let _  := source_part fd buffer image;
@@ -283,8 +283,9 @@ let generator_input :=
 // its image and their table. Each filter exits zero with its output or
 // prints one verdict line and traps, and a verdict of the collect filter
 // is the generator's.
-let generated_by :=
-  | (dir generator buffer request program output : bytes) : filter_output -> (
+let generated_by :
+  bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> filter_output :=
+  | dir generator buffer request program output -> (
     let parser    := append_bytes dir "placement-parse";
     let collector := append_bytes dir "placement-collect";
     let image     := image_of dir parser buffer program;
@@ -298,16 +299,15 @@ let generated_by :=
   )
 
 // A missing verdict (including a trap while reading) also fails the check.
-let expect_bad_tree :=
-  | (dir generator input output : bytes) : u32 ->
-    match filtered dir generator input output with
+let expect_bad_tree : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir generator input output -> match filtered dir generator input output with
       | result_written  -> fail "generated a program from malformed input"
       | verdict_written -> expect input output "unsupported tree@0\n"
 
 // Keep the table intact when testing record boundaries. In LTI4 the low
 // bytes of the root and the end of the node records are at 43 and 51.
-let check_generator_input :=
-  | (dir generator buffer : bytes) : u32 -> (
+let check_generator_input : bytes -> bytes -> bytes -> u32 :=
+  | dir generator buffer -> (
     let program   := append_bytes dir "placement-control.lyr";
     let _         := save program "let main := | () -> 2\n";
     let parser    := append_bytes dir "placement-parse";
@@ -338,8 +338,8 @@ let check_generator_input :=
     expect_bad_tree dir generator input output
   )
 
-let verdict_end :=
-  | (verdict : bytes) (i : u32) : u32 -> match i with
+let verdict_end : bytes -> u32 -> u32 :=
+  | verdict i -> match i with
     | _ when i = size verdict -> i
     | _ -> match get (verdict, i) with
       | 64 -> i
@@ -348,33 +348,33 @@ let verdict_end :=
 
 // The verdict words before the offset, as in "rejected type". A verdict
 // is one short line.
-let verdict_words :=
-  | (output : bytes) : bytes -> (
+let verdict_words : bytes -> bytes :=
+  | output -> (
     let verdict := read_text output 128;
     span_bytes verdict 0 (verdict_end verdict 0)
   )
 
 // The byte of the program at i, or zero past its end.
-let byte_at :=
-  | (source : bytes) (i : u32) : u32 -> match i with
+let byte_at : bytes -> u32 -> u32 :=
+  | source i -> match i with
     | _ when i < size source -> get (source, i)
     | _                      -> 0
 
-let past_opening :=
-  | (source : bytes) (i : u32) : u32 -> match byte_at source i with
+let past_opening : bytes -> u32 -> u32 :=
+  | source i -> match byte_at source i with
     | 40 -> past_opening source (i + 1)
     | _  -> i
 
-let word_byte :=
-  | (c : u32) : bool -> match c with
+let word_byte : u32 -> bool :=
+  | c -> match c with
     | 95                 -> true
     | 46                 -> true
     | _ when c - 97 < 26 -> true
     | _                  -> c - 48 < 10
 
 // A word of letters, digits, underscores and the dots of a selection.
-let word_stop :=
-  | (source : bytes) (i : u32) : u32 -> match i with
+let word_stop : bytes -> u32 -> u32 :=
+  | source i -> match i with
     | _ when word_byte (byte_at source i) -> word_stop source (i + 1)
     | _                                   -> i
 
@@ -383,8 +383,8 @@ let word_stop :=
 // listing pins where each verdict arose. Each row runs in a child of the
 // suite's one B0 process, which reads at most 64 KiB of its program. One that
 // goes past a limit of the runtime's text table takes 36 KiB.
-let verdict_text :=
-  | (program output : bytes) : bytes -> (
+let verdict_text : bytes -> bytes -> bytes :=
+  | program output -> (
     let line   := read_text output 128;
     let sign   := verdict_end line 0;
     let words  := span_bytes line 0 sign;
@@ -396,17 +396,16 @@ let verdict_text :=
       | _ -> append_bytes words (append_bytes " at " named)
   )
 
-let same_span :=
-  | (left right : bytes) (start stop : u32) : bool ->
-    match stop - start - size left with
+let same_span : bytes -> bytes -> u32 -> u32 -> bool :=
+  | left right start stop -> match stop - start - size left with
       | 0 -> spells_at right left start 0
       | _ -> false
 
 // An unsupported feature keeps the row pending with the feature named.
 // A rejection or an exhausted limit is never the outcome of a row that
 // expects events.
-let refused_row :=
-  | (program output : bytes) : bytes -> (
+let refused_row : bytes -> bytes -> bytes :=
+  | program output -> (
     let words := verdict_words output;
     match size words with
       | _ when starts_with words "unsupported " ->
@@ -420,8 +419,8 @@ let refused_row :=
 
 // The verdict that the reading of a rule calls for, or nothing. A reading
 // cites the rule word for word.
-let reading_of :=
-  | (readings rule : bytes) (i : u32) : bytes -> match i with
+let reading_of : bytes -> bytes -> u32 -> bytes :=
+  | readings rule i -> match i with
     | _ when i < size readings -> (
       let stop := line_stop readings i;
       let (cited, cited_end) := text_field readings "\"rule\":" i stop;
@@ -436,14 +435,14 @@ let reading_of :=
 
 // Whether a reading's verdict refines the row's own, as rejected region
 // refines rejected.
-let refines :=
-  | (reading stated : bytes) : bool -> starts_with reading (append_bytes stated " ")
+let refines : bytes -> bytes -> bool :=
+  | reading stated -> starts_with reading (append_bytes stated " ")
 
 // The words that a verdict row expects. A row that states a rule takes
 // the verdict of the rule's reading in readings.jsonl, which must refine
 // the row's verdict. Nothing means that the rule has no reading yet.
-let expected_words :=
-  | (rows : bytes) (i stop : u32) : bytes -> (
+let expected_words : bytes -> u32 -> u32 -> bytes :=
+  | rows i stop -> (
     let (said, said_end) := text_field rows "\"verdict\":" i stop;
     let (rule, rule_end) := text_field rows "\"rule\":" i stop;
     let stated := span_bytes rows said said_end;
@@ -464,16 +463,16 @@ let expected_words :=
 
 // A row that expects a verdict must be refused with exactly the expected
 // words. A row whose rule has no reading is pending.
-let verdict_row :=
-  | (dir generator buffer : bytes) (rows : bytes) (i stop : u32) : bytes -> (
+let verdict_row : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bytes :=
+  | dir generator buffer rows i stop -> (
     let wanted := expected_words rows i stop;
     match size wanted with
       | 0 -> " pending\n"
       | _ -> refused_as dir generator buffer wanted rows i stop
   )
 
-let refused_as :=
-  | (dir generator buffer wanted : bytes) (rows : bytes) (i stop : u32) : bytes -> (
+let refused_as : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bytes :=
+  | dir generator buffer wanted rows i stop -> (
     let program := row_program dir buffer rows i stop;
     let output  := append_bytes dir "placement-row.s0";
     let request := restriction_request rows i stop;
@@ -490,8 +489,8 @@ let refused_as :=
       )
   )
 
-let event_row :=
-  | (dir generator buffer : bytes) (rows : bytes) (i stop : u32) : bytes -> (
+let event_row : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bytes :=
+  | dir generator buffer rows i stop -> (
     let program := row_program dir buffer rows i stop;
     let output  := append_bytes dir "placement-row.s0";
     let request := restriction_request rows i stop;
@@ -506,15 +505,15 @@ let event_row :=
       )
   )
 
-let program_row :=
-  | (dir generator buffer : bytes) (rows : bytes) (i stop : u32) : bytes ->
+let program_row : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bytes :=
+  | dir generator buffer rows i stop ->
     match stop - key_end rows "\"verdict\":" i stop with
       | 0 -> event_row dir generator buffer rows i stop
       | _ -> verdict_row dir generator buffer rows i stop
 
 // The line of scenarios whose id spells name, or an empty span.
-let realization :=
-  | (scenarios name : bytes) (i : u32) : (u32, u32) -> match i with
+let realization : bytes -> bytes -> u32 -> (u32, u32) :=
+  | scenarios name i -> match i with
     | _ when i < size scenarios -> (
       let stop := line_stop scenarios i;
       let (id, id_end) := text_field scenarios "\"id\":" i stop;
@@ -528,8 +527,8 @@ let realization :=
 // scenarios.jsonl has the same id, a program and the observation those
 // words describe, and runs like an event row. A row without one is
 // pending.
-let scenario_row :=
-  | (dir generator buffer scenarios name : bytes) : bytes -> (
+let scenario_row : bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir generator buffer scenarios name -> (
     let (start, stop) := realization scenarios name 0;
     match stop - start with
       | 0 -> " pending\n"
@@ -538,8 +537,9 @@ let scenario_row :=
 
 // A row's line of the listing: its id, after the prefix of its file, then
 // its outcome.
-let row_line :=
-  | (dir generator buffer scenarios prefix rows : bytes) (i stop : u32) : bytes -> (
+let row_line :
+  bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bytes :=
+  | dir generator buffer scenarios prefix rows i stop -> (
     let (id, id_end) := text_field rows "\"id\":" i stop;
     let name    := span_bytes rows id id_end;
     let outcome := match stop - key_end rows "\"expr\":" i stop with
@@ -552,9 +552,9 @@ let row_line :=
 // 8 KiB of it to inspect the executable. So each row runs in a child,
 // which writes its line to the listing that fd holds open and exits, and
 // its buffers leave with it.
-let replay_rows :=
-  | (dir generator buffer scenarios prefix rows : bytes) (fd i : u32) : u32 ->
-    match i with
+let replay_rows :
+  bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir generator buffer scenarios prefix rows fd i -> match i with
       | _ when i < size rows -> (
         let stop := line_stop rows i;
         let _    := match stop - i with
@@ -564,8 +564,9 @@ let replay_rows :=
       )
       | _                    -> 0
 
-let replay_row :=
-  | (dir generator buffer scenarios prefix rows : bytes) (fd i stop : u32) : u32 -> (
+let replay_row :
+  bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | dir generator buffer scenarios prefix rows fd i stop -> (
     let pid := checked (host_fork 0) "row fork";
     match pid with
       | 0 -> (
@@ -576,8 +577,8 @@ let replay_row :=
       | _ -> expect_exit pid 0 "placement row"
   )
 
-let main :=
-  | (_ : u32) -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let _         := select_output 2;
     let _         := require (argc 0 = 3) "usage: placement LOWER0 DIR";
     let dir       := append_bytes (path_arg 2) "/";

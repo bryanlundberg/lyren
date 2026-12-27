@@ -5,8 +5,8 @@ let env.s0.mem.(bytes, get, put)
 // The source of a drawn program: the functions behind their import, a type for each
 // owner, the body of work with a line for each step, and a main that gives work its
 // inputs.
-let program_text :=
-  | (functions : bytes) (all : steps) : bytes -> (
+let program_text : bytes -> steps -> bytes :=
+  | functions all -> (
     let inputs := "(h0 : one) (h1 : mut two) (h2 : ref three)";
     let first  := " : u32 -> (\n    let h0 := mut h0;\n";
     let work   := joined "let work :=\n  | " inputs first;
@@ -19,8 +19,8 @@ let program_text :=
   )
 
 // A line for each type that has an owner.
-let type_lines :=
-  | (made : bytes) (t : u32) : bytes -> match t with
+let type_lines : bytes -> u32 -> bytes :=
+  | made t -> match t with
     | _ when t = types_most    -> ""
     | _ when get (made, t) = 0 -> type_lines made (t + 1)
     | _ -> (
@@ -43,15 +43,15 @@ let type_name : u32 -> bytes :=
   | 11 -> "twelve"
   | _  -> "thirteen"
 
-let step_lines :=
-  | (all : steps) : bytes -> (
+let step_lines : steps -> bytes :=
+  | all -> (
     let (text, _, _) := numbered_lines all;
     text
   )
 
 // The lines, the number of the next name and what the names so far hold.
-let numbered_lines :=
-  | (all : steps) : (bytes, u32, bytes) -> match all with
+let numbered_lines : steps -> (bytes, u32, bytes) :=
+  | all -> match all with
     | no_steps -> ("", 3, input_kinds 0)
     | followed (before, last) -> (
       let (text, n, kinds) := numbered_lines before;
@@ -65,21 +65,20 @@ let numbered_lines :=
 
 // An owner and an option, a pair or a cell of owners may be lent exclusively later,
 // which asks for a mutable place. A loan, a function and a future have none yet.
-let bound_text :=
-  | (given : u32) (value : bytes) : bytes -> match given with
+let bound_text : u32 -> bytes -> bytes :=
+  | given value -> match given with
     | _ when given = a_number -> value
     | _ when given < a_loan   -> append_bytes "mut " (wrapped value)
     | _                       -> value
 
-let joined :=
-  | (first second third : bytes) : bytes ->
-    append_bytes first (append_bytes second third)
+let joined : bytes -> bytes -> bytes -> bytes :=
+  | first second third -> append_bytes first (append_bytes second third)
 
-let name_text :=
-  | (h : u32) : bytes -> append_bytes "h" (digits h)
+let name_text : u32 -> bytes :=
+  | h -> append_bytes "h" (digits h)
 
-let step_text :=
-  | (given : u32) (last : one_step) : bytes -> match last with
+let step_text : u32 -> one_step -> bytes :=
+  | given last -> match last with
     | makes t         -> owner_text t
     | evaluates code  -> body_text code
     | passes h        -> passed_text given h
@@ -103,33 +102,33 @@ let step_text :=
     | shares (code, own)    -> scope_text code own
 
 // own gives the owner that it takes. mut before the name alone would lend that.
-let passed_text :=
-  | (given h : u32) : bytes -> match given < a_loan with
+let passed_text : u32 -> u32 -> bytes :=
+  | given h -> match given < a_loan with
     | true  -> call_text "own" h
     | false -> name_text h
 
 // An exclusive loan comes from mut or from a function that gives the one it gets.
-let lent_text :=
-  | (h : u32) : bytes -> match h % 2 with
+let lent_text : u32 -> bytes :=
+  | h -> match h % 2 with
     | 0 -> call_text "mut"  h
     | _ -> call_text "grab" h
 
-let owner_text :=
-  | (t : u32) : bytes -> append_bytes (type_name t) " 1"
+let owner_text : u32 -> bytes :=
+  | t -> append_bytes (type_name t) " 1"
 
-let call_text :=
-  | (function : bytes) (h : u32) : bytes -> joined function " " (name_text h)
+let call_text : bytes -> u32 -> bytes :=
+  | function h -> joined function " " (name_text h)
 
-let wrapped :=
-  | (text : bytes) : bytes -> joined "(" text ")"
+let wrapped : bytes -> bytes :=
+  | text -> joined "(" text ")"
 
-let body_text :=
-  | (code : body) : bytes -> match code with
+let body_text : body -> bytes :=
+  | code -> match code with
     | single first           -> act_text first
     | double (first, second) -> joined (act_text first) " + " (act_text second)
 
-let act_text :=
-  | (first : act) : bytes -> match first with
+let act_text : act -> bytes :=
+  | first -> match first with
     | sizes h      -> call_text "size" h
     | bumps h      -> call_text "bump" h
     | shuts h      -> call_text "shut" h
@@ -137,32 +136,30 @@ let act_text :=
     | awaits h     -> append_bytes (name_text h) ".await"
     | fills (h, k) -> joined (call_text "fill" h) " " (name_text k)
 
-let future_text :=
-  | (code : body) : bytes -> append_bytes "future " (wrapped (body_text code))
+let future_text : body -> bytes :=
+  | code -> append_bytes "future " (wrapped (body_text code))
 
-let matched :=
-  | (subject arms : bytes) : bytes ->
-    append_bytes "match " (joined subject " with | " arms)
+let matched : bytes -> bytes -> bytes :=
+  | subject arms -> append_bytes "match " (joined subject " with | " arms)
 
-let chosen :=
-  | (k : u32) (first second : bytes) : bytes -> (
+let chosen : u32 -> bytes -> bytes -> bytes :=
+  | k first second -> (
     let arms := append_bytes "0 -> " (joined first " | _ -> " second);
     matched (append_bytes "u32 " (digits k)) arms
   )
 
-let attempt_text :=
-  | (k : u32) (first second : bytes) : bytes -> (
+let attempt_text : u32 -> bytes -> bytes -> bytes :=
+  | k first second -> (
     let ends := append_bytes "; " (chosen k "fail (u32 3)" second);
     append_bytes "with attempt " (wrapped (joined "let x := " first ends))
   )
 
 // A sequence with an owner of its own.
-let inner_text :=
-  | (t : u32) (value : bytes) : bytes ->
-    wrapped (joined "let k := " (owner_text t) (append_bytes "; " value))
+let inner_text : u32 -> bytes -> bytes :=
+  | t value -> wrapped (joined "let k := " (owner_text t) (append_bytes "; " value))
 
-let scope_text :=
-  | (code own : body) : bytes -> (
+let scope_text : body -> body -> bytes :=
+  | code own -> (
     let task := joined "let t := fork (" (future_text code) "); ";
     let mine := joined "let n := " (body_text own) "; t.await + n";
     append_bytes "with scope " (wrapped (append_bytes task mine))

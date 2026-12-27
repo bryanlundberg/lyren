@@ -61,8 +61,8 @@ let save_area        := 160
 // Call the import with number n, which stands at this place. What the bridge has kept
 // for C is on the stack of the program, in order from word 0 on. Above the 160-byte
 // register save area and all overflow inputs sits the program's stack pointer.
-let {pub} bridge :=
-  | (b : bytes) (n at to : u32) : u32 -> (
+let {pub} bridge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at to -> (
     let count := imports.inputs b at;
     let seen  := foreign.seen b at;
     let (ints, reals) := counts b at 0 count 0 0;
@@ -86,13 +86,13 @@ let {pub} bridge :=
       |> bridges.close b seen
   )
 
-let beyond :=
-  | (n limit : u32) : u32 -> match n < limit with
+let beyond : u32 -> u32 -> u32 :=
+  | n limit -> match n < limit with
     | true  -> 0
     | false -> n - limit
 
-let counts :=
-  | (b : bytes) (at k count ints reals : u32) : (u32, u32) -> match k with
+let counts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at k count ints reals -> match k with
     | _ when k = count -> (ints, reals)
     | _ -> match foreign.form_of b at k with
       | foreign.hidden     -> counts b at (k + 1) count ints reals
@@ -105,8 +105,8 @@ let counts :=
 // Word j of what the bridge has kept is the one for this input. Integer inputs fill
 // r2..r6, float inputs fill f0, f2, f4, f6 (with f32 in the upper half of its register),
 // and any overflow goes into 8-byte slots at [160 + 8 * slot](%r15).
-let hand :=
-  | (b : bytes) (at k count j ints reals slot to : u32) : u32 -> match k with
+let hand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k count j ints reals slot to -> match k with
     | _ when k = count -> to
     | _ -> match foreign.form_of b at k with
       | foreign.hidden        -> hand b at (k + 1) count j ints reals slot to
@@ -116,9 +116,9 @@ let hand :=
       | foreign.unsigned _    -> hand_int b at k count j ints reals slot to
       | foreign.range         -> hand_int b at k count j ints reals slot to
 
-let hand_float :=
-  | (b : bytes) (at k count j ints reals slot type to : u32) : u32 ->
-    match reals < float_registers with
+let hand_float :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k count j ints reals slot type to -> match reals < float_registers with
       | true  ->
         load_float_arg b type (2 * reals) j to
           |> hand b at (k + 1) count (j + 1) ints (reals + 1) slot
@@ -127,8 +127,8 @@ let hand_float :=
           |> encoder.store b bank.other bank.stack (save_area + bank.word * slot)
           |> hand b at (k + 1) count (j + 1) ints (reals + 1) (slot + 1)
 
-let load_float_arg :=
-  | (b : bytes) (type f j to : u32) : u32 -> (
+let load_float_arg : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type f j to -> (
     let loaded := encoder.load b bank.other bank.spare (bank.word * j) to;
     match type with
       | 0 ->
@@ -137,9 +137,8 @@ let load_float_arg :=
       | _ -> encoder.load_float b f bank.other loaded
   )
 
-let hand_int :=
-  | (b : bytes) (at k count j ints reals slot to : u32) : u32 ->
-    match ints < int_registers with
+let hand_int : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k count j ints reals slot to -> match ints < int_registers with
       | true  ->
         encoder.load b (2 + ints) bank.spare (bank.word * j) to
           |> hand b at (k + 1) count (j + 1) (ints + 1) reals slot
@@ -149,8 +148,8 @@ let hand_int :=
           |> hand b at (k + 1) count (j + 1) (ints + 1) reals (slot + 1)
 
 // Clean the C return value in r2 or move a float result from f0 to r2.
-let given :=
-  | (b : bytes) (it : foreign.result) (to : u32) : u32 -> match it with
+let given : bytes -> foreign.result -> u32 -> u32 :=
+  | b it to -> match it with
     | foreign.complete -> to
     | foreign.half     -> encoder.lower_half b 2 2 to
     | foreign.with_sign n   ->
@@ -159,26 +158,25 @@ let given :=
       encoder.shift b words.shl 0 2 2 0 n to |> encoder.shift b words.shr_u 0 2 2 0 n
     | foreign.as_float type -> scalars.take b type 2 to
 
-let round :=
-  | (b : bytes) (to : u32) : u32 -> scalars.begin b to
+let round : bytes -> u32 -> u32 :=
+  | b to -> scalars.begin b to
 
-let round_as_caller :=
-  | (b : bytes) (to : u32) : u32 ->
+let round_as_caller : bytes -> u32 -> u32 :=
+  | b to ->
     linux.load b bank.other layout.outer_control to |> encoder.set_mode b bank.other
 
 // The way out if the system does not give the region. The entry has kept r6..r15 in the
 // caller's register save area.
-let {pub} give_up :=
-  | (b : bytes) (to : u32) : u32 -> encoder.literal b 2 1 0 to |> go_back b
+let {pub} give_up : bytes -> u32 -> u32 :=
+  | b to -> encoder.literal b 2 1 0 to |> go_back b
 
 // Restore r6..r15 (including r14 and the caller's stack pointer) and return.
-let go_back :=
-  | (b : bytes) (to : u32) : u32 ->
-    encoder.load_many b 6 15 bank.stack (save_area + 48) to |> encoder.return b
+let go_back : bytes -> u32 -> u32 :=
+  | b to -> encoder.load_many b 6 15 bank.stack (save_area + 48) to |> encoder.return b
 
 // The way out with the status in r2.
-let {pub} leave :=
-  | (b : bytes) (to : u32) : u32 ->
+let {pub} leave : bytes -> u32 -> u32 :=
+  | b to ->
     round_as_caller b to
       |> linux.load b bank.stack layout.outer_stack
       |> go_back b
@@ -187,8 +185,8 @@ let {pub} leave :=
 // whole region, so that no library gets a part of it. On s390x `mmap` (90) is
 // `old_mmap`, which takes a pointer to six 8-byte big-endian words on the stack. Then
 // `mprotect` (125) enables the stack, numbers, buffers and module memory.
-let {pub} begin :=
-  | (b : bytes) (refused to : u32) : u32 -> (
+let {pub} begin : bytes -> u32 -> u32 -> u32 :=
+  | b refused to -> (
     let lowest    := capacity.lowest b - below;
     let or_refuse :=
       encoder.store_many b 6 15 bank.stack 48 to
@@ -240,8 +238,8 @@ let only_there     := 1064994
 
 let read_and_write := 3
 
-let use :=
-  | (b : bytes) (at : u32) (length : (u32, u32)) (refused to : u32) : u32 -> (
+let use : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b at length refused to -> (
     let (low, high) := length;
     encoder.literal b 2 at 0 to
       |> encoder.literal b 3 low high
@@ -252,6 +250,5 @@ let use :=
       |> branches.back b (branches.jump_if encoder.different) refused
   )
 
-let store :=
-  | (b : bytes) (x address to : u32) : u32 ->
-    encoder.store b x bank.memory (address - layout.memory) to
+let store : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x address to -> encoder.store b x bank.memory (address - layout.memory) to

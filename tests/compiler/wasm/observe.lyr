@@ -5,8 +5,8 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-let check_image :=
-  | (dir lower : bytes) (id : u32) : u32 -> (
+let check_image : bytes -> bytes -> u32 -> u32 :=
+  | dir lower id -> (
     let data := append_bytes dir "/data.b0";
     let b    := match id with
       | 21 -> compile_tree dir data
@@ -20,8 +20,8 @@ let check_image :=
     check_target dir data b id wasi_command
   )
 
-let compile_tree :=
-  | (dir data : bytes) : bytes -> (
+let compile_tree : bytes -> bytes -> bytes :=
+  | dir data -> (
     let compiler := append_bytes dir "/c0";
     let compiled := invoke (dir, compiler, tree_source 0, data, false, 0);
     let b        := load_file data (alloc 409604);
@@ -29,8 +29,8 @@ let compile_tree :=
     b
   )
 
-let check_native :=
-  | (dir lower data : bytes) (id : u32) : u32 -> match id with
+let check_native : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir lower data id -> match id with
     | 18 -> observe dir lower data "" 1 ""
     | 19 -> observe dir lower data "" 0 ""
     | 21 -> observe dir lower data "" 0 "A"
@@ -38,8 +38,8 @@ let check_native :=
 
 // Natively and as both Wasm modules, a program must give the same status
 // and output.
-let observe :=
-  | (dir lower data input : bytes) (status : u32) (expected : bytes) : u32 -> (
+let observe : bytes -> bytes -> bytes -> bytes -> u32 -> bytes -> u32 :=
+  | dir lower data input status expected -> (
     let native := native_result dir lower data input status expected;
     let core   := engine_result dir data input expected status 0 core_module;
     engine_result dir data input expected status 0 wasi_command
@@ -47,8 +47,8 @@ let observe :=
 
 // Only valid B0 reaches LOWER0. A load at 1 MiB must trap at execution
 // time, while both loads must successfully lower to both Wasm targets.
-let native_result :=
-  | (dir lower data stdin : bytes) (status : u32) (expected : bytes) : u32 -> (
+let native_result : bytes -> bytes -> bytes -> bytes -> u32 -> bytes -> u32 :=
+  | dir lower data stdin status expected -> (
     let exe    := append_bytes dir "/native";
     let output := append_bytes dir "/native.out";
     let input  := append_bytes dir "/native.in";
@@ -60,10 +60,9 @@ let native_result :=
 
 // Lower the program to one target and run the module in the engine. A
 // nonzero fuel replaces the run loop's five billion units.
-let engine_result :=
-  | (dir data input expected : bytes)
-    (status fuel : u32)
-    (kind : module_kind) : u32 -> (
+let engine_result :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> module_kind -> u32 :=
+  | dir data input expected status fuel kind -> (
     let module  := append_bytes dir "/run.wasm";
     let request := append_bytes dir "/engine.in";
     let reply   := append_bytes dir "/engine.out";
@@ -79,14 +78,14 @@ let engine_result :=
   )
 
 // The program in DIR that emits a kind of module.
-let emitter :=
-  | (dir : bytes) (kind : module_kind) : bytes -> match kind with
+let emitter : bytes -> module_kind -> bytes :=
+  | dir kind -> match kind with
     | core_module  -> append_bytes dir "/wasm1"
     | wasi_command -> append_bytes dir "/wasi1"
 
 // Five padded LEB bytes of a fuel budget below 2^28, so no size moves.
-let set_fuel :=
-  | (buf : bytes) (at fuel : u32) : u32 -> (
+let set_fuel : bytes -> u32 -> u32 -> u32 :=
+  | buf at fuel -> (
     let _ := put (buf, at, 128 + fuel % 128);
     let _ := put (buf, at + 1, 128 + fuel / 128     % 128);
     let _ := put (buf, at + 2, 128 + fuel / 16384   % 128);
@@ -96,19 +95,19 @@ let set_fuel :=
 
 // The offset of the five LEB bytes of the run loop's five billion fuel
 // units in the first n. Its i64.const is the only one in either module.
-let fuel_at :=
-  | (buf : bytes) (n : u32) : u32 -> fuel_search buf "\x42\x80\xe4\x97\xd0\x12" 0 n
+let fuel_at : bytes -> u32 -> u32 :=
+  | buf n -> fuel_search buf "\x42\x80\xe4\x97\xd0\x12" 0 n
 
-let fuel_search :=
-  | (buf needle : bytes) (i n : u32) : u32 -> match i with
+let fuel_search : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | buf needle i n -> match i with
     | _ when n < i + 6                -> stop "fuel constant" 1
     | _ when stands_at buf needle i 0 -> i + 1
     | _                               -> fuel_search buf needle (i + 1) n
 
 // The engine reads the module size in decimal, LF, the module and the
 // guest's input. Stream the module from the read buffer.
-let engine_request :=
-  | (path buf : bytes) (n : u32) (input : bytes) : u32 -> (
+let engine_request : bytes -> bytes -> u32 -> bytes -> u32 :=
+  | path buf n input -> (
     let fd     := core_checked (open_file path 577 384);
     let length := decimal_text n;
     let _      := core_write fd length 0 (size length);
@@ -120,8 +119,8 @@ let engine_request :=
 
 // The engine writes the guest's output, its outcome letter, ten digits
 // counting executed instructions and LF.
-let engine_outcome :=
-  | (result expected : bytes) (status : u32) : u32 -> (
+let engine_outcome : bytes -> bytes -> u32 -> u32 :=
+  | result expected status -> (
     let length  := size expected;
     let framed  := require (size result = length + 12) "engine reply length";
     let letter  := get (result, length);
@@ -129,8 +128,8 @@ let engine_outcome :=
     require (equal_prefix result expected length) "engine output"
   )
 
-let check_target :=
-  | (dir data b : bytes) (id : u32) (kind : module_kind) : u32 -> (
+let check_target : bytes -> bytes -> bytes -> u32 -> module_kind -> u32 :=
+  | dir data b id kind -> (
     let exe  := emitter dir kind;
     let file := match kind with
       | core_module  -> "/core.wasm"
@@ -151,8 +150,8 @@ let check_target :=
 
 // Emit valid B0 and read the module with the static reader in the probe,
 // which writes nothing when every byte is as expected.
-let emit_checked :=
-  | (dir data output b : bytes) (kind : module_kind) : u32 -> (
+let emit_checked : bytes -> bytes -> bytes -> bytes -> module_kind -> u32 :=
+  | dir data output b kind -> (
     let emitted := invoke (dir, emitter dir kind, data, output, false, 0);
     let request := append_bytes dir "/reader.in";
     let reply   := append_bytes dir "/reader.out";
@@ -163,8 +162,8 @@ let emit_checked :=
 
 // The probe's request: w for the core module or i for the WASI command,
 // the image's length and LF, the image, then the module.
-let reader_request :=
-  | (path b module : bytes) (kind : module_kind) : u32 -> (
+let reader_request : bytes -> bytes -> bytes -> module_kind -> u32 :=
+  | path b module kind -> (
     let fd     := core_checked (open_file path 577 384);
     let letter := match kind with
       | core_module  -> "w"
@@ -181,8 +180,8 @@ let reader_request :=
 
 // Copy the rest of a file to an open descriptor through buf, so even the
 // module of 81,920 Halts needs no copy in the arena.
-let copy_chunks :=
-  | (fd input : u32) (buf : bytes) : u32 -> (
+let copy_chunks : u32 -> u32 -> bytes -> u32 :=
+  | fd input buf -> (
     let n := core_checked (host_read (input, 0, size buf, buf));
     match n with
       | 0 -> core_checked (host_close input)
@@ -192,8 +191,8 @@ let copy_chunks :=
       )
   )
 
-let repeat_emission :=
-  | (dir exe data output : bytes) : u32 -> (
+let repeat_emission : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir exe data output -> (
     let again        := append_bytes dir "/repeat.wasm";
     let repeated_run := invoke (dir, exe, data, again, false, 0);
     require (compare_files output again = 0) "tree emission changed"
@@ -201,8 +200,8 @@ let repeat_emission :=
 
 // The modules of an execution case also pass the static reader, which
 // knows where a helper starts.
-let check_execution :=
-  | (dir lower : bytes) (id : u32) : u32 -> (
+let check_execution : bytes -> bytes -> u32 -> u32 :=
+  | dir lower id -> (
     let (b0, input, status, expected) := execution_case id;
     let data     := append_bytes dir "/data.b0";
     let _        := save data b0;
@@ -212,8 +211,8 @@ let check_execution :=
     emit_checked dir data module b0 wasi_command
   )
 
-let check_fuel :=
-  | (dir : bytes) (k : u32) : u32 -> (
+let check_fuel : bytes -> u32 -> u32 :=
+  | dir k -> (
     let (id, fuel, status, expected) := fuel_case k;
     let (b0, input, _, _) := execution_case id;
     let data := append_bytes dir "/data.b0";
@@ -228,8 +227,8 @@ let check_fuel :=
 // it. Each budget sits on one side of a Write or the Halt, so a charge
 // one too high or too low for a whole call moves the output.
 // (execution case, fuel, status, output)
-let fuel_case :=
-  | (k : u32) : (u32, u32, u32, bytes) -> match k with
+let fuel_case : u32 -> (u32, u32, u32, bytes) :=
+  | k -> match k with
     // Call, Const, Return, then Write 4th and Halt 5th.
     | 0  -> (0, 3, 1, "")
     | 1  -> (0, 4, 1, "A")
@@ -260,8 +259,8 @@ let fuel_case :=
 // alone, mutually and 50 frames deep, returns a sum, bools and bytes, and
 // passes calls as arguments. It runs natively and as both modules, which
 // the static reader also reads.
-let check_calls :=
-  | (dir lower : bytes) : u32 -> (
+let check_calls : bytes -> bytes -> u32 :=
+  | dir lower -> (
     let data     := append_bytes dir "/data.b0";
     let source   := "tests/compiler/wasm/calls.lyr";
     let compiled := invoke (dir, append_bytes dir "/c0", source, data, false, 0);
