@@ -33,19 +33,16 @@ let {pub} count :=
 let row :=
   | (k : u32) : u32 -> room.import_rows + 4 * k
 
-// Read the header of the image and the table in front of it, if there is one. The table
-// starts with LRP and ends where the image does with LB0, which is above the number of
-// each record. Return the first byte behind the header. A table can be longer than the
-// room for it, since the linkers get new imports. That refuses the size and not the
-// image, so lyr build gives the program to a linker.
+// Read the request: an F, then a P with the page count of the module and a line feed,
+// both of them only if wanted. The header of the image follows, and the table in front
+// of it, if there is one. The table starts with LRP and ends where the image does with
+// LB0, which is above the number of each record. Return the first byte behind the header.
+// A table can be longer than the room for it, since the linkers get new imports. That
+// refuses the size and not the image, so lyr build gives the program to a linker.
 let {pub} take :=
   | (b : bytes) : u32 -> (
-    let x := read 0;
+    let x := read 0 |> behind_free b |> behind_pages b;
     let _ := match x with
-      | 70 -> (
-        let _ := put (b, room.free, 1);
-        word b 0
-      )
       | 4294967295 -> refusal.malformed b
       | _ -> (
         let _ := put (b, 0, x);
@@ -55,6 +52,36 @@ let {pub} take :=
       | 21068 when get (b, 2) = 80 -> rows b 0
       | _                          -> read 0
   )
+
+// The next byte of the request, behind an F if x is one.
+let behind_free :=
+  | (b : bytes) (x : u32) : u32 -> match x with
+    | 70 -> (
+      let _ := put (b, room.free, 1);
+      read 0
+    )
+    | _  -> x
+
+// The same behind a P and its number.
+let behind_pages :=
+  | (b : bytes) (x : u32) : u32 -> match x with
+    | 80 -> (
+      let _ := read 0 |> page_count b 0 |> cells.store4 b room.asked_pages;
+      read 0
+    )
+    | _  -> x
+
+// A module of Wire v1 has 1 to 65,536 pages. digit is the byte behind those of n.
+let page_count :=
+  | (b : bytes) (n digit : u32) : u32 -> match digit with
+    | 10 when 0 < n -> n
+    | _ when digit - 48 < 10 -> (
+      let more := 10 * n + digit - 48;
+      match more - 1 < 65536 with
+        | true  -> read 0 |> page_count b more
+        | false -> refusal.malformed b
+    )
+    | _                      -> refusal.malformed b
 
 let word :=
   | (b : bytes) (i : u32) : u32 -> match i with

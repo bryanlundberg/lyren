@@ -25,6 +25,17 @@ so nothing ends it for lack of them. `lyr build` asks for
 [a program of the full dialect](../../lyren/generate/program.md#through-coda) so, since
 [Lyren gives none a budget](../.x/spec/memory.md#11-budgets).
 
+A `P`, a number of pages and a line feed in front of the image ask for a module with that
+`memory`, instead of the pages of the image. It stands behind the `F` if both are there.
+Only the field changes. The allocator still ends where the image has it, so with fewer
+pages a program can trap on memory that it was given. The changed runs of `lyr`
+[ask for 4,096](../../lyren/build/optimize.lyr) this way, since the budget of a module grows
+with its memory:
+
+```sh
+{ echo P4096; cat .work/dev/coda+graph/verify.b0; } | "$P+lift/lift" > verify.json
+```
+
 ## What becomes of an image
 
 An image of C0 starts with 246 records: a trap, seven routines and the entry.
@@ -143,7 +154,7 @@ to them:
 
 | Answer | Meaning |
 | --- | --- |
-| `malformed image` | The header is wrong, a record is cut off or unknown, or a branch leaves the image |
+| `malformed image` | The number behind `P` is not from 1 to 65536 or has no line feed, the header is wrong, a record is cut off or unknown, or a branch leaves the image |
 | `unsupported import N` | The program calls import N, which no module can do. This is the first line |
 | `unsupported record N` | C0 does not write record N there, or the lifter does not follow it, such as the 1,025th word of a function on the stack, or the 129th where two ways meet. For N = 0 the first 246 records are not the ones that it knows |
 | `unsupported size` | More than 458,752 records, which C0 never writes, or 4,000 functions, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 48 imports |
@@ -157,7 +168,7 @@ module can stand before it.
 | --- | --- |
 | [lift_main.lyr](lift_main.lyr) | The tool, and the functions `main` and `alloc` |
 | [image.lyr](image.lyr) | Reads an image and checks its records |
-| [imports.lyr](imports.lyr) | The table in front of a process, and what its imports become |
+| [imports.lyr](imports.lyr) | The request in front of an image, the table in front of a process, and what its imports become |
 | [runtime.lyr](runtime.lyr) | The 246 records of C0 and what a call of each routine costs |
 | [functions.lyr](functions.lyr) | Finds the functions, their inputs and their results |
 | [body.lyr](body.lyr) | Walks through a function, once to find joins and segments, and once to write |

@@ -127,7 +127,7 @@ it." The first user is the full-dialect lowering path **`lyren` → `next_coda`*
 | Shared reader & printer | `coda/graph/{reader,parts,text,types,imports,boundary,print}.lyr` | Single parser/printer shared by **17 binaries**: 6 in `coda/graph` (`verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow`), 1 in `coda/component` (`compile_component`), and 10 in `coda/targets` (8 targets + `exports` + `spots`) |
 | Producers (2) | `lyren/coda/{output,func_print}.lyr` (`next_coda`), `coda/lift/*.lyr` (`lift`) | Emit Wire v1 JSON directly |
 | Standalone prototype (1) | `coda/ownership/reader.lyr` (`verify`, `evaluate`, `lower`) | Separate F2 owned-memory JSON reader |
-| Build/CLI glue | `lyren/build/optimize.lyr` (`with_pages`, `all_improved`, `all_written`), `lyren/cli/{program,world}.lyr` | Detects JSON via leading `"{"` and patches `"{\"version\":1,\"memory\":"` |
+| Build/CLI glue | `lyren/build/optimize.lyr` (`all_improved`, `all_written`), `lyren/cli/{program,world}.lyr` | Detects JSON via leading `"{"` |
 
 ### 3.2 Tracked files containing `"version":1` (277 files)
 
@@ -155,7 +155,7 @@ formats permanently.
 | --- | --- | --- | --- |
 | **0. Decision** | Owner (`ubugeeei`) | Explicit review decision on [ADR-084](decisions.md#adr-084) | Approval recorded on PR; no Wire v2 code lands beforehand |
 | **1. Core reader + tools** | `coda/graph` | Add `.cw` reader (format-detected on byte 0: `0x43` `"CODA\r\n\x1a\n"` vs `0x7B` `"{"`) and `.cw` writer in `coda/graph`, plus `coda_asm` and `coda_dis`. All 17 downstream tools inherit `.cw` input automatically | [CW01–CW21](../tests/wire-v2.md) pass; `coda_asm`/`coda_dis` round-trip byte-identical; all existing Wire v1 suites stay green |
-| **2. First user (`next_coda`)** | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`) and binary `0x01 CONFIG` page patching | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon (`mac.yml`) over `.cw` |
+| **2. First user (`next_coda`)** | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`) | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon (`mac.yml`) over `.cw` |
 | **3. Bootstrap producer (`lift`)** | `coda/lift` | Emit `.cw` from `lift`; run `./x boot` and `coda_tools.lyr` end-to-end over `.cw` | Bit-identical or differentially verified native/Wasm outputs across all compiler filters and drawn programs |
 | **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier; store stripped `.cw` (no `0x80 NAMES`) in LYRA Kind 4 and `.work/next/.cache/` | `coda/ownership` standalone reader retired; cache hit identity verified across stripped `.cw` |
 | **5. Retire Wire v1** | `coda/graph`, `tests/compiler/coda/`, docs | Convert the 255 test fixtures and 4 examples to `.coda`/`.cw` via `coda_dis`/`coda_asm`; update remaining 18 doc/guide files; delete Wire v1 JSON reader/printer from `coda/graph` | Zero `"version":1` producers or readers remain in-tree; full CI (`check.yml` + `mac.yml`) passes with one verifier and one exchange format |

@@ -23,6 +23,10 @@
 // The last one writes a table of imports in front, as the image of a process has it. The
 // answer is the last line of the lifter.
 //
+// The lines of pages.txt are `NAME | PROGRAM | REQUEST | ANSWER`. The request stands in
+// front of the image, with a line feed behind it. The answer is the refusal of the
+// lifter, or the pages of a module that is otherwise the one without the P.
+//
 // The lines of processes.txt are `NAME | PROGRAM | EDITS | REQUEST | END`. Only a linker
 // gives the imports their code, so machine.lyr cannot run such an image, and the line
 // states what its module does.
@@ -51,6 +55,8 @@ let main :=
     let _     := report asks " runs of a process ended as stated\n";
     let tools := every_line dir (lift_file "tools.txt") carried;
     let _     := report tools " runs of tools did the same as modules\n";
+    let sized := every_line dir (lift_file "pages.txt") paged;
+    let _     := report sized " requests for pages were answered as stated\n";
     let edits := every_line dir (lift_file "refused.txt") refused;
     report edits " changed images were refused\n"
   )
@@ -65,6 +71,7 @@ let task := (
   | counted_free
   | changed_run
   | asked
+  | paged
 )
 
 let answer_line :=
@@ -77,6 +84,7 @@ let answer_line :=
     | counted_free -> count_line dir line "free.json"
     | changed_run  -> change_line dir line
     | asked        -> ask_line dir line
+    | paged        -> page_line dir line
 
 let build_tools :=
   | (dir : bytes) : u32 -> (
@@ -128,6 +136,51 @@ let ask_line :=
     let _       := behind (append_bytes "< " request) 60 |> save input;
     let ended   := module_outcome dir input 1000000;
     must_end ended (behind request 62) (part line 4)
+  )
+
+let page_line :=
+  | (dir line : bytes) : u32 -> (
+    let _       := program (part line 1) |> prepare dir;
+    let request := part line 2;
+    let sized   := append_bytes dir     "paged.b0";
+    let front   := append_bytes request "\n";
+    let _       := image_path dir |> load |> append_bytes front |> save sized;
+    let output  := append_bytes dir "paged.json";
+    let answer  := part line 3;
+    let lifter  := append_bytes dir "lift";
+    match get (answer, 0) - 48 < 10 with
+      | false -> (
+        let _ := run dir lifter sized output 1;
+        let _ := refusal_of output |> same answer |> demand "the lifter said " answer;
+        0
+      )
+      | true  -> (
+        let _     := run dir lifter sized output 0;
+        let _     := observe_file dir (append_bytes dir "check") output 0 (alloc 0);
+        let plain := match get (request, 0) with
+          | 70 -> make_free dir
+          | _  -> append_bytes dir "module.json";
+        let wanted := load plain |> with_memory answer;
+        let _      := load output |> same wanted |> demand "not the module of " request;
+        0
+      )
+  )
+
+// The same module with another page count.
+let with_memory :=
+  | (pages module : bytes) : bytes -> (
+    let head := "{\"version\":1,\"memory\":";
+    let rest := find module 44 (size head);
+    let tail := slice module rest (size module);
+    append_bytes pages tail |> append_bytes head
+  )
+
+// The last line of an output.
+let refusal_of :=
+  | (output : bytes) : bytes -> (
+    let said := load output;
+    let stop := size said - 1;
+    slice said (line_start said stop) stop
   )
 
 let carry_line :=
@@ -301,9 +354,7 @@ let refuse_line :=
     let _      := with_edits image (part line 2) 0 |> save path;
     let output := append_bytes dir "output";
     let _      := run dir (append_bytes dir "lift") path output 1;
-    let said   := load output;
-    let stop   := size said - 1;
-    let last   := slice said (line_start said stop) stop;
+    let last   := refusal_of output;
     part line 3 |> same last |> demand "the lifter said " last
   )
 
