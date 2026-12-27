@@ -91,22 +91,26 @@ let inst_build_frame :
       | _ -> inst_match_args b e f fr decl_ty exp_arg node_ty at;
     match elaborate_failed e with
       | true  -> (0, 0)
-      | false -> inst_finalize_frame b e f fr decl decl_ty exp_arg arg_n arity at
+      | false ->
+        inst_finalize_frame b e f fr decl decl_ty head_ty exp_arg arg_n arity at
   )
 
 let inst_finalize_frame :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     (u32, u32) :=
-  | b e f fr decl decl_ty exp_arg arg_n arity at ->
+  | b e f fr decl decl_ty head_ty exp_arg arg_n arity at ->
     match inst_frame_complete e f fr at with
       | false -> (unsupported e missing_generic at, 0)
       | true  -> (
         let _       := inst_load_tmp_into_e e f fr;
         let inst_ty := coda_subst_type e decl_ty;
         let _       := inst_restore_cur e f;
-        match coda_type_has_open e inst_ty with
-          | true  -> (unsupported e missing_generic at, 0)
-          | false -> (
+        let fits    := match coda_type_has_open e inst_ty with
+          | true  -> false
+          | false -> guess_agrees e f fr decl_ty inst_ty head_ty;
+        match fits with
+          | false -> (unsupported e missing_generic at, 0)
+          | true  -> (
             let _ := match arg_n = arity with
               | true  -> inst_collect_known_args b e f fr decl inst_ty exp_arg at
               | false -> 0;
@@ -307,37 +311,6 @@ let inst_match_type_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | true  -> inst_match_type e f fr (type_second e p) (type_second e v) at
         )
       | _               -> 0
-  )
-
-// Match `f a` (kind 48) against a concrete single-parameter type constructor.
-let inst_match_applied : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f fr p v at -> (
-    let fp := resolve e (type_second e p);
-    let ap := resolve e (type_first  e p);
-    let vk := type_kind e v;
-    match type_kind e fp = type_parameter with
-      | false -> 0
-      | true  -> (
-        let ctor_ok := match vk with
-          | 7  -> true
-          | 15 -> true
-          | 29 -> true
-          | 30 -> true
-          | 43 -> 0 < type_first e v
-          | _  -> false;
-        match ctor_ok with
-          | false -> 0
-          | true  -> (
-            let dummy := new_type e type_parameter 0 0 0 at;
-            let body  := match vk with
-              | 43 -> new_type e (noted_word e v) dummy (type_second e v)
-                (type_effects e v) at
-              | _  -> new_type e (noted_word e v) dummy 0 0 at;
-            let tfun := new_type e type_function dummy body 0 at;
-            let _    := inst_bind_tparam e f fr fp tfun;
-            inst_match_type e f fr ap (type_first e v) at
-          )
-      )
   )
 
 let inst_bind_tparam : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
