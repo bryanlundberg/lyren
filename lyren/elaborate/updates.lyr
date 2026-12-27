@@ -14,8 +14,61 @@ let assign_place :=
       | 26 when in_vector b e place -> write_in_element b e node place
       | 26 -> write_place b e node place
       | 30 when in_vector b e (first_child b place) -> write_in_element b e node place
+      | 9  -> refuse_together b e node
       | _  -> assign_element b e node
   )
+
+// The parse filter splits (x, y) := e; into a write for each place, see together.lyr.
+// What is left here has places that overlap, or one that it does not read yet.
+let refuse_together :=
+  | (b e : bytes) (node : u32) : u32 -> (
+    let at := node_start b node;
+    match node_fact b node = places_overlap with
+      | true  -> reject_because e reason_twice 0 rule_ownership at
+      | false -> unsupported e missing_expression at
+  )
+
+// The parse filter compares the names of these places. A name can also be a mut loan of
+// one that follows, as q of x in (q, x) := e;. Written one after another this would pass,
+// since q ends at x. But the places are written together, so none may lend another one.
+// If the loan comes later, as in (x, q) := e;, the write through q finds it ended.
+let check_apart :=
+  | (b e : bytes) (node index later : u32) : u32 -> match later with
+    | 0 -> 0
+    | _ when opposite (node_kind b later = tree_assignment)     -> 0
+    | _ when opposite (node_fact b later = places_together)     -> 0
+    | _ -> (
+      let place := first_child b later;
+      let root  := projected_place b e place;
+      let other := match node_kind b root = tree_name with
+        | true  -> find_local b e root
+        | false -> 0;
+      let (part, _) := written_part b e place root;
+      let _ := match other with
+        | 0 -> 0
+        | _ -> check_unlent e (loan_count e) index other part (node_start b node);
+      check_apart b e node index (next_sibling b later)
+    )
+
+// Whether a row below i is a loan of other, counted from one, that index holds.
+let check_unlent :=
+  | (e : bytes) (i index other : u32) (part : elements) (at : u32) : u32 -> match i with
+    | 0 -> 0
+    | _ when opposite (elaborate_step e at) -> 0
+    | _ -> (
+      let row   := i - 1;
+      let lends := match loan_holder e row = index + 1 with
+        | true  -> lent_name (loan_place e row) = other
+        | false -> false;
+      let meets := match lends with
+        | true  -> conflicts e row part claiming
+        | false -> false;
+      match meets with
+        | false -> check_unlent e row index other part at
+        | true  -> match mask_has (loan_flags e row) loan_doubtful with
+          | true  -> unsupported e missing_region at
+          | false -> reject_because e reason_twice 0 rule_ownership at
+    )
 
 // A clause value or a future that writes a place around it has an exclusive loan of
 // that, see capture_place, so each of its runs needs the place alone. A write through a
@@ -67,6 +120,10 @@ let write_place :=
       | true  -> 0
       | false -> (
         let index := owner - 1;
+        let _     := match type_kind e found with
+          | 9 when node_fact b node = places_together ->
+            check_apart b e node index (next_sibling b node)
+          | _ -> 0;
         let _     := mark_local e root index;
         let (part, use) := written_part b e place root;
         let _ := use_local b e index part use_exclusive at;

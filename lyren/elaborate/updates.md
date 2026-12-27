@@ -71,8 +71,24 @@ error, and one of any other name an ownership error.
 - A place may hold a function, itself or in a field, a component or an option, as [the
   next part](#functions-in-a-place) says.
 - Unsupported are a value that holds a loan, a linear value, a future, a provider or an
-  atomic, a value of a type parameter, a write through a loan in a field, and
-  `(x, y) := e`.
+  atomic, a value of a type parameter and a write through a loan in a field.
+
+## Several places at once
+
+`(x, y) := (y, x);` swaps two places. All of `e` runs before the first write, so its
+failure writes nothing. The parse filter rewrites `(x, y) := e;` as
+`let (a, b) := e; x := a; y := b;` with names that no source can spell, see
+[together.lyr](together.lyr), so each write follows the rules above and an owner moves
+without a copy. The places may stand in nested products, as in `(x, (p.y, z)) := e;`.
+
+- Each place is a name or a path of fields. One with an index, as in
+  `(xs[0], xs[1]) := e;`, is unsupported, since the index would run after the first write.
+- Places that overlap are an ownership error, as in `(x, x) := e;` and
+  `(p, p.x) := e;`. So is `(q, x) := e;` where `q` is a `mut` loan of `x`, in either order,
+  since no order of the writes would be the right one.
+- A numeral takes the type of its place. Any other component of `e` is checked before the
+  places are known, so write `point (x := 1, y := 2)` for a record. A text literal is a
+  `str` there. For a place of type `string`, bind it with that type first.
 
 ## Functions in a place
 

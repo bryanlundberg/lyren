@@ -1,0 +1,194 @@
+// (x, y) := e; writes several places at once, chapter 02. All of e runs before the first
+// write, so the statement becomes one binding and a write for each place:
+//
+//   let (a, b) := e; x := a; y := b;
+//
+// Every later stage reads these as if the unit had written them. The span of a runs from
+// the component of e that it names, or else from its place, to the end of the statement.
+// No name has a comma or a parenthesis in it, so a and b hide nothing, and a message
+// about a value stands where the source has it.
+//
+// A place is a name or a path of fields here, which runs nothing. An index would run
+// after the first write, so a statement with one stays as it is, and so does one whose
+// places overlap, which gets a mark. The checker refuses both, see refuse_together.
+let split_updates :=
+  | (b : bytes) (node last : u32) : u32 -> match node < last with
+    | false -> 0
+    | true  -> (
+      let place := input_place b (first_child b node);
+      let _     := match node_kind b node with
+        | 25 when node_detail b node = role_update -> match node_kind b place with
+          | 9 -> split_update b node (first_child b place)
+          | _ -> 0
+        | _                                        -> 0;
+      split_updates b (node + 20) last
+    )
+
+let split_update :=
+  | (b : bytes) (node places : u32) : u32 -> match true with
+    | _ when opposite (plain_places b places) -> 0
+    | _ when meets_later b places places      -> put (b, node + 3, places_overlap)
+    | _ when opposite (has_nodes b (count_places b places 1)) ->
+      syntax_fail b failed_nodes (node_start b node)
+    | _ -> (
+      let target   := first_child b node;
+      let value    := next_sibling b target;
+      let rest     := next_sibling b node;
+      let stop     := node_end b node;
+      let patterns := new_node b tree_patterns 0 (node_start b node) stop;
+      let (pattern, last) := split_place b target value stop node;
+      let _ := hold b patterns pattern;
+      let _ := store_word b (patterns + 16) value;
+      let _ := store_word b (last     + 16) rest;
+      let _ := put (b, node, tree_binding);
+      let _ := put (b, node + 1, 0);
+      hold b node patterns
+    )
+
+// Whether every place is a name or a path of fields, also in a product of places.
+let plain_places :=
+  | (b : bytes) (component : u32) : bool -> match component with
+    | 0 -> true
+    | _ -> (
+      let place := input_place b component;
+      let named := match node_kind b place with
+        | 9 -> plain_places b (first_child b place)
+        | _ -> plain_path b place;
+      match named with
+        | true  -> plain_places b (next_sibling b component)
+        | false -> false
+    )
+
+let plain_path :=
+  | (b : bytes) (place : u32) : bool -> match node_kind b place with
+    | 1  -> true
+    | 26 -> (
+      let receiver := first_child b place;
+      match node_kind b (next_sibling b receiver) = tree_name with
+        | true  -> plain_path b receiver
+        | false -> false
+    )
+    | _  -> false
+
+// Whether a place from component on shares storage with another one of the statement,
+// whose places start at all.
+let meets_later :=
+  | (b : bytes) (component all : u32) : bool -> match component with
+    | 0 -> false
+    | _ -> (
+      let place := input_place b component;
+      let meets := match node_kind b place with
+        | 9 -> meets_later b (first_child b place) all
+        | _ -> 1 < count_meeting b all place 0;
+      match meets with
+        | true  -> true
+        | false -> meets_later b (next_sibling b component) all
+    )
+
+// How many of the places from component on share storage with a place, itself included.
+let count_meeting :=
+  | (b : bytes) (component place count : u32) : u32 -> match component with
+    | 0 -> count
+    | _ -> (
+      let other := input_place b component;
+      let more  := match node_kind b other with
+        | 9 -> count_meeting b (first_child b other) place count
+        | _ when leads_through b other place -> count + 1
+        | _ when leads_through b place other -> count + 1
+        | _                                  -> count;
+      count_meeting b (next_sibling b component) place more
+    )
+
+// Whether a path is the other one or goes on from it, as p.x.y does from p.x.
+let leads_through :=
+  | (b : bytes) (path other : u32) : bool -> match same_path b path other with
+    | true  -> true
+    | false -> match node_kind b path = tree_select with
+      | true  -> leads_through b (first_child b path) other
+      | false -> false
+
+// A place takes three nodes, a product of them two, and the statement three more.
+let count_places :=
+  | (b : bytes) (component count : u32) : u32 -> match component with
+    | 0 -> count
+    | _ -> (
+      let place := input_place b component;
+      let more  := match node_kind b place with
+        | 9 -> count_places b (first_child b place) (count + 1)
+        | _ -> count + 1;
+      count_places b (next_sibling b component) more
+    )
+
+let has_nodes :=
+  | (b : bytes) (places : u32) : bool -> (
+    let stop := syntax_node_base + syntax_node_limit * 20;
+    load_word b 20 + places * 60 < stop + 1
+  )
+
+// The pattern that takes a value apart, and the last write so far. value is what the
+// source has for this place, or zero where only the run tells.
+let split_place :=
+  | (b : bytes) (target value stop last : u32) : (u32, u32) -> (
+    let place := input_place b target;
+    let start := match value with
+      | 0 -> node_start b target
+      | _ -> node_start b value;
+    match node_kind b place with
+      | 9 -> (
+        let given := match value with
+          | 0 -> 0
+          | _ -> input_place b value;
+        let places := first_child b place;
+        let values := match node_kind b given with
+          | _ when given = 0 -> 0
+          | 9                -> values_for b (first_child b given) places
+          | _                -> 0;
+        let tuple := new_node b tree_tuple 0  start stop;
+        let group := new_node b tree_group 40 start stop;
+        let (first, after) := split_places b places values stop last;
+        (hold b group (hold b tuple first), after)
+      )
+      | _ -> (
+        let name   := new_node b tree_name 1 start stop;
+        let taken  := new_node b tree_name 1 start stop;
+        let stored :=
+          new_node b tree_assignment role_update (node_start b target) stop;
+        let _ := store_word b (place + 16) taken;
+        let _ := put (b, stored + 3, places_together);
+        let _ := hold b stored place;
+        let _ := store_word b (last + 16) stored;
+        (name, stored)
+      )
+  )
+
+let split_places :=
+  | (b : bytes) (component value stop last : u32) : (u32, u32) -> (
+    let next  := next_sibling b component;
+    let given := match value with
+      | 0 -> 0
+      | _ -> next_sibling b value;
+    let (pattern, after) := split_place b component value stop last;
+    match next with
+      | 0 -> (pattern, after)
+      | _ -> (
+        let (others, end) := split_places b next given stop after;
+        let _ := store_word b (pattern + 16) others;
+        (pattern, end)
+      )
+  )
+
+// The first component of a product that has one value for each place, or zero.
+let values_for :=
+  | (b : bytes) (first places : u32) : u32 ->
+    match pairs_up b first places with
+      | true  -> first
+      | false -> 0
+
+let pairs_up :=
+  | (b : bytes) (value place : u32) : bool -> match value with
+    | 0                -> place = 0
+    | _ when place = 0 -> false
+    | _ -> match node_kind b value with
+      | 25 -> false
+      | 34 -> false
+      | _  -> pairs_up b (next_sibling b value) (next_sibling b place)
