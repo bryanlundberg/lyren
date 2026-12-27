@@ -64,9 +64,12 @@ This visits each term a constant number of times even for products of
 higher degree. Multiplication by zero returns zero immediately.
 
 Adding a normalized sum to itself takes the same linear coefficient-scaling
-path as multiplication by two. Other sums keep the general insertion path
-and its first-occurrence order. The shared evidence suite doubles a
-510-product sum and still rejects a neighboring coefficient of 14 for 13.
+path as multiplication by two. Adding zero on either side reuses the sum.
+For a positive numeral on either side, read the same reversed links as
+for scaling. If the old constant is positive, it comes first in the links.
+Add it to the numeral once, then prepend the remaining terms with a scalar
+of one. This takes one link per term and no stack frame per product.
+Other additions keep the general insertion path and its first-occurrence order.
 Comparing one shared normal-form record with itself needs no term walk.
 
 The kernel checks every product and coefficient of a sum. It can check

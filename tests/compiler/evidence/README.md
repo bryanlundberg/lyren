@@ -158,9 +158,14 @@ the shared code with a false statement for each part.
 [The same suite](shared.lyr) checks commutativity for two sums of 24 variables
 with 12 in common. Their product has 24² − 12·11/2 = 510 terms. Replacing c11
 with c12 on just one side preserves the size and gives E38 at `refl`.
-The suite multiplies the same product by 0, 1 and 13, rejecting 14 in
-place of 13. Multiplying `3*x*y + 5*y + 7` by 10^9 checks each coefficient
-against its shifted value and rejects one extra copy of `y*x`.
+The suite doubles the same product and multiplies it by 0, 1 and 13,
+rejecting 14 in place of 13. Multiplying `3*x*y + 5*y + 7` by 10^9 checks
+each coefficient against its shifted value and rejects one extra copy of `y*x`.
+
+For two disjoint sums of 28 variables the product P has 784 terms.
+The suite checks `0 + P = P + 0` and adds 10^18 − 1 and 10^18 + 1 to P
+on the right. The result must equal 2·10^18 + P. Increasing the expected
+constant by one must give E38 at `refl`. All three checks used to reach E39.
 
 ## Blocks
 

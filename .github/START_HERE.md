@@ -80,7 +80,9 @@ check a product of 510 terms in both orders and its scalar multiples.
 Scaling takes one pass over the coefficients after linking the terms.
 Adding a normalized sum to itself now takes the linear scalar path.
 Comparing the resulting shared normal form with itself is constant-time.
-Adding a constant to a long sum still rebuilds its prefix in `joined`.
+Adding a numeral on either side walks the terms in linear time and
+handles the carry across a 784-term product. Adding a variable on the
+left still inserts every term separately in `joined`.
 
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then
