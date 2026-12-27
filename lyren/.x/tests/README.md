@@ -171,8 +171,8 @@ its own. A source in the earlier full language of
 [02-language](../spec/02-language.md) says `dialect := draft` before it,
 as in TYP.IDENT.002. No adapter reads that dialect, so such a case claims
 no tree, no checker sees its source and its check stays pending. An
-expression checked in a context that has no syntax yet, such as a linear
-owner already in scope, names it as `environment := linear` before its
+expression checked in a context that has no syntax yet, such as a callback
+that promises one call, names it as `environment := callback` before its
 source, and the shard's comments define it, as for INF.USE. No adapter
 supplies an environment, so no checker sees that source either, but the
 replay still parses it. With `environment := syntax_scope` the parser reports

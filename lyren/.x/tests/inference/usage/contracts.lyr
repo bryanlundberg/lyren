@@ -2,218 +2,391 @@
 // zero, linear (exactly one consumption per reachable exit) or affine (at
 // most one), sequence adds the uses on a path, alternative exits take the
 // bounds of each, and a borrow, ordinary cleanup or erasure discharges no
-// linear duty. Each source is an expression checked in a fresh scope of the
-// environment that the case names, which no adapter supplies yet:
+// linear duty.
 //
-// - linear, affine and zero bind x under that contract. b is an unknown
-//   Boolean. x is an owner, which cannot be copied, permits shared
-//   inspection by inspect and transfer by finish or cancel_ticket, and
-//   admits automatic cleanup only when it is not linear. request returns a
-//   fallible result, and the enclosing scope permits failure. with defer
-//   registers a one-shot consuming cleanup before any failure.
+// Each program gives x its contract by its type. A linear ticket is linear. A ticket
+// does not copy and its scope may drop it, so it is affine. (x @ 0 : u32) is zero.
+// inspect borrows, while finish and cancel_ticket take the owner over.
+// MEM.OWN.094 to 113 and TYP.USAGE.020 to 040 show the same rules for locals and for
+// x @ 1. The generator has no linear type yet, so those runs are the evaluator's.
 //
-// The legacy IDs were rows of tests/elaboration/usage.jsonl, whose
-// observation each message or observation keeps. Each rule and place
-// follows the chapter.
+// The legacy IDs were rows of tests/elaboration/usage.jsonl.
 
+// Each path consumes x once.
 let branches := (
   id := "INF.USE.001",
   legacy := "branches",
-  environment := linear,
   source := raw """
-    match b with
-      | true  -> finish x
-      | false -> cancel_ticket x
+    let ticket := new u32
+
+    let finish :=
+      | (t : linear ticket) : u32 -> (
+        drop t;
+        1
+      )
+
+    let cancel_ticket :=
+      | (t : linear ticket) : u32 -> (
+        drop t;
+        2
+      )
+
+    let use :=
+      | (b : bool) (x : linear ticket) : u32 -> match b with
+        | true  -> finish x
+        | false -> cancel_ticket x
+
+    let main :=
+      | () -> use false (linear (ticket 3))
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "one consumption per path",
+  ),
+  execute := (
+    status := pass,
+    value := "2",
+    native := pending,
   ),
 )
 
+// One path leaves the duty.
 let missing := (
   id := "INF.USE.002",
   legacy := "missing",
-  environment := linear,
   source := raw """
-    match b with
-      | true  -> finish x
-      | false -> ()
+    let ticket := new u32
+
+    let finish :=
+      | (t : linear ticket) : u32 -> (
+        drop t;
+        1
+      )
+
+    let use :=
+      | (b : bool) (x : linear ticket) : u32 -> match b with
+        | true  -> finish x
+        | false -> 0
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := unused_linear,
-    at := (line := 3, text := "()"),
-    message := "missing linear consumption on false",
+    at := (line := 10, text := "match b"),
+    message := "The second arm does not consume x.",
   ),
 )
 
+// Only the second path has to clean up, which its scope does.
 let optional := (
   id := "INF.USE.003",
   legacy := "optional",
-  environment := affine,
   source := raw """
-    match b with
-      | true  -> finish x
-      | false -> ()
+    let ticket := new u32
+
+    let finish :=
+      | (t : ticket) : u32 -> (
+        drop t;
+        1
+      )
+
+    let use :=
+      | (b : bool) (x : ticket) : u32 -> match b with
+        | true  -> finish x
+        | false -> 0
+
+    let main :=
+      | () -> use false (ticket 3)
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "implicit cleanup only on false",
+  ),
+  execute := (
+    status := pass,
+    value := "0",
+    drops := ("use",),
+    destroys := ("ticket",),
+    native := pass,
   ),
 )
 
+// Two borrows and one consumption.
 let read_then_move := (
   id := "INF.USE.004",
   legacy := "read_then_move",
-  environment := linear,
   source := raw """
-    (
-      inspect x;
-      inspect x;
-      finish x
-    )
+    let ticket := new u32
+
+    let finish :=
+      | (t : linear ticket) : u32 -> (
+        drop t;
+        1
+      )
+
+    let inspect :=
+      | (t : ref (linear ticket)) : u32 -> 5
+
+    let use :=
+      | (x : linear ticket) : u32 -> (
+        let one := inspect x;
+        let two := inspect x;
+        one + two + finish x
+      )
+
+    let main :=
+      | () -> use (linear (ticket 3))
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "borrow twice then consume once",
+  ),
+  execute := (
+    status := pass,
+    value := "11",
+    native := pending,
   ),
 )
 
+// A borrow does not discharge the duty.
 let read_only := (
   id := "INF.USE.005",
   legacy := "read_only",
-  environment := linear,
   source := raw """
-    inspect x
+    let ticket := new u32
+
+    let finish :=
+      | (t : linear ticket) : u32 -> (
+        drop t;
+        1
+      )
+
+    let inspect :=
+      | (t : ref (linear ticket)) : u32 -> 5
+
+    let use :=
+      | (x : linear ticket) : u32 -> inspect x
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := unused_linear,
-    at := (line := 1, text := "x"),
-    message := "borrow cannot discharge linear duty",
+    at := (line := 13, text := "inspect x"),
+    message := "A loan of x does not consume it.",
   ),
 )
 
+// The scope keeps the owner behind the borrow and drops it.
 let read_retained := (
   id := "INF.USE.006",
   legacy := "read_retained",
-  environment := affine,
   source := raw """
-    inspect x
+    let ticket := new u32
+
+    let inspect :=
+      | (t : ref ticket) : u32 -> 5
+
+    let use :=
+      | (x : ticket) : u32 -> inspect x
+
+    let main :=
+      | () -> use (ticket 3)
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "retained borrow with automatic cleanup",
+  ),
+  execute := (
+    status := pass,
+    value := "5",
+    drops := ("use",),
+    destroys := ("ticket",),
+    native := pass,
   ),
 )
 
+// The checker says unsupported expression. Another function may ignore an input that
+// has no usage, and then x would do. Only the body of inspect tells that this one
+// reads it.
 let read_erased := (
   id := "INF.USE.007",
   legacy := "read_erased",
-  environment := zero,
   source := raw """
-    inspect x
+    let inspect :=
+      | (t : ref u32) : u32 -> t + 1
+
+    let use :=
+      | (x @ 0 : u32) : u32 ->
+        inspect x
     """,
   check := (
     status := pending,
     verdict := reject,
     rule := erased_use,
-    at := (line := 1, text := "x"),
-    message := "erased input has runtime demand",
+    at := (line := 6, text := "x"),
+    message := "An erased input has no value that inspect could read.",
   ),
 )
 
 let linear_repeat := (
   id := "INF.USE.008",
   legacy := "linear_repeat",
-  environment := linear,
   source := raw """
-    (
-      finish x;
-      finish x
-    )
+    let ticket := new u32
+
+    let finish :=
+      | (t : linear ticket) : u32 -> (
+        drop t;
+        1
+      )
+
+    let use :=
+      | (x : linear ticket) : u32 -> (
+        let _ := finish x;
+        finish x
+      )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := use_after_move,
-    at := (line := 3, text := "finish x"),
-    message := "repeated consumption",
+    at := (line := 12, text := "x"),
+    message := "The first call has consumed x.",
   ),
 )
 
 let affine_repeat := (
   id := "INF.USE.009",
   legacy := "affine_repeat",
-  environment := affine,
   source := raw """
-    (
-      finish x;
-      finish x
-    )
+    let ticket := new u32
+
+    let finish :=
+      | (t : ticket) : u32 -> (
+        drop t;
+        1
+      )
+
+    let use :=
+      | (x : ticket) : u32 -> (
+        let _ := finish x;
+        finish x
+      )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := use_after_move,
-    at := (line := 3, text := "finish x"),
-    message := "repeated consumption",
+    at := (line := 12, text := "x"),
+    message := "The first call has consumed x.",
   ),
 )
 
+// The result takes the duty over, and the caller discharges it.
 let forward := (
   id := "INF.USE.010",
   legacy := "forward",
-  environment := linear,
   source := raw """
-    x
+    let ticket := new u32
+
+    let finish :=
+      | (t : linear ticket) : u32 -> (
+        drop t;
+        1
+      )
+
+    let use :=
+      | (x : linear ticket) : linear ticket -> x
+
+    let main :=
+      | () -> finish (use (linear (ticket 3)))
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "transfer duty to result",
+  ),
+  execute := (
+    status := pass,
+    value := "1",
+    native := pending,
   ),
 )
 
 let failed := (
   id := "INF.USE.011",
   legacy := "failed",
-  environment := linear,
   source := raw """
-    (
-      request ()?;
-      finish x
-    )
+    let ticket := new u32
+
+    let finish :=
+      | (t : linear ticket) : u32 -> (
+        drop t;
+        1
+      )
+
+    let request : () -> u32 / fail u32 :=
+      | () -> fail 9
+
+    let use :=
+      | (x : linear ticket) : u32 / fail u32 -> (
+        let _ := request ()?;
+        finish x
+      )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := linear_exit,
-    at := (line := 2, text := "request ()?"),
-    message := "failure exits before discharge",
+    at := (line := 14, text := "request ()?"),
+    message := "A failure leaves before x is consumed.",
   ),
 )
 
+// The cleanup is registered before the failure and consumes x once on each way out. No
+// stage knows defer yet, see RUN.PROG.146.
 let cleanup := (
   id := "INF.USE.012",
   legacy := "cleanup",
-  environment := linear,
   source := raw """
-    (
-      let _ := with defer (finish x);
-      request ()?
-    )
+    let ticket := new u32
+
+    let finish :=
+      | (t : linear ticket) : u32 -> (
+        drop t;
+        1
+      )
+
+    let request : () -> u32 / fail u32 :=
+      | () -> fail 9
+
+    let use :=
+      | (x : linear ticket) : u32 / fail u32 -> (
+        let _ := with defer (let _ := finish x; ());
+        request ()?
+      )
+
+    let main :=
+      | () -> match with attempt (use (linear (ticket 3))) with
+        | ok n  -> n
+        | err n -> n
     """,
   check := (
     status := pending,
     verdict := accept,
-    observation := "cleanup consumes once on success and failure",
+  ),
+  execute := (
+    status := pending,
+    value := "9",
+    native := pending,
   ),
 )

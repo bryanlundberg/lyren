@@ -2,71 +2,191 @@
 // duplication requires a copy and discard a drop, direct forwarding shares
 // one usage parameter, a callback is called as often as its traversal
 // justifies, and in strict f (g x) g runs once whatever f does with its
-// result. A clause source binds its own inputs and needs no environment.
-// The others are expressions checked in the environment that the case
-// names, which no adapter supplies yet:
+// result. A signature gives the clauses of the first cases their types, and the
+// clauses say nothing of usage.
+//
+// Four sources are still expressions in an environment that no adapter supplies:
 //
 // - callback: consume_once is a one-shot callback with a linear capture.
 //   visit is a total strict traversal of its entire input with no
 //   cancellation or early termination. lazy_map stores the callback
-//   without invoking it.
-// - strict: g records a single event and returns an ordinary copyable
-//   number. ignore discards it and duplicate returns it twice. The run
-//   compares the event trace, not just the type.
+//   without invoking it. No chapter says how the type of visit promises one
+//   call for each element, so nobody can write these programs yet.
 //
 // The legacy IDs were rows of tests/elaboration/usage.jsonl, whose
-// observation each message or observation keeps. Each rule and place
-// follows the chapter.
+// observation each pending case keeps.
 
+// One forwarding use asks for nothing, so x may be an owner.
 let identity := (
   id := "INF.USE.013",
   legacy := "id",
   source := raw """
-    | x -> x
+    let ticket := new u32
+
+    let id : a -> a :=
+      | x -> x
+
+    let main :=
+      | () -> (
+        let (ticket n) := id (ticket 3);
+        n + id 4
+      )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "one forwarding use",
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pass,
   ),
 )
 
+// Two uses require a type that copies.
 let dup := (
   id := "INF.USE.014",
   legacy := "dup",
   source := raw """
-    | x -> (x, x)
+    let dup : u32 -> (u32, u32) :=
+      | x -> (x, x)
+
+    let main :=
+      | () -> dup 3
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "requires copy",
+  ),
+  execute := (
+    status := pass,
+    value := "(3, 3)",
+    native := pass,
   ),
 )
 
+let dup_owner := (
+  id := "INF.USE.023",
+  source := raw """
+    let ticket := new u32
+
+    let dup : ticket -> (ticket, ticket) :=
+      | x -> (x, x)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 4, text := "x)"),
+    message := "A ticket does not copy.",
+  ),
+)
+
+// No use requires a value that its scope may drop.
 let discard := (
   id := "INF.USE.015",
   legacy := "discard",
   source := raw """
-    | x -> ()
+    let ticket := new u32
+
+    let discard : a -> () :=
+      | x -> ()
+
+    let main :=
+      | () -> discard (ticket 3)
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "requires drop",
+  ),
+  execute := (
+    status := pass,
+    value := "()",
+    drops := ("discard",),
+    destroys := ("ticket",),
+    native := pass,
   ),
 )
 
+let discard_linear := (
+  id := "INF.USE.024",
+  source := raw """
+    let ticket := new u32
+
+    let discard : linear ticket -> () :=
+      | x -> ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unused_linear,
+    at := (line := 4, text := "()"),
+    message := "No automatic drop consumes a linear value.",
+  ),
+)
+
+// The demand of f on its input is the demand on x, so apply takes a linear ticket if f
+// does. The checker says unsupported generic, since no letter stands for a linear type
+// yet.
 let apply := (
   id := "INF.USE.016",
   legacy := "apply",
   source := raw """
-    | f x -> f x
+    let ticket := new u32
+
+    let finish :=
+      | (t : linear ticket) : u32 -> (
+        drop t;
+        1
+      )
+
+    let apply : (a -> b) -> a -> b :=
+      | f x -> f x
+
+    let main :=
+      | () -> apply finish (linear (ticket 3))
     """,
   check := (
     status := pending,
     verdict := accept,
-    observation := "shared input usage parameter and one call",
+  ),
+  execute := (
+    status := pending,
+    value := "1",
+    native := pending,
+  ),
+)
+
+// A callback that drops its input and one that copies it.
+let apply_ordinary := (
+  id := "INF.USE.025",
+  source := raw """
+    let ticket := new u32
+
+    let apply : (a -> b) -> a -> b :=
+      | f x -> f x
+
+    let main :=
+      | () -> (
+        let _    := apply (| (_ : ticket) -> ()) (ticket 3);
+        let both := apply (| (n : u32) -> n + n) 4;
+        both
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "8",
+    native := pass,
   ),
 )
 
@@ -130,32 +250,60 @@ let lazy := (
   ),
 )
 
+// The argument runs once, although nobody looks at its value.
 let ignore_strict := (
   id := "INF.USE.021",
   legacy := "ignore_strict",
-  environment := strict,
   source := raw """
-    ignore (g 7)
+    let g :=
+      | (n : u32) -> (
+        log "g";
+        n
+      )
+
+    let ignore :=
+      | (n : u32) -> ()
+
+    let main :=
+      | () -> ignore (g 7)
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "evaluate strict effect once",
   ),
-  execute := (status := pending, trace := ("g",)),
+  execute := (
+    status := pass,
+    trace := ("g",),
+    native := pass,
+  ),
 )
 
+// And once for two copies of its value.
 let duplicate_strict := (
   id := "INF.USE.022",
   legacy := "duplicate_strict",
-  environment := strict,
   source := raw """
-    duplicate (g 7)
+    let g :=
+      | (n : u32) -> (
+        log "g";
+        n
+      )
+
+    let duplicate :=
+      | (n : u32) -> (n, n)
+
+    let main :=
+      | () -> duplicate (g 7)
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "evaluate strict effect once",
   ),
-  execute := (status := pending, trace := ("g",)),
+  execute := (
+    status := pass,
+    trace := ("g",),
+    native := pass,
+  ),
 )
