@@ -39,7 +39,8 @@
 //
 // Then come what the functions around wait with, see keep_writing, the uses and two words
 // for each declaration: where its draft starts in the room behind them, plus one, and how
-// long the text is. A draft has the number of its uses, the uses and the text.
+// long the text is. A draft has the number of its uses, where its question
+// for the room of the calls starts and ends in the text, the uses and the text.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
@@ -176,7 +177,7 @@ let keep_draft :=
     let used   := draft_word g 4;
     let count  := draft_word g 8 - uses;
     let length := output_size g - start;
-    let text   := used + 4 + count * 4;
+    let text   := used + 12 + count * 4;
     let end    := text + (length + 3) / 4 * 4;
     match generate_output_limit < end with
       | true  -> 0
@@ -184,13 +185,26 @@ let keep_draft :=
         let at   := generate_draft_text + used;
         let from := generate_output_base + start;
         let _    := store_word g at count;
-        let _    := copy_text g g from (from + length) (generate_draft_text + text);
-        let _    := store_word g (draft_record index) (used + 1);
-        let _    := store_word g (draft_record index + 4) length;
-        let _    := set_draft g 4 end;
-        copy_between g g (generate_draft_uses + uses * 4) (at + 4) (count * 4)
+        let (asks, asked) := question_of g start;
+        let _ := store_word g (at + 4) asks;
+        let _ := store_word g (at + 8) asked;
+        let _ := copy_text g g from (from + length) (generate_draft_text + text);
+        let _ := store_word g (draft_record index) (used + 1);
+        let _ := store_word g (draft_record index + 4) length;
+        let _ := set_draft g 4 end;
+        copy_between g g (generate_draft_uses + uses * 4) (at + 12) (count * 4)
       )
   )
+
+// Where the question for the room of the calls stands in a text. A function without a
+// waiting call has none. In one that goes on in parts the registers name the question of
+// the last part, so its draft says that it ends before it starts.
+let question_of :=
+  | (g : bytes) (start : u32) : (u32, u32) -> match true with
+    | _ when 0 < part_word g 8 -> (1, 0)
+    | _ when load_word g generate_call_rooms = 2 ->
+      (part_word g 16 - start, part_word g 20 - start)
+    | _                                          -> (0, 0)
 
 // Write a function into the program.
 let write_function :=
@@ -198,9 +212,15 @@ let write_function :=
     | false -> lower_function g b index
     | true  -> (
       let at   := draft_place g index;
-      let text := at + 4 + load_word g at * 4;
-      let _    := use_again g (at + 4) text;
-      emit_all g g text (text + load_word g (draft_record index + 4))
+      let text := at + 12 + load_word g at * 4;
+      let end  := text + load_word g (draft_record index + 4);
+      let _    := use_again g (at + 12) text;
+      match call_height g index with
+        | 0 -> emit_all g g text end
+        | _ -> (
+          let _ := emit_all g g text (text + load_word g (at + 4));
+          emit_all g g (text + load_word g (at + 8)) end
+        )
     )
 
 let draft_place :=
@@ -220,7 +240,9 @@ let draft_holds :=
   | (g : bytes) (index : u32) : bool -> match true with
     | _ when load_word g (draft_record index) = 0   -> false
     | _ when 0 < pause_flags g index % gives_status -> false
-    | _                                             -> calls_hold g index 0
+    | _ when call_height g index = 0                -> calls_hold g index 0
+    | _ when load_word g (draft_place g index + 4) = 1 -> false
+    | _                                                -> calls_hold g index 0
 
 let calls_hold :=
   | (g : bytes) (index callee : u32) : bool -> match callee < declared_count g with

@@ -81,7 +81,7 @@ output and a verdict. These files follow.
 | | [functions.lyr](functions.lyr) loads the table, types and emits functions and provides `generate_unit`. |
 | | [entry.lyr](entry.lyr) finds `main`, writes the entry of the program and decides which value it prints. |
 | | [passes.lyr](passes.lyr) lowers a function again when something that it read of another one has changed. [drafts.lyr](drafts.lyr) keeps the text that it writes meanwhile and decides whether the program can take it. |
-| | [recursion.lyr](recursion.lyr) finds the functions that call each other. |
+| | [recursion.lyr](recursion.lyr) finds the functions that call each other, and how deep the calls of a function nest. |
 | | [instances.lyr](instances.lyr) finds or makes the instance of a generic function that a call needs. |
 | | [closures.lyr](closures.lyr) makes function values, holds what they need and applies them. [lending.lyr](lending.lyr) finds the places that they hand to a `mut` input, and [copied_parts.lyr](copied_parts.lyr) the elements of which they hold a copy. |
 | | [arrows.lyr](arrows.lyr) matches a function value with the arrow that is written for its place, or leaves it open for a [polymorphic input](polymorphic.md). [callbacks.lyr](callbacks.lyr) supplies `log` as a value, chooses an overload clause by its input type, allows closed callback swaps across recursion and tracks arrow-standing letters. [kinds_match.lyr](kinds_match.lyr) and [higher.lyr](higher.lyr) match, refine, infer and probe higher-kinded type constructors (`{f : type -> type}`). |

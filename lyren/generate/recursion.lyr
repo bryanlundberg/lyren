@@ -123,7 +123,8 @@ let emit_callee :=
 let mark_callee :=
   | (g : bytes) (index : u32) : u32 -> match load_word g 92 with
     | 0 -> 0
-    | _ when load_word g 92 = index + 1 -> 0
+    | _ when load_word g 92 = index + 1 ->
+      put (g, generate_height_base + index, height_unknown)
     | _ -> (
       let mark := call_mark (load_word g 92 - 1) index;
       let way  := call_place g;
@@ -302,6 +303,73 @@ let reach_callees :=
         );
       reach_callees g caller (index + 1)
     )
+
+let forget_heights :=
+  | (g : bytes) : u32 ->
+    clear_registers g generate_height_base
+      (generate_height_base + generate_declaration_limit)
+
+// How many calls of generated functions can wait for one another in a function and those
+// that it calls, itself included, or 0 where that is not known or more than most_unasked.
+// A cycle has no such number. The program is about to be written, so all calls have their
+// marks. A function that a place, a handler or a task holds is called from elsewhere too,
+// so a unit with one of these knows nothing.
+let settle_heights :=
+  | (g b : bytes) : u32 -> match true with
+    | _ when 0 < load_word g generate_stored_base -> 0
+    | _ when 0 < load_word g generate_shape_base  -> 0
+    | _ when 0 < pause_register g 32              -> 0
+    | _ when has_operation g b 0 -> 0
+    | _                          -> give_heights g 1
+
+let has_operation :=
+  | (g b : bytes) (index : u32) : bool -> match index < declared_count g with
+    | false -> false
+    | true  -> match operation_word g b index with
+      | 240 -> true
+      | 241 -> true
+      | _   -> has_operation g b (index + 1)
+
+let give_heights :=
+  | (g : bytes) (height : u32) : u32 -> match most_unasked < height with
+    | true  -> 0
+    | false -> (
+      let _ := give_height g height 0;
+      give_heights g (height + 1)
+    )
+
+let give_height :=
+  | (g : bytes) (height index : u32) : u32 -> match index < declared_count g with
+    | false -> 0
+    | true  -> (
+      let _ := match true with
+        | _ when 0 < get (g, generate_height_base + index) -> 0
+        | _ when opposite (main_reaches g index)           -> 0
+        | _ when opposite (nests_below g index height 0)   -> 0
+        | _ -> put (g, generate_height_base + index, height);
+      give_height g height (index + 1)
+    )
+
+let call_height :=
+  | (g : bytes) (index : u32) : u32 -> (
+    let height := get (g, generate_height_base + index);
+    match height = height_unknown with
+      | true  -> 0
+      | false -> height
+  )
+
+// Whether every callee has a height below this one.
+let nests_below :=
+  | (g : bytes) (caller height index : u32) : bool ->
+    match index < declared_count g with
+    | false -> true
+    | true  -> match get (g, call_mark caller index) % called_read with
+      | 0 -> nests_below g caller height (index + 1)
+      | _ when index = caller -> nests_below g caller height (index + 1)
+      | _ -> match call_height g index with
+        | 0 -> false
+        | _ when call_height g index < height -> nests_below g caller height (index + 1)
+        | _                                   -> false
 
 let main_reaches :=
   | (g : bytes) (index : u32) : bool -> match declared_kind g index = kind_function with

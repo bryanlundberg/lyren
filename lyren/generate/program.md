@@ -103,8 +103,12 @@ One limit of B0 stays whatever the memory. The
 [frames of all calls](../.x/spec/s0/nested-calls.md) share 64,512 bytes, so about
 1,900 calls of a small function may wait for one another. A generated function
 with a step that waits for a call first asks how many more calls can nest, and with
-less than 20 the program ends with `Not completed: the call stack is full`. The
-runtime nests 15 to write out a log entry. A tail call takes no frame, see
+less than 28 the program ends with `Not completed: the call stack is full`. The
+runtime nests 15 to write out a log entry. A function does not ask if at most four
+generated functions can wait for one another in it and below, itself included, since its
+caller has left room for these. [recursion.lyr](recursion.lyr) counts that, and it
+knows nothing of a function that calls itself or of a program with places for functions,
+handlers or tasks. A tail call takes no frame, see
 [lowering](lowering.md), so a function whose only calls are such ones, as most
 loops are, takes a single frame and counts nothing.
 

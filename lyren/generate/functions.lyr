@@ -320,7 +320,7 @@ let emit_function :=
     let _      := store_word g 36 inputs;
     let _      := store_word g generate_flat_words inputs;
     let _      := begin_pauses g inputs;
-    let _      := ask_room g (node_start b body);
+    let _      := ask_room g (call_height g index) (node_start b body);
     let _      := store_word g 100 (last_step b body);
     let _      := keep_inputs g b floor body;
     let around := load_word g generate_inputs;
@@ -349,20 +349,38 @@ let emit_function :=
       | _                    -> ty
   )
 
+// How deep the calls of each function nest, a byte for each, see settle_heights.
+let generate_height_base := 23040
+
+let most_unasked         := 4
+
+let height_unknown       := 255
+
 // The program of a user says why it ends before its calls use up the frames of
-// B0. That of a test stops there without a word.
+// B0. That of a test stops there without a word. The question leaves room for the 15
+// frames of the runtime and for the functions below that do not ask, whose rest may
+// stand in a part of its own.
 let emit_room :=
-  | (g : bytes) (at : u32) : u32 -> match load_word g generate_call_rooms with
+  | (g : bytes) (height at : u32) : u32 -> match load_word g generate_call_rooms with
     | 0 -> 0
     | _ when generation_quiet g -> 0
     | _ when goes_on g          -> 0
     | _ -> (
       let _ := store_word g generate_call_rooms 1;
       let _ := reserve_wildcard g at;
-      let _ := emit_on_line g 0 "let _ := match slack () < 20 with";
-      let _ := emit_on_line g 2 "| true  -> calls_full m";
-      emit_on_line g 2 "| false -> 0;"
+      match height with
+        | 0 -> emit_question g
+        | _ -> 0
     )
+
+let emit_question :=
+  | (g : bytes) : u32 -> (
+    let _ := emit_on_line g 0 "let _ := match slack () < ";
+    let _ := emit_decimal g (20 + 2 * most_unasked);
+    let _ := emit_text g " with";
+    let _ := emit_on_line g 2 "| true  -> calls_full m";
+    emit_on_line g 2 "| false -> 0;"
+  )
 
 // Without a call that waits a function takes one frame at most, for which its
 // caller has room. So the question goes, which stands from start to end.
@@ -534,6 +552,7 @@ let generate_unit :=
 // Lower the unit from the loaded tables, see taken.lyr for a second run.
 let lower_loaded :=
   | (g b : bytes) (last : ending) : u32 -> (
+    let _ := forget_heights g;
     let _ := match uses_counts b syntax_node_base with
       | true  ->
         set_pause_register g home_register (2 + pause_register g home_register % 2)
@@ -554,6 +573,9 @@ let lower_loaded :=
       | false -> reach_functions g (find_main g b 0);
     let _ := settle_pauses g;
     let _ := settle_leaving g 0;
+    let _ := match generation_failed g with
+      | true  -> 0
+      | false -> settle_heights g b;
     let _ := emit_title g last;
     let _ := emit_map   g last;
     let _ := lower_functions g b 0;

@@ -86,7 +86,7 @@ Each of these changes makes the suite fail:
   1608028106 and 1 in its third line.
 - A buffer that starts over when it is full: output prints its last 9 bytes.
 - An entry that waits for the end: texts prints no `before`.
-- Functions that leave room for 10 calls instead of 20: nested completes.
+- Functions that leave room for 18 calls instead of 28: nested completes.
 - Functions that all ask for room: leaf stops before its first entry.
 - A call that ends a sequence but gives no tail call: lines ends with status 3
   before its last line.
