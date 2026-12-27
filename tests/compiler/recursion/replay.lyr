@@ -371,27 +371,31 @@ let locals_program :=
     let fd   := checked (open_file path 577 384) path;
     let head := "let f :=\n  | (n : u32) : u32 -> (\n";
     let _    := write_part fd head 0 (size head);
-    let _    := write_locals fd count;
+    let _    := write_locals fd count "    let x := n;\n";
     let _    := write_part fd "    n\n  )\n" 0 10;
     let _    := checked (host_close fd) path;
     path
   )
 
 let write_locals :=
-  | (fd count : u32) : u32 -> match count with
+  | (fd count : u32) (lines : bytes) : u32 -> match count with
     | 0 -> 0
     | _ -> (
-      let _ := write_part fd "    let x := n;\n" 0 16;
-      write_locals fd (count - 1)
+      let _ := write_part fd lines 0 (size lines);
+      write_locals fd (count - 1) lines
     )
 
-let program_verdict :=
-  | (dir buffer said program : bytes) : bytes -> (
+let program_image :=
+  | (dir buffer program : bytes) : bytes -> (
     let image := append_bytes dir "recursion-image";
     let parse := append_bytes dir "recursion-parse";
     let _     := run dir parse (request_input dir buffer "I" program) image 0;
-    stage dir buffer said "recursion-groups" "G" image
+    image
   )
+
+let program_verdict :=
+  | (dir buffer said program : bytes) : bytes ->
+    stage dir buffer said "recursion-groups" "G" (program_image dir buffer program)
 
 // The group filter's verdict on that program must start with the expected
 // words.
@@ -400,6 +404,50 @@ let locals_verdict :=
     let line  := program_verdict dir buffer said (locals_program dir count);
     let start := slice_text line 0 (size expected);
     case_require "many locals" line (same_bytes start expected) "another verdict"
+  )
+
+// All three spellings start at slot 790. The last binding shadows the
+// input with a bool. The arm after the block must see the u32 again.
+let write_collisions :=
+  | (fd i : u32) (lines tail : bytes) : u32 -> match i with
+    | 4 -> 0
+    | _ -> (
+      let name := append_bytes "let run" (digits i);
+      let head := append_bytes name " :=\n  | (v00096 : u32) : u32 -> (\n";
+      let _    := write_part fd head 0 (size head);
+      let _    := write_locals fd 255 lines;
+      let _    := write_part fd tail 0 (size tail);
+      write_collisions fd (i + 1) lines tail
+    )
+
+let collision_verdict :=
+  | (dir buffer said : bytes) : u32 -> (
+    let path  := append_bytes dir "recursion-collisions.lyr";
+    let fd    := checked (open_file path 577 384) path;
+    let lines := "    let v09973 := v00096;\n    let v37200 := v00096;\n";
+    let inner := "    let seen := (\n      let v00096 := true;\n      v00096\n    );\n";
+    let test  := "    match seen with\n      | true -> v00096\n";
+    let other := "      | false -> v09973 + v37200\n  )\n\n";
+    let tail  := append_bytes inner (append_bytes test other);
+    let _     := write_collisions fd 0 lines tail;
+    let _     := checked (host_close fd) path;
+    let image := program_image dir buffer path;
+    let line  := checked_line dir buffer said "collisions" image (grouped "");
+    case_require "collisions" line (same_bytes line "accepted") "expected acceptance"
+  )
+
+// Checking g on its first use leaves f's input below the scope floor.
+// Its name starts at slot zero, as does the different name of g's input.
+let hidden_local :=
+  | (dir buffer said : bytes) : u32 -> (
+    let path  := append_bytes dir "recursion-hidden.lyr";
+    let f     := "let f :=\n  | (p1210 : u32) : u32 -> g p1210\n\n";
+    let g     := "let g :=\n  | (p3250 : u32) : u32 -> p1210\n";
+    let _     := save path (append_bytes f g);
+    let image := program_image dir buffer path;
+    let line  := checked_line dir buffer said "hidden local" image (grouped "");
+    let right := same_bytes line "rejected scope@81";
+    case_require "hidden local" line right "expected the reference in g to fail"
   )
 
 // Each function calls the next. The last closes the ring.
@@ -492,6 +540,8 @@ let main :=
     let _      := complete_tally t 1;
     let _      := locals_verdict dir buffer said 511 "accepted";
     let _      := locals_verdict dir buffer said 512 "limit bindings@";
+    let _      := collision_verdict dir buffer said;
+    let _      := hidden_local dir buffer said;
     let _      := rings_verdict dir buffer said;
     let _      := fourth_input dir buffer said;
     let recursion_tally (seen, neighbors, legacies, counts) := t;

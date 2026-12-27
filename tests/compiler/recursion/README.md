@@ -5,8 +5,8 @@ of [recursive groups and productivity](../../../lyren/.x/spec/08-recursion.md)
 as a user would. [replay.lyr](replay.lyr) builds the parse filter, the
 [group filter](../../../lyren/elaborate/recursion.md), the next-dialect
 checker's two filters and the [reference evaluator](../../../lyren/interpret/)'s
-two filters. Each unit goes through `trim_main.lyr`, which drops comments
-and needless blanks.
+two filters. The [wide compiler](../../../lyren/bootstrap/c0/core/)
+reads each joined unit directly.
 [reader.lyr](reader.lyr) then reads each shard of the family as data, in
 the order of the family README.
 
@@ -45,6 +45,17 @@ them.
 After the cases the suite writes a function of 511 locals, each of which
 reads the input behind all the others. The group filter must accept it, and
 with one local more it must end with `limit bindings`.
+
+Four more functions each bind 255 pairs of locals, `v09973` and `v37200`,
+whose values read the input `v00096`. All three names start at
+[slot 790](../../../lyren/elaborate/limits.md#local-names). A nested block
+shadows the input with a boolean at binding 512. The match reads the
+boolean and its arms need the three integers back. Both the group filter
+and the checker must accept the unit.
+
+When `f` first calls `g`, the checker still has the input `p1210` of `f`
+on the stack. The input of `g`, `p3250`, starts at the same slot, zero.
+The reference to `p1210` in `g` must give `rejected scope@81`.
 
 Two functions calling one another with the same input give a loop in each
 direction. The first loop starts at the second call. The group filter
@@ -196,6 +207,11 @@ Each of these changes made the replay fail.
 - Walking through all the locals for each name, as the filters did: from
   400 locals on the group filter runs out of native fuel without a
   verdict, `recursion-groups exit 1`.
+- Keeping a chain of all bindings in each of 256 buckets exhausted
+  native fuel on the four functions on Apple silicon. Clearing a slot
+  on every pop gave `rejected scope@13402` on that unit. Ignoring the
+  scope floor or treating the first occupied slot as a match accepted
+  the hidden input in `g`.
 - Searching all prior graphs linearly ran out of native fuel before the
   last ring on Apple silicon. Charging a full scan even for a match gave
   `limit calls@4`. Charging no comparisons let all 33 rings pass.
@@ -226,7 +242,7 @@ printf C | cat - checked image | "$t/lsp_settle"
 printf R | cat - image | "$t/next_run" | "$t/next_observe"
 ```
 
-The trimmed [group filter](../../../lyren/elaborate/recursion.md) must stay
+The joined [group filter](../../../lyren/elaborate/recursion.md) must stay
 within the 1,572,863 input bytes and 327,678 tokens of the wide compiler. After
 a change to any of its files, the shared ones included, that exceeds them, the
 suite stops at `recursion tools exit 1`.

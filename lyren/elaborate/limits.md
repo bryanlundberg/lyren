@@ -92,7 +92,25 @@ time to read, parse and check in one process. Parsing alone took 0.30 s.
 Before declaration names were hashed, the same unit ran out of native fuel
 after 1.2 s.
 
-The names of locals are hashed into 256 chains, the newest first. In a
-function of 300 locals that each read its input, the walk through all of
-them for each name took 558 million B0 instructions of the checker and
-2,899 million of the group filter. The chains take 77 and 126 million.
+## Local names
+
+The [stack of locals](scope.lyr) indexes the newest binding of each
+spelling in 1,024 slots. The high ten bits of the mixed source sum choose
+the first slot. The next nine choose an odd stride, relatively prime to
+1,024. At most 512 slots are occupied, so a lookup reaches a match or an
+empty slot in at most 513 probes. A match compares the spelling and a
+lookup sees the binding only if it lies within the current scope.
+
+Each push saves the slot and its old binding. A pop restores both in
+constant time. Restoring an empty slot leaves no hole in a search path
+since every binding added after that slot filled has already left.
+Two slots and one saved pair take five bytes per binding, 2,560 in all.
+
+The old 256 chains replaced a walk through every binding. For 300 locals
+each reading the input they cut the checker from 558 to 77 million B0
+instructions and the group filter from 2,899 to 126 million. But when all
+the names landed in one chain, each read could still pass every shadowed
+binding. Four functions with alternating names in
+[suite 43](../../tests/compiler/recursion/) exhausted the group filter's
+native fuel on Apple silicon. Each function now needs only three slots
+for those names and the input.

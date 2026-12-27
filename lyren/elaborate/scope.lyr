@@ -294,23 +294,55 @@ let collect_declarations :=
         collect_declarations b e (next_sibling b node)
       )
 
-// The innermost local that a name names: the binding index plus one, or zero.
+// The low 20 bits of row j hold slots 2j and 2j + 1. Each holds the newest
+// binding of one spelling, counted from one, or zero for an empty slot.
+let local_row :=
+  | (j : u32) : u32 -> elaborate_local_base + j * 5
+
+let slot_scale :=
+  | (slot : u32) : u32 -> match slot % 2 with
+    | 0 -> 1
+    | _ -> 1024
+
+let set_slot :=
+  | (e : bytes) (slot i : u32) : u32 -> (
+    let row   := local_row (slot / 2);
+    let word  := load_word e row;
+    let scale := slot_scale slot;
+    let old   := word / scale % 1024;
+    store_word e row (word - old * scale + i * scale)
+  )
+
+// The upper ten bits choose the first slot. The next nine choose an odd
+// stride, so a probe visits all 1,024 slots before repeating. At most 512
+// are occupied. Only equal spellings share a slot, even across scopes.
+let local_slot :=
+  | (b e : bytes) (name : u32) : u32 -> (
+    let sum := source_sum b (node_start b name) (node_end b name) 0;
+    let key := sum * 2654435769;
+    probe_slot b e name (key / 4194304) (key / 8192 % 512 * 2 + 1)
+  )
+
+// Return the slot in the low ten bits and its current binding above them.
+let probe_slot :=
+  | (b e : bytes) (name slot step : u32) : u32 -> (
+    let word := load_word e (local_row (slot / 2));
+    let i    := word / slot_scale slot % 1024;
+    match i with
+      | 0 -> slot
+      | _ when same_name b name (binding_name e (i - 1)) -> slot + i * 1024
+      | _ -> probe_slot b e name ((slot + step) % 1024) step
+  )
+
+// The innermost visible binding index plus one, or zero.
 let find_local :=
   | (b e : bytes) (name : u32) : u32 -> match node_kind b name = tree_name with
     | false -> 0
     | true  -> (
-      let head := elaborate_local_heads + name_bucket b name % 256 * 2;
-      find_binding b e name (scope_floor e) (load_half e head)
-    )
-
-// Search the chain of a bucket from binding i on down to the scope floor.
-let find_binding :=
-  | (b e : bytes) (name floor i : u32) : u32 -> match i with
-    | _ when i < floor + 1 -> 0
-    | _ when same_name b name (binding_name e (i - 1)) -> i
-    | _ -> (
-      let older := load_half e (elaborate_local_links + i * 4 - 4);
-      find_binding b e name floor older
+      let i := local_slot b e name / 1024;
+      match scope_floor e < i with
+        | true  -> i
+        | false -> 0
     )
 
 // Whether a head is the prelude's own word, not a local or a declaration
@@ -392,30 +424,30 @@ let push_binding :=
         let _   := store_word e (row + 12) 0;
         let _   := put (e, elaborate_lent + index, 0);
         let _   := put (e, elaborate_open + index + 1, 0);
-        let _   := link_binding e index (name_bucket b name % 256);
+        let _   := link_binding e index (local_slot b e name);
         let _   := store_word e 16 (index + 1);
         index
       )
   )
 
+// Save the slot and its previous binding in the high 20 bits of this
+// binding's row. A word starting at byte one overlaps 12 bits of the slots.
 let link_binding :=
-  | (e : bytes) (index bucket : u32) : u32 -> (
-    let head := elaborate_local_heads + bucket * 2;
-    let link := elaborate_local_links + index * 4;
-    let _    := store_half e link (load_half e head);
-    let _    := store_half e (link + 2) bucket;
-    store_half e head (index + 1)
+  | (e : bytes) (index saved : u32) : u32 -> (
+    let at := local_row index + 1;
+    let _  := store_word e at (load_word e at % 4096 + saved * 4096);
+    set_slot e (saved % 1024) (index + 1)
   )
 
-// Drop the newest bindings until count are left.
+// Undo in reverse order. When a slot becomes empty, every later insertion
+// that could have probed past it has already been undone.
 let pop_bindings :=
   | (e : bytes) (count : u32) : u32 -> match count < binding_count e with
     | false -> 0
     | true  -> (
       let newest := binding_count e - 1;
-      let link   := elaborate_local_links + newest * 4;
-      let head   := elaborate_local_heads + load_half e (link + 2) * 2;
-      let _      := store_half e head (load_half e link);
+      let saved  := load_word e (local_row newest + 1) / 4096;
+      let _      := set_slot e (saved % 1024) (saved / 1024);
       let _      := store_word e 16 newest;
       pop_bindings e count
     )
