@@ -1,0 +1,69 @@
+let env.std.state.(get, put, run)
+let env.std.testing.(expect, it, missed, note, suite)
+let env.std.testing.sample.(draw, exhaustive, index)
+
+let main :=
+  | () -> with suite (
+    with (it "every change agrees with a fresh tally") (
+      let ((), count) := with (run (u32 0)) (exhaustive 540 step);
+      expect "${count}" "540"
+    )
+  )
+
+// Both compiler sides, one, only weaker evidence, or none, as in .x/laws.lyr.
+let bucket : u32 -> u32 -> u32 -> u32 :=
+  | 0 0 0 -> 3
+  | 0 0 _ -> 2
+  | 0 _ _ -> 1
+  | _ 0 _ -> 1
+  | _ _ _ -> 0
+
+let is : u32 -> u32 -> u32 :=
+  | x y when x = y -> 1
+  | _ _            -> 0
+
+// Count each class directly from the witnesses, independently of bucket.
+let fresh : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | 0 a r _ -> (1 - is a 0) * (1 - is r 0)
+  | 1 a r _ -> mod (is a 0 + is r 0) 2
+  | 2 a r w -> is (a + r) 0 * (1 - is w 0)
+  | _ a r w -> is (a + r + w) 0
+
+let update : u32 -> u32 -> u32 -> u32 :=
+  | cache 0 0 -> cache
+  | cache 0 _ -> cache + 1
+  | cache _ 0 -> cache - 1
+  | cache _ _ -> cache
+
+let change : u32 -> u32 / draw :=
+  | 0 -> 1
+  | n -> match index 2 with
+    | 0 -> n + 1
+    | _ -> n - 1
+
+let step : () -> () / draw, missed, note, get u32, put u32, diverge :=
+  | () -> (
+    let a     := index 3;
+    let r     := index 3;
+    let w     := index 3;
+    let other := index 4;
+    let (x, y, z) := match index 3 with
+      | 0 -> (change a, r, w)
+      | 1 -> (a, change r, w)
+      | _ -> (a, r, change w);
+    note "witnesses (${a}, ${r}, ${w}) become (${x}, ${y}, ${z}), neighbour ${other}";
+    check 4 other a r w x y z;
+    put (get () + 1)
+  )
+
+let check :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> () / missed, note, diverge :=
+  | 0 _ _ _ _ _ _ _     -> ()
+  | n other a r w x y z -> (
+    let i     := n - 1;
+    let cache := is i other + fresh i a r w;
+    let next  := update cache (is i (bucket a r w)) (is i (bucket x y z));
+    note "class ${i}";
+    expect "${next}" "${is i other + fresh i x y z}";
+    check i other a r w x y z
+  )

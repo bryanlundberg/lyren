@@ -124,6 +124,21 @@ next. The bound and the number of draws can depend on earlier answers. For
 example, drawing `a` with `index 3` and then drawing `index (a + 1)` gives
 `0,0`, `1,0`, `1,1`, `2,0`, `2,1` and `2,2`. Weights affect sampling only.
 
+The [heap test](../../../tests/next/testing/heap.lyr) uses two counters to
+predict what the next pop gives, even after pushing a key twice. A step
+pushes zero, pushes one or pops. With up to four steps that gives 121 rows.
+The same body runs for 32 steps under a fixed seed.
+
+The [order test](../../../tests/next/testing/orders.lyr) counts the rows
+under each earlier answer to predict the position of the current row. It
+also starts a second search between two draws. The
+[tally test](../../../tests/next/testing/tally.lyr) uses a branch that
+depends on the data. A witness can always be added, but only a non-empty
+group can lose one. For each of four neighbouring classes and three kinds
+of witness, each starting count is zero, one or two. All 27 triples allow
+an addition and 18 allow a removal.
+All 540 edits must give the same four counts as a fresh tally.
+
 - The limit counts rows. If even one remains, the case fails. A body without
   draws has one row and needs a limit of at least one.
 - The first miss stops the search. The report runs that row once more with
