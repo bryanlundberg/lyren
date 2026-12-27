@@ -93,7 +93,10 @@ let request_fill : bytes -> u32 -> u32 :=
 // What the replay observed once every check of the case holds.
 let replay_case : request_kind -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
   | kind id b out source wanted -> match kind with
-    | same_tree     -> replay_tree id b out source wanted parses
+    | same_tree     -> (
+      let _ := replay_tree id b out source wanted parses;
+      " tree pass"
+    )
     | same_recovery -> replay_recovery id b out source wanted (request_number 0)
     | same_context  -> replay_context id b out source wanted
     | scoped_unit   -> (
@@ -113,75 +116,40 @@ let replay_case : request_kind -> bytes -> bytes -> bytes -> bytes -> bytes -> b
       " reference model pass"
     )
 
-let replay_tree : bytes -> bytes -> bytes -> bytes -> bytes -> parse_status -> bytes :=
+let replay_tree : bytes -> bytes -> bytes -> bytes -> bytes -> parse_status -> u32 :=
   | id b out source tree status -> (
-    let seen := parsed_tree id b out source status observe_spelled;
+    let root := syntax_parse_text b source;
+    let _    := check_require id (0 < root) "parse failed";
+    let _    := check_status id (syntax_complete b) status;
+    let _    := syntax_observe b out observe_spelled root;
     let _    := check_require id (opposite (output_overflowed out)) "tree overflow";
-    let _    := check_text id seen tree;
-    match status with
-      | parses   -> " tree pass"
-      | recovers -> " tree pass, recovered"
+    let _    := check_text id (format_copy out) tree;
+    root
   )
 
-// The first missing node of a recovered source, if its located tree prints
-// one, as in (missing body@13).
-let missing_node := (
-  | nothing_missing
-  | missing_at u32
-)
-
-// A recovered tree whose first missing node lies where its finding does:
-// just after the finding's text, or after spaces and tabs that follow it.
-// An error token prints no offset, so a recovery without a missing node
-// keeps its location unchecked and says so.
 let replay_recovery : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> bytes :=
   | id b out source tree finding_end -> (
-    let observed := replay_tree id b out source tree recovers;
-    match first_missing id b out source with
-      | nothing_missing   -> check_join observed ", location unchecked"
-      | missing_at offset -> (
+    let root := replay_tree id b out source tree recovers;
+    match first_missing b root with
+      | 0 -> " tree pass, recovered, location unchecked"
+      | node -> (
+        let offset := node_start b node;
+        let _ := check_require id (offset = node_end b node) "nonempty missing node";
         let near := blank_until source finding_end offset;
-        let _    := check_require id near "missing node away from its finding";
-        check_join observed " at its finding"
+        let _ := check_require id near "missing node away from its finding";
+        " tree pass, recovered at its finding"
       )
   )
 
-// The first missing node at the offset that the located tree prints for it.
-let first_missing : bytes -> bytes -> bytes -> bytes -> missing_node :=
-  | id b out source -> (
-    let root  := syntax_parse_text b source;
-    let _     := syntax_observe b out observe_located root;
-    let seen  := format_copy out;
-    let start := text_from seen "(missing " 0;
-    match size seen - start with
-      | 0 -> nothing_missing
-      | _ -> (
-        let sign := text_from seen "@" start;
-        let _    := check_require id (sign < size seen) "no missing offset";
-        missing_at (digits_until seen (sign + 1) 0)
-      )
-  )
-
-// The first offset from i at which part occurs in text, or its size.
-let text_from : bytes -> bytes -> u32 -> u32 :=
-  | text part i -> match i with
-    | _ when size text < i + 1      -> i
-    | _ when found_at text part i 0 -> i
-    | _                             -> text_from text part (i + 1)
-
-let found_at : bytes -> bytes -> u32 -> u32 -> bool :=
-  | text part i j -> match j with
-    | _ when j = size part         -> true
-    | _ when size text < i + j + 1 -> false
-    | _ when get (text, i + j) = get (part, j) -> found_at text part i (j + 1)
-    | _                                        -> false
-
-let digits_until : bytes -> u32 -> u32 -> u32 :=
-  | text i n -> match i with
-    | _ when i = size text -> n
-    | _ when get (text, i) - 48 < 10 ->
-      digits_until text (i + 1) (10 * n + (get (text, i) - 48))
-    | _                              -> n
+// A literal can spell a missing node, including its offset. Only the tree
+// distinguishes it from a repair.
+let first_missing : bytes -> u32 -> u32 :=
+  | b node -> match node with
+    | 0 -> 0
+    | _ when node_kind b node = tree_missing -> node
+    | _ -> match first_missing b (first_child b node) with
+      | 0     -> first_missing b (next_sibling b node)
+      | found -> found
 
 // Whether the source holds offset and only spaces and tabs from i up to it.
 let blank_until : bytes -> u32 -> u32 -> bool :=
