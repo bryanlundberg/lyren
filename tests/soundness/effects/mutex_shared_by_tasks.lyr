@@ -1,0 +1,39 @@
+// attack: two tasks change what one mutex holds, and the condition stays
+// source: own
+// expect: value 44
+
+let ledger := refine (
+  u32,
+  u32
+) (| (free, used) -> (free + used = 8) ∧ (free < 9) ∧ (used < 9))
+
+let take : ref (mutex ledger) -> u32 / state :=
+  | m -> match mutex.try_lock m with
+    | ok held -> (
+      let g := mut held;
+      let (free, used) := mutex.get g;
+      match free with
+        | n when 0 < n -> (
+          let _ := mutex.write g (n - 1, used + 1);
+          1
+        )
+        | _            -> 0
+    )
+    | err _   -> 0
+
+let main :=
+  | () -> with scope (
+    let m : mutex ledger := mutex.new (6, 2);
+    let a := fork (future (take m));
+    let b := fork (future (take m));
+    let _ := a.await + b.await;
+    left m
+  )
+
+let left : ref (mutex ledger) -> u32 / state :=
+  | m -> match mutex.try_lock m with
+    | ok g  -> (
+      let (free, used) := mutex.get g;
+      free * 10 + used
+    )
+    | err _ -> 99

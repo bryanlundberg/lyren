@@ -1,0 +1,207 @@
+// Mutexes, chapter 21. A mutex owns its contents, and only a guard reaches them:
+//
+//   new      : a -> mutex a
+//   try_lock : ref {r} (mutex a) -> result (guard a) lock_error / state r
+//   get      : ref {g} (guard a) -> a / state r
+//   write    : mut {g} (guard a) -> a -> a / state r
+//
+// A write takes a whole a. So the condition of a refinement needs its proof there and
+// holds wherever a guard ends, see mutexes.md.
+//
+// get copies the contents, as cell.get does. read, which lends them, is not here yet.
+// The type of a guard has the loan of its mutex as its part, so what holds a guard
+// follows the rules of what holds a loan.
+
+// What the declaration being checked has done, and whether the unit made a guard at all.
+let lock_state := 41208
+
+let lock_held  := 1
+
+let lock_waits := 2
+
+let lock_made  := 4
+
+let locks :=
+  | (b e : bytes) (head : u32) : bool -> match node_kind b head = tree_select with
+    | false -> false
+    | true  -> (
+      let atom := first_child b head;
+      match mutex_word b atom with
+        | false -> false
+        | true  -> find_local b e atom + find_declaration b e atom = 0
+    )
+
+let lock_word :=
+  | (b : bytes) (head : u32) : bool -> match mutex_word b head with
+    | true  -> true
+    | false -> guard_word b head
+
+// mutex a or guard a in a type.
+let lock_type :=
+  | (b e : bytes) (head argument at : u32) : u32 -> match true with
+    | _ when argument = 0                -> unsupported e missing_type_form at
+    | _ when 0 < next_sibling b argument -> unsupported e missing_type_form at
+    | _ -> (
+      let contents := type_of_tree b e argument;
+      let owner    := new_type e type_mutex contents 0 0 at;
+      match mutex_word b head with
+        | true  -> owner
+        | false -> guard_of e owner 0 at
+    )
+
+let guard_of :=
+  | (e : bytes) (owner region at : u32) : u32 -> (
+    let state := load_word e lock_state;
+    let _     := match state / lock_made with
+      | 0 -> store_word e lock_state (state + lock_made)
+      | _ -> 0;
+    new_type e type_guard (new_type e type_ref owner region 0 at) 0 0 at
+  )
+
+// A guard may not hide behind a type parameter, whose function may keep it in another.
+let holds_guard :=
+  | (e : bytes) (ty : u32) : bool -> match load_word e lock_state < lock_made with
+    | true  -> false
+    | false -> holds_kind e ty type_guard
+
+// A guard lives longer than the call that gives it. So the mutex has to be in a place,
+// and not in a value made for the call alone.
+let mutex_call :=
+  | (b e : bytes) (node argument expected : u32) : u32 -> (
+    let head     := first_child b node;
+    let at       := node_start b head;
+    let member   := mutex_member_of b (first_child b head);
+    let contents := fresh_meta e at;
+    let callee   := mutex_type e member contents at;
+    let inputs   := match member with
+      | writes_guarded -> 2
+      | makes_mutex    -> 1
+      | tries_mutex    -> 1
+      | copies_guarded -> 1
+      | no_mutex       -> 0;
+    let _ := match inputs with
+      | 0 -> unsupported e missing_expression at
+      | _ when count_arguments b argument 0 = inputs -> 0
+      | _ -> unsupported e missing_expression at;
+    let _ := match member with
+      | makes_mutex    -> 0
+      | tries_mutex    -> match names_place b (unwrapped b argument) with
+        | true  -> 0
+        | false -> unsupported e missing_region (node_start b argument)
+      | copies_guarded -> 0
+      | writes_guarded -> 0
+      | no_mutex -> 0;
+    let _ := match expected with
+      | 0 -> false
+      | _ when elaborate_failed e -> false
+      | _                         -> meet_result b e callee argument expected 64;
+    let result := match elaborate_failed e with
+      | true  -> 0
+      | false -> apply_call b e head callee argument (earlier_input b e node);
+    let _ := check_protected e contents at;
+    result
+  )
+
+let mutex_type :=
+  | (e : bytes) (member : mutex_member) (contents at : u32) : u32 -> (
+    let region := fresh_region e;
+    let state  := state_of region;
+    let owner  := new_type e type_mutex contents 0 0 at;
+    match member with
+      | makes_mutex    -> new_type e type_arrow contents owner 0 at
+      | tries_mutex    -> (
+        let lent  := new_type e type_ref owner region 0 at;
+        let cause := new_type e type_lock_error 0 0 0 at;
+        let given := new_type e type_result (guard_of e owner region at) cause 0 at;
+        new_type e type_arrow lent given state at
+      )
+      | copies_guarded -> (
+        let around := fresh_region e;
+        let lent   := new_type e type_ref (guard_of e owner region at) around 0 at;
+        new_type e type_arrow lent contents state at
+      )
+      | writes_guarded -> (
+        let around := fresh_region e;
+        let lent   := new_type e type_mut (guard_of e owner region at) around 0 at;
+        let gives  := new_type e type_arrow contents contents state at;
+        new_type e type_arrow lent gives 0 at
+      )
+      | no_mutex -> 0
+  )
+
+// Contents that copy hold no storage, and nobody has to drop them. A mutex of an owner
+// or of a loan needs the rules of a cell beside its own.
+let check_protected :=
+  | (e : bytes) (contents at : u32) : u32 -> match true with
+    | _ when elaborate_failed e               -> 0
+    | _ when opposite (copyable e contents)   -> unsupported e missing_expression at
+    | _ when opposite (loan_free e contents)  -> unsupported e missing_region     at
+    | _ when holds_kind e contents type_arrow -> unsupported e missing_expression at
+    | _                                       -> 0
+
+// No guard lives across a wait, chapter 21. A name tells whether it still has one. What
+// a call gave may be in no name yet. So a declaration that calls for a guard may not
+// wait anywhere, nor run what may wait, which is more than the chapter asks.
+let hold_lock :=
+  | (e : bytes) (ty at : u32) : u32 -> (
+    let state := load_word e lock_state;
+    match true with
+      | _ when state < lock_made -> 0
+      | _ when opposite (holds_kind e ty type_guard) -> 0
+      | _ -> note_lock e lock_held lock_waits at
+  )
+
+let wait_lock :=
+  | (e : bytes) (word : u32) : u32 -> match may_have e word effect_async with
+    | false -> 0
+    | true  -> (
+      let floor := newer (scope_floor e) (capture_floor e);
+      let _     := note_lock e lock_waits lock_held nowhere;
+      match true with
+        | _ when elaborate_failed e                 -> 0
+        | _ when load_word e lock_state < lock_made -> 0
+        | _ when flow_ended e        -> 0
+        | _ when named_guard e floor -> unsupported e missing_effect_set nowhere
+        | _                          -> 0
+    )
+
+// Whether a name from index on still has a guard, on some path to here.
+let named_guard :=
+  | (e : bytes) (index : u32) : bool -> match index < binding_count e with
+    | false -> false
+    | true  -> match name_state e index % state_perhaps = state_moved with
+      | true  -> named_guard e (index + 1)
+      | false -> match holds_kind e (binding_type e index) type_guard with
+        | true  -> true
+        | false -> named_guard e (index + 1)
+
+let note_lock :=
+  | (e : bytes) (fact other at : u32) : u32 -> (
+    let state := load_word e lock_state;
+    let _     := match state / fact % 2 with
+      | 0 -> store_word e lock_state (state + fact)
+      | _ -> 0;
+    match state / other % 2 with
+      | 0 -> 0
+      | _ -> unsupported e missing_effect_set at
+  )
+
+// A declaration may be checked inside of the check of another one.
+let own_lock :=
+  | (e : bytes) : u32 -> (
+    let state := load_word e lock_state;
+    let _     := store_word e lock_state (state / lock_made * lock_made);
+    state % lock_made
+  )
+
+let restore_lock :=
+  | (e : bytes) (around : u32) : u32 ->
+    store_word e lock_state (load_word e lock_state / lock_made * lock_made + around)
+
+// The type of a function or a future does not say what it keeps, so none keeps a guard.
+let capture_lock :=
+  | (e : bytes) (ty at : u32) : u32 -> match true with
+    | _ when load_word e lock_state < lock_made -> 0
+    | _ when holds_kind e ty type_guard         -> unsupported e missing_region at
+    | _ when holds_kind e ty type_meta          -> unsupported e missing_region at
+    | _                                         -> 0

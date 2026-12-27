@@ -402,7 +402,11 @@ selected provider and payload cleanup effects at the sites that run them.
   No payload loan outlives the guard. Release once on every exit.
   `repair check handle` consumes the exclusive handle after edits, runs
   the declared total invariant check on the payload and returns a Boolean.
-  Only success clears poison before unlock. Follow [recovery](29-concurrency.md#recovery).
+  Only success clears poison before unlock. A mutex of a refinement
+  keeps its predicate at every moment: new and each write take a whole
+  value and need the proof, and no loan of the mutex or of its guard
+  widens the type. For contents that copy, `mutex.get` copies them as
+  `cell.get` does. Follow [recovery](29-concurrency.md#recovery).
 * `channel.new n` returns a sender and one receiver with bounded capacity
   n and `alloc, fail oom`. Zero requires a rendezvous. No implicit
   unbounded queue. Sender cloning is explicit. Endpoints move between

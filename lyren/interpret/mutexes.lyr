@@ -1,0 +1,119 @@
+// Mutexes and their guards, chapter 21. This evaluator runs one thread, so whoever finds
+// a mutex locked holds its guard already, and the answer is that of a reentry.
+
+// A mutex holds its contents, 1 while a guard of it lives, and 1 once it is poisoned. A
+// guard holds its mutex, and 1 once it wrote. Both hold zero first when they ended.
+let value_mutex      := 59
+
+let value_guard      := 60
+
+let value_lock_error := 61
+
+let names_mutex :=
+  | (b v : bytes) (head : u32) : bool -> (
+    let family := first_child b head;
+    match true with
+      | _ when opposite (node_kind b head = tree_select) -> false
+      | _ when opposite (mutex_word b family)            -> false
+      | _ when local_place b v family -> false
+      | _                             -> lookup_declaration b v family = 0
+  )
+
+// Whether an operation lends its first argument. One that makes a mutex takes it.
+let lends_mutex :=
+  | (b : bytes) (head : u32) : bool -> match node_kind b head = tree_select with
+    | false -> false
+    | true  -> (
+      let family := first_child b head;
+      match mutex_word b family with
+        | false -> false
+        | true  -> match mutex_member_of b family with
+          | makes_mutex    -> false
+          | tries_mutex    -> true
+          | copies_guarded -> true
+          | writes_guarded -> true
+          | no_mutex       -> false
+    )
+
+let locks_value :=
+  | (v : bytes) (value : u32) : bool -> value_kind v value - value_mutex < 2
+
+let evaluate_mutex :=
+  | (b v : bytes) (head argument at : u32) : u32 -> (
+    let _ := take_steps v 1;
+    match mutex_member_of b (first_child b head) with
+      | makes_mutex    -> new_mutex v (evaluate b v argument take_consume) at
+      | tries_mutex    -> (
+        let mutex := locked_place v value_mutex (evaluate b v argument take_loan) at;
+        match true with
+          | _ when run_halted v             -> 0
+          | _ when 0 < value_second v mutex -> refuse_lock v at
+          | _ when 0 < value_third v mutex  -> refuse_lock v at
+          | _ -> (
+            let _ := store_word v (mutex + 8) 1;
+            made_result v word_ok (plain_value v value_guard mutex at) at
+          )
+      )
+      | copies_guarded -> (
+        let guard := locked_place v value_guard (evaluate b v argument take_loan) at;
+        match run_halted v with
+          | true  -> 0
+          | false -> own_arrays v (value_first v (value_first v guard)) at
+      )
+      | writes_guarded -> (
+        let guard := locked_place v value_guard (evaluate b v argument take_loan) at;
+        let given := match run_halted v with
+          | true  -> 0
+          | false -> evaluate b v (next_sibling b argument) take_consume;
+        match run_halted v with
+          | true  -> 0
+          | false -> (
+            let mutex := value_first v guard;
+            let old   := value_first v mutex;
+            let _     := store_word v (mutex + 4) given;
+            let _     := store_word v (guard + 8) 1;
+            old
+          )
+      )
+      | no_mutex -> lacking v lacking_call at
+  )
+
+let refuse_lock :=
+  | (v : bytes) (at : u32) : u32 ->
+    made_result v word_err (plain_value v value_lock_error 1 at) at
+
+let new_mutex :=
+  | (v : bytes) (contents at : u32) : u32 -> match true with
+    | _ when run_halted v -> 0
+    | _ when value_kind v contents = value_loan -> lacking v lacking_loan at
+    | _ when bears_resource v contents          -> lacking v lacking_expression at
+    | _                                         -> plain_value v value_mutex contents at
+
+// The mutex or the guard that an operand lends.
+let locked_place :=
+  | (v : bytes) (kind target at : u32) : u32 -> (
+    let place := lent_value v target;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when opposite (value_kind v place = kind) -> lacking v lacking_call at
+      | _ when value_first v place = 0              -> broken v broken_dangling at
+      | _                                           -> place
+  )
+
+// The end of a guard unlocks its mutex, once. A failure that leaves the scope after a
+// write poisons it, chapter 29.
+let release_mutex :=
+  | (v : bytes) (guard at : u32) : u32 -> (
+    let mutex := value_first v guard;
+    match mutex with
+      | 0 -> broken v broken_dropped at
+      | _ -> (
+        let _ := store_word v (guard + 4) 0;
+        let _ := match run_halted v with
+          | false -> 0
+          | true  -> match value_second v guard with
+            | 0 -> 0
+            | _ -> store_word v (mutex + 12) 1;
+        store_word v (mutex + 8) 0
+      )
+  )

@@ -157,6 +157,7 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [duties.lyr](duties.lyr) behind them follows the values of `linear x`, and
     [destructors.lyr](destructors.lyr) finds the [destructors](declarations.md#destructors).
 43. [atomics.lyr](atomics.lyr) checks atomic cells and the orders of operations.
+    [mutexes.lyr](mutexes.lyr) checks [mutexes](mutexes.md) and their guards.
 44. [vectors.lyr](vectors.lyr) checks the operations on a
     [vector](vectors.md) and what an element may hold. [general.lyr](general.lyr) checks
     the [general `len`](slices.md#general-length) and [features.lyr](features.lyr) the
@@ -335,7 +336,7 @@ and [declarations.md](declarations.md) what it asks of signatures, clauses,
 type parameters, sums, records and overload sets. [Results](results.md),
 [products](products.md), [arrays](arrays.md), [slices](slices.md),
 [indexes](indices.md), [written usages](usages.md), [proofs as inputs](propositions.md),
-[vectors](vectors.md), [arenas](regions.md), [atomic cells](atomics.md),
+[vectors](vectors.md), [arenas](regions.md), [atomic cells](atomics.md), [mutexes](mutexes.md),
 [named operators](operators.md) and
 [values at build time](stages.md) have rules of their own.
 
