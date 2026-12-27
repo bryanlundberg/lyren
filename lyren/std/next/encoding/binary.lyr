@@ -1,0 +1,95 @@
+// env.std.encoding.binary: numbers in the bytes of a file or of a network.
+//
+// A number of 16, 32 or 64 bits takes two, four or eight bytes. little keeps the
+// lowest byte first, as x86-64, Arm64 and WebAssembly do, and big the highest one,
+// as network protocols do.
+//
+// A reader gives none where the bytes end before the number does. A writer puts the
+// bytes behind those of a vector, and what it put before a problem stays there.
+
+// Which byte of a number stands first.
+let {pub} order := (
+  | little
+  | big
+)
+
+// The provider of a vector gives no more room.
+let {pub} problem := (
+  | no_room
+)
+
+// The number in the two bytes from an offset on.
+let {pub} u16_at : order -> u32 -> bytes -> option u16 :=
+  | way at data when fits 2 at data -> some (u16 (number way 2 at data & 65535))
+  | _ _ _ -> none
+
+// The number in the four bytes from an offset on.
+let {pub} u32_at : order -> u32 -> bytes -> option u32 :=
+  | way at data when fits 4 at data -> some (u32 (number way 4 at data & 4294967295))
+  | _ _ _ -> none
+
+// The number in the eight bytes from an offset on.
+let {pub} u64_at : order -> u32 -> bytes -> option u64 :=
+  | way at data when fits 8 at data -> some (number way 8 at data)
+  | _ _ _ -> none
+
+// Put the two bytes of a number behind those that a vector has.
+let {pub} put_u16 :
+  order -> u16 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
+  | way n xs -> put way 2 (u64 n) xs
+
+// Put the four bytes of a number behind those that a vector has.
+let {pub} put_u32 :
+  order -> u32 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
+  | way n xs -> put way 4 (u64 n) xs
+
+// Put the eight bytes of a number behind those that a vector has.
+let {pub} put_u64 :
+  order -> u64 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
+  | way n xs -> put way 8 n xs
+
+// Whether so many bytes stand from an offset on. The difference comes after the
+// comparison that keeps it above zero.
+let fits : u32 -> u32 -> bytes -> bool :=
+  | count at data -> count ≤ slice.len data ∧ at ≤ slice.len data - count
+
+// The number of count bytes from an offset on.
+let number : order -> u32 -> u32 -> bytes -> u64 :=
+  | little count at data -> upward count at data 0
+  | big count at data    -> onward count at data 0
+
+// Take the bytes from the first one on, each below those before it.
+let onward : u32 -> u32 -> bytes -> u64 -> u64 :=
+  | 0 _ _ made     -> made
+  | n at data made -> onward (n - 1) (at + 1) data ((made << 8) | octet at data)
+
+// Take the bytes from the last one down, so the first one comes out lowest.
+let upward : u32 -> u32 -> bytes -> u64 -> u64 :=
+  | 0 _ _ made     -> made
+  | n at data made -> upward (n - 1) at data ((made << 8) | octet (at + (n - 1)) data)
+
+// The second arm never runs, since fits has seen the bytes.
+let octet : u32 -> bytes -> u64 :=
+  | at data when at < slice.len data -> u64 data[at]
+  | _ _ -> 0
+
+// The lowest byte goes in first for little. For big the higher bytes go in before it,
+// so no step shifts by a count that the checker cannot see.
+let put :
+  order -> u32 -> u64 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
+  | _ 0 _ _ -> ()
+  | little left n xs -> (
+    kept (u8 (n & 255)) xs;
+    put little (left - 1) (n >> 8) xs
+  )
+  | big left n xs    -> (
+    put big (left - 1) (n >> 8) xs;
+    kept (u8 (n & 255)) xs
+  )
+
+let kept : u8 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
+  | byte xs -> match vector.push byte xs with
+    | ok _  -> ()
+    | err _ -> fail no_room
+
+let env.module := env.std.encoding.binary

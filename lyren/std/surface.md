@@ -228,7 +228,7 @@ A function on a type of numbers belongs into the module of that type, as
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `encoding` | Go `encoding` | None | `dictionaries`, `parameters` | caller's | small |
-| `encoding.binary` | `endian.h`, `htonl` of `arpa/inet.h`, `swab` of `unistd.h`, Go `encoding/binary` | Library: [words in bytes](encoding/README.md#words) | `integers`, `storage` | none | small |
+| `encoding.binary` | `endian.h`, `htonl` of `arpa/inet.h`, `swab` of `unistd.h`, Go `encoding/binary` | Next dialect: [numbers of 16, 32 and 64 bits in either order](next/encoding.md#numbers-in-bytes). Library: [words in bytes](encoding/README.md#words) | `integers`, `storage` | none | small |
 | `encoding.hex` | Go `encoding/hex` | Next dialect: [bytes as digits and back](next/encoding.md#hexadecimal-digits). Library: [the same](encoding/README.md#texts) | `integers`, `storage` | none | small |
 | `encoding.base64` | `a64l` of `stdlib.h`, Go `encoding/base64`, `encoding/base32`, `encoding/ascii85` | Next dialect: [both forms of RFC 4648](next/encoding.md#base64). Library: [the same](encoding/README.md#texts), without Base32 and Ascii85 | `integers`, `storage` | none | small |
 | `encoding.json` | Go `encoding/json`, `encoding/json/jsontext`, `encoding/json/v2` | Next dialect: [values that a text and a program share](next/json.md). Library: [values and strings of a text](encoding/README.md#json) | `views`, `storage`. Typed values also need `comptime`. | alloc | large |

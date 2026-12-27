@@ -5,6 +5,56 @@
 A mail, a link or a configuration holds text alone. The modules here spell any bytes
 with a few harmless characters and read them again.
 
+## Numbers in bytes
+
+`env.std.encoding.binary` reads and writes the numbers of a file or of a network. A
+format says which byte of a number stands first, so every function takes that order.
+
+```text
+$ cat page.lyr
+let env.std.encoding.binary
+
+let main :=
+  | () -> (
+    let data := bytes "\x12\x34\x56\x78";
+    log (shown (binary.u32_at binary.big    0 data));
+    log (shown (binary.u32_at binary.little 0 data));
+    log (shown (binary.u32_at binary.big    1 data))
+  )
+
+let shown : option u32 -> string :=
+  | some n -> "${n}"
+  | none   -> "the bytes end first"
+$ lyr exec page.lyr
+305419896
+2018915346
+the bytes end first
+value ()
+```
+
+| Function | Answer |
+| --- | --- |
+| `u16_at order at data`, `u32_at`, `u64_at` | The number in the two, four or eight bytes from an offset on, or `none` where the bytes end first |
+| `put_u16 order n xs`, `put_u32`, `put_u64` | Puts the bytes of a number behind those that a vector has, or fails with `no_room` |
+
+- `little` keeps the lowest byte first, as x86-64, Arm64 and WebAssembly do. `big` keeps
+  the highest one first, as network protocols do.
+- A reader never reads past the bytes. An offset near the largest number gives `none`
+  as well, since no sum of the offset and a width is formed.
+- A writer puts one byte at a time. What it put before the room ended stays in the
+  vector, so truncate the vector to drop a number that is there in part.
+
+```text
+u32_at order 0 (the bytes that put_u32 order n puts) = some n
+u32_at big at data = u32_at little at (the same four bytes in the other order)
+```
+
+The [cases](../../../tests/next/encoding/binary/cases.lyr) have numbers and bytes that
+Python's `int.from_bytes` and `to_bytes` give. The
+[transcript](../../../tests/next/encoding/binary/transcript.txt) runs them with the
+evaluator and as a native program, and ends with the error for a text in the place of
+the bytes.
+
 ## Hexadecimal digits
 
 `env.std.encoding.hex` spells each byte as two digits, as
