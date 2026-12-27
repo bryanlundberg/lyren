@@ -9,7 +9,7 @@ let env.core.array.(array, slice, vector)
 let env.core.bool.(bool, decide_bool, false)
 let env.core.effect.(fail, state)
 let env.core.failure.(oom)
-let env.core.mem.(alloc, mut, provider, ref)
+let env.core.mem.(alloc, mut, provider, ref, stack)
 let env.core.num.(f64, i64, u8, u32, u64)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok)
@@ -57,8 +57,9 @@ let {pub} add : str -> mut {r} builder -> () / alloc, fail oom, state r :=
 // one from 55296 to 57343 or above 1114111, puts the mark for a lost one there, 65533.
 let {pub} add_char : u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
   | c b when c < 128  -> (
-    let one := [u8 c];
-    put one[0..1] b
+    match vector.push (u8 c) b.octets with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
   )
   | c b when c < 2048 -> (
     let two := [u8 (192 + (c >> 6)), low c];
@@ -99,12 +100,7 @@ let {pub} text : ref builder -> string :=
 
 // Keep the longest start that takes at most n bytes and ends behind a whole character.
 let {pub} truncate : u32 -> mut {r} builder -> () / state r :=
-  | n b -> (
-    let whole := match slice.get n (vector.view b.octets) with
-      | none   -> n
-      | some _ -> start 3 n (vector.view b.octets);
-    vector.truncate whole b.octets
-  )
+  | n b -> vector.truncate (start 3 n (vector.view b.octets)) b.octets
 
 // Forget the text and keep the storage.
 let {pub} clear : mut {r} builder -> () / state r :=
@@ -133,45 +129,20 @@ let put_three : u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
 let low : u32 -> u8 :=
   | c -> u8 (128 + (c & 63))
 
-// So many signs and then the digits. What no digit takes is a sign already.
+// The sign and all digits go in with a single request for space.
 let put_number : u32 -> u64 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 n b when n < 10 -> add_char (48 + u32 n) b
   | signs n b -> (
-    let digits := mut [
-      u8 45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45,
-      45
-    ];
+    let digits := mut (stack.array u8 32);
     match written 32 n digits - signs with
-      | from when from < 32 -> put digits[from..32] b
+      | from when from < 32 -> (
+        match signs with
+          | 1 -> (
+            digits[from] := 45;
+          )
+          | _ -> ();
+        put digits[from..32] b
+      )
       | _                   -> ()
   )
 
