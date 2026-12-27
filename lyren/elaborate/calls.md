@@ -24,7 +24,7 @@ Three things limit a function:
 - its body gives away an owner that it captured, which a call does to a function
   that itself runs once,
 - it is a prefix that was given such a value, as `close h` of a function with
-  two inputs, or
+  two inputs, also for an input that only lends it, or
 - it comes out of a call that was given one, as `later h` for
   `let later := | (x : a) -> (| () -> x)`. After `let n := later 3;` the function
   `n` may run again.
@@ -34,8 +34,30 @@ fewest calls counts. A body that calls its own function before all arms have tol
 takes the result to run again, and no arm may then give another one. Each use of an
 alias of a function type, as `let step := u32 -> u32`, has a number of its own.
 
-A loan limits nothing here, since [kept loans](loans.md) already follow it. An
-option, a result, a sum, a product or an array counts by its parts.
+A loan of a place limits nothing here, since [kept loans](loans.md) already follow it.
+A new value that an input only lends is an owner that the prefix holds, since no place
+has it, so its one call ends it:
+
+```lyren
+let handle := new u32
+
+let add : ref handle -> u32 -> u32 :=
+  | (handle a) b -> a + b
+
+let main :=
+  | () -> (
+    let f := add (handle 1);
+    f 5
+  )
+```
+
+A second `f 6` is an ownership error, and so is a use of `f` after `let g := f;`.
+With `let h := handle 1;` before it, `add h` may be called again. If the input
+borrows a part, as in `add (made ()).left`, the type of the whole tells. The attacks
+named `lent_owner_` in [tests/soundness/ownership](../../tests/soundness/ownership)
+show both sides.
+
+An option, a result, a sum, a product or an array counts by its parts.
 
 ## Inputs
 

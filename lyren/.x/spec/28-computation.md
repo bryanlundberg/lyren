@@ -45,7 +45,8 @@ loan until completion or cleanup. Derive send and sync from all retained
 fields and the invocation protocol.
 
 A partial application consumes the owners that it holds, so it runs at most
-once. A result, sum, product or array that a function gives away counts by its
+once. It holds a new value also if the input only borrows it, since no place
+does. A result, sum, product or array that a function gives away counts by its
 parts, and a value of a type parameter by what an application puts there.
 
 The permission is no part of a written type. `t -> u` tells the shape alone, as
