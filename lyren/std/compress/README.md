@@ -46,3 +46,23 @@ a rose is a rose is a rose
 the packed bytes end too early
 the packed bytes are damaged
 ```
+
+## What the suite leaves
+
+`lyr test --mutate //std/compress:spec` reports 40
+[survivors](../../test/mutation.md#the-report). None of them changes an answer:
+
+| Survivors | Why no case can notice them |
+| --- | --- |
+| 8 results, as the 0 at the end of `moved`, and the input of `prepare` | Every caller drops them |
+| 4 sizes: a room of 321 bytes, 65 and 20 bytes set to 0, 513 short entries | The byte or the entry more is written again before anything reads it |
+| 4 changes that leave short entries out | An entry of 0 sends `meaning` to `walk`, which gives the same in more steps |
+| 4 changes of a value that `match` takes and no arm reads | The arms ask only their conditions |
+| 11 checks, as `cut` in `blocks` and `crossed` in `build` | A later check gives the same answer, since the bits past the end are 0 and a code with too many symbols has no count that fits |
+| 7 changes in `low.load` | The slower way gives the same bits, and its fourth byte is past the end |
+| 2 changes of the missing code in `lengths` | The code of the lengths is whole, so every pattern has a code |
+
+A code with one symbol keeps the place of an older code in the room. The stream
+`one_distance` of the suite has two such codes for that reason. The change that
+gives `walk` a wrong start for the short entries counts as `endless` and is
+noticed only by its steps.
