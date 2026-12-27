@@ -63,6 +63,11 @@ order and take a single row of the expansion with the empty product.
 This visits each term a constant number of times even for products of
 higher degree. Multiplication by zero returns zero immediately.
 
+Adding a normalized sum to itself takes the same linear coefficient-scaling
+path as multiplication by two. Other sums keep the general insertion path
+and its first-occurrence order. The shared evidence suite doubles a
+510-product sum and still rejects a neighboring coefficient of 14 for 13.
+
 The kernel checks every product and coefficient of a sum. It can check
 the next sum in a tail call when the link goes to an older record. The
 offset then strictly decreases. Other links keep the usual depth check.
