@@ -1,0 +1,206 @@
+// The blocks of code in a Markdown file. A fence that names lyren opens one. Each is
+// laid out alone, in the dialect of the file, and all around it keeps its bytes. A
+// word behind lyren says otherwise:
+//
+//   full, s0    lay the block out in this dialect
+//   verbatim    leave it alone
+//
+// The formatters read whole declarations. So steps that are cut out of one, with a `;`
+// behind them or with spaces in front of the first, are laid out as the body of another.
+
+// The formatters, the dialect of the file, its path, its bytes with a zero byte behind
+// them, and what is written so far.
+let markdown_page := new (formatters, source_dialect, u32, bytes, pieces)
+
+let laid_page :=
+  | (forms : formatters) (dialect : source_dialect) (path source : u32) : u32 -> (
+    let found := open_pieces "page\x00";
+    let _ := page_lines (markdown_page (forms, dialect, path, buffer source, found)) 0;
+    close_pieces found
+  )
+
+// Copy the lines from byte i on. A block ends at the twin of its fence or with the file.
+let page_lines :=
+  | (page : markdown_page) (i : u32) : u32 -> (
+    let markdown_page (_, _, _, text, found) := page;
+    let first := page_line_end text i;
+    let _     := add_piece found text i first;
+    match first with
+      | _ when i = first -> 0
+      | _ -> (
+        let (quote, count, tail) := page_fence text i;
+        match count with
+          | _ when count < 3 -> page_lines page first
+          | _ -> (
+            let close := fence_twin text quote count first;
+            let end   := page_line_end text close;
+            let _     := page_block page (tail - count - i) tail first close;
+            let _     := add_piece found text close end;
+            page_lines page end
+          )
+      )
+  )
+
+// The first byte of the next line.
+let page_line_end :=
+  | (text : bytes) (i : u32) : u32 -> match size text - i with
+    | 1 -> i
+    | _ -> match get (text, i) with
+      | 10 -> i + 1
+      | _  -> page_line_end text (i + 1)
+
+// The mark that opens or ends a block, how often it stands there and the byte behind.
+let page_fence :=
+  | (text : bytes) (i : u32) : (u32, u32, u32) -> match get (text, i) with
+    | 32  -> page_fence text (i + 1)
+    | 96  -> page_marks text 96  1 (i + 1)
+    | 126 -> page_marks text 126 1 (i + 1)
+    | _   -> (0, 0, i)
+
+let page_marks :=
+  | (text : bytes) (quote count i : u32) : (u32, u32, u32) -> match get (text, i) with
+    | _ when get (text, i) = quote -> page_marks text quote (count + 1) (i + 1)
+    | _                            -> (quote, count, i)
+
+// The line from byte i on that has the mark at least as often and nothing behind it.
+let fence_twin :=
+  | (text : bytes) (quote count i : u32) : u32 -> (
+    let (found, times, tail) := page_fence text i;
+    let enough := match found with
+      | _ when found = quote -> count < times + 1
+      | _                    -> false;
+    let lonely := match enough with
+      | true  -> blank_from text tail
+      | false -> false;
+    match size text - i with
+      | 1             -> i
+      | _ when lonely -> i
+      | _             -> fence_twin text quote count (page_line_end text i)
+  )
+
+// Only spaces are left on the line.
+let blank_from :=
+  | (text : bytes) (i : u32) : bool -> match get (text, i) with
+    | 32 -> blank_from text (i + 1)
+    | _  -> get (text, i) < 14
+
+let page_block :=
+  | (page : markdown_page) (indent word i end : u32) : u32 -> (
+    let markdown_page (_, dialect, _, text, found) := page;
+    let said := after_word text word "lyren";
+    match true with
+      | _ when said = 0 -> add_piece found text i end
+      | _ when 0 < after_word text said "verbatim" -> add_piece found text i end
+      | _ when 0 < after_word text said "full" -> laid_block page in_full indent i end
+      | _ when 0 < after_word text said "s0"   -> laid_block page in_s0   indent i end
+      | _                                      -> laid_block page dialect indent i end
+  )
+
+// The byte behind the word that comes next on the line, or 0 if it is another one.
+let after_word :=
+  | (text : bytes) (i : u32) (word : bytes) : u32 -> match get (text, i) with
+    | 32 -> after_word text (i + 1) word
+    | _  -> rest_of_word text i word 0
+
+let rest_of_word :=
+  | (text : bytes) (i : u32) (word : bytes) (j : u32) : u32 -> match size word - j with
+    | 0 when get (text, i) < 33 -> i
+    | 0 -> 0
+    | _ when get (text, i) = get (word, j) -> rest_of_word text (i + 1) word (j + 1)
+    | _                                    -> 0
+
+// The formatter gets the block with one empty line for each line above, so what it says
+// about a line is right for the file. The lines of a body stand below two more, and a
+// body that it cannot put back stays as it is.
+let laid_block :=
+  | (page : markdown_page) (dialect : source_dialect) (indent i end : u32) : u32 -> (
+    let markdown_page (forms, _, path, text, found) := page;
+    let depth  := past_spaces text i 4294967295 - i;
+    let lonely := open_pieces "block\x00";
+    let above  := page_line_end text (page_line_end text 0);
+    let (head, foot) := match true with
+      | _ when ends_steps text depth i end -> ("let body :=\n  | () -> (\n", "  )\n")
+      | _ when indent < depth              -> ("let body :=\n  | () ->\n", "")
+      | _                                  -> ("", "");
+    let _ := match size head with
+      | 0                -> empty_lines lonely text 0     i
+      | _ when above < i -> empty_lines lonely text above i
+      | _                -> 0;
+    let inner := match size head with
+      | 0 -> 0
+      | _ -> 4;
+    let _    := add_piece lonely head 0 (size head);
+    let _    := lines_moved lonely text depth inner i end;
+    let _    := add_piece lonely foot 0 (size foot);
+    let laid := close_pieces lonely |> laid_in forms dialect path |> buffer;
+    let at   := past_empty laid 0;
+    let rim  := size laid - 1 - size foot;
+    match at with
+      | _ when size laid < at + size head + size foot + 1 -> add_piece found text i end
+      | _ -> match starts_at laid at head 0 with
+        | false -> add_piece found text i end
+        | true  -> match starts_at laid rim foot 0 with
+          | false -> add_piece found text i end
+          | true  -> lines_moved found laid inner depth (at + size head) rim
+  )
+
+// Whether a line that starts at the column ends in a semicolon.
+let ends_steps :=
+  | (text : bytes) (depth i end : u32) : bool -> match i with
+    | _ when i < end -> (
+      let next := page_line_end text i;
+      let from := past_spaces text i 4294967295 - i;
+      let last := match from with
+        | _ when next < from + 2 -> 0
+        | _ when from = depth    -> get (text, next - 2)
+        | _                      -> 0;
+      match last with
+        | 59 -> true
+        | _  -> ends_steps text depth next end
+    )
+    | _              -> false
+
+let empty_lines :=
+  | (found : pieces) (text : bytes) (i end : u32) : u32 -> match end - i with
+    | 0 -> 0
+    | _ -> (
+      let next := page_line_end text i;
+      let _    := add_piece found text (next - 1) next;
+      empty_lines found text next end
+    )
+
+// The lines from byte i to end with other spaces in front of them. An empty line gets
+// none.
+let lines_moved :=
+  | (found : pieces) (text : bytes) (without within i end : u32) : u32 -> match i with
+    | _ when i < end -> (
+      let next := page_line_end text i;
+      let from := past_spaces text i without;
+      let _    := match get (text, from) with
+        | 10 -> 0
+        | _  -> spaces_into found within;
+      let _ := add_piece found text from next;
+      lines_moved found text without within next end
+    )
+    | _              -> 0
+
+// The byte behind the spaces at i, but behind no more than so many.
+let past_spaces :=
+  | (text : bytes) (i most : u32) : u32 -> match most with
+    | 0 -> i
+    | _ -> match get (text, i) with
+      | 32 -> past_spaces text (i + 1) (most - 1)
+      | _  -> i
+
+let past_empty :=
+  | (text : bytes) (i : u32) : u32 -> match get (text, i) with
+    | 10 -> past_empty text (i + 1)
+    | _  -> i
+
+let spaces_into :=
+  | (found : pieces) (n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := add_piece found " " 0 1;
+      spaces_into found (n - 1)
+    )

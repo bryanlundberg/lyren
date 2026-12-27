@@ -8,7 +8,8 @@ names it, or `--dialect full` or `--dialect s0` before the file.
 [blocks](blocks.md). An option after the file, no file or a second one fails and says
 which argument is wrong or missing. A FILE that
 does not exist fails before any filter runs, with status 1, nothing on stdout and its
-path on stderr. An empty file formats to nothing.
+path on stderr. An empty file formats to nothing. A page of [Markdown](markdown.md) has
+its blocks of Lyren laid out.
 
 ```text
 $ lyr fmt sample.lyr
