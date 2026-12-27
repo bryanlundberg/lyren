@@ -9,6 +9,8 @@ let env.package.graph.cells
 
 let env.package.graph.names
 
+let env.package.graph.owned_types
+
 let env.package.graph.parts.(append)
 
 let env.package.graph.signatures
@@ -26,6 +28,10 @@ let env.package.graph.wire_flags
 let env.package.graph.wire_frames
 
 let env.package.graph.wire_functions
+
+let env.package.graph.wire_objects
+
+let env.package.graph.wire_owned
 
 let env.package.graph.wire_places
 
@@ -105,6 +111,7 @@ let body_of : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     let sum   := body b 0 |> blocks b 1 count;
     let taken := cells.load4 b places.code_end - start;
     let _     := wire.must_fit (taken < places.function_room + 1);
+    let _     := owned_types.must_stand_apart b;
     let _     := work.finish b;
     let _     := wire_flags.compare b k flags count;
     let made  := cells.load4 b wire_places.wire_values;
@@ -133,6 +140,8 @@ let parameters : bytes -> u32 :=
   | b -> (
     let count := wire.items b;
     let _     := append b count;
+    let _     := cells.load4 b wire_places.wire_values
+      |> cells.store4 b wire_places.before;
     parameters_from b count
   )
 
@@ -140,17 +149,30 @@ let parameters_from : bytes -> u32 -> u32 :=
   | b left -> match left with
     | 0 -> 0
     | _ -> (
-      let at := wire.position b;
-      let _  := match wire.byte b with
-        | 0 -> 0
-        | 1 -> wire.unsupported 0
-        | 2 -> wire.unsupported 0
-        | _ -> wire.refuse 6 at;
-      let type := wire_types.value b;
-      let _    := wire_types.number b type |> append b;
-      let _    := wire_cells.define b type;
+      let at   := wire.position b;
+      let form := wire.byte     b;
+      let _    := match form with
+        | 0               -> stated b
+        | _ when form < 3 -> described b form
+        | _               -> wire.refuse 6 at;
       parameters_from b (left - 1)
     )
+
+let stated : bytes -> u32 :=
+  | b -> (
+    let type := wire_types.value b;
+    let _    := wire_types.number b type |> append b;
+    wire_cells.define b type
+  )
+
+// An owner or a state that names values in front of the block. Its number in the module
+// stands for all of its kind.
+let described : bytes -> u32 -> u32 :=
+  | b form -> (
+    let _ := wire.needs b wire.has_owned;
+    let _ := wire_owned.in_block b form |> append b;
+    wire_cells.define b (5 + form)
+  )
 
 // Read the instructions of block n and its ending. Return how many instructions there are.
 let body : bytes -> u32 -> u32 :=
@@ -185,7 +207,7 @@ let ending : bytes -> u32 :=
       )
       | 2 -> (
         let _ := wire_cells.put_cell b 23;
-        edge b
+        wire_cells.edge b
       )
       | 3 -> switch b
       | 4 -> (
@@ -199,21 +221,10 @@ let ending : bytes -> u32 :=
         let _ := wire_calls.through b;
         wire_cells.inputs b
       )
-      | _ when op < 10 -> wire.unsupported 0
+      | _ when op < 10 -> wire_objects.ending b op
       | 178            -> wire.unsupported 0
       | 181            -> wire.unsupported 0
       | _              -> wire.refuse 6 at
-  )
-
-// No function has a block with a number that takes more than a cell, so check.lyr refuses
-// all of them in the same way.
-let edge : bytes -> u32 :=
-  | b -> (
-    let n := wire.number b;
-    let _ := match n < 65536 with
-      | true  -> wire_cells.put_cell b n
-      | false -> wire_cells.put_cell b 65535;
-    wire_cells.inputs b
   )
 
 // The keys stand in front of all edges. The first one is signed, and the others say how far
@@ -230,7 +241,7 @@ let switch : bytes -> u32 :=
     let _     := wire.signed b + 2147483648 |> key b 0 count;
     let _     := wire_cells.put_cell b count;
     let _     := edges b 0 count;
-    edge b
+    wire_cells.edge b
   )
 
 // Adding the sign bit gives the keys the order of unsigned numbers. None may follow the
@@ -253,6 +264,6 @@ let edges : bytes -> u32 -> u32 -> u32 :=
     | _ when k = count -> 0
     | _ -> (
       let _ := cells.load4 b (wire_places.keys + 4 * k) |> wire_cells.put_word b;
-      let _ := edge b;
+      let _ := wire_cells.edge b;
       edges b (k + 1) count
     )

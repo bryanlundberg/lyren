@@ -3,6 +3,8 @@
 //
 //   c  Read a module that has the input for itself. A module without a fault gets no answer.
 //   d  Do the same and print the tables.
+//   g  Read a module, also one with owned memory that the tools do not take yet, and print
+//      the cells of its functions and then those of each type that has a record.
 //   k  Read a module as the tools do, which wipes the tables, and say where the first
 //      byte stands that is not 0 in the room that they took. Silence means none.
 //   p  Read a module in front of the input of a program, and then print that input.
@@ -16,6 +18,8 @@ let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get)
 let env.deps.coda.graph.cells
+
+let env.deps.coda.graph.owned_types
 
 let env.deps.coda.graph.places
 
@@ -49,6 +53,14 @@ let main : u32 -> u32 :=
         let _ := read 0 |> wire_reader.module b;
         dump b
       )
+      | 103 -> (
+        let _ := read 0 |> wire_reader.tables b;
+        let _ := text.show "cells";
+        let _ := cells_from b (cells.load4 b places.functions)
+          (cells.load4 b places.code_end);
+        let _ := write 10;
+        records b owned_types.rows 0
+      )
       | 107 -> (
         let _ := reader.module b;
         left b
@@ -63,6 +75,26 @@ let main : u32 -> u32 :=
         integers b x
       )
   )
+
+let cells_from : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> number;
+      cells_from b (at + 2) stop
+    )
+
+// Each record stands in front of the one before.
+let records : bytes -> u32 -> u32 -> u32 :=
+  | b stop k -> match k with
+    | _ when k = owned_types.count b -> 0
+    | _ -> (
+      let at := owned_types.no_grants + 1 + k |> owned_types.record b;
+      let _  := text.show "type";
+      let _  := cells_from b at stop;
+      let _  := write 10;
+      records b at (k + 1)
+    )
 
 // The three ranges that wire_places.clean answers for.
 let left : bytes -> u32 :=
@@ -170,7 +202,7 @@ let letters : bytes -> u32 -> u32 -> u32 :=
     )
 
 let types : bytes -> u32 -> u32 :=
-  | b type -> match wire_types.is_signature b type with
+  | b type -> match wire_types.is_entry b type with
     | false -> 0
     | true  -> (
       let _ := text.show " (";

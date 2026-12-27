@@ -12,7 +12,7 @@ their input, and `convert` [translates](#the-way-back) from one to the other.
 [`coda_asm`](asm.md) makes a `.cw` module of that.
 
 Reader and writer take F0, F1, P2, M2, the flat atomic forms, `spawn` with `join`, and F5.
-Of F2 the reader checks [the table of types](#owned-memory) so far.
+The reader also takes [F2](#owned-memory), but no tool goes on with it yet.
 
 | File | Contents |
 | --- | --- |
@@ -20,8 +20,9 @@ Of F2 the reader checks [the table of types](#owned-memory) so far.
 | [wire.lyr](wire.lyr) | Bytes, integers and refusals |
 | [wire_frames.lyr](wire_frames.lyr) | Sections and the frames inside of them |
 | [wire_strings.lyr](wire_strings.lyr) | Strings, the names of functions, and which strings are in use |
-| [wire_types.lyr](wire_types.lyr) | Signatures and their numbers in the graph, and the other entries of the types |
-| [wire_owned.lyr](wire_owned.lyr) | Alignments, owners and grants in the types |
+| [wire_types.lyr](wire_types.lyr) | Signatures and the other entries of the types, and their numbers in the graph |
+| [wire_owned.lyr](wire_owned.lyr) | Alignments, owners and grants in the types and in the inputs of blocks |
+| [wire_objects.lyr](wire_objects.lyr) | Instructions and endings for owned memory |
 | [wire_constants.lyr](wire_constants.lyr) | Constants by their number |
 | [wire_imports.lyr](wire_imports.lyr) | Imports, with the rules of [boundary.lyr](boundary.lyr) |
 | [wire_functions.lyr](wire_functions.lyr) | Signatures and exports of functions |
@@ -161,7 +162,7 @@ These lines are no verdict about a module:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The header claims F3 with owned memory or F4, or the module has a part of these or of F2, or `wait` or `wake` |
+| `unsupported profile` | The header claims F3 with owned memory or F4, or the module has a part of these, or `wait` or `wake`. Also a module with F2 in which the reader has found no fault |
 | `unsupported feature` | A feature with a right name that the graph does not have |
 | `unsupported export` | An export for C. The graph has no such form |
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than those of Wire v1 |
@@ -177,10 +178,13 @@ The bits of the header have to be exact: each profile that the module needs and 
 
 ## Owned memory
 
-The graph has no form for [F2](../.x/spec/types.md#31-grants-in-a-type) yet, but the reader
-checks its types. A module whose table has one gets `unsupported profile` behind the table,
-once all of the table is right. The forms of F2 in bodies and imports get that answer where
-they stand. A header that claims F2 for a module without any of it is refused with `D2@10`.
+The reader takes [F2](../.x/spec/types.md#31-grants-in-a-type) but for imports with a type of
+it, which get `unsupported profile` where they stand. It checks the tables, the bodies, the
+profiles and the flags, and writes the cells. Nothing behind it knows owned memory yet. So
+a tool ends with `unsupported profile` once the reader has found no fault.
+[owned_types.lyr](owned_types.lyr) has the form of the types and
+[owned_code.lyr](owned_code.lyr) that of the instructions and endings. The types stand at
+the end of the room for code, and `unsupported size` says that the code has reached them.
 
 The [records](../.x/spec/wire-v2-records.md#types-and-grants) say what an entry is. For
 what they leave open the reader takes the rules of the
@@ -191,11 +195,13 @@ what they leave open the reader takes the rules of the
 | An input of the function has a place in results alone, and a value of a function in no entry | The same there |
 | An amount is at most 2147483647, and a scale is at least 1 | The same there |
 | `own` and `state` without their parts stand in no entry | Only the inputs of a block [can leave them out](../.x/spec/types.md#31-grants-in-a-type) |
+| An input of a block that spells out an owner or a state names a value in front of the block, else D8 | Any other one [stands in the table](../.x/spec/wire-v2-records.md#blocks-and-operands) |
+| A size or an alignment of 2^31 or more is `unsupported size` | As for `spend` |
 | Outcomes stand behind the byte 01 of a signature and nowhere else, and there are two or more | The [binary format](../.x/spec/wire-v2-binary.md#6-section-catalog) |
 
 The grants of a state stand in the order of their numbers, as the
 [records](../.x/spec/wire-v2-records.md#types-and-grants) say. A list in another order, such as
 the one of the encoded bytes, or with a grant twice is refused with D8 at the grant.
 
-Nothing checks yet that a place is there and has the right type, or that the import that
-ends an `own` exists.
+An `own` whose import is not there is refused with D8. In the table that is at its entry, and
+in the end like one that nothing uses. Nothing checks yet that a place is there and has the right type.

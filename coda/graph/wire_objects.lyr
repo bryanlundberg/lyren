@@ -1,0 +1,177 @@
+// The instructions and endings of Wire v2 for owned memory. owned_code.lyr has the form of
+// their cells. That an alignment is a power of two is for the rules of ownership to say.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.owned_code
+
+let env.package.graph.wire
+
+let env.package.graph.wire_calls
+
+let env.package.graph.wire_cells
+
+let env.package.graph.wire_flags
+
+// The types in the module of what an instruction gives.
+let pointer := 5
+
+let owner   := 6
+
+let state   := 7
+
+// Read the instruction with a number from 144 to 155.
+let {pub} instruction : bytes -> u32 -> u32 :=
+  | b op -> (
+    let _ := needs_owned b;
+    let _ := match op with
+      | 147 -> 0
+      | 154 -> 0
+      | 155 -> 0
+      | _   -> wire_flags.note b wire_flags.memory;
+    match op with
+      | 144 -> (
+        let _ := wire_cells.put_cell b op;
+        let _ := literal b;
+        let _ := literal b;
+        let _ := taken b 1;
+        let _ := wire_cells.define b pointer;
+        let _ := wire_cells.define b owner;
+        wire_cells.define b state
+      )
+      | 146 -> (
+        let _ := plain b op 2;
+        wire_cells.define b pointer
+      )
+      | 147 -> (
+        let _ := plain b op 1;
+        wire_cells.define b 1
+      )
+      | 148 -> (
+        let type := access b op;
+        let _    := taken b 2;
+        let _    := wire_cells.define b type;
+        wire_cells.define b state
+      )
+      | 149 -> (
+        let _ := access b op;
+        let _ := taken b 3;
+        wire_cells.define b state
+      )
+      | 154 -> (
+        let _ := plain b op 3;
+        let _ := wire_cells.define b state;
+        wire_cells.define b state
+      )
+      | _   -> (
+        let _ := inputs_of op |> plain b op;
+        wire_cells.define b state
+      )
+  )
+
+let inputs_of : u32 -> u32 :=
+  | op -> match op with
+    | 145 -> 3
+    | 155 -> 2
+    | _   -> 4
+
+let needs_owned : bytes -> u32 :=
+  | b -> (
+    let _ := wire.needs b wire.has_owned;
+    wire_flags.note b wire_flags.owned
+  )
+
+// An instruction with nothing but values.
+let plain : bytes -> u32 -> u32 -> u32 :=
+  | b op count -> (
+    let _ := wire_cells.put_cell b op;
+    taken b count
+  )
+
+let taken : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := wire_cells.operands b count;
+    wire_cells.finish_instruction b
+  )
+
+// A size or an alignment. Wire v1 has no larger one.
+let literal : bytes -> u32 :=
+  | b -> (
+    let n := wire.number b;
+    let _ := wire.must_fit (n < 2147483648);
+    wire_cells.put_word b n
+  )
+
+// Read the width and the alignment of an access, and return the type of its word. The last
+// width is that of a vector.
+let access : bytes -> u32 -> u32 :=
+  | b op -> (
+    let at    := wire.position b;
+    let width := wire.byte     b;
+    let _     := wire.must (width < 7) 6 at;
+    let type  := match width with
+      | 3 -> 1
+      | 4 -> float b 2
+      | 5 -> float b 3
+      | 6 -> wire.unsupported 0
+      | _ -> 0;
+    let _ := wire_cells.put_cell b (op + 256 * width);
+    let _ := literal b;
+    type
+  )
+
+let float : bytes -> u32 -> u32 :=
+  | b type -> (
+    let _ := wire.needs b wire.has_floats;
+    let _ := wire_flags.note b wire_flags.floats;
+    type
+  )
+
+// Read the ending with a number from 6 to 9.
+let {pub} ending : bytes -> u32 -> u32 :=
+  | b op -> (
+    let _ := needs_owned b;
+    match op with
+      | 6 -> (
+        let _ := wire_cells.put_cell b owned_code.return_as;
+        let _ := wire.number b |> wire_cells.put_index b;
+        wire_cells.inputs b
+      )
+      | 7 -> (
+        let _ := wire_flags.note     b wire_flags.memory;
+        let _ := wire_cells.put_cell b owned_code.allocate;
+        let _ := wire_cells.operand b;
+        let _ := literal b;
+        let _ := wire_cells.operand b;
+        let _ := wire_cells.edge    b;
+        wire_cells.edge b
+      )
+      | 8 -> (
+        let _ := wire_flags.note     b wire_flags.calls;
+        let _ := wire_cells.put_cell b owned_code.invoke;
+        let _ := wire_calls.callee b;
+        let _ := wire_cells.inputs b;
+        edges b
+      )
+      | _ -> (
+        let _ := wire_cells.put_cell b owned_code.invoke_ref;
+        let _ := wire_calls.through b;
+        let _ := wire_cells.inputs  b;
+        edges b
+      )
+  )
+
+let edges : bytes -> u32 :=
+  | b -> (
+    let count := wire.items b;
+    let _     := wire_cells.put_cell b count;
+    edges_from b count
+  )
+
+let edges_from : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := wire_cells.edge b;
+      edges_from b (left - 1)
+    )

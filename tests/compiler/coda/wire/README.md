@@ -13,6 +13,7 @@ give modules to the tools themselves.
 | --- | --- | --- |
 | [cases.txt](cases.txt) | `NAME \| MODULE \| EDITS \| BYTES \| ANSWER` | `framed`, which is silence, or the whole refusal |
 | [dumps.txt](dumps.txt) | The same | What the tables have, with `; ` between the lines |
+| [owned.txt](owned.txt) | The same | The cells of the functions and of each type with a record, for a module with [owned memory](../../../../coda/graph/wire.md#owned-memory). `verify` has to say `unsupported profile` |
 | [numbers.txt](numbers.txt) | `KIND \| BYTES \| ANSWER` | Integers of up to 32 bits (`u`), signed (`s`) and of up to 64 bits (`w`) as two halves |
 | [graphs.txt](graphs.txt) | `NAME \| MODULE \| EDITS \| BYTES \| ANSWER` | What `verify` says: `valid`, which is silence, or the whole refusal |
 | [runs.txt](runs.txt) | `NAME \| MODULE \| EDITS \| REQUEST \| ANSWER` | What `evaluate` says, with a request as in [runs.txt](../graph/README.md#runs) of suite 51 |

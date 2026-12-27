@@ -1,16 +1,18 @@
 // The types of a module of Wire v2. A number below 16 is a primitive type, and the others
 // are entries of a table. Each one stands behind the types in it, and one with a lower
-// height comes first. The graph only has signatures. This also checks the entries for owned
-// memory, and then the reader stops behind the table, so all others see signatures alone.
+// height comes first. Next to signatures there are those for owned memory.
 //
 // A row has the height, how deep signatures are nested, and the places of two lists of
 // cells: the types of the inputs and those of the results. A list has the form of those in
-// signatures.lyr, with the numbers of the module. A type gets its number in the graph once
-// something takes a value of it, as in Wire v1.
+// signatures.lyr, with the numbers of the module. The results of a signature with outcomes
+// are a list of one type, which is the entry of the outcomes. A signature gets its number in
+// the graph once something takes a value of it, as in Wire v1.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 let env.package.graph.cells
+
+let env.package.graph.owned_types
 
 let env.package.graph.places
 
@@ -39,8 +41,13 @@ let {pub} count : bytes -> u32 :=
 let row : u32 -> u32 :=
   | type -> wire_places.types + 16 * (type - first)
 
-let {pub} is_signature : bytes -> u32 -> bool :=
+let {pub} is_entry : bytes -> u32 -> bool :=
   | b type -> type - first < count b
+
+let {pub} is_function : bytes -> u32 -> bool :=
+  | b type -> match is_entry b type with
+    | true  -> form b type = is_a_signature
+    | false -> false
 
 let {pub} inputs : bytes -> u32 -> u32 :=
   | b type -> cells.load4 b (row type + 8)
@@ -107,24 +114,21 @@ let entry : bytes -> u32 -> u32 :=
     let at := wire.position b;
     let _  := cells.store4 b (offset type) at;
     let _  := cells.clear b (row type) (row type + 16);
-    let _  := cells.store4 b wire_places.names_input 0;
+    let _  := wire_owned.begin b;
     let x  := wire.byte b;
     let _  := match x with
       | 0 -> signature b type at
-      | 1 -> (
-        let _ := outcomes b type at;
-        note b type is_outcomes
-      )
+      | 1 -> outcomes b type at |> note b type
       | 2 -> (
-        let _ := wire_owned.alignment b;
+        let _ := wire_owned.alignment b |> set_number b type;
         note b type is_pointer
       )
       | 3 -> (
-        let _ := wire_owned.owner b;
+        let _ := wire_owned.owner b |> set_number b type;
         note_duty b type
       )
       | 4 -> (
-        let _ := wire_owned.grants b;
+        let _ := wire_owned.grants b |> set_number b type;
         note_duty b type
       )
       | _ -> not_in_graph (x < 7) at;
@@ -136,9 +140,10 @@ let not_in_graph : bool -> u32 -> u32 :=
     | true  -> wire.unsupported 0
     | false -> wire.refuse 8 at
 
-// What an entry is. A signature has the place of a list where the others have a 0, and
-// these have one of the numbers behind it. An owner or a state can speak about an input
-// of the function, and then only a result can have it.
+// What an entry is. A signature has the place of a list where the others have a 0. Behind
+// it outcomes have the place of their number, which is in front of their lists, and the
+// others have one of these. An owner or a state can speak about an input of the function,
+// and then only a result can have it.
 let is_a_signature := 0
 
 let is_outcomes    := 1
@@ -151,17 +156,22 @@ let is_result_duty := 4
 
 let form : bytes -> u32 -> u32 :=
   | b type -> match inputs b type with
-    | 0 -> results b type
+    | 0 -> match results b type with
+      | _ when results b type < wire_places.lists -> results b type
+      | _                                         -> is_outcomes
     | _ -> is_a_signature
 
 let note : bytes -> u32 -> u32 -> u32 :=
   | b type is -> (
     let _ := wire.needs b wire.has_owned;
+    let _ := put (b, wire_places.owned_marks + type - first, 1);
     cells.store4 b (row type + 12) is
   )
 
 let note_duty : bytes -> u32 -> u32 :=
-  | b type -> cells.load4 b wire_places.names_input + is_duty |> note b type
+  | b type -> match wire_owned.names_far b with
+    | true  -> note b type is_result_duty
+    | false -> note b type is_duty
 
 let signature : bytes -> u32 -> u32 -> u32 :=
   | b type at -> (
@@ -178,24 +188,50 @@ let signature : bytes -> u32 -> u32 -> u32 :=
       | false -> cells.store4 b (row type + 4) n
   )
 
-// The number of an entry with outcomes stands where other signatures have a place.
+// Make the list with the only entry behind the byte.
 let several : bytes -> u32 -> u32 :=
   | b type -> (
     let at := wire.position b;
     let x  := wire.number   b;
-    let _  := wire.must (is_signature b x) 8 at;
+    let _  := wire.must (is_entry b x) 8 at;
     let _  := wire.must (form b x = is_outcomes) 8 at;
     let _  := inherit b type x;
-    cells.store4 b (row type + 12) x
+    let to := room_for b 4;
+    let _  := cells.store b to 1;
+    let _  := cells.store b (to + 2) x;
+    cells.store4 b (row type + 12) to
   )
 
-// Read two or more lists of results. Their cells stand one behind the other.
+// Whether a signature has outcomes.
+let {pub} has_outcomes : bytes -> u32 -> bool :=
+  | b type -> (
+    let given := results b type;
+    match cells.load b given with
+      | 1 when is_entry b (cells.load b (given + 2)) ->
+        form b (cells.load b (given + 2)) = is_outcomes
+      | _                                            -> false
+  )
+
+// Take so many bytes behind the lists, and return where they start.
+let room_for : bytes -> u32 -> u32 :=
+  | b length -> (
+    let to := cells.load4 b wire_places.list_end;
+    let _  := wire.must_fit (to + length < wire_places.list_stop + 1);
+    let _  := cells.store4 b wire_places.list_end (to + length);
+    to
+  )
+
+// Read two or more lists of results. Their cells stand one behind the other, and in front of
+// them their number. Return its place.
 let outcomes : bytes -> u32 -> u32 -> u32 :=
   | b type at -> (
     let to    := wire.position b;
     let total := wire.items    b;
     let _     := wire.must (1 < total) 8 to;
-    outcomes_from b type at total
+    let place := room_for b 2;
+    let _     := cells.store b place total;
+    let _     := outcomes_from b type at total;
+    place
   )
 
 // The bytes of an entry are kept, and a list takes at most 263 of them.
@@ -213,13 +249,9 @@ let outcomes_from : bytes -> u32 -> u32 -> u32 -> u32 :=
 let list : bytes -> u32 -> bool -> u32 :=
   | b type is_given -> (
     let taken := wire.items b;
-    let to    := cells.load4 b wire_places.list_end;
-    let end   := to + 2 + 2 * taken;
-    let _     := match wire_places.list_stop < end with
-      | true  -> text.stop "unsupported size"
-      | false -> cells.store4 b wire_places.list_end end;
-    let _ := cells.store b to taken;
-    let _ := children b type is_given (to + 2) end;
+    let to    := room_for b (2 + 2 * taken);
+    let _     := cells.store b to taken;
+    let _     := children b type is_given (to + 2) (to + 2 + 2 * taken);
     to
   )
 
@@ -244,8 +276,8 @@ let child : bytes -> bool -> u32 :=
       | 6 -> wire.refuse 8 at
       | 7 -> wire.refuse 8 at
       | 8 -> wire.needs b wire.has_owned
-      | _ when is_signature b x -> form b x |> may_stand b is_given at
-      | _                       -> must_be_type b x at;
+      | _ when is_entry b x -> form b x |> may_stand b is_given at
+      | _                   -> must_be_type b x at;
     x
   )
 
@@ -269,6 +301,9 @@ let inherit : bytes -> u32 -> u32 -> u32 :=
     let _ := match has_vector b x with
       | true  -> put (b, wire_places.vector_marks + type - first, 1)
       | false -> 0;
+    let _ := match has_owned b x with
+      | true  -> put (b, wire_places.owned_marks + type - first, 1)
+      | false -> 0;
     match holds_signature b x with
       | true  -> put (b, wire_places.inner_marks + type - first, 1)
       | false -> 0
@@ -286,12 +321,16 @@ let raise : bytes -> u32 -> u32 -> u32 :=
     | true  -> cells.store4 b at n
     | false -> 0
 
-// Read the type of a value behind the table, where each entry is a signature.
+// Read the type of an input of a block. That can be an owner or a state which says nothing
+// more, and none that speaks about an input of the function.
 let {pub} value : bytes -> u32 :=
   | b -> (
     let at := wire.position b;
     let x  := wire.number   b;
-    let _  := must_be_type b x at;
+    let _  := match x with
+      | _ when x - 5 < 4    -> wire.needs b wire.has_owned
+      | _ when is_entry b x -> form b x |> may_stand b true at
+      | _                   -> must_be_type b x at;
     x
   )
 
@@ -303,8 +342,6 @@ let must_be_type : bytes -> u32 -> u32 -> u32 :=
       let _ := put (b, places.vectors, 1);
       wire.needs b wire.has_vectors
     )
-    | _ when x < 9            -> wire.unsupported 0
-    | _ when is_signature b x -> wire.needs b wire.has_references
     | _                       -> wire.refuse 8 at
 
 let offset : u32 -> u32 :=
@@ -327,8 +364,15 @@ let {pub} has_vector : bytes -> u32 -> bool :=
 let {pub} has_inner : bytes -> u32 -> bool :=
   | b type -> get (b, wire_places.inner_marks + type - first) = 1
 
-let {pub} is_reference : u32 -> bool :=
-  | type -> first < type + 1
+let {pub} has_owned : bytes -> u32 -> bool :=
+  | b type -> match type < first with
+    | true  -> type - 5 < 4
+    | false -> get (b, wire_places.owned_marks + type - first) = 1
+
+let {pub} is_reference : bytes -> u32 -> bool :=
+  | b type -> match type < first with
+    | true  -> false
+    | false -> form b type = is_a_signature
 
 // Note that something uses a signature, and write its lists for the graph.
 let {pub} use : bytes -> u32 -> u32 :=
@@ -361,25 +405,80 @@ let translate_from : bytes -> u32 -> u32 -> u32 :=
 let {pub} in_graph : u32 -> u32 :=
   | place -> place - wire_places.lists + wire_places.graph_lists
 
-// The number of a type in the graph, for a value of it.
+// The number of a type in the graph, for a value of it or for the outcomes of a signature.
+// Those for owned memory without an entry have the order of the module.
 let {pub} number : bytes -> u32 -> u32 :=
-  | b type -> match type < first with
-    | true  -> type
-    | false -> (
-      let at := wire_places.type_numbers + 2 * (type - first);
-      match cells.load b at with
-        | 0 -> (
-          let _     := use b type;
-          let given := inputs b type |> in_graph;
-          let n     := results b type |> in_graph |> signatures.intern b given;
-          let _     := wire.must_fit (0 < n);
-          let _     := cells.store b at n;
-          n
-        )
-        | _ -> cells.load b at
+  | b type -> match type with
+    | _ when type < 5     -> type
+    | _ when type < first -> owned_types.pointer + type - 5
+    | _ -> match form b type with
+      | _ when form b type = is_a_signature -> signature_number b type
+      | _ when form b type = is_outcomes    -> outcomes_number b type
+      | _ -> (
+        let _ := put (b, wire_places.type_marks + type - first, 1);
+        its_number b type
+      )
+
+let its_number : bytes -> u32 -> u32 :=
+  | b type -> cells.load b (wire_places.type_numbers + 2 * (type - first))
+
+let set_number : bytes -> u32 -> u32 -> u32 :=
+  | b type n -> cells.store b (wire_places.type_numbers + 2 * (type - first)) n
+
+let signature_number : bytes -> u32 -> u32 :=
+  | b type -> match its_number b type with
+    | 0 -> (
+      let _     := use b type;
+      let given := inputs b type |> in_graph;
+      let n     := results b type |> in_graph |> signatures.intern b given;
+      let _     := wire.must_fit (0 < n);
+      let _     := set_number b type n;
+      n
+    )
+    | _ -> its_number b type
+
+// The lists of the outcomes stand one behind the other here and in the record.
+let outcomes_number : bytes -> u32 -> u32 :=
+  | b type -> match its_number b type with
+    | 0 -> (
+      let place := results b type;
+      let total := cells.load b place;
+      let stop  := behind_lists b (place + 2) total;
+      let (n, to) := owned_types.open b (2 + stop - place);
+      let _ := put (b, wire_places.type_marks + type - first, 1);
+      let _ := cells.store b to owned_types.has_outcomes;
+      let _ := cells.store b (to + 2) total;
+      let _ := copy_lists b (place + 2) total (to + 4);
+      let _ := set_number b type n;
+      n
+    )
+    | _ -> its_number b type
+
+let behind_lists : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> at
+    | _ -> behind_lists b (at + 2 + 2 * cells.load b at) (left - 1)
+
+let copy_lists : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left to -> match left with
+    | 0 -> 0
+    | _ -> (
+      let length := 2 + 2 * cells.load b at;
+      let _      := cells.load b at |> cells.store b to;
+      let _      := copy_numbers b (at + 2) (at + length) (to + 2);
+      copy_lists b (at + length) (left - 1) (to + length)
     )
 
-// Refuse an entry that nothing uses, once all of the module was read.
+let copy_numbers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop to -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> number b |> cells.store b to;
+      copy_numbers b (at + 2) stop (to + 2)
+    )
+
+// Refuse an entry that nothing uses, and an owner whose object a missing import ends, once
+// all of the module was read.
 let {pub} must_be_used : bytes -> u32 :=
   | b -> used_from b first (first + count b)
 
@@ -389,5 +488,17 @@ let used_from : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let is_used := get (b, wire_places.type_marks + type - first) = 1;
       let _       := wire.must is_used 8 (cells.load4 b (offset type));
+      let _       := wire.must (has_end b type) 8 (cells.load4 b (offset type));
       used_from b (type + 1) stop
+    )
+
+let has_end : bytes -> u32 -> bool :=
+  | b type -> match form b type with
+    | _ when form b type < is_duty -> true
+    | _ -> (
+      let at := its_number b type |> owned_types.record b;
+      match cells.load b at with
+        | _ when cells.load b at = owned_types.is_state         -> true
+        | _ when cells.load b (at + 14) < owned_types.by_import -> true
+        | _ -> cells.load b (at + 16) < cells.load4 b wire_places.import_count
     )

@@ -1,0 +1,114 @@
+// The types of owned memory in the graph. Lists of types and the table of homes keep them
+// as numbers from `pointer` on, far behind those of signatures. The first four say nothing
+// more. Each of the others has a record at the end of the room for code. The first records
+// stand last, and no code may reach them.
+//
+//   pointer   1  low  high                        the alignment
+//   owner     2  PLACE  BOUND  end  name          where the object is, and its size
+//   state     3  count  GRANT...
+//   GRANT     PLACE  BOUND  BOUND  mode  0        up to where the grant goes
+//   outcomes  4  count  LIST...                   the results of each
+//   PLACE     kind  number                        see `listed`
+//   BOUND     0  0  low  high                     so many bytes
+//             kind + 1  number  low  high         a word times so many
+//
+// An owner ends with `free`, with the frame of its slot or with the import of that name.
+// A function with outcomes has one result in its list, whose type is the outcomes. So a
+// walk over the code needs to know nothing about them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+// A pointer to single bytes, an owner and a state as a block gets them, and a state
+// without a grant.
+let {pub} pointer      := 4096
+
+let {pub} owner        := 4097
+
+let {pub} state        := 4098
+
+let {pub} no_grants    := 4099
+
+let first              := 4100
+
+let {pub} is_pointer   := 1
+
+let {pub} is_owner     := 2
+
+let {pub} is_state     := 3
+
+let {pub} has_outcomes := 4
+
+// Where the pointer of an owner or a grant is, or the word of a bound: in the same list,
+// among the inputs of the function, or a value in front of the block. No list or function
+// has number `nowhere`.
+let {pub} listed    := 0
+
+let {pub} given     := 1
+
+let {pub} defined   := 2
+
+let {pub} nowhere   := 65535
+
+let {pub} by_free   := 1
+
+let {pub} by_slot   := 2
+
+let {pub} by_import := 3
+
+let {pub} reads     := 1
+
+let {pub} writes    := 2
+
+let {pub} changes   := 3
+
+// Four bytes for each type with the place of its record.
+let room := 16384
+
+// The first record ends here.
+let {pub} rows := places.code_stop - 4 * room
+
+let {pub} count : bytes -> u32 :=
+  | b -> cells.load4 b places.owned_count
+
+// Add a type whose record has so many bytes. Return its number and the place.
+let {pub} open : bytes -> u32 -> (u32, u32) :=
+  | b taken -> (
+    let n   := count b;
+    let end := match n with
+      | 0 -> rows
+      | _ -> cells.load4 b places.owned_end;
+    let _ := match n < room with
+      | true  -> 0
+      | false -> text.refuse_size b;
+    let _ := match cells.load4 b places.code_end + taken < end + 1 with
+      | true  -> 0
+      | false -> text.refuse_size b;
+    let _ := cells.store4 b (rows + 4 * n) (end - taken);
+    let _ := cells.store4 b places.owned_end (end - taken);
+    let _ := cells.store4 b places.owned_count (n + 1);
+    (first + n, end - taken)
+  )
+
+// Refuse a module whose code has come up to the records. A reader asks behind each
+// function, and nobody looks at a record before.
+let {pub} must_stand_apart : bytes -> u32 :=
+  | b -> match count b with
+    | 0 -> 0
+    | _ -> match cells.load4 b places.owned_end < cells.load4 b places.code_end with
+      | true  -> text.refuse_size b
+      | false -> 0
+
+let {pub} is_one : u32 -> bool :=
+  | type -> type - pointer < 4 + room
+
+// The place of the record of a type, or 0 for one of the first four.
+let {pub} record : bytes -> u32 -> u32 :=
+  | b type -> match type < first with
+    | true  -> 0
+    | false -> cells.load4 b (rows + 4 * (type - first))
