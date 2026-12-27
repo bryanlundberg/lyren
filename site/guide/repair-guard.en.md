@@ -7,6 +7,10 @@ Try the middle test by hand. Is 8 strictly less than 8?
 :::
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let main :=
   | () -> (
     let a := point (fits 7 = 1);

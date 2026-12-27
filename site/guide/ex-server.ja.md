@@ -9,6 +9,11 @@ HTTP/1.1 の接続を 1 本使って，赤と青の人気投票をします．�
 リクエストのバイト列を受け取り，ルートを選んで HTTP 応答を返します．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/server)
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
 // One HTTP/1.1 connection carries one poll. Reuse the line buffer for bodies.
 let line := (
   | ended

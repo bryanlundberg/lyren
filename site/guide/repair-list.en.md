@@ -7,6 +7,10 @@ Compare `[7]` with `[0]`. Should changing the value change the length?
 :::
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let main :=
   | () -> (
     let a := point (count [] = 0);

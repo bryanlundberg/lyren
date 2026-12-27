@@ -12,6 +12,11 @@ Playground の入力欄に短い JavaScript のプログラムを書いてみま
 同じ式を何度も評価すると，いつから JIT が働くでしょうか．生成された WebAssembly を調べ，インタプリタだけで走らせたときと結果を比較します．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/js)
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+
 // A loop keeps its test and body so it can run them again without parsing.
 let expression := (
   | number   u32

@@ -7,6 +7,10 @@ A line feed has value 10. Divide by 16 and keep both the quotient and the remain
 :::
 
 ```lyren
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+
 let main :=
   | () -> (
     let _ := emit (read 0);

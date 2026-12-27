@@ -1,6 +1,6 @@
 # Modules of a unit
 
-A unit can join modules, as [S0](../.x/spec/s0/README.md#modules-and-imports)
+A unit can join modules, as [S0](../.x/spec/s0/modules.md)
 does. A header `let env.module := env.path` names the module of the
 declarations before it and closes it. Another module, above or below it,
 says where each name is from:

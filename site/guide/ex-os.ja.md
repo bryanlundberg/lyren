@@ -9,6 +9,11 @@
 実機に近い例では，QEMU でディスクから起動し，Notes に文字を打ってから Tab を押してみてください．どのタスクがキーを読み，どの順番で２枚のウィンドウを描き直すでしょうか．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/os)
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
 // Each column has one entry per task. Code has 16 slots plus a halt byte.
 let kernel := new (
   code  : bytes,

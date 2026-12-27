@@ -7,6 +7,9 @@ Its byte value is 95. Compare it with the last uppercase letter `Z` (90) and the
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+
 let main :=
   | () -> scan (read 0)
 

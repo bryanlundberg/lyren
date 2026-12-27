@@ -7,6 +7,9 @@ The end of the stream is 4294967295. Look for the branch that handles it before 
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+
 let main :=
   | () -> (
     let _ := write (classify (read 0));

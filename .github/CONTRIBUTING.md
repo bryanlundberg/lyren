@@ -191,6 +191,11 @@ Prefer clause patterns when they can express the cases directly.
 Binding the input just to match it again hides the rule.
 
 ```lyren
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get, size)
+
 let is_empty :=
   | (0 : u32)        -> true
   | (_ : u32)        -> false

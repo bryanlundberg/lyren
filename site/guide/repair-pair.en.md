@@ -7,6 +7,10 @@ Imagine swapping the two dimensions of a square. Would the result change?
 :::
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let main :=
   | () -> (
     let a := point (width (3, 8) = 3);

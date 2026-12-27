@@ -52,7 +52,7 @@ Expect A followed by a newline. Discard partial output on failure.
 ## Scope
 
 Typed clauses infer results in declaration order. Explicit signatures allow forward and recursive calls. See [revision 7](../../../.x/spec/s0/#uniform-definitions-in-revision-7) for nominal wrappers, aliases and examples.
-`link_modules` resolves [modules and imports](../../../.x/spec/s0/#modules-and-imports)
+`link_modules` resolves [modules and imports](../../../.x/spec/s0/modules.md)
 between the lexer and the parser and removes their headers, so later
 passes see one unit. A unit without headers skips the pass. Otherwise
 each top-level name takes a second row of the symbol table and each path one.
@@ -63,9 +63,9 @@ the searches for one spelling together make at most one trip around the table.
 checks wraparound and exhaustion in both layouts.
 
 C0 knows the words of S0 by itself, so no unit holds a source for the
-[modules that declare them](../../../.x/spec/s0/words.md). `words_at` gives the words of
-such a module as a set of bits, one for each token kind, and `import_words` checks the
-names of an import against it.
+[modules that declare them](../../../.x/spec/s0/modules.md#the-words-of-the-language).
+`words_at` gives the words of such a module as a set of bits, one for each token kind,
+and `import_words` checks the names of an import against it.
 
 A [computed value](../../../.x/spec/s0/#computed-values) compiles to a function
 without inputs, which `computed` calls at each use. The

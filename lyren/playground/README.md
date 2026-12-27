@@ -121,7 +121,7 @@ comes with it. Its order is the menu order and the frame order.
 | Evaluate postfix arithmetic | [examples/postfix.lyr](examples/postfix.lyr) | `14`, `2`, then three refused lines |
 | Shared subtree | [tree.lyr](../compiler/examples/tree.lyr) | `A` |
 | Choose a letter | [example.lyr](../compiler/examples/example.lyr) | `A` and LF |
-| A rejected program | [examples/unknown.lyr](examples/unknown.lyr) | E19 at line 7, column 25 |
+| A rejected program | [examples/unknown.lyr](examples/unknown.lyr) | E19 at line 10, column 25 |
 
 The frames example is a small instance of Lyren's motivating parser: it
 borrows one input buffer, and an ordered guard compares each offset with

@@ -7,6 +7,10 @@ Substitute 0 for `n`. Which part of the expression survives the addition?
 :::
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let main :=
   | () -> (
     let a := point (digit 0 = 48);

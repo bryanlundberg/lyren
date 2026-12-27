@@ -14,6 +14,11 @@ and compare the result with the interpreter alone.
 [Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/js)
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+
 // A loop keeps its test and body so it can run them again without parsing.
 let expression := (
   | number   u32

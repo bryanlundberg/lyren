@@ -9,6 +9,11 @@
 自己同型群の作用で変わらない元を求め，不動体を調べます．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/galois)
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes, get, size)
+
 let q := new (u32, u32, u32, u32)
 
 let main :=

@@ -10,6 +10,11 @@ Trace an expression to stack instructions and inspect the correctness proof.
 [Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/compiler)
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+
 // Give x, an optional ! to schedule, a prefix tree and optional | bytecode.
 let tree := (
   | atom   u32

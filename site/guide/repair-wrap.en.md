@@ -7,6 +7,10 @@ Line up `tickets 12` with the pattern `tickets n`. Which name takes the place of
 :::
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let tickets := new u32
 
 let main :=

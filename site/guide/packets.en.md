@@ -7,6 +7,10 @@ Give the program just A, without a newline. Which symbol will it print when the 
 :::
 
 ```lyren
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+
 let result := (
   | complete u32
   | missing

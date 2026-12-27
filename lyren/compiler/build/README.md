@@ -16,7 +16,7 @@ The workspace driver evaluates member modules this way, as described in
 
 Join `lyren/std/build/build.lyr`, `host.lyr`, `workspace.lyr` and behind `--`
 the module with [join.sh](../../../.x/join.sh). It closes each of the first
-three with a [header](../../.x/spec/s0/#modules-and-imports) such as
+three with a [header](../../.x/spec/s0/modules.md) such as
 `let env.module := env.std.build`. The paths of the other two are
 `env.deps.compiler.build.host` and `env.deps.compiler.build.workspace`.
 The module sees only what it imports from these paths. Build the front

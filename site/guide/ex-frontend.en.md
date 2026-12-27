@@ -10,6 +10,11 @@ Follow an input event through a state change and the next render.
 [Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/frontend)
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
 // One task per line. A leading ! marks a priority task.
 let main :=
   | () -> (

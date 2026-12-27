@@ -95,8 +95,8 @@ Comparisons take unsigned words and return bool. There are no conversions.
 | write | u32 -> u32 | Write one byte and return it |
 | slack | () -> u32 | Return how many more calls can [nest](nested-calls.md#what-slack-answers) at least |
 
-A file says at its top [where each of these words comes from](words.md), as in
-`let env.s0.io.(write)`.
+A file says at its top, as in `let env.s0.io.(write)`,
+[where each of these words comes from](modules.md#the-words-of-the-language).
 
 All allocations live until the invocation ends. Copies of bytes alias the
 same region. Empty regions are valid. Reject an access with a byte at or beyond
@@ -121,6 +121,10 @@ top, before its imports and declarations.
 
 ~~~lyren
 let env.memory := 4
+
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, put)
 
 let main :=
   | (_ : u32) : u32 -> (
@@ -208,6 +212,9 @@ positions. The compiler checks nominal identity and product structure
 before introducing any of the names.
 
 ~~~lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+
 let example : (u32, bool) -> u32 :=
   | input -> (
     let (n, ready) : (u32, bool) := input;
@@ -229,6 +236,9 @@ previous unguarded arm has already handled it. A final unguarded wildcard
 is still mandatory.
 
 ~~~lyren
+let env.core.bool.(bool)
+let env.core.num.(u32)
+
 let classify : (u32, bool) -> u32 :=
   | (status, ready) -> match status with
     | 0 when ready -> 1
@@ -239,6 +249,9 @@ let classify : (u32, bool) -> u32 :=
 ## Uniform definitions in revision 7
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let base := 33
 
 let double :=
@@ -259,6 +272,9 @@ recursion and forward calls. A name can also stand for
 [a computed value](#computed-values). Local bindings evaluate once.
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let user_id := new u32
 
 let post_id := new u32
@@ -291,6 +307,9 @@ can select a separate legacy parser.
 ### Explicit clause results
 
 ~~~lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+
 let choose :=
   | (ok : bool, value : u32) : u32 -> match ok with
     | true  -> value
@@ -306,6 +325,9 @@ body determines the result before its first use.
 ### Clauses that name a shape
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let shape := (
   | small
   | circle u32
@@ -338,6 +360,9 @@ for rows of several types.
 ### Currying and products
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let add :=
   | (x y : u32) : u32 -> x + y
 
@@ -363,6 +388,9 @@ this executable subset.
 ### Computed values
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let base   := 64
 
 let letter := base + 1
@@ -406,6 +434,9 @@ Nothing at all on the right is E27.
 when it only acts, and has it as its input when it needs nothing.
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let line :=
   | (a b : u32) -> (
     let _ := write a;
@@ -455,6 +486,9 @@ means that every field takes its [default](#default-values-of-fields).
 ### Labeled products
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let point := new (x : u32, y : u32)
 
 let across :=
@@ -489,6 +523,9 @@ in the image, which is the one that the positional product gives.
 ### Default values of fields
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let shape := new (
   wide : u32 := 60,
   tall : u32 := 3 + low,
@@ -523,6 +560,9 @@ there, as in `shape both`, has all its fields.
 ### Lists
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let sum :=
   | (items : [u32]) : u32 -> match items with
     | []          -> 0
@@ -559,67 +599,16 @@ at most 60 words.
 
 ### Modules and imports
 
-~~~lyren
-let {pub} double :=
-  | (x : u32) -> x + x
-
-let hidden := 1
-
-let env.module := env.lib.arith
-
-let env.lib.arith
-
-let hidden := 5
-
-let main :=
-  | (_ : u32) -> write (arith.double 30 + hidden)
-~~~
-
-The program writes A. C0 reads one unit, so files are joined before it
-runs. A header `let env.module := env.path` names the module of the
-declarations before it and closes it. Another module says where each name
-that it uses is from, in one of two ways.
-
-- `let env.path` imports the module. Its name is the last one of the path,
-  and `arith.double` is the declaration `double` in it. The name selects types
-  and variants too, also in a pattern such as `shapes.line n`.
-- `let env.path.(name, ...)` imports the names in the list, which the module
-  then writes alone. A comma may follow the last one.
-
-The modules can stand in any order and import from each other. A function
-that is used above its declaration needs its written result type there too.
-A name with any scope but `{self}` can be imported, and one without a scope
-has that scope. C0 knows no packages, so the
-[workspace build](../../../build/packages.md) checks that the scope reaches
-the module that imports. One module can be imported in both ways.
-
-An import list can have a scope too, as in `let {pub} env.path.(name)`.
-Then the module passes the names on, and others import them from its own
-path as if it had declared them.
-
-Imports stand at the top of their module, before every declaration. Only
-comments and the header for the [memory](#memory) may precede them. No name
-of a closed module is in scope without an import, so a module can reuse any
-name that it does not import. Importing a type does not bring its variants.
-Labels belong to their type and need no import. The last module needs no
-header, because no other one can then import from it. Its names are those of
-the unit, and the entry is what `main` means there, declared or imported.
-
-An import after a declaration is E10, and so is a malformed header. An
-unknown path is E19 at its last name, or at the first name of the list. An
-unknown name is E19 at the name, and so is one with the scope `{self}` or
-one that modules only pass on to each other. The name of a module that
-stands alone, with no dot after it, is E19 there, since a module is not a
-value. A name imported twice is E15, and so is the name of a module. A name
-both imported and declared is E15 at the declaration, and a second header
-for one path is E15 at the last name of that path. An empty list is E14, as
-is a reserved word in it or after a module's dot. A unit without headers is
-one module. Modules leave no trace in the image, which is the one that
-distinct names give.
+A file imports each name that it uses and does not declare, as in
+`let env.lib.arith.(double)` and `let env.s0.io.(write)`. [Modules and
+imports](modules.md) has the rules and the modules of the words above.
 
 ### Pipelines and operator precedence
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let scale :=
   | (factor x : u32) : u32 -> factor * x
 

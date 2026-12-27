@@ -7,6 +7,8 @@
 所有者は値を別の人に渡せます．この操作を移動と呼びます．移動後は元の名前でその値を使えません．一方，借用では所有者が後始末の責任を持ったまま，一時的に値を使わせます．[moved_once](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/moved_once.lyr) と [moved_twice](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/moved_twice.lyr) の `work` を比べます．
 
 ```lyren
+let env.core.num.(u32)
+
 let one := new u32
 
 let shut : one -> u32 :=

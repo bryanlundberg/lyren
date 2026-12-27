@@ -7,6 +7,9 @@ The left child of `root` is another fork. Follow its left child to find the firs
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let tree := (
   | leaf u32
   | fork (tree, tree)

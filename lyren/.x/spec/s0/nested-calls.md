@@ -34,6 +34,10 @@ stays. So a loop in this form runs for any number of rounds, and every loop over
 data needs it, with the result so far as an input.
 
 ~~~lyren
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
 let sum :=
   | (data : bytes) (at total : u32) : u32 -> match at = size data with
     | true  -> total
@@ -47,6 +51,10 @@ The called function can also be another one. So each state of a scanner can be a
 function that calls the next state:
 
 ~~~lyren
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
 let blank :=
   | (text : bytes) (at words : u32) : u32 -> match at = size text with
     | true  -> words

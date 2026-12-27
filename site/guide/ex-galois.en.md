@@ -10,6 +10,11 @@ Compute which field elements stay fixed under a group of automorphisms.
 [Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/galois)
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes, get, size)
+
 let q := new (u32, u32, u32, u32)
 
 let main :=

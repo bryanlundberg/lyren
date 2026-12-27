@@ -7,6 +7,9 @@
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let tree := (
   | leaf u32
   | fork (tree, tree)

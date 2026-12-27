@@ -5,6 +5,11 @@ type queries, process binder and native compiler use the same implementation
 in [clauses.lyr](../../bootstrap/c0/core/clauses.lyr).
 
 ~~~lyren
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(get)
+
 let describe :=
   | (0 : u32) -> "zero"
   | (n : u32) -> "positive"
@@ -18,6 +23,8 @@ A row can also name a variant of a sum, with or without a pattern of its
 payload, or one of the two forms of a list.
 
 ~~~lyren
+let env.core.num.(u32)
+
 let shape := (
   | small
   | circle u32

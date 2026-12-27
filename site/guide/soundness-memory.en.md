@@ -7,6 +7,8 @@ An array holds two boxes. You lend a slice to a reader and give the array to ano
 An owner can hand a value on. After a move the old name no longer gives access to that value. A loan gives temporary access while responsibility for cleanup stays with the owner. Start with the two versions of `work` in [moved_once](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/moved_once.lyr) and [moved_twice](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/moved_twice.lyr).
 
 ```lyren
+let env.core.num.(u32)
+
 let one := new u32
 
 let shut : one -> u32 :=

@@ -7,6 +7,10 @@ Start at `sum 4 0`. When the countdown reaches 3, which number should already be
 :::
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let main :=
   | () -> (
     let a := point (sum 0 7 = 7);

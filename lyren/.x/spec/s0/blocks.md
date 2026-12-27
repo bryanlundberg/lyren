@@ -4,6 +4,9 @@ The steps of a [sequence](README.md#unit-and-sequences) can stand on lines of
 their own, without parentheses and semicolons.
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let line :=
   | (a b : u32) ->
     let _ := write a
@@ -28,6 +31,9 @@ This prints `HIOK!`. With the signs it reads as follows, and both spellings give
 the same image.
 
 ~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let line :=
   | (a b : u32) -> (
     let _ := write a;

@@ -7,6 +7,9 @@
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+
 let main :=
   | () -> (
     let count := scan 0;

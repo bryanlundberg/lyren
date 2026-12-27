@@ -16,7 +16,7 @@ checks both results against a direct evaluation of the original tree.
 ## Assemble and run
 
 Use the repository root as the working directory. Each of the first four
-files ends with an [S0 module header](../../.x/spec/s0/README.md#modules-and-imports)
+files ends with an [S0 module header](../../.x/spec/s0/modules.md)
 that closes its definitions. Concatenate them in this order and append
 exactly one entry point. The proof is a separate dependent unit.
 

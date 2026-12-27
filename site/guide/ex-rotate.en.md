@@ -7,6 +7,9 @@ Only bytes from 97 through 122 reach the expression with `% 26`.
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+
 let main :=
   | () -> rotate 3
 

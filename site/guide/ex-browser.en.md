@@ -10,6 +10,11 @@ Follow a CSS declaration through layout to the painted pixels.
 [Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/browser)
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
 let token := (
   | glyph  u32
   | gap

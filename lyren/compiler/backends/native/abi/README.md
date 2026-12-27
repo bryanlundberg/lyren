@@ -15,7 +15,7 @@ let env.deps.compiler.backends.native.abi.records
 page names so. Files in this directory write `env.package.backends` for the
 same path. Join the files of a program with [join.sh](../../../../../.x/join.sh),
 which closes each with its
-[module header](../../../../.x/spec/s0/README.md#modules-and-imports).
+[module header](../../../../.x/spec/s0/modules.md).
 No front end produces records or contracts yet. Callers build them with
 the constructors.
 

@@ -7,6 +7,11 @@ In a five-byte word, swap the first and last bytes, then the second and fourth. 
 :::
 
 ```lyren
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
 let main :=
   | () -> (
     let buf := alloc 16;

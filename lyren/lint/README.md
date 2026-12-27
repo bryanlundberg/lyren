@@ -212,6 +212,9 @@ Try moving long arguments onto aligned lines. For a repeated group of
 arguments, give the group a type or extract a helper with a clear purpose.
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+
 let choose :=
   | (
     enabled       : bool,

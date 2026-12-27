@@ -7,6 +7,9 @@ Look for the two arms that write `a` when the second read reaches a line feed or
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+
 let main :=
   | () -> (
     let _ := pairs ();

@@ -87,7 +87,7 @@ joins before its own code.
 | [random](random/README.md) | Seeded generators and the entropy protocol |
 | [reactive](reactive/README.md) | Signal dependencies and request lifetimes |
 | [regex](regex/README.md) | Regular expressions in linear time |
-| [s0](s0/) | The words that only [S0](../.x/spec/s0/words.md) has, as `read` and `alloc` |
+| [s0](s0/) | The words that only [S0](../.x/spec/s0/modules.md#the-words-of-the-language) has, as `read` and `alloc` |
 | [shader](shader/README.md) | GLSL ES stage interfaces and instanced rendering |
 | [sql](sql/README.md) | Typed queries and a SQLite model |
 | [sync](sync/README.md) | Word channels and atomic orders |

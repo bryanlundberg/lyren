@@ -7,6 +7,9 @@ Every input byte lies between 0 and 255. Can the first byte match the initial va
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+
 let main :=
   | () -> (
     let _ := decimal (runs 256 0);

@@ -7,6 +7,9 @@
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let pitch  := new u32
 
 let volume := new u32

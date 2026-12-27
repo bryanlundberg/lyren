@@ -7,6 +7,9 @@ There are two consecutive line feeds after `red`. How many times does the arm fo
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+
 let main :=
   | () -> (
     let _ := decimal (lines 0);

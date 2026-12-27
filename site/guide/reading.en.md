@@ -35,13 +35,18 @@ The next example uses S0, the small language that runs in the browser. Start wit
 ## Read one clause at a time {#input}
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+
 let signal :=
  // ^?
   | (true  : bool) : u32 -> 43
   | (false : bool) : u32 -> 45
 ```
 
-`let` binds the name on the left to the definition on the right. Each `|` starts a clause. Both clauses take a `bool`. Each expression to the right of an arrow produces a `u32`. Together the clauses give us a function of type `bool -> u32`.
+The first two lines import the type `bool` with its values and the type `u32` from the modules that declare them.
+
+The next `let` binds the name on the left to the definition on the right. Each `|` starts a clause. Both clauses take a `bool`. Each expression to the right of an arrow produces a `u32`. Together the clauses give us a function of type `bool -> u32`.
 
 The first `true` is a pattern. If the input matches, the result is 43. Trace `signal false` in your head. The first pattern fails, the second succeeds, and the entire expression has the value 45.
 

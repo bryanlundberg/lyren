@@ -7,6 +7,8 @@
 フル方言ではファイルとそこからインポートするモジュールが一つのコンパイル単位を構成します．ドライバーに複数のファイルをまとめて渡すこともできます．次は [scale.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/scale.lyr) から冒頭のコメントを省いたものです．
 
 ```lyren
+let env.core.num.(u32)
+
 let {pub} double : u32 -> u32 :=
   | n -> n + n
 
@@ -51,7 +53,7 @@ let main :=
 
 [インポートを使う S0 パッケージのビルド](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/packages.md#scopes)では，ビルド計画と `let` の直後のスコープを確認します．`check/terms.lyr` の宣言なら，指定なしと `{self}` はファイル内だけです．`{super}` は親の `check` とその配下，`{package}` はパッケージ全体に届きます．`{pub}` ならライブラリが提供する名前を直接の依存元からインポートできます．
 
-ワークスペースのリンカーは C0 より前にアクセスを検査し，違反があれば E26 を出します．C0 単体ではパッケージの依存関係まで検査できません．[連結した S0 の単位](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#modules-and-imports)では非公開名のインポートは E19，名前の重複は E15 です．S0 ではモジュール指定と名前の列挙を使い，フル方言の別名構文と区別します．
+ワークスペースのリンカーは C0 より前にアクセスを検査し，違反があれば E26 を出します．C0 単体ではパッケージの依存関係まで検査できません．[連結した S0 の単位](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/modules.md)では非公開名のインポートは E19，名前の重複は E15 です．S0 ではモジュール指定と名前の列挙を使い，フル方言の別名構文と区別します．
 
 ## 練習問題 —— 再公開された名前を追う {#facade}
 

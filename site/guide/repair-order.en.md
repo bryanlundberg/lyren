@@ -7,6 +7,10 @@ Start at the top and stop at the first match. Does the search reach the literal 
 :::
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let main :=
   | () -> (
     let a := point (boxes 0 = 0);

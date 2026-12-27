@@ -7,6 +7,8 @@ M follows L in ASCII. Change just the first number, then run the code. Does the 
 :::
 
 ```lyren
+let env.s0.io.(write)
+
 let main :=
   | () -> (
     let _ := write 76;
@@ -23,6 +25,12 @@ Open in Playground
 ## Run it {#section-1}
 
 Leave standard input empty. Expect `L` followed by a line break.
+
+## Where `write` comes from {#names}
+
+The first line, `let env.s0.io.(write)`, takes the name `write` from the module `env.s0.io`. Each S0 program of this guide imports all names that it uses, so the top of the file tells you where they come from. Open [io.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/s0/io.lyr) to read the type of `write`, `u32 -> u32`, and what it does.
+
+Types come the same way, as in `let env.core.num.(u32)`. The words and signs of the grammar, such as `let`, `->` and `:=`, need no import.
 
 ## Return values and output {#section-2}
 
@@ -42,7 +50,7 @@ Only the line break survives. Restore `write 76` and insert `let _ := write 121;
 
 Open the example in Playground and run it unchanged. Find the `L` in the output, the `76` in the source and the `10` returned by the final expression. That third value never appears as a printed number.
 
-`write 76` sends one byte. To display the number `76`, send the characters `7` and `6` in order. Replace the first binding with `let _ := write 55;` and insert `let _ := write 54;` immediately after it. Keep the final newline and run again.
+`write 76` sends one byte. To display the number `76`, send the characters `7` and `6` in order. Replace the first binding in `main` with `let _ := write 55;` and insert `let _ := write 54;` immediately after it. Keep the final newline and run again.
 
 ## Where did the newline go? {#missing-newline}
 
@@ -52,7 +60,7 @@ Put another letter after the disputed step. Turn the final `10` into `let _ := 1
 
 ## Follow a byte through two writes {#two-writes}
 
-Restore the original program. Change the first binding to `let letter := write 76;` and insert `let _ := write letter;` before `write 10`. By the time `letter` gets its value, one `L` has already appeared. Reading the name supplies 76 to the second call, which prints another `L`.
+Restore the original program. Change the first binding in `main` to `let letter := write 76;` and insert `let _ := write letter;` before `write 10`. By the time `letter` gets its value, one `L` has already appeared. Reading the name supplies 76 to the second call, which prints another `L`.
 
 Can you keep the name and print just one `L`? Use `let letter := 76;` and leave the second call in place. Changing the second binding to discard its result would achieve nothing. It already does that, as in [the original sequence](#section-2).
 

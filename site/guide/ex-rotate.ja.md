@@ -7,6 +7,9 @@ ASCII の小文字をアルファベット順に 3 文字ずつ進めます．`z
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+
 let main :=
   | () -> rotate 3
 

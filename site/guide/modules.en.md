@@ -7,6 +7,8 @@ To trace a call across files, find the module path, the name the module publishe
 In the full dialect, a file and the modules it imports form a unit. The driver can also take several files together. Here is [scale.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/scale.lyr) without its opening comment.
 
 ```lyren
+let env.core.num.(u32)
+
 let {pub} double : u32 -> u32 :=
   | n -> n + n
 
@@ -51,7 +53,7 @@ Only `{pub}` declarations can be imported here. Renaming a private `seed` to `st
 
 In an [S0 package build with imports](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/packages.md#scopes), check both the build plan and the scope after `let`. For a declaration in `check/terms.lyr`, no scope or `{self}` keeps the name in that file. `{super}` reaches the enclosing `check` module and its descendants. `{package}` reaches the whole package. `{pub}` lets direct consumers of the library import a name it offers.
 
-The workspace linker checks access before C0 and can issue E26. A standalone C0 check cannot verify package dependencies. In a [joined S0 unit](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#modules-and-imports), importing a private name gives E19 and importing a name twice gives E15. Keep the full dialect's rename syntax separate from S0's module and name lists.
+The workspace linker checks access before C0 and can issue E26. A standalone C0 check cannot verify package dependencies. In a [joined S0 unit](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/modules.md), importing a private name gives E19 and importing a name twice gives E15. Keep the full dialect's rename syntax separate from S0's module and name lists.
 
 ## Exercise — follow a public import {#facade}
 

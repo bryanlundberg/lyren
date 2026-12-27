@@ -7,6 +7,9 @@ Try replacing `play note` with `play loud`. The type names let the compiler catc
 :::
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let pitch  := new u32
 
 let volume := new u32
