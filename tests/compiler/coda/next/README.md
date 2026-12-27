@@ -31,6 +31,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    of digits so a swap changes the answer. [The reference checks](replay.lyr)
    also require `tail_ref` for the third function even if all three
    would give the right answer with tags.
+   [`ref_dispatch`](ref_programs.txt) puts a partial application and a
+   lambda with domain `fin 256` beside a lambda with domain `fin 65777`.
+   The bounds have the same remainder modulo 65521. The first pair
+   returns 12 and 3. The last returns a `u64` just above 2³²,
+   which earns 8 only if all its bits survive. The result is 1238.
 2. Every row in [cases.txt](cases.txt) is checked in `//coda/graph:evaluate`, after
    `//coda/graph:optimize` (re-verified with `//coda/graph:verify`), after
    `//coda/graph:halves`, which writes it without an `i64` for processors of 32 bits,

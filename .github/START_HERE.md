@@ -114,6 +114,10 @@ that reaches flat memory through both a sum and a record.
 The [table of arrows that need tags](../lyren/coda/refs.lyr) filters by
 the first argument. [`ref_domains`](../tests/compiler/coda/next/ref_programs.txt)
 checks that three colliding bounds leave one function eligible for `tail_ref`.
+The [closure dispatchers](../lyren/coda/closure_emit.lyr) reuse that
+classification when it spends no checker steps and allocates no types.
+[`ref_dispatch`](../tests/compiler/coda/next/ref_programs.txt) puts
+32-bit and 64-bit results under the same dispatch key.
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`

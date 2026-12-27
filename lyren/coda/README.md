@@ -348,6 +348,14 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     function references, partial/over-applications, and closure dispatch calls.
 30. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
     partial-application wrappers, and `cl_apply_<d>` dispatchers.
+    Closing and emitting dispatchers both visit entries in tag order.
+    Each dispatcher keeps a key for its first argument. Each closure
+    keeps its key or an exclusion flag beside the fallible-lambda flag.
+    The [P2 plan](ref_plan.lyr) is fixed by then. Reuse a decision only
+    when it spent no checker steps and allocated no types. Open bounds
+    and matching keys still require a full comparison. The
+    [collision test](../../tests/compiler/coda/next/ref_programs.txt)
+    pairs closures with different result widths under one key.
 31. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
     `ref` / `call_ref` / `tail_ref` indirect calls, declaration trampolines,
     and `cl_trap_<k>` placeholder functions.
