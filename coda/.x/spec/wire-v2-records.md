@@ -53,7 +53,9 @@ Use [grant rules](types.md#31-grants-in-a-type). Place tags 0 and 1 mean
 same-list position and function input in a result. Tag 2 means an earlier
 dominating value at block entry, indexed by distance d as in ValRef. Tag 3
 is invalid. Check scaled amounts exactly. Require positive scale. Sort grants
-by encoded place, start, end and mode in sequence. Reject duplicate entries.
+by place, start, end and mode, each as a number and not by its encoded bytes:
+1 comes before 128. An amount compares its form first, then its place, then
+its literal or scale. Reject duplicate entries.
 Two `r` ranges in one call-input or result list may overlap as permitted by
 [lending rules](memory.md#6-lending-to-a-call); reject any overlap involving
 `rw`, `w`, or shared modes, and any overlap in block states. Apply the

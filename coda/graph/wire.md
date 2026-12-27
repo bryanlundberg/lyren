@@ -193,10 +193,9 @@ what they leave open the reader takes the rules of the
 | `own` and `state` without their parts stand in no entry | Only the inputs of a block [can leave them out](../.x/spec/types.md#31-grants-in-a-type) |
 | Outcomes stand behind the byte 01 of a signature and nowhere else, and there are two or more | The [binary format](../.x/spec/wire-v2-binary.md#6-section-catalog) |
 
-The pages sort the grants of a state in two ways, by their numbers and by their bytes, where
-128 comes before 1. So the reader only refuses a list that neither of them allows, such as
-one with a grant twice. A list in one order alone is no reason for a refusal until
-[one of them is chosen](https://github.com/ubugeeei-prod/lyren/issues/3819).
+The grants of a state stand in the order of their numbers, as the
+[records](../.x/spec/wire-v2-records.md#types-and-grants) say. A list in another order, such as
+the one of the encoded bytes, or with a grant twice is refused with D8 at the grant.
 
 Nothing checks yet that a place is there and has the right type, or that the import that
 ends an `own` exists.
