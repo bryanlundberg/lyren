@@ -1,0 +1,149 @@
+// The functions of a module of Wire v2 without their code. A row has the fields that the
+// directory at the end of the module repeats: the string of the name, the signature, the
+// flags, the numbers of blocks, values and instructions, the offset of the body and its
+// length. A function's number in the module is its row behind all imports.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.wire
+
+let env.package.graph.wire_frames
+
+let env.package.graph.wire_places
+
+let env.package.graph.wire_strings
+
+let env.package.graph.wire_types
+
+// The most functions and imports of a module, and what a function can have.
+let most        := 65536
+
+let most_blocks := 65536
+
+let most_values := 1000000
+
+let {pub} count :=
+  | (b : bytes) : u32 -> cells.load4 b wire_places.function_count
+
+let {pub} imports :=
+  | (b : bytes) : u32 -> cells.load4 b wire_places.import_count
+
+let row :=
+  | (k : u32) : u32 -> wire_places.functions + 32 * k
+
+// Field i of function k in the order above.
+let {pub} field :=
+  | (b : bytes) (k i : u32) : u32 -> cells.load4 b (row k + 4 * i)
+
+let set_field :=
+  | (b : bytes) (k i n : u32) : u32 -> cells.store4 b (row k + 4 * i) n
+
+let {pub} name :=
+  | (b : bytes) (k : u32) : u32 -> field b k 0
+
+let {pub} signature :=
+  | (b : bytes) (k : u32) : u32 -> field b k 1
+
+// Imports come first in the numbers of functions, so their count is needed here. Nothing
+// reads the rest of them yet.
+let {pub} count_imports :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let n  := wire.count b most;
+    let _  := wire.must (0 < n) 4 at;
+    let _  := cells.store4 b wire_places.import_count n;
+    let _  := wire_frames.leave_out b;
+    wire.skip b
+  )
+
+let {pub} read_signatures :=
+  | (b : bytes) : u32 -> (
+    let n := wire.count b (most - imports b);
+    let _ := match places.name_room < n + imports b with
+      | true  -> text.stop "unsupported size"
+      | false -> cells.store4 b wire_places.function_count n;
+    signatures b 0 n
+  )
+
+let signatures :=
+  | (b : bytes) (k stop : u32) : u32 -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let _     := wire_strings.name b |> set_field b k 0;
+      let at    := wire.position b;
+      let type  := wire.number   b;
+      let _     := wire.must (wire_types.is_signature b type) 8 at;
+      let _     := set_field b k 1 type;
+      let after := wire.position b;
+      let _     := match wire.byte b with
+        | 0 -> 0
+        | 1 -> wire.unsupported 0
+        | _ -> wire.refuse 8 after;
+      signatures b (k + 1) stop
+    )
+
+let {pub} export_count :=
+  | (b : bytes) : u32 -> cells.load4 b wire_places.export_count
+
+// The row of the function that is export k.
+let {pub} exported :=
+  | (b : bytes) (k : u32) : u32 -> cells.load4 b (wire_places.exports + 4 * k)
+
+let {pub} read_exports :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let n  := wire.number   b;
+    let _  := wire.must (0 < n) 10 at;
+    let _  := cells.clear b wire_places.export_marks wire_places.stop;
+    let _  := exports b 0 n;
+    cells.store4 b wire_places.export_count n
+  )
+
+// No function is exported twice, so there are never more exports than functions.
+let exports :=
+  | (b : bytes) (k stop : u32) : u32 -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let at   := wire.position b;
+      let f    := wire.number b - imports b;
+      let _    := wire.must (f < count b) 10 at;
+      let mark := wire_places.export_marks + f;
+      let _    := wire.must (get (b, mark) = 0) 10 at;
+      let _    := put (b, mark, 1);
+      let _    := cells.store4 b (wire_places.exports + 4 * k) f;
+      let kind := wire.position b;
+      let _    := match wire.byte b with
+        | 0 -> 0
+        | 1 -> text.stop "unsupported export"
+        | _ -> wire.refuse 10 kind;
+      exports b (k + 1) stop
+    )
+
+// Read the numbers in front of each body. The blocks behind them are still left out.
+let {pub} read_bodies :=
+  | (b : bytes) : u32 -> (
+    let _ := wire_frames.leave_out b;
+    bodies b 0 (count b)
+  )
+
+let bodies :=
+  | (b : bytes) (k stop : u32) : u32 -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let outer  := wire_frames.enter b;
+      let _      := wire.position b |> set_field b k 6;
+      let _      := wire.left     b |> set_field b k 7;
+      let _      := wire.fixed2   b |> set_field b k 2;
+      let at     := wire.position b;
+      let blocks := wire.count b most_blocks;
+      let _      := wire.must (0 < blocks) 7 at;
+      let _      := set_field b k 3 blocks;
+      let _      := wire.count b most_values |> set_field b k 4;
+      let _      := wire.number b |> set_field b k 5;
+      let _      := wire.skip b;
+      let _      := wire_frames.leave b outer;
+      bodies b (k + 1) stop
+    )

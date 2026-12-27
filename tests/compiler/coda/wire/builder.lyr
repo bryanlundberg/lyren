@@ -1,0 +1,460 @@
+// Write a module of Wire v2 from a text that has the content of each section. It shares
+// nothing with the reader. The first byte of the input is copied to the output, and then
+// come these words with spaces or line breaks around them:
+//
+//   H FLAGS      the header, whose flags are four digits in the order of the bytes
+//   S ID         a section, whose frame is made for what follows
+//   F NAME TYPE FLAGS BLOCKS VALUES INSTRUCTIONS
+//                a function body in the section 0c, with the blocks that follow
+//   T            the directory
+//
+// The content of a section or of a body is made of these:
+//
+//   0c           a byte
+//   n300         an integer with as many bytes as it needs
+//   w300         a word of four bytes
+//   "text        letters
+//   r9:0c        nine such bytes
+//   a5:9:2       nine words from 5 on, each two more than the one before
+//   m9, g9, f9   the strings, signatures of type 16 and bodies of nine functions
+let env.memory := 4
+
+// The content of the section that is open, its rows in the directory, and the functions.
+let content   := 1024
+
+let functions := 2097152
+
+let word      := 3670016
+
+// Cells with numbers: the bytes in the output, the end of the content, the number of
+// sections and functions, the section that is open or 0, and the start of a body or 0.
+let offset   := 0
+
+let end      := 4
+
+let sections := 8
+
+let bodies   := 12
+
+let opened   := 16
+
+let body     := 20
+
+let rows     := 64
+
+let main :=
+  | (_ : u32) : u32 -> (
+    let b := alloc 3674112;
+    let _ := read 0 |> write;
+    let _ := put4 (b, end, content);
+    words b (next b)
+  )
+
+let words :=
+  | (b : bytes) (x : u32) : u32 -> match x with
+    | 0  -> close b
+    | 72 -> (
+      let _ := header b;
+      words b (next b)
+    )
+    | 83 -> (
+      let _ := close b;
+      let _ := next b;
+      let _ := put4 (b, opened, hex b 0);
+      words b (next b)
+    )
+    | 70 -> (
+      let _ := close_body b;
+      let _ := open_body b;
+      words b (next b)
+    )
+    | 84 -> (
+      let _ := close b;
+      let _ := directory b;
+      words b (next b)
+    )
+    | _  -> (
+      let _ := item b x;
+      words b (next b)
+    )
+
+// Write the section that is open with its frame. Without one, bytes go out as they are.
+let close :=
+  | (b : bytes) : u32 -> match get4 (b, opened) with
+    | 0 -> flush b
+    | _ -> (
+      let id    := get4 (b, opened);
+      let _     := close_body b;
+      let stop  := get4 (b, end);
+      let taken := stop - content;
+      let at    := get4 (b, offset);
+      let entry := rows + 12 * get4 (b, sections);
+      let _     := put4 (b, entry, id + 256 * flag id);
+      let _     := put4 (b, entry + 4, at);
+      let _     := put4 (b, entry + 8, taken);
+      let _     := put4 (b, sections, get4 (b, sections) + 1);
+      let _     := frame b id taken;
+      let _     := match id with
+        | 12 -> move_bodies b (get4 (b, bodies)) (get4 (b, offset))
+        | _  -> 0;
+      let _ := flush_from b content stop;
+      let _ := put4 (b, end, content);
+      put4 (b, opened, 0)
+    )
+
+// Move the content to the output.
+let flush :=
+  | (b : bytes) : u32 -> (
+    let _ := flush_from b content (get4 (b, end));
+    put4 (b, end, content)
+  )
+
+let flush_from :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := get (b, at) |> out b;
+      flush_from b (at + 1) stop
+    )
+
+// Give a byte to the output.
+let out :=
+  | (b : bytes) (x : u32) : u32 -> (
+    let _ := write x;
+    put4 (b, offset, get4 (b, offset) + 1)
+  )
+
+// Put the length of the body in front of it, and note where it starts in the section.
+let close_body :=
+  | (b : bytes) : u32 -> match get4 (b, body) with
+    | 0 -> 0
+    | _ -> (
+      let start := get4 (b, body);
+      let stop  := get4 (b, end);
+      let _     := integer b (stop - start);
+      let more  := get4 (b, end) - stop;
+      let _     := put4 (b, 24, get4 (b, stop));
+      let _     := put (b, 28, get (b, stop + 4));
+      let _     := shift b start stop more;
+      let _     := copy b 24 start more;
+      let at    := row b;
+      let _     := put4 (b, at + 24, start + more - content);
+      let _     := put4 (b, at + 28, stop - start);
+      let _     := put4 (b, bodies, get4 (b, bodies) + 1);
+      put4 (b, body, 0)
+    )
+
+let integer :=
+  | (b : bytes) (n : u32) : u32 -> match n with
+    | _ when n < 128     -> add b (2 * n + 1)
+    | _ when n < 16384   -> (
+      let _ := add b (n % 64 * 4 + 2);
+      add b (n / 64)
+    )
+    | _ when n < 2097152 -> (
+      let _ := add b (n % 32 * 8 + 4);
+      let _ := add b (n / 32 % 256);
+      add b (n / 8192)
+    )
+    | _ when n < 268435456 -> (
+      let _ := add b (n % 16 * 16 + 8);
+      let _ := add b (n / 16   % 256);
+      let _ := add b (n / 4096 % 256);
+      add b (n / 1048576)
+    )
+    | _ -> (
+      let _ := add b (n % 8 * 32 + 16);
+      add4 b (n / 8)
+    )
+
+// Add a byte to the content.
+let add :=
+  | (b : bytes) (x : u32) : u32 -> (
+    let at := get4 (b, end);
+    let _  := put (b, at, x);
+    put4 (b, end, at + 1)
+  )
+
+let add4 :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := add b (n % 256);
+    let _ := add b (n / 256   % 256);
+    let _ := add b (n / 65536 % 256);
+    add b (n / 16777216)
+  )
+
+// Move the bytes up to `stop` by so many, from the last one on.
+let shift :=
+  | (b : bytes) (start stop more : u32) : u32 -> match stop with
+    | _ when stop = start -> 0
+    | _ -> (
+      let _ := put (b, stop - 1 + more, get (b, stop - 1));
+      shift b start (stop - 1) more
+    )
+
+let copy :=
+  | (b : bytes) (from to count : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, to, get (b, from));
+      copy b (from + 1) (to + 1) (count - 1)
+    )
+
+let row :=
+  | (b : bytes) : u32 -> functions + 32 * get4 (b, bodies)
+
+let flag :=
+  | (id : u32) : u32 -> match id with
+    | 128 -> 0
+    | _   -> 1
+
+// Write what stands in front of the content. It uses the space behind it.
+let frame :=
+  | (b : bytes) (id taken : u32) : u32 -> (
+    let start := get4 (b, end);
+    let _     := add b id;
+    let _     := flag id |> add b;
+    let _     := integer b taken;
+    let _     := flush_from b start (get4 (b, end));
+    match id with
+      | 4                 -> pad b 8
+      | _ when is_word id -> pad b 4
+      | _                 -> 0
+  )
+
+let pad :=
+  | (b : bytes) (step : u32) : u32 -> match get4 (b, offset) % step with
+    | 0 -> 0
+    | _ -> (
+      let _ := out b 0;
+      pad b step
+    )
+
+let is_word :=
+  | (id : u32) : bool -> match id with
+    | 2   -> true
+    | 8   -> true
+    | 12  -> true
+    | 255 -> true
+    | _   -> false
+
+let move_bodies :=
+  | (b : bytes) (left start : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at := functions + 32 * (left - 1) + 24;
+      let _  := put4 (b, at, get4 (b, at) + start);
+      move_bodies b (left - 1) start
+    )
+
+let header :=
+  | (b : bytes) : u32 -> (
+    let _ := next b;
+    let _ := add4 b 1094995779;
+    let _ := add4 b 169478669;
+    let _ := add b 2;
+    let _ := add b 0;
+    let _ := hex b 0 |> add b;
+    let _ := hex b 2 |> add b;
+    let _ := add4 b 0;
+    flush b
+  )
+
+// Read a word with a NUL behind it, and return its first letter.
+let next :=
+  | (b : bytes) : u32 -> letters b 0 (read 0)
+
+let letters :=
+  | (b : bytes) (n x : u32) : u32 -> match x - 33 < 223 with
+    | true  -> (
+      let _ := put (b, word + n, x);
+      letters b (n + 1) (read 0)
+    )
+    | false -> match n with
+      | 0 when x = 4294967295 -> 0
+      | 0 -> letters b 0 (read 0)
+      | _ -> (
+        let _ := put (b, word + n, 0);
+        get (b, word)
+      )
+
+let hex :=
+  | (b : bytes) (i : u32) : u32 -> 16 * digit b i + digit b (i + 1)
+
+let digit :=
+  | (b : bytes) (i : u32) : u32 -> (
+    let x := get (b, word + i);
+    match x < 58 with
+      | true  -> x - 48
+      | false -> x - 87
+  )
+
+let open_body :=
+  | (b : bytes) : u32 -> (
+    let at := row b;
+    let _  := put4 (b, at, next_number b);
+    let _  := put4 (b, at + 4,  next_number b);
+    let _  := put4 (b, at + 8,  next_number b);
+    let _  := put4 (b, at + 12, next_number b);
+    let _  := put4 (b, at + 16, next_number b);
+    let _  := put4 (b, at + 20, next_number b);
+    begin_body b at
+  )
+
+let next_number :=
+  | (b : bytes) : u32 -> (
+    let _ := next b;
+    one b 0
+  )
+
+let one :=
+  | (b : bytes) (i : u32) : u32 -> (
+    let (n, _) := decimal b i 0;
+    n
+  )
+
+// The decimal number at a letter of the word, and the letter behind the mark after it.
+let decimal :=
+  | (b : bytes) (i n : u32) : (u32, u32) -> (
+    let x := get (b, word + i) - 48;
+    match x < 10 with
+      | true  -> decimal b (i + 1) (10 * n + x)
+      | false -> (n, i + 1)
+  )
+
+let begin_body :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _ := put4 (b, body, get4 (b, end));
+    let _ := add b (get4 (b, at + 8) % 256);
+    let _ := add b (get4 (b, at + 8) / 256);
+    let _ := get4 (b, at + 12) |> integer b;
+    let _ := get4 (b, at + 16) |> integer b;
+    get4 (b, at + 20) |> integer b
+  )
+
+let directory :=
+  | (b : bytes) : u32 -> (
+    let count  := get4 (b, sections);
+    let of_all := get4 (b, bodies);
+    let _      := put4 (b, opened, 255);
+    let _      := add4 b count;
+    let _      := all_words b rows (rows + 12 * count);
+    let _      := add4 b of_all;
+    let _      := all_words b functions (functions + 32 * of_all);
+    let _      := add4 b (12 + 12 * count + 32 * of_all);
+    let _      := add4 b 218765834;
+    let _      := add4 b 1129268289;
+    close b
+  )
+
+let all_words :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := get4 (b, at) |> add4 b;
+      all_words b (at + 4) stop
+    )
+
+let item :=
+  | (b : bytes) (x : u32) : u32 -> match x with
+    | 110 -> one b 1 |> integer b
+    | 119 -> one b 1 |> add4    b
+    | 34  -> text b 1
+    | 114 -> (
+      let (count, i) := decimal b 1 0;
+      repeat b count (hex b i)
+    )
+    | 97 when 2 < length b 0 -> ascending b
+    | 109 -> names b
+    | 103 -> (
+      let count := one b 1;
+      let _     := integer b count;
+      signatures b 0 count
+    )
+    | 102 when 2 < length b 0 -> one b 1 |> many_bodies b 0
+    | _                       -> hex b 0 |> add b
+
+let text :=
+  | (b : bytes) (i : u32) : u32 -> match get (b, word + i) with
+    | 0 -> 0
+    | _ -> (
+      let _ := get (b, word + i) |> add b;
+      text b (i + 1)
+    )
+
+let repeat :=
+  | (b : bytes) (count x : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := add b x;
+      repeat b (count - 1) x
+    )
+
+let length :=
+  | (b : bytes) (n : u32) : u32 -> match get (b, word + n) with
+    | 0 -> n
+    | _ -> length b (n + 1)
+
+let ascending :=
+  | (b : bytes) : u32 -> (
+    let (count, i) := decimal b 1 0;
+    let (first, k) := decimal b i 0;
+    steps b count first (one b k)
+  )
+
+let steps :=
+  | (b : bytes) (count n step : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := add4 b n;
+      steps b (count - 1) (n + step) step
+    )
+
+// Each name has four letters that count.
+let names :=
+  | (b : bytes) : u32 -> (
+    let count := one b 1;
+    let _     := add4 b count;
+    let _     := steps b (count + 1) 0 4;
+    names_from b 0 count
+  )
+
+let names_from :=
+  | (b : bytes) (k stop : u32) : u32 -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let _ := add b (97 + k / 17576);
+      let _ := add b (97 + k / 676 % 26);
+      let _ := add b (97 + k / 26  % 26);
+      let _ := add b (97 + k % 26);
+      names_from b (k + 1) stop
+    )
+
+let signatures :=
+  | (b : bytes) (k stop : u32) : u32 -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let _ := integer b k;
+      let _ := integer b 16;
+      let _ := add b 0;
+      signatures b (k + 1) stop
+    )
+
+// A body with one block that only traps.
+let many_bodies :=
+  | (b : bytes) (k stop : u32) : u32 -> match k with
+    | _ when k = stop -> close_body b
+    | _ -> (
+      let _  := close_body b;
+      let at := row b;
+      let _  := put4 (b, at, k);
+      let _  := put4 (b, at + 4,  16);
+      let _  := put4 (b, at + 8,  0);
+      let _  := put4 (b, at + 12, 1);
+      let _  := put4 (b, at + 16, 0);
+      let _  := put4 (b, at + 20, 0);
+      let _  := begin_body b at;
+      let _  := integer b 0;
+      let _  := add b 0;
+      many_bodies b (k + 1) stop
+    )

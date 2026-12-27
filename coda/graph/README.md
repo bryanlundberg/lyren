@@ -5,12 +5,12 @@
 Wire v1 is the format of [Coda](../README.md): blocks with inputs, branches over several
 cases, calls with several results, tail calls, words of 32 and 64 bits, and a memory of
 bytes. The [execution rules](../.x/spec/semantics.md#execution) say what a module does. This
-page says which modules are valid and how each other one is refused. No tool reads another
-version. An addition keeps version 1: each valid module does the same, and an older tool
-refuses a new one. It refuses `send`, `stop`, the [wide accesses](#actions),
-[floats](floats.md), [references](references.md), [atomic forms](atomics.md) and
-[threads](threads.md) with `P8`, a memory of more than 255 pages with `P9`, and
-[start data](data.md) and [imports](imports.md) with `P4`.
+page says which modules are valid and how each other one is refused. No tool takes another
+version, but [Wire v2](wire.md) has the start of a reader. An addition keeps version 1:
+each valid module does the same, and an older tool refuses a new one. It refuses `send`,
+`stop`, the [wide accesses](#actions), [floats](floats.md), [references](references.md),
+[atomic forms](atomics.md) and [threads](threads.md) with `P8`, a memory of more than 255
+pages with `P9`, and [start data](data.md) and [imports](imports.md) with `P4`.
 
 ```json
 {"version":1,"exports":["sum"],"functions":[

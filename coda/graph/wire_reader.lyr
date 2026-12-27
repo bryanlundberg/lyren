@@ -1,0 +1,207 @@
+// Read the frames and the tables of a module of Wire v2. What this file does not read yet
+// is left out, see wire_frames.lyr: the imports, the start data, the blocks of the functions
+// and the names of values. Until they are read, no answer here says that a module is valid.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.wire
+
+let env.package.graph.wire_constants
+
+let env.package.graph.wire_frames
+
+let env.package.graph.wire_functions
+
+let env.package.graph.wire_places
+
+let env.package.graph.wire_strings
+
+let env.package.graph.wire_types
+
+// Read a module that has the input for itself.
+let {pub} module :=
+  | (b : bytes) : u32 -> (
+    let _ := read 0 |> program b;
+    match read 0 with
+      | 4294967295 -> 0
+      | _          -> wire.position b |> wire.refuse 1
+  )
+
+// Read a module whose first byte was read already, to tell its format, or is the end of
+// the input. The byte behind the module is the next one of the input.
+let {pub} program :=
+  | (b : bytes) (x : u32) : u32 -> (
+    let _ := cells.clear b wire_places.limit wire_places.string_bytes;
+    let _ := header b x;
+    let _ := sections b 0;
+    let _ := profiles b 0;
+    match wire_functions.imports b with
+      | 0 -> wire_strings.must_be_used b
+      | _ -> 0
+  )
+
+let header :=
+  | (b : bytes) (x : u32) : u32 -> (
+    let _     := wire.must (x = 67) 1 0;
+    let _     := cells.store4 b places.position   1;
+    let _     := cells.store4 b wire_places.limit 16;
+    let _     := magic b [79, 68, 65, 13, 10, 26, 10];
+    let _     := wire.must (wire.fixed2 b = 2) 1 8;
+    let flags := wire.fixed2 b;
+    let _     := wire.must (flags < 8192) 1 10;
+    let _     := wire.must (wire.fixed4 b = 0) 1 12;
+    let _     := match is_in_graph flags with
+      | true  -> 0
+      | false -> wire.unsupported 0;
+    cells.store4 b wire_places.claimed flags
+  )
+
+let magic :=
+  | (b : bytes) (wanted : [u32]) : u32 -> match wanted with
+    | [] -> 0
+    | [y, ..rest] -> (
+      let at := wire.position b;
+      let _  := wire.must (wire.byte b = y) 1 at;
+      magic b rest
+    )
+
+// The bits 7 and 10 to 12 are for owned memory, its synchronization, vectors and shapes.
+// The graph has none of them.
+let is_in_graph :=
+  | (flags : u32) : bool -> match flags < 1024 with
+    | true  -> flags / 128 % 2 = 0
+    | false -> false
+
+let sections :=
+  | (b : bytes) (before : u32) : u32 -> (
+    let id := wire_frames.open b before;
+    let _  := content b id;
+    let _  := wire_frames.close b;
+    match id with
+      | 255 -> 0
+      | _   -> sections b id
+  )
+
+let content :=
+  | (b : bytes) (id : u32) : u32 -> match id with
+    | 1   -> config b
+    | 2   -> wire_strings.read_all   b
+    | 3   -> wire_types.read_all     b
+    | 4   -> wire_constants.read_all b
+    | 5   -> wire_functions.count_imports   b
+    | 6   -> wire_functions.read_signatures b
+    | 7   -> wire_functions.read_exports    b
+    | 8   -> left_out b
+    | 12  -> wire_functions.read_bodies b
+    | 128 -> left_out b
+    | 255 -> directory b
+    | _   -> wire.unsupported 0
+
+let left_out :=
+  | (b : bytes) : u32 -> (
+    let _ := wire_frames.leave_out b;
+    wire.skip b
+  )
+
+// The pages of memory and the bytes of room go where the graph has them.
+let config :=
+  | (b : bytes) : u32 -> (
+    let at    := wire.position b;
+    let flags := wire.byte     b;
+    let _     := wire.must (flags - 1 < 3) 4 at;
+    let _     := match flags % 2 with
+      | 0 -> 0
+      | _ -> positive b 65536 |> cells.store4 b places.memory;
+    match flags / 2 with
+      | 0 -> 0
+      | _ -> positive b 2147483647 |> cells.store4 b places.room
+  )
+
+let positive :=
+  | (b : bytes) (most : u32) : u32 -> (
+    let at := wire.position b;
+    let n  := wire.count b most;
+    let _  := wire.must (0 < n) 7 at;
+    n
+  )
+
+// The last section repeats where each section and each function stands, so a tool can find
+// one of them without reading those in front of it.
+let directory :=
+  | (b : bytes) : u32 -> (
+    let count     := wire_frames.count b - 1;
+    let functions := wire_functions.count b;
+    let length    := 12 + 12 * count + 32 * functions;
+    let at        := wire_frames.offset b count + 2;
+    let _         := wire.must (wire.left b = length + 8) 9 at;
+    let _         := expect b count;
+    let _         := section_rows b 0 count;
+    let _         := expect b functions;
+    let _         := function_rows b 0 (8 * functions);
+    let _         := expect b length;
+    let _         := expect b 218765834;
+    expect b 1129268289
+  )
+
+let expect :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let at := wire.position b;
+    wire.must (wire.fixed4 b = n) 9 at
+  )
+
+let section_rows :=
+  | (b : bytes) (k stop : u32) : u32 -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let id := wire_frames.id b k;
+      let _  := expect b (id + 256 * wire_frames.flags id);
+      let _  := wire_frames.offset b k |> expect b;
+      let _  := wire_frames.length b k |> expect b;
+      section_rows b (k + 1) stop
+    )
+
+let function_rows :=
+  | (b : bytes) (i stop : u32) : u32 -> match i with
+    | _ when i = stop -> 0
+    | _ -> (
+      let _ := wire_functions.field b (i / 8) (i % 8) |> expect b;
+      function_rows b (i + 1) stop
+    )
+
+// Compare the profiles that the module needs with the header. Four of them only depend on
+// the sections. A body can need the others, so one that nothing here needs may stay.
+let profiles :=
+  | (b : bytes) (k : u32) : u32 -> match k with
+    | 10 -> 0
+    | _  -> (
+      let bit     := cells.load4 b wire_places.claimed / power k % 2;
+      let is_fine := match k with
+        | 0 -> bit = one_if (0 < cells.load4 b places.memory)
+        | 1 -> bit = one_if (0 < cells.load4 b places.room)
+        | 2 -> bit = one_if (has_section b 8 0)
+        | 3 -> bit = one_if (has_section b 5 0)
+        | _ -> match wire.is_needed b k with
+          | true  -> bit = 1
+          | false -> true;
+      let _ := wire.must is_fine 2 10;
+      profiles b (k + 1)
+    )
+
+let power :=
+  | (k : u32) : u32 -> match k with
+    | 0 -> 1
+    | _ -> 2 * power (k - 1)
+
+let one_if :=
+  | (x : bool) : u32 -> match x with
+    | true  -> 1
+    | false -> 0
+
+let has_section :=
+  | (b : bytes) (id k : u32) : bool -> match k with
+    | _ when k = wire_frames.count b -> false
+    | _ when wire_frames.id b k = id -> true
+    | _                              -> has_section b id (k + 1)

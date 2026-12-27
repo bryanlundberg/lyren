@@ -18,6 +18,7 @@ with one case in a line, so most new cases need no code.
 | 82 | [ownership/replay.lyr](ownership/replay.lyr) | Standalone F2 owned-memory verifier (`F2.01`–`F2.15`), Wire v1 rejection of every F2 module, and wrong-verifier mutants |
 | 83 | [component/replay.lyr](component/replay.lyr) | Components with the ones of modules that have only what their world reaches, and runs in the engine of the Wasm suite |
 | 84 | [api/replay.lyr](api/replay.lyr) | Sources in the full dialect as components of a world, with the ones of sources that have only what it needs |
+| 85 | [wire/replay.lyr](wire/replay.lyr) | What the reader of [Wire v2](wire/README.md) says about the frames and tables of modules |
 
 The pages of the [graph](graph/README.md), the [machine](machine/README.md), the
 [lifter](lift/README.md), [programs for Linux](linux/README.md),

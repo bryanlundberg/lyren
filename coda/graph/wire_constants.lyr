@@ -1,0 +1,131 @@
+// The constants of a module of Wire v2. Their numbers go through the i32, i64, f32 and f64
+// in this order, while those of 64 bits stand first in the module and here.
+let env.package.graph.cells
+
+let env.package.graph.wire
+
+let env.package.graph.wire_places
+
+// How many there are of a type, which is its number in the module.
+let {pub} count :=
+  | (b : bytes) (type : u32) : u32 ->
+    cells.load4 b (wire_places.constant_count + 4 * type)
+
+let {pub} total :=
+  | (b : bytes) : u32 -> count b 0 + count b 1 + count b 2 + count b 3
+
+let {pub} read_all :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let _  := counts b 0 0;
+    let to := wire.position b;
+    let _  := wire.must (wire.fixed4 b = 0) 8 to;
+    // A module without constants has no such section.
+    let _ := wire.must (0 < total b + count b 4) 4 at;
+    let _ := match count b 4 with
+      | 0 -> 0
+      | _ -> wire.unsupported 0;
+    let _ := match count b 2 + count b 3 with
+      | 0 -> 0
+      | _ -> wire.needs b wire.has_floats;
+    let _ := longs b 1 0;
+    let _ := longs b 3 0;
+    let _ := shorts b 0 0;
+    shorts b 2 0
+  )
+
+let counts :=
+  | (b : bytes) (type sum : u32) : u32 -> match type with
+    | 5 -> 0
+    | _ -> (
+      let at := wire.position b;
+      let n  := wire.fixed4   b;
+      let _  := wire.must (n < wire_places.constant_room - sum + 1) 7 at;
+      let _  := cells.store4 b (wire_places.constant_count + 4 * type) n;
+      counts b (type + 1) (sum + n)
+    )
+
+let place :=
+  | (b : bytes) (type k : u32) : u32 -> (
+    let behind := wire_places.constants + 8 * (count b 1 + count b 3);
+    match type with
+      | 1 -> wire_places.constants + 8 * k
+      | 3 -> wire_places.constants + 8 * (count b 1 + k)
+      | 0 -> behind + 4 * k
+      | _ -> behind + 4 * (count b 0 + k)
+  )
+
+let longs :=
+  | (b : bytes) (type k : u32) : u32 -> match k with
+    | _ when k = count b type -> 0
+    | _ -> (
+      let at := wire.position b;
+      let to := place b type k;
+      let _  := wire.fixed4 b |> cells.store4 b to;
+      let _  := wire.fixed4 b |> cells.store4 b (to + 4);
+      let _  := match k with
+        | 0 -> 0
+        | _ -> wire.must (is_long_after b type to) 8 at;
+      longs b type (k + 1)
+    )
+
+// The order of integers is that of their signed form in Wire v2: 0, -1, 1, -2 and so on.
+let is_long_after :=
+  | (b : bytes) (type at : u32) : bool -> (
+    let (low, high)   := key b type (at - 8);
+    let (next, above) := key b type at;
+    match high with
+      | _ when high = above -> low < next
+      | _                   -> high < above
+  )
+
+let key :=
+  | (b : bytes) (type at : u32) : (u32, u32) -> (
+    let low  := cells.load4 b at;
+    let high := cells.load4 b (at + 4);
+    match type with
+      | 3 -> (low, high)
+      | _ when high < 2147483648 -> (2 * low, 2 * high + low / 2147483648)
+      | _ -> (
+        let x := 4294967295 - low;
+        (2 * x + 1, 2 * (4294967295 - high) + x / 2147483648)
+      )
+  )
+
+let shorts :=
+  | (b : bytes) (type k : u32) : u32 -> match k with
+    | _ when k = count b type -> 0
+    | _ -> (
+      let at := wire.position b;
+      let to := place b type k;
+      let x  := wire.fixed4 b;
+      let _  := cells.store4 b to x;
+      let _  := match k with
+        | 0 -> 0
+        | _ -> (
+          let last := cells.load4 b (to - 4) |> short_key type;
+          wire.must (last < short_key type x) 8 at
+        );
+      shorts b type (k + 1)
+    )
+
+let short_key :=
+  | (type x : u32) : u32 -> match type with
+    | 2 -> x
+    | _ when x < 2147483648 -> 2 * x
+    | _                     -> 2 * (4294967295 - x) + 1
+
+// The type of a constant by its number, and its low and its high half.
+let {pub} value :=
+  | (b : bytes) (k : u32) : (u32, u32, u32) -> value_from b 0 k
+
+let value_from :=
+  | (b : bytes) (type k : u32) : (u32, u32, u32) -> match k < count b type with
+    | false -> value_from b (type + 1) (k - count b type)
+    | true  -> (
+      let at   := place b type k;
+      let high := match type % 2 with
+        | 0 -> 0
+        | _ -> cells.load4 b (at + 4);
+      (type, cells.load4 b at, high)
+    )

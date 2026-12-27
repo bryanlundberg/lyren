@@ -1,0 +1,163 @@
+// The types of a module of Wire v2. A number below 16 is a primitive type, and the others
+// are entries of a table. The graph only has signatures there. Each one stands behind the
+// types in it, and one with a lower height comes first.
+//
+// A row has the height, how deep signatures are nested, and the places of two lists of
+// cells: the types of the inputs and those of the results. A list has the form of those in
+// signatures.lyr, with the numbers of the module.
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.wire
+
+let env.package.graph.wire_places
+
+let first := 16
+
+// How deep signatures can be nested in the format, and in the graph.
+let deepest   := 64
+
+let supported := 16
+
+let {pub} count :=
+  | (b : bytes) : u32 -> cells.load4 b wire_places.type_count
+
+let row :=
+  | (type : u32) : u32 -> wire_places.types + 16 * (type - first)
+
+let {pub} is_signature :=
+  | (b : bytes) (type : u32) : bool -> type - first < count b
+
+let {pub} inputs :=
+  | (b : bytes) (type : u32) : u32 -> cells.load4 b (row type + 8)
+
+let {pub} results :=
+  | (b : bytes) (type : u32) : u32 -> cells.load4 b (row type + 12)
+
+let {pub} read_all :=
+  | (b : bytes) : u32 -> (
+    let total := wire.count b wire_places.type_room;
+    let _     := cells.store4 b wire_places.type_count 0;
+    let _     := cells.store4 b wire_places.list_end wire_places.lists;
+    entries b (first + total) 0
+  )
+
+// The place behind the bytes of the entry before is 0 for the first one.
+let entries :=
+  | (b : bytes) (stop before : u32) : u32 -> (
+    let type := first + count b;
+    match type with
+      | _ when type = stop -> 0
+      | _ -> (
+        let at   := wire.position b;
+        let from := bytes_of type;
+        let _    := cells.store4 b wire_places.tape from;
+        let _    := signature b type;
+        let end  := cells.load4 b wire_places.tape;
+        let _    := cells.store4 b wire_places.tape 0;
+        let _    := match before with
+          | 0 -> 0
+          | _ -> wire.must (follows b type before end) 8 at;
+        let _ := cells.store4 b wire_places.type_count (type - first + 1);
+        entries b stop end
+      )
+  )
+
+// The bytes of two entries in a row stand in different places.
+let bytes_of :=
+  | (type : u32) : u32 -> wire_places.entries + type % 2 * wire_places.entry_room
+
+let follows :=
+  | (b : bytes) (type before end : u32) : bool -> (
+    let last := height b (type - 1);
+    let this := height b type;
+    match this with
+      | _ when this = last ->
+        wire.precedes b (bytes_of (type - 1)) before (bytes_of type) end
+      | _                  -> last < this
+  )
+
+let height :=
+  | (b : bytes) (type : u32) : u32 -> match type < first with
+    | true  -> 0
+    | false -> cells.load4 b (row type)
+
+let depth :=
+  | (b : bytes) (type : u32) : u32 -> match type < first with
+    | true  -> 0
+    | false -> cells.load4 b (row type + 4)
+
+// Read one entry. Its row has the greatest height and depth of its types so far.
+let signature :=
+  | (b : bytes) (type : u32) : u32 -> (
+    let at := wire.position b;
+    let x  := wire.byte     b;
+    let _  := match x with
+      | 0 -> 0
+      | _ -> not_in_graph (x < 7) at;
+    let _  := cells.clear b (row type) (row type + 8);
+    let _  := list b type |> cells.store4 b (row type + 8);
+    let to := wire.position b;
+    let y  := wire.byte     b;
+    let _  := match y with
+      | 0 -> 0
+      | _ -> not_in_graph (y = 1) to;
+    let _ := list b type |> cells.store4 b (row type + 12);
+    let n := depth b type + 1;
+    let _ := wire.must (n < deepest + 1) 7 at;
+    let _ := match supported < n with
+      | true  -> text.stop "unsupported size"
+      | false -> cells.store4 b (row type + 4) n;
+    cells.store4 b (row type) (height b type + 1)
+  )
+
+let not_in_graph :=
+  | (is_known : bool) (at : u32) : u32 -> match is_known with
+    | true  -> wire.unsupported 0
+    | false -> wire.refuse 8 at
+
+// Read a list of types and return its place.
+let list :=
+  | (b : bytes) (type : u32) : u32 -> (
+    let taken := wire.items b;
+    let to    := cells.load4 b wire_places.list_end;
+    let end   := to + 2 + 2 * taken;
+    let _     := match wire_places.list_stop < end with
+      | true  -> text.stop "unsupported size"
+      | false -> cells.store4 b wire_places.list_end end;
+    let _ := cells.store b to taken;
+    let _ := children b type (to + 2) end;
+    to
+  )
+
+let children :=
+  | (b : bytes) (type to stop : u32) : u32 -> match to with
+    | _ when to = stop -> 0
+    | _ -> (
+      let x := value b;
+      let _ := height b x |> raise b (row type);
+      let _ := depth b x |> raise b (row type + 4);
+      let _ := cells.store b to x;
+      children b type (to + 2) stop
+    )
+
+let raise :=
+  | (b : bytes) (at n : u32) : u32 -> match cells.load4 b at < n with
+    | true  -> cells.store4 b at n
+    | false -> 0
+
+// Read the type of a value. In front of the end of the table it can only be an earlier
+// entry.
+let {pub} value :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let x  := wire.number   b;
+    let _  := match x with
+      | _ when x < 2            -> 0
+      | _ when x < 4            -> wire.needs b wire.has_floats
+      | _ when x < 9            -> wire.unsupported 0
+      | _ when is_signature b x -> wire.needs b wire.has_references
+      | _                       -> wire.refuse 8 at;
+    x
+  )

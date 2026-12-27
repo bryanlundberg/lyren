@@ -1,0 +1,138 @@
+// The frames of the sections in a module of Wire v2. Each one gets a row of sixteen bytes:
+// its number, whether its content was left out, its offset and the length of its content.
+let env.package.graph.cells
+
+let env.package.graph.wire
+
+let env.package.graph.wire_places
+
+let {pub} names   := 128
+
+let {pub} trailer := 255
+
+// The most bytes of a module.
+let most := 268435456
+
+let {pub} count :=
+  | (b : bytes) : u32 -> cells.load4 b wire_places.section_count
+
+let row :=
+  | (k : u32) : u32 -> wire_places.sections + 16 * k
+
+let {pub} id :=
+  | (b : bytes) (k : u32) : u32 -> cells.load b (row k)
+
+let {pub} offset :=
+  | (b : bytes) (k : u32) : u32 -> cells.load4 b (row k + 4)
+
+let {pub} length :=
+  | (b : bytes) (k : u32) : u32 -> cells.load4 b (row k + 8)
+
+// Only the names can go without a change of the module's meaning.
+let {pub} flags :=
+  | (section : u32) : u32 -> match section with
+    | 128 -> 0
+    | _   -> 1
+
+// Say that nobody has read the content of the last section, or a part of it. A tool must
+// not take such a module for a valid one.
+let {pub} leave_out :=
+  | (b : bytes) : u32 -> cells.store b (count b - 1 |> behind_id) 1
+
+let behind_id :=
+  | (k : u32) : u32 -> row k + 2
+
+let {pub} is_left_out :=
+  | (b : bytes) (k : u32) : bool -> cells.load b (behind_id k) = 1
+
+// Read the frame of a section behind another one, or behind 0. Return its number.
+let {pub} open :=
+  | (b : bytes) (before : u32) : u32 -> (
+    let at    := wire.position b;
+    let _     := cells.store4 b wire_places.limit 4294967295;
+    let next  := wire.byte b;
+    let _     := wire.must (may_follow before next) 4 at;
+    let mark  := wire.byte b;
+    let _     := wire.must (mark = flags next) 4 (at + 1);
+    let taken := wire.number b;
+    let _     := alignment next |> pad b;
+    let start := wire.position b;
+    let _     := wire.must (taken < most + 1) 7 (at + 2);
+    let _     := wire.must (start + taken < most + 1) 7 (at + 2);
+    let _     := cells.store4 b wire_places.limit (start + taken);
+    let k     := count b;
+    let _     := cells.store b (row k) next;
+    let _     := cells.store b (behind_id k) 0;
+    let _     := cells.store4 b (row k + 4) at;
+    let _     := cells.store4 b (row k + 8) taken;
+    let _     := cells.store4 b wire_places.section_count (k + 1);
+    next
+  )
+
+// Sections ascend, and none is missing that every module has.
+let may_follow :=
+  | (before next : u32) : bool -> match before < next with
+    | true  -> match is_known next with
+      | true  -> next < next_required before + 1
+      | false -> false
+    | false -> false
+
+// The section 11 is only reserved.
+let is_known :=
+  | (section : u32) : bool -> match section with
+    | 11  -> false
+    | 128 -> true
+    | 255 -> true
+    | _   -> section - 1 < 13
+
+let next_required :=
+  | (before : u32) : u32 -> match before with
+    | _ when before < 2 -> 2
+    | 2                 -> 3
+    | _ when before < 6 -> 6
+    | 6                 -> 7
+    | _ when before < 12 -> 12
+    | _                  -> trailer
+
+let alignment :=
+  | (section : u32) : u32 -> match section with
+    | 4   -> 8
+    | 2   -> 4
+    | 8   -> 4
+    | 12  -> 4
+    | 255 -> 4
+    | _   -> 1
+
+let pad :=
+  | (b : bytes) (step : u32) : u32 -> (
+    let at := wire.position b;
+    match at % step with
+      | 0 -> 0
+      | _ -> (
+        let x := wire.byte b;
+        let _ := wire.must (x = 0) 4 at;
+        pad b step
+      )
+  )
+
+// Nothing may stand behind the content.
+let {pub} close :=
+  | (b : bytes) : u32 -> wire.must (wire.left b = 0) 4 (wire.position b)
+
+// Enter a frame inside of the section, whose length stands in front of it. Return the end of
+// the outer one for `leave`.
+let {pub} enter :=
+  | (b : bytes) : u32 -> (
+    let at    := wire.position b;
+    let taken := wire.number   b;
+    let _     := wire.must (taken < wire.left b + 1) 1 at;
+    let outer := cells.load4 b wire_places.limit;
+    let _     := cells.store4 b wire_places.limit (wire.position b + taken);
+    outer
+  )
+
+let {pub} leave :=
+  | (b : bytes) (outer : u32) : u32 -> (
+    let _ := close b;
+    cells.store4 b wire_places.limit outer
+  )

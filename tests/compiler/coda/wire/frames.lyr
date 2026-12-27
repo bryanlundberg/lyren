@@ -1,0 +1,207 @@
+// Read a module of Wire v2 as the tools of the graph will, and say what the reader keeps of
+// its frames and tables. The first byte of the input says what to do:
+//
+//   c  Read a module that has the input for itself. A module without a fault gets no answer.
+//   d  Do the same and print the tables.
+//   p  Read a module in front of the input of a program, and then print that input.
+//   u  Read integers of up to 32 bits up to the end and print each one.
+//   s  Do the same for signed ones.
+//   w  Do the same for those of up to 64 bits, each as its low and its high half.
+let env.memory := 8
+
+let env.deps.coda.graph.cells
+
+let env.deps.coda.graph.places
+
+let env.deps.coda.graph.text
+
+let env.deps.coda.graph.wire
+
+let env.deps.coda.graph.wire_constants
+
+let env.deps.coda.graph.wire_frames
+
+let env.deps.coda.graph.wire_functions
+
+let env.deps.coda.graph.wire_places
+
+let env.deps.coda.graph.wire_reader
+
+let env.deps.coda.graph.wire_strings
+
+let env.deps.coda.graph.wire_types
+
+let main :=
+  | (_ : u32) : u32 -> (
+    let b := alloc places.extent;
+    let x := read 0;
+    match x with
+      | 99  -> wire_reader.module b
+      | 100 -> (
+        let _ := wire_reader.module b;
+        dump b
+      )
+      | 112 -> (
+        let _ := read 0 |> wire_reader.program b;
+        read 0 |> rest
+      )
+      | _   -> (
+        let count := read 0;
+        let _     := cells.store4 b wire_places.limit count;
+        integers b x
+      )
+  )
+
+let rest :=
+  | (x : u32) : u32 -> match x with
+    | 4294967295 -> 0
+    | _ -> (
+      let _ := write x;
+      read 0 |> rest
+    )
+
+// The byte behind the letter says how many bytes the integers have.
+let integers :=
+  | (b : bytes) (kind : u32) : u32 -> match wire.left b with
+    | 0 -> 0
+    | _ -> (
+      let _ := match kind with
+        | 117 -> wire.number b |> text.decimal
+        | 115 -> wire.signed b |> signed
+        | _   -> (
+          let (low, high) := wire.wide b;
+          let _ := text.decimal low;
+          number high
+        );
+      let _ := write 10;
+      integers b kind
+    )
+
+let signed :=
+  | (n : u32) : u32 -> match n < 2147483648 with
+    | true  -> text.decimal n
+    | false -> (
+      let _ := write 45;
+      text.decimal (0 - n)
+    )
+
+let number :=
+  | (n : u32) : u32 -> (
+    let _ := write 32;
+    text.decimal n
+  )
+
+// Print each table on a line of its own.
+let dump :=
+  | (b : bytes) : u32 -> (
+    let _ := text.show "sections";
+    let _ := sections b 0;
+    let _ := text.show "\nmemory";
+    let _ := cells.load4 b places.memory |> number;
+    let _ := text.show "\nroom";
+    let _ := cells.load4 b places.room |> number;
+    let _ := text.show "\nstrings";
+    let _ := strings b 0;
+    let _ := text.show "\ntypes";
+    let _ := types b 16;
+    let _ := text.show "\nconstants";
+    let _ := constants b 0;
+    let _ := text.show "\nfunctions";
+    let _ := functions b 0;
+    let _ := text.show "\nexports";
+    let _ := exports b 0;
+    write 10
+  )
+
+// A section that the reader leaves out has a star.
+let sections :=
+  | (b : bytes) (k : u32) : u32 -> match k with
+    | _ when k = wire_frames.count b -> 0
+    | _ -> (
+      let _ := wire_frames.id b k |> number;
+      let _ := match wire_frames.is_left_out b k with
+        | true  -> write 42
+        | false -> 0;
+      sections b (k + 1)
+    )
+
+let strings :=
+  | (b : bytes) (s : u32) : u32 -> match s with
+    | _ when s = wire_strings.count b -> 0
+    | _ -> (
+      let _ := write 32;
+      let _ := letters b (wire_strings.start b s) (wire_strings.stop b s);
+      strings b (s + 1)
+    )
+
+let letters :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := write (get (b, at));
+      letters b (at + 1) stop
+    )
+
+let types :=
+  | (b : bytes) (type : u32) : u32 -> match wire_types.is_signature b type with
+    | false -> 0
+    | true  -> (
+      let _ := text.show " (";
+      let _ := list b (wire_types.inputs b type);
+      let _ := text.show " ->";
+      let _ := list b (wire_types.results b type);
+      let _ := text.show ")";
+      types b (type + 1)
+    )
+
+let list :=
+  | (b : bytes) (at : u32) : u32 ->
+    items b (at + 2) (at + 2 + 2 * cells.load b at)
+
+let items :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> number;
+      items b (at + 2) stop
+    )
+
+// A constant is its type and its halves.
+let constants :=
+  | (b : bytes) (k : u32) : u32 -> match k with
+    | _ when k = wire_constants.total b -> 0
+    | _ -> (
+      let (type, low, high) := wire_constants.value b k;
+      let _ := number type;
+      let _ := write 58;
+      let _ := text.decimal low;
+      let _ := write 58;
+      let _ := text.decimal high;
+      constants b (k + 1)
+    )
+
+// The eight fields of a function have a bar behind them.
+let functions :=
+  | (b : bytes) (k : u32) : u32 -> match k with
+    | _ when k = wire_functions.count b -> 0
+    | _ -> (
+      let _ := fields b k 0;
+      let _ := text.show " /";
+      functions b (k + 1)
+    )
+
+let fields :=
+  | (b : bytes) (k i : u32) : u32 -> match i with
+    | 8 -> 0
+    | _ -> (
+      let _ := wire_functions.field b k i |> number;
+      fields b k (i + 1)
+    )
+
+let exports :=
+  | (b : bytes) (k : u32) : u32 -> match k with
+    | _ when k = wire_functions.export_count b -> 0
+    | _ -> (
+      let _ := wire_functions.exported b k |> number;
+      exports b (k + 1)
+    )

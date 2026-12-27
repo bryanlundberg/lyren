@@ -1,0 +1,204 @@
+// Read the bytes and the integers of Wire v2 from standard input. The format has a length in
+// front of each frame, so the reader never needs a byte before it takes it. Whatever stands
+// behind a module stays in the input.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.wire_places
+
+// How many bytes were read.
+let {pub} position :=
+  | (b : bytes) : u32 -> cells.load4 b places.position
+
+// Every refusal of a frame or a table is one line with the offset of the field that is
+// wrong, and then a trap.
+let {pub} refuse :=
+  | (code at : u32) : u32 -> (
+    let _ := write 68;
+    let _ := text.decimal code;
+    let _ := write 64;
+    let _ := text.decimal at;
+    let _ := write 10;
+    write 256
+  )
+
+let {pub} must :=
+  | (right : bool) (code at : u32) : u32 -> match right with
+    | true  -> 0
+    | false -> refuse code at
+
+// Take a byte. The end of the frame or of the input in front of it is a refusal.
+let {pub} byte :=
+  | (b : bytes) : u32 -> (
+    let at := position b;
+    let _  := must (at < cells.load4 b wire_places.limit) 1 at;
+    let x  := read 0;
+    let _  := must (x < 256) 1 at;
+    let _  := cells.store4 b places.position (at + 1);
+    let to := cells.load4 b wire_places.tape;
+    let _  := match to with
+      | 0 -> 0
+      | _ -> (
+        let _ := put (b, to, x);
+        cells.store4 b wire_places.tape (to + 1)
+      );
+    x
+  )
+
+// How many bytes the frame still has.
+let {pub} left :=
+  | (b : bytes) : u32 -> cells.load4 b wire_places.limit - position b
+
+let {pub} skip :=
+  | (b : bytes) : u32 -> match left b with
+    | 0 -> 0
+    | _ -> (
+      let _ := byte b;
+      skip b
+    )
+
+// Words of a fixed size have their lowest byte first.
+let {pub} fixed2 :=
+  | (b : bytes) : u32 -> (
+    let x := byte b;
+    x + 256 * byte b
+  )
+
+let {pub} fixed4 :=
+  | (b : bytes) : u32 -> (
+    let x := fixed2 b;
+    x + 65536 * fixed2 b
+  )
+
+// An integer of up to 32 bits. The zeros at the end of its first byte say how many bytes
+// follow, and the bits above the lowest 1 are the lowest ones of the number. Another form
+// than the shortest one is refused at the first byte.
+let {pub} number :=
+  | (b : bytes) : u32 -> (
+    let at := position b;
+    let x  := byte b;
+    match x with
+      | _ when x % 2 = 1   -> x / 2
+      | _ when x % 4 = 2   -> x / 4 + 64 * byte   b |> shortest at 128
+      | _ when x % 8 = 4   -> x / 8 + 32 * fixed2 b |> shortest at 16384
+      | _ when x % 16 = 8  -> (
+        let more := fixed2 b;
+        x / 16 + 16 * more + 1048576 * byte b |> shortest at 2097152
+      )
+      | _ when x % 32 = 16 -> (
+        let more := fixed4 b;
+        let _    := must (more < 536870912) 3 at;
+        x / 32 + 8 * more |> shortest at 268435456
+      )
+      | _                  -> refuse 3 at
+  )
+
+let shortest :=
+  | (at least n : u32) : u32 -> match n < least with
+    | true  -> refuse 3 at
+    | false -> n
+
+// The same for a signed number, whose sign stands in the lowest bit.
+let {pub} signed :=
+  | (b : bytes) : u32 -> (
+    let n := number b;
+    match n % 2 with
+      | 0 -> n / 2
+      | _ -> 4294967295 - n / 2
+  )
+
+// An integer of up to 64 bits as its low and its high half.
+let {pub} wide :=
+  | (b : bytes) : (u32, u32) -> (
+    let at := position b;
+    let x  := byte b;
+    let (more, step) := length_of x 1 2;
+    let low  := some_bytes b more 0 1;
+    let high := match more with
+      | _ when more < 5 -> 0
+      | _               -> some_bytes b (more - 4) 0 1;
+    let (a, c)       := match more with
+      | 8 -> (low, high)
+      | 7 -> (low, high)
+      | _ -> (
+        let up := 256 / step;
+        (x / step + up * low, up * high + low / (16777216 * step))
+      );
+    let _ := must (is_shortest more a c) 3 at;
+    (a, c)
+  )
+
+// How many bytes follow the first one, and 2 to the power of the bytes in all.
+let length_of :=
+  | (x k step : u32) : (u32, u32) -> match k with
+    | 9 -> (8, 512)
+    | _ when x % step = step / 2 -> (k - 1, step)
+    | _                          -> length_of x (k + 1) (2 * step)
+
+// A number of up to four bytes, or the first four of a longer one.
+let some_bytes :=
+  | (b : bytes) (more sum step : u32) : u32 -> match more with
+    | 0 -> sum
+    | _ when step = 16777216 -> sum + step * byte b
+    | _ -> (
+      let x := byte b;
+      some_bytes b (more - 1) (sum + step * x) (256 * step)
+    )
+
+// Whether a number needs so many bytes behind the first one, which hold seven bits each.
+let is_shortest :=
+  | (more low high : u32) : bool -> match more with
+    | 0 -> true
+    | 1 -> 0 < high + low / 128
+    | 2 -> 0 < high + low / 16384
+    | 3 -> 0 < high + low / 2097152
+    | 4 -> 0 < high + low / 268435456
+    | 5 -> 7 < high
+    | 6 -> 1023 < high
+    | 7 -> 131071 < high
+    | _ -> 16777215 < high
+
+// A count of up to so many. More than that is over a limit of the format.
+let {pub} count :=
+  | (b : bytes) (most : u32) : u32 -> (
+    let at := position b;
+    let n  := number b;
+    let _  := must (n < most + 1) 7 at;
+    n
+  )
+
+// The most items of a list of types, grants or operands.
+let {pub} most_items := 128
+
+let {pub} items :=
+  | (b : bytes) : u32 -> count b most_items
+
+// Whether the bytes from one place to another stand in front of others in the order of
+// all tables: each byte without a sign, and a text before a longer one that starts with it.
+let {pub} precedes :=
+  | (b : bytes) (at stop other other_stop : u32) : bool -> match at with
+    | _ when other = other_stop -> false
+    | _ when at = stop          -> true
+    | _ when get (b, at) = get (b, other) ->
+      precedes b (at + 1) stop (other + 1) other_stop
+    | _                                   -> get (b, at) < get (b, other)
+
+// The profiles of a module by their bits in the header that more than one file names.
+let {pub} has_floats     := 5
+
+let {pub} has_references := 6
+
+// Note that a part of the module needs a profile.
+let {pub} needs :=
+  | (b : bytes) (profile : u32) : u32 -> put (b, wire_places.seen + profile, 1)
+
+let {pub} is_needed :=
+  | (b : bytes) (profile : u32) : bool -> get (b, wire_places.seen + profile) = 1
+
+// End a tool at a form of a profile that the graph does not have. This is no verdict about
+// the module.
+let {pub} unsupported :=
+  | (_ : u32) : u32 -> text.stop "unsupported profile"

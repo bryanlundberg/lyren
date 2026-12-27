@@ -1,0 +1,195 @@
+// The strings of a module of Wire v2. They are UTF-8, ascend and are all in use.
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.wire
+
+let env.package.graph.wire_places
+
+let {pub} count :=
+  | (b : bytes) : u32 -> cells.load4 b wire_places.string_count
+
+// The place of the first byte of a string, and the one behind its last.
+let {pub} start :=
+  | (b : bytes) (s : u32) : u32 ->
+    wire_places.string_bytes + cells.load4 b (wire_places.starts + 4 * s)
+
+let {pub} stop :=
+  | (b : bytes) (s : u32) : u32 -> start b (s + 1)
+
+let {pub} read_all :=
+  | (b : bytes) : u32 -> (
+    let at     := wire.position b;
+    let total  := wire.fixed4   b;
+    let _      := wire.must (total < wire.left b / 4) 1 at;
+    let length := wire.left b - 4 * total - 4;
+    let _      := wire.must (length < wire_places.byte_room + 1) 7 at;
+    let _      := match wire_places.string_room < total with
+      | true  -> text.stop "unsupported size"
+      | false -> cells.store4 b wire_places.string_count total;
+    let _ := offsets b 0 total 0 length;
+    let _ := cells.store4 b wire_places.string_base (wire.position b);
+    let _ := bytes_to b wire_places.string_bytes;
+    let _ := cells.clear b wire_places.string_marks
+      (wire_places.string_marks + total + total % 2);
+    strings b 0 total
+  )
+
+let offsets :=
+  | (b : bytes) (k total before length : u32) : u32 -> (
+    let at := wire.position b;
+    let n  := wire.fixed4   b;
+    let _  := wire.must (is_offset k total before length n) 8 at;
+    let _  := cells.store4 b (wire_places.starts + 4 * k) n;
+    match k with
+      | _ when k = total -> 0
+      | _                -> offsets b (k + 1) total n length
+  )
+
+// The first one is 0 and the last one the end of the bytes.
+let is_offset :=
+  | (k total before length n : u32) : bool -> match k with
+    | 0 when k = total  -> n + length = 0
+    | 0                 -> n = 0
+    | _ when k = total  -> n = length
+    | _ when n < before -> false
+    | _                 -> n < length + 1
+
+let bytes_to :=
+  | (b : bytes) (to : u32) : u32 -> match wire.left b with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, to, wire.byte b);
+      bytes_to b (to + 1)
+    )
+
+let strings :=
+  | (b : bytes) (s total : u32) : u32 -> match s with
+    | _ when s = total -> 0
+    | _ -> (
+      let _ := wire.must (is_text b (start b s) (stop b s)) 8 (offset b s);
+      let _ := match s with
+        | 0 -> 0
+        | _ -> wire.must (ascends b s) 8 (offset b s);
+      strings b (s + 1) total
+    )
+
+let ascends :=
+  | (b : bytes) (s : u32) : bool ->
+    wire.precedes b (start b (s - 1)) (stop b (s - 1)) (start b s) (stop b s)
+
+// The offset of a string in the module.
+let offset :=
+  | (b : bytes) (s : u32) : u32 ->
+    cells.load4 b wire_places.string_base + start b s - wire_places.string_bytes
+
+// Whether these bytes are UTF-8 of their own, and no character changes the direction of
+// the text around it.
+let is_text :=
+  | (b : bytes) (at last : u32) : bool -> match at with
+    | _ when at = last -> true
+    | _ -> (
+      let x    := get (b, at);
+      let more := following x;
+      match more < last - at with
+        | false -> false
+        | true  -> (
+          let point := rest_of b at more 1 (first_bits x more);
+          match is_character more point with
+            | true  -> is_text b (at + more + 1) last
+            | false -> false
+        )
+    )
+
+// How many bytes follow the first one of a character. No character has this first byte if
+// the number is larger than any string.
+let following :=
+  | (x : u32) : u32 -> match x with
+    | _ when x < 128      -> 0
+    | _ when x - 192 < 32 -> 1
+    | _ when x - 224 < 16 -> 2
+    | _ when x - 240 < 8  -> 3
+    | _                   -> 4294967295
+
+let first_bits :=
+  | (x more : u32) : u32 -> match more with
+    | 0 -> x
+    | 1 -> x - 192
+    | 2 -> x - 224
+    | _ -> x - 240
+
+// Six bits from each byte that follows, or a number that is no character.
+let rest_of :=
+  | (b : bytes) (at more k sum : u32) : u32 -> match more < k with
+    | true  -> sum
+    | false -> (
+      let x := get (b, at + k);
+      match x - 128 < 64 with
+        | true  -> rest_of b at more (k + 1) (64 * sum + x - 128)
+        | false -> 4294967295
+    )
+
+// A longer form than needed, a half of a pair for UTF-16 and a number above 10FFFF are no
+// characters.
+let is_character :=
+  | (more point : u32) : bool -> match point with
+    | _ when point < least more   -> false
+    | _ when point - 55296 < 2048 -> false
+    | 1564 -> false
+    | _ when point - 8206 < 2 -> false
+    | _ when point - 8234 < 5 -> false
+    | _ when point - 8294 < 4 -> false
+    | _                       -> point < 1114112
+
+let least :=
+  | (more : u32) : u32 -> match more with
+    | 0 -> 0
+    | 1 -> 128
+    | 2 -> 2048
+    | _ -> 65536
+
+// Read the number of the name of a function. Each function has a name of its own.
+let {pub} name :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let s  := wire.number   b;
+    let _  := wire.must (s < count b) 8 at;
+    let _  := wire.must (is_name b (start b s) (stop b s)) 8 at;
+    let _  := wire.must (get (b, wire_places.string_marks + s) = 0) 8 at;
+    let _  := use b s;
+    s
+  )
+
+let is_name :=
+  | (b : bytes) (at last : u32) : bool -> match last - at - 1 < 96 with
+    | false -> false
+    | true  -> match get (b, at) - 97 < 26 with
+      | true  -> are_letters b at last
+      | false -> false
+
+let are_letters :=
+  | (b : bytes) (at last : u32) : bool -> match at with
+    | _ when at = last -> true
+    | _ -> match get (b, at) with
+      | 95 -> are_letters b (at + 1) last
+      | _ when get (b, at) - 97 < 26 -> are_letters b (at + 1) last
+      | _ when get (b, at) - 48 < 10 -> are_letters b (at + 1) last
+      | _                            -> false
+
+// Note that something names the string.
+let {pub} use :=
+  | (b : bytes) (s : u32) : u32 -> put (b, wire_places.string_marks + s, 1)
+
+// Refuse a string that nothing has named, once all of the module was read that can.
+let {pub} must_be_used :=
+  | (b : bytes) : u32 -> used_from b 0 (count b)
+
+let used_from :=
+  | (b : bytes) (s total : u32) : u32 -> match s with
+    | _ when s = total -> 0
+    | _ -> (
+      let is_used := get (b, wire_places.string_marks + s) = 1;
+      let _       := wire.must is_used 8 (offset b s);
+      used_from b (s + 1) total
+    )
