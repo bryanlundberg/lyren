@@ -14,7 +14,9 @@ the source from its hole to the closing parenthesis, `_ - _)` or `_)`, which no
 unit can spell and which starts where a message about the input belongs. More
 parentheses around the name change nothing, but braces do not name an operator.
 
-With both inputs `(_ - _) x y` is `x - y`, for every operator. With one,
+Both `(_ - _) x y` and `((_ - _) x) y` are `x - y`. Grouping the prefix
+does not save a function, so `((_ << _) (u8 3)) 2` supplies the count and
+`((_ ∧ _) false) y` still skips `y`. With one input,
 `(_ - _) (u8 7)` is the function `u8 -> u8` that subtracts its input from 7:
 the operand gives the type of both, and a numeral leaves it open.
 `y |> (_ - _) x` is `x - y` too, but `y` runs first. A product as the first

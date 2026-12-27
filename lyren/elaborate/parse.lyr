@@ -148,33 +148,41 @@ let open_operator : bytes -> u32 -> u32 -> u32 :=
 
 let supply_operands : bytes -> u32 -> u32 -> u32 :=
   | b call head -> (
-    let left  := next_sibling b head;
-    let right := next_sibling b left;
-    let two   := match right with
-      | 0 -> false
-      | _ -> next_sibling b right = 0;
-    match two with
-      | true  -> supply_operator b call (called_operator b head) left
-      | false -> 0
+    let first  := next_sibling b head;
+    let second := next_sibling b first;
+    let inner  := operator_head b head;
+    match second with
+      | 0 when node_kind b inner = tree_apply -> (
+        let name := first_child b inner;
+        let left := next_sibling b name;
+        match next_sibling b left with
+          | 0 -> supply_operator b call (operator_head b name) left first
+          | _ -> 0
+      )
+      | _ -> supply_operator b call inner first second
   )
 
-// The operator that a head names, or zero. More parentheses around the name
-// change nothing. The parser gives clauses that the source writes the detail
-// zero.
-let called_operator : bytes -> u32 -> u32 :=
+let operator_head : bytes -> u32 -> u32 :=
   | b head -> match node_kind b head with
-    | 12 -> node_detail b head
-    | 8 when opposite (in_braces b head) -> called_operator b (first_child b head)
-    | _                                  -> 0
+    | 8 when opposite (in_braces b head) -> operator_head b (first_child b head)
+    | _                                  -> head
 
-let supply_operator : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b call operator left -> match operator with
-    | 0 -> 0
-    | _ -> (
+// Parentheses around a prefix in ((_ - _) x) y do not save a function.
+// Join the operands only after checking the name and the full arity.
+// Clauses written in the source have detail zero.
+let supply_operator : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b call head left right -> match true with
+    | _ when opposite (node_kind b head = tree_clauses) -> 0
+    | _ when node_detail b head = 0 -> 0
+    | _ when left = 0               -> 0
+    | _ when right = 0              -> 0
+    | _ when next_sibling b right = 0 -> (
+      let _ := store_word b (left + 16) right;
       let _ := put (b, call, tree_infix);
-      let _ := put (b, call + 1, operator);
+      let _ := put (b, call + 1, node_detail b head);
       store_word b (call + 12) left
     )
+    | _ -> 0
 
 // By chapter 02 a clause without patterns, as | -> tick (), runs on each () that calls
 // it, so it takes a unit input, as | () -> tick () does. An arm of a match has a value to
