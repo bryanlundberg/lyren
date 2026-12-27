@@ -102,6 +102,11 @@ let pass_calls : u32 -> bool :=
       pass_calls (count - 1)
     )
 
+let fixed_form : u32 -> bool :=
+  | form -> match form < 131072 with
+    | true  -> 0 < form % 65536
+    | false -> false
+
 // A numeral keeps the type that the checker found for it in the byte that expect
 // uses, see expected_type. The rows end with a zero. One without a row, as each that
 // is a fin, takes its type here from what is written around it.
@@ -111,6 +116,16 @@ let mark_numerals : bytes -> bytes -> bool :=
     match true with
       | _ when node = 0 -> true
       | _ when opposite (image_place b node)  -> false
+      | _ when node_kind b node = tree_name -> (
+        let form := read_image_word 0;
+        match fixed_form form with
+          | false -> false
+          | true  -> (
+            let mark := type_mark g (loan_passed - form) (node_start b node);
+            let _    := put (b, node + 2, mark);
+            mark_numerals g b
+          )
+      )
       | _ when opposite (numeral_node b node) -> false
       | _ -> (
         let form := read_image_word 0;
@@ -332,6 +347,19 @@ let emit_signed : bytes -> bytes -> u32 -> u32 -> u32 :=
       let _ := emit_decimal g span;
       emit_text g " with | false -> failed_with m 773 | true -> "
     )
+
+// A local use keeps its integer form below loan_passed, separate from
+// the ordinary type mark of an explicit conversion argument.
+let lower_local_number : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b index node -> (
+    let (ty, operand) := use_local g b index node;
+    let form := loan_passed - marked_type g b node;
+    match true with
+      | _ when opposite (fixed_form form) -> (ty, operand)
+      | _ when opposite (integer_type ty) -> not_lowered g (node_start b node)
+      | _ when formed_type form = type_unit -> not_lowered g (node_start b node)
+      | _ -> converted g b ty (formed_type form) operand (node_start b node)
+  )
 
 // A number that both types hold has the same words in each, a signed one with copies
 // of its sign, and the lowest come first. So only a type of more words than a signed one

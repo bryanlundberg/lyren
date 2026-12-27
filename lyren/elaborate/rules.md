@@ -52,19 +52,19 @@ have the rules for [guards and patterns](guards.md) and for
   `let n := 7;` give `n` one. A numeral outside the type that it meets is a
   type error at the numeral, as 300 would be in place of the 7. An operator
   on two open numerals leaves the type open, so in `let x : u8 := 255 + 1`
-  the sum is an octet. A type that is still open where its declaration ends
-  is `u32`. Full Lyren keeps an exact number there, which this fragment does
-  only in a comparison and a hole, see exact integers. So a numeral that no
-  `u32` holds, such as `4294967296`, `-1` or `1.5`, is unsupported, and so is
-  an operation such as `1 - 2`, which must not wrap. Nor must a later one, so
-  for `let f := | () -> 4294967295` the sum `f () + 1` is unsupported at its
-  right operand, while `f () + u32 1` has the width of that operand.
-  All uses of a local, or of a declaration that is a numeral, share one
-  type, where full Lyren generalizes it, so a use at a second number type is
-  unsupported, as is `n + 1` for an octet beside `u16 n`. Once a use has fixed
-  such a type, any mismatch of number types in the declaration is, since that
-  use may have a part in it. Only the 256 of `let n := 256; next n`, whose one
-  use asks for an octet, is a type error there.
+  the sum is an octet. An open numeral usually defaults to `u32`. Comparisons,
+  holes and arithmetic on whole numerals alone returned directly by the unit
+  entry keep exact integers. Thus `let main := | () -> 1 - 2` gives −1 in
+  the evaluator. The generator cannot lower that exact result. For
+  `let f := | () -> 4294967295` the sum `f () + 1` remains unsupported,
+  while `f () + u32 1` has the width of that operand.
+  For a plain unannotated local bound to a numeral, the first width fixes
+  the stored value. A later consuming use checked against another fixed
+  integer width checks the original digits again. So 255 can pass to both
+  a `u16` and a `u8` input, while 256 fails at the numeral. Mutable places,
+  computations and top-level declarations still share one type. An inferred
+  use such as an operand also needs one type. Mixing it with uses at different
+  widths remains unsupported, whichever use comes first.
   [INF.NUM](../.x/tests/inference/numerals/open.lyr) shows each rule.
 - **Floating types.** A numeral checked against a floating type, as in
   `f32 1.5` or the body of `| () : float 64 -> 1e2`, is accepted whatever

@@ -271,7 +271,9 @@ writes, for a unit that `C` accepts, what the reference evaluator reads after th
 tree image and the generator after its table: `LTR9`, the number of `default`
 calls, then each call's node and the name node of the nominal declaration whose
 unit entry it runs, then the node and the type of each numeral that was checked
-against a type or got one from its uses or by default, and a zero, then each product
+against a type or got one from its uses or by default. A local name in this list
+reads the bound numeral at the indicated integer width. A zero ends the list.
+Next comes each product
 that makes a value of the type [expected](products.md#expected-records) and the name
 node of the declaration of that type, and a zero, then the
 argument of each conversion of an integer and the type that it has there, and a
@@ -523,9 +525,8 @@ used as a value, candidates that split after their first input, clauses by
 pattern without a signature or as an argument, numeral patterns of a `fin`, a
 floating type or a loan, an index that a build computes and joining effects
 inside a group's result are missing, although the parser reads several of them.
-Outside a comparison and a hole a numeral whose type nothing fixes is a `u32`,
-where full Lyren keeps an exact integer, and all uses of a local share its type,
-where full Lyren may generalize it, see [open numerals](rules.md). Nor do arms
+The checker supports some exact results and uses of local numerals at different
+widths. See [open numerals](rules.md) for the limits. Nor do arms
 join their types: after an arm of a pure function one that logs is rejected
 where full Lyren would give the match the type that may log. The loans that
 values keep are followed inside one clause. Each is a loan of a whole name, or

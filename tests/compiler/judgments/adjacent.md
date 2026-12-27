@@ -180,6 +180,10 @@ The programs beside the scenarios of the [replay](README.md).
 | [shared_range](cases/shared_range.lyr) | shared_sum | So is the 300 of `n + 300`, which meets the octet of another use. |
 | [shared_elements](cases/shared_elements.lyr) | shared_sum | The elements of an array of numerals share their type too. |
 | [shared_declared](cases/shared_declared.lyr) | shared_sum | So do the uses of the declaration `let three := 3`. |
+| [shared_left](cases/shared_left.lyr) | shared_sum | The earlier octet use of `x` cannot make `x + y` wrap when another use of `y` asked for a `u16`. |
+| [shared_right](cases/shared_right.lyr) | shared_left | Reversing the operands cannot select the wider sum either. |
+| [shared_bare](cases/shared_bare.lyr) | shared_sum | After two widths for `n`, the sum `n + 1` has no independent width. |
+| [shared_early](cases/shared_early.lyr) | shared_bare | The same limit applies when the sum comes before the second width. |
 | [later_effects](cases/later_effects.lyr) | judgments_sort | A first branch that is pure and a later one that logs join to a function that may log: the run logs `noisy` once and returns 3. |
 | [later_joined](cases/later_joined.lyr) | judgments_sort | A first branch that logs fixes a function that may log, and a pure one fits there: the run logs `noisy` once and returns 3. |
 | [pattern_first](cases/pattern_first.lyr) | judgments_guard | `0` matches the arm of 0 and the run returns 7, as the generated code does. |

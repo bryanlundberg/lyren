@@ -140,6 +140,74 @@ let blame_numeral : bytes -> u32 -> bool :=
 let share_numerals : bytes -> bytes -> u32 -> u32 :=
   | b e t -> each_numeral b e t share_types
 
+// Only the binding itself can supply its digits. An inferred use shares
+// the stored type, so it cannot coexist with uses at different widths.
+let direct_numeral := 1
+
+let several_widths := 2
+
+let note_numeral : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index value -> match true with
+    | _ when opposite (is_open e (binding_type e index)) -> 0
+    | _ when numeral_node b (unwrapped b value) ->
+      put (e, elaborate_numeral + index, direct_numeral)
+    | _ -> 0
+
+let numeral_binding : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match named_local b e node with
+    | 0 -> 0
+    | found when get (e, elaborate_numeral + found - 1) = 0 -> 0
+    | found -> found
+
+let inferred_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node how -> (
+    let found := find_local b e node;
+    let state := match found with
+      | 0 -> 0
+      | _ -> get (e, elaborate_numeral + found - 1);
+    let _ := match state = direct_numeral with
+      | true  -> put (e, elaborate_numeral + found - 1, 0)
+      | false -> 0;
+    match state = several_widths with
+      | true  -> unsupported e missing_generic (node_start b node)
+      | false -> synth_name b e node how found
+  )
+
+let reject_numeral : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> reject_because e reason_beyond ty rule_type at
+
+// The first fixed width solves the stored value. A later consuming use
+// with its own width checks the original digits and gets its own row.
+let check_number_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e node expected target how -> (
+    let local := match true with
+      | _ when opposite (how = use_consume) -> 0
+      | _ when exact_type e target -> 0
+      | _ when target = default_word () -> 0
+      | _ when shares_numeral e expected -> 0
+      | _ -> numeral_binding b e node;
+    match local with
+      | 0 -> meets_expected e expected (synth b e node how)
+      | _ -> (
+        let inner   := unwrapped b node;
+        let given   := synth_name b e inner how local;
+        let form    := integer_form e (resolve e given);
+        let ty      := binding_type e (local - 1);
+        let literal := type_effects e ty;
+        match true with
+          | _ when elaborate_failed e -> false
+          | _ when form = 0 -> meets_expected e expected given
+          | _ when form = integer_form e target -> meets_expected e expected given
+          | _ when opposite (form < integer_exact) -> meets_expected e expected given
+          | _ when opposite (numeral_holds b e literal target) ->
+            0 < reject_numeral e target (node_start b literal)
+          | _ -> (
+            let _ := put (e, elaborate_numeral + local - 1, several_widths);
+            0 < defer b e (types_numeral inner) target
+          )
+      )
+  )
+
 // Where a declaration ends, no use in it is left that could fix a type made from
 // the record t on. Each numeral has to fit its type. The uses of the declaration
 // share a type that is still open, as those of a local do.
@@ -218,8 +286,8 @@ let still_open : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
     )
     | take_default -> stand_for e t (default_word ())
 
-// Full Lyren computes with exact numbers where nothing says a width, and here
-// only a comparison and a hole of numerals alone do, see default_exact. Any other
+// Full Lyren computes with exact numbers where nothing says a width. Here
+// default_exact has already settled the supported exact computations. Any other
 // sum that no type fixed is unsupported, and so is a numeral that no u32 holds,
 // as 4294967296 or 1.5: neither ever runs wrapped, truncated or rounded. A numeral
 // of a local whose one use met a type outside it is a type error, as the 256 of
@@ -235,10 +303,10 @@ let check_closed : bytes -> bytes -> u32 -> u32 :=
         | _ when numeral_holds b e numeral (prim type_u32) -> 0
         | _ -> unsupported e missing_expression at
       | _ when numeral_holds b e numeral ty -> 0
-      | _ -> (
-        let _ := match load_word e elaborate_shared with
-          | 1 when open_asks e t in_local -> false
-          | _                             -> blame_numeral e t;
-        reject_rule e rule_type at
-      )
+      | _ -> match load_word e elaborate_shared with
+        | 1 when open_asks e t in_local -> reject_numeral e ty at
+        | _ -> (
+          let _ := blame_numeral e t;
+          reject_rule e rule_type at
+        )
   )
