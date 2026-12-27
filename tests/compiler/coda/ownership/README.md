@@ -42,6 +42,8 @@ NAME | RESULTS | ARGS | BODY | END | MORE | EXPECT_OWN | EXPECT_GRAPH
   or free what is not there without each of these rules.
 - The rows from `two_names_read` on are programs that would use memory that is gone or was
   never written, each with a control beside it.
+- In `factor_large_none` a test shows that the index is 0. In `factor_large_one` it can be
+  1, and only a wrong quotient by a factor above 2^31 would say otherwise.
 
 Each line of [runs.txt](runs.txt) has four columns:
 
