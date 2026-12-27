@@ -320,6 +320,10 @@ encode_value t = encode t, if t has no quote and no apostrophe
 encode t = t, if t has none of & < >
 ```
 
+A [program](../../../tests/next/encoding/html/html_laws.lyr) tries seven laws on 10
+texts and 16 numbers. Among them: the length of `encode t` follows from the characters
+of `t`, and the entities of two characters that a reader takes differ.
+
 The [cases](../../../tests/next/encoding/html/cases.lyr) have the texts that Python's
 `xml.sax.saxutils.escape` gives, and the numbers that its `html.unescape` reads as the
 same character. The

@@ -1,0 +1,206 @@
+// The laws of env.std.encoding.html for each text and each number of the lists below.
+// main writes each law that held and fails at one that did not. The characters of a
+// text are counted with env.std.text.utf8, so no law leans on the module alone.
+let env.demo.laws.(broken, held, law, outcome)
+let env.std.encoding.html
+let env.std.text.utf8
+
+let main :=
+  | () -> (
+    every clean
+      |> law "encode t has no < and no >, and encode_value t no quote and no ' as well"
+      |> log;
+    every sized
+      |> law "str.len (encode t) = str.len t + 4 for each &, and 3 for each < and >"
+      |> log;
+    every sized_value
+      |> law "encode_value t is 5 longer than encode t for each quote, 4 for each '"
+      |> log;
+    every added
+      |> law "encode (x + y) = encode x + encode y, and so for encode_value"
+      |> log;
+    every kept
+      |> law "encode t = t exactly if t has none of & < and >"
+      |> log;
+    every_code closed
+      |> law "entity c starts with &, ends with ; and has no markup and no quote"
+      |> log;
+    every_code apart
+      |> law "entity c and entity d differ, if c and d differ and a reader takes both"
+      |> log
+  )
+
+let clean : str -> bool :=
+  | t -> (
+    let plain := html.encode t;
+    let value := html.encode_value t;
+    none_of 60 (
+      string.view plain
+    ) ∧ none_of 62 (
+      string.view plain
+    ) ∧ none_of 60 (
+      string.view value
+    ) ∧ none_of 62 (
+      string.view value
+    ) ∧ none_of 34 (string.view value) ∧ none_of 39 (string.view value)
+  )
+
+let none_of : u32 -> str -> bool :=
+  | code t -> decide_bool (count_of code t = 0)
+
+// How many times a character stands in a text.
+let count_of : u32 -> str -> u32 :=
+  | code t -> utf8.fold (seen code) 0 t
+
+let seen : u32 -> u32 -> u32 -> u32 :=
+  | code sum c when c    < code -> sum
+  | code sum c when code < c    -> sum
+  | _ sum _ -> sum + 1
+
+let sized : str -> bool :=
+  | t -> (
+    let plain := html.encode t;
+    let more  := 4 * count_of 38 t + 3 * count_of 60 t + 3 * count_of 62 t;
+    decide_bool (str.len (string.view plain) = str.len t + more)
+  )
+
+let sized_value : str -> bool :=
+  | t -> (
+    let plain := html.encode t;
+    let value := html.encode_value t;
+    let more  := 5 * count_of 34 t + 4 * count_of 39 t;
+    decide_bool (str.len (string.view value) = str.len (string.view plain) + more)
+  )
+
+let added : str -> bool :=
+  | x -> added_from 0 x
+
+let added_from : u32 -> str -> bool :=
+  | n x -> match (n < 10, sums x (sample n)) with
+    | (false, _)    -> true
+    | (true, true)  -> added_from (n + 1) x
+    | (true, false) -> false
+
+let sums : str -> str -> bool :=
+  | x y -> (
+    let both         := "${x}${y}";
+    let whole        := html.encode (string.view both);
+    let first        := html.encode x;
+    let second       := html.encode y;
+    let parts        := "${string.view first}${string.view second}";
+    let whole_value  := html.encode_value (string.view both);
+    let first_value  := html.encode_value x;
+    let second_value := html.encode_value y;
+    let parts_value  := "${string.view first_value}${string.view second_value}";
+    decide_bool (
+      string.view whole = string.view parts
+    ) ∧ decide_bool (string.view whole_value = string.view parts_value)
+  )
+
+let kept : str -> bool :=
+  | t -> (
+    let plain := html.encode t;
+    let marks := count_of 38 t + count_of 60 t + count_of 62 t;
+    agree (decide_bool (string.view plain = t)) (decide_bool (marks = 0))
+  )
+
+let agree : bool -> bool -> bool :=
+  | true true   -> true
+  | false false -> true
+  | _ _         -> false
+
+let closed : u32 -> bool :=
+  | c -> (
+    let written := html.entity c;
+    let it      := string.view written;
+    let once    := decide_bool (count_of 38 it = 1) ∧ decide_bool (count_of 59 it = 1);
+    let plain   := none_of 60 it ∧ none_of 62 it ∧ none_of 34 it ∧ none_of 39 it;
+    once ∧ starts it ∧ ends it ∧ plain
+  )
+
+// The first 11 numbers of the list are those that a reader takes as they are.
+let apart : u32 -> bool :=
+  | c -> apart_from 0 c
+
+let apart_from : u32 -> u32 -> bool :=
+  | n c -> match (n < 11, differs (code n) c) with
+    | (false, _)    -> true
+    | (true, true)  -> apart_from (n + 1) c
+    | (true, false) -> false
+
+let differs : u32 -> u32 -> bool :=
+  | c d when c < d -> texts_differ c d
+  | c d when d < c -> texts_differ c d
+  | _ _            -> true
+
+let texts_differ : u32 -> u32 -> bool :=
+  | c d -> (
+    let first  := html.entity c;
+    let second := html.entity d;
+    agree (decide_bool (string.view first = string.view second)) false
+  )
+
+let starts : str -> bool :=
+  | t -> match str.get 0 t with
+    | some 38 -> true
+    | _       -> false
+
+let ends : str -> bool :=
+  | t when 0 < str.len t -> last_is (str.get (str.len t - 1) t)
+  | _                    -> false
+
+let last_is : option u8 -> bool :=
+  | some 59 -> true
+  | _       -> false
+
+let every : (str -> bool) -> outcome :=
+  | holds -> every_from 0 holds
+
+let every_from : u32 -> (str -> bool) -> outcome :=
+  | n holds -> match (n < 10, holds (sample n)) with
+    | (false, _)    -> held
+    | (true, true)  -> every_from (n + 1) holds
+    | (true, false) -> broken
+
+// Texts without markup, with each of the five characters, with an entity that is
+// written already, and with characters of more than one byte next to markup.
+let sample : u32 -> str :=
+  | 0 -> ""
+  | 1 -> "plain text"
+  | 2 -> "&"
+  | 3 -> "<>"
+  | 4 -> "\"'"
+  | 5 -> "&amp;&#39;"
+  | 6 -> "<a href=\"x\" title='y'>&</a>"
+  | 7 -> "\u{e9}<\u{65e5}>\u{1f600}&"
+  | 8 -> ";#x"
+  | _ -> "a < b && c > \"d\""
+
+let every_code : (u32 -> bool) -> outcome :=
+  | holds -> every_code_from 0 holds
+
+let every_code_from : u32 -> (u32 -> bool) -> outcome :=
+  | n holds -> match (n < 16, holds (code n)) with
+    | (false, _)    -> held
+    | (true, true)  -> every_code_from (n + 1) holds
+    | (true, false) -> broken
+
+// The four with a name, the apostrophe and six more that a reader takes as they are.
+// Then five that a reader takes for another character or for none.
+let code : u32 -> u32 :=
+  | 0  -> 34
+  | 1  -> 38
+  | 2  -> 60
+  | 3  -> 62
+  | 4  -> 39
+  | 5  -> 9
+  | 6  -> 59
+  | 7  -> 160
+  | 8  -> 57344
+  | 9  -> 128512
+  | 10 -> 1114109
+  | 11 -> 0
+  | 12 -> 127
+  | 13 -> 55296
+  | 14 -> 1114111
+  | _  -> 4294967295
