@@ -12,6 +12,7 @@ consumers have distinct keys. Two have the same image.
 ```bash
 (
   set -eo pipefail
+  cd -P .
   lyr=$(cat .work/boot-path)
   work=$(dirname "$lyr")
   sdk=$(xcrun --sdk macosx --show-sdk-path)
@@ -347,6 +348,7 @@ a request to a different endpoint also fails the replay.
 ```bash
 (
   set -eo pipefail
+  cd -P .
   server=$(mktemp -d "$PWD/.work/http.XXXXXXXX")
   mkdir "$server"/{objects,cgi,work}
   cat >"$server/cgi/batch" <<'CGI'
@@ -393,6 +395,7 @@ total the two slices share one process. One byte more requires two.
 ```sh
 (
   set -euo pipefail
+  cd -P .
   dir=$(mktemp -d "$PWD/.work/provider.XXXXXXXX")
   git archive HEAD | tar -x -C "$dir"
   cd "$dir"

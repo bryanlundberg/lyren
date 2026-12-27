@@ -551,11 +551,14 @@ Run `./x boot` first. The [fixture](cache_httpd.conf) uses the system
 Apache server with a private document root. Run this Bash block from the
 repository root only on a trusted single-user test host with port 18764
 free. Local processes can write to the store during the test. It serves
-only the [B0 cache paths](../shared_cache.md#http-store).
+only the [B0 cache paths](../shared_cache.md#http-store). Use the physical
+path for the server root. Apache refuses a symlink such as macOS `/var`
+with HTTP 403 before it runs the fixture.
 
 ```bash
 (
   set -eu
+  cd -P .
   lyr=$(cat .work/boot-path)
   url=http://127.0.0.1:18764
   d=$(mktemp -d "$PWD/.work/http.XXXXXXXX")
