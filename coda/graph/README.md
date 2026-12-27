@@ -543,7 +543,9 @@ some loads given fold share ranges dead line expand uncalled thread line loads c
 ```
 
 Most passes can [stop behind any function](groups.md#a-pass-in-several-requests).
-If another one is too much alone, the answer is `unsupported size`, and the boot [leaves it
+`frames` waits behind the next `dead`, by which the module is smaller, and the answer has it
+there. If another one is too much alone, or no `dead` is left, the answer is `unsupported
+size`, and the boot [leaves it
 out](../../lyren/build/native_darwin.md#a-pass-that-is-too-much). If it is the first one of
 `all` or `bare`, the answer has the names of their passes, so that the boot knows it.
 
