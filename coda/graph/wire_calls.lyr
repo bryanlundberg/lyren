@@ -3,6 +3,8 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
+let env.package.graph.owned_types
+
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -42,13 +44,29 @@ let {pub} callee : bytes -> u32 :=
 let signature_of : bytes -> u32 -> u32 :=
   | b n -> n - wire_functions.imports b |> wire_functions.signature b
 
-// An import only has words and floats, whose numbers are the same in the module and in the
-// graph.
+// The cells of an import have the types of the graph. Those of words and floats have the
+// same numbers in the module, and the others are types for owned memory. The outcomes of an
+// import have a list each.
 let note_import : bytes -> u32 -> u32 :=
   | b at -> (
-    let _ := code.results b at |> note_types b;
+    let results := code.results b at;
+    let _       := match owned_types.outcomes_of b results with
+      | 0 -> note_types b results
+      | _ -> (
+        let several := owned_types.outcomes_of b results;
+        let _       := wire_flags.note b wire_flags.owned;
+        note_lists b (several + 2) (cells.load b several)
+      );
     code.inputs b at |> note_types b
   )
+
+let note_lists : bytes -> u32 -> u32 -> u32 :=
+  | b list left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := note_types b list;
+      note_lists b (code.after_list b list) (left - 1)
+    )
 
 let note_types : bytes -> u32 -> u32 :=
   | b list -> note_from b (list + 2) (code.after_list b list)
@@ -57,7 +75,10 @@ let note_from : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let _ := cells.load b at |> wire_flags.note_type b;
+      let type := cells.load b at;
+      let _    := match owned_types.is_one type with
+        | true  -> wire_flags.note b wire_flags.owned
+        | false -> wire_flags.note_type b type;
       note_from b (at + 2) stop
     )
 
@@ -70,9 +91,26 @@ let {pub} call : bytes -> u32 :=
     let _ := wire_cells.inputs b;
     let _ := wire_cells.finish_instruction b;
     match n < wire_functions.imports b with
-      | true  -> names.code b n |> code.results b |> wire_cells.define_list b
+      | true  -> names.code b n |> code.results b |> define_import b
       | false -> signature_of b n |> define_results b
   )
+
+let define_import : bytes -> u32 -> u32 :=
+  | b list -> match owned_types.outcomes_of b list with
+    | 0 -> define_from b (list + 2) (code.after_list b list)
+    | _ -> wire_flags.leave_open b
+
+// None of these is a reference, so a type for owned memory counts as any word.
+let define_from : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let type := cells.load b at;
+      let _    := match owned_types.is_one type with
+        | true  -> wire_cells.define b 0
+        | false -> wire_cells.define b type;
+      define_from b (at + 2) stop
+    )
 
 // A function with outcomes gives nobody knows how many values here, and check.lyr refuses
 // the call.

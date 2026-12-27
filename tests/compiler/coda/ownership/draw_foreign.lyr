@@ -1,0 +1,561 @@
+// Write a random module that calls foreign code. The input is a letter, a number and the end
+// of the line. For the letter `i` the module has the imports `open`, `close` and `f`. For
+// any other one it has functions of these names, which do what the types of the imports
+// permit: `close` ends its object, and so does `f` with each owner that it does not give
+// back. So a run shows what foreign code could do to a module that a verifier accepts.
+//
+// `peek` reads behind the end of an object if somebody lends it that much, and cannot know.
+//
+// `main` opens two objects of 8 bytes and calls `f` with two pointers, which can be the same
+// one. The types of `f` are drawn for this call. `main` then reads all that it believes to
+// have, closes what it can, and reads the rest once more.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read)
+let env.s0.mem.(alloc, bytes)
+
+// Whether the module has imports, whether `main` has one state, whether it lends both, the
+// objects of the two pointers and the one whose owner goes along, or 2 for none, and
+// whether that comes back.
+let is_import  := 64
+
+let is_merged  := 68
+
+let lends_all  := 72
+
+let left       := 76
+
+let right      := 80
+
+let with_owner := 84
+
+let gives_own  := 88
+
+// Whether a range that comes back goes on behind the end of its object.
+let beyond := 92
+
+// The modes that `f` asks for and gives: for each state the two halves of the first pointer
+// and then those of the second one.
+let asks_for := 128
+
+let returns  := 192
+
+// What `main` believes: the modes of the halves of both objects in each state, the states
+// and the owners. A mode is 4 more if a second grant for the half came to the state.
+let believed := 256
+
+let state_of := 320
+
+let owner_of := 336
+
+// The types of the two imports that no draw changes.
+let open_args := "\"state\""
+
+let open_results  :=
+  "[\"ptr\",8],[\"own\",0,8,\"close\"],[\"state\",[0,0,8,\"rw\"]]"
+
+let close_args    := open_results
+
+let close_results := "\"state\""
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b    := alloc 1024;
+    let kind := read 0;
+    let _    := match kind with
+      | 105 -> store b is_import 1
+      | _   -> 0;
+    let seed := number (read 0) 0;
+    let _    := store b random (seed * 7919 + 17);
+    let _    := draw_call b;
+    let _    := draw_modes b 0 0;
+    let _    := show "{\"version\":1,";
+    let _    := match load b is_import with
+      | 0 -> show "\"exports\":[\"main\"],\"functions\":[\n"
+      | _ -> (
+        let _ := show "\"imports\":[\n";
+        let _ := write_import b "open"  open_args  open_results;
+        let _ := write_import b "close" close_args close_results;
+        let _ := write_f b;
+        show "],\"exports\":[\"main\"],\"functions\":[\n"
+      );
+    let _ := write_main b;
+    let _ := match load b is_import with
+      | 0 -> write_models b
+      | _ -> 0;
+    let _ := show ",\n{\"name\":\"peek\",\"results\":";
+    let _ := show "[[\"state\",[[\"in\",0],4,12,\"rw\"]]],";
+    let _ := show "\"blocks\":[\n{\"args\":[[\"ptr\",8],[\"state\",[0,4,12,\"rw\"]]],";
+    let _ := show "\"body\":[[\"const\",\"i64\",4,0],[\"offset\",0,2],";
+    let _ := show "[\"load_at\",\"i64\",4,3,1]],\"end\":[\"return\",5]}\n]}";
+    let _ := show ",\n{\"name\":\"stay\",\"results\":[],\"blocks\":[\n";
+    let _ := show "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]},\n";
+    show "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]}\n]}\n]}\n"
+  )
+
+let number : u32 -> u32 -> u32 :=
+  | x n -> match x with
+    | _ when x - 48 < 10 -> number (read 0) (n * 10 + x - 48)
+    | _                  -> n
+
+let draw_call : bytes -> u32 :=
+  | b -> (
+    let _ := store b is_merged (pick b 2);
+    let _ := store b lends_all (pick b 2);
+    let _ := store b left      (pick b 2);
+    let _ := store b right     (pick b 2);
+    let _ := match pick b 8 with
+      | 0 -> store b with_owner 2
+      | 1 -> store b with_owner 2
+      | 2 -> store b with_owner (1 - load b left)
+      | _ -> load b left |> store b with_owner;
+    let _ := pick b 3 / 2 |> store b gives_own;
+    match pick b 16 with
+      | 0 -> store b beyond 1
+      | _ -> 0
+  )
+
+// Eight modes are asked for, and as many come back.
+let draw_modes : bytes -> u32 -> u32 -> u32 :=
+  | b n before -> match n with
+    | 8 -> 0
+    | _ -> (
+      let which := n / 2 % 2;
+      let thing := load b (left + 4 * which);
+      let there := match n / 4 < lent_count b with
+        | true  -> has_object b (lent b (n / 4)) thing
+        | false -> 0;
+      let mode := match there with
+        | 0 -> 0
+        | _ -> match load b left + 2 * load b right with
+          | 0 -> drawn_mode b which thing
+          | 3 -> drawn_mode b which thing
+          | _ -> drawn_mode b 0     thing;
+      let _ := store b (asks_for + 4 * n) mode;
+      let _ := given_mode b mode n |> store b (returns + 4 * n);
+      draw_modes b (n + 1) mode
+    )
+
+// Whether a state of `main` has an object in front of the call.
+let has_object : bytes -> u32 -> u32 -> u32 :=
+  | b k object -> match load b is_merged with
+    | 0 -> match k = object with
+      | true  -> 1
+      | false -> 0
+    | _ -> 1 - k
+
+// The state that goes to `f` in the first place is that of the first pointer.
+let lent : bytes -> u32 -> u32 :=
+  | b k -> match load b is_merged with
+    | 0 -> (load b left + k) % 2
+    | _ -> k
+
+let lent_count : bytes -> u32 :=
+  | b -> match load b is_merged with
+    | 0 -> 1 + load b lends_all
+    | _ -> 1
+
+// The second name of an object seldom gets something beside the first one.
+let drawn_mode : bytes -> u32 -> u32 -> u32 :=
+  | b which thing -> match which with
+    | 0 -> match thing = load b with_owner with
+      | true  -> match pick b 12 with
+        | 0 -> pick b 4
+        | _ -> 3
+      | false -> pick b 4
+    | _ -> match pick b 4 with
+      | 0 -> pick b 4
+      | _ -> 0
+
+// Most of what foreign code gets to read comes back to read, and the rest to write. That an
+// ended object does not come back is what it has to do, and so it seldom does otherwise.
+let given_mode : bytes -> u32 -> u32 -> u32 :=
+  | b mode n -> match n / 4 < lent_count b with
+    | false -> 0
+    | true  -> (
+      let ended := match load b (left + 4 * (n / 2 % 2)) = load b with_owner with
+        | true  -> 1 - load b gives_own
+        | false -> 0;
+      match pick b 10 with
+        | 0 -> pick b 4
+        | _ -> match ended with
+          | 0 -> match mode with
+            | 1 -> 1
+            | 0 -> 0
+            | _ -> 3
+          | _ -> 0
+    )
+
+let write_import : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | _ name taken made -> (
+    let _ := begin_import name;
+    let _ := show taken;
+    let _ := show "],\"results\":[";
+    let _ := show made;
+    show "],\"reach\":\"args\"},\n"
+  )
+
+let begin_import : bytes -> u32 :=
+  | name -> (
+    let _ := show "{\"name\":\"";
+    let _ := show name;
+    let _ := show "\",\"from\":[\"c\",\"";
+    let _ := show name;
+    show "_it\"],\"args\":["
+  )
+
+let write_f : bytes -> u32 :=
+  | b -> (
+    let _ := begin_import "f";
+    let _ := write_args b;
+    let _ := show "],\"results\":[";
+    let _ := write_results b;
+    show "],\"reach\":\"args\"}\n"
+  )
+
+let write_args : bytes -> u32 :=
+  | b -> (
+    let _ := show "[\"ptr\",8],[\"ptr\",8]";
+    let _ := match load b with_owner with
+      | 2 -> 0
+      | _ -> (
+        let _ := show ",[\"own\",";
+        let _ := match load b with_owner = load b left with
+          | true  -> show "0"
+          | false -> show "1";
+        show ",8,\"close\"]"
+      );
+    let _ := show ",";
+    write_states b asks_for "" ""
+  )
+
+let write_results : bytes -> u32 :=
+  | b -> (
+    let _ := match load b with_owner with
+      | 2 -> 0
+      | _ -> match load b gives_own with
+        | 0 -> 0
+        | _ -> (
+          let _ := show "[\"own\",[\"in\",";
+          let _ := match load b with_owner = load b left with
+            | true  -> show "0"
+            | false -> show "1";
+          show "],8,\"close\"],"
+        );
+    write_states b returns "[\"in\"," "]"
+  )
+
+let write_states : bytes -> u32 -> bytes -> bytes -> u32 :=
+  | b at before behind -> (
+    let _ := write_state b at before behind 0;
+    match lent_count b with
+      | 1 -> 0
+      | _ -> (
+        let _ := show ",";
+        write_state b (at + 16) before behind 0
+      )
+  )
+
+let write_state : bytes -> u32 -> bytes -> bytes -> u32 -> u32 :=
+  | b at before behind n -> match n with
+    | 4 -> show "]"
+    | _ -> (
+      let _ := match n with
+        | 0 -> show "[\"state\""
+        | _ -> 0;
+      let mode := load b (at + 4 * n);
+      let _    := match mode with
+        | 0 -> 0
+        | _ -> (
+          let _ := show ",[";
+          let _ := show before;
+          let _ := decimal (n / 2);
+          let _ := show behind;
+          let _ := match n % 2 with
+            | 0 -> show ",0,4,"
+            | _ -> match at + 4 * n = returns + 4 with
+              | false -> show ",4,8,"
+              | true  -> match load b beyond with
+                | 0 -> show ",4,8,"
+                | _ -> show ",4,12,";
+          match mode with
+            | 1 -> show "\"r\"]"
+            | 2 -> show "\"w\"]"
+            | _ -> show "\"rw\"]"
+        );
+      write_state b at before behind (n + 1)
+    )
+
+// Values 0 and 1 are states, 2 to 4 and 5 to 7 the objects, 8 is a number, and 9 and 10
+// are the pointers to the second halves.
+let write_main : bytes -> u32 :=
+  | b -> (
+    let _ := show "{\"name\":\"main\",\"results\":[],\"blocks\":[\n";
+    let _ := show "{\"args\":[\"state\",\"state\"],\"body\":[[\"call\",\"open\",0]";
+    let _ := show ",[\"call\",\"open\",1],[\"const\",\"i64\",4,0]";
+    let _ := show ",[\"offset\",2,8],[\"offset\",5,8]";
+    let _ := store b value    11;
+    let _ := store b owner_of 3;
+    let _ := store b (owner_of + 4) 6;
+    let _ := store b state_of 4;
+    let _ := store b (state_of + 4) 7;
+    let _ := match load b is_merged with
+      | 0 -> 0
+      | _ -> (
+        let _ := step_with b "[\"merge\",4,7";
+        fresh b |> store b state_of
+      );
+    let _ := believe b 0;
+    let _ := write_call b;
+    let _ := read_all b 0;
+    let _ := close b 0;
+    let _ := close b 1;
+    let _ := read_all b 0;
+    show ",[\"call\",\"stay\"]],\"end\":[\"trap\"]}\n]}"
+  )
+
+let step_with : bytes -> bytes -> u32 :=
+  | _ text -> (
+    let _ := show ",";
+    let _ := show text;
+    show "]"
+  )
+
+let believe : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 8 -> 0
+    | _ -> (
+      let _ := 3 * has_object b (n / 4) (n / 2 % 2) |> store b (believed + 4 * n);
+      believe b (n + 1)
+    )
+
+let write_call : bytes -> u32 :=
+  | b -> (
+    let _ := show ",[\"call\",\"f\"";
+    let _ := then b (2 + 3 * load b left);
+    let _ := then b (2 + 3 * load b right);
+    let k := load b with_owner;
+    let _ := match k with
+      | 2 -> 0
+      | _ -> (
+        let _ := load b (owner_of + 4 * k) |> then b;
+        match load b gives_own with
+          | 0 -> store b (owner_of + 4 * k) 0
+          | _ -> fresh b |> store b (owner_of + 4 * k)
+      );
+    let _ := lend b 0;
+    let _ := match lent_count b with
+      | 1 -> 0
+      | _ -> lend b 1;
+    show "]"
+  )
+
+let lend : bytes -> u32 -> u32 :=
+  | b k -> (
+    let n := lent b k;
+    let _ := load b (state_of + 4 * n) |> then b;
+    let _ := fresh b |> store b (state_of + 4 * n);
+    let _ := take_away b k n 0;
+    give_back b k n 0
+  )
+
+let take_away : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k n i -> match i with
+    | 4 -> 0
+    | _ -> (
+      let asked := load b (asks_for + 16 * k + 4 * i);
+      let given := load b (returns  + 16 * k + 4 * i);
+      let _     := match asked with
+        | 0                -> 0
+        | 1 when given = 1 -> 0
+        | _                -> store b (half b n i) 0;
+      take_away b k n (i + 1)
+    )
+
+// Each half of a list belongs to the object of its pointer.
+let half : bytes -> u32 -> u32 -> u32 :=
+  | b n i -> believed + 16 * n + 8 * load b (left + 4 * (i / 2)) + 4 * (i % 2)
+
+let give_back : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k n i -> match i with
+    | 4 -> 0
+    | _ -> (
+      let given := load b (returns + 16 * k + 4 * i);
+      let has   := load b (half b n i);
+      let _     := match given with
+        | 0 -> 0
+        | _ -> match has with
+          | 0 -> store b (half b n i) given
+          | _ -> match load b (asks_for + 16 * k + 4 * i) with
+            | 1 -> 0
+            | _ -> has % 4 + 4 |> store b (half b n i);
+      give_back b k n (i + 1)
+    )
+
+let read_all : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 8 -> 0
+    | _ -> (
+      let object := n / 2 % 2;
+      let _      := match load b (believed + 4 * n) % 2 with
+        | 0 -> 0
+        | _ -> (
+          let far := match n / 4 = lent b 0 with
+            | false -> 0
+            | true  -> match n % 4 = 2 * load b left + 1 with
+              | true  -> load b beyond
+              | false -> 0;
+          let _ := match far with
+            | 0 -> show ",[\"load_at\",\"i32\",4"
+            | _ -> show ",[\"call\",\"peek\"";
+          let _ := match n % 2 with
+            | 0 -> then b (2 + 3 * object)
+            | _ -> match far with
+              | 0 -> then b (9 + object)
+              | _ -> then b (2 + 3 * object);
+          let _ := load b (state_of + 4 * (n / 4)) |> then b;
+          let _ := show "]";
+          let _ := match far with
+            | 0 -> fresh b
+            | _ -> 0;
+          fresh b |> store b (state_of + 4 * (n / 4))
+        );
+      read_all b (n + 1)
+    )
+
+let close : bytes -> u32 -> u32 :=
+  | b object -> match load b (owner_of + 4 * object) with
+    | 0 -> 0
+    | _ -> match has_all b object 0 with
+      | true  -> close_in b object 0
+      | false -> match has_all b object 1 with
+        | true  -> close_in b object 1
+        | false -> 0
+
+let has_all : bytes -> u32 -> u32 -> bool :=
+  | b object k -> (
+    let at := believed + 16 * k + 8 * object;
+    load b at % 4 + load b (at + 4) % 4 = 6
+  )
+
+let close_in : bytes -> u32 -> u32 -> u32 :=
+  | b object k -> (
+    let at := believed + 16 * k + 8 * object;
+    let _  := show ",[\"call\",\"close\"";
+    let _  := then b (2 + 3 * object);
+    let _  := load b (owner_of + 4 * object) |> then b;
+    let _  := load b (state_of + 4 * k) |> then b;
+    let _  := show "]";
+    let _  := fresh b |> store b (state_of + 4 * k);
+    let _  := load b at / 4 * 3 |> store b at;
+    load b (at + 4) / 4 * 3 |> store b (at + 4)
+  )
+
+// What foreign code does in the run.
+let write_models : bytes -> u32 :=
+  | b -> (
+    let _ := begin_model "open" open_results open_args;
+    let _ := show "[\"const\",\"i64\",8,0]],\"end\":[\"alloc\",1,8,0,[1],[2]]},\n";
+    let _ := show "{\"args\":[[\"ptr\",8],\"own\",\"state\"],";
+    let _ := show "\"body\":[[\"const\",\"i64\",7,0],[\"store_at\",\"i64\",8,2,5,4]],";
+    let _ := show "\"end\":[\"return\",2,3,6]},\n";
+    let _ := show "{\"args\":[\"state\"],\"body\":[],\"end\":[\"jump\",[2,7]]}\n]}";
+    let _ := begin_model "close" close_results close_args;
+    let _ := show "[\"free\",0,1,2]],\"end\":[\"return\",3]}\n]}";
+    write_model b
+  )
+
+let begin_model : bytes -> bytes -> bytes -> u32 :=
+  | name made taken -> (
+    let _ := begin_function name;
+    let _ := show made;
+    let _ := show "],\"blocks\":[\n{\"args\":[";
+    let _ := show taken;
+    show "],\"body\":["
+  )
+
+let begin_function : bytes -> u32 :=
+  | name -> (
+    let _ := show ",\n{\"name\":\"";
+    let _ := show name;
+    show "\",\"results\":["
+  )
+
+// Behind the inputs come a number and the pointers to the second halves.
+let write_model : bytes -> u32 :=
+  | b -> (
+    let _     := begin_function "f";
+    let _     := write_results b;
+    let _     := show "],\"blocks\":[\n{\"args\":[";
+    let _     := write_args b;
+    let _     := show "],\"body\":[[\"const\",\"i32\",9],[\"const\",\"i64\",4,0]";
+    let given := match load b with_owner with
+      | 2 -> 2
+      | _ -> 3;
+    let _ := store b state_of given;
+    let _ := store b (state_of + 4) (given + 1);
+    let _ := store b value (given + lent_count b);
+    let _ := fresh b |> store b owner_of;
+    let _ := fresh b |> store b (owner_of + 4);
+    let _ := offset b 0;
+    let _ := offset b 1;
+    let _ := write_halves b 0;
+    let _ := match load b with_owner with
+      | 2 -> 0
+      | _ -> match load b gives_own with
+        | 0 -> end_object b
+        | _ -> 0;
+    let _ := show "],\"end\":[\"return\"";
+    let _ := match load b with_owner with
+      | 2 -> 0
+      | _ -> match load b gives_own with
+        | 0 -> 0
+        | _ -> then b 2;
+    let _ := load b state_of |> then b;
+    let _ := match lent_count b with
+      | 1 -> 0
+      | _ -> load b (state_of + 4) |> then b;
+    show "]}\n]}"
+  )
+
+let offset : bytes -> u32 -> u32 :=
+  | b which -> (
+    let _ := show ",[\"offset\"";
+    let _ := then b which;
+    let _ := load b (owner_of + 4) |> then b;
+    let _ := show "]";
+    fresh b
+  )
+
+// Give a value to all bytes that `f` may write.
+let write_halves : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 8 -> 0
+    | _ -> (
+      let k := state_of + 4 * (n / 4);
+      let _ := match load b (asks_for + 4 * n) / 2 with
+        | 0 -> 0
+        | _ -> (
+          let _ := show ",[\"store_at\",\"i32\",4";
+          let _ := match n % 2 with
+            | 0 -> then b (n / 2 % 2)
+            | _ -> then b (load b (owner_of + 4) + 1 + n / 2 % 2);
+          let _ := load b owner_of |> then b;
+          let _ := load b k |> then b;
+          let _ := show "]";
+          fresh b |> store b k
+        );
+      write_halves b (n + 1)
+    )
+
+let end_object : bytes -> u32 :=
+  | b -> (
+    let _ := show ",[\"free\"";
+    let _ := match load b with_owner = load b left with
+      | true  -> then b 0
+      | false -> then b 1;
+    let _ := then b 2;
+    let _ := load b state_of |> then b;
+    let _ := show "]";
+    fresh b |> store b state_of
+  )

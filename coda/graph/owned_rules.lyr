@@ -36,11 +36,11 @@ let env.package.graph.owned_grants
 
 let env.package.graph.owned_lists
 
-let env.package.graph.owned_literals
-
 let env.package.graph.owned_loans
 
 let env.package.graph.owned_phis
+
+let env.package.graph.owned_foreign
 
 let env.package.graph.owned_paths
 
@@ -51,7 +51,8 @@ let {pub} function : bytes -> u32 -> u32 :=
   | b f -> (
     let count  := code.blocks b f |> cells.load b;
     let values := cells.load b places.value_count;
-    let _      := owned_literals.function b f count;
+    let _      := owned_lists.literals b f count;
+    let _      := owned_foreign.note b owned_foreign.a_function 0;
     let _      := owned_facts.reset b;
     let _      := owned_sets.reset  b;
     let _      := owned_paths.reset b count;
@@ -139,7 +140,11 @@ let instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 19  -> sum b (at + 2) |> owned_sets.set_sum b v
     | 21  -> (
       let target := cells.load b (at + 2) |> names.code b;
-      call b n (code.inputs b target) (at + 4) (code.results b target) v
+      let _      := match code.is_import b target with
+        | true  -> owned_foreign.note b owned_foreign.an_import  0
+        | false -> owned_foreign.note b owned_foreign.a_function 0;
+      let _ := call b n (code.inputs b target) (at + 4) (code.results b target) v;
+      owned_foreign.note b owned_foreign.a_function 0
     )
     | 63  -> (
       let type := code.signature b at;
@@ -408,7 +413,12 @@ let ending : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | 158 -> (
       let target := cells.load b (at + 2) |> names.code b;
-      invoke b n at (code.inputs b target) (at + 4) (code.results b target)
+      let what   := match code.is_import b target with
+        | true  -> owned_foreign.with_choice
+        | false -> owned_foreign.a_function;
+      let results := code.results b target;
+      let _       := invoke b n at what (code.inputs b target) (at + 4) results;
+      owned_foreign.note b owned_foreign.a_function 0
     )
     // What a reference to outcomes says has no rule in types.md yet.
     | 159 -> text.stop "unsupported profile"
@@ -588,26 +598,28 @@ let allocate : bytes -> u32 -> u32 -> u32 :=
     cells.load b other |> owned_paths.arrive b n
   )
 
-let invoke : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at inputs args results -> (
+let invoke : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at what inputs args results -> (
     let _ := cells.load b args |> owned_paths.use_all b (args + 2);
     let _ := owned_paths.remember b;
     let (edge, left) := code.first_edge b at;
     owned_types.outcomes_of b results + 2
-      |> outcomes b n inputs (args + 2) (owned_facts.keep b) edge left
+      |> outcomes b n what inputs (args + 2) (owned_facts.keep b) edge left
   )
 
-let outcomes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n inputs args facts edge left results -> match left with
+let outcomes :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n what inputs args facts edge left results -> match left with
       | 0 -> 0
       | _ -> (
         let _  := owned_paths.recall b;
         let _  := owned_facts.go_back b facts;
         let to := cells.load b edge;
         let _  := hand_on b edge;
+        let _  := cells.load b (edge + 2) |> owned_foreign.note b what;
         let _  := home_at b to
           |> owned_loans.call b inputs args results owned_space.given;
         let _ := owned_paths.arrive b n to;
         let (following, rest) := code.next_edge b edge left;
-        code.after_list b results |> outcomes b n inputs args facts following rest
+        code.after_list b results |> outcomes b n what inputs args facts following rest
       )

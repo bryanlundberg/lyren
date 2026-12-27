@@ -4,8 +4,8 @@
 [Types](types.md) · [Memory](memory.md) · [Machine](machine.md) · [Wasm](wasm.md)
 
 Status: proposed, step F0, and step F3 for threads. The graph package reads
-[`data`](../../graph/data.md) and [`imports`](../../graph/imports.md) without `choose`,
-`start` and owned memory. No tool reads the other forms. The
+[`data`](../../graph/data.md) and [`imports`](../../graph/imports.md). Its `verify` alone takes
+`choose` and [owned memory](../../graph/owned.md#imports). No tool reads the other forms. The
 instructions stand in the [table for flat
 memory](instructions.md#5-flat-memory-and-other-actions).
 

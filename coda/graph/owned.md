@@ -7,8 +7,8 @@
 [instructions and endings](../.x/spec/instructions.md) of the profile F2 in both formats.
 It holds them to the rules of the [graph](README.md#refusals), to those below and to the
 [rules of ownership](../.x/spec/memory.md). A fault gets its `P`, `G` or `F` code. Every
-other tool still answers `unsupported profile` at the end of a module with F2, and each
-one, `verify` too, at an import with a type of it. That is no verdict.
+other tool still answers `unsupported profile` at the end of a module with F2. That is no
+verdict.
 
 ## Rules of the graph
 
@@ -59,6 +59,26 @@ judge, such as `loop_pointer`, `join_two_unlisted`, `split_unknown` and `tail_gi
 [rules.txt](../../tests/compiler/coda/ownership/rules.txt). The rows there show what would go
 wrong without each rule: a program could read or free what is not there.
 
+## Imports
+
+An [import](imports.md#owned-memory) has no body that its types could be held to. So a call
+believes what the results say only as far as nothing in the caller speaks against it:
+
+| Rule | Code |
+| --- | --- |
+| An import can end each object whose owner it gets. So one of its states has the whole object to write, as for `free` | F15 |
+| Its results have no grant for an object that it can have ended, under any name. It ends none whose owner it gives back | F15 |
+| Its results have no grant for bytes that the caller still has, in this state or in another one, also in one that an edge hands on, and they name none twice | F6 |
+| Bytes that it gets to read come back to read | F6 |
+| If the caller knows how large an object is, no range of the results goes on behind it | F11 |
+| A size or a range that the inputs alone say is in order and at most 2^63 - 1. With two outcomes the import can fail for an input that is too large, so then only a literal has to be right | F6 |
+| An alignment is a power of two, else the answer is `F8@imports.NAME` | F8 |
+
+The [specification](../.x/spec/host.md#6-checks) refuses an import that ends objects if its
+types do not take all of one. A call shows that here, and an import that nothing calls is
+not examined for it. The standalone verifier has only the first of these rules and knows no
+`choose`. It accepts programs that read an object behind its end.
+
 ## Limits
 
 A look at a grant, a fact, a freed object or an instruction is one more unit of the
@@ -80,7 +100,8 @@ of its drawn modules that one of them accepts has to run without a trap.
 | [owned_check.lyr](owned_check.lyr) | The rules of the graph for them. This file and those below are in `verify` alone |
 | [owned_rules.lyr](owned_rules.lyr) | The rules of ownership for each instruction and ending of a function |
 | [owned_paths.lyr](owned_paths.lyr), [owned_phis.lyr](owned_phis.lyr) | What holds where a block begins, what has to be used from there on, and which inputs are always the same value |
-| [owned_loans.lyr](owned_loans.lyr), [owned_lists.lyr](owned_lists.lyr) | What a call takes and gives back, and what the list in a type says |
+| [owned_loans.lyr](owned_loans.lyr), [owned_foreign.lyr](owned_foreign.lyr) | What a call takes and gives back, and what that of an import has to show too |
+| [owned_lists.lyr](owned_lists.lyr) | What the list in a type says, and whether its alignments are powers of two |
 | [owned_grants.lyr](owned_grants.lyr), [owned_sets.lyr](owned_sets.lyr) | Accesses, `split`, `merge` and `free` in a set of grants, and the sets, objects, pointers and owners |
 | [owned_facts.lyr](owned_facts.lyr), [owned_sums.lyr](owned_sums.lyr), [owned_num.lyr](owned_num.lyr) | The [bounds](../.x/spec/memory.md#how-a-bound-is-shown): what is known about words, their sums, and signed numbers of 64 bits |
-| [owned_literals.lyr](owned_literals.lyr), [owned_space.lyr](owned_space.lyr) | Alignments, and where all tables stand |
+| [owned_space.lyr](owned_space.lyr) | Where all tables stand |

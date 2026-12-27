@@ -18,6 +18,8 @@ let main : u32 -> u32 :=
     let _     := report count " F2 cases verified, lowered to Wire v1 and checked\n";
     let rules := every_line dir (own_file "rules.txt") refused_alike;
     let _     := report rules " modules got the answers of both verifiers\n";
+    let calls := every_line dir (own_file "foreign.txt") checked_alike;
+    let _     := report calls " modules with imports got their answers\n";
     let _     := in_child dir "much" much_to_see;
     let runs  := every_line dir (own_file "runs.txt") evaluated;
     let _     := report runs " F2 runs matched evaluate and lowered Wire v1\n";
@@ -29,6 +31,8 @@ let main : u32 -> u32 :=
     let _     := in_child dir "eval_unchecked" runtime_traps;
     let _     := in_child dir "draw" drawer;
     let _     := every_drawn dir first_drawn last_drawn 0 0;
+    let _     := in_child dir "draw_foreign" foreign_drawer;
+    let _     := every_call dir 1 calls_drawn 0;
     let _     := in_child dir "mutant_linear" bad_linear;
     let _     := in_child dir "mutant_alias"  bad_alias;
     let _     := in_child dir "mutant_events" bad_events;
@@ -40,6 +44,7 @@ let task := (
   | wire_ok
   | verified
   | refused_alike
+  | checked_alike
   | much_to_see
   | evaluated
   | promote_checks
@@ -48,6 +53,7 @@ let task := (
   | eval_refuses
   | runtime_traps
   | drawer
+  | foreign_drawer
   | bad_linear
   | bad_alias
   | bad_events
@@ -55,21 +61,25 @@ let task := (
 
 let answer_line : bytes -> bytes -> task -> u32 :=
   | dir line use -> match use with
-    | built          -> build_tools dir
-    | wire_ok        -> check_wire_v1_baseline dir
-    | verified       -> check_case dir line
-    | refused_alike  -> check_rule dir line
-    | much_to_see    -> check_much dir
-    | evaluated      -> check_run dir line
+    | built         -> build_tools dir
+    | wire_ok       -> check_wire_v1_baseline dir
+    | verified      -> check_case dir line
+    | refused_alike -> check_rule dir line ""
+    | checked_alike ->
+      check_rule dir line (joined ["\"imports\":[", part line 8, "],"])
+    | much_to_see   -> check_much dir
+    | evaluated     -> check_run dir line
     | promote_checks -> check_promotion      dir
     | wasm_checks    -> check_wasm_lowered   dir
     | native_checks  -> check_native_lowered dir
     | eval_refuses   -> check_eval_refuses   dir
     | runtime_traps  -> check_runtime_traps  dir
-    | drawer         -> build_drawer dir
+    | drawer         -> build_drawer dir "draw_state draw_types draw_steps draw" "draw"
+    | foreign_drawer ->
+      build_drawer dir "draw_state draw_foreign" "draw_foreign"
     | bad_linear     -> check_mutant_linear dir
-    | bad_alias      -> check_mutant_alias  dir
-    | bad_events     -> check_mutant_events dir
+    | bad_alias  -> check_mutant_alias  dir
+    | bad_events -> check_mutant_events dir
 
 let own_file : bytes -> bytes :=
   | leaf -> append_bytes "tests/compiler/coda/ownership/" leaf
@@ -123,15 +133,16 @@ let check_case : bytes -> bytes -> u32 :=
 
 // Each line is `NAME | RESULTS | ARGS | BODY | END | MORE | EXPECT_OWN | EXPECT_GRAPH`: a
 // function with one block and what stands behind that, where `-` is nothing. EXPECT_OWN is
-// `-` for what the standalone verifier does not know.
-let check_rule : bytes -> bytes -> u32 :=
-  | dir line -> (
+// `-` for what the standalone verifier does not know. Imports stand in front of the export.
+let check_rule : bytes -> bytes -> bytes -> u32 :=
+  | dir line imports -> (
     let path := append_bytes dir "rule.json";
     let more := match size (given line 5) with
       | 0 -> "}"
       | _ -> append_bytes "}," (part line 5);
     let _ := save path (joined [
-      "{\"version\":1,\"exports\":[\"f\"],\"functions\":[{\"name\":\"f\",\"results\":",
+      "{\"version\":1,", imports,
+      "\"exports\":[\"f\"],\"functions\":[{\"name\":\"f\",\"results\":",
       part line 1, ",\"blocks\":[{\"args\":", part line 2, ",\"body\":[", given line 3,
       "],\"end\":", part line 4, more, "]}]}\n",
     ]);
@@ -492,12 +503,11 @@ let first_drawn := 2800
 
 let last_drawn  := 3899
 
-let build_drawer : bytes -> u32 :=
-  | dir -> (
+let build_drawer : bytes -> bytes -> bytes -> u32 :=
+  | dir names tool -> (
     let shared := source_paths (graph_file "") "output dice";
-    let own    := source_paths (own_file   "") "draw_state draw_types draw_steps draw";
-    let paths  := append_bytes shared own;
-    build_tool dir paths "draw"
+    let paths  := source_paths (own_file "") names |> append_bytes shared;
+    build_tool dir paths tool
   )
 
 let every_drawn : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -553,12 +563,51 @@ let accepts : bytes -> bytes -> bytes -> u32 :=
   )
 
 let drawn : bytes -> u32 -> bytes :=
-  | dir seed -> (
+  | dir seed -> drawn_by dir "draw" "" seed
+
+let drawn_by : bytes -> bytes -> bytes -> u32 -> bytes :=
+  | dir tool letter seed -> (
     let input  := append_bytes dir "seed";
-    let _      := append_bytes (digits seed) "\n" |> save input;
+    let _      := joined [letter, digits seed, "\n"] |> save input;
     let module := append_bytes dir "drawn.json";
-    let _      := run dir (append_bytes dir "draw") input module 0;
+    let _      := run dir (append_bytes dir tool) input module 0;
     module
+  )
+
+// Judge the calls of imports that draw_foreign.lyr writes. The standalone verifier believes
+// more of what an import says, so only the one of the graph is held to the runs. Those have
+// functions that do what the imports permit.
+let calls_drawn := 1100
+
+let every_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | dir seed last graph -> match last < seed with
+    | true  -> (
+      let _ := report graph " drawn calls of imports were accepted, and none trapped\n";
+      require (last < 6 * graph) "too few drawn calls were accepted\n"
+    )
+    | false -> (
+      let pid  := checked (host_fork 0) "drawn call fork";
+      let code := match pid with
+        | 0 -> judge_call dir seed |> process_exit
+        | _ -> exit_code pid (digits seed);
+      match code - 10 with
+        | _ when code - 10 < 2 -> every_call dir (seed + 1) last (graph + code - 10)
+        | _                    -> unexpected (digits seed) " drawn call " code
+    )
+
+let judge_call : bytes -> u32 -> u32 :=
+  | dir seed -> (
+    let tool   := "draw_foreign";
+    let module := drawn_by dir tool "i" seed;
+    match accepts dir "check.real" module with
+      | 0 -> 10
+      | _ -> (
+        let model   := drawn_by dir tool "m" seed;
+        let request := with_request dir "2000 main" model;
+        let exe     := append_bytes dir "eval_unchecked";
+        let _       := observe_file dir exe request 0 "inconclusive fuel\n";
+        11
+      )
   )
 
 let status_of : bytes -> bytes -> bytes -> bytes -> u32 :=

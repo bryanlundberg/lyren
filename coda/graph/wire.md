@@ -176,7 +176,7 @@ not give a code to each fault, so the reader takes these:
 | Segments that are empty, overlap, have the wrong order or leave the memory | D8 |
 | More start data than the limit | D7 |
 | Start data without a memory | `G7@data` |
-| An import whose origin, lengths or types break its rules | D10 |
+| An import whose origin, lengths, types or choice break its rules | D10 |
 | A name that is twice in a list, has no place in the function or is no identifier | D8 |
 | A string, a type or a constant that nothing uses | D8 at the entry |
 | Flags of a function that are wrong | `G15@functions.NAME` |
@@ -205,10 +205,9 @@ The bits of the header have to be exact: each profile that the module needs and 
 
 ## Owned memory
 
-The reader takes [F2](../.x/spec/types.md#31-grants-in-a-type) but for imports with a type of
-it, which get `unsupported profile` where they stand. It checks the tables, the bodies, the
-profiles and the flags, and writes the same cells as for the
-[text of Wire v1](owned.md). `verify` then checks the rules of the graph and those of
+The reader takes [F2](../.x/spec/types.md#31-grants-in-a-type), also in
+[imports](imports.md#owned-memory). It checks the tables, the bodies, the profiles and the
+flags, and writes the same cells as for the [text of Wire v1](owned.md). `verify` then checks the rules of the graph and those of
 ownership. Every other tool ends with `unsupported profile` once the reader has found no
 fault. [owned_types.lyr](owned_types.lyr) has the form of the types and
 [owned_code.lyr](owned_code.lyr) that of the instructions and endings. The types stand at

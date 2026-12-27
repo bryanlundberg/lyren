@@ -11,6 +11,8 @@ let env.package.graph.boundary
 
 let env.package.graph.names
 
+let env.package.graph.owned_types
+
 let env.package.graph.parts.(append, append_word)
 
 let env.package.graph.text
@@ -20,6 +22,8 @@ let env.package.graph.wire
 let env.package.graph.wire_functions
 
 let env.package.graph.wire_strings
+
+let env.package.graph.wire_types
 
 let env.package.graph.words
 
@@ -53,15 +57,14 @@ let import : bytes -> u32 :=
     let count := wire.items    b;
     let _     := inputs b 0 count;
     let _     := wire.must (boundary.has_lengths b 0 count) 10 args;
-    let given := result b;
-    let _     := only_ordinary b;
+    let (given, choice) := its_results b;
     let limit := wire.position b;
     let (reach, is_stated) := its_reach b;
     let stack := match is_stated with
       | true  -> its_stack b limit
       | false -> 0;
     let _     := wire.must (boundary.fits_call b count given) 10 from;
-    let _     := boundary.place b n count given reach stack;
+    let _     := boundary.place b n count given choice reach stack;
     let where := cells.load b boundary.from;
     let _     := append b where;
     match where with
@@ -175,33 +178,40 @@ let input : bytes -> u32 -> u32 :=
       | 7 -> boundary.input b k words.hidden 0
       | 8 -> boundary.input b k words.hidden 1
       | _ -> (
-        let word := scalar b x at;
-        match words.is_narrow word with
-          | true  -> boundary.input b k word 0
-          | false -> boundary.input b k word (word - words.first_type)
+        let (word, type) := typed b true x at;
+        boundary.input b k word type
       )
   )
 
-// The word for a type of a value or a narrower number of foreign code.
-let scalar : bytes -> u32 -> u32 -> u32 :=
-  | b x at -> match x with
-    | 0            -> words.first_type + type b
-    | _ when x < 5 -> words.first_narrow + x - 1
-    | _            -> wire.refuse 10 at
+// A type of a value or a narrower number of foreign code: its word, and the type that it has
+// in the module.
+let typed : bytes -> bool -> u32 -> u32 -> (u32, u32) :=
+  | b is_given x at -> match x with
+    | 0            -> whole b is_given
+    | _ when x < 5 -> (words.first_narrow + x - 1, 0)
+    | _            -> (wire.refuse 10 at, 0)
 
-// Nothing at the boundary is a vector or a reference. A pointer or a state can be there,
-// but the graph has none.
-let type : bytes -> u32 :=
-  | b -> (
+// Nothing at the boundary is a vector or a reference.
+let whole : bytes -> bool -> (u32, u32) :=
+  | b is_given -> (
     let at := wire.position b;
     let x  := wire.number   b;
-    let _  := match x with
-      | _ when x < 2     -> 0
-      | _ when x < 4     -> wire.needs b wire.has_floats
-      | _ when x - 5 < 4 -> wire.unsupported 0
-      | _                -> wire.refuse 10 at;
-    x
+    match x with
+      | _ when x < 2 -> (words.first_type + x, x)
+      | _ when x < 4 -> (
+        let _ := wire.needs b wire.has_floats;
+        (words.first_type + x, x)
+      )
+      | _ -> (
+        let _ := wire.must (wire_types.is_at_boundary b x is_given) 10 at;
+        let _ := wire.needs b wire.has_owned;
+        let n := wire_types.number b x;
+        (owned_word (owned_types.family b n), n)
+      )
   )
+
+let owned_word : u32 -> u32 :=
+  | family -> words.ptr + family - owned_types.pointer
 
 // A length is a number of bytes, or an input times so many. No import has more than 128
 // inputs, so `has_lengths` refuses all larger numbers.
@@ -232,33 +242,59 @@ let range : bytes -> u32 -> u32 -> u32 :=
       | _ -> wire.refuse 10 at
   )
 
-// Return the word for the only result, or 0. Two lists of results are outcomes, which only
-// owned memory has.
-let result : bytes -> u32 :=
+// Read the results into the table, and what chooses one of two outcomes. Return the word for
+// what foreign code gives and that for the choice, both 0 if there is none.
+let its_results : bytes -> (u32, u32) :=
   | b -> (
     let at := wire.position b;
-    let _  := match wire.byte b with
-      | 0 -> 0
-      | 1 -> wire.unsupported 0
-      | _ -> wire.refuse 10 at;
-    let to    := wire.position b;
-    let count := wire.items    b;
-    let _     := wire.must (count < 2) 10 to;
-    match count with
-      | 0 -> 0
-      | _ -> (
-        let place := wire.position b;
-        let x     := wire.byte     b;
-        scalar b x place
+    match wire.byte b with
+      | 0 -> (
+        let given := listed b boundary.results;
+        let to    := wire.position b;
+        (given, wire.must (wire.byte b = 0) 10 to)
       )
+      | 1 -> outcomes b
+      | _ -> (wire.refuse 10 at, 0)
   )
 
-// Only outcomes have something to choose.
-let only_ordinary : bytes -> u32 :=
+let outcomes : bytes -> (u32, u32) :=
   | b -> (
-    let at := wire.position b;
-    wire.must (wire.byte b = 0) 10 at
+    let _      := wire.needs b wire.has_owned;
+    let at     := wire.position b;
+    let _      := wire.must (wire.items b = 2) 10 at;
+    let first  := listed b (boundary.several + 4);
+    let last   := boundary.second b |> listed b;
+    let to     := wire.position b;
+    let x      := wire.byte     b;
+    let _      := wire.must (x - 1 < 3) 10 to;
+    let choice := words.zero + x - 1;
+    let _      := wire.must (boundary.can_choose b choice first last) 10 to;
+    let length := boundary.several_size b;
+    let (type, place) := owned_types.open b length;
+    let _ := cells.copy b boundary.several (boundary.several + length) place;
+    (boundary.only_type b type first last, choice)
   )
+
+// Read a list of results to a place. Foreign code gives one of them at most.
+let listed : bytes -> u32 -> u32 :=
+  | b to -> (
+    let count := wire.items b;
+    let _     := cells.store b to count;
+    listed_from b (to + 2) count 0
+  )
+
+let listed_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to left so_far -> match left with
+    | 0 -> so_far
+    | _ -> (
+      let at := wire.position b;
+      let x  := wire.byte     b;
+      let (word, type) := typed b false x at;
+      let _     := cells.store b to type;
+      let given := boundary.given_by word;
+      let _     := wire.must (given * so_far = 0) 10 at;
+      listed_from b (to + 2) (left - 1) (given + so_far)
+    )
 
 // The second one says whether the size of a stack follows.
 let its_reach : bytes -> (u32, bool) :=

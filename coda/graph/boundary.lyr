@@ -21,15 +21,30 @@ let env.package.graph.names
 
 let env.package.graph.imports
 
-let env.package.graph.parts.(append, bounded, field, next_field)
+let env.package.graph.owned_types
 
-// The value types of at most 128 inputs, their rows, and where the code is. The table of
-// the dominators starts here too, and a tool fills it only after it has read a module.
-let types      := places.nodes
+let env.package.graph.owned_text
 
-let rows       := types + 256
+let env.package.graph.parts.(append, bounded, field, named, next_field)
 
-let {pub} from := rows + 128 * imports.row_size
+// The value types of at most 128 inputs, their rows, the list of the types of the results,
+// and where the code is. The table of the dominators starts here too, and a tool fills it
+// only after it has read a module.
+let types         := places.nodes
+
+let rows          := types + 256
+
+let {pub} results := rows + 128 * imports.row_size
+
+let {pub} from    := results + 524
+
+// The record of the type for two outcomes, whose lists begin four bytes behind it.
+let {pub} several := results + 4
+
+// Any other record of a type for owned memory is put together behind all of these. Only
+// Wire v1 has it, in the room that wire_places.lyr calls `references`.
+let record : u32 -> u32 :=
+  | behind -> places.in_reading + behind
 
 // The most letters of a symbol, or of a name for WebAssembly.
 let {pub} most_letters := 4096
@@ -54,38 +69,34 @@ let imports_from : bytes -> u32 -> u32 :=
 
 let import : bytes -> u32 :=
   | b -> (
-    let _     := text.take b 123;
-    let _     := field b words.name;
-    let _     := text.string b;
-    let n     := names.intern b;
-    let _     := cells.load4 b places.code_end |> names.declare b n;
-    let _     := next_field b words.from;
-    let end   := origin b;
-    let _     := next_field b words.args;
-    let count := inputs b;
-    let _     := next_field b words.results;
-    let given := result b;
-    let _     := match fits_call b count given with
+    let _      := text.take b 123;
+    let _      := field b words.name;
+    let _      := text.string b;
+    let n      := names.intern b;
+    let _      := cells.load4 b places.code_end |> names.declare b n;
+    let _      := next_field b words.from;
+    let end    := origin b;
+    let _      := next_field b words.args;
+    let count  := inputs b;
+    let choice := its_choice b;
+    let _      := named b words.results;
+    let given  := its_results b choice;
+    let _      := match fits_call b count given with
       | true  -> 0
       | false -> text.refuse b 13;
     let _     := next_field b words.reach;
     let reach := its_reach b;
     let stack := its_stack b;
-    let _     := place b n count given reach stack;
+    let _     := place b n count given choice reach stack;
     let _     := pour b from end;
     text.take b 125
   )
 
-// Write the cells of import n up to its origin. The table has its inputs.
-let {pub} place : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n count given reach stack -> (
+// Write the cells of import n up to its origin. The table has its inputs and results.
+let {pub} place : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n count given choice reach stack -> (
     let _ := append b n;
-    let _ := match given with
-      | 0 -> append b 0
-      | _ -> (
-        let _ := append b 1;
-        value_type given |> append b
-      );
+    let _ := pour b results (results + 2 + 2 * cells.load b results);
     let _ := append b 0;
     let _ := append b count;
     let _ := pour b types (types + 2 * count);
@@ -93,8 +104,18 @@ let {pub} place : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := append b reach;
     let _ := append b (stack % 65536);
     let _ := append b (stack / 65536);
+    let _ := append b choice;
     pour b rows (row count)
   )
+
+// Put what a word of foreign code gives into the list of results, or nothing for 0.
+let {pub} give_only : bytes -> u32 -> u32 :=
+  | b given -> match given with
+    | 0 -> cells.store b results 0
+    | _ -> (
+      let _ := cells.store b results 1;
+      value_type given |> cells.store b (results + 2)
+    )
 
 let {pub} row : u32 -> u32 :=
   | k -> rows + imports.row_size * k
@@ -226,7 +247,7 @@ let inputs_from : bytes -> u32 -> u32 :=
         let word := vocabulary.find b;
         match word with
           | _ when word = words.hidden -> input b k word 0
-          | _                          -> scalar b word |> input b k word
+          | _                          -> plain b word |> input b k word
       );
     match text.after_item b with
       | text.another  -> inputs_from b (k + 1)
@@ -239,18 +260,21 @@ let {pub} input : bytes -> u32 -> u32 -> u32 -> u32 :=
     cells.store b (row k) word
   )
 
-// The value type of a number, which can be narrower for foreign code.
-let scalar : bytes -> u32 -> u32 :=
+// The type of a value that needs no list: a number, which can be narrower for foreign code,
+// a pointer or a state without a grant. An owner always says what it owns.
+let plain : bytes -> u32 -> u32 :=
   | b word -> match word with
     | _ when words.is_type word   -> value_type word
     | _ when words.is_narrow word -> value_type word
-    | _                           -> refuse_type b word
-
-// No tool has the rules yet for an import with a type for owned memory.
-let refuse_type : bytes -> u32 -> u32 :=
-  | b word -> match word - words.ptr < 3 with
-    | true  -> text.stop "unsupported profile"
-    | false -> text.refuse b 8
+    | _ when word = words.ptr     -> (
+      let _ := owned_text.note b;
+      owned_types.pointer
+    )
+    | _ when word = words.state   -> (
+      let _ := owned_text.note b;
+      owned_types.no_grants
+    )
+    | _                           -> text.refuse b 8
 
 // Narrow numbers live in an i32.
 let value_type : u32 -> u32 :=
@@ -258,15 +282,26 @@ let value_type : u32 -> u32 :=
     | true  -> word - words.first_type
     | false -> 0
 
-// A range of the memory, or a hidden i64. A hidden i32 has only the short form.
+// Whether a word names a type for owned memory.
+let is_owned : u32 -> bool :=
+  | word -> word - words.ptr < 3
+
+// A type with a list: a range of the memory, a hidden i64 or one for owned memory. A hidden
+// i32 has only the short form.
 let compound : bytes -> u32 -> u32 :=
   | b k -> (
     let _    := text.take b 91;
     let _    := text.string b;
     let word := vocabulary.find b;
-    let _    := match word - words.ptr < 3 with
-      | true  -> refuse_type b word
-      | false -> text.take b 44;
+    match is_owned word with
+      | true  ->
+        owned_text.rest b word owned_text.in_inputs (record 4096) |> input b k word
+      | false -> number_or_range b k word
+  )
+
+let number_or_range : bytes -> u32 -> u32 -> u32 :=
+  | b k word -> (
+    let _ := text.take b 44;
     let _ := match word with
       | _ when word = words.flat   -> (
         let _ := input b k word 0;
@@ -340,36 +375,197 @@ let can_count : bytes -> u32 -> u32 -> bool :=
       | _                                          -> false
     | _                -> false
 
-// Return the word for the only result, or 0.
-let result : bytes -> u32 :=
+// Which numbers lead to the first outcome, or 0. Read the name of the field behind it too.
+let its_choice : bytes -> u32 :=
   | b -> (
-    let _ := text.take b 91;
-    match text.peek b with
-      | 93 -> (
-        let _ := text.take b 93;
-        0
+    let _ := text.take b 44;
+    let _ := text.string b;
+    match vocabulary.find b with
+      | _ when vocabulary.find b = words.choose -> (
+        let _    := text.take b 58;
+        let _    := text.string b;
+        let word := vocabulary.find b;
+        let _    := match word - words.zero < 3 with
+          | true  -> text.take   b 44
+          | false -> text.refuse b 8;
+        let _ := text.string b;
+        word
       )
+      | _                                       -> 0
+  )
+
+// Read the results into the table. Return the word for what foreign code gives, or 0. Only
+// two outcomes have something to choose.
+let its_results : bytes -> u32 -> u32 :=
+  | b choice -> (
+    let _     := text.take b 91;
+    let given := match text.peek b with
+      | 93 -> no_items b results
+      | 34 -> (
+        let _ := text.string b;
+        match vocabulary.find b with
+          | _ when vocabulary.find b = words.or_word -> outcomes b choice
+          | _ -> items b results owned_text.in_results 0 0 true
+      )
+      | _  -> items b results owned_text.in_results 0 0 false;
+    let has_outcomes := cells.load b results = 1
+      |> both (0 < owned_types.outcomes_of b results);
+    match has_outcomes with
+      | true  -> given
+      | false -> match choice with
+        | 0 -> given
+        | _ -> text.refuse b 13
+  )
+
+let no_items : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := text.take b 93;
+    let _ := cells.store b at 0;
+    0
+  )
+
+// Read item k and those behind it into a list, whose bracket is open. There can be one
+// result of foreign code beside owners and states. Return its word, which is 0 so far if
+// there was none. The string of the first item can have been read already.
+let items : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at where k so_far has_string -> (
+    let before := cells.load4 b places.position;
+    let _      := bounded b k;
+    let (word, type) := item b where has_string;
+    let _     := cells.store b (at + 2 + 2 * k) type;
+    let _     := cells.store b at (k + 1);
+    let given := match word with
+      | 0 -> so_far
+      | _ -> match so_far with
+        | 0 -> word
+        | _ -> text.refuse_at 11 (before - 1);
+    match text.after_item b with
+      | text.another  -> items b at where (k + 1) given false
+      | text.finished -> given
+  )
+
+// The word of a result of foreign code, or 0 for an owner or a state, and its type.
+let item : bytes -> u32 -> bool -> (u32, u32) :=
+  | b where has_string -> match has_string with
+    | true  -> named_item b
+    | false -> match text.peek b with
       | 91 -> (
         let open := cells.load4 b places.position;
         let _    := text.take b 91;
         let _    := text.string b;
-        match vocabulary.find b - words.ptr < 3 with
-          | true  -> vocabulary.find b |> refuse_type b
-          | false -> text.refuse_at 11 open
+        let word := vocabulary.find b;
+        match is_owned word with
+          | false -> (text.refuse_at 11 open, 0)
+          | true  -> (given_by word, owned_text.rest b word where (record 4096))
       )
       | _  -> (
-        let _    := text.string b;
-        let word := vocabulary.find b;
-        let _    := match word with
-          | _ when word = words.hidden  -> text.refuse b 11
-          | _ when word = words.or_word -> text.stop "unsupported profile"
-          | _                           -> scalar b word;
-        let _ := match text.peek b with
-          | 44 -> text.refuse b 11
-          | _  -> text.take   b 93;
-        word
+        let _ := text.string b;
+        named_item b
       )
+
+let named_item : bytes -> (u32, u32) :=
+  | b -> (
+    let word := vocabulary.find b;
+    match word with
+      | _ when word = words.hidden -> (text.refuse b 11, 0)
+      | _                          -> (given_by word, plain b word)
   )
+
+// Foreign code gives no owner and no state.
+let {pub} given_by : u32 -> u32 :=
+  | word -> match word with
+    | _ when word = words.own   -> 0
+    | _ when word = words.state -> 0
+    | _                         -> word
+
+// Read two outcomes, and put their type into the table.
+let outcomes : bytes -> u32 -> u32 :=
+  | b choice -> (
+    let first := outcome b (several + 4);
+    let last  := second b |> outcome b;
+    let _     := match text.peek b with
+      | 44 -> text.refuse b 13
+      | _  -> text.take   b 93;
+    let _ := match can_choose b choice first last with
+      | true  -> 0
+      | false -> text.refuse b 13;
+    let _    := owned_text.note b;
+    let type := several_size b |> owned_text.intern b several;
+    only_type b type first last
+  )
+
+let outcome : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := text.take b 44;
+    let _ := text.take b 91;
+    match text.peek b with
+      | 93 -> no_items b at
+      | _  -> items b at owned_text.in_outcome 0 0 false
+  )
+
+// The place of the list behind that of the first outcome.
+let {pub} second : bytes -> u32 :=
+  | b -> several + 6 + 2 * cells.load b (several + 4)
+
+// Finish the record of two outcomes, and return its size.
+let {pub} several_size : bytes -> u32 :=
+  | b -> (
+    let last := second b;
+    let _    := cells.store b several owned_types.has_outcomes;
+    let _    := cells.store b (several + 2) 2;
+    last + 2 + 2 * cells.load b last - several
+  )
+
+// Put a type alone into the list of results, whose cells end where the record begins.
+let {pub} only_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type first last -> (
+    let _ := cells.store b results 1;
+    let _ := cells.store b (results + 2) type;
+    match first with
+      | 0 -> last
+      | _ -> first
+  )
+
+// Whether a word says which of two outcomes there is, which have these results of foreign
+// code or 0. One of them has it as its first result, and then everybody knows its type. A
+// pointer is never null, so only `not_zero` leads to one.
+let {pub} can_choose : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b choice first last -> match choice with
+    | 0 -> false
+    | _ when last = words.ptr -> false
+    | _ -> (
+      let begins := either (gives_first b (several + 4) first)
+        (gives_first b (second b) last);
+      let alike := match first * last with
+        | 0 -> true
+        | _ -> first = last;
+      let kept := match first with
+        | _ when first = words.ptr -> choice = words.not_zero
+        | _                        -> true;
+      let has_sign := match choice with
+        | _ when choice = words.not_negative -> is_signed first |> both (is_signed last)
+        | _                                  -> true;
+      both begins alike |> both kept |> both has_sign
+    )
+
+let gives_first : bytes -> u32 -> u32 -> bool :=
+  | b list word -> match word with
+    | 0 -> false
+    | _ -> (
+      let family := cells.load b (list + 2) |> owned_types.family b;
+      match family with
+        | _ when family = owned_types.owner -> false
+        | _ when family = owned_types.state -> false
+        | _                                 -> true
+    )
+
+// Whether a number of foreign code can be below 0. No result at all is fine too.
+let is_signed : u32 -> bool :=
+  | word -> match word with
+    | 0 -> true
+    | _ when word = words.i32 -> true
+    | _ when word = words.i64 -> true
+    | _                       -> word - words.first_narrow < 2
 
 // A service has the types of the format. A system call has six registers for its inputs,
 // none of them for a float, and gives an i64.
@@ -386,17 +582,26 @@ let {pub} fits_call : bytes -> u32 -> u32 -> bool :=
 let is_served : bytes -> u32 -> u32 -> bool :=
   | b count given -> (
     let word := cells.load b (from + 2);
-    match word with
+    let fits := match word with
       | _ when word = words.argc     -> count = 0 |> both (given = words.i32)
       | _ when word = words.arg_size -> takes_number b count |> both (given = words.i32)
       | _ when word = words.arg_copy -> takes_target b count |> both (given = 0)
-      | _                            -> takes_number b count |> both (given = 0)
+      | _                            -> takes_number b count |> both (given = 0);
+    let is_plain := value_type given = cells.load b (results + 2);
+    match given with
+      | 0 -> cells.load b results = 0 |> both fits
+      | _ -> cells.load b results = 1 |> both is_plain |> both fits
   )
 
 let both : bool -> bool -> bool :=
   | a c -> match a with
     | true  -> c
     | false -> false
+
+let either : bool -> bool -> bool :=
+  | a c -> match a with
+    | true  -> true
+    | false -> c
 
 let takes_number : bytes -> u32 -> bool :=
   | b count -> cells.load b (row 0) = words.i32 |> both (count = 1)
@@ -420,6 +625,7 @@ let seen_of : bytes -> u32 -> u32 -> u32 :=
     | 0 -> seen
     | _ -> match cells.load b (row (left - 1)) with
       | _ when cells.load b (row (left - 1)) = words.hidden -> seen_of b (left - 1) seen
+      | _ when given_by (cells.load b (row (left - 1))) = 0 -> seen_of b (left - 1) seen
       | _ -> seen_of b (left - 1) (seen + 1)
 
 let has_float : bytes -> u32 -> bool :=

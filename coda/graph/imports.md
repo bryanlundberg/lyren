@@ -27,7 +27,8 @@ order:
 | `name` | A name. Imports and functions have distinct names, and both count for the limits of names |
 | `from` | Where the code is |
 | `args` | The types of the inputs as foreign code gets them, 128 at most |
-| `results` | No type or one |
+| `choose` | Only for [two outcomes](#owned-memory) |
+| `results` | No type or one, and beside it owners and states |
 | `reach` | `"args"`, `"memory"` or `"all"`, see [below](#what-a-module-promises) |
 | `stack` | How many bytes of the stack the code takes at most, from 1 to 2147483647. Only with `["c",symbol]`, and it can be left out, see [below](#the-stack-of-a-function-of-c) |
 
@@ -52,6 +53,32 @@ can stand behind the range. A range needs a module with `memory`. It cannot be a
 and neither can a hidden type. If a range is not in the memory, the call is a trap and
 foreign code does not run. An empty range may start at the end of the memory and not
 behind it, as in `copy`.
+
+## Owned memory
+
+An import can take and give [owned memory](owned.md). Only `verify` takes such a module.
+[Section 3.4](../.x/spec/host.md#34-owned-memory-at-the-boundary) of the specification says what
+that means. This declares `malloc` and `free` of C:
+
+```json
+"imports":[
+  {"name":"take","from":["c","malloc"],"args":["i64","state"],"choose":"not_zero","results":["or",[["ptr",16],["own",0,["at",["in",0],1],"give"],["state",[0,0,["at",["in",0],1],"w"]]],["state"]],"reach":"args"},
+  {"name":"give","from":["c","free"],"args":["ptr",["hidden","i64"],["own",0,["at",1,1],"give"],["state",[0,0,["at",1,1],"w"]]],"results":["state"],"reach":"args"}
+]
+```
+
+| Type | Foreign code gets or gives |
+| --- | --- |
+| `"ptr"`, `["ptr",align]` | The address |
+| `["own",p,size,by]`, `"state"` and `["state",grant...]` | Nothing. A bare `"own"` says too little here |
+
+An object that foreign code made has the name of an import as its `by`, and a call of that one
+ends it. `["or",outcome,outcome]` has two lists of results, and then `choose` says which
+result of the foreign code leads to the first one: `"zero"`, `"not_zero"` or
+`"not_negative"`. One of the lists begins with that result. If both have it, its type is the
+same, and `"not_negative"` needs one with a sign, so none of `"u8"`, `"u16"` and the floats. A
+pointer is never null, so only the first outcome of `"not_zero"` has one. `invoke` calls such
+an import. [The rules of ownership](owned.md#imports) say what a call has to show.
 
 ## Services of the process
 
@@ -141,11 +168,12 @@ that is wrong, and one about a length, a system call or a service behind the lis
 | P2 | A symbol that is no identifier of C, or another character in a name for WebAssembly |
 | P3 | A system call or a `stack` above 2147483647 |
 | P5 | A second import or function of one name, or an export that names an import |
-| P8 | An empty list of imports, or an unknown origin, service, type, mode or reach |
+| P8 | An empty list of imports, or an unknown origin, service, type, mode, reach or choice |
 | P9 | A symbol, or a name for WebAssembly, with more than 4,096 letters |
-| P11 | More than one result, or a range or a hidden type as the result |
+| P11 | More than one result beside owners and states, or a range or a hidden type as the result |
 | P12 | A length that names no input, a narrow one or a range, or a factor of 0 |
-| P13 | A system call with more than six inputs that are not hidden, with a float, or with another result than one `i64`. A [service](#services-of-the-process) with other types than its own. A `stack` of 0 bytes, or of another origin than C |
+| P13 | A system call with more than six inputs that are not hidden, with a float, or with another result than one `i64`. A [service](#services-of-the-process) with other types than its own. A `stack` of 0 bytes, or of another origin than C. Two outcomes without a `choose` that fits them, or a `choose` without those |
+| G1, G2 | A place in a type for owned memory that names nothing, or something of another type, as in `G1@imports.take` |
 | G6 | A tail call to an import. Foreign code has another convention, so call it and return |
 | G7 | A range in a module without memory. The refusal names the import, as in `G7@imports.write_out`, and comes before those of the functions |
 | G10 | A [reference](references.md) to an import, since foreign code has another convention |

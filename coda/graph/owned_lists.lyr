@@ -10,9 +10,15 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
 
+let env.package.graph.code
+
+let env.package.graph.flow
+
 let env.package.graph.owned_space
 
 let env.package.graph.owned_facts
+
+let env.package.graph.owned_num
 
 let env.package.graph.owned_sums
 
@@ -22,7 +28,7 @@ let env.package.graph.owned_sets
 
 let env.package.graph.owned_grants
 
-let env.package.graph.sight.(refuse)
+let env.package.graph.sight.(refuse, stand)
 
 // The value k of a list of them.
 let {pub} nth : bytes -> u32 -> u32 -> u32 :=
@@ -130,7 +136,7 @@ let learn : bytes -> u32 -> u32 -> bool :=
     true
   )
 
-let is_range : bytes -> u32 -> u32 -> bool :=
+let {pub} is_range : bytes -> u32 -> u32 -> bool :=
   | b from to -> match owned_facts.prove_le b 0 from with
     | false -> false
     | true  -> match owned_facts.prove_le b from to with
@@ -313,3 +319,85 @@ let {pub} aligned : bytes -> u32 -> u32 -> u32 :=
   | b type v -> match owned_sets.pointer_align b v < align_of b type with
     | true  -> refuse b 8
     | false -> 0
+
+// Each alignment that a function states is a power of two. All other rules of ownership take
+// that for granted, so this comes in front of them.
+let {pub} literals : bytes -> u32 -> u32 -> u32 :=
+  | b f count -> (
+    let _ := stand b 0 0;
+    let _ := result_literals b f;
+    block_literals b 0 count
+  )
+
+// The same for an import, which has no block.
+let {pub} import_literals : bytes -> u32 -> u32 :=
+  | b f -> (
+    let _ := result_literals b f;
+    code.inputs b f |> list_literals b
+  )
+
+let result_literals : bytes -> u32 -> u32 :=
+  | b f -> (
+    let list    := code.results b f;
+    let several := owned_types.outcomes_of b list;
+    match several with
+      | 0 -> list_literals b list
+      | _ -> cells.load b several |> outcome_literals b (several + 2)
+  )
+
+let outcome_literals : bytes -> u32 -> u32 -> u32 :=
+  | b list left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := list_literals b list;
+      outcome_literals b (code.after_list b list) (left - 1)
+    )
+
+let list_literals : bytes -> u32 -> u32 :=
+  | b list -> literals_from b (list + 2) (code.after_list b list)
+
+let literals_from : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let type := cells.load b at;
+      let _    := match is_pointer b type with
+        | true  -> align_of b type |> power_of_two b
+        | false -> 0;
+      literals_from b (at + 2) stop
+    )
+
+let power_of_two : bytes -> u32 -> u32 :=
+  | b align -> match owned_num.is_pow2 align with
+    | true  -> 0
+    | false -> refuse b 8
+
+let block_literals : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let list := flow.start b n;
+      let _    := stand b n 0;
+      let _    := list_literals b list;
+      let _    := body_literals b n (code.after_list b list) (flow.ending b n) 0;
+      block_literals b (n + 1) count
+    )
+
+let body_literals : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at stop index -> (
+    let place := match code.operation b at with
+      | 144 -> 6
+      | 148 -> 2
+      | 149 -> 2
+      | 156 -> 4
+      | _   -> 0;
+    let _ := match place with
+      | 0 -> 0
+      | _ -> (
+        let _ := stand b n index;
+        cells.load4 b (at + place) |> power_of_two b
+      );
+    match at with
+      | _ when at = stop -> 0
+      | _                -> body_literals b n (code.after b at) stop (index + 1)
+  )

@@ -45,6 +45,11 @@ NAME | RESULTS | ARGS | BODY | END | MORE | EXPECT_OWN | EXPECT_GRAPH
 - In `factor_large_none` a test shows that the index is 0. In `factor_large_one` it can be
   1, and only a wrong quotient by a factor above 2^31 would say otherwise.
 
+Each line of [foreign.txt](foreign.txt) has the same columns and then the list of the
+[imports](../../../../coda/graph/owned.md#imports) that `f` can call. EXPECT_OWN is also `-`
+where the standalone verifier accepts too much or has another code. Those it accepts are the
+rows about grants behind the end of an object, and about places and alignments of an import.
+
 Each line of [runs.txt](runs.txt) has four columns:
 
 ```text
@@ -76,6 +81,13 @@ the modules, and many of the others are nearly right. An accepted one runs in
 `eval_unchecked`, the evaluator without its verifier. No drawn module can reach a `trap`
 of its own, so one that traps shows a hole in a verifier. The number in the message is the
 input of `draw.lyr` for that module.
+
+[draw_foreign.lyr](draw_foreign.lyr) does the same for calls of imports. Its `main` opens two
+objects, passes two pointers to an import whose types are drawn, and then reads what these say
+that it has. The graph judges the module with the imports. An accepted one runs with functions
+in their place that end each object whose owner they keep. Without any one of the rules for
+[imports](../../../../coda/graph/owned.md#imports) that name an object, some of the 1100
+modules trap. The standalone verifier is not held to these, since it accepts such ones.
 
 The suite also confirms that `//coda/ownership:evaluate` refuses invalid F2
 modules before executing them, runs a bypassed-verifier mutant (`eval_unchecked`)

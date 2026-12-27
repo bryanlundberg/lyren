@@ -1,0 +1,293 @@
+// What a call of an import has to show beside owned_loans.lyr. Each type of a function is
+// held to its body, and an import has none. So its results are believed only as far as
+// nothing in the caller speaks against them, see host.md, section 3.4.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.owned_space
+
+let env.package.graph.owned_facts
+
+let env.package.graph.owned_types
+
+let env.package.graph.owned_types.(reads, writes)
+
+let env.package.graph.owned_sets
+
+let env.package.graph.owned_grants
+
+let env.package.graph.owned_lists
+
+let env.package.graph.owned_lists.(nth)
+
+let env.package.graph.sight.(refuse)
+
+// What is called: a function, or an import that has one way to return or two.
+let {pub} a_function  := 0
+
+let {pub} an_import   := 1
+
+let {pub} with_choice := 2
+
+// An edge hands on so many values beside the results. They are in no list any more.
+let {pub} note : bytes -> u32 -> u32 -> u32 :=
+  | b what handed -> cells.store4 b owned_space.callee (what + 65536 * handed)
+
+let {pub} is_called : bytes -> bool :=
+  | b -> 0 < cells.load b owned_space.callee
+
+let type_at : bytes -> u32 -> u32 -> u32 :=
+  | b list k -> cells.load b (list + 2 + 2 * k)
+
+// Before the results say anything: an import can end each object whose owner it gets, so it
+// has to get the whole object to write, as `free` does.
+let {pub} before : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs args results -> (
+    let _ := ends b inputs args 0;
+    ranges b results args 0
+  )
+
+let ends : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs args k -> match k < cells.load b inputs with
+    | false -> 0
+    | true  -> (
+      let _ := match type_at b inputs k |> owned_lists.is_owner b with
+        | false -> 0
+        | true  -> match nth b args k |> gets_whole b inputs args 0 with
+          | true  -> 0
+          | false -> refuse b 15;
+      ends b inputs args (k + 1)
+    )
+
+// Whether one of the states has the object of an owner.
+let gets_whole : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b inputs args k owning -> match k < cells.load b inputs with
+    | false -> false
+    | true  -> (
+      let type := type_at b inputs k;
+      let here := match owned_lists.is_state b type with
+        | false -> false
+        | true  -> has_object b type args owning;
+      match here with
+        | true  -> true
+        | false -> gets_whole b inputs args (k + 1) owning
+    )
+
+let has_object : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b type args owning -> match owned_sets.owner_object b owning with
+    | 0 -> false
+    | _ -> (
+      let id := owned_sets.owner_object b owning;
+      let (sums, sets) := owned_space.begin b;
+      let list   := owned_lists.asked b type args args reads;
+      let length := owned_sets.owner_size b owning;
+      let found  := owned_grants.look b list id 0 length writes;
+      let _      := owned_space.forget b sums sets;
+      found = owned_grants.granted
+    )
+
+// A range or a size in the results that no result of the call has a part in is known before
+// the call. So the caller shows that it is one. With two outcomes foreign code can fail
+// for a word that is too large.
+let ranges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b results args k -> match k < cells.load b results with
+    | false -> 0
+    | true  -> (
+      let type := type_at b results k;
+      let at   := owned_types.record b type;
+      let _    := match at with
+        | 0 -> 0
+        | _ when owned_lists.is_owner b type -> range b args 0 (at + 6)
+        | _ when owned_lists.is_state b type ->
+          grants b args (at + 4) (cells.load b (at + 2))
+        | _                                  -> 0;
+      ranges b results args (k + 1)
+    )
+
+let grants : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b args at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := range b args (at + 4) (at + 12);
+      grants b args (at + 24) (left - 1)
+    )
+
+// The place of the lower amount is 0 for a size.
+let range : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b args low high -> (
+    let first := match low with
+      | 0 -> 0
+      | _ -> cells.load b low;
+    let last := cells.load b high;
+    let open := match first + last with
+      | 0                -> false
+      | _ when first = 1 -> true
+      | _ when last = 1  -> true
+      | _                -> cells.load b owned_space.callee = with_choice;
+    match open with
+      | true  -> 0
+      | false -> known b args low high
+  )
+
+let known : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b args low high -> (
+    let (from_fits, from) := match low with
+      | 0 -> (true, 0)
+      | _ -> owned_lists.amount b low args args;
+    let (to_fits, to) := owned_lists.amount b high args args;
+    let holds := match from_fits with
+      | false -> false
+      | true  -> match to_fits with
+        | false -> false
+        | true  -> owned_lists.is_range b from to;
+    match holds with
+      | true  -> 0
+      | false -> refuse b 6
+  )
+
+// Behind a call: hold what the results say about each pointer among the inputs to what the
+// caller still has.
+let {pub} behind : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs args results made k -> match k < cells.load b results with
+      | false -> 0
+      | true  -> (
+        let type := type_at b results k;
+        let at   := owned_types.record b type;
+        let _    := match owned_lists.is_state b type with
+          | false -> 0
+          | true  -> match at with
+            | 0 -> 0
+            | _ -> (
+              let (sums, sets) := owned_space.begin b;
+              let list := owned_lists.asked b type made args 0;
+              let _    := each b inputs args results made k at list 0;
+              owned_space.forget b sums sets
+            );
+        behind b inputs args results made (k + 1)
+      )
+
+// Go over the grants from i on of the type at a place, whose ranges are in a list. The
+// object of a pointer among the results is new, and nobody else has a grant for it.
+let each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs args results made k at list i -> match i < owned_sets.count b list with
+      | false -> 0
+      | true  -> (
+        let this := owned_sets.item list i;
+        let id   := owned_sets.grant_object b this;
+        let _    := match cells.load b (at + 4 + 24 * i) with
+          | 0 -> 0
+          | _ -> (
+            let _ := match is_ended b id inputs args results made 0 with
+              | true  -> refuse b 15
+              | false -> 0;
+            let _ := inside b this id;
+            let _ := no_more b this inputs args 0;
+            let _ := in_no_other b this results made k 0;
+            let _ := cells.load4 b owned_space.unused
+              |> in_none b this (owned_space.unused + 4);
+            cells.load b (owned_space.callee + 2) |> in_none b this owned_space.taken
+          );
+        each b inputs args results made k at list (i + 1)
+      )
+
+// Whether the import got the owner of an object and did not give it back.
+let is_ended : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b id inputs args results made k -> match owns_object b id inputs args 0 with
+      | false -> false
+      | true  -> owns_object b id results made k |> not
+
+let not : bool -> bool :=
+  | x -> match x with
+    | true  -> false
+    | false -> true
+
+let owns_object : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b id list values k -> match k < cells.load b list with
+    | false -> false
+    | true  -> (
+      let here := match type_at b list k |> owned_lists.is_owner b with
+        | false -> false
+        | true  -> owned_sets.owner_object b (nth b values k) = id;
+      match here with
+        | true  -> true
+        | false -> owns_object b id list values (k + 1)
+    )
+
+// The caller knows how large an object with an owner or a slot is.
+let inside : bytes -> u32 -> u32 -> u32 :=
+  | b this id -> match owned_sets.object_kind b id with
+    | 0 -> 0
+    | _ -> (
+      let holds := match owned_sets.grant_from b this |> owned_facts.prove_le b 0 with
+        | false -> false
+        | true  -> (
+          let end := owned_sets.grant_to b this;
+          owned_sets.object_size b id |> owned_facts.prove_le b end
+        );
+      match holds with
+        | true  -> 0
+        | false -> refuse b 11
+    )
+
+// Bytes that the import got to read come back to read.
+let no_more : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b this inputs args k -> match owned_sets.grant_mode b this = reads with
+    | true  -> 0
+    | false -> match k < cells.load b inputs with
+      | false -> 0
+      | true  -> (
+        let type := type_at b inputs k;
+        let _    := match owned_lists.is_state b type with
+          | false -> 0
+          | true  -> (
+            let (sums, sets) := owned_space.begin b;
+            let list := owned_lists.asked b type args args reads;
+            let _    := none_common b this list true 0;
+            owned_space.forget b sums sets
+          );
+        no_more b this inputs args (k + 1)
+      )
+
+let in_no_other : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b this results made k other -> match other < cells.load b results with
+      | false -> 0
+      | true  -> (
+        let _ := match other = k with
+          | true  -> 0
+          | false -> nth b made other |> in_state b this;
+        in_no_other b this results made k (other + 1)
+      )
+
+let in_none : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b this values left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.load b values |> in_state b this;
+      in_none b this (values + 2) (left - 1)
+    )
+
+let in_state : bytes -> u32 -> u32 -> u32 :=
+  | b this v -> match owned_sets.kind b v = owned_types.is_state with
+    | false -> 0
+    | true  -> none_common b this (owned_sets.state_of b v) false 0
+
+// Refuse a range that has a byte in common with one of a set, or with one there that only
+// reads.
+let none_common : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b this set if_read k -> match k < owned_sets.count b set with
+    | false -> 0
+    | true  -> (
+      let _      := owned_space.spend b 1;
+      let other  := owned_sets.item set k;
+      let counts := match if_read with
+        | false -> true
+        | true  -> owned_sets.grant_mode b other = reads;
+      let _ := match counts with
+        | false -> 0
+        | true  -> match owned_lists.is_apart b this other with
+          | true  -> 0
+          | false -> refuse b 6;
+      none_common b this set if_read (k + 1)
+    )
