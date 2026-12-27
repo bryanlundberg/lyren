@@ -1,0 +1,151 @@
+// Print a program for Linux as object.lyr does, with a table of its functions behind it,
+// for tools such as valgrind, perf and gdb. The code and its addresses are those of the
+// program without the table, so a profile tells about the program that ships.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get, size)
+let env.package.graph.places
+
+let env.package.graph.names
+
+let env.package.graph.text
+
+let env.package.machine.jumps
+
+let env.package.system.addresses
+
+let env.package.system.numbers.(half, halves, long, word)
+
+let env.package.system.object
+
+let env.package.system.relocations
+
+// The names of the sections, one behind the other.
+let section_names : bytes := "\x00.text\x00.symtab\x00.strtab\x00.shstrtab\x00"
+
+let section_count := 5
+
+let row_size      := 24
+
+// The rows of the sections stand behind all else. A program that a linker makes has a
+// table of its own, so only a whole one comes here.
+let {pub} program : bytes -> u32 -> u32 -> u32 :=
+  | b entry stop -> (
+    let _ := match relocations.is_linked b with
+      | true  -> text.stop "unsupported import of a profile"
+      | false -> 0;
+    let length  := stop - places.other_code;
+    let code    := addresses.header_size + length;
+    let table   := whole code;
+    let count   := 1 + placed b 0 0;
+    let strings := table + row_size * count;
+    let titles  := strings + spelling_size b 0 1;
+    let headers := titles + size section_names |> whole;
+    let _       := object.whole b entry stop (headers, section_count);
+    let _       := zeros (table - code);
+    let _       := zeros row_size;
+    let _       := symbols b 0 1;
+    let _       := write 0;
+    let _       := spellings b 0;
+    let _       := text.show section_names;
+    let _       := zeros (headers - titles - size section_names);
+    let start   := addresses.address_of places.other_code;
+    let coded   := (addresses.header_size, length);
+    let listed  := (table, strings - table);
+    let _       := zeros 64;
+    let _       := section (1, 1, 6) start coded  (0, 0)     (32, 0);
+    let _       := section (7, 2, 0) 0     listed (3, count) (8,  row_size);
+    let _       := section (15, 3, 0) 0 (strings, titles - strings) (0, 0) (1, 0);
+    section (23, 3, 0) 0 (titles, size section_names) (0, 0) (1, 0)
+  )
+
+let whole : u32 -> u32 :=
+  | n -> (n + 7) / 8 * 8
+
+let zeros : u32 -> u32 :=
+  | count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := write 0;
+      zeros (count - 1)
+    )
+
+// How many names from n on have code, and more. An import has none.
+let placed : bytes -> u32 -> u32 -> u32 :=
+  | b n found -> match n with
+    | _ when n = names.count b -> found
+    | _ -> match jumps.function_place b n with
+      | 0 -> placed b (n + 1) found
+      | _ -> placed b (n + 1) (found + 1)
+
+// The bytes of these names, each with the zero behind it, and more.
+let spelling_size : bytes -> u32 -> u32 -> u32 :=
+  | b n sum -> match n with
+    | _ when n = names.count b -> sum
+    | _                        -> spelling_size b (n + 1) (sum + taken b n)
+
+let taken : bytes -> u32 -> u32 :=
+  | b n -> match jumps.function_place b n with
+    | 0 -> 0
+    | _ -> letters b (names.spelling b n) 0 + 1
+
+let letters : bytes -> u32 -> u32 -> u32 :=
+  | b at count -> match get (b, at + count) with
+    | 0 -> count
+    | _ -> letters b at (count + 1)
+
+// A row for each function: where its name is, that it is a function of this file, its
+// section and its address. The reader of the table takes the next row for its end.
+let symbols : bytes -> u32 -> u32 -> u32 :=
+  | b n name -> match n with
+    | _ when n = names.count b -> 0
+    | _ -> (
+      let _ := match jumps.function_place b n with
+        | 0  -> 0
+        | at -> (
+          let _ := word name;
+          let _ := write 2;
+          let _ := write 0;
+          let _ := half 1;
+          let _ := addresses.address_of at |> long;
+          long 0
+        );
+      symbols b (n + 1) (name + taken b n)
+    )
+
+let spellings : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | _ when n = names.count b -> 0
+    | _ -> (
+      let _ := match jumps.function_place b n with
+        | 0 -> 0
+        | _ -> names.spelling b n |> spell b;
+      spellings b (n + 1)
+    )
+
+let spell : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) with
+    | 0 -> write 0
+    | x -> (
+      let _ := write x;
+      spell b (at + 1)
+    )
+
+// The other numbers of the table of functions are the section of its names and how many
+// rows are local, which all of them are.
+//
+// The name, the kind and the flags of a section, its address, its place and length in
+// the file, two numbers of other sections or rows, and the sizes of a step and of a row.
+let section : (u32, u32, u32) -> u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) -> u32 :=
+  | (name, kind, flags) address (from, length) (other, more) (step, row) -> (
+    let _ := word name;
+    let _ := word kind;
+    let _ := long flags;
+    let _ := long address;
+    let _ := long from;
+    let _ := long length;
+    let _ := halves (other, more);
+    let _ := long step;
+    long row
+  )

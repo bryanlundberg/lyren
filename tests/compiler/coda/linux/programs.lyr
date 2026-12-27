@@ -60,6 +60,7 @@ let main : u32 -> u32 :=
     let dir := append_bytes (path_arg 2) "/";
     let _   := in_child dir "tools"   built;
     let _   := in_child dir "strange" estranged;
+    let _   := in_child dir "named"   named;
     let _   := every_line dir (graph_file "runs.txt")    wrapped;
     let _   := every_line dir (graph_file "actions.txt") wrapped;
     let _   := every_line dir (graph_file "sends.txt")   sent;
@@ -161,6 +162,7 @@ let with_vectors : bytes -> u32 :=
 let task := (
   | built
   | estranged
+  | named
   | wrapped
   | sent
   | lifted
@@ -190,6 +192,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
   | dir line use -> match use with
     | built         -> build_tools   dir
     | estranged     -> build_strange dir
+    | named         -> with_names dir
     | wrapped       -> wrap_line dir line
     | sent          -> send_line dir line
     | lifted        -> lift_line dir line
@@ -239,6 +242,39 @@ let build_tools : bytes -> u32 :=
     let _ := in_both_formats dir tools;
     build_wide dir "tests/compiler/coda/machine/wrap.lyr" "wrap"
   )
+
+// The program with a table of its functions is the one without it, but for six bytes of
+// the header that tell where the table is. Those of the table stand behind all others.
+let with_names : bytes -> u32 :=
+  | dir -> match same target "x64_linux" with
+    | false -> 0
+    | true  -> (
+      let _       := build_wide dir "coda/targets/x64_linux_named.files" "named";
+      let module  := graph_file "modules/called.json";
+      let plain   := append_bytes dir "plain";
+      let marked  := append_bytes dir "marked";
+      let _       := make_whole dir (append_bytes dir "program") module plain;
+      let _       := make_whole dir (append_bytes dir "named")   module marked;
+      let without := load_within 524288 plain;
+      let whole   := load_within 524288 marked;
+      let end     := size without;
+      let start   := slice whole 0 40;
+      let _       := require (same start (slice without 0 40)) "the header";
+      let code    := slice whole 64 end;
+      let _       := require (same code (slice without 64 end)) "code with names";
+      let table   := slice whole end (size whole);
+      let _       := require (mentions table "\x00main\x00") "no name of main";
+      show "a program with the names of its functions has the same code\n"
+    )
+
+let mentions : bytes -> bytes -> bool :=
+  | text letters -> mentions_from text letters 0
+
+let mentions_from : bytes -> bytes -> u32 -> bool :=
+  | text letters at -> match true with
+    | _ when size text < at + size letters -> false
+    | _ when same (slice text at (at + size letters)) letters -> true
+    | _ -> mentions_from text letters (at + 1)
 
 // An emulator leaves registers alone that a real system may change, so a program that
 // relies on one still runs there. This makes a second lowerer out of the first one. Its

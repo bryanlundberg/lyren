@@ -235,6 +235,14 @@ there is a handler with a stack of its own. The code for the others compares eac
 and each frame before it uses them, so it needs no handler. These processors share
 [one layout](linux/regions.lyr).
 
+### Names for a profile
+
+The program that ships has no sections and no symbols. `x64_linux_named` takes the same
+module and writes the same code, but [named.lyr](linux/named.lyr) puts a table of symbols
+behind it: one for each function of the module, with its address and size. A debugger or
+callgrind reads them. Nothing in the program depends on the table, and the system does not
+load it. [The tools for profiles](../../.x/profile/README.md) use it.
+
 A system can have pages of 4, 16 or 64 KiB on aarch64 and loongarch64, and of 4 or 64 KiB
 on ppc64le. All parts of a program start at a multiple of 64 KiB, so it runs on each of
 them.
