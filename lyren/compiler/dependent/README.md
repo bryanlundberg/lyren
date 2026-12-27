@@ -129,7 +129,7 @@ names, including forward references. For example, `let level := u32`
 keeps `: level` an S0 annotation and a function called `type` can still
 take a number. Binding any of `level`, `nat` or `usage` keeps all three
 annotations in S0, as in the [contract fragment](../../.x/spec/contracts.lyr)
-that defines `usage`.
+that defines `usage`. An input without a type binds `type` too: `| b type x -> x`.
 A ranked annotation such as `: type 0` selects dependent checking even in
 mixed input. See [S0 names](../../../tests/dependent/s0_names.lyr).
 
