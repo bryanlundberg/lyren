@@ -5,9 +5,8 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // {e : effect} binds a new rigid effect variable and takes no argument. A
-// variable is the number of the type record that stands for it. A letter
-// that an earlier input of the clause introduced is unsupported there, see
-// bind_typed.
+// variable is the number of the type record that stands for it. See hidden_parameter
+// for a letter that an earlier input of the clause introduced.
 let bind_effect : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e binder sort -> (
     let variable := load_word e 12 / 16;
@@ -17,7 +16,7 @@ let bind_effect : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> find_parameter b e binder (load_word e 120);
     match true with
-      | _ when 0 < earlier -> unsupported e missing_generic (node_start b binder)
+      | _ when 0 < earlier -> hidden_parameter b e binder earlier
       | _ when word_code b sort = word_effect -> push_binding b e binder ty
       | _ -> unsupported e missing_binder_type (node_start b sort)
   )
@@ -48,35 +47,46 @@ let bind_input : bytes -> bytes -> u32 -> u32 -> u32 :=
     mark_type e name ty
   )
 
-// (x : t) binds x. A name that a type parameter spells, as in
-// (x : a) (a : u32), is unsupported, since chapter 10 reserves later names.
+// (x : t) binds x.
 // (x : comptime t) binds x to a t. The group filter has checked that every
 // call knows the argument.
 let bind_typed : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e name written -> (
-    let _  := store_word e typed_inputs 1;
+    let _  := start_input_types e;
     let ty := match stage_mark b written with
       | 2 -> type_of_tree b e (first_child b written)
       | _ -> domain_type b e written;
+    let hidden := find_parameter b e name (load_word e 120);
     match true with
       | _ when wildcard b name -> (
         let _ := leave_duty e ty (node_start b name);
         mark_type e name ty
       )
-      | _ when 0 < find_parameter b e name (load_word e 120) ->
-        unsupported e missing_generic (node_start b name)
+      | _ when 0 < hidden -> hidden_parameter b e name hidden
       | _ -> named_nat_input b e name ty
   )
 
-// Whether the clause has written the type of an input so far. A later input whose name
-// is a letter could be what that type means, and chapter 10 reserves such names. In a
-// clause that writes no types it is a name like any other, as s in
-//
-//   let keep : s -> (() -> a / (get s, e)) -> (a, s) / e :=
-//     | s (get () k) -> k s s
-//
-// and hides the letter: a type behind it that names s is unsupported.
+// Save the type table boundary before reading the first input annotation.
+// Only parameters introduced here can be forward references. An untyped
+// clause may hide a signature parameter, as in | a -> a under a -> a.
 let typed_inputs := 33956
+
+let start_input_types : bytes -> u32 :=
+  | e -> match load_word e typed_inputs with
+    | 0 -> store_word e typed_inputs (load_word e 12)
+    | _ -> 0
+
+let hidden_parameter : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name parameter -> (
+    let first := load_word e typed_inputs;
+    let at    := node_start b name;
+    let use   := node_start b (type_first e parameter);
+    match true with
+      | _ when first = 0         -> unsupported e missing_generic at
+      | _ when parameter < first -> unsupported e missing_generic at
+      | _ when use < at          -> reject_rule e rule_scope use
+      | _                        -> unsupported e missing_generic at
+  )
 
 // x alone has the type that the function type of its clause accepts there.
 // The image says which type that is, see input_type. One that stands after
@@ -91,11 +101,14 @@ let bind_untyped : bytes -> bytes -> u32 -> u32 -> u32 :=
     let hidden  := match wildcard b name with
       | true  -> 0
       | false -> find_parameter b e name (load_word e 120);
+    let hides := match hidden with
+      | 0 -> false
+      | _ -> 0 < load_word e typed_inputs;
     match true with
       | _ when word_code b name - 1 < 4       -> await_pattern b e name accepted at
       | _ when 0 < constructor_named b e name -> await_pattern b e name accepted at
       | _ when at < node_start b written      -> bind_typed b e name written
-      | _ when 0 < hidden * load_word e typed_inputs -> unsupported e missing_generic at
+      | _ when hides -> hidden_parameter b e name hidden
       | _ when accepted = 0 -> match hidden with
         | 0 -> bind_demanded b e name
         | _ -> unsupported e missing_generic at

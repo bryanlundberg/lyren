@@ -175,10 +175,10 @@ overload sets. The [other rules](rules.md) hold inside them.
   [local function](#local-functions) stays unsupported `generic`: in a clause under
   a signature, which full Lyren compares with it up to the names of the
   parameters, in the signature of a value, in several clauses, a body, a
-  clause value, a record field or a nominal representation, and as the
-  name of an input, as `a` in `(x : a) (a : u32)`, since chapter 10
-  reserves later binder names. In a clause under a signature that writes no types an
-  input may have the name of a letter, as `| a -> a` for `a -> a`. A letter that a local binds names that
+  clause value, a record field or a nominal representation. Chapter 10
+  reserves later names, so the first `a` in `(x : a) (a : u32)` is a scope error.
+  Hiding a signature parameter in a typed clause stays unsupported `generic`.
+  An untyped clause can hide it, as in `| a -> a` for `a -> a`. A local names a
   value, which no type of this fragment reads: unsupported `type`. A
   parameter named as a value is unsupported `expression`, and several
   clauses under a generic signature or inside a generic function are

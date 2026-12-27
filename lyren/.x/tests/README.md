@@ -326,11 +326,11 @@ fails shows its exit status, never a verdict.
   prints `, zero (...)` for a single-clause `target`, which `zero` compares.
 - A rejection must print the word of its rule at an offset within the text
   of its `at`, as in `rejected scope@13`. The checker's
-  [report.lyr](../../elaborate/report.lyr) names the words. A name that neither the
-  unit nor the prelude gives a meaning is `scope`, so `unbound_name` is scope, as
-  INF.NAME.004 observes, and so are `unbound_index`, as INF.NAME.008 observes, and
-  `private_name`, `duplicate_name` and `misplaced_import`, as LIB.MOD.004, 007 and 006
-  observe. What a public name shows without writing it is `scope` at that name, so
+  [report.lyr](../../elaborate/report.lyr) names the words. `scope` covers
+  `unbound_name`, `unbound_index` and `forward_reference` at the earlier use
+  (INF.NAME.004, 008 and 021), as well as `private_name`, `duplicate_name`
+  and `misplaced_import` (LIB.MOD.004, 007 and 006).
+  What a public name shows without writing it is `scope` at that name, so
   `private_failure` is scope, as EFF.FAIL.057 observes. A value where a type or an
   effect belongs is `type` at that name, so `kind_mismatch` is type, as INF.NAME.006 and
   EFF.ROW.061 observe. A letter that stands for both in one signature is `type` at the
