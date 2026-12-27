@@ -378,6 +378,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | closure_widths | A `u8` from the function beside it and a `u64` from an arrow type the numerals. | `log 0`, then `value 4294967296` |
 | closure_wider | Clauses that hold a `u8` and both words of a `u64`, as stages of pipelines. | `log 44`, then `value 4294967302` |
 | closure_apart | Clauses with `_` and with inputs that have the names of an owned local and of a second word. | `heap+3 heap+4 heap-4 heap-3`, then `value 196` |
+| closure_rebound | A let, an arm, a tuple and an inner input bind the name of an outer owner that has moved. A name before the own let is the outer one. | `heap+7 heap+1 heap-1 heap-7 heap+3 heap+6 heap-6 heap-3`, then `value (1007, 603)` |
 | closure_curried | An arrow of two inputs takes a function that gives one, and two inputs share one arrow. | `value 1221` |
 | closure_guessed | A literal decides `b` before the function that gives a `str`, but the input of `greet` told it already. | `value "hey"` |
 | closure_literal | The same in a binding, where nothing tells the result. | unsupported expression at `n` |
@@ -613,10 +614,9 @@ whose verdicts are the generator's own. It gives 9 for generic_owned and fails w
 The checker accepts every closure program but six. It leaves closure_tail and
 closure_growth unsupported, whose recursion nothing certifies, closure_failure and
 closure_attempt for their handlers and closure_word at the same offset, and it rejects
-closure_input for type at its `3`. The evaluator gives
-the same value and logs for the others that pass. It also gives values for
-closure_unread, provider and literal,
-whose verdicts are the generator's own.
+closure_input for type at its `3`. The evaluator gives the same value and logs for the
+others that pass. It also gives values for closure_unread, provider and literal, whose
+verdicts are the generator's own.
 
 It accepts tuple_tail, tuple_long and tuple_owner. The evaluator reaches limit 7
 at the first and gives the 41 numbers of the second and 3 for the third. It

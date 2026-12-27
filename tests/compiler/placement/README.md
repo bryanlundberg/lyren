@@ -517,6 +517,8 @@ Each of these changes made the replay fail when it was tried.
 - A clause's instance keeps no locals: closure_held ends as `rejected scope`.
 - A clause also holds the names that its own inputs take, or `_`: closure_apart
   is unsupported `expression`, or `input` at `_`.
+- A clause also holds the names that its body binds: closure_rebound is rejected
+  `ownership` at the clause.
 - A recursive call reads no function that an earlier pass found: closure_inner
   and closure_swapped print `value 9` and closure_instance `value 34`.
 - A call that ends an arm gives its own value where the arm gives a place: chosen_call

@@ -199,6 +199,7 @@ let hold_names :=
         | 0 -> 0
         | _ when within_copied g b clause node (node + 20) -> 0
         | _ when holds_name g b draft node 0               -> 0
+        | _ when rebound_in b clause node -> 0
         | _ -> (
           let used := used_type g (local - 1);
           let ty   := match true with
@@ -221,7 +222,8 @@ let may_hold :=
     | _                                              -> part_path b node
 
 // The local around a clause that a node in it names, as its index plus one,
-// or zero. The clause's own inputs hide the names that they bind.
+// or zero. The clause's own inputs hide the names that they bind, and what its body
+// binds does so from there on, see rebound_in.
 let outer_local :=
   | (g b : bytes) (clause node : u32) : u32 -> match true with
     | _ when opposite (node_kind b node = tree_name) -> 0
@@ -265,15 +267,65 @@ let binds_name :=
     | _ when bound_inside b (input_bound b pattern) name -> true
     | _ -> binds_name g b (next_sibling b pattern) name
 
-// Whether a name or a pattern of names is one with this spelling.
+// What the walk down from a clause to a name finds: another part of the tree, the name
+// where nothing on the way has bound it, or where a let, an arm or an inner clause has.
+let sighting := (
+  | elsewhere
+  | from_around
+  | from_within
+)
+
+let rebound_in :=
+  | (b : bytes) (clause name : u32) : bool ->
+    match sight b (first_child b clause) name false with
+      | elsewhere   -> false
+      | from_around -> false
+      | from_within -> true
+
+// Look at the elements from node on and at what is below them. A let hides its names
+// from the elements behind it and not from its own value.
+let sight :=
+  | (b : bytes) (node name : u32) (hidden : bool) : sighting -> match true with
+    | _ when node = 0    -> elsewhere
+    | _ when node = name -> match hidden with
+      | true  -> from_within
+      | false -> from_around
+    | _ -> (
+      let kind  := node_kind b node;
+      let binds := match true with
+        | _ when hidden               -> true
+        | _ when kind = tree_binding  -> patterns_bind b (first_child b node) name
+        | _ when kind = tree_clause   -> patterns_bind b (first_child b node) name
+        | _ when kind = tree_patterns -> patterns_bind b node name
+        | _                           -> false;
+      let below := match kind = tree_binding with
+        | true  -> hidden
+        | false -> binds;
+      let after := match kind = tree_binding with
+        | true  -> binds
+        | false -> hidden;
+      match sight b (first_child b node) name below with
+        | elsewhere   -> sight b (next_sibling b node) name after
+        | from_around -> from_around
+        | from_within -> from_within
+    )
+
+let patterns_bind :=
+  | (b : bytes) (patterns name : u32) : bool ->
+    bound_among b (first_child b patterns) name
+
+// Whether a name or a pattern of names is one with this spelling. The head of a pattern
+// is a constructor, which has the spelling of no local around it.
 let bound_inside :=
   | (b : bytes) (bound name : u32) : bool -> match bound with
     | 0 -> false
     | _ -> (
       let inner := bare_pattern b bound;
-      match node_kind b inner = tree_name with
-        | true  -> same_spelling b inner name
-        | false -> bound_among b (first_part b inner) name
+      match node_kind b inner with
+        | 1  -> same_spelling b inner name
+        | 7  -> bound_among b (first_child b inner) name
+        | 14 -> bound_among b (first_child b inner) name
+        | _  -> bound_among b (first_part  b inner) name
     )
 
 let bound_among :=
