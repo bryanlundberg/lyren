@@ -1,0 +1,62 @@
+# What profiles by function found
+
+The [tools for profiles](../profile/README.md) name the functions of a program that Coda
+wrote. This page has what the first round with them changed in Lyren, Coda and Tono.
+
+## A build of a program · 2026-12-28
+
+WSL2 with Linux x86-64 on a Core Ultra 7 155H, valgrind 3.22. `d75e91870` stands alone
+and with these changes on top. The inputs are what each filter read in `lyr build` of
+[havlak](awfy/havlak.lyr), so both versions got the same bytes. All gave the same output.
+Instructions are millions of one run.
+
+| Filter | Input, SHA-256 | Instructions | Change |
+| --- | --- | ---: | ---: |
+| `optimize`, first request | `4bd57dd7c6e5` | 316.0 → 316.0 | 0.0 % |
+| `lift` | `8c916ac0be77` | 72.7 → 72.7 | 0.0 % |
+| `x64_linux` | `43f83cfc1d6d` | 66.6 → 66.6 | 0.0 % |
+| `next_generate` | `7664ea1522a4` | 55.4 → 50.3 | −9.3 % |
+| `optimize`, second request | `3b1967631714` | 29.6 → 29.6 | 0.0 % |
+| `bind` | `eb55be3b239f` | 29.1 → 29.1 | 0.0 % |
+| `lsp_check` | `88c4335c2dc9` | 24.3 → 24.3 | 0.0 % |
+| Six others | | 42.1 → 42.1 | 0.0 % |
+| All | | 635.8 → 630.6 | −0.8 % |
+
+`next_generate` went through the whole tree for each clause that is a value, to find the
+locals that it holds. [closures.lyr](../../lyren/generate/closures.lyr) now looks only at
+the nodes of the declaration around the clause and at those that the checker added. The
+shortest of 100 runs in turn took 18.2 ms before and 18.6 ms after, and the medians 38.5
+and 37.8 ms, so on this busy host the gain does not show in the time.
+
+The rows without a change are what is left to do. `optimize` has half of all instructions,
+and its profile is flat: no function has more than 7 % of them.
+
+### A `main` that made each function slower
+
+A version of `optimize` on the way here took 28 % more instructions, though its output was
+the same and no pass had changed. Each function cost more. Its `main` had grown past the 20
+blocks that [embed](../../coda/graph/embed.md) takes, so the place of the memory was no
+literal in the functions behind it. They had 4,028 inputs in place of 2,148 and 4,972
+checks in place of 2,976. A smaller `main` brought all of it back. Only the comparison of
+every filter showed this.
+
+## The solver · 2026-12-28
+
+The same host. Both inputs are sessions of the [second client](../../tests/solver/README.md)
+in one stream, made from `solver.jsonl` and `adjacent.jsonl`. The outputs are the same.
+The times are the least of 200 runs in turn, on a host that other work shared: the medians
+were twice as long, so the times only show that nothing became slower.
+
+| Phase | Input, SHA-256 | Instructions, millions | Change | Shortest time (ms) |
+| --- | --- | ---: | ---: | ---: |
+| W | `8416a3ea59f2` | 9.71 → 9.57 | −1.4 % | 2.0 → 2.0 |
+| A | `9b16269f5887` | 49.46 → 47.21 | −4.5 % | 8.4 → 7.7 |
+
+`fuse`, which writes a * b + c * d, had 32 % of phase A with all that it calls.
+
+1. If all four numbers have one limb, both products and their sum fit a word, so
+   [numbers.lyr](../../tono/problem/numbers.lyr) computes them there.
+2. The search for a countermodel asks at each assignment only whether a sum is negative. If
+   none of its terms is, [models.lyr](../../tono/search/models.lyr) needs no product.
+
+What is left is flat as well, with 9 % in `fuse` and at most 4 % in any other function.

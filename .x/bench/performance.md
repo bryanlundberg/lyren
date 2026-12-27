@@ -5,7 +5,8 @@ Rust-like native runtime and the verification depth of Lean and Cubical Agda.
 Compare equivalent work on the same host and record tool versions, cache
 state, linking and correctness checks. We have no matched Go latency baseline.
 
-Newer passes of the optimizer of Coda have [their own page](optimizer.md).
+Newer passes of the optimizer of Coda have [their own page](optimizer.md), and so has what
+[profiles by function](functions.md) found.
 
 ## Mac baseline · 2026-12-21
 
