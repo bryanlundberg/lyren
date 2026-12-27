@@ -30,7 +30,9 @@ several, all lend or all take their input, an argument of
 future of `.await`, which consumes it. A write `p := e` or `p.x := e` lends the
 owner `p`, and so does a use of its part `p.x` that such an input lends. A part that is a
 number, a truth value or a text is copied, unless it goes to an input that may write it.
-So is an option, a sum or a tuple whose value holds only such things. The checker moves
+So is an option, sum, tuple or record whose value holds only such things. In
+[EFF.TASK.850](../.x/tests/effects/tasks/sharing.lyr) a task takes both dimensions
+of a shelf by value. The cell beside them stays with the shelf. The checker moves
 no part out of an owner in a clause, so the walk need not tell a copy from a move there.
 A `match` or a `let` pattern on an element leaves it where it is, so it lends the owner,
 or copies an element that owns nothing.
