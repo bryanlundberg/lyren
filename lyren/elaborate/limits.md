@@ -60,7 +60,8 @@ the proof, see [proof_read_twice](../../tests/soundness/numbers/proof_read_twice
 Declarations that lead to one another form a group, and none of them can come before all
 others. So the first one that is reached is checked first and nests the checks of the
 others. A ring of 17 functions still ends with `limit nesting`, see
-[ring](../../tests/compiler/guards/cases/ring.lyr).
+[ring](../../tests/compiler/guards/cases/ring.lyr). In `lyr check` the group filter
+stops it before that, with `limit calls`.
 
 ## Other walks
 
