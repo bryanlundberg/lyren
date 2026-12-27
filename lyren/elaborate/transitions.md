@@ -156,6 +156,20 @@ known ends
 
 Then the step is asked for each value of the type, until the program reads the place again.
 
+An input or a local that holds a value itself, and no loan, never changes. So what a `match`
+says about it holds at each later use in the arm:
+
+```lyren
+let start : ref (atomic run) -> run -> bool / sync :=
+  | c old -> match old with
+    | idle -> (
+      match atomic.compare_exchange c old running acq_rel relaxed with
+        | ok _  -> true
+        | err _ -> false
+    )
+    | _    -> false
+```
+
 A local that gets a new record starts with what stands there, so this needs no read:
 
 ```lyren
