@@ -165,7 +165,7 @@ a name, an action and the tasks that it waits for, in order. Its action is
 program of the project. The first item of its list names the program, and
 each other one is a single argument, including embedded spaces. There is no
 interpolation or implicit shell. A `lint_rule` runs a [repository
-rule](../lint/README.md) from `.x` on the files that Git tracks.
+rule](../lint/README.md) from `.x` on the files that Git tracks or would add.
 
 Only the listed tasks are commands. The [task reader](tasks.lyr) plans them
 from the task rows of the evaluated root. To try it, compile

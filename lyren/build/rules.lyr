@@ -1,5 +1,5 @@
 // A lint task with a rule runs a program of the repository on the text files
-// that Git tracks. One run reads many files. Each comes as its path, NUL, its
+// that Git tracks or would add. One run reads many files. Each comes as its path, NUL, its
 // bytes and NUL. The program answers each with its findings and NUL.
 
 // A rule lies in the root's development scope. Compile the rule on every run
@@ -27,7 +27,7 @@ let rule_linter :=
   )
 
 // List the files of the workspace. An entry is a tag, a mode, an object, a
-// stage, TAB, the path and NUL. Where dir is not the root of a checkout, the
+// stage, TAB, the path and NUL. A new file has just the tag ? and its path. Where dir is not the root of a checkout, the
 // inputs of the built-in linter take the place of the tracked files.
 let tracked_files :=
   | (dir graph : u32) : u32 -> match path_status (append dir (literal "/.git")) with
@@ -39,14 +39,17 @@ let tracked_files :=
       input_files rows "M 100644 0 0\t" 0 (length dir + 1) fd
     )
 
-// Git lists a file that differs from its object a second time, with the tag C.
+// Git lists a file that differs from its object a second time, with the tag C. A new
+// file counts before anybody adds it, so a clean task stays clean in CI.
 let git_files :=
   | (dir : u32) : u32 -> (
     let options := literal "\x00ls-files\x00-z\x00-t\x00-s\x00-c\x00-m";
-    let command := cat (literal "/usr/bin/git\x00-C\x00") dir options;
+    let others  := literal "\x00-o\x00--exclude-standard";
+    let program := cat (literal "/usr/bin/git\x00-C\x00") dir options;
+    let command := append program others;
     match end_of (filter_result (buffer command) 0) with
       | finished entries -> entries
-      | stopped _        -> fail "Cannot list the tracked files with /usr/bin/git.\n"
+      | stopped _        -> fail "Cannot list the files with /usr/bin/git.\n"
   )
 
 // The zero byte behind the rows ends each entry.
@@ -127,16 +130,22 @@ let visit_file :=
         keep_input keys at window (p + 2) end (short_text (window, 0));
     match next with
       | 0 -> (
-        let _ := add_piece found window (stop window p + 1) (end + 1);
+        let _ := add_piece found window (path_place window p) (end + 1);
         at
       )
       | _ -> next
   )
 
+let path_place :=
+  | (window : bytes) (p : u32) : u32 -> match get (window, p) with
+    | 63 -> p + 2
+    | _  -> stop window p + 1
+
 let entry_state :=
   | (window : bytes) (p end : u32) : tracked_state -> match get (window, p) with
     | 67 -> no_file
     | 83 -> no_file
+    | 63 -> changed_file
     | _ when 48 < get (window, p + 3)    -> no_file
     | 72 when get (window, end + 1) = 67 -> changed_file
     | 72 -> unchanged_file
