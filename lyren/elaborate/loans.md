@@ -54,9 +54,16 @@ The regions in a signature stand for any, and each call chooses them. With
 `r`, so a function may give it as its own `ref {r} t`, see
 [region_calls.lyr](region_calls.lyr). All arguments of the region `s` have to be loans of
 one region of the caller, by the rule for callbacks below. Otherwise the result fits no
-named region: where they differ, where one lends a place of this computation, and where
-another input names `s` further inside its type, as an option does. An input that is a
-function tells its region, see below.
+named region: where they differ, and where one lends a place of this computation. An
+input that is a function tells its region, see below.
+
+An input may name `s` further inside its type. With
+`inside : option (ref {s} t) -> ref {s} t -> ref {s} t` the call `inside (some x) x` reads
+the region where the source builds the value, see [inner_regions.lyr](inner_regions.lyr):
+through `some`, `none`, `ok`, `err` and products down to names, and from there in the type
+of the name. That type has to name the region in an option, a result, a product, an array,
+a vector or a box. For any other argument, as the result of a call or a `match` written
+there, the region is not known, and a body that needs it is `unsupported region`.
 
 A call may also give a function that takes further loans of `s`. With
 `pick : ref {s} t -> ref {s} t -> ref {s} t` the function `pick y` holds a loan of `s`,
@@ -89,8 +96,15 @@ let run : (ref {r} t -> ref {r} t) -> ref {r} t -> ref {r} t := | f x -> thru f 
 before it checks an argument, see [chosen_regions.lyr](chosen_regions.lyr). Then every
 argument of `z` has to be a loan of `r`, one before `f` too, and the state of `z` in a row
 is that of `r`. So `f` may have effects here. The callback has to be the name of an input
-or a local. In `thru (pick x)` with a written type `ref {r} t -> ref {r} t`, and in
-`twice (pick x) f x`, the function that holds a loan is a `rejected type` still.
+or a local.
+
+A function for loans of any region is also one for loans of `r`. So `last`, `pick x` and
+`thru (pick x)` have the type `ref {r} t -> ref {r} t` where a signature, a `let` or an
+input asks for it, if `x` is a loan of `r`. A type letter may stand for `ref {r} t` as
+well, as in `ap (pick x) x` with `ap : (a -> b) -> a -> b`. Two things keep their region.
+One that only the result names may be that of a call whose arguments did not agree. And
+what a cell, a vector or an exclusive loan holds stays as it is, also in the result of a
+closure: another name of that place would still offer the function for any region.
 
 Generic calls share the parts of a type, so `grow (grow (pick y))` may name `s` more often
 than any program writes it. Each region is decided once for a call, and a shared part is
@@ -123,9 +137,10 @@ and the result of `run k h` has the region of `k`. A region that a callback of t
 signature names stays the same in such a call, since the callback at hand takes loans of
 that region alone.
 
-A call reads the region of a loan that an argument is, not of one inside it. So with
-`same : option (ref {s} t) -> option (ref {s} t)` the result of `same x` has no region
-that the checker knows. A body whose signature asks for one is `unsupported region`
+A result may hold its loan inside too. With
+`same : option (ref {s} t) -> option (ref {s} t)` and a name `x : option (ref {r} t)` the
+result of `same x` has the region `r`. The checker does not know that of `same (same x)`,
+since its argument is a call. A body whose signature asks for it is `unsupported region`
 there. In a call of the function itself such a region stays that of the signature if the
 result or a row names it, so `run h (n - 1)` may give its own option on.
 

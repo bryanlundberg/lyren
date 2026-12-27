@@ -1,0 +1,115 @@
+// The region of a loan inside an argument. In
+//
+//   let inside : option (ref {s} t) -> ref {s} t -> ref {s} t
+//
+// the call inside (some x) x has a loan of s in an option. The node of the argument keeps
+// the type that the input asks for, which names s and not the region of x. So the walk
+// follows how the source builds the value, down to names, whose own types tell. A type
+// that names a region bound here holds loans of that region alone, as for a result.
+//
+// Only what a call could not mistake counts: some, none, ok, err and products of names,
+// and below a name the options, results, products, arrays, vectors and boxes of its type.
+// Anything else is untold_argument, and so is a loan behind another loan.
+let region_inside :=
+  | (b e : bytes) (input argument region : u32) : u32 -> (
+    let t     := resolve e input;
+    let node  := unwrapped b argument;
+    let local := match node_kind b node = tree_name with
+      | true  -> find_local b e node
+      | false -> 0;
+    match true with
+      | _ when opposite (mentions_region e t region) -> no_argument
+      | _ when opposite (elaborate_step e 0)         -> untold_argument
+      | _ when 0 < local -> region_between e t (binding_type e (local - 1)) region
+      | _ -> match type_kind e t with
+        | 7  -> region_of_option b e t node region
+        | 33 -> region_of_result b e t node region
+        | 44 when node_kind b node = tree_tuple ->
+          region_of_parts b e t (first_child b node) region
+        | _                                     -> untold_argument
+  )
+
+let region_of_option :=
+  | (b e : bytes) (t node region : u32) : u32 -> match built_from b e node 1 with
+    | 0 when prelude_head b e node 2 -> no_argument
+    | 0 -> untold_argument
+    | _ -> region_inside b e (type_first e t) (built_from b e node 1) region
+
+let region_of_result :=
+  | (b e : bytes) (t node region : u32) : u32 -> (
+    let value := built_from b e node word_ok;
+    let error := built_from b e node word_err;
+    match true with
+      | _ when 0 < value -> region_inside b e (type_first  e t) value region
+      | _ when 0 < error -> region_inside b e (type_second e t) error region
+      | _                -> untold_argument
+  )
+
+// The one argument of a call of this constructor of the prelude, or zero.
+let built_from :=
+  | (b e : bytes) (node word : u32) : u32 -> (
+    let head     := first_child b node;
+    let argument := next_sibling b head;
+    match true with
+      | _ when opposite (node_kind b node = tree_apply) -> 0
+      | _ when opposite (prelude_head b e head word)    -> 0
+      | _ when argument = 0                -> 0
+      | _ when braced b argument           -> 0
+      | _ when 0 < next_sibling b argument -> 0
+      | _                                  -> argument
+  )
+
+let region_of_parts :=
+  | (b e : bytes) (product element region : u32) : u32 -> match true with
+    | _ when element = 0 -> no_argument
+    | _ when product = 0 -> untold_argument
+    | _ -> (
+      let first :=
+        region_inside b e (type_first e product) (component_value b element) region;
+      region_of_parts b e (type_second e product) (next_sibling b element) region |>
+        same_region first
+    )
+
+// The region that a value of the type own gives where the type of the input names this
+// one.
+let region_between :=
+  | (e : bytes) (input own region : u32) : u32 -> (
+    let t    := resolve e input;
+    let o    := resolve e own;
+    let kind := type_kind e t;
+    match true with
+      | _ when opposite (mentions_region e t region) -> no_argument
+      | _ when opposite (kind = type_kind e o)       -> untold_argument
+      | _ when opposite (branch e 0)                 -> untold_argument
+      | _ when 0 < loan_region e t -> match true with
+        | _ when mentions_region e (type_first e t) region -> untold_argument
+        | _ -> caller_region e (loan_region e o)
+      | _ when opposite (holds_plainly kind) -> untold_argument
+      | _ -> (
+        let first :=
+          region_between e (type_first e t) (type_first e o) region |> ascend e;
+        match holds_second kind with
+          | true  ->
+            region_between e (type_second e t) (type_second e o) region |>
+              same_region first
+          | false -> first
+      )
+  )
+
+let caller_region :=
+  | (e : bytes) (region : u32) : u32 -> match true with
+    | _ when region_bound e region  -> region
+    | _ when region = region_untold -> untold_argument
+    | _                             -> 0
+
+// Whether a type only holds its parts, so that no function takes them and nothing but a
+// move changes them.
+let holds_plainly :=
+  | (kind : u32) : bool -> match kind with
+    | 7  -> true
+    | 29 -> true
+    | 30 -> true
+    | 33 -> true
+    | 44 -> true
+    | 46 -> true
+    | _  -> false

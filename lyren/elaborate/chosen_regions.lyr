@@ -126,3 +126,109 @@ let region_of_choice :=
       | 0 -> region
       | _ -> load_word e (row + 4)
   )
+
+// A function that takes loans of any region stands where a type names one. In
+//
+//   let f : ref {r} t -> ref {r} t := last
+//
+// the region s of last is r. So the function has the type with r in place of s before the
+// two are compared, which is one of the types that it has anyway. The same goes for
+// pick x, whose region is kept_for r, see masks.lyr: with a loan of r it gives one of r.
+//
+// Only a region that an input of the function names is left to choose. In a result alone
+// it may be that of a call whose arguments did not agree, see region_of_call. Nor is one
+// left to choose in what a cell, a vector or an exclusive loan holds: a closure may give
+// a place that others read by its first type.
+let instance_for :=
+  | (e : bytes) (stated given : u32) : u32 -> match true with
+    | _ when load_word e 84 = 0   -> given
+    | _ when compared_both_ways e -> given
+    | _ -> (
+      let first := load_word e 60;
+      let _     := fix_regions e stated given given first;
+      let made  := match load_word e 60 = first with
+        | true  -> given
+        | false -> changed_regions e e (by_choice first) given;
+      let _ := store_word e 60 first;
+      made
+    )
+
+// whole is the function, whose inputs tell what is left to choose.
+let fix_regions :=
+  | (e : bytes) (stated given whole first : u32) : u32 -> (
+    let left  := resolve e stated;
+    let right := resolve e given;
+    let kind  := type_kind e left;
+    let _     := fix_region e (loan_region e left) (loan_region e right) whole first;
+    match true with
+      | _ when left = right               -> 0
+      | _ when opposite (holds_part kind) -> 0
+      | _ when opposite (kind = type_kind e right) -> 0
+      | _ when opposite (branch e 0)               -> 0
+      | _ -> (
+        let _ := ascend e (
+          fix_regions e (type_first e left) (type_first e right) whole first
+        );
+        match holds_second kind with
+          | true  ->
+            fix_regions e (type_second e left) (type_second e right) whole first
+          | false -> 0
+      )
+  )
+
+let fix_region :=
+  | (e : bytes) (stated given whole first : u32) : u32 -> (
+    let open := match kept_region given = stated with
+      | true  -> true
+      | false -> match left_to_call e given with
+        | true  -> an_input_names e whole given
+        | false -> false;
+    match true with
+      | _ when opposite (region_bound e stated) -> 0
+      | _ when opposite (is_region given)       -> 0
+      | _ when region_bound e given             -> 0
+      | _ when 0 < find_solution e given first  -> 0
+      | _ when opposite open                -> 0
+      | _ when free_to_choose e whole given -> add_row e given stated
+      | _                                   -> 0
+  )
+
+// Whether an input of the function itself names the region, and not only one of a function
+// that it gives inside another value.
+let an_input_names :=
+  | (e : bytes) (whole region : u32) : bool -> (
+    let f := resolve e whole;
+    match true with
+      | _ when opposite (type_kind e f = type_arrow)     -> false
+      | _ when mentions_region e (type_first e f) region -> true
+      | _ when opposite (branch e 0) -> false
+      | _ -> ascended e (an_input_names e (type_second e f) region)
+  )
+
+// Whether each place of the type that names the region is only read.
+let free_to_choose :=
+  | (e : bytes) (ty region : u32) : bool -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when opposite (mentions_region e t region) -> true
+      | _ when opposite (branch e 0)                 -> false
+      | _ when kind = type_mut ->
+        ascended e (opposite (mentions_region e (type_first e t) region))
+      | _ when kind = type_ref -> ascended e (free_to_choose e (type_first e t) region)
+      | _ when kind = type_arrow             -> both_free e t region
+      | _ when kind = type_vector            -> ascended e false
+      | _ when opposite (holds_plainly kind) -> ascended e false
+      | _ when holds_second kind             -> both_free e t region
+      | _ -> ascended e (free_to_choose e (type_first e t) region)
+  )
+
+// Leaves the level that free_to_choose has entered.
+let both_free :=
+  | (e : bytes) (t region : u32) : bool -> (
+    let first := free_to_choose e (type_first e t) region;
+    let both  := match first with
+      | true  -> free_to_choose e (type_second e t) region
+      | false -> false;
+    ascended e both
+  )
