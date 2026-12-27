@@ -62,6 +62,34 @@ these units once
 2. the end of the memory has a name: `fail oom` where the row has it, and a line on
    standard error with a status of its own where it does not, as for a full stack.
 
+## Wire v2
+
+JSON is the default. For a module of [Wire v2](../../coda/graph/wire.md), pass the
+finished module to `//coda/graph:convert`:
+
+```bash
+lyr build //coda/graph:convert --profile release
+cat marked tree | next_coda > module.json &&
+  .work/release/coda+graph/convert < module.json > module.cw
+```
+
+Keep the two steps apart, so that a refusal of `next_coda` does not reach `convert`.
+`next_coda` cannot hold the writer itself: a program has at most 15 MiB, the arenas
+of this filter take about 3.7 MiB of it, and the graph with the tables of the writer
+takes 12.8 MiB.
+
+The second step has [its own limits](../../coda/graph/wire.md#answers). A module with
+[vectors](../elaborate/lanes.md) answers `unsupported profile`, and a written module
+can be too large for the reader
+([issue 3819](https://github.com/ubugeeei-prod/lyren/issues/3819)). [World
+mode](#world-mode) writes a world in front of its module, which `convert` does not take.
+The [literals](../../coda/graph/wire.md#the-way-back) of the module come back in other
+places, and `const` takes no step in Wire v2.
+
+[Suite 75](../../tests/compiler/coda/next/README.md) gives each module to the graph
+tools in [both formats](../../tests/compiler/coda/README.md#both-formats) and compares
+the answers.
+
 ## World mode
 
 `printf W | cat - marked tree api.wit | next_coda` makes a module for a component whose
