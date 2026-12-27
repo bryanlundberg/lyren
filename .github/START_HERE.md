@@ -106,8 +106,10 @@ at a time. [Order tests](../tests/compiler/evidence/shared.lyr) check
 for an extra factor on either side. When the product of the coefficient totals
 fits in one limb, the index stores one coefficient per distinct product.
 When the degree bound leaves room, the checker reads those groups
-directly. [The fourth power check](../tests/compiler/evidence/shared.lyr)
-now covers 26 variables and 23,751 distinct products. With 27 variables
+directly. It hashes the left factors once per row. The
+[arena](../lyren/compiler/dependent/arena.lyr) uses the high bits of the
+hash to share product tails. [The fourth power check](../tests/compiler/evidence/shared.lyr)
+now covers 27 variables and 27,405 distinct products. With 28 variables
 the same comparison still runs out of space.
 
 Ownership, dependent types and effects come first. The

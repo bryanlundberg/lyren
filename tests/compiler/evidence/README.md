@@ -209,7 +209,7 @@ Reject 13 in place of 12. The control `(c*a+c*b)*(d*b+d*a)` shares
 variables only in the second factors. The term `a*b*c*d` must count
 twice, even though the factors occur in different orders.
 
-For sums S of 12, 19, 24 and 26 distinct variables, compare `(S*S)*(S*S)` with
+For sums S of 12, 19, 24, 26 and 27 distinct variables, compare `(S*S)*(S*S)` with
 `S*(S*(S*S))` and reject an extra unit. With 19 variables, S squared
 has 190 terms. Its square needs 18,145 pairs with repetition in place
 of 36,100 ordered pairs. Both sides have 7,315 multisets of size four.
@@ -221,6 +221,9 @@ space. Accumulating
 lets both finish. With 26 variables each side has 23,751 multisets of
 size four. Reading the groups directly saves one link per multiset.
 For this comparison the final product has a linear left operand.
+At 27 variables there are 27,405 products. Sharing more of their
+tails leaves room for the final multiplication. With the low bits of
+the record hash both the equation and its negative control reached E39.
 For 32 variables, `(x0*S+3)^2` must have the cross term `6*x0*S`,
 with `5*x0*S` rejected.
 
@@ -475,6 +478,9 @@ the same way. Input bytes 0 to 3 select a position to compute
 result with the sum of the two columns. Byte 0 uses offset 70,000,
 byte 1 uses 3,400,000 and bytes 2 and 3 leave 2,000 bytes free.
 Only byte 3 puts the variables near the end too.
+Byte 1 also checks three products that map to slot 4,181 of the wide
+arena's sharing table. Ignoring either address in a temporary checker
+made it return the wrong product.
 
 Bytes 4 and 5 square `x^d + y^2 + 2*z^2` in the narrow arena without
 sharing. Check all factors in order and coefficients 1, 2, 4, 1, 4, 4.

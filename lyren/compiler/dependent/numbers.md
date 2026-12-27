@@ -106,6 +106,12 @@ Stop adding before a total reaches the limb base B = 10^9. For positive totals
 u and v below B, test `v <= (B-1) / u` by integer division.
 
 If the bound fits in one limb, accumulate each coefficient directly.
+Hash the left factors once per row. Multiplication of the factor keys
+commutes modulo 2^32, so starting each right product with the left hash
+gives the same slot as starting each left product with the right hash.
+In a square the first column visited is the diagonal. Use the left
+coefficient there and twice that coefficient for the rest of the row.
+
 Put the table of 2P+1 words at the cursor. Grow one triple per distinct
 product downwards from the other end of the free space. Each triple
 holds the running coefficient and the first pair's two factor lists.
@@ -140,6 +146,13 @@ and add the contributions with the ordinary multiple-limb operations.
 Both paths construct each product just once, in the factor order of
 the first pair. The constant pair comes last in row order, so the
 reversed walk starts with it when present.
+
+Distinct products can share a tail, for example `a*b*c` and `d*b*c`.
+The wide [arena](arena.lyr) keeps a separate table of 8,192 slots for
+sharing records. For a product the two addresses are multiples of four
+and the last field is zero. Taking the low 13 bits of the mixed word
+would use only 2,048 slots for all products. Use the high 13 bits
+instead. A hit still requires a live record with matching fields.
 
 For the paths using links, allow six records per link, counting
 the link itself, up to two copied factors, the sum cell,
