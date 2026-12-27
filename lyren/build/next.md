@@ -138,8 +138,10 @@ leaves out what the parser does not need:
 - each line that holds nothing but a comment
 - of an imported module of the library, each declaration with a type that nothing in the
   unit names
+- of an import in such a module, each name that nothing in the module uses, or nothing in
+  the unit if the import is public. An import costs eight nodes and one for each name.
 
-Only line feeds stand there then, so a finding still names the line and the column in the
+Only blanks and line feeds stand there then, so a finding still names the line and the column in the
 file itself. A file with a text of three quotes stays as it is, since a line of that may
 look like a comment. A library module that is the last file of the unit stays whole too.
 [tests/next/units](../../tests/next/units/transcript.txt) has such a program and mistakes

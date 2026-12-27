@@ -31,12 +31,13 @@ let joined_parts :=
     | true  -> files
     | false -> (
       let flags := files_end files 0;
-      let texts := flags + word_flags;
+      let texts := flags + 2 * word_flags;
       let b     := alloc (texts + joined_size files 0);
       let _     := copy_sources files b 0 texts;
-      let _     := note_sources files b flags 0;
-      let _     := name_library files b flags 0 0;
-      written_parts files b (alloc flags) 0
+      let named := word_set (flags, 1);
+      let _     := note_sources files b named 0;
+      let _     := name_library files b named 0 0;
+      written_parts files b (alloc flags) named 0
     )
 
 // Where the table ends, behind a row without a path.
@@ -46,10 +47,16 @@ let files_end :=
     | _ -> files_end files (row + 12)
 
 // The text of each file goes into b and loses its comments there, one behind the other.
-// A second copy of a long unit would take too much memory. In front of the texts b has a
-// flag for each hash of a word, and in front of these a row for each file: where its text
-// starts and ends, and whether declarations may be left out of it.
+// A second copy of a long unit would take too much memory. In front of the texts b has the
+// words of the unit and those of one file, and in front of these a row for each file:
+// where its text starts and ends, and whether declarations may be left out of it.
+//
+// A set of words is a table of bytes. Each half of the hash of a word names a byte, and
+// both hold the mark of the set if the word is in it. Another word may look like one of
+// them, which leaves more in the unit than it needs.
 let word_flags := 65536
+
+let word_set   := new (u32, u32)
 
 let copy_sources :=
   | (files b : bytes) (row at : u32) : u32 -> match load_word files row with
@@ -162,52 +169,60 @@ let has_library_header :=
 
 // Flag each word of the unit's own files.
 let note_sources :=
-  | (files b : bytes) (flags row : u32) : u32 -> match load_word files row with
+  | (files b : bytes) (named : word_set) (row : u32) : u32 ->
+    match load_word files row with
     | 0 -> 0
     | _ -> (
       let _ := match load_word b (row + 8) with
-        | 0 -> note_words b flags (load_word b row) (load_word b (row + 4)) 0
+        | 0 -> note_words b named (load_word b row) (load_word b (row + 4)) 0
         | _ -> 0;
-      note_sources files b flags (row + 12)
+      note_sources files b named (row + 12)
     )
 
 // Then those of each declaration that they lead to, until a round finds no more.
 let name_library :=
-  | (files b : bytes) (flags row found : u32) : u32 -> match load_word files row with
+  | (files b : bytes) (named : word_set) (row found : u32) : u32 ->
+    match load_word files row with
     | 0 when found = 0 -> 0
-    | 0                -> name_library files b flags 0 0
+    | 0                -> name_library files b named 0 0
     | _ -> (
       let more := match load_word b (row + 8) with
         | 0 -> 0
-        | _ -> name_declarations b flags (load_word b row) (load_word b (row + 4)) 0;
-      name_library files b flags (row + 12) (found + more)
+        | _ -> name_declarations b named (load_word b row) (load_word b (row + 4)) 0;
+      name_library files b named (row + 12) (found + more)
     )
 
-// Mark each declaration from i on that a word names now, flag its words and count it.
+// Mark each declaration from i on that a word names now, note its words and count it. An
+// import uses none of the names that it lists.
 let name_declarations :=
-  | (b : bytes) (flags i end found : u32) : u32 -> match i < end with
+  | (b : bytes) (named : word_set) (i end found : u32) : u32 -> match i < end with
     | false -> found
     | true  -> (
       let next := declaration_end b i end;
-      match is_named b flags i end with
-        | false -> name_declarations b flags next end found
+      match is_named b named i end with
+        | false -> name_declarations b named next end found
         | true  -> (
           let _ := put (b, i, get (b, i) + named_mark);
-          let _ := note_words b flags (i + 1) next 0;
-          name_declarations b flags next end (found + 1)
+          let _ := note_uses b named i next;
+          name_declarations b named next end (found + 1)
         )
     )
 
 // The first byte of a declaration has it added once the declaration is named.
 let named_mark := 128
 
+let note_uses :=
+  | (b : bytes) (words : word_set) (i end : u32) : u32 -> match import_path b i end with
+    | 0 -> note_words b words (i + 1) end 0
+    | _ -> 0
+
 let is_named :=
-  | (b : bytes) (flags i end : u32) : bool -> (
+  | (b : bytes) (named : word_set) (i end : u32) : bool -> (
     let spot := typed_name b i end;
     match true with
       | _ when named_mark < get (b, i) + 1 -> false
       | _ when spot = 0 -> true
-      | _               -> was_noted b flags spot end 0
+      | _               -> was_noted b named spot end 0
   )
 
 // The declaration at i ends in front of the next line that starts with let. What stands
@@ -272,63 +287,247 @@ let in_word :=
 
 // The hash of a word whose first bytes have the hash given, which is zero for none.
 let word_hash :=
-  | (hash c : u32) : u32 -> word_flags + (hash * 31 + c) % word_flags
+  | (hash c : u32) : u32 -> match (hash + c) * 2654435769 with
+    | 0 -> 1
+    | _ -> (hash + c) * 2654435769
 
 let note_words :=
-  | (b : bytes) (flags i end hash : u32) : u32 -> match i < end with
-    | false -> note_word b flags hash
+  | (b : bytes) (words : word_set) (i end hash : u32) : u32 -> match i < end with
+    | false -> note_word b words hash
     | true  -> match in_word (get (b, i)) with
-      | true  -> note_words b flags (i + 1) end (word_hash hash (get (b, i)))
+      | true  -> note_words b words (i + 1) end (word_hash hash (get (b, i)))
       | false -> (
-        let _ := note_word b flags hash;
-        note_words b flags (i + 1) end 0
+        let _ := note_word b words hash;
+        note_words b words (i + 1) end 0
       )
 
 let note_word :=
-  | (b : bytes) (flags hash : u32) : u32 -> match hash with
+  | (b : bytes) (word_set (at, mark) : word_set) (hash : u32) : u32 -> match hash with
     | 0 -> 0
-    | _ -> put (b, flags + hash - word_flags, 1)
+    | _ -> (
+      let _ := put (b, at + hash % word_flags, mark);
+      put (b, at + hash / word_flags, mark)
+    )
 
+// Whether the set has the word from i on, whose bytes before i have the hash.
 let was_noted :=
-  | (b : bytes) (flags i end hash : u32) : bool -> (
+  | (b : bytes) (words : word_set) (i end hash : u32) : bool -> (
     let inside := match i < end with
       | true  -> in_word (get (b, i))
       | false -> false;
     match inside with
-      | true  -> was_noted b flags (i + 1) end (word_hash hash (get (b, i)))
-      | false -> 0 < get (b, flags + hash - word_flags)
+      | true  -> was_noted b words (i + 1) end (word_hash hash (get (b, i)))
+      | false -> (
+        let word_set (at, mark) := words;
+        match get (b, at + hash % word_flags) = mark with
+          | true  -> get (b, at + hash / word_flags) = mark
+          | false -> false
+      )
   )
 
 // The table as the unit has it. What nothing names is left out.
 let written_parts :=
-  | (files b parts : bytes) (row : u32) : bytes -> match load_word files row with
+  | (files b parts : bytes) (named : word_set) (row : u32) : bytes ->
+    match load_word files row with
     | 0 -> parts
     | _ -> (
       let start := load_word b row;
       let end   := load_word b (row + 4);
       let after := match load_word b (row + 8) with
         | 0 -> end
-        | _ -> write_named b start end start;
+        | _ -> (
+          let word_set (flags, _) := named;
+          let own := word_set (flags + word_flags, row / 12 % 255 + 1);
+          let _   := note_own b own start end;
+          write_named b named own start end start
+        );
       let text := reserve (after - start);
       let _    := write_all (data_fd 0) b start (after - start);
       let _    := store_word parts row (load_word files row);
       let _    := store_word parts (row + 4) text;
       let _    := store_word parts (row + 8) (load_word files (row + 8));
-      written_parts files b parts (row + 12)
+      written_parts files b parts named (row + 12)
+    )
+
+// Note the words of each named declaration in a file. The mark is that of the file.
+let note_own :=
+  | (b : bytes) (own : word_set) (i end : u32) : u32 -> match i < end with
+    | false -> 0
+    | true  -> (
+      let next := declaration_end b i end;
+      let _    := match get (b, i) < named_mark with
+        | true  -> 0
+        | false -> note_uses b own i next;
+      note_own b own next end
     )
 
 let write_named :=
-  | (b : bytes) (i end n : u32) : u32 -> match i < end with
+  | (b : bytes) (named own : word_set) (i end n : u32) : u32 -> match i < end with
     | false -> n
     | true  -> (
       let next := declaration_end b i end;
       let more := match get (b, i) < named_mark with
         | true  -> write_breaks b i next n
         | false -> (
-          let _ := put (b, n, get (b, i) - named_mark);
-          write_part b b (i + 1) next (n + 1)
+          let _ := put (b, i, get (b, i) - named_mark);
+          let _ := put (b, n, get (b, i));
+          match import_path b i next with
+            | 0 -> write_part b b (i + 1) next (n + 1)
+            | _ -> write_import b (public_or b i named own) (i + 1) next (n + 1)
         );
-      write_named b next end more
+      write_named b named own next end more
+    )
+
+// The words that keep a name in an import: those of the unit if it gives the name on.
+let public_or :=
+  | (b : bytes) (i : u32) (named own : word_set) : word_set -> match is_public b i with
+    | true  -> named
+    | false -> own
+
+// An import of the library that says only which names it takes, or that names a module. A
+// name in its list costs a node, and so does each part of its path. So a name stands in
+// the unit only if the file uses it, or for a public import if any file does. An import
+// that gives a name another one stays whole, and so does all else that starts with let.
+//
+// Where the path of such an import starts, or zero for another declaration.
+let import_path :=
+  | (b : bytes) (i end : u32) : u32 -> (
+    let start := path_start b i end;
+    match true with
+      | _ when end < start + 5 -> 0
+      | _ when load_word b start - env_letters = 0 -> (
+        let last  := import_stop b start end;
+        let after := match get (b, last) with
+          | 40 -> list_stop b (last + 1) end
+          | _  -> last;
+        match after with
+          | 0 -> 0
+          | _ when past_blanks b after end = end -> start
+          | _                                    -> 0
+      )
+      | _                                          -> 0
+  )
+
+let path_start :=
+  | (b : bytes) (i end : u32) : u32 -> match get (b, i + 4) with
+    | 123 -> solid_from b (past_byte b 125 i end) end
+    | _   -> i + 4
+
+// The place behind the next byte c, or the end.
+let past_byte :=
+  | (b : bytes) (c i end : u32) : u32 -> match true with
+    | _ when end < i + 1    -> end
+    | _ when get (b, i) = c -> i + 1
+    | _                     -> past_byte b c (i + 1) end
+
+// Behind the words and dots from i on.
+let import_stop :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> end
+    | true  -> match get (b, i) with
+      | 46 -> import_stop b (i + 1) end
+      | _ when in_word (get (b, i)) -> import_stop b (i + 1) end
+      | _                           -> i
+
+// Behind the parenthesis that ends a list of words, or in front of any other byte. Zero
+// if the list has no end.
+let list_stop :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> 0
+    | true  -> match get (b, i) with
+      | 41 -> i + 1
+      | 44 -> list_stop b (i + 1) end
+      | 32 -> list_stop b (i + 1) end
+      | 10 -> list_stop b (i + 1) end
+      | _ when in_word (get (b, i)) -> list_stop b (i + 1) end
+      | _                           -> i
+
+let past_blanks :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> end
+    | true  -> match get (b, i) with
+      | 32 -> past_blanks b (i + 1) end
+      | 10 -> past_blanks b (i + 1) end
+      | _  -> i
+
+// Write the import from the byte i behind its first one on, which stands in front of n.
+// What it does not need becomes blank.
+let write_import :=
+  | (b : bytes) (words : word_set) (i end n : u32) : u32 -> (
+    let last := import_stop b (path_start b (i - 1) end) end;
+    let list := get (b, last) = 40;
+    let uses := match list with
+      | true  -> lists_noted b words (last + 1) end
+      | false -> was_noted b words (word_start b last) last 0;
+    match uses with
+      | false -> write_breaks b i end (n - 1)
+      | true  -> match list with
+        | false -> write_part b b i end n
+        | true  -> (
+          let after := write_part b b i (last + 1) n;
+          write_listed b words (last + 1) end after false
+        )
+  )
+
+// Where the word starts that ends in front of i.
+let word_start :=
+  | (b : bytes) (i : u32) : u32 -> match in_word (get (b, i - 1)) with
+    | true  -> word_start b (i - 1)
+    | false -> i
+
+let lists_noted :=
+  | (b : bytes) (words : word_set) (i end : u32) : bool -> (
+    let start := past_blanks b i end;
+    let last  := listed_stop b start end;
+    match true with
+      | _ when was_noted b words start last 0 -> true
+      | _ when get (b, last) = 44             -> lists_noted b words (last + 1) end
+      | _                                     -> false
+  )
+
+// The comma or the parenthesis behind a word of a list.
+let listed_stop :=
+  | (b : bytes) (i end : u32) : u32 -> match true with
+    | _ when end < i + 1     -> i
+    | _ when get (b, i) = 41 -> i
+    | _ when get (b, i) = 44 -> i
+    | _                      -> listed_stop b (i + 1) end
+
+// Write the words of a list from i on, and the rest of the import. A comma stands in front
+// of each word that stays but the first.
+let write_listed :=
+  | (b : bytes) (words : word_set) (i end n : u32) (follows : bool) : u32 -> (
+    let start := past_blanks b i end;
+    let last  := listed_stop b start end;
+    let stays := was_noted b words start last 0;
+    let after := match stays with
+      | true  -> write_part b b i last n
+      | false -> write_blank b i last n;
+    match get (b, last) with
+      | 44 -> (
+        let next := past_blanks b (last + 1) end;
+        let more := match stays with
+          | true  -> true
+          | false -> follows;
+        let comma := match more with
+          | false -> 32
+          | true  -> match was_noted b words next (listed_stop b next end) 0 with
+            | true  -> 44
+            | false -> 32;
+        let _ := put (b, after, comma);
+        write_listed b words (last + 1) end (after + 1) more
+      )
+      | _  -> write_part b b last end after
+  )
+
+let write_blank :=
+  | (b : bytes) (i end n : u32) : u32 -> match i < end with
+    | false -> n
+    | true  -> (
+      let _ := match get (b, i) with
+        | 10 -> put (b, n, 10)
+        | _  -> put (b, n, 32);
+      write_blank b (i + 1) end (n + 1)
     )
 
 // A file and what of it stands in the unit. Both are empty if that is all of it. Behind
