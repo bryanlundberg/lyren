@@ -70,23 +70,23 @@ Each of these modules is a file of [std/core](../../std/core/), as `env.core.num
 
 | Module | Words |
 | --- | --- |
-| `env.core.num` | `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`, `uint`, `int`, `f32`, `f64`, `float`, `rational`, `nat`, `succ`, `fin` |
 | `env.core.arith` | `div`, `mod`, `quot`, `rem`, `fma`, `fast`, `checked`, `overflowing`, `saturating`, `ieee`, `bits` |
-| `env.core.bool` | `bool`, `true`, `false`, `decide_bool` |
-| `env.core.option` | `option`, `some`, `none` |
-| `env.core.result` | `result`, `ok`, `err`, `inl`, `inr` |
-| `env.core.unit` | `unit`, `never` |
-| `env.core.text` | `string`, `str`, `bytes` |
 | `env.core.array` | `array`, `slice`, `vector` |
-| `env.core.mem` | `ref`, `mut`, `cell`, `box`, `alloc`, `provider`, `arena`, `stack`, `mem`, `drop`, `linear` |
-| `env.core.ptr` | `ptr`, `ptr_mut`, `unsafe` |
-| `env.core.simd` | `simd`, `select_lanes` |
-| `env.core.sync` | `atomic`, `relaxed`, `acquire`, `release`, `acq_rel`, `seq_cst` |
+| `env.core.bool` | `bool`, `true`, `false`, `decide_bool` |
 | `env.core.effect` | `log`, `state`, `fail`, `diverge`, `attempt` |
 | `env.core.failure` | `oom`, `zero_divisor`, `bounds`, `invalid_shift`, `out_of_range` |
-| `env.core.task` | `async`, `future`, `join`, `race`, `scope`, `fork` |
-| `env.core.proof` | `refl`, `refine` |
 | `env.core.lazy` | `lazy` |
+| `env.core.mem` | `ref`, `mut`, `cell`, `box`, `alloc`, `provider`, `arena`, `stack`, `mem`, `drop`, `linear` |
+| `env.core.num` | `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`, `uint`, `int`, `f32`, `f64`, `float`, `rational`, `nat`, `succ`, `fin` |
+| `env.core.option` | `option`, `some`, `none` |
+| `env.core.proof` | `refl`, `refine` |
+| `env.core.ptr` | `ptr`, `ptr_mut`, `unsafe` |
+| `env.core.result` | `result`, `ok`, `err`, `inl`, `inr` |
+| `env.core.simd` | `simd`, `select_lanes` |
+| `env.core.sync` | `atomic`, `relaxed`, `acquire`, `release`, `acq_rel`, `seq_cst` |
+| `env.core.task` | `async`, `future`, `join`, `race`, `scope`, `fork` |
+| `env.core.text` | `string`, `str`, `bytes` |
+| `env.core.unit` | `unit`, `never` |
 
 Only syntax needs no import: the keywords, `env`, `new`, `foreign`, `layout` and its
 modifiers, and the sorts `type`, `level`, `usage` and `effect`. A word behind a dot, as

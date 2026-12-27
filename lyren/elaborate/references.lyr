@@ -152,20 +152,11 @@ let bind_payload :=
         )
         | false -> bind_held b e g head sized
       | 9 when 0 < staged_from b head -> staged_part b e head
-      | 11 when load_word g pattern_place_at = 0 ->
-        bind_written b e g head (size_as_typed b e (next_sibling b head) sized)
-      | 11 -> bind_written b e g head sized
+      | 11 -> bind_typed   b e g head sized
       | 21 -> bind_written b e g head sized
       | 25 -> bind_payload b e g (next_sibling b head) sized
       | _  -> bind_payloads b e g head sized
   )
-
-// What a loan of type mut t shows may change while it lives. So a name of that type
-// has no size unless stable.lyr follows its place.
-let size_as_typed :=
-  | (b e : bytes) (ty sized : u32) : u32 -> match exclusive_type b e ty 0 with
-    | true  -> 0
-    | false -> sized
 
 // The parts of a pattern whose head is no constructor: a type of its own, as in
 // meters n, a numeral with its type, or a mistake.
@@ -238,7 +229,11 @@ let walk_node :=
       | 6 when binds_names b node      -> walk_bound b e g node
       | 6 when node_detail b node = 10 -> walk_arrow b e g (first_child b node)
       | 6 when connects b node         -> walk_connected b e g node
-      | 7 when labels_field b e node -> walk b e g (next_sibling b (first_child b node))
+      | 7 when labels_field b e node  -> (
+        let query := first_child b node;
+        let _     := walk b e g (first_child b query);
+        walk b e g (next_sibling b query)
+      )
       | 7 when 0 < laid_type b e node -> walk_children b e g (laid_type b e node)
       | 7  -> walk_apply b e g node returned
       | 8  -> walk_group b e g node returned
@@ -290,7 +285,7 @@ let walk_effects :=
       let head := first_child b effect;
       let _    := ascend e (match node_kind b effect with
         | 1  -> match inner_row b e effect with
-          | 0 -> detach b effect
+          | 0 -> detach_effect b e g effect
           | _ -> walk b e g effect
         | 7  -> walk_carried b e g head
         | 26 -> detach b effect
@@ -299,10 +294,16 @@ let walk_effects :=
       walk_effects b e g (next_sibling b effect)
     )
 
+let detach_effect :=
+  | (b e g : bytes) (name : u32) : u32 -> (
+    let _ := note_effect b e g name;
+    detach b name
+  )
+
 let walk_carried :=
   | (b e g : bytes) (head : u32) : u32 -> (
     let carried := next_sibling b head;
-    let _       := detach b head;
+    let _       := detach_effect b e g head;
     match word_code b head = word_state with
       | true  -> detach b carried
       | false -> walk_children b e g carried
@@ -390,7 +391,7 @@ let walk_sequence :=
         | true  -> (
           let value := last_sibling b patterns;
           let _     := walk_bound_value b e g (next_sibling b patterns);
-          let _     := bind_arm b e g (first_child b patterns) value;
+          let _     := bind_step b e g (first_child b patterns) value;
           note_opening b e g element value
         )
         | false -> walk b e g element;

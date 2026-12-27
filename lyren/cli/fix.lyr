@@ -1,0 +1,117 @@
+// lyr fix [--write|--check] FILE... repairs what has one repair in files of the full
+// dialect. So far that is an import of env.core that is missing. next_groups says which
+// words a file uses, and import_lines.lyr where the line goes. A file with an error of its
+// syntax stays as it is, and lyr check says what is wrong.
+//
+// As with lyr fmt, one FILE without an option goes to stdout as it would be, --write
+// changes files in place, and --check exits with 1 if one would change. Both name it.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+let fix_command :=
+  | (_ : u32) : u32 -> (
+    let (choice, at) := dialect_option 2;
+    let first := option at;
+    match first with
+      | 0 -> wants "a source file"
+      | _ when matches first "--write" -> fix_files choice rewrites (at + 1) 0
+      | _ when matches first "--check" -> fix_files choice compares (at + 1) 0
+      | _ -> match option (at + 1) with
+        | 0 -> out (repaired choice first (source_file first))
+        | _ -> second_file first (option (at + 1))
+  )
+
+let fix_files :=
+  | (choice : dialect_choice) (mode : format_mode) (at moved : u32) : u32 -> (
+    let path := option at;
+    match path with
+      | 0 when at < 4 -> wants "a source file"
+      | 0 -> match mode with
+        | rewrites -> 0
+        | compares -> match moved with
+          | 0 -> 0
+          | _ -> process_exit 1
+      | _ -> (
+        let source := source_file path;
+        let fixed  := repaired choice path source;
+        let more   := match same source fixed with
+          | true  -> 0
+          | false -> (
+            let _ := out (append path (lf 0));
+            let _ := match mode with
+              | rewrites -> write_file path fixed
+              | compares -> 0;
+            1
+          );
+        fix_files choice mode (at + 1) (moved + more)
+      )
+  )
+
+// The source with its repairs. The file is the root of a unit of its own.
+let repaired :=
+  | (choice : dialect_choice) (path source : u32) : u32 -> (
+    let _ := match dialect_of choice path with
+      | in_full -> 0
+      | in_s0   -> (
+        let reason := literal " is in S0. lyr fix is for the full dialect.";
+        fatal 0 0 (append path reason)
+      );
+    let named := alloc 4;
+    let _     := store_word named 0 path;
+    let files := unit_from named 0;
+    let unit  := joined_source files;
+    let image := match ask "lsp_parse" "I" [unit] with
+      | finished tree -> tree
+      | stopped line  -> refuse files (framed "f" line unit) "";
+    let rows := match ask "next_groups" "I" [image] with
+      | finished lines -> lines
+      | stopped _      -> explain files (framed "v" 0 image);
+    let (texts, start) := root_texts files (joined_parts files) 0 0;
+    repair_rows source texts start rows (length rows)
+  )
+
+// The text of the last file and where it starts in the unit.
+let root_texts :=
+  | (files parts : bytes) (row start : u32) : (file_texts, u32) ->
+    match load_word files (row + 12) with
+      | 0 -> (texts_of (load_word files (row + 4)) (load_word parts (row + 4)), start)
+      | _ -> root_texts files parts (row + 12) (part_end files parts row start + 1)
+
+// The rows from the last one to the first, so that the places of the rows that are left
+// stand in front of each change. A row for a place in front of the file belongs to a module
+// that the file imports.
+let repair_rows :=
+  | (source : u32) (texts : file_texts) (start rows end : u32) : u32 -> match end with
+    | 0 -> source
+    | _ -> (
+      let b     := buffer rows;
+      let from  := line_begin b (end - 1);
+      let used  := byte_after b from 64;
+      let begun := byte_after b used 64;
+      let place := read_count (slice rows used  (begun - 1)) 0 0;
+      let begin := read_count (slice rows begun (end   - 1)) 0 0;
+      match place < start with
+        | true  -> source
+        | false -> (
+          let top := match start < begin with
+            | false -> 0
+            | true  -> (
+              let from_top := line_starts (0, 0);
+              let (shown, _) := place_in_file texts from_top (begin - start);
+              shown
+            );
+          let row  := import_row (b, from, byte_after b from 40 - 2, used - 1);
+          let edit := edit_import (buffer source) top (length source) row;
+          repair_rows (edited source edit) texts start rows from
+        )
+    )
+
+let edited :=
+  | (source : u32) (import_edit (from, to, text, n) : import_edit) : u32 -> (
+    let fd   := data_fd 0;
+    let line := reserve n;
+    let _    := position_fd fd (line + 4);
+    let _    := write_all fd text 0 n;
+    cat (slice source 0 from) line (slice source to (length source))
+  )

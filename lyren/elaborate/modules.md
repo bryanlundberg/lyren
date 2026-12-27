@@ -131,6 +131,11 @@ let read : option u32 -> u32 :=
 - The path as a value in any other module is rejected for `scope`, and so is a word that
   the prelude does not have.
 
+- Request `I` of the group filter lists the words that a module uses and does not import.
+  [needed.lyr](needed.lyr) reads them on the walk that looks for recursive groups, so a
+  local or a declaration of that name goes before the word, as in every check. `lyr fix`
+  [writes the imports](../build/next.md#missing-imports).
+
 [core_words.lyr](../.x/tests/library/modules/core_words.lyr) and
 [core_imports.lyr](../.x/tests/library/modules/core_imports.lyr) have a case for each
 rule.
@@ -143,7 +148,8 @@ it, holds the number of the module that declares it, so the group filter,
 the checker, the evaluator and the generator compare that number with the
 spelling when they look a declaration up and need no other rule. Headers
 and imports that link are no longer in the tree, and a unit without either
-has the image it had. `option.or_one` is one name with the span of the
+has the image it had. Their nodes stay in the arena, where the names of a path lose their
+codes, since the `mem` in `let env.core.mem.(ref)` is not the word. `option.or_one` is one name with the span of the
 selection, which no local is spelled like, and a name that an import renamed
 keeps its own span, where findings point. Both have the name that the module
 gives as their child, which `denoted_name` in

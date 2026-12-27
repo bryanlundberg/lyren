@@ -4,7 +4,7 @@
 // the unit with the same path wins, see source_of in modules.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, put)
+let env.s0.mem.(bytes, get, put, size)
 
 let library_place := (
   | other_path
@@ -237,3 +237,52 @@ let digits_alone :=
     | _ when i = end -> true
     | _ when source_byte b i - 48 < 10 -> digits_alone b (i + 1) end
     | _                                -> false
+
+// The number that a module of env.core has in the table of imports, past those of the
+// closed modules and of the library, or zero for any other path.
+let core_module :=
+  | (b : bytes) (path : u32) : u32 -> match node_kind b path = tree_select with
+    | false -> 0
+    | true  -> match leads_to_core b (first_child b path) with
+      | true  -> find_core b (next_sibling b (first_child b path)) 0
+      | false -> 0
+
+let core_base := 512
+
+// Whether a path is env.core.
+let leads_to_core :=
+  | (b : bytes) (path : u32) : bool -> first_part b path 4 (packed 99 111 114 101)
+
+let find_core :=
+  | (b : bytes) (name module : u32) : u32 -> (
+    let row := core_row module;
+    match size row with
+      | 0 -> 0
+      | _ when spells_part b name row 0 -> core_base + module
+      | _                               -> find_core b name (module + 1)
+  )
+
+// A name as the word of the prelude that a module of env.core declares, or zero.
+let core_word :=
+  | (b : bytes) (name number : u32) : u32 ->
+    word_of_row b name (core_row (number - core_base)) 0
+
+let word_of_row :=
+  | (b : bytes) (name : u32) (row : bytes) (at : u32) : u32 ->
+    match get (row, at) with
+      | 32 -> match at + 1 < size row with
+        | false -> 0
+        | true  -> match spells_part b name row (at + 1) with
+          | true  -> prelude_word b name
+          | false -> word_of_row b name row (at + 1)
+      | _  -> word_of_row b name row (at + 1)
+
+// Whether an import leads to a module that no file can give: one of env.s0, whose words S0
+// alone has, or one that env.core does not have.
+let leads_astray :=
+  | (b : bytes) (path : u32) : bool -> match true with
+    | _ when opposite (node_kind b path = tree_select) -> false
+    | _ when 0 < core_module b path -> false
+    | _ when first_part b path 2 (packed 115 48 0 0) -> true
+    | _ when leads_to_core b path -> true
+    | _                           -> leads_astray b (first_child b path)

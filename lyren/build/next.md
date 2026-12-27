@@ -99,6 +99,8 @@ nothing to the unit and takes no time. A module that `env.core` does not have is
 is one of `env.s0`, whose words exist
 [in S0 alone](../.x/spec/s0/modules.md#the-words-of-the-language).
 
+`lyr fix` [writes such imports](#missing-imports) for the words that a file uses.
+
 An import that leads to no file is N31, and so is one whose file is in S0, since the two
 dialects make no unit yet. A file may say its module in a header at its end, such as
 `let env.module := env.std.text.ascii`. If that is another one than the import, the file
@@ -148,6 +150,56 @@ a text among others, so N23 can come from it as well.
 The files of a unit may have 600,000 bytes together, with their comments, and 300 of them
 may be modules that an import leads to. Past that `lyr` ends with status 1 and a message
 without a place.
+
+### Missing imports
+
+A file says where each word comes from, so it imports `u32` and `some` as well. `lyr fix`
+finds the words that a file uses and does not import, and writes the lines:
+
+```text
+$ cat described.lyr
+// Halves of even numbers.
+//
+// A blank line ends the comment of a file, and the imports come right behind it.
+
+// The half of an even number.
+let half : u32 -> option u32 :=
+  | n when mod n 2 = 0 -> some (div n 2)
+  | _                  -> none
+
+let main :=
+  | () -> half 8
+$ lyr fix described.lyr
+// Halves of even numbers.
+//
+// A blank line ends the comment of a file, and the imports come right behind it.
+let env.core.arith.(div, mod)
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+
+// The half of an even number.
+let half : u32 -> option u32 :=
+  | n when mod n 2 = 0 -> some (div n 2)
+  | _                  -> none
+
+let main :=
+  | () -> half 8
+```
+
+- Without an option it prints one file as it would be. `--write` changes files in place
+  and `--check` ends with status 1 if one would change. Both name such a file.
+- A new line goes among the imports, in the order of their paths. Without any, it goes
+  behind the comment that heads the file. That is one with a blank line behind it. Any
+  other comment belongs to the declaration below it, and the imports go above both.
+- If the file has an import of that module already, the words join it. An import with a
+  scope such as `{pub}` stays as it is, since what joins it would be public too.
+- A name that a declaration or a local has is no word there, so nothing is imported for it.
+- A file with an error of its syntax stays as it is, and `lyr check` says what is wrong.
+
+A word without an import is still accepted. That will be an error once all files have
+their imports. [tests/next/repairs](../../tests/next/repairs/transcript.txt) shows each
+rule. The group filter [finds the words](../elaborate/modules.md#declared-words), and
+[cli/import_lines.lyr](../cli/import_lines.lyr) has the places.
 
 ### Targets
 

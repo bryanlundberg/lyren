@@ -1,0 +1,339 @@
+// Where a source imports the words that it lacks, for lyr fix. A row says which, as
+// env.core.num.(u8, u16) does.
+//
+// If the source imports words of that module already, those of the row join them.
+// Otherwise the row becomes a line of its own among the imports, in the order of their
+// paths. A source without imports gets the line behind the comment that heads it, or
+// above everything if that comment belongs to the first declaration.
+//
+// The driver frees nothing, so the loops compare numbers, see links.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// The bytes from the first place to the second one change into the text, which has so many
+// bytes.
+let import_edit := new (u32, u32, bytes, u32)
+
+// A row in its text: where it begins, where its path ends and where it ends.
+let import_row := new (bytes, u32, u32, u32)
+
+// The source of a module goes from begin to end, and its imports come first.
+let edit_import :=
+  | (b : bytes) (begin end : u32) (row : import_row) : import_edit -> (
+    let start := past_comments b begin end;
+    let list  := list_of b start end row;
+    match list with
+      | _ when names_path b start -> edit_import b (past_import b start end) end row
+      | 0 -> own_line b begin start end row
+      | _ -> longer_list b list row
+  )
+
+// Whether a header stands here. One for env.module ends the module in front of it, and one
+// for env.package comes before every import.
+let names_path :=
+  | (b : bytes) (i : u32) : bool -> match names_env b i with
+    | false -> false
+    | true  -> (
+      let last := path_letters b (i + 4);
+      match last + 8 < size b with
+        | false -> false
+        | true  -> equal_chunk b last " := env." 0 8
+    )
+
+// Behind blanks, line feeds and comments.
+let past_comments :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> i
+    | true  -> match get (b, i) with
+      | 32 -> past_comments b (i + 1) end
+      | 10 -> past_comments b (i + 1) end
+      | 47 -> past_comments b (feed_from b i end) end
+      | _  -> i
+
+// Where the import or the header at i ends, or zero if none is there.
+let past_import :=
+  | (b : bytes) (i end : u32) : u32 -> (
+    let path := after_env b i end;
+    match path with
+      | 0 -> 0
+      | _ -> (
+        let last := past_path b path end;
+        match get (b, last) with
+          | 40 when get (b, last - 1) = 46 -> past_list b last end + 1
+          | 32 when names_path b i         -> past_path b (last + 4) end
+          | _                              -> last
+      )
+  )
+
+// A path may have blanks and comments around its dots, and any letter in its names.
+let past_path :=
+  | (b : bytes) (i end : u32) : u32 -> (
+    let last := name_letters b i;
+    let next := past_comments b last end;
+    match name_letters b next - next with
+      | 0 -> last
+      | _ -> match get (b, last - 1) with
+        | 46 -> past_path b next end
+        | _  -> match get (b, next) with
+          | 46 -> past_path b next end
+          | _  -> last
+  )
+
+// The bytes of a letter outside of ASCII are 128 or more.
+let name_letters :=
+  | (b : bytes) (i : u32) : u32 -> (
+    let last := path_letters b i;
+    match get (b, last) < 128 with
+      | true  -> last
+      | false -> name_letters b (last + 1)
+  )
+
+// The place of the parenthesis that closes a list, or the end. No name has one.
+let past_list :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> i
+    | true  -> match get (b, i) with
+      | 41 -> i
+      | 47 -> past_list b (feed_from b i end) end
+      | _  -> past_list b (i + 1) end
+
+// Where the names begin that an import without a scope takes from the module of the row,
+// or zero if there is none.
+let list_of :=
+  | (b : bytes) (i end : u32) (row : import_row) : u32 -> (
+    let next := past_import b i end;
+    match next with
+      | 0 -> 0
+      | _ -> match gives_row b i row with
+        | 0 -> list_of b (past_comments b next end) end row
+        | _ -> gives_row b i row
+  )
+
+// Where the names of an import begin that has the path of the row and a list, or zero.
+let gives_row :=
+  | (b : bytes) (i : u32) (row : import_row) : u32 -> match names_env b i with
+    | false -> 0
+    | true  -> (
+      let last := path_letters b (i + 4);
+      match get (b, last) with
+        | 40 when has_path b (i + 4) (last - i - 4) row -> last + 1
+        | _                                             -> 0
+    )
+
+// Whether the n bytes from i on are the path of the row and the dot behind it.
+let has_path :=
+  | (b : bytes) (i n : u32) (row : import_row) : bool -> (
+    let import_row (text, from, path, _) := row;
+    match path - from + 1 - n with
+      | 0 -> equal_chunk b i text from n
+      | _ -> false
+  )
+
+let own_line :=
+  | (b : bytes) (begin start end : u32) (row : import_row) : import_edit ->
+    match past_import b start end with
+      | 0 -> match heading_end b begin end with
+        | 0 -> row_line row (past_feeds  b begin end) 0 2
+        | _ -> row_line row (heading_end b begin end) 1 0
+      | _ -> line_among b start 0 end row
+
+// In front of the first import with a later path, or behind the last one. Only the first
+// import has the comment of the file above it, and any other has its own there.
+let line_among :=
+  | (b : bytes) (i before end : u32) (row : import_row) : import_edit -> (
+    let next := past_import b i end;
+    let late := match next with
+      | 0 -> true
+      | _ -> comes_later b i row;
+    match late with
+      | false -> line_among b (past_comments b next end) next end row
+      | true  -> match before with
+        | 0 -> row_line row i 0 1
+        | _ -> row_line row (feed_from b before end) 1 0
+  )
+
+let comes_later :=
+  | (b : bytes) (i : u32) (row : import_row) : bool -> match names_env b i with
+    | false -> false
+    | true  -> (
+      let import_row (text, from, path, _) := row;
+      sorts_behind b (i + 4) (path_letters b (i + 4)) text from path
+    )
+
+// Whether the first word comes behind the second one. Of two that differ in a digit the
+// shorter one is first, so u16 comes behind u8.
+let sorts_behind :=
+  | (a : bytes) (i m : u32) (b : bytes) (j n : u32) : bool -> match i < m with
+    | false -> false
+    | true  -> match j < n with
+      | false -> true
+      | true  -> (
+        let x := get (a, i);
+        let y := get (b, j);
+        match true with
+          | _ when x = y         -> sorts_behind a (i + 1) m b (j + 1) n
+          | _ when 9 < x - 48    -> y < x
+          | _ when 9 < y - 48    -> y < x
+          | _ when m - i = n - j -> y < x
+          | _                    -> n - j < m - i
+      )
+
+// Where the comment ends that heads a source, or zero. A blank line comes behind it.
+let heading_end :=
+  | (b : bytes) (i end : u32) : u32 -> match get (b, i) with
+    | 10 -> heading_end b (i + 1) end
+    | 47 -> (
+      let feed := feed_from b i end;
+      match feed + 1 < end with
+        | false -> 0
+        | true  -> match get (b, feed + 1) with
+          | 47 -> heading_end b (feed + 1) end
+          | 10 -> feed
+          | _  -> 0
+    )
+    | _  -> 0
+
+let past_feeds :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> i
+    | true  -> match get (b, i) with
+      | 10 -> past_feeds b (i + 1) end
+      | _  -> i
+
+// An edit that puts the import of the row at a place, with so many line feeds in front
+// of it and behind it.
+let row_line :=
+  | (row : import_row) (at front back : u32) : import_edit -> (
+    let import_row (text, from, _, to) := row;
+    let line := alloc (to - from + 8);
+    let _    := put (line, 0, 10);
+    let _    := store_word line front let_letters;
+    let end  := write_part text line from to (front + 4);
+    let _    := match back with
+      | 0 -> 0
+      | _ -> (
+        let _ := put (line, end, 10);
+        put (line, end + back - 1, 10)
+      );
+    import_edit (at, at, line, end + back)
+  )
+
+// The names of a list from at to end with those of a row, which go from one place to another.
+let name_lists := new (bytes, u32, u32, bytes, u32)
+
+// They stand in one order as far as the list has one. A list with a comment keeps its
+// lines, and the new names come first.
+let longer_list :=
+  | (b : bytes) (at : u32) (row : import_row) : import_edit -> (
+    let import_row (text, _, path, to) := row;
+    let end   := past_list b at (size b);
+    let room  := alloc (end - at + 2 * (to - path) + 2);
+    let lists := name_lists (b, at, end, text, to - 1);
+    let n     := match find_byte b at end 47 < end with
+      | false -> merge_names lists at (path + 2) room 0
+      | true  -> (
+        let front := merge_names lists end (path + 2) room 0;
+        let gap   := match get (b, at) with
+          | 10 -> 1
+          | _  -> 2;
+        let from := match front with
+          | 0 -> 0
+          | _ -> write_part ", " room 0 gap front;
+        write_part b room at end from
+      );
+    import_edit (at, end, room, n)
+  )
+
+// Write the names of the list from i on and those of the row from j on that the list does
+// not have. Write a comma in front of each but the first one.
+let merge_names :=
+  | (lists : name_lists) (i j : u32) (room : bytes) (n : u32) : u32 -> (
+    let name_lists (b, at, end, text, until) := lists;
+    let first := past_commas b i end;
+    let last  := element_stop b    first end;
+    let word  := element_stop text j     until;
+    let given := last_name b first last;
+    match true with
+      | _ when lists_name b at end text j word -> merge_names lists i (word + 2) room n
+      | _ when first = end   -> match j < until with
+        | false -> n
+        | true  -> (
+          let more := write_name_in room n text j word;
+          merge_names lists i (word + 2) room more
+        )
+      | _ when until < j + 1 -> (
+        let more := write_name_in room n b first last;
+        merge_names lists last j room more
+      )
+      | _ when sorts_behind b given last text j word -> (
+        let more := write_name_in room n text j word;
+        merge_names lists i (word + 2) room more
+      )
+      | _ -> (
+        let more := write_name_in room n b first last;
+        merge_names lists last j room more
+      )
+  )
+
+let write_name_in :=
+  | (room : bytes) (n : u32) (b : bytes) (i end : u32) : u32 -> match n with
+    | 0 -> write_part b room i end 0
+    | _ -> (
+      let _ := put (room, n, 44);
+      let _ := put (room, n + 1, 32);
+      write_part b room i end (n + 2)
+    )
+
+// Whether a list has a name as it is, and not renamed.
+let lists_name :=
+  | (b : bytes) (i end : u32) (text : bytes) (j until : u32) : bool -> (
+    let first := past_commas b i end;
+    let last  := element_stop b first end;
+    match first < end with
+      | false -> false
+      | true  -> match last - first = until - j with
+        | false -> lists_name b last end text j until
+        | true  -> match equal_chunk b first text j (until - j) with
+          | true  -> true
+          | false -> lists_name b last end text j until
+      )
+
+let past_commas :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> end
+    | true  -> match get (b, i) with
+      | 10 -> past_commas b (i + 1) end
+      | 32 -> past_commas b (i + 1) end
+      | 44 -> past_commas b (i + 1) end
+      | _  -> i
+
+// Where an element of a list ends, without the blanks behind it.
+let element_stop :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> end
+    | true  -> solid_until b i (find_byte b i end 44)
+
+let solid_until :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> end
+    | true  -> match get (b, end - 1) with
+      | 10 -> solid_until b i (end - 1)
+      | 32 -> solid_until b i (end - 1)
+      | _  -> end
+
+let find_byte :=
+  | (b : bytes) (i end x : u32) : u32 -> match i < end with
+    | false -> end
+    | true  -> match get (b, i) = x with
+      | true  -> i
+      | false -> find_byte b (i + 1) end x
+
+// The name that a module gives, which stands last in local := name.
+let last_name :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> i
+    | true  -> match get (b, end - 1) with
+      | 32 -> end
+      | 10 -> end
+      | _  -> last_name b i (end - 1)

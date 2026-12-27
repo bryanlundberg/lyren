@@ -1,0 +1,319 @@
+// The words of the prelude that a module uses and does not import. The walk of
+// references.lyr tells what each name stands for, and a name that spells a word stands for
+// it where no local and no declaration takes its place.
+//
+// Behind the tables of the group filter stands where the table of core_words.lyr has the
+// word with each code: its row plus one and its place there. Then come a byte for each
+// word of each row, whether the module being read lacks it, and for each row the first use
+// of such a word plus one. Last come the rows themselves, each with a zero at its end,
+// since every call of core_row takes memory.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get, put, size)
+
+let needed_codes := group_arena_size
+
+let needed_words := group_arena_size + 256
+
+let needed_first := needed_words + 17 * 32
+
+let needed_rows  := needed_first + 17 * 4
+
+let needed_size  := 256 + 17 * 132
+
+let row_place :=
+  | (row : u32) : u32 -> needed_rows + row * 96
+
+let load_rows :=
+  | (g : bytes) (row : u32) : u32 -> match row with
+    | 17 -> 0
+    | _  -> (
+      let _ := copy_row g (row_place row) (core_row row) 0;
+      load_rows g (row + 1)
+    )
+
+let copy_row :=
+  | (g : bytes) (at : u32) (words : bytes) (i : u32) : u32 -> match i < size words with
+    | false -> 0
+    | true  -> (
+      let _ := put (g, at + i, get (words, i));
+      copy_row g at words (i + 1)
+    )
+
+// Words of two letters or more and the spaces between them stand three bytes apart.
+let needed_word :=
+  | (row at : u32) : u32 -> needed_words + row * 32 + at / 3
+
+let note_use :=
+  | (b e g : bytes) (name : u32) : u32 -> match find_local b e name with
+    | 0 -> match find_declaration b e name with
+      | 0 -> note_word b g name
+      | _ -> 0
+    | _ -> 0
+
+// An operation gives its name to an effect, as let state : () -> u32 / state does.
+let note_effect :=
+  | (b e g : bytes) (name : u32) : u32 -> note_use b e g name
+
+// The names in the type of a part of a pattern, as in ((x : u32), y).
+let note_type :=
+  | (b e g : bytes) (ty : u32) : u32 -> match load_word g 28 = pass_references with
+    | false -> 0
+    | true  -> note_below b e g ty
+
+let note_below :=
+  | (b e g : bytes) (node : u32) : u32 -> match node_kind b node with
+    | 1  -> note_use b e g node
+    | 26 -> note_below b e g (first_child b node)
+    | _  -> note_each_below b e g (first_child b node)
+
+let note_each_below :=
+  | (b e g : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := note_below b e g node;
+      note_each_below b e g (next_sibling b node)
+    )
+
+// Only request I loads the rows, so any other one marks nothing.
+let note_word :=
+  | (b g : bytes) (name : u32) : u32 -> match true with
+    | _ when get (g, needed_rows) = 0 -> 0
+    | _ when opposite (load_word g 28 = pass_references) -> 0
+    | _ when opposite (node_kind b name = tree_name)     -> 0
+    | _ when unresolved b name -> 0
+    | _ when name_module b name = module_builtin -> 0
+    | _                                          -> mark_word b g name
+
+// The parse filter makes names of its own over a piece of the source that spells
+// something else, so the spelling counts and not the code.
+let mark_word :=
+  | (b g : bytes) (name : u32) : u32 -> (
+    let code := node_fact b name;
+    let cell := needed_codes + code % 128 * 2;
+    let _    := match get (g, cell) with
+      | _ when 127 < code -> put (g, cell, 0)
+      | _ when code = 0   -> find_row b g name cell 0
+      | 0                 -> find_row b g name cell 0
+      | _                 -> 0;
+    let row := get (g, cell);
+    let at  := get (g, cell + 1);
+    match row with
+      | 0 -> 0
+      | _ -> match spells_part b name g (row_place (row - 1) + at) with
+        | false -> 0
+        | true  -> mark_missing g (row - 1) at (node_start b name)
+  )
+
+let mark_missing :=
+  | (g : bytes) (row at place : u32) : u32 -> (
+    let first := needed_first + row * 4;
+    let _     := match load_word g first - 1 < place with
+      | true  -> 0
+      | false -> store_word g first (place + 1);
+    put (g, needed_word row at, 1)
+  )
+
+// Leave the row and the place of a word in a cell, or zero for any other name.
+let find_row :=
+  | (b g : bytes) (name cell row : u32) : u32 -> match row with
+    | 17 -> put (g, cell, 0)
+    | _  -> (
+      let words := row_place row;
+      let at    := place_in_row b g name words;
+      match at with
+        | 0 -> find_row b g name cell (row + 1)
+        | _ -> (
+          let _ := put (g, cell, row + 1);
+          put (g, cell + 1, at - words)
+        )
+    )
+
+// Where a word begins that a name spells, or zero. The name of the module is none.
+let place_in_row :=
+  | (b g : bytes) (name at : u32) : u32 -> (
+    let next := part_end g at;
+    match get (g, next) with
+      | 0 -> 0
+      | _ when spells_part b name g next -> next
+      | _                                -> place_in_row b g name next
+  )
+
+let part_end :=
+  | (g : bytes) (at : u32) : u32 -> match get (g, at) with
+    | 32 -> at + 1
+    | _  -> part_end g (at + 1)
+
+// Request I writes a line for each module of env.core with words that a module of the unit
+// uses and does not import, as env.core.num.(i32, u32)@120@80. Behind them stand the first
+// use of one and where the last declaration in front of the module ends, behind which its
+// imports stand.
+let needed_lines :=
+  | (b e g : bytes) (root : u32) : u32 -> match root with
+    | 0 -> 0
+    | _ when opposite (syntax_complete b) -> 0
+    | _ when node_detail b root = 0       -> 0
+    | _ -> (
+      let _ := elaborate_reset e;
+      let _ := group_reset g;
+      let _ := load_rows g 0;
+      let _ := declare_each b e (first_child b root);
+      let _ := classify_declarations b e g;
+      let _ := store_word e verdict_kind 0;
+      note_words b e g root 0 0
+    )
+
+// The declarations of one module stand together, and the constructors behind all of them.
+// What the checks refuse ends one declaration, and the words of the others still count.
+let note_words :=
+  | (b e g : bytes) (root index first : u32) : u32 ->
+    match index < declaration_count e with
+    | false -> print_module b e g root first
+    | true  -> match form_of g index = form_constructor with
+      | true  -> print_module b e g root first
+      | false -> (
+        let own   := name_module b (declaration_name e index);
+        let begun := match own = name_module b (declaration_name e first) with
+          | true  -> first
+          | false -> (
+            let _ := print_module b e g root first;
+            index
+          );
+        let _ := read_references b e g index;
+        let _ := store_word e verdict_kind 0;
+        note_words b e g root (index + 1) begun
+      )
+
+let print_module :=
+  | (b e g : bytes) (root first : u32) : u32 -> match declaration_count e with
+    | 0 -> 0
+    | _ -> (
+      let start := node_start b (declaration_name e first);
+      print_needed g (end_before b (first_child b root) start 0) 0
+    )
+
+// Where the last declaration in front of a place ends, or zero.
+let end_before :=
+  | (b : bytes) (node at found : u32) : u32 -> match node with
+    | 0 -> found
+    | _ when at < node_end b node -> found
+    | _ -> end_before b (next_sibling b node) at (node_end b node)
+
+// A declaration that the checks refuse, as a second one of a name, ends no list here.
+let declare_each :=
+  | (b e : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> (
+      let next := next_sibling b node;
+      let _    := collect_one b e node;
+      let _    := store_word e verdict_kind 0;
+      declare_each b e next
+    )
+
+// Write the lines of the module whose words are marked, and forget them.
+let print_needed :=
+  | (g : bytes) (begin row : u32) : u32 -> match row with
+    | 17 -> 0
+    | _  -> (
+      let first := needed_first + row * 4;
+      let _     := match load_word g first with
+        | 0 -> 0
+        | _ -> print_row g row begin (load_word g first - 1);
+      let _ := store_word g first 0;
+      let _ := forget_words g (needed_words + row * 32) 0;
+      print_needed g begin (row + 1)
+    )
+
+let forget_words :=
+  | (g : bytes) (at i : u32) : u32 -> match i with
+    | 32 -> 0
+    | _  -> (
+      let _ := store_word g (at + i) 0;
+      forget_words g at (i + 4)
+    )
+
+let print_row :=
+  | (g : bytes) (row begin at : u32) : u32 -> (
+    let words := row_place row;
+    let _     := print_text "env.core." 0;
+    let _     := print_part g words;
+    let _     := print_text ".(" 0;
+    let _     := print_words g row 0;
+    let _     := print_text ")@" 0;
+    let _     := print_decimal at;
+    let _     := write 64;
+    let _     := print_decimal begin;
+    write 10
+  )
+
+let print_part :=
+  | (g : bytes) (at : u32) : u32 -> match get (g, at) with
+    | 32 -> 0
+    | _  -> (
+      let _ := write (get (g, at));
+      print_part g (at + 1)
+    )
+
+// The missing words of a row in the order of their names, from the first one behind last.
+let print_words :=
+  | (g : bytes) (row last : u32) : u32 -> (
+    let next := next_word g row last (part_end g (row_place row)) 0;
+    match next with
+      | 0 -> 0
+      | _ -> (
+        let _ := match last with
+          | 0 -> 0
+          | _ -> print_text ", " 0;
+        let _ := print_part g next;
+        print_words g row next
+      )
+  )
+
+// The least missing word that comes behind last, which is zero at first, or zero.
+let next_word :=
+  | (g : bytes) (row last at best : u32) : u32 -> match get (g, at) with
+    | 0 -> best
+    | _ -> (
+      let fits := match true with
+        | _ when get (g, needed_word row (at - row_place row)) = 0 -> false
+        | _ when opposite (comes_behind g at last)                 -> false
+        | _ when best = 0 -> true
+        | _               -> comes_behind g best at;
+      let found := match fits with
+        | true  -> at
+        | false -> best;
+      next_word g row last (part_end g at) found
+    )
+
+// Whether the word at x comes behind the one at y. The name u16 comes behind u8, so of
+// two that differ in a digit the shorter one is first.
+let comes_behind :=
+  | (g : bytes) (x y : u32) : bool -> match y with
+    | 0 -> true
+    | _ -> differs_behind g x y 0
+
+let differs_behind :=
+  | (g : bytes) (x y i : u32) : bool -> (
+    let c := get (g, x + i);
+    let d := get (g, y + i);
+    match true with
+      | _ when c = 32          -> false
+      | _ when c = d           -> differs_behind g x y (i + 1)
+      | _ when both_digits c d -> behind_digits g x y c d
+      | _                      -> d < c
+  )
+
+let both_digits :=
+  | (c d : u32) : bool -> match c - 48 < 10 with
+    | false -> false
+    | true  -> d - 48 < 10
+
+let behind_digits :=
+  | (g : bytes) (x y c d : u32) : bool -> (
+    let long  := part_end g x - x;
+    let short := part_end g y - y;
+    match long = short with
+      | true  -> d < c
+      | false -> short < long
+  )
