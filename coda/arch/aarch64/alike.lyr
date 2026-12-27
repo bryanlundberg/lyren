@@ -1,0 +1,134 @@
+// Make a large literal once for several uses.
+//
+// A module has a literal of its own for each use, and one above 65535 often takes two
+// instructions or more. A lifted program compares each address with the same large
+// number. So an operand takes an equal literal from before it, if the block of that one
+// dominates this one. Then nobody reads its own, which gets no code.
+//
+// The other literal lives longer for that. Values over a call would need the registers that
+// a function has to save, so a function that calls or uses a stream stays as it is, and only so
+// many literals are shared in one function.
+//
+// The notes stand where only x86-64 has something else, see tables.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.constants
+
+let env.package.machine.tables
+
+let env.package.arch.forms
+
+let most_shared := 4
+
+// The value of each shared literal and its block, in two bytes each, and how many there are.
+let shared := tables.rooms
+
+let count  := shared + 4 * most_shared
+
+let {pub} function : bytes -> u32 -> u32 :=
+  | b reached -> match has_call b reached 0 with
+    | 0 -> (
+      let _ := cells.store b count 0;
+      let _ := cells.load b places.value_count |> constants.forget b;
+      blocks b reached 0
+    )
+    | _ -> 0
+
+let has_call : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      match calls_in b (flow.start b n |> code.after_list b) (flow.ending b n) with
+        | 0 -> has_call b reached (k + 1)
+        | _ -> 1
+    )
+
+let calls_in : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> match code.operation b at with
+      | 21 -> 1
+      | 29 -> 1
+      | 32 -> 1
+      | 38 -> 1
+      | 63 -> 1
+      | 70 -> 1
+      | _  -> calls_in b (code.after b at) stop
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let _    := body b n (code.after_list b list) (flow.ending b n) v;
+      blocks b reached (k + 1)
+    )
+
+// A block comes behind those that dominate it, so each literal is known before its uses.
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at stop v -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let op := code.operation b at;
+      let _  := match op with
+        | 0              -> constants.define b v at
+        | _ when 17 < op -> 0
+        | _ -> match forms.held b at with
+          | forms.first   -> 0
+          | forms.second  -> 0
+          | forms.neither -> (
+            let _ := operand b n (at + 2);
+            operand b n (at + 4)
+          );
+      body b n (code.after b at) stop (v + code.defined b at)
+    )
+
+let operand : bytes -> u32 -> u32 -> u32 :=
+  | b n place -> (
+    let v := cells.load b place;
+    match constants.is_known b v with
+      | false -> 0
+      | true  -> match is_large (constants.low b v) (constants.high b v) with
+        | false -> 0
+        | true  -> find b n place v 0
+    )
+
+// Whether a literal takes two instructions. Its upper half is 0 then, so the register has
+// the same for an i32 and an i64.
+let is_large : u32 -> u32 -> bool :=
+  | low high -> match high with
+    | 0 -> match low / 65536 * (low % 65536) with
+      | 0 -> false
+      | _ -> low < 4294901760
+    | _ -> false
+
+let find : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n place v k -> match k with
+    | _ when k = cells.load b count -> match k with
+      | _ when k = most_shared -> 0
+      | _ -> (
+        let _ := cells.store b (shared + 4 * k) v;
+        let _ := cells.store b (shared + 4 * k + 2) n;
+        cells.store b count (k + 1)
+      )
+    | _ -> (
+      let w    := cells.load b (shared + 4 * k);
+      let from := cells.load b (shared + 4 * k + 2);
+      match constants.low b w = constants.low b v with
+        | false -> find b n place v (k + 1)
+        | true  -> match flow.dominates b from n with
+          | false -> find b n place v (k + 1)
+          | true  -> cells.store b place w
+    )

@@ -36,6 +36,11 @@ zero is a trap in Coda and zero on this processor, so there is a test in front o
 It is left out only for a literal other than zero. An operation without a use
 has no code, except for the test of a division.
 
+A module has a literal of its own for each use. Where no instruction holds it and it takes
+two to make, [alike.lyr](alike.lyr) lets a later use in the same or a dominated block read the
+register of the first one. A function with a call keeps them apart, since the value would
+need a register that the function has to save. At most four literals of a function are shared.
+
 A power of two as the divisor of an unsigned division turns into a shift or a mask.
 For a word and any other literal above 2, [the quotient](quotients.lyr) comes from
 the upper half of a 64-bit product by shifting (and adding the dividend when needed),
@@ -515,6 +520,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [access.lyr](access.lyr) | Loads and stores, and the test of an address |
 | [charges.lyr](charges.lyr) | Units and room |
 | [debts.lyr](debts.lyr) | Deferred payments and the trap exit |
+| [alike.lyr](alike.lyr) | Literals that are made once for several uses |
 | [lower.lyr](lower.lyr) | The names of the [shared lowerer](../../machine/README.md#registers-only) |
 | [streams.lyr](streams.lyr) | The buffers for input and output |
 | [ranges.lyr](ranges.lyr) | The routines that copy and fill a range of the memory |
