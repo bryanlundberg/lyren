@@ -146,7 +146,7 @@ lower() { "$tools/darwin_arm64"; }
 d=lyren/compiler/dependent
 t=tests/dependent/specialize
 core=("$d"/{arena,syntax,terms,faces,substitution,arithmetic}.lyr
-  "$d"/{composition,transport,glue,kernel,kernel_paths,kernel_sums,higher}.lyr
+  "$d"/{monomials,composition,transport,glue,kernel,kernel_paths,kernel_sums,higher}.lyr
   "$d"/{kernel_glue,uses,numbers,paths,univalence,modules,pairs,sums,groups}.lyr
   "$d"/{check,declarations,facts,specialize}.lyr)
 bash .x/join.sh "${core[@]}" "$d/specialize_main.lyr" > "$work/stage.lyr"

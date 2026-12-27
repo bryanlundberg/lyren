@@ -15,6 +15,7 @@ let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, shared, tag_of, third)
 let env.package.dependent.kernel
 let env.package.dependent.kernel.(invalid_evidence, verify_number, verify_value)
+let env.package.dependent.monomials
 let env.package.dependent.substitution.(apply, convertible)
 let env.package.dependent.syntax.(add_nat, compare_nat, limb, one_less, split_nat)
 let env.package.dependent.syntax.(finish_nat, pending_limb)
@@ -137,83 +138,21 @@ let verify_motive :=
 let {super} at_most :=
   | (b : bytes) (x y : u32) : bool -> match tag_of b x with
     | _ when arena.failed b   -> false
-    | 68 when tag_of b y = 68 -> match first b x = first b y with
-      | true  -> by_search b x y
-      | false -> by_index b x y (simple_length b y 0)
+    | 68 when tag_of b y = 68 -> match head_fits b x y with
+      | true  -> at_most b (third b x) (third b y)
+      | false -> monomials.by_index b x y
     | _                       -> by_search b x y
 
-// Once the orders differ, give each right-hand term its own slot.
-// Linear probing in source order preserves the first sufficient match
-// even if a damaged sum lists a product twice.
-let by_index :=
-  | (b : bytes) (x y n : u32) : bool -> match n with
-    | 0 -> by_search b x y
-    | _ when simple_length b x 0 = 0 -> by_search b x y
-    | _ -> (
-      let width := 2 * n + 1;
-      let table := arena.scratch_words b width;
-      match table with
-        | 0 -> by_search b x y
-        | _ when compare_nat b (constant b x) (constant b y) 0 = 2 -> false
-        | _ when visit b table width y true -> visit b table width x false
-        | _                                 -> false
-    )
+// Consume only a sufficient match. If its count falls short a later
+// occurrence can still match, even in a damaged sum with duplicates.
+let head_fits :=
+  | (b : bytes) (x y : u32) : bool -> match first b x with
+    | 0 -> false
+    | _ when first b x = first b y ->
+      compare_nat b (first b (second b x)) (first b (second b y)) 0 < 2
+    | _                            -> false
 
-// Follow only older links to fresh variables or pairs of them. For
-// these, same_product compares identities without allocating.
-let simple_length :=
-  | (b : bytes) (x n : u32) : u32 -> (
-    let (p, _, rest) := parts b x;
-    match tag_of b p with
-      | 0 when x = 0          -> n
-      | 0 when tag_of b x = 2 -> n
-      | _ when x < rest + 1   -> 0
-      | 1 -> simple_length b rest (n + 1)
-      | 69 when tag_of b (first b p) = 1 -> match tag_of b (second b p) with
-        | 1 -> simple_length b rest (n + 1)
-        | _ -> 0
-      | _                                -> 0
-  )
-
-let visit :=
-  | (b : bytes) (table width x : u32) (adding : bool) : bool -> (
-    let (p, _, rest) := parts b x;
-    match p with
-      | _ when arena.failed b -> false
-      | 0 -> true
-      | _ -> (
-        // Multiplication makes the key independent of factor order.
-        let key := match tag_of b p with
-          | 1 -> p * 2654435761
-          | _ -> (first b p * 2654435761 + 1) * (second b p * 2654435761 + 1);
-        match probe b table width (key % width) x adding with
-          | true  -> visit b table width rest adding
-          | false -> false
-      )
-  )
-
-// Zero ends a probe. A consumed slot (1) must keep the chain intact.
-let probe :=
-  | (b : bytes) (table width i x : u32) (adding : bool) : bool -> (
-    let slot := table + 4 * i;
-    let y    := arena.load32 b slot;
-    let next := (i + 1) % width;
-    match y with
-      | 0 when adding -> arena.store32 b slot x = x
-      | 0             -> false
-      | 1             -> probe b table width next x adding
-      | _ when adding -> probe b table width next x adding
-      | _ -> (
-        let (p, a, _) := parts b x;
-        let (q, c, _) := parts b y;
-        match true with
-          | _ when compare_nat b a c 0 = 2 -> probe b table width next x adding
-          | _ when same_product b p q      -> arena.store32 b slot 1 = 1
-          | _                              -> probe b table width next x adding
-      )
-  )
-
-let by_search :=
+let {super} by_search :=
   | (b : bytes) (x y : u32) : bool -> match tag_of b x with
     | _ when arena.failed b -> false
     | 0 -> true
@@ -227,7 +166,7 @@ let by_search :=
     )
 
 // The numeral at the end of a sum.
-let constant :=
+let {super} constant :=
   | (b : bytes) (x : u32) : u32 -> match tag_of b x with
     | 2  -> first b x
     | 68 -> constant b (third b x)
@@ -236,7 +175,7 @@ let constant :=
 // The first product of a number, how often it counts and the rest. The numeral at
 // the end counts the empty product (0). Nothing is left (0) after it, nor after a
 // product that stands alone.
-let parts :=
+let {super} parts :=
   | (b : bytes) (x : u32) : (u32, u32, u32) -> match tag_of b x with
     | 0  -> (0, 0, 0)
     | 2  -> (0, first b x, 0)
@@ -360,9 +299,51 @@ let {super} plus :=
     | 68 when tag_of b x = 1  -> insert b x 1 y 0 y
     | 68 when tag_of b x = 69 -> insert b x 1 y 0 y
     | _ when x = y            -> times b (numeral b 2) x
+    | 68 when tag_of b x = 68 -> add_sums b x y
     | _ -> (
       let (product, count, rest) := parts b y;
       plus b (joined b product count x) rest
+    )
+
+// Try the index once. Other factors and small sums use insertion.
+let add_sums :=
+  | (b : bytes) (x y : u32) : u32 -> (
+    let links := monomials.matched_terms b x y;
+    match links with
+      | _ when arena.failed b -> 0
+      | 0 -> by_terms b x y
+      | _ -> (
+        let n := add_nat b (constant b x) (constant b y) 0 0;
+        collect b links (numeral b n)
+      )
+  )
+
+let by_terms :=
+  | (b : bytes) (x y : u32) : u32 -> match tag_of b y with
+    | _ when arena.failed b -> 0
+    | 68 -> (
+      let (p, n, rest) := parts b y;
+      by_terms b (joined b p n x) rest
+    )
+    | _  -> plus b x y
+
+// A matched pair keeps the left product at its first occurrence.
+// Unmatched terms keep their coefficients and their relative order.
+let collect :=
+  | (b : bytes) (links sum : u32) : u32 -> match links with
+    | _ when arena.failed b -> 0
+    | 0 -> sum
+    | _ when first b links = 0 -> collect b (third b links) sum
+    | _ -> (
+      let (p, n, _) := parts b (first b links);
+      let other := second b links;
+      let count := match other with
+        | 0 -> n
+        | _ -> (
+          let (_, m, _) := parts b other;
+          add_nat b n m 0 0
+        );
+      collect b (third b links) (counted b p count sum)
     )
 
 // The first reversed link holds the old constant, if positive. Add it

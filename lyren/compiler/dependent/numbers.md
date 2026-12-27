@@ -81,23 +81,47 @@ Adding a term on the right keeps a matching product in place. Short walks
 use the call stack. When the free space drops below twice the
 [arena](arena.lyr) reserve of 40 calls, save the remaining steps as links.
 This leaves space for conversion and avoids allocating a link for every
-step of every insertion. Adding two different sums can still take
-quadratic time.
+step of every insertion.
 
 The kernel checks every product and coefficient of a sum. It can check
 the next sum in a tail call when the link goes to an older record. The
 offset then strictly decreases. Other links keep the usual depth check.
 
-When two sums start with different product records, `at_most` can index
-the right side if every product on both sides is a variable or a pair
-of variables. For n such terms it borrows `2*n+1` words from the unused
+### Indexing products
+
+[monomials.lyr](monomials.lyr) indexes sums of variables and products of
+two variables. It checks both inputs for that shape and follows only
+strictly older links. For n terms on the right it borrows `2*n+1` words from the unused
 [arena](arena.lyr) without moving the allocation cursor. The symmetric
-hash selects a starting slot. Each match still checks the factors and
-the full coefficient. A consumed slot stays marked so the next search
-can reach other terms with the same hash. This preserves first-match
-order even for a damaged sum with duplicate terms. No record can be
-allocated during this walk. Other factors, nondecreasing links and
-insufficient room use the original search by conversion.
+hash selects a starting slot. Each match still checks the factors.
+A consumed slot stays marked so the next search can reach other terms
+with the same hash. No record can be allocated during this walk.
+
+For comparison, `at_most` consumes equal product records in order as
+long as each right coefficient is sufficient. At the first mismatch
+it indexes the remaining right terms in source order. A later occurrence
+can still match if a damaged sum lists a product twice.
+
+For addition with at least four terms on the right, first make one
+private link per nonconstant term in both sums. Index the right links,
+then pair each left link with at most one right link. Move the right
+term to the second field of its match and clear its own link. The
+original sums stay intact. Once the table is no longer needed, add
+the constants and prepend the terms from the reversed links, adding
+paired coefficients exactly once. This preserves the first occurrence
+of each product. For m and n terms the work takes m+n table operations
+plus the probes for collisions and the arithmetic on coefficients.
+
+Before allocating links, budget four records per term and four for
+the constant. A link, a sum cell, its numeral and the type of the
+numeral fit even without sharing. The table borrows the output space.
+Extra limbs of large coefficients still count against the arena limit.
+
+Other factors, nondecreasing links and insufficient room use the original
+search by conversion. That path and a long run of collisions can still
+take quadratic time.
+
+### Numerals
 
 A numeral uses base B = 10^9. To multiply by a numeral, take its limbs
 from the low end. Each row adds the other number times one limb to what

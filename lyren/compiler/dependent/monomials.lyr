@@ -1,0 +1,170 @@
+// Index terms of natural sums for comparison and addition. The table
+// lives beyond the arena cursor. Check both inputs before probing and
+// never allocate a record while the table is in use.
+let env.package.dependent.arena
+let env.package.dependent.arena.(first, node, second, tag_of, third)
+let env.package.dependent.arithmetic.(by_search, constant, parts, same_product)
+let env.package.dependent.syntax.(compare_nat)
+
+// Once the orders differ, give each right-hand term its own slot.
+// Linear probing in source order preserves the first sufficient match
+// even if a damaged sum lists a product twice.
+let {super} by_index :=
+  | (b : bytes) (x y : u32) : bool -> compare_sums b x y (simple_length b y 0)
+
+let compare_sums :=
+  | (b : bytes) (x y n : u32) : bool -> match n with
+    | 0 -> by_search b x y
+    | _ when simple_length b x 0 = 0 -> by_search b x y
+    | _ -> (
+      let width := 2 * n + 1;
+      let table := arena.scratch_words b width;
+      match table with
+        | 0 -> by_search b x y
+        | _ when compare_nat b (constant b x) (constant b y) 0 = 2 -> false
+        | _ when visit b table width y true -> visit b table width x false
+        | _                                 -> false
+    )
+
+// Follow only older links to fresh variables or pairs of them. For
+// these, same_product compares identities without allocating.
+let simple_length :=
+  | (b : bytes) (x n : u32) : u32 -> (
+    let (p, count, rest) := parts b x;
+    match tag_of b p with
+      | 0 when x = 0          -> n
+      | 0 when tag_of b x = 2 -> n
+      | _ when count = 0      -> 0
+      | _ when x < rest + 1   -> 0
+      | 1 -> simple_length b rest (n + 1)
+      | 69 when tag_of b (first b p) = 1 -> match tag_of b (second b p) with
+        | 1 -> simple_length b rest (n + 1)
+        | _ -> 0
+      | _                                -> 0
+  )
+
+let visit :=
+  | (b : bytes) (table width x : u32) (adding : bool) : bool -> (
+    let (p, n, rest) := parts b x;
+    match p with
+      | _ when arena.failed b -> false
+      | 0 -> true
+      | _ -> (
+        let i   := key b p % width;
+        let hit := match adding with
+          | true  -> save b table width i x
+          | false -> take b table width i p n;
+        match hit with
+          | 0 -> false
+          | _ -> visit b table width rest adding
+      )
+  )
+
+// Multiplication makes the key independent of factor order.
+let key :=
+  | (b : bytes) (p : u32) : u32 -> match tag_of b p with
+    | 1 -> p * 2654435761
+    | _ -> (first b p * 2654435761 + 1) * (second b p * 2654435761 + 1)
+
+// A table has more than two slots per entry, so every probe reaches zero.
+let save :=
+  | (b : bytes) (table width i entry : u32) : u32 -> (
+    let slot := table + 4 * i;
+    match arena.load32 b slot with
+      | 0 -> arena.store32 b slot entry
+      | _ -> save b table width ((i + 1) % width) entry
+  )
+
+// Comparison indexes the terms themselves. Addition indexes private
+// links (53) to them and asks for any coefficient. A consumed slot (1)
+// stays in the chain so later probes can still reach a collision.
+let take :=
+  | (b : bytes) (table width i p count : u32) : u32 -> (
+    let slot  := table + 4 * i;
+    let entry := arena.load32 b slot;
+    let next  := (i + 1) % width;
+    match entry with
+      | 0 -> 0
+      | 1 -> take b table width next p count
+      | _ -> (
+        let term := match tag_of b entry with
+          | 53 -> first b entry
+          | _  -> entry;
+        let (q, n, _) := parts b term;
+        match true with
+          | _ when compare_nat b count n 0 = 2 -> take b table width next p count
+          | _ when same_product b p q -> (
+            let _ := arena.store32 b slot 1;
+            entry
+          )
+          | _                         -> take b table width next p count
+      )
+  )
+
+// Build links in reverse order over the two sums. Each link (53) starts
+// with its term and an empty second field. Visit the right terms first to
+// index them. A match saves the right term on the left link and clears
+// the right link. Only these private links change, never the source sums.
+let {super} matched_terms :=
+  | (b : bytes) (x y : u32) : u32 -> (
+    let n := simple_length b y 0;
+    match true with
+      | _ when n < 4 -> 0
+      | _            -> prepare b x y (simple_length b x 0) n
+  )
+
+// Budget a link, a sum cell, a numeral and its type per term, plus
+// room for the constant. The table fits in the space for the output.
+// Additional limbs of large coefficients use the usual arena checks.
+let prepare :=
+  | (b : bytes) (x y m n : u32) : u32 -> (
+    let width := 2 * n + 1;
+    let end   := arena.load32 b 20 + (m + n + 1) * 4 * 20;
+    match m with
+      | 0 -> 0
+      | _ when arena.blocks b < end -> 0
+      | _ -> (
+        let left  := reversed b x 0;
+        let both  := reversed b y left;
+        let table := arena.scratch_words b width;
+        match table with
+          | 0 -> 0
+          | _ -> (
+            let _ := link_terms b table width both left true;
+            let _ := link_terms b table width left 0    false;
+            both
+          )
+      )
+  )
+
+let reversed :=
+  | (b : bytes) (x links : u32) : u32 -> (
+    let (p, _, rest) := parts b x;
+    match p with
+      | _ when arena.failed b -> 0
+      | 0 -> links
+      | _ -> reversed b rest (node b 53 0 x 0 links)
+  )
+
+let link_terms :=
+  | (b : bytes) (table width link stop : u32) (adding : bool) : u32 ->
+    match link with
+      | _ when arena.failed b -> 0
+      | _ when link = stop    -> 0
+      | _ -> (
+        let (p, _, _) := parts b (first b link);
+        let i := key b p % width;
+        let _ := match adding with
+          | true  -> save b table width i link
+          | false -> pair_link b link (take b table width i p 0);
+        link_terms b table width (third b link) stop adding
+      )
+
+// Even with duplicate terms each link contributes exactly once.
+let pair_link :=
+  | (b : bytes) (link other : u32) : u32 -> match other with
+    | 0 -> 0
+    | _ -> (
+      let _ := arena.store32 b (link + 12) (first b other);
+      arena.store32 b (other + 8) 0
+    )

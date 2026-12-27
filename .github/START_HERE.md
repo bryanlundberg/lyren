@@ -82,8 +82,11 @@ Adding a normalized sum to itself now takes the linear scalar path.
 Comparing the resulting shared normal form with itself is constant-time.
 Adding a numeral on either side walks the terms in linear time and
 handles the carry across a 784-term product. A variable or product on
-the left searches the sum once. Adding two distinct sums can still
-take quadratic time in `joined`.
+the left searches the sum once. The
+[product index](../lyren/compiler/dependent/monomials.lyr) also pairs
+like terms when adding two sums, including 288 matches in
+an expansion of 864 products. Products with three factors still need
+the general search by conversion.
 
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then

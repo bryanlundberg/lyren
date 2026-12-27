@@ -33,7 +33,7 @@ Each unit goes through [join.sh](../../../.x/join.sh), which closes every file a
 module, and then through the
 [wide compiler](../../../lyren/bootstrap/c0/core/README.md#units-with-more-tokens).
 Under `lyren/compiler/dependent/`, core consists of `arena.lyr`, `syntax.lyr`,
-`terms.lyr`, `faces.lyr`, `substitution.lyr`, `arithmetic.lyr`,
+`terms.lyr`, `faces.lyr`, `substitution.lyr`, `arithmetic.lyr`, `monomials.lyr`,
 `composition.lyr`, `transport.lyr`, `glue.lyr`, `kernel.lyr`, `kernel_paths.lyr`,
 `kernel_sums.lyr`, `higher.lyr`, `kernel_glue.lyr`, `uses.lyr`, `numbers.lyr`,
 `paths.lyr`, `univalence.lyr`, `modules.lyr`, `pairs.lyr`, `sums.lyr`, `groups.lyr`,
@@ -171,7 +171,14 @@ constant by one must give E38 at `refl`. All three checks used to reach E39.
 The same P checks adding a variable on either side and adding a second
 copy of the last product with its factors reversed. A different variable
 or factor must give E38. Adding x to `P + 3*x + 5` must give `P + 4*x + 5`,
-and keeping the coefficient at three must fail.
+and keeping the coefficient at three must fail. The same 784 terms
+must satisfy `P + 3*P = 4*P` and fail against both `5*P` and `2*P` at
+`refl`. The latter catches taking the left coefficient twice.
+
+The distribution check compares `A*B + B*C` with `B*(A+C)` for sums of
+24 variables. A and C have twelve in common. Of 864 products, 288
+occur on both sides of the addition in opposite factor order. The
+remaining 576 occur once. A third copy of `a0*b0` must give E38.
 
 ## Blocks
 
@@ -387,7 +394,9 @@ part and writes K.
 Part 23 reverses 324 distinct terms and compares them in both directions
 without advancing the allocation cursor. Repeated terms exercise the
 first sufficient match and the rule that each place is used at most once,
-also when the arena lacks room for the index.
+also when the arena lacks room for the index. With 46 records free,
+adding the first four terms to a 40-term sum must still double all
+four coefficients. Building 44 links would leave only two records.
 
 [The identity probe](../../../lyren/compiler/dependent/tests/identity_bench.lyr)
 checks one shared 200-row normal form 10,000 times, then rejects the same

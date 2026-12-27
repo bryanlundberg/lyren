@@ -36,8 +36,8 @@ from a later one, and all share the same arena. Other packages can import the
 5. [kernel.lyr](kernel.lyr) derives types from closed normal values and
    rechecks arguments and results of transparent calls in their lexical scopes.
    It shares substitution and conversion with the checker. Before it come
-   [arithmetic.lyr](arithmetic.lyr), which has its rules for numbers with their normal
-   forms, [composition.lyr](composition.lyr), which [closes boxes](paths.md#composition),
+   [arithmetic.lyr](arithmetic.lyr) and its [index of products](monomials.lyr),
+   [composition.lyr](composition.lyr), which [closes boxes](paths.md#composition),
    [transport.lyr](transport.lyr), which [moves values](paths.md#transport), and
    [glue.lyr](glue.lyr), which makes [glued types](paths.md#equal-types). Those for paths
    are in [kernel_paths.lyr](kernel_paths.lyr), those for sums in
