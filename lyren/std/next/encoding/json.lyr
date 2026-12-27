@@ -440,9 +440,13 @@ let {pub} add :
   )
   | _ _ (members nil) page -> builder.add "{}" page
   | step before (members xs) page -> (
-    builder.add "{" page;
-    add_members step (before + step) xs page;
-    add_line step before page;
+    match step with
+      | 0 -> add_compact "{\"" xs page
+      | _ -> (
+        builder.add "{" page;
+        add_members step (before + step) xs page;
+        add_line step before page
+      );
     builder.add "}" page
   )
 
@@ -478,10 +482,23 @@ let add_members :
   | step before (cons ((name, x), later)) page -> (
     add_line step before page;
     quote (string.view name) page;
-    builder.add (choice ": " ":" (0 < step)) page;
+    builder.add ": " page;
     add step before x page;
     add_comma later page;
     add_members step before later page
+  )
+
+// The members without a blank. What stands in front of a name goes in with its quote.
+let add_compact :
+  str -> ref (list (string, json)) -> mut {r} builder ->
+    () / alloc, fail oom, state r :=
+  | _ nil _ -> ()
+  | lead (cons ((name, x), later)) page -> (
+    builder.add lead page;
+    add_inner (string.view name) page;
+    builder.add "\":" page;
+    add 0 0 x page;
+    add_compact ",\"" later page
   )
 
 let add_comma : ref (list a) -> mut {r} builder -> () / alloc, fail oom, state r :=
@@ -506,21 +523,28 @@ let add_blanks : u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
 let {pub} quote : str -> mut {r} builder -> () / alloc, fail oom, state r :=
   | part page -> (
     builder.add "\"" page;
-    add_escaped (str.len part) 0 part page;
+    add_inner part page;
     builder.add "\"" page
   )
 
+// Most texts have nothing to escape and go in as they are.
+let add_inner : str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | part page -> match plain_end 0 (str.bytes part) with
+    | stop when stop < str.len part -> add_escaped (str.len part) 0 stop part page
+    | _                             -> builder.add part page
+
+// The bytes from a place to stop are plain, and what stands at stop is the next escape.
 let add_escaped :
-  u32 -> u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
-  | rest from part page -> (
+  u32 -> u32 -> u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | rest from stop part page -> (
     let data := str.bytes part;
-    let stop := plain_end from data;
     builder.add (between from stop part) page;
     match rest with
       | 0 -> ()
       | _ when stop < slice.len data -> (
         add_escape data[stop] page;
-        add_escaped (rest - 1) (stop + 1) part page
+        let next := stop + 1;
+        add_escaped (rest - 1) next (plain_end next data) part page
       )
       | _                            -> ()
   )
