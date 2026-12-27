@@ -293,56 +293,57 @@ let flush_reads : cache_plan -> bool -> u32 :=
       let request := index_ready t 0 last 0;
       match request with
         | 0 -> 0
-        | _ -> (
-          let keys          := batch_keys t;
-          let width         := length_only keys * 2;
-          let previous_blob := load_word recent 0;
-          let cold          := match request with
-            | 57 -> false
-            | _ when 256 < width - 256 -> false
-            | _                        -> extent (data_fd 0) < 67108865;
-          let op := match previous_blob with
-            | 0 when cold -> 60
-            | _           -> 57;
-          let reply := match keys with
-            | 0 -> 0
-            | _ -> call_tools op origin 0 keys;
-          // A legacy index is at most width bytes. Operation 60 can
-          // instead frame a complete index before verified images.
-          // Even an empty slice has a handle, so it suppresses retries.
-          let span := length_only reply;
-          let (rows, parts) := match span with
-            | _ when span < width     -> (reply, 0)
-            | _ when span = width     -> match cold with
-              | false -> (reply, 0)
-              | true  -> (
-                let blobs := cold_keys t 0 reply previous_blob 0;
-                match blobs with
-                  | 0 -> (reply, 0)
-                  | _ -> (reply, call_tools 59 origin 0 blobs)
-              )
-            | _ when span < width + 4 -> (0, 0)
-            | _ when length_only (reply + 4) = width ->
-              (reply + 4, slice reply (width + 4) span)
-            | _                                      -> (0, 0);
-          send_rows t 0 rows recent parts
-        )
+        | _ -> query_index origin t recent request
     )
+
+let query_index : u32 -> bytes -> bytes -> u32 -> u32 :=
+  | origin t recent request -> (
+    let keys          := batch_keys t;
+    let width         := length_only keys * 2;
+    let previous_blob := load_word recent 0;
+    let cold          := match request with
+      | 1 -> false
+      | _ when 256 < width - 256 -> false
+      | _                        -> extent (data_fd 0) < 67108865;
+    let op := match previous_blob with
+      | 0 when cold -> 60
+      | _           -> 57;
+    let reply := match keys with
+      | 0 -> 0
+      | _ -> call_tools op origin 0 keys;
+    // A legacy index is at most width bytes. Operation 60 can
+    // instead frame a complete index before verified images.
+    // Even an empty slice has a handle, so it suppresses retries.
+    let span := length_only reply;
+    let (rows, parts) := match span - width with
+      | 0 when cold -> (
+        let blobs := cold_keys t 0 reply previous_blob 0;
+        match blobs with
+          | 0 -> (reply, 0)
+          | _ -> (reply, call_tools 59 origin 0 blobs)
+      )
+      | _ when span < width + 1 -> (reply, 0)
+      | _ when span < width + 4 -> (0,     0)
+      | _ when length_only (reply + 4) = width ->
+        (reply + 4, slice reply (width + 4) span)
+      | _                                      -> (0, 0);
+    send_rows t 0 rows recent parts
+  )
 
 // last_batch_safe in tests/dependent/cache_batch.lyr. Keep earlier
 // batches together and never issue an empty request. Only a group
 // without a previous file can ask to receive images with the index.
+// Retain event 1 if any lane has a candidate, otherwise retain event 3.
 let index_ready : bytes -> u32 -> bool -> u32 -> u32 :=
   | t at last seen -> match size t - at with
     | 0 -> seen
     | _ -> match load_word t (at + 12) with
       | 0 when load_word t at = 0 -> index_ready t (at + query_size) last seen
       | 1 -> (
-        let op := match seen with
-          | 57 -> 57
-          | _ when load_word t (at + 20) = 3 -> 60
-          | _                                -> 57;
-        index_ready t (at + query_size) last op
+        let kind := match seen with
+          | 1 -> 1
+          | _ -> load_word t (at + 20);
+        index_ready t (at + query_size) last kind
       )
       | 4 when last -> index_ready t (at + query_size) last seen
       | _           -> 0
