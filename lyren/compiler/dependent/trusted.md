@@ -85,9 +85,10 @@ conformance case already notice the fault.
 
 ## Code of the kernel alone
 
-The other 1,570 lines, in kernel.lyr, [kernel_paths.lyr](kernel_paths.lyr),
+The kernel checks the evidence in kernel.lyr, [kernel_paths.lyr](kernel_paths.lyr),
 kernel_sums.lyr, [kernel_glue.lyr](kernel_glue.lyr), [kernel_uses.lyr](kernel_uses.lyr),
-[kernel_ends.lyr](kernel_ends.lyr), arithmetic.lyr and arena.lyr. The elaborator has the
+[kernel_calls.lyr](kernel_calls.lyr), [kernel_ends.lyr](kernel_ends.lyr),
+arithmetic.lyr and arena.lyr. The elaborator has the
 same rules in code of its own. So a fault here lets damaged records pass, but no source.
 The exception is `chooses` in kernel_uses.lyr with all of kernel_ends.lyr, which the
 elaborator asks too. Only glued types need
@@ -97,7 +98,7 @@ kernel_glue.lyr and glue.lyr, so a unit without `ua` rests on neither.
 | --- | --- |
 | `prepare_evidence`, `check_fields` | Is each declaration, sum and call on the list, and does each field name a record below the end? |
 | `verify_entry`, `verify_typed`, `verify_value` | Is the recorded type a type, and does the value have it? |
-| `call_scope`, `verify_input`, [`replay`](calls.lyr) | Do function, argument and result of a call match in the scope of the call? |
+| `call_scope`, `verify_input`, [`replay`](kernel_calls.lyr) | Do function, argument and result of a call match in the scope of the call? |
 | `derive_step` and the rules below it | Which type has the term? There is one rule for each kind of term. |
 | `verify_side`, `verify_overlap`, `scope_on` | Is each side of a box a point of its type that starts at the base, and do two sides agree, on each cell and in its scope? |
 | `verify_map`, `verify_equivalence`, `verify_uniqueness` | Is each side of a glued type an equivalence to its type, on each cell and in its scope? |
@@ -128,7 +129,8 @@ immediately. An implicit input, a computed head or a choice of clauses
 also needs the ordinary path. An opaque name has no lambda to open.
 
 A prefix belongs only to the head of a call record (32). It never
-enters the language of normal values. The [kernel](kernel.lyr) walks
+enters the language of normal values. The [replay](kernel_calls.lyr) reads
+the next lambda directly from the preceding record. It walks
 the prefixes from the first argument on, checks each input against
 its instantiated domain and substitutes one argument at a time. It
 checks the final reduction by conversion, including a call whose

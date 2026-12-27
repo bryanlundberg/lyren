@@ -36,7 +36,7 @@ Under `lyren/compiler/dependent/`, core consists of `arena.lyr`, `syntax.lyr`,
 `terms.lyr`, `faces.lyr`, `substitution.lyr`, `arithmetic.lyr`, `monomials.lyr`,
 `products.lyr`, `composition.lyr`, `transport.lyr`, `glue.lyr`, `kernel.lyr`,
 `kernel_paths.lyr`, `kernel_sums.lyr`, `higher.lyr`, `kernel_glue.lyr`,
-`kernel_ends.lyr`, `kernel_uses.lyr`, `calls.lyr`, `uses.lyr`,
+`kernel_ends.lyr`, `kernel_uses.lyr`, `kernel_calls.lyr`, `calls.lyr`, `uses.lyr`,
 `numbers.lyr`, `paths.lyr`, `univalence.lyr`, `modules.lyr`, `pairs.lyr`, `sums.lyr`,
 `groups.lyr`, `check.lyr`, `signatures.lyr`, `declarations.lyr`, `facts.lyr` and
 `display.lyr` in that order. The pass adds `specialize.lyr`.

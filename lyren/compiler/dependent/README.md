@@ -42,7 +42,7 @@ from a later one, and all share the same arena. Other packages can import the
    are in [kernel_paths.lyr](kernel_paths.lyr), those for sums in
    [kernel_sums.lyr](kernel_sums.lyr) and [higher.lyr](higher.lyr), for glued types in
    [kernel_glue.lyr](kernel_glue.lyr), for usages in [kernel_uses.lyr](kernel_uses.lyr).
-   [calls.lyr](calls.lyr) replays [delayed calls](trusted.md#delayed-unfolding).
+   [kernel_calls.lyr](kernel_calls.lyr) replays [delayed calls](trusted.md#delayed-unfolding).
 6. [uses.lyr](uses.lyr) counts the uses of each input. [numbers.lyr](numbers.lyr)
    reads and types [sums, products and orders](numbers.md). [paths.lyr](paths.lyr)
    reads `x = y` and types [path, refl, points and elim](paths.md), and
