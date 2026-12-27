@@ -107,6 +107,21 @@ other. An implicit input that the clause does not bind keeps its name from the
 signature. The body then has to have the type of the result. If it does not, the
 error is at the body and shows the two results under the names of the clause.
 
+A body without a clause stands below the implicit inputs of its signature in the
+same way. It can be a proof about them and use their names, which are nearer than
+a definition outside:
+
+```lyren
+let same : ∀ {a : type 0} {x : a} -> x = x := refl
+
+let own : ∀ {n : nat} -> nat := n
+```
+
+A name whose own type is the whole signature stands for itself. A
+[declared sum](12-kernel.md#declared-sums) has the inputs that its clause binds as
+parameters, under the names of the clause. The others are its indices, also the
+implicit ones.
+
 For local annotations, group consecutive independent names sharing one
 explicit domain as `| (x y : u8) -> body`. Keep separate groups when a
 later annotation mentions an earlier binder. Do not move annotations

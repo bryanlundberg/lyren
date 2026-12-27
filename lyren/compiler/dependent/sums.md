@@ -95,6 +95,9 @@ let two : vec u32 (succ (succ zero)) := append u32 (succ zero) one one
   The whole declaration has the sum at these alone, so `vec (a, a) n` in a
   payload is rejected (E58) and `vec u32 zero` as a result too (E38). In
   `| (a : type u) : type u -> (| none | some a)` the level `u` is one as well.
+  The type can also stand behind the name, as in
+  `let option : type 0 -> type 0 := | a -> (| none | some a)`. The alternatives
+  use the names of the clause.
 - **Indices.** The inputs of the function type before the universe, here the
   number. Each alternative states its own after a colon, and without a
   statement it builds the sum at the parameters alone. An index cannot

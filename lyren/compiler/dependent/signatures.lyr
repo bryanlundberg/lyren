@@ -8,8 +8,9 @@ let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, load32, node, reject_at, second, tag_of, third)
 let env.package.dependent.check
-let env.package.dependent.substitution.(opened, parameter)
-let env.package.dependent.terms.(level, rank_of, remember, typed, unbound_implicit)
+let env.package.dependent.substitution.(convertible, opened, parameter)
+let env.package.dependent.terms.(denoted, implicit_input, level, lookup, rank_of)
+let env.package.dependent.terms.(remember, typed, unbound_implicit)
 let env.package.dependent.uses
 
 let {super} definition : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -32,14 +33,48 @@ let {super} below : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env ty term -> typed b (term_under b env term ty) ty
 
 // The value of a term below the type of its declaration. A pair of clauses and a term of
-// any other form have a type of their own, which has to be the stated one.
+// any other form have a type of their own, which has to be the stated one. If that type
+// starts with implicit inputs, such a term stands below them, as if a clause stood there
+// that names none of them.
 let term_under : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env term ty -> match tag_of b term with
     | 27 when second b term = 0 -> (
       let clause := first b term;
       clause_under b clause env clause 0 ty
     )
-    | _                         -> check.checked b env term ty 38
+    | 27 -> check.checked b env term ty 38
+    | _ when is_whole b env term ty -> check.checked b env term ty 38
+    | _ -> (
+      let value := passed_under b term env term 0 ty;
+      let _     := blame_whole b term ty;
+      value
+    )
+
+// Whether a term has no implicit input to stand below. A name with the stated type is
+// that value already, even if nothing in its result tells the inputs.
+let is_whole : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b env term ty -> match implicit_input b ty with
+    | false -> true
+    | true  -> match tag_of b term with
+      | 1  -> (
+        let entry := lookup b env 0 term |> denoted b term;
+        let found := second b entry;
+        match implicit_input b found with
+          | true  -> convertible b found ty
+          | false -> false
+      )
+      // The implicit inputs above a sum are its indices, so it keeps them in its type.
+      | 52 -> true
+      | _  -> false
+
+// A name keeps its own implicit inputs if nothing tells them. Then the message compares
+// its type with the whole stated one, not with the part below the inputs of that one.
+let blame_whole : bytes -> u32 -> u32 -> u32 :=
+  | b term ty -> match tag_of b term with
+    | 1 when load32 b 32 = arena.at_pos b term -> match load32 b 28 with
+      | 38 when implicit_input b (load32 b 40) -> arena.store32 b 36 ty
+      | _                                      -> 0
+    | _                                        -> 0
 
 // The value of a clause from one of its binders on. The type stands as the declaration
 // states it, and names leads from its keys to those of the clause. So each part of the
@@ -81,9 +116,14 @@ let passed_under : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let body  := clause_under b head inner term next (third b ty);
     let _     := match uses.met b inner (second b key) local body with
       | true  -> 0
-      | false -> reject_at b 49 (first b term);
+      | false -> reject_at b 49 (blamed b term);
     node b 12 0 key (second b local) body
   )
+
+let blamed : bytes -> u32 -> u32 :=
+  | b term -> match tag_of b term with
+    | 12 -> first b term
+    | _  -> term
 
 // An input that the body does not use when the program runs is marked as an inferred
 // zero, as in a clause without a stated type.
