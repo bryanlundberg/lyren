@@ -135,17 +135,18 @@ mv .work/reals.lyr coda/lift/reals.lyr
 The image of a program that calls the system has a
 [table](../../lyren/compiler/backends/native/process_table.lyr) in front, with the first
 record of each import. An import has a body that traps, and a linker puts its own code
-there. The lifter writes a function for the three that a module can do:
+there. The lifter writes a function for the four that a module can do:
 
 | Import | In the module |
 | --- | --- |
 | 4, `process_exit` | `stop` |
+| 7, `host_read` | Two checks that the bytes are inside of the value, and a call of `read`, which the module [imports](../graph/imports.md) as `["linux",0]`. It asks again if a signal broke it off |
 | 8, `host_write` | Two checks that the bytes are inside of the value, and `send` |
 | 15, `host_monotonic` | A call of `clock_gettime`, which the module [imports](../graph/imports.md) as `["linux",228]`, a `check` that it gave 0, and two `load32` |
 
-The number 228 is that of Linux on x86-64, the one system whose process linker has a
-lowerer beside it. Another target refuses a module with this import. One of a program
-that never asks for the time has no import. The system writes the time to addresses 16
+The numbers 0 and 228 are those of Linux on x86-64, the one system whose process linker has
+a lowerer beside it. Another target refuses a module with such an import. One of a program
+that never reads and never asks for the time has none. The system writes the time to addresses 16
 to 31, where the image has frames and a module has nothing.
 
 It looks through all calls first and refuses a program that uses another import. One that
