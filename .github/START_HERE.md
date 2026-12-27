@@ -129,6 +129,10 @@ classification when it spends no checker steps and allocates no types.
 The [P2 scan](../lyren/coda/ref_plan.lyr) skips plain inputs when
 locating a frame move. [`ref_frame`](../tests/compiler/coda/next/ref_programs.txt)
 checks a final array input and a single signature with twenty inputs.
+[Validation](../lyren/coda/types.lyr) skips unused widths on plain arrow
+suffixes with an empty tag table.
+[`callback_width`](../tests/compiler/coda/next/refusals.txt) checks the
+diagnostic at a lambda with a final `u128` input.
 The [signature table](../lyren/coda/refs.lyr) indexes P2 callbacks and
 Wire v2 functions in its existing 8 KiB.
 [`ref_signatures`](../tests/compiler/coda/next/ref_programs.txt) checks

@@ -309,6 +309,13 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
    (`mem.size_of`/`align_of`/`offset_of`, `layout c/packed/(align n)`), niche-encoded
    options, and compact in-memory loads, stores, and overlap-safe copies.
 5. [types.lyr](types.lyr) checks and flattens supported types, sums, records and effects.
+   Validation behind a handle or arrow discards the word count. When the
+   tag table is empty and all inputs and the result are plain, checking
+   every suffix for a P2 width would cost quadratic time. Check the
+   [condition](ref_plan.lyr) once at the start of validation. Still
+   charge four frames per arrow and check effects and scalar types in
+   order. Keep width queries for other types because tag comparisons can
+   settle open bounds and depth queries can allocate fields.
 6. [instances.lyr](instances.lyr) and [inst_match.lyr](inst_match.lyr) implement the
    reachable-only worklist, monomorphic instance interning (`gi_<k>`), call-site
    type/index/effect/known-callee extraction, and growing polymorphic recursion detection.

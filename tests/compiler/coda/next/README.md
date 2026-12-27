@@ -151,7 +151,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `box nil` instead of the required memory refusal.
 5. Every module in [refusals.txt](refusals.txt) is accepted by `lsp_settle` and
    refused cleanly by `next_coda` with exit 1 and the expected verdict and
-   source offset.
+   source offset. In `callback_width` the last input is a `u128`. It is a
+   leaf for [frame planning](../../../../lyren/coda/ref_plan.lyr) but too
+   wide for [lowering](../../../../lyren/coda/types.lyr). Skipping that
+   check moves the diagnostic from the lambda to the declaration of `read`.
 6. [formats.lyr](formats.lyr) asks `next_coda` for each program above in Wire v2 too and
    compares it with what `//coda/graph:convert` makes of the JSON, byte by byte. The
    refusals have to be the same in both formats. [Suite 84](../api/README.md) does so

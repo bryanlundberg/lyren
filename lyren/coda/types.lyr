@@ -365,16 +365,39 @@ let coda_flatten_ctors : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Validate an inner type behind a handle or arrow without recursing forever on
 // sums or nominals that name themselves through box or vector.
+// Test the plain prefix only at entry. Retesting every suffix of
+// a long arrow ending in a record would itself take quadratic time.
 let coda_validate_type : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f ty at -> (
     let d := load_word f coda_val_depth_off;
     let _ := store_word f coda_val_depth_off (d + 1);
-    let _ := coda_flat_count e f ty at;
+    let _ := match d with
+      | 0 when p2_skip_widths e f ty ->
+        coda_validate_plain e f ty at
+      | _                            -> coda_flat_count e f ty at;
     let _ := store_word f coda_val_depth_off d;
     match d with
       | 0 -> store_word f coda_val_count_off 0
       | _ -> 0
   )
+
+// Charge each arrow and visit effects, inputs and result in source
+// order. Even a leaf for frame planning can be an unsupported type.
+let coda_validate_plain : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f t at -> match descend_by e 4 at with
+    | false -> 0
+    | true  -> (
+      let _ := match eff_word_has_fail e f (type_effects e t) at with
+        | true  -> unsupported e missing_effect_set at
+        | false -> (
+          let _    := coda_flat_count e f (type_first e t) at;
+          let rest := resolve e (type_second e t);
+          match type_kind e rest = type_arrow with
+            | true  -> coda_validate_plain e f rest at
+            | false -> coda_flat_count     e f rest at
+        );
+      ascend_by e 4 0
+    )
 
 let coda_val_enter : bytes -> bytes -> u32 -> bool :=
   | e f t -> match load_word f coda_val_depth_off with
