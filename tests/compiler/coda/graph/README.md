@@ -397,8 +397,8 @@ accounts for 253 counterexamples. This tests the arithmetic at eight bits.
 For each 32-bit graph the suite compares the entire output, verifies the
 input, proposal and output, and runs all three on eight inputs. At
 `x = n = 0` with the flag set, both M and J return 0 and their proposals
-return 1. The optimized graphs must still return 0. To run just these
-cases after boot, use `bash tests/experiments/run.sh 4072`.
+return 1. The optimized graphs must still return 0. [Experiment 4072](../../../experiments/README.md)
+runs just these cases.
 
 To reproduce the join error in a scratch build, replace `cells.load b (at + 4)`
 with `0` in the `no_case` arm of [`remember`](../../../../coda/graph/ranges.lyr).

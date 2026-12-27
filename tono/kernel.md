@@ -222,8 +222,8 @@ The cost depends on the shape of the goal and the checker revision. A chain of
 15 facts about 16 variables fits. For the sum of distinct variables each bounded
 by 1, the adapter at `17dec0c9f` checked 13 facts and ran out of space at 14.
 The adapter at `de25aab52` checks 13, 14 and 16 on the same inputs. Both check
-16 uses of one fact. Follow the [experiment setup](../tests/experiments/README.md)
-and run `bash tests/experiments/run.sh 4076` to compare them.
+16 uses of one fact. The [experiments](../tests/experiments/README.md) 4076 and `history`
+compare them.
 
 A premise that several nodes share is written once per use, so a proof can become longer
 than its certificate. Each run checks one selected frame, so one obligation never uses

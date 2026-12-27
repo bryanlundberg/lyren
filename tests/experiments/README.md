@@ -1,13 +1,21 @@
 # Proof experiments
 
 From the root on Apple silicon or Linux x86-64 run `./x boot`, then
-`bash tests/experiments/run.sh`. Pass issue numbers to select experiments.
-Expect a `PASS` line per issue and exit status zero. The runner prints
-the evidence directory under `.work` before starting. On failure inspect
-the inputs and logs there, then rerun with the failing issue number.
-The historical comparison in 4076 needs the commit indicated below.
-The experiments change no compiler policy or library implementation.
-Pass `tags` for the longer vector experiment or `sharing` for repeated premises.
+
+```sh
+"$(cat .work/boot-path)" exec --native tests/experiments/run/main.lyr
+```
+
+Issue numbers behind `--` select experiments, as in `-- 4072 4076`. Expect a `PASS` line
+for each and exit status zero. CI runs all of them.
+[long.lyr](run/long.lyr) in the same directory runs those that take longer: `tags`,
+`history` and `sharing`. It takes their names in the same way.
+
+Each experiment writes a report to `.work/experiments/report.txt`, which has to equal
+the file of its name in [reports](reports/). On failure compare the two and inspect the
+inputs beside the report, which the next experiment removes. After a change that is
+meant, copy the report. The experiments change no compiler policy or library
+implementation.
 
 ## [4071](https://github.com/ubugeeei-prod/lyren/issues/4071) · Search contracts
 
@@ -21,7 +29,7 @@ The evaluator and native run must agree on every line.
 
 ### When keys hide an error
 
-Run `bash tests/experiments/run.sh tags`. [tags.lyr](tags.lyr) encodes
+Run `tags`. [tags.lyr](tags.lyr) encodes
 item i as `3 * i + key`. The operations inspect just the key. Independent
 scans of the original row select each bucket in turn, the first item
 of each run or all even keys. The native run and evaluator batches
@@ -124,10 +132,10 @@ between the two dialects and the library.
 [facts.lyr](facts.lyr) encodes a rule 2 sum of n assumptions `xᵢ ≤ 1`
 with unit weights. Both replays accept 13, 14 and 16 distinct inputs.
 For the [documented boundary](../../tono/kernel.md#what-the-kernel-lacks)
-the runner builds the adapter from 17dec0c9f with today's C0, translating
+`history` builds the adapter from 17dec0c9f with today's C0, translating
 only the visibility keyword. That adapter checks 13 and exhausts capacity
 (E39) at 14 and 16. The current adapter checks all three. A shallow
-checkout without that commit skips only the historical comparison.
+checkout lacks that commit.
 With one node cited 16 times both adapters check the sum. Lowering the
 bound to 15 fails both replays (51) and reconstruction (E37).
 
@@ -143,7 +151,7 @@ No native evaluation or replay verdict supplies evidence.
 | Method | n = 8 | n = 16 | n = 32 | k = n / k = n − 1 |
 | --- | --- | --- | --- | --- |
 | Explicit | 29 / 89 | 61 / 123 | 125 / 187 | K / E38 |
-| Double | 40 / 189 | 53 / 204 | 67 / 218 | K / E38 |
+| Double | 40 / 188 | 53 / 203 | 67 / 217 | K / E38 |
 | Reflect | 20 / 1946 | 22 / 1950 | 22 / 1950 | K / E37 at 8, E39 / E39 above |
 
 Sizes are UTF-8 bytes of the proof body / complete source, including
@@ -154,7 +162,7 @@ These are source sizes, not measurements of peak arena usage.
 
 ### When sharing changes the verdict
 
-Run `bash tests/experiments/run.sh sharing` separately after boot. The
+Run `sharing`. The
 runner builds two temporary copies of the adapter. Both print the number
 of source bytes written, including the prelude. One also uses
 [weights.lyr](weights.lyr) to combine consecutive references to the same

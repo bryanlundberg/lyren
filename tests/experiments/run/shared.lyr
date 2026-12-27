@@ -1,0 +1,192 @@
+// 4076 with premises that repeat. One copy of the adapter prints how many bytes of source it
+// wrote, and one also adds the weights of consecutive references to the same premise.
+let env.builds.(adapter, built, rebuilt_by)
+let env.replays.(facts, replayed)
+let env.std.fs
+let env.std.host.(reason, tool, with_input_from, with_output_to)
+let env.std.num.u32
+let env.std.text
+let env.tools.(
+  alike, contents, joined, keep, output, place, runs, s0, say, stop, swapped
+)
+let env.tools.(with_word)
+
+let {pub} sharing :=
+  | () -> (
+    let source := joined "${adapter}";
+    built "adapter" source;
+    let plain := swapped "${number}" "${number}${count}" source;
+    built "plain" plain;
+    built "group" (grouping plain);
+    text.words (| (_ : ()) (depth : str) -> step "${depth}") () to_13;
+    text.words (| (_ : ()) (depth : str) -> rows "${depth}" "S L") () to_31;
+    text.words (| (_ : ()) (name : str) -> row "${name}") () "D01O 16ST 16SF 16DT";
+    text.words (
+      | (_ : ()) (name : str) -> uncounted "${name}"
+    ) () "D06T D07T D10T D31S D31L";
+    scenarios ()
+  )
+
+let number := "    let _ := print_num frame;\n"
+
+let count  := "    let _ := write 32;\n    let _ := print_num (solver.word b 4);\n"
+
+// Change the coefficient and the stride in the printer of a sum.
+let grouping :=
+  | (plain : ref string) -> (
+    let one   := swapped "${coefficient}" "${total}" plain;
+    let two   := swapped "${stride}" "${width}" one;
+    let folds := contents "tests/experiments/weights.lyr";
+    swapped "${times}" "${times}\n${folds}" two
+  )
+
+let coefficient := "let _ := solver.put_number b (solver.word b weights);"
+
+let total := """
+  let (width, total) := grouped b ps weights left 1 (solver.word b weights);
+        let _ := solver.put_number b total;
+  """
+
+let stride := "premises b (ps + 1) (weights + 1) (left - 1) limit next_term"
+
+let width  := "premises b (ps + width) (weights + width) (left - width) limit next_term"
+
+let times  := "let times : bytes -> u32 :=\n  | b -> solver.put_text b \" * \" 0\n"
+
+// Every step cites the one before it twice. T is as it stands, F has a lower bound and W
+// another weight. S and L reach the same bounds with one citation, whose weight is 2 to the
+// depth.
+let to_13 := "01 02 03 04 05 06 07 08 09 10 11 12 13"
+
+let to_31 := "14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31"
+
+let step :=
+  | (depth : ref string) -> (
+    rows depth "T F W";
+    beside "D${depth}S" "D${depth}T";
+    beside "D${depth}L" "D${depth}F"
+  )
+
+let rows :=
+  | (depth : ref string) (ends : str) ->
+    text.words (| (_ : ()) (end : str) -> row "D${depth}${end}") () ends
+
+let beside :=
+  | (one : ref string) (other : ref string) -> (
+    row one;
+    same_goal one other
+  )
+
+let row :=
+  | (name : ref string) -> (
+    let pair := replayed name;
+    facts name;
+    let plain := rebuilt_by "plain" name;
+    let group := rebuilt_by "group" name;
+    say "${name} ${pair} ${plain} ${group}"
+  )
+
+// The counter moves no limit.
+let uncounted :=
+  | (name : ref string) ->
+    say "${name} ${rebuilt_by "adapter" name} without the counter"
+
+// The 29 words behind the first one of a frame end with the goal of the replay.
+let same_goal :=
+  | (one : ref string) (other : ref string) -> (
+    cut_goal one;
+    cut_goal other;
+    runs "cmp ${place one}.goal ${place other}.goal"
+  )
+
+let cut_goal :=
+  | (name : ref string) -> (
+    let frame := place name;
+    runs "dd if=${frame}.frame of=${frame}.goal bs=4 skip=1 count=29 status=none"
+  )
+
+// The proofs that the solver tests replay have the same size in both builds.
+let scenarios :=
+  | () -> (
+    frames ();
+    let found := place "plain.lines";
+    keep found "";
+    keep (place "group.lines") "";
+    let asked := contents (place "scenarios");
+    let _     := text.lines frame 0 (string.view asked);
+    let plain := contents found;
+    let group := contents (place "group.lines");
+    match alike plain group with
+      | true  -> say "${lines plain} replays of the solver tests with the same sizes"
+      | false -> stop "The builds differ on the solver tests."
+  )
+
+// Let the client and the solver make the frames of the second phase.
+let frames :=
+  | () -> (
+    keep (place "A")   "A";
+    keep (place "B")   "B";
+    keep (place "nul") "\u{0}";
+    gathered "scenarios" "tests/elaboration/solver.jsonl tests/solver/adjacent.jsonl";
+    let asked := place "scenarios";
+    gathered "a.in" "${place "A"} ${asked}";
+    turned "tests/solver/main.lyr" "a.in" "a.frames";
+    turned "tono/main.lyr" "a.frames" "a.out";
+    gathered "b.in" "${place "B"} ${asked} ${place "nul"} ${place "a.out"}";
+    turned "tests/solver/main.lyr" "b.in" "b.frames"
+  )
+
+let gathered :=
+  | (name : ref string) (paths : ref string) -> (
+    let all := text.words with_word (tool "cat") (string.view paths);
+    let _   :=
+      all
+        |> with_output_to (place name)
+        |> output;
+    ()
+  )
+
+let turned :=
+  | (source : ref string) (from : ref string) (to : ref string) -> (
+    let from := place from;
+    let to   := place to;
+    let _    :=
+      s0 source
+        |> with_input_from from
+        |> with_output_to to
+        |> output;
+    ()
+  )
+
+// Each scenario has one frame.
+let frame :=
+  | (n : u32) (_ : str) -> (
+    chosen n;
+    gathered "scenario.input" "${place "word"} ${place "b.frames"}";
+    appended "plain";
+    appended "group";
+    n + 1
+  )
+
+// The adapter reads the number of a frame as a word with its lowest byte first.
+let chosen :=
+  | (n : u32) -> (
+    let word := u32.bytes_le n;
+    match fs.write (place "word") word[0..4] with
+      | ok _      -> ()
+      | err cause -> stop (reason cause)
+  )
+
+let appended :=
+  | (build : ref string) -> (
+    let said := rebuilt_by build "scenario";
+    match string.view said with
+      | "" -> ()
+      | _  -> match fs.append_text (place "${build}.lines") "${said}\n" with
+        | ok _      -> ()
+        | err cause -> stop (reason cause)
+  )
+
+let lines :=
+  | (whole : ref string) ->
+    text.lines (| (n : u32) (_ : str) -> n + 1) 0 (string.view whole)

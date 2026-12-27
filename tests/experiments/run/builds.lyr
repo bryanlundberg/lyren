@@ -1,0 +1,99 @@
+// The experiments that change the adapter itself, which writes a proof for the kernel. They
+// compile changed copies of its source and leave the tree as it is.
+let env.replays.(facts, line, replayed)
+let env.std.fs
+let env.std.host.(in_directory, reason, tool, with_argument)
+let env.std.process
+let env.std.text
+let env.tools.(filtered, keep, output, place, runs, say, stop, swapped)
+
+let {pub} adapter := "lyren/compiler/dependent/solver/main.lyr"
+
+// Compile a joined source to an executable of this machine.
+let {pub} built :=
+  | (name : ref string) (source : ref string) -> (
+    let path := place name;
+    keep "${path}.source" source;
+    filtered "c0_wide" "${path}.source" "${path}.b0";
+    let system := output (tool "uname");
+    match string.view system with
+      | "Darwin\n" -> for_macos path
+      | _          -> for_linux path
+  )
+
+let for_macos :=
+  | (path : ref string) -> (
+    filtered "darwin_arm64" "${path}.b0" "${path}.o";
+    runs "cc ${path}.o -o ${path}"
+  )
+
+let for_linux :=
+  | (path : ref string) -> (
+    filtered "lower" "${path}.b0" path;
+    runs "chmod 700 ${path}"
+  )
+
+// 4076 at the commit whose limits tono/kernel.md quotes. Today's C0 compiles its source
+// with the present word for what a module shows.
+let {pub} history :=
+  | () -> (
+    let tree := place "tree";
+    unpacked tree;
+    let join :=
+      tool "bash"
+        |> with_argument ".x/join.sh"
+        |> with_argument "${adapter}";
+    let old := output (join |> in_directory tree);
+    built "old" (swapped "{public}" "{pub}" old);
+    text.words (| (_ : ()) (name : str) -> once "${name}") () "13DT 14DT 16DT 16ST 16SF"
+  )
+
+let unpacked :=
+  | (tree : ref string) -> (
+    match fs.create_dir_all tree with
+      | ok _      -> ()
+      | err cause -> stop "${tree}: ${reason cause}";
+    runs "git archive -o ${tree}.tar ${from}";
+    runs "tar -xf ${tree}.tar -C ${tree}"
+  )
+
+let from      := "${revision} .x/join.sh .config.lyr lyren/std ${dependent}"
+
+let revision  := "17dec0c9f8cdab6e510b95613935fe622d1ebdf8b7a3b407d5603c1b5661c720"
+
+let dependent := "lyren/compiler/dependent lyren/compiler/steps.lyr"
+
+let once :=
+  | (name : ref string) -> (
+    let pair := replayed name;
+    facts name;
+    say "${name} ${pair} ${rebuilt_by "old" name}"
+  )
+
+// What a build of the adapter says of a frame, without the number of the frame and the
+// place of an error. A process that spends its steps ends behind the bytes so far.
+let {pub} rebuilt_by :=
+  | (build : ref string) (name : ref string) -> (
+    let said  := spoken build (place "${name}.input");
+    let spent := "${build}: Out of fuel after 20 billion steps";
+    let row   := line said;
+    let rest  := match text.drop_start "0 " (string.view row) with
+      | some rest -> text.replace (string.view spent) "fuel" rest
+      | none      -> row;
+    match text.cut "@" (string.view rest) with
+      | some (code, _) -> "${code}"
+      | none           -> rest
+  )
+
+let spoken :=
+  | (build : ref string) (path : ref string) -> (
+    let ran :=
+      tool "sh"
+        |> with_argument "-c"
+        |> with_argument "exec \"$0\" < \"$1\" 2>&1"
+        |> with_argument (place build)
+        |> with_argument path;
+    match process.output ran with
+      | ok ended  -> ended.text
+      | err cause -> stop (reason cause)
+  )

@@ -1,0 +1,216 @@
+// What the experiments run, and what these programs answer. Whatever goes in another way
+// than it can ends an experiment with the reason.
+let env.std.fs
+let env.std.host.(command, program, reason, tool)
+let env.std.host.(with_argument, with_input, with_input_from, with_output_to)
+let env.std.process
+let env.std.text
+
+let {pub} stop : string -> a / fail string :=
+  | why -> fail why
+
+let {pub} alike :=
+  | (one : ref string) (other : ref string) ->
+    text.equal (string.view one) (string.view other)
+
+// A text with something else in each place of a part, of which it has at least one.
+let {pub} swapped :=
+  | (old : ref string) (new : ref string) (whole : ref string) ->
+    match text.has (string.view old) (string.view whole) with
+      | true  -> text.replace (string.view old) (string.view new) (string.view whole)
+      | false -> stop "Nothing has ${old}"
+
+// Each experiment leaves its files in one directory, for whoever looks for the reason.
+let {pub} place :=
+  | (name : ref string) -> ".work/experiments/${name}"
+
+// The report of an experiment. A row goes there as soon as it is known.
+let {pub} say :=
+  | (row : ref string) -> match fs.append_text (place "report.txt") "${row}\n" with
+    | ok _      -> ()
+    | err cause -> stop "report: ${reason cause}"
+
+let {pub} contents :=
+  | (path : ref string) -> match fs.read_to_string path with
+    | ok found  -> found
+    | err cause -> stop "${path}: ${reason cause}"
+
+let {pub} keep :=
+  | (path : ref string) (written : ref string) -> match fs.write_text path written with
+    | ok _      -> ()
+    | err cause -> stop "${path}: ${reason cause}"
+
+let {pub} fresh_desk :=
+  | () -> (
+    let desk := place "";
+    let _    := fs.remove_dir_all desk;
+    match fs.create_dir_all desk with
+      | ok _      -> ()
+      | err cause -> stop "${desk}: ${reason cause}"
+  )
+
+// The answer of a program of S0 to a text, and to a file that need not be a text.
+let {pub} answer :=
+  | (source : ref string) (asked : ref string) ->
+    s0 source
+      |> with_input asked
+      |> output
+
+let {pub} answer_to :=
+  | (source : ref string) (path : ref string) ->
+    s0 source
+      |> with_input_from path
+      |> output
+
+// The same into a file, for an answer that is no text.
+let {pub} answer_into :=
+  | (path : ref string) (source : ref string) (asked : ref string) -> (
+    let _ :=
+      s0 source
+        |> with_input asked
+        |> with_output_to path
+        |> output;
+    ()
+  )
+
+let {pub} joined_into :=
+  | (path : ref string) (first : ref string) (second : ref string) -> (
+    let _ :=
+      tool "cat"
+        |> with_argument first
+        |> with_argument second
+        |> with_output_to path
+        |> output;
+    ()
+  )
+
+let {pub} s0 :=
+  | (source : ref string) ->
+    lyr ()
+      |> with_argument "exec"
+      |> with_argument source
+
+// What a program of the full dialect prints. The evaluator and native code have to agree.
+let {pub} printed :=
+  | (source : ref string) -> (
+    let slow := evaluated source;
+    let fast := output (
+      full ()
+        |> with_argument "--native"
+        |> with_argument source
+    );
+    match alike slow fast with
+      | true  -> slow
+      | false ->
+        stop "${source}: native code prints\n${fast}\nand the evaluator\n${slow}"
+  )
+
+let {pub} evaluated :=
+  | (source : ref string) ->
+    full ()
+      |> with_argument source
+      |> output
+
+let {pub} native :=
+  | (source : ref string) ->
+    full ()
+      |> with_argument "--native"
+      |> with_argument source
+      |> output
+
+let full :=
+  | () ->
+    lyr ()
+      |> with_argument "exec"
+      |> with_argument "--dialect"
+      |> with_argument "full"
+
+// K if the dependent checker takes a file, or the code of its first error.
+let {pub} verdict :=
+  | (path : ref string) -> (
+    let said :=
+      tool "sh"
+        |> with_argument "-c"
+        |> with_argument "exec \"$0\" check --dependent \"$1\" 2>&1"
+        |> with_argument (driver ())
+        |> with_argument path;
+    match process.output said with
+      | ok ended when ended.status = 0 -> "K"
+      | ok ended  -> code_of path ended.text
+      | err cause -> stop (reason cause)
+  )
+
+let code_of :=
+  | (path : ref string) (said : ref string) ->
+    match text.cut "error[" (string.view said) with
+      | none -> stop "${path}: ${said}"
+      | some (_, rest) -> match text.cut "]" rest with
+        | none           -> stop "${path}: ${said}"
+        | some (code, _) -> "${code}"
+
+let {pub} checked :=
+  | (path : ref string) (written : ref string) -> (
+    keep path written;
+    verdict path
+  )
+
+// A tool of the workspace that the driver keeps beside itself.
+let {pub} workspace_tool :=
+  | (name : ref string) -> program "${tools_dir ()}/${name}"
+
+let {pub} tools_dir :=
+  | () -> (
+    let path := driver ();
+    match text.cut_last "/" (string.view path) with
+      | some (dir, _) -> "${dir}/workspace-tools"
+      | none          -> stop "${path} has no directory"
+  )
+
+// The source of a program of S0 with all that it imports.
+let {pub} joined :=
+  | (source : ref string) ->
+    tool "bash"
+      |> with_argument ".x/join.sh"
+      |> with_argument "--tools"
+      |> with_argument (tools_dir ())
+      |> with_argument source
+      |> output
+
+// Let a tool of the workspace read one file and write another one.
+let {pub} filtered :=
+  | (name : ref string) (from : ref string) (to : ref string) -> (
+    let _ :=
+      workspace_tool name
+        |> with_input_from from
+        |> with_output_to to
+        |> output;
+    ()
+  )
+
+let lyr :=
+  | () -> program (driver ())
+
+// The driver that ./x boot made last.
+let driver :=
+  | () -> (
+    let path := contents ".work/boot-path";
+    "${text.trim (string.view path)}"
+  )
+
+// Run a tool with the words behind its name, of which none has a blank.
+let {pub} runs :=
+  | (words : ref string) -> match text.cut " " (string.view words) with
+    | none -> stop "No words behind ${words}"
+    | some (name, given) -> (
+      let _ := output (text.words with_word (tool "${name}") given);
+      ()
+    )
+
+let {pub} with_word :=
+  | (what : command) (word : str) -> with_argument "${word}" what
+
+let {pub} output :=
+  | (what : command) -> match process.output what with
+    | ok ended when ended.status = 0 -> ended.text
+    | ok ended  -> stop "status ${ended.status} behind ${ended.text}"
+    | err cause -> stop (reason cause)
