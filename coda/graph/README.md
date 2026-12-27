@@ -4,13 +4,13 @@
 
 Wire v1 is the format of [Coda](../README.md): blocks with inputs, branches over several
 cases, calls with several results, tail calls, words of 32 and 64 bits, and a memory of
-bytes. The [execution rules](../.x/spec/semantics.md#execution) say what a module does. This
-page says which modules are valid and how each other one is refused. The tools also take
-the binary modules of [Wire v2](wire.md). An addition keeps version 1:
-each valid module does the same, and an older tool refuses a new one. It refuses `send`,
-`stop`, the [wide accesses](#actions), [floats](floats.md), [references](references.md),
-[atomic forms](atomics.md) and [threads](threads.md) with `P8`, a memory of more than 255
-pages with `P9`, and [start data](data.md) and [imports](imports.md) with `P4`.
+bytes. The [execution rules](../.x/spec/semantics.md#execution) say what a module does.
+This page says which modules are valid and how each other one is refused. The tools also
+take the binary modules of [Wire v2](wire.md). An addition keeps version 1: each valid
+module does the same, and an older tool refuses a new one. It refuses `send`, `stop`, the
+[wide accesses](#actions), [floats](floats.md), [references](references.md), [atomic
+forms](atomics.md) and [threads](threads.md) with `P8`, a memory of more than 255 pages
+with `P9`, and [start data](data.md) and [imports](imports.md) with `P4`.
 
 ```json
 {"version":1,"exports":["sum"],"functions":[
@@ -635,7 +635,7 @@ of `coda/graph` and its seven programs.
 | [homes.lyr](homes.lyr) | The block and the type of each value |
 | [work.lyr](work.lyr), [starts.lyr](starts.lyr) | The place and work of each function. Before verification, multiply the reader's count of calls to each callee by its result count. Scan the code for [functions without records](../../tests/compiler/coda/graph/README.md#passes) and after rewrites |
 | [segments.lyr](segments.lyr), [filled.lyr](filled.lyr) | [Start data](data.md) in a tool, and as a part of a WebAssembly module |
-| [check.lyr](check.lyr), [usual.lyr](usual.lyr) | The rules of the graph, and a short way through the instructions that most code consists of |
+| [check.lyr](check.lyr), [sight.lyr](sight.lyr), [usual.lyr](usual.lyr) | The rules of the graph, what a block can see and which types agree, and a short way through the instructions that most code consists of. `verify` also has those for [owned memory](owned.md#files) |
 | [number.lyr](number.lyr), [floats.lyr](floats.lyr), [lanes.lyr](lanes.lyr), [vectors.lyr](vectors.lyr) | What each operation computes, and the same for [floats](floats.md), for a lane and for [vectors](vectors.md) |
 | [features.lyr](features.lyr), [guards.lyr](guards.lyr), [exported.lyr](exported.lyr), [kinds.lyr](kinds.lyr) | The [features](features.md) and their guards, what an export may be, and whether a module has only words, for the tools that know no floats, no references and no atomic forms, whether it has [vectors](vectors.md) and whether it starts [threads](threads.md) |
 | [bounds.lyr](bounds.lyr), [window.lyr](window.lyr) | The least and the greatest number that an operation can give, what a result says about the inputs, and what a test of one item says about [its neighbours](bounds.md#items-of-a-window) |

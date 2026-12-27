@@ -1,0 +1,393 @@
+// The rules of the graph for owned memory: which types an instruction or an ending takes and
+// gives, which edges it has, and whether the places in the types of a block are there. The
+// rules of ownership, such as that each state is used once, are not here. check.lyr has all
+// other rules and does not know this file, so a tool without owned memory takes no room for it.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.signatures
+
+let env.package.graph.owned_code
+
+let env.package.graph.owned_types
+
+let env.package.graph.owned_types.(owner, pointer, state)
+
+let env.package.graph.names
+
+let env.package.graph.text
+
+let env.package.graph.check
+
+let env.package.graph.sight
+
+let env.package.graph.sight.(define, expect, expect_list, refuse)
+
+let word := 0
+
+let wide := 1
+
+// Check a module, which may have owned memory. No tool knows the rules of ownership yet, so
+// one ends here if a module with it keeps all others.
+let {pub} module : bytes -> u32 :=
+  | b -> match get (b, places.has_owned) with
+    | 0 -> check.module b
+    | _ -> (
+      let _ := check.front b |> functions b;
+      text.stop "unsupported profile"
+    )
+
+let functions : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when at = cells.load4 b places.code_end -> 0
+    | _ -> (
+      let next := function b at;
+      let _    := match sight.refused b with
+        | 0 -> check.in_order b at
+        | _ -> check.stop_at b;
+      functions b next
+    )
+
+// Go through a function in the order of check.lyr.
+let function : bytes -> u32 -> u32 :=
+  | b at -> (
+    let count := code.blocks b at |> cells.load b;
+    let next  := check.begin b at count;
+    let _     := match sight.refused b with
+      | 0 -> blocks b at 0 count 0 |> check.finish b at count
+      | _ -> 0;
+    next
+  )
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f n count values -> match n with
+    | _ when n = count -> values
+    | _ -> (
+      let at    := flow.start b n;
+      let _     := sight.stand b n 0;
+      let _     := flow.set_first_value b n values;
+      let _     := inputs b f n at values;
+      let first := sight.define_list b n at values;
+      body b f n (code.after_list b at) 0 first |> blocks b f (n + 1) count
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f n at index values -> (
+    let _ := sight.stand b n index;
+    match at with
+      | _ when at = flow.ending b n -> (
+        let _ := last b f n at values;
+        values
+      )
+      | _ when index = places.length_room -> (
+        let _ := refuse b 9;
+        values
+      )
+      | _ -> any b n at values |> body b f n (code.after b at) (index + 1)
+  )
+
+// Only `invoke` can call a function with several outcomes, and only `return_as` leaves one.
+let any : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at values -> match code.operation b at with
+    | 21 -> (
+      let _ := cells.load b (at + 2) |> names.code b |> code.results b |> one_way b;
+      check.instruction b n at values
+    )
+    | 63 -> (
+      let next := check.instruction b n at values;
+      // This is 0 if the value is no reference that the block can see.
+      let _ := match code.signature b at with
+        | 0 -> 0
+        | _ -> code.signature b at |> signatures.results b |> one_way b;
+      next
+    )
+    | _  -> match code.operation b at - owned_code.first < 12 with
+      | true  -> instruction b n at values
+      | false -> check.instruction b n at values
+
+let one_way : bytes -> u32 -> u32 :=
+  | b results -> match owned_types.outcomes_of b results with
+    | 0 -> 0
+    | _ -> refuse b 3
+
+let last : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f n at values -> (
+    let results := code.results b f;
+    match code.operation b at with
+      | 22 -> (
+        let _ := one_way b results;
+        check.ending b f n at values
+      )
+      | _ when code.operation b at < owned_code.first -> check.ending b f n at values
+      | _                                             -> ending b results n at values
+  )
+
+// Check the instruction at a place with an operation of owned_code.lyr. Return the number of
+// values behind it.
+let instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at values -> match code.operation b at with
+    | 144 -> (
+      let _ := expect b n values state (at + 10);
+      define b n pointer values |> define b n owner |> define b n state
+    )
+    | 145 -> (
+      let _ := expect b n values pointer (at + 2);
+      let _ := expect b n values owner   (at + 4);
+      let _ := expect b n values state   (at + 6);
+      define b n state values
+    )
+    | 146 -> (
+      let _ := expect b n values pointer (at + 2);
+      let _ := expect b n values wide    (at + 4);
+      define b n pointer values
+    )
+    | 147 -> (
+      let _ := expect b n values pointer (at + 2);
+      define b n wide values
+    )
+    | 148 -> (
+      let _ := expect b n values pointer (at + 6);
+      let _ := expect b n values state   (at + 8);
+      define b n (code.type b at |> of_width) values |> define b n state
+    )
+    | 149 -> (
+      let _ := expect b n values pointer (at + 6);
+      let _ := expect b n values (code.type b at |> of_width) (at + 8);
+      let _ := expect b n values state (at + 10);
+      define b n state values
+    )
+    | 154 -> (
+      let _ := expect b n values state   (at + 2);
+      let _ := expect b n values pointer (at + 4);
+      let _ := expect b n values wide    (at + 6);
+      define b n state values |> define b n state
+    )
+    | 155 -> (
+      let _ := expect b n values state (at + 2);
+      let _ := expect b n values state (at + 4);
+      define b n state values
+    )
+    | _   -> range b n at values
+
+// What an access of a width gives or takes: i8, i16, i32, i64, f32, f64 or v128.
+let of_width : u32 -> u32 :=
+  | width -> match width with
+    | 3 -> 1
+    | 4 -> 2
+    | 5 -> 3
+    | 6 -> 4
+    | _ -> 0
+
+// The four with a range have it behind two values, and then a state. Two of them take a part
+// of the flat memory.
+let range : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at values -> (
+    let (left, right) := match code.operation b at with
+      | 150 -> (pointer, pointer)
+      | 151 -> (pointer, word)
+      | 152 -> (word, pointer)
+      | _   -> (pointer, word);
+    let _ := match code.operation b at with
+      | _ when code.operation b at < 152 -> 0
+      | _                                -> flat b;
+    let _ := expect b n values left  (at + 2);
+    let _ := expect b n values right (at + 4);
+    let _ := expect b n values wide  (at + 6);
+    let _ := expect b n values state (at + 8);
+    define b n state values
+  )
+
+let flat : bytes -> u32 :=
+  | b -> match cells.load4 b places.memory with
+    | 0 -> refuse b 7
+    | _ -> 0
+
+// Check the ending at a place with an operation of owned_code.lyr, in a function with these
+// results.
+let ending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b results n at values -> match code.operation b at with
+    | 156 -> (
+      let _ := expect b n values wide  (at + 2);
+      let _ := expect b n values state (at + 8);
+      let _ := made b n values (at + 10);
+      left_over b n values (code.after_edge b (at + 10))
+    )
+    | 157 -> (
+      let list := outcome b (owned_types.outcomes_of b results) (cells.load b (at + 2));
+      match list with
+        | 0 -> refuse b 3
+        | _ -> expect_list b n values list (at + 4)
+    )
+    | 158 -> (
+      let target := sight.callee b at;
+      let _      := expect_list b n values (code.inputs b target) (at + 4);
+      code.results b target |> edges b n at values
+    )
+    | _   -> (
+      let type := sight.called b n at values;
+      match type with
+        | 0 -> 0
+        | _ -> (
+          let _ := expect_list b n values (signatures.inputs b type) (at + 6);
+          signatures.results b type |> edges b n at values
+        )
+    )
+
+// The list of outcome k behind the place of their number, or 0 if there is none.
+let outcome : bytes -> u32 -> u32 -> u32 :=
+  | b several k -> match several with
+    | 0 -> 0
+    | _ when k < cells.load b several -> outcome_from b (several + 2) k
+    | _                               -> 0
+
+let outcome_from : bytes -> u32 -> u32 -> u32 :=
+  | b list k -> match k with
+    | 0 -> list
+    | _ -> outcome_from b (code.after_list b list) (k - 1)
+
+// The place in the inputs of its block behind those that an edge hands on, which so many more
+// have to follow, or 0. An edge gives what its ending makes behind its own values.
+let behind : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n values edge more -> (
+    let list  := cells.load b edge |> flow.start b;
+    let count := cells.load b (edge + 2);
+    match count + more with
+      | _ when count + more = cells.load b list -> (
+        let _ := code.after_edge b edge
+          |> sight.expect_types b n values (list + 2) (edge + 4);
+        list + 2 + 2 * count
+      )
+      | _ -> (
+        let _ := refuse b 3;
+        0
+      )
+  )
+
+// The first edge of `alloc` gives the object, and the second one the state alone.
+let made : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n values edge -> (
+    let at := behind b n values edge 3;
+    match at with
+      | 0 -> 0
+      | _ -> (
+        let _ := takes b at pointer;
+        let _ := takes b (at + 2) owner;
+        takes b (at + 4) state
+      )
+  )
+
+let left_over : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n values edge -> (
+    let at := behind b n values edge 1;
+    match at with
+      | 0 -> 0
+      | _ -> takes b at state
+  )
+
+let takes : bytes -> u32 -> u32 -> u32 :=
+  | b at type -> cells.load b at |> sight.of_family b type
+
+// An `invoke` has an edge for each outcome of these results.
+let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at values results -> (
+    let several := owned_types.outcomes_of b results;
+    let (way, left) := code.first_edge b at;
+    match several with
+      | 0 -> refuse b 3
+      | _ when cells.load b several = left ->
+        edges_from b n values (several + 2) way left
+      | _                                  -> refuse b 3
+  )
+
+let edges_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n values list way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let next := code.after_list b list;
+      let at   := cells.load b list |> behind b n values way;
+      let _    := match at with
+        | 0 -> 0
+        | _ -> given b at (list + 2) next;
+      let (following, rest) := code.next_edge b way left;
+      edges_from b n values next following rest
+    )
+
+let given : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at list stop -> match list with
+    | _ when list = stop -> 0
+    | _ -> (
+      let _ := cells.load b list |> takes b at;
+      given b (at + 2) (list + 2) stop
+    )
+
+// Check the places in the types of the inputs of block n, whose list is at a place. Its first
+// value has the number `values`, so no place can name one from there on.
+let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f n at values ->
+    inputs_from b (code.inputs b f) n at values (at + 2) (code.after_list b at)
+
+let inputs_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first n list values at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let to := cells.load b at |> owned_types.record b;
+      let _  := match to with
+        | 0 -> 0
+        | _ -> match cells.load b to with
+          | 2 -> (
+            let _ := pointed b first n list values (to + 2);
+            amount b first n list values (to + 6)
+          )
+          | 3 -> cells.load b (to + 2) |> grants b first n list values (to + 4)
+          | _ -> 0;
+      inputs_from b first n list values (at + 2) stop
+    )
+
+let grants : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first n list values to left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := pointed b first n list values to;
+      let _ := amount b first n list values (to + 4);
+      let _ := amount b first n list values (to + 12);
+      grants b first n list values (to + 24) (left - 1)
+    )
+
+let pointed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first n list values to -> (
+    let type := named b first n list values (cells.load b to) (cells.load b (to + 2));
+    sight.of_family b type pointer
+  )
+
+// A number of bytes, or the word at a place times a number.
+let amount : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first n list values to -> match cells.load b to with
+    | 0 -> 0
+    | _ -> (
+      let kind := cells.load b to - 1;
+      let type := named b first n list values kind (cells.load b (to + 2));
+      sight.must b (type < 2)
+    )
+
+// The type of what a place names. A place that is not there has none.
+let named : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first n list values kind k -> match kind with
+    | 0 -> item b list  k
+    | 1 -> item b first k
+    | _ -> sight.shown b n values k
+
+let item : bytes -> u32 -> u32 -> u32 :=
+  | b list k -> match k < cells.load b list with
+    | true  -> cells.load b (list + 2 + 2 * k)
+    | false -> (
+      let _ := refuse b 1;
+      0
+    )

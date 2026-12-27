@@ -1,0 +1,173 @@
+// What the rules of the graph have in common: where the verifier stands, which value a block
+// can see, and whether lists of types agree. check.lyr has the rules and owned_check.lyr those
+// for owned memory.
+//
+// In owned memory two types agree if they are of one family. What a pointer, an owner or a
+// state says beside that is for the rules of ownership. All numbers of such types are large,
+// so for others this is a second look at a type that is wrong.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.signatures
+
+let env.package.graph.guards
+
+let env.package.graph.owned_types
+
+let {pub} refuse : bytes -> u32 -> u32 :=
+  | b rule -> match refused b with
+    | 0 -> (
+      let _ := cells.load b places.at_function |> cells.store b (places.refusal + 2);
+      let _ := cells.load b places.at_block    |> cells.store b (places.refusal + 4);
+      let _ := cells.load b places.at_index    |> cells.store b (places.refusal + 6);
+      cells.store b places.refusal rule
+    )
+    | _ -> 0
+
+// The rule that the function broke which was checked last, or 0.
+let {pub} refused : bytes -> u32 :=
+  | b -> cells.load b places.refusal
+
+let {pub} stand : bytes -> u32 -> u32 -> u32 :=
+  | b n index -> cells.store4 b places.at_block (n + 65536 * index)
+
+let {pub} define : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n type value -> match value with
+    | _ when value = places.value_room -> (
+      let _ := refuse b 9;
+      value
+    )
+    | _ -> (
+      let _ := homes.set b value n type;
+      value + 1
+    )
+
+// Define a value for each type of a list.
+let {pub} define_list : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n list values -> define_types b n (list + 2) (code.after_list b list) values
+
+let {pub} define_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at stop values -> match at with
+    | _ when at = stop -> values
+    | _ -> define b n (cells.load b at) values
+      |> define_types b n (at + 2) stop
+
+// The type of an input that block n can see: an earlier value of the same
+// block, or one of a block that dominates it.
+let {pub} seen : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n values at -> cells.load b at |> shown b n values
+
+let {pub} shown : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n values value -> (
+    let both := homes.both b value;
+    let home := both % 65536;
+    let _    := match value with
+      | _ when value < values -> match home with
+        | _ when home = n                -> 0
+        | _ when flow.dominates b home n -> 0
+        | _                              -> refuse b 1
+      | _                     -> refuse b 1;
+    both / 65536
+  )
+
+let {pub} expect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n values type at -> (
+    let got := seen b n values at;
+    match got with
+      | _ when got = type -> 0
+      | _                 -> of_family b got type
+  )
+
+let {pub} of_family : bytes -> u32 -> u32 -> u32 :=
+  | b got type -> match owned_types.family b got with
+    | _ when owned_types.family b got = owned_types.family b type -> 0
+    | _                                                           -> refuse b 2
+
+// Compare the inputs of a list with the types of another.
+let {pub} expect_list : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n values types at -> match at with
+    | _ when cells.load b at = cells.load b types ->
+      expect_types b n values (types + 2) (at + 2) (code.after_list b at)
+    | _                                           -> refuse b 3
+
+let {pub} expect_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n values types at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := expect b n values (cells.load b types) at;
+      expect_types b n values (types + 2) (at + 2) stop
+    )
+
+let {pub} callee : bytes -> u32 -> u32 :=
+  | b at -> (
+    let f := cells.load b (at + 2);
+    let _ := guards.note b f;
+    names.code b f
+  )
+
+// The signature of the reference that a call or an ending takes, or 0 if there is none.
+// It stays with the operation, so that nobody needs the types of the values for it.
+let {pub} called : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at values -> (
+    let type := seen b n values (at + 2);
+    let _    := signatures.is_one type |> must b;
+    let kept := match refused b with
+      | 0 -> type
+      | _ -> 0;
+    let _ := cells.store b (at + 4) kept;
+    kept
+  )
+
+let {pub} must : bytes -> bool -> u32 :=
+  | b holds -> match holds with
+    | true  -> 0
+    | false -> refuse b 2
+
+// Whether the cells from one place on agree with those from another up to its end.
+let {pub} same_list : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b left right stop -> match left with
+    | _ when left = stop -> true
+    | _ when cells.load b left = cells.load b right ->
+      same_list b (left + 2) (right + 2) stop
+    | _ when agree b (cells.load b left) (cells.load b right) ->
+      same_list b (left + 2) (right + 2) stop
+    | _                                                       -> false
+
+let agree : bytes -> u32 -> u32 -> bool :=
+  | b left right -> match owned_types.is_one left with
+    | false -> false
+    | true  -> match owned_types.family b left with
+      | _ when owned_types.family b left = owned_types.family b right -> true
+      | _ -> owned_types.outcomes b right
+        |> same_outcomes b (owned_types.outcomes b left)
+
+// The number of outcomes stands in front of their lists.
+let same_outcomes : bytes -> u32 -> u32 -> bool :=
+  | b left right -> match left * right with
+    | 0 -> false
+    | _ -> match cells.load b left with
+      | _ when cells.load b left = cells.load b right ->
+        same_lists b (left + 2) (right + 2) (cells.load b left)
+      | _                                             -> false
+
+let same_lists : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b left right count -> match count with
+    | 0 -> true
+    | _ -> (
+      let next := code.after_list b left;
+      match same_list b left right next with
+        | false -> false
+        | true  -> same_lists b next (code.after_list b right) (count - 1)
+    )

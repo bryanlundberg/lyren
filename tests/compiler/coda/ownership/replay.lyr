@@ -16,6 +16,8 @@ let main : u32 -> u32 :=
     let _     := in_child dir "sum"   wire_ok;
     let count := every_line dir (own_file "cases.txt") verified;
     let _     := report count " F2 cases verified, lowered to Wire v1 and checked\n";
+    let rules := every_line dir (own_file "rules.txt") refused_alike;
+    let _     := report rules " modules got the answers of both verifiers\n";
     let runs  := every_line dir (own_file "runs.txt") evaluated;
     let _     := report runs " F2 runs matched evaluate and lowered Wire v1\n";
     let _     := in_child dir "lower_promote" promote_checks;
@@ -34,6 +36,7 @@ let task := (
   | built
   | wire_ok
   | verified
+  | refused_alike
   | evaluated
   | promote_checks
   | wasm_checks
@@ -50,6 +53,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | built          -> build_tools dir
     | wire_ok        -> check_wire_v1_baseline dir
     | verified       -> check_case dir line
+    | refused_alike  -> check_rule dir line
     | evaluated      -> check_run  dir line
     | promote_checks -> check_promotion      dir
     | wasm_checks    -> check_wasm_lowered   dir
@@ -92,7 +96,7 @@ let check_wire_v1_baseline : bytes -> u32 :=
   )
 
 // Each line is `NAME | MODULE | EXPECT_OWN | EXPECT_GRAPH`.
-// Verifies with own_verify, checks Wire v1 rejection, and lowers every valid
+// Verifies with own_verify, checks the answer of coda/graph:verify, and lowers every valid
 // single module through own_lower -> coda/graph:verify -> optimize -> verify
 // while confirming own_lower refuses invalid modules with exact diagnostics.
 let check_case : bytes -> bytes -> u32 :=
@@ -107,6 +111,37 @@ let check_case : bytes -> bytes -> u32 :=
     let _        := expect_verdict dir graph path (part line 3);
     check_case_lower dir name path expected low graph
   )
+
+// Each line is `NAME | RESULTS | ARGS | BODY | END | MORE | EXPECT_OWN | EXPECT_GRAPH`: a
+// function with one block and what stands behind that, where `-` is nothing. EXPECT_OWN is
+// `-` for what the standalone verifier does not know. `check.real` is the verifier without
+// the stand-in for both formats, since `convert` writes no module with owned memory.
+let check_rule : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let path := append_bytes dir "rule.json";
+    let more := match size (given line 5) with
+      | 0 -> "}"
+      | _ -> append_bytes "}," (part line 5);
+    let _ := save path (joined [
+      "{\"version\":1,\"exports\":[\"f\"],\"functions\":[{\"name\":\"f\",\"results\":",
+      part line 1, ",\"blocks\":[{\"args\":", part line 2, ",\"body\":[", given line 3,
+      "],\"end\":", part line 4, more, "]}]}\n",
+    ]);
+    let _ := match size (given line 6) with
+      | 0 -> 0
+      | _ -> expect_verdict dir (append_bytes dir "own_verify") path (part line 6);
+    expect_verdict dir (append_bytes dir "check.real") path (part line 7)
+  )
+
+let given : bytes -> u32 -> bytes :=
+  | line k -> match same (part line k) "-" with
+    | true  -> alloc 0
+    | false -> part line k
+
+let joined : [bytes] -> bytes :=
+  | parts -> match parts with
+    | []              -> alloc 0
+    | [first, ..rest] -> joined rest |> append_bytes first
 
 let own_module : bytes -> bytes :=
   | name -> append_bytes "modules/" (append_bytes name ".json") |> own_file

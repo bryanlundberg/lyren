@@ -4,7 +4,7 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(read)
-let env.s0.mem.(bytes, put)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -37,7 +37,15 @@ let env.package.graph.wire_reader
 
 let env.package.graph.wire_places
 
+let env.package.graph.owned_types
+
+let env.package.graph.owned_text
+
+let env.package.graph.owned_forms
+
 let env.package.graph.parts.(append, append_word, bounded, field, named, next_field)
+
+let env.package.graph.parts.(edge, inputs, open_list, operand, operands)
 
 // Read a module that has the input for itself.
 let {pub} module : bytes -> u32 :=
@@ -52,6 +60,20 @@ let {pub} behind_text : bytes -> u32 :=
 
 // Read a module whose first byte is x, or any other number at the end of the input.
 let {pub} module_from : bytes -> u32 -> u32 :=
+  | b x -> (
+    let _ := any_module b x;
+    must_be_known b
+  )
+
+// Only the verifier has rules for owned memory. Any other tool ends here for a module with
+// it, once the reader has found no fault.
+let must_be_known : bytes -> u32 :=
+  | b -> match get (b, places.has_owned) with
+    | 0 -> 0
+    | _ -> text.stop "unsupported profile"
+
+// The same for the verifier.
+let {pub} any_module : bytes -> u32 -> u32 :=
   | b x -> match x with
     | 67 -> (
       let _ := wire_reader.module b x;
@@ -73,6 +95,7 @@ let {pub} front : bytes -> u32 :=
       )
       | _  -> (
         let _ := one b x;
+        let _ := must_be_known b;
         text.pass b
       )
   )
@@ -85,6 +108,7 @@ let {pub} program : bytes -> u32 :=
       | 67 -> second b x
       | _  -> (
         let _ := one b x;
+        let _ := must_be_known b;
         text.leave b
       )
   )
@@ -92,6 +116,7 @@ let {pub} program : bytes -> u32 :=
 let second : bytes -> u32 -> u32 :=
   | b x -> (
     let _ := wire_reader.program b x;
+    let _ := must_be_known b;
     wire_places.clean b
   )
 
@@ -130,6 +155,7 @@ let one : bytes -> u32 -> u32 :=
     let _ := match names.count b - cells.load b places.declared with
       | 0 -> 0
       | _ -> text.refuse b 5;
+    let _ := owned_text.clean b;
     text.close b
   )
 
@@ -189,19 +215,11 @@ let exports : bytes -> u32 :=
 let functions : bytes -> u32 :=
   | b -> (
     let _ := function b;
+    let _ := owned_types.must_stand_apart b;
     let _ := work.finish b;
     match text.after_item b with
       | text.another  -> functions b
       | text.finished -> 0
-  )
-
-// Leave a cell for a count that is known after its list.
-let open_list : bytes -> u32 :=
-  | b -> (
-    let at := cells.load4 b places.code_end;
-    let _  := append b 0;
-    let _  := text.take b 91;
-    at
   )
 
 let function : bytes -> u32 :=
@@ -219,7 +237,7 @@ let function : bytes -> u32 :=
       | _ when vocabulary.find b = words.needs -> needs b n
       | _                                      -> 0;
     let _     := named b words.results;
-    let _     := list_types b;
+    let _     := types.results b;
     let _     := cells.load b (start + 2) |> signatures.note_results b;
     let _     := next_field b words.blocks;
     let _     := open_list b |> blocks b 0;
@@ -263,21 +281,21 @@ let feature : bytes -> u32 :=
   )
 
 // A list of types may be empty.
-let list_types : bytes -> u32 :=
-  | b -> (
+let list_types : bytes -> u32 -> u32 :=
+  | b where -> (
     let at := open_list b;
     match text.peek b with
       | 93 -> text.take b 93
-      | _  -> more_types b 0 at
+      | _  -> more_types b where 0 at
   )
 
-let more_types : bytes -> u32 -> u32 -> u32 :=
-  | b count at -> (
+let more_types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b where count at -> (
     let _ := bounded b count;
-    let _ := types.value b |> append b;
+    let _ := types.value b where |> append b;
     let _ := cells.store b at (count + 1);
     match text.after_item b with
-      | text.another  -> more_types b (count + 1) at
+      | text.another  -> more_types b where (count + 1) at
       | text.finished -> 0
   )
 
@@ -286,18 +304,20 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
     let _ := match count with
       | _ when count = places.block_room -> text.refuse b 9
       | _                                -> 0;
-    let _ := block b;
+    let _ := match count with
+      | 0 -> block b owned_text.in_inputs
+      | _ -> block b owned_text.in_block;
     let _ := cells.store b at (count + 1);
     match text.after_item b with
       | text.another  -> blocks b (count + 1) at
       | text.finished -> 0
   )
 
-let block : bytes -> u32 :=
-  | b -> (
+let block : bytes -> u32 -> u32 :=
+  | b where -> (
     let _ := text.take b 123;
     let _ := field b words.args;
-    let _ := list_types b;
+    let _ := list_types b where;
     let _ := next_field b words.body;
     let _ := text.take b 91;
     let _ := match text.peek b with
@@ -403,7 +423,7 @@ let instruction : bytes -> u32 :=
         let _ := lanes.taken op |> operands b;
         text.take b 93
       )
-      | words.formless   -> text.refuse b 8
+      | words.formless   -> owned_forms.instruction b op
   )
 
 // The shape and the lane of an operation on vectors, or the bytes that a shuffle takes.
@@ -528,17 +548,6 @@ let stated : bytes -> u32 -> u32 :=
       | false -> text.refuse b 8
   )
 
-let operands : bytes -> u32 -> u32 :=
-  | b n -> match n with
-    | 0 -> 0
-    | _ -> (
-      let _ := operand b;
-      operands b (n - 1)
-    )
-
-let operand : bytes -> u32 :=
-  | b -> text.next_index b |> append b
-
 // The type of a literal stands in the upper byte of its operation, where
 // check.lyr puts the type of every other one. An i64 is written as its low
 // and its high word.
@@ -579,30 +588,12 @@ let calling : bytes -> u32 -> u32 :=
     inputs b
   )
 
-// Operands up to the end of the list, after their count.
-let inputs : bytes -> u32 :=
-  | b -> (
-    let at := cells.load4 b places.code_end;
-    let _  := append b 0;
-    more_inputs b 0 at
-  )
-
-let more_inputs : bytes -> u32 -> u32 -> u32 :=
-  | b count at -> match text.peek b with
-    | 93 -> (
-      let _ := cells.store b at count;
-      text.take b 93
-    )
-    | _  -> (
-      let _ := bounded b count;
-      let _ := operand b;
-      more_inputs b (count + 1) at
-    )
-
 let ending : bytes -> u32 :=
   | b -> (
     let op := operation b;
-    let _  := append b op;
+    let _  := match op < words.first_owned with
+      | true  -> append b op
+      | false -> 0;
     match words.ending_of op with
       | words.return   -> inputs b
       | words.jump     -> (
@@ -623,15 +614,7 @@ let ending : bytes -> u32 :=
         let _ := append b 0;
         inputs b
       )
-      | words.endless  -> text.refuse b 8
-  )
-
-// A list of the block and its inputs.
-let edge : bytes -> u32 :=
-  | b -> (
-    let _ := text.take b 91;
-    let _ := text.index b |> append b;
-    inputs b
+      | words.endless  -> owned_forms.ending b op
   )
 
 let switch : bytes -> u32 :=

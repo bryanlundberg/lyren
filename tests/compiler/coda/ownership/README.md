@@ -18,13 +18,27 @@ NAME | MODULE | EXPECT_OWN | EXPECT_GRAPH
 - `EXPECT_OWN` is the exact answer expected from `coda/ownership:verify`
   (`valid` for exit status 0 with silent stdout, or an exact refusal line with
   exit status 1).
-- `EXPECT_GRAPH` is the exact refusal expected from Wire v1
-  `coda/graph:verify`, ensuring Wire v1 readers continue to reject every F2 form.
+- `EXPECT_GRAPH` is the exact answer of `coda/graph:verify`, which has the
+  [rules of the graph](../../../../coda/graph/owned.md) for owned memory
+  but not those of ownership. A module that keeps the former gets
+  `unsupported profile`, also where `EXPECT_OWN` is an `F` code.
 - Every `valid` single-module case is also lowered by `//coda/ownership:lower`
   to Wire v1 JSON, verified by `//coda/graph:verify`, optimized by
   `//coda/graph:optimize` and re-verified. Invalid F2 modules are confirmed to
   be refused by `//coda/ownership:lower` with their exact `P`/`G`/`F` code
   before emitting any JSON.
+
+Each line of [rules.txt](rules.txt) holds both verifiers to the same rule:
+
+```text
+NAME | RESULTS | ARGS | BODY | END | MORE | EXPECT_OWN | EXPECT_GRAPH
+```
+
+- The suite makes a function `f` of the first columns, whose first block has ARGS,
+  BODY and END. MORE has the blocks behind it, and `-` stands for nothing.
+- `EXPECT_OWN` is `-` for a form that the standalone verifier does not know.
+- The two have to agree on each `P` and `G` code. An `F` code or `valid` is
+  `unsupported profile` for the graph.
 
 Each line of [runs.txt](runs.txt) has four columns:
 

@@ -1,6 +1,7 @@
 // What the exports of a module may be. Nobody outside of the module can make a
 // reference or use one, no convention gives a vector over that border, and nobody has
 // asked there for a feature that a function needs. The refusal names the export.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes)
@@ -15,6 +16,8 @@ let env.package.graph.text
 let env.package.graph.names
 
 let env.package.graph.code
+
+let env.package.graph.owned_types
 
 let {pub} module : bytes -> u32 :=
   | b -> cells.load b places.export_count |> exports_from b 0
@@ -50,9 +53,31 @@ let refuse_export : bytes -> u32 -> u32 -> u32 :=
     text.stop ""
   )
 
-// The first type of a list that is no number, or 0.
+// The first type of a list that may not cross, or 0. Numbers and the types for owned memory
+// may, and outcomes if all types in them may.
 let foreign_type : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> match at with
     | _ when at = stop -> 0
     | _ when cells.load b at < words.vector -> foreign_type b (at + 2) stop
-    | _                                     -> cells.load b at
+    | _ -> match cells.load b at |> owned_types.is_one with
+      | false -> cells.load b at
+      | true  -> (
+        let several := cells.load b at |> owned_types.outcomes b;
+        let type    := match several with
+          | 0 -> 0
+          | _ -> cells.load b several |> in_outcomes b (several + 2);
+        match type with
+          | 0 -> foreign_type b (at + 2) stop
+          | _ -> type
+      )
+
+let in_outcomes : bytes -> u32 -> u32 -> u32 :=
+  | b list left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let next := code.after_list b list;
+      let type := foreign_type b (list + 2) next;
+      match type with
+        | 0 -> in_outcomes b next (left - 1)
+        | _ -> type
+    )

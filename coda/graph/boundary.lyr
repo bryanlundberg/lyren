@@ -244,7 +244,13 @@ let scalar : bytes -> u32 -> u32 :=
   | b word -> match word with
     | _ when words.is_type word   -> value_type word
     | _ when words.is_narrow word -> value_type word
-    | _                           -> text.refuse b 8
+    | _                           -> refuse_type b word
+
+// No tool has the rules yet for an import with a type for owned memory.
+let refuse_type : bytes -> u32 -> u32 :=
+  | b word -> match word - words.ptr < 3 with
+    | true  -> text.stop "unsupported profile"
+    | false -> text.refuse b 8
 
 // Narrow numbers live in an i32.
 let value_type : u32 -> u32 :=
@@ -258,8 +264,10 @@ let compound : bytes -> u32 -> u32 :=
     let _    := text.take b 91;
     let _    := text.string b;
     let word := vocabulary.find b;
-    let _    := text.take b 44;
-    let _    := match word with
+    let _    := match word - words.ptr < 3 with
+      | true  -> refuse_type b word
+      | false -> text.take b 44;
+    let _ := match word with
       | _ when word = words.flat   -> (
         let _ := input b k word 0;
         range b (row k)
@@ -341,13 +349,21 @@ let result : bytes -> u32 :=
         let _ := text.take b 93;
         0
       )
-      | 91 -> text.refuse b 11
+      | 91 -> (
+        let open := cells.load4 b places.position;
+        let _    := text.take b 91;
+        let _    := text.string b;
+        match vocabulary.find b - words.ptr < 3 with
+          | true  -> vocabulary.find b |> refuse_type b
+          | false -> text.refuse_at 11 open
+      )
       | _  -> (
         let _    := text.string b;
         let word := vocabulary.find b;
         let _    := match word with
-          | _ when word = words.hidden -> text.refuse b 11
-          | _                          -> scalar b word;
+          | _ when word = words.hidden  -> text.refuse b 11
+          | _ when word = words.or_word -> text.stop "unsupported profile"
+          | _                           -> scalar b word;
         let _ := match text.peek b with
           | 44 -> text.refuse b 11
           | _  -> text.take   b 93;

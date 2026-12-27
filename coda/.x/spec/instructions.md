@@ -162,8 +162,8 @@ proved is refused, and data without a proof lives in flat memory.
 | `["split",s,p,n]` | `state` `state` | The grants for `i64` n bytes from p on, and the rest | Those bytes | F2 |
 | `["merge",s,t]` | `state` | The union | No overlap | F2 |
 
-`W` in step F2 is `i8`, `i16`, `i32`, `i64`, `f32`, or `f64` (`W = "ptr"` waits for step
-F4 shapes so pointer provenance and target-dependent pointer width are verified
+`W` in step F2 is `i8`, `i16`, `i32`, `i64`, `f32`, or `f64`, and with the vectors of F5
+also `v128` (`W = "ptr"` waits for step F4 shapes so pointer provenance and target-dependent pointer width are verified
 soundly; see [memory](memory.md#9-pointers-in-memory)). `size` and `align` are
 literals, and `align` is a power of two. The `own` of a `slot` stays in its function.
 `free` refuses an object that an import has to end.
