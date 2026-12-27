@@ -1,0 +1,153 @@
+// Which type parameters may stand for a type with a duty, see duties.lyr. By chapter 10
+// the usage of x in
+//
+//   let apply : (a -> b) -> a -> b := | f x -> f x
+//
+// is that of the input of f: apply hands x on and does nothing else with it. So a may be
+// linear t, since a function of type linear t -> b consumes what it takes. The same goes
+// for | x -> x. The clause of
+//
+//   let keep : a -> u32 := | x -> 1
+//
+// loses its x, so nothing with a duty goes there, whether an argument or braces say so.
+//
+// Only this direct form counts, and it shows in the signature and in the clause. So a use
+// may come before the check of the body, also in a group.
+
+// A use of a declaration has given its parameters, from this one on, their unknowns.
+let hand_forwarded :=
+  | (b e : bytes) (index parameter ty at : u32) : u32 -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when parameter = 0      -> 0
+    | _ -> (
+      let own := type_effects e parameter;
+      let _   := match true with
+        | _ when opposite (type_kind e parameter = type_parameter) -> 0
+        | _ when sort_small < parameter_sort e parameter           -> 0
+        | _ when forwards b e index parameter ty -> hand_on e own
+        | _ when has_duty e own -> unsupported e missing_generic at
+        | _                     -> 0;
+      hand_forwarded b e index (type_second e parameter) ty at
+    )
+
+// Whether a declaration of this type hands on each value of the parameter.
+let forwards :=
+  | (b e : bytes) (index parameter ty : u32) : bool -> (
+    let clauses := declaration_value e index;
+    let clause  := first_child b clauses;
+    match true with
+      | _ when opposite (node_kind b clauses = tree_clauses) -> false
+      | _ when 0 < next_sibling b clause     -> false
+      | _ when has_note e parameter note_own -> false
+      | _ -> (
+        let inputs := first_child b (first_child b clause);
+        let body   := unwrapped b (clause_body b clause);
+        match node_kind b body with
+          | 1 -> hands_inputs b e inputs ty parameter body
+          | 7 -> match calls_input b e inputs ty parameter body with
+            | true  -> hands_inputs b e inputs ty parameter (after_head b body)
+            | false -> false
+          | _ -> false
+      )
+  )
+
+let after_head :=
+  | (b : bytes) (call : u32) : u32 -> next_sibling b (first_child b call)
+
+// Whether each input of the parameter's type stands once among the names from used on.
+// No other type may hold the parameter but that of a function, whose caller has to do
+// with such a value what its type says.
+let hands_inputs :=
+  | (b e : bytes) (input ty parameter used : u32) : bool -> (
+    let t    := resolve e ty;
+    let name := input_name b input;
+    match true with
+      | _ when input = 0      -> names_plainly e t parameter
+      | _ when braced b input -> false
+      | _ when opposite (type_kind e t = type_arrow)            -> false
+      | _ when opposite (elaborate_step e (node_start b input)) -> false
+      | _ when resolve e (type_first e t) = parameter -> match true with
+        | _ when 0 < usage_of e t -> false
+        | _ when name = 0         -> false
+        | _ when opposite (count_name b name used 0 = 1) -> false
+        | _ -> hands_inputs b e (next_sibling b input) (type_second e t) parameter used
+      | _ when opposite (names_plainly e (type_first e t) parameter) -> false
+      | _ -> hands_inputs b e (next_sibling b input) (type_second e t) parameter used
+  )
+
+// Whether the body is a call of an input with names alone, which takes each value of the
+// parameter as such and is complete. A function that waits for more would keep it.
+let calls_input :=
+  | (b e : bytes) (inputs ty parameter call : u32) : bool -> (
+    let head := type_of_input b e (first_child b call) inputs ty;
+    match head with
+      | 0 -> false
+      | _ -> takes_names b e inputs ty parameter head (after_head b call)
+  )
+
+let takes_names :=
+  | (b e : bytes) (inputs ty parameter callee argument : u32) : bool -> (
+    let f     := resolve e callee;
+    let arrow := type_kind e f = type_arrow;
+    let given := match argument with
+      | 0 -> 0
+      | _ -> type_of_input b e argument inputs ty;
+    match true with
+      | _ when argument = 0   -> opposite arrow
+      | _ when opposite arrow -> false
+      | _ when given = 0      -> false
+      | _ when opposite (elaborate_step e (node_start b argument))       -> false
+      | _ when opposite (same_letter e given (type_first e f) parameter) -> false
+      | _ ->
+        takes_names b e inputs ty parameter (type_second e f) (next_sibling b argument)
+  )
+
+let same_letter :=
+  | (e : bytes) (given wanted parameter : u32) : bool ->
+    match resolve e given = parameter with
+      | true  -> resolve e wanted = parameter
+      | false -> true
+
+// The type of the input that a name stands for, or zero.
+let type_of_input :=
+  | (b e : bytes) (name input ty : u32) : u32 -> (
+    let t := resolve e ty;
+    match true with
+      | _ when input = 0 -> 0
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _ when opposite (type_kind e t = type_arrow)   -> 0
+      | _ when is_input_name b name input              -> type_first e t
+      | _ -> type_of_input b e name (next_sibling b input) (type_second e t)
+  )
+
+let is_input_name :=
+  | (b : bytes) (name input : u32) : bool -> (
+    let bound := input_name b input;
+    match bound with
+      | 0 -> false
+      | _ -> same_name b bound name
+  )
+
+let count_name :=
+  | (b : bytes) (name used found : u32) : u32 -> match used with
+    | 0 -> found
+    | _ -> (
+      let more := match same_name b name used with
+        | true  -> 1
+        | false -> 0;
+      count_name b name (next_sibling b used) (found + more)
+    )
+
+// Whether a type names the parameter only as what functions take and give.
+let names_plainly :=
+  | (e : bytes) (ty parameter : u32) : bool -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = parameter -> true
+      | _ when opposite (type_kind e t = type_arrow) -> opposite (holds e t parameter)
+      | _ when 0 < usage_of e t      -> opposite (holds e t parameter)
+      | _ when opposite (branch e 0) -> false
+      | _ -> match ascended e (names_plainly e (type_first e t) parameter) with
+        | true  -> names_plainly e (type_second e t) parameter
+        | false -> false
+  )

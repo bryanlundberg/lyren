@@ -19,9 +19,12 @@ the result reads it yet.
 ## An erased input
 
 The body has no value for `x`, so any use at run time is `rejected usage` at that
-use. `x` may go to an input that is erased itself. An input without a usage is
-`unsupported expression`, since the checker does not infer that its function
-ignores it, and so is an argument that computes with `x`.
+use. `x` may go to an input that is erased itself. So a loan of `x` is `rejected
+usage` as well, as `ref x` and `inspect x` with `inspect : ref u32 -> u32` are: by
+chapter 10 a read through a loan is a use at run time, and no input that holds a loan is
+inferred as zero. Any other input without a usage is `unsupported expression`, since the
+checker does not infer that its function ignores it, and so is an argument that computes
+with `x`.
 
 A call evaluates what it gives to an erased input and drops the value, so the log
 and a failure of the argument stay. `t` copies or is `linear` and holds no loan;
@@ -53,6 +56,24 @@ unsupported:
 - A partial call that holds `x`, and a place that stores it, as `xs[0] := x`.
 - A failure or an `await` while `x` may be unused, `binder`.
 - A type that may hold a loan, `binder`.
+
+## A type letter for a linear value
+
+In `let apply : (a -> b) -> a -> b := | f x -> f x` the usage of `x` is that of the input
+of `f`, as [chapter 10](../.x/spec/10-elaboration.md#higher-order-use) says of direct
+forwarding. So `a` may stand for `linear t`, and `apply finish (linear t)` consumes its
+value once if `finish` does. [forwarding.lyr](forwarding.lyr) finds this in the
+signature and in the clause of the function:
+
+- It has one clause, whose inputs are names and whose body is an input, as in `| x -> x`,
+  or a complete call of an input with inputs alone, as in `| f y x -> f x y`.
+- Each input of type `a` stands once in that body, where an `a` is taken.
+- `a` stands nowhere else but in what a function takes or gives. `option a`, `ref a` and
+  the entry of a row do not count.
+
+For any other function `a := linear t` is `unsupported generic`, also where braces say
+it, as in `keep {a := linear t}`. That holds for `| f g x -> f (g x)` as well, where
+`g x` may give a function that waits with `x` in it.
 
 ## In a type
 

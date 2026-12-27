@@ -127,6 +127,7 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [local_types.lyr](local_types.lyr) gives a
     [local function](declarations.md#local-functions) parameters of its own.
 33. [arguments.lyr](arguments.lyr) reads the type arguments that braces write.
+    [forwarding.lyr](forwarding.lyr) tells which letters may stand for a linear value.
 34. [binders.lyr](binders.lyr) binds the inputs of a clause, and
     [awaited.lyr](awaited.lyr) one [whose type nothing tells](awaited.md).
 35. [declarations.lyr](declarations.lyr) checks declarations, from `elaborate_unit` on.

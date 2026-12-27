@@ -95,13 +95,13 @@ have the rules for [guards and patterns](guards.md) and for
   path has to consume by one action: `drop`, a call that takes a `linear t` or
   the result of the function. The end of a scope, `_`, a discard, a second use
   and a failure while a name or an argument has the value are ownership errors.
-  A loan of type `ref (linear t)` consumes nothing. No `linear t` stands for a
-  `t`, so a function that may drop its input in silence takes none.
-  Unsupported are a linear value in a field, sum or another linear value,
-  one that a letter stands for, a capture or partial application of one, an
-  await with one around, a match or projection on one, a result of `main`, a
-  loan for `ref t`, and `linear` of a loan, function, box, vector or letter.
-  A result or product may hold one and inherits its linear duty.
+  A loan of type `ref (linear t)` consumes nothing. A result or product may hold a
+  linear value and inherits its duty. No `linear t` stands for a `t`, and a letter stands
+  for one only if its function [hands it on](usages.md#a-type-letter-for-a-linear-value).
+  Unsupported are a linear value in a field, sum or another linear value, a capture
+  or partial application of one, an await with one around, a match or projection on one,
+  a result of `main`, a loan for `ref t`, and `linear` of a loan, function, box, vector
+  or letter.
   `e` cannot see the new binding, so `let x := x;` names an unknown `x`
   unless an outer one exists. `let n : u8 := 3;` checks the value against
   the written type first, so `256` there is a type error at the numeral.
