@@ -1,0 +1,248 @@
+// The float that is nearest to a decimal number, and of two as near the one whose last
+// bit is 0. The number becomes binary with a fixed point: 64 limbs of 16 bits in front
+// of it and 68 behind, the highest first. That is enough for the largest float and for
+// half of the smallest one. Bit 0 is the lowest of the last limb.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.asm_places
+
+let env.package.graph.asm_text
+
+let front_limbs := 64
+
+let all_limbs   := 132
+
+// The most steps over a limb or a piece of a fraction. Fourteen take a unit of work,
+// see asm_cost.lyr.
+let most := 29400000
+
+let {pub} infinity :=
+  | (type : u32) (negative : bool) : (u32, u32) -> match type with
+    | 2 -> (signed 2139095040 negative, 0)
+    | _ -> (0, signed 2146435072 negative)
+
+let signed :=
+  | (top : u32) (negative : bool) : u32 -> match negative with
+    | true  -> top + 2147483648
+    | false -> top
+
+// The digits stand in their table, the first n of them in front of the point. A number
+// that becomes infinite or 0 without being 0 is out of the range of its type.
+let {pub} decimal :=
+  | (b : bytes) (type : u32) (negative : bool) (n all at : u32) : (u32, u32) -> (
+    let _    := cells.clear b asm_places.limbs (limb all_limbs);
+    let top  := front b 0 n front_limbs at;
+    let left := first_from b top front_limbs;
+    let rest := split b n all 0 |> behind b 0 left front_limbs;
+    let f    := first_from b top all_limbs;
+    match f / all_limbs + rest with
+      | 1 when rest = 0 -> zero type negative
+      | _ -> (
+        let _ := must_be b (f < all_limbs) at;
+        rounded b type negative f (0 < rest) at
+      )
+  )
+
+let zero :=
+  | (type : u32) (negative : bool) : (u32, u32) -> match type with
+    | 2 -> (signed 0 negative, 0)
+    | _ -> (0, signed 0 negative)
+
+let must_be :=
+  | (b : bytes) (holds : bool) (at : u32) : u32 ->
+    asm_text.must b holds asm_text.bad_number at
+
+let limb :=
+  | (i : u32) : u32 -> asm_places.limbs + 4 * i
+
+let charge :=
+  | (b : bytes) (steps : u32) : u32 -> (
+    let sum := cells.load4 b asm_places.spent + steps;
+    let _   := asm_text.must_fit b (sum < most);
+    cells.store4 b asm_places.spent sum
+  )
+
+// Put the digits in front of the point into the limbs. Those from `top` on are in use.
+let front :=
+  | (b : bytes) (i n top at : u32) : u32 -> match i with
+    | _ when i = n -> top
+    | _ -> (
+      let _     := charge b (front_limbs - top + 1);
+      let carry := times_ten b (front_limbs - 1) top (get (b, asm_places.digits + i));
+      match carry with
+        | 0 -> front b (i + 1) n top at
+        | _ -> (
+          let _ := must_be b (0 < top) at;
+          let _ := cells.store4 b (limb (top - 1)) carry;
+          front b (i + 1) n (top - 1) at
+        )
+    )
+
+// From limb i up to `top`. The limb behind the highest one is number 2^32 - 1.
+let times_ten :=
+  | (b : bytes) (i top carry : u32) : u32 -> match i + 1 with
+    | _ when i + 1 = top -> carry
+    | _ -> (
+      let p := 10 * cells.load4 b (limb i) + carry;
+      let _ := cells.store4 b (limb i) (p % 65536);
+      times_ten b (i - 1) top (p / 65536)
+    )
+
+// The first limb from f on that is not 0, or `stop`.
+let first_from :=
+  | (b : bytes) (f stop : u32) : u32 -> match f with
+    | _ when f = stop -> stop
+    | _ when cells.load4 b (limb f) = 0 -> first_from b (f + 1) stop
+    | _                                 -> f
+
+let piece :=
+  | (i : u32) : u32 -> asm_places.pieces + 4 * i
+
+// Put the digits behind the point into pieces of four, and return how many there are.
+let split :=
+  | (b : bytes) (i all count : u32) : u32 -> match i < all with
+    | false -> without_zeros b count
+    | true  -> (
+      let n := digit b i all * 1000 + digit b (i + 1) all * 100
+        + digit b (i + 2) all * 10
+        + digit b (i + 3) all;
+      let _ := cells.store4 b (piece count) n;
+      split b (i + 4) all (count + 1)
+    )
+
+let digit :=
+  | (b : bytes) (i all : u32) : u32 -> match i < all with
+    | true  -> get (b, asm_places.digits + i)
+    | false -> 0
+
+let without_zeros :=
+  | (b : bytes) (count : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> match cells.load4 b (piece (count - 1)) with
+      | 0 -> without_zeros b (count - 1)
+      | _ -> count
+
+// Take limbs out of the fraction, one with each multiplication by 2^16. Five from the
+// first one that is not 0 have more bits than any float. The pieces in front of `least`
+// are 0. Return how many pieces are left then.
+let behind :=
+  | (b : bytes) (least f i count : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ when i = all_limbs -> count
+    | _ when f + 5 < i + 1 -> count
+    | _ -> (
+      let _ := charge b (count - least + 3);
+      let (carry, next) := shifted b count least 0;
+      let _     := cells.store4 b (limb i) carry;
+      let found := match f = i with
+        | true  -> match carry with
+          | 0 -> i + 1
+          | _ -> i
+        | false -> f;
+      without_zeros b count |> behind b next found (i + 1)
+    )
+
+// Multiply the pieces in front of number i. What is carried out in front is the limb.
+// Also return the first piece that can be other than 0.
+let shifted :=
+  | (b : bytes) (i least carry : u32) : (u32, u32) -> match i with
+    | 0 -> (carry, 0)
+    | _ when i + 65536 * carry < least + 1 -> (0, i)
+    | _ -> (
+      let p := 65536 * cells.load4 b (piece (i - 1)) + carry;
+      let _ := cells.store4 b (piece (i - 1)) (p % 10000);
+      shifted b (i - 1) least (p / 10000)
+    )
+
+// Take the highest bits of the number and round them. Limb f is the first one, and
+// `more` says whether something is left behind the last. Number `floor` is the lowest
+// bit that the type has.
+let rounded :=
+  | (b : bytes) (type : u32) (negative : bool) (f : u32) (more : bool) (at : u32) :
+      (u32, u32) -> (
+    let width := match type with
+      | 2 -> 24
+      | _ -> 53;
+    let floor := match type with
+      | 2 -> 939
+      | _ -> 14;
+    let top  := 16 * (all_limbs - 1 - f) + bits_of (cells.load4 b (limb f));
+    let last := match floor + width < top with
+      | true  -> top - width
+      | false -> floor;
+    let low  := chunk b last + 65536 * chunk b (last + 16);
+    let high := match type with
+      | 2 -> 0
+      | _ -> chunk b (last + 32) + 65536 * chunk b (last + 48);
+    let up    := goes_up b (last - 1) more (low % 2);
+    let carry := match low + up with
+      | 0 -> up
+      | _ -> 0;
+    encoded b type negative (last - floor) (low + up) (high + carry) at
+  )
+
+let bits_of :=
+  | (n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> 1 + bits_of (n / 2)
+
+// Sixteen bits from bit number `at` on.
+let chunk :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let i    := all_limbs - 1 - at / 16;
+    let step := two_to (at % 16);
+    let low  := load b i / step;
+    low + load b (i - 1) % step * (65536 / step)
+  )
+
+let load :=
+  | (b : bytes) (i : u32) : u32 -> match i < all_limbs with
+    | true  -> cells.load4 b (limb i)
+    | false -> 0
+
+let two_to :=
+  | (n : u32) : u32 -> match n with
+    | 0 -> 1
+    | _ -> 2 * two_to (n - 1)
+
+// Whether the bits up to this one are more than a half, or a half beside an odd number.
+let goes_up :=
+  | (b : bytes) (half : u32) (more : bool) (odd : u32) : u32 ->
+    match chunk b half % 2 with
+    | 0 -> 0
+    | _ -> match more with
+      | true  -> 1
+      | false -> match is_empty b half with
+        | true  -> odd
+        | false -> 1
+
+// Whether no bit below this one is set.
+let is_empty :=
+  | (b : bytes) (at : u32) : bool -> (
+    let i := all_limbs - 1 - at / 16;
+    match load b i % two_to (at % 16) with
+      | 0 -> first_from b (i + 1) all_limbs = all_limbs
+      | _ -> false
+  )
+
+// A number with fewer bits than its type has the exponent 0. For any other one the
+// highest bit adds one to the exponent, so both take the same sum.
+let encoded :=
+  | (b : bytes) (type : u32) (negative : bool) (power low high at : u32) :
+      (u32, u32) -> match type with
+    | 2 -> (
+      let _    := must_be b (power < 254) at;
+      let bits := power * 8388608 + low;
+      let _    := must_be b (bits - 1 < 2139095039) at;
+      (signed bits negative, 0)
+    )
+    | _ -> (
+      let _   := must_be b (power < 2046) at;
+      let top := power * 1048576 + high;
+      let _   := must_be b (0 < top + low / 2 + low % 2) at;
+      let _   := must_be b (top < 2146435072) at;
+      (low, signed top negative)
+    )

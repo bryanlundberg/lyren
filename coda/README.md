@@ -181,7 +181,7 @@ the changed file, and reads only the configuration that changed.
 
 | Package | Depends on | Programs |
 | --- | --- | --- |
-| `coda/graph` | Nothing | `verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow`, `coda_dis` |
+| `coda/graph` | Nothing | `verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow`, `coda_dis`, `coda_asm` |
 | `coda/lift` | `graph` | `lift` |
 | `coda/component` | `graph` | `compile_component` |
 | `coda/machine`, `coda/machine/flagless` | `graph` | |

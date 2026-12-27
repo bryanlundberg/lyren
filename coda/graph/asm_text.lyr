@@ -1,0 +1,401 @@
+// Read `.coda` one character at a time. No rule needs more than the character at hand,
+// so the text is never stored. Whatever is wrong ends the tool with one line on its
+// output, and nothing goes out before the whole text was read.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes, get4, put, put4)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.asm_places
+
+// What `here` answers behind the last character. No character has this number.
+let {pub} last := 1114112
+
+// The codes of the refusals, see asm.md.
+let {pub} bad_bytes  := 1
+
+let {pub} hidden     := 2
+
+let {pub} unexpected := 3
+
+let {pub} bad_word   := 4
+
+let {pub} bad_number := 5
+
+let {pub} bad_place  := 6
+
+let {pub} twice      := 7
+
+let {pub} unknown    := 8
+
+let {pub} unused     := 9
+
+let {pub} bad_order  := 10
+
+let {pub} bad_string := 11
+
+let {pub} results    := 12
+
+let {pub} bad_import := 13
+
+let {pub} too_many   := 14
+
+// The character at hand and its offset in the text.
+let {pub} here :=
+  | (b : bytes) : u32 -> cells.load4 b places.here
+
+let {pub} position :=
+  | (b : bytes) : u32 -> cells.load4 b asm_places.behind - width (here b)
+
+let width :=
+  | (x : u32) : u32 -> match x with
+    | _ when x < 128   -> 1
+    | _ when x < 2048  -> 2
+    | _ when x < 65536 -> 3
+    | _ when x < last  -> 4
+    | _                -> 0
+
+// Stand at the first character. A mark for the order of the bytes means nothing.
+let {pub} open :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.store4 b asm_places.behind 0;
+    match next b with
+      | 65279 -> next b
+      | _     -> 0
+  )
+
+// Go on by one character and return it. A tool pays much for each word that it loads or
+// stores, so whatever goes on returns the character at hand. The bytes have to be
+// UTF-8, and no character may change the direction of the text around it, wherever it
+// stands.
+let {pub} next :=
+  | (b : bytes) : u32 -> (
+    let x  := read 0;
+    let at := get4 (b, asm_places.behind);
+    let _  := match at < most_bytes with
+      | true  -> 0
+      | false -> text.stop "unsupported size";
+    match x < 128 with
+      | true  -> (
+        let _ := put4 (b, asm_places.behind, at + 1);
+        let _ := put4 (b, places.here, x);
+        x
+      )
+      | false -> longer b x at
+  )
+
+// To read more would take a large part of the budget of the tool, see asm_cost.lyr.
+let most_bytes := 10485760
+
+let longer :=
+  | (b : bytes) (x at : u32) : u32 -> match x with
+    | 4294967295 -> arrive b at last 0
+    | _ -> (
+      let (point, more) := character x at;
+      let _ := match turns_text point with
+        | true  -> show_hidden point at
+        | false -> 0;
+      arrive b at point (more + 1)
+    )
+
+let arrive :=
+  | (b : bytes) (at x taken : u32) : u32 -> (
+    let _ := cells.store4 b places.here x;
+    let _ := cells.store4 b asm_places.behind (at + taken);
+    x
+  )
+
+// The rest of a character of several bytes, and how many bytes that is. A longer form
+// than needed, a half of a pair for UTF-16 and a number above 10FFFF are no characters.
+let character :=
+  | (x at : u32) : (u32, u32) -> match x with
+    | _ when x - 192 < 32 -> (continued (x - 192) 1 at |> valid 128   at, 1)
+    | _ when x - 224 < 16 -> (continued (x - 224) 2 at |> valid 2048  at, 2)
+    | _ when x - 240 < 8  -> (continued (x - 240) 3 at |> valid 65536 at, 3)
+    | _                   -> (end_with bad_bytes at, 0)
+
+let continued :=
+  | (sum left at : u32) : u32 -> match left with
+    | 0 -> sum
+    | _ -> (
+      let x := read 0;
+      match x - 128 < 64 with
+        | true  -> continued (64 * sum + x - 128) (left - 1) at
+        | false -> end_with bad_bytes at
+    )
+
+let valid :=
+  | (least at point : u32) : u32 -> match point with
+    | _ when point < least        -> end_with bad_bytes at
+    | _ when point - 55296 < 2048 -> end_with bad_bytes at
+    | _ when point < last         -> point
+    | _                           -> end_with bad_bytes at
+
+// The twelve characters with the property Bidi_Control.
+let turns_text :=
+  | (point : u32) : bool -> match point with
+    | 1564 -> true
+    | _ when point - 8206 < 2 -> true
+    | _ when point - 8234 < 5 -> true
+    | _                       -> point - 8294 < 4
+
+// A name has no character that a reader cannot see. These have the property
+// Default_Ignorable_Code_Point, without those from above.
+let {pub} is_ignorable :=
+  | (point : u32) : bool -> match point with
+    | 173 -> true
+    | 847 -> true
+    | _ when point - 4447 < 2  -> true
+    | _ when point - 6068 < 2  -> true
+    | _ when point - 6155 < 5  -> true
+    | _ when point - 8203 < 3  -> true
+    | _ when point - 8288 < 16 -> true
+    | 12644 -> true
+    | _ when point - 65024 < 16 -> true
+    | 65279 -> true
+    | 65440 -> true
+    | _ when point - 65520 < 9  -> true
+    | _ when point - 113824 < 4 -> true
+    | _ when point - 119155 < 8 -> true
+    | _                         -> point - 917504 < 4096
+
+// Refuse a character that the text must not hold, with its number and its escape.
+let show_hidden :=
+  | (point at : u32) : u32 -> (
+    let _ := begin_line hidden at;
+    let _ := text.show " U+";
+    let _ := hex point 4;
+    let _ := text.show " \\u{";
+    let _ := hex point 4;
+    text.stop "}"
+  )
+
+// At least so many digits.
+let hex :=
+  | (n least : u32) : u32 -> (
+    let _ := match n / 16 + least / 2 with
+      | 0 -> 0
+      | _ -> hex (n / 16) (least - 1);
+    match n % 16 < 10 with
+      | true  -> write (48 + n % 16)
+      | false -> write (55 + n % 16)
+  )
+
+let begin_line :=
+  | (code at : u32) : u32 -> (
+    let _ := write 84;
+    let _ := text.decimal code;
+    let _ := write 64;
+    text.decimal at
+  )
+
+let end_with :=
+  | (code at : u32) : u32 -> (
+    let _ := begin_line code at;
+    text.stop ""
+  )
+
+// Refuse the text. Whether it is one at all comes first, so go over the rest of it.
+let {pub} refuse :=
+  | (b : bytes) (code at : u32) : u32 -> (
+    let _ := drain b;
+    end_with code at
+  )
+
+let {pub} refuse_hidden :=
+  | (b : bytes) : u32 -> (
+    let point := here b;
+    let at    := position b;
+    let _     := drain b;
+    show_hidden point at
+  )
+
+let {pub} refuse_here :=
+  | (b : bytes) : u32 -> position b |> refuse b unexpected
+
+let {pub} must :=
+  | (b : bytes) (holds : bool) (code at : u32) : u32 -> match holds with
+    | true  -> 0
+    | false -> refuse b code at
+
+let {pub} must_not :=
+  | (b : bytes) (holds : bool) (code at : u32) : u32 -> match holds with
+    | true  -> refuse b code at
+    | false -> 0
+
+// The same for something that is no verdict about the text.
+let {pub} unsupported :=
+  | (b : bytes) (reason : bytes) : u32 -> (
+    let _ := drain b;
+    text.stop reason
+  )
+
+let {pub} must_fit :=
+  | (b : bytes) (holds : bool) : u32 -> match holds with
+    | true  -> 0
+    | false -> unsupported b "unsupported size"
+
+let drain :=
+  | (b : bytes) : u32 -> drain_from b (here b)
+
+let drain_from :=
+  | (b : bytes) (x : u32) : u32 -> match x = last with
+    | true  -> 0
+    | false -> next b |> drain_from b
+
+// Go over this character, which has to be the one at hand, and return the next one.
+let {pub} take :=
+  | (b : bytes) (x : u32) : u32 -> match here b = x with
+    | true  -> next b
+    | false -> refuse_here b
+
+// Spaces and tabs separate tokens, and nobody needs them where a token ends by itself.
+let {pub} spaces :=
+  | (b : bytes) : u32 -> here b |> spaces_from b
+
+let spaces_from :=
+  | (b : bytes) (x : u32) : u32 -> match x with
+    | 32 -> next b |> spaces_from b
+    | 9  -> next b |> spaces_from b
+    | _  -> x
+
+// Take a character with the spaces on both sides.
+let {pub} mark :=
+  | (b : bytes) (x : u32) : u32 -> match spaces b = x with
+    | true  -> next b |> spaces_from b
+    | false -> refuse_here b
+
+// The end of a declaration, a label or an instruction, and all empty lines behind it.
+let {pub} line :=
+  | (b : bytes) : u32 -> (
+    let x := spaces b;
+    match ends_line x with
+      | true  -> blank_from b x
+      | false -> refuse_here b
+  )
+
+// Whether nothing but a comment is left in the line.
+let {pub} is_at_end :=
+  | (b : bytes) : bool -> spaces b |> ends_line
+
+let ends_line :=
+  | (x : u32) : bool -> match x with
+    | 10 -> true
+    | 13 -> true
+    | 47 -> true
+    | _  -> x = last
+
+// Go to the next character that is no space, no line break and in no comment.
+let {pub} blank :=
+  | (b : bytes) : u32 -> here b |> blank_from b
+
+let blank_from :=
+  | (b : bytes) (x : u32) : u32 -> match x with
+    | 32 -> next b |> blank_from b
+    | 9  -> next b |> blank_from b
+    | 10 -> next b |> blank_from b
+    | 13 -> (
+      let _ := next b;
+      take b 10 |> blank_from b
+    )
+    | 47 -> (
+      let _ := next b;
+      take b 47 |> comment b |> blank_from b
+    )
+    | _  -> x
+
+let comment :=
+  | (b : bytes) (x : u32) : u32 -> match x with
+    | 10              -> x
+    | 13              -> x
+    | _ when x = last -> x
+    | _               -> next b |> comment b
+
+// A symbol, or the two characters of ASCII that stand for it.
+let {pub} symbol :=
+  | (b : bytes) (glyph first second : u32) : u32 -> match spaces b = glyph with
+    | true  -> next b |> spaces_from b
+    | false -> (
+      let _ := take b first;
+      take b second |> spaces_from b
+    )
+
+let {pub} arrow :=
+  | (b : bytes) : u32 -> symbol b 8594 45 62
+
+let {pub} back :=
+  | (b : bytes) : u32 -> symbol b 8592 60 45
+
+let {pub} tail :=
+  | (b : bytes) : u32 -> symbol b 8658 61 62
+
+let {pub} trap :=
+  | (b : bytes) : u32 -> symbol b 8869 33 33
+
+let {pub} arm :=
+  | (b : bytes) : u32 -> match spaces b with
+    | 124 -> (
+      let _ := next b;
+      let _ := take b 45;
+      take b 62 |> spaces_from b
+    )
+    | _   -> take b 8614 |> spaces_from b
+
+let {pub} binding :=
+  | (b : bytes) : u32 -> (
+    let _ := spaces b;
+    let _ := take b 58;
+    take b 61 |> spaces_from b
+  )
+
+let {pub} times :=
+  | (b : bytes) : u32 -> match spaces b with
+    | 42 -> next b |> spaces_from b
+    | _  -> take b 215 |> spaces_from b
+
+// Read a word into places.string with a NUL behind it, as text.lyr does. Its first
+// letter is a small one of ASCII.
+let {pub} word :=
+  | (b : bytes) : u32 -> word_from b false
+
+// The same with dots inside.
+let {pub} dotted_word :=
+  | (b : bytes) : u32 -> word_from b true
+
+let word_from :=
+  | (b : bytes) (has_dots : bool) : u32 -> (
+    let x := here b;
+    match x - 97 < 26 with
+      | true  -> word_letters b has_dots 0 0 x
+      | false -> refuse_here b
+  )
+
+let word_letters :=
+  | (b : bytes) (has_dots : bool) (n hash x : u32) : u32 ->
+    match is_letter x has_dots with
+    | true  -> (
+      let _ := match n < longest_word with
+        | true  -> 0
+        | false -> position b - n |> refuse b bad_word;
+      let _ := put (b, places.string + n, x);
+      next b |> word_letters b has_dots (n + 1) (hash * 37 + x)
+    )
+    | false -> (
+      let _ := put (b, places.string + n, 0);
+      cells.store4 b places.string_size (n + 65536 * hash)
+    )
+
+let longest_word := 96
+
+let is_letter :=
+  | (x : u32) (has_dots : bool) : bool -> match x with
+    | _ when x - 97 < 26 -> true
+    | _ when x - 48 < 10 -> true
+    | 95                 -> true
+    | 46                 -> has_dots
+    | _                  -> false

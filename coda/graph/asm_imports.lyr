@@ -1,0 +1,275 @@
+// The `imp` lines of `.coda`. boundary.lyr has the rules that they share with the other
+// readers and the table for the parts of one, and imports.lyr the form of the cells.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.boundary
+
+let env.package.graph.names
+
+let env.package.graph.notation
+
+let env.package.graph.parts.(append)
+
+let env.package.graph.words
+
+let env.package.graph.asm_code
+
+let env.package.graph.asm_numbers
+
+let env.package.graph.asm_strings
+
+let env.package.graph.asm_text
+
+let env.package.graph.asm_types
+
+let env.package.graph.asm_words
+
+// Read a line behind its word. The code of the module only has imports so far.
+let {pub} line :=
+  | (b : bytes) : u32 -> (
+    let at    := asm_text.position b;
+    let n     := asm_code.function_name b;
+    let _     := asm_text.must_not b (names.is_declared b n) asm_text.twice at;
+    let _     := cells.load4 b places.code_end |> names.declare b n;
+    let _     := asm_text.mark b 61;
+    let from  := asm_text.position b;
+    let stop  := origin b;
+    let _     := asm_text.spaces   b;
+    let args  := asm_text.position b;
+    let count := inputs b;
+    let _ := asm_text.must b (boundary.has_lengths b 0 count) asm_text.bad_import args;
+    let _ := asm_text.arrow b;
+    let given := result b;
+    let fits  := boundary.fits_call b count given;
+    let _     := asm_text.must b fits asm_text.bad_import from;
+    let _     := asm_text.spaces b;
+    let _     := boundary.place b n count given (reach b);
+    let _     := pour b boundary.from stop;
+    let _ := cells.load b places.import_count + 1 |> cells.store b places.import_count;
+    cells.load4 b places.code_end |> cells.store4 b places.functions
+  )
+
+let pour :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> append b;
+      pour b (at + 2) stop
+    )
+
+// Read where the code is into the table, and return the place behind that.
+let origin :=
+  | (b : bytes) : u32 -> (
+    let at := asm_text.position b;
+    let _  := asm_text.word     b;
+    let n  := asm_words.must_find b notation.linux_word 4 at;
+    let _  := asm_text.spaces b;
+    let to := boundary.from + 2;
+    match n with
+      | 0 -> (
+        let _    := cells.store b boundary.from words.linux;
+        let call := asm_numbers.word b;
+        let _    := asm_text.must_fit b (call < 2147483648);
+        let _    := cells.store4 b to call;
+        to + 4
+      )
+      | 1 -> (
+        let _ := cells.store b boundary.from words.c;
+        string b boundary.symbol to
+      )
+      | 2 -> (
+        let _    := cells.store b boundary.from words.wasm;
+        let next := string b boundary.printable to;
+        let _    := asm_text.spaces b;
+        string b boundary.printable next
+      )
+      | _ -> (
+        let _ := cells.store b boundary.from words.start;
+        let _ := service b |> cells.store b to;
+        to + 2
+      )
+  )
+
+// The graph has four of the services.
+let service :=
+  | (b : bytes) : u32 -> (
+    let at := asm_text.position b;
+    let _  := asm_text.word     b;
+    let _  := match asm_words.is_among b "environment_size environment_copy " with
+      | true  -> asm_text.unsupported b "unsupported import"
+      | false -> 0;
+    words.argc + asm_words.must_find b notation.argc_word 4 at
+  )
+
+// Read a string as a list of letters, and return the place behind it. A symbol has to
+// be one of C. The graph has fewer names for WebAssembly than the format.
+let string :=
+  | (b : bytes) (kind : boundary.spelling) (to : u32) : u32 -> (
+    let at := asm_text.position b;
+    let _  := asm_text.take b 34;
+    letters b kind to 0 at
+  )
+
+let letters :=
+  | (b : bytes) (kind : boundary.spelling) (to n at : u32) : u32 -> (
+    let x := asm_strings.character b false;
+    match x = asm_text.last with
+      | true  -> (
+        let _ := boundary.can_end kind n |> must_be b kind at;
+        let _ := cells.store b to n;
+        to + 2 + 2 * n
+      )
+      | false -> (
+        let _ := boundary.is_letter kind x n |> must_be b kind at;
+        let _ := asm_text.must_fit b (n < boundary.most_letters);
+        let _ := cells.store b (to + 2 + 2 * n) x;
+        letters b kind to (n + 1) at
+      )
+  )
+
+let must_be :=
+  | (b : bytes) (kind : boundary.spelling) (at : u32) (holds : bool) : u32 ->
+    match holds with
+    | true  -> 0
+    | false -> match kind with
+      | boundary.symbol    -> asm_text.refuse b asm_text.bad_import at
+      | boundary.printable -> asm_text.unsupported b "unsupported import"
+
+let inputs :=
+  | (b : bytes) : u32 -> (
+    let n := match asm_text.mark b 40 with
+      | 41 -> 0
+      | _  -> inputs_from b 0;
+    let _ := asm_text.take b 41;
+    n
+  )
+
+let inputs_from :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := asm_text.position b |> asm_types.bounded b n;
+    let _ := cells.clear b (boundary.row n) (boundary.row (n + 1));
+    let _ := input b n;
+    match asm_text.spaces b with
+      | 44 -> (
+        let _ := asm_text.mark b 44;
+        inputs_from b (n + 1)
+      )
+      | _  -> n + 1
+  )
+
+let input :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let at   := asm_text.position    b;
+    let _    := asm_text.dotted_word b;
+    let kind := asm_words.find b notation.flat_read 3;
+    match kind with
+      | 0 -> range b n words.r
+      | 1 -> range b n words.rw
+      | 2 -> hidden b n
+      | _ -> (
+        let word := scalar b at;
+        match words.is_narrow word with
+          | true  -> boundary.input b n word 0
+          | false -> boundary.input b n word (word - words.first_type)
+      )
+  )
+
+// The type of a value or a narrower number of foreign code, by its word in the graph.
+let scalar :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let type := asm_words.find b notation.first_type 4;
+    match type with
+      | _ when type < 4 -> words.first_type + type
+      | _ -> (
+        let _ := match asm_words.is_among b "ptr own state " with
+          | true  -> asm_text.unsupported b "unsupported profile"
+          | false -> 0;
+        words.first_narrow + asm_words.must_find b notation.first_narrow 4 at
+      )
+  )
+
+// A hidden i32 has no type in the text, and an i64 has it in parentheses.
+let hidden :=
+  | (b : bytes) (n : u32) : u32 -> match asm_text.here b with
+    | 40 -> (
+      let _ := asm_text.mark b 40;
+      let _ := asm_words.one_of b (notation.first_type + 1) 1;
+      let _ := asm_text.spaces b;
+      let _ := asm_text.take b 41;
+      boundary.input b n words.hidden 1
+    )
+    | _  -> boundary.input b n words.hidden 0
+
+// A length is a number of bytes, or an input times so many.
+let range :=
+  | (b : bytes) (n mode : u32) : u32 -> (
+    let row := boundary.row n;
+    let _   := boundary.input b n words.flat 0;
+    let _   := cells.store b (row + 2) mode;
+    let _   := match asm_text.mark b 91 with
+      | 37 -> (
+        let _     := asm_text.next     b;
+        let k     := asm_numbers.index b;
+        let _     := asm_text.times    b;
+        let at    := asm_text.position b;
+        let scale := asm_numbers.word  b;
+        let _     := asm_text.must b (0 < scale) asm_text.bad_import at;
+        let _     := asm_text.must_fit b (scale < 2147483648);
+        let _     := cells.store4 b (row + 6) scale;
+        match k < 128 with
+          | true  -> cells.store b (row + 4) (k + 1)
+          | false -> cells.store b (row + 4) 129
+      )
+      | _  -> (
+        let length := asm_numbers.word b;
+        let _      := asm_text.must_fit b (length < 2147483648);
+        cells.store4 b (row + 6) length
+      );
+    let _ := asm_text.spaces b;
+    asm_text.take b 93
+  )
+
+// Return the word for the only result, or 0. Another list behind a bar is an outcome,
+// which only owned memory has.
+let result :=
+  | (b : bytes) : u32 -> (
+    let at := asm_text.position b;
+    match asm_text.here b with
+      | 40 -> (
+        let word := match asm_text.mark b 40 with
+          | 41 -> 0
+          | _  -> its_word b;
+        let _ := match asm_text.spaces b with
+          | 44 -> asm_text.refuse b asm_text.bad_import at
+          | _  -> asm_text.take b 41;
+        match asm_text.spaces b with
+          | 124 -> asm_text.unsupported b "unsupported profile"
+          | _   -> word
+      )
+      | _  -> its_word b
+  )
+
+let its_word :=
+  | (b : bytes) : u32 -> (
+    let at := asm_text.position b;
+    let _  := asm_text.word     b;
+    scalar b at
+  )
+
+// Only outcomes have something to choose, so no word stands in front.
+let reach :=
+  | (b : bytes) : u32 -> (
+    let _  := asm_text.take b 33;
+    let at := asm_text.position b;
+    let _  := asm_text.word     b;
+    match asm_words.is_among b "args " with
+      | true  -> words.args
+      | false -> match asm_words.is_among b "all " with
+        | true  -> words.all
+        | false -> asm_text.refuse b asm_text.bad_word at
+  )

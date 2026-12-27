@@ -1,7 +1,7 @@
 # Printing the text of Wire v2
 
 [Wire v1](README.md) · [Reading Wire v2](wire.md) ·
-[Text notation](../.x/spec/wire-v2-text.md)
+[Reading the text](asm.md) · [Text notation](../.x/spec/wire-v2-text.md)
 
 `coda_dis` reads a module from its input and prints it as `.coda`. It takes a `.cw` module
 of [Wire v2](wire.md) or a module of [Wire v1](README.md), and it checks the module as
@@ -31,7 +31,8 @@ arguments, so the request is part of the input. Another line that begins with `a
 | [dis_types.lyr](dis_types.lyr) | The order of the types and the `type` lines |
 | [dis_names.lyr](dis_names.lyr) | The names of values and blocks |
 | [dis_numbers.lyr](dis_numbers.lyr) | Integer and float literals |
-| [dis_out.lyr](dis_out.lyr) | Spellings, output and its limit |
+| [dis_out.lyr](dis_out.lyr) | Output and its limit |
+| [notation.lyr](notation.lyr) | The words of the text |
 | [dis_places.lyr](dis_places.lyr) | Where the tables stand |
 
 ## What the text looks like

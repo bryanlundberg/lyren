@@ -1,0 +1,193 @@
+// The strings of `.coda` and its start data. A string in plain quotes is UTF-8 and
+// names something of foreign code. One behind `b` or `x` has any bytes.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.segments
+
+let env.package.graph.asm_numbers
+
+let env.package.graph.asm_places
+
+let env.package.graph.asm_text
+
+// Read a character of a string whose quote was read. It is `asm_text.last` behind the
+// last one, where the other quote stood, and more than that for an octet, which only
+// bytes have.
+let {pub} character :=
+  | (b : bytes) (has_octets : bool) : u32 -> (
+    let x  := asm_text.here     b;
+    let at := asm_text.position b;
+    match x with
+      | 34 -> (
+        let _ := asm_text.next b;
+        asm_text.last
+      )
+      | 92 -> (
+        let _ := asm_text.next b;
+        escape b has_octets at
+      )
+      | _  -> (
+        let _ := asm_text.must b (can_stand x) asm_text.bad_string at;
+        let _ := asm_text.next b;
+        x
+      )
+  )
+
+// A string ends in its line.
+let can_stand :=
+  | (x : u32) : bool -> match x with
+    | 10 -> false
+    | 13 -> false
+    | _  -> x < asm_text.last
+
+let {pub} octet := 2097152
+
+let escape :=
+  | (b : bytes) (has_octets : bool) (at : u32) : u32 -> (
+    let x := asm_text.here b;
+    let _ := match x < asm_text.last with
+      | true  -> asm_text.next b
+      | false -> 0;
+    match x with
+      | 48  -> 0
+      | 110 -> 10
+      | 114 -> 13
+      | 116 -> 9
+      | 92  -> 92
+      | 34  -> 34
+      | 117 -> scalar b at
+      | 120 when has_octets -> (
+        let high := digit b at;
+        octet + 16 * high + digit b at
+      )
+      | _                   -> refuse b at
+  )
+
+let refuse :=
+  | (b : bytes) (at : u32) : u32 -> asm_text.refuse b asm_text.bad_string at
+
+let digit :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let d := asm_text.here b |> asm_numbers.value_of;
+    let _ := asm_text.must b (d < 16) asm_text.bad_string at;
+    let _ := asm_text.next b;
+    d
+  )
+
+// One to six digits in braces, which name a character.
+let scalar :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _     := asm_text.must b (asm_text.here b = 123) asm_text.bad_string at;
+    let _     := asm_text.next b;
+    let first := digit b at;
+    let point := digits b first 5 at;
+    let _     := asm_text.must b (asm_text.here b = 125) asm_text.bad_string at;
+    let _     := asm_text.next b;
+    match point with
+      | _ when point - 55296 < 2048  -> refuse b at
+      | _ when point < asm_text.last -> point
+      | _                            -> refuse b at
+  )
+
+let digits :=
+  | (b : bytes) (sum left at : u32) : u32 -> match asm_text.here b with
+    | 125 -> sum
+    | _   -> (
+      let _ := asm_text.must b (0 < left) asm_text.bad_string at;
+      let d := digit b at;
+      digits b (16 * sum + d) (left - 1) at
+    )
+
+// Read a segment of start data behind its word, `least` being the lowest address that
+// it may have, or anything for the first one. Return the address behind it. Its bytes
+// go straight to their place, see segments.lyr.
+let {pub} segment :=
+  | (b : bytes) (least : u32) : u32 -> (
+    let place := asm_text.position b;
+    let at    := asm_numbers.word  b;
+    let _     := asm_text.must b (is_behind b least at) asm_text.bad_order place;
+    let _     := asm_text.mark b 61;
+    let from  := asm_text.position b;
+    let to    := segments.end b |> segments.content;
+    let stop  := match asm_text.here b with
+      | 120 -> (
+        let _ := asm_text.next b;
+        let _ := asm_text.take b 34;
+        pairs b to
+      )
+      | _   -> (
+        let _ := asm_text.take b 98;
+        let _ := asm_text.take b 34;
+        octets b to
+      );
+    let n := stop - to;
+    let _ := asm_text.must b (0 < n) asm_text.bad_string from;
+    let _ := asm_text.must b (segments.is_inside b at n) asm_text.bad_order place;
+    let _ := segments.total b + n |> cells.store4 b places.data_size;
+    let _ := segments.set_apart b at n;
+    at + n
+  )
+
+let is_behind :=
+  | (b : bytes) (least at : u32) : bool -> match segments.total b with
+    | 0 -> true
+    | _ -> match least with
+      | 0 -> false
+      | _ -> least - 1 < at
+
+let store :=
+  | (b : bytes) (to x : u32) : u32 -> (
+    let _ := asm_text.must_fit b (to < places.other_stop);
+    let _ := put (b, to, x);
+    to + 1
+  )
+
+// Pairs of small digits, up to the quote. Return the place behind the last byte.
+let pairs :=
+  | (b : bytes) (to : u32) : u32 -> match asm_text.here b with
+    | 34 -> (
+      let _ := asm_text.next b;
+      to
+    )
+    | _  -> (
+      let high := small_digit b;
+      16 * high + small_digit b |> store b to |> pairs b
+    )
+
+let small_digit :=
+  | (b : bytes) : u32 -> (
+    let x := asm_text.here b;
+    let _ := match x - 65 < 6 with
+      | true  -> asm_text.position b |> refuse b
+      | false -> 0;
+    asm_text.position b |> digit b
+  )
+
+let octets :=
+  | (b : bytes) (to : u32) : u32 -> (
+    let x := character b true;
+    match x with
+      | _ when x = asm_text.last -> to
+      | _ when x < 128           -> store b to x |> octets b
+      | _ when octet < x + 1     -> store b to (x - octet) |> octets b
+      | _                        -> encoded b to x |> octets b
+  )
+
+// A character beyond ASCII as the bytes of UTF-8.
+let encoded :=
+  | (b : bytes) (to x : u32) : u32 -> match x with
+    | _ when x < 2048  -> store b to (192 + x / 64)     |> following b x 1
+    | _ when x < 65536 -> store b to (224 + x / 4096)   |> following b x 2
+    | _                -> store b to (240 + x / 262144) |> following b x 3
+
+let following :=
+  | (b : bytes) (x left to : u32) : u32 -> match left with
+    | 0 -> to
+    | 1 -> store b to (128 + x % 64)
+    | 2 -> store b to (128 + x / 64   % 64) |> following b x 1
+    | _ -> store b to (128 + x / 4096 % 64) |> following b x 2

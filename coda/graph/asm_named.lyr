@@ -1,0 +1,214 @@
+// Write the NAMES section of a module that comes from `.coda`, see wire_names.lyr for
+// its reader. The length stands in front, so one walk counts the bytes and a second one
+// writes them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.imports
+
+let env.package.graph.wire
+
+let env.package.graph.wire_sink
+
+let env.package.graph.asm_places
+
+let env.package.graph.asm_names
+
+let env.package.graph.asm_text
+
+// The most bytes of the section that the readers of this repository take.
+let most := 4194304
+
+// Put the names in order, give each its number, and find out how many bytes all take.
+// `total` is the number of functions.
+let {pub} prepare :=
+  | (b : bytes) (total : u32) : u32 -> match asm_names.count b with
+    | 0 -> 0
+    | _ -> (
+      let count := asm_names.count b;
+      let _     := cells.load4 b asm_places.record_count
+        |> cells.store4 b (asm_names.first_record total);
+      let _ := fill b 0 count;
+      let _ := heap b (count / 2) count;
+      let _ := drain b count;
+      let _ := number_from b 0 count;
+      let _ := section b total;
+      asm_text.must_fit b (cells.load4 b asm_places.named_size < most + 1)
+    )
+
+let {pub} write_all :=
+  | (b : bytes) (total : u32) : u32 -> match asm_names.count b with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.load4 b asm_places.named_size |> wire_sink.open b 128;
+      let _ := cells.store4 b asm_places.is_written 1;
+      section b total
+    )
+
+let entry :=
+  | (i : u32) : u32 -> asm_places.name_order + 4 * i
+
+let fill :=
+  | (b : bytes) (s count : u32) : u32 -> match s with
+    | _ when s = count -> 0
+    | _ -> (
+      let _ := cells.store4 b (entry s) (asm_names.row s);
+      fill b (s + 1) count
+    )
+
+// Sort the rows. A heap has the last of them at its top.
+let heap :=
+  | (b : bytes) (left count : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := sift b (left - 1) count;
+      heap b (left - 1) count
+    )
+
+let drain :=
+  | (b : bytes) (count : u32) : u32 -> match count with
+    | 0 -> 0
+    | 1 -> 0
+    | _ -> (
+      let _ := swap b 0 (count - 1);
+      let _ := sift b 0 (count - 1);
+      drain b (count - 1)
+    )
+
+let swap :=
+  | (b : bytes) (i k : u32) : u32 -> (
+    let x := cells.load4 b (entry i);
+    let _ := cells.load4 b (entry k) |> cells.store4 b (entry i);
+    cells.store4 b (entry k) x
+  )
+
+let sift :=
+  | (b : bytes) (i count : u32) : u32 -> match 2 * i + 1 < count with
+    | false -> 0
+    | true  -> (
+      let child := later b (2 * i + 1) count;
+      match is_before b i child with
+        | false -> 0
+        | true  -> (
+          let _ := swap b i child;
+          sift b child count
+        )
+    )
+
+let later :=
+  | (b : bytes) (first count : u32) : u32 -> match first + 1 < count with
+    | false -> first
+    | true  -> match is_before b first (first + 1) with
+      | true  -> first + 1
+      | false -> first
+
+let is_before :=
+  | (b : bytes) (i k : u32) : bool -> (
+    let left  := cells.load4 b (entry i);
+    let right := cells.load4 b (entry k);
+    let from  := cells.load4 b left;
+    let other := cells.load4 b right;
+    wire.precedes b from (from + cells.load4 b (left + 4)) other
+      (other + cells.load4 b (right + 4))
+  )
+
+// No function needs its marks any more, so the number of a name takes their place.
+let number_from :=
+  | (b : bytes) (i count : u32) : u32 -> match i with
+    | _ when i = count -> 0
+    | _ -> (
+      let at := cells.load4 b (entry i);
+      let _  := cells.store4 b (at + 8) i;
+      number_from b (i + 1) count
+    )
+
+let section :=
+  | (b : bytes) (total : u32) : u32 -> (
+    let _ := asm_names.count b |> number b;
+    let _ := strings b 0 (asm_names.count b);
+    let _ := functions_with b 0 total 0 |> number b;
+    functions b 0 total
+  )
+
+let number :=
+  | (b : bytes) (n : u32) : u32 -> match cells.load4 b asm_places.is_written with
+    | 0 -> wire_sink.extent n |> count_bytes b
+    | _ -> (
+      let at := wire_sink.position b;
+      let _  := wire_sink.number b n;
+      wire_sink.empty b at
+    )
+
+let count_bytes :=
+  | (b : bytes) (n : u32) : u32 ->
+    cells.load4 b asm_places.named_size + n |> cells.store4 b asm_places.named_size
+
+let strings :=
+  | (b : bytes) (i count : u32) : u32 -> match i with
+    | _ when i = count -> 0
+    | _ -> (
+      let at     := cells.load4 b (entry i);
+      let place  := cells.load4 b at;
+      let length := cells.load4 b (at + 4);
+      let _      := number b length;
+      let _      := match cells.load4 b asm_places.is_written with
+        | 0 -> count_bytes b length
+        | _ -> wire_sink.pour b place (place + length);
+      strings b (i + 1) count
+    )
+
+let start :=
+  | (b : bytes) (k : u32) : u32 -> asm_names.first_record k |> cells.load4 b
+
+// Only a function with a name is in the section.
+let functions_with :=
+  | (b : bytes) (k total sum : u32) : u32 -> match k with
+    | _ when k = total -> sum
+    | _ when start b k = start b (k + 1) -> functions_with b (k + 1) total sum
+    | _                                  -> functions_with b (k + 1) total (sum + 1)
+
+let functions :=
+  | (b : bytes) (k total : u32) : u32 -> match k with
+    | _ when k = total -> 0
+    | _ when start b k = start b (k + 1) -> functions b (k + 1) total
+    | _ -> (
+      let _ := imports.count b + k |> number b;
+      let _ := list b (start b k) (start b (k + 1)) 0;
+      let _ := list b (start b k) (start b (k + 1)) 1;
+      functions b (k + 1) total
+    )
+
+// The values of a function and then its blocks. Both ascend, as the text defines them.
+let list :=
+  | (b : bytes) (at stop kind : u32) : u32 -> (
+    let _ := counted b at stop kind 0 |> number b;
+    entries b at stop kind
+  )
+
+let record :=
+  | (b : bytes) (at : u32) : u32 -> cells.load4 b (asm_places.records + 4 * at)
+
+let counted :=
+  | (b : bytes) (at stop kind sum : u32) : u32 -> match at with
+    | _ when at = stop -> sum
+    | _ when record b at / 2147483648 = kind -> counted b (at + 1) stop kind (sum + 1)
+    | _                                      -> counted b (at + 1) stop kind sum
+
+let entries :=
+  | (b : bytes) (at stop kind : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let packed := record b at;
+      let _      := match packed / 2147483648 = kind with
+        | false -> 0
+        | true  -> (
+          let s := packed / 16384 % 131072;
+          let _ := number b (packed % 16384);
+          cells.load4 b (asm_names.row s + 8) |> number b
+        );
+      entries b (at + 1) stop kind
+    )

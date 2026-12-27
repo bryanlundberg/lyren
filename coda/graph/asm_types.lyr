@@ -1,0 +1,172 @@
+// The types of `.coda` and the `type` lines. The graph has a number for each signature,
+// so a type that is written out and one that stands for it by `#k` are the same here.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.notation
+
+let env.package.graph.signatures
+
+let env.package.graph.wire_entries
+
+let env.package.graph.words
+
+let env.package.graph.asm_numbers
+
+let env.package.graph.asm_places
+
+let env.package.graph.asm_text
+
+let env.package.graph.asm_words
+
+// How many signatures can stand in each other, as in types.lyr.
+let deepest := 16
+
+// The most items of a list of types or operands.
+let {pub} most_items := 128
+
+let {pub} bounded :=
+  | (b : bytes) (n at : u32) : u32 ->
+    asm_text.must b (n < most_items) asm_text.too_many at
+
+// Read a type and return its number in the graph.
+let {pub} value :=
+  | (b : bytes) : u32 -> value_in b asm_places.type_lists 0
+
+// Read what stands behind the arrow of a function, and return the place of the list.
+let {pub} results :=
+  | (b : bytes) : u32 -> (
+    let _ := results_in b asm_places.type_lists 0;
+    asm_places.type_lists
+  )
+
+// Nothing stands from a place on.
+let value_in :=
+  | (b : bytes) (at depth : u32) : u32 -> match asm_text.here b with
+    | 35 -> bound b
+    | _  -> (
+      let from := asm_text.position b;
+      let _    := asm_text.word     b;
+      let type := asm_words.find b notation.first_type 5;
+      match type with
+        | _ when type = words.vector -> asm_text.unsupported b "unsupported profile"
+        | _ when type < 4            -> type
+        | _ -> match asm_words.find b notation.fn_word 1 with
+          | 0 -> signature b at depth
+          | _ -> other_type b from
+    )
+
+// Types of owned memory and of shapes.
+let others := "ptr own state tree nullable "
+
+let other_type :=
+  | (b : bytes) (at : u32) : u32 -> match asm_words.is_among b others with
+    | true  -> asm_text.unsupported b "unsupported profile"
+    | false -> asm_text.refuse b asm_text.bad_word at
+
+let signature :=
+  | (b : bytes) (at depth : u32) : u32 -> (
+    let _    := asm_text.must_fit b (depth < deepest);
+    let _    := asm_text.spaces b;
+    let back := list b at (depth + 1);
+    let _    := asm_text.arrow b;
+    let _    := results_in b back (depth + 1);
+    let type := signatures.intern b at back;
+    let _    := asm_text.must_fit b (0 < type);
+    type
+  )
+
+// Several results or none stand in parentheses, and one stands alone. A bar behind the
+// parentheses leads to another outcome, which only owned memory has.
+let results_in :=
+  | (b : bytes) (at depth : u32) : u32 -> match asm_text.here b with
+    | 40 -> (
+      let stop := list b at depth;
+      match asm_text.spaces b with
+        | 124 -> asm_text.unsupported b "unsupported profile"
+        | _   -> stop
+    )
+    | _  -> (
+      let _ := value_in b (at + 2) depth |> cells.store b (at + 2);
+      let _ := cells.store b at 1;
+      at + 4
+    )
+
+// Return the place behind the list.
+let list :=
+  | (b : bytes) (at depth : u32) : u32 -> (
+    let _ := asm_text.take b 40;
+    let n := match asm_text.spaces b with
+      | 41 -> 0
+      | _  -> items b at 0 depth;
+    let _ := asm_text.take b 41;
+    let _ := cells.store b at n;
+    at + 2 + 2 * n
+  )
+
+let items :=
+  | (b : bytes) (at n depth : u32) : u32 -> (
+    let _  := asm_text.position b |> bounded b n;
+    let to := at + 2 + 2 * n;
+    let _  := value_in b to depth |> cells.store b to;
+    match asm_text.spaces b with
+      | 44 -> (
+        let _ := asm_text.mark b 44;
+        items b at (n + 1) depth
+      )
+      | _  -> n + 1
+  )
+
+let row :=
+  | (k : u32) : u32 -> asm_places.bindings + 8 * k
+
+let count :=
+  | (b : bytes) : u32 -> cells.load4 b asm_places.binding_count
+
+// The type of a line further up.
+let bound :=
+  | (b : bytes) : u32 -> (
+    let at := asm_text.position b;
+    let _  := asm_text.take b 35;
+    let k  := asm_numbers.index b;
+    let _  := asm_text.must b (k < count b) asm_text.unknown at;
+    cells.load b (row k)
+  )
+
+// Read a line behind its word. The lines count from 0, and each has another signature.
+let {pub} line :=
+  | (b : bytes) : u32 -> (
+    let at := asm_text.position b;
+    let _  := asm_text.take b 35;
+    let k  := asm_numbers.index b;
+    let _  := asm_text.must b (k = count b) asm_text.bad_place at;
+    let _  := asm_text.must_fit b (k < asm_places.binding_room);
+    let _  := asm_text.binding  b;
+    let to := asm_text.position b;
+    let n  := match asm_text.here b with
+      | 35 -> asm_text.refuse_here b
+      | _  -> value b;
+    let _    := asm_text.must b (signatures.is_one n) asm_text.bad_word to;
+    let mark := asm_places.is_bound + n - signatures.first;
+    let _    := asm_text.must b (get (b, mark) = 0) asm_text.twice at;
+    let _    := put (b, mark, 1);
+    let _    := cells.store b (row k) n;
+    let _    := cells.store4 b (row k + 4) at;
+    cells.store4 b asm_places.binding_count (k + 1)
+  )
+
+// Refuse a line whose type the module does not have. The writer knows by now which ones
+// it has, see wire_entries.lyr.
+let {pub} must_be_used :=
+  | (b : bytes) : u32 -> used_from b 0 (count b)
+
+let used_from :=
+  | (b : bytes) (k stop : u32) : u32 -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let is_used := 0 < wire_entries.number b (cells.load b (row k));
+      let _ := cells.load4 b (row k + 4) |> asm_text.must b is_used asm_text.unused;
+      used_from b (k + 1) stop
+    )

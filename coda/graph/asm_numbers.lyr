@@ -1,0 +1,265 @@
+// The numbers of `.coda`: amounts, numbers of definitions, and the literals of values.
+// The digits wait in a table, since the type of a literal stands behind them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.notation
+
+let env.package.graph.asm_places
+
+let env.package.graph.asm_text
+
+let env.package.graph.asm_words
+
+let env.package.graph.asm_floats
+
+// Read an amount of at most so much, in decimal or behind `0x`.
+let {pub} amount :=
+  | (b : bytes) (most : u32) : u32 -> (
+    let at := asm_text.position b;
+    let (low, high, _) := unsigned b at;
+    let _ := must_be b (high = 0) at;
+    let _ := must_be b (low < most + 1) at;
+    low
+  )
+
+// The same without a limit but for the 32 bits.
+let {pub} word :=
+  | (b : bytes) : u32 -> (
+    let at := asm_text.position b;
+    let (low, high, _) := unsigned b at;
+    let _ := must_be b (high = 0) at;
+    low
+  )
+
+// A number that counts something the text defines, always in decimal. Nothing has as
+// many.
+let {pub} index :=
+  | (b : bytes) : u32 -> (
+    let at := asm_text.position b;
+    let n  := figures b 10 0;
+    let _  := must_be b (is_plain b n) at;
+    let (low, high) := whole b 10 0 n 0 0 at;
+    let _ := must_be b (high = 0) at;
+    let _ := must_be b (low < 1000000) at;
+    low
+  )
+
+// The key of a switch, which has a sign and no type.
+let {pub} key :=
+  | (b : bytes) : u32 -> (
+    let at       := asm_text.position b;
+    let negative := sign b;
+    let (low, high, is_hex) := unsigned b at;
+    let _ := must_be b (fits negative is_hex low high 0) at;
+    match negative with
+      | true  -> 0 - low
+      | false -> low
+  )
+
+let must_be :=
+  | (b : bytes) (holds : bool) (at : u32) : u32 ->
+    asm_text.must b holds asm_text.bad_number at
+
+// A literal of a value that begins with a digit or a sign. Return its type in the graph
+// and both halves of its bits.
+let {pub} literal :=
+  | (b : bytes) : (u32, u32, u32) -> (
+    let at := asm_text.position b;
+    match asm_text.here b with
+      | 43 -> (
+        let _ := asm_text.next b;
+        infinite b false
+      )
+      | _  -> (
+        let negative := sign b;
+        match asm_text.here b with
+          | 105 -> infinite b negative
+          | _   -> finite b negative at
+      )
+  )
+
+let sign :=
+  | (b : bytes) : bool -> match asm_text.here b with
+    | 45 -> (
+      let _ := asm_text.next b;
+      true
+    )
+    | _  -> false
+
+let infinite :=
+  | (b : bytes) (negative : bool) : (u32, u32, u32) -> (
+    let _    := asm_words.one_of b notation.infinity 1;
+    let at   := asm_text.position b;
+    let type := its_type b;
+    let _    := asm_text.must b (type - 2 < 2) asm_text.bad_word at;
+    let (low, high) := asm_floats.infinity type negative;
+    (type, low, high)
+  )
+
+// The type behind a colon.
+let its_type :=
+  | (b : bytes) : u32 -> (
+    let _ := asm_text.take b 58;
+    asm_words.one_of b notation.first_type 4
+  )
+
+let finite :=
+  | (b : bytes) (negative : bool) (at : u32) : (u32, u32, u32) -> (
+    let (n, base) := digits_of b at;
+    match asm_text.here b with
+      | 46 -> (
+        let _    := must_be b (base = 10) at;
+        let _    := asm_text.next b;
+        let all  := figures b 10 n;
+        let _    := must_be b (n < all) at;
+        let to   := asm_text.position b;
+        let type := its_type b;
+        let _    := asm_text.must b (type - 2 < 2) asm_text.bad_word to;
+        let (low, high) := asm_floats.decimal b type negative n all at;
+        (type, low, high)
+      )
+      | _  -> (
+        let (low, high) := whole b base 0 n 0 0 at;
+        let to     := asm_text.position b;
+        let type   := its_type b;
+        let _      := asm_text.must b (type < 2) asm_text.bad_word to;
+        let is_hex := base = 16;
+        let _      := must_be b (fits negative is_hex low high type) at;
+        match negative with
+          | true  -> negated type low high
+          | false -> (type, low, high)
+      )
+  )
+
+let negated :=
+  | (type low high : u32) : (u32, u32, u32) -> match type with
+    | 0 -> (type, 0 - low, 0)
+    | _ -> match low with
+      | 0 -> (type, 0, 0 - high)
+      | _ -> (type, 0 - low, 4294967295 - high)
+
+// Whether a number has its place in a signed type. Behind `0x` stand the bits, without
+// a sign.
+let fits :=
+  | (negative is_hex : bool) (low high type : u32) : bool -> (
+    let top := match type with
+      | 0 -> low
+      | _ -> high;
+    match top with
+      | _ when top < 2147483648 -> match type with
+        | 0 -> high = 0 |> both (negative |> is_free is_hex)
+        | _ -> negative |> is_free is_hex
+      | _ -> match type with
+        | 0 when 0 < high -> false
+        | _ -> match negative with
+          | false -> is_hex
+          | true  -> is_lowest type low top |> both (is_free is_hex true)
+  )
+
+// The bits of `x` have no sign of their own.
+let is_free :=
+  | (is_hex negative : bool) : bool -> match is_hex with
+    | false -> true
+    | true  -> match negative with
+      | true  -> false
+      | false -> true
+
+let is_lowest :=
+  | (type low top : u32) : bool -> match top with
+    | 2147483648 -> match type with
+      | 0 -> true
+      | _ -> low = 0
+    | _          -> false
+
+let both :=
+  | (a c : bool) : bool -> match a with
+    | true  -> c
+    | false -> false
+
+// The bits of a float behind `f32` or `f64`, all of them.
+let {pub} bits :=
+  | (b : bytes) (type : u32) : (u32, u32, u32) -> (
+    let _  := asm_text.take b 35;
+    let at := asm_text.position b;
+    let _  := asm_text.take b 48;
+    let _  := asm_text.take b 120;
+    let n  := figures b 16 0;
+    let _  := must_be b (n = 8 * (type - 1)) at;
+    let (low, high) := whole b 16 0 n 0 0 at;
+    (type, low, high)
+  )
+
+let unsigned :=
+  | (b : bytes) (at : u32) : (u32, u32, bool) -> (
+    let (n, base) := digits_of b at;
+    let (low, high) := whole b base 0 n 0 0 at;
+    (low, high, base = 16)
+  )
+
+// Read digits into the table. Return how many there are and their base. A decimal
+// number has no zero in front.
+let digits_of :=
+  | (b : bytes) (at : u32) : (u32, u32) -> (
+    let n := figures b 10 0;
+    match asm_text.here b with
+      | 120 when is_zero b n -> (
+        let _    := asm_text.next b;
+        let more := figures b 16 0;
+        let _    := must_be b (0 < more) at;
+        (more, 16)
+      )
+      | _ -> (
+        let _ := match n with
+          | 0 -> asm_text.refuse_here b
+          | _ -> must_be b (is_plain b n) at;
+        (n, 10)
+      )
+  )
+
+let is_zero :=
+  | (b : bytes) (n : u32) : bool -> match n with
+    | 1 -> get (b, asm_places.digits) = 0
+    | _ -> false
+
+let is_plain :=
+  | (b : bytes) (n : u32) : bool -> match n with
+    | 0 -> false
+    | 1 -> true
+    | _ -> 0 < get (b, asm_places.digits)
+
+// Put digits behind the first n and return how many there are then.
+let figures :=
+  | (b : bytes) (base n : u32) : u32 -> (
+    let d := asm_text.here b |> value_of;
+    match d < base with
+      | false -> n
+      | true  -> (
+        let _ := asm_text.must_fit b (n < asm_places.digit_room);
+        let _ := put (b, asm_places.digits + n, d);
+        let _ := asm_text.next b;
+        figures b base (n + 1)
+      )
+  )
+
+let {pub} value_of :=
+  | (x : u32) : u32 -> match x with
+    | _ when x - 48 < 10 -> x - 48
+    | _ when x - 97 < 6  -> x - 87
+    | _ when x - 65 < 6  -> x - 55
+    | _                  -> 16
+
+// The number of the digits from i to n behind another one. It has to fit in 64 bits.
+let whole :=
+  | (b : bytes) (base i n low high at : u32) : (u32, u32) -> match i with
+    | _ when i = n -> (low, high)
+    | _ -> (
+      let p := low % 65536 * base + get (b, asm_places.digits + i);
+      let q := low / 65536 * base + p / 65536;
+      let r := high % 65536 * base + q / 65536;
+      let s := high / 65536 * base + r / 65536;
+      let _ := must_be b (s < 65536) at;
+      whole b base (i + 1) n (q % 65536 * 65536 + p % 65536) (s * 65536 + r % 65536) at
+    )

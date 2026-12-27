@@ -1,0 +1,304 @@
+// The functions of `.coda`, their blocks and the endings of those. The cells have the
+// form of code.lyr. An edge can name a block that stands further down, so its cell
+// first has the place of that name in a table, and the end of the function puts the
+// number there.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.names
+
+let env.package.graph.parts.(append)
+
+let env.package.graph.signatures
+
+let env.package.graph.wire_cells
+
+let env.package.graph.wire_places
+
+let env.package.graph.asm_code
+
+let env.package.graph.asm_names
+
+let env.package.graph.asm_numbers
+
+let env.package.graph.asm_places
+
+let env.package.graph.asm_text
+
+let env.package.graph.asm_types
+
+// The most cases of a switch.
+let most_cases := 1024
+
+// Read function k of the text.
+let {pub} function :=
+  | (b : bytes) (k : u32) : u32 -> (
+    let at        := asm_text.position b;
+    let f         := asm_code.function_name b;
+    let _         := asm_text.must_not b (names.is_declared b f) asm_text.twice at;
+    let start     := cells.load4 b places.code_end;
+    let _         := names.declare b f start;
+    let taken     := inputs b;
+    let _         := asm_text.arrow    b;
+    let given     := asm_types.results b;
+    let _         := append b f;
+    let _         := copy_list b given;
+    let _         := cells.load b given |> signatures.note_results b;
+    let _         := asm_code.settle_results b f;
+    let blocks_at := cells.load4 b places.code_end;
+    let _         := append b 0;
+    let _         := append b taken;
+    let _      := copy b asm_places.binder_types (asm_places.binder_types + 2 * taken);
+    let _      := open_body b;
+    let _      := wire_cells.begin b;
+    let _      := asm_names.begin_function b k;
+    let _      := cells.store4 b asm_places.edge_count 0;
+    let _      := asm_code.define_from b k 0 taken;
+    let count  := blocks b k 0;
+    let _      := asm_text.take b 125;
+    let _      := cells.store b blocks_at count;
+    let _      := connect b k 0 count;
+    let length := cells.load4 b places.code_end - start;
+    let _      := asm_text.must_fit b (length < places.function_room + 1);
+    asm_text.line b
+  )
+
+let copy_list :=
+  | (b : bytes) (list : u32) : u32 -> code.after_list b list |> copy b list
+
+let copy :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> append b;
+      copy b (at + 2) stop
+    )
+
+// Read the inputs into tables, since the results stand in front of them in the cells.
+// Return how many there are.
+let inputs :=
+  | (b : bytes) : u32 -> (
+    let n := match asm_text.mark b 40 with
+      | 41 -> 0
+      | _  -> inputs_from b 0;
+    let _ := asm_text.take b 41;
+    n
+  )
+
+let inputs_from :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := asm_code.read_binder b n;
+    let _ := asm_text.mark b 58;
+    let _ := asm_types.value b |> cells.store b (asm_places.binder_types + 2 * n);
+    match asm_text.spaces b with
+      | 44 -> (
+        let _ := asm_text.mark b 44;
+        inputs_from b (n + 1)
+      )
+      | _  -> n + 1
+  )
+
+// The bracket in front of the blocks. A function can need a processor with vectors.
+let open_body :=
+  | (b : bytes) : u32 -> (
+    let _ := match asm_text.spaces b with
+      | 33 -> asm_text.unsupported b "unsupported profile"
+      | _  -> asm_text.take b 123;
+    asm_text.line b
+  )
+
+// Read blocks from number n on and return how many there are then.
+let blocks :=
+  | (b : bytes) (k n : u32) : u32 -> match asm_text.here b with
+    | 125 when 0 < n -> n
+    | _ -> (
+      let _ := asm_text.must_fit b (n < places.block_room);
+      let _ := label b k n;
+      let _ := body b k n;
+      blocks b k (n + 1)
+    )
+
+// The entry has the inputs of the function and so none of its own.
+let label :=
+  | (b : bytes) (k n : u32) : u32 -> (
+    let at := asm_text.position b;
+    let _  := asm_text.take b 94;
+    let _  := asm_names.id b |> its_block b k n at;
+    let _  := match n with
+      | 0 -> 0
+      | _ -> (
+        let _     := wire_cells.begin_block b;
+        let taken := match asm_text.spaces b with
+          | 40 -> inputs b
+          | _  -> 0;
+        let _ := append b taken;
+        let _ := copy b asm_places.binder_types (asm_places.binder_types + 2 * taken);
+        asm_code.define_from b k 0 taken
+      );
+    let _ := asm_text.mark b 58;
+    asm_text.line b
+  )
+
+let its_block :=
+  | (b : bytes) (k n at name : u32) : u32 -> asm_names.define_block b k name n at
+
+// Read instructions up to the ending. The signs of an ending begin no instruction.
+let body :=
+  | (b : bytes) (k n : u32) : u32 -> (
+    let x := asm_text.here b;
+    match x with
+      | 8592 -> return b k n
+      | 60   -> return b k n
+      | 8594 -> jump b k n
+      | 45   -> jump b k n
+      | 63   -> switch b k n
+      | 8658 -> tail b k n
+      | 61   -> tail b k n
+      | 8869 -> trap b n
+      | 33   -> trap b n
+      | _    -> (
+        let _ := asm_code.instruction b k;
+        let _ := asm_text.line b;
+        body b k n
+      )
+  )
+
+// The literals of an ending stand behind the instructions, and then come its cells.
+let finish :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := cells.load4 b places.code_end
+      |> cells.store4 b (asm_places.endings + 4 * n);
+    let _ := wire_cells.finish b;
+    asm_text.line b
+  )
+
+let return :=
+  | (b : bytes) (k n : u32) : u32 -> (
+    let _ := asm_text.back b;
+    let _ := wire_cells.put_cell b 22;
+    let _ := match asm_text.is_at_end b with
+      | true  -> wire_cells.put_cell b 0
+      | false -> match asm_text.here b with
+        | 35 -> asm_text.unsupported b "unsupported profile"
+        | _  -> asm_code.open_list   b k;
+    finish b n
+  )
+
+let jump :=
+  | (b : bytes) (k n : u32) : u32 -> (
+    let _ := asm_text.arrow b;
+    let _ := wire_cells.put_cell b 23;
+    let _ := edge b k;
+    finish b n
+  )
+
+let tail :=
+  | (b : bytes) (k n : u32) : u32 -> (
+    let _ := match asm_text.tail b with
+      | 40 -> asm_code.through b k 64 0
+      | _  -> (
+        let _ := wire_cells.put_cell b 25;
+        let _ := asm_code.function_name b |> wire_cells.put_cell b;
+        asm_code.arguments b k
+      );
+    finish b n
+  )
+
+let trap :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := asm_text.trap b;
+    let _ := wire_cells.put_cell b 26;
+    finish b n
+  )
+
+// A block and what it gets, which can be nothing without parentheses.
+let edge :=
+  | (b : bytes) (k : u32) : u32 -> (
+    let i  := cells.load4 b asm_places.edge_count;
+    let _  := asm_text.must_fit b (i < asm_places.edge_room);
+    let to := asm_places.edges + 8 * i;
+    let _  := asm_text.position b |> cells.store4 b (to + 4);
+    let _  := asm_text.take b 94;
+    let _  := asm_names.id b |> cells.store4 b to;
+    let _  := cells.store4 b asm_places.edge_count (i + 1);
+    let _  := wire_cells.put_cell b i;
+    match asm_text.spaces b with
+      | 40 -> asm_code.arguments b k
+      | _  -> wire_cells.put_cell b 0
+  )
+
+let switch :=
+  | (b : bytes) (k n : u32) : u32 -> (
+    let _     := asm_text.mark b 63;
+    let _     := wire_cells.put_cell b 24;
+    let _     := asm_code.operand b k |> wire_cells.put_cell b;
+    let _     := asm_text.mark b 123;
+    let place := cells.load4 b wire_places.waiting_end;
+    let _     := wire_cells.put_cell b 0;
+    let _     := cases b k 0 0 |> cells.store b place;
+    let _     := asm_text.spaces b;
+    let _     := asm_text.take b 125;
+    finish b n
+  )
+
+// Read cases up to the one for all other keys, which is the last. The keys ascend, and
+// adding the sign bit gives them the order of unsigned numbers. The next one is `least`
+// or more. Return how many there are.
+let cases :=
+  | (b : bytes) (k count least : u32) : u32 -> (
+    let at := asm_text.position b;
+    match asm_text.here b with
+      | 95 -> (
+        let _ := asm_text.must b (0 < count) asm_text.bad_order at;
+        let _ := asm_text.next b;
+        let _ := asm_text.arm  b;
+        let _ := edge b k;
+        count
+      )
+      | _  -> (
+        let _   := asm_text.must b (count < most_cases) asm_text.too_many at;
+        let key := asm_numbers.key b;
+        let u   := key + 2147483648;
+        let _   := asm_text.must b (ascends count least u) asm_text.bad_order at;
+        let _   := wire_cells.put_word b key;
+        let _   := asm_text.arm b;
+        let _   := edge b k;
+        let _   := asm_text.mark b 44;
+        cases b k (count + 1) (u + 1)
+      )
+  )
+
+// Nothing follows the largest key, behind which `least` is 0 again.
+let ascends :=
+  | (count least u : u32) : bool -> match count with
+    | 0 -> true
+    | _ -> least - 1 < u
+
+// Put the numbers of the blocks into the edges of those from n on.
+let connect :=
+  | (b : bytes) (k n count : u32) : u32 -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let (at, left) := cells.load4 b (asm_places.endings + 4 * n) |> code.first_edge b;
+      let _ := edges b k count at left;
+      connect b k (n + 1) count
+    )
+
+let edges :=
+  | (b : bytes) (k count at left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let from := asm_places.edges + 8 * cells.load b at;
+      let name := cells.load4 b from;
+      let _    := cells.load4 b (from + 4)
+        |> asm_names.block b k name count
+        |> cells.store b at;
+      let (next, rest) := code.next_edge b at left;
+      edges b k count next rest
+    )

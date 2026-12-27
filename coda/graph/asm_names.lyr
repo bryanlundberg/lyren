@@ -1,0 +1,222 @@
+// The names of values and blocks in `.coda`. Each spelling stands once for the whole
+// module, with what it names in the function at hand. A mark says which function that
+// was, so nothing of a function outlives it. A row has sixteen bytes:
+//
+//   place 4  length 4  value mark 2  value 2  block mark 2  block 2
+//
+// Whoever reads a name gets twice its row plus one, or twice the number for one in
+// digits.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.asm_places
+
+let env.package.graph.asm_text
+
+let env.package.graph.asm_numbers
+
+// The most bytes of one name that the readers of this repository take.
+let longest := 1024
+
+let {pub} row :=
+  | (s : u32) : u32 -> asm_places.names + 16 * s
+
+let {pub} count :=
+  | (b : bytes) : u32 -> cells.load4 b asm_places.name_count
+
+// The bytes of all names, each with one more behind it.
+let {pub} letters :=
+  | (b : bytes) : u32 -> cells.load4 b asm_places.letters_end - asm_places.letters
+
+let {pub} begin :=
+  | (b : bytes) : u32 -> cells.store4 b asm_places.letters_end asm_places.letters
+
+// Read what stands behind `%` or `^`.
+let {pub} id :=
+  | (b : bytes) : u32 -> (
+    let x := asm_text.here b;
+    match x with
+      | _ when x - 48 < 10 -> 2 * asm_numbers.index b
+      | _ -> (
+        let start := cells.load4 b asm_places.letters_end;
+        let _     := match starts_name b x with
+          | true  -> 0
+          | false -> asm_text.refuse_here b;
+        let hash := letters_from b start start 0;
+        2 * (probe b start (hash * 2654435769)) + 1
+      )
+  )
+
+let starts_name :=
+  | (b : bytes) (x : u32) : bool -> match x with
+    | _ when x - 48 < 10 -> false
+    | _                  -> is_in_name b x
+
+// Whether a name goes on with a character. The tools have no tables of Unicode, so they
+// cannot tell the letters of other scripts from what no name has, or bring them to
+// their normal form.
+let is_in_name :=
+  | (b : bytes) (x : u32) : bool -> match x with
+    | _ when x - 97 < 26 -> true
+    | _ when x - 48 < 10 -> true
+    | _ when x - 65 < 26 -> true
+    | 95                 -> true
+    | _ when x < 128     -> false
+    | _ when asm_text.last < x + 1 -> false
+    | _ when is_symbol x           -> false
+    | _ when asm_text.is_ignorable x -> (
+      let _ := asm_text.refuse_hidden b;
+      false
+    )
+    | _ -> (
+      let _ := asm_text.unsupported b "unsupported names";
+      false
+    )
+
+// The symbols of the notation outside of ASCII, which can stand right behind a name.
+let is_symbol :=
+  | (x : u32) : bool -> match x with
+    | 215  -> true
+    | 247  -> true
+    | 8592 -> true
+    | 8594 -> true
+    | 8614 -> true
+    | 8658 -> true
+    | 8730 -> true
+    | 8800 -> true
+    | 8804 -> true
+    | 8810 -> true
+    | 8811 -> true
+    | 8853 -> true
+    | 8869 -> true
+    | _    -> false
+
+// Write a name behind the letters of all others, and return its hash. It only stays
+// there if it is new.
+let letters_from :=
+  | (b : bytes) (start at hash : u32) : u32 -> (
+    let x := asm_text.here b;
+    match is_in_name b x with
+      | false -> (
+        let _ := put (b, at, 0);
+        hash
+      )
+      | true  -> (
+        let _ := asm_text.must_fit b (at - start < longest);
+        let _ := asm_text.must_fit b (at + 1 < asm_places.letters_stop);
+        let _ := put (b, at, x);
+        let _ := asm_text.next b;
+        letters_from b start (at + 1) (hash * 37 + x)
+      )
+  )
+
+// The row of the spelling at a place.
+let probe :=
+  | (b : bytes) (start hash : u32) : u32 -> (
+    let slot := asm_places.name_slots + 2 * (hash / 32768);
+    match cells.load b slot with
+      | 0 -> insert b start slot
+      | _ -> (
+        let s := cells.load b slot - 1;
+        match cells.is_same b start (cells.load4 b (row s)) with
+          | true  -> s
+          | false -> probe b start (hash + 32768)
+      )
+  )
+
+let insert :=
+  | (b : bytes) (start slot : u32) : u32 -> (
+    let s    := count b;
+    let _    := asm_text.must_fit b (s < asm_places.name_room);
+    let stop := end_of b start;
+    let _    := cells.store4 b (row s) start;
+    let _    := cells.store4 b (row s + 4) (stop - start);
+    let _    := cells.store4 b asm_places.letters_end (stop + 1);
+    let _    := cells.store4 b asm_places.name_count  (s    + 1);
+    let _    := cells.store b slot (s + 1);
+    s
+  )
+
+let end_of :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 0 -> at
+    | _ -> end_of b (at + 1)
+
+// Get ready for function k of the text. Its mark is k + 1.
+let {pub} begin_function :=
+  | (b : bytes) (k : u32) : u32 ->
+    cells.load4 b asm_places.record_count |> cells.store4 b (first_record k)
+
+// Where the records of a function start. Those of the last one end where the next
+// would.
+let {pub} first_record :=
+  | (k : u32) : u32 -> asm_places.first_records + 4 * k
+
+// Give number n to the value or the block that a name defines. A number in the text has
+// to be that one. `field` is the place in a row, and `marks` says which numbers have a
+// name.
+let {pub} define_value :=
+  | (b : bytes) (k name n at : u32) : u32 ->
+    define b k name n at 8 asm_places.named_values 0
+
+let {pub} define_block :=
+  | (b : bytes) (k name n at : u32) : u32 ->
+    define b k name n at 12 asm_places.named_blocks 2147483648
+
+let define :=
+  | (b : bytes) (k name n at field marks kind : u32) : u32 -> match name % 2 with
+    | 0 -> asm_text.must b (name / 2 = n) asm_text.bad_place at
+    | _ -> (
+      let to := row (name / 2) + field;
+      let _  := asm_text.must b (is_free b to k) asm_text.twice at;
+      let _  := cells.store b to (k + 1);
+      let _  := cells.store b (to + 2) n;
+      let _  := cells.store b (marks + 2 * n) (k + 1);
+      record b (kind + 16384 * (name / 2) + n)
+    )
+
+let is_free :=
+  | (b : bytes) (to k : u32) : bool -> match cells.load b to = k + 1 with
+    | true  -> false
+    | false -> true
+
+let record :=
+  | (b : bytes) (entry : u32) : u32 -> (
+    let n := cells.load4 b asm_places.record_count;
+    let _ := asm_text.must_fit b (n < asm_places.record_room);
+    let _ := cells.store4 b (asm_places.records + 4 * n) entry;
+    cells.store4 b asm_places.record_count (n + 1)
+  )
+
+// The number of a value or a block that function k has defined, of which there are
+// `most`. One with a name goes by that name alone, so a number is always the one that a
+// reader of the text can count.
+let {pub} value :=
+  | (b : bytes) (k name most at : u32) : u32 ->
+    find b k name most at 8 asm_places.named_values
+
+let {pub} block :=
+  | (b : bytes) (k name most at : u32) : u32 ->
+    find b k name most at 12 asm_places.named_blocks
+
+let find :=
+  | (b : bytes) (k name most at field marks : u32) : u32 -> match name % 2 with
+    | 0 -> (
+      let n        := name / 2;
+      let is_there := match n < most with
+        | true  -> is_free b (marks + 2 * n) k
+        | false -> false;
+      let _ := asm_text.must b is_there asm_text.unknown at;
+      n
+    )
+    | _ -> (
+      let to := row (name / 2) + field;
+      let _  := match is_free b to k with
+        | true  -> asm_text.refuse b asm_text.unknown at
+        | false -> 0;
+      cells.load b (to + 2)
+    )

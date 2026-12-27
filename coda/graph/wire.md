@@ -8,7 +8,8 @@ same place of its input. [reader.lyr](reader.lyr) looks at the first byte: 0x43 
 module of Wire v2. These files then write the cells that a text of Wire v1 would give, and
 [check.lyr](check.lyr) decides about both. `optimize` and `narrow` answer in the format of
 their input, and `convert` [translates](#the-way-back) from one to the other.
-[`coda_dis`](dis.md) prints a module of either format as the text of Wire v2.
+[`coda_dis`](dis.md) prints a module of either format as the text of Wire v2, and
+[`coda_asm`](asm.md) makes a `.cw` module of that.
 
 Reader and writer take F0, F1, P2, M2, the flat atomic forms and `spawn` with `join`.
 

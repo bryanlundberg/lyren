@@ -4,9 +4,8 @@ Status: approved ([ADR-084](../spec/decisions.md#adr-084)).
 [Records](../spec/wire-v2-records.md) and
 [notation](../spec/wire-v2-text.md) define the expected translations.
 [Suite 85](../../../tests/compiler/coda/wire/README.md) reads those without owned
-memory, trees and vectors, and suite 86 writes them. No tool reads the notation yet. Given
-each source, assemble and
-compare every byte below. Disassemble the bytes and reassemble with names preserved.
+memory, trees and vectors, suite 86 writes them, and suite 87 assembles the notation.
+Given each source, assemble and compare every byte below. Disassemble the bytes and reassemble with names preserved.
 Require byte equality again. Offsets below are decimal from byte zero.
 
 A case belongs to the [phase](../spec/roadmap.md#4-phased-migration-plan) that adds
