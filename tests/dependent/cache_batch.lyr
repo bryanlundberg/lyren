@@ -1,0 +1,152 @@
+// A batch is a finite list of rows. For each requested action, project
+// a row to its digest on an exact match and ignore all other keys.
+let rows :=
+  | (a : type 0) : type 0 -> (
+    | empty
+    | more (a, rows a)
+  )
+
+let candidate :=
+  | (a : type 0) : type 0 -> (
+    | ignore
+    | found a
+  )
+
+let result :=
+  | (a : type 0) : type 0 -> (
+    | absent
+    | unique a
+    | conflict
+  )
+
+// Even an identical duplicate is ambiguous. A third row cannot cure it.
+let add :=
+  | (a : type 0) (x : a) (s : result a) : result a ->
+    elim (| (r : result a) -> result a)
+      (unique x) (| (y : a) -> conflict) conflict s
+
+let step :=
+  | (a : type 0) (v : candidate a) (s : result a) : result a ->
+    elim (| (m : candidate a) -> result a) s (| (x : a) -> add a x s) v
+
+let resolve :=
+  | (row a : type 0) (pick : row -> candidate a) (xs : rows row) : result a ->
+    elim (| (ys : rows row) -> result a) absent
+      (| (p : (row, rows row)) (s : result a) -> step a (pick p.0) s) xs
+
+let twice := opaque
+  | (a : type 0) (x y : a) (s : result a) :
+    add a x (add a y s) = add a y (add a x s) ->
+    elim (| (r : result a) -> add a x (add a y r) = add a y (add a x r))
+      refl (| (z : a) -> refl) refl s
+
+let commute := opaque
+  | (a : type 0) (u v : candidate a) (s : result a) :
+    step a u (step a v s) = step a v (step a u s) ->
+    elim (| (c : candidate a) -> step a c (step a v s) = step a v (step a c s))
+      refl (| (x : a) ->
+        elim (| (d : candidate a) -> add a x (step a d s) = step a d (add a x s))
+          refl (| (y : a) -> twice a x y s) v) u
+
+let prepend :=
+  | (a : type 0) (x : a) (xs : rows a) : rows a -> more (x, xs)
+
+let swap_head :=
+  | (a : type 0) (x : a) (xs : rows a) : rows a ->
+    elim (| (ys : rows a) -> rows a) (more (x, empty))
+      (| (p : (a, rows a)) (rest : rows a) -> more (p.0, more (x, p.1))) xs
+
+// Exchange neighbors starting at position n. Out-of-range swaps are idle.
+let swap :=
+  | (a : type 0) (n : nat) (xs : rows a) : rows a ->
+    elim (| (ys : rows a) -> nat -> rows a)
+      (| (i : nat) -> empty)
+      (| (p : (a, rows a)) (rest : nat -> rows a) (i : nat) ->
+        elim (| (j : nat) -> rows a) (swap_head a p.0 p.1)
+          (| (j : nat) (prev : rows a) -> more (p.0, rest j)) i) xs n
+
+let head_safe := opaque
+  | (row a : type 0) (pick : row -> candidate a) (x : row) (xs : rows row) :
+    resolve row a pick (swap_head row x xs) =
+      step a (pick x) (resolve row a pick xs) ->
+    elim (| (ys : rows row) ->
+      resolve row a pick (swap_head row x ys) =
+        step a (pick x) (resolve row a pick ys)
+    ) refl (| (p : (row, rows row)) (ih :
+        resolve row a pick (swap_head row x p.1) =
+          step a (pick x) (resolve row a pick p.1)) ->
+      commute a (pick p.0) (pick x) (resolve row a pick p.1)) xs
+
+let under_step := opaque
+  | (a : type 0) (m : candidate a) {x y : result a} (h : x = y) :
+    step a m x = step a m y ->
+    elim (| (z : result a) (q : x = z) -> step a m x = step a m z) refl h
+
+let invariant :=
+  | (row a : type 0) (pick : row -> candidate a) (xs : rows row) : type 0 ->
+    ∀ (n : nat) -> resolve row a pick (swap row n xs) = resolve row a pick xs
+
+let swap_safe := opaque
+  | (row a : type 0) (pick : row -> candidate a) (xs : rows row) :
+    invariant row a pick xs ->
+    elim (invariant row a pick)
+      (| (n : nat) -> refl)
+      (| (p : (row, rows row)) (ih : invariant row a pick p.1) (n : nat) ->
+        elim (| (i : nat) ->
+          resolve row a pick (swap row i (prepend row p.0 p.1)) =
+            resolve row a pick (prepend row p.0 p.1)
+        ) (head_safe row a pick p.0 p.1)
+          (| (j : nat) (prev :
+            resolve row a pick (swap row j (prepend row p.0 p.1)) =
+              resolve row a pick (prepend row p.0 p.1)) ->
+            under_step a (pick p.0) (ih j)) n) xs
+
+let permute :=
+  | (a : type 0) (xs : rows a) (moves : rows nat) : rows a ->
+    elim (| (ms : rows nat) -> rows a) xs
+      (| (p : (nat, rows nat)) (rest : rows a) -> swap a p.0 rest) moves
+
+let chain := opaque
+  | {a : type 0} {x y : a} (h : x = y) {z : a} (k : y = z) : x = z ->
+    elim (| (w : a) (q : y = w) -> x = w) h k
+
+// Every finite sequence of adjacent exchanges preserves the resolution
+// of every key, including absence and conflicting claims.
+let order_safe := opaque
+  | (row a : type 0) (pick : row -> candidate a) (xs : rows row)
+    (moves : rows nat) :
+    resolve row a pick (permute row xs moves) = resolve row a pick xs ->
+    elim (| (ms : rows nat) ->
+      resolve row a pick (permute row xs ms) = resolve row a pick xs
+    ) refl (| (p : (nat, rows nat))
+      (ih : resolve row a pick (permute row xs p.1) = resolve row a pick xs) ->
+      chain (swap_safe row a pick (permute row xs p.1) p.0) ih) moves
+
+// Two action names point at one blob. Only the requested name counts.
+let name : type 0 := (
+  | first
+  | second
+)
+
+let row : type 0 := (name, nat)
+
+let for_first :=
+  | (r : row) : candidate nat ->
+    elim (| (k : name) -> candidate nat) (found r.1) ignore r.0
+
+let answers : rows row := more ((second, 4), more ((first, 4), empty))
+
+let present : resolve row nat for_first answers = unique 4 := refl
+
+let absent_first :
+  resolve row nat for_first (more ((second, 4), empty)) = absent := refl
+
+let repeated :
+  resolve row nat for_first (more ((first, 4), answers)) = conflict := refl
+
+let disputed :
+  resolve row nat for_first (more ((first, 9), answers)) = conflict := refl
+
+let reversed :
+  permute row answers (more (0, empty)) =
+    more ((first, 4), more ((second, 4), empty)) := refl
