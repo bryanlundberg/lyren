@@ -77,9 +77,11 @@ and the request that takes it from there puts what it owned on the list and give
 the blocks of its fields. So a drop takes the same short time for a leaf and for a long
 list and needs no nested calls. Where an upgrade could see a drop,
 `drain_slots` visits the owned fields before the next instruction.
-Slot h is the 16 bytes at `16 * h`. A constructor without a payload is the number 2^31 + t
-for its tag t, and that place wraps to the one of slot t. So the first 256 are no slots but
-hold their own numbers as tags, and `slot_tag` is one load for either kind of value.
+The handle of a slot of 16 bytes is its distance from slot 0, so reading a word of it takes
+one instruction. A constructor without a payload is the number 2^31 + t for its tag t. The
+place of the first 256 slots has the tags for that, so `slot_tag` is one load for either
+kind of value. If a sum has one constructor of each kind, as a list, the
+[handle tells the tag](tags.lyr) and no load is needed.
 An arena counts every request and gets no slot back, as
 [chapter 25](../.x/spec/25-placement.md) lets a bump arena do and as in a
 test. The heap serves as long as a slot is left and fails with `oom` then.

@@ -301,7 +301,8 @@ they give, if their second operand is a literal. So `load32 (add (mul (load8 q) 
 no sum either. A product or a shift to the left says nothing once it can pass 2^32.
 
 A sum that something else needs stays as it is, and its accesses take it. An access with no
-such limit keeps its sum, too.
+such limit keeps its sum, too. If that something was only a comparison of a check that an
+[access makes](#checks-that-an-access-makes), the sums get a second look without it.
 
 ### Checks that an access makes
 

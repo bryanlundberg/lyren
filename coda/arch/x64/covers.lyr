@@ -11,11 +11,14 @@
 // is like the other, and a store, since no byte of the memory counts after a trap. It can be
 // nothing that another program or thread sees, that pays or that calls.
 //
-// Such a check gets the literal as its operand, which is not 0. So it needs no code, and
-// the comparison has no reader any more.
+// Such a check gets the literal as its operand, which is not 0. So it needs no code. If
+// nothing else reads the comparison, that one gets the literal, too, and s loses a reader.
+// Then distances.lyr can do without the sum that s is.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.graph.words
@@ -23,6 +26,8 @@ let env.package.graph.words
 let env.package.graph.code
 
 let env.package.graph.flow
+
+let env.package.machine.tables
 
 let env.package.machine.constants
 
@@ -35,41 +40,117 @@ let env.package.arch.distances
 // So many instructions behind a check are looked at.
 let most_looks := 12
 
-// distances.lyr has been here, so the accesses have their last operands and the values
-// their definitions.
+// distances.lyr has been here, so the accesses have their operands and the values their
+// definitions. Without a memory there is none. Return how many comparisons are gone.
 let {pub} function : bytes -> u32 -> u32 :=
-  | b reached -> blocks b reached 0
+  | b reached -> match cells.load4 b places.memory with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.clear b (readers 0) (cells.load b places.value_count |> readers);
+      let _ := count b reached 0;
+      blocks b reached 0 0
+    )
 
-let blocks : bytes -> u32 -> u32 -> u32 :=
+// How often a value is an operand. Nobody needs the wishes before the spots.
+let readers : u32 -> u32 :=
+  | v -> tables.wishes + 2 * v
+
+let count : bytes -> u32 -> u32 -> u32 :=
   | b reached k -> match k with
     | _ when k = reached -> 0
     | _ -> (
-      let n := flow.nth b reached k;
-      let _ := body b (flow.start b n |> code.after_list b) (flow.ending b n);
-      blocks b reached (k + 1)
+      let n    := flow.nth b reached k;
+      let last := flow.ending b n;
+      let _    := count_body b (flow.start b n |> code.after_list b) last;
+      let (one, from, stop) := code.last_operands b last;
+      let _ := read_all b one from stop;
+      let (way, left) := code.first_edge b last;
+      let _ := count_edges b way left;
+      count b reached (k + 1)
     )
 
-let body : bytes -> u32 -> u32 -> u32 :=
+let count_body : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> match at with
     | _ when at = stop -> 0
     | _ -> (
+      let (one, from, end) := code.operands b at;
+      let _ := read_all b one from end;
+      count_body b (code.after b at) stop
+    )
+
+let count_edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := code.after_edge b way |> read_from b (way + 4);
+      let (following, rest) := code.next_edge b way left;
+      count_edges b following rest
+    )
+
+let read_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b one at stop -> (
+    let _ := match one with
+      | 0 -> 0
+      | _ -> read_at b one;
+    read_from b at stop
+  )
+
+let read_from : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := read_at b at;
+      read_from b (at + 2) stop
+    )
+
+let read_at : bytes -> u32 -> u32 :=
+  | b at -> (
+    let place := cells.load b at |> readers;
+    let n     := cells.load b place;
+    match n with
+      | 65535 -> 0
+      | _     -> cells.store b place (n + 1)
+  )
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k gone -> match k with
+    | _ when k = reached -> gone
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let more := body b (flow.start b n |> code.after_list b) (flow.ending b n) 0;
+      blocks b reached (k + 1) (gone + more)
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop gone -> match at with
+    | _ when at = stop -> gone
+    | _ -> (
       let next := code.after b at;
-      let _    := match code.operation b at with
+      let more := match code.operation b at with
         | 31 -> check b at next stop
         | _  -> 0;
-      body b next stop
+      body b next stop (gone + more)
     )
 
 let check : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at next stop -> (
-    let from := cells.load b (at + 2) |> constants.definition b;
+    let c    := cells.load b (at + 2);
+    let from := constants.definition b c;
     match has_limit b from with
       | false -> 0
       | true  -> (
         let limit := cells.load b (from + 4);
         let s     := cells.load b (from + 2);
         match is_covered b next stop s (constants.low b limit) most_looks with
-          | true  -> cells.store b (at + 2) limit
+          | true  -> (
+            let _ := cells.store b (at + 2) limit;
+            match readers c |> cells.load b with
+              | 1 -> (
+                let _ := cells.store b (from + 2) limit;
+                1
+              )
+              | _ -> 0
+          )
           | false -> 0
       )
   )

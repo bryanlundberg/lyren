@@ -425,12 +425,12 @@ let boxes_drop : bytes -> u32 -> u32 -> u32 -> u32 :=
 // one call. They use get4 and put4 and the place of a slot themselves, not word_at,
 // set_word and slot_record.
 
-// Slot h lies at 16 * h. An immediate tag t is 2^31 + t, and its place wraps to that of
-// slot t. So the first 256 records are no slots but have their own numbers as tags, and
-// slot_tag reads either kind of value without a test.
+// The handle of a slot is its distance from slot 0 in bytes. An immediate tag t is
+// 2^31 + t. The first 256 records are no slots, and byte t behind the place of the first
+// tag is t, so slot_tag reads either kind of value without a test.
 let slots_ready : bytes -> u32 :=
   | m -> (
-    let _ := put4 (m, 4, machine_tag_count - 1);
+    let _ := put4 (m, 4, machine_tag_count * 16 - 16);
     tags_ready m 0
   )
 
@@ -438,14 +438,14 @@ let tags_ready : bytes -> u32 -> u32 :=
   | m tag -> match tag with
     | 256 -> 0
     | _   -> (
-      let _ := put (m, tag * 16 + machine_slot_tag, tag);
+      let _ := put (m, tag + machine_slot_tag, tag);
       tags_ready m (tag + 1)
     )
 
 // The tag that a match reads, of a constructor without a payload or of the one that a
 // slot holds, and the payload words. C0 copies these three to the calls behind them.
 let slot_tag : bytes -> u32 -> u32 :=
-  | m handle -> get (m, handle * 16 + machine_slot_tag)
+  | m handle -> get (m, handle % immediate_base + machine_slot_tag)
 
 // The same for a sum with one constructor without a payload and one with, whose tag
 // filled is 0 or 1. Nothing has to look into the slot.
@@ -455,13 +455,13 @@ let slot_tag_of : bytes -> u32 -> u32 -> u32 :=
     | false -> 1 - filled
 
 let slot_first : bytes -> u32 -> u32 :=
-  | m handle -> get4 (m, handle * 16 + machine_slot_first)
+  | m handle -> get4 (m, handle + machine_slot_first)
 
 let slot_second : bytes -> u32 -> u32 :=
-  | m handle -> get4 (m, handle * 16 + machine_slot_second)
+  | m handle -> get4 (m, handle + machine_slot_second)
 
 let slot_record : u32 -> u32 :=
-  | handle -> handle * 16 + machine_slot_base
+  | handle -> handle + machine_slot_base
 
 // Request one slot from the selected provider and initialize it with the
 // payload. Status 1 is a provider without capacity. Most requests go to the heap, which
@@ -472,7 +472,7 @@ let slot_place : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     | 0 -> match get4 (m, 8) with
       | 0    -> slot_added m layout tag first second
       | free -> (
-        let slot       := free * 16 + machine_slot_base;
+        let slot       := free + machine_slot_base;
         let head       := get4 (m, slot);
         let old_first  := get4 (m, slot + 4);
         let old_second := get4 (m, slot + 8);
@@ -496,8 +496,8 @@ let slot_added : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     match used = machine_slot_limit with
       | true  -> slot_granted m layout tag first second
       | false -> (
-        let _ := put4 (m, 4, used + 1);
-        (0, fill_slot m (used + 1) layout tag first second)
+        let _ := put4 (m, 4, used + 16);
+        (0, fill_slot m (used + 16) layout tag first second)
       )
   )
 
@@ -511,7 +511,7 @@ let slot_granted : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 
 let fill_slot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | m handle layout tag first second -> (
-    let slot := handle * 16 + machine_slot_base;
+    let slot := handle + machine_slot_base;
     let _    := put4 (m, slot, layout * 256 + tag * 65536);
     let _    := put4 (m, slot + 4, first);
     let _    := put4 (m, slot + 8, second);
@@ -532,7 +532,7 @@ let slot_reserve : bytes -> u32 -> (u32, u32) :=
   | m layout -> slot_place m layout 0 0 0
 
 let slot_fill : bytes -> u32 -> u32 -> u32 :=
-  | m handle first -> put4 (m, handle * 16 + machine_slot_first, first)
+  | m handle first -> put4 (m, handle + machine_slot_first, first)
 
 let slot_release : bytes -> u32 -> u32 :=
   | m handle -> slot_free m handle
@@ -540,7 +540,7 @@ let slot_release : bytes -> u32 -> u32 :=
 // Free a slot whose fields a match took. It owns nothing any more.
 let slot_free : bytes -> u32 -> u32 :=
   | m handle -> (
-    let slot   := handle * 16 + machine_slot_base;
+    let slot   := handle + machine_slot_base;
     let layout := get (m, slot + 1);
     let _      := match layout < 16 with
       | true  -> 0
@@ -554,13 +554,14 @@ let slot_free : bytes -> u32 -> u32 :=
 // it drops what it owns, see slot_emptied. So a drop takes the same short time for a
 // leaf and for a long list, and needs no nested calls.
 let slot_drop : bytes -> u32 -> u32 :=
-  | m handle -> match true with
-    | _ when last_handle < handle -> 0
-    | _ when eager_slots = 1      -> drain_slots m (push_slot m handle 0)
-    | _ -> (
-      let _ := put4 (m, handle * 16 + machine_slot_next, get4 (m, 8));
-      put4 (m, 8, handle)
-    )
+  | m handle -> match handle < immediate_base with
+    | false -> 0
+    | true  -> match eager_slots with
+      | 1 -> drain_slots m (push_slot m handle 0)
+      | _ -> (
+        let _ := put4 (m, handle + machine_slot_next, get4 (m, 8));
+        put4 (m, 8, handle)
+      )
 
 // With counted handles a later upgrade observes whether the last strong
 // one ended, even under another box. Walk the ordinary slots now, using
@@ -573,7 +574,7 @@ let push_slot : bytes -> u32 -> u32 -> u32 :=
       next
     )
     | _ -> (
-      let _ := put4 (m, handle * 16 + machine_slot_next, next);
+      let _ := put4 (m, handle + machine_slot_next, next);
       handle
     )
 
@@ -622,7 +623,7 @@ let slot_listed : bytes -> u32 -> u32 -> u32 :=
   | m handle next -> match last_handle < handle with
     | true  -> next
     | false -> (
-      let _ := put4 (m, handle * 16 + machine_slot_next, next);
+      let _ := put4 (m, handle + machine_slot_next, next);
       handle
     )
 
@@ -652,7 +653,7 @@ let take_slot : bytes -> u32 :=
     match free with
       | 0 -> fresh_slot m
       | _ -> (
-        let slot := free * 16 + machine_slot_base;
+        let slot := free + machine_slot_base;
         let owns := get (m, slot + 1);
         let next := get4 (m, slot + 12);
         let (_, handle) :=
@@ -667,7 +668,7 @@ let fresh_slot : bytes -> u32 :=
     match used = machine_slot_limit with
       | true  -> 0
       | false -> (
-        let _ := put4 (m, 4, used + 1);
-        used + 1
+        let _ := put4 (m, 4, used + 16);
+        used + 16
       )
   )
