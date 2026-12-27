@@ -297,6 +297,9 @@ let fmt_clause : bytes -> u32 -> u32 -> u32 :=
       | _ when 63 < token_indent b (first_token b clause) -> 0
       | _ when opposite (fmt_too_wide b arrow)            -> 0
       | _ -> (
+        let bar := first_token b clause;
+        let _   := fmt_long_inputs b (first_child b (first_child b clause))
+          (token_indent b bar + 1);
         let _ := fmt_header b clause body arrow after;
         fmt_drop_body b body arrow after
       )
@@ -335,8 +338,9 @@ let fmt_group : bytes -> u32 -> u32 :=
     let close   := token_at b (node_end b node - 1) 0 (token_count b);
     let open    := first_token b node;
     let _       := match true with
-      | _ when content = 0   -> 0
-      | _ when hidden b open -> 0
+      | _ when content = 0             -> 0
+      | _ when fmt_number_group b node -> 0
+      | _ when hidden b open           -> 0
       | _ when starts_line (token_layout b close) -> 0
       | _ when fmt_too_wide b open                -> fmt_open b node
       | _                                         -> 0;
@@ -356,6 +360,14 @@ let fmt_open : bytes -> u32 -> u32 :=
       | false -> fmt_lines b listed (level + 1);
     set_layout b close layout_line level
   )
+
+// Whether a group holds one number, as (-1) does.
+let fmt_number_group : bytes -> u32 -> bool :=
+  | b node -> match fmt_grouped b node with
+    | false -> false
+    | true  -> match first_child b node with
+      | 0       -> false
+      | content -> fmt_numbers b content
 
 // Whether a component and all behind it are numbers, some of them with a sign.
 let fmt_numbers : bytes -> u32 -> bool :=
@@ -523,6 +535,12 @@ let fmt_shared_end : bytes -> u32 -> u32 -> u32 :=
       | 91 -> i
       | _  -> fmt_shared_end b (i + 1) end
 
+// A number in parentheses does not break, so all of it has to share that line.
+let fmt_shared_part : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b value start after -> match fmt_number_group b value with
+    | true  -> after - 1
+    | false -> fmt_shared_end b start after
+
 // Move the rows from i to end by levels.
 let fmt_shift_by : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i end levels -> match levels with
@@ -564,9 +582,9 @@ let fmt_value : bytes -> u32 -> u32 :=
     let start  := first_token b value;
     let after  := token_at b (node_end b value) 0 (token_count b);
     let sign   := start - 1;
-    let shared := match fmt_function b value with
-      | true  -> after - 1
-      | false -> fmt_shared_end b start after;
+    let shared := match true with
+      | _ when fmt_function b value -> after - 1
+      | _                           -> fmt_shared_part b value start after;
     match true with
       | _ when fmt_starts b start -> 0
       | _ when opposite (token_kind b sign = token_define) -> 0

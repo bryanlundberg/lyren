@@ -1,0 +1,105 @@
+// The breaks of lines that no other rule makes fit, a part of the width pass in
+// width.lyr: lyren/fmt/width.md gives the rules.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Break the patterns of a clause that would not fit on a line of their own, as fmt_wrap
+// breaks a value. The header then goes on behind the closing delimiter.
+let fmt_long_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b pattern level -> match pattern with
+    | 0 -> 0
+    | _ -> (
+      let first := first_token b pattern;
+      let after := token_at b (node_end b pattern) 0 (token_count b);
+      let start := fmt_column_after b first (level * 2);
+      let alone := fmt_whole_width b (first + 1) after start;
+      let _     := fmt_spend b (after - first);
+      let _     := match fmt_columns < alone with
+        | true  -> fmt_wrap b pattern
+        | false -> 0;
+      fmt_long_inputs b (next_sibling b pattern) level
+    )
+
+// Visit the values and bodies of a declaration once more, after all other breaks. A call
+// on one line that still passes the limit has no group that could break, or only groups
+// that already have. Its arguments then leave the line of the function.
+let fmt_overlong : bytes -> u32 -> u32 :=
+  | b node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let kind  := node_kind b node;
+      let first := first_child b node;
+      match true with
+        | _ when kind = tree_string -> 0
+        | _ when kind = tree_clause -> fmt_overlong     b (last_child   b first)
+        | _ when kind = tree_match  -> fmt_overlong_all b (next_sibling b first)
+        | _ when fmt_joined b node  -> fmt_overlong_operands b first
+        | _ when kind = tree_apply  -> (
+          let _ := fmt_call b node;
+          fmt_overlong_all b first
+        )
+        | _                         -> fmt_overlong_all b first
+    )
+
+let fmt_overlong_all : bytes -> u32 -> u32 :=
+  | b node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := fmt_overlong b node;
+      fmt_overlong_all b (next_sibling b node)
+    )
+
+// An operand keeps its line, since a break in it would read as one of the operator. Only
+// the last one behind an operator that starts a line is alone there.
+let fmt_overlong_operands : bytes -> u32 -> u32 :=
+  | b node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let next  := next_sibling b node;
+      let alone := match true with
+        | _ when opposite (node_kind b node = tree_apply) -> true
+        | _ when 0 < next -> false
+        | _               -> fmt_starts b (first_token b node - 1);
+      let _ := match alone with
+        | true  -> fmt_overlong b node
+        | false -> fmt_overlong_all b (first_child b node);
+      fmt_overlong_operands b next
+    )
+
+let fmt_call : bytes -> u32 -> u32 :=
+  | b node -> (
+    let head  := first_child b node;
+    let first := first_token b head;
+    let after := token_at b (node_end b node) 0 (token_count b);
+    match true with
+      | _ when opposite (fmt_too_wide b first)           -> 0
+      | _ when fmt_whole_width b (first + 1) after 0 = 0 -> 0
+      | _ -> (
+        let level := fmt_level b (fmt_line_start b first) + 1;
+        let _     := fmt_spend b (after - first);
+        fmt_fill_call b (next_sibling b head) level fmt_columns
+      )
+  )
+
+// Fill lines at level with the arguments from item on, behind the column that the line
+// before them reaches. What follows the last argument stays with it.
+let fmt_fill_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b item level column -> match item with
+    | 0 -> 0
+    | _ -> (
+      let first := first_token b item;
+      let next  := next_sibling b item;
+      let ahead := match next with
+        | 0 -> fmt_line_rest b first column
+        | _ -> fmt_through b first (first_token b next - 1) column;
+      let reached := match fmt_columns < ahead with
+        | false -> ahead
+        | true  -> (
+          let _ := set_layout b first layout_line level;
+          match next with
+            | 0 -> 0
+            | _ -> fmt_through b first (first_token b next - 1) 0
+        );
+      fmt_fill_call b next level reached
+    )

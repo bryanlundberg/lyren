@@ -30,6 +30,7 @@ laid out and may pass 88 columns, so it is no `.lyr` source of the tree.
 | Labels | [labels.in](labels.in), its layout and a CRLF copy | [labels.out](labels.out), the same again, and CRLF |
 | Operators | [operators.in](operators.in), its layout and a CRLF copy | [operators.out](operators.out), the same again, and CRLF |
 | Applications | [arguments.in](arguments.in), its layout and a CRLF copy | [arguments.out](arguments.out), the same again, and CRLF |
+| Overlong | [overlong.in](overlong.in), calls and patterns that no other rule breaks, its layout and a CRLF copy | [overlong.out](overlong.out), the same again, and CRLF |
 | A type alone | [quantified.in](quantified.in), a file whose first token starts the long line, its layout and a CRLF copy | [quantified.out](quantified.out), the same again, and CRLF |
 | Tabbed string | A multiline string whose closing line indents with a tab, then its layout | Spaces in place of the tab, the same again |
 | Attachment | [attached.in](attached.in) and its layout | [attached.out](attached.out), the same again, and the same `lyr docs` page for both |

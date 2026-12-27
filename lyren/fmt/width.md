@@ -55,7 +55,14 @@ follows the name `raw`, which the layout keeps on a line of its own.
   [strings.in](../../tests/compiler/fmt/strings.in).
 - The arguments of an application share its lines while they fit. Where a line of them
   passes the limit, the widest group that opens on it breaks first, or the last one of
-  several, and what follows continues behind its closing delimiter.
+  several, and what follows continues behind its closing delimiter. A number in
+  parentheses, as in `(-1)`, never breaks.
+- A call that still passes the limit after all other breaks leaves the function on its
+  line. The arguments fill lines one level in, as in
+  [overlong.in](../../tests/compiler/fmt/overlong.in). An operand keeps its line, unless
+  it stands alone behind an operator that starts one.
+- A pattern that would not fit on a line of its own breaks like a value. The clause goes
+  on behind its closing delimiter.
 - The function type of an input or a field, as in `(g : a -> b)`, leaves a line that it
   starts and that passes the limit. It breaks after its arrows like the type of a
   declaration, one level in, as in [arguments.in](../../tests/compiler/fmt/arguments.in).
@@ -104,8 +111,7 @@ let combined :=
   combine first_value second_value third_value fourth_value fifth_value sixth_value sum
 ```
 
-A single pattern, result type or guard longer than the limit keeps its
-line. So does an expression without a group in a clause or a local binding.
+A single result type, guard or word longer than the limit keeps its line.
 
 The pass reads at most 131,072 token steps per source. Each line it
 measures, each header it fills and each body it moves pays for the
