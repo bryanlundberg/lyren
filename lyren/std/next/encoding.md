@@ -377,6 +377,10 @@ café & tea/2
 - `encode` writes every reserved character with a `%`, also `/` and `:`. Encode the
   parts of a URL one by one and put the marks between them.
 - `encode` takes a text. Nothing here writes bytes that are no text.
+- The time of `encode` grows with the length of the text.
+  [long.lyr](../../../tests/next/encoding/percent/long.lyr) writes and reads 300,000
+  bytes as a native program. The evaluator has a limit on the bytes of texts and stops
+  far below that.
 
 ```text
 text (encode t) = t
