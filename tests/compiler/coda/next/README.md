@@ -74,7 +74,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    prelude/user failures (`main failed with ...\n` via `send` on stream 2 and
    `stop 1`, which WebAssembly lacks), layouts, and frames with cells, arrays, `mut`
    places and closures, and boxes, vectors and providers with their drops: at the end of a
-   scope, by a new value, by a move in one arm only and by a failure. [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
+   scope, by a new value, by a move in one arm only and by a failure. In
+   `frame_loan_of_a_loan` an input `ref (mut a)` takes the exclusive loan itself, also through
+   `|>` and a held function. [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one
    or two pages of memory, makes and drops 50,000 vectors of 64 elements and 100,000
