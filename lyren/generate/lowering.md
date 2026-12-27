@@ -182,16 +182,18 @@ value. Status 1 means it failed and already dropped what it held.
   [evaluator](../interpret/floats.md#literals) does and with the same code, and
   spells its bits: `f32 0.1` is `1036831949`. `f32_order` and `f64_order` give 0
   for the first number below the second, 1 for equal ones, as the two zeros
-  are, 2 for the first above and 3 with a NaN. An order selects from them:
-  `let v5 := match f64_order v1 v2 v3 v4 with | 0 -> 1 | 1 -> 1 | _ -> 0;` is
-  `x ≤ y`, which is not the negation of `y < x`, since a NaN stands in no
-  order. `ieee.equal` is the 1 alone, and `bits.equal` compares the words. A
-  number is its bits, so `bits.u64 x` and its siblings take no step but for a
+  are, 2 for the first above and 3 with a NaN. A comparison calls one of three
+  functions on them: `let v5 := f64_at_most v1 v2 v3 v4;` is `x ≤ y`, which is
+  not the negation of `y < x`, since a NaN stands in no order, and `y ≥ x` is
+  the same call. `ieee.equal` is `f64_equal`, and `bits.equal` compares the
+  words. A number is its bits, so `bits.u64 x` and its siblings take no step but for a
   numeral, whose operand spells the type that it has there.
   `let v3 := f32_sum v1 v2;` and `let (v5, v6) := f64_product v1 v2 v3 v4;` call
   the operators. Each opens the exponents and the significands, computes with
-  more bits below than a format keeps and rounds once. A bit lost under those
-  sets the lowest one, so a tie still differs from what lies above it. The
+  more bits below than a format keeps and rounds once. A program that goes
+  through Coda has [one instruction](../../coda/lift/README.md#floating-numbers)
+  in place of each of these calls, and the counts here are those of B0. A bit
+  lost under those sets the lowest one, so a tie still differs from what lies above it. The
   exponent counts from 4096, since S0 has no negative number. A quotient comes
   eight bits at a time at `f32` and eleven at `f64`, as many as fit above a
   remainder in one word and in two, and the last remainder counts as a bit lost.

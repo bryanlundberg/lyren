@@ -1,13 +1,14 @@
-// Functions of programs of S0 that compute with words of 64 bits. S0 has no such word,
-// so each takes the halves of its numbers, the low one first, and gives halves back.
-// A module has one instruction for all that such a function does:
+// Functions of programs of S0 that compute with words of 64 bits and with floating
+// numbers. S0 has neither, so each takes the halves of its numbers, the low one first,
+// and gives halves back. A module has one instruction for all that such a function does:
 //
 //   wide_sum : (low high other other_high : u32) -> (u32, u32)     add
+//   f64_sum  : (low high other other_high : u32) -> (u32, u32)     fadd
 //
-// The functions stand in lyren/generate/runtime_integers.lyr and bits.lyr, and the
-// lifter knows each by its records. So change both together. The ways through one of
-// them do not all run as many records, and the instruction counts none. So only a
-// module without a budget has it.
+// The functions stand in lyren/generate/runtime_integers.lyr, runtime_floats.lyr and
+// bits.lyr, and the lifter knows each by its records. So change both together. The ways
+// through one of them do not all run as many records, and the instruction counts none.
+// So only a module without a budget has it.
 let env.package.graph.cells
 
 let env.package.lift.room
@@ -15,6 +16,8 @@ let env.package.lift.room
 let env.package.lift.image
 
 let env.package.lift.runtime
+
+let env.package.lift.reals
 
 let env.package.lift.shapes
 
@@ -39,6 +42,7 @@ let operation := (
   | down
   | loaded
   | stored
+  | real u32
 )
 
 let answer := (
@@ -68,6 +72,7 @@ let look :=
   | (b : bytes) (i : u32) : answer -> match get (b, room.free) with
     | 0 -> unknown
     | _ -> match functions.stored b i with
+      | 2 -> any_real b i 0 7 unknown
       | 3 -> unknown
         |> attempt b i up     3
         |> attempt b i down   3
@@ -83,8 +88,15 @@ let look :=
         |> attempt b i common     4
         |> attempt b i either     4
         |> attempt b i exclusive  4
+        |> any_real b i 7 14
       | 5 -> attempt b i stored 5 unknown
       | _ -> unknown
+
+// The operations on floating numbers from the first one to the one in front of stop.
+let any_real :=
+  | (b : bytes) (i k stop : u32) (so_far : answer) : answer -> match k with
+    | _ when k = stop -> so_far
+    | _ -> attempt b i (real k) (reals.inputs_of k) so_far |> any_real b i (k + 1) stop
 
 let attempt :=
   | (b : bytes) (i : u32) (op : operation) (count : u32) (so_far : answer) : answer ->
@@ -132,6 +144,7 @@ let body :=
         |> runtime.follow b "M2MA" |> two b 1 3 "Q" |> runtime.leads b 12 (i + 52)
         |> runtime.follow b "P" |> two b 1 2 "" |> calls b power |> runtime.follow b "Q0"
 
+      | real k -> from |> shapes.real b k i
       | loaded -> from
         |> spot b "" |> spot b "4A"
       | stored -> from
@@ -212,6 +225,9 @@ let give :=
     | same       -> truth b "eq"
     | up         -> moved b "shl"
     | down       -> moved b "shr_u"
+    | real k -> match k < 7 with
+      | true  -> short_float b k
+      | false -> double_float b (k - 7)
     | loaded -> (
       let _ := address b |> out.single b "load64";
       values.define b |> halves b
@@ -223,6 +239,50 @@ let give :=
       let _    := out.pair b "store64" at v;
       values.push b high
     )
+
+// The operations in the order of reals.lyr, first those on f32 and then those on f64.
+let {pub} float_word :=
+  | (k : u32) : bytes -> match k with
+    | 0 -> "fadd"
+    | 1 -> "fsub"
+    | 2 -> "fmul"
+    | 3 -> "fdiv"
+    | 4 -> "flt"
+    | 5 -> "feq"
+    | _ -> "fle"
+
+// A program has a floating number as its bits, an f32 in one word.
+let short_float :=
+  | (b : bytes) (k : u32) : u32 -> (
+    let y := values.pop b |> float_of b;
+    let x := values.pop b |> float_of b;
+    let v := result b (float_word k) x y;
+    match k < 4 with
+      | true  -> raw_bits b v |> values.push b
+      | false -> values.push b v
+  )
+
+let double_float :=
+  | (b : bytes) (k : u32) : u32 -> (
+    let y := whole b |> float_of b;
+    let x := whole b |> float_of b;
+    let v := result b (float_word k) x y;
+    match k < 4 with
+      | true  -> raw_bits b v |> halves b
+      | false -> values.push b v
+  )
+
+let float_of :=
+  | (b : bytes) (v : u32) : u32 -> (
+    let _ := out.single b "from_bits" v;
+    values.define b
+  )
+
+let raw_bits :=
+  | (b : bytes) (v : u32) : u32 -> (
+    let _ := out.single b "bits" v;
+    values.define b
+  )
 
 // Take a place in a value from the stack and check that eight bytes are there.
 let address :=

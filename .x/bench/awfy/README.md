@@ -89,8 +89,11 @@ native code and Node 26.12.1. C++ and Zig check no bounds this way, and the othe
 | `storage` | 413.4 | 196.7 | 244.5 | 294.8 | 79.6 | 146.0 | 101.5 |
 | `towers` | 152.5 | 10.9 | 18.1 | 17.9 | 9.9 | 44.6 | 46.5 |
 
-`mandelbrot`, `nbody` and `cd` have no floating instruction of the machine in them: these
-programs do such arithmetic in [software](../../../lyren/std/next/math.md#cost) so far.
+`mandelbrot`, `nbody` and `cd` computed in software at the time of this table. They have
+[instructions of the machine](../../../coda/lift/README.md#floating-numbers) since
+[then](../native.md#floating-numbers-in-hardware--2026-12-27). The square root in
+`nbody` and `cd` is still
+[a function of the library](../../../lyren/std/next/math.md#cost).
 
 ## Where they differ
 

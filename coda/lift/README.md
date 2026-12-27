@@ -59,6 +59,7 @@ function `main` for the entry, `alloc` for the routine that takes memory, and
 | The function of programs of S0 that gives [2 to a power](../../lyren/generate/bits.lyr) below 32 as a factor for each bit of it | `shl` of the literal 1. The function takes the power modulo 32, as `shl` does |
 | A function that only [copies](copies.lyr) bytes or words of a value, a turn for each, behind an `F` | A way in front of the loop with one `copy`, where both parts end inside of the value and no turn reads what one before it wrote. Else the loop runs as it is, a trap included |
 | One of the [fourteen functions](#words-of-64-bits) of programs of S0 that compute with the halves of a `u64`, behind an `F` | One instruction for words of 64 bits, with `extend_u`, `shl` by 32 and `or` around its inputs and `wrap` and `shr_u` by 32 behind it. The function has no `enter` and no `leave` |
+| One of the [fourteen functions](#floating-numbers) of programs of S0 that compute one operation on an `f32` or an `f64`, behind an `F` | `from_bits` of both, one instruction, and `bits` if the result is such a number |
 | A byte that is stored or written | A `check` that it is less than 256 before it |
 | A word of a sum or a list in the arena | `load32` or `store32` |
 | The two bytes at address 0 that count the free bytes for frames | A room of 64,512 bytes, with `enter N` and `leave N` for a frame of N bytes, and `room` where `slack ()` reads them |
@@ -98,6 +99,36 @@ others. The two of the division go through twelve more, and
 as it stands there, the division stays, too, as
 [quotients.lyr](../../tests/compiler/coda/lift/programs/quotients.lyr) shows. [`fold`](../graph/shorter.md#halves-of-a-word) then takes the halves away
 wherever one instruction hands its result to the next one.
+
+## Floating numbers
+
+S0 has no floating numbers either, so a generated program computes on their bits with the
+functions of [runtime_floats.lyr](../../lyren/generate/runtime_floats.lyr). A number is
+one word at `f32` and two at `f64`:
+
+| Function | Instruction |
+| --- | --- |
+| `f32_sum`, `f32_difference`, `f32_product`, `f32_quotient` | `fadd`, `fsub`, `fmul`, `fdiv` |
+| `f32_below`, `f32_equal`, `f32_at_most` | `flt`, `feq`, `fle` |
+| `f64_sum` and so on | The same at `f64` |
+
+Both round to nearest with ties to even, keep subnormal numbers and give the one NaN that
+[Coda has](../graph/floats.md), so each bit of a result is the same. Such a function goes
+through up to thirty others. [reals.lyr](reals.lyr) has the records of the 47 in question
+as texts in the language of [shapes.lyr](shapes.lyr), and a function with one other record
+somewhere stays what it is.
+
+Nobody writes these texts. [write_reals.lyr](write_reals.lyr) makes them from the image of
+a program whose last function calls the fourteen. If C0 or one of the functions changes,
+[suite 62](../../tests/compiler/coda/lift/README.md) says so, and this writes them again:
+
+```sh
+bash .x/join.sh tests/compiler/coda/lift/programs/reals.files > .work/reals.unit
+lyr build //coda/lift:write_reals --profile release
+"$(dirname "$(cat .work/boot-path)")/workspace-tools/c0_wide" < .work/reals.unit \
+  | .work/release/coda/lift/write_reals > .work/reals.lyr
+mv .work/reals.lyr coda/lift/reals.lyr
+```
 
 ## Processes
 
@@ -174,7 +205,8 @@ module can stand before it.
 | [body.lyr](body.lyr) | Walks through a function, once to find joins and segments, and once to write |
 | [copies.lyr](copies.lyr) | Finds the functions that only copy, and writes their way without a loop |
 | [shapes.lyr](shapes.lyr) | The records of functions that call each other, as texts, for the division of words of 64 bits |
-| [wide.lyr](wide.lyr) | Finds the functions that compute with [words of 64 bits](#words-of-64-bits), and writes their instruction |
+| [reals.lyr](reals.lyr) | The records of the functions on [floating numbers](#floating-numbers), which [write_reals.lyr](write_reals.lyr) wrote |
+| [wide.lyr](wide.lyr) | Finds the functions that compute with [words of 64 bits](#words-of-64-bits) and with floating numbers, and writes their instruction |
 | [joins.lyr](joins.lyr) | The places where ways meet |
 | [values.lyr](values.lyr) | What stands in the slots and on the stack |
 | [out.lyr](out.lyr) | The text of the module |

@@ -10,11 +10,14 @@
 //   !92;     go to record 92 of the body
 //   &L       call the function L of `records`
 //   ^L       go on with that function in the place of this one
+//   &7;      call function 7 of reals.lyr, and ^7; goes on with it
 //
 // The body of a function begins behind the two records that take its frame.
 let env.package.lift.image
 
 let env.package.lift.runtime
+
+let env.package.lift.reals
 
 // The last input goes into its slot first.
 let {pub} inputs :=
@@ -26,8 +29,23 @@ let {pub} inputs :=
 let whole :=
   | (b : bytes) (letter i : u32) : runtime.place -> match letter with
     | 85 -> runtime.product_place b i
-    | _  -> inputs b (inputs_of letter) (runtime.behind i)
+    | _ when 255 < letter -> runtime.behind i
+      |> inputs b (reals.inputs_of (letter - 256))
+      |> real b (letter - 256) i |> runtime.only_if_last b
+    | _ -> inputs b (inputs_of letter) (runtime.behind i)
       |> records b letter i |> runtime.only_if_last b
+
+// The records of function k of reals.lyr behind its inputs. Its body begins with
+// record i.
+let {pub} real :=
+  | (b : bytes) (k i : u32) (from : runtime.place) : runtime.place ->
+    lines b i (reals.first_line k) (reals.first_line (k + 1)) from
+
+let lines :=
+  | (b : bytes) (base n stop : u32) (from : runtime.place) : runtime.place ->
+    match n with
+      | _ when n = stop -> from
+      | _ -> follow b base (reals.line n) from |> lines b base (n + 1) stop
 
 let inputs_of :=
   | (letter : u32) : u32 -> match letter with
@@ -98,8 +116,8 @@ let token :=
     match letter with
       | 91 -> (k + 2, runtime.part b (get (text, k + 1) - 97) "" from)
       | 93 -> (k + 2, runtime.keep b (get (text, k + 1) - 97) from)
-      | 38 -> (k + 2, goes b 14 (get (text, k + 1)) i)
-      | 94 -> (k + 2, goes b 12 (get (text, k + 1)) i)
+      | 38 -> named b text (k + 1) 14 i
+      | 94 -> named b text (k + 1) 12 i
       | 40 -> (
         let (n, next) := decimal text (k + 1) 0;
         (next, runtime.number b n from)
@@ -114,6 +132,16 @@ let token :=
       )
       | _  -> (k + 1, runtime.one b letter from)
   )
+
+// The function that a letter or a number names.
+let named :=
+  | (b : bytes) (text : bytes) (k code i : u32) : (u32, runtime.place) ->
+    match get (text, k) with
+      | _ when get (text, k) - 48 < 10 -> (
+        let (n, next) := decimal text k 0;
+        (next, goes b code (256 + n) i)
+      )
+      | _                              -> (k + 1, goes b code (get (text, k)) i)
 
 // A number and the place behind the byte that ends it.
 let decimal :=
