@@ -66,6 +66,13 @@ rules of [UAX 29](https://www.unicode.org/reports/tr29/tr29-47.html#Grapheme_Clu
 `count table text start stop` counts the clusters of a part of a text. It takes
 the part as a text of its own, also where an index stands inside a scalar.
 
+Use `after_in table text at stop` to walk that part without copying it. Start
+at `start` and use each returned byte offset as the next `at` until it reaches
+`stop`. Both offsets must be within the region. An empty range returns `stop`.
+For example, in `か` followed by U+3099, the first cluster ends at byte 6.
+With a limit of 3 it ends at 3. With a limit of 4 the cut mark leaves one
+damaged byte, so the two ends are 3 and 4.
+
 ```lyren
 let env.std.io.print
 
