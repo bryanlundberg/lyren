@@ -129,6 +129,10 @@ holds b (first b) and holds b (last b)
 first (parse "a/n") = a and last (parse "a/n") = a, if n is all bits of a
 ```
 
+A [program](../../../tests/next/net/block/block_laws.lyr) tries seven laws on 7
+addresses with 6 counts of bits each. Among them: `holds` gives the same answer as a
+comparison of first addresses, and `parse` reads what `text` wrote.
+
 Python's `ipaddress` gives both ends of the blocks of the
 [cases](../../../tests/next/net/block/cases.lyr) and says which block holds which
 address. The [transcript](../../../tests/next/net/block/transcript.txt) runs them with
