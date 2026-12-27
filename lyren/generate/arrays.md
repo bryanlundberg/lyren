@@ -405,8 +405,8 @@ the load:
 ### Bytes of an element
 
 The bytes that an array and a vector took at 26414f566, and those that chapter 24 gives.
-`mem.size_of` agrees with the chapter where it has an answer: for numbers, `fin`, `bool`
-and options of these.
+`mem.size_of` agrees with the chapter where it has an answer: for numbers, `fin`, `bool`,
+sums of names and options of these.
 
 | Element | Chapter 24 | Here |
 | --- | ---: | ---: |

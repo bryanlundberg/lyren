@@ -239,6 +239,8 @@ The programs beside the scenarios of the [replay](README.md).
 | [layout_queries](cases/layout_queries.lyr) | layout_budget | 64 queries of a nested record take more steps than those of a unit have together: `limit steps`, where the checker used to run out of native fuel and print nothing. |
 | [layout_forms](cases/layout_forms.lyr) | layout_queries | Two alignments of a record of 4^6 C records take more steps than a unit has: `limit steps`, where the checker used to run out of native fuel and print nothing. |
 | [layout_extent](cases/layout_extent.lyr) | layout_budget | Four fields of 2^30 bytes each: unsupported, and never a size that wrapped to 0. |
+| [layout_payload](cases/layout_payload.lyr) | layout_budget | The third alternative of a sum has a payload: unsupported, and never the size of its tag alone. |
+| [layout_names](cases/layout_names.lyr) | layout_payload | A sum of 257 names, one more than a byte tells apart: unsupported, since the alignment of a wider tag is open. |
 | [arms_deep](cases/arms_deep.lyr) | judgments_sort | Eight arms split a tree of three levels, and an arm meets a case 7,371 times: accepted, with the program of [pattern_steps](../placement/values/pattern_steps.lyr). |
 | [arms_budget](cases/arms_budget.lyr) | arms_deep | Six arms split a deeper tree, and an arm would meet a case 15,047 times: `limit steps`, where the checker used to run out of native fuel and print nothing. |
 | [many_types](cases/many_types.lyr) | arms_deep | 120 calls of a generic function make more than 4,096 types: accepted, where they used to end with `limit types`. |
