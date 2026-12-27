@@ -1,0 +1,98 @@
+// The blocks from which every way ends in a trap. A program looks whether there is room for
+// a call or whether an index is too large, and what it writes before it gives up stands
+// between the test and the code that goes on. Then each run would jump over that. So these
+// blocks stand behind all others. Nothing else changes, since only a rare block follows
+// a rare one, and the order of the rest is still the one of flow.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.words
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.arch.asides
+
+// Two bytes for each block that is written, behind what asides.lyr has, and then a byte for
+// each block that says whether it is rare. That is 31,776 of the 32,768 bytes there.
+let turn : u32 -> u32 :=
+  | k -> asides.stop + 2 * k
+
+let mark : u32 -> u32 :=
+  | n -> asides.stop + 8192 + n
+
+// Choose the order for a function, of which so many blocks are reached.
+let {pub} plan : bytes -> u32 -> u32 :=
+  | b reached -> (
+    let _ := find b reached reached;
+    // A function that always traps still begins with its entry.
+    let _    := put (b, flow.nth b reached 0 |> mark, 0);
+    let next := place b reached 0 0 0;
+    place b reached 1 0 next
+  )
+
+// Block k of this order.
+let {pub} nth : bytes -> u32 -> u32 :=
+  | b k -> turn k |> cells.load b
+
+// Behind every block come those that it leads to, so the last one is the first here. An edge
+// back into a loop leads to a block that has no mark yet.
+let find : bytes -> u32 -> u32 -> u32 :=
+  | b reached left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let n := flow.nth b reached (left - 1);
+      let _ := put (b, mark n, 0);
+      let _ := match flow.ending b n |> gives_up b (flow.order b n) with
+        | true  -> put (b, mark n, 1)
+        | false -> 0;
+      find b reached (left - 1)
+    )
+
+let gives_up : bytes -> u32 -> u32 -> bool :=
+  | b number last -> match code.finish b last with
+    | words.return   -> false
+    | words.tail     -> false
+    | words.tail_ref -> false
+    | words.endless  -> false
+    | words.trap     -> true
+    | words.jump     -> all_edges b number last
+    | words.switch   -> all_edges b number last
+
+let all_edges : bytes -> u32 -> u32 -> bool :=
+  | b number last -> (
+    let (way, left) := code.first_edge b last;
+    edges b number way left
+  )
+
+// The numbers of the order fall from the entry on.
+let edges : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b number way left -> match left with
+    | 0 -> true
+    | _ -> (
+      let to := cells.load b way;
+      match flow.order b to < number with
+        | false -> false
+        | true  -> match get (b, mark to) with
+          | 0 -> false
+          | _ -> (
+            let (next, rest) := code.next_edge b way left;
+            edges b number next rest
+          )
+    )
+
+let place : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached kind k to -> match k with
+    | _ when k = reached -> to
+    | _ -> (
+      let n := flow.nth b reached k;
+      match kind with
+        | _ when get (b, mark n) = kind -> (
+          let _ := cells.store b (turn to) n;
+          place b reached kind (k + 1) (to + 1)
+        )
+        | _                             -> place b reached kind (k + 1) to
+    )

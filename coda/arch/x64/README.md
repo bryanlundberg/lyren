@@ -408,6 +408,12 @@ stand [behind the function](asides.lyr), and only who leaves takes a branch. The
 remembers the branches that were taken to guess the next one, and it sees more turns that way.
 An edge that has to pay units or room first stays where it is.
 
+## Rare blocks
+
+Some blocks end in a trap on every way, as one that writes `call stack` before it gives up.
+They stand [behind the function](rare.lyr), so the code that goes on takes no branch over
+them.
+
 ## Workers
 
 A module can import numbers from `linux` that no system has. The program answers them itself:
@@ -503,6 +509,7 @@ the files of the unit.
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), and sums with a [factor](#scaled-sums) |
 | [asides.lyr](asides.lyr) | Moves of an edge that [leaves a loop](#loops) |
+| [rare.lyr](rare.lyr) | The order of the blocks, with [those that trap](#rare-blocks) at the end |
 | [covers.lyr](covers.lyr) | Checks that an [access](#checks-that-an-access-makes) makes as well |
 | [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |
 | [joins.lyr](joins.lyr), [vex.lyr](vex.lyr) | Two vectors in one register, and the instructions of AVX |
