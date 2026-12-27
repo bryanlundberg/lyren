@@ -4,6 +4,8 @@ For incremental builds, see the [synthetic DAG](scale.md) and the
 [real workspace probe](workspace.md). The latter runs the packed CLI
 against generated packages and checks cache reuse and failure behavior.
 The [library probe](std/README.md) times programs that use `lyren/std`.
+The [JSON Lines probe](json_lines.md) reads a stream of usage records and sums
+two counters with the scanner, JSON reader and JSON Pointer lookup.
 [Are We Fast Yet](awfy/README.md) compares compilers by the same 12 programs in each language.
 What each [newer pass](optimizer.md) of the optimizer brings has a page too, and so has
 the [time that the passes take](optimize.md) and the [time of lyr itself](driver.md).

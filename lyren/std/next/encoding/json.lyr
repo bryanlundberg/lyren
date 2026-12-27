@@ -593,18 +593,24 @@ let find_from :
   | 0 _ _ _ -> none
   | left at pointer x -> (
     let data := str.bytes pointer;
-    let end  := byte_from 47 at data;
-    let name := part_named (between at end pointer);
-    let next := match x with
-      | items xs   -> item_named (string.view name) xs
-      | members xs -> member_of (string.view name) xs
-      | _          -> none;
+    let (end, has_tilde) := part_end at false data;
+    let part := between at end pointer;
+    let next := match has_tilde with
+      | false -> named part x
+      | true  -> (
+        let name := part_named part;
+        named (string.view name) x
+      );
     match next with
       | none   -> none
       | some y -> match end < slice.len data with
         | true  -> find_from (left - 1) (end + 1) pointer y
         | false -> some y
   )
+
+let named : str -> ref {r} json -> option (ref {r} json) :=
+  | name (items xs) -> item_named name xs
+  | name x          -> member name x
 
 let item_named : str -> ref {r} (list json) -> option (ref {r} json) :=
   | name xs -> match u32.parse name with
@@ -613,14 +619,15 @@ let item_named : str -> ref {r} (list json) -> option (ref {r} json) :=
       | some 48 when 1 < str.len name -> none
       | _                             -> list.at n xs
 
-// The first place from one on where a byte stands, or the end.
-let byte_from : u8 -> u32 -> bytes -> u32 :=
-  | c at data when at < slice.len data -> (
-    match decide_bool (data[at] = c) with
-      | true  -> at
-      | false -> byte_from c (at + 1) data
+// A part without a tilde can lend its name straight from the pointer.
+let part_end : u32 -> bool -> bytes -> (u32, bool) :=
+  | at has_tilde data when at < slice.len data -> (
+    match data[at] with
+      | 47  -> (at, has_tilde)
+      | 126 -> part_end (at + 1) true data
+      | _   -> part_end (at + 1) has_tilde data
   )
-  | _ at _ -> at
+  | at has_tilde _ -> (at, has_tilde)
 
 let part_named : str -> string / alloc, fail oom :=
   | part -> (

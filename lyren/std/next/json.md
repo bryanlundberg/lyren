@@ -102,7 +102,9 @@ A value is one of seven kinds, so a `match` over it is complete:
   the value apart with a `match`.
 - **Pointers.** `/tags/1` leads to the second item of `tags`, `""` to the whole value,
   and `~1` and `~0` in a name stand for `/` and `~`. An index has no `0` in front, and
-  `-` finds nothing.
+  `-` finds nothing. A part without `~` borrows its text from the pointer.
+  Only parts with a tilde need decoding. See the
+  [JSON Lines probe](../../../.x/bench/json_lines.md).
 
 A text without an escape is copied once, in one piece. An object with up to 16 names
 compares each one with those before. For more it keeps

@@ -1,0 +1,71 @@
+# JSON Lines
+
+[Benchmarks](README.md)
+
+[json_lines.lyr](json_lines.lyr) reads one UTF-8 line at a time from standard
+input. It passes each line through [the JSON reader](../../lyren/std/next/json.md)
+and looks up `/message/usage`. The two totals count the integer fields
+`input_tokens` and `output_tokens`. An absent or non-integer field contributes
+zero. A malformed record or a missing path adds one to the skipped count.
+The scanner lends each line until the next read. Only the four counters pass
+from one record to the next.
+
+## Make the input
+
+Run from the root after [boot](../setup.md). Use `jq` to make 100,000 synthetic
+lines. In each group of 40, the first has no usage, the second is malformed
+and the other 38 carry two counters and some unrelated fields.
+
+```sh
+jq -nr '
+  range(100000) as $i |
+  if $i % 40 == 0 then
+    {"type":"user","message":{"role":"user","content":"ping"}} | tojson
+  elif $i % 40 == 1 then "{invalid"
+  else
+    {type:"assistant", timestamp:"2026-12-25T14:01:30.037Z", message:{
+      id:"msg_\($i)", model:"sample", role:"assistant",
+      content:[{type:"text", text:"An example with UTF-8 日本語"}],
+      usage:{
+        input_tokens:(13 + $i % 300), output_tokens:(3 + $i % 60),
+        cache_creation_input_tokens:2, cache_read_input_tokens:130
+      }
+    }} | tojson
+  end
+' > .work/usage.jsonl
+```
+
+The file has 29,002,059 bytes. The expected counts come from the generator.
+Each included index `i` contributes `13 + i % 300` and `3 + i % 60`.
+
+```sh
+lyr=$(cat .work/boot-path)
+"$lyr" build --dialect full .x/bench/json_lines.lyr --out .work/json_lines
+printf 'rows=95000 input=15472900 output=3132140 skipped=5000\nvalue ()\n' > .work/want
+.work/json_lines < .work/usage.jsonl > .work/got
+cmp .work/want .work/got
+```
+
+## Borrow plain pointer names · 27 December 2026
+
+The JSON reader used to run two replacements for every part of a pointer.
+It now notices a tilde as it finds the next slash. With no tilde it passes the
+slice straight to the lookup. The [pointer tests](../../tests/next/encoding/json/find.lyr)
+include a path with both kinds of escape and a multibyte key.
+
+The same compiler built the program twice with the default native profile on
+an Apple M3 Pro running macOS 27.2.1. Only `std/encoding/json.lyr` in the
+installed library differed. The first build used that file from `8cca8aa0f`.
+After one warm-up per binary, seven pairs alternated which ran first.
+`/usr/bin/time -l` measured one process at a time with the same cached input.
+Every run matched the expected output above.
+
+| Measurement | Before | Borrowing plain names |
+| --- | ---: | ---: |
+| Median elapsed time | 4.29 s | 3.92 s |
+| Range | 4.25–4.32 s | 3.89–3.93 s |
+| Median instructions retired | 61.60 billion | 56.62 billion |
+| Executable size | 679,816 bytes | 679,816 bytes |
+
+The timing covers reading, parsing, lookup, addition and printing the totals.
+It excludes input generation, compilation and any discovery of files.
