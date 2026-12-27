@@ -45,13 +45,15 @@ unsupported effect families refuse with `unsupported effects@<offset>`. A unit w
 cells, arrays, slices, `mut` places and closures all lie in frames runs directly, with
 `"room"`, `enter`, `room` and `leave`. Boxes and
 vectors come from a heap behind the frames and go back to it when their owner ends, see
-[requests.lyr](requests.lyr). Behind the `P` the input may have one byte from 1 to 64, the
+[requests.lyr](requests.lyr). A literal without holes is start data and takes nothing from
+a heap, so a program can read, compare, log and give it.
+Behind the `P` the input may have one byte from 1 to 64, the
 pages of `"memory"`; without it a program with such a heap has 4096. The drop of a type
 that holds itself, such as a list of boxes, would call itself for each link and need any
 amount of stack. So a program with such a box or vector refuses, and a library never
 frees one, see [owner_cycles.lyr](owner_cycles.lyr). A program that needs the
-bump heap, which never frees (`string`, a recursive sum, an atomic or a closure that
-escapes), still refuses with `unsupported memory@<offset>`, and so does a recursion that is no tail call
+bump heap, which never frees (a `string` made at run time, a recursive sum, an atomic or
+a closure that escapes), still refuses with `unsupported memory@<offset>`, and so does a recursion that is no tail call
 and has a frame: how much room it may take is a question of
 [issue 3575](https://github.com/ubugeeei-prod/lyren/issues/3575). Host `io` operations such
 as `argument` continue refusing cleanly with `unsupported effects@<offset>`, since
@@ -217,7 +219,7 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 | Drops & move tracking (`drop x`, scope exit, reassignment, conditional moves, unwind) | Per-type non-recursive `rt_drop_<k>` helpers (0 frame bytes) drop owned non-cyclic `box`/`vector` values and containers in reverse acquisition order at scope exit, reassignment (`mut`/`cell.set`), `drop x`, and failure unwind; conditional moves across `match`/`attempt`/`&&`/`||` promote to a 1-bit frame drop flag; tail calls drop pending live bindings before `tail` (or demote to an ordinary call if an argument borrows a live drop) |
 | `string`, `str` (literals, raw, multiline, `"a ${x} b"` interpolation, `string.view`, `str.len`, `str.get`, `str.bytes`) | Single `i32` flat-memory pointer to `[i32 byte_len, u8 bytes...]` (4-byte aligned); plain string literals (and interpolated fragments over 32 bytes) are deduplicated into Coda F0 `"data"` at fixed addresses with zero runtime allocation; works inside tuples, records, `option`, `result`, `cell`, `box`, arrays, vectors, and recursive sums. `str.bytes` gives the [slice](#octets-of-a-text) `(ptr + 4, byte_len)` of the record itself |
 | Function values & closures (`a -> b`, `\| x -> ...`, captures, partial application, over-application, higher-order calls) | Coda [P2](../../coda/graph/references.md) typed function references (`["fn", [inputs], [results]]`, `["ref", name]`, `["call_ref", ...]`, `["tail_ref", ...]`) for internal SSA function values as `(fn_ref, env_ptr)` pairs (`env = 0` for non-capturing functions so pure modules omit `"memory"`, an env for capturing lambdas and partial applications, in the frame when it cannot escape and in the bump heap otherwise, `cl_trap_<k>` placeholders for `none`/inactive variants, and direct `call_ref`/`tail_ref` dispatch with no `cl_apply_<d>` switch table); falls back seamlessly per arrow type to closed defunctionalization (1-word `i32` odd tag `fn_tag * 2 + 1` or `[fn_tag, <caps...>]` heap env with `cl_apply_<d>` dispatchers) when an arrow type crosses an exported module boundary (forbidden by P2 `G10`), enters memory (`cell`/`box`/`array`/`slice`/`vector`/recursive sum/closure env), moves an array or a cell, or uses mixed/partial indirect arity |
-| Frame memory, request heap & flat memory (`"memory"`, `"room"`) | Emitted only when needed (zero overhead for pure modules). Program-mode and bump-free modules reserve `[0..4100)` for `rt_err`, `[4160..4800)` for the 640-byte request-allocator and constant-provider header, `[4800..4800+room)` for charge-addressed frames (`enter`/`room`/`leave`, reclaimed before every `return` and `tail`), and `[round_up(4800+room, 64)..pages*65536)` for the `8 * 2^k` request heap; mixed bump-heap Library modules keep the bump heap in `[4..1 MiB)`, the 640-byte request header at `[1 MiB..1049216)`, frames above `1049216`, and the request heap behind the frames, as World mode always does; static strings make one `"data"` segment from `0` with the initial cursor and the deduplicated 4-byte-aligned records |
+| Frame memory, request heap & flat memory (`"memory"`, `"room"`) | Emitted only when needed (zero overhead for pure modules). Program-mode and bump-free modules reserve `[0..4100)` for `rt_err`, `[4160..4800)` for the 640-byte request-allocator and constant-provider header, `[4800..4800+room)` for charge-addressed frames (`enter`/`room`/`leave`, reclaimed before every `return` and `tail`), and `[round_up(4800+room, 64)..pages*65536)` for the `8 * 2^k` request heap. In Program mode the static strings start at `4160`, and all behind them moves up by the room of the literals in the source, a multiple of 64; mixed bump-heap Library modules keep the bump heap in `[4..1 MiB)`, the 640-byte request header at `[1 MiB..1049216)`, frames above `1049216`, and the request heap behind the frames, as World mode always does; outside of Program mode static strings make one `"data"` segment from `0` with the initial cursor and the deduplicated 4-byte-aligned records |
 | `+`, `-`, `*`, `&`, `\|`, `^`, `~` | Wrapping Coda ops + width normalization |
 | `checked.{add,sub,mul}`, `overflowing.{add,sub,mul}`, `saturating.{add,sub,mul}` | Exact overflow detection across `u1..u64` and `i1..i64` returning `option t`, `bool`, or clamped `t` |
 | `div`, `mod`, `quot`, `rem` | Unsigned `div_u`/`rem_u`; signed `div_s`/`rem_s` with floor adjustment for `div`/`mod` and narrow `INT_MIN / -1` normalization |
@@ -342,10 +344,12 @@ texts of more than 32 bytes, and static interpolation fragments over 32 bytes.
 On x86-64 it costs about 100 ns if its source was stored just before, so a shorter range
 takes loads and stores. `fill` clears a `stack.array`, since a frame is used again and is
 not zero then. [Start data](../../coda/graph/data.md) (`"data"`) holds
-deduplicated plain string literals (and interpolation fragments over 32 bytes) together
-with the initial bump cursor at address `0`, so static-only string modules need no
-`rt_str_alloc` or runtime stores (note that a [board](../../coda/system/README.md#a-board)
-still refuses `"data"` as `unsupported data`). These forms are left out:
+deduplicated plain string literals and interpolation fragments over 32 bytes.
+Library and World modes put the initial bump cursor at address `0`. In Program
+mode the records start at `4160`, after the error buffer, with no cursor.
+Static literals need no `rt_str_alloc` or runtime stores. A
+[board](../../coda/system/README.md#a-board) still refuses `"data"` as
+`unsupported data`. These forms are left out:
 
 | Form | Reason |
 | --- | --- |
@@ -449,15 +453,8 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
    `swap`, `fetch_{add,sub,and,or,xor,min,max}` (CAS loop for min/max), and
    `fence` to Wire v1 Flat F3 atomic forms.
 13. [data.lyr](data.lyr) interns deduplicated static string records and emits the
-   F0 `"data"` segment with the pre-initialized bump cursor at address `0`.
-   Between the declaration and Wire traversals, the 8,192 words of the
-   [DFS table](frame_graph.lyr) index the records by a
-   [hash of the decoded bytes](../syntax/arena.lyr). The first traversal
-   clears its rows on return. The second clears them on entry. Each probe
-   advances one slot farther than the last, comparing lengths and bytes
-   at occupied slots. After 32 probes, scan the pool. Slots stay occupied
-   throughout lowering, so the same string always reaches the same record,
-   even if the index fills up. A new record always goes at the end.
+   F0 `"data"` segment. [data.md](data.md) tells how it finds a record and where the
+   records stand in each mode.
 14. [arrays.lyr](arrays.lyr) implements arrays in frames (`[a, b]`,
    `stack.array`), places (`x`, `p.f`, `xs[i]`, assignments), and slices
    (`xs[a..b]`, `slice.len`/`get`/`at`).

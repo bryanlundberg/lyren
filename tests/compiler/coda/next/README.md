@@ -54,6 +54,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [`str_bytes`](string_programs.txt) folds the octets of `"a\0é日"` and of
    a text made at run time. `part 0 7` gives 373865287, which only all seven
    octets in order do, and a range past them fails with `bounds`.
+   The only literal of [`str_default`](string_programs.txt) is the default
+   of a field, and a cell needs a frame behind it.
    [`ref_frame`](ref_programs.txt) starts both callbacks with `u32` and
    `fin 7`. The first takes an array next, so it needs a tag for the whole
    arrow. The second has twenty inputs at one signature level. Six are
@@ -133,6 +135,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    to standalone Linux x86-64 binaries with `//coda/targets:x64_linux`, executed
    natively, and compared with `//coda/graph:evaluate`.
 4. Every program in [entry_programs.txt](entry_programs.txt),
+   [text_programs.txt](text_programs.txt),
    [frame_programs.txt](frame_programs.txt) and
    [request_programs.txt](request_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
@@ -147,7 +150,16 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    In [request_programs.txt](request_programs.txt) `default_order` logs the order of
    written values and defaults, and `req_default_drops` fails between two defaults. In
    `frame_loan_of_a_loan` an input `ref (mut a)` takes the exclusive loan itself, also through
-   `|>` and a held function. [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
+   `|>` and a held function. In `text_static` a program logs, compares, reads and gives
+   literals. `text_beside_frames` keeps two of them beside the slot of a provider, a
+   vector, a box and frames. With frames at 4800 as without texts, it traps in a memory of
+   one page. `text_scan` is a scanner of JSON strings that loads blocks of 16 from
+   `str.bytes`, with an end in the first and the last lane of a block and behind it.
+   The default of a field in `text_default` is the only text there. Beside it
+   `text_default_tight` has a literal without room to spare and `text_default_slack` one
+   with escapes. A count of literals that misses defaults takes only the last of the three.
+   `text_places` has texts in the other places outside of a body.
+   [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one
    or two pages of memory, makes and drops 50,000 vectors of 64 elements and 100,000
@@ -168,8 +180,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    what Program mode refuses. Missing or non-unit `main` entries and non-printable
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`
    and an unsupported host effect refuse with `unsupported effects@<offset>`, and the
-   bump heap (`string`, a recursive sum), a box in a type that holds itself and a frame in a
-   recursion that is no tail call refuse with
+   bump heap (a `string` with a hole, also in the default of a field, a recursive sum),
+   a box in a type that holds itself and a frame in a recursion that is no tail call refuse with
    `unsupported memory@<offset>`: the native runs of `fill` show the end of that memory.
    In `kept_inner_box`, searching `outer` reaches `nums`, which holds
    itself through a box. The next search starts at `nums` and must visit

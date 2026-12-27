@@ -1,0 +1,186 @@
+=== text_static
+// A literal is start data and takes nothing from a heap, so a program can read,
+// compare, log and give one.
+let table := "a\0é日"
+
+let main : () -> (string, u32, bool, bool, u32) / log :=
+  | () -> (
+    log table;
+    let xs  := str.bytes table;
+    let nul := match slice.get 1 xs with
+      | some x -> u32 x
+      | none   -> 9;
+    ("two\n", slice.len xs, table < "b", decide_bool (table = "a"), nul)
+  )
+
+=== text_fail_bounds
+// The failure goes through the buffer of stderr, which lies in front of the texts.
+let at : u32 -> u8 / fail bounds :=
+  | i -> (str.bytes "0123456789")[i]
+
+let main : () -> u32 / log, fail bounds :=
+  | () -> (
+    log "nine";
+    u32 (at 9) + u32 (at 10)
+  )
+
+=== text_beside_frames
+// Texts, the slot of a constant provider, frames and boxes share one memory. Each has
+// to keep what it holds while the others change.
+let room := arena 8
+
+let row  := (
+  name : bytes,
+  size : u32,
+)
+
+let sum : bytes -> u32 -> u32 -> u32 / diverge :=
+  | xs i acc when i < slice.len xs -> sum xs (i + 1) (acc + u32 xs[i])
+  | _ _ acc -> acc
+
+let turn : u32 -> bytes -> u32 -> u32 / state, diverge :=
+  | n xs acc -> match n with
+    | 0 -> acc
+    | _ -> (
+      let c  := cell (sum xs 0 0);
+      let ys := mut (stack.array u8 40);
+      ys[39] := 255;
+      cell.set c (cell.get c + u32 ys[39] - 255);
+      turn (n - 1) xs (acc + cell.get c)
+    )
+
+let main : () -> (u32, u32, u32, u32) / alloc, fail oom, state, diverge :=
+  | () -> (
+    let first := row (name := str.bytes "abc", size := 3);
+    let v : vector u32 := mut (vector.empty_in room ());
+    let _      := vector.push 5 v;
+    let _      := vector.push 6 v;
+    let b      := box (row (name := str.bytes "defg", size := 4));
+    let turned := turn 3 first.name 0;
+    let box held := b;
+    (turned, sum held.name 0 0 + held.size, vector.len v, sum first.name 0 0)
+  )
+
+=== text_scan
+// Where the plain part of a JSON string ends, from a view of a text: at a quote, a
+// backslash or a byte below 32. A block of 16 goes at once and the rest byte by byte.
+let ends : u8 -> bool :=
+  | 34 -> true
+  | 92 -> true
+  | b  -> b < 32
+
+let ends_within : simd u8 16 -> bool :=
+  | v -> (
+    let quote := simd.eq   v (simd.splat 16 (u8 34));
+    let slash := simd.eq   v (simd.splat 16 (u8 92));
+    let low   := simd.lt_u v (simd.splat 16 (u8 32));
+    simd.any (simd.or (simd.or quote slash) low)
+  )
+
+let plain_slow : bytes -> u32 -> u32 :=
+  | xs at when at < slice.len xs -> (
+    match ends xs[at] with
+      | true  -> at
+      | false -> plain_slow xs (at + 1)
+  )
+  | xs _ -> slice.len xs
+
+let plain : bytes -> u32 -> u32 / diverge :=
+  | xs at when at < slice.len xs ∧ 16 ≤ slice.len xs - at -> (
+    match ends_within (simd.load xs[at..at + 16]) with
+      | true  -> plain_slow xs at
+      | false -> plain xs (at + 16)
+  )
+  | xs at -> plain_slow xs at
+
+let scan : str -> u32 / diverge :=
+  | text -> plain (str.bytes text) 0
+
+let main : () -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) / diverge :=
+  | () -> (
+    let blocks := (
+      scan "\"123456789abcdef",
+      scan "0123456789abcde\"",
+      scan "0123456789abcdef\"",
+      scan "0123456789abcdef0123456789abcde\\"
+    );
+    let rests := (
+      scan "",
+      scan "0123456789abcdef012\0",
+      scan "日本語日本語日本語日本語",
+      scan "日本語日本語\n日本語日本語"
+    );
+    (blocks, rests)
+  )
+
+=== text_default
+// The default of a field is the only text of the unit, and its two bytes are less than
+// any slack. The room for texts has to be there without another literal.
+let row := (
+  size : u32,
+  name : str := "é",
+)
+
+let main : () -> (u32, u32) / state :=
+  | () -> (
+    let c := cell (u32 5);
+    let r := row (size := 2,);
+    cell.set c (cell.get c + r.size);
+    (cell.get c, str.len r.name)
+  )
+
+=== text_default_tight
+// The same default beside a literal that leaves less room than the default needs.
+let row := (
+  size : u32,
+  name : str := "\u{e9}\0",
+)
+
+let main : () -> (u32, u32) :=
+  | () -> (str.len "abcdefgh", str.len (row (size := 2,)).name)
+
+=== text_default_slack
+// Here the escapes of the other literal leave enough. Neither may change the answer.
+let row := (
+  size : u32,
+  name : str := "\u{e9}\0",
+)
+
+let main : () -> (u32, u32) :=
+  | () -> (str.len "\u{10ffff}\u{10ffff}", str.len (row (size := 2,)).name)
+
+=== text_places
+// Texts in all other places outside of a body: a default that calls, one behind a type
+// parameter, one of a record in a record, a clause of a constructor and a pattern.
+let row := (
+  size : u32,
+  name : bytes := str.bytes "日\0",
+)
+
+let held :=
+  | a -> (item : a, name : str := "held",)
+
+let outer := (
+  inner : row := row (size := 7,),
+  title : str := "outer title",
+)
+
+let small := new u32 with
+  | (n : u32) when n < str.len "four" -> n
+  | (n : u32) -> str.len "clause"
+
+let which : str -> u32 :=
+  | "é\0" -> 1
+  | _     -> 2
+
+let last : bytes -> u32 -> u32 :=
+  | xs at when at < slice.len xs -> u32 xs[at]
+  | _ _ -> 256
+
+let main : () -> ((u32, u32, u32), (str, str), (small, small), (u32, u32)) :=
+  | () -> (
+    let o     := outer ();
+    let h     := held (item := u8 1,);
+    let sizes := (o.inner.size, slice.len o.inner.name, last o.inner.name 2);
+    (sizes, (h.name, o.title), (small 3, small 9), (which "\u{e9}\0", which "e"))
+  )
