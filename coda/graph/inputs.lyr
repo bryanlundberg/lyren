@@ -36,6 +36,12 @@ let bottom := 65535
 let link :=
   | (v : u32) : u32 -> stand.spare + 2 * v
 
+// The argument to try after the first. Keep the links in the rows intact.
+// Equal lower halves can have different upper halves on their edges.
+// Once work ends, paired.lyr can use this table for mates.
+let second :=
+  | (v : u32) : u32 -> stand.grafted + 2 * v
+
 let {pub} function :=
   | (b : bytes) (reached values : u32) : u32 -> match reached with
     | 1 -> 0
@@ -90,10 +96,12 @@ let give :=
       let _ := match x with
         | _ when x = v -> 0
         | _ -> (
-          let i := (at - stand.start_of b) / 2;
-          let _ := cells.load b (arguments v) |> cells.store b (row i);
-          let _ := cells.store b (arguments v) i;
-          let _ := cells.store b (row i + 4) v;
+          let i    := (at - stand.start_of b) / 2;
+          let rest := cells.load b (arguments v);
+          let _    := cells.store b (row       i) rest;
+          let _    := cells.store b (second    v) rest;
+          let _    := cells.store b (arguments v) i;
+          let _    := cells.store b (row i + 4) v;
           listen b x i
         );
       give b (at + 2) stop (v + 1)
@@ -125,7 +133,7 @@ let select :=
     | _     -> (
       let v    := top - 1;
       let rest := cells.load b (link v);
-      let x    := agree b v (cells.load b (arguments v)) v 0;
+      let x    := choice b v (cells.load b (arguments v));
       match x with
         | _ when x = v -> (
           let _ := cells.store b (link v) 0;
@@ -160,6 +168,16 @@ let notify :=
       notify b (cells.load b (link v)) next (found + 1)
     )
 
+let argument :=
+  | (b : bytes) (i : u32) : u32 ->
+    cells.load b (stand.start_of b + 2 * i) |> stand.resolve b
+
+// Only a nonempty list has a second link. It can be zero.
+let choice :=
+  | (b : bytes) (v first : u32) : u32 -> match first with
+    | 0 -> v
+    | _ -> agree b v (cells.load b (second v)) (argument b first) first
+
 // The input itself stands for no other value seen yet, or no agreement.
 // Once two arguments agree, later replacements move them together or
 // leave equal literals. An argument that gives v stays so until v goes.
@@ -169,7 +187,7 @@ let agree :=
   | (b : bytes) (v i candidate first : u32) : u32 -> match i with
     | 0 -> candidate
     | _ -> (
-      let x    := cells.load b (stand.start_of b + 2 * i) |> stand.resolve b;
+      let x    := argument b i;
       let next := cells.load b (row i);
       match x with
         | _ when x = v         -> agree b v next candidate first
@@ -177,7 +195,7 @@ let agree :=
         | _ when stand.same b candidate x -> agree b v next candidate first
         | _ -> (
           let _ := cells.store b (arguments v) first;
-          let _ := cells.store b (row first) i;
+          let _ := cells.store b (second    v) i;
           v
         )
     )
@@ -235,7 +253,9 @@ let try_halves :=
   )
 
 // Whether an edge gives both halves of one word. The argument for the other half stands
-// so many cells behind that for the lower one.
+// so many cells behind that for the lower one. Only a leading argument
+// that resolves to the input itself can have gone from this list. Such
+// a value cannot be the wrap of another word.
 let comes_whole :=
   | (b : bytes) (i distance : u32) : bool -> match i with
     | 0 -> false

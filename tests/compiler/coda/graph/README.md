@@ -323,6 +323,7 @@ NAME | MODULE | EDIT | REQUEST | ANSWER
 | [carried](modules/carried.json), [carried_dropped](modules/carried_dropped.json) | Inputs of a loop that never change go. Two that swap stay |
 | [forwarded_inputs](modules/forwarded_inputs.json) | Input 2 waits for 7, then for its replacement 3. An unreachable edge has no say. Changing the last argument to block 2 keeps both inputs of the loop |
 | [join_inputs](modules/join_inputs.json) | Each list starts with two copies of value 0. The first three results need the first value, the first disagreement and the rest of the list respectively. Only the fourth input of the join can go |
+| [paired_prefix](modules/paired_prefix.json) | Case 1 alone gives both halves of the same word. Its lower half also comes from the default edge. Giving value 2 for the upper half in case 1 leaves no pair |
 | [later_literal](modules/later_literal.json) | Block 3 uses the value of block 2. When that value becomes a literal in the next round, only block 2 gains a literal |
 | [chain](modules/chain.json), [chain_straight](modules/chain_straight.json) | Blocks join, two empty ones go, and an endless empty loop stays |
 | [arms](modules/arms.json), [arms_alike](modules/arms_alike.json) | Ways that do the same become one, also in each other. A 0 and a 1 that a comparison decides are the comparison. Ways stay that differ in a charge, its number or its place, write, divide, end in other blocks, give 1 for 0, 2 for 1 or words of 64 bits, belong to another switch too, or that a number decides that is no comparison |

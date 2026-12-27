@@ -97,7 +97,11 @@ pass revisits the users of a changed value and keeps one argument from
 each agreeing prefix. [Suite 52](../tests/compiler/coda/graph/apart.lyr)
 drops all 3,200 inputs in a chain and all 3,001 in each of eight chains
 with a common exit per function. [Three results](../tests/compiler/coda/graph/modules/join_inputs.json)
-check which arguments have to stay. The [dominator order](../coda/graph/flow.lyr)
+check which arguments have to stay. Keep the shortcut separate from
+the links between edges. [Case 1](../tests/compiler/coda/graph/modules/paired_prefix.json)
+gives [both halves](../coda/graph/shorter.md#halves-that-a-block-gets)
+where the default gives only the lower half.
+The [dominator order](../coda/graph/flow.lyr)
 uses subtree sizes to place blocks in two walks. The
 [graph tests](../tests/compiler/coda/graph/paths.lyr) check the order when a
 join separates a block from its dominator in postorder. Check the

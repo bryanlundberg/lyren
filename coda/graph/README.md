@@ -472,9 +472,9 @@ runs](../../tests/compiler/coda/graph/README.md#passes) finds that.
   need another look. They now depend on the replacement. This also works
   around a loop, where a value can come back to its own input.
   Arguments that already agree stay equal through later replacements.
-  On the first disagreement, the pass keeps one of the agreeing arguments,
-  the one that differs and the rest. Each argument it drops from this
-  list saves a comparison on later visits. The list of users stays intact.
+  At a disagreement the pass remembers where to resume after the first
+  argument. Later comparisons skip the others that agreed. Their edges
+  still matter when looking for [halves of a word](shorter.md#halves-that-a-block-gets).
 
 No pass runs another one. `line` and `inputs` show more to `fold` and
 `share`. A test that is one value for all its uses tells `ranges` more, and

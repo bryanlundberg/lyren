@@ -85,6 +85,13 @@ suite show both orders, two words that change places, a switch with two edges to
 block, and what stays as it is: crossed halves, halves of two words, one input for both,
 inputs of two blocks and those of the function itself.
 
+Two edges can give the same lower half but different upper halves.
+[The middle case](../../tests/compiler/coda/graph/modules/paired_prefix.json)
+is the only edge that gives both halves of one word. The default gives
+the same lower half. To keep both edges for this search, [inputs](inputs.lyr)
+records its shortcut separately. The shortcut table is free for the mates
+as soon as the search for replacements ends.
+
 ## Literals
 
 A literal right behind a comparison changes places with it. Else the zero of the first
