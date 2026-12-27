@@ -8,8 +8,8 @@
 // parameter stands for, see solves, unless its function only hands it on, see
 // forwarding.lyr.
 //
-// Behind elaborate_signed stand how many values with a duty the calls being
-// checked have taken before they run, and how many of them the calls around the
+// Behind elaborate_signed stand how many values with a duty the calls and products
+// being checked have taken before they run, and how many of them the calls around the
 // innermost one took.
 let duties_pending := 152940
 
@@ -175,12 +175,13 @@ let keeps_outside :=
     | true  -> true
     | false -> captures_duty e index
 
-// Whether a name still has its duty, on some path to here.
+// Whether a name still has its duty, on some path to here. The payload of a linear
+// pattern has a duty that its type does not tell, see bind_linear.
 let keeps_duty :=
-  | (e : bytes) (index : u32) : bool ->
-    match name_state e index % state_perhaps = state_moved with
-      | true  -> false
-      | false -> has_duty e (binding_type e index)
+  | (e : bytes) (index : u32) : bool -> match true with
+    | _ when name_state e index % state_perhaps = state_moved -> false
+    | _ when linear_payload e index -> true
+    | _                             -> has_duty e (binding_type e index)
 
 let duty_from :=
   | (e : bytes) (index : u32) : bool -> match index < binding_count e with
@@ -198,7 +199,18 @@ let end_duties :=
     | _ when duty_from e mark   -> reject_because e reason_unused 0 rule_ownership at
     | _                         -> 0
 
-// A call takes its arguments before it runs, and the later ones may fail.
+// What a call, a tuple, a record or an array has already waits in no name while the
+// later parts run, and one of those may fail.
+let wait_owned :=
+  | (e : bytes) (ty : u32) : u32 -> (
+    let owned := match has_duty e ty with
+      | true  -> true
+      | false -> carries_linear e;
+    match owned with
+      | true  -> store_word e duties_pending (load_word e duties_pending + 1)
+      | false -> 0
+  )
+
 let take_owned :=
   | (b e : bytes) (domain argument : u32) : bool -> (
     let expected := match type_kind e domain = type_fin with
@@ -206,9 +218,7 @@ let take_owned :=
       | false -> domain;
     let fits := check_against b e argument expected use_consume;
     let _    := place_unnamed e (node_start b argument);
-    let _    := match has_duty e domain with
-      | true  -> store_word e duties_pending (load_word e duties_pending + 1)
-      | false -> 0;
+    let _    := wait_owned e domain;
     fits
   )
 

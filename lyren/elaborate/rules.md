@@ -94,14 +94,14 @@ have the rules for [guards and patterns](guards.md) and for
   `linear e` gives a `linear t` for `e` of type `t`. Each path must drop it once
   or pass it on in a call or result. Discard, second use and failure or scope
   exit with a duty outstanding are ownership errors. A `ref (linear t)` consumes
-  nothing. A result or product inherits the duty. No `linear t` stands for `t`.
-  A letter can stand for it only if its function [hands it on](usages.md#a-type-letter-for-a-linear-value).
+  nothing. A result or product inherits the duty, and a finished part of a tuple,
+  array or record has it while the later parts run. No `linear t` stands for `t`, and a
+  letter only if its function [hands it on](usages.md#a-type-letter-for-a-linear-value).
   One unguarded `(linear x)` arm or `let (linear x) := e` transfers the duty to
   `x` of type `t`, [counted like `x @ 1`](usages.md#an-input-that-is-used-once).
-  Unsupported are a linear value in a field, sum or another linear value, a capture
-  or partial application of one, an await with one around, other matches or projections,
-  a result of `main`, a loan for `ref t`, and `linear` of a loan, function, box, vector
-  or letter.
+  Unsupported are a linear value in a field, sum or another one, a capture or partial
+  application, a pause with a duty around it, other matches or projections, a result of
+  `main`, a loan for `ref t` and `linear` of a loan, function, box, vector or letter.
   `e` cannot see the new binding, so `let x := x;` names an unknown `x`
   unless an outer one exists. `let n : u8 := 3;` checks the value against
   the written type first, so `256` there is a type error at the numeral.

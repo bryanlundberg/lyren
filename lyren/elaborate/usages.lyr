@@ -38,20 +38,30 @@ let matched_duty := 139533
 
 let duty_held    := 1
 
-let duty_linear  := 2
+let duty_done    := 2
 
-let duty_done    := 3
+let duty_moved   := 3
 
-let duty_moved   := 4
+let duty_open    := 4
 
-let duty_open    := 5
+// Added to one of these if the payload of a linear pattern is among the inputs.
+let duty_linear := 8
+
+let both_duties :=
+  | (a b : u32) : u32 -> (
+    let flag := newer (a / duty_linear) (b / duty_linear) * duty_linear;
+    flag + newer (a % duty_linear) (b % duty_linear)
+  )
+
+let carries_linear :=
+  | (e : bytes) : bool -> duty_linear < get (e, carried_duty)
 
 let carry_duty :=
   | (e : bytes) (index : u32) : u32 -> (
     let duty := match linear_payload e index with
-      | true  -> duty_linear
+      | true  -> duty_held + duty_linear
       | false -> duty_held;
-    put (e, carried_duty, newer duty (get (e, carried_duty)))
+    put (e, carried_duty, both_duties duty (get (e, carried_duty)))
   )
 
 let lay_aside :=
@@ -75,9 +85,9 @@ let inherit_duty :=
     | _ when index = binding_count e -> 0
     | _ -> (
       let _ := put (e, binding_row index + 8, state_counted);
-      let _ := match owing = duty_linear with
-        | false -> 0
-        | true  -> (
+      let _ := match owing < duty_linear with
+        | true  -> 0
+        | false -> (
           let mark := elaborate_lent + index;
           put (e, mark, with_flag (get (e, mark)) lent_linear)
         );
@@ -88,13 +98,15 @@ let inherit_duty :=
 // that copies twice. An owner moves to it, which by chapter 10 is one use.
 let give_duty :=
   | (e : bytes) (callee held : u32) : u32 -> (
-    let given := match take_up e held with
+    let owing := take_up e held;
+    let given := match owing with
       | 0 -> 0
       | _ when usage_of e callee = used_once      -> duty_done
       | _ when usage_of e callee = used_by        -> duty_done
       | _ when owns_alone e (type_first e callee) -> duty_moved
       | _                                         -> duty_open;
-    put (e, carried_duty, newer held given)
+    let flag := owing / duty_linear * duty_linear;
+    put (e, carried_duty, both_duties held (given + flag))
   )
 
 // A box, a vector and what new makes never copy, whatever they hold.
@@ -119,15 +131,17 @@ let refuse_duty :=
 let hand_over :=
   | (b e : bytes) (node named callee result held : u32) (stores : bool) : u32 -> (
     let head  := first_child b node;
-    let given := take_up e held;
+    let taken := take_up e held;
+    let given := taken % duty_linear;
+    let kept  := duty_held + taken - given;
     let after := match given with
       | 0 -> 0
-      | _ when type_kind e named = type_nominal            -> duty_held
+      | _ when type_kind e named = type_nominal            -> kept
       | _ when type_kind e (resolve e result) = type_arrow -> duty_open
       | _ when callee = 0 -> match stores with
         | true  -> duty_open
         | false -> 0
-      | _ when constructs b e head (find_local b e head) callee -> duty_held
+      | _ when constructs b e head (find_local b e head) callee -> kept
       | _ when given = duty_done  -> 0
       | _ when given = duty_moved -> match copyable e result with
         | true  -> 0
@@ -135,7 +149,7 @@ let hand_over :=
       | _                         -> duty_open;
     match after = duty_open with
       | true  -> unsupported e missing_expression (node_start b node)
-      | false -> put (e, carried_duty, newer held after)
+      | false -> put (e, carried_duty, both_duties held after)
   )
 
 let erased_input :=
