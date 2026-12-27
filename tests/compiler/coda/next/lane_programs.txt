@@ -422,3 +422,59 @@ let {pub} main : () -> u32 :=
   | () -> match env.target.find avx2 with
     | some proof -> wide proof 4
     | none       -> 6
+
+=== lane_scan
+// Where the plain part of a JSON string ends: at a quote, a backslash or a byte below 32,
+// or behind the last byte. A block of 16 goes at once, from any place of a slice of any
+// length, and the last 15 bytes go one by one. Whether the bytes are UTF-8 is not asked.
+let ends : u8 -> bool :=
+  | 34 -> true
+  | 92 -> true
+  | b  -> b < 32
+
+let ends_within : simd u8 16 -> bool :=
+  | v -> (
+    let quote := simd.eq v (simd.splat 16 (u8 34));
+    let slash := simd.eq v (simd.splat 16 (u8 92));
+    let low := simd.lt_u v (simd.splat 16 (u8 32));
+    simd.any (simd.or (simd.or quote slash) low)
+  )
+
+let plain_slow : bytes -> u32 -> u32 :=
+  | xs at when at < slice.len xs -> (
+    match ends xs[at] with
+      | true  -> at
+      | false -> plain_slow xs (at + 1)
+  )
+  | xs _ -> slice.len xs
+
+let plain : bytes -> u32 -> u32 / diverge :=
+  | xs at when at < slice.len xs ∧ 16 ≤ slice.len xs - at -> (
+    match ends_within (simd.load xs[at..at + 16]) with
+      | true  -> plain_slow xs at
+      | false -> plain xs (at + 16)
+  )
+  | xs at -> plain_slow xs at
+
+// Whether a byte ends a block when it stands in its last lane.
+let {pub} block : u8 -> bool :=
+  | b -> (
+    let xs := [u8 227, 227, 227, 227, 227, 227, 227, 227, 227, 227, 227, 227,
+      227, 227, 227, b];
+    ends_within (simd.load xs[0..16])
+  )
+
+// A slice of `size` bytes above 127, with b at `place` and a quote on each side of it.
+let {pub} found : u32 -> u32 -> u8 -> u32 / state, diverge :=
+  | size place b when size < 34 ∧ place < 34 -> (
+    let xs := mut [u8 34, 227, 227, 227, 227, 227, 227, 227, 227, 227, 227, 227, 227, 227,
+      227, 227, 227, 227, 227, 227, 227, 227, 227, 227, 227, 227, 227, 227, 227,
+      227, 227, 227, 227, 227, 227];
+    xs[1 + place] := b;
+    xs[1 + size] := 34;
+    plain xs[1..1 + size] 0
+  )
+  | _ _ _ -> 99
+
+let {pub} main : () -> u32 / state, diverge :=
+  | () -> found 33 20 34 + found 17 16 92 * 100 + found 16 3 227 * 10000

@@ -105,6 +105,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs each program as a component in Wasmtime
    and compares its `main`. `lane_wide` has vectors of 256 and 512 bits. `lane_features` asks for
    [AVX2](../../../../lyren/coda/README.md#features-of-the-processor) and gives the same on both ways.
+   `lane_scan` finds where the plain part of a JSON string ends, 16 bytes at a time from a
+   running place of a slice. Its rows put an end into the first and the last lane, the second
+   block and the tail, and quotes right outside of the slice. A block that is taken for a hit
+   by mistake only costs time in `found`, so the rows of `block` ask the comparison itself.
+   Bytes from 128 on are no end, which a comparison with a sign would get wrong.
 3. Selected cases are wrapped with [`wrap.lyr`](../machine/wrap.lyr), lowered
    to standalone Linux x86-64 binaries with `//coda/targets:x64_linux`, executed
    natively, and compared with `//coda/graph:evaluate`.
