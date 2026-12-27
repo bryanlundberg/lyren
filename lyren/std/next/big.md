@@ -155,6 +155,9 @@ to 8,000 bits with those of Python, and
 with exponents on both sides of each size of a group, and the texts of 3,900 numbers
 beside a power of ten. [space.lyr](../../../tests/next/num/big/space.lyr) runs in 16 MB,
 where a table of long powers of 1 or one for the zeros in front of a text would not fit.
-The
+[texts.lyr](../../../tests/next/num/big/texts.lyr) reads and writes numbers beside the
+ends of a digit of 64 bits against their hexadecimal digits, and reports each kind of
+stray byte. [cuts.lyr](../../../tests/next/num/big/cuts.lyr) has numbers on both sides
+of the lengths at which `shown` and `parse` cut a text once more. The
 [transcript](../../../tests/next/num/big/transcript.txt) runs them, most also in the
 evaluator, and shows the error for a bare number in the place of a `big`.
