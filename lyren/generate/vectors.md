@@ -90,6 +90,8 @@ value (2, 2, 7, 11)
   element. The checker keeps the buffer and the length as they are until then. `xs` may
   be a field here, and in a write and an exchange.
   [lent_elements.lyr](lent_elements.lyr) does it.
+  A box or a sum in a slot goes to an input that no write fills anew as the word of its
+  slot, which stays with the element, see `names_slot_inside`.
 - **Arrays of an element.** `v[i].ys` for an array `ys` names a word in the block of the
   element, which has the block of that array. So `f v[i].ys` lends that block, and
   `v[i].ys := e;`, `mem.swap` and `mem.replace` change the word, all as for the field of

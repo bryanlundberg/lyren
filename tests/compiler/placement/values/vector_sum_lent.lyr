@@ -1,0 +1,101 @@
+// A sum in a slot that an element of a vector holds goes to mut inputs, as v[i], as a
+// field and as a field of a field. No function here fills an input anew, so such an input
+// takes the slot. What a call writes into it is there afterwards, and each box drops once.
+let ar   := arena 8192
+
+let item := (
+  | many (array u32 2)
+  | kept (array u32 2, box u32)
+  | two  u32
+)
+
+let inner := (
+  s : item,
+  k : u32
+)
+
+let row := (
+  s : item,
+  t : item,
+  r : inner,
+  b : box u32
+)
+
+let make : u32 -> row / alloc, fail oom :=
+  | n ->
+    row (
+      s := kept ([n, 0], box n),
+      t := many [n, n + 1],
+      r := inner (s := many [n, 5], k := 0),
+      b := box (n + 5),
+    )
+
+let bump : mut item -> u32 -> () / state :=
+  | p n -> match p with
+    | many (x : mut (array u32 2))    -> (
+      x[0] := x[0] + n;
+    )
+    | kept (x : mut (array u32 2), _) -> (
+      x[0] := x[0] + n;
+    )
+    | two _ -> ()
+
+let trade : mut item -> mut item -> u32 / state :=
+  | a b -> (
+    bump a 100;
+    bump b 200;
+    see a
+  )
+
+let open : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let see : ref item -> u32 :=
+  | many x      -> x[0]
+  | kept (x, b) -> x[0] + open b
+  | two n       -> n
+
+let through : mut (vector row) -> u32 -> () / state, fail bounds :=
+  | v i -> (
+    bump v[i].t 5;
+  )
+
+let at : u32 -> u32 / log :=
+  | n -> (
+    log "at";
+    n
+  )
+
+let run : (() -> u32 / e) -> u32 / e :=
+  | f -> f ()
+
+let main :=
+  | () -> (
+    let v := mut (vector.empty_in ar ());
+    vector.push (make 1)  v;
+    vector.push (make 10) v;
+    bump v[0].s 1;
+    bump v[at 1].t 2;
+    bump v[1].r.s 3;
+    let both := trade v[0].r.s v[0].t;
+    let held := run (
+      | () -> (
+        bump v[0].t 20;
+        see v[0].t
+      )
+    );
+    let first  := (see v[0].s, see v[0].t, see v[0].r.s);
+    let second := (see v[1].s, see v[1].t, see v[1].r.s);
+    (first, second, both, held, others ())
+  )
+
+let others :=
+  | () -> (
+    let v := mut (vector.empty_in ar ());
+    vector.push (make 3) v;
+    through v 0;
+    let w := mut (vector.empty_in ar ());
+    vector.push (many [4, 0]) w;
+    bump w[0] 5;
+    (see v[0].t, see w[0])
+  )
