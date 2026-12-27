@@ -1,0 +1,234 @@
+# Replay batch reads on macOS
+
+Use the [same private host and setup](README.md#replay-an-http-cache-on-macos).
+Run `./x boot` first. Run this Bash block from the root of the checkout
+with port 18764 free. Other local processes can write to the store.
+
+This separate replay enables a read-only CGI [fixture](cache_rows.lyr)
+outside the writable document root. It serves only the [batch
+route](../shared_cache.md#batch-reads), in reverse order. The three
+consumers have distinct keys. Two have the same image.
+
+```bash
+(
+  set -eo pipefail
+  lyr=$(cat .work/boot-path)
+  work=$(dirname "$lyr")
+  sdk=$(xcrun --sdk macosx --show-sdk-path)
+  url=http://127.0.0.1:18764
+  dir=$(mktemp -d "$PWD/.work/batches.XXXXXXXX")
+  store=$dir/objects/lyren-b0-v1
+  mkdir -p "$store/ac" "$store/cas" "$dir/cgi"
+  cp -R lyren/build/tests/packages "$dir/orig"
+  cp -R lyren/build/tests/writes/. "$dir/orig/app/"
+  bash .x/join.sh lyren/build/native/records.lyr lyren/build/tests/cache_rows.lyr |
+    "$work/bind" | "$work/link" >"$dir/rows.o"
+  ld -arch arm64 -platform_version macos 13.0 13.0 -syslibroot "$sdk" \
+    -lSystem -o "$dir/cgi/rows" "$dir/rows.o"
+  printf '%s\n' '#!/bin/sh' 'exec ./rows "$QUERY_STRING"' >"$dir/cgi/batch"
+  chmod 700 "$dir/cgi/batch"
+  /usr/sbin/httpd -D CACHE_BATCH -X -d "$dir" \
+    -f "$PWD/lyren/build/tests/cache_httpd.conf" &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || true' EXIT
+  for i in {1..100}; do
+    kill -0 "$pid"
+    [ ! -s "$dir/httpd.pid" ] || break
+    sleep 0.05
+  done
+  test "$(cat "$dir/httpd.pid")" = "$pid"
+  cd "$dir"
+  cp -R orig clean
+  cp -R orig writer
+  (cd clean && "$lyr" build --jobs 3)
+  (cd writer && "$lyr" --write-shared-cache "$url" build --jobs 1)
+  awk '$1=="GET" && /\/ac\// {print $2}' requests.log | cut -d/ -f4 >keys
+  first=$store/ac/$(sed -n 1p keys)
+  second=$store/ac/$(sed -n 2p keys)
+  third=$store/ac/$(sed -n 3p keys)
+  blob=$(tail -c64 "$first")
+  test "$(tail -c64 "$second")" = "$blob"
+  test "$(tail -c64 "$third")" != "$blob"
+
+  # Test the transport limit independently of the number of workers.
+  tools=$work/workspace-tools/lyr-tools
+  for i in {1..16}; do head -c64 "$first"; done >sixteen
+  "$tools" 57 "$url" 3>&2 <sixteen >reply
+  test "$(wc -c <reply)" -eq 2048
+  before=$(wc -l <requests.log)
+  head -c64 "$first" >>sixteen
+  "$tools" 57 "$url" 3>&2 <sixteen >reply
+  test ! -s reply
+  test "$(wc -l <requests.log)" -eq "$before"
+
+  check_batch() {
+    local client=$1 expected=$2 count=$3 jobs=${4:-3} before t
+    if [ ! -d "$client" ]; then cp -R orig "$client"; fi
+    before=$(wc -l <requests.log)
+    (cd "$client" && "$lyr" --batch-shared-cache "$url" build --jobs "$jobs" 2>../result)
+    tail -n "+$((before + 1))" requests.log >seen
+    test "$(awk '{print $1}' result | paste -sd, -)" = "$expected"
+    test "$(wc -l <seen)" -eq "$count"
+    test "$(awk '$1!="GET"{n++} END{print n+0}' seen)" -eq 0
+    for t in direct through other; do
+      cmp "clean/.work/dev/app/$t.b0" "$client/.work/dev/app/$t.b0"
+    done
+  }
+
+  check_batch cold Restored,Restored,Restored 3
+  test "$(grep -c '/batch 200 384' seen)" = 1
+  test "$(grep -c "/cas/$blob " seen)" = 1
+  check_batch cold Reused,Reused,Reused 0
+
+  # Hold the third local comparison until the first two targets are installed.
+  # Their shared download must not need a decision about a different digest.
+  cp -R orig held
+  mkdir -p held/.work/dev/app
+  cp clean/.work/dev/app/other.b0 held/.work/dev/app/
+  cp -R "$work/workspace-tools" slow
+  mv slow/lyr-tools slow/real
+  cp clean/.work/dev/app/other.b0 slow/hold
+  cat >slow/lyr-tools <<'SH'
+#!/bin/sh
+set -eu
+here=${0%/*}
+if [ "$1" = 52 ] || [ "$1" = 58 ]; then
+  input="$here/input.$$"
+  /bin/cat >"$input"
+  if /usr/bin/cmp -s "$input" "$here/hold"; then
+    app="$here/../held/.work/dev/app"
+    for i in $(/usr/bin/seq 1 100); do
+      if [ "$1" = 52 ] && [ -s "$app/direct.b0" ] && [ -s "$app/through.b0" ]; then
+        echo ready >"$here/checked"
+        break
+      fi
+      if [ "$1" = 58 ] && [ -f "$here/pause" ]; then
+        /bin/sleep 0.45
+        echo ready >"$here/paused"
+        break
+      fi
+      if [ "$1" = 58 ] && [ -s "$here/../tail/.work/dev/app/other.b0" ]; then
+        echo ready >"$here/downloaded"
+        break
+      fi
+      /bin/sleep 0.02
+    done
+  fi
+  exec "$here/real" "$@" <"$input"
+fi
+exec "$here/real" "$@"
+SH
+  chmod 700 slow/lyr-tools
+  lyr=$dir/slow/lyr
+  check_batch held Restored,Restored,Restored 2
+  test "$(grep -c "/cas/$blob " seen)" = 1
+  test -s slow/checked
+
+  # Two jobs. An index miss frees a lane for the third and final key.
+  # Hold the second worker's download until the third target restores.
+  mv "$first" held-row
+  printf %s "$blob" >slow/hold
+  check_batch tail Built,Restored,Restored 4 2
+  test -s slow/downloaded
+  test "$(grep -c '/batch 200 128' seen)" = 1
+  test "$(grep -c '/ac/' seen)" = 1
+  mv held-row "$first"
+
+  # With a fourth target still to start, keep the last two keys together.
+  # A split would also fetch their common blob twice.
+  cp -R orig four
+  cp four/app/other.lyr four/app/another.lyr
+  sed '/^let {pub} project/,$d' orig/app/.config.lyr >four/app/.config.lyr
+  cat >>four/app/.config.lyr <<'LYREN'
+let another := binary (name := "another", deps := [facade])
+
+let {pub} project := package (targets := [direct, through, other, another])
+LYREN
+  cp -R four publish
+  before=$(wc -l <requests.log)
+  (cd publish && "$work/lyr" --write-shared-cache "$url" build --jobs 1)
+  tail -n "+$((before + 1))" requests.log |
+    awk '$1=="GET" && /\/ac\// {print $2}' | cut -d/ -f4 >four-keys
+  row=$store/ac/$(sed -n 1p four-keys)
+  mv "$row" held-row
+  tail -c64 "$store/ac/$(sed -n 2p four-keys)" >slow/hold
+  touch slow/pause
+  check_batch four Built,Restored,Restored,Restored 4 2
+  test -s slow/paused
+  test "$(grep -c '/batch 200' seen)" = 2
+  cmp clean/.work/dev/app/other.b0 four/.work/dev/app/another.b0
+  mv held-row "$row"
+  lyr=$work/lyr
+
+  # A matching local file ends a check without a second message. The
+  # remaining requester must still get its copy when that worker exits.
+  cp -R orig local
+  mkdir -p local/.work/dev/app
+  cp clean/.work/dev/app/through.b0 local/.work/dev/app/
+  check_batch local Restored,Restored,Restored 3
+  test "$(grep -c "/cas/$blob " seen)" = 1
+
+  cp "$second" original
+  cp "$first" "$second"
+  check_batch duplicate Built,Built,Restored 2
+  cp original "$second"
+  printf '%0128d' 0 | tr 0 X >"$second"
+  check_batch malformed Built,Built,Built 1
+  cp original "$second"
+  mv "$first" missing
+  check_batch partial Built,Restored,Restored 3
+  mv missing "$first"
+  cp "$store/cas/$blob" valid
+  printf broken >"$store/cas/$blob"
+  check_batch corrupt Built,Built,Restored 3
+  cp valid "$store/cas/$blob"
+
+  # Only two actions changed. Their old bytes already satisfy both new rows.
+  for t in through direct; do printf '\n// another key\n' >>"cold/app/$t.lyr"; done
+  cp -R orig next
+  cp cold/app/*.lyr next/app/
+  (cd next && "$lyr" --write-shared-cache "$url" build --jobs 1)
+  check_batch cold Restored,Restored,Reused 1
+  grep '/batch 200 256' seen
+
+  # A failed build must end and preserve the first compiler diagnostic.
+  cp -R orig failing
+  printf '\nlet broken := bad_name\n' >>failing/app/through.lyr
+  cp -R failing isolated
+  for client in isolated failing; do
+    flags=()
+    if [ "$client" = failing ]; then flags=(--batch-shared-cache "$url"); fi
+    if (cd "$client" && "$lyr" "${flags[@]}" build --jobs 3 2>../"$client.log")
+    then exit 1
+    else test "$?" -eq 1
+    fi
+    grep 'error\[' "$client.log" >"$client.err"
+  done
+  cmp failing.err isolated.err
+
+  # For distinct images, field five counts earlier requests on this connection.
+  sed -i '' 's/write (answer 0)/write (answer 0 + 1)/' orig/app/through.lyr
+  cp orig/app/through.lyr clean/app/
+  (cd clean && "$lyr" build --jobs 3)
+  cp -R orig distinct
+  (cd distinct && "$lyr" --write-shared-cache "$url" build --jobs 1)
+  check_batch stream Restored,Restored,Restored 4
+  test "$(tail -3 connections.log | awk '/\/cas\// {print $5}' | paste -sd, -)" = 0,1,2
+  cp -R orig candidate && mkdir -p candidate/.work/dev/app
+  cp clean/.work/dev/app/direct.b0 candidate/.work/dev/app/
+  check_batch candidate Restored,Restored,Restored 3
+  test "$(grep -c "/cas/$blob " seen)" = 0
+  last=$store/cas/$(tail -c64 "$third")
+  cp "$last" saved
+  cp "$store/cas/$blob" "$last"
+  check_batch misplaced Restored,Restored,Built 4
+  mv "$last" away
+  check_batch interrupted Built,Built,Built 4
+  mv saved "$last"
+  check_batch stream Reused,Reused,Reused 0
+  before=$(wc -l <requests.log)
+  head -c320 sixteen >five
+  "$tools" 59 "$url" 3>&2 <five >reply
+  test ! -s reply && test "$(wc -l <requests.log)" -eq "$before"
+)
+```

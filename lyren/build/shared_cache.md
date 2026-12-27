@@ -139,7 +139,7 @@ the group. The parent still fetches shared images synchronously. A slow
 transfer can delay its next event. Later index batches do not join a
 download already in progress.
 
-The [loopback fixture](tests/README.md#replay-batch-reads-on-macos) reverses
+The [loopback fixture](tests/cache_batch.md) reverses
 the rows and holds one local check until two unrelated consumers have
 installed their common image. It checks a single GET for that image.
 With two jobs it also holds a download until the third and last target
@@ -442,7 +442,7 @@ repeated images on loopback and leaves cross-host performance open.
 ## Measuring batch reads
 
 Compare `--shared-cache` and `--batch-shared-cache` in the same driver
-with [the CGI fixture](tests/README.md#replay-batch-reads-on-macos).
+with [the CGI fixture](tests/cache_batch.md).
 Use the twelve identical consumers and four jobs from the preceding
 experiment. Alternate the order for 21 pairs per row. Each output matched
 the independently compiled bytes. The counts include error bodies.
@@ -489,7 +489,7 @@ identical within each pair. Times cover the consumer command only.
 | Cold, 95 targets | 7 | 119 | 1,860 → 2,002 | 1,981 → 2,689 | 3 |
 
 For the first two rows use the
-[three-job replay](tests/README.md#replay-batch-reads-on-macos)
+[three-job replay](tests/cache_batch.md)
 with only `other.b0` copied into each fresh client, without its key. Use
 unmodified tools first. For the timing control use the replay's private
 helper wrapper for both drivers. Replace the wait loop with one
@@ -506,7 +506,7 @@ case has no unrelated digest to release. The full workspace returned
 
 Compare batch mode at `bec76a90a` with the last-target check using the same
 paired macOS setup. For the first two rows use the two-job
-[tail case](tests/README.md#replay-batch-reads-on-macos) on fresh clients.
+[tail case](tests/cache_batch.md) on fresh clients.
 Remove the first index row for each driver and leave the other two hits.
 Time the build with unmodified tools first. For a separate control wrap
 `lyr-tools` for both drivers to sleep 100 ms before each operation 58.
