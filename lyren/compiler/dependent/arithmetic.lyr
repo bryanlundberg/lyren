@@ -14,37 +14,11 @@
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, shared, tag_of, third)
 let env.package.dependent.kernel
-let env.package.dependent.kernel.(invalid_evidence, verify_value)
+let env.package.dependent.kernel.(invalid_evidence, verify_number, verify_value)
 let env.package.dependent.substitution.(apply, convertible)
 let env.package.dependent.syntax.(add_nat, compare_nat, limb, one_less, split_nat)
 let env.package.dependent.syntax.(finish_nat, pending_limb)
 let env.package.dependent.terms.(fresh, level, universe)
-
-// The rules. A sum counts its product with a numeral. All parts of a sum and of a
-// product are numbers, and so is the whole. Walk a sum in tail calls
-// only along strictly older links. Other edges keep the depth check.
-let {super} derive_number :=
-  | (b : bytes) (scope term : u32) : u32 -> (
-    let _    := verify_number b scope (first  b term);
-    let _    := verify_number b scope (second b term);
-    let rest := third b term;
-    match tag_of b term with
-      | _ when arena.failed b -> 0
-      | 69 -> nat b
-      | 68 when tag_of b (second b term) = 2 -> match tag_of b rest with
-        | 68 when rest < term -> derive_number b scope rest
-        | _ -> (
-          let _ := verify_number b scope rest;
-          nat b
-        )
-      | _                                    -> invalid_evidence b
-  )
-
-let verify_number :=
-  | (b : bytes) (scope term : u32) : u32 -> verify_value b scope term (nat b)
-
-let {super} nat :=
-  | (b : bytes) : u32 -> shared b 34 0 0 0
 
 // The order x <= y (70) of two numbers is a type of the least universe.
 let {super} derive_order :=
@@ -309,6 +283,9 @@ let alone :=
 let {super} numeral :=
   | (b : bytes) (n : u32) : u32 -> shared b 2 n (nat b) 0
 
+let {super} nat :=
+  | (b : bytes) : u32 -> shared b 34 0 0 0
+
 // Two products are one if each factor of x has one of its own in y.
 let {super} same_product :=
   | (b : bytes) (x y : u32) : bool -> match tag_of b x with
@@ -373,15 +350,16 @@ let {super} step_type :=
     node b 11 0 n (nat b) given
   )
 
-// Doubling scales the coefficients. Adding a numeral changes only the
-// last term. Other additions take the products of y one by one.
+// Doubling scales the coefficients. A numeral changes only the constant.
 let {super} plus :=
   | (b : bytes) (x y : u32) : u32 -> match tag_of b y with
     | 0 -> x
-    | 2 when first  b y = 0  -> x
-    | 2 when tag_of b x = 68 -> add_constant b (matches b x 0 0) y
-    | 68 when tag_of b x = 2 -> plus b y x
-    | _ when x = y           -> times b (numeral b 2) x
+    | 2 when first  b y = 0   -> x
+    | 2 when tag_of b x = 68  -> add_constant b (matches b x 0 0) y
+    | 68 when tag_of b x = 2  -> plus b y x
+    | 68 when tag_of b x = 1  -> insert b x 1 y 0 y
+    | 68 when tag_of b x = 69 -> insert b x 1 y 0 y
+    | _ when x = y            -> times b (numeral b 2) x
     | _ -> (
       let (product, count, rest) := parts b y;
       plus b (joined b product count x) rest
@@ -394,6 +372,25 @@ let add_constant :=
     | 2 -> cross b 0 1 0 (third b links) (plus b (first b links) y)
     | _ -> cross b 0 1 0 links y
 
+// Insert one product. For x + sum, front holds the original sum and x
+// stays first. For sum + x, front is zero and a match keeps its place.
+// Only the terms before a match need rebuilding, in reverse link order.
+let insert :=
+  | (b : bytes) (x extra sum links front : u32) : u32 -> (
+    let (p, n, rest) := parts b sum;
+    match p with
+      | _ when arena.failed b -> 0
+      | 0 when front = 0      -> cross b 0 1 0 links (joined b x extra sum)
+      | 0 -> counted b x extra front
+      | _ when same_product b x p -> (
+        let count := add_nat b n extra 0 0;
+        match front with
+          | 0 -> cross b 0 1 0 links (counted b p count rest)
+          | _ -> counted b x count (cross b 0 1 0 links rest)
+      )
+      | _ -> insert b x extra rest (node b 53 0 sum 0 links) front
+  )
+
 // A sum and count more times a product. An equal product in it counts more.
 let joined :=
   | (b : bytes) (product count sum : u32) : u32 -> (
@@ -404,6 +401,9 @@ let joined :=
       | _ when count = 0      -> sum
       | 0 when other = 0      -> numeral b (add_nat b count n 0 0)
       | _ when other = 0      -> counted b product count sum
+      // Switch to links before the next descent can exhaust the reserve.
+      // Short walks need no extra arena records.
+      | _ when slack () < 2 * arena.walk_reserve -> insert b product count sum 0 0
       | _ when same_product b product other ->
         counted b other (add_nat b count n 0 0) rest
       | _ -> counted b other n (joined b product count rest);

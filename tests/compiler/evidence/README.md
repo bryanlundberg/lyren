@@ -161,11 +161,17 @@ with c12 on just one side preserves the size and gives E38 at `refl`.
 The suite doubles the same product and multiplies it by 0, 1 and 13,
 rejecting 14 in place of 13. Multiplying `3*x*y + 5*y + 7` by 10^9 checks
 each coefficient against its shifted value and rejects one extra copy of `y*x`.
+For the 510 terms, `P + 3*P = 4*P` must fit the arena. Saving every
+insertion step as a link used to exhaust it in a trial implementation.
 
 For two disjoint sums of 28 variables the product P has 784 terms.
 The suite checks `0 + P = P + 0` and adds 10^18 − 1 and 10^18 + 1 to P
 on the right. The result must equal 2·10^18 + P. Increasing the expected
 constant by one must give E38 at `refl`. All three checks used to reach E39.
+The same P checks adding a variable on either side and adding a second
+copy of the last product with its factors reversed. A different variable
+or factor must give E38. Adding x to `P + 3*x + 5` must give `P + 4*x + 5`,
+and keeping the coefficient at three must fail.
 
 ## Blocks
 

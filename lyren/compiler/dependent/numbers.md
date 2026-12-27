@@ -2,9 +2,9 @@
 
 `2 * (m + n)` and `n + m + (m + n)` are one number, whatever m and n are. The kernel
 sees that without a proof, by the [rules of chapter 12](../../.x/spec/12-kernel.md#numbers).
-[arithmetic.lyr](arithmetic.lyr) gives each number one normal form and has the rules of
-the kernel for sums, products, orders and induction. It is a part of the trusted base in
-a file of its own, so that a reader can see [what a law depends on](trusted.md).
+[arithmetic.lyr](arithmetic.lyr) gives each number one normal form and has
+the rules for orders and induction. [kernel.lyr](kernel.lyr) checks the parts
+of sums and products. Both are in the [trusted base](trusted.md).
 [numbers.lyr](numbers.lyr) reads and types the same terms for the checker.
 
 ## Normal form
@@ -69,8 +69,20 @@ For a positive numeral on either side, read the same reversed links as
 for scaling. If the old constant is positive, it comes first in the links.
 Add it to the numeral once, then prepend the remaining terms with a scalar
 of one. This takes one link per term and no stack frame per product.
-Other additions keep the general insertion path and its first-occurrence order.
 Comparing one shared normal-form record with itself needs no term walk.
+
+For a variable or product x on the left of a sum, find its first match
+by conversion in one pass. If absent, put x in front of the original sum.
+Otherwise increase its coefficient, put x first and rebuild just the terms
+before the match from the reversed links. The suffix stays shared.
+This keeps the order of first occurrence, including the factors of x.
+
+Adding a term on the right keeps a matching product in place. Short walks
+use the call stack. When the free space drops below twice the
+[arena](arena.lyr) reserve of 40 calls, save the remaining steps as links.
+This leaves space for conversion and avoids allocating a link for every
+step of every insertion. Adding two different sums can still take
+quadratic time.
 
 The kernel checks every product and coefficient of a sum. It can check
 the next sum in a tail call when the link goes to an older record. The
