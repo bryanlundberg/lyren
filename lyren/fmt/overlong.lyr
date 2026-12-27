@@ -4,22 +4,31 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// Break the patterns of a clause that would not fit on a line of their own, as fmt_wrap
-// breaks a value. The header then goes on behind the closing delimiter.
-let fmt_long_inputs : bytes -> u32 -> u32 -> u32 :=
-  | b pattern level -> match pattern with
-    | 0 -> 0
-    | _ -> (
-      let first := first_token b pattern;
-      let after := token_at b (node_end b pattern) 0 (token_count b);
-      let start := fmt_column_after b first (level * 2);
-      let alone := fmt_whole_width b (first + 1) after start;
-      let _     := fmt_spend b (after - first);
-      let _     := match fmt_columns < alone with
-        | true  -> fmt_wrap b pattern
-        | false -> 0;
-      fmt_long_inputs b (next_sibling b pattern) level
-    )
+// Whether a pattern or a binder is a group that passes the limit on a line of its own.
+let fmt_opens : bytes -> u32 -> u32 -> bool :=
+  | b item level -> (
+    let first := first_token b item;
+    let after := token_at b (node_end b item) 0 (token_count b);
+    let start := fmt_column_after b first (level * 2);
+    let _     := fmt_spend b (after - first);
+    match true with
+      | _ when opposite (fmt_grouped b item) -> false
+      | _ when fmt_number_group b item       -> false
+      | _ when hidden b first                -> false
+      | _ -> fmt_columns b < fmt_whole_width b (first + 1) after start
+  )
+
+// Break the group as fmt_wrap breaks a value, behind the items on its line. The header then
+// goes on behind the closing delimiter, up to token end.
+let fmt_open_item : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b item end level column -> (
+    let first := first_token b item;
+    let _     := match fmt_columns b < column + 2 with
+      | true  -> set_layout b first layout_line level
+      | false -> 0;
+    let _ := fmt_wrap b item;
+    fmt_through b first end column
+  )
 
 // The result type and the guard of a clause that still pass the limit on lines of their
 // own break inside. The line of the arrow is measured up to it, or up to the sign that
@@ -136,7 +145,7 @@ let fmt_call : bytes -> u32 -> u32 :=
       | _ -> (
         let level := fmt_level b (fmt_line_start b first) + 1;
         let _     := fmt_spend b (after - first);
-        fmt_fill_call b (next_sibling b head) level fmt_columns
+        fmt_fill_call b (next_sibling b head) level (fmt_columns b)
       )
   )
 
@@ -151,7 +160,7 @@ let fmt_fill_call : bytes -> u32 -> u32 -> u32 -> u32 :=
       let ahead := match next with
         | 0 -> fmt_line_rest b first column
         | _ -> fmt_through b first (first_token b next - 1) column;
-      let reached := match fmt_columns < ahead with
+      let reached := match fmt_columns b < ahead with
         | false -> ahead
         | true  -> (
           let _ := set_layout b first layout_line level;

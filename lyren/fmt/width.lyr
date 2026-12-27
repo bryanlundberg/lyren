@@ -6,11 +6,14 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 
-// The layout of lyren/syntax never breaks a line for its width. The
-// formatter then breaks the lines that pass 88 columns wherever the tree
-// offers a break. The alignment pass runs later and never makes a line pass
-// that limit, so lines are measured without it.
-let fmt_columns := 88
+// The columns that a line may have, 88 unless main reads another number. The alignment
+// pass runs later and never makes a line pass that limit, so lines are measured without
+// it.
+let fmt_columns : bytes -> u32 :=
+  | b -> load_word b fmt_page
+
+// Behind the source and its sentinel, where no parse writes.
+let fmt_page : u32 := 131136
 
 // A token starts a line when its row says so, a comment precedes it or,
 // as syntax_write puts it, it is a string after the name raw. A kept token
@@ -73,9 +76,10 @@ let fmt_column_after : bytes -> u32 -> u32 -> u32 :=
         let resume  := fmt_resume b start end start;
         let quotes  := lex_indent_end b resume;
         let opening := lex_text_end b start end;
+        let limit   := fmt_columns b;
         match true with
           | _ when resume = start -> fmt_measure b start end column
-          | _ when fmt_columns < fmt_measure b start opening column -> fmt_columns + 1
+          | _ when limit < fmt_measure b start opening column -> limit + 1
           | _ when lex_quotes_end b quotes = end ->
             fmt_measure b quotes end (load_word b fmt_indent + 2)
           | _                                    -> fmt_measure b resume end 0
@@ -110,7 +114,7 @@ let fmt_stop := 56
 // measured at its first line feed.
 let fmt_line_rest : bytes -> u32 -> u32 -> u32 :=
   | b i column -> (
-    let stops := match fmt_columns < column with
+    let stops := match fmt_columns b < column with
       | true  -> true
       | false -> fmt_starts b i;
     match stops with
@@ -172,7 +176,7 @@ let fmt_too_wide : bytes -> u32 -> bool :=
       match load_word b fmt_fitting = start + 1 with
         | true  -> false
         | false -> (
-          let wide    := fmt_columns < fmt_line_rest b (start + 1) (fmt_first b start);
+          let wide := fmt_columns b < fmt_line_rest b (start + 1) (fmt_first b start);
           let scanned := i - start + (load_word b fmt_stop - start);
           let _       := fmt_spend b scanned;
           let _       := match wide with
@@ -208,9 +212,9 @@ let fmt_grouped : bytes -> u32 -> bool :=
 
 // Fill a header line item by item: each pattern, then the result type and
 // the guard, the last of them with the arrow. An item that would end past
-// the limit starts a line at level, unless it is the first of its line.
-// The items run up to stop, a later sibling or 0 after the last, and tail
-// is the first token after them.
+// the limit starts a line at level, unless it is the first of its line. A group that would
+// pass the limit there too breaks where it stands. The items run up to stop, a later
+// sibling or 0 after the last, and tail is the first token after them.
 let fmt_items : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b item stop tail level column fresh -> match item = stop with
       | true  -> column
@@ -222,8 +226,9 @@ let fmt_items : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
         let first   := first_token b item;
         let inline  := fmt_through b first end column;
         let reached := match true with
+          | _ when opposite (fmt_columns b < inline) -> inline
+          | _ when fmt_opens b item level -> fmt_open_item b item end level column
           | _ when fresh -> inline
-          | _ when opposite (fmt_columns < inline) -> inline
           | _ -> (
             let _ := set_layout b first layout_line level;
             fmt_through b first end 0
@@ -249,7 +254,7 @@ let fmt_header : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let level := token_indent b bar + 1;
     let atoms := first_child b patterns;
     let long  := match fmt_spend b (ending - bar) with
-      | true  -> fmt_columns < fmt_through b (bar + 1) (ending - 1) (fmt_first b bar)
+      | true  -> fmt_columns b < fmt_through b (bar + 1) (ending - 1) (fmt_first b bar)
       | false -> false;
     match long with
       | false -> 0
@@ -258,9 +263,8 @@ let fmt_header : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let filled := fmt_items b atoms 0 tail level (fmt_first b bar) true;
         let _      := fmt_items b slots body ending level filled (atoms = 0);
         let _      := fmt_spend b (ending - bar + (after - arrow));
-        match fmt_line_start b arrow = bar with
-          | true  -> 0
-          | false -> fmt_shift b (arrow + 1) after
+        let deeper := fmt_level b (fmt_line_start b arrow) + 1 - level;
+        fmt_shift_by b (arrow + 1) after deeper
       )
   )
 
@@ -297,9 +301,6 @@ let fmt_clause : bytes -> u32 -> u32 -> u32 :=
       | _ when 63 < token_indent b (first_token b clause) -> 0
       | _ when opposite (fmt_too_wide b arrow)            -> 0
       | _ -> (
-        let bar := first_token b clause;
-        let _   := fmt_long_inputs b (first_child b (first_child b clause))
-          (token_indent b bar + 1);
         let _ := fmt_header b clause body arrow after;
         let _ := fmt_long_slots b clause body after;
         fmt_drop_body b body arrow after
@@ -357,7 +358,7 @@ let fmt_open : bytes -> u32 -> u32 :=
       | true  -> first_child b content
       | false -> content;
     let _ := match fmt_numbers b listed with
-      | true  -> fmt_fill b listed close (level + 1) fmt_columns
+      | true  -> fmt_fill b listed close (level + 1) (fmt_columns b)
       | false -> fmt_lines b listed (level + 1);
     set_layout b close layout_line level
   )
@@ -414,7 +415,7 @@ let fmt_names : bytes -> u32 -> u32 :=
       | true  -> (
         let level := fmt_level b (fmt_line_start b open);
         let _     := fmt_spend b (close - open);
-        let _     := fmt_fill b names close (level + 1) fmt_columns;
+        let _     := fmt_fill b names close (level + 1) (fmt_columns b);
         let _     := set_layout b close layout_line level;
         fmt_children b names
       )
@@ -436,9 +437,9 @@ let fmt_fill : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _     := set_layout b first layout_space 0;
       let width := fmt_name_width b (first + 1) after (fmt_advance b first 0);
       let ahead := match fmt_starts b first with
-        | true  -> fmt_columns
+        | true  -> fmt_columns b
         | false -> column;
-      let reached := match fmt_columns < ahead + width with
+      let reached := match fmt_columns b < ahead + width with
         | false -> ahead + width
         | true  -> (
           let _ := set_layout b first layout_line level;
@@ -452,7 +453,7 @@ let fmt_fill : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let fmt_name_width : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i end column -> match true with
     | _ when i = end        -> column
-    | _ when fmt_starts b i -> fmt_columns + 1
+    | _ when fmt_starts b i -> fmt_columns b + 1
     | _                     -> fmt_name_width b (i + 1) end (fmt_advance b i column)
 
 // Whether a type starts with a quantifier over binders and an arrow.

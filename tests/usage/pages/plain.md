@@ -19,6 +19,7 @@ let   odd:=1
 
   ```lyren full
   let   main := | () -> 1
+  let wide:=combine first_value second_value third_value fourth_value fifth_value sixth
   ```
 
 - Or it leaves the block alone:

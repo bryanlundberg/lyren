@@ -13,19 +13,21 @@ let env.package.lines
 let env.package.table
 let env.package.table.(arm_row, blank_between, body_follows, cell, empty_line)
 let env.package.table.(is_bar, is_local, item_row, line_indent, literal_follows)
-let env.package.table.(literal_row, rest_width, set_cell, write_text)
+let env.package.table.(literal_row, rest_width, set_cell, text_limit, write_text)
 let env.std.cmp.(larger, smaller)
 let env.std.encoding.little
 let env.std.io.print
 let env.std.text.scan
 
-let text_limit := 262144
-
 // Text goes to the buffer until it is full. Then the buffer and all that
 // follows leave as they are, without alignment. The buffer keeps the
-// length of its text in its last four bytes.
+// length of its text and the columns of a line behind it.
 let {package} buffer : u32 -> bytes :=
-  | _ -> alloc (text_limit + 4)
+  | columns -> (
+    let text := alloc (text_limit + 8);
+    let _    := little.store text columns (text_limit + 4);
+    text
+  )
 
 let {package} push : bytes -> u32 -> u32 :=
   | text x -> (
@@ -125,7 +127,7 @@ let row_shape : bytes -> bytes -> u32 -> u32 -> run_shape :=
     match goes_on text rows count row with
       | true  -> run_shape (header, header, rest, block_room)
       | false -> match falls_through text rows row with
-        | true  -> run_shape (table.max_width, header, rest, table_room)
+        | true  -> run_shape (table.line_width text, header, rest, table_room)
         | false -> run_shape (header, header, rest, table_room)
   )
 
@@ -162,10 +164,10 @@ let joined : run_shape -> run_shape -> run_shape :=
       smaller room limit
     )
 
-let run_fits : run_shape -> bool :=
-  | (run_shape (low, high, rest, room)) -> match room < high - low with
+let run_fits : bytes -> run_shape -> bool :=
+  | text (run_shape (low, high, rest, room)) -> match room < high - low with
       | true  -> false
-      | false -> high + rest < table.max_width
+      | false -> high + rest < table.line_width text
 
 // The last line of the run that starts at first, and its widest header. A
 // line that does not fit the lines before it starts a run of its own.
@@ -179,7 +181,7 @@ let run_from : (bytes, bytes, u32, u32, u32, u32) -> run_shape -> (u32, u32) :=
         | 0 -> (last, widest)
         | _ -> (
           let wider := joined shape (row_shape text rows count row);
-          match run_fits wider with
+          match run_fits text wider with
             | true  -> run_from (text, rows, count, first, row, row + 1) wider
             | false -> (last, widest)
         )
@@ -226,7 +228,7 @@ let types_from : (bytes, bytes, u32, u32, u32) -> run_shape -> (u32, u32) :=
       | false -> (row, widest)
       | true  -> (
         let wider := joined shape (type_shape text rows row);
-        match run_fits wider with
+        match run_fits text wider with
           | true  -> types_from (text, rows, count, first, row + 1) wider
           | false -> (row, widest)
       )

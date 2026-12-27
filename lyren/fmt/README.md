@@ -71,12 +71,12 @@ let {pub} root := workspace (
 
 Then `lyr fmt` lays out each `source := raw """` in a file at or below `tests/cases`
 behind the file itself. The text is laid out alone, as if the column of its closing
-quotes were the first, so its lines have less room than those of a file. It keeps its
-bytes if
+quotes were the first. Its lines have as many columns less as stand in front of them, so
+they fit in the 88 columns of the file. It keeps its bytes if
 
 - the line above its label is the comment `// verbatim`,
 - the formatter stops at a limit in it, or a line stands left of the closing quotes,
-- a line of its layout would go past column 88.
+- a line of its layout still goes past column 88, as a long string does.
 
 The last two say nothing, since such a text can be there because of just that. A text
 with a mistake keeps the bytes of the declaration around the mistake, as in a file.

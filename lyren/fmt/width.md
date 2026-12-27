@@ -8,7 +8,10 @@ for a wide character such as kana or Han, as in
 [columns.in](../../tests/compiler/fmt/columns.in). A trailing comment
 does not count, as in the [width rule](../../.x/lint/code_width.lyr). A
 line ends wherever the layout writes a break, also before a string that
-follows the name `raw`, which the layout keeps on a line of its own.
+follows the name `raw`, which the layout keeps on a line of its own. A
+[program in a raw text](README.md#programs-in-raw-texts) and a block of a page that
+stands further in have as many columns less as stand in front of their lines. `lyr fmt`
+says so with a byte 253 and the number of columns in front of the source.
 
 - The type of a declaration leaves the line of the name once the line
   passes the limit up to the `:=`, or up to a value of one token. It
@@ -24,7 +27,9 @@ follows the name `raw`, which the layout keeps on a line of its own.
 - A clause header that passes the limit fills its line pattern by
   pattern, then with the result type and the guard. The item that would
   end past the limit starts a continuation line one level past the bar,
-  unless it is the first after the bar. The last line keeps the arrow,
+  unless it is the first after the bar. A group that would not fit there either breaks
+  like a value where it stands, and the header goes on behind its closing delimiter. The
+  binders of a quantifier break in the same way. The last line keeps the arrow,
   and the opening delimiter of a body that is a group. The lines inside
   the body move one level in, below the line that now introduces them.
 - A clause whose arrow's line still passes the limit moves its body to
@@ -61,8 +66,6 @@ follows the name `raw`, which the layout keeps on a line of its own.
   line. The arguments fill lines one level in, as in
   [overlong.in](../../tests/compiler/fmt/overlong.in). An operand keeps its line, unless
   it stands alone behind an operator that starts one.
-- A pattern that would not fit on a line of its own breaks like a value. The clause goes
-  on behind its closing delimiter.
 - A result type or a guard that passes the limit on a line of its own, up to the arrow or
   the delimiter that opens the body, breaks like a value. The body follows the last of its
   lines.
