@@ -492,9 +492,11 @@ first and `"Ada"` last, and `larger` gives the last one.
 | `options order` | No value first, then `order` for two values |
 | `before order x y` | Whether `x` comes before `y` |
 | `smaller order x y`, `larger order x y` | One of both values |
+| `min x y`, `max x y` | The smaller or larger of two `u32` values |
+| `clamp a b x` | Limit `x` to the interval between `a` and `b`, in either order |
 
-- The caller names the order. Nothing looks one up by a type, since most types have
-  several: players may stand by score or by name.
+- `min`, `max` and `clamp` use the order of `u32`. For other choices the caller
+  supplies the order. Players, for example, may stand by score or by name.
 - `texts` compares bytes, so `"Z"` comes before `"a"` and `"10"` before `"9"`. It
   knows no language.
 - `then` asks twice about the same values, and `smaller` and `larger` give back what
