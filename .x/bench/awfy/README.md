@@ -70,28 +70,28 @@ from the start of the process to its end. The others measure their benchmark alo
 start of Node does not count. Each process runs the benchmark once, which gives a compiler
 that works while the program runs little time to warm up.
 
-These are the medians of nine runs on 2026-12-27 under WSL2 on an Intel Core Ultra 7 155H, with
+These are the medians of 15 runs on 2026-12-27 under WSL2 on an Intel Core Ultra 7 155H, with
 g++ 13.3 `-O3`, rustc 1.91 `-C opt-level=3`, Go 1.27.5, Zig 0.17.1 `-O ReleaseFast`, moon
 0.1.20261218 `--release` for native code and Node 25.2.1. Every process ran on the same
 processor. C++ and Zig check no bounds this way, and the others do:
 
 | Benchmark | Lyren | C++ | Rust | Go | Zig | MoonBit | Node |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `json` | 47.7 | 133.8 | 21.2 | 40.3 | 33.8 | 18.2 | 101.3 |
-| `cd` | 137.0 | 41.5 | 40.1 | 92.2 | 37.7 | 87.6 | 221.5 |
-| `havlak` | 140.3 | 103.6 | 53.6 | 194.9 | 57.6 | 152.8 | 341.1 |
-| `bounce` | 33.0 | 16.9 | 11.7 | 36.8 | 14.7 | 19.2 | 60.1 |
-| `list` | 84.2 | 19.3 | 19.8 | 19.9 | 18.3 | 71.7 | 50.9 |
-| `mandelbrot` | 58.1 | 39.7 | 41.7 | 41.1 | 42.3 | 38.3 | 54.4 |
-| `nbody` | 26.5 | 12.5 | 12.5 | 21.2 | 9.8 | 14.9 | 32.6 |
-| `permute` | 55.4 | 19.7 | 30.4 | 31.1 | 27.6 | 49.0 | 53.5 |
-| `queens` | 42.2 | 19.3 | 12.5 | 16.0 | 6.6 | 16.9 | 43.2 |
-| `sieve` | 87.8 | 29.8 | 25.2 | 31.8 | 22.8 | 38.4 | 96.4 |
-| `storage` | 330.3 | 271.7 | 320.7 | 311.6 | 151.1 | 180.2 | 104.4 |
-| `towers` | 54.2 | 20.7 | 17.1 | 16.7 | 19.2 | 34.4 | 47.1 |
+| `json` | 36.8 | 133.7 | 23.6 | 38.4 | 32.9 | 19.0 | 101.3 |
+| `cd` | 114.5 | 43.0 | 40.6 | 95.5 | 37.0 | 90.3 | 211.2 |
+| `havlak` | 136.9 | 106.8 | 54.2 | 209.4 | 58.4 | 163.7 | 339.6 |
+| `bounce` | 35.9 | 21.4 | 11.6 | 41.2 | 16.3 | 20.6 | 64.6 |
+| `list` | 85.4 | 22.5 | 20.9 | 22.1 | 19.9 | 73.9 | 57.4 |
+| `mandelbrot` | 47.8 | 41.6 | 40.9 | 39.4 | 37.8 | 35.7 | 51.7 |
+| `nbody` | 29.7 | 14.1 | 13.3 | 25.1 | 13.9 | 15.6 | 32.3 |
+| `permute` | 46.8 | 20.9 | 36.2 | 30.7 | 26.4 | 56.6 | 66.9 |
+| `queens` | 19.6 | 16.7 | 12.7 | 17.9 | 7.6 | 17.4 | 48.1 |
+| `sieve` | 48.5 | 29.2 | 23.4 | 33.6 | 20.3 | 39.5 | 92.2 |
+| `storage` | 287.3 | 281.0 | 313.5 | 323.7 | 157.1 | 193.9 | 106.0 |
+| `towers` | 51.5 | 23.9 | 21.3 | 19.5 | 21.2 | 41.3 | 60.4 |
 
-[Generated programs](../native.md#floats-in-registers-and-whole-words--2026-12-27) says what the
-last changes brought.
+[Generated programs](../native.md#checks-that-an-access-makes--2026-12-27) says what the last
+changes brought.
 
 ## Where they differ
 

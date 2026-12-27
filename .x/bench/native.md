@@ -83,3 +83,41 @@ their last two columns show how much a measurement differs. With the sources fro
 What was tried and left out: the values that live across a call were computed again or loaded
 once behind it, in place of a slot for their whole life. All twelve programs took the same
 time as before to within what two runs differ.
+
+## Checks that an access makes · 2026-12-27
+
+The same machine and the same way to measure, 15 runs in turn. Before is the state of the
+section above. The compiler alone has the sources from before:
+
+| Program | Before | The compiler | And the sources |
+| --- | ---: | ---: | ---: |
+| `json` | 40.7 (47.0) | 30.5 (37.0) | |
+| `cd` | 122.1 (135.3) | 106.1 (121.9) | |
+| `havlak` | 115.1 (133.3) | 104.5 (128.6) | |
+| `bounce` | 33.4 (42.3) | 32.7 (41.5) | |
+| `list` | 95.5 (111.8) | 73.4 (104.8) | |
+| `mandelbrot` | 48.2 (55.6) | 38.7 (45.8) | |
+| `nbody` | 25.1 (32.2) | 25.1 (31.0) | |
+| `permute` | 52.3 (59.8) | 35.7 (39.6) | |
+| `queens` | 41.3 (49.4) | 26.5 (30.5) | 20.3 (24.1) |
+| `sieve` | 81.3 (87.3) | 60.4 (69.5) | 40.7 (48.5) |
+| `storage` | 322.7 (359.0) | 294.1 (333.0) | 247.9 (283.3) |
+| `towers` | 47.4 (53.2) | 34.9 (41.9) | |
+
+`nbody` and `bounce` gain nothing.
+
+- **Checks.** The memory of a program lies [at the end](../../coda/lift/README.md#the-end-of-the-memory)
+  of that of its module, so the processor makes [most checks](../../coda/arch/x64/README.md#checks-that-an-access-makes)
+  of an address by itself.
+- **Loops** with a short head [decide at their end](../../coda/arch/x64/README.md#loops).
+- **Functions that call each other** stay [apart](../../lyren/generate/lowering.md). As one S0
+  function they took their inputs from other places in each call.
+- **Room for calls.** Only a function whose depth is unknown
+  [asks for it](../../lyren/generate/program.md).
+
+What was tried and left out: one more round of `gather` at the end of the passes. It writes
+`push` of `nbody` in place of its two calls and halves the instructions of that loop, and
+the time stayed the same, as that of the seven other programs that were measured. Without the
+tests for a NaN the loop took about 3 ms less, but the bits of a NaN are part of the language.
+
+`list` follows two addresses for each item, since a box is a slot that names another slot.
