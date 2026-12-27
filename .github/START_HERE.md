@@ -166,7 +166,10 @@ of a value into the probe sequence.
 [`wire_constants`](../tests/compiler/coda/next/programs.txt) reuses a
 value after two collisions with the same increment.
 The [Wire v2 table sort](../lyren/coda/wire2_tables.lyr) merges ordered
-runs using the constant slots after the last function.
+runs using the constant slots after the last function. Name keys use
+the common prefix with a pivot for each initial byte.
+[`wire_prefixes`](../tests/compiler/coda/next/string_programs.txt)
+checks both sides of the pivot and two names tied on the key.
 [`wire_order`](../tests/compiler/coda/next/programs.txt) checks a prefix
 and two names whose byte and little-endian orders disagree.
 The [owner cycle search](../lyren/coda/owner_cycles.lyr) records its root

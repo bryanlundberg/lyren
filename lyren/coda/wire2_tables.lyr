@@ -61,7 +61,77 @@ let w2_list_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
 let w2_sort : bytes -> u32 -> u32 -> u32 -> u32 :=
   | o by at count -> match count < 2 with
     | true  -> 0
-    | false -> w2_runs o by at (at + 4 * count) ((count + 1) / 2)
+    | false -> (
+      let stop := at + 4 * count;
+      let _    := match by with
+        | 0 -> (
+          // The constant slots are free until the first merge.
+          let _ := clear_words o w2_const_slots (w2_const_slots + 1024);
+          w2_name_keys o at stop
+        )
+        | _ -> 0;
+      w2_runs o by at stop ((count + 1) / 2)
+    )
+
+// Use the first name with each initial byte as a pivot. Its slot holds
+// its row plus one. Field 12 can hold a key until w2_number_names.
+let w2_name_keys : bytes -> u32 -> u32 -> u32 :=
+  | o at stop -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let x   := load_word o at;
+      let a   := w2_func o x 0;
+      let b   := w2_func o x 1;
+      let key := match a = b with
+        | true  -> 0
+        | false -> (
+          let c   := get (o, a);
+          let pos := w2_const_slots + 4 * c;
+          let row := match load_word o pos with
+            | 0 -> (
+              let _ := store_word o pos (x + 1);
+              x
+            )
+            | k -> k - 1;
+          let low := w2_name_rank o (a + 1) b (w2_func o row 0 + 1) (w2_func o row 1) 1;
+          c * 16777216 + low
+        );
+      let _ := w2_set_func o x 12 key;
+      w2_name_keys o (at + 4) stop
+    )
+
+// Below the pivot a shorter common prefix comes first. Above it a
+// longer one comes first. The rank byte is n or 255 - n respectively.
+// Stop at 125, the last whole step from 1 below 128. Names still tied
+// there have the same prefix and can be ordered by their suffixes.
+let w2_name_rank : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o at stop pivot end n -> match true with
+    | _ when n = 125         -> w2_name_suffix o at stop n
+    | _ when stop < at + 4   -> w2_finish_rank o at stop pivot end n
+    | _ when end < pivot + 4 -> w2_finish_rank o at stop pivot end n
+    | _ when load_word o at = load_word o pivot ->
+      w2_name_rank o (at + 4) stop (pivot + 4) end (n + 4)
+    | _                                         -> w2_finish_rank o at stop pivot end n
+
+let w2_finish_rank : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o at stop pivot end n -> match true with
+    | _ when at = stop   -> n * 65536
+    | _ when pivot = end -> w2_name_suffix o at stop (255 - n)
+    | _ when get (o, at) = get (o, pivot) ->
+      w2_finish_rank o (at + 1) stop (pivot + 1) end (n + 1)
+    | _ when get (o, at) < get (o, pivot) -> w2_name_suffix o at stop n
+    | _                                   -> w2_name_suffix o at stop (255 - n)
+
+// Append up to two bytes in lexicographic order, padding with zeros.
+let w2_name_suffix : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o at stop rank -> (
+    let first := match at < stop with
+      | true  -> 256 * rank + get (o, at)
+      | false -> 256 * rank;
+    match at + 1 < stop with
+      | true  -> 256 * first + get (o, at + 1)
+      | false -> 256 * first
+  )
 
 // Sort up to this many runs. Return the first unread byte so the
 // next call can pick up there without keeping a list of boundaries.
@@ -150,8 +220,22 @@ let w2_merge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let w2_precedes : bytes -> u32 -> u32 -> u32 -> bool :=
   | o by x y -> match by with
-    | 0 -> w2_bytes_precede o (w2_func o x 0) (w2_func o x 1) (w2_func o y 0)
-      (w2_func o y 1)
+    | 0 -> (
+      let a := w2_func o x 12;
+      let b := w2_func o y 12;
+      match a = b with
+        | false -> a < b
+        | true  -> (
+          // Equal keys guarantee a common prefix of n bytes. Compare
+          // the actual suffixes from there, since padding can tie.
+          let rank := a / 65536 % 256;
+          let n    := match rank < 128 with
+            | true  -> rank
+            | false -> 255 - rank;
+          w2_bytes_precede o (w2_func o x 0 + n) (w2_func o x 1)
+            (w2_func o y 0 + n) (w2_func o y 1)
+        )
+    )
     | 1 -> w2_bytes_precede o (w2_kind o x 0) (w2_kind o x 1) (w2_kind o y 0)
       (w2_kind o y 1)
     | _ ->

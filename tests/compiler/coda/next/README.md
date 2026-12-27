@@ -197,6 +197,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    the common four bytes, comparing `azzz` and `baaa` as little-endian words
    reverses their byte order. The result 30 checks the calls, and the byte
    comparison with `convert` checks the order of the tables.
+   [`wire_prefixes`](string_programs.txt) uses `path_mid` as the first name
+   starting with `p`. Both `path_atom` and `path_at` match five bytes and
+   then have `at`, so they have equal sort keys. The shorter name must
+   move ahead. Above the pivot, `path_mid_extra` matches eight bytes,
+   `path_miz` seven and `path_z` five. They must end up in that order.
 7. The `semantics_shift` negative control mutates `next_coda` to drop the
    dynamic shift count guard (`ir_end_switch` -> `ir_end_jump`) and verifies
    that `shift_left 1 32` stops trapping and returns `1` instead, confirming

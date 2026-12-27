@@ -131,8 +131,17 @@ per adjacent pair. Every run except a possible last singleton has at least two
 rows, so halving the bound on runs takes at most 13 splits for 16,384 rows.
 Each merge copies the left run into the first half of the constant hash table.
 All constants have been interned by then. The rows themselves stay in place.
-Compare names and encoded types four bytes at a time for equality. The first
-unequal byte or the end of a shorter prefix still decides the order.
+
+Names with the same initial byte use the first such name as a pivot. Store
+a key in the field that will hold the name number. Its four bytes, most
+significant first, are the initial byte, a rank and the first two bytes
+after the common prefix with the pivot, padded with zeros. For a prefix
+of length `n`, a name at or below the pivot gets rank `n`. A greater name
+gets `255 - n` since matching more of the pivot puts it earlier. Stop at
+125 matching bytes and give those names rank 125. Names that tie on the
+key share the first `n` bytes. Compare their original suffixes from there.
+For names and encoded types whole words only establish equality. The first
+unequal byte or the end of a shorter prefix decides the order.
 
 Both formats take the same time to write, and `convert` adds 0.8 to 3.4 ms. On x86-64
 Linux, medians of 60 runs with 0.65 ms for starting a process:
