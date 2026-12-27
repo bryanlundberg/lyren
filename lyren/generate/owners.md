@@ -192,9 +192,11 @@ leaves the buffer in place. Request `V` with the checker's solutions gives
 `log closed` before `heap-1` for the moved file and `heap-2` for the buffer.
 
 This holds for a field that is a box, a sum, a cell, a vector or a product of these. An
-array of an owner or a function takes the whole of `p` along instead, as it does where
-nothing else names `p`. The other fields end there, and a later use of one is unsupported,
-as is the move while one of them may be lent.
+array of boxes moves into a block of its own, and the one of the field stays there
+without a box, as for a [mutable local](arrays.md), so `p.x := e;` may fill it. A
+function or another array of an owner takes the whole of `p` along instead, as it does
+where nothing else names `p`. If another field is used later or may be lent then, the
+move is unsupported.
 
 ## Not yet
 
