@@ -10,6 +10,7 @@ Choose the reader first. The number 1 alone does not say which format is meant.
 | Wire v1 | [Wire v1](../../graph/README.md), with its [execution rules](semantics.md), [suite](../../../tests/compiler/coda/graph/README.md) and [optimization plan](../../optimizations.md) | In use on `main` |
 | Wire v1 profiles F0, P2, F1, Flat F3, M2 | [Extension contracts](extensions.md) | Settled. Requirements for future readers |
 | Coda Wire alpha | The [pages of this directory](README.md#status) | A proposal, apart from what the extension contracts settle. It adds forms to the JSON of Wire v1 ([ADR-069](decisions.md#adr-069)) |
+| Wire v2 | [Binary format](wire-v2-binary.md) (`.cw`) and [text notation](wire-v2-text.md) (`.coda`) | Proposed ([ADR-084](decisions.md#adr-084)). Canonical binary exchange with 1:1 Unicode-first text notation; awaits review |
 
 - The verifier, interpreter, Wasm compiler, optimizer and machine path of upstream have
   separate contracts. If a compiler does not support a module, the module can still be

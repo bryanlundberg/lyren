@@ -39,6 +39,8 @@ Start with the [overview](overview.md). Then read what your work needs.
 | [Wasm](wasm.md) | How does it become a Wasm module? |
 | [Optimization](optimization.md) | What does the proposal add to the plan of main? |
 | [Decisions](decisions.md) | Why is it so? |
+| [Wire v2 binary](wire-v2-binary.md) | Proposed canonical binary exchange format (`.cw`) |
+| [Wire v2 text](wire-v2-text.md) | Proposed 1:1 Unicode-first text notation (`.coda`) |
 | [Later](later.md) | What about components, boards, caches and the rest? |
 | [Execution](semantics.md) | The Wire v1 execution rules and pass obligations |
 

@@ -20,8 +20,8 @@ class. The [later features](later.md) have what is left of their designs.
 | <a id="adr-030"></a>ADR-030 | There are no `async` instructions, and the front end builds state machines | Superseded by ADR-064. Holds again by ADR-075: `async` is lowered |
 | <a id="adr-031"></a>ADR-031 | Vectors wait for a later version | Superseded by ADR-064. Now [ADR-083](decisions.md#adr-083) |
 | <a id="adr-033"></a>ADR-033 | A global has a constant initializer and its own origin | No form yet. Constants and globals live in flat memory, see [open points](instructions.md#12-open-points) |
-| <a id="adr-036"></a>ADR-036 | The format has a text and a binary form and no JSON | Superseded by ADR-069 |
-| <a id="adr-037"></a>ADR-037 | The binary form is canonical, and its bytes are the identity of a module | On hold by ADR-069 until an artifact needs it |
+| <a id="adr-036"></a>ADR-036 | The format has a text and a binary form and no JSON | Superseded by ADR-069 for Wire v1; revived in [ADR-084](decisions.md#adr-084) for Wire v2 |
+| <a id="adr-037"></a>ADR-037 | The binary form is canonical, and its bytes are the identity of a module | On hold by ADR-069 for Wire v1; revived in [ADR-084](decisions.md#adr-084) for Wire v2 |
 | <a id="adr-047"></a>ADR-047 | ELF64 for x86-64 and AArch64 comes first, linked statically | Superseded by ADR-064, then by ADR-077 |
 | <a id="adr-049"></a>ADR-049 | Mach-O and PE/COFF come later | Superseded by ADR-064, then by ADR-077. Main writes programs for macOS on arm64 |
 | <a id="adr-052"></a>ADR-052 | Debug data is stored beside the module | Superseded by ADR-064. Feature `debug`, later |

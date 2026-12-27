@@ -2,26 +2,16 @@
 
 [Contents](README.md) · [Overview](overview.md) · [Instructions](instructions.md)
 
-Status: proposed. This page says what each decision means now, after ADR-069 to ADR-083.
-It replaces chapter 35 and the index in chapter 36.
+Status: proposed. Decisions after ADR-069 to ADR-084 (replaces chapters 35 and 36).
+An accepted decision binds this proposal only and takes effect after review. The settled
+[extension contracts](extensions.md) win where a decision differs ([status](README.md#status)).
+Numbers never change or get reused; superseded records live in [the old table](decisions-old.md).
 
-An accepted decision binds this proposal only. It takes effect in the project after
-review. The settled [extension contracts](extensions.md) win where a decision differs.
-The [status](README.md#status) says which part is settled. The records here stay
-proposed.
-
-A number never changes and is never used again. A new decision gets the next number, and
-the record that it changes is rewritten here.
-
-The word behind each title compares the decision with [main][graph]:
-
-| Word | Meaning |
+| Word | Meaning (compared with [main][graph]) |
 | --- | --- |
 | Main | Main follows it already |
 | Partly | Main has a part of it. The text says which |
 | Proposed | No tool follows it yet |
-
-Records that no longer stand on their own are in a [table](decisions-old.md).
 
 ## Scope and format
 
@@ -78,15 +68,18 @@ invalid on another.
 
 ### ADR-069
 
-**The extensions are forms of upstream Wire v1, and JSON is the exchange format.**
-Partly.
+**Wire v1 uses JSON as its exchange format.** Partly. Main extends Wire v1 in JSON;
+proposed to be superseded for Wire v2 by [ADR-084](#adr-084) while keeping one verifier.
 
-Main has the base. This proposal adds types, instructions, endings and module fields to
-it, step by step. The text syntax of the old chapters is only a notation, and a
-canonical binary form waits until an artifact needs one. Upstream has a reader, a
-verifier, an interpreter and passes, and the closed format refuses a new form until a
-tool knows it.
-Rejected: a second format with a converter. Every rule would exist twice.
+### ADR-084
+
+**Wire v2 exchanges canonical binary (`.cw`) with a 1:1 text notation (`.coda`).**
+Proposed. Tools verify, run, optimize and lower [`.cw`](wire-v2-binary.md) (16-byte
+header, strictly ordered self-framed sections, `PrefixVarInt`, `CONSTPOOL` with bit-0
+tagged relative `ValRef`, closed `TYPETAB`, grouped opcodes with `0xF0..0xFE` pages, and
+a mandatory Zero-Trust `0xFF TRAILER` for streaming pipes and O(1) `mmap` indexing).
+[`.coda`](wire-v2-text.md) is a thin Unicode-first 1:1 notation with ASCII input aliases
+and no second verifier. Rejected: keeping JSON for Wire v2.
 
 ### ADR-075
 
@@ -659,7 +652,7 @@ Points about the forms of tokens are in [types](types.md) and [memory](memory.md
 | Which passes follow, and in which order? (ADR-044) | The [plan](optimization.md) needs passes for checks, loops and vectors. Each one needs a contract and a check first |
 | May a profile be an input? (ADR-043) | No, until that decision changes. Then the profile has to be part of the cache key |
 | Do limits on allocations or work need a field? (ADR-034) | The old text had seven fields for each function. The new forms have none |
-| What does the IR section of a container hold? (ADR-046) | JSON or a later binary form. Nobody has decided |
+| What does the IR section of a container hold? (ADR-046) | Wire v1 JSON today; proposed canonical `.cw` without `0x80 NAMES` ([ADR-084](#adr-084)) |
 
 [graph]: ../../graph/README.md
 [order]: ../../optimizations/order.md#questions
