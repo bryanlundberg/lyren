@@ -206,7 +206,7 @@ a rejection.
 | [inferred_result](cases/inferred_result.lyr) | inference_export | A public clause without a result annotation has an inferred interface, which the checker reads: accepted. |
 | [private_inferred](cases/private_inferred.lyr) | inferred_result | An inferred result that is the private meters is a scope error at the name of the binding. |
 | [unread_type](cases/unread_type.lyr) | inferred_result | An inferred type that names a private refinement: unsupported, since no chapter says what such a type shows. |
-| [package_scope](cases/package_scope.lyr) | inference_export | `{package}` names an audience beyond one module: unsupported at the scope. |
+| [package_scope](cases/package_scope.lyr) | inference_export | `{package}` names an audience beyond one module, and its interface shows only `u32`: accepted. |
 | [self_scope](cases/self_scope.lyr) | inference_export | `{self}` is the scope of a binding without one. |
 | [scope_word](cases/scope_word.lyr) | inference_export | A declaration named `pub` leaves `{pub}` the public scope. |
 | [type_binder](cases/type_binder.lyr) | inference_export | The binder `n` in a written type shadows the private `n`: unsupported, never a rejection for naming it. |
