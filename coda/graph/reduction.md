@@ -104,7 +104,9 @@ memory. The programs of the full dialect have these.
 
 The loop has to be large enough for a word to pay. One in which the first byte leaves
 takes about forty more operations, and one of thirty bytes takes a third of them. A
-module with units to [spend](README.md#actions) pays in each turn, so its loops stay.
+module with units to [spend](README.md#actions) pays in each turn, so its loops stay. Those
+of a module with [threads](threads.md#in-the-passes) stay too. A word has bytes behind the
+one that ends the loop, and to read them while another thread writes them is a race.
 
 ## Request size
 
