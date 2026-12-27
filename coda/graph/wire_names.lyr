@@ -1,0 +1,146 @@
+// The names of values and blocks in a module of Wire v2. The graph has no place for them,
+// so the reader checks them and leaves them out. The section comes behind all bodies, and
+// so its strings take the table of the constants: four bytes for each one say in which list
+// of names it stood last.
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.wire
+
+let env.package.graph.wire_functions
+
+let env.package.graph.wire_places
+
+let env.package.graph.wire_strings
+
+// The most bytes of the section and strings that the reader checks here.
+let most_bytes   := 4194304
+
+let most_strings := 131072
+
+let {pub} read_all :=
+  | (b : bytes) : u32 -> (
+    let _     := wire.must_fit (wire.left b < most_bytes + 1);
+    let at    := wire.position b;
+    let count := wire.number   b;
+    let _     := wire.must (0 < count) 4 at;
+    let _     := wire.must_fit (count < most_strings + 1);
+    let _     := cells.clear b wire_places.constants (mark count);
+    let _     := strings b 0 count 0;
+    let from  := wire.position b;
+    let left  := wire.number   b;
+    let _     := functions b left 0 count;
+    must_be_used b 0 count from
+  )
+
+let mark :=
+  | (s : u32) : u32 -> wire_places.constants + 4 * s
+
+// Each string stands behind the one before, which ends at `before`. Two in a row take
+// different places.
+let strings :=
+  | (b : bytes) (s count before : u32) : u32 -> match s with
+    | _ when s = count -> 0
+    | _ -> (
+      let at     := wire.position b;
+      let length := wire.number   b;
+      let _      := wire.must (0 < length) 8 at;
+      let _      := wire.must (length < wire.left b + 1) 1 at;
+      let _      := wire.must_fit (length < wire_places.entry_room + 1);
+      let from   := bytes_of s;
+      let _      := letters b from length;
+      let _      := wire.must (wire_strings.is_text b from (from + length)) 8 at;
+      let _      := wire.must (is_name b from 0 length) 8 at;
+      let _      := match s with
+        | 0 -> 0
+        | _ -> (
+          let last := bytes_of (s + 1);
+          wire.must (wire.precedes b last before from (from + length)) 8 at
+        );
+      strings b (s + 1) count (from + length)
+    )
+
+let bytes_of :=
+  | (s : u32) : u32 -> wire_places.entries + s % 2 * wire_places.entry_room
+
+let letters :=
+  | (b : bytes) (to left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, to, wire.byte b);
+      letters b (to + 1) (left - 1)
+    )
+
+// A name is an identifier of Unicode. The tools have no tables for that, so they know
+// only the letters of ASCII, and another one is no verdict about the module.
+let is_name :=
+  | (b : bytes) (at i length : u32) : bool -> match i with
+    | _ when i = length -> true
+    | _ -> (
+      let x := get (b, at + i);
+      match x with
+        | 95                 -> is_name b at (i + 1) length
+        | _ when x - 97 < 26 -> is_name b at (i + 1) length
+        | _ when x - 65 < 26 -> is_name b at (i + 1) length
+        | _ when 127 < x     -> (
+          let _ := text.stop "unsupported names";
+          false
+        )
+        | _ when x - 48 < 10 -> match i with
+          | 0 -> false
+          | _ -> is_name b at (i + 1) length
+        | _                  -> false
+    )
+
+// Read the names of so many functions, whose numbers are not below `least`.
+let functions :=
+  | (b : bytes) (left least count : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at     := wire.position b;
+      let n      := wire.number   b;
+      let k      := n - wire_functions.imports b;
+      let _      := wire.must (k < wire_functions.count b) 8 at;
+      let _      := wire.must (least < k + 1) 8 at;
+      let values := names b count (wire_functions.field b k 4) (2 * k + 1);
+      let blocks := names b count (wire_functions.field b k 3) (2 * k + 2);
+      let _      := wire.must (0 < values + blocks) 8 at;
+      functions b (left - 1) (k + 1) count
+    )
+
+// Read a list of names for the values or the blocks, of which there are `most`. Return how
+// many names it has. `here` says which list it is.
+let names :=
+  | (b : bytes) (count most here : u32) : u32 -> (
+    let left := wire.number b;
+    let _    := names_from b left 0 count most here;
+    left
+  )
+
+let names_from :=
+  | (b : bytes) (left least count most here : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at := wire.position b;
+      let n  := wire.number   b;
+      let _  := wire.must (n < most) 8 at;
+      let _  := wire.must (least < n + 1) 8 at;
+      let to := wire.position b;
+      let s  := wire.number   b;
+      let _  := wire.must (s < count) 8 to;
+      let _  := match cells.load4 b (mark s) with
+        | _ when cells.load4 b (mark s) = here -> wire.refuse 8 to
+        | _                                    -> 0;
+      let _ := cells.store4 b (mark s) here;
+      names_from b (left - 1) (n + 1) count most here
+    )
+
+// The refusal names the place behind the strings, where the lists begin that lack one.
+let must_be_used :=
+  | (b : bytes) (s count at : u32) : u32 -> match s with
+    | _ when s = count -> 0
+    | _ -> (
+      let _ := wire.must (0 < cells.load4 b (mark s)) 8 at;
+      must_be_used b (s + 1) count at
+    )

@@ -4,8 +4,11 @@
 //
 // A row has the height, how deep signatures are nested, and the places of two lists of
 // cells: the types of the inputs and those of the results. A list has the form of those in
-// signatures.lyr, with the numbers of the module.
+// signatures.lyr, with the numbers of the module. A type gets its number in the graph once
+// something takes a value of it, as in Wire v1.
 let env.package.graph.cells
+
+let env.package.graph.signatures
 
 let env.package.graph.text
 
@@ -92,7 +95,8 @@ let depth :=
 let signature :=
   | (b : bytes) (type : u32) : u32 -> (
     let at := wire.position b;
-    let x  := wire.byte     b;
+    let _  := cells.store4 b (offset type) at;
+    let x  := wire.byte b;
     let _  := match x with
       | 0 -> 0
       | _ -> not_in_graph (x < 7) at;
@@ -138,6 +142,12 @@ let children :=
       let x := value b;
       let _ := height b x |> raise b (row type);
       let _ := depth b x |> raise b (row type + 4);
+      let _ := match has_float b x with
+        | true  -> put (b, wire_places.float_marks + type - first, 1)
+        | false -> 0;
+      let _ := match x < first with
+        | true  -> 0
+        | false -> put (b, wire_places.inner_marks + type - first, 1);
       let _ := cells.store b to x;
       children b type (to + 2) stop
     )
@@ -161,3 +171,83 @@ let {pub} value :=
       | _                       -> wire.refuse 8 at;
     x
   )
+
+let offset :=
+  | (type : u32) : u32 -> wire_places.type_offsets + 4 * (type - first)
+
+// Whether a value of a type is a float, or a reference with one somewhere in its
+// signature.
+let {pub} has_float :=
+  | (b : bytes) (type : u32) : bool -> match type < first with
+    | true  -> type - 2 < 2
+    | false -> get (b, wire_places.float_marks + type - first) = 1
+
+// Whether a signature has another one inside.
+let {pub} has_inner :=
+  | (b : bytes) (type : u32) : bool ->
+    get (b, wire_places.inner_marks + type - first) = 1
+
+let {pub} is_reference :=
+  | (type : u32) : bool -> first < type + 1
+
+// Note that something uses a signature, and write its lists for the graph.
+let {pub} use :=
+  | (b : bytes) (type : u32) : u32 -> (
+    let at := wire_places.type_marks + type - first;
+    match get (b, at) with
+      | 1 -> 0
+      | _ -> (
+        let _ := put (b, at, 1);
+        let _ := translate b (inputs b type);
+        translate b (results b type)
+      )
+  )
+
+let translate :=
+  | (b : bytes) (place : u32) : u32 -> (
+    let _ := cells.load b place |> cells.store b (in_graph place);
+    translate_from b (place + 2) (place + 2 + 2 * cells.load b place)
+  )
+
+let translate_from :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> number b |> cells.store b (in_graph at);
+      translate_from b (at + 2) stop
+    )
+
+// The place of a list in the numbers of the graph, once its signature is in use.
+let {pub} in_graph :=
+  | (place : u32) : u32 -> place - wire_places.lists + wire_places.graph_lists
+
+// The number of a type in the graph, for a value of it.
+let {pub} number :=
+  | (b : bytes) (type : u32) : u32 -> match type < first with
+    | true  -> type
+    | false -> (
+      let at := wire_places.type_numbers + 2 * (type - first);
+      match cells.load b at with
+        | 0 -> (
+          let _     := use b type;
+          let given := inputs b type |> in_graph;
+          let n     := results b type |> in_graph |> signatures.intern b given;
+          let _     := wire.must_fit (0 < n);
+          let _     := cells.store b at n;
+          n
+        )
+        | _ -> cells.load b at
+    )
+
+// Refuse an entry that nothing uses, once all of the module was read.
+let {pub} must_be_used :=
+  | (b : bytes) : u32 -> used_from b first (first + count b)
+
+let used_from :=
+  | (b : bytes) (type stop : u32) : u32 -> match type with
+    | _ when type = stop -> 0
+    | _ -> (
+      let is_used := get (b, wire_places.type_marks + type - first) = 1;
+      let _       := wire.must is_used 8 (cells.load4 b (offset type));
+      used_from b (type + 1) stop
+    )

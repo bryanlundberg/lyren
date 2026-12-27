@@ -1,0 +1,264 @@
+// The imports of a module of Wire v2. boundary.lyr has the rules that they share with those
+// of Wire v1 and the table for the parts of one, and imports.lyr the form of the cells.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.boundary
+
+let env.package.graph.names
+
+let env.package.graph.parts.(append, append_word)
+
+let env.package.graph.text
+
+let env.package.graph.wire
+
+let env.package.graph.wire_functions
+
+let env.package.graph.wire_strings
+
+let env.package.graph.words
+
+let {pub} read_all :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let n  := wire.count b wire_functions.most;
+    let _  := wire.must (0 < n) 4 at;
+    let _  := wire.must_fit (n < places.name_room + 1);
+    let _  := imports_from b n;
+    let _  := wire_functions.set_imports b n;
+    cells.load4 b places.code_end |> cells.store4 b places.functions
+  )
+
+let imports_from :=
+  | (b : bytes) (left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := import b;
+      imports_from b (left - 1)
+    )
+
+// A fault of the whole import is refused at the part that it is about.
+let import :=
+  | (b : bytes) : u32 -> (
+    let n    := wire_strings.name b |> wire_strings.intern b;
+    let _    := cells.load4 b places.code_end |> names.declare b n;
+    let from := wire.position b;
+    let (first, second) := origin b;
+    let args  := wire.position b;
+    let count := wire.items    b;
+    let _     := inputs b 0 count;
+    let _     := wire.must (boundary.has_lengths b 0 count) 10 args;
+    let given := result b;
+    let _     := only_ordinary b;
+    let reach := its_reach b;
+    let _     := wire.must (boundary.fits_call b count given) 10 from;
+    let _     := boundary.place b n count given reach;
+    let where := cells.load b boundary.from;
+    let _     := append b where;
+    match where with
+      | _ when where = words.linux -> append_word b first
+      | _ when where = words.start -> append b first
+      | _ when where = words.c     -> letters b first
+      | _ -> (
+        let _ := letters b first;
+        letters b second
+      )
+  )
+
+// Read where the code is. The kind and a service go to the table, where the rules look for
+// them. Return the number of the call, the service or one or two strings.
+let origin :=
+  | (b : bytes) : (u32, u32) -> (
+    let at := wire.position b;
+    match wire.byte b with
+      | 0 -> (kind b words.c + string b boundary.symbol, 0)
+      | 1 -> (
+        let _ := kind b words.linux;
+        let n := wire.number b;
+        let _ := wire.must_fit (n < 2147483648);
+        (n, 0)
+      )
+      | 2 -> (
+        let first := kind b words.wasm + string b boundary.printable;
+        (first, string b boundary.printable)
+      )
+      | 3 -> (kind b words.start + service b, 0)
+      | _ -> (wire.refuse 10 at, 0)
+  )
+
+let kind :=
+  | (b : bytes) (word : u32) : u32 -> (
+    let _ := cells.store b boundary.from word;
+    0
+  )
+
+// The graph has four of the services.
+let service :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let n  := wire.byte     b;
+    let _  := wire.must (n < 6) 10 at;
+    let _  := match n < 4 with
+      | true  -> cells.store b (boundary.from + 2) (words.argc + n)
+      | false -> text.stop "unsupported import";
+    words.argc + n
+  )
+
+// A symbol has to be one of C. The graph writes the names for WebAssembly in quotes, so it
+// has none with all characters.
+let string :=
+  | (b : bytes) (spelling : boundary.spelling) : u32 -> (
+    let at      := wire.position b;
+    let s       := wire_strings.string b;
+    let start   := wire_strings.start b s;
+    let length  := wire_strings.stop b s - start;
+    let is_fine := match boundary.can_end spelling length with
+      | true  -> are_letters b spelling start 0 length
+      | false -> false;
+    let _ := match is_fine with
+      | true  -> wire.must_fit (length < boundary.most_letters + 1)
+      | false -> match spelling with
+        | boundary.symbol    -> wire.refuse 10 at
+        | boundary.printable -> text.stop "unsupported import";
+    s
+  )
+
+let are_letters :=
+  | (b : bytes) (spelling : boundary.spelling) (start i length : u32) : bool ->
+    match i with
+      | _ when i = length -> true
+      | _ -> match boundary.is_letter spelling (get (b, start + i)) i with
+        | true  -> are_letters b spelling start (i + 1) length
+        | false -> false
+
+// Write a string as a list of letters.
+let letters :=
+  | (b : bytes) (s : u32) : u32 -> (
+    let start := wire_strings.start b s;
+    let stop  := wire_strings.stop  b s;
+    let _     := append b (stop - start);
+    letters_from b start stop
+  )
+
+let letters_from :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := get (b, at) |> append b;
+      letters_from b (at + 1) stop
+    )
+
+let inputs :=
+  | (b : bytes) (k count : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := cells.clear b (boundary.row k) (boundary.row (k + 1));
+      let _ := input b k;
+      inputs b (k + 1) count
+    )
+
+let input :=
+  | (b : bytes) (k : u32) : u32 -> (
+    let at := wire.position b;
+    let x  := wire.byte     b;
+    match x with
+      | 5 -> range b k words.r
+      | 6 -> range b k words.rw
+      | 7 -> boundary.input b k words.hidden 0
+      | 8 -> boundary.input b k words.hidden 1
+      | _ -> (
+        let word := scalar b x at;
+        match words.is_narrow word with
+          | true  -> boundary.input b k word 0
+          | false -> boundary.input b k word (word - words.first_type)
+      )
+  )
+
+// The word for a type of a value or a narrower number of foreign code.
+let scalar :=
+  | (b : bytes) (x at : u32) : u32 -> match x with
+    | 0            -> words.first_type + type b
+    | _ when x < 5 -> words.first_narrow + x - 1
+    | _            -> wire.refuse 10 at
+
+// Nothing at the boundary is a vector or a reference. A pointer or a state can be there,
+// but the graph has none.
+let type :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let x  := wire.number   b;
+    let _  := match x with
+      | _ when x < 2     -> 0
+      | _ when x < 4     -> wire.needs b wire.has_floats
+      | _ when x - 5 < 4 -> wire.unsupported 0
+      | _                -> wire.refuse 10 at;
+    x
+  )
+
+// A length is a number of bytes, or an input times so many. No import has more than 128
+// inputs, so `has_lengths` refuses all larger numbers.
+let range :=
+  | (b : bytes) (k mode : u32) : u32 -> (
+    let row := boundary.row k;
+    let _   := boundary.input b k words.flat 0;
+    let _   := cells.store b (row + 2) mode;
+    let at  := wire.position b;
+    match wire.byte b with
+      | 0 -> (
+        let (low, high) := wire.wide b;
+        let _ := wire.must_fit (high = 0);
+        let _ := wire.must_fit (low < 2147483648);
+        cells.store4 b (row + 6) low
+      )
+      | 1 -> (
+        let n     := wire.number   b;
+        let to    := wire.position b;
+        let scale := wire.number   b;
+        let _     := wire.must (0 < scale) 10 to;
+        let _     := wire.must_fit (scale < 2147483648);
+        let _     := cells.store4 b (row + 6) scale;
+        match n < 128 with
+          | true  -> cells.store b (row + 4) (n + 1)
+          | false -> cells.store b (row + 4) 129
+      )
+      | _ -> wire.refuse 10 at
+  )
+
+// Return the word for the only result, or 0. Two lists of results are outcomes, which only
+// owned memory has.
+let result :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let _  := match wire.byte b with
+      | 0 -> 0
+      | 1 -> wire.unsupported 0
+      | _ -> wire.refuse 10 at;
+    let to    := wire.position b;
+    let count := wire.items    b;
+    let _     := wire.must (count < 2) 10 to;
+    match count with
+      | 0 -> 0
+      | _ -> (
+        let place := wire.position b;
+        let x     := wire.byte     b;
+        scalar b x place
+      )
+  )
+
+// Only outcomes have something to choose.
+let only_ordinary :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    wire.must (wire.byte b = 0) 10 at
+  )
+
+let its_reach :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    match wire.byte b with
+      | 0 -> words.args
+      | 1 -> words.all
+      | _ -> wire.refuse 10 at
+  )

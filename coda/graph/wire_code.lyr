@@ -1,0 +1,180 @@
+// The instructions of Wire v2. Their numbers have the order of those of the graph in each
+// group, so most of them take one subtraction.
+let env.package.graph.places
+
+let env.package.graph.orders
+
+let env.package.graph.wire
+
+let env.package.graph.wire_calls
+
+let env.package.graph.wire_cells
+
+let env.package.graph.wire_flags
+
+let env.package.graph.words
+
+let {pub} instruction :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let op := wire.byte     b;
+    match op with
+      | _ when op - 16 < 17 -> plain b (op - 15) 2
+      | _ when op - 33 < 3  -> plain b (op - 15) 1
+      | _ when op - 48 < 16 -> on_floats b (op - 2)
+      | 80 -> wire_calls.call  b
+      | 81 -> wire_calls.refer b
+      | 82 -> wire_calls.call_reference b
+      | _ when op - 117 < 3 -> charge b (op - 82)
+      | _ when op - 128 < 5 -> atomic b (op - 63)
+      | 133                 -> wire_calls.spawn b
+      | 134                 -> wire_calls.join  b
+      | _ -> match action_of op with
+        | 0 -> foreign b op at
+        | _ -> action b (action_of op)
+  )
+
+// An operation on words, which defines one.
+let plain :=
+  | (b : bytes) (op taken : u32) : u32 -> (
+    let _ := wire_cells.put_cell b op;
+    let _ := wire_cells.operands b taken;
+    let _ := wire_cells.finish_instruction b;
+    wire_cells.define b 0
+  )
+
+// Four of them state the type of the result. A value that is no reference needs no type
+// here, and the operation itself says that the function needs floats.
+let on_floats :=
+  | (b : bytes) (op : u32) : u32 -> (
+    let _    := wire_flags.note b wire_flags.floats;
+    let _    := wire.needs b wire.has_floats;
+    let type := match words.states_type op with
+      | false -> 0
+      | true  -> (
+        let at := wire.position b;
+        let x  := wire.byte     b;
+        let _  := wire.must (words.can_state op x) 6 at;
+        x
+      );
+    plain b (op + 4096 * type) (words.taken op)
+  )
+
+// The number in the graph of an operation on the memory or the streams, or 0.
+let action_of :=
+  | (op : u32) : u32 -> match op with
+    | 96  -> 27
+    | 97  -> 40
+    | 98  -> 28
+    | 99  -> 41
+    | 100 -> 33
+    | 101 -> 42
+    | 102 -> 34
+    | 103 -> 43
+    | 104 -> 44
+    | 105 -> 45
+    | 112 -> 29
+    | 113 -> 32
+    | 114 -> 38
+    | 115 -> 39
+    | 116 -> 31
+    | 120 -> 30
+    | _   -> 0
+
+let action :=
+  | (b : bytes) (op : u32) : u32 -> (
+    let _ := match words.statement_of op with
+      | words.its_memory -> wire_flags.note b wire_flags.memory
+      | words.its_room   -> 0
+      | words.nothing    -> 0;
+    let _ := match op with
+      | 38 -> wire.needs b wire.has_streams
+      | 39 -> wire.needs b wire.has_streams
+      | _  -> 0;
+    let _ := wire_cells.put_cell b op;
+    let _ := words.taken op |> wire_cells.operands b;
+    let _ := wire_cells.finish_instruction b;
+    match words.given op with
+      | 0 -> 0
+      | _ -> wire_cells.define b 0
+  )
+
+// The graph has a smaller limit for the number, as Wire v1.
+let charge :=
+  | (b : bytes) (op : u32) : u32 -> (
+    let _ := match op with
+      | 35 -> put (b, places.spends, 1)
+      | _  -> 0;
+    let _ := wire_cells.put_cell b op;
+    let n := wire.number b;
+    let _ := wire.must_fit (n < 2147483648);
+    let _ := wire_cells.put_word b n;
+    wire_cells.finish_instruction b
+  )
+
+// What a read-modify-write computes stands in front of the width, and a compare-and-swap
+// has a second order.
+let atomic :=
+  | (b : bytes) (op : u32) : u32 -> (
+    let _ := wire.needs b wire.has_atomics;
+    let _ := wire_flags.note b wire_flags.atomics;
+    let _ := match op with
+      | 69 -> 0
+      | _  -> wire_flags.note b wire_flags.memory;
+    let computes := match op with
+      | 67 -> computed b
+      | _  -> 0;
+    let width := match op with
+      | 69 -> 0
+      | _  -> below b 4;
+    let how     := below b 5;
+    let failure := match op with
+      | 68 -> below b 5
+      | _  -> 0;
+    let terms := orders.pack width how failure computes;
+    let _     := wire_cells.put_cell b (op + 256 * orders.type terms);
+    let _     := wire_cells.put_cell b terms;
+    let _     := words.atomic_taken op |> wire_cells.operands b;
+    let _     := wire_cells.finish_instruction b;
+    match words.atomic_given op with
+      | 0 -> 0
+      | 1 -> wire_cells.define b 0
+      | _ -> (
+        let _ := wire_cells.define b 0;
+        wire_cells.define b 0
+      )
+  )
+
+// The last four operations need owned memory, and so do not stand here.
+let computed :=
+  | (b : bytes) : u32 -> match below b 6 with
+    | 0 -> 0
+    | 1 -> 1
+    | 2 -> 2
+    | 3 -> 8
+    | 4 -> 9
+    | _ -> 10
+
+// Read the byte of an enumeration that has so many values here.
+let below :=
+  | (b : bytes) (count : u32) : u32 -> (
+    let at := wire.position b;
+    let x  := wire.byte     b;
+    let _  := wire.must (x < count) 6 at;
+    x
+  )
+
+// An instruction that the format has and the graph does not, or none at all. Behind f0
+// stands the number of an operation on vectors.
+let foreign :=
+  | (b : bytes) (op at : u32) : u32 -> match op with
+    | _ when op - 135 < 2  -> wire.unsupported 0
+    | _ when op - 144 < 24 -> wire.unsupported 0
+    | _ when op - 176 < 5  -> match op with
+      | 178 -> wire.refuse 6 at
+      | _   -> wire.unsupported 0
+    | 240 -> (
+      let _ := below b 26;
+      wire.unsupported 0
+    )
+    | _   -> wire.refuse 6 at

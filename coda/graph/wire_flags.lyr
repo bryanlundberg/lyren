@@ -1,0 +1,162 @@
+// The flags of a function of Wire v2, which say what it needs. The reader notes each one as
+// it meets the evidence and compares all of them with those in front of the body.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.names
+
+let env.package.graph.text
+
+let env.package.graph.wire
+
+let env.package.graph.wire_places
+
+let env.package.graph.wire_types
+
+// The flags that the graph knows by their bits.
+let {pub} memory     := 0
+
+let {pub} floats     := 1
+
+let {pub} atomics    := 2
+
+let {pub} references := 3
+
+let {pub} calls      := 6
+
+let cycle            := 7
+
+let {pub} note :=
+  | (b : bytes) (flag : u32) : u32 -> put (b, wire_places.evidence + flag, 1)
+
+// A value has this type of the module.
+let {pub} note_type :=
+  | (b : bytes) (type : u32) : u32 -> match type with
+    | _ when type < 2 -> 0
+    | _ when wire_types.is_reference type -> (
+      let _ := note b references;
+      note_floats b type
+    )
+    | _                                   -> note b floats
+
+let note_floats :=
+  | (b : bytes) (type : u32) : u32 -> match wire_types.has_float b type with
+    | true  -> note b floats
+    | false -> 0
+
+// The function has this signature or names one that has it. That alone is no reference.
+let {pub} note_signature :=
+  | (b : bytes) (type : u32) : u32 -> (
+    let _ := match wire_types.has_inner b type with
+      | true  -> note b references
+      | false -> 0;
+    note_floats b type
+  )
+
+let {pub} begin :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.store4 b wire_places.is_unsettled 0;
+    cells.clear b wire_places.evidence (wire_places.evidence + 8)
+  )
+
+// The function has a fault that check.lyr finds and refuses, so nobody compares its flags.
+let {pub} leave_open :=
+  | (b : bytes) : u32 -> (
+    let _ := note_fault b;
+    cells.store4 b wire_places.is_unsettled 1
+  )
+
+// Something in the module has a fault that only check.lyr refuses. A constant without a use
+// may then be what the fault should have named, so the last checks of the reader are left
+// out.
+let {pub} note_fault :=
+  | (b : bytes) : u32 -> cells.store4 b wire_places.has_fault 1
+
+let {pub} is_settled :=
+  | (b : bytes) : bool -> cells.load4 b wire_places.is_unsettled = 0
+
+// Compare the flags of function k, which has so many blocks, with those that it states. A
+// difference waits, since a fault of the frames behind it comes first.
+let {pub} compare :=
+  | (b : bytes) (k stated count : u32) : u32 -> (
+    let _ := cells.clear b wire_places.colors
+      (wire_places.colors + count + count % 2);
+    let _ := match enter b wire_places.waiting 0 count with
+      | true  -> note b cycle
+      | false -> 0;
+    let first := cells.load4 b wire_places.wrong_flags;
+    match is_settled b with
+      | false -> 0
+      | true  -> match first with
+        | 0 when stated < flags_from b cycle 0 -> note_wrong b k
+        | 0 when flags_from b cycle 0 < stated -> note_wrong b k
+        | _                                    -> 0
+  )
+
+let note_wrong :=
+  | (b : bytes) (k : u32) : u32 ->
+    cells.store4 b wire_places.wrong_flags (k + 1)
+
+let flags_from :=
+  | (b : bytes) (flag sum : u32) : u32 -> (
+    let more := 2 * sum + get (b, wire_places.evidence + flag);
+    match flag with
+      | 0 -> more
+      | _ -> flags_from b (flag - 1) more
+  )
+
+// Refuse the first function whose flags are wrong. Its name is that of the graph.
+let {pub} must_agree :=
+  | (b : bytes) : u32 -> match cells.load4 b wire_places.wrong_flags with
+    | 0 -> 0
+    | _ -> (
+      let k := cells.load4 b wire_places.wrong_flags - 1;
+      let _ := text.show "G15@functions.";
+      let _ := cells.load b places.import_count + k |> names.print b;
+      text.stop ""
+    )
+
+// Search from the entry for an edge to a block on the way there. A row of the way has the
+// block, the edge to take next, and how many are left with it.
+let closed := 2
+
+let enter :=
+  | (b : bytes) (row n count : u32) : bool -> (
+    let _      := put (b, wire_places.colors + n, 1);
+    let ending := cells.load4 b (wire_places.endings + 4 * n);
+    let (edge, left) := code.first_edge b ending;
+    let _ := cells.store4 b row n;
+    walk b row edge left count
+  )
+
+let walk :=
+  | (b : bytes) (row edge left count : u32) : bool -> match left with
+    | 0 -> (
+      let _ := put (b, wire_places.colors + cells.load4 b row, closed);
+      match row with
+        | _ when row = wire_places.waiting -> false
+        | _ -> (
+          let before := row - 12;
+          walk b before (cells.load4 b (before + 4)) (cells.load4 b (before + 8)) count
+        )
+    )
+    | _ -> (
+      let target := cells.load b edge;
+      let (next, rest) := code.next_edge b edge left;
+      match target - 1 < count - 1 with
+        | false -> (
+          let _ := leave_open b;
+          walk b row next rest count
+        )
+        | true  -> match get (b, wire_places.colors + target) with
+          | 0 -> (
+            let _ := cells.store4 b (row + 4) next;
+            let _ := cells.store4 b (row + 8) rest;
+            enter b (row + 12) target count
+          )
+          | 1 -> true
+          | _ -> walk b row next rest count
+    )

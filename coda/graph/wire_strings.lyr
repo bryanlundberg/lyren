@@ -1,6 +1,10 @@
 // The strings of a module of Wire v2. They are UTF-8, ascend and are all in use.
 let env.package.graph.cells
 
+let env.package.graph.names
+
+let env.package.graph.places
+
 let env.package.graph.text
 
 let env.package.graph.wire
@@ -86,7 +90,7 @@ let offset :=
 
 // Whether these bytes are UTF-8 of their own, and no character changes the direction of
 // the text around it.
-let is_text :=
+let {pub} is_text :=
   | (b : bytes) (at last : u32) : bool -> match at with
     | _ when at = last -> true
     | _ -> (
@@ -153,13 +157,49 @@ let least :=
 let {pub} name :=
   | (b : bytes) : u32 -> (
     let at := wire.position b;
-    let s  := wire.number   b;
-    let _  := wire.must (s < count b) 8 at;
+    let s  := string b;
     let _  := wire.must (is_name b (start b s) (stop b s)) 8 at;
-    let _  := wire.must (get (b, wire_places.string_marks + s) = 0) 8 at;
-    let _  := use b s;
+    let _  := wire.must (get (b, wire_places.string_marks + s) < named) 8 at;
+    let _  := put (b, wire_places.string_marks + s, named);
     s
   )
+
+// The mark of a string that names a function. An origin can use the same one.
+let named := 2
+
+// Read the number of a string, which is in use then.
+let {pub} string :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let s  := wire.number   b;
+    let _  := wire.must (s < count b) 8 at;
+    let _  := match get (b, wire_places.string_marks + s) with
+      | 0 -> put (b, wire_places.string_marks + s, 1)
+      | _ -> 0;
+    s
+  )
+
+// Give a string to names.lyr, and return the number of the name. That is the number of the
+// function, since the imports and functions come here in their order.
+let {pub} intern :=
+  | (b : bytes) (s : u32) : u32 -> (
+    let length := stop b s - start b s;
+    let hash   := spell b (start b s) (stop b s) places.string 0;
+    let _      := cells.store4 b places.string_size (length + 65536 * hash);
+    names.intern b
+  )
+
+let spell :=
+  | (b : bytes) (at last to hash : u32) : u32 -> match at with
+    | _ when at = last -> (
+      let _ := put (b, to, 0);
+      hash
+    )
+    | _ -> (
+      let x := get (b, at);
+      let _ := put (b, to, x);
+      spell b (at + 1) last (to + 1) (hash * 37 + x)
+    )
 
 let is_name :=
   | (b : bytes) (at last : u32) : bool -> match last - at - 1 < 96 with
@@ -177,10 +217,6 @@ let are_letters :=
       | _ when get (b, at) - 48 < 10 -> are_letters b (at + 1) last
       | _                            -> false
 
-// Note that something names the string.
-let {pub} use :=
-  | (b : bytes) (s : u32) : u32 -> put (b, wire_places.string_marks + s, 1)
-
 // Refuse a string that nothing has named, once all of the module was read that can.
 let {pub} must_be_used :=
   | (b : bytes) : u32 -> used_from b 0 (count b)
@@ -189,7 +225,7 @@ let used_from :=
   | (b : bytes) (s total : u32) : u32 -> match s with
     | _ when s = total -> 0
     | _ -> (
-      let is_used := get (b, wire_places.string_marks + s) = 1;
+      let is_used := 0 < get (b, wire_places.string_marks + s);
       let _       := wire.must is_used 8 (offset b s);
       used_from b (s + 1) total
     )

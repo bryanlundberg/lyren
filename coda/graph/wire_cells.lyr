@@ -1,0 +1,178 @@
+// The cells of a function of Wire v2. An operand there can be a constant, which the graph
+// has as an instruction of its own. Such a literal goes to the end of the code as soon as
+// it is read. The cells of the instruction or the ending that takes it wait in a table
+// until all of its operands were read, so they come behind their constants.
+//
+// The module does not count these literals. So a value has a number there and one in the
+// graph, and a table leads from the first to the second.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.parts
+
+let env.package.graph.wire
+
+let env.package.graph.wire_constants
+
+let env.package.graph.wire_flags
+
+let env.package.graph.wire_places
+
+let env.package.graph.wire_types
+
+// Get ready for a function.
+let {pub} begin :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.store4 b wire_places.waiting_end wire_places.waiting;
+    let _ := cells.store4 b wire_places.wire_values  0;
+    let _ := cells.store4 b wire_places.graph_values 0;
+    cells.store4 b wire_places.block_length 0
+  )
+
+let {pub} begin_block :=
+  | (b : bytes) : u32 -> cells.store4 b wire_places.block_length 0
+
+// Let a cell wait.
+let {pub} put_cell :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let at := cells.load4 b wire_places.waiting_end;
+    let _  := cells.store b at n;
+    cells.store4 b wire_places.waiting_end (at + 2)
+  )
+
+let {pub} put_word :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := put_cell b (n % 65536);
+    put_cell b (n / 65536)
+  )
+
+// Write what waits behind the code.
+let {pub} finish :=
+  | (b : bytes) : u32 -> (
+    let stop := cells.load4 b wire_places.waiting_end;
+    let _    := cells.store4 b wire_places.waiting_end wire_places.waiting;
+    copy b wire_places.waiting stop
+  )
+
+// The same for an instruction, which counts for its block.
+let {pub} finish_instruction :=
+  | (b : bytes) : u32 -> (
+    let _ := count_instruction b;
+    finish b
+  )
+
+let count_instruction :=
+  | (b : bytes) : u32 -> (
+    let n := cells.load4 b wire_places.block_length;
+    let _ := wire.must_fit (n < places.length_room);
+    cells.store4 b wire_places.block_length (n + 1)
+  )
+
+// Copy cells from another table to the end of the code.
+let {pub} copy :=
+  | (b : bytes) (at stop : u32) : u32 -> (
+    let to := cells.load4 b places.code_end;
+    let _  := wire.must_fit (stop - at < places.code_stop - to + 1);
+    cells.copy b at stop to |> cells.store4 b places.code_end
+  )
+
+// Read an operand and let its number in the graph wait. The number of a value counts back
+// from the next one. If there is none so far back, no value has the number that the cell
+// gets, and check.lyr refuses it with its place.
+let {pub} operand :=
+  | (b : bytes) : u32 -> (
+    let at := wire.position b;
+    let n  := wire.number   b;
+    match n % 2 with
+      | 0 -> earlier b (n / 2) |> put_cell b
+      | _ -> (
+        let _ := wire.must (n / 2 < wire_constants.total b) 8 at;
+        literal b (n / 2) |> put_cell b
+      )
+  )
+
+let earlier :=
+  | (b : bytes) (back : u32) : u32 -> (
+    let next := cells.load4 b wire_places.wire_values;
+    match back < next with
+      | true  -> (
+        let at := 2 * (next - back - 1);
+        let _  := cells.load b (wire_places.references + at) |> set_reference b;
+        cells.load b (wire_places.values + at)
+      )
+      | false -> (
+        let _ := set_reference b 0;
+        let _ := wire_flags.note_fault b;
+        65535
+      )
+  )
+
+let set_reference :=
+  | (b : bytes) (type : u32) : u32 ->
+    cells.store4 b wire_places.last_reference type
+
+let literal :=
+  | (b : bytes) (k : u32) : u32 -> (
+    let _ := set_reference b 0;
+    let _ := wire_constants.use b k;
+    let (type, low, high) := wire_constants.value b k;
+    let _ := wire_flags.note_type b type;
+    let _ := parts.append b (type * 256);
+    let _ := parts.append_word b low;
+    let _ := match type % 2 with
+      | 0 -> 0
+      | _ -> parts.append_word b high;
+    let _ := count_instruction b;
+    next_value b
+  )
+
+// Give the next value of the graph its number.
+let next_value :=
+  | (b : bytes) : u32 -> (
+    let n := cells.load4 b wire_places.graph_values;
+    let _ := wire.must_fit (n < places.value_room);
+    let _ := cells.store4 b wire_places.graph_values (n + 1);
+    n
+  )
+
+// Define the next value of the function, which has a type of the module.
+let {pub} define :=
+  | (b : bytes) (type : u32) : u32 -> (
+    let at := 2 * cells.load4 b wire_places.wire_values;
+    let _  := next_value b |> cells.store b (wire_places.values + at);
+    let _  := match wire_types.is_reference type with
+      | true  -> cells.store b (wire_places.references + at) type
+      | false -> cells.store b (wire_places.references + at) 0;
+    let _ := wire_flags.note_type b type;
+    cells.store4 b wire_places.wire_values (at / 2 + 1)
+  )
+
+// Define one for each type of a list with the numbers of the module.
+let {pub} define_list :=
+  | (b : bytes) (list : u32) : u32 ->
+    define_types b (list + 2) (list + 2 + 2 * cells.load b list)
+
+let define_types :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> define b;
+      define_types b (at + 2) stop
+    )
+
+// Read a list of operands behind its count.
+let {pub} inputs :=
+  | (b : bytes) : u32 -> (
+    let count := wire.items b;
+    let _     := put_cell b count;
+    operands b count
+  )
+
+let {pub} operands :=
+  | (b : bytes) (left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := operand b;
+      operands b (left - 1)
+    )

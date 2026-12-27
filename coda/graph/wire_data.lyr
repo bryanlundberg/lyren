@@ -1,0 +1,74 @@
+// The start data of a module of Wire v2. The addresses and lengths of all segments come
+// first and then their bytes. segments.lyr keeps them in the form of Wire v1.
+let env.package.graph.cells
+
+let env.package.graph.places
+
+let env.package.graph.segments
+
+let env.package.graph.wire
+
+let {pub} read_all :=
+  | (b : bytes) : u32 -> (
+    let at    := wire.position b;
+    let count := wire.fixed4   b;
+    let _     := wire.must (0 < count) 4 at;
+    let _     := wire.must (count < wire.left b / 8 + 1) 1 at;
+    let _     := headers b count 0;
+    let _     := wire.must (segments.total b < wire.left b + 1) 1 at;
+    match segments.are_kept b with
+      | true  -> contents b (segments.first b)
+      | false -> skip b (segments.total b)
+  )
+
+// `least` is the lowest address that a segment may have, for all but the first one. The
+// last one may end with the last address, and then nothing can follow.
+let headers :=
+  | (b : bytes) (left least : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let place := wire.position b;
+      let at    := wire.fixed4   b;
+      let _     := wire.must (is_behind b least at) 8 place;
+      let to    := wire.position b;
+      let n     := wire.fixed4   b;
+      let sum   := segments.total b;
+      let _     := wire.must (0 < n) 8 to;
+      let _     := wire.must (n < segments.most - sum + 1) 7 to;
+      let _     := wire.must (segments.is_inside b at n) 8 place;
+      let _     := cells.store4 b places.data_size (sum + n);
+      let _     := segments.set_apart b at n;
+      headers b (left - 1) (at + n)
+    )
+
+let is_behind :=
+  | (b : bytes) (least at : u32) : bool -> match segments.total b with
+    | 0 -> true
+    | _ -> match least with
+      | 0 -> false
+      | _ -> least - 1 < at
+
+let contents :=
+  | (b : bytes) (at : u32) : u32 -> match at with
+    | _ when at = segments.end b -> 0
+    | _ -> (
+      let next := segments.after b at;
+      let _    := content b (segments.content at) next;
+      contents b next
+    )
+
+let content :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := put (b, at, wire.byte b);
+      content b (at + 1) stop
+    )
+
+let skip :=
+  | (b : bytes) (left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := wire.byte b;
+      skip b (left - 1)
+    )

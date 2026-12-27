@@ -1,7 +1,11 @@
-// Where the reader of Wire v2 keeps its tables. They take the second space for code, which
-// is free until a tool has read its module, see places.lyr. So a pass or a lowerer writes
-// over them, and nobody may ask for them after that.
+// Where the reader of Wire v2 keeps its tables. They take the second space for code and
+// what each tool needs alone, which are free until a tool has read its module, see
+// places.lyr. Behind it other_data stays free for the start data. A tool may count on
+// zeros in both, so reader.lyr cleans them in the end, and nobody may ask for the tables
+// after that.
 let env.package.graph.places
+
+let env.package.graph.cells
 
 // The place in the input where the frame ends that is read now. A byte that is read also
 // goes to the tape unless that is 0.
@@ -36,6 +40,37 @@ let {pub} import_count   := constant_count + 20
 let {pub} function_count := import_count + 4
 
 let {pub} export_count   := function_count + 4
+
+// Where the first constant and the first entry of the types stand in the module, for a
+// refusal of one that nothing uses.
+let {pub} constant_base := export_count + 4
+
+// Where the cells end that wait for their constants, see wire_cells.lyr.
+let {pub} waiting_end := constant_base + 4
+
+// The values of the function so far, as the module and as the graph count them.
+let {pub} wire_values  := waiting_end + 4
+
+let {pub} graph_values := wire_values + 4
+
+// The instructions of the block so far with its constants.
+let {pub} block_length := graph_values + 4
+
+// The signature of the reference that was read last as an operand, or 0.
+let {pub} last_reference := block_length + 4
+
+// This is 1 if the function has a fault that check.lyr finds and that hides how many
+// values or which flags it has.
+let {pub} is_unsettled := last_reference + 4
+
+// The first function with wrong flags plus one, or 0.
+let {pub} wrong_flags := is_unsettled + 4
+
+// This is 1 if any function has a fault that check.lyr will find.
+let {pub} has_fault := wrong_flags + 4
+
+// A byte for each flag that something in the function needs, see wire_flags.lyr.
+let {pub} evidence := has_fault + 4
 
 // All strings one behind the other. Four bytes for each one say where it starts, and a byte
 // says whether anything has named it.
@@ -77,5 +112,54 @@ let {pub} exports      := functions + 32 * places.name_room
 
 let {pub} export_marks := exports + 4 * places.name_room
 
+// Each list of types again with the numbers of the graph, as far behind the first one.
+let {pub} graph_lists := export_marks + places.name_room
+
+// What else is known of a type: its number in the graph, whether something uses it, whether
+// it has a float or a signature somewhere inside, and its offset in the module.
+let {pub} type_numbers := graph_lists + (list_stop - lists)
+
+let {pub} type_marks   := type_numbers + 2 * type_room
+
+let {pub} float_marks  := type_marks + type_room
+
+let {pub} inner_marks  := float_marks + type_room
+
+let {pub} type_offsets := inner_marks + type_room
+
+// The place of each block's ending, and how far the search for a cycle is with it.
+let {pub} endings := type_offsets + 4 * type_room
+
+let {pub} colors  := endings + 4 * places.block_room
+
 // What stands behind this place is still free.
-let {pub} stop := export_marks + places.name_room
+let {pub} stop := colors + places.block_room
+
+// The cells of an instruction or an ending, up to where a request begins. A switch with all
+// of its cases and operands takes 270,602 bytes, so nothing is too long.
+let {pub} waiting := places.asked - 270604
+
+// The keys of a switch, whose edges come behind all of them.
+let {pub} key_room := 1024
+
+let {pub} keys     := waiting - 4 * key_room
+
+// The number in the graph for each value of the function at hand, and the signature of a
+// reference or 0. The latter takes the room between the imports and the slots of
+// work.lyr, which counts the calls at the same time.
+let {pub} values         := keys - 2 * places.value_room
+
+let {pub} references     := places.in_reading
+
+let {pub} references_end := references + 2 * places.value_room
+
+// A bit for each constant that something uses. This stands behind places.own.
+let {pub} constant_marks := values - constant_room / 8
+
+// Write zeros over all of them.
+let {pub} clean :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.clear b limit stop;
+    let _ := cells.clear b references references_end;
+    cells.clear b places.own places.asked
+  )

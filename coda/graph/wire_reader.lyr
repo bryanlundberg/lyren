@@ -1,19 +1,29 @@
-// Read the frames and the tables of a module of Wire v2. What this file does not read yet
-// is left out, see wire_frames.lyr: the imports, the start data, the blocks of the functions
-// and the names of values. Until they are read, no answer here says that a module is valid.
+// Read a module of Wire v2 into the graph. This file has the header, the order of the
+// sections and the directory. In the end it refuses what only the whole module can show,
+// and then check.lyr looks at the graph as at one of Wire v1.
 let env.package.graph.places
 
 let env.package.graph.cells
 
-let env.package.graph.text
+let env.package.graph.signatures
 
 let env.package.graph.wire
 
+let env.package.graph.wire_blocks
+
 let env.package.graph.wire_constants
+
+let env.package.graph.wire_data
+
+let env.package.graph.wire_flags
 
 let env.package.graph.wire_frames
 
 let env.package.graph.wire_functions
+
+let env.package.graph.wire_imports
+
+let env.package.graph.wire_names
 
 let env.package.graph.wire_places
 
@@ -21,26 +31,44 @@ let env.package.graph.wire_strings
 
 let env.package.graph.wire_types
 
-// Read a module that has the input for itself.
+let env.package.graph.vocabulary
+
+// Read a module that has the input for itself. Its first byte was read already, to tell its
+// format, or is the end of the input.
 let {pub} module :=
-  | (b : bytes) : u32 -> (
-    let _ := read 0 |> program b;
+  | (b : bytes) (x : u32) : u32 -> (
+    let _ := program b x;
     match read 0 with
       | 4294967295 -> 0
       | _          -> wire.position b |> wire.refuse 1
   )
 
-// Read a module whose first byte was read already, to tell its format, or is the end of
-// the input. The byte behind the module is the next one of the input.
+// The same with something else behind the module, whose first byte is the next one of the
+// input. The tables stay as they are.
 let {pub} program :=
   | (b : bytes) (x : u32) : u32 -> (
     let _ := cells.clear b wire_places.limit wire_places.string_bytes;
+    let _ := put (b, places.is_second, 1);
+    let _ := signatures.leave_out_weights b;
+    let _ := vocabulary.install b;
+    let _ := cells.store4 b places.code_end  places.code;
+    let _ := cells.store4 b places.functions places.code;
     let _ := header b x;
     let _ := sections b 0;
     let _ := profiles b 0;
-    match wire_functions.imports b with
-      | 0 -> wire_strings.must_be_used b
+    match cells.load4 b wire_places.has_fault with
+      | 0 -> whole b
       | _ -> 0
+  )
+
+// What only the whole module shows: nothing in the tables is without a use, and the flags
+// of each function are right.
+let whole :=
+  | (b : bytes) : u32 -> (
+    let _ := wire_strings.must_be_used   b;
+    let _ := wire_types.must_be_used     b;
+    let _ := wire_constants.must_be_used b;
+    wire_flags.must_agree b
   )
 
 let header :=
@@ -91,20 +119,14 @@ let content :=
     | 2   -> wire_strings.read_all   b
     | 3   -> wire_types.read_all     b
     | 4   -> wire_constants.read_all b
-    | 5   -> wire_functions.count_imports   b
+    | 5   -> wire_imports.read_all   b
     | 6   -> wire_functions.read_signatures b
     | 7   -> wire_functions.read_exports    b
-    | 8   -> left_out b
-    | 12  -> wire_functions.read_bodies b
-    | 128 -> left_out b
+    | 8   -> wire_data.read_all   b
+    | 12  -> wire_blocks.read_all b
+    | 128 -> wire_names.read_all  b
     | 255 -> directory b
     | _   -> wire.unsupported 0
-
-let left_out :=
-  | (b : bytes) : u32 -> (
-    let _ := wire_frames.leave_out b;
-    wire.skip b
-  )
 
 // The pages of memory and the bytes of room go where the graph has them.
 let config :=
@@ -172,7 +194,8 @@ let function_rows :=
     )
 
 // Compare the profiles that the module needs with the header. Four of them only depend on
-// the sections. A body can need the others, so one that nothing here needs may stay.
+// the sections, and the reader has noted the others where it met them. Those that the graph
+// does not have ended the tool.
 let profiles :=
   | (b : bytes) (k : u32) : u32 -> match k with
     | 10 -> 0
@@ -183,9 +206,7 @@ let profiles :=
         | 1 -> bit = one_if (0 < cells.load4 b places.room)
         | 2 -> bit = one_if (has_section b 8 0)
         | 3 -> bit = one_if (has_section b 5 0)
-        | _ -> match wire.is_needed b k with
-          | true  -> bit = 1
-          | false -> true;
+        | _ -> bit = one_if (wire.is_needed b k);
       let _ := wire.must is_fine 2 10;
       profiles b (k + 1)
     )

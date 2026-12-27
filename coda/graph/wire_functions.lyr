@@ -6,11 +6,11 @@ let env.package.graph.places
 
 let env.package.graph.cells
 
+let env.package.graph.names
+
 let env.package.graph.text
 
 let env.package.graph.wire
-
-let env.package.graph.wire_frames
 
 let env.package.graph.wire_places
 
@@ -18,12 +18,8 @@ let env.package.graph.wire_strings
 
 let env.package.graph.wire_types
 
-// The most functions and imports of a module, and what a function can have.
-let most        := 65536
-
-let most_blocks := 65536
-
-let most_values := 1000000
+// The most functions and imports of a module.
+let {pub} most := 65536
 
 let {pub} count :=
   | (b : bytes) : u32 -> cells.load4 b wire_places.function_count
@@ -38,7 +34,7 @@ let row :=
 let {pub} field :=
   | (b : bytes) (k i : u32) : u32 -> cells.load4 b (row k + 4 * i)
 
-let set_field :=
+let {pub} set_field :=
   | (b : bytes) (k i n : u32) : u32 -> cells.store4 b (row k + 4 * i) n
 
 let {pub} name :=
@@ -47,16 +43,11 @@ let {pub} name :=
 let {pub} signature :=
   | (b : bytes) (k : u32) : u32 -> field b k 1
 
-// Imports come first in the numbers of functions, so their count is needed here. Nothing
-// reads the rest of them yet.
-let {pub} count_imports :=
-  | (b : bytes) : u32 -> (
-    let at := wire.position b;
-    let n  := wire.count b most;
-    let _  := wire.must (0 < n) 4 at;
-    let _  := cells.store4 b wire_places.import_count n;
-    let _  := wire_frames.leave_out b;
-    wire.skip b
+// Note how many imports stand in front of the functions.
+let {pub} set_imports :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := cells.store b places.import_count n;
+    cells.store4 b wire_places.import_count n
   )
 
 let {pub} read_signatures :=
@@ -72,11 +63,14 @@ let signatures :=
   | (b : bytes) (k stop : u32) : u32 -> match k with
     | _ when k = stop -> 0
     | _ -> (
-      let _     := wire_strings.name b |> set_field b k 0;
+      let s     := wire_strings.name b;
+      let _     := set_field b k 0 s;
+      let _     := wire_strings.intern b s;
       let at    := wire.position b;
       let type  := wire.number   b;
       let _     := wire.must (wire_types.is_signature b type) 8 at;
       let _     := set_field b k 1 type;
+      let _     := wire_types.use b type;
       let after := wire.position b;
       let _     := match wire.byte b with
         | 0 -> 0
@@ -97,8 +91,9 @@ let {pub} read_exports :=
     let at := wire.position b;
     let n  := wire.number   b;
     let _  := wire.must (0 < n) 10 at;
-    let _  := cells.clear b wire_places.export_marks wire_places.stop;
-    let _  := exports b 0 n;
+    let _  := cells.clear b wire_places.export_marks
+      (wire_places.export_marks + places.name_room);
+    let _ := exports b 0 n;
     cells.store4 b wire_places.export_count n
   )
 
@@ -114,36 +109,11 @@ let exports :=
       let _    := wire.must (get (b, mark) = 0) 10 at;
       let _    := put (b, mark, 1);
       let _    := cells.store4 b (wire_places.exports + 4 * k) f;
+      let _    := imports b + f |> names.export b;
       let kind := wire.position b;
       let _    := match wire.byte b with
         | 0 -> 0
         | 1 -> text.stop "unsupported export"
         | _ -> wire.refuse 10 kind;
       exports b (k + 1) stop
-    )
-
-// Read the numbers in front of each body. The blocks behind them are still left out.
-let {pub} read_bodies :=
-  | (b : bytes) : u32 -> (
-    let _ := wire_frames.leave_out b;
-    bodies b 0 (count b)
-  )
-
-let bodies :=
-  | (b : bytes) (k stop : u32) : u32 -> match k with
-    | _ when k = stop -> 0
-    | _ -> (
-      let outer  := wire_frames.enter b;
-      let _      := wire.position b |> set_field b k 6;
-      let _      := wire.left     b |> set_field b k 7;
-      let _      := wire.fixed2   b |> set_field b k 2;
-      let at     := wire.position b;
-      let blocks := wire.count b most_blocks;
-      let _      := wire.must (0 < blocks) 7 at;
-      let _      := set_field b k 3 blocks;
-      let _      := wire.count b most_values |> set_field b k 4;
-      let _      := wire.number b |> set_field b k 5;
-      let _      := wire.skip b;
-      let _      := wire_frames.leave b outer;
-      bodies b (k + 1) stop
     )

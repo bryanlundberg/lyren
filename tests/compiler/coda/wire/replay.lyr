@@ -4,6 +4,11 @@
 // first OLD in that text. BYTES is `-`, `OFFSET BYTE` for a byte that changes or comes
 // behind the last one, or `cut OFFSET`. The lines of dumps.txt have the same parts, and
 // their answer is what the reader keeps. Those of numbers.txt are about integers.
+//
+// The tools of coda/graph take the same modules. graphs.txt has what the verifier says
+// about one and prints.txt what the module is in Wire v1, and then the other tools have to
+// make the same from both. The lines of runs.txt are `NAME | MODULE | EDITS | REQUEST |
+// ANSWER` for the interpreter.
 let main :=
   | (_ : u32) -> (
     let _       := select_output 2;
@@ -18,7 +23,19 @@ let main :=
     let dumps   := every_line dir (own_file "dumps.txt") dumped;
     let _       := report dumps " modules have the right tables\n";
     let _       := in_child dir "behind" followed;
-    show "what stands behind a module stays in the input\n"
+    let _       := show "what stands behind a module stays in the input\n";
+    with_tools dir
+  )
+
+let with_tools :=
+  | (dir : bytes) : u32 -> (
+    let graphs := every_line dir (own_file "graphs.txt") verified;
+    let _      := report graphs " modules got their answers from the verifier\n";
+    let runs   := every_line dir (own_file "runs.txt") evaluated;
+    let _      := report runs " runs got their answers from the interpreter\n";
+    let prints := every_line dir (own_file "prints.txt") printed;
+    let _      := report prints " modules are the right ones of Wire v1\n";
+    show "the other tools make the same from both\n"
   )
 
 let task := (
@@ -28,16 +45,22 @@ let task := (
   | framed
   | dumped
   | followed
+  | verified
+  | evaluated
+  | printed
 )
 
 let answer_line :=
   | (dir line : bytes) (use : task) : u32 -> match use with
-    | built    -> build_tools dir
-    | encoded  -> writes_vector dir
-    | counted  -> number_line dir line
-    | framed   -> module_line dir line
-    | dumped   -> dump_line dir line
-    | followed -> leaves_rest dir
+    | built     -> build_tools dir
+    | encoded   -> writes_vector dir
+    | counted   -> number_line dir line
+    | framed    -> module_line dir line
+    | dumped    -> dump_line dir line
+    | followed  -> leaves_rest dir
+    | verified  -> graph_line dir line
+    | evaluated -> run_line dir line
+    | printed   -> print_line dir line
 
 let own_file :=
   | (leaf : bytes) : bytes -> append_bytes "tests/compiler/coda/wire/" leaf
@@ -45,7 +68,15 @@ let own_file :=
 let build_tools :=
   | (dir : bytes) : u32 -> (
     let _ := build_tool dir (own_file "builder.lyr") "builder";
-    build_wide dir (own_file "frames.lyr") "frames"
+    let _ := build_wide dir (own_file "frames.lyr")  "frames";
+    let _ := build_graph dir "check";
+    let _ := build_graph dir "run";
+    let _ := build_graph dir "compile";
+    let _ := build_graph dir "wasi";
+    let _ := build_graph dir "halves";
+    let _ := build_graph dir "optimize";
+    let _ := build_wide dir "coda/component/component_main.lyr" "component";
+    build_wide dir "coda/targets/x64_linux.files" "program"
   )
 
 // The builder has to write each byte of the vector CW01, which the format states.
@@ -171,3 +202,85 @@ let leaves_rest :=
     let _      := observe dir frames (append_bytes module "\x00") 0 "\x00";
     observe dir frames (append_bytes module "\n {}") 0 "\n {}"
   )
+
+let graph_line :=
+  | (dir line : bytes) : u32 -> (
+    let input  := bare_module dir (part line 1) (part line 2) (part line 3);
+    let tool   := append_bytes dir "check";
+    let answer := part line 4;
+    match same answer "valid" with
+      | true  -> observe_file dir tool input 0 (alloc 0)
+      | false -> observe_file dir tool input 1 (append_bytes answer "\n")
+  )
+
+// The tools take a module without a letter in front.
+let bare_module :=
+  | (dir name edits change : bytes) : bytes -> (
+    let made := module_of dir "c" name edits change |> load;
+    let path := append_bytes dir "bare";
+    let _    := slice made 1 (size made) |> save path;
+    path
+  )
+
+let run_line :=
+  | (dir line : bytes) : u32 -> (
+    let request := part line 3;
+    let input   := bare_module dir (part line 1) (part line 2) "-"
+      |> with_request dir request;
+    part line 4
+      |> output_of request
+      |> observe_file dir (append_bytes dir "run") input 0
+  )
+
+// Print the module in the text of Wire v1. The last part of the line names the tools that
+// take the module, and each one has to make the same from the text.
+let print_line :=
+  | (dir line : bytes) : u32 -> (
+    let module := bare_module dir (part line 1) (part line 2) (part line 3);
+    let input  := with_request dir "write" module;
+    let tool   := append_bytes dir "optimize";
+    let answer := part line 4 |> lines_of;
+    match get (answer, 0) with
+      | 123 -> (
+        let text := append_bytes dir "text";
+        let _    := observe_file dir tool input 0 answer;
+        let _    := save text answer;
+        every_tool dir (part line 5) module text
+      )
+      | _   -> observe_file dir tool input 1 answer
+  )
+
+let every_tool :=
+  | (dir names module text : bytes) : u32 -> (
+    let stop := find names 32 0;
+    let _    := makes_same dir (slice names 0 stop) module text;
+    match size names - stop with
+      | 0 -> 0
+      | _ -> every_tool dir (slice names (stop + 1) (size names)) module text
+  )
+
+let makes_same :=
+  | (dir name module text : bytes) : u32 -> (
+    let made   := made_from dir name module "made";
+    let wanted := made_from dir name text   "wanted";
+    same made wanted
+      |> require_named (append_bytes "the formats make a difference to " name)
+  )
+
+let made_from :=
+  | (dir name input output : bytes) : bytes -> (
+    let request := append_bytes dir "request";
+    let path    := append_bytes dir output;
+    let _       := load input |> append_bytes (text_before name) |> save request;
+    let _       := run dir (append_bytes dir name) request path 0;
+    load path
+  )
+
+let world := "package test:wire@1.0.0;\n\nworld wire {\n  export main: func() -> u32;\n}\n"
+
+// What a tool reads in front of the module.
+let text_before :=
+  | (name : bytes) : bytes -> match true with
+    | _ when same name "optimize"  -> "all\n"
+    | _ when same name "component" -> world
+    | _                            -> alloc 0

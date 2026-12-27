@@ -39,7 +39,7 @@ behavior a line there:
 | Change | Line in |
 | --- | --- |
 | A rule of the format | [cases.txt](../../../tests/compiler/coda/graph/README.md), one valid module and one that the rule refuses |
-| A frame or a table of Wire v2 | [cases.txt](../../../tests/compiler/coda/wire/README.md) of suite 85, with a change of a module that breaks only that rule |
+| A frame or a table of Wire v2 | [cases.txt](../../../tests/compiler/coda/wire/README.md) of suite 85, with a change of a module that breaks only that rule. For a body, graphs.txt there |
 | What an instruction does | [runs.txt](../../../tests/compiler/coda/graph/README.md#runs), whose answers also come from WebAssembly |
 | A pass | [passes.txt](../../../tests/compiler/coda/graph/README.md#passes), and its word in the passes that suite 52 compares |
 | The choice of registers | [refused.txt](../../../tests/compiler/coda/machine/README.md#wrong-allocators), with a mistake that the witness has to refuse |
