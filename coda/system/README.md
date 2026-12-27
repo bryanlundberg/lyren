@@ -197,6 +197,13 @@ An import has as many inputs as it says, so no import can be a function with a v
 number of them, such as `printf`. The convention of macOS is another one for these. Write a
 function with fixed inputs in C that calls it.
 
+`open` is the one exception, on macOS. If an import of this symbol gives an `i32`, and C
+gets a range and two `i32` from it, the last one is the mode. The
+[bridge](macos/bridges.lyr) puts it on the stack, where a function declared with `...`
+finds it, and into its register as well, for a function of the user with three fixed
+inputs. Any other list of inputs is passed as it stands. On Linux the mode has the same
+register in both conventions.
+
 On Linux the program asks for its [region](#linux) when it starts, at the usual fixed
 addresses. If another part of the process is there, the program ends with status 1 before
 `main` of the module runs. That happens with the address sanitizer of a C compiler. The heap of

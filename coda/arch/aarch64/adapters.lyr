@@ -6,11 +6,14 @@
 // bytes as it has there and starts at a multiple of them. So the system of Apple differs
 // here from Linux, where each takes eight.
 //
+// A function that C declares with `...` finds what is behind its named inputs on the
+// stack, eight bytes for each, even if a register is free.
+//
 // The function of C runs on the stack that the program was started with, below the
 // frame of the entry. That stack has the size that the system chose and a gap at its end,
 // and the one of the program has neither. An import can state how much the function takes,
 // and system/macos/depth.lyr finds out whether that is there.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.words.(sub)
@@ -37,23 +40,35 @@ let env.package.arch.handed
 
 let env.package.system.calls
 
-// Call the import with number n, which stands at this place.
-let {pub} bridge : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n at to -> (
-    let seen  := foreign.seen b at;
-    let count := imports.inputs b at;
-    let words := (behind b at 0 count 0 0 0 + 15) / 16 * 2;
+// Call the import with number n, which stands at this place. Whoever calls this knows
+// whether it is `open` with a mode.
+let {pub} bridge : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b n at takes_mode to -> (
+    let seen   := foreign.seen b at;
+    let count  := imports.inputs b at;
+    let filled := match takes_mode with
+      | true  -> bank.word
+      | false -> behind b at 0 count 0 0 0;
+    let words := (filled + 15) / 16 * 2;
     handed.open b at count to
       |> encoder.add_number b 1 bank.spare encoder.stack 0
       |> encoder.sub_number b 1 encoder.stack 29 (bank.word * (words + 2))
       |> encoder.store b bank.spare encoder.stack words
       |> hand b at 0 count 0 0 0 0
+      |> hand_mode b takes_mode
       |> calls.enter_import b n
       |> encoder.load b bank.spare encoder.stack words
       |> encoder.add_number b 1 encoder.stack bank.spare 0
       |> given b (foreign.result_of b at)
       |> handed.close b seen
   )
+
+// The mode is the third input and the only one behind the `...` of `open`. It stays in
+// x2, too, for an `open` of the user that names all three.
+let hand_mode : bytes -> bool -> u32 -> u32 :=
+  | b takes_mode to -> match takes_mode with
+    | false -> to
+    | true  -> encoder.store b 2 encoder.stack 0 to
 
 let in_registers := 8
 

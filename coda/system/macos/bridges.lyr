@@ -1,6 +1,6 @@
 // The imports of a program for macOS: symbols of C and services of the process.
 // Each one gets a bridge that a function calls like another function of the module.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -72,4 +72,27 @@ let from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let one : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n at to -> match foreign.origin_of b at with
     | foreign.process it -> adapters.serve b it at (imports.inputs b at) to
-    | foreign.system     -> adapters.bridge b n at to
+    | foreign.system     -> adapters.bridge b n at (takes_mode b at) to
+
+// Whether an import is `int open(const char *, int, ...)` with the mode as the third
+// input. Its declaration says nothing about that, so the name and the types have to.
+let takes_mode : bytes -> u32 -> bool :=
+  | b at -> match symbols.is_named b at "open" with
+    | false -> false
+    | true  -> match foreign.result_of b at with
+      | foreign.half -> are_for_open b at 0 (imports.inputs b at) 0
+      | _            -> false
+
+// Whether the inputs from k on are those behind the first `seen` that C gets.
+let are_for_open : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at k count seen -> match k with
+    | _ when k = count -> seen = 3
+    | _ -> match foreign.form_of b at k with
+      | foreign.hidden -> are_for_open b at (k + 1) count seen
+      | foreign.range  -> match seen with
+        | 0 -> are_for_open b at (k + 1) count 1
+        | _ -> false
+      | foreign.whole  -> match foreign.width_of b at k with
+        | 4 when 0 < seen -> are_for_open b at (k + 1) count (seen + 1)
+        | _               -> false
+      | _              -> false
