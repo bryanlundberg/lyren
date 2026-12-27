@@ -18,6 +18,12 @@ The [reader](../../../../coda/graph/text.lyr) matches required field names
 as it reads. A different valid name gives P4 at the next token. An invalid
 letter gives P2 at that byte even after a mismatch.
 
+For [scalar types](../../../../coda/graph/types.lyr) the first two bytes
+select a candidate. A short name such as `i3`, a wrong digit as in `i34`
+and a longer name such as `f64x` all give P8 at the next token. An invalid
+byte still gives P2 at that byte, even if the reader has already ruled
+out every type, as in `j32A` and `f9_!`.
+
 Three unknown operations start in the same [table slots](../../../../coda/graph/words.lyr)
 as known ones. `consacd` shares the first four bytes of `const`, and
 `ayyurn` shares the last four of `return` including the terminator.
