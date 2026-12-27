@@ -33,9 +33,9 @@ The list [check.files](check.files) names the files of the first and
 [settle.files](settle.files) those of the second, see [Add a file](#add-a-file). Both
 start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of these.
 
-1. [arena.lyr](arena.lyr) holds the registers, tables, limits and verdicts
-   that the [group filter](#recursive-groups) shares, and the checks that
-   the settling filter makes, as the sum `unsettled`.
+1. [arena.lyr](arena.lyr) holds the registers, tables and limits that the
+   [group filter](#recursive-groups) shares, and the checks that the settling filter
+   makes, as the sum `unsettled`. [refusals.lyr](refusals.lyr) holds the verdicts.
 2. [words.lyr](words.lyr) names the codes of the prelude words and compares
    names. The [reference evaluator](../interpret/) shares it. The words
    are spelled once, as the table `install_prelude` of
