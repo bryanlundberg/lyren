@@ -325,6 +325,8 @@ value. Status 1 means it failed and already dropped what it held.
   every octet but a printable ASCII character as `\xHH`, as the evaluator does.
 - **Reading a text.** `str.len`, `str.get`, `str.slice`, `str.bytes` and `str.from_utf8`
   use two words for a `str`, the byte address and length. Slicing needs no allocation.
+  A direct call through a unit binding of `str.len` reads the same length word.
+  The binding may omit its signature or specify `str -> u32`.
   `text_byte`, `text_part` and `text_checked` in [runtime.lyr](runtime.lyr) read the bytes.
   `string.view` calls `text_span` to find the string record. Offsets run before the text
   unless a pipeline supplies the text first.
