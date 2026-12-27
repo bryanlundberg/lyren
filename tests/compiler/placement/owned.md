@@ -225,9 +225,10 @@ closes before `r`.
 | call_arms | Two arms give the boxes in the same order. | `r+5 s+6 s-6 r-5`, then `value 5` |
 | call_turns | A function that calls itself gives them. | `r+1 s+2 s-2 r-1`, then `value 1` |
 | call_part | They come out of a part of a function. | the same |
-| call_crossed | One arm gives them in the other order. | rejected region at the arena `s` |
+| call_crossed | One arm gives them in the other order. The literal in the call takes the first arm. | the same |
+| call_chosen | A name takes the place of that literal. | rejected region at the arena `s` |
 | call_changing | Each turn gives the arenas in the other order. | rejected region at the arena `s` |
 
 The checker accepts call_swapped and leaves the others unsupported, `region` at `s`. The
-evaluator gives the same values. It gives 1 for call_crossed and call_changing too, whose
+evaluator gives the same values. It gives 1 for call_chosen and call_changing too, whose
 runs take the path that keeps the box in `r`.
