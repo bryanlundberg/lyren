@@ -12,9 +12,11 @@ let env.package.graph.number
 
 let env.package.graph.state
 
+let env.package.graph.threads
+
 // The address is x. The words y and z have two halves each. Return the halves of the old
 // word, and 1 if a compare-and-swap has written. The address is looked at first, so a
-// trap has changed nothing.
+// trap has changed nothing. `wait` and `wake` give their result as the low half.
 let {pub} act :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     (number.outcome, u32, u32, u32) :=
@@ -35,23 +37,34 @@ let access :
     let extent := orders.extent terms;
     let (low, high) := load b at extent;
     match op with
-      | 65 -> (number.defined, low, high, 0)
-      | 66 -> (
+      | 65  -> (number.defined, low, high, 0)
+      | 66  -> (
         let _ := store b at extent y yh;
         (number.defined, 0, 0, 0)
       )
-      | 67 -> (
+      | 67  -> (
         let (new, top) := compute terms low high y yh;
         let _ := store b at extent new top;
         (number.defined, low, high, 0)
       )
-      | _  -> match is_same extent low high y yh with
+      | 135 -> (number.defined, wait b (at - state.memory) (low = y) z zh, 0, 0)
+      | 136 -> (number.defined, threads.wake b (at - state.memory) y, 0, 0)
+      | _   -> match is_same extent low high y yh with
         | false -> (number.defined, low, high, 0)
         | true  -> (
           let _ := store b at extent z zh;
           (number.defined, low, high, 1)
         )
   )
+
+// Give 1 if the word is another one and 2 if there is no time to wait. Else the thread
+// sleeps, and what it gets is 0 unless its time runs out.
+let wait : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b x is_expected z zh -> match is_expected with
+    | false -> 1
+    | true  -> match z with
+      | 0 when zh = 0 -> 2
+      | _             -> threads.sleep b x z zh
 
 // A narrow word has zeros above.
 let load : bytes -> u32 -> u32 -> (u32, u32) :=

@@ -18,6 +18,7 @@ give modules to the tools themselves.
 | [graphs.txt](graphs.txt) | `NAME \| MODULE \| EDITS \| BYTES \| ANSWER` | What `verify` says: `valid`, which is silence, or the whole refusal |
 | [runs.txt](runs.txt) | `NAME \| MODULE \| EDITS \| REQUEST \| ANSWER` | What `evaluate` says, with a request as in [runs.txt](../graph/README.md#runs) of suite 51 |
 | [prints.txt](prints.txt) | `NAME \| MODULE \| EDITS \| BYTES \| TEXT \| TOOLS` | The module in Wire v1 as `convert` prints it, with `; ` between the lines. Each of the tools has to make the same from both formats |
+| [waits_runs.txt](waits_runs.txt) | `NAME \| REQUEST \| ANSWER` | What `evaluate` says about [waits.txt](waits.txt), whose text is [waits.coda](text/waits.coda), as it is and behind all passes. Its threads [sleep and wake](../../../../coda/graph/threads.md#sleep) each other |
 | [text.txt](text.txt) | `NAME \| MODULE \| EDITS \| BYTES \| REQUEST \| ANSWER` | What [coda_dis](../../../../coda/graph/dis.md) prints. REQUEST is `-` or `ascii`. ANSWER is a refusal, or `text` for the file `text/NAME.coda` |
 
 - MODULE is a text here without its extension. The head of builder.lyr has its words. In
@@ -36,7 +37,7 @@ In a dump a constant is its type and its two halves. A function has the eight fi
 row in the directory. The tables of constants do not outlive the names of values.
 
 The cases `cw01` to `cw25` are those of the vectors, and `02 00` in numbers.txt is CW05. CW02,
-CW04, CW13, CW14, CW20 and CW25 need profiles that the graph does not have. The other cases about
+CW04, CW13, CW14 and CW20 need profiles that the graph does not have. The other cases about
 one rule differ from a valid module only in what breaks it.
 
 Last, two modules of [limits.lyr](../graph/limits.lyr) are at the

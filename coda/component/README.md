@@ -107,7 +107,7 @@ that. The parts that stay do so as a whole: one load keeps all start data.
 
 The verifier checks every function, even one that nobody calls. Only functions
 that stay need compiler support. For example, a discarded function can use
-`send`, a Linux import or [threads](../graph/threads.md). A `spawn` or `join`
+`send`, a Linux import or [threads](../graph/threads.md). A `spawn`, `join`, `wait` or `wake`
 in any block of a retained function gives `unsupported instruction`.
 
 These are the bytes of whole programs, on 2026-12-27 with wasm-tools 1.264.0 and the

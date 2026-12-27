@@ -5,7 +5,8 @@
 `spawn` starts a thread that runs a function of the module, and `join` waits for its end.
 All threads of a run share the memory. Together with the [atomic forms](atomics.md) this is
 the profile [Flat F3](../.x/spec/extensions.md#flat-f3) without volatile access. The verifier,
-the interpreter and the passes know both forms. No compiler and no lowerer does yet.
+the interpreter and the passes know both forms, and [`wait` and `wake`](#sleep) of Wire v2.
+No compiler and no lowerer does yet.
 
 ```json
 {"version":1,"memory":1,"exports":["main"],"functions":[
@@ -37,6 +38,37 @@ With the input 7 it returns 7.
   for 0 and for a handle that another `join` has taken, also if that one still waits.
 - Neither form needs `memory`.
 - An older tool refuses both with P8.
+
+## Sleep
+
+Wire v2 has two more forms. A thread sleeps until another one says that a word has changed,
+so it need not turn in a loop:
+
+```text
+%2 := wait [64:i32], 0:i32, -1:i64
+%3 := wake [64:i32], 1:i32
+```
+
+| Form | Inputs | Result |
+| --- | --- | --- |
+| `wait [%a], %b, %t` | An address, an `i32` and an `i64` | 1 at once if the `i32` at a is not b. Else 2 at once if t is 0. Else the thread sleeps, and gets 0 after a `wake` and 2 after t nanoseconds. A negative t has no end |
+| `wake [%a], %n` | An address and an `i32` without a sign | How many threads it has woken: those that sleep at a, but no more than n |
+
+- Both trap if a is no multiple of 4 or if the word leaves the memory. Without `memory` they
+  are G7, and an input of another type is G2.
+- `wait` reads the word as a [relaxed](atomics.md#orders) atomic load does. A `wake` touches no byte.
+- To wake a thread orders nothing. The woken one has to learn from the memory what the other
+  thread did, as with an `atomic_load` that acquires. A 0 does not say that the word is
+  another one now, so the program looks again.
+- Neither one starts a thread, so a module with them can have `spend`.
+- Wire v1 has no words for them, so they are P8 there. `convert` answers
+  `unsupported instruction` for a module with one, and so do the
+  [other tools](#the-other-tools) that have no threads.
+
+The function `worker` in
+[waits.coda](../../tests/compiler/coda/wire/text/waits.coda) takes a lock with
+`atomic_cas`, sleeps while another thread has it, and gives it back with a store that
+releases and a `wake`.
 
 ## The end of a run
 
@@ -86,6 +118,12 @@ The threads take turns by their numbers, and a turn is one transition. The expor
 lowest number, and a new thread gets the lowest that is free. Threads that wait or have ended
 have no turn. So a request has one answer, which is the same on every machine, also if it is a race.
 
+A `wake` takes the sleeping threads with the lowest numbers. No time passes while a thread can
+go on. If none can, as much passes as the shortest sleep still takes, and the thread with it
+goes on. Of two with the same time that is the one with the lower number. If nobody sleeps
+for a time either, nothing can happen any more, and the answer is `inconclusive fuel`, as for a
+loop without end.
+
 | Answer | Exit | Meaning |
 | --- | --- | --- |
 | `race N` | 0 | The next access would race with one before it. N is the address of the first byte that both touch. This is neither a `trap` of the module nor a [refusal](#refusals) |
@@ -106,6 +144,8 @@ early. It does not say that the module has none.
 - Every load gives the last word that was written, as if all were `seq_cst`. Two threads
   that each store and then load the other's word never both find the old one here, although
   relaxed orders permit that.
+- A `wait` never gives 0 without a `wake` here, although it may. A time never runs out while
+  another thread turns in a loop.
 - An atomic load of a word without anything to wait for has the one result that this order
   gives. Others can be right as well.
 
@@ -125,6 +165,7 @@ and not of the format:
 | Pass | With threads |
 | --- | --- |
 | `loads`, `given` | Forget the memory at both forms, as at an [atomic form](atomics.md#in-the-passes) |
+| All | Treat `wait` and `wake` as such a form, which stays where it is |
 | `dead`, `pure`, `share`, `hoist` | Leave each `spawn` and `join` where it is, also if nobody reads the handle. A function with one acts |
 | `charges` | Joins no `enter` over one. A `leave` may move, since no other thread sees the room |
 | `thread` | Lets no edge go through a block with one, so none is copied |
@@ -139,7 +180,7 @@ the order of its threads can give another one behind the passes, and both are ri
 ## The other tools
 
 `compile`, `compile_wasi`, `narrow` and all lowerers print `unsupported instruction`
-for a module with one of the forms, also in a block that no path reaches.
+for a module with one of the four forms, also in a block that no path reaches.
 [kinds.lyr](kinds.lyr) looks for them. The [component compiler](../component/README.md#what-stays)
 checks every function but refuses these forms only in functions the world keeps.
 
@@ -153,13 +194,13 @@ A lowering needs these parts:
   join for the return of the export.
 - One lock around the waiting output and input, and an end of the process that writes the
   output once.
+- The [system calls](../.x/spec/machine.md) for `wait` and `wake`, whose time and count they have
+  to convert.
 - For WebAssembly a `shared` memory, a global of its own for the room of each instance, and a
   host that starts threads.
 
 ## Not yet
 
-- **Waiting for a word.** `wait` and `wake` are [approved](../.x/spec/host.md#4-threads).
-  They are P8. A thread can turn in a loop with an atomic load.
 - **A start through a reference.** `spawn` takes a name.
 - **Volatile access and the four forms of a minimum and a maximum.** They stay
   [open](atomics.md#not-yet).
@@ -170,5 +211,5 @@ A lowering needs these parts:
 
 A `spawn` has the cells of a call, and a `join` its one operand behind the operation. The forms are
 `words.spawning` and `words.joining`. The reader notes whether a module has one of them, and
-whether it has a `spend`. [threads.lyr](threads.lyr) has the turns and the handles,
+whether it has a `spend`. [threads.lyr](threads.lyr) has the turns, the handles and who sleeps,
 [clocks.lyr](clocks.lyr) what each thread knows, and [races.lyr](races.lyr) the accesses.

@@ -97,7 +97,7 @@ These are no verdicts about a text:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | Owned memory, trees, `wait` or `wake` |
+| `unsupported profile` | Owned memory or trees |
 | `unsupported feature` | A feature in `cpu` or `!need` that the graph does not have |
 | `unsupported import`, `unsupported export` | A form that Wire v1 does not have either |
 | `unsupported names` | See above |

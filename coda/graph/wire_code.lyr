@@ -36,7 +36,8 @@ let {pub} instruction : bytes -> u32 :=
       | _ when op - 128 < 5 -> atomic b (op - 63)
       | 133                 -> wire_calls.spawn b
       | 134                 -> wire_calls.join  b
-      | _ when op - 144 < 12 -> wire_objects.instruction b op
+      | _ when words.is_parking op -> parking b op
+      | _ when op - 144 < 12       -> wire_objects.instruction b op
       | 240 -> wire_lanes.instruction b
       | _   -> match action_of op with
         | 0 -> foreign op at
@@ -154,6 +155,20 @@ let atomic : bytes -> u32 -> u32 :=
       )
   )
 
+// `wait` and `wake`, whose numbers in the graph are these. The terms are always the same.
+let parking : bytes -> u32 -> u32 :=
+  | b op -> (
+    let _ := wire_calls.needs_threads b;
+    let _ := put (b, places.has_waits, 1);
+    let _ := wire_flags.note b wire_flags.atomics;
+    let _ := wire_flags.note b wire_flags.memory;
+    let _ := wire_cells.put_cell b op;
+    let _ := wire_cells.put_cell b orders.parking;
+    let _ := words.atomic_taken op |> wire_cells.operands b;
+    let _ := wire_cells.finish_instruction b;
+    wire_cells.define b 0
+  )
+
 // The last four operations need owned memory, and so do not stand here.
 let computed : bytes -> u32 :=
   | b -> match below b 6 with
@@ -176,7 +191,6 @@ let below : bytes -> u32 -> u32 :=
 // An instruction that the format has and the graph does not, or none at all.
 let foreign : u32 -> u32 -> u32 :=
   | op at -> match op with
-    | _ when op - 135 < 2 -> wire.unsupported 0
     | _ when op - 160 < 8 -> wire.unsupported 0
     | _ when op - 176 < 5 -> match op with
       | 178 -> wire.refuse 6 at

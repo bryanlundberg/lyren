@@ -395,21 +395,40 @@ let {pub} given_type : u32 -> u32 :=
     | 98 -> 4
     | _  -> 0
 
+// The operations that let a thread sleep at a word and wake those that do. They are atomic
+// forms with the numbers of Wire v2, since Wire v1 has no words for them.
+let {pub} wait := 135
+
+let {pub} wake := 136
+
+let {pub} is_parking : u32 -> bool :=
+  | op -> op - wait < 2
+
 // How many values an atomic form takes, and how many it defines. A compare-and-swap gives
 // the old word and whether it has written.
 let {pub} atomic_taken : u32 -> u32 :=
   | op -> match op with
-    | 65 -> 1
-    | 68 -> 3
-    | 69 -> 0
-    | _  -> 2
+    | 65  -> 1
+    | 68  -> 3
+    | 69  -> 0
+    | 135 -> 3
+    | _   -> 2
 
 let {pub} atomic_given : u32 -> u32 :=
   | op -> match op with
-    | 65 -> 1
-    | 67 -> 1
-    | 68 -> 2
-    | _  -> 0
+    | 65  -> 1
+    | 67  -> 1
+    | 68  -> 2
+    | 135 -> 1
+    | 136 -> 1
+    | _   -> 0
+
+// The type of input k behind the address, for words of a type. The limit of a `wait` is an
+// i64.
+let {pub} atomic_type : u32 -> u32 -> u32 -> u32 :=
+  | op type k -> match op with
+    | 135 when k = 2 -> 1
+    | _              -> type
 
 // Whether an operation can change bytes of the memory. No word passes an atomic form or a
 // fence either, since another thread can write in between, and none passes a spawn or a join.
@@ -422,7 +441,8 @@ let {pub} writes_memory : u32 -> bool :=
     | 44 -> true
     | 45 -> true
     | 99 -> true
-    | _  -> op - 65 < 7
+    | _ when is_parking op -> true
+    | _                    -> op - 65 < 7
 
 // What becomes of the number that a charge names: it is paid in units, or it
 // takes bytes of the room for frames or gives them back.
@@ -460,6 +480,8 @@ let {pub} statement_of : u32 -> statement :=
     | 71             -> nothing
     | 98             -> its_memory
     | 99             -> its_memory
+    | 135            -> its_memory
+    | 136            -> its_memory
     | _ when 71 < op -> nothing
     | _ when 39 < op -> its_memory
     | _              -> nothing
@@ -528,9 +550,10 @@ let {pub} form_of : u32 -> form :=
     | 70                 -> spawning
     | 71                 -> joining
     | 100                -> testing
-    | _ when op - 72 < 26 -> on_vectors
-    | _ when op - 98 < 2  -> acting
-    | _                   -> formless
+    | _ when op - 72 < 26  -> on_vectors
+    | _ when op - 98 < 2   -> acting
+    | _ when is_parking op -> atomic
+    | _                    -> formless
 
 // Most walks over code look for one form or two, and form_of takes several steps that a
 // processor cannot guess. Each of these questions is one step.

@@ -12,6 +12,7 @@
 // `NAME | MODULE | EDITS | REQUEST | ANSWER` for the interpreter. Those of text.txt are
 // `NAME | MODULE | EDITS | BYTES | REQUEST | ANSWER` for coda_dis, where MODULE can also be
 // a file of Wire v1 in text/ and the answer `text` stands for the file NAME.coda there.
+// Those of waits_runs.txt are `NAME | REQUEST | ANSWER` for the module waits.txt.
 // Two modules of limits.lyr hold coda_dis to its limit. `r39` has a text of 4.7 MB and
 // `r40` one of 4.9 MB. An example stands behind 16 MiB of spaces.
 let env.core.bool.(false, true)
@@ -49,9 +50,13 @@ let with_tools : bytes -> u32 :=
     let prints := every_line dir (own_file "prints.txt") printed;
     let _      := report prints " modules are the right ones of Wire v1\n";
     let _      := show "the other tools make the same from both\n";
-    let texts  := every_line dir (own_file "text.txt") disassembled;
-    let _      := report texts " modules have the right text of Wire v2\n";
-    let _      := in_child dir "texts at the limit" longest;
+    let _      := in_child dir "waits" left_out;
+    let _      := show "no tool that cannot let a thread sleep takes one that does\n";
+    let waits  := every_line dir (own_file "waits_runs.txt") waited;
+    let _ := report waits " runs with sleeping threads are the same after the passes\n";
+    let texts := every_line dir (own_file "text.txt") disassembled;
+    let _     := report texts " modules have the right text of Wire v2\n";
+    let _     := in_child dir "texts at the limit" longest;
     show "coda_dis prints a long text whole or not at all\n"
   )
 
@@ -67,6 +72,8 @@ let task := (
   | verified
   | evaluated
   | printed
+  | left_out
+  | waited
   | disassembled
   | longest
 )
@@ -84,6 +91,8 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | verified     -> graph_line dir line
     | evaluated    -> run_line dir line
     | printed      -> print_line dir line
+    | left_out     -> refuses_waits dir
+    | waited       -> wait_line dir line
     | disassembled -> text_line dir line
     | longest      -> long_texts dir
 
@@ -282,6 +291,46 @@ let text_before : bytes -> bytes :=
     | _ when same name "optimize"  -> "all\n"
     | _ when same name "component" -> world
     | _                            -> alloc 0
+
+// The compilers and lowerers refuse `wait` and `wake`, also in a function that nothing
+// calls. The world of the component keeps the function here, which needs a single result.
+let refuses_waits : bytes -> u32 :=
+  | dir -> (
+    let _ := refuses dir "compile";
+    let _ := refuses dir "wasi";
+    let _ := refuses dir "halves";
+    let _ := refuses dir "program";
+    refuses dir "component"
+  )
+
+let refuses : bytes -> bytes -> u32 :=
+  | dir name -> (
+    let edits   := "n3 n0 n0 n0 => n1 n0; 01 n3 n4 n2 n0 => 01 n1 n4";
+    let module  := bare_module dir "parked" edits "-" |> load;
+    let request := append_bytes dir "request";
+    let _       := append_bytes (text_before name) module |> save request;
+    observe_file dir (append_bytes dir name) request 1 "unsupported instruction\n"
+  )
+
+// A run of waits.txt gets its answer from the module as it is and from what all passes make
+// of it.
+let wait_line : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let plain := bare_module dir "waits" "-" "-";
+    let _     := wait_run dir line plain;
+    let made  := append_bytes dir "less";
+    let _     := made_from dir "optimize" plain "less";
+    wait_run dir line made
+  )
+
+let wait_run : bytes -> bytes -> bytes -> u32 :=
+  | dir line module -> (
+    let request := part line 1;
+    let input   := with_request dir request module;
+    part line 2
+      |> output_of request
+      |> observe_file dir (append_bytes dir "run") input 0
+  )
 
 // Print the module as the text of Wire v2.
 let text_line : bytes -> bytes -> u32 :=

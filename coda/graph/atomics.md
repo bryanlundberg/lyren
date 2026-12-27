@@ -162,6 +162,8 @@ An atomic form has a cell for its terms behind the operation, and then its value
 [orders.lyr](orders.lyr) packs the width, the orders and the operation into it and says which
 orders a form permits. `code.terms` has the cell. The upper byte of the operation has the type
 of the words. The form is `words.atomic`, and a compare-and-swap defines two values.
+[`wait` and `wake`](threads.md#sleep) have this form too, always with the terms of a relaxed
+`i32`. So whatever holds for an atomic form in a pass holds for them.
 
 ## Not yet
 

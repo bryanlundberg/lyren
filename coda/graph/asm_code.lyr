@@ -411,7 +411,9 @@ let named : bytes -> u32 -> u32 -> u32 :=
         words.given op
       )
       | words.charging  -> charge b op
-      | words.atomic    -> atomic b k op
+      | words.atomic    -> match words.is_parking op with
+        | true  -> parking b k op
+        | false -> atomic b k op
       | words.spawning  -> (
         let _ := put (b, places.threads, 1);
         let _ := wire_cells.put_cell b op;
@@ -446,11 +448,19 @@ let operation : bytes -> u32 -> u32 :=
       | true  -> n % notation.ascii_words
       | false -> (
         let k := asm_words.find b notation.first_lanes notation.lane_words;
-        let _ := match k < asm_words.none with
-          | true  -> 0
-          | false -> foreign b at;
-        notation.ascii_words + k
+        match k < asm_words.none with
+          | true  -> notation.ascii_words + k
+          | false -> parking_word b at
       )
+  )
+
+let parking_word : bytes -> u32 -> u32 :=
+  | b at -> (
+    let k := asm_words.find b notation.wait_word 2;
+    let _ := match k < asm_words.none with
+      | true  -> 0
+      | false -> foreign b at;
+    words.wait + k
   )
 
 // The number of a lane stands behind the vector that has it, and belongs to the cell of
@@ -486,7 +496,7 @@ let on_vectors : bytes -> u32 -> u32 -> u32 :=
   )
 
 // Instructions that the format has and the graph does not.
-let of_memory := "wait wake slot free off addr ld st cpy_at fill_at cpy_in cpy_out "
+let of_memory := "slot free off addr ld st cpy_at fill_at cpy_in cpy_out "
 
 let of_owners := "split merge ald_at ast_at armw_at acas_at share unshare invoke "
 
@@ -558,6 +568,17 @@ let atomic : bytes -> u32 -> u32 -> u32 :=
     let _     := wire_cells.put_cell b terms;
     let _     := asm_text.spaces b;
     let _     := listed b k (words.atomic_taken op) 1;
+    words.atomic_given op
+  )
+
+let parking : bytes -> u32 -> u32 -> u32 :=
+  | b k op -> (
+    let _ := put (b, places.threads,   1);
+    let _ := put (b, places.has_waits, 1);
+    let _ := wire_cells.put_cell b op;
+    let _ := wire_cells.put_cell b orders.parking;
+    let _ := asm_text.spaces b;
+    let _ := listed b k (words.atomic_taken op) 1;
     words.atomic_given op
   )
 

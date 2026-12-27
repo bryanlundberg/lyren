@@ -15,6 +15,7 @@ let standing := (
   | absent
   | ready
   | waiting
+  | asleep
   | ended
 )
 
@@ -24,10 +25,11 @@ let standing := (
 //   4  the frame, the next instruction and the value that this one defines
 //   16 the bytes of room that the frames have taken
 //   20 the handle, or 0 once a join has taken it
-//   24 the thread that a waiting one waits for
+//   24 the thread that a waiting one waits for, or the address where one sleeps
+//   28 the nanoseconds that it still sleeps in two halves, or a negative number for no end
 let rows       := clocks.stop
 
-let row_extent := 28
+let row_extent := 36
 
 // The thread whose turn it is, and how many threads were started.
 let turn       := rows + row_extent * clocks.most
@@ -44,6 +46,7 @@ let standing_of : bytes -> u32 -> standing :=
     | 0 -> absent
     | 1 -> ready
     | 2 -> waiting
+    | 3 -> asleep
     | _ -> ended
 
 let set_standing : bytes -> u32 -> standing -> u32 :=
@@ -52,7 +55,8 @@ let set_standing : bytes -> u32 -> standing -> u32 :=
       | absent  -> 0
       | ready   -> 1
       | waiting -> 2
-      | ended   -> 3;
+      | asleep  -> 3
+      | ended   -> 4;
     cells.store4 b (row t) n
   )
 
@@ -88,24 +92,103 @@ let {pub} resume : bytes -> (u32, u32, u32) :=
     (frame, cells.load4 b (place + 8), cells.load4 b (place + 12))
   )
 
-// Give the turn to the next thread that can go on. There always is one. A handle is taken
-// once and thread 0 has none, so no two threads wait for the same one and nobody waits for
-// thread 0. Whoever thread 0 waits for, directly or through others, is no part of a circle.
-let {pub} pass_turn : bytes -> u32 :=
-  | b -> pass_from b (current b)
+// Give the turn to the next thread that can go on, and return false if none ever can. A
+// handle is taken once and thread 0 has none, so no two threads wait for the same one and
+// nobody waits for thread 0. Whoever thread 0 waits for, directly or through others, is no
+// part of a circle. So one can go on unless somebody sleeps. No time passes while a thread
+// can go on, and else as much as the shortest sleep still takes.
+let {pub} pass_turn : bytes -> bool :=
+  | b -> pass_from b (current b) clocks.most
 
-let pass_from : bytes -> u32 -> u32 :=
-  | b last -> (
-    let t := (last + 1) % clocks.most;
-    match can_go_on b t with
-      | false -> pass_from b t
-      | true  -> cells.store4 b turn t
+let pass_from : bytes -> u32 -> u32 -> bool :=
+  | b last left -> match left with
+    | 0 -> first_to_end b 0 clocks.most |> end_sleep b
+    | _ -> (
+      let t := (last + 1) % clocks.most;
+      match can_go_on b t with
+        | false -> pass_from b t (left - 1)
+        | true  -> (
+          let _ := cells.store4 b turn t;
+          true
+        )
+    )
+
+// Let the time of a sleeping thread run out and give it the turn, if there is one.
+let end_sleep : bytes -> u32 -> bool :=
+  | b t -> match t with
+    | _ when t = clocks.most -> false
+    | _ -> (
+      let place := row t;
+      let high  := cells.load4 b (place + 32);
+      let _     := let_pass b 0 (cells.load4 b (place + 28)) high;
+      let _     := set_standing b t ready;
+      let _     := cells.store4 b (result_of b t) 2;
+      let _     := cells.store4 b turn t;
+      true
+    )
+
+// The sleeping thread whose time ends first, and the lowest one of several. `found` is the
+// best one in front of t, or clocks.most.
+let first_to_end : bytes -> u32 -> u32 -> u32 :=
+  | b t found -> match t with
+    | _ when t = clocks.most -> found
+    | _ -> match is_sooner b t found with
+      | true  -> first_to_end b (t + 1) t
+      | false -> first_to_end b (t + 1) found
+
+let is_sooner : bytes -> u32 -> u32 -> bool :=
+  | b t found -> match has_end b t with
+    | false -> false
+    | true  -> match found with
+      | _ when found = clocks.most -> true
+      | _                          -> ends_before b t found
+
+let has_end : bytes -> u32 -> bool :=
+  | b t -> match standing_of b t with
+    | asleep  -> cells.load4 b (row t + 32) < 2147483648
+    | absent  -> false
+    | ready   -> false
+    | waiting -> false
+    | ended   -> false
+
+let ends_before : bytes -> u32 -> u32 -> bool :=
+  | b t other -> (
+    let high       := cells.load4 b (row t     + 32);
+    let other_high := cells.load4 b (row other + 32);
+    match high with
+      | _ when high = other_high ->
+        cells.load4 b (row t + 28) < cells.load4 b (row other + 28)
+      | _                        -> high < other_high
   )
+
+// Take so much from the time of each thread from t on whose sleep has an end.
+let let_pass : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b t low high -> match t with
+    | _ when t = clocks.most -> 0
+    | _ -> (
+      let place := row t;
+      let left  := cells.load4 b (place + 28);
+      let _     := match has_end b t with
+        | false -> 0
+        | true  -> (
+          let borrow := match left < low with
+            | true  -> 1
+            | false -> 0;
+          let _ := cells.store4 b (place + 28) (left - low);
+          cells.store4 b (place + 32) (cells.load4 b (place + 32) - high - borrow)
+        );
+      let_pass b (t + 1) low high
+    )
+
+// A thread sleeps behind its `wait`, so the last value that it has defined is the result.
+let result_of : bytes -> u32 -> u32 :=
+  | b t -> cells.load4 b (row t + 4) + 8 + 8 * cells.load4 b (row t + 12)
 
 let can_go_on : bytes -> u32 -> bool :=
   | b t -> match standing_of b t with
     | absent  -> false
     | ended   -> false
+    | asleep  -> false
     | ready   -> true
     | waiting -> (
       let other := cells.load4 b (row t + 24);
@@ -113,6 +196,7 @@ let can_go_on : bytes -> u32 -> bool :=
         | absent  -> false
         | ready   -> false
         | waiting -> false
+        | asleep  -> false
         | ended   -> (
           let _ := meet b t other;
           let _ := set_standing b t ready;
@@ -135,6 +219,7 @@ let free_from : bytes -> u32 -> u32 :=
         | false -> free_from b (t + 1)
       | ready   -> free_from b (t + 1)
       | waiting -> free_from b (t + 1)
+      | asleep  -> free_from b (t + 1)
       | ended   -> free_from b (t + 1)
 
 // Where the frames of a thread start.
@@ -175,6 +260,42 @@ let {pub} join : bytes -> u32 -> bool :=
       | _                                              -> false
   )
 
+// Let the current thread sleep at an address for some time. The 0 is what it gets if a
+// `wake` ends that.
+let {pub} sleep : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x low high -> (
+    let t     := current b;
+    let place := row t;
+    let _     := cells.store4 b (place + 24) x;
+    let _     := cells.store4 b (place + 28) low;
+    let _     := cells.store4 b (place + 32) high;
+    let _     := set_standing b t asleep;
+    0
+  )
+
+// Wake up to n threads that sleep at an address, the lowest first, and return how many.
+let {pub} wake : bytes -> u32 -> u32 -> u32 :=
+  | b x n -> wake_from b x n 0
+
+let wake_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x n t -> match t with
+    | _ when t = clocks.most -> 0
+    | _ when n = 0           -> 0
+    | _ -> match sleeps_at b x t with
+      | false -> wake_from b x n (t + 1)
+      | true  -> (
+        let _ := set_standing b t ready;
+        wake_from b x (n - 1) (t + 1) + 1
+      )
+
+let sleeps_at : bytes -> u32 -> u32 -> bool :=
+  | b x t -> match standing_of b t with
+    | asleep  -> cells.load4 b (row t + 24) = x
+    | absent  -> false
+    | ready   -> false
+    | waiting -> false
+    | ended   -> false
+
 let meet : bytes -> u32 -> u32 -> u32 :=
   | b t other -> (
     let _ := clocks.meet b t other;
@@ -195,4 +316,5 @@ let is_alone_from : bytes -> u32 -> bool :=
       | absent  -> is_alone_from b (t + 1)
       | ready   -> false
       | waiting -> false
+      | asleep  -> false
       | ended   -> false

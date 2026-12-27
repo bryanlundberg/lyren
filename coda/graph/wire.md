@@ -11,7 +11,8 @@ their input, and `convert` [translates](#the-way-back) from one to the other.
 [`coda_dis`](dis.md) prints a module of either format as the text of Wire v2, and
 [`coda_asm`](asm.md) makes a `.cw` module of that.
 
-Reader and writer take F0, F1, P2, M2, the flat atomic forms, `spawn` with `join`, and F5.
+Reader and writer take F0, F1, P2, M2, the flat atomic forms, `spawn` with
+`join`, [`wait` and `wake`](threads.md#sleep), and F5.
 The reader also takes [F2](#owned-memory), but only `verify` goes on with it.
 
 | File | Contents |
@@ -99,6 +100,9 @@ as in `n * 16 + places.blocks`. C0 copies that one, too.
   for it before it counts its work, and then says `unsupported size`.
 - Wire v2 calls a feature by the name of the processor in Lyren, `x64.avx2`. In the graph and
   in Wire v1 the same one is `x86_64.avx2`.
+- `wait` and `wake` have no words in Wire v1. In the graph they are operations 135 and 136,
+  their numbers in Wire v2, and have the cells of an [atomic form](atomics.md#in-the-cells).
+  `convert` answers `unsupported instruction` for a module with one of them.
 - The names of values and blocks have no place in the graph. The reader checks them and
   leaves them out, so [a printer](dis.md) has to keep them itself.
 - A block has to stand behind those that dominate it. The first check of a function refuses
@@ -189,7 +193,7 @@ These lines are no verdict about a module:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The header claims F3 with owned memory or F4, or the module has a part of these, or `wait` or `wake`. Also a module with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md) |
+| `unsupported profile` | The header claims F3 with owned memory or F4, or the module has a part of these. Also a module with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md) |
 | `unsupported feature` | A feature with a right name that the graph does not have |
 | `unsupported export` | An export for C. The graph has no such form |
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than those of Wire v1 |
