@@ -1,17 +1,18 @@
-// env.std.encoding.json.names: whether a name stands twice in an object of JSON.
+// env.std.encoding.json.names: whether a name stands twice in an object of JSON, and
+// where in its text a member starts.
 //
 // The names of a large object go into a set of hashes, which forgets nothing and may
 // take a new one for an old one. It is a vector of 2^n words, at most half of which are
 // taken. A hash stands at the word that its upper bits choose or at the next free one.
 // 0 is free.
-let env.core.array.(vector)
+let env.core.array.(slice, vector)
 let env.core.bool.(bool, decide_bool, false, true)
 let env.core.effect.(fail, state)
 let env.core.failure.(oom)
 let env.core.mem.(alloc, mut, ref)
-let env.core.num.(u32, u64)
+let env.core.num.(u8, u32, u64)
 let env.core.result.(err, ok)
-let env.core.text.(str, string)
+let env.core.text.(bytes, str, string)
 let env.std.cmp
 let env.std.cmp.(ordering)
 let env.std.hash
@@ -104,5 +105,42 @@ let put_from : u32 -> u32 -> u64 -> mut {r} (vector u64) -> bool / state r :=
       | _ -> put_from (rest - 1) (at + 1 & (vector.len known - 1)) mark known
   )
   | _ _ _ _ -> true
+
+// Where a byte stands: outside of the strings, in one or behind a backslash in one.
+let part := (
+  | outside
+  | inside
+  | escaped
+)
+
+// The byte behind the next n commas, so many levels up, of a text that is JSON.
+let {pub} behind_commas : u32 -> bytes -> u32 -> u32 :=
+  | at data n -> commas_from at data n 0 outside
+
+let commas_from : u32 -> bytes -> u32 -> u32 -> part -> u32 :=
+  | at _ 0 _ _ -> at
+  | at data n deep here when at < slice.len data -> (
+    let c := data[at];
+    match here with
+      | outside when (c = 44) ∧ (deep = 0) ->
+        commas_from (at + 1) data (n - 1) deep here
+      | outside -> commas_from (at + 1) data n (level c deep) (next_part here c)
+      | _       -> commas_from (at + 1) data n deep (next_part here c)
+  )
+  | at _ _ _ _ -> at
+
+let level : u8 -> u32 -> u32 :=
+  | 91 deep  -> deep + 1
+  | 123 deep -> deep + 1
+  | 93 deep  -> deep - 1
+  | 125 deep -> deep - 1
+  | _ deep   -> deep
+
+let next_part : part -> u8 -> part :=
+  | outside 34 -> inside
+  | inside 34  -> outside
+  | inside 92  -> escaped
+  | escaped _  -> inside
+  | here _     -> here
 
 let env.module := env.std.encoding.json.names
