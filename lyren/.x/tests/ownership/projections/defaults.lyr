@@ -31,7 +31,8 @@ let owned_direct := (
       | (p : person) -> p.name
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     context := "",
     verdict := accept,
     inferred := "person -> box u8",
@@ -69,7 +70,8 @@ let shared_direct := (
       | (p : ref person) -> p.name
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     context := "",
     verdict := accept,
     inferred := "ref person -> ref (box u8)",
@@ -107,7 +109,8 @@ let unique_direct := (
       | (p : mut person) -> p.name
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     context := "",
     verdict := accept,
     inferred := "mut person -> ref (box u8)",
@@ -150,5 +153,269 @@ let flag_direct := (
     context := "",
     verdict := accept,
     inferred := "ref person -> bool",
+  ),
+)
+
+// The path has one loan, that of its last field.
+let nested_direct := (
+  id := "MEM.PROJ.742",
+  source := raw """
+    let person := (
+      name   : box u8,
+      active : bool
+    )
+
+    let account := (user : person, id : u8)
+
+    let target :=
+      | (a : ref account) -> a.user.name
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := accept,
+    inferred := "ref account -> ref (box u8)",
+  ),
+)
+
+// The end of a sequence is the result of the clause.
+let last_value := (
+  id := "MEM.PROJ.743",
+  source := raw """
+    let person := (
+      name   : box u8,
+      active : bool
+    )
+
+    let target :=
+      | (p : ref person) -> (
+        let on := p.active;
+        p.name
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := accept,
+    inferred := "ref person -> ref (box u8)",
+  ),
+)
+
+// A written result is a demand, and no loan gives the owner.
+let written_owner := (
+  id := "MEM.PROJ.744",
+  source := raw """
+    let person := (
+      name   : box u8,
+      active : bool
+    )
+
+    let target :=
+      | (p : ref person) : box u8 -> p.name
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := move_from_borrow,
+    at := (line := 7, text := ".name"),
+    message := "Cannot move name through shared access.",
+  ),
+)
+
+// The loan ends with the last use of the result, so the record may move then.
+let ended_result := (
+  id := "MEM.PROJ.745",
+  source := raw """
+    let handle := new u32
+
+    let job := (file : handle, size : u32)
+
+    let size : ref handle -> u32 :=
+      | _ -> 3
+
+    let close : job -> u32 :=
+      | _ -> 1
+
+    let file_of :=
+      | (j : ref job) -> j.file
+
+    let main :=
+      | () -> (
+        let j := job (file := handle 1, size := 4);
+        let n := size (file_of j);
+        n + close j
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "4",
+    native := pass,
+  ),
+)
+
+// The inferred result keeps the record lent.
+let held_result := (
+  id := "MEM.PROJ.746",
+  source := raw """
+    let handle := new u32
+
+    let job := (file : handle, size : u32)
+
+    let size : ref handle -> u32 :=
+      | _ -> 3
+
+    let close : job -> u32 :=
+      | _ -> 1
+
+    let file_of :=
+      | (j : ref job) -> j.file
+
+    let main :=
+      | () -> (
+        let j := job (file := handle 1, size := 4);
+        let f := file_of j;
+        let n := close j;
+        size f + n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 18, text := "j;"),
+    message := "f still borrows j.",
+  ),
+)
+
+// A caller gets a loan and no owner.
+let no_owner := (
+  id := "MEM.PROJ.747",
+  source := raw """
+    let handle := new u32
+
+    let job := (file : handle, size : u32)
+
+    let shut : handle -> u32 :=
+      | _ -> 3
+
+    let file_of :=
+      | (j : ref job) -> j.file
+
+    let main :=
+      | () -> (
+        let j := job (file := handle 1, size := 4);
+        shut (file_of j)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := input_mismatch,
+    at := (line := 14, text := "(file_of j)"),
+    message := "The result of file_of is a ref handle.",
+  ),
+)
+
+// A write may follow the last use of the shared reborrow.
+let ended_reborrow := (
+  id := "MEM.PROJ.748",
+  source := raw """
+    let handle := new u32
+
+    let job := (file : handle, size : u32)
+
+    let size : ref handle -> u32 :=
+      | _ -> 3
+
+    let file_of :=
+      | (j : mut job) -> j.file
+
+    let main :=
+      | () -> (
+        let j := mut (job (file := handle 1, size := 4));
+        let n := size (file_of j);
+        j.size := 9;
+        n + j.size
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "12",
+    native := pass,
+  ),
+)
+
+// A shared result of a mut input holds what went in.
+let held_reborrow := (
+  id := "MEM.PROJ.749",
+  source := raw """
+    let handle := new u32
+
+    let job := (file : handle, size : u32)
+
+    let size : ref handle -> u32 :=
+      | _ -> 3
+
+    let file_of :=
+      | (j : mut job) -> j.file
+
+    let main :=
+      | () -> (
+        let j := mut (job (file := handle 1, size := 4));
+        let f := file_of j;
+        j.size := 9;
+        size f
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 15, text := "j.size"),
+    message := "f still borrows j.",
+  ),
+)
+
+// Exclusive output needs an exclusive demand where the field is selected.
+let no_exclusive := (
+  id := "MEM.PROJ.750",
+  source := raw """
+    let person := (
+      name   : box u8,
+      active : bool
+    )
+
+    let edit : mut (box u8) -> u32 :=
+      | _ -> 1
+
+    let name_of :=
+      | (p : mut person) -> p.name
+
+    let target : mut person -> u32 :=
+      | p -> edit (name_of p)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := shared_to_exclusive,
+    at := (line := 13, text := "(name_of p)"),
+    message := "name_of gives a shared loan.",
   ),
 )

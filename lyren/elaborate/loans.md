@@ -126,6 +126,22 @@ itself. In `let give := | (y : ref t) -> last y` the result is a loan of the reg
 lends whatever went in. Where no input holds a loan, as in `| () -> pick y`, the type
 stays as it is, since the function value itself retains the loans.
 
+### A field as the result
+
+A top-level function of one clause may leave its result out, as in
+`let name_of := | (p : ref person) -> p.name`. Then no type demands anything of the field,
+and [chapter 26](../.x/spec/26-destruction.md#field-projection-functions) decides by the
+field: one that copies is read, one of an own input moves, and any other behind a `ref` or
+a `mut` is lent for reading. So the result is a `ref (box u8)` here, also for a
+`mut person`, and the caller's `p` stays lent while it is in use. See
+[demands.lyr](demands.lyr) and its
+[cases](../.x/tests/ownership/projections/defaults.lyr).
+
+Such a field is unsupported in an arm of a match, in one of several clauses, in a local
+clause value, in `let n := p.name;` and as an argument for a type letter, since a type for
+it may come later. So is one whose type has a type parameter, one that stores a `mut` and
+the stage of a pipeline, as in `p |> .name`.
+
 ### A callback that names a region
 
 An input such as `g : ref {r} t -> ref {r} t` takes loans of the region `r` alone.

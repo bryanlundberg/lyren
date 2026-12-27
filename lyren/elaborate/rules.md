@@ -518,9 +518,9 @@ have the rules for [guards and patterns](guards.md) and for
   region of a loan without one, one of an element that is not directly in a local array
   or slice, a field of what a stored `mut` lends, a stored text or slice as a `ref`, a
   named region that no loan on the path has and a field of a temporary. With no type
-  needed, as in `| (p : ref person) -> p.name`, a field that does not copy is still
-  unsupported. See [demands.lyr](demands.lyr) and its
-  [cases](../.x/tests/ownership/projections/results.lyr).
+  needed, a function lends the field [for its result](loans.md#a-field-as-the-result),
+  and elsewhere one that does not copy is still unsupported. See
+  [demands.lyr](demands.lyr) and its [cases](../.x/tests/ownership/projections/results.lyr).
 - **Generic default.** `default ()` takes unit and constructs the type
   its context fixes. The target must be a nominal type with a unit
   operation: a unit entry, or for a record the empty input when every
