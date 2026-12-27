@@ -13,15 +13,15 @@ let env.package.compiler.wasm.engine.state.(half_at, word_at, set_half, set_word
 let env.package.compiler.wasm.engine.state.(invalid, stop, stopped, trap, negate)
 
 // return_call, whose callee is no import. Decoding refused those.
-let {super} tail :=
-  | (vm : bytes) (at : u32) : u32 -> (
+let {super} tail : bytes -> u32 -> u32 :=
+  | vm at -> (
     let (callee, _) := leb.immediate vm at 0 1;
     replace vm callee
   )
 
 // return_call_indirect. The table can have an import, which is refused here.
-let {super} tail_indirect :=
-  | (vm : bytes) (at : u32) : u32 -> (
+let {super} tail_indirect : bytes -> u32 -> u32 :=
+  | vm at -> (
     let (expected, _) := leb.immediate vm at 0 1;
     let entry := checked_entry vm expected;
     match entry with
@@ -32,8 +32,8 @@ let {super} tail_indirect :=
 
 // Put the arguments in place of the frame and leave the call record, whose callee is now
 // the new function. Its results have to be those of the function that it replaces.
-let replace :=
-  | (vm : bytes) (callee : u32) : u32 -> (
+let replace : bytes -> u32 -> u32 :=
+  | vm callee -> (
     let type_index := function_word vm callee 0;
     let params     := type_byte vm type_index 0;
     let count      := half_at vm layout.values;
@@ -55,21 +55,20 @@ let replace :=
 
 // A function record is its type index, then the host number of an import
 // or the start and end of a defined body.
-let {super} function_word :=
-  | (vm : bytes) (index field : u32) : u32 ->
+let {super} function_word : bytes -> u32 -> u32 -> u32 :=
+  | vm index field ->
     word_at vm (word_at vm layout.function_base + (index * 12 + field * 4))
 
 // A type record holds the parameter count, the result count, up to 14
 // result types and, from byte 16, up to 16 parameter types. Unused bytes
 // stay zero.
-let {super} type_byte :=
-  | (vm : bytes) (type_index field : u32) : u32 ->
-    get (vm, layout.types_at + type_index * 32 + field)
+let {super} type_byte : bytes -> u32 -> u32 -> u32 :=
+  | vm type_index field -> get (vm, layout.types_at + type_index * 32 + field)
 
 // Whether the records of two types agree in `left` bytes from a field on.
 // The whole type has 32 of them, its results are 15 from field 1 on.
-let same_fields :=
-  | (vm : bytes) (one other field left : u32) : bool -> match left with
+let same_fields : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | vm one other field left -> match left with
     | 0 -> true
     | _ when type_byte vm one field = type_byte vm other field ->
       same_fields vm one other (field + 1) (left - 1)
@@ -77,16 +76,16 @@ let same_fields :=
 
 // The values from `slot` on must have the types that the record of a type
 // lists from a field on.
-let expect_types :=
-  | (vm : bytes) (type_index field slot left : u32) : u32 -> match left with
+let expect_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | vm type_index field slot left -> match left with
     | 0 -> 0
     | _ when get (vm, stack.value_at slot) = type_byte vm type_index field ->
       expect_types vm type_index (field + 1) (slot + 1) (left - 1)
     | _                                                                    -> invalid vm
 
 // Copy values down in their order.
-let move_values :=
-  | (vm : bytes) (from to count : u32) : u32 -> match count with
+let move_values : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | vm from to count -> match count with
     | 0 -> 0
     | _ -> (
       let _ := stack.copy_value vm (stack.value_at from) (stack.value_at to);
@@ -94,8 +93,8 @@ let move_values :=
     )
 
 // The arguments stand at the frame. Return the start of the code.
-let enter_body :=
-  | (vm : bytes) (callee : u32) : u32 -> (
+let enter_body : bytes -> u32 -> u32 :=
+  | vm callee -> (
     let _ := set_word vm layout.body_end (function_word vm callee 2);
     let (groups, after_groups) := leb.immediate vm (function_word vm callee 1) 0 1;
     let code := local_groups vm after_groups groups;
@@ -106,8 +105,8 @@ let enter_body :=
 
 // Push the declared locals as zeros and return the start of the code.
 // Decoding checked the groups and their types.
-let local_groups :=
-  | (vm : bytes) (at groups : u32) : u32 -> match groups with
+let local_groups : bytes -> u32 -> u32 -> u32 :=
+  | vm at groups -> match groups with
     | 0 -> at
     | _ -> (
       let (count, after_count) := leb.immediate vm at 0 1;
@@ -115,8 +114,8 @@ let local_groups :=
       local_groups vm (after_count + 1) (groups - 1)
     )
 
-let zeros :=
-  | (vm : bytes) (tag count : u32) : u32 -> match count with
+let zeros : bytes -> u32 -> u32 -> u32 :=
+  | vm tag count -> match count with
     | 0                 -> 0
     | _ when stopped vm -> 0
     | _ when tag = 127  -> (let _ := stack.push32 vm 0; zeros vm tag (count - 1))
@@ -124,8 +123,8 @@ let zeros :=
 
 // Move the results to the frame base and restore the caller. Returning
 // from the entry stops the engine.
-let {super} return_call :=
-  | (vm : bytes) : u32 -> (
+let {super} return_call : bytes -> u32 :=
+  | vm -> (
     let depth      := half_at vm layout.depth - 1;
     let at         := layout.frames_at + depth * 24;
     let type_index := function_word vm (word_at vm (at + 20)) 0;
@@ -141,8 +140,8 @@ let {super} return_call :=
       | _ -> word_at vm at
   )
 
-let move_results :=
-  | (vm : bytes) (type_index frame : u32) : u32 -> (
+let move_results : bytes -> u32 -> u32 -> u32 :=
+  | vm type_index frame -> (
     let count   := half_at vm layout.values;
     let results := type_byte vm type_index 1;
     match count with
@@ -156,14 +155,14 @@ let move_results :=
   )
 
 // Decoding checked the function and type indices of every call.
-let {super} direct :=
-  | (vm : bytes) (at : u32) : u32 -> (
+let {super} direct : bytes -> u32 -> u32 :=
+  | vm at -> (
     let (callee, next) := leb.immediate vm at 0 1;
     invoke vm callee next
   )
 
-let invoke :=
-  | (vm : bytes) (callee resume : u32) : u32 -> match callee with
+let invoke : bytes -> u32 -> u32 -> u32 :=
+  | vm callee resume -> match callee with
     | _ when callee < word_at vm layout.imports -> (
       let host := function_word vm callee 1;
       match host with
@@ -176,8 +175,8 @@ let invoke :=
     | _                                         -> enter_function vm callee resume
 
 // host.back calls the export `back`, whose type has to be its own, and gives the result.
-let call_back :=
-  | (vm : bytes) (callee resume : u32) : u32 -> match word_at vm layout.back with
+let call_back : bytes -> u32 -> u32 -> u32 :=
+  | vm callee resume -> match word_at vm layout.back with
     | 0 -> invalid vm
     | _ -> (
       let target := word_at vm layout.back - 1;
@@ -197,8 +196,8 @@ let transfer := (
 // 6, 9 and 10 are host.same, host.wide, host.single and host.double, which give back their
 // i32, i64, f32 or f64. Host 8 is proc_exit, which ends the run like a return without
 // results.
-let host_call :=
-  | (vm : bytes) (host : u32) : u32 -> match host with
+let host_call : bytes -> u32 -> u32 :=
+  | vm host -> match host with
     | 1  -> stack.push32 vm (read 0)
     | 2  -> emit_byte vm (stack.pop32 vm)
     | 3  -> wasi_call vm to_memory
@@ -212,21 +211,21 @@ let host_call :=
     | 10 -> give_back vm 124
     | _  -> wasi_call vm from_memory
 
-let give_back :=
-  | (vm : bytes) (tag : u32) : u32 -> (
+let give_back : bytes -> u32 -> u32 :=
+  | vm tag -> (
     let (low, high) := stack.pop vm tag;
     stack.push vm tag low high
   )
 
-let emit_byte :=
-  | (vm : bytes) (value : u32) : u32 -> match get (vm, layout.stop) with
+let emit_byte : bytes -> u32 -> u32 :=
+  | vm value -> match get (vm, layout.stop) with
     | 0 -> write (value % 256)
     | _ -> 0
 
 // fd_read on descriptor 0 and fd_write on descriptor 1. Any other
 // descriptor gives errno 8.
-let wasi_call :=
-  | (vm : bytes) (way : transfer) : u32 -> (
+let wasi_call : bytes -> transfer -> u32 :=
+  | vm way -> (
     let result     := stack.pop32 vm;
     let vectors    := stack.pop32 vm;
     let vector_at  := stack.pop32 vm;
@@ -252,9 +251,8 @@ let charge := (
 // Move each vector in order and return the WASI errno: 0, or 21 for a
 // vector outside the memory. A vector's length counts against the host
 // budget before its bytes move.
-let transfer_vectors :=
-  | (vm : bytes) (way : transfer) (vectors left moved result : u32) : u32 ->
-    match left with
+let transfer_vectors : bytes -> transfer -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | vm way vectors left moved result -> match left with
       | 0 -> report_moved vm result moved
       | _ -> match vector_span vm vectors with
         | outside -> 21
@@ -271,14 +269,14 @@ let transfer_vectors :=
 
 // Store the number of bytes moved and return WASI errno 0, or 21 when
 // the count lies outside the memory.
-let report_moved :=
-  | (vm : bytes) (result moved : u32) : u32 -> match memory.span_at vm result 0 4 with
+let report_moved : bytes -> u32 -> u32 -> u32 :=
+  | vm result moved -> match memory.span_at vm result 0 4 with
     | outside        -> 21
     | inside address -> (let _ := memory.store vm address moved 4; 0)
 
 // The bytes that a vector names. Its record has to lie inside as well.
-let vector_span :=
-  | (vm : bytes) (vector : u32) : span -> match memory.span_at vm vector 0 8 with
+let vector_span : bytes -> u32 -> span :=
+  | vm vector -> match memory.span_at vm vector 0 8 with
     | outside -> outside
     | inside address -> (
       let buffer := memory.load vm address 4;
@@ -286,8 +284,8 @@ let vector_span :=
     )
 
 // Host transfers share one byte budget across the run.
-let host_charge :=
-  | (vm : bytes) (work : u32) : charge -> (
+let host_charge : bytes -> u32 -> charge :=
+  | vm work -> (
     let used := word_at vm layout.host;
     match work with
       | _ when host_budget - used < work -> (
@@ -298,8 +296,8 @@ let host_charge :=
   )
 
 // Move up to a vector's length. A read stops at EOF.
-let transfer_bytes :=
-  | (vm : bytes) (way : transfer) (address left moved : u32) : u32 -> match left with
+let transfer_bytes : bytes -> transfer -> u32 -> u32 -> u32 -> u32 :=
+  | vm way address left moved -> match left with
     | 0 -> moved
     | _ -> match way with
       | to_memory   -> (
@@ -318,8 +316,8 @@ let transfer_bytes :=
 
 // Keep the arguments in place as the first locals, add the declared
 // locals and make the callee's body current.
-let {super} enter_function :=
-  | (vm : bytes) (callee resume : u32) : u32 -> (
+let {super} enter_function : bytes -> u32 -> u32 -> u32 :=
+  | vm callee resume -> (
     let type_index := function_word vm callee 0;
     let params     := type_byte vm type_index 0;
     let count      := half_at vm layout.values;
@@ -339,8 +337,8 @@ let {super} enter_function :=
 
 // A call record is the resume position, the caller's frame, operand base,
 // control base and body end, then the callee.
-let save_caller :=
-  | (vm : bytes) (depth resume callee : u32) : u32 -> (
+let save_caller : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | vm depth resume callee -> (
     let at := layout.frames_at + depth * 24;
     let _  := set_word vm at resume;
     let _  := set_half vm (at + 4)  (half_at vm layout.frame);
@@ -350,8 +348,8 @@ let save_caller :=
     set_word vm (at + 20) callee
   )
 
-let {super} indirect :=
-  | (vm : bytes) (at : u32) : u32 -> (
+let {super} indirect : bytes -> u32 -> u32 :=
+  | vm at -> (
     let (expected, after_type) := leb.immediate vm at 0 1;
     let entry := checked_entry vm expected;
     match entry with
@@ -361,8 +359,8 @@ let {super} indirect :=
 
 // The table entry that the top of the stack names. It is a function index plus one, and
 // zero is a null entry. The callee's type must equal the expected type. A trap gives zero.
-let checked_entry :=
-  | (vm : bytes) (expected : u32) : u32 -> (
+let checked_entry : bytes -> u32 -> u32 :=
+  | vm expected -> (
     let slot  := stack.pop32 vm;
     let entry := match slot with
       | _ when slot < word_at vm layout.table ->

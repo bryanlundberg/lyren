@@ -17,22 +17,21 @@ let env.deps.compiler.backends.native.abi.selection
 
 let env.deps.compiler.backends.wasm.abi.imports
 
-let probe :=
-  | (_ : bytes, _ : bytes) : bytes -> ""
+let probe : (bytes, bytes) -> bytes :=
+  | (_, _) -> ""
 
-let adjacent_rows :=
-  | (_ _ : u32) (extra : bytes) : u32 -> (
+let adjacent_rows : u32 -> u32 -> bytes -> u32 :=
+  | _ _ extra -> (
     let command := after_length extra 0;
     let core    := after_length extra (4 + size command);
     case_rows command core 0
   )
 
-let after_length :=
-  | (extra : bytes) (at : u32) : bytes ->
-    copy_out extra (at + 4) (at + 4 + abi.word extra at)
+let after_length : bytes -> u32 -> bytes :=
+  | extra at -> copy_out extra (at + 4) (at + 4 + abi.word extra at)
 
-let case_rows :=
-  | (command core : bytes) (k : u32) : u32 -> match k with
+let case_rows : bytes -> bytes -> u32 -> u32 :=
+  | command core k -> match k with
     | 32 -> 0
     | _  -> (
       let (label, seen) := adjacent_case command core k;
@@ -70,8 +69,8 @@ let mix := imports.capability (
 
 // The native import, nine grants to the WASI command, four to the core
 // module, then 14 modules with sections of their own and four files.
-let adjacent_case :=
-  | (command core : bytes) (k : u32) : (bytes, bytes) -> match true with
+let adjacent_case : bytes -> bytes -> u32 -> (bytes, bytes) :=
+  | command core k -> match true with
     | _ when k = 0  -> ("a native import, nothing granted", native_words 0)
     | _ when k < 10 -> (
       let (label, granted) := command_case (k - 1);
@@ -95,8 +94,8 @@ let adjacent_case :=
 // it. resolve takes the target and the bindings and has no input for a
 // capability. On Linux x86-64 the runs of add_call link it into a static
 // executable.
-let native_words :=
-  | (_ : u32) : bytes -> (
+let native_words : u32 -> bytes :=
+  | _ -> (
     let word   := calls.scalar (abi.unsigned 32);
     let params := calls.param (word, calls.param (word, calls.no_params));
     let result := calls.returning word;
@@ -108,17 +107,17 @@ let native_words :=
       | selection.unresolved (_, _)      -> "refused"
   )
 
-let resolved_words :=
-  | (count : u32) : bytes -> spaced "resolved, imports" (decimal count)
+let resolved_words : u32 -> bytes :=
+  | count -> spaced "resolved, imports" (decimal count)
 
-let count_bindings :=
-  | (bindings : selection.bindings) (n : u32) : u32 -> match bindings with
+let count_bindings : selection.bindings -> u32 -> u32 :=
+  | bindings n -> match bindings with
     | selection.no_bindings             -> n
     | selection.binding_then (_, later) -> count_bindings later (n + 1)
 
 // What the WASI command may use: k picks which.
-let command_case :=
-  | (k : u32) : (bytes, [imports.capability]) -> match k with
+let command_case : u32 -> (bytes, [imports.capability]) :=
+  | k -> match k with
     | 0 -> ("nothing granted", [])
     | 1 -> ("fd_read granted", [fd_read])
     | 2 -> ("fd_write granted", [fd_write])
@@ -143,8 +142,8 @@ let command_case :=
     )
 
 // A function that returns an errno, as every one of Preview 1 here.
-let with_errno :=
-  | (module name : bytes) (inputs : [imports.lane]) : imports.capability ->
+let with_errno : bytes -> bytes -> [imports.lane] -> imports.capability :=
+  | module name inputs ->
     imports.capability (
       module  := module,
       name    := name,
@@ -152,12 +151,11 @@ let with_errno :=
       outputs := [imports.i32],
     )
 
-let line_of :=
-  | (label : bytes) (granted : [imports.capability]) (binary : bytes) : (bytes, bytes)
-    -> (label, resolution_words (imports.resolve granted binary))
+let line_of : bytes -> [imports.capability] -> bytes -> (bytes, bytes) :=
+  | label granted binary -> (label, resolution_words (imports.resolve granted binary))
 
-let resolution_words :=
-  | (resolution : imports.resolution) : bytes -> match resolution with
+let resolution_words : imports.resolution -> bytes :=
+  | resolution -> match resolution with
     | imports.resolved count -> resolved_words count
     | imports.refused (module, name, fault) -> (
       let import := joined module (joined "." name);
@@ -165,15 +163,15 @@ let resolution_words :=
     )
     | imports.malformed -> "malformed"
 
-let fault_words :=
-  | (fault : imports.fault) : bytes -> match fault with
+let fault_words : imports.fault -> bytes :=
+  | fault -> match fault with
     | imports.not_granted       -> "not granted"
     | imports.another_signature -> "another signature"
     | imports.not_a_function    -> "not a function"
 
 // What the core module may use.
-let core_case :=
-  | (k : u32) : (bytes, [imports.capability]) -> match k with
+let core_case : u32 -> (bytes, [imports.capability]) :=
+  | k -> match k with
     | 0 -> ("nothing granted", [])
     | 1 -> ("env.read and env.write granted", [read_byte, write_byte])
     | 2 -> ("fd_read and fd_write granted", [fd_read, fd_write])
@@ -195,8 +193,8 @@ let core_case :=
 // not the empty type before it. A module name that is one byte longer than
 // the rest of its section would end past the file. A length that is cut after
 // 85 says 5 so far, but no position follows it.
-let section_case :=
-  | (k : u32) : (bytes, bytes) -> match k with
+let section_case : u32 -> (bytes, bytes) :=
+  | k -> match k with
     | 0  -> ("no import section", "")
     | 1  -> ("an import of a memory", "\x02\x0f\x01\x03env\x06memory\x02\x00\x01")
     | 2  -> (
@@ -244,19 +242,19 @@ let section_case :=
        chained [custom, types, import, tags, counts])
     )
 
-let chained :=
-  | (parts : [bytes]) : bytes -> match parts with
+let chained : [bytes] -> bytes :=
+  | parts -> match parts with
     | []              -> ""
     | [first, ..rest] -> joined first (chained rest)
 
 // Files that are no core module.
-let file_case :=
-  | (command : bytes) (k : u32) : (bytes, bytes) -> match k with
+let file_case : bytes -> u32 -> (bytes, bytes) :=
+  | command k -> match k with
     | 0 -> ("the WASI command without its last byte",
             copy_out command 0 (size command - 1))
     | 1 -> ("seven bytes of a header", copy_out command 0 7)
     | 2 -> ("a component", "\x00asm\x0d\x00\x01\x00")
     | _ -> ("another magic word", "\x00ASM\x01\x00\x00\x00")
 
-let main :=
-  | (_ : u32) -> replay_listing 0
+let main : u32 -> u32 :=
+  | _ -> replay_listing 0

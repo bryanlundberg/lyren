@@ -9,8 +9,8 @@ let client := new (u32, u32, u32, u32)
 let tool :=
   | (dir : u32, name : bytes) -> buffer (cat dir (literal "/") (literal name))
 
-let finish :=
-  | (c : client) (status : u32) -> (
+let finish : client -> u32 -> u32 :=
+  | c status -> (
     let client (_, writer, _, _) := c;
     let _       := io_result (host_close writer);
     let message := await_exit (c, status);
@@ -19,8 +19,8 @@ let finish :=
       | _ -> io_ensure (0 < length message) "Missing failure diagnostic.\n"
   )
 
-let await_exit :=
-  | (client (pid, _, reader, err) : client, status : u32) : u32 -> (
+let await_exit : (client, u32) -> u32 :=
+  | (client (pid, _, reader, err), status) -> (
     let extra := io_result (host_read (reader, 0, 1, alloc 1));
     let _     := io_result (host_close reader);
     let code  := io_result (host_wait  pid);
@@ -29,8 +29,8 @@ let await_exit :=
     read_fd err
   )
 
-let fill :=
-  | (b : bytes) (n x : u32) : bytes -> match n with
+let fill : bytes -> u32 -> u32 -> bytes :=
+  | b n x -> match n with
     | 0 -> b
     | _ -> (
       let _ := put (b, n - 1, x);
@@ -39,16 +39,16 @@ let fill :=
 
 // A field of a tool's own input: its size as a word, then its bytes. Only
 // the tests that start a filter without the host send one.
-let send_packet :=
-  | (client (_, fd, _, _) : client, record : u32) -> (
+let send_packet : (client, u32) -> u32 :=
+  | (client (_, fd, _, _), record) -> (
     let b := alloc 4;
     let _ := store_word b 0 (length record);
     let _ := write_all fd b 0 4;
     emit_data fd record
   )
 
-let expect_raw :=
-  | (c : client) (expected : u32) -> (
+let expect_raw : client -> u32 -> u32 :=
+  | c expected -> (
     let client (_, writer, fd, _) := c;
     let _ := io_result (host_close writer);
     let b := alloc (length expected);
@@ -57,8 +57,8 @@ let expect_raw :=
     exact (await_exit (c, 0)) 0
   )
 
-let exact :=
-  | (actual expected : u32) : u32 -> match actual with
+let exact : u32 -> u32 -> u32 :=
+  | actual expected -> match actual with
     | _ when same actual expected -> 0
     | _ -> (
       let _ := log (append actual   (lf 0));
@@ -67,8 +67,8 @@ let exact :=
     )
 
 // Waiting before closing stdin distinguishes an exit notification from EOF.
-let notify_exit :=
-  | (c : client) (status : u32) -> (
+let notify_exit : client -> u32 -> u32 :=
+  | c status -> (
     let client (_, writer, _, _) := c;
     let _       := submit c (literal "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}");
     let message := await_exit (c, status);
@@ -78,8 +78,8 @@ let notify_exit :=
       | _ -> exact message (literal "exit before shutdown\n")
   )
 
-let submit :=
-  | (c : client) (body : u32) : u32 -> (
+let submit : client -> u32 -> u32 :=
+  | c body -> (
     let client (_, fd, _, _) := c;
     let _ := raw (c, "Content-Length: ");
     let _ := emit_data fd (number (length body));
@@ -87,11 +87,11 @@ let submit :=
     emit_data fd body
   )
 
-let raw :=
-  | (client (_, fd, _, _) : client, b : bytes) : u32 -> write_all fd b 0 (size b)
+let raw : (client, bytes) -> u32 :=
+  | (client (_, fd, _, _), b) -> write_all fd b 0 (size b)
 
-let number :=
-  | (n : u32) : u32 -> (
+let number : u32 -> u32 :=
+  | n -> (
     let b := alloc 1;
     let _ := put (b, 0, 48 + n % 10);
     match n / 10 with
@@ -106,8 +106,8 @@ let initialized :=
     c
   )
 
-let launch :=
-  | (path : bytes) : client -> (
+let launch : bytes -> client :=
+  | path -> (
     let (src, writer) := host_pipe 0;
     let _ := io_result src;
     let (reader, dst) := host_pipe 0;
@@ -129,8 +129,8 @@ let launch :=
   )
 
 // These sources are in S0, wherever the client says that they lie.
-let initialize :=
-  | (c : client) : u32 -> (
+let initialize : client -> u32 :=
+  | c -> (
     let init     := literal "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"";
     let options  := literal ",\"params\":{\"initializationOptions\":";
     let _        := submit c (cat init options (literal "{\"dialect\":\"s0\"}}}"));
@@ -140,14 +140,14 @@ let initialize :=
     contains response "\"hoverProvider\":true"
   )
 
-let request :=
-  | (c : client, json : bytes) : u32 -> (
+let request : (client, bytes) -> u32 :=
+  | (c, json) -> (
     let _ := submit c (literal json);
     receive c
   )
 
-let receive :=
-  | (client (_, _, fd, _) : client) : u32 -> (
+let receive : client -> u32 :=
+  | (client (_, _, fd, _)) -> (
     let _ := exact_bytes fd "Content-Length: " 0;
     let n := response_size fd 0;
     let _ := exact_bytes fd "\n\r\n" 0;
@@ -156,22 +156,22 @@ let receive :=
     literal b
   )
 
-let exact_bytes :=
-  | (fd : u32) (b : bytes) (i : u32) : u32 -> match size b - i with
+let exact_bytes : u32 -> bytes -> u32 -> u32 :=
+  | fd b i -> match size b - i with
     | 0 -> 0
     | _ -> match next_byte fd - get (b, i) with
       | 0 -> exact_bytes fd b (i + 1)
       | _ -> io_fail "Wrong LSP response header.\n"
 
-let next_byte :=
-  | (fd : u32) : u32 -> (
+let next_byte : u32 -> u32 :=
+  | fd -> (
     let b := scratch 0;
     let _ := read_all fd b 12 1;
     get (b, 12)
   )
 
-let response_size :=
-  | (fd n : u32) : u32 -> (
+let response_size : u32 -> u32 -> u32 :=
+  | fd n -> (
     let x := next_byte fd;
     match true with
       | _ when 131072 < n  -> io_fail "Unexpectedly large test response.\n"
@@ -180,8 +180,8 @@ let response_size :=
       | _                  -> io_fail "Invalid response length.\n"
   )
 
-let contains :=
-  | (h : u32) (key : bytes) : u32 -> match h with
+let contains : u32 -> bytes -> u32 :=
+  | h key -> match h with
     | _ when located (buffer h) key 0 0 -> 0
     | _ -> (
       let _ := log (append h (lf 0));
@@ -189,8 +189,8 @@ let contains :=
       io_fail "Missing expected response field.\n"
     )
 
-let located :=
-  | (b key : bytes) (i j : u32) : bool -> match true with
+let located : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b key i j -> match true with
     | _ when j = size key          -> true
     | _ when size b < i + size key -> false
     | _ when get (b, i + j) = get (key, j) -> located b key i (j + 1)

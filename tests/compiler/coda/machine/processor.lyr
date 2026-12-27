@@ -35,8 +35,8 @@ let svc   := 3556769793
 
 // Run from this place in the code until the caller has its answer in w0, or
 // until the code asks for something that it does not have itself.
-let {pub} run :=
-  | (b m : bytes) (at stop left : u32) : end -> match at with
+let {pub} run : bytes -> bytes -> u32 -> u32 -> u32 -> end :=
+  | b m at stop left -> match at with
     | 4294967292 -> (
       let _ := state.restored m 18;
       answered (cells.load4 m 0)
@@ -51,14 +51,14 @@ let {pub} run :=
           | _                       -> run b m (step m at w) stop (left - 1)
       )
 
-let fetch :=
-  | (b : bytes) (at stop : u32) : u32 -> match at with
+let fetch : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
     | _ when at - places.other_code < stop - places.other_code -> cells.load4 b at
     | _ -> text.stop "a branch leaves the code"
 
 // Return the place of the next instruction.
-let step :=
-  | (m : bytes) (at w : u32) : u32 -> match w / 33554432 % 16 with
+let step : bytes -> u32 -> u32 -> u32 :=
+  | m at w -> match w / 33554432 % 16 with
     | 8  -> on_number m w at
     | 9  -> on_number m w at
     | 10 -> branch m w at
@@ -73,8 +73,8 @@ let step :=
     | 15 -> scalars.step m at w
     | _  -> state.unknown w
 
-let on_number :=
-  | (m : bytes) (w at : u32) : u32 -> (
+let on_number : bytes -> u32 -> u32 -> u32 :=
+  | m w at -> (
     let _ := match w / 8388608 % 8 with
       | 0 -> near_place m w at
       | 1 -> near_place m w at
@@ -88,16 +88,16 @@ let on_number :=
 
 // `adr` gives the address of a place in the code. Its lowest two bits stand
 // apart from the others.
-let near_place :=
-  | (m : bytes) (w at : u32) : u32 -> (
+let near_place : bytes -> u32 -> u32 -> u32 :=
+  | m w at -> (
     let _   := state.need (state.field w 29 3) 0;
     let far := distance (state.field w 5 19) 524288;
     state.give m (state.target w) (at + far - places.other_code + state.code) 0
   )
 
 // A field of a branch counts instructions.
-let distance :=
-  | (n range : u32) : u32 -> 4 * state.signed n range
+let distance : u32 -> u32 -> u32 :=
+  | n range -> 4 * state.signed n range
 
 // The operations that Wire v1 and the processor share, as number.lyr counts
 // them. Suite 52 compares its results with those of Python.
@@ -131,8 +131,8 @@ let lt_s  := 17
 
 // `add` or `sub` with a number, which counts pages if bit 22 is set. The
 // target can be the stack pointer, but not in the form with flags.
-let with_number :=
-  | (m : bytes) (w : u32) : u32 -> (
+let with_number : bytes -> u32 -> u32 :=
+  | m w -> (
     let type   := state.type_of w;
     let amount := match w / 4194304 % 2 with
       | 0 -> state.field w 10 12
@@ -151,15 +151,15 @@ let with_number :=
       | _ -> state.unknown w
   )
 
-let compute :=
-  | (op type al ah bl bh : u32) : (u32, u32) -> (
+let compute : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | op type al ah bl bh -> (
     let (_, low, high) := number.pair op type al ah bl bh;
     (low, high)
   )
 
 // Compare the operands and also take their difference.
-let compare :=
-  | (m : bytes) (w al ah bl bh : u32) : u32 -> (
+let compare : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m w al ah bl bh -> (
     let type := state.type_of w;
     let (low, high) := compute sub type al ah bl bh;
     let _ := state.give m (state.target w) low high;
@@ -172,8 +172,8 @@ let compare :=
 
 // `and` with a number whose lowest bits are ones and the others zero. The one that also sets
 // the flags is only there for these.
-let mask :=
-  | (m : bytes) (w : u32) : u32 -> (
+let mask : bytes -> u32 -> u32 :=
+  | m w -> (
     let type := state.type_of w;
     let _    := state.need (state.field w 22 1) type;
     let _    := state.need (state.field w 16 6) 0;
@@ -195,8 +195,8 @@ let mask :=
 
 // A literal is written in quarters. `movz` clears the others, `movn` sets
 // them and takes the opposite bits, and `movk` keeps them.
-let literal :=
-  | (m : bytes) (w : u32) : u32 -> (
+let literal : bytes -> u32 -> u32 :=
+  | m w -> (
     let type    := state.type_of w;
     let quarter := w / 2097152 % 4;
     let _       := state.need (quarter / 2 * (1 - type)) 0;
@@ -216,24 +216,24 @@ let literal :=
       | _ -> state.unknown w
   )
 
-let replace :=
-  | (m : bytes) (w quarter n : u32) : u32 -> (
+let replace : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m w quarter n -> (
     let (low, high) := state.value m (state.type_of w) (state.target w);
     match quarter / 2 with
       | 0 -> state.give m (state.target w) (with_half low quarter n) high
       | _ -> state.give m (state.target w) low (with_half high (quarter - 2) n)
   )
 
-let with_half :=
-  | (old half n : u32) : u32 -> match half with
+let with_half : u32 -> u32 -> u32 -> u32 :=
+  | old half n -> match half with
     | 0 -> old - old % 65536 + n
     | _ -> old % 65536 + 65536 * n
 
 // `ubfm` and `sbfm` bring the bits r to s down. If s is below r, they bring
 // the bits up to s to the place that is r below the width. Two shifts do
 // the same.
-let shifted :=
-  | (m : bytes) (w : u32) : u32 -> (
+let shifted : bytes -> u32 -> u32 :=
+  | m w -> (
     let type := state.type_of w;
     let last := 32 * type + 31;
     let r    := state.field w 16 6;
@@ -254,8 +254,8 @@ let shifted :=
     state.give m (state.target w) low high
   )
 
-let branch :=
-  | (m : bytes) (w at : u32) : u32 -> match w / 16777216 with
+let branch : bytes -> u32 -> u32 -> u32 :=
+  | m w at -> match w / 16777216 with
     | 84  -> (
       let _ := state.need (w / 16 % 2) 0;
       near w at (holds m (w % 16))
@@ -276,8 +276,8 @@ let branch :=
 
 // `msr fpcr, x` and `mrs x, fpcr`, and the two fences, `dmb ish` and `dmb ishld`. One
 // thread does not see what these do.
-let rounding :=
-  | (m : bytes) (w at : u32) : u32 -> (
+let rounding : bytes -> u32 -> u32 -> u32 :=
+  | m w at -> (
     let n := state.target w;
     let _ := match w - n with
       | 3575333888 -> (
@@ -292,15 +292,15 @@ let rounding :=
     at + 4
   )
 
-let near :=
-  | (w at : u32) (goes : bool) : u32 -> match at with
+let near : u32 -> u32 -> bool -> u32 :=
+  | w at goes -> match at with
     | _ when goes -> at + distance (w / 32 % 524288) 524288
     | _           -> at + 4
 
 // The last comparison answers a condition. An odd one is the opposite of
 // the one before it.
-let holds :=
-  | (m : bytes) (condition : u32) : bool -> (
+let holds : bytes -> u32 -> bool :=
+  | m condition -> (
     let answer := match condition / 2 with
       | _ when cells.load4 m state.compared = state.floating ->
         scalars.relation m (condition / 2)
@@ -313,19 +313,19 @@ let holds :=
     answer = 1 - condition % 2
   )
 
-let relation :=
-  | (m : bytes) (op : u32) : u32 -> (
+let relation : bytes -> u32 -> u32 :=
+  | m op -> (
     let (al, ah) := operand m 4;
     let (bl, bh) := operand m 12;
     relate m op al ah bl bh
   )
 
-let operand :=
-  | (m : bytes) (part : u32) : (u32, u32) ->
+let operand : bytes -> u32 -> (u32, u32) :=
+  | m part ->
     (cells.load4 m (state.compared + part), cells.load4 m (state.compared + part + 4))
 
-let relate :=
-  | (m : bytes) (op al ah bl bh : u32) : u32 -> (
+let relate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m op al ah bl bh -> (
     let type := cells.load4 m state.compared;
     match type with
       | 2 -> text.stop "nothing was state.compared"
@@ -336,29 +336,29 @@ let relate :=
   )
 
 // The same relation between the second operand and the first.
-let inverted :=
-  | (m : bytes) (op : u32) : u32 -> (
+let inverted : bytes -> u32 -> u32 :=
+  | m op -> (
     let (al, ah) := operand m 4;
     let (bl, bh) := operand m 12;
     relate m op bl bh al ah
   )
 
 // How many halves of the register are not zero.
-let filled :=
-  | (m : bytes) (w : u32) : u32 -> (
+let filled : bytes -> u32 -> u32 :=
+  | m w -> (
     let (low, high) := state.value m (state.type_of w) (state.target w);
     not_zero low + not_zero high
   )
 
-let not_zero :=
-  | (n : u32) : u32 -> match n with
+let not_zero : u32 -> u32 :=
+  | n -> match n with
     | 0 -> 0
     | _ -> 1
 
 // `ret x` goes back behind a call. `br x` and `blr x` go to an address that `adr` gave, and
 // the second one is a call.
-let to_register :=
-  | (m : bytes) (w at : u32) : u32 -> (
+let to_register : bytes -> u32 -> u32 -> u32 :=
+  | m w at -> (
     let (low, high) := state.value m 1 (state.first w);
     let to := match w - 32 * state.first w with
       | 3596550144 -> low
@@ -373,8 +373,8 @@ let to_register :=
       | _ -> text.stop "a branch leaves the code"
   )
 
-let on_registers :=
-  | (m : bytes) (w at : u32) : u32 -> (
+let on_registers : bytes -> u32 -> u32 -> u32 :=
+  | m w at -> (
     let _ := match w / 16777216 % 32 with
       | 10 -> bitwise m w
       | 11 -> sums m w
@@ -387,8 +387,8 @@ let on_registers :=
     at + 4
   )
 
-let bitwise :=
-  | (m : bytes) (w : u32) : u32 -> (
+let bitwise : bytes -> u32 -> u32 :=
+  | m w -> (
     let _  := state.need (state.field w 21 3 + state.field w 10 6) 0;
     let op := match state.field w 29 2 with
       | 0 -> and
@@ -398,8 +398,8 @@ let bitwise :=
     on_both m w op
   )
 
-let on_both :=
-  | (m : bytes) (w op : u32) : u32 -> (
+let on_both : bytes -> u32 -> u32 -> u32 :=
+  | m w op -> (
     let type := state.type_of w;
     let (al, ah) := state.value m type (state.first  w);
     let (bl, bh) := state.value m type (state.second w);
@@ -409,8 +409,8 @@ let on_both :=
 
 // Only a comparison takes the stack pointer, in the form that can also take only the lowest
 // one or two bytes of the second operand.
-let sums :=
-  | (m : bytes) (w : u32) : u32 -> (
+let sums : bytes -> u32 -> u32 :=
+  | m w -> (
     let type := state.type_of w;
     let (bl, bh) := state.value m type (state.second w);
     match state.field w 21 3 with
@@ -445,8 +445,8 @@ let sums :=
   )
 
 // `csinc` takes the first operand, or the second one plus 1. `csel` adds nothing.
-let select :=
-  | (m : bytes) (w : u32) : u32 -> (
+let select : bytes -> u32 -> u32 :=
+  | m w -> (
     let type := state.type_of w;
     let _    := state.need (state.field w 29 2) 0;
     let more := state.field w 10 2;
@@ -462,8 +462,8 @@ let select :=
   )
 
 // A division by zero gives zero, and so does number.lyr behind its trap.
-let two_sources :=
-  | (m : bytes) (w : u32) : u32 -> (
+let two_sources : bytes -> u32 -> u32 :=
+  | m w -> (
     let _  := state.need (state.field w 29 2) 0;
     let op := match state.field w 10 6 with
       | 2  -> div_u
@@ -476,8 +476,8 @@ let two_sources :=
   )
 
 // `madd` and `msub`.
-let products :=
-  | (m : bytes) (w : u32) : u32 -> (
+let products : bytes -> u32 -> u32 :=
+  | m w -> (
     let type := state.type_of w;
     let _    := state.need (state.field w 29 2 + state.field w 21 3) 0;
     let (al, ah)    := state.value m type (state.first  w);

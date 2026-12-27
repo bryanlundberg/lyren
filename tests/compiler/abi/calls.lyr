@@ -5,14 +5,14 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes)
 
-let reg_words :=
-  | (_ : u32) : bytes -> match change_call abi.linux with
+let reg_words : u32 -> bytes :=
+  | _ -> match change_call abi.linux with
     | calls.lowered (returned, passed) -> reg_phrases returned (first_pieces passed)
     | calls.too_many_params            -> "refused, too many parameters"
     | calls.unlowered _                -> "refused"
 
-let change_call :=
-  | (target_key : abi.target) : calls.lowering -> (
+let change_call : abi.target -> calls.lowering :=
+  | target_key -> (
     let shape := calls.record (header 0);
     calls.lower target_key (calls.returning shape)
       (calls.param (shape, calls.no_params))
@@ -20,9 +20,8 @@ let change_call :=
 
 // The registers of ly_change (tag 1, count 40) on Linux at the call and at
 // the return, and whether they hold padding.
-let reg_phrases :=
-  | (returned : calls.result_home) (argument_pieces : calls.pieces) : bytes ->
-    match returned with
+let reg_phrases : calls.result_home -> calls.pieces -> bytes :=
+  | returned argument_pieces -> match returned with
     | calls.returns_in result_pieces -> (
       let x86     := abi.linux;
       let fields  := header 0;
@@ -46,25 +45,23 @@ let reg_phrases :=
 
 // The header laid out on a target. A refusal leaves no member to spell, so
 // the row's words differ and the probe traps.
-let header_layout :=
-  | (target_key : abi.target) : abi.layout ->
-    match abi.lay_out target_key (header 0) with
+let header_layout : abi.target -> abi.layout :=
+  | target_key -> match abi.lay_out target_key (header 0) with
     | abi.laid_out laid -> laid
     | abi.refused  _    -> abi.layout (0, 1, alloc 0)
 
 // ly_change of the peer fixtures: flip the low bit of the tag and add 2 to
 // the count, wrapping.
-let change :=
-  | (tag : u32, count_value : u32) : (u32, u32) ->
-    (tag + 1 - 2 * (tag % 2), count_value + 2)
+let change : (u32, u32) -> (u32, u32) :=
+  | (tag, count_value) -> (tag + 1 - 2 * (tag % 2), count_value + 2)
 
 // Each member's register, bit range and value, as in "RDI bits 0..7 = 1 and
 // 32..63 = 40": one phrase per register, members joined with and. The
 // values hold one word per member.
-let register_bits :=
-  | (target_key : abi.target) (fields : abi.members) (laid : abi.layout)
-    (pieces : calls.pieces) (values_text : bytes) (i : u32) (previous : bytes)
-    : bytes -> match fields with
+let register_bits :
+  abi.target -> abi.members -> abi.layout -> calls.pieces -> bytes -> u32 -> bytes ->
+    bytes :=
+  | target_key fields laid pieces values_text i previous -> match fields with
     | abi.no_members -> alloc 0
     | abi.member (_, ty, later) -> (
       let at := abi.offset laid i;
@@ -86,8 +83,8 @@ let register_bits :=
 
 // The piece holding byte at of a value: its first byte, its length and its
 // home. Every member byte lies in some piece.
-let piece_at :=
-  | (pieces : calls.pieces) (at : u32) : (u32, u32, calls.home) -> match pieces with
+let piece_at : calls.pieces -> u32 -> (u32, u32, calls.home) :=
+  | pieces at -> match pieces with
     | calls.no_pieces -> (0, 0, calls.stack_at 0)
     | calls.piece (from, count, home, later) -> match true with
       | _ when at < from         -> piece_at later at
@@ -95,22 +92,22 @@ let piece_at :=
       | _                        -> piece_at later at
 
 // first..last of length units starting at first.
-let range_words :=
-  | (first length : u32) : bytes -> (
+let range_words : u32 -> u32 -> bytes :=
+  | first length -> (
     let last := first + length - 1;
     joined (decimal first) (joined ".." (decimal last))
   )
 
-let home_name :=
-  | (target_key : abi.target) (home : calls.home) : bytes -> match home with
+let home_name : abi.target -> calls.home -> bytes :=
+  | target_key home -> match home with
     | calls.core n -> match target_key with
       | abi.linux -> x86_core_name n
       | abi.board -> joined "r" (decimal n)
     | calls.float_register n   -> joined "XMM"    (decimal n)
     | calls.stack_at offset_at -> joined "stack " (decimal offset_at)
 
-let x86_core_name :=
-  | (n : u32) : bytes -> match n with
+let x86_core_name : u32 -> bytes :=
+  | n -> match n with
     | 0 -> "RAX"
     | 1 -> "RCX"
     | 2 -> "RDX"
@@ -120,8 +117,8 @@ let x86_core_name :=
     | 9 -> "R9"
     | _ -> joined "core " (decimal n)
 
-let header_values :=
-  | (fields_value : (u32, u32)) : bytes -> (
+let header_values : (u32, u32) -> bytes :=
+  | fields_value -> (
     let (tag, count_value) := fields_value;
     let text := alloc 8;
     let _    := abi.put_word text 0 tag;
@@ -131,9 +128,9 @@ let header_values :=
 
 // Whether a register piece holds bytes of no member: padding the callee
 // ignores. A piece on the stack counts as full.
-let register_padding :=
-  | (target_key : abi.target) (fields : abi.members) (laid : abi.layout)
-    (pieces : calls.pieces) : bool -> match pieces with
+let register_padding :
+  abi.target -> abi.members -> abi.layout -> calls.pieces -> bool :=
+  | target_key fields laid pieces -> match pieces with
     | calls.no_pieces -> false
     | calls.piece (from, count, home, later) -> (
       let held := match home with
@@ -148,9 +145,9 @@ let register_padding :=
     )
 
 // The member bytes in [from, stop) of a value.
-let member_bytes :=
-  | (target_key : abi.target) (fields : abi.members) (laid : abi.layout)
-    (from stop i n : u32) : u32 -> match fields with
+let member_bytes :
+  abi.target -> abi.members -> abi.layout -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | target_key fields laid from stop i n -> match fields with
     | abi.no_members -> n
     | abi.member (_, ty, later) -> (
       let at      := abi.offset laid i;
@@ -161,9 +158,8 @@ let member_bytes :=
       member_bytes target_key later laid from stop (i + 1) counted
     )
 
-let returned_homes :=
-  | (target_key : abi.target) (returned : calls.result_home) : bytes ->
-    match returned with
+let returned_homes : abi.target -> calls.result_home -> bytes :=
+  | target_key returned -> match returned with
     | calls.returns_nothing   -> "no result"
     | calls.returns_in pieces -> joined "result " (homes target_key pieces)
     | calls.returns_through (home, again) -> (
@@ -176,8 +172,8 @@ let returned_homes :=
         )
     )
 
-let homes :=
-  | (target_key : abi.target) (pieces : calls.pieces) : bytes -> match pieces with
+let homes : abi.target -> calls.pieces -> bytes :=
+  | target_key pieces -> match pieces with
     | calls.no_pieces -> alloc 0
     | calls.piece (_, _, home, later) -> (
       let here := home_name target_key home;
@@ -186,21 +182,21 @@ let homes :=
         | calls.piece _   -> joined here (joined "+" (homes target_key later))
     )
 
-let first_pieces :=
-  | (passed : calls.arguments) : calls.pieces -> match passed with
+let first_pieces : calls.arguments -> calls.pieces :=
+  | passed -> match passed with
     | calls.no_arguments         -> calls.no_pieces
     | calls.argument (pieces, _) -> pieces
 
-let sret_words :=
-  | (_ : u32) : bytes -> match change_call abi.board with
+let sret_words : u32 -> bytes :=
+  | _ -> match change_call abi.board with
     | calls.lowered (returned, passed) -> sret_phrases returned (first_pieces passed)
     | calls.too_many_params            -> "refused, too many parameters"
     | calls.unlowered _                -> "refused"
 
 // Where the result of ly_change lives on the board and where the members of
 // its argument sit.
-let sret_phrases :=
-  | (returned : calls.result_home) (argument_pieces : calls.pieces) : bytes -> (
+let sret_phrases : calls.result_home -> calls.pieces -> bytes :=
+  | returned argument_pieces -> (
     let laid   := header_layout abi.board;
     let places := member_places abi.board (header 0) laid argument_pieces 0;
     let input  := joined "input " places;
@@ -217,9 +213,9 @@ let sret_phrases :=
   )
 
 // Each member's place, as in "tag in low byte of r1 and count in r2".
-let member_places :=
-  | (target_key : abi.target) (fields : abi.members) (laid : abi.layout)
-    (pieces : calls.pieces) (i : u32) : bytes -> match fields with
+let member_places :
+  abi.target -> abi.members -> abi.layout -> calls.pieces -> u32 -> bytes :=
+  | target_key fields laid pieces i -> match fields with
     | abi.no_members -> alloc 0
     | abi.member (label, ty, later) -> (
       let at    := abi.offset laid i;
@@ -236,9 +232,8 @@ let member_places :=
 
 // Where a member sits: a whole piece, the low byte or bits of a register,
 // or bytes of the stack.
-let place_words :=
-  | (target_key : abi.target) (piece : (u32, u32, calls.home)) (at width : u32)
-    : bytes -> (
+let place_words : abi.target -> (u32, u32, calls.home) -> u32 -> u32 -> bytes :=
+  | target_key piece at width -> (
     let (from, count, home) := piece;
     let register  := home_name target_key home;
     let bits      := range_words (8 * (at - from)) (8 * width);
@@ -264,8 +259,8 @@ let place_words :=
 // pointer and context as two, with the context first when it is invoked,
 // a C string's address as one, and a C string result as an address, which
 // no status slot carries.
-let adjacent_call :=
-  | (i : u32) : (bytes, bytes) -> match i with
+let adjacent_call : u32 -> (bytes, bytes) :=
+  | i -> match i with
     | 0  -> (
       let added := calls.returning (calls.scalar (abi.unsigned 32));
       ("ly_add (u32,u32) -> u32", both_calls added (words_of 2 calls.no_params))
@@ -385,19 +380,19 @@ let adjacent_call :=
     )
     | _  -> ("", "")
 
-let both_calls :=
-  | (result : calls.result) (params : calls.params) : bytes -> (
+let both_calls : calls.result -> calls.params -> bytes :=
+  | result params -> (
     let linux_words := call_words abi.linux result params;
     both_words linux_words (call_words abi.board result params)
   )
 
-let call_words :=
-  | (target_key : abi.target) (result : calls.result) (params : calls.params) : bytes ->
+let call_words : abi.target -> calls.result -> calls.params -> bytes :=
+  | target_key result params ->
     lowered_words target_key (calls.lower target_key result params)
 
 // Every argument's homes, then the result's, or why the call is refused.
-let lowered_words :=
-  | (target_key : abi.target) (call : calls.lowering) : bytes -> match call with
+let lowered_words : abi.target -> calls.lowering -> bytes :=
+  | target_key call -> match call with
     | calls.lowered (returned, passed) -> (
       let arguments := passed_homes target_key passed;
       joined arguments (joined "; " (returned_homes target_key returned))
@@ -406,8 +401,8 @@ let lowered_words :=
     | calls.unlowered (position, reason, at) ->
       spaced (position_words position) (refusal_words reason at)
 
-let passed_homes :=
-  | (target_key : abi.target) (passed : calls.arguments) : bytes -> match passed with
+let passed_homes : abi.target -> calls.arguments -> bytes :=
+  | target_key passed -> match passed with
     | calls.no_arguments -> "no arguments"
     | calls.argument (pieces, later) -> (
       let here := homes target_key pieces;
@@ -416,47 +411,45 @@ let passed_homes :=
         | calls.argument _   -> listed (here, passed_homes target_key later)
     )
 
-let position_words :=
-  | (position : u32) : bytes -> match position with
+let position_words : u32 -> bytes :=
+  | position -> match position with
     | 0 -> "result"
     | _ -> joined "parameter " (decimal position)
 
-let words_of :=
-  | (n : u32) (tail : calls.params) : calls.params -> scalars (abi.unsigned 32) n tail
+let words_of : u32 -> calls.params -> calls.params :=
+  | n tail -> scalars (abi.unsigned 32) n tail
 
 // n parameters of one scalar type, then tail.
-let scalars :=
-  | (ty : abi.scalar) (n : u32) (tail : calls.params) : calls.params -> match n with
+let scalars : abi.scalar -> u32 -> calls.params -> calls.params :=
+  | ty n tail -> match n with
     | 0 -> tail
     | _ -> scalars ty (n - 1) (calls.param (calls.scalar ty, tail))
 
 // A record passed and returned by value.
-let record_both :=
-  | (label : bytes) (fields : abi.members) : (bytes, bytes) ->
+let record_both : bytes -> abi.members -> (bytes, bytes) :=
+  | label fields ->
     (label, both_calls (record_result fields) (record_param fields calls.no_params))
 
-let quads :=
-  | (n : u32) : abi.members -> match n with
+let quads : u32 -> abi.members :=
+  | n -> match n with
     | 2 -> pair_of (abi.unsigned 64) (abi.unsigned 64)
     | _ -> three_of (abi.unsigned 64) (abi.unsigned 64) (abi.unsigned 64)
 
-let record_param :=
-  | (fields : abi.members) (tail : calls.params) : calls.params ->
-    calls.param (calls.record fields, tail)
+let record_param : abi.members -> calls.params -> calls.params :=
+  | fields tail -> calls.param (calls.record fields, tail)
 
-let record_result :=
-  | (fields : abi.members) : calls.result -> calls.returning (calls.record fields)
+let record_result : abi.members -> calls.result :=
+  | fields -> calls.returning (calls.record fields)
 
-let both_lasts :=
-  | (params : calls.params) : bytes -> (
+let both_lasts : calls.params -> bytes :=
+  | params -> (
     let linux_words := last_words abi.linux params;
     both_words linux_words (last_words abi.board params)
   )
 
 // The home of the last argument of a long call.
-let last_words :=
-  | (target_key : abi.target) (params : calls.params) : bytes ->
-    match calls.lower target_key calls.void params with
+let last_words : abi.target -> calls.params -> bytes :=
+  | target_key params -> match calls.lower target_key calls.void params with
       | calls.lowered (_, passed) -> (
         let last := homes target_key (last_pieces passed);
         joined "last argument " last
@@ -465,49 +458,48 @@ let last_words :=
       | calls.unlowered (position, reason, at) ->
         spaced (position_words position) (refusal_words reason at)
 
-let last_pieces :=
-  | (passed : calls.arguments) : calls.pieces -> match passed with
+let last_pieces : calls.arguments -> calls.pieces :=
+  | passed -> match passed with
     | calls.no_arguments -> calls.no_pieces
     | calls.argument (pieces, later) -> match later with
       | calls.no_arguments -> pieces
       | calls.argument _   -> last_pieces later
 
-let both_statuses :=
-  | (payload : calls.result) (params : calls.params) : bytes -> (
+let both_statuses : calls.result -> calls.params -> bytes :=
+  | payload params -> (
     let linux_words := status_words abi.linux payload params;
     both_words linux_words (status_words abi.board payload params)
   )
 
 // A fallible call: its status, and its payload's output pointer last.
-let status_words :=
-  | (target_key : abi.target) (payload : calls.result) (params : calls.params)
-    : bytes ->
+let status_words : abi.target -> calls.result -> calls.params -> bytes :=
+  | target_key payload params ->
     lowered_words target_key (calls.lower_status target_key payload params)
 
 // n u32 parameters, then a span, which counts as two.
-let spans_after :=
-  | (n : u32) : calls.params -> words_of n (calls.bytes_param calls.no_params)
+let spans_after : u32 -> calls.params :=
+  | n -> words_of n (calls.bytes_param calls.no_params)
 
 // A borrowed callback from a u32 to a u32, which counts as two parameters,
 // then tail.
-let callback_then :=
-  | (tail : calls.params) : calls.params -> (
+let callback_then : calls.params -> calls.params :=
+  | tail -> (
     let word := calls.returning (calls.scalar (abi.unsigned 32));
     calls.callback_param (calls.borrowed, word, words_of 1 calls.no_params, tail)
   )
 
 // n u32 parameters, then that callback.
-let callback_after :=
-  | (n : u32) : calls.params -> words_of n (callback_then calls.no_params)
+let callback_after : u32 -> calls.params :=
+  | n -> words_of n (callback_then calls.no_params)
 
 // n u32 parameters, then an owned span, which counts as four.
-let owned_after :=
-  | (n : u32) : calls.params -> words_of n (calls.owned_param calls.no_params)
+let owned_after : u32 -> calls.params :=
+  | n -> words_of n (calls.owned_param calls.no_params)
 
 // The call of an owned span's release function on each target: its context,
 // then the original address and a length of the target's width.
-let release_calls :=
-  | (_ : u32) : bytes -> (
+let release_calls : u32 -> bytes :=
+  | _ -> (
     let invoked     := calls.invocation_params (calls.release_params abi.linux);
     let linux_words := call_words abi.linux calls.void invoked;
     let board       := calls.invocation_params (calls.release_params abi.board);
@@ -516,6 +508,5 @@ let release_calls :=
 
 // A UTF-8 C string with 32 accessible bytes, which counts as one, then
 // tail.
-let string_then :=
-  | (tail : calls.params) : calls.params ->
-    calls.string_param (abi.utf8, 32, calls.never_null, tail)
+let string_then : calls.params -> calls.params :=
+  | tail -> calls.string_param (abi.utf8, 32, calls.never_null, tail)

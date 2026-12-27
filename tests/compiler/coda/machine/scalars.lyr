@@ -22,8 +22,8 @@ let env.package.compiler.coda.machine.state
 
 // A copy of a whole register, and one that becomes zero. No float has more than eight bytes,
 // so the model has no more of a register, and it knows no vectors.
-let {pub} copy :=
-  | (m : bytes) (at w : u32) : u32 -> (
+let {pub} copy : bytes -> u32 -> u32 -> u32 :=
+  | m at w -> (
     let _ := match state.field w 10 22 with
       | 1818681 -> (
         let _ := state.need (state.first w) 0;
@@ -40,8 +40,8 @@ let {pub} copy :=
   )
 
 // Nothing may compute before the code has set how it rounds. A move of bits may come before.
-let {pub} step :=
-  | (m : bytes) (at w : u32) : u32 -> (
+let {pub} step : bytes -> u32 -> u32 -> u32 :=
+  | m at w -> (
     let _ := match cells.load4 m state.mode with
       | 0 -> 0
       | _ when has_one_nan m -> 0
@@ -65,18 +65,18 @@ let {pub} step :=
   )
 
 // Whether each NaN that an operation gives has the bits of the format.
-let has_one_nan :=
-  | (m : bytes) : bool -> cells.load4 m state.mode = 33554432
+let has_one_nan : bytes -> bool :=
+  | m -> cells.load4 m state.mode = 33554432
 
 // `fmov` between the two kinds of registers.
-let only_moves :=
-  | (w : u32) : bool -> match state.field w 10 6 with
+let only_moves : u32 -> bool :=
+  | w -> match state.field w 10 6 with
     | 0 -> state.field w 17 4 = 3
     | _ -> false
 
 // Moves and conversions between the two kinds of registers.
-let between :=
-  | (m : bytes) (w : u32) : u32 -> (
+let between : bytes -> u32 -> u32 :=
+  | m w -> (
     let wide := state.type_of w;
     let type := kind w;
     let n    := state.first  w;
@@ -99,8 +99,8 @@ let between :=
       | _  -> state.unknown w
   )
 
-let value :=
-  | (m : bytes) (type n : u32) : (u32, u32) -> (
+let value : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m type n -> (
     let (low, high) := state.float m n;
     match type with
       | 2 -> (low, 0)
@@ -108,26 +108,26 @@ let value :=
   )
 
 // The type of the floats in a word, as words.lyr counts it.
-let kind :=
-  | (w : u32) : u32 -> 2 + state.field w 22 1
+let kind : u32 -> u32 :=
+  | w -> 2 + state.field w 22 1
 
-let to_float :=
-  | (m : bytes) (op : words.floating) (wide type n d : u32) : u32 -> (
+let to_float : bytes -> words.floating -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m op wide type n d -> (
     let (al, ah)    := state.value m wide n;
     let (low, high) := compute op wide type al ah 0 0;
     state.set_float m d low high
   )
 
-let compute :=
-  | (op : words.floating) (from to al ah bl bh : u32) : (u32, u32) -> (
+let compute : words.floating -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | op from to al ah bl bh -> (
     let (it, low, high) := floats.compute op from to al ah bl bh;
     match it with
       | number.defined -> (low, high)
       | number.trapped -> (text.stop "a float without a word", 0)
   )
 
-let to_word :=
-  | (m : bytes) (op : words.floating) (type wide n d : u32) : u32 -> (
+let to_word : bytes -> words.floating -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m op type wide n d -> (
     let (al, ah)    := value m type n;
     let (low, high) := compute op type wide al ah 0 0;
     state.give m d low high
@@ -135,8 +135,8 @@ let to_word :=
 
 // `fmov d, #n`. The number has the sign, the last three bits of the exponent, whose others
 // all follow the first of those, and four bits of the fraction.
-let short :=
-  | (m : bytes) (w : u32) : u32 -> (
+let short : bytes -> u32 -> u32 :=
+  | m w -> (
     let _ := state.need (state.field w 5 5) 0;
     let n := state.field w 13 8;
     let e := 124 + (n / 16 + 4) % 8;
@@ -146,8 +146,8 @@ let short :=
     state.set_float m (state.target w) low high
   )
 
-let on_one :=
-  | (m : bytes) (w : u32) : u32 -> (
+let on_one : bytes -> u32 -> u32 :=
+  | m w -> (
     let type := kind w;
     let (al, ah)    := state.first w |> value m type;
     let (low, high) := match state.field w 15 6 with
@@ -163,15 +163,15 @@ let on_one :=
     state.set_float m (state.target w) low high
   )
 
-let opposite :=
-  | (type low high : u32) : (u32, u32) -> match type with
+let opposite : u32 -> u32 -> u32 -> (u32, u32) :=
+  | type low high -> match type with
     | 2 -> (low + 2147483648, 0)
     | _ -> (low, high + 2147483648)
 
 // The highest bits of the fraction of a NaN go on into the other type, unless there is
 // one NaN.
-let narrowed :=
-  | (m : bytes) (w al ah : u32) : (u32, u32) -> (
+let narrowed : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m w al ah -> (
     let _ := state.need (kind w) 3;
     match is_kept m 3 al ah with
       | false -> compute words.narrow 3 2 al ah 0 0
@@ -181,8 +181,8 @@ let narrowed :=
       )
   )
 
-let widened :=
-  | (m : bytes) (w al ah : u32) : (u32, u32) -> (
+let widened : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m w al ah -> (
     let _ := state.need (kind w) 2;
     match is_kept m 2 al ah with
       | false -> compute words.widen 2 3 al ah 0 0
@@ -194,8 +194,8 @@ let widened :=
 
 // Drop the bits of the fraction that are below 1. A float whose exponent says that it has
 // none stays, and so does one that is not finite.
-let whole :=
-  | (type low high : u32) : (u32, u32) -> match type with
+let whole : u32 -> u32 -> u32 -> (u32, u32) :=
+  | type low high -> match type with
     | 2 -> (
       let e := low / 8388608 % 256;
       match e with
@@ -212,11 +212,11 @@ let whole :=
         | _               -> (low, high)
     )
 
-let cleared :=
-  | (n count : u32) : u32 -> n - n % number.power count
+let cleared : u32 -> u32 -> u32 :=
+  | n count -> n - n % number.power count
 
-let on_two :=
-  | (m : bytes) (w : u32) : u32 -> (
+let on_two : bytes -> u32 -> u32 :=
+  | m w -> (
     let type := kind w;
     let (al, ah) := state.first  w |> value m type;
     let (bl, bh) := state.second w |> value m type;
@@ -236,26 +236,26 @@ let on_two :=
 
 // If an input is a NaN, the result has its bits, and the highest one of its fraction. With
 // one NaN it has the bits of the interpreter's.
-let kept :=
-  | (m : bytes) (type al ah bl bh low high : u32) : (u32, u32) -> match true with
+let kept : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m type al ah bl bh low high -> match true with
     | _ when is_kept m type al ah -> quiet type al ah
     | _ when is_kept m type bl bh -> quiet type bl bh
     | _                           -> (low, high)
 
-let is_kept :=
-  | (m : bytes) (type low high : u32) : bool -> match has_one_nan m with
+let is_kept : bytes -> u32 -> u32 -> u32 -> bool :=
+  | m type low high -> match has_one_nan m with
     | true  -> false
     | false -> is_nan type low high
 
-let is_nan :=
-  | (type low high : u32) : bool -> match type with
+let is_nan : u32 -> u32 -> u32 -> bool :=
+  | type low high -> match type with
     | 2 -> 4278190080 < 2 * low
     | _ -> match 2 * high with
       | 4292870144 -> 0 < low
       | _          -> 4292870144 < 2 * high
 
-let quiet :=
-  | (type low high : u32) : (u32, u32) -> match type with
+let quiet : u32 -> u32 -> u32 -> (u32, u32) :=
+  | type low high -> match type with
     | 2 -> match low / 4194304 % 2 with
       | 0 -> (low + 4194304, 0)
       | _ -> (low, 0)
@@ -264,8 +264,8 @@ let quiet :=
       | _ -> (low, high)
 
 // Four flags, from the highest one on: below, equal, not below, and one of both is a NaN.
-let compare :=
-  | (m : bytes) (w : u32) : u32 -> (
+let compare : bytes -> u32 -> u32 :=
+  | m w -> (
     let type := kind w;
     let (al, ah) := state.first w |> value m type;
     let (bl, bh) := match state.target w with
@@ -284,8 +284,8 @@ let compare :=
 
 // What a condition says about the four flags. An odd condition is the opposite of the one
 // before it, so there is one answer for both.
-let {pub} relation :=
-  | (m : bytes) (pair : u32) : u32 -> (
+let {pub} relation : bytes -> u32 -> u32 :=
+  | m pair -> (
     let below     := cells.load4 m (state.compared + 4);
     let equal     := cells.load4 m (state.compared + 8);
     let not_below := cells.load4 m (state.compared + 12);

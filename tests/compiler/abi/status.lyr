@@ -6,24 +6,23 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 // abi_status: a foreign callee returned -1 and left the sentinel slot.
-let status_row :=
-  | (_ : u32) : bytes -> (
+let status_row : u32 -> bytes :=
+  | _ -> (
     let minus_one := 4294967295;
     both_takes (payload_header 0) minus_one "a5a5a5a5a5a5a5a5"
   )
 
 // The same call taken on both targets, each with a fresh slot from its
 // hexadecimal bytes.
-let both_takes :=
-  | (payload : abi.members) (code : u32) (slot_text : bytes) : bytes -> (
+let both_takes : abi.members -> u32 -> bytes -> bytes :=
+  | payload code slot_text -> (
     let linux_words := take_on abi.linux payload code (hex_bytes slot_text);
     let board_words := take_on abi.board payload code (hex_bytes slot_text);
     both_words linux_words board_words
   )
 
-let take_on :=
-  | (target_key : abi.target) (payload : abi.members) (code : u32) (slot : bytes)
-    : bytes -> (
+let take_on : abi.target -> abi.members -> u32 -> bytes -> bytes :=
+  | target_key payload code slot -> (
     let laid  := payload_layout target_key payload;
     let taken := status.take target_key payload laid code slot;
     taken_words payload taken slot
@@ -31,16 +30,14 @@ let take_on :=
 
 // The payload laid out on a target. A refusal leaves no member to spell,
 // so the words differ from any row.
-let payload_layout :=
-  | (target_key : abi.target) (payload : abi.members) : abi.layout ->
-    match abi.lay_out target_key payload with
+let payload_layout : abi.target -> abi.members -> abi.layout :=
+  | target_key payload -> match abi.lay_out target_key payload with
       | abi.laid_out laid -> laid
       | abi.refused  _    -> abi.layout (0, 1, alloc 0)
 
 // What the caller lifted and whether the slot still holds the sentinel.
-let taken_words :=
-  | (payload : abi.members) (taken : status.taken) (slot : bytes) : bytes ->
-    match taken with
+let taken_words : abi.members -> status.taken -> bytes -> bytes :=
+  | payload taken slot -> match taken with
     | status.value values ->
       joined "output " (named_values payload values 0)
     | status.failure _    -> (
@@ -57,8 +54,8 @@ let taken_words :=
       )
 
 // Member names with the low word of each value.
-let named_values :=
-  | (payload : abi.members) (values : bytes) (k : u32) : bytes -> match payload with
+let named_values : abi.members -> bytes -> u32 -> bytes :=
+  | payload values k -> match payload with
     | abi.no_members -> alloc 0
     | abi.member (label, _, rest) -> (
       let here := spaced label (decimal (abi.word values (k * 8)));
@@ -67,15 +64,15 @@ let named_values :=
         | abi.member _   -> spaced here (named_values rest values (k + 1))
     )
 
-let all_sentinel :=
-  | (slot : bytes) (k : u32) : bool -> match size slot - k with
+let all_sentinel : bytes -> u32 -> bool :=
+  | slot k -> match size slot - k with
     | 0 -> true
     | _ -> match get (slot, k) with
       | 165 -> all_sentinel slot (k + 1)
       | _   -> false
 
-let member_label :=
-  | (payload : abi.members) (k : u32) : bytes -> match payload with
+let member_label : abi.members -> u32 -> bytes :=
+  | payload k -> match payload with
     | abi.no_members -> alloc 0
     | abi.member (label, _, rest) -> match k with
       | 0 -> label
@@ -85,8 +82,8 @@ let member_label :=
 // failures, a payload that does not decode, a slot of the wrong length,
 // values that do not fit, a failure without a status and a refusal after
 // a member that would fit, which still writes nothing.
-let adjacent_status :=
-  | (i : u32) : (bytes, bytes) -> match i with
+let adjacent_status : u32 -> (bytes, bytes) :=
+  | i -> match i with
     | 0  -> take_case "header" (payload_header 0) 0 "01ffffff28000000"
     | 1  -> take_case "header" (payload_header 0) 1 "a5a5a5a5a5a5a5a5"
     | 2  -> take_case "header" (payload_header 0) 2147483648 "a5a5a5a5a5a5a5a5"
@@ -108,59 +105,56 @@ let adjacent_status :=
     | _  -> ("", "")
 
 // A call taken with a status and a slot, labeled by both.
-let take_case :=
-  | (record_name : bytes) (payload : abi.members) (code : u32) (slot_text : bytes)
-    : (bytes, bytes) -> (
+let take_case : bytes -> abi.members -> u32 -> bytes -> (bytes, bytes) :=
+  | record_name payload code slot_text -> (
     let slot_label := spaced record_name (joined "slot " slot_text);
     let label      := listed (joined "take " (signed_text code), slot_label);
     (label, both_takes payload code slot_text)
   )
 
 // A status as the signed i32 it encodes.
-let signed_text :=
-  | (code : u32) : bytes -> match true with
+let signed_text : u32 -> bytes :=
+  | code -> match true with
     | _ when code < 2147483648 -> decimal code
     | _                        -> joined "-" (decimal (0 - code))
 
 // header(u8,u32) of lyren/.x/spec/18-interfaces.md as the payload.
-let payload_header :=
-  | (_ : u32) : abi.members ->
+let payload_header : u32 -> abi.members :=
+  | _ ->
     abi.member ("tag", abi.unsigned 8,
       abi.member ("count", abi.unsigned 32, abi.no_members))
 
-let payload_flag :=
-  | (_ : u32) : abi.members ->
+let payload_flag : u32 -> abi.members :=
+  | _ ->
     abi.member ("ready", abi.boolean,
       abi.member ("count", abi.unsigned 32, abi.no_members))
 
-let payload_flag_last :=
-  | (_ : u32) : abi.members ->
+let payload_flag_last : u32 -> abi.members :=
+  | _ ->
     abi.member ("count", abi.unsigned 32,
       abi.member ("ready", abi.boolean, abi.no_members))
 
 // An outcome handed to a caller of the header through an n-byte slot.
-let header_give :=
-  | (outcome : status.outcome) (n : u32) : bytes ->
-    both_gives (payload_header 0) outcome n
+let header_give : status.outcome -> u32 -> bytes :=
+  | outcome n -> both_gives (payload_header 0) outcome n
 
-let both_gives :=
-  | (payload : abi.members) (outcome : status.outcome) (n : u32) : bytes -> (
+let both_gives : abi.members -> status.outcome -> u32 -> bytes :=
+  | payload outcome n -> (
     let linux_words := give_on abi.linux payload outcome (sentinel_slot n);
     let board_words := give_on abi.board payload outcome (sentinel_slot n);
     both_words linux_words board_words
   )
 
-let give_on :=
-  | (target_key : abi.target) (payload : abi.members) (outcome : status.outcome)
-    (slot : bytes) : bytes -> (
+let give_on : abi.target -> abi.members -> status.outcome -> bytes -> bytes :=
+  | target_key payload outcome slot -> (
     let laid   := payload_layout target_key payload;
     let handed := status.give target_key payload laid outcome slot;
     handed_words payload handed slot
   )
 
 // The status handed back and the slot's bytes afterwards.
-let handed_words :=
-  | (payload : abi.members) (handed : status.handed) (slot : bytes) : bytes -> (
+let handed_words : abi.members -> status.handed -> bytes -> bytes :=
+  | payload handed slot -> (
     let after := joined "slot " (hex_text slot 0);
     match handed with
       | status.returned code ->
@@ -174,8 +168,8 @@ let handed_words :=
   )
 
 // Two lowercase hexadecimal digits per byte.
-let hex_text :=
-  | (slot : bytes) (k : u32) : bytes -> match size slot - k with
+let hex_text : bytes -> u32 -> bytes :=
+  | slot k -> match size slot - k with
     | 0 -> alloc 0
     | _ -> (
       let byte_value := get (slot, k);
@@ -186,8 +180,8 @@ let hex_text :=
     )
 
 // A refusal names its member when a value caused it.
-let refusal_of :=
-  | (payload : abi.members) (reason : records.unencodable) (which : u32) : bytes -> (
+let refusal_of : abi.members -> records.unencodable -> u32 -> bytes :=
+  | payload reason which -> (
     let label := member_label payload which;
     let named := joined (unencodable_words reason) (joined ": " label);
     match reason with
@@ -197,32 +191,31 @@ let refusal_of :=
       | records.value_beyond_width -> named
   )
 
-let unencodable_words :=
-  | (reason : records.unencodable) : bytes -> match reason with
+let unencodable_words : records.unencodable -> bytes :=
+  | reason -> match reason with
     | records.slot_length        -> "slot length"
     | records.value_count        -> "value count"
     | records.truth_out_of_range -> "Boolean out of range"
     | records.value_beyond_width -> "value beyond width"
 
 // A slot of n bytes, each the sentinel 0xa5.
-let sentinel_slot :=
-  | (n : u32) : bytes -> fill (alloc n) 0 165
+let sentinel_slot : u32 -> bytes :=
+  | n -> fill (alloc n) 0 165
 
-let fill :=
-  | (slot : bytes) (k byte_value : u32) : bytes -> match size slot - k with
+let fill : bytes -> u32 -> u32 -> bytes :=
+  | slot k byte_value -> match size slot - k with
     | 0 -> slot
     | _ -> (
       let _ := put (slot, k, byte_value);
       fill slot (k + 1) byte_value
     )
 
-let header_success :=
-  | (tag count_value : u32) : status.outcome ->
-    status.succeeded (values_of tag count_value)
+let header_success : u32 -> u32 -> status.outcome :=
+  | tag count_value -> status.succeeded (values_of tag count_value)
 
 // Two words per member from (low word, high word zero) pairs.
-let values_of :=
-  | (first second : u32) : bytes -> (
+let values_of : u32 -> u32 -> bytes :=
+  | first second -> (
     let values := alloc 16;
     let _      := abi.put_word values 0 first;
     let _      := abi.put_word values 8 second;

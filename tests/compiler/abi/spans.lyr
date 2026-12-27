@@ -16,8 +16,8 @@ let env.deps.compiler.backends.native.abi.spans
 
 // The probe that answers each span row. The others are pending here. The
 // lifting receives no memory, so a refusal comes before any access.
-let probe :=
-  | (id : bytes, _ : bytes) : bytes -> match true with
+let probe : (bytes, bytes) -> bytes :=
+  | (id, _) -> match true with
     | _ when same_text id "abi_length"   -> (
       let cause := "reject, null with elements";
       both_rows (narrow 0) (narrow 1) cause
@@ -38,36 +38,37 @@ let probe :=
     | _                                  -> ""
 
 // The same descriptor of u8 elements as RAM on both targets.
-let both_rows :=
-  | (address length : spans.wide) (cause : bytes) : bytes -> (
+let both_rows : spans.wide -> spans.wide -> bytes -> bytes :=
+  | address length cause -> (
     let on_linux    := lift abi.linux (abi.unsigned 8) spans.ram address length;
     let on_board    := lift abi.board (abi.unsigned 8) spans.ram address length;
     let linux_words := row_words abi.linux on_linux cause "reject";
     both_words linux_words (row_words abi.board on_board cause "reject")
   )
 
-let lift :=
-  | (target_key : abi.target) (ty : abi.scalar) (wanted : spans.permission)
-    (address length : spans.wide) : spans.view -> (
+let lift :
+  abi.target -> abi.scalar -> spans.permission -> spans.wide -> spans.wide ->
+    spans.view :=
+  | target_key ty wanted address length -> (
     let regions := regions_of target_key;
     spans.lift target_key (lone ty) regions wanted address length
   )
 
-let regions_of :=
-  | (target_key : abi.target) : spans.regions -> match target_key with
+let regions_of : abi.target -> spans.regions :=
+  | target_key -> match target_key with
     | abi.linux -> linux_regions 0
     | abi.board -> board_regions 0
 
 // One mapping of 4 GiB of RAM at 0x7f0000000000 in a Linux process.
-let linux_regions :=
-  | (_ : u32) : spans.regions ->
+let linux_regions : u32 -> spans.regions :=
+  | _ ->
     spans.region (spans.wide (32512, 0), spans.wide (1, 0), spans.ram, spans.no_regions)
 
 // The board of lyren/.x/spec/36-freestanding.md as its scenarios size it:
 // 64 KiB of read-only flash at 0, 16 KiB of SRAM at 0x20000000 and the
 // 512 MiB peripheral window at 0x40000000.
-let board_regions :=
-  | (_ : u32) : spans.regions -> (
+let board_regions : u32 -> spans.regions :=
+  | _ -> (
     let window := narrow 536870912;
     let device :=
       spans.region (narrow 1073741824, window, spans.device, spans.no_regions);
@@ -75,24 +76,23 @@ let board_regions :=
     spans.region (narrow 0, narrow 65536, spans.read_only, sram)
   )
 
-let narrow :=
-  | (low : u32) : spans.wide -> spans.wide (0, low)
+let narrow : u32 -> spans.wide :=
+  | low -> spans.wide (0, low)
 
-let lone :=
-  | (ty : abi.scalar) : abi.members -> abi.member ("", ty, abi.no_members)
+let lone : abi.scalar -> abi.members :=
+  | ty -> abi.member ("", ty, abi.no_members)
 
 // A refusal for the row's own reason is spelled as the row spells it. Any
 // other refusal keeps its reason, so a span rejected for the wrong cause
 // differs from the row.
-let row_words :=
-  | (target_key : abi.target) (view : spans.view) (cause refused : bytes) : bytes ->
-    match view with
+let row_words : abi.target -> spans.view -> bytes -> bytes -> bytes :=
+  | target_key view cause refused -> match view with
     | spans.refused fault -> claim (fault_words fault) cause refused
     | spans.empty_view    -> view_words target_key view
     | spans.bytes_at _    -> view_words target_key view
 
-let fault_words :=
-  | (fault : spans.fault) : bytes -> match fault with
+let fault_words : spans.fault -> bytes :=
+  | fault -> match fault with
     | spans.beyond_width     -> "reject, wider than the target"
     | spans.null_with_length -> "reject, null with elements"
     | spans.element_refused  -> "reject, element refused"
@@ -102,8 +102,8 @@ let fault_words :=
     | spans.outside_regions  -> "reject, outside every region"
     | spans.wrong_permission -> "reject, wrong permission"
 
-let view_words :=
-  | (target_key : abi.target) (view : spans.view) : bytes -> match view with
+let view_words : abi.target -> spans.view -> bytes :=
+  | target_key view -> match view with
     | spans.empty_view -> "canonical empty view"
     | spans.bytes_at (first, count) -> (
       let counted := joined "view of " (count_words count);
@@ -111,8 +111,8 @@ let view_words :=
     )
     | spans.refused fault -> fault_words fault
 
-let count_words :=
-  | (count : spans.wide) : bytes -> (
+let count_words : spans.wide -> bytes :=
+  | count -> (
     let spans.wide (high, low) := count;
     match high with
       | 0 -> decimal low
@@ -120,8 +120,8 @@ let count_words :=
   )
 
 // 0x and the board's eight digits, or sixteen on x86-64.
-let address_words :=
-  | (target_key : abi.target) (address : spans.wide) : bytes -> (
+let address_words : abi.target -> spans.wide -> bytes :=
+  | target_key address -> (
     let spans.wide (high, low) := address;
     let digits_text := hex_quad high low;
     match target_key with
@@ -129,8 +129,8 @@ let address_words :=
       | abi.board -> joined "0x" (copy_out digits_text 10 18)
   )
 
-let adjacent_rows :=
-  | (group i : u32) (extra : bytes) : u32 -> (
+let adjacent_rows : u32 -> u32 -> bytes -> u32 :=
+  | group i extra -> (
     let (label, seen) := match group with
       | 0 -> adjacent_span   i
       | _ -> adjacent_status i;
@@ -146,8 +146,8 @@ let adjacent_rows :=
 // Descriptors next to the span rows: empty and null spans, each refusal
 // alone, the edges of SRAM, device and flash permissions, and 64-bit
 // lengths and ends.
-let adjacent_span :=
-  | (i : u32) : (bytes, bytes) -> match i with
+let adjacent_span : u32 -> (bytes, bytes) :=
+  | i -> match i with
     | 0  -> board_span (abi.unsigned 32) spans.ram 536870912 0
     | 1  -> board_span (abi.unsigned 8)  spans.ram 0         4294967295
     | 2  -> board_span (abi.unsigned 32) spans.ram 536870912 1
@@ -178,18 +178,18 @@ let adjacent_span :=
     | 19 -> span_case abi.linux (abi.unsigned 8)  spans.ram (narrow 0) (narrow 0)
     | _  -> ("", "")
 
-let board_span :=
-  | (ty : abi.scalar) (wanted : spans.permission) (address length : u32)
-    : (bytes, bytes) -> (
+let board_span : abi.scalar -> spans.permission -> u32 -> u32 -> (bytes, bytes) :=
+  | ty wanted address length -> (
     let words_of_address := narrow address;
     span_case abi.board ty wanted words_of_address (narrow length)
   )
 
 // A descriptor on a target, named by its words, and what lifting it gives.
 // A value beyond the board's width keeps all sixteen digits.
-let span_case :=
-  | (target_key : abi.target) (ty : abi.scalar) (wanted : spans.permission)
-    (address length : spans.wide) : (bytes, bytes) -> (
+let span_case :
+  abi.target -> abi.scalar -> spans.permission -> spans.wide -> spans.wide ->
+    (bytes, bytes) :=
+  | target_key ty wanted address length -> (
     let spans.wide (high, low) := address;
     let shown := match high with
       | 0 -> address_words target_key address
@@ -201,23 +201,23 @@ let span_case :=
     (label, view_words target_key view)
   )
 
-let type_name :=
-  | (ty : abi.scalar) : bytes -> match ty with
+let type_name : abi.scalar -> bytes :=
+  | ty -> match ty with
     | abi.unsigned bits -> joined "u" (decimal bits)
     | abi.signed   bits -> joined "i" (decimal bits)
     | abi.float    bits -> joined "f" (decimal bits)
     | abi.address       -> "address"
     | abi.boolean       -> "bool"
 
-let permission_name :=
-  | (wanted : spans.permission) : bytes -> match wanted with
+let permission_name : spans.permission -> bytes :=
+  | wanted -> match wanted with
     | spans.ram       -> "RAM"
     | spans.read_only -> "read-only"
     | spans.device    -> "device"
 
 // Bytes from offset in the mapping at 0x7f0000000000.
-let mapped :=
-  | (offset : u32) : spans.wide -> spans.wide (32512, offset)
+let mapped : u32 -> spans.wide :=
+  | offset -> spans.wide (32512, offset)
 
-let main :=
-  | (_ : u32) -> replay_listing 0
+let main : u32 -> u32 :=
+  | _ -> replay_listing 0
