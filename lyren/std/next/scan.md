@@ -117,6 +117,11 @@ system, so a test of a program needs no file. The
 
 ## What it costs
 
+When a line starts partway through the buffer and needs another read, the scanner moves
+its unfinished part to the front once. Further reads append there without moving that
+prefix again. [fragments.lyr](../../../tests/next/scan/fragments.lyr) finishes a line
+one byte at a time within the evaluator's limit on values.
+
 A program that counts the lines of 84 MB takes 107 ms, one in Go 91 and one in Rust 105.
 [A new pass](../../../coda/graph/reduction.md#a-byte-that-a-loop-looks-for) of Coda looks
 for the end of a line at eight bytes at once. Words are shorter than that, and each of them
