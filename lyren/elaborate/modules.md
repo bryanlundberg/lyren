@@ -91,6 +91,41 @@ how many steps its module lies below `env`. Two scopes that one module can name 
 around it, so the one with fewer steps is the wider one, which is all that the later
 filters ask.
 
+### Declared words
+
+A module whose path starts with `env.core` declares a word of the prelude, by [chapter
+17](../.x/spec/17-library.md#declared-words):
+
+```lyren
+let {pub} just : a -> option a := env.builtin.some
+
+let env.module := env.core.option
+
+let env.core.option.(just)
+
+let read : option u32 -> u32 :=
+  | (just x) -> x
+  | _        -> 0
+```
+
+- The whole body is the path `env.builtin.some`. The name stands for the word itself in
+  its own module and in each one that imports it, as if an import had renamed the word.
+  So patterns, their coverage, layouts and codes stay as they are, and the declaration is
+  gone when the program runs. [primitives.lyr](primitives.lyr) does this in the parse
+  filter.
+- The written type has to be the whole type of the word, with a letter for each type that
+  is open. `u32 -> option u32` is rejected for `type`, although it is true of `some`. A
+  type or an effect writes its sort, as `type 0 -> type 0` for `option` and `effect` for
+  `diverge`. [sorts.lyr](sorts.lyr) compares both. A declaration of an alias of another
+  type may write its sort too, as `let word : type 0 := u32`.
+- A word has no written type if none can tell all that it does. That goes for `alloc`,
+  `state` and `int`, which mean two things, for the handler `attempt`, for namespaces as
+  `checked`, and for words without a code. A type there is unsupported `type`.
+- The path as a value in any other module is rejected for `scope`, and so is a word that
+  the prelude does not have.
+
+[core_words.lyr](../.x/tests/library/modules/core_words.lyr) has a case for each rule.
+
 ### Linking
 
 The parse filter links the unit once, after the parse, and writes the
@@ -135,7 +170,8 @@ LIB.MOD shows each rule, for [imports](../.x/tests/library/modules/imports.lyr),
 the [order](../.x/tests/library/modules/order.lyr) of modules, their
 [packages](../.x/tests/library/modules/package.lyr) and
 [scopes](../.x/tests/library/modules/scopes.lyr),
-[patterns](../.x/tests/library/modules/patterns.lyr) and
+[patterns](../.x/tests/library/modules/patterns.lyr),
+[declared words](../.x/tests/library/modules/core_words.lyr) and
 [renames](../.x/tests/library/modules/renames.lyr). The pass hashes the names
 that each closed module gives. Importing 480 of 1,200 names takes 1.47 of the
 5 billion units of native fuel, 1.26 of them for the parse and the 1,200

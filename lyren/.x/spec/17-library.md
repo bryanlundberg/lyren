@@ -15,8 +15,9 @@ Start completion at `env.`. A path describes where to find a binding. Availabili
 
 | Path | Meaning |
 | --- | --- |
-| `env.builtin` | Compiler primitives. Keep this boundary small and expose ordinary library paths for common use. |
-| `env.core` | Freestanding definitions. Group numbers under `num`, storage under `mem`, raw operations under `ptr`, vectors under `simd`, atomics under `sync` and handlers under `effect`. Expose `type`, `path`, `proof`, `reflect` and `syntax` through the same mechanism. |
+| `env.builtin` | The primitives of the compiler. Only the modules of `env.core` read it, see [below](#declared-words). |
+| `env.core` | Freestanding definitions. It [declares each word of the language](#declared-words) that is no syntax, grouped by what a reader looks for. |
+| `env.s0` | What only [S0](s0/README.md) has: `env.s0.io` and `env.s0.mem`. An import of it in the full dialect is an error that says so. |
 | `env.alloc` | Allocator-dependent operations, usable with a supplied allocator without OS services. |
 | `env.std` | Discoverable standard facade including re-exports of core and allocation APIs. Bind `std` from here. |
 | `env.package`, `env.module` | Root of the compiling package and current lexical module. |
@@ -41,6 +42,56 @@ Imports are the first declarations of a file. Only comments may precede
 them, and an import after another declaration is an error. No name is
 imported implicitly, so a reader finds the origin of every name at the
 top of the file that uses it.
+
+### Declared words
+
+A program meets `u32`, `some` or `log` and has to find where it comes from. So each such
+word is declared once, with its type and a comment, in a module of `env.core`:
+
+```lyren
+// A value that may be missing.
+let {pub} option : type 0 -> type 0 := env.builtin.option
+
+// The value is there.
+let {pub} some : a -> option a := env.builtin.some
+
+let env.module := env.core.option
+```
+
+A file imports what it uses, as `let env.core.option.(none, option, some)`, and may give a
+word another name there. Such a declaration is an alias: its name stands for the primitive
+itself, in patterns, layouts and types too, and nothing of it is left when the program
+runs. The type is checked against the primitive, and a wrong one is an error, never an
+axiom. Where the language cannot state the type yet, as for `attempt`, the declaration has
+none, and its comment gives the rule.
+
+| Module | Words |
+| --- | --- |
+| `env.core.num` | `u8` to `u128`, `i8` to `i128`, `f32`, `f64`, `nat`, `fin`, `int`, `uint`, `float`, `rational`, `succ` |
+| `env.core.arith` | `div`, `mod`, `quot`, `rem`, `fma`, `fast`, `checked`, `overflowing`, `saturating`, `ieee`, `bits` |
+| `env.core.bool` | `bool`, `true`, `false`, `decide_bool` |
+| `env.core.option` | `option`, `some`, `none` |
+| `env.core.result` | `result`, `ok`, `err`, `inl`, `inr` |
+| `env.core.unit` | `unit`, `never` |
+| `env.core.text` | `string`, `str`, `bytes` |
+| `env.core.array` | `array`, `slice`, `vector` |
+| `env.core.mem` | `ref`, `mut`, `cell`, `box`, `alloc`, `provider`, `arena`, `stack`, `mem`, `drop`, `linear` |
+| `env.core.ptr` | `ptr`, `ptr_mut`, `unsafe` |
+| `env.core.simd` | `simd`, `select_lanes` |
+| `env.core.sync` | `atomic`, `relaxed`, `acquire`, `release`, `acq_rel`, `seq_cst` |
+| `env.core.effect` | `log`, `state`, `fail`, `diverge`, `attempt` |
+| `env.core.failure` | `oom`, `zero_divisor`, `bounds`, `invalid_shift`, `out_of_range` |
+| `env.core.task` | `async`, `future`, `join`, `race`, `scope`, `fork` |
+| `env.core.proof` | `refl`, `refine` |
+| `env.core.lazy` | `lazy` |
+
+Only syntax needs no import: the keywords, `env`, `new`, `foreign`, `layout` and its
+modifiers, and the sorts `type`, `level`, `usage` and `effect`. A word behind a dot, as
+`await` in `job.await`, belongs to the type in front of it.
+
+The [modules of a unit](../../elaborate/modules.md#declared-words) say what the full
+dialect has of this. The words are still in scope without an import until all files name
+them.
 
 ## Encapsulation
 
