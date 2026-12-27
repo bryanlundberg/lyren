@@ -81,15 +81,15 @@ The machine had less to spare when `groups` and `roads` ran, which wait for the 
 compare their columns with each other and not with the rows above.
 
 Before step 1 the first four took 1,409, 2,153, 2,297 and 276 ms. The reports on
-[step 1](../../.x/bench/performance.md#a-vector-in-place--2026-12-26),
-[step 2](../../.x/bench/performance.md#a-map-in-place--2026-12-26),
-[step 3](../../.x/bench/performance.md#a-text-that-grows--2026-12-26),
+[step 1](../../.x/bench/containers.md#a-vector-in-place--2026-12-26),
+[step 2](../../.x/bench/containers.md#a-map-in-place--2026-12-26),
+[step 3](../../.x/bench/containers.md#a-text-that-grows--2026-12-26),
 [step 4](../../.x/bench/optimizer.md#the-first-of-many--2026-12-26),
 [step 5](../../.x/bench/optimizer.md#a-row-with-two-ends--2026-12-26),
 [step 6](../../.x/bench/optimizer.md#data-for-others--2026-12-26),
 [step 7](../../.x/bench/optimizer.md#words-of-64-bits--2026-12-27),
 [step 8](../../.x/bench/performance.md#tests-that-draw-values--2026-12-27) and
-[step 9](../../.x/bench/performance.md#vectors-in-a-vector--2026-12-27) say what changed.
+[step 9](../../.x/bench/containers.md#vectors-in-a-vector--2026-12-27) say what changed.
 
 What is left, in the order of what it costs:
 

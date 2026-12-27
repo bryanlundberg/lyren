@@ -68,16 +68,16 @@ of that language has nothing to compare. The latest table comes from `go build` 
 
 [core.md](../../../lyren/std/core.md#speed) has that table.
 The reports tell what changed it for
-[vectors](../performance.md#a-vector-in-place--2026-12-26), for
-[maps](../performance.md#a-map-in-place--2026-12-26) and
-[their keys](../performance.md#a-row-of-texts-in-place--2026-12-26), for
-[texts](../performance.md#a-text-that-grows--2026-12-26), for
+[vectors](../containers.md#a-vector-in-place--2026-12-26), for
+[maps](../containers.md#a-map-in-place--2026-12-26) and
+[their keys](../containers.md#a-row-of-texts-in-place--2026-12-26), for
+[texts](../containers.md#a-text-that-grows--2026-12-26), for
 [heaps](../optimizer.md#the-first-of-many--2026-12-26), for
 [deques](../optimizer.md#a-row-with-two-ends--2026-12-26), for
 [checksums and encodings](../optimizer.md#data-for-others--2026-12-26), for
 [long numbers](../optimizer.md#words-of-64-bits--2026-12-27), for
 [tests](../performance.md#tests-that-draw-values--2026-12-27) and for
-[vectors of vectors](../performance.md#vectors-in-a-vector--2026-12-27).
+[vectors of vectors](../containers.md#vectors-in-a-vector--2026-12-27).
 
 To add a program write it here and put its name into `program_name` in
 [report.lyr](report.lyr).
