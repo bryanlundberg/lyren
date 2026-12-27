@@ -112,7 +112,10 @@ block the verifier allows and adds a single literal.
 The [dominator order](../coda/graph/flow.lyr)
 uses subtree sizes to place blocks in two walks. The
 [graph tests](../tests/compiler/coda/graph/paths.lyr) check the order when a
-join separates a block from its dominator in postorder. Check the
+join separates a block from its dominator in postorder. On a small
+graph each source contributes just once per target. In suite 52
+`report fold` on [`s240`](../tests/compiler/coda/graph/apart.lyr) now
+keeps all 1,044,960 cells within the step budget. Check the
 [pass cases](../tests/compiler/coda/graph/README.md#passes) and compare
 the final modules when changing [request sizes](../coda/graph/README.md#size-of-a-request).
 The optimizer [keeps what it found](../coda/graph/README.md#files) about a
