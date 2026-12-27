@@ -238,6 +238,12 @@ nobody has written yet, see [groups.md](../coda/graph/groups.md). Compare the fi
 modules with and without that when a pass or the writer changes.
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks the size limit and
 restores the blocks after a function moves.
+
+[Profiles by function](../.x/profile/README.md) work for the programs of Lyren, Coda and
+Tono. [Their first results](../.x/bench/functions.md) say what is left: `optimize` and
+`lift` take most of a build. Compare every filter after a change to a pass. A `main` with
+more than 20 blocks costs each function of a tool the place of its memory.
+
 Before verification, [work.lyr](../coda/graph/work.lyr) uses the reader's
 counts of direct calls per caller and callee. [Suite 52](../tests/compiler/coda/graph/priced.lyr)
 compares the work for each function with a scan of its code, including
