@@ -36,6 +36,24 @@ with its memory:
 { echo P4096; cat .work/dev/coda+graph/verify.b0; } | "$P+lift/lift" > verify.json
 ```
 
+## Wire v2
+
+A `2` in front of all this asks for the module in [Wire v2](../graph/wire.md). It has the
+bytes that [`convert`](../graph/wire.md#the-way-back) makes of the JSON:
+
+```sh
+{ printf 2F; cat .work/dev/coda+graph/verify.b0; } | "$P+lift/lift" > verify.cw
+```
+
+Nothing asks for it yet but the suite. `./x boot` and `lyr build` take JSON.
+
+One walk through the image writes both formats, by the functions of [out.lyr](out.lyr).
+JSON goes out as it comes. Wire v2 has its tables of names, signatures and constants in
+front of the code, so the lifter keeps the bodies until the end of the walk and leaves gaps
+for the numbers that it learns last. It says whether everything fits before it writes the
+first byte, so a refusal stands alone. The tables take 5 MiB, for which it asks only behind
+a `2`.
+
 ## What becomes of an image
 
 An image of C0 starts with 246 records: a trap, seven routines and the entry.
@@ -217,7 +235,7 @@ to them:
 | `unsupported size` | More than 458,752 records, which C0 never writes, or 4,000 functions, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 48 imports |
 
 Each of these is the last line, and the tool ends with status 1. A part of the
-module can stand before it.
+module can stand before it, but not in [Wire v2](#wire-v2).
 
 ## Files
 
@@ -225,7 +243,7 @@ module can stand before it.
 | --- | --- |
 | [lift_main.lyr](lift_main.lyr) | The tool, and the functions `main` and `alloc` |
 | [image.lyr](image.lyr) | Reads an image and checks its records |
-| [imports.lyr](imports.lyr) | The request in front of an image, the table in front of a process, and what the module imports for it |
+| [imports.lyr](imports.lyr) | The request in front of an image, the table in front of a process, and which of these the module needs |
 | [bodies.lyr](bodies.lyr), [calls.lyr](calls.lyr) | The blocks of each import, and the words for blocks that no walk finds |
 | [runtime.lyr](runtime.lyr) | The 246 records of C0 and what a call of each routine costs |
 | [functions.lyr](functions.lyr) | Finds the functions, their inputs and their results |
@@ -236,7 +254,12 @@ module can stand before it.
 | [wide.lyr](wide.lyr) | Finds the functions that compute with [words of 64 bits](#words-of-64-bits) and with floating numbers, and writes their instruction |
 | [joins.lyr](joins.lyr) | The places where ways meet |
 | [values.lyr](values.lyr) | What stands in the slots and on the stack |
-| [out.lyr](out.lyr) | The text of the module |
+| [out.lyr](out.lyr) | The module, as the text of Wire v1 or the bytes of Wire v2 |
+| [codes.lyr](codes.lyr), [names.lyr](names.lyr) | The operations and the names of a module, as numbers and as texts |
+| [origins.lyr](origins.lyr) | The declarations of what a module imports |
+| [wire.lyr](wire.lyr) | Keeps the bodies of [Wire v2](#wire-v2) until the tables are known |
+| [wire_tables.lyr](wire_tables.lyr) | Sorts the names, signatures and constants |
+| [wire_sections.lyr](wire_sections.lyr) | Checks that all fits, and writes the sections |
 | [refusal.lyr](refusal.lyr) | The answers that give no module |
 | [room.lyr](room.lyr) | Where all of this lies in memory |
 

@@ -1,7 +1,7 @@
-// Read a B0 image that C0 wrote and print the program as a module of Wire v1. With an F
-// in front of the image the module counts no units, so nothing ends it for lack of them.
-// P4096 and a line feed there, behind the F if both stand, ask for a module of 4,096
-// pages. The allocator still ends where the image has it.
+// Read a B0 image that C0 wrote and print the program as a module of Wire v1, or of Wire v2
+// behind a 2. With an F in front of the image the module counts no units, so nothing ends
+// it for lack of them. P4096 and a line feed there ask for a module of 4,096 pages. The
+// allocator still ends where the image has it. The three stand in this order.
 //
 //   malformed image         the bytes are no image
 //   unsupported record N    C0 does not write this, or not known yet
@@ -11,8 +11,9 @@
 // Each of these is the last line, and the tool ends with status 1.
 let env.memory := 15
 
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
+let env.s0.io.(read)
 let env.s0.mem.(alloc, bytes, get, put)
 let env.package.graph.cells
 
@@ -28,15 +29,49 @@ let env.package.lift.runtime
 
 let env.package.lift.functions
 
+let env.package.lift.names
+
+let env.package.lift.codes
+
+let env.package.lift.values
+
+let env.package.lift.wire
+
+let env.package.lift.out
+
+let env.package.lift.calls
+
+let env.package.lift.origins
+
 let env.package.lift.body
 
+let env.package.lift.wire_sections
+
 let main : u32 -> u32 :=
-  | _ -> (
-    let b := alloc room.extent;
-    let _ := image.take b |> asked b |> functions.find b;
-    let _ := start b;
-    let _ := each b 0 (functions.count b);
-    text.show "\n]}\n"
+  | _ -> match read 0 with
+    | 50    -> (
+      let b := alloc room.wire_extent;
+      let _ := put (b, room.second, 1);
+      let _ := read 0 |> module b;
+      wire_sections.module b (pages b) runtime.frame_bytes
+    )
+    | first -> (
+      let b := alloc room.extent;
+      let _ := module b first;
+      text.show "\n]}\n"
+    )
+
+// The first byte of the image or of what it is asked for has been read.
+let module : bytes -> u32 -> u32 :=
+  | b first -> (
+    let _ := image.take b first |> asked b |> functions.find b;
+    let _ := match get (b, room.second) with
+      | 0 -> show_front b
+      | _ -> number_all b;
+    let _ := out.set_round b out.written;
+    let _ := entry b;
+    let _ := allocator b;
+    each b 0 (functions.count b)
   )
 
 // Whether a module can do what the program asks of the system is known before any text
@@ -44,9 +79,9 @@ let main : u32 -> u32 :=
 let asked : bytes -> u32 -> u32 :=
   | b stop -> match imports.count b with
     | 0 -> stop
-    | _ -> calls b 0 stop
+    | _ -> asks b 0 stop
 
-let calls : bytes -> u32 -> u32 -> u32 :=
+let asks : bytes -> u32 -> u32 -> u32 :=
   | b i stop -> match i with
     | _ when i = stop -> stop
     | _ -> (
@@ -54,52 +89,19 @@ let calls : bytes -> u32 -> u32 -> u32 :=
         | 12 -> image.operand b i |> imports.called b
         | 14 -> image.operand b i |> imports.called b
         | _  -> 0;
-      calls b (i + 1) stop
+      asks b (i + 1) stop
     )
 
-let each : bytes -> u32 -> u32 -> u32 :=
-  | b n stop -> match n with
-    | _ when n = stop -> 0
-    | _ -> (
-      let _ := body.function b n;
-      each b (n + 1) stop
-    )
-
-// The entry of the image, which sets the end of the used memory, and its
-// routine for more of it.
-let start : bytes -> u32 :=
+// The text in front of the functions.
+let show_front : bytes -> u32 :=
   | b -> (
-    let (zero, given) := match runtime.takes_zero b with
-      | true  -> ("[\"const\",\"i32\",0],", ",2")
-      | false -> ("", "");
     let _ := put (b, room.begun, 1);
     let _ := text.show "{\"version\":1,\"memory\":";
     let _ := pages b |> text.decimal;
     let _ := text.show ",\"room\":";
     let _ := text.decimal runtime.frame_bytes;
-    let _ := imports.asked_for b;
-    let _ := text.show ",\"exports\":[\"main\"],\"functions\":[\n";
-    let _ := text.show "  {\"name\":\"main\",\"results\":[],\"blocks\":[\n";
-    let _ := text.show "    {\"args\":[],\"body\":[";
-    let _ := charge b runtime.before_main;
-    let _ := separated b;
-    let _ := text.show "[\"const\",\"i32\",8],[\"const\",\"i32\",65536],";
-    let _ := text.show "[\"store32\",0,1],";
-    let _ := text.show zero;
-    let _ := text.show "[\"call\",\"f";
-    let _ := image.operand b runtime.call_of_main |> text.decimal;
-    let _ := text.show "\"";
-    let _ := text.show given;
-    let _ := text.show "]";
-    let _ := separated b;
-    let _ := runtime.after_main b |> charge b;
-    let _ := text.show "],\"end\":[\"return\"]}]},\n";
-    let _ := text.show "  {\"name\":\"alloc\",\"results\":[\"i32\"],\"blocks\":[\n";
-    let _ := text.show "    {\"args\":[\"i32\"],\"body\":[[\"const\",\"i32\",8],";
-    let _ := text.show "[\"load32\",1],[\"const\",\"i32\",";
-    let _ := text.decimal (image.memory b + 1);
-    let _ := text.show "],[\"sub\",3,2],[\"lt_u\",0,4],[\"check\",5],";
-    text.show "[\"add\",2,0],[\"store32\",1,6]],\"end\":[\"return\",2]}]}"
+    let _ := origins.show b;
+    text.show ",\"exports\":[\"main\"],\"functions\":["
   )
 
 // The page count of the module.
@@ -108,17 +110,74 @@ let pages : bytes -> u32 :=
     | 0 -> image.memory b / 65536
     | _ -> cells.load4 b room.asked_pages
 
+// Wire v2 names a function by its number, so all of them have one before the first call.
+let number_all : bytes -> u32 :=
+  | b -> (
+    let _     := wire.begin b;
+    let count := origins.number b;
+    let _     := wire.identify b names.main count;
+    let _     := wire.identify b names.allocator (count + 1);
+    number_from b 0 (count + 2)
+  )
+
+let number_from : bytes -> u32 -> u32 -> u32 :=
+  | b n next -> match n with
+    | _ when n = functions.count b -> 0
+    | _ when body.is_left_out b n  -> number_from b (n + 1) next
+    | _ -> (
+      let _ := wire.identify b (names.functions + n) next;
+      number_from b (n + 1) (next + 1)
+    )
+
+// The entry of the image, which sets the end of the used memory.
+let entry : bytes -> u32 :=
+  | b -> (
+    let n     := image.operand b runtime.call_of_main |> functions.starting_at b 0;
+    let _     := out.function b names.main 0 0;
+    let _     := calls.begin b 0;
+    let _     := charge b runtime.before_main;
+    let place := out.literal b 8;
+    let _     := out.literal b 65536 |> out.pair b codes.store32 place;
+    let _     := match runtime.takes_zero b with
+      | true  -> (
+        let zero := out.literal b 0;
+        let _    := out.call b (names.functions + n) 1;
+        out.value b zero
+      )
+      | false -> out.call b (names.functions + n) 0;
+    let _ := out.close b;
+    let _ := body.given b n |> calls.define b;
+    let _ := runtime.after_main b |> charge b;
+    let _ := out.give b 0;
+    let _ := out.leave b;
+    out.finish b
+  )
+
+// Its routine for more of the memory.
+let allocator : bytes -> u32 :=
+  | b -> (
+    let _     := out.function b names.allocator 1 1;
+    let _     := calls.begin b 1;
+    let place := out.literal b 8;
+    let start := calls.one b codes.load32 place;
+    let limit := out.literal b (image.memory b + 1);
+    let left  := calls.two b codes.sub limit start;
+    let _     := calls.two b codes.lt_u 0 left |> calls.holds b;
+    let _     := calls.two b codes.add start 0 |> out.pair b codes.store32 place;
+    let _     := calls.gives b start;
+    out.finish b
+  )
+
 // What the entry pays for its records, unless the module counts no units.
 let charge : bytes -> u32 -> u32 :=
   | b units -> match get (b, room.free) with
     | 1 -> 0
-    | _ -> (
-      let _ := text.show    "[\"spend\",";
-      let _ := text.decimal units;
-      text.show "]"
-    )
+    | _ -> out.amount b codes.spend units
 
-let separated : bytes -> u32 :=
-  | b -> match get (b, room.free) with
-    | 1 -> 0
-    | _ -> text.show ","
+let each : bytes -> u32 -> u32 -> u32 :=
+  | b n stop -> match n with
+    | _ when n = stop -> 0
+    | _ -> (
+      let _ := body.function b n;
+      each b (n + 1) stop
+    )

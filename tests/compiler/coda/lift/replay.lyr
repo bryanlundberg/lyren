@@ -28,6 +28,8 @@
 // front of the image, with a line feed behind it. The answer is the refusal of the
 // lifter, or the pages of a module that is otherwise the one without the P.
 //
+// Each module and each refusal is also asked for in Wire v2, see written_in_both.
+//
 // The lines of processes.txt are `NAME | PROGRAM | EDITS | REQUEST | END`. Only a linker
 // gives the imports their code, so machine.lyr cannot run such an image, and the line
 // states what its module does.
@@ -63,6 +65,8 @@ let main : u32 -> u32 :=
     let _     := every_line dir (lift_file "changed.txt")   changed_run;
     let asks  := every_line dir (lift_file "processes.txt") asked;
     let _     := report asks " runs of a process ended as stated\n";
+    let _     := in_child dir "tests/compiler/files/calls.lyr" bound;
+    let _     := in_child dir "tests/compiler/files/edges.lyr" bound;
     let tools := every_line dir (lift_file "tools.txt") carried;
     let _     := report tools " runs of tools did the same as modules\n";
     let sized := every_line dir (lift_file "pages.txt") paged;
@@ -83,6 +87,7 @@ let task := (
   | changed_run
   | asked
   | paged
+  | bound
 )
 
 let answer_line : bytes -> bytes -> task -> u32 :=
@@ -97,6 +102,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | changed_run  -> change_line dir line
     | asked        -> ask_line dir line
     | paged        -> page_line dir line
+    | bound        -> bind_line dir line
 
 let build_tools : bytes -> u32 :=
   | dir -> (
@@ -166,11 +172,12 @@ let page_line : bytes -> bytes -> u32 :=
       | false -> (
         let _ := run dir lifter sized output 1;
         let _ := refusal_of output |> same answer |> demand "the lifter said " answer;
-        0
+        load sized |> refused_in_wire dir answer
       )
       | true  -> (
         let _     := run dir lifter sized output 0;
         let _     := observe_file dir (append_bytes dir "check") output 0 (alloc 0);
+        let _     := load sized |> written_in_both dir output;
         let plain := match get (request, 0) with
           | 70 -> make_free dir
           | _  -> append_bytes dir "module.json";
@@ -219,8 +226,57 @@ let make_module : bytes -> u32 :=
     let module := append_bytes dir "module.json";
     let _      := run dir (append_bytes dir "lift") (image_path dir) module 0;
     let _      := observe_file dir (append_bytes dir "check") module 0 (alloc 0);
+    let _      := image_path dir |> load_within 1048576 |> written_in_both dir module;
     let _      := through_passes dir module;
     0
+  )
+
+// Hold the lifter to one module in both formats. A `2` in front of what it reads asks for
+// Wire v2, and `convert` of //coda/graph makes the same bytes of the JSON.
+let written_in_both : bytes -> bytes -> bytes -> u32 :=
+  | dir json source -> (
+    let want := append_bytes dir "want.cw";
+    let _    := run dir (append_bytes dir "both-convert") json want 0;
+    let made := in_wire dir source 0;
+    compare_files made want = 0 |> demand "convert writes another module than " made
+  )
+
+// A program that calls what a module can import. Suite 71 runs it, and this only compares
+// the two formats.
+let bind_line : bytes -> bytes -> u32 :=
+  | dir path -> (
+    let unit  := join_unit path (append_bytes dir "unit.lyr");
+    let _     := run dir "./bind" unit (image_path dir) 0;
+    let image := image_path dir |> load_within 524288;
+    let _     := bound_module dir "module.json" image;
+    append_bytes "F" image |> bound_module dir "free.json"
+  )
+
+let bound_module : bytes -> bytes -> bytes -> u32 :=
+  | dir leaf source -> (
+    let input := append_bytes dir "bound.b0";
+    let json  := append_bytes dir leaf;
+    let _     := save input source;
+    let _     := run dir (append_bytes dir "lift") input json 0;
+    let _     := observe_file dir (append_bytes dir "check") json 0 (alloc 0);
+    written_in_both dir json source
+  )
+
+// A refusal is the same in both formats. In Wire v2 no part of a module stands before it.
+let refused_in_wire : bytes -> bytes -> bytes -> u32 :=
+  | dir answer source -> (
+    let made := in_wire dir source 1;
+    let _    := refusal_of made |> same answer |> demand "in Wire v2 not " answer;
+    96 < get (load made, 0) |> demand "something stands before " answer
+  )
+
+let in_wire : bytes -> bytes -> u32 -> bytes :=
+  | dir source status -> (
+    let input := append_bytes dir "wire.b0";
+    let made  := append_bytes dir "made.cw";
+    let _     := append_bytes "2" source |> save input;
+    let _     := run dir (append_bytes dir "lift") input made status;
+    made
   )
 
 // The texts of the functions on floating numbers are those that C0 makes now.
@@ -320,6 +376,7 @@ let make_free : bytes -> bytes :=
     let free   := append_bytes dir "free.json";
     let _      := image_path dir |> load |> append_bytes "F" |> save wanted;
     let _      := run dir (append_bytes dir "lift") wanted free 0;
+    let _      := load wanted |> written_in_both dir free;
     free
   )
 
@@ -380,7 +437,8 @@ let refuse_line : bytes -> bytes -> u32 :=
     let output := append_bytes dir "output";
     let _      := run dir (append_bytes dir "lift") path output 1;
     let last   := refusal_of output;
-    part line 3 |> same last |> demand "the lifter said " last
+    let _      := part line 3 |> same last |> demand "the lifter said " last;
+    load path |> refused_in_wire dir last
   )
 
 let with_edits : bytes -> bytes -> u32 -> bytes :=

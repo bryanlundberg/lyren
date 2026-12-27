@@ -1,0 +1,314 @@
+// The functions of a module of Wire v2 while the lifter walks through them. Most of what a
+// body says is known then. The constants are not, since their order needs all of them, and
+// neither is how many instructions a block has when it begins. The store leaves a gap for
+// each of both. wire_tables.lyr gives the constants their numbers, and wire_sections.lyr
+// fills the gaps and writes everything. So a refusal stands alone.
+//
+// The bytes are those that `convert` of coda/graph makes of the module in Wire v1. Three
+// things hold for every module of the lifter and leave less to do than there: a path from
+// the entry leads to each block, a block stands behind those that dominate it, and every
+// signature has nothing but i32.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.cells
+
+let env.package.lift.room
+
+let env.package.lift.refusal
+
+let env.package.lift.values
+
+let {pub} begin : bytes -> u32 :=
+  | b -> cells.store4 b room.end room.store
+
+let {pub} count : bytes -> u32 -> u32 :=
+  | b at -> cells.load4 b at
+
+// Add one to a count that has to stay below a limit. Return what it was.
+let {pub} next : bytes -> u32 -> u32 -> u32 :=
+  | b at most -> (
+    let n := cells.load4 b at;
+    let _ := match n < most with
+      | true  -> cells.store4 b at (n + 1)
+      | false -> refusal.too_large b;
+    n
+  )
+
+let {pub} position : bytes -> u32 :=
+  | b -> cells.load4 b room.end
+
+let {pub} byte : bytes -> u32 -> u32 :=
+  | b x -> (
+    let at := next b room.end room.wire_extent;
+    put (b, at, x)
+  )
+
+let {pub} fixed2 : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := byte b (n % 256);
+    byte b (n / 256 % 256)
+  )
+
+let {pub} fixed4 : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := fixed2 b n;
+    fixed2 b (n / 65536)
+  )
+
+// An integer in its shortest form. The zeros at the low end of the first byte tell how many
+// bytes follow.
+let {pub} number : bytes -> u32 -> u32 :=
+  | b n -> match extent n with
+    | 1 -> byte b (2 * n + 1)
+    | 2 -> fixed2 b (4 * n + 2)
+    | 3 -> (
+      let _ := byte b (n % 32 * 8 + 4);
+      fixed2 b (n / 32)
+    )
+    | 4 -> fixed4 b (16 * n + 8)
+    | _ -> (
+      let _ := byte b (n % 8 * 32 + 16);
+      fixed4 b (n / 8)
+    )
+
+let {pub} extent : u32 -> u32 :=
+  | n -> match n with
+    | _ when n < 128       -> 1
+    | _ when n < 16384     -> 2
+    | _ when n < 2097152   -> 3
+    | _ when n < 268435456 -> 4
+    | _                    -> 5
+
+// The numbers of a function, in the order of the trailer. Before the sections are written
+// the first two are what the names and the signatures are sorted by, and the last two are
+// where its body begins and ends in the store.
+let {pub} name_field   := 0
+
+let {pub} type_field   := 4
+
+let {pub} flags_field  := 8
+
+let {pub} blocks_field := 12
+
+let {pub} values_field := 16
+
+let {pub} code_field   := 20
+
+let {pub} place_field  := 24
+
+let {pub} length_field := 28
+
+let {pub} row : u32 -> u32 :=
+  | k -> room.rows_of_module + 32 * k
+
+let last : bytes -> u32 :=
+  | b -> row (cells.load4 b room.own_count - 1)
+
+// Where the number of a function or an import stands by its name, and where that of its
+// string does.
+let {pub} identity : u32 -> u32 :=
+  | name -> room.identities + 8 * name
+
+let {pub} string_of : u32 -> u32 :=
+  | name -> identity name + 4
+
+let {pub} identify : bytes -> u32 -> u32 -> u32 :=
+  | b name n -> cells.store4 b (identity name) n
+
+// An import has a string of its own. Any number but 0 says so until that one is known.
+let {pub} import : bytes -> u32 -> u32 -> u32 :=
+  | b name n -> (
+    let _ := cells.store4 b (string_of name) 1;
+    identify b name n
+  )
+
+// Begin the next function. It takes and gives so many words.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name inputs results -> (
+    let _  := next b room.own_count room.most_names;
+    let at := last b;
+    let _  := cells.store4 b (at + name_field) name;
+    let _  := signature_key inputs results |> cells.store4 b (at + type_field);
+    let _  := cells.store4 b (at + code_field) 0;
+    let _  := position b |> cells.store4 b (at + place_field);
+    let _  := count b room.type_bytes + inputs + results + 8
+      |> cells.store4 b room.type_bytes;
+    cells.store4 b room.flags 0
+  )
+
+// Signatures have the order of their bytes. Those begin with the number of the inputs, and
+// that of the results stands behind as many equal bytes.
+let signature_key : u32 -> u32 -> u32 :=
+  | inputs results -> 65536 * count_key inputs + count_key results
+
+// The bytes of a number below 16384, the first one on top, and that number again.
+let count_key : u32 -> u32 :=
+  | n -> match n < 128 with
+    | true  -> 256 * (2 * n + 1)
+    | false -> 256 * (n % 64 * 4 + 2) + n / 64
+
+let {pub} counted_by : u32 -> u32 :=
+  | key -> match key / 256 % 2 with
+    | 1 -> key / 512
+    | _ -> key / 1024 + 64 * (key % 256)
+
+// A gap can be the last thing in a body and the first one in the next. The byte between the
+// two bodies tells which of them has it.
+let {pub} finish : bytes -> u32 :=
+  | b -> (
+    let at := last b;
+    let _  := cells.load4 b room.flags  |> cells.store4 b (at + flags_field);
+    let _  := cells.load  b room.blocks |> cells.store4 b (at + blocks_field);
+    let _  := values.coming b |> cells.store4 b (at + values_field);
+    let _  := position b |> cells.store4 b (at + length_field);
+    byte b 0
+  )
+
+let gap : bytes -> u32 -> u32 :=
+  | b what -> (
+    let at := room.gaps + 8 * next b room.gap_count room.most_gaps;
+    let _  := position b |> cells.store4 b at;
+    cells.store4 b (at + 4) what
+  )
+
+// Begin a block. The signature has the inputs of the first one.
+let {pub} block : bytes -> u32 -> u32 -> u32 :=
+  | b n inputs -> (
+    let _ := match n with
+      | 0 -> 0
+      | _ -> (
+        let _ := number b inputs;
+        words b inputs
+      );
+    let _ := count b room.gap_count |> cells.store4 b room.open_gap;
+    gap b 0
+  )
+
+// An input of a block has no grant in front of its type.
+let words : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := byte b 0;
+      let _ := number b 0;
+      words b (n - 1)
+    )
+
+// Count an instruction of the open block and write its operation. A gap has twice its
+// number.
+let {pub} operation : bytes -> u32 -> u32 :=
+  | b word -> (
+    let what := room.gaps + 8 * count b room.open_gap + 4;
+    let _    := cells.store4 b what (count b what + 2);
+    let at   := last b + code_field;
+    let _    := cells.store4 b at (count b at + 1);
+    let _    := evidence b word;
+    byte b word
+  )
+
+// What a function says about itself in its flags, and the module in its profiles.
+let uses_memory  := 1
+
+let uses_floats  := 2
+
+let {pub} calls  := 64
+
+let {pub} cycles := 128
+
+let has_streams  := 16
+
+let has_floats   := 32
+
+let evidence : bytes -> u32 -> u32 :=
+  | b word -> match word with
+    | _ when word - 96 < 9  -> note b room.flags uses_memory
+    | _ when word - 48 < 16 -> (
+      let _ := note b room.profiles has_floats;
+      note b room.flags uses_floats
+    )
+    | 80  -> note b room.flags calls
+    | 114 -> (
+      let _ := note b room.profiles has_streams;
+      note b room.flags uses_memory
+    )
+    | 115 -> note b room.profiles has_streams
+    | _   -> 0
+
+let {pub} note : bytes -> u32 -> u32 -> u32 :=
+  | b at bit -> (
+    let bits := cells.load4 b at;
+    match bits / bit % 2 with
+      | 0 -> cells.store4 b at (bits + bit)
+      | _ -> 0
+  )
+
+// A value counts back from the next one.
+let {pub} operand : bytes -> u32 -> u32 :=
+  | b v -> match values.source_of b v with
+    | values.computed  n -> 2 * (values.coming b - 1 - n) |> number b
+    | values.word      n -> constant_of b n * 2 + 1 |> gap b
+    | values.long_word n -> long_of b n * 2 + 1 |> gap b
+
+// The sign stands in the lowest bit, and that is the order of the constants, too.
+let zigzag : u32 -> u32 :=
+  | n -> match n < 2147483648 with
+    | true  -> 2 * n
+    | false -> 2 * (4294967295 - n) + 1
+
+let {pub} word_by : u32 -> u32 :=
+  | key -> match key % 2 with
+    | 0 -> key / 2
+    | _ -> 4294967295 - key / 2
+
+let {pub} constant : u32 -> u32 :=
+  | k -> room.constants + 8 * k
+
+// The row of a constant. Each word has one.
+let constant_of : bytes -> u32 -> u32 :=
+  | b n -> (
+    let key := zigzag n;
+    key * 2654435761 / 131072 |> search b key
+  )
+
+let search : bytes -> u32 -> u32 -> u32 :=
+  | b key slot -> (
+    let at := room.constant_slots + 4 * slot;
+    let k  := cells.load4 b at;
+    match k with
+      | 0 -> (
+        let new := next b room.constant_count room.most_constants;
+        let _   := cells.store4 b (constant new) key;
+        let _   := cells.store4 b at (new + 1);
+        new
+      )
+      | _ when cells.load4 b (constant (k - 1)) = key -> k - 1
+      | _ -> search b key ((slot + 1) % room.slot_count)
+  )
+
+// The lifter writes six of 64 bits.
+let long_of : bytes -> u32 -> u32 :=
+  | b n -> search_longs b (zigzag n) room.most_constants
+
+let search_longs : bytes -> u32 -> u32 -> u32 :=
+  | b key k -> match k with
+    | _ when k = room.most_constants + count b room.long_count -> (
+      let _ := next b room.long_count room.most_longs;
+      let _ := cells.store4 b (constant k) key;
+      k
+    )
+    | _ when cells.load4 b (constant k) = key -> k
+    | _                                       -> search_longs b key (k + 1)
+
+let {pub} callee : bytes -> u32 -> u32 :=
+  | b name -> cells.load4 b (identity name) |> number b
+
+// An edge to a block that has begun closes a loop.
+let {pub} edge : bytes -> u32 -> u32 -> u32 :=
+  | b to inputs -> (
+    let _ := match to < cells.load b room.blocks with
+      | true  -> note b room.flags cycles
+      | false -> 0;
+    let _ := number b to;
+    number b inputs
+  )

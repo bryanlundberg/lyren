@@ -10,6 +10,12 @@ The two runs have to agree in the output and in the end. If the program halts
 they also spend the same units, and with fewer units both run out. The head of
 [replay.lyr](replay.lyr) says what holds for the other ends.
 
+The suite also asks for each of these modules in Wire v2, with and without a budget, with
+the pages of a request and with the imports of a process. The two programs of
+[suite 71](../../files) that call for files show every import. The bytes have to be those that
+[`convert`](../../../../coda/graph/wire.md#the-way-back) makes of the JSON. A refusal has
+to be the same in both formats, with no part of a module before it in Wire v2.
+
 ## Tables
 
 A line of [runs.txt](runs.txt) names a program of [programs](programs), its

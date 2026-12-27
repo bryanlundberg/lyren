@@ -1,0 +1,320 @@
+// The strings, signatures and constants of a module of Wire v2. Each table has an order of
+// its own, and what it holds is named by its place there. All three are sorted by one
+// number, from which the bytes of an entry come back.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+let env.package.graph.cells
+
+let env.package.lift.room
+
+let env.package.lift.names
+
+let env.package.lift.wire
+
+let entry : u32 -> u32 :=
+  | k -> room.entries + 8 * k
+
+let key_at : bytes -> u32 -> u32 :=
+  | b k -> entry k |> cells.load4 b
+
+// Entry k has a key, and its number goes to a place.
+let enter : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k key place -> (
+    let _ := cells.store4 b (entry k) key;
+    cells.store4 b (entry k + 4) place
+  )
+
+let settle : bytes -> u32 -> u32 -> u32 :=
+  | b k n -> cells.store4 b (cells.load4 b (entry k + 4)) n
+
+// Sort so many entries. A heap has the last of them at its top.
+let sort : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := heap b (count / 2) count;
+    drain b count
+  )
+
+let heap : bytes -> u32 -> u32 -> u32 :=
+  | b left count -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := sift b (left - 1) count;
+      heap b (left - 1) count
+    )
+
+let drain : bytes -> u32 -> u32 :=
+  | b count -> match count < 2 with
+    | true  -> 0
+    | false -> (
+      let _ := swap b 0 (count - 1);
+      let _ := sift b 0 (count - 1);
+      drain b (count - 1)
+    )
+
+let swap : bytes -> u32 -> u32 -> u32 :=
+  | b i k -> (
+    let x     := key_at b i;
+    let place := cells.load4 b (entry i + 4);
+    let _     := cells.load4 b (entry k + 4) |> enter b i (key_at b k);
+    enter b k x place
+  )
+
+// Move entry i down until none below it comes later.
+let sift : bytes -> u32 -> u32 -> u32 :=
+  | b i count -> (
+    let first := 2 * i + 1;
+    match first < count with
+      | false -> 0
+      | true  -> (
+        let child := later b first count;
+        match key_at b i < key_at b child with
+          | false -> 0
+          | true  -> (
+            let _ := swap b i child;
+            sift b child count
+          )
+      )
+  )
+
+let later : bytes -> u32 -> u32 -> u32 :=
+  | b first count -> match first + 1 < count with
+    | false -> first
+    | true  -> match key_at b first < key_at b (first + 1) with
+      | true  -> first + 1
+      | false -> first
+
+// The strings are the names of all functions and imports. Leave their section in the store.
+let {pub} strings : bytes -> u32 :=
+  | b -> (
+    let own   := wire.count b room.own_count;
+    let _     := enter_functions b 0 own;
+    let count := enter_imports   b 0 own;
+    let _     := sort b count;
+    let _     := wire.fixed4 b count;
+    let _     := offsets b 0 count 0;
+    letters b 0 count
+  )
+
+let enter_functions : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let place := wire.row k + wire.name_field;
+      let _     := enter b k (cells.load4 b place |> name_key b) place;
+      enter_functions b (k + 1) count
+    )
+
+// Return how many entries there are, with the k in front of these.
+let enter_imports : bytes -> u32 -> u32 -> u32 :=
+  | b name k -> match name with
+    | _ when name = names.functions -> k
+    | _ -> match wire.string_of name |> cells.load4 b with
+      | 0 -> enter_imports b (name + 1) k
+      | _ -> (
+        let _ := wire.string_of name |> enter b k (name_key b name);
+        enter_imports b (name + 1) (k + 1)
+      )
+
+// The names with a number of their own have its order, and those of the functions come in
+// between. An f stands behind the first eight.
+let first_behind := 8
+
+let behind       := 1073741824
+
+let name_key : bytes -> u32 -> u32 :=
+  | b name -> match name with
+    | _ when name < first_behind    -> name
+    | _ when name < names.functions -> behind + name
+    | _ -> names.record b name |> spread |> aligned |> plus first_behind
+
+let plus : u32 -> u32 -> u32 :=
+  | x y -> x + y
+
+// The digits of a record, each one higher. A name that ends is in front of one that goes
+// on, so 0 stands for no digit. All have the first one at the same place.
+let spread : u32 -> u32 :=
+  | n -> match n < 10 with
+    | true  -> n + 1
+    | false -> spread (n / 10) * 11 + n % 10 + 1
+
+let sixth := 161051
+
+let aligned : u32 -> u32 :=
+  | n -> match n < sixth with
+    | true  -> aligned (11 * n)
+    | false -> n
+
+let offsets : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k count at -> (
+    let _ := wire.fixed4 b at;
+    match k with
+      | _ when k = count -> 0
+      | _                -> at + length (key_at b k) |> offsets b (k + 1) count
+  )
+
+let length : u32 -> u32 :=
+  | key -> match key with
+    | _ when key < first_behind -> names.spelling key |> size
+    | _ when key < behind       -> 1 + digit_count (key - first_behind) sixth
+    | _                         -> names.spelling (key - behind) |> size
+
+let digit_count : u32 -> u32 -> u32 :=
+  | digits weight -> match weight with
+    | 0 -> 0
+    | _ when digits / weight % 11 = 0 -> 0
+    | _                               -> 1 + digit_count digits (weight / 11)
+
+let letters : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := settle b k k;
+      let _ := key_at b k |> spell b;
+      letters b (k + 1) count
+    )
+
+let spell : bytes -> u32 -> u32 :=
+  | b key -> match key with
+    | _ when key < first_behind -> letters_of b (names.spelling key) 0
+    | _ when key < behind -> (
+      let _ := wire.byte b 102;
+      digits_of b (key - first_behind) sixth
+    )
+    | _                   -> letters_of b (names.spelling (key - behind)) 0
+
+let letters_of : bytes -> bytes -> u32 -> u32 :=
+  | b text i -> match i with
+    | _ when i = size text -> 0
+    | _ -> (
+      let _ := get (text, i) |> wire.byte b;
+      letters_of b text (i + 1)
+    )
+
+let digits_of : bytes -> u32 -> u32 -> u32 :=
+  | b digits weight -> match weight with
+    | 0 -> 0
+    | _ -> match digits / weight % 11 with
+      | 0     -> 0
+      | digit -> (
+        let _ := wire.byte b (47 + digit);
+        digits_of b digits (weight / 11)
+      )
+
+// Leave the section of the signatures in the store. The numbers below 16 are those of the
+// types that need no entry.
+let first_type := 16
+
+let {pub} signatures : bytes -> u32 :=
+  | b -> (
+    let count := wire.count b room.own_count;
+    let _     := enter_types b 0 count;
+    let _     := sort b count;
+    let _     := number_types b 0 count first_type - first_type |> wire.number b;
+    types b 0 count
+  )
+
+let enter_types : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let place := wire.row k + wire.type_field;
+      let _     := enter b k (cells.load4 b place) place;
+      enter_types b (k + 1) count
+    )
+
+// Return the number behind the last one.
+let number_types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k count next -> match k with
+    | _ when k = count -> next
+    | _ -> match is_new b k with
+      | true  -> (
+        let _ := settle b k next;
+        number_types b (k + 1) count (next + 1)
+      )
+      | false -> (
+        let _ := settle b k (next - 1);
+        number_types b (k + 1) count next
+      )
+
+let is_new : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | 0 -> true
+    | _ -> key_at b (k - 1) < key_at b k
+
+let types : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := match is_new b k with
+        | false -> 0
+        | true  -> (
+          let _ := key_at b k / 65536 |> wire.counted_by |> list b;
+          key_at b k % 65536 |> wire.counted_by |> list b
+        );
+      types b (k + 1) count
+    )
+
+// So many i32. A 0 stands in front of the inputs and of the results.
+let list : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := wire.byte   b 0;
+    let _ := wire.number b n;
+    zeros b n
+  )
+
+let zeros : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := wire.number b 0;
+      zeros b (n - 1)
+    )
+
+// Leave the section of the constants in the store. The numbers begin with those of 32 bits,
+// and the section with those of 64.
+let {pub} constants : bytes -> u32 :=
+  | b -> (
+    let shorts := wire.count b room.constant_count;
+    let longs  := wire.count b room.long_count;
+    let _      := wire.fixed4 b shorts;
+    let _      := wire.fixed4 b longs;
+    let _      := wire.fixed4 b 0;
+    let _      := wire.fixed4 b 0;
+    let _      := wire.fixed4 b 0;
+    let _      := wire.fixed4 b 0;
+    let _      := enter_constants b room.most_constants 0 longs;
+    let _      := sort b longs;
+    let _      := long_words b 0 longs shorts;
+    let _      := enter_constants b 0 0 shorts;
+    let _      := sort b shorts;
+    short_words b 0 shorts
+  )
+
+let enter_constants : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let row := wire.constant (first + k);
+      let _   := enter b k (cells.load4 b row) (row + 4);
+      enter_constants b first (k + 1) count
+    )
+
+let long_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k count shorts -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := settle b k (shorts + k);
+      let _ := key_at b k |> wire.word_by |> wire.fixed4 b;
+      let _ := 0 - key_at b k % 2 |> wire.fixed4 b;
+      long_words b (k + 1) count shorts
+    )
+
+let short_words : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := settle b k k;
+      let _ := key_at b k |> wire.word_by |> wire.fixed4 b;
+      short_words b (k + 1) count
+    )

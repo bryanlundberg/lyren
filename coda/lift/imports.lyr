@@ -9,8 +9,6 @@ let env.s0.io.(read)
 let env.s0.mem.(bytes, get, put)
 let env.package.graph.cells
 
-let env.package.graph.text
-
 let env.package.lift.room
 
 let env.package.lift.refusal
@@ -93,15 +91,16 @@ let {pub} count : bytes -> u32 :=
 let row : u32 -> u32 :=
   | k -> room.import_rows + 4 * k
 
-// Read the request: an F, then a P with the page count of the module and a line feed,
-// both of them only if wanted. The header of the image follows, and the table in front
-// of it, if there is one. The table starts with LRP and ends where the image does with
-// LB0, which is above the number of each record. Return the first byte behind the header.
-// A table can be longer than the room for it, since the linkers get new imports. That
-// refuses the size and not the image, so lyr build gives the program to a linker.
-let {pub} take : bytes -> u32 :=
-  | b -> (
-    let x := read 0 |> behind_free b |> behind_pages b;
+// Read the request behind a 2 for a module of Wire v2: an F, then a P with the page
+// count of the module and a line feed, both of them only if wanted. Its first byte has
+// been read. The header of the image follows, and the table in front of it, if there is
+// one. The table starts with LRP and ends where the image does with LB0, which is above
+// the number of each record. Return the first byte behind the header. A table can be
+// longer than the room for it, since the linkers get new imports. That refuses the size
+// and not the image, so lyr build gives the program to a linker.
+let {pub} take : bytes -> u32 -> u32 :=
+  | b first -> (
+    let x := behind_free b first |> behind_pages b;
     let _ := match x with
       | 4294967295 -> refusal.malformed b
       | _ -> (
@@ -195,115 +194,3 @@ let {pub} used : bytes -> u32 -> answer :=
   | b k -> match get (b, room.asked + k) with
     | 0 -> cannot
     | _ -> import_of k
-
-// The field of the module that names what its bodies call. The numbers are those of Linux
-// on x86-64, for which the linker of the table writes its bodies, too. A module that asks
-// for nothing but its output and its end has no such field and goes to any target.
-let {pub} asked_for : bytes -> u32 :=
-  | b -> (
-    let n := origins b 0 0;
-    match n with
-      | 0 -> 0
-      | _ -> text.show "\n]"
-  )
-
-// Return how many there are, with the n in front of place k.
-let origins : bytes -> u32 -> u32 -> u32 :=
-  | b k n -> match k with
-    | _ when k = room.most_imports -> n
-    | _ -> match used b k with
-      | cannot -> origins b (k + 1) n
-      | can it -> origin it n |> origins b (k + 1)
-
-let number := "\"i32\""
-
-// The inputs of a system call. A hidden one is the length of a path, which the system does
-// not get.
-let opened :=
-  "[\"flat\",\"r\",[\"arg\",3,1]],\"i32\",\"i32\",\"hidden\""
-
-let path  := "[\"flat\",\"r\",[\"arg\",1,1]],\"hidden\""
-
-let moded := "[\"flat\",\"r\",[\"arg\",2,1]],\"i32\",\"hidden\""
-
-let paths  :=
-  "[\"flat\",\"r\",[\"arg\",2,1]],[\"flat\",\"r\",[\"arg\",3,1]],\"hidden\",\"hidden\""
-
-let facts := "[\"flat\",\"r\",[\"arg\",2,1]],[\"flat\",\"rw\",144],\"hidden\""
-
-let linked :=
-  "[\"flat\",\"r\",[\"arg\",3,1]],[\"flat\",\"rw\",[\"arg\",2,1]],\"i32\",\"hidden\""
-
-let filled := "\"i32\",[\"flat\",\"rw\",[\"arg\",2,1]],\"i32\""
-
-let copied := filled
-
-let below  := "\"i32\",[\"flat\",\"r\",[\"arg\",3,1]],\"i32\",\"hidden\""
-
-// Write what the body of an import calls, behind n others. Return how many there are then.
-let origin : import -> u32 -> u32 :=
-  | it n -> match it with
-    | argument_count -> service "arg_count" "argc" "" number n
-    | copy_argument  ->
-      service "arg_end" "argc" "" number n
-        |> service "arg_size" "arg_size" number number
-        |> service "arg_copy" "arg_copy" copied ""
-    | clock         -> system "clock" 228 "\"i32\",[\"flat\",\"rw\",16]" n
-    | open_file     -> system "open"       2   opened n
-    | read_slice    -> system "read"       0   filled n
-    | close_file    -> system "close"      3   number n
-    | make_folder   -> system "mkdir"      83  moded  n
-    | set_mode      -> system "chmod"      90  moded  n
-    | remove_file   -> system "unlink"     87  path   n
-    | remove_folder -> system "rmdir"      84  path   n
-    | rename        -> system "rename"     82  paths  n
-    | link          -> system "link"       86  paths  n
-    | symlink       -> system "symlink"    88  paths  n
-    | stat          -> system "stat"       4   facts  n
-    | lstat         -> system "lstat"      6   facts  n
-    | readlink      -> system "readlink"   89  linked n
-    | read_folder   -> system "getdents64" 217 filled n
-    | this_folder   -> system "getcwd" 79 "[\"flat\",\"rw\",[\"arg\",1,1]],\"i32\"" n
-    | open_below    -> system "openat"   257 below n
-    | unlink_below  -> system "unlinkat" 263 below n
-    | rmdir_below   -> system "rmdirat"  263 below n
-    | process_exit  -> n
-    | write_slice   -> n
-    | scratch       -> n
-
-let service : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
-  | name kind args results n -> (
-    let _ := entry name n;
-    let _ := text.show "[\"start\",\"";
-    let _ := text.show kind;
-    let _ := text.show "\"]";
-    typed args results n
-  )
-
-let system : bytes -> u32 -> bytes -> u32 -> u32 :=
-  | name which args n -> (
-    let _ := entry name n;
-    let _ := text.show    "[\"linux\",";
-    let _ := text.decimal which;
-    let _ := text.show    "]";
-    typed args "\"i64\"" n
-  )
-
-let entry : bytes -> u32 -> u32 :=
-  | name n -> (
-    let _ := match n with
-      | 0 -> text.show ",\"imports\":[\n  {\"name\":\""
-      | _ -> text.show ",\n  {\"name\":\"";
-    let _ := text.show name;
-    text.show "\",\"from\":"
-  )
-
-let typed : bytes -> bytes -> u32 -> u32 :=
-  | args results n -> (
-    let _ := text.show ",\"args\":[";
-    let _ := text.show args;
-    let _ := text.show "],\"results\":[";
-    let _ := text.show results;
-    let _ := text.show "],\"reach\":\"args\"}";
-    n + 1
-  )

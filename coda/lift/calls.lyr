@@ -1,6 +1,6 @@
-// Blocks whose text is known before the walk, as those of the imports. The numbers here
-// are those of the text. The inputs come first, and each instruction with a result takes
-// the next one.
+// Blocks whose text is known before the walk, as those of the imports. A value has the
+// number of its row in values.lyr. The inputs come first, and each literal and each
+// instruction with a result takes the next one.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -8,160 +8,110 @@ let env.package.graph.cells
 
 let env.package.lift.room
 
+let env.package.lift.codes
+
+let env.package.lift.values
+
 let env.package.lift.out
 
 // Begin the first block of a body with so many inputs.
 let {pub} begin : bytes -> u32 -> u32 :=
   | b inputs -> (
-    let _ := cells.store b room.blocks  0;
-    let _ := cells.store b room.numbers 0;
-    block b inputs
+    let _ := values.reset b;
+    let _ := out.block b inputs;
+    define b inputs
   )
 
-// A block whose inputs take the next numbers.
-let {pub} block : bytes -> u32 -> u32 :=
-  | b inputs -> (
-    let n := cells.load b room.numbers;
-    let _ := cells.store b room.numbers (n + inputs);
-    out.block b inputs
-  )
+// Take the next values for the inputs of a block or the results of a call.
+let {pub} define : bytes -> u32 -> u32 :=
+  | b count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := values.define b;
+      define b (count - 1)
+    )
+
+let {pub} block : bytes -> u32 :=
+  | b -> out.block b 0
 
 // The number of the block that comes next.
 let {pub} coming : bytes -> u32 :=
   | b -> cells.load b room.blocks
 
-// The number of what the last instruction gives.
-let result : bytes -> u32 :=
-  | b -> (
-    let n := cells.load b room.numbers;
-    let _ := cells.store b room.numbers (n + 1);
-    n
-  )
-
-let {pub} number : bytes -> u32 -> u32 :=
-  | b n -> (
-    let _ := out.begin  b "const";
-    let _ := out.say    b ",\"i32\",";
-    let _ := out.signed b n;
-    let _ := out.say    b "]";
-    result b
-  )
-
-let {pub} one : bytes -> bytes -> u32 -> u32 :=
+let {pub} one : bytes -> u32 -> u32 -> u32 :=
   | b word x -> (
-    let _ := out.amount b word x;
-    result b
+    let _ := out.single b word x;
+    values.define b
   )
 
-let {pub} two : bytes -> bytes -> u32 -> u32 -> u32 :=
+let {pub} two : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b word x y -> (
-    let _ := change b word x y;
-    result b
+    let _ := out.pair b word x y;
+    values.define b
   )
 
-// An instruction with two inputs and no result.
-let {pub} change : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b word x y -> (
-    let _ := out.begin b word;
-    let _ := listed b x;
-    let _ := listed b y;
-    out.say b "]"
-  )
-
-let {pub} three : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+let {pub} three : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b word x y z -> (
-    let _ := out.begin b word;
-    let _ := listed b x;
-    let _ := listed b y;
-    let _ := listed b z;
-    let _ := out.say b "]";
-    result b
+    let _ := out.triple b word x y z;
+    values.define b
   )
-
-let listed : bytes -> u32 -> u32 :=
-  | b x -> (
-    let _ := out.say b ",";
-    out.decimal b x
-  )
-
-// An instruction with one input and no result.
-let {pub} act : bytes -> bytes -> u32 -> u32 :=
-  | b word x -> out.amount b word x
 
 let {pub} holds : bytes -> u32 -> u32 :=
-  | b x -> act b "check" x
+  | b x -> out.single b codes.check x
 
 let {pub} is_zero : bytes -> u32 -> u32 :=
   | b x -> (
-    let zero := number b 0;
-    two b "eq" x zero |> holds b
+    let zero := out.literal b 0;
+    two b codes.eq x zero |> holds b
   )
 
 // Call an import with the first of these numbers.
-let {pub} call : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 :=
+let {pub} call : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
   | b name count given -> (
     let _ := invoke b name count given;
-    result b
+    values.define b
   )
 
 // The same for one that gives nothing.
-let {pub} invoke : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 :=
+let {pub} invoke : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
   | b name count (p, q, r, s) -> (
-    let _ := out.begin b "call";
-    let _ := out.say   b ",\"";
-    let _ := out.say   b name;
-    let _ := out.say   b "\"";
+    let _ := out.call b name count;
     let _ := below b 0 count p;
     let _ := below b 1 count q;
     let _ := below b 2 count r;
     let _ := below b 3 count s;
-    out.say b "]"
+    out.close b
   )
 
 let below : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b k count x -> match k < count with
-    | true  -> listed b x
+    | true  -> out.value b x
     | false -> 0
 
 // Go on in one block if x is zero and in another one if not.
 let {pub} choose : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b zero other x -> (
-    let _ := out.ending b "switch";
-    let _ := listed b x;
-    let _ := out.say     b ",[[0,";
-    let _ := out.decimal b zero;
-    let _ := out.say     b "]],[";
-    let _ := out.decimal b other;
-    out.say b "]]}"
-  )
-
-// The number -4 of 64 bits, with which Linux says that a signal came first.
-let {pub} interrupted : bytes -> u32 :=
-  | b -> (
-    let _ := out.begin b "const";
-    let _ := out.say   b ",\"i64\",-4,-1]";
-    result b
+    let _ := out.choose b x zero 0;
+    out.otherwise b other
   )
 
 let {pub} jump : bytes -> u32 -> u32 :=
   | b to -> (
-    let _ := out.ending  b "jump";
-    let _ := out.say     b ",[";
-    let _ := out.decimal b to;
-    out.say b "]]}"
+    let _ := out.jump b to 0;
+    out.arrive b
   )
 
 let {pub} gives : bytes -> u32 -> u32 :=
   | b x -> (
-    let _ := out.ending b "return";
-    let _ := listed b x;
-    out.say b "]}"
+    let _ := out.give  b 1;
+    let _ := out.value b x;
+    out.leave b
   )
 
 let {pub} gives_both : bytes -> u32 -> u32 -> u32 :=
   | b x y -> (
-    let _ := out.ending b "return";
-    let _ := listed b x;
-    let _ := listed b y;
-    out.say b "]}"
+    let _ := out.give  b 2;
+    let _ := out.value b x;
+    let _ := out.value b y;
+    out.leave b
   )

@@ -1,0 +1,270 @@
+// What a module imports for the imports of the image that its program calls. The numbers
+// are those of Linux on x86-64, for which the linker of the table writes its bodies, too. A
+// module that asks for nothing but its output and its end imports nothing and goes to any
+// target.
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get, size)
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.lift.room
+
+let env.package.lift.imports
+
+let env.package.lift.names
+
+let env.package.lift.wire
+
+// A module of Wire v1 has the field in front of its functions. One of Wire v2 has the
+// section behind tables that nobody knows then, so its imports only get their numbers.
+let pass := (
+  | shown
+  | numbered
+  | packed
+)
+
+// The field of Wire v1, if there is anything to import.
+let {pub} show : bytes -> u32 :=
+  | b -> match all b shown 0 0 with
+    | 0 -> 0
+    | _ -> text.show "\n]"
+
+// Return how many there are.
+let {pub} number : bytes -> u32 :=
+  | b -> all b numbered 0 0
+
+// Leave the section of Wire v2 with so many in the store.
+let {pub} pack : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := wire.number b count;
+    all b packed 0 0
+  )
+
+// Return how many there are, with the n in front of place k.
+let all : bytes -> pass -> u32 -> u32 -> u32 :=
+  | b how k n -> match k with
+    | _ when k = room.most_imports -> n
+    | _ -> match imports.used b k with
+      | imports.cannot -> all b how (k + 1) n
+      | imports.can it -> origin b how it n |> all b how (k + 1)
+
+// The inputs that a text stands for, a letter for each:
+//
+//   i          an i32
+//   h          one that the system does not get, such as the length of a path
+//   1, 2, 3    the place of bytes that the system reads, as many as this input says. The
+//              first one has the number 0
+//   p, q       the place of bytes that it writes, as many as input 1 or 2 says
+//   s, t       the same for the 144 bytes of a record on a file and the 16 of a time
+let opened := "3iih"
+
+let path   := "1h"
+
+let moded  := "2ih"
+
+let paths  := "23hh"
+
+let facts  := "2sh"
+
+let linked := "3qih"
+
+let filled := "iqi"
+
+let below  := "i3ih"
+
+// Take what the body of an import calls, behind n others. Return how many there are then.
+let origin : bytes -> pass -> imports.import -> u32 -> u32 :=
+  | b how it n -> match it with
+    | imports.argument_count -> service b how names.arg_count argc "" "i" n
+    | imports.copy_argument  ->
+      service b how names.arg_end argc "" "i" n
+        |> service b how names.arg_size arg_size "i" "i"
+        |> service b how names.arg_copy arg_copy filled ""
+    | imports.clock         -> system b how names.clock      228 "it"   n
+    | imports.open_file     -> system b how names.open       2   opened n
+    | imports.read_slice    -> system b how names.input      0   filled n
+    | imports.close_file    -> system b how names.close      3   "i"    n
+    | imports.make_folder   -> system b how names.mkdir      83  moded  n
+    | imports.set_mode      -> system b how names.chmod      90  moded  n
+    | imports.remove_file   -> system b how names.unlink     87  path   n
+    | imports.remove_folder -> system b how names.rmdir      84  path   n
+    | imports.rename        -> system b how names.rename     82  paths  n
+    | imports.link          -> system b how names.link       86  paths  n
+    | imports.symlink       -> system b how names.symlink    88  paths  n
+    | imports.stat          -> system b how names.stat       4   facts  n
+    | imports.lstat         -> system b how names.lstat      6   facts  n
+    | imports.readlink      -> system b how names.readlink   89  linked n
+    | imports.read_folder   -> system b how names.getdents64 217 filled n
+    | imports.this_folder   -> system b how names.getcwd     79  "pi"   n
+    | imports.open_below    -> system b how names.openat     257 below  n
+    | imports.unlink_below  -> system b how names.unlinkat   263 below  n
+    | imports.rmdir_below   -> system b how names.rmdirat    263 below  n
+    | imports.process_exit  -> n
+    | imports.write_slice   -> n
+    | imports.scratch       -> n
+
+// The services of the start by their numbers in Wire v2.
+let argc     := 0
+
+let arg_size := 1
+
+let arg_copy := 2
+
+let service_word : u32 -> bytes :=
+  | which -> match which with
+    | 0 -> "argc"
+    | 1 -> "arg_size"
+    | _ -> "arg_copy"
+
+let service : bytes -> pass -> u32 -> u32 -> bytes -> bytes -> u32 -> u32 :=
+  | b how name which args results n -> (
+    let _ := match how with
+      | numbered -> wire.import b name n
+      | shown    -> (
+        let _ := entry name n;
+        let _ := text.show "[\"start\",\"";
+        let _ := service_word which |> text.show;
+        let _ := text.show "\"]";
+        typed args results
+      )
+      | packed   -> (
+        let _ := named b name;
+        let _ := wire.byte b 3;
+        let _ := wire.byte b which;
+        packed_types b args results
+      );
+    n + 1
+  )
+
+let system : bytes -> pass -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | b how name which args n -> (
+    let _ := match how with
+      | numbered -> wire.import b name n
+      | shown    -> (
+        let _ := entry name n;
+        let _ := text.show    "[\"linux\",";
+        let _ := text.decimal which;
+        let _ := text.show    "]";
+        typed args "l"
+      )
+      | packed   -> (
+        let _ := named b name;
+        let _ := wire.byte   b 1;
+        let _ := wire.number b which;
+        packed_types b args "l"
+      );
+    n + 1
+  )
+
+let entry : u32 -> u32 -> u32 :=
+  | name n -> (
+    let _ := match n with
+      | 0 -> text.show ",\"imports\":[\n  {\"name\":\""
+      | _ -> text.show ",\n  {\"name\":\"";
+    let _ := names.spelling name |> text.show;
+    text.show "\",\"from\":"
+  )
+
+let typed : bytes -> bytes -> u32 :=
+  | args results -> (
+    let _ := text.show ",\"args\":[";
+    let _ := show_types args 0;
+    let _ := text.show "],\"results\":[";
+    let _ := show_types results 0;
+    text.show "],\"reach\":\"args\"}"
+  )
+
+let show_types : bytes -> u32 -> u32 :=
+  | letters i -> match i with
+    | _ when i = size letters -> 0
+    | _ -> (
+      let _ := match i with
+        | 0 -> 0
+        | _ -> write 44;
+      let _ := get (letters, i) |> show_type;
+      show_types letters (i + 1)
+    )
+
+let show_type : u32 -> u32 :=
+  | letter -> match letter with
+    | 105 -> text.show "\"i32\""
+    | 108 -> text.show "\"i64\""
+    | 104 -> text.show "\"hidden\""
+    | 112 -> show_range "rw" 1
+    | 113 -> show_range "rw" 2
+    | 115 -> text.show "[\"flat\",\"rw\",144]"
+    | 116 -> text.show "[\"flat\",\"rw\",16]"
+    | _   -> show_range "r" (letter - 48)
+
+let show_range : bytes -> u32 -> u32 :=
+  | access input -> (
+    let _ := text.show    "[\"flat\",\"";
+    let _ := text.show    access;
+    let _ := text.show    "\",[\"arg\",";
+    let _ := text.decimal input;
+    text.show ",1]]"
+  )
+
+let named : bytes -> u32 -> u32 :=
+  | b name -> wire.string_of name |> cells.load4 b |> wire.number b
+
+// The zeros are the tag of ordinary results, that nothing has to be chosen among them and
+// that the import reaches no more than its inputs.
+let packed_types : bytes -> bytes -> bytes -> u32 :=
+  | b args results -> (
+    let _ := pack_list b args;
+    let _ := wire.byte b 0;
+    let _ := pack_list b results;
+    wire.fixed2 b 0
+  )
+
+let pack_list : bytes -> bytes -> u32 :=
+  | b letters -> (
+    let _ := size letters |> wire.number b;
+    pack_types b letters 0
+  )
+
+let pack_types : bytes -> bytes -> u32 -> u32 :=
+  | b letters i -> match i with
+    | _ when i = size letters -> 0
+    | _ -> (
+      let _ := get (letters, i) |> pack_type b;
+      pack_types b letters (i + 1)
+    )
+
+// The first byte is 0 for a type, 5 and 6 for bytes that the system reads and writes, and
+// 7 for a hidden i32.
+let pack_type : bytes -> u32 -> u32 :=
+  | b letter -> match letter with
+    | 105 -> scalar b 0
+    | 108 -> scalar b 1
+    | 104 -> wire.byte b 7
+    | 112 -> range b 6 1
+    | 113 -> range b 6 2
+    | 115 -> record b 144
+    | 116 -> record b 16
+    | _   -> range b 5 (letter - 48)
+
+let scalar : bytes -> u32 -> u32 :=
+  | b type -> (
+    let _ := wire.byte b 0;
+    wire.number b type
+  )
+
+// As many bytes as an input says. The first one has the number 0.
+let range : bytes -> u32 -> u32 -> u32 :=
+  | b access input -> (
+    let _ := wire.byte   b access;
+    let _ := wire.byte   b 1;
+    let _ := wire.number b input;
+    wire.number b 1
+  )
+
+let record : bytes -> u32 -> u32 :=
+  | b extent -> (
+    let _ := wire.byte b 6;
+    let _ := wire.byte b 0;
+    wire.number b extent
+  )

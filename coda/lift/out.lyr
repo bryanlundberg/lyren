@@ -1,8 +1,13 @@
-// The text of a function. The walk goes through it twice, since the inputs
-// of a join and the length of a segment are only known behind them. The
-// first round finds them and writes nothing.
+// The functions of a module, as text for Wire v1 and as bytes in the store of wire.lyr for
+// Wire v2. The walk goes through a function twice, since the inputs of a join and the
+// length of a segment are only known behind them. The first round finds them and writes
+// nothing.
+//
+// Wire v1 has an instruction for a literal and Wire v2 only operands. So `ready`, which
+// writes one that has to come first, does nothing for Wire v2.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
+let env.s0.io.(write)
 let env.s0.mem.(bytes, get, put)
 let env.package.graph.cells
 
@@ -12,7 +17,13 @@ let env.package.lift.room
 
 let env.package.lift.refusal
 
+let env.package.lift.names
+
+let env.package.lift.codes
+
 let env.package.lift.values
+
+let env.package.lift.wire
 
 let {pub} round := (
   | measured
@@ -27,123 +38,231 @@ let {pub} round_of : bytes -> round :=
 let {pub} set_round : bytes -> round -> u32 :=
   | b r -> match r with
     | measured -> put (b, room.round, 0)
-    | written  -> put (b, room.round, 1)
+    | written  -> put (b, room.round, 1 + get (b, room.second))
 
-let {pub} say : bytes -> bytes -> u32 :=
-  | b part -> match round_of b with
-    | measured -> 0
-    | written  -> text.show part
+// Where the code goes in this round.
+let form := (
+  | nowhere
+  | as_text
+  | as_bytes
+)
 
-let {pub} decimal : bytes -> u32 -> u32 :=
-  | b n -> match round_of b with
-    | measured -> 0
-    | written  -> text.decimal n
+let form_of : bytes -> form :=
+  | b -> match get (b, room.round) with
+    | 0 -> nowhere
+    | 1 -> as_text
+    | _ -> as_bytes
 
-let {pub} signed : bytes -> u32 -> u32 :=
-  | b n -> match n / 2147483648 with
-    | 0 -> decimal b n
-    | _ -> (
-      let _ := say b "-";
-      decimal b (0 - n)
-    )
-
-// A comma stands between two items of a list. The first one has none.
-let {pub} first : bytes -> u32 :=
+// A comma stands between two items of a text. The first one has none.
+let first : bytes -> u32 :=
   | b -> put (b, room.comma, 0)
 
-let {pub} next : bytes -> u32 :=
+let separate : bytes -> u32 :=
   | b -> match get (b, room.comma) with
     | 0 -> put (b, room.comma, 1)
-    | _ -> say b ","
+    | _ -> write 44
 
-let {pub} value : bytes -> u32 -> u32 :=
-  | b v -> (
-    let _ := say b ",";
-    values.number_of b v |> decimal b
+let show_signed : u32 -> u32 :=
+  | n -> match n < 2147483648 with
+    | true  -> text.decimal n
+    | false -> (
+      let _ := write 45;
+      text.decimal (0 - n)
+    )
+
+let show_word : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := separate b;
+    let _ := text.show "[\"const\",\"i32\",";
+    let _ := show_signed n;
+    write 93
   )
+
+// An operand of the instruction or the ending that has begun.
+let {pub} value : bytes -> u32 -> u32 :=
+  | b v -> match form_of b with
+    | nowhere  -> 0
+    | as_bytes -> wire.operand b v
+    | as_text  -> (
+      let _ := write 44;
+      values.number_of b v |> text.decimal
+    )
 
 // Give a constant its number in this block before something uses it.
 let {pub} ready : bytes -> u32 -> u32 :=
-  | b v -> match values.is_unwritten b v with
-    | false -> 0
-    | true  -> (
-      let _ := values.place b v;
-      let _ := next b;
-      let _ := say b "[\"const\",\"i32\",";
-      let _ := match values.meaning_of b v with
-        | values.constant n -> signed b n
-        | values.result     -> 0;
-      say b "]"
+  | b v -> match get (b, room.second) with
+    | 1 -> 0
+    | _ -> match values.is_unwritten b v with
+      | false -> 0
+      | true  -> (
+        let _ := values.place b v;
+        match form_of b with
+          | as_text -> show_constant b v
+          | _       -> 0
+      )
+
+let show_constant : bytes -> u32 -> u32 :=
+  | b v -> match values.meaning_of b v with
+    | values.constant n -> show_word b n
+    | values.result     -> 0
+
+// A number that stands where it is made and not where it is used first.
+let {pub} literal : bytes -> u32 -> u32 :=
+  | b n -> match form_of b with
+    | as_bytes -> values.literal b n
+    | nowhere  -> values.define b
+    | as_text  -> (
+      let _ := show_word b n;
+      values.define b
     )
 
-// A small number as an i64. It gets its number like any other result.
-let {pub} wide_literal : bytes -> u32 -> u32 :=
-  | b n -> (
-    let _ := next b;
-    let _ := say b "[\"const\",\"i64\",";
-    let _ := decimal b n;
-    say b ",0]"
-  )
+// The same as an i64, which has the sign of the number.
+let {pub} long_literal : bytes -> u32 -> u32 :=
+  | b n -> match form_of b with
+    | as_bytes -> values.long_literal b n
+    | nowhere  -> values.define b
+    | as_text  -> (
+      let _ := separate b;
+      let _ := text.show "[\"const\",\"i64\",";
+      let _ := show_signed n;
+      let _ := match n < 2147483648 with
+        | true  -> text.show ",0]"
+        | false -> text.show ",-1]";
+      values.define b
+    )
 
-let {pub} begin : bytes -> bytes -> u32 :=
-  | b word -> (
-    let _ := next b;
-    let _ := say b "[\"";
-    let _ := say b word;
-    say b "\""
-  )
+// Begin an instruction. Its operands follow, and then `close`.
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b word -> match form_of b with
+    | nowhere  -> 0
+    | as_bytes -> wire.operation b word
+    | as_text  -> (
+      let _ := separate b;
+      let _ := text.show "[\"";
+      let _ := codes.spelling word |> text.show;
+      write 34
+    )
+
+let {pub} close : bytes -> u32 :=
+  | b -> match form_of b with
+    | as_text -> write 93
+    | _       -> 0
 
 // An instruction without operands, such as read.
-let {pub} plain : bytes -> bytes -> u32 :=
+let {pub} plain : bytes -> u32 -> u32 :=
   | b word -> (
     let _ := begin b word;
-    say b "]"
+    close b
   )
 
 // One with a number.
-let {pub} amount : bytes -> bytes -> u32 -> u32 :=
+let {pub} amount : bytes -> u32 -> u32 -> u32 :=
   | b word n -> (
     let _ := begin b word;
-    let _ := say b ",";
-    let _ := decimal b n;
-    say b "]"
+    let _ := match form_of b with
+      | nowhere  -> 0
+      | as_bytes -> wire.number b n
+      | as_text  -> (
+        let _ := write 44;
+        text.decimal n
+      );
+    close b
   )
 
-let {pub} single : bytes -> bytes -> u32 -> u32 :=
+let {pub} single : bytes -> u32 -> u32 -> u32 :=
   | b word x -> (
     let _ := ready b x;
     let _ := begin b word;
     let _ := value b x;
-    say b "]"
+    close b
   )
 
-let {pub} pair : bytes -> bytes -> u32 -> u32 -> u32 :=
+let {pub} pair : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b word x y -> (
     let _ := ready b x;
     let _ := ready b y;
     let _ := begin b word;
     let _ := value b x;
     let _ := value b y;
-    say b "]"
+    close b
+  )
+
+let {pub} triple : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b word x y z -> (
+    let _ := begin b word;
+    let _ := value b x;
+    let _ := value b y;
+    let _ := value b z;
+    close b
+  )
+
+// Begin a call with so many operands.
+let {pub} call : bytes -> u32 -> u32 -> u32 :=
+  | b name count -> (
+    let _ := begin b codes.call;
+    callee b name count
+  )
+
+let callee : bytes -> u32 -> u32 -> u32 :=
+  | b name count -> match form_of b with
+    | nowhere  -> 0
+    | as_bytes -> (
+      let _ := wire.callee b name;
+      wire.number b count
+    )
+    | as_text  -> (
+      let _ := text.show ",\"";
+      let _ := show_name b name;
+      write 34
+    )
+
+let show_name : bytes -> u32 -> u32 :=
+  | b name -> (
+    let _ := names.spelling name |> text.show;
+    match name < names.functions with
+      | true  -> 0
+      | false -> names.record b name |> text.decimal
   )
 
 // A list of so many types.
-let {pub} types : bytes -> u32 -> u32 :=
+let show_types : bytes -> u32 -> u32 :=
   | b n -> (
     let _ := first b;
-    let _ := say b "[";
+    let _ := write 91;
     let _ := types_from b n;
-    say b "]"
+    write 93
   )
 
 let types_from : bytes -> u32 -> u32 :=
   | b n -> match n with
     | 0 -> 0
     | _ -> (
-      let _ := next b;
-      let _ := say b "\"i32\"";
+      let _ := separate b;
+      let _ := text.show "\"i32\"";
       types_from b (n - 1)
     )
+
+// Begin a function. The entry is the first one.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name inputs results -> match form_of b with
+    | nowhere  -> 0
+    | as_bytes -> wire.function b name inputs results
+    | as_text  -> (
+      let _ := match name with
+        | _ when name = names.main -> 0
+        | _                        -> write 44;
+      let _ := text.show "\n  {\"name\":\"";
+      let _ := show_name b name;
+      let _ := text.show "\",\"results\":";
+      let _ := show_types b results;
+      text.show ",\"blocks\":["
+    )
+
+let {pub} finish : bytes -> u32 :=
+  | b -> match form_of b with
+    | nowhere  -> 0
+    | as_bytes -> wire.finish b
+    | as_text  -> text.show "]}"
 
 // Begin a block with so many inputs.
 let {pub} block : bytes -> u32 -> u32 :=
@@ -152,27 +271,120 @@ let {pub} block : bytes -> u32 -> u32 :=
     let _ := match n with
       | 4095 -> refusal.too_large b
       | _    -> cells.store b room.blocks (n + 1);
-    let _ := match n with
-      | 0 -> 0
-      | _ -> say b ",";
-    let _ := say b "\n    {\"args\":";
-    let _ := types b inputs;
-    let _ := say b ",\"body\":[";
-    first b
+    match form_of b with
+      | nowhere  -> 0
+      | as_bytes -> wire.block b n inputs
+      | as_text  -> (
+        let _ := match n with
+          | 0 -> 0
+          | _ -> write 44;
+        let _ := text.show "\n    {\"args\":";
+        let _ := show_types b inputs;
+        let _ := text.show ",\"body\":[";
+        first b
+      )
   )
 
-// The ending of a block follows this, and one bracket closes both.
-let {pub} ending : bytes -> bytes -> u32 :=
-  | b word -> (
-    let _ := say b "],\"end\":[\"";
-    let _ := say b word;
-    say b "\""
+// The endings have their numbers of Wire v2.
+let trapping  := 0
+
+let returning := 1
+
+let jumping   := 2
+
+let switching := 3
+
+let handing   := 4
+
+let ending_word : u32 -> bytes :=
+  | which -> match which with
+    | 0 -> "trap"
+    | 1 -> "return"
+    | 2 -> "jump"
+    | 3 -> "switch"
+    | _ -> "tail"
+
+let ending : bytes -> u32 -> u32 :=
+  | b which -> match form_of b with
+    | nowhere  -> 0
+    | as_bytes -> wire.byte b which
+    | as_text  -> (
+      let _ := text.show "],\"end\":[\"";
+      let _ := ending_word which |> text.show;
+      write 34
+    )
+
+// Close a block behind an ending without edges.
+let {pub} leave : bytes -> u32 :=
+  | b -> match form_of b with
+    | as_text -> text.show "]}"
+    | _       -> 0
+
+let {pub} trap : bytes -> u32 :=
+  | b -> (
+    let _ := ending b trapping;
+    leave b
   )
 
-// Begin a function, which is named after its first record.
-let {pub} name : bytes -> u32 -> u32 :=
-  | b record -> (
-    let _ := say b ",\n  {\"name\":\"f";
-    let _ := decimal b record;
-    say b "\",\"results\":"
+// Give back so many values, which follow, and then `leave`.
+let {pub} give : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := ending b returning;
+    match form_of b with
+      | as_bytes -> wire.number b count
+      | _        -> 0
   )
+
+// The same for a function that takes the place of this one.
+let {pub} tail : bytes -> u32 -> u32 -> u32 :=
+  | b name count -> (
+    let _ := ending b handing;
+    match form_of b with
+      | as_bytes -> (
+        let _ := wire.note b room.flags wire.calls;
+        callee b name count
+      )
+      | _        -> callee b name count
+  )
+
+// Go on in a block that takes so many values. They follow, and then `arrive`.
+let {pub} jump : bytes -> u32 -> u32 -> u32 :=
+  | b to count -> (
+    let _ := ending b jumping;
+    edge b ",[" to count
+  )
+
+// The same if a value is 0. Everything else goes to a block without inputs.
+let {pub} choose : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v to count -> (
+    let _ := ending b switching;
+    let _ := value b v;
+    let _ := match form_of b with
+      | as_bytes -> (
+        let _ := wire.number b 1;
+        let _ := wire.byte   b 0;
+        wire.number b 0
+      )
+      | _        -> 0;
+    edge b ",[[0," to count
+  )
+
+let {pub} otherwise : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _ := edge b "]],[" to 0;
+    arrive b
+  )
+
+let edge : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b front to count -> match form_of b with
+    | nowhere  -> 0
+    | as_bytes -> wire.edge b to count
+    | as_text  -> (
+      let _ := text.show front;
+      text.decimal to
+    )
+
+let {pub} arrive : bytes -> u32 :=
+  | b -> match form_of b with
+    | as_text -> text.show "]]}"
+    | _       -> 0

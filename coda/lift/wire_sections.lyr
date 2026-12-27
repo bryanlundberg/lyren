@@ -1,0 +1,237 @@
+// Write a module of Wire v2 once the walk through its functions is over. The content of a
+// section waits in the store behind the bodies, and its frame needs the length of that.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.lift.room
+
+let env.package.lift.refusal
+
+let env.package.lift.names
+
+let env.package.lift.wire
+
+let env.package.lift.wire_tables
+
+let env.package.lift.origins
+
+// What the frames, the names and the imports take at most.
+let spare := 65536
+
+// Refuse what could run out of room before the first byte goes out. No constant and no
+// number of instructions takes more than three bytes.
+let must_fit : bytes -> u32 :=
+  | b -> (
+    let code   := wire.position b - room.store + 3 * wire.count b room.gap_count;
+    let tables := wire.count b room.type_bytes + 32 * wire.count b room.own_count;
+    match code + tables + spare < room.wire_extent - wire.position b with
+      | true  -> 0
+      | false -> refusal.too_large b
+  )
+
+// The memory and the room, both of which a module of the lifter has, take the first two
+// profiles, and imports the fourth.
+let {pub} module : bytes -> u32 -> u32 -> u32 :=
+  | b pages frames -> (
+    let _        := must_fit b;
+    let at       := wire.position b;
+    let foreign  := wire.count b (wire.identity names.main);
+    let imported := match foreign with
+      | 0 -> 0
+      | _ -> 8;
+    let _ := wire.fixed4 b 1094995779;
+    let _ := wire.fixed4 b 169478669;
+    let _ := wire.fixed2 b 2;
+    let _ := wire.fixed2 b (wire.count b room.profiles + 3 + imported);
+    let _ := wire.fixed4 b 0;
+    let _ := pour b at (wire.position b);
+    let _ := cells.store4 b room.end at;
+    let _ := wire.byte   b 3;
+    let _ := wire.number b pages;
+    let _ := wire.number b frames;
+    let _ := section b at 1 1;
+    let _ := wire_tables.strings b;
+    let _ := section b at 2 4;
+    let _ := wire_tables.signatures b;
+    let _ := section b at 3 1;
+    let _ := wire_tables.constants b;
+    let _ := section b at 4 8;
+    let _ := match foreign with
+      | 0 -> 0
+      | _ -> (
+        let _ := origins.pack b foreign;
+        section b at 5 1
+      );
+    let _     := headers b;
+    let _     := section b at 6 1;
+    let _     := wire.number b 1;
+    let _     := wire.callee b names.main;
+    let _     := wire.byte b 0;
+    let _     := section b at 7 1;
+    let _     := bodies b at 0 0;
+    let taken := wire.position b - at;
+    let _     := section b at 12 4;
+    let _     := place_from b 0 (wire.count b room.sent - taken);
+    let _     := trailer b;
+    section b at 255 4
+  )
+
+// Write what waits from a place on as a section, and free the place. A frame has the
+// number, a 1 for a part that nobody may leave out, the length and zeros up to a multiple
+// of the step.
+let section : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at id step -> (
+    let stop := wire.position b;
+    let k    := wire.count b room.section_count;
+    let row  := room.sections + 12 * k;
+    let _    := cells.store4 b row (id + 256);
+    let _    := wire.count b room.sent |> cells.store4 b (row + 4);
+    let _    := cells.store4 b (row + 8) (stop - at);
+    let _    := cells.store4 b room.section_count (k + 1);
+    let _    := wire.fixed2 b (id + 256);
+    let _    := wire.number b (stop - at);
+    let _    := wire.position b |> pour b stop;
+    let _    := pad b step;
+    let _    := pour b at stop;
+    cells.store4 b room.end at
+  )
+
+let pour : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := get (b, at) |> out b;
+      pour b (at + 1) stop
+    )
+
+let out : bytes -> u32 -> u32 :=
+  | b x -> (
+    let _ := write x;
+    cells.store4 b room.sent (wire.count b room.sent + 1)
+  )
+
+let pad : bytes -> u32 -> u32 :=
+  | b step -> match wire.count b room.sent % step with
+    | 0 -> 0
+    | _ -> (
+      let _ := out b 0;
+      pad b step
+    )
+
+let field : bytes -> u32 -> u32 -> u32 :=
+  | b k place -> cells.load4 b (wire.row k + place)
+
+let set_field : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k place n -> cells.store4 b (wire.row k + place) n
+
+// The name, the signature and a 0 for no needs of each function.
+let headers : bytes -> u32 :=
+  | b -> (
+    let _ := wire.count b room.own_count |> wire.number b;
+    headers_from b 0
+  )
+
+let headers_from : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = wire.count b room.own_count -> 0
+    | _ -> (
+      let _ := field b k wire.name_field |> wire.number b;
+      let _ := field b k wire.type_field |> wire.number b;
+      let _ := wire.byte b 0;
+      headers_from b (k + 1)
+    )
+
+// Write function k and all behind it. The gap g is the first one of these. A body begins
+// behind its length, and its place counts from the first length on until the section is
+// written.
+let bodies : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at k g -> match k with
+    | _ when k = wire.count b room.own_count -> 0
+    | _ -> (
+      let from   := field b k wire.place_field;
+      let stop   := field b k wire.length_field;
+      let blocks := field b k wire.blocks_field;
+      let values := field b k wire.values_field;
+      let code   := field b k wire.code_field;
+      let front  := 2 + wire.extent blocks + wire.extent values + wire.extent code;
+      let length := front + stop - from |> length_from b g stop;
+      let _      := wire.number b length;
+      let _      := wire.position b - at |> set_field b k wire.place_field;
+      let _      := set_field b k wire.length_field length;
+      let _      := field b k wire.flags_field |> wire.fixed2 b;
+      let _      := wire.number b blocks;
+      let _      := wire.number b values;
+      let _      := wire.number b code;
+      body b g from stop |> bodies b at (k + 1)
+    )
+
+let gap : u32 -> u32 :=
+  | g -> room.gaps + 8 * g
+
+// Whether gap g is one of the body that ends at stop.
+let is_inside : bytes -> u32 -> u32 -> bool :=
+  | b g stop -> match g < wire.count b room.gap_count with
+    | true  -> cells.load4 b (gap g) < stop + 1
+    | false -> false
+
+// What stands in a gap. That of a constant is odd, as in the module.
+let content : bytes -> u32 -> u32 :=
+  | b g -> (
+    let what := cells.load4 b (gap g + 4);
+    match what % 2 with
+      | 0 -> what / 2
+      | _ -> 2 * cells.load4 b (wire.constant (what / 2) + 4) + 1
+  )
+
+let length_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b g stop sum -> match is_inside b g stop with
+    | true  -> sum + wire.extent (content b g) |> length_from b (g + 1) stop
+    | false -> sum
+
+// Copy a body with what its gaps have. Return the gap behind the last one.
+let body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b g from stop -> match is_inside b g stop with
+    | false -> (
+      let _ := copy b from stop;
+      g
+    )
+    | true  -> (
+      let next := cells.load4 b (gap g);
+      let _    := copy b from next;
+      let _    := content b g |> wire.number b;
+      body b (g + 1) next stop
+    )
+
+let copy : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := get (b, at) |> wire.byte b;
+      copy b (at + 1) stop
+    )
+
+let place_from : bytes -> u32 -> u32 -> u32 :=
+  | b k first -> match k with
+    | _ when k = wire.count b room.own_count -> 0
+    | _ -> (
+      let _ := field b k wire.place_field + first |> set_field b k wire.place_field;
+      place_from b (k + 1) first
+    )
+
+// Repeat where each section and each function stands. The length counts up to itself with
+// these eight bytes behind it: the letters of the format from the last to the first.
+let trailer : bytes -> u32 :=
+  | b -> (
+    let sections  := wire.count b room.section_count;
+    let functions := wire.count b room.own_count;
+    let _         := wire.fixed4 b sections;
+    let _         := copy b room.sections (room.sections + 12 * sections);
+    let _         := wire.fixed4 b functions;
+    let _         := copy b (wire.row 0) (wire.row functions);
+    let _         := wire.fixed4 b (12 + 12 * sections + 32 * functions);
+    let _         := wire.fixed4 b 218765834;
+    wire.fixed4 b 1129268289
+  )
