@@ -567,6 +567,8 @@ follows the name `raw`, which the layout keeps on a line of its own.
   power starts a line, one level in, and a tighter one stays with its operands, as in
   [operators.in](../../tests/compiler/fmt/operators.in). A single operator stays
   if one of its two operands would not fit on a line, and `|` always does.
+- In a body, a value starts the line after its `:=` only if none of its own breaks
+  makes the line fit.
 - The value behind a `:=` breaks before a group in front of it. A pattern
   such as `(first, second)` and a type such as `(list route, list name)` stay
   whole unless the line passes the limit without them. The scope of a
