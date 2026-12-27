@@ -147,7 +147,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    source offset.
 6. [formats.lyr](formats.lyr) asks `next_coda` for each program above in Wire v2 too and
    compares it with what `//coda/graph:convert` makes of the JSON, byte by byte. The
-   refusals have to be the same in both formats, and World mode has to refuse Wire v2. A
+   refusals have to be the same in both formats. [Suite 84](../api/README.md) does so
+   for World mode. A
    generated module of 420 functions nearly fills the buffer for JSON. It also shows
    that there is memory for the texts of `next_coda`, which come out of the same room as
    its tables.

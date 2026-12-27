@@ -17,6 +17,9 @@ extensions.
 | [refused.txt](refused.txt) | An edit of the world, and a line | `compile_component` prints that line and no component |
 | [wrong.txt](wrong.txt) | A tool, a table, its line and an edit of the tool | With that mistake the line fails |
 
+Each time the suite lowers a source it does so in Wire v2 as well. The world has to be the
+same, and the module that of `//coda/graph:convert`.
+
 ## What stays
 
 [shelf.lyr](sources/shelf.lyr) has more than any world here asks for: functions with

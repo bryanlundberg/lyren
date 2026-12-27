@@ -89,8 +89,8 @@ program. `verify` has not seen the module here, while `convert` verifies what it
 The [literals](../../coda/graph/wire.md#the-way-back) stand in the operands, so `const`
 takes no step in Wire v2.
 
-[World mode](#world-mode) has no Wire v2 yet and answers `unsupported wire@0`. The
-functions at the border of a component are text there and have no records. Beyond
+In [World mode](#world-mode) the world is the same text in both formats, and the module
+behind it is one of Wire v2 for `2W`. Beyond
 [the limits of JSON](#supported-fragment), a module can have 4,095 functions, 512
 signatures, 16,384 constants and 65,536 places that name a constant, a type or a function.
 More answer `limit steps`. The text of JSON has no limit here, so a module that is too
@@ -142,6 +142,10 @@ to the graph tools gets slower until that is gone.
 - Each `cabi_post_NAME` sets the cursor of the memory back and clears what the call used.
   This is sound because a constant makes its value again at each use, so no address
   outlives a call.
+
+[`lyr build --world`](../cli/world.lyr) still asks for JSON. The compiler for WebAssembly
+keeps each literal in a local, and a module of Wire v2 has one literal for each use, so
+most components of suite 84 would get 4 to 8 % larger.
 
 [Suite 84](../../tests/compiler/coda/api/README.md) holds this mode to modules of sources
 that have nothing but what a world needs.
@@ -532,6 +536,8 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     imports and the end of a `main : () -> exit` for Program mode.
 38. [world.lyr](world.lyr) implements World mode (`W`): what the source offers, the
     functions around those with a string, and the end of a call.
+    [world_border.lyr](world_border.lyr) builds these functions from the same records as
+    all others.
 39. [reach.lyr](reach.lyr) finds the roots in the user's world.
 40. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     stderr failure reporting (`send` + `stop 1`),
