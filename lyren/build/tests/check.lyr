@@ -338,10 +338,12 @@ let source_checks : u32 -> u32 -> u32 :=
     let syntax := expected_report "syntax.txt";
     let _      := typed_case dir driver "syntax.lyr" "let id : u32 ->" syntax;
 
-    // The configuration evaluator locates its error in the module. The
-    // packaged checks below read this file again.
-    let module := expected_report "module.txt";
-    check_case dir driver ".config.lyr" "let bad = nope" module
+    // The configuration evaluator locates its error in the module. That has its own
+    // folder, since the workspace of dir keeps out those around it.
+    let _      := command dir (literal "/bin/mkdir\tmodule");
+    let module := join dir (literal "module");
+    let report := expected_report "module.txt";
+    check_case module driver ".config.lyr" "let bad = nope" report
   )
 
 let check_case : u32 -> u32 -> bytes -> bytes -> u32 -> u32 :=
@@ -455,15 +457,15 @@ let unread_sources : u32 -> u32 -> u32 :=
   )
 
 // Every command that reads a source names one that it cannot read. A
-// directory opens like a file and fails later.
+// directory opens like a file and fails later. The one of source_checks is in dir.
 let unread_source : u32 -> u32 -> bytes -> u32 :=
   | dir driver name -> (
     let args    := cat driver (literal "\t") (literal name);
     let absent  := check_result dir (append args (literal "\tabsent.lyr")) 1;
     let missing := "lyr: Missing source file absent.lyr\n";
     let _       := ensure (is absent missing) "Missing source not named.\n";
-    let folder  := check_result dir (append args (literal "\t.")) 1;
-    ensure (is folder "lyr: Cannot read source file .\n") "Directory not named.\n"
+    let folder  := check_result dir (append args (literal "\tmodule")) 1;
+    ensure (is folder "lyr: Cannot read source file module\n") "Directory not named.\n"
   )
 
 // --check names the files that --write changes, and only those.
@@ -599,7 +601,8 @@ let packaged_checks : u32 -> u32 -> u32 :=
     let copy     := checker_fixture src broken;
     let _        := copy_helper src dir "lyr-check" 448;
     let _        := broken_package dir copy "Missing or untrusted";
-    let config   := reports dir copy (literal "\tcheck\t.config.lyr") 1;
+    let module   := join dir (literal "module");
+    let config   := reports module copy (literal "\tcheck\t.config.lyr") 1;
     let expected := expected_report "module.txt";
     let _        := ensure (same config expected) "The module required a checker.\n";
     let proof    := reports dir copy (literal "\tcheck\tproof.lyr") 0;
@@ -624,18 +627,16 @@ let checker_fixture : u32 -> u32 -> u32 :=
     let _ := copy_helper src dir "lyr-tools" 448;
     let _ := copy_helper src dir "lyr-sys"   448;
     let _ := copy_helper src dir "configure" 448;
-    let _ := copy_helper src dir "configure.lyr"  384;
-    let _ := copy_helper src dir "diagnostics"    448;
-    let _ := copy_helper src dir "diagnostics.id" 384;
-    let _ := copy_helper src dir "interfaces"     448;
-    let _ := copy_helper src dir "interfaces.id"  384;
-    let _ := copy_helper src dir "specialize"     448;
-    let _ := copy_helper src dir "specialize.id"  384;
+    let _ := copy_helper src dir "configure.lyr" 384;
+    let _ := copy_helper src dir "diagnostics"   448;
+    let _ := copy_helper src dir "interfaces"    448;
+    let _ := copy_helper src dir "specialize"    448;
+    let _ := command dir (append (literal "/bin/sh\t-c\tcp \"$0\"*.id .\t") src);
     join dir (literal "lyr")
   )
 
-// A broken package must never fall back to the project or PATH. Copy only
-// the helpers that diagnostics, configurations, imports and dependent checks need.
+// A broken package must never fall back to the project or PATH. Copy only the helpers
+// that these checks run, and each identity, which the rows of a workspace depend on.
 let copy_helper : u32 -> u32 -> bytes -> u32 -> u32 :=
   | src dir name mode -> (
     let source := append src (literal name);

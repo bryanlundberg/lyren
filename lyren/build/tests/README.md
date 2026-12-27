@@ -256,7 +256,9 @@ beside it.
 
 [check.lyr](check.lyr) also builds a [native program](../next.md#native-programs)
 in a fresh directory, runs it and looks for the report of a unit that has not
-changed, of one that has and of a damaged program.
+changed, of one that has and of a damaged program. Its files stand in a workspace
+of their own, inside another one that lyr rejects. A check that looks beyond its own
+workspace so fails wherever the directory is, in a checkout as in `/tmp`.
 
 [transcript.lyr](transcript.lyr) replays [next/transcript.txt](../../../tests/next/transcript.txt)
 in the directory of its sources. Each line `$ ARGS` runs `lyr ARGS`, and
