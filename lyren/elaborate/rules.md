@@ -399,8 +399,8 @@ have the rules for [guards and patterns](guards.md) and for
   `state`: shared access does not make interior mutation pure, see
   regions for the writes that hide. A cell's
   contents agree both ways when cell types unify. Every thread shares a
-  top-level value, so one that holds a cell would need `sync`, which is
-  unsupported.
+  top-level value, so one with a cell or a mutex, also [in a record](
+  ../../tests/soundness/effects/global_cell_in_record.lyr), is unsupported `sync`.
 - **Atomic cells.** `atomic t`, its operations and their memory orders have
   [rules of their own](atomics.md).
 - **Regions.** A loan of `ref {r} t` or `mut {r} t` names its region, and
