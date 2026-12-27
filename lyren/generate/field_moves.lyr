@@ -5,7 +5,7 @@
 // where another field is lent, since what lends that ends no later than the local.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 
 let release_field : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
@@ -21,11 +21,9 @@ let release_field : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ when gave_away g local  -> false
       | _ when receiver           -> true
       | _ when names_pointers g b -> true
+      | _ when runs_cleanup g b   -> true
       | _ when lent_beside b node -> true
-      | _ -> (
-        let at := node_start b node;
-        used_later b (local_name g (local - 1)) at (nodes_at b at)
-      );
+      | _                         -> named_later g b local node;
     let (own, record) := match there with
       | true  -> part_records g b node
       | false -> (0, 0);
@@ -36,9 +34,17 @@ let release_field : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ when empties ->
         vacate_place g (place_of_type own) record (node_start b node)
       | _ when boxed_array g own  -> empty_boxes g own record (node_start b node)
-      | _ when there              -> not_lowered g (node_start b node)
+      | _ when receiver           -> not_lowered g (node_start b node)
       | _ when lent_beside b node -> not_lowered g (node_start b node)
-      | _                         -> release_rest g b node
+      | _ when opposite kept      -> release_rest g b node
+      | _ when named_later g b local node -> not_lowered g (node_start b node)
+      | _                                 -> release_rest g b node
+  )
+
+let named_later : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b local node -> (
+    let at := node_start b node;
+    used_later b (local_name g (local - 1)) at (nodes_at b at)
   )
 
 // The block of an array stays with its field, as with a mutable local, see take_boxes.
@@ -92,12 +98,18 @@ let keeps_fields : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         | false -> false
         | true  -> match times_named b name start stop (nodes_at b start) 0 with
           | 0 -> false
-          | 1 when opposite (destructor_input g b name) -> false
+          | 1 when ends_unseen g b name -> false
           | _ -> (
             let _ := note_cell_use g uses_read;
             true
           )
     )
+
+// Whether nothing shows when the fields beside the one that moves end.
+let ends_unseen : bytes -> bytes -> u32 -> bool :=
+  | g b name -> match destructor_input g b name with
+    | true  -> false
+    | false -> opposite (runs_cleanup g b)
 
 let needs_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | g b name ty marks first -> match may_write g b name ty marks first with
@@ -128,8 +140,7 @@ let times_named : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ -> times_named b name start stop (node_before b node) count
 
 // Any other local gives up the whole record, and what is left of it ends here. Nobody can
-// tell this from an end with the local, since no field that has code to run at its end
-// moves this way.
+// tell this from an end with the local, since push_rest takes no part whose end shows.
 let release_rest : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
     let atom  := unwrapped b (first_child b node);
@@ -162,20 +173,44 @@ let points_into : bytes -> bytes -> u32 -> bool :=
       | true  -> names_pointers g b
       | false -> false
 
-// 0 before the first question, 1 for no and 2 for yes, behind generate_applied_from.
+// Two answers about the whole unit, behind generate_applied_from. Each is 0 before the
+// first question, 1 for no and 2 for yes.
 let generate_pointers := 60680
 
+let generate_cleanups := 60681
+
 let names_pointers : bytes -> bytes -> bool :=
-  | g b -> match load_word g generate_pointers with
+  | g b -> match get (g, generate_pointers) with
     | 1 -> false
     | 2 -> true
     | _ -> (
       let found := names_word b word_from_mut syntax_node_base;
-      let _     := match found with
-        | true  -> store_word g generate_pointers 2
-        | false -> store_word g generate_pointers 1;
-      found
+      keep_answer g generate_pointers found
     )
+
+// Whether the unit has a destructor. What it logs tells when a field ends.
+let runs_cleanup : bytes -> bytes -> bool :=
+  | g b -> match get (g, generate_cleanups) with
+    | 1 -> false
+    | 2 -> true
+    | _ -> declares_cleanup g b 0 |> keep_answer g generate_cleanups
+
+let keep_answer : bytes -> u32 -> bool -> bool :=
+  | g place found -> (
+    let _ := match found with
+      | true  -> put (g, place, 2)
+      | false -> put (g, place, 1);
+    found
+  )
+
+let declares_cleanup : bytes -> bytes -> u32 -> bool :=
+  | g b index -> match index = declared_count g with
+    | true  -> false
+    | false -> match node_fact b (declared_value g index) = cleanup_type with
+      | false -> declares_cleanup g b (index + 1)
+      | true  -> match node_kind b (declared_value g index) with
+        | 12 -> true
+        | _  -> declares_cleanup g b (index + 1)
 
 let names_word : bytes -> u32 -> u32 -> bool :=
   | b word node -> match true with
@@ -198,6 +233,19 @@ let push_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when opposite (owned own) -> 0
         | _ when opens                -> push_rest g b own 0 operand taken at
         | _ when operand = taken      -> 0
+        | _ when shows_end g b own    -> lacking g lacking_expression at
         | _ -> push_words g own operand (held_action own) 0 at;
       push_rest g b ty (index + 1) (operand + words_of own) taken at
     )
+
+// Whether the end of a value may run a destructor, so that its time shows. A text and
+// numbers behind a handle have none.
+let shows_end : bytes -> bytes -> u32 -> bool :=
+  | g b ty -> match runs_cleanup g b with
+    | false -> false
+    | true  -> match true with
+      | _ when ty = type_string -> false
+      | _ when is_box ty        -> owned (box_held       g ty)
+      | _ when is_vector ty     -> owned (vector_element g ty)
+      | _ when is_array ty      -> owned (array_element  g ty)
+      | _                       -> true

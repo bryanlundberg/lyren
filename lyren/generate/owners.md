@@ -180,10 +180,16 @@ do, see [field_moves.lyr](field_moves.lyr). The move leaves the records of `p.x`
 - `p.x := e;` fills the empty records again
 - each arm of a match may move another field, and the end of `p` drops what is there then
 
-The last move of a field takes the whole of `p` along, so nothing of `p` is left to drop
-behind a call in the last place. Where another field may be lent then, the checker says so,
-and `p` stays until the end of its scope. If only some arms move a field, `p` stays until the end of
-its scope, and a call there nests, as it does for a whole value that one arm moves.
+In a unit without a destructor nobody can tell when the other fields end. There the last
+move of a field takes the whole of `p` along, so nothing of `p` is left to drop behind a
+call in the last place. In a unit with one, `p` has its records also for a single move, and
+the other fields end with its scope, last first, as in
+[RUN.UNIT.373](../.x/tests/evaluation/units/moved_fields.lyr). A name that a pattern gives
+has no such records, so the move is unsupported if a destructor may run for another field.
+
+Where another field may be lent then, the checker says so, and `p` stays until the end of
+its scope. If only some arms move a field, `p` stays until the end of its scope, and a
+call there nests, as it does for a whole value that one arm moves.
 
 The receiver of a [destructor](../elaborate/declarations.md#destructors) also
 keeps its other fields until its body ends, even on its last use. In
