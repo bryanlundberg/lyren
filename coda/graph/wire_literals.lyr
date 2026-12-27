@@ -21,12 +21,25 @@ let env.package.graph.wire_space
 let row : u32 -> u32 :=
   | k -> wire_space.constants + 16 * k
 
-let {pub} begin : bytes -> u32 :=
-  | b -> (
-    let _ := cells.clear b wire_space.constant_count (wire_space.constant_count + 16);
-    let _ := cells.store4 b wire_space.row_count 0;
-    cells.clear b wire_space.slots (wire_space.slots + 4 * wire_space.slot_room)
+// The graph of the functions has so many bytes. A literal takes at least six of them, so
+// with a slot for each four a third of the slots stay free. Clearing all of them for
+// each module took longer than the rest of writing a small one.
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b bytes_of_graph -> (
+    let tally := wire_space.constant_count;
+    let _     := cells.clear b tally (tally + 16);
+    let _     := cells.store4 b wire_space.row_count 0;
+    let count := slots_for (bytes_of_graph / 4) 64;
+    let _     := cells.store4 b wire_space.slot_count count;
+    cells.clear b wire_space.slots (wire_space.slots + 4 * count)
   )
+
+// The first power of two from n that holds so many, or all the slots.
+let slots_for : u32 -> u32 -> u32 :=
+  | want n -> match n with
+    | _ when n = wire_space.slot_room -> n
+    | _ when n < want                 -> slots_for want (2 * n)
+    | _                               -> n
 
 let total : bytes -> u32 :=
   | b -> cells.load4 b wire_space.row_count
@@ -47,7 +60,7 @@ let patience := 64
 
 let row_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b low high type n left -> (
-    let slot := wire_space.slots + 4 * (n % wire_space.slot_room);
+    let slot := wire_space.slots + 4 * (n % cells.load4 b wire_space.slot_count);
     let k    := cells.load4 b slot;
     match k with
       | 0 -> insert b low high type slot
