@@ -21,6 +21,7 @@ let
       gnused
       hyperfine
       jq
+      just
       nixfmt-tree
       nodejs_24
     ]

@@ -58,6 +58,16 @@ If `nix develop` reports an unknown Git object format, use `./x dev`. It reads
 the same locked nixpkgs through [shell.nix](../shell.nix) without asking Nix to
 open the Git repository or copy local build outputs into the store.
 
+Run `just` in the shell (or `./x dev -c just`) to list the
+[shortcuts](../justfile). Start with `just boot` or limit parallel builds
+with `just boot --jobs 4`. Use `just test` for
+`./x std_tests` and `just fmt --ci` to check Nix formatting.
+
+With direnv hooked into your shell, review [`.envrc`](../.envrc),
+[`shell.nix`](../shell.nix), [the tool list](nix/shell.nix) and the root lock
+before running `direnv allow .` in a trusted checkout. Both standard direnv and
+nix-direnv load the pinned shell directly. Run `direnv deny .` to opt out.
+
 To test a committed revision locally, export its tracked files to a clean directory.
 This is also useful when Nix cannot open the checkout.
 
