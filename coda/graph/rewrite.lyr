@@ -62,6 +62,8 @@ let env.package.graph.paired
 
 let env.package.graph.joined
 
+let env.package.graph.united
+
 let env.package.graph.graft.(count_up, number_of, number_results, set_number, to_cell)
 
 // The function that is written.
@@ -473,8 +475,10 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         let count := code.defined b at;
         match stand.guest b g with
           | 0 -> (
-            let _ := number_results b v count value;
-            (cell b 21 to |> cell b g |> given_list b g (at + 4), value + count)
+            let (start, more) := united.words_for b g (at + 4) to value;
+            let _   := number_results b v count more;
+            let end := cell b 21 start |> cell b g |> given_list b g (at + 4) value;
+            (end, more + count)
           )
           | _ -> graft.call b at g v count to value
       )
@@ -496,12 +500,13 @@ let same_reference : bytes -> u32 -> u32 -> u32 :=
       |> list_of b (at + 6)
 
 // What a call still gives to function g.
-let given_list : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b g list to -> match interface.is_active b with
+// The words that it gives for two inputs each begin with number `value`.
+let given_list : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b g list value to -> match interface.is_active b with
     | false -> list_of b list to
     | true  -> (
       let count := cells.load b list;
-      cell b (count_given b g count 0) to |> given_from b g (list + 2) 0 count
+      cell b (count_given b g count 0) to |> given_from b g (list + 2) 0 count value
     )
 
 let count_given : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -510,12 +515,16 @@ let count_given : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when interface.goes b g (left - 1) -> count_given b g (left - 1) count
     | _                                    -> count_given b g (left - 1) (count + 1)
 
-let given_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b g from k count to -> match k with
+let given_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b g from k count value to -> match k with
     | _ when k = count            -> to
-    | _ when interface.goes b g k -> given_from b g (from + 2) (k + 1) count to
+    | _ when interface.goes b g k -> given_from b g (from + 2) (k + 1) count value to
+    | _ when interface.row_of b g k |> interface.is_lower b -> (
+      let next := value + (interface.row_of b g k |> united.size_of_word b);
+      cell b (next - 1) to |> given_from b g (from + 2) (k + 1) count next
+    )
     | _ -> cells.load b from |> number_of b |> to_cell b to
-      |> given_from b g (from + 2) (k + 1) count
+      |> given_from b g (from + 2) (k + 1) count value
 
 // The ending of a block, or a function in the place of its tail call.
 let last_code : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -523,8 +532,14 @@ let last_code : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     | 25 -> (
       let g := cells.load b (at + 2);
       match stand.guest b g < graft.moves with
-        | true  -> (ending b n at to, value)
         | false -> graft.tail_call b at g to value
+        | true  -> match interface.is_active b with
+          | false -> (ending b n at to, value)
+          | true  -> (
+            let (start, more) := united.words_for b g (at + 4) to value;
+            let end := cell b 25 start |> cell b g |> given_list b g (at + 4) value;
+            (end, more)
+          )
     )
     | _  -> (ending b n at to, value)
 
@@ -542,7 +557,7 @@ let any_ending : bytes -> u32 -> u32 -> u32 :=
         let g := cells.load b (at + 2);
         match g with
           | _ when again b g -> cell b 23 to |> cell b 1 |> list_of b (at + 4)
-          | _                -> cell b 25 to |> cell b g |> given_list b g (at + 4)
+          | _                -> cell b 25 to |> cell b g |> list_of b (at + 4)
       )
       | words.trap     -> cell b 26 to
       | words.tail_ref -> same_reference b at to

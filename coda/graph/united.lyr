@@ -1,0 +1,268 @@
+// Two inputs of a function that are the halves of a word become one input, if the function
+// puts them together or gives them to a function that does:
+//
+//   f (low high)   ...   extend_u low or (extend_u high shl 32)
+//
+// A call then gives the word, which paired.lyr writes in front of it, and the function
+// begins with both halves. `fold` finds out where a word came apart only for that. If the
+// function takes the bits of a float from the word, the input is that float, and a register
+// for floats has it.
+//
+// An S0 program has no other way to hand on an f64, so each one takes two of the eight
+// registers for inputs without this.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.starts
+
+let env.package.graph.stand
+
+let env.package.graph.interface
+
+let env.package.graph.paired
+
+let env.package.graph.graft.(number_of)
+
+// Two bytes for each value of the function: 0, or one of these and the number of an input.
+let marks := stand.spare
+
+// `extend_u` of the input.
+let extended := 1
+
+// That, moved to the upper half.
+let shifted := extended + places.value_room
+
+// The word whose lower half is the input.
+let whole := shifted + places.value_room
+
+// The literal 32 as a word of 64 bits.
+let distance := whole + places.value_room
+
+let mark : bytes -> u32 -> u32 :=
+  | b v -> cells.load b (marks + 2 * v)
+
+let set_mark : bytes -> u32 -> u32 -> u32 :=
+  | b v x -> cells.store b (marks + 2 * v) x
+
+// Look for halves in all functions, and again while a function turns out to give its own
+// inputs to such ones, but in so many rounds at most.
+let {pub} choose : bytes -> u32 -> u32 :=
+  | b rounds -> match rounds with
+    | 0 -> 0
+    | _ -> match functions b (starts.first b) (starts.stop b) 0 with
+      | 0 -> 0
+      | _ -> choose b (rounds - 1)
+
+let functions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop news -> match at with
+    | _ when at = stop -> news
+    | _ -> (
+      let list  := code.inputs b at;
+      let own   := cells.load b list;
+      let first := interface.row_of b (cells.load b at) 0;
+      let all   := code.blocks b at;
+      let _     := cells.clear b marks (marks + 2 * own);
+      let (next, more) := blocks b (own, first) (all + 2) (cells.load b all) 0 news;
+      functions b next stop more
+    )
+
+// `own` is how many inputs the function has, and `first` the row of the first one.
+let blocks : bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b (own, first) at left v news -> match left with
+    | 0 -> (at, news)
+    | _ -> (
+      let count := cells.load b at;
+      let _     := cells.clear b (marks + 2 * v) (marks + 2 * (v + count));
+      let (last, next, more) :=
+        instructions b (own, first) (code.after_list b at) (v + count) news;
+      blocks b (own, first) (code.after_ending b last) (left - 1) next more
+    )
+
+let instructions : bytes -> (u32, u32) -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b (own, first) at v news -> (
+    let (next, behind) := code.step b at v;
+    let _    := cells.clear b (marks + 2 * v) (marks + 2 * behind);
+    let more := look b (own, first) at v;
+    match next with
+      | _ when next = at -> (at, v, news + more)
+      | _                -> instructions b (own, first) next behind (news + more)
+  )
+
+// Mark what an instruction gives. Return how many inputs that joins or makes floats. The
+// numbers are the operations as the code has them, see packed.lyr.
+let look : bytes -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b (own, first) at v -> match cells.load b at with
+    | 19    -> (
+      let x := cells.load b (at + 2);
+      match x with
+        | _ when x < own -> (
+          let _ := set_mark b v (extended + x);
+          0
+        )
+        | _              -> 0
+    )
+    | 256   -> match cells.load4 b (at + 2) with
+      | 32 when cells.load4 b (at + 6) = 0 -> (
+        let _ := set_mark b v distance;
+        0
+      )
+      | _                                  -> 0
+    | 267   -> (
+      let y := cells.load b (at + 4) |> mark b;
+      match y with
+        | _ when y = distance -> cells.load b (at + 2) |> shift b v
+        | _                   -> 0
+    )
+    | 265   -> (
+      let x := cells.load b (at + 2) |> mark b;
+      let y := cells.load b (at + 4) |> mark b;
+      match x with
+        | _ when x < y -> join b first v x y
+        | _            -> join b first v y x
+    )
+    | 12599 -> (
+      let x := cells.load b (at + 2) |> mark b;
+      match x with
+        | _ when x < whole    -> 0
+        | _ when x < distance -> make_float b (first + (x - whole))
+        | _                   -> 0
+    )
+    | 21    -> hand_on b (own, first) at
+    | 25    -> hand_on b (own, first) at
+    | _     -> 0
+
+let shift : bytes -> u32 -> u32 -> u32 :=
+  | b v from -> (
+    let x := mark b from;
+    match x with
+      | 0 -> 0
+      | _ when x < shifted -> (
+        let _ := set_mark b v (x + places.value_room);
+        0
+      )
+      | _                  -> 0
+  )
+
+// The lower mark is one of an extended input, and the upper one that of a shifted one.
+let join : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first v x y -> match x with
+    | 0 -> 0
+    | _ when x < shifted -> match y with
+      | _ when y < shifted -> 0
+      | _ when y < whole   -> (
+        let news := unite b first (x - extended) (y - shifted);
+        let _    := match is_pair b first (x - extended) (y - shifted) with
+          | true  -> set_mark b v (whole + (x - extended))
+          | false -> 0;
+        news
+      )
+      | _                  -> 0
+    | _                  -> 0
+
+let is_pair : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b first low high -> match interface.is_lower b (first + low) with
+    | true  -> interface.low b (first + low) = high
+    | false -> false
+
+let unite : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first low high -> match low = high with
+    | true  -> 0
+    | false -> match interface.is_free b (first + low) with
+      | false -> 0
+      | true  -> match interface.is_free b (first + high) with
+        | false -> 0
+        | true  -> (
+          let _ := interface.unite b first low high;
+          1
+        )
+
+let make_float : bytes -> u32 -> u32 :=
+  | b r -> match interface.high b r with
+    | 0 -> (
+      let _ := interface.make_float b r;
+      1
+    )
+    | _ -> 0
+
+// A call that gives two inputs of its own function as the halves of a word.
+let hand_on : bytes -> (u32, u32) -> u32 -> u32 :=
+  | b (own, first) at -> (
+    let to    := interface.row_of b (cells.load b (at + 2)) 0;
+    let count := cells.load b (at + 4);
+    hand_on_from b (own, first) (at + 6) to count 0 0
+  )
+
+let hand_on_from :
+    bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b (own, first) list to count k news -> match k with
+    | _ when k = count -> news
+    | _ when interface.is_lower b (to + k) -> (
+      let low  := cells.load b (list + 2 * k);
+      let high := cells.load b (list + 2 * interface.low b (to + k));
+      let more := match low < own with
+        | false -> 0
+        | true  -> match high < own with
+          | false -> 0
+          | true  -> (
+            let joined := unite b first low high;
+            joined + same_sort b first (low, high) (to + k)
+          );
+      hand_on_from b (own, first) list to count (k + 1) (news + more)
+    )
+    | _ -> hand_on_from b (own, first) list to count (k + 1) news
+
+// A word that another function takes as a float is one here too.
+let same_sort : bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b first (low, high) r -> match is_pair b first low high with
+    | false -> 0
+    | true  -> match interface.high b r with
+      | 0 -> 0
+      | _ -> make_float b (first + low)
+
+// Note the halves among the inputs of a function that changes.
+let {pub} halves : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b count k first -> match k with
+    | _ when k = count -> 0
+    | _ when interface.is_lower b (first + k) -> (
+      let values := cells.load b places.value_count;
+      let other  := interface.low b (first + k);
+      let _      := match interface.high b (first + k) with
+        | 0 -> paired.join b values k other
+        | _ -> paired.join_float b values k other;
+      halves b count (k + 1) first
+    )
+    | _                                       -> halves b count (k + 1) first
+
+// Write the words that a call gives to function g. Return the place behind them and the
+// number of the next value.
+let {pub} words_for : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b g list to value -> match interface.is_active b with
+    | false -> (to, value)
+    | true  -> (
+      let first := interface.row_of b g 0;
+      words_from b (list + 2) first (cells.load b list) 0 to value
+    )
+
+let words_from :
+    bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b list first count k to value -> match k with
+    | _ when k = count -> (to, value)
+    | _ when interface.is_lower b (first + k) -> (
+      let low   := cells.load b (list + 2 * k) |> number_of b;
+      let other := 2 * interface.low b (first + k);
+      let high  := cells.load b (list + other) |> number_of b;
+      let float := interface.high b (first + k) = 1;
+      let (end, more) := paired.give_word b float low high to value;
+      words_from b list first count (k + 1) end more
+    )
+    | _ -> words_from b list first count (k + 1) to value
+
+// How many values stand there for one input.
+let {pub} size_of_word : bytes -> u32 -> u32 :=
+  | b r -> 5 + interface.high b r

@@ -1,6 +1,7 @@
 // The inputs of all functions of a module, and which of them go because every call
 // gives them the same number. given.lyr finds that out. rewrite.lyr leaves such an
-// input out of its function and out of each call.
+// input out of its function and out of each call. An input can also go because another one
+// of the function takes it in as the upper half of a word, see united.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -20,7 +21,8 @@ let row_count := graft.extent
 // Two bytes for each function: the row of its first input.
 let firsts := row_count + 4
 
-// Twelve bytes for each input: what the calls give, and the literal.
+// Twelve bytes for each input: what the calls give, and the literal. For a lower half these
+// are the input with the upper half, and 1 if the word is a float.
 let rows           := firsts + 2 * places.name_room
 
 let {pub} row_room := 32768
@@ -34,6 +36,13 @@ let {pub} given := (
   | one_number
   | several
 )
+
+// Behind the numbers of `given`: a half of a word, and an input that has to stay.
+let lower := 3
+
+let upper := 4
+
+let fixed := 5
 
 let {pub} count : bytes -> u32 :=
   | b -> cells.load4 b row_count
@@ -114,6 +123,30 @@ let {pub} give_other : bytes -> u32 -> u32 :=
       1
     )
 
+// Somebody calls the function in a way that no pass can change.
+let {pub} fix : bytes -> u32 -> u32 :=
+  | b r -> cells.store4 b (place r) fixed
+
+// Whether an input can become a half: the calls give it several things, and all of them
+// can change.
+let {pub} is_free : bytes -> u32 -> bool :=
+  | b r -> cells.load4 b (place r) = 2
+
+// Input k of a function takes in input `other`, whose rows start at `first`.
+let {pub} unite : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first k other -> (
+    let _ := cells.store4 b (place (first + other)) upper;
+    let _ := cells.store4 b (place (first + k))     lower;
+    let _ := cells.store4 b (place (first + k) + 4) other;
+    cells.store4 b (place (first + k) + 8) 0
+  )
+
+let {pub} is_lower : bytes -> u32 -> bool :=
+  | b r -> cells.load4 b (place r) = lower
+
+let {pub} make_float : bytes -> u32 -> u32 :=
+  | b r -> cells.store4 b (place r + 8) 1
+
 // From now on the inputs with one number go.
 let {pub} activate : bytes -> u32 :=
   | b -> cells.store4 b active 1
@@ -128,7 +161,7 @@ let {pub} deactivate : bytes -> u32 :=
 let {pub} goes : bytes -> u32 -> u32 -> bool :=
   | b f k -> match cells.load4 b active with
     | 0 -> false
-    | _ -> match row_of b f k |> given_to b with
-      | nothing    -> false
-      | one_number -> true
-      | several    -> false
+    | _ -> match row_of b f k |> place |> cells.load4 b with
+      | 1 -> true
+      | 4 -> true
+      | _ -> false

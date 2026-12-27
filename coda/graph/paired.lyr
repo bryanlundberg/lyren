@@ -28,20 +28,27 @@ let env.package.graph.pen.(cell, word)
 
 let env.package.graph.graft.(number_of, set_number)
 
+// The inputs of a function change in the same way where given.lyr says so, and there the
+// calls put the halves together. That word can be a float at once.
+//
 // Two bytes for each value: 0, for a lower half the number of the upper one and one
-// more, and else one of these. No function is written in place of a call at the same
-// time, so the table has the room for that.
-let mates := stand.grafted
+// more, and else one of these: an upper half, one that no way makes more of, an input for a
+// word that takes a float with the same bits in its place, see below, or the upper half of a
+// float. No function is written in place of a call at the same time, so the table has the
+// room for that.
+let mates      := stand.grafted
 
-let upper := 65535
+let upper      := 65535
 
-let alone := 65534
+let alone      := 65534
 
-// An input for a word that takes a float with the same bits in its place, see below.
-let turned := 65533
+let turned     := 65533
+
+let upper_real := 65532
 
 // Two bytes for each cell of the function: the number of the word that a way has for
-// the lower half that stands there, or of the float for a turned one. Nothing else of this pass is needed by then.
+// the lower half that stands there, or of the float for a turned one. Nothing else of this
+// pass is needed by then.
 let made := places.notes
 
 // The operations as the code has them, see packed.lyr.
@@ -70,8 +77,12 @@ let mate : bytes -> u32 -> u32 :=
 let {pub} is_lower : bytes -> u32 -> bool :=
   | b v -> match mate b v with
     | 0 -> false
-    | _ when mate b v < turned -> true
-    | _                        -> false
+    | _ when mate b v < upper_real -> true
+    | _                            -> false
+
+// Whether the word of a lower half is a float.
+let is_float : bytes -> u32 -> bool :=
+  | b v -> mate b (mate b v - 1) = upper_real
 
 let is_turned : bytes -> u32 -> bool :=
   | b v -> mate b v = turned
@@ -85,7 +96,9 @@ let {pub} is_made : bytes -> u32 -> bool :=
 // The type of an input in the new code.
 let {pub} type : bytes -> u32 -> u32 :=
   | b v -> match is_lower b v with
-    | true  -> 1
+    | true  -> match is_float b v with
+      | true  -> 3
+      | false -> 1
     | false -> match is_turned b v with
       | true  -> homes.type b v + 2
       | false -> homes.type b v
@@ -94,6 +107,7 @@ let {pub} type : bytes -> u32 -> u32 :=
 let {pub} has_input : bytes -> u32 -> bool :=
   | b v -> match mate b v with
     | 65535 -> false
+    | 65532 -> false
     | _     -> true
 
 // Whether the two values are inputs of one block that have no mates yet. The first
@@ -121,6 +135,13 @@ let {pub} join : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := note b values low (high + 1);
     let _ := note b values high upper;
     1
+  )
+
+// The same for two inputs of the function whose word is a float.
+let {pub} join_float : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b values low high -> (
+    let _ := note b values low (high + 1);
+    note b values high upper_real
   )
 
 // A loop that computes with a float can carry its bits, and then every turn makes a float
@@ -191,8 +212,8 @@ let note : bytes -> u32 -> u32 -> u32 -> u32 :=
     cells.store b (mates + 2 * v) x
   )
 
-// Write both halves of an input at the start of its block, or its bits. Return the place and the
-// number of the next value.
+// Write both halves of an input at the start of its block, or the bits of a float. Return
+// the place and the number of the next value.
 let {pub} halves : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b v to value -> match is_lower b v with
     | false -> match is_turned b v with
@@ -202,15 +223,22 @@ let {pub} halves : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let _     := set_number b v value;
         (cell b (homes.type b v |> bits_of) to |> cell b float, value + 1)
       )
-    | true  -> (
-      let whole := number_of b v;
-      let _     := set_number b (mate b v - 1) (value + 3);
-      let _     := set_number b v value;
-      let low   := cell b wrap to |> cell b whole;
-      let count := cell b literal low |> word b 32 |> word b 0;
-      let high  := cell b wide_right count |> cell b whole |> cell b (value + 1);
-      (cell b wrap high |> cell b (value + 2), value + 4)
-    )
+    | true  -> match is_float b v with
+      | false -> number_of b v |> apart b v to value
+      | true  -> (
+        let whole := cell b (bits_of 1) to |> cell b (number_of b v);
+        apart b v whole (value + 1) value
+      )
+
+let apart : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v to value whole -> (
+    let _     := set_number b (mate b v - 1) (value + 3);
+    let _     := set_number b v value;
+    let low   := cell b wrap to |> cell b whole;
+    let count := cell b literal low |> word b 32 |> word b 0;
+    let high  := cell b wide_right count |> cell b whole |> cell b (value + 1);
+    (cell b wrap high |> cell b (value + 2), value + 4)
+  )
 
 // Write the words that the ways out of block n have for such inputs, before its ending.
 let {pub} before_ending : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -248,12 +276,28 @@ let for_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         let low   := cells.load b at    |> number_of b;
         let high  := cells.load b other |> number_of b;
         let _     := cells.store b (place_of b at) (value + 4);
-        let both  := cell b extend to |> cell b low |> cell b extend |> cell b high;
-        let count := cell b literal both |> word b 32 |> word b 0;
-        let above := cell b wide_left count |> cell b (value + 1) |> cell b (value + 2);
-        let end   := cell b either above |> cell b value |> cell b (value + 3);
+        let end   := together b low high to value;
         for_inputs b (v + 1) (at + 2) stop end (value + 5)
       )
+
+// Write the word of two halves. It is the last one of five values.
+let together : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b low high to value -> (
+    let both  := cell b extend to |> cell b low |> cell b extend |> cell b high;
+    let count := cell b literal both |> word b 32 |> word b 0;
+    let above := cell b wide_left count |> cell b (value + 1) |> cell b (value + 2);
+    cell b either above |> cell b value |> cell b (value + 3)
+  )
+
+// The same as a float if the call gives one. Return the place behind that and the number
+// of the next value.
+let {pub} give_word : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b float low high to value -> (
+    let end := together b low high to value;
+    match float with
+      | false -> (end, value + 5)
+      | true  -> (cell b (from_bits_of 1) end |> cell b (value + 4), value + 6)
+  )
 
 let place_of : bytes -> u32 -> u32 :=
   | b at -> made + (at - stand.start_of b)

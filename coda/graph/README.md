@@ -558,7 +558,7 @@ These passes change how functions call each other.
 | Pass | What it does | Rows of the plan |
 | --- | --- | --- |
 | `inline` | Writes a function in the place of each call to it, if it has one block, at most 32 instructions, or 128 that are all literals and charges, without inputs also words made of them, no call, also none through a reference, and a `return` | [I1](../optimizations/program.md) |
-| `given` | Drops an input of a function if every call gives it the same number and it has no [reference](references.md#in-the-passes). The function gets a literal instead | [I3](../optimizations/program.md) |
+| `given` | Drops an input of a function if every call gives it the same number and it has no [reference](references.md#in-the-passes). The function gets a literal instead. [Two halves](given.md#halves-of-a-word) of a word become one input | [I3](../optimizations/program.md) |
 | `embed` | Writes a function with up to 20 blocks in the place of the calls to it, if it is light or [has few of them](embed.md). It may call others, but not itself, and no edge may lead back | [I1](../optimizations/program.md) |
 | `expand` | The same as `embed`, with [higher limits](embed.md#small-modules) in a small module | [I1](../optimizations/program.md) |
 | `move` | Writes a function in the place of the only call or [tail call](tails.md) to it, if nothing else needs it, or of each tail call if it only returns what it gets | [C9](../optimizations/values.md) |
@@ -575,27 +575,19 @@ division still traps where the call was.
 What stands behind the call gets a new block, whose inputs are the results. The pass also
 takes the bodies as they were before it. [Its page](embed.md) says how large the code gets.
 
-`given` counts an input that a function hands on as what its own callers give it, so a
-number goes through chains and rings of calls. An export can get any input, and its inputs
-stay. So do all in a module with more than 32,768. The calls and the functions only fit each
-other after all of them have changed. So the verifier looks at the whole module then, and if
-it refuses one function, all stay as they were. The report says `given refused` and the
-place. The size of a region is often a sum of calls, so `all` runs this pass twice.
-
-A number can also go through the memory. The `main` of a [lifted](../lift/README.md)
-program stores where its free memory starts and calls the function that loads this
-first. If `main` is the only export, each of the two runs once, and nothing comes
-between the store and the load, then the loaded number is known. This makes the
-address of the arena a literal in the whole program.
+`given` also joins two inputs that are the halves of a word, and an input can be a float
+then. [Its page](given.md) says what it asks of the calls, and why the verifier looks at the
+whole module behind it. The size of a region is often a sum of calls, so `all` runs it twice.
 
 `halt` finds the functions in which no path leads to a `return`, or to a tail call of a
 function that may come back. Such a path ends in a trap, turns in a loop for ever or calls
-another function of this kind. The pass looks through the module at most four times for those.
-A function that only calls itself for ever is not one of them, since its tail call counts as
-one that may come back. Most of these functions write an error and stop. What a caller has
-behind the call then needs no register and no way back into the rest of its code, and `ranges`
-knows more behind the test in front of it. The literal 0 has to stand in the block of the
-check. So `ranges` comes first, since it writes one there for a test that always fails.
+another function of this kind. The pass looks through the module at most four times for
+those. A function that only calls itself for ever is not one of them, since its tail call
+counts as one that may come back. Most of these functions write an error and stop. What a
+caller has behind the call then needs no register and no way back into the rest of its code,
+and `ranges` knows more behind the test in front of it. The literal 0 has to stand in the
+block of the check. So `ranges` comes first, since it writes one there for a test that
+always fails.
 
 In the report `inline`, `embed`, `expand`, `move`, `jumps` and `loop` count calls, `thread`
 counts edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the
