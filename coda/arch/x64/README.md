@@ -281,7 +281,7 @@ address below 2^31, so a literal behind that goes through a register.
 
 ### Scaled sums
 
-`add x (mul y 4)` is one `lea`, if nothing else reads the product and it stands in the same
+`add x (mul y 4)` is one `lea`, if only such sums read the product and it stands in their
 block. The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds these sums. An
 array of words has one for each element with a computed index. This took 6 % to 8 % off
 the time of the [engine for the plane](../../../lyren/examples/realworld/physics/README.md).
