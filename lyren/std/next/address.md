@@ -114,6 +114,9 @@ value ()
   without `/` is no block.
 - IPv4 and IPv6 have no address in common. A client that comes as `::ffff:192.0.2.1`
   goes through `address.unmapped` first, as in the program above.
+- `parse` keeps a block as it is written. `::ffff:10.0.0.0/104` is a block of IPv6, so
+  it holds `::ffff:10.1.2.3` and not `10.1.2.3`. Write the blocks for clients that go
+  through `address.unmapped` as blocks of IPv4, here `10.0.0.0/8`.
 - A block that a program makes with more bits than its address has counts as one with
   all of them.
 
