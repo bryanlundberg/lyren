@@ -397,14 +397,14 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     every hit. [`fn_targets`](../../tests/compiler/coda/next/closure_programs.txt)
     exercises both targets in one bucket. Each new entry takes the next tag
     and goes at the head of its chain. Each dispatcher stores its argument
-    count and domain key in two halfwords. The [node limit](../syntax/arena.lyr)
+    count and arrow key in two halfwords. The [node limit](../syntax/arena.lyr)
     bounds the number of explicit arguments. A call through a returned
     function takes only the remaining arguments. The saved word per
     dispatcher leaves room for the heads and links.
 30. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
     partial-application wrappers, and `cl_apply_<d>` dispatchers.
     Closing and emitting dispatchers both visit entries in tag order.
-    Each dispatcher keeps a key for its first argument. Each closure
+    Each dispatcher keeps a key for its arrow type. Each closure
     keeps its key or an exclusion flag beside the fallible-lambda flag.
     The [P2 plan](ref_plan.lyr) is fixed by then. Reuse a decision only
     when it spent no checker steps and allocated no types. Open bounds
@@ -430,12 +430,18 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     where a stored function needs a tag. Set the bit before following fields
     or constructors. Keep the first 512 distinct pairs and continue walking
     uncached pairs in the same order after that.
-    The separate table of 512 arrows that need tags uses the first
-    argument to narrow the search. [refs.lyr](refs.lyr) groups nominal
-    types and sums by declaration, arrays and finite integers by closed
-    bound. Each candidate still needs a full type comparison. Settling
-    an open bound can spend checker steps, so search all rows for an
-    unclassified argument and always check the prefix through the last
+    The separate table of 512 arrows that need tags and the dispatchers
+    use [the same filter](refs.lyr). Skip at most 16 plain inputs
+    whose comparison cannot spend checker steps. Stop at the first
+    other input or the result. Group nominal types and sums by declaration,
+    arrays and finite integers by closed bound. For other fixed results
+    use the number of inputs. The depth cap bounds the work of computing
+    a key. Every possible match still needs a full type comparison.
+    In the table, each link uses ten bits for the one-based row number.
+    For keys above one, subtract two and divide by 254. The remainder
+    selects a bucket. The quotient fits in the six high bits of the link.
+    Settling an open bound can spend checker steps, so search every row
+    for an unclassified arrow and always check the prefix through the last
     such row first. The remaining chains keep insertion order.
 33. [loans.lyr](loans.lyr) tells the place that a name or a call of type `mut t` lends
     from the value in it, reads the value for a use or for a closure, moves arrays and

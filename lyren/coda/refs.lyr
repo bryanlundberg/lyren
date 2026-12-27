@@ -53,7 +53,9 @@ let p2_off_off           := p2_base + 20
 let p2_defunc_base       := p2_base + 24
 
 // Slot zero holds a prefix length. Each other slot heads a chain of
-// one-based row numbers. Both counts and links fit in 16 bits.
+// one-based row numbers. Ten bits hold a row (1..512) or zero.
+// Use the other six for the quotient after choosing the bucket.
+// The prefix length always has zero in those six bits.
 let p2_buckets        := 256
 
 let p2_first_base     := p2_defunc_base + p2_defunc_limit * 4
@@ -206,17 +208,22 @@ let p2_is_p2_arrow : bytes -> bytes -> u32 -> bool :=
 // must still let the caller follow them.
 //
 // An open index can settle during cl_same_type and spend steps. Scan all
-// rows for an unclassified domain. Otherwise scan through the last such
+// rows for an unclassified arrow. Otherwise scan through the last such
 // row, then just the matching bucket, always in insertion order.
 let p2_check_defunc : bytes -> bytes -> u32 -> bool -> bool :=
   | e f t remember -> (
-    let n    := load_word f p2_defunc_count_off;
-    let slot := p2_first_base + 2 * p2_domain_key e t (p2_buckets - 2);
+    let n     := load_word f p2_defunc_count_off;
+    let width := p2_buckets - 2;
+    let key   := p2_arrow_key e t (64 * width);
+    let (bucket, hint) := match key < 2 with
+      | true  -> (key, 0)
+      | false -> (2 + (key - 2) % width, (key - 2) / width);
+    let slot := p2_first_base + 2 * bucket;
     let stop := load_half f p2_first_base;
     let (seen, link) := match true with
       | _ when slot = p2_first_base       -> (p2_defunc_has e f t 0 n, slot)
       | _ when p2_defunc_has e f t 0 stop -> (true, 0)
-      | _                                 -> p2_in_bucket e f t slot stop;
+      | _                                 -> p2_in_bucket e f t slot stop hint;
     let _ := match true with
       | _ when seen                -> 0
       | _ when opposite remember   -> 0
@@ -224,7 +231,7 @@ let p2_check_defunc : bytes -> bytes -> u32 -> bool -> bool :=
       | _ -> (
         let _ := store_word f (p2_defunc_base + n * 4) t;
         let _ := store_half f (p2_next_base   + 2 * n) 0;
-        let _ := store_half f link (n + 1);
+        let _ := store_half f link (hint * 1024 + n + 1);
         store_word f p2_defunc_count_off (n + 1)
       );
     seen
@@ -232,36 +239,68 @@ let p2_check_defunc : bytes -> bytes -> u32 -> bool -> bool :=
 
 // Return the link to fill on a miss. When the prefix grows, every chain
 // built so far lies inside it. Treat its old head as an empty link.
-let p2_in_bucket : bytes -> bytes -> u32 -> u32 -> u32 -> (bool, u32) :=
-  | e f t link stop -> (
-    let row := load_half f link;
+let p2_in_bucket : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | e f t link stop hint -> (
+    let entry := load_half f link;
+    let row   := entry % 1024;
     match stop < row with
       | false -> (false, link)
       | true  -> (
-        let i  := row - 1;
-        let ty := load_word f (p2_defunc_base + i * 4);
-        match cl_same_type e ty t with
+        let i     := row - 1;
+        let found := match entry / 1024 = hint with
+          | false -> false
+          | true  -> cl_same_type e (load_word f (p2_defunc_base + i * 4)) t;
+        match found with
           | true  -> (true, 0)
-          | false -> p2_in_bucket e f t (p2_next_base + i * 2) stop
+          | false -> p2_in_bucket e f t (p2_next_base + i * 2) stop hint
       )
   )
 
-// cl_same_pair compares the domain first. Different nominal owners or
-// closed bounds rule out a match before any recursive comparison. Keep
-// other fixed forms together, including equal integers of different kinds.
-let p2_domain_key : bytes -> u32 -> u32 -> u32 :=
-  | e t span -> (
-    let a := resolve e (type_first e t);
-    match a with
-      | 0 -> 1
-      | _ -> match type_kind e a with
-        | 6  -> 2 + type_first  e a % span
-        | 43 -> 2 + type_second e a % span
-        | 46 -> p2_bound_key (type_second e a) span
-        | 36 -> p2_bound_key (type_first  e a) span
-        | 11 -> 0
-        | 50 -> 0
-        | _  -> 1
+// cl_same_pair compares inputs in order. Look past a plain input
+// only if comparing it cannot settle a bound or spend steps. Stop
+// at the first other input or the result. Different nominal owners
+// or closed bounds rule out a match before any nested comparison.
+// Keep unresolved variables and numeral wrappers on the full scan.
+let p2_arrow_key : bytes -> u32 -> u32 -> u32 :=
+  | e t span -> p2_component_key e (resolve e (type_first e t)) t span 0
+
+// An arrow of zero marks the result after at least one plain input.
+// Then depth distinguishes arities. Bound the cost of building a key
+// for long signatures. Key one still requires a full comparison.
+let p2_component_key : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e a arrow span depth -> match a with
+    | 0 -> 1
+    | _ -> match type_kind e a with
+      | 6  -> 2 + type_first  e a % span
+      | 43 -> 2 + type_second e a % span
+      | 46 -> p2_bound_key (type_second e a) span
+      | 36 -> p2_bound_key (type_first  e a) span
+      | 11 -> 0
+      | 50 -> 0
+      | _  -> match true with
+        | _ when arrow = 0          -> depth
+        | _ when depth = 16         -> 1
+        | _ when p2_plain_input e a -> p2_after_input e arrow span (depth + 1)
+        | _                         -> 1
+
+// The first five kinds are bool, u32, string, unit and u8. Use the
+// same path for integers of the same width in different forms.
+let p2_plain_input : bytes -> u32 -> bool :=
+  | e a -> match type_kind e a with
+    | 18 -> true
+    | 38 -> true
+    | 39 -> true
+    | _ when type_kind e a < 6 -> true
+    | _                        -> integer_type e a
+
+let p2_after_input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t span depth -> (
+    let rest := resolve e (type_second e t);
+    match true with
+      | _ when rest = 0 -> 1
+      | _ when type_kind e rest = type_arrow ->
+        p2_component_key e (resolve e (type_first e rest)) rest span depth
+      | _                                    -> p2_component_key e rest 0 span depth
   )
 
 let p2_bound_key : u32 -> u32 -> u32 :=
@@ -316,13 +355,13 @@ let p2_entry_key : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Dispatchers can use a whole halfword. A stride of 254 falls in one
 // planner bucket but visits every residue modulo 65521. Keys 1..65522
-// filter candidates. Zero leaves the domain open to every comparison.
+// filter candidates. Zero leaves every comparison open.
 let p2_dispatch_key : bytes -> u32 -> u32 :=
   | e ty -> (
     let t := resolve e ty;
     match true with
       | _ when t = 0 -> 0
-      | _ when type_kind e t = type_arrow -> p2_domain_key e t 65521
+      | _ when type_kind e t = type_arrow -> p2_arrow_key e t 65521
       | _                                 -> 0
   )
 

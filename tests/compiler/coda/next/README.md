@@ -31,6 +31,12 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    of digits so a swap changes the answer. [The reference checks](replay.lyr)
    also require `tail_ref` for the third function even if all three
    would give the right answer with tags.
+   [`ref_prefix`](ref_programs.txt) moves the distinguishing bound behind
+   a `u32`. Bounds 2, 16004, 16258 and 32514 share a bucket. Their
+   six-bit hints are 0, 63, 0 and 0. The first three functions
+   live in arrays. Only the fourth can use `tail_ref`. Taking a matching
+   link as proof of equality loses that instruction even though the
+   four calls still give 5, 7, 9 and 3.
    [`ref_dispatch`](ref_programs.txt) puts a partial application and a
    lambda with domain `fin 256` beside a lambda with domain `fin 65777`.
    The bounds have the same remainder modulo 65521. The first pair
