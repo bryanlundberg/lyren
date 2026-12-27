@@ -102,9 +102,10 @@ over disjoint variables expand directly, including a product of three
 before building any products. When the two lists agree, the index visits
 each unordered pair once. When the product of the coefficient totals
 fits in one limb, the index stores one coefficient per distinct product.
-[The fourth power check](../tests/compiler/evidence/shared.lyr) now covers
-24 variables and 17,550 distinct products. With 25 variables the same
-comparison still runs out of space.
+When the degree bound leaves room, the checker reads those groups
+directly. [The fourth power check](../tests/compiler/evidence/shared.lyr)
+now covers 26 variables and 23,751 distinct products. With 27 variables
+the same comparison still runs out of space.
 
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then

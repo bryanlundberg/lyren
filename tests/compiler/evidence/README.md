@@ -199,7 +199,7 @@ Reject 13 in place of 12. The control `(c*a+c*b)*(d*b+d*a)` shares
 variables only in the second factors. The term `a*b*c*d` must count
 twice, even though the factors occur in different orders.
 
-For sums S of 12, 19 and 24 distinct variables, compare `(S*S)*(S*S)` with
+For sums S of 12, 19, 24 and 26 distinct variables, compare `(S*S)*(S*S)` with
 `S*(S*(S*S))` and reject an extra unit. With 19 variables, S squared
 has 190 terms. Its square needs 18,145 pairs with repetition in place
 of 36,100 ordered pairs. Both sides have 7,315 multisets of size four.
@@ -208,7 +208,9 @@ For 24 variables the left side squares a sum of 300 terms, giving
 24 terms by 2,600 in its last step. Both checks used to run out of
 space. Accumulating
 [one coefficient per product](../../../lyren/compiler/dependent/numbers.md)
-lets both finish.
+lets both finish. With 26 variables each side has 23,751 multisets of
+size four. Reading the groups directly saves one link per multiset.
+For this comparison the final product has a linear left operand.
 For 32 variables, `(x0*S+3)^2` must have the cross term `6*x0*S`,
 with `5*x0*S` rejected.
 
@@ -458,11 +460,20 @@ sum with one added. Join it after the dependent core in place of
 `tests/arithmetic.lyr` to compare the native process across revisions.
 
 Run the [product probe](../../../lyren/compiler/dependent/tests/product_bench.lyr)
-the same way. Each input byte selects a position to compute
+the same way. Input bytes 0 to 3 select a position to compute
 `(a*b + c)*(d + e)` 5,000 times in one arena and compare the last
 result with the sum of the two columns. Byte 0 uses offset 70,000,
 byte 1 uses 3,400,000 and bytes 2 and 3 leave 2,000 bytes free.
-Only byte 3 puts the variables near the end too. All four must write K.
+Only byte 3 puts the variables near the end too.
+
+Bytes 4 and 5 square `x^d + y^2 + 2*z^2` in the narrow arena without
+sharing. Check all factors in order and coefficients 1, 2, 4, 1, 4, 4.
+The six groups copy `3*d + 6` factors in all. Allow three records per
+term and two each for the initial and trailing zeros. For d = 2,
+byte 4 leaves exactly 34 records. Copying the groups into links used
+to exhaust the space. For d = 8, byte 5 leaves 58 records, including
+six links since the maximum degree is too high for the direct walk.
+All six inputs must write K.
 
 - **Equal.** Two trees are one number if and only if they agree at three drawn points
   modulo 65521.

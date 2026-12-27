@@ -373,24 +373,29 @@ let total :=
     )
 
 // At most 2*P+1 words of table and 3*P words of triples fit in P+1
-// records. Leave the cursor in place until the output estimate fits.
+// records. Grow the triples down from the high end of the free space.
+// Reading them upwards then visits the groups in reverse order.
 let accumulate :=
   | (b : bytes) (x y zero pairs room : u32) (square : bool) : u32 -> (
     let width := 2 * pairs + 1;
     let base  := arena.scratch_words b width;
-    let start := base + 4 * width;
+    let end   := arena.blocks b;
     match base with
       | 0 -> 0
       | _ -> (
-        let end := match square with
-          | true  -> collect b base width x 0 x start
-          | false -> collect b base width x y y start;
+        let start := match square with
+          | true  -> collect b base width x 0 x end
+          | false -> collect b base width x y y end;
         let groups := (end - start) / 12;
-        match too_large b x groups room with
-          | true  -> 0
-          | false -> (
+        match groups with
+          | 0 -> 0
+          | _ when room < 4 * groups + 2 -> 0
+          | _ when copies_fit b x ((room - 2) / groups - 3) ->
+            build_groups b start end 12 zero
+          | _ when too_large b x groups room -> 0
+          | _ -> (
             let _ := keep_groups b start end;
-            build_groups b base (arena.load32 b 20) zero
+            build_groups b (base + 4) (arena.load32 b 20 + 4) 20 zero
           )
       )
   )
@@ -417,60 +422,79 @@ let collect :=
         | _            -> collect b table width x  y ys next
     )
 
-// Each slot points to the first pair's two products and the sum so far.
+// Each slot points to the coefficient and the first pair's products.
 let gather :=
   | (b : bytes) (table width i p q n end : u32) : u32 -> (
     let slot  := table + 4 * i;
     let found := arena.load32 b slot;
     match found with
       | 0 -> (
-        let _ := arena.store32 b slot end;
-        let _ := arena.store32 b end  p;
-        let _ := arena.store32 b (end + 4) q;
-        let _ := arena.store32 b (end + 8) n;
-        end + 12
+        let at := end - 12;
+        let _  := arena.store32 b slot at;
+        let _  := arena.store32 b at   n;
+        let _  := arena.store32 b (at + 4) p;
+        let _  := arena.store32 b (at + 8) q;
+        at
       )
       | _ -> (
-        let x := arena.load32 b found;
-        let y := arena.load32 b (found + 4);
+        let x := arena.load32 b (found + 4);
+        let y := arena.load32 b (found + 8);
         match same_powers b p q x y with
           | false -> gather b table width ((i + 1) % width) p q n end
           | true  -> (
-            let _ := arena.store32 b (found + 8) (n + arena.load32 b (found + 8));
+            let _ := arena.store32 b found (n + arena.load32 b found);
             end
           )
       )
   )
 
-// The table is dead. Copy its trailing triples to private records (53).
-// After i copies the cursor advances by 20*i, while the next triple
-// starts at 8*pairs + 4 + 12*i. No unread triple can be overwritten.
+// merged copies at most d left factors. counted needs at most three
+// records per group, plus two for a trailing zero, once. If the room
+// covers (d+3)*groups+2, after every step at least d+3 records remain
+// per unread triple. Each triple uses only twelve bytes.
+let copies_fit :=
+  | (b : bytes) (x d : u32) : bool -> match x with
+    | 0 -> true
+    | _ -> (
+      let (p, _, rest) := parts b x;
+      match d < degree b p 0 with
+        | true  -> false
+        | false -> copies_fit b rest d
+    )
+
+// For a higher degree keep the usual private links. The earlier check
+// allowed at least five records per group, so even the last link lies
+// below the first triple.
 let keep_groups :=
   | (b : bytes) (at end : u32) : u32 -> match at with
     | _ when at = end       -> 0
     | _ when arena.failed b -> 0
     | _ -> (
-      let p := arena.load32 b at;
-      let q := arena.load32 b (at + 4);
-      let _ := node b 53 (arena.load32 b (at + 8)) p q 0;
+      let n := arena.load32 b at;
+      let p := arena.load32 b (at + 4);
+      let _ := node b 53 n p (arena.load32 b (at + 8)) 0;
       keep_groups b (at + 12) end
     )
 
-// Only references belong in a link's fields. Clear each temporary
-// coefficient from its position word before handing the sum back.
+// A private link has the same three words starting at its position
+// field. Clear that temporary position. Read each triple in full
+// before the result can reuse its bytes.
 let build_groups :=
-  | (b : bytes) (base end sum : u32) : u32 -> match end with
+  | (b : bytes) (at end stride sum : u32) : u32 -> match at with
     | _ when arena.failed b -> 0
-    | _ when base = end     -> sum
+    | _ when at = end       -> sum
     | _ -> (
-      let at      := end - 20;
-      let product := merged b (first b at) (second b at);
-      let count   := arena.at_pos b at;
-      let _       := arena.store32 b (at + 4) 0;
+      let count := arena.load32 b at;
+      let p     := arena.load32 b (at + 4);
+      let q     := arena.load32 b (at + 8);
+      let _     := match stride with
+        | 20 -> arena.store32 b at 0
+        | _  -> 0;
+      let product := merged b p q;
       let next    := match product with
         | 0 -> numeral b count
         | _ -> counted b product count sum;
-      build_groups b base at next
+      build_groups b (at + stride) end stride next
     )
 
 // Budget a link and five output records per entry. If six records

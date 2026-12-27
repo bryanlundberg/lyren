@@ -1,16 +1,25 @@
 // Repeat (a*b + c)*(d + e) at different positions in a fixed arena.
 // Rewind only the temporary records. The product must still agree with
 // the sum of its two columns after 5000 uses of the same scratch bytes.
+// Two squares check the last few records without any sharing.
 let env.memory := 4
 
 let env.package.dependent.arena
-let env.package.dependent.arena.(node, store32)
-let env.package.dependent.arithmetic.(plus, same_number, times)
+let env.package.dependent.arena.(first, node, second, store32, tag_of, third)
+let env.package.dependent.arithmetic.(counted, numeral, plus, same_number, times)
 
 let main :=
-  | (_ : u32) -> (
+  | (_ : u32) -> select (read 0)
+
+let select :=
+  | (part : u32) : u32 -> match part with
+    | 4 -> square 2 34
+    | 5 -> square 8 58
+    | _ -> columns part
+
+let columns :=
+  | (part : u32) : u32 -> (
     let buf  := alloc arena.wide;
-    let part := read 0;
     let base := match part with
       | 3 -> arena.blocks buf - 4000
       | _ -> 65620;
@@ -47,3 +56,54 @@ let repeat_product :=
       | 1 -> got
       | _ -> repeat_product buf x y at (n - 1)
   )
+
+// (x^d + y^2 + 2*z^2)^2. Allow two records for the initial zero,
+// 3*d+6 copied factors, six counted terms and one trailing zero.
+// With d = 8 the conservative degree bound calls for six links too.
+let square :=
+  | (d room : u32) : u32 -> (
+    let b  := alloc arena.narrow;
+    let _  := store32 b 20 65620;
+    let x  := node b 1 0 0 0 0;
+    let y  := node b 1 0 0 0 0;
+    let z  := node b 1 0 0 0 0;
+    let xx := times b x x;
+    let p  := match d with
+      | 2 -> xx
+      | _ -> (
+        let fourth := times b xx xx;
+        times b fourth fourth
+      );
+    let last   := counted b (times b z z) 2 (numeral b 0);
+    let tail   := counted b (times b y y) 1 last;
+    let sum    := counted b p 1 tail;
+    let _      := store32 b 20 (arena.blocks b - 20 * room);
+    let result := times b sum sum;
+    let _      := match arena.failed b with
+      | true  -> write 256
+      | false -> 0;
+    let a := result |> term b x d x d 1 |> term b x d y 2 2 |> term b x d z 2 4;
+    let c := a |> term b y 2 y 2 1 |> term b y 2 z 2 4 |> term b z 2 z 2 4;
+    match tag_of b c with
+      | 2 when first b c = 0 -> write 75
+      | _                    -> write 256
+  )
+
+let term :=
+  | (b : bytes) (x m y n count at : u32) : u32 -> (
+    let p := first b at |> factors b x m |> factors b y n;
+    match tag_of b at with
+      | 68 when p = 0 -> match first b (second b at) = count with
+        | true  -> third b at
+        | false -> write 256
+      | _             -> write 256
+  )
+
+let factors :=
+  | (b : bytes) (x n p : u32) : u32 -> match n with
+    | 0            -> p
+    | 1 when x = p -> 0
+    | _ when tag_of b p = 69 -> match first b p = x with
+      | true  -> factors b x (n - 1) (second b p)
+      | false -> write 256
+    | _                      -> write 256

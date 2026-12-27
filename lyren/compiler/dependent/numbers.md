@@ -106,17 +106,30 @@ Stop adding before a total reaches the limb base B = 10^9. For positive totals
 u and v below B, test `v <= (B-1) / u` by integer division.
 
 If the bound fits in one limb, accumulate each coefficient directly.
-After a table of 2P+1 words, keep one triple per distinct product in
-first occurrence order. Each triple holds the first pair's two factor
-lists and the running coefficient. This uses at most 5P+1 words, within
-P+1 records. Check the output estimate against the actual group count
-before moving the cursor. Copy the triples forward into private links
-(53) over the dead table. After i copies the next triple is still at
-least `2*(P-i)+1` words ahead of the cursor. Use the position word for
-the coefficient and clear it on the reverse walk.
+Put the table of 2P+1 words at the cursor. Grow one triple per distinct
+product downwards from the other end of the free space. Each triple
+holds the running coefficient and the first pair's two factor lists.
+This uses at most 5P+1 words, within P+1 records. After the table's
+last use, read triples upwards in reverse order of first occurrence.
 
-Otherwise make a contiguous list of private links in row order, one
-per pair, pointing to the two source terms. Index those links.
+Let g be the number of groups and d the largest degree on the left.
+Merging copies at most d factors. Each counted term takes up to three
+records for the sum cell, numeral and type. Allow two more records
+once for a trailing zero. With at least `(d+3)*g + 2` records free,
+read the triples directly. After i groups there are still at least
+`(d+3)*(g-i)` records free. Each unread triple occupies only 12 bytes
+of a 20-byte record. Read all three words before any
+allocation for the group, since the result can reuse its bytes.
+
+When that degree bound is too high, the usual estimate below may
+still fit. In that case copy all triples into private links (53) over
+the dead table. With at least five records per group the links fit
+below the triples. The three words start at the position field of each
+link. Clear the temporary coefficient from that field after reading it.
+
+If the coefficient bound exceeds one limb, make a contiguous list
+of private links in row order, one per pair, pointing to the two
+source terms. Index those links.
 Each slot keeps the first pair of its group. The third fields of these
 pairs link the groups in reverse order of first occurrence. Within a
 group, the position word of its first pair points to the last duplicate.
@@ -128,8 +141,8 @@ Both paths construct each product just once, in the factor order of
 the first pair. The constant pair comes last in row order, so the
 reversed walk starts with it when present.
 
-Allow six records per group in the first case and per possible pair
-in the second for the link, up to two copied factors, the sum cell,
+For the paths using links, allow six records per link, counting
+the link itself, up to two copied factors, the sum cell,
 its numeral and the type of the numeral. For a rectangular product
 with an ordered linear sum on the left, five suffice in this estimate.
 Only the left factors are copied, at most one here. Higher degrees and
