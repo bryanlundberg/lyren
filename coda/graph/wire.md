@@ -103,7 +103,7 @@ the whole graph before the first byte goes out, so an answer from below stands a
 does not verify. A tool calls it with a graph that check.lyr has accepted.
 
 A module can be too large for its own reader. Each constant that an operand names becomes
-an instruction of the graph there, and 65,536 values are the most for a function.
+an instruction of the graph there, and 16,384 values are the most for a function.
 
 ## Answers
 
