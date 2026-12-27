@@ -1,0 +1,84 @@
+// Open files by name, see lifted.lyr. The arguments are WAY FLAGS MODE and mostly
+// PATH, the numbers in decimal digits and the flags as Linux has them. A file for
+// reading goes to stdout, and any other one gets three letters. Errors go to stderr.
+// The ways but `o` and `t` stand for paths that no argument can have.
+let env.memory := 1
+
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+let env.deps.compiler.backends.native.host_process.(host_arg, host_close, host_open)
+let env.deps.compiler.backends.native.host_process.(host_read, host_write)
+let env.deps.compiler.backends.native.process.(process_exit)
+let env.package.compiler.darwin.say.(say)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let flags := number (argument 2) 0 0;
+    let mode  := number (argument 3) 0 0;
+    let _     := match get (argument 1, 0) with
+      | 101 -> used flags (host_open (flags, mode, ""))
+      | 110 -> used flags (host_open (flags, mode, "seven"))
+      | 122 -> used flags (host_open (flags, mode, "\x00"))
+      | 105 -> used flags (host_open (flags, mode, "seven\x00none\x00"))
+      | 108 -> used flags (host_open (flags, mode, letters 32767))
+      | 109 -> used flags (host_open (flags, mode, letters 32768))
+      | 116 -> together (argument 4)
+      | _   -> used flags (host_open (flags, mode, argument 4));
+    process_exit 0
+  )
+
+// An argument with a zero octet behind it.
+let argument : u32 -> bytes :=
+  | k -> (
+    let text := alloc (host_arg (k, "") + 1);
+    let _    := host_arg (k, text);
+    text
+  )
+
+let number : bytes -> u32 -> u32 -> u32 :=
+  | text i n -> match get (text, i) with
+    | 0     -> n
+    | digit -> number text (i + 1) (10 * n + digit - 48)
+
+// A name of so many letters and the zero octet.
+let letters : u32 -> bytes :=
+  | count -> filled (alloc (count + 1)) count
+
+let filled : bytes -> u32 -> bytes :=
+  | text left -> match left with
+    | 0 -> text
+    | _ -> (
+      let _ := put (text, left - 1, 97);
+      filled text (left - 1)
+    )
+
+let used : u32 -> u32 -> u32 :=
+  | flags file -> match flags with
+    | _ when 2147483647 < file -> say file
+    | 0      -> copied file (alloc 4096)
+    | 133120 -> copied file (alloc 4096)
+    | _ -> (
+      let _ := host_write (file, 0, 3, "new");
+      host_close file
+    )
+
+let copied : u32 -> bytes -> u32 :=
+  | file room -> match host_read (file, 0, size room, room) with
+    | 0 -> host_close file
+    | n when 2147483647 < n -> say n
+    | n -> (
+      let _ := host_write (1, 0, n, room);
+      copied file room
+    )
+
+// Two descriptors of one file each have a place of their own.
+let together : bytes -> u32 :=
+  | path -> (
+    let room   := alloc 3;
+    let first  := host_open (0, 0, path);
+    let second := host_open (0, 0, path);
+    let _      := host_read  (first, 0, 3, room);
+    let _      := host_write (1,     0, 3, room);
+    let _      := used 0 second;
+    used 0 first
+  )

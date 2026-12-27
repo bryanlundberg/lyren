@@ -210,10 +210,28 @@ macOS promises nothing about the numbers of its calls. Behind an `M` the module 
 | Import | In the module |
 | --- | --- |
 | 0, 4, 5 and 18 | The same as for Linux |
+| 6, `host_open` | `open` with the flags of macOS, again if a signal comes first |
 | 7, `host_read` | `read`, again if a signal comes first |
 | 8, `host_write` | `write`, again if a signal comes first |
 | 9, `host_close` | `close`, once |
 | 15, `host_monotonic` | `clock_gettime` with the number 6, and a `check` of the 0 |
+
+A program asks for a file with the flags of Linux, and the bits of macOS are others. The
+module takes the eight words that the process linker takes, as wholes, and adds the
+`O_CLOEXEC` of macOS to each:
+
+| Asked | Meaning | Given to `open` |
+| --- | --- | --- |
+| 0, 1, 2 | Read, write, or both | `0x1000000`, `0x1000001`, `0x1000002` |
+| 193 | Write a new file | `0x1000a01` |
+| 577 | Write an empty file | `0x1000601` |
+| 1089 | Write at the end | `0x1000209` |
+| 133120 | Read what is no link, without waiting | `0x1000104` |
+| 133697 | The same for 577 | `0x1000705` |
+
+Any other word is -22 without a call. The path is looked at first, as for Linux. C
+declares `open` with `...`, and the lowerer [puts the mode where that looks for
+it](../system/README.md#functions-of-c).
 
 The library says -1 for a failure and keeps the reason in `errno`, outside of the
 memory of the module. `__error` gives the address of that. For Coda this is an `i64`
@@ -231,12 +249,12 @@ Each import states a `stack` of 32 KiB. That is as much as the
 [lowerer](../system/stack.lyr) leaves for the functions that it calls itself, and a
 program [makes sure of it](../system/README.md#the-stack-of-c) when it starts.
 
-Any other import is `unsupported import N`, since its flags or records differ there, or
-C gives it a variable number of inputs as `open`. So a program that opens a file goes to
-the process linker. So does one that reads single bytes with `read` and also calls
-import 7 or 9. Coda [reads ahead](../system/README.md#imports) for single bytes, and the
-linker of a Mac does not, so the slice would miss what the buffer holds. No program of
-the full dialect reads single bytes.
+Any other import is `unsupported import N`, since its flags or records differ there. So
+a program that looks into a folder goes to the process linker. So does one that reads
+single bytes with `read` and also calls import 7 or 9. Coda [reads
+ahead](../system/README.md#imports) for single bytes, and the linker of a Mac does not,
+so the slice would miss what the buffer holds. No program of the full dialect reads
+single bytes.
 
 [lifted.lyr](../../tests/compiler/darwin/lifted.lyr) runs these calls on both ways, and
 with a library that lets a signal come first.

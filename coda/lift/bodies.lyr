@@ -118,23 +118,85 @@ let copy_argument : bytes -> u32 :=
 
 // 524288 closes the file when another program takes the place of this one.
 let open_file : bytes -> u32 :=
+  | b -> match imports.on_mac b with
+    | false -> (
+      let _     := ends b 2 3;
+      let flags := out.literal b 524288 |> calls.two b codes.or 0;
+      ask b names.open 4 (2, flags, 1, 3) |> narrow b
+    )
+    | true  -> (
+      let _ := ends_inside b 2 3;
+      flags_on_mac b |> open_on_mac b
+    )
+
+// The flags of Linux as those of macOS, or 0 for a word that darwin_host.lyr refuses,
+// too. All that a program can ask for has the bit 16777216, which closes the file as
+// above. 0, 1 and 2 for the access are the same on both systems.
+let flags_on_mac : bytes -> u32 :=
   | b -> (
-    let _     := ends b 2 3;
-    let flags := out.literal b 524288 |> calls.two b codes.or 0;
-    ask b names.open 4 (2, flags, 1, 3) |> narrow b
+    let closing := out.literal b 16777216 |> calls.two b codes.or 0;
+    let access  := out.literal b 3 |> calls.two b codes.lt_u 0;
+    calls.two b codes.mul closing access
+      |> or_flags b 193    16779777
+      |> or_flags b 577    16778753
+      |> or_flags b 1089   16777737
+      |> or_flags b 133120 16777476
+      |> or_flags b 133697 16779013
+  )
+
+// Those of macOS if the program asks for exactly this word of Linux, else the others.
+let or_flags : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b linux mac others -> (
+    let asked := out.literal b linux |> calls.two b codes.eq  0;
+    let flags := out.literal b mac   |> calls.two b codes.mul asked;
+    calls.two b codes.or others flags
+  )
+
+// EINVAL without a call if there are no flags. The system would take the bits of Linux
+// for others and open or empty the file in another way.
+let open_on_mac : bytes -> u32 -> u32 :=
+  | b flags -> (
+    let next   := calls.coming b;
+    let _      := calls.choose b next (next + 1) flags;
+    let _      := calls.block b;
+    let _      := out.literal b 4294967274 |> calls.gives b;
+    let _      := calls.block  b;
+    let again  := calls.coming b;
+    let _      := calls.jump b again;
+    let _      := calls.block b;
+    let answer := calls.call b names.open 4 (2, flags, 1, 3);
+    let failed := out.literal b 4294967295;
+    calls.two b codes.eq answer failed |> reason_of b answer |> retry b again
   )
 
 // The bytes end with a NUL, and there are at most 32,768 of them. An index below zero is
 // no index, so an empty one is refused, too.
 let ends : bytes -> u32 -> u32 -> u32 :=
   | b place length -> (
-    let last := out.literal b 1 |> calls.two b codes.sub length;
-    let _    := out.literal b 32768 |> calls.two b codes.lt_u last |> calls.holds b;
-    let _    := calls.two b codes.add place last
-      |> calls.one b codes.load8
-      |> calls.is_zero b;
+    let last := last_of b length;
+    let _    := calls.two b codes.add place last |> has_zero b;
     last
   )
+
+// The same if the flags can be refused, since only a call traps for a range that leaves
+// the memory. Here the last byte has to tell. The load traps behind the memory, and a
+// place that starts again at zero is below that of the path.
+let ends_inside : bytes -> u32 -> u32 -> u32 :=
+  | b place length -> (
+    let at := last_of b length |> calls.two b codes.add place;
+    let _  := calls.two b codes.lt_u at place |> calls.is_zero b;
+    has_zero b at
+  )
+
+let last_of : bytes -> u32 -> u32 :=
+  | b length -> (
+    let last := out.literal b 1 |> calls.two b codes.sub length;
+    let _    := out.literal b 32768 |> calls.two b codes.lt_u last |> calls.holds b;
+    last
+  )
+
+let has_zero : bytes -> u32 -> u32 :=
+  | b at -> calls.one b codes.load8 at |> calls.is_zero b
 
 // Call the system until no signal comes first. The answer has 64 bits.
 let ask : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
@@ -172,11 +234,16 @@ let transfer : bytes -> u32 -> u32 -> u32 :=
     let answer := calls.call b name 3 (0, from, count, 0);
     let given  := calls.one b codes.wrap answer;
     let failed := out.long_literal b 4294967295;
-    let why    := calls.two b codes.eq answer failed |> reason_of b given;
-    let early  := out.literal b 4;
-    let next   := calls.coming b;
-    let _      := calls.two b codes.eq why early |> calls.choose b next again;
-    let _      := calls.block b;
+    calls.two b codes.eq answer failed |> reason_of b given |> retry b again
+  )
+
+// Go back to a block if a signal came first, or else fail.
+let retry : bytes -> u32 -> u32 -> u32 :=
+  | b again why -> (
+    let early := out.literal b 4;
+    let next  := calls.coming b;
+    let _     := calls.two b codes.eq why early |> calls.choose b next again;
+    let _     := calls.block b;
     fail b why
   )
 

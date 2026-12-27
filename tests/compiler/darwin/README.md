@@ -160,9 +160,21 @@ not. With a first stack of 48 KiB and no environment the program of Coda says th
 out of stack, before it reads. It asks for three pages of 16 KiB below what it has used.
 With 64 KiB the answer would depend on the size of the environment.
 
+[opened.lyr](opened.lyr) opens files by name, also as two programs. Each run has a new
+directory. A new file has to get the mode that the program asks for, as `stat` tells it,
+so the third input of `open` arrives. The eight words for the flags do what they say,
+others give -22 and make no file, and a path without its zero octet ends the program
+before that. With [opened.c](opened.c) the first two calls of `open` fail with `EINTR`.
+The third one tells the flags, the mode and that no other program would get the file.
+[outside.lyr](outside.lyr) gets a path that leaves the memory, also over the end of all
+addresses, which is a trap even with flags that no call has. [only.lyr](only.lyr) calls
+nothing else that can fail. [aliases.json](aliases.json) is a module of Coda that
+imports `open` twice under other names, with a mode and without one.
+
 The lifter has to refuse [mixed.lyr](mixed.lyr), which reads one byte of its input and
 then a slice. The program of the process linker gets the bytes right behind the first.
 
-At last `lyr build` makes a program of [writes.lyr](writes.lyr) in the full dialect. It
-has to take the way through Coda, and name the error of a write to a closed descriptor
-and to a pipe that nobody reads.
+At last `lyr build` makes programs of [named.lyr](named.lyr) and
+[writes.lyr](writes.lyr) in the full dialect. They have to take the way through Coda.
+The first one writes a file, adds to it and reads it. The second one names the error of
+a write to a closed descriptor and to a pipe that nobody reads.

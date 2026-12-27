@@ -1,9 +1,9 @@
 // The calls that the lifter of Coda has for macOS, see coda/lift/bodies.lyr.
-// streams.lyr becomes a program twice, by the process linker and through Coda, and both
-// have to answer as the cases here state. The arguments are the directory of a boot,
-// the one with the programs and a fresh one, all absolute.
+// streams.lyr and opened.lyr become programs twice, by the process linker and through
+// Coda, and both have to answer as the cases here state. The arguments are the
+// directory of a boot, the one with the programs and a fresh one, all absolute.
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 
 // The packaged tools and the fresh directory.
 let place := new (
@@ -17,10 +17,7 @@ let main : u32 -> u32 :=
     let _      := ensure (argc 0 = 4) "Usage: lifted BOOT PROGRAMS DIRECTORY\n";
     let at     := place (tools := under (arg 1) "workspace-tools", own := arg 3);
     let linked := under (arg 2) "streams";
-    let table  := file (append linked (literal ".lrp"));
-    let object := through_coda at table;
-    let helper := under (under (arg 1) "workspace-tools") "lyr-tools";
-    let lifted := publish_object helper (under (arg 3) "lifted") object;
+    let lifted := again_by_coda at linked "lifted";
     let piped  := literal "tests/compiler/darwin/piped.c";
     let _      := compiled piped (under (arg 3) "piped");
     let _      := both at linked lifted 0;
@@ -30,8 +27,29 @@ let main : u32 -> u32 :=
     let _      := signals at first;
     let _      := signals at second;
     let _      := small_stack at lifted;
+    let opened := under (arg 2) "opened";
+    let _      := opens at opened "opened-linked";
+    let _      := opens at (again_by_coda at opened "opened") "opened-again";
+    let only   := under (arg 2) "only";
+    let _      := says at only "exec \"$0\"" "2\n\n";
+    let _      := says at (again_by_coda at only "only") "exec \"$0\"" "2\n\n";
+    let _      := outside at (under (arg 2) "outside");
+    let _      := aliases at;
     let _      := driver at (under (arg 1) "lyr");
     out (literal "Lifted programs passed.\n")
+  )
+
+// Make the program that the process linker made a second time, through Coda.
+let again_by_coda : place -> u32 -> bytes -> u32 :=
+  | at linked name -> (
+    let table := file (append linked (literal ".lrp"));
+    through_coda at table |> published at name
+  )
+
+let published : place -> bytes -> u32 -> u32 :=
+  | at name object -> (
+    let place (tools := tools, own := own) := at;
+    publish_object (under tools "lyr-tools") (under own name) object
   )
 
 // The way of lyr build. The module is small, so one run of each tool is enough.
@@ -158,22 +176,164 @@ let small_stack : place -> u32 -> u32 :=
     says at program few "2\n\nlifted: Out of stack\n"
   )
 
-// The driver sends a program that reads its input the same way. Its report does not
-// tell this way from that of the process linker, whose program never asks for memcpy.
-// The program says why it could not write to stderr: 1 for a pipe that nobody reads,
+// The driver sends a program that reads its input or opens a file the same way.
+// writes.lyr says why it could not write to stderr: 1 for a pipe that nobody reads,
 // which does not end it, and 2 for anything without a name.
 let driver : place -> u32 -> u32 :=
   | at lyr -> (
-    let place (own := own, ..) := at;
-    let source := literal "tests/compiler/darwin/writes.lyr";
-    let _      := save (under own "writes.lyr") (file source);
-    let args   := literal "\tbuild\t--dialect\tfull\twrites.lyr\t--out\twrites";
-    let _      := command own (append lyr args);
-    let path   := under own "writes";
-    let _      := ensure (contains (buffer (file path)) 0 "\x00_memcpy\x00")
-      "The driver did not take the way through Coda.\n";
-    let _ := says at path "exec \"$0\" < seven" "0\nvalue (4, 0)\n\n1234";
-    let _ := says at path "exec \"$0\" < seven 2>&-" "0\nvalue (4, 2)\n\n";
+    let named := built_by at lyr "named" (literal "tests/compiler/darwin/named.lyr");
+    let _     := says at named "\"$0\" named.txt; stat -f %Lp named.txt"
+      "0\nvalue \"one two\"\n644\n\n";
+    let _ := says at named "exec \"$0\" none/named.txt"
+      "0\nvalue \"there is no such file\"\n\n";
+    let path := built_by at lyr "writes" (literal "tests/compiler/darwin/writes.lyr");
+    let _    := says at path "exec \"$0\" < seven" "0\nvalue (4, 0)\n\n1234";
+    let _    := says at path "exec \"$0\" < seven 2>&-" "0\nvalue (4, 2)\n\n";
     let _ := says at path "exec ./piped default \"$0\" < seven" "0\nvalue (4, 1)\n\n";
     says at path "exec ./piped ignored \"$0\" < seven" "0\nvalue (4, 1)\n\n"
+  )
+
+// Build a program in the full dialect. The report does not tell the way through Coda
+// from that of the process linker, whose program never asks for memcpy.
+let built_by : place -> u32 -> bytes -> u32 -> u32 :=
+  | at lyr name source -> (
+    let place (own := own, ..) := at;
+    let path := under own name;
+    let leaf := append (literal name) (literal ".lyr");
+    let _    := save (append path (literal ".lyr")) (file source);
+    let args := cat (literal "\tbuild\t--dialect\tfull\t") leaf (literal "\t--out\t");
+    let _    := command own (cat lyr args (literal name));
+    let made := file path |> buffer;
+    let _    := ensure (contains made 0 "\x00_memcpy\x00")
+      "The driver did not take the way through Coda.\n";
+    path
+  )
+
+// The cases of opened.lyr, and what the library gets if a signal comes first twice.
+let opens : place -> u32 -> bytes -> u32 :=
+  | at program name -> (
+    let _ := every_open at program 0;
+    let place (own := own, ..) := at;
+    let source := literal ".o\ttests/compiler/darwin/opened.c";
+    let asked  := compiled (append program source) (under own name);
+    let table  := cat (literal "for f in 193 0 1 2 577 1089 133120 133697; do ")
+      (literal "\"$0\" o $f 416 new >> out; done; ")
+      (literal "\"$0\" o 0 0 none; exec \"$0\" o 3 0 new");
+    let first  := "0\n\n3 1000a01 640 1 3 1000000 640 1 3 1000001 640 1 ";
+    let second := "3 1000002 640 1 3 1000601 640 1 3 1000209 640 1 ";
+    let third  := "3 1000104 640 1 3 1000705 640 1 3 1000000 0 0 -2 -22 ";
+    let wanted := cat (literal first) (literal second) (literal third);
+    says_there at asked table wanted
+  )
+
+// Run a script in a new directory with one file, where the mode of a new file is the
+// one that the program asks for.
+let says_there : place -> u32 -> u32 -> u32 -> u32 :=
+  | at program script wanted -> (
+    let place (own := own, ..) := at;
+    let shell := literal "/bin/sh\t-c\tcd $(mktemp -d opened.XXXXXX) && umask 0 && ";
+    let seven := literal "printf seven > seven; ";
+    let argv  := append (cat shell seven script) (append (literal "\t") program);
+    expect (observed argv 0 own) wanted "a program that opens files"
+  )
+
+let every_open : place -> u32 -> u32 -> u32 :=
+  | at program i -> match i with
+    | 28 -> 0
+    | _  -> (
+      let (script, expected) := open_at i;
+      let _ := says_there at program (literal script) (literal expected);
+      every_open at program (i + 1)
+    )
+
+// The words of Linux for the flags are 1 to write and 2 to do both, 193 for a new file,
+// 577 for an empty one, 1089 to append, and 133120 more for one that is no link. The
+// modes are 384 for 600 and 420 for 644. Only a path that breaks a rule of the calls
+// ends the program with status 1, also if the flags are wrong.
+let open_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 0  -> ("exec \"$0\" o 0 0 seven", "0\nseven\n")
+    | 1  -> ("exec \"$0\" o 0 0 none", "0\n\n-2 ")
+    | 2  -> ("exec \"$0\" o 0 0 seven <&-", "0\nseven\n")
+    | 3  -> ("exec \"$0\" t 0 0 seven", "0\nsevsevenen\n")
+    | 4  -> ("exec \"$0\" o 0 0 /", "0\n\n-21 ")
+    | 5  -> ("exec \"$0\" o 1 0 /", "0\n\n-21 ")
+    | 6  -> (
+      "printf 'a\\0b' > '\xc3\xbc 1'; exec \"$0\" o 0 0 '\xc3\xbc 1'",
+      "0\na\x00b\n"
+    )
+    | 7  -> ("chmod 0 seven; exec \"$0\" o 0 0 seven", "0\n\n-13 ")
+    | 8  -> ("\"$0\" o 577 384 a; stat -f %Lp a; cat a", "0\n600\nnew\n")
+    | 9  -> ("\"$0\" o 577 420 a; stat -f %Lp a; cat a", "0\n644\nnew\n")
+    | 10 -> ("\"$0\" o 1089 416 a; stat -f %Lp a; cat a", "0\n640\nnew\n")
+    | 11 -> ("\"$0\" o 193 420 a; stat -f %Lp a; cat a", "0\n644\nnew\n")
+    | 12 -> ("\"$0\" o 193 420 seven; cat seven", "0\nseven\n-17 ")
+    | 13 -> ("\"$0\" o 577 420 seven; cat seven", "0\nnew\n")
+    | 14 -> ("\"$0\" o 1089 420 seven; cat seven", "0\nsevennew\n")
+    | 15 -> ("\"$0\" o 1 0 seven; cat seven", "0\nnewen\n")
+    | 16 -> ("\"$0\" o 2 0 seven; cat seven", "0\nnewen\n")
+    | 17 -> ("\"$0\" o 133120 0 seven", "0\nseven\n")
+    | 18 -> ("ln -s seven a; \"$0\" o 133120 0 a", "0\n\n-62 ")
+    | 19 -> ("ln -s seven a; \"$0\" o 133697 420 a; cat seven", "0\nseven\n-62 ")
+    | 20 -> (
+      "for f in 3 64 65 192 512 1024 2048 65536; do \"$0\" o $f 420 a; done; ls",
+      "0\nseven\n\n-22 -22 -22 -22 -22 -22 -22 -22 "
+    )
+    | 21 -> (
+      "for f in 524288 524865 2097729 4294967295; do \"$0\" o $f 420 a; done; ls",
+      "0\nseven\n\n-22 -22 -22 -22 "
+    )
+    | 22 -> ("exec \"$0\" e 3 0", "1\n\n")
+    | 23 -> ("exec \"$0\" n 3 0", "1\n\n")
+    | 24 -> ("exec \"$0\" m 0 0", "1\n\n")
+    | 25 -> ("exec \"$0\" l 0 0", "0\n\n-63 ")
+    | 26 -> ("exec \"$0\" z 0 0", "0\n\n-2 ")
+    | _  -> ("exec \"$0\" i 0 0", "0\nseven\n")
+
+// A path that is not in the memory ends the program before its flags are refused. The
+// first one starts six octets before the end of all addresses and goes on at zero. Its
+// last octet is at address 3 then and is zero. The other one ends four octets behind
+// the memory. No text of S0 has such a place, so the numbers go into the image, in
+// front of two swaps that change nothing.
+let outside : place -> u32 -> u32 :=
+  | at linked -> (
+    let table := file (append linked (literal ".lrp"));
+    let swaps := "\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00";
+    let ten   := "\x01\x0a\x00\x00\x00";
+    let round := cat (literal "\x01\xfa\xff\xff\xff") (literal ten) (literal swaps);
+    let over  := cat (literal "\x01\xfa\xff\x0f\x00") (literal ten) (literal swaps);
+    let _     := on_both at table "known" "22\n\n";
+    let _     := on_both at (with_path table round) "round" "1\n\n";
+    on_both at (with_path table over) "over" "1\n\n"
+  )
+
+// The image with these four records for those that load the place and the length of the
+// path. The table of LRP2 has 15 imports, and `host_open` is number 6.
+let with_path : u32 -> u32 -> u32 :=
+  | table records -> (
+    let image := buffer table;
+    let at    := call_of image (load_word image 28) 68;
+    cat (slice table 0 (at - 20)) records (slice table at (length table))
+  )
+
+let call_of : bytes -> u32 -> u32 -> u32 :=
+  | image record at -> match get (image, at) with
+    | 14 when load_word image (at + 1) = record -> at
+    | _                                         -> call_of image record (at + 5)
+
+let on_both : place -> u32 -> bytes -> bytes -> u32 :=
+  | at table name expected -> (
+    let linked := filtered at "link" table |> published at name;
+    let _      := says at linked "exec \"$0\"" expected;
+    let lifted := through_coda at table |> published at name;
+    says at lifted "exec \"$0\"" expected
+  )
+
+// Two imports of one symbol with names of their own. Only one of them has a mode.
+let aliases : place -> u32 :=
+  | at -> (
+    let module := file (literal "tests/compiler/darwin/aliases.json");
+    let path   := filtered at "aarch64_macos" module |> published at "aliases";
+    let script := literal "\"$0\" && stat -f %Lp made";
+    says_there at path script (literal "0\n640\n\n")
   )
