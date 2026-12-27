@@ -76,10 +76,10 @@ the call, and if a later argument fails, before the failure goes on.
 A `mut` loan of a tuple or a record is the same copy where the unit writes no local.
 Elsewhere it is a place. A pattern reads what lies there. A name `(x : mut t)` in it
 stands for the records of its part, see [lent_parts.lyr](lent_parts.lyr). A part in a slot
-or a block, as the tail in `cons (_, (xs : mut list))`, has no record. Its place is
-`inner_base` plus the word of the machine where it lies, and `cell_read` and `cell_set`
-tell the two apart in a program that has such places. So a write goes to the part itself
-and nothing is copied back. An array is a block that stays where it is, so a name for one
+or a block, as the tail in `cons (_, (xs : mut list))`, has no record. The number of a place
+is that of the word of the machine that holds its contents, for both kinds. So `cell_read`
+is one load, and only `cell_set` asks whether there is a record. A write goes to the part
+itself and nothing is copied back. An array is a block that stays where it is, so a name for one
 is the word of the part, as the exclusive loan `f p.xs` is, and needs no place. The same
 holds for a vector in a unit that writes no local. Unsupported is such a name for a part
 that is a slice or a function.

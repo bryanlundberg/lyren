@@ -73,4 +73,4 @@ would have these bytes:
 | 1,200,000 | 1,348,901 | 14,622 |
 
 A change of its sources moves a weight in or out in the same way, so its size can jump
-by about 26,000 bytes. [tool_sizes.lyr](../../.x/tool_sizes.lyr) allows it 1,343,488.
+by about 26,000 bytes. [tool_sizes.lyr](../../.x/tool_sizes.lyr) allows it 1,409,024.

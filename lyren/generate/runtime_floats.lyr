@@ -606,3 +606,41 @@ let f64_digits :=
           )
       )
   )
+
+// The square root. A number below zero has none, and either zero is its own root.
+let f64_root :=
+  | (low high : u32) : (u32, u32) -> match f64_rank low (float_magnitude high) with
+    | 0 -> (low, high)
+    | 3 -> (0, 2146959360)
+    | _ when 2147483647 < high -> (0, 2146959360)
+    | 2 -> (low, high)
+    | _ -> (
+      let (field, under, upper) := f64_significand low high;
+      let odd := field % 2;
+      let (last, first) := f64_lowered under upper (9 + odd);
+      let (down, whole) := root_digits last first 0 0 0 2097152;
+      (down, whole + ((field + odd) / 2 - 1538) * 1048576)
+    )
+
+// One digit of the root in each step, from bit 53 down to the one that says how to round.
+// The first number is twice what is left, and the third half of what the next digit takes
+// from it. No root of 53 bits lies in the middle of two others, so what is left in the end
+// does not matter.
+let root_digits :=
+  | (low high last first bit next : u32) : (u32, u32) -> match bit + next with
+    | 0 -> (
+      let (down, up) := wide_sum last first (last % 2) 0;
+      (down / 2 + up % 2 * 2147483648, up / 2)
+    )
+    | _ -> (
+      let (a, b) := wide_sum (last * 2) (first * 2 + last / 2147483648) bit next;
+      let half := bit / 2 + next % 2 * 2147483648;
+      match wide_below low high a b with
+        | true  ->
+          root_digits (low * 2) (high * 2 + low / 2147483648) last first half (next / 2)
+        | false -> (
+          let (c, d) := wide_difference low high a b;
+          root_digits (c * 2) (d * 2 + c / 2147483648) (last + bit) (first + next) half
+            (next / 2)
+        )
+    )

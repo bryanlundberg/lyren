@@ -518,8 +518,9 @@ let emit_cell_drop :=
 // A program that calls these helpers ends with them, behind each helper that drops a
 // value and may be the only one that calls them. A record is two words: the state
 // that drop_cell_contents reads and the contents, or in a free record the next
-// free one. Word 40 of the machine is the first free record, counted from one,
-// and word 44 counts the records ever used.
+// free one. The number of a record says which word of the machine has its contents, as
+// that of any other place does, see lent_parts.lyr. Word 40 of the machine is the first
+// free record or 0, and word 44 counts the records ever used.
 let emit_cell_helpers :=
   | (g : bytes) : u32 -> match get (g, 127) with
     | 0 -> 0
@@ -542,9 +543,9 @@ let emit_cell_free :=
       | 0 -> emit_text g "\nlet machine_cell_words := machine_cell_base - 4\n"
       | _ -> 0;
     let _ := emit_text g "\nlet cell_record :=\n";
-    let _ := emit_text g "  | (cell : u32) : u32 -> cell_word cell - 4\n";
+    let _ := emit_text g "  | (cell : u32) : u32 -> cell * 4 - 4\n";
     let _ := emit_text g "\nlet cell_word :=\n";
-    let _ := emit_text g "  | (cell : u32) : u32 -> cell * 8 + machine_cell_words\n";
+    let _ := emit_text g "  | (cell : u32) : u32 -> cell * 4\n";
     let _ := emit_text g "\nlet cell_free :=\n  | (m : bytes) : u32 -> (\n";
     let _ := emit_text g "    let used := word_at m 44;\n";
     let _ := emit_text g "    let free := word_at m 40;\n";
@@ -554,7 +555,8 @@ let emit_cell_free :=
     let _ := emit_text g "        | false -> machine_full m \"cell space\"\n";
     let _ := emit_text g "      | _ -> set_word m 40 ";
     let _ := emit_text g "(word_at m (cell_word free));\n";
-    emit_text g "    match free with\n      | 0 -> used + 1\n      | _ -> free\n  )\n"
+    let _ := emit_text g "    match free with\n      | 0 -> ";
+    emit_text g "used * 2 + (machine_cell_words / 4 + 2)\n      | _ -> free\n  )\n"
   )
 
 let emit_cell_new :=
@@ -586,11 +588,12 @@ let emit_cell_uses :=
     let _ := match places_inside g with
       | false -> 0
       | true  -> (
-        let _ := emit_text g " match cell < inner_base with\n    | false -> ";
+        let _ := emit_text      g "\n    match cell - machine_cell_words / 4 < ";
+        let _ := emit_text      g "machine_cell_limit * 2 + 1 with\n      | false -> ";
         let _ := emit_small_way g "small_set m cell contents";
-        emit_text g "set_word m (word_place cell) contents\n    | true  ->"
+        emit_text g "set_word m (cell_word cell) contents\n      | true  ->"
       );
-    let _ := emit_text g "\n    cell_replace m cell 1 contents\n";
+    let _ := emit_text g " cell_replace m cell 1 contents\n";
     let _ := match load_word g generate_writers with
       | 2 -> emit_cell_read g
       | _ when mask_has (get (g, 127)) uses_read -> emit_cell_read g
@@ -618,9 +621,7 @@ let emit_cell_read :=
     let _ := emit_text      g "  | (m : bytes) (cell : u32) : u32 ->\n";
     let _ := emit_text      g "    ";
     let _ := emit_small_way g "small_read m cell";
-    let _ := emit_text      g "word_at m (";
-    let _ := emit_word_place g;
-    emit_text g ")\n"
+    emit_text g "word_at m (cell_word cell)\n"
   )
 
 let emit_cell_swap :=
@@ -629,10 +630,8 @@ let emit_cell_swap :=
     let _   := emit_text g "  | (m : bytes) (cell contents : u32) : u32 -> ";
     let way := "(let it := small_read m cell; let _ := small_set m cell contents; it)";
     let _   := emit_small_way g way;
-    let _   := emit_text g "(\n    let place := ";
-    let _   := emit_word_place g;
-    let _   := emit_text g ";\n";
-    let _   := emit_text g "    let old := word_at m place;\n";
-    let _   := emit_text g "    let _ := set_word m place contents;\n";
+    let _   := emit_text      g "(\n    let place := cell_word cell;\n";
+    let _   := emit_text      g "    let old := word_at m place;\n";
+    let _   := emit_text      g "    let _ := set_word m place contents;\n";
     emit_text g "    old\n  )\n"
   )

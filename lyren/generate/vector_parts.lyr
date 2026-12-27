@@ -1,0 +1,85 @@
+// xs[i].y of a vector reads the words of y alone where the elements own nothing, as
+// read_item_part does for an array. The other words of the element would only be loaded.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let reads_vector_part :=
+  | (g b : bytes) (node : u32) : bool -> (
+    let item := rooted b node;
+    match selects_element b item with
+      | false -> false
+      | true  -> (
+        let element := named_element g b (first_child b item);
+        match true with
+          | _ when element = 0                -> false
+          | _ when opposite (in_line element) -> false
+          | _ when opposite (is_product element) -> false
+          | _ when has_block g element           -> false
+          | _ when opposite (printable element)  -> false
+          | _ when opposite (stored_words g element = words_of element) -> false
+          | _ -> opposite (outlives_path g b item)
+      )
+  )
+
+let read_vector_part :=
+  | (g b : bytes) (node : u32) : (u32, u32) -> (
+    let item    := rooted b node;
+    let operand := first_child b item;
+    let index   := child_of b (sibling_of b operand);
+    let at      := node_start b node;
+    let (found, vector) := lend_holder g b operand;
+    match true with
+      | _ when generation_failed g                 -> (0, 0)
+      | _ when opposite (is_vector (unlent found)) -> not_lowered g at
+      | _ when opposite (still_lent g b operand)   -> not_lowered g at
+      | _ -> (
+        let element := vector_element g (unlent found);
+        let _       := hold_vector g found vector at;
+        let word    := lower_place_word g b operand index;
+        let place   := match generation_failed g with
+          | true  -> 0
+          | false -> element_place g b operand 0 vector word at;
+        let (part, skipped) := match generation_failed g with
+          | true  -> (0, 0)
+          | false -> part_of_element g b node element;
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ -> (
+            let words := words_of part;
+            let where := (place, words_of element);
+            let first := match words with
+              | 0 -> 0
+              | _ -> read_vector_words g b vector where skipped words at;
+            let _ := end_vector g found vector at;
+            (part, first)
+          )
+      )
+  )
+
+let read_vector_words :=
+  | (g b : bytes) (vector : u32) ((place, width) : (u32, u32)) (skipped words at : u32)
+    : u32 -> (
+    let first := begin_words g words at;
+    let _     := vector_part_words g b vector (place, width) skipped words 0;
+    first
+  )
+
+let vector_part_words :=
+  | (g b : bytes) (vector : u32) ((place, width) : (u32, u32)) (skipped words i : u32)
+    : u32 -> match i = words with
+    | true  -> (
+      let _ := end_list g words;
+      emit_byte g 59
+    )
+    | false -> (
+      let _ := emit_comma g words i;
+      let _ := match reads_in_place g with
+        | true  ->
+          emit_loaded g b type_word (of_vector vector) 0 place width (skipped + i)
+        | false -> (
+          let _ := emit_text g "vector_word m ";
+          emit_place g b vector 0 place width (skipped + i)
+        );
+      vector_part_words g b vector (place, width) skipped words (i + 1)
+    )

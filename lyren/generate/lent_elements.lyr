@@ -1,9 +1,14 @@
 // xs[i] and a field xs[i].y of it as the argument of a mut input. The place that such
-// an input takes has a record for each word in the table of the cells, see places.lyr,
-// and an element lies in a block. So the words of the part go to records for the call.
-// After the call, and also where it fails, the block gets what the records hold, and
-// these go back. Nothing else uses the part meanwhile, which the checker proves, so
-// nobody sees the difference. Other fields of the element may be lent at the same time.
+// an input takes is a word of the machine for each word of the value, see lent_parts.lyr.
+// The words of an element lie in a block, so the call gets the numbers of these.
+//
+// An element that takes one or two bytes has no words of its own, and neither has a record
+// with an array in it. The words of such a part go to records in the table of the cells for
+// the call, see places.lyr. After it, and also where it fails, the block gets what the
+// records hold, and these go back. Nothing else uses the part meanwhile, which the checker
+// proves, so nobody sees the difference.
+//
+// Other fields of the element may be lent at the same time.
 // An element of a vector lies in its buffer, or in a block of its own where it owns
 // something. The checker lets nothing push, pop or replace it meanwhile, so both stay
 // where they are. An owner is a word like any other here: the element has it before and
@@ -284,8 +289,9 @@ let place_in_buffer :=
       )
   )
 
-// A call that gives a loan back may give one of the element. So it takes the element where
-// it lies, see bind_inside. Nothing has to go back or end then.
+// The numbers of the words of an element where it lies, see bind_inside. Nothing has to go
+// back or end then. A call that gives a loan back may give one of the element, so it takes
+// a smaller element there, too.
 let words_or_small :=
   | (g b : bytes) (block start place element width i left at : u32) : u32 ->
     match packed_bytes g element with
@@ -301,11 +307,13 @@ let words_named :=
     | 0 -> 0
     | _ -> (
       let _ := emit_binding g (fresh_variable g at);
-      let _ := emit_text g "inner_place (block_spot m ";
+      let _ := emit_text g "block_number m ";
       let _ := emit_operand g b block;
       let _ := emit_text g " (";
-      let _ := emit_spot g b start place width i;
-      let _ := emit_text g " * 4));";
+      let _ := emit_spot g b start place width 0;
+      let _ := emit_byte g 41;
+      let _ := emit_offset g " + " i;
+      let _ := emit_byte g 59;
       words_named g b block start place width (i + 1) (left - 1) at
     )
 
@@ -350,6 +358,11 @@ let copy_element :=
     let width := match flat with
       | true  -> flat_words g element
       | false -> words_of element;
+    let lies := match named with
+      | true  -> true
+      | false -> match packed_bytes g element with
+        | 0 -> opposite (keeps_blocks g ty flat true)
+        | _ -> false;
     match true with
       | _ when generation_failed g         -> (0, 0)
       | _ when opposite (has_records g ty) -> not_lowered g at
@@ -358,7 +371,7 @@ let copy_element :=
         failed_pair (refuse g violated_type at)
       | _ when keeps_blocks g ty flat named -> failed_pair
         (lacking g lacking_expression at)
-      | _ when named -> (
+      | _ when lies -> (
         let first := load_word g 36 + 1;
         let _     := note_cell_use g uses_read;
         let _     := note_cell_use g uses_inner;

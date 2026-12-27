@@ -1,0 +1,69 @@
+// The square root of env.std.math. The library says what it is, with pairs of numbers and
+// steps of Newton, and the evaluator runs that. A program calls f64_root of
+// runtime_floats.lyr in its place. That gives the same bits for each number, and
+// coda/lift has one instruction for it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+// Whether a function is that one. The line behind its module names the path. The linker
+// took it out of the tree, but the source still has it.
+let is_root :=
+  | (g b : bytes) (index : u32) : bool -> (
+    let name := declared_name g index;
+    match name_module b name < module_first with
+      | true  -> false
+      | false -> match text_is b name 4 (packed 115 113 114 116) 0 with
+        | true  -> ends_math b (syntax_source_base + node_start b name)
+          (syntax_source_base + node_end b (load_word b 52))
+        | false -> false
+  )
+
+let ends_math :=
+  | (b : bytes) (at stop : u32) : bool -> match at < stop with
+    | false -> false
+    | true  -> match get (b, at) = 10 with
+      | false -> ends_math b (at + 1) stop
+      | true  -> match source_has b (at + 1) stop "let env.module := " 0 with
+        | false -> ends_math b (at + 1) stop
+        | true  -> source_has b (at + 19) stop "env.std.math\n" 0
+
+let source_has :=
+  | (b : bytes) (at stop : u32) (text : bytes) (i : u32) : bool -> match true with
+    | _ when i = size text -> true
+    | _ when at + i < stop -> match get (b, at + i) = get (text, i) with
+      | true  -> source_has b at stop text (i + 1)
+      | false -> false
+    | _                    -> false
+
+// Whether a call by name of that function can be the call of f64_root itself. One that
+// gives the value of the function around it takes the usual way.
+let gives_root :=
+  | (g b : bytes) (index : u32) (named direct : bool) : bool -> match direct with
+    | true  -> false
+    | false -> match named with
+      | true  -> is_root g b index
+      | false -> false
+
+// The root of the entries from one place on, which are the argument.
+let step_root :=
+  | (g b : bytes) (first top at : u32) : u32 -> (
+    let late   := reads_late g first top;
+    let result := begin_float g type_f64 at;
+    let _      := emit_text g "f64_root";
+    let _      := open_late g late;
+    let _      := emit_arguments g b first top;
+    let _      := close_late g;
+    let _      := emit_byte g 59;
+    result
+  )
+
+// Give the root of the only input, whose local stands at a place of the table.
+let lower_root :=
+  | (g b : bytes) (local body : u32) : (u32, u32) -> (
+    let result := begin_float g type_f64 (node_start b body);
+    let _      := emit_text g "f64_root";
+    let _      := emit_halves g b (local_operand g local);
+    let _      := emit_byte g 59;
+    (type_f64, result)
+  )
