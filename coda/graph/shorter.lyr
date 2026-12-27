@@ -13,9 +13,12 @@ let env.package.graph.stand
 
 let env.package.graph.packed
 
+let equal := words.first_comparison
+
 // What a switch looks at: its operand, or the value that the operand compares with
 // zero. The place is the one where the code names that value. If the comparison and
-// the case say the opposite, the two edges change sides.
+// the case say the opposite, the two edges change sides. A comparison that the operand
+// compares with one is such a value, too, and then everything is the other way round.
 let {pub} subject := (
   | itself
   | compared u32
@@ -29,7 +32,7 @@ let {pub} subject_of :=
       let test := cells.load b (at + 2) |> stand.resolve b |> pair_at b;
       let x    := beside_zero b test;
       match cells.load4 b (at + 6) with
-        | _ when x = 0 -> itself
+        | _ when x = 0 -> beside_one b test |> decided b at test
         | 0 -> match says_zero b test with
           | true  -> opposite x
           | false -> compared x
@@ -39,6 +42,48 @@ let {pub} subject_of :=
         | _ -> itself
     )
     | _ -> itself
+
+let decided :=
+  | (b : bytes) (at test x : u32) : subject -> match cells.load4 b (at + 6) with
+    | _ when x = 0 -> itself
+    | 0 -> match says_zero b test with
+      | true  -> compared x
+      | false -> opposite x
+    | 1 -> match says_zero b test with
+      | true  -> opposite x
+      | false -> compared x
+    | _ -> itself
+
+// The place of the other operand if a comparison is compared with one, or else 0.
+let beside_one :=
+  | (b : bytes) (at : u32) : u32 -> match at with
+    | 0 -> 0
+    | _ when 1 < code.operation b at - equal -> 0
+    | _ when 0 < code.type b at              -> 0
+    | _ when is_one b (at + 4) -> match gives_bit b (at + 2) with
+      | true  -> at + 2
+      | false -> 0
+    | _                        -> 0
+
+let is_one :=
+  | (b : bytes) (place : u32) : bool -> match small b place with
+    | none   -> false
+    | some n -> n = 1
+
+// Whether the value at a place is that of a comparison of words or floats.
+let gives_bit :=
+  | (b : bytes) (place : u32) : bool -> (
+    let v := cells.load b place |> stand.resolve b;
+    match stand.meaning_of v with
+      | stand.known       -> false
+      | stand.other_value -> stand.definition b v |> tells b
+  )
+
+let tells :=
+  | (b : bytes) (at : u32) : bool -> match at with
+    | 0 -> false
+    | _ when code.operation b at |> words.tells -> true
+    | _                                         -> false
 
 // The place of the pair that defines a value, or 0.
 let pair_at :=
@@ -52,8 +97,6 @@ let pair_at :=
           | true  -> at
           | false -> 0
     )
-
-let equal := words.first_comparison
 
 // A switch or a check right behind a comparison can use its flags. So a literal
 // that stands between them goes to the front.

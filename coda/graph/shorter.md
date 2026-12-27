@@ -9,6 +9,7 @@ one also if it finds nothing else in it.
 | Test | Becomes |
 | --- | --- |
 | A switch on `x = 0` or `x <> 0`, a word, with the one case 0 or 1 | A switch on x with the one case 0. The edges change sides where the comparison and the case say the opposite |
+| A switch on `t = 1` or `t <> 1`, where t is itself a comparison of words or floats, with the one case 0 or 1 | A switch on t with the one case 0, with the edges on the sides that they need |
 | `x + n < k` in 64 bits, for a word x and literals n and k that a word can hold, where n is at most k | `x < k - n` in 32 bits |
 | `x / n < k` for words without a sign and literals n and k whose product is a word | `x < k * n` |
 
