@@ -1,5 +1,6 @@
 // The part of a local that a place is, as m.inner.left or m.cells[0], for current.lyr. Each
-// field and each element with a numeral for its index is one step from the local.
+// field is one step from the local, and so is each element whose index is a numeral or a
+// local that never changes.
 //
 // A part is the node of the place. The label of a field stands for one step, as in the
 // pattern of a record. Zero is the local itself.
@@ -27,8 +28,16 @@ let place_root : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when left = 0 -> 0
     | 1               -> named_root e b node
     | 26              -> root_below b e node left
-    | 30 when plain_count b (last_step b node) -> root_below b e node left
-    | _                                        -> 0
+    | 30 when names_index b e (last_step b node) -> root_below b e node left
+    | _                                          -> 0
+
+// Whether an index is a numeral or a local whose value never changes.
+let names_index : bytes -> bytes -> u32 -> bool :=
+  | b e index -> match plain_count b index with
+    | true  -> true
+    | false -> match named_root e b index with
+      | 0       -> false
+      | meaning -> steady b e (syntax_node_base + (meaning - 1) * 20)
 
 // What a field or an element is taken from. A loan there ends the path, since the rows of
 // current.lyr are about what the local itself reaches.
@@ -75,9 +84,10 @@ let parts_apart  := 1
 let parts_nested := 2
 
 // How two parts of one local lie: they are the same, no value belongs to both of them, or
-// one may hold the other.
-let compare_parts : bytes -> u32 -> u32 -> u32 :=
-  | b one other -> compare_steps b one other (step_count b one 0) (step_count b other 0)
+// one may hold the other or be it.
+let compare_parts : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e one other ->
+    compare_steps b e one other (step_count b one 0) (step_count b other 0) parts_same
 
 let step_count : bytes -> u32 -> u32 -> u32 :=
   | b part count -> match node_kind b part with
@@ -86,27 +96,58 @@ let step_count : bytes -> u32 -> u32 -> u32 :=
     | _ when count = 0 -> 1
     | _                -> count
 
-// Compare from the local on. The last two numbers count the steps that are left.
-let compare_steps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b one other left right -> match left * right with
+// Compare from the local on. The two numbers count the steps that are left, and so_far is
+// parts_nested behind two indices that may be one. Other fields of such elements are still
+// apart.
+let compare_steps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e one other left right so_far -> match left * right with
     | 0 -> match left = right with
-      | true  -> parts_same
+      | true  -> so_far
       | false -> parts_nested
     | _ -> (
-      let first  := nth_step b one   (left  - 1);
-      let second := nth_step b other (right - 1);
-      match node_kind b first = node_kind b second with
-        | false -> parts_nested
-        | true  -> match same_step b first second with
-          | true  -> compare_steps b one other (left - 1) (right - 1)
-          | false -> parts_apart
+      let first  := nth_place b one   (left  - 1);
+      let second := nth_place b other (right - 1);
+      match compare_step b e first second with
+        | 0 -> compare_steps b e one other (left - 1) (right - 1) so_far
+        | 1 -> parts_apart
+        | _ -> compare_steps b e one other (left - 1) (right - 1) parts_nested
     )
 
-// The step that is so many steps in front of the last one.
-let nth_step : bytes -> u32 -> u32 -> u32 :=
+// The place that is so many steps in front of a part.
+let nth_place : bytes -> u32 -> u32 -> u32 :=
   | b part back -> match back with
-    | 0 -> last_step b part
-    | _ -> nth_step b (holder_of b part) (back - 1)
+    | 0 -> part
+    | _ -> nth_place b (holder_of b part) (back - 1)
+
+// Compare the last steps of two places in one whole.
+let compare_step : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e one other -> (
+    let first  := last_step b one;
+    let second := last_step b other;
+    match node_kind b one = tree_index with
+      | true  -> match node_kind b other = tree_index with
+        | true  -> compare_index b e first second
+        | false -> parts_nested
+      | false -> match node_kind b other = tree_index with
+        | true  -> parts_nested
+        | false -> match same_name b first second with
+          | true  -> parts_same
+          | false -> parts_apart
+  )
+
+// Two names with one spelling may be two locals, and two locals may have one value.
+let compare_index : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e first second -> match plain_count b first with
+    | true  -> match plain_count b second with
+      | false -> parts_nested
+      | true  -> match word_value b first = word_value b second with
+        | true  -> parts_same
+        | false -> parts_apart
+    | false -> match plain_count b second with
+      | true  -> parts_nested
+      | false -> match named_root e b first = named_root e b second with
+        | true  -> parts_same
+        | false -> parts_nested
 
 // The name of a field or the index of an element.
 let last_step : bytes -> u32 -> u32 :=
@@ -114,8 +155,3 @@ let last_step : bytes -> u32 -> u32 :=
     | 26 -> next_sibling b (first_child b part)
     | 30 -> unwrapped b (place_index b part)
     | _  -> part
-
-let same_step : bytes -> u32 -> u32 -> bool :=
-  | b one other -> match node_kind b one = tree_number with
-    | true  -> word_value b one = word_value b other
-    | false -> same_name b one other

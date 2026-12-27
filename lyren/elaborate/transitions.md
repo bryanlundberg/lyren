@@ -134,8 +134,8 @@ the relation has to allow `new = old` if the program does it.
 | `atomic.compare_exchange c e d` and its weak form | the step from `e` to `d` |
 | `atomic.store`, `atomic.swap`, `atomic.fetch_add` and the other updates | the step from each number that meets the first condition |
 | `mutex.write g e` | the step from what `g` was last known to hold |
-| `x := e`, `x.y := e`, `xs[0] := e`, `x.y.z := e` | the step from what the place was last known to hold |
-| `xs[i] := e` | the step from each value of the type |
+| `x := e`, `x.y := e`, `xs[i] := e`, `x.y.z := e` | the step from what the place was last known to hold |
+| `xs[i + 1] := e` | the step from each value of the type |
 
 Another thread can write an atomic cell between any two operations. So only a comparison
 knows the number that it replaces.
@@ -168,9 +168,12 @@ A place may be some steps away from its local, as `m.inner.left` or `m.cells[0]`
 [place_paths.lyr](place_paths.lyr) compares two such places. No step may go through a loan,
 as a field `mut t` does.
 
-An element of an array or a slice is such a place if its index is a numeral, as in `xs[0]`.
-Any other index may stand for each element. So a write to `xs[i]` or a loan of it ends what
-is known of all of them, and a `match` on `xs[i]` tells nothing for a write behind it.
+An element of an array or a slice is such a place if its index is a numeral, as in `xs[0]`,
+or a local that never changes, as in `xs[i]`. Two locals may have one value, and so may a
+local and a numeral. So a write to `xs[i]` or a loan of it ends what is known of `xs[j]` and
+of `xs[0]`, but not of another field of such an element. Any other index, as in `xs[i + 1]`,
+may stand for each element: a write there ends what is known of all of them, and a `match`
+on it tells nothing for a write behind it. Give such an index a name first.
 
 A write leaves what is known of the other fields and elements of the same local. It ends
 what is known of every other local, since two names may stand for one place. But two inputs
@@ -253,7 +256,7 @@ A `mut phase` is no `mut u32`, and neither is it a loan of another refinement.
 
 ## Not yet
 
-- An element with an index that is no numeral.
+- An element whose index is neither a numeral nor a local that never changes.
 - A pattern that opens a record which is no local itself, as in `match m.inner with`.
 - An element that a local starts with. Read it before the first write.
 - A payload that is no integer, such as a text or an owned value, and one with labels. A
