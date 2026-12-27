@@ -438,8 +438,8 @@ run prints, then what the [checker](../../../lyren/elaborate/) and the
 | array_word | `n[0]` of a word. | rejected type at `0` |
 | attempt_moved | An owned local moves into `attempt` before a request that an arena refuses. | `heap+5 heap+6 r!1 heap-5 heap-6`, then `value 6` |
 | attempt_owner | One would move after such a request. | `heap+5 r!1 heap-5`, then `value 3` |
-| atomic_cell | A local atomic cell and a load. | unsupported input at `u32`, the result with its effect |
-| atomic_input | An input that borrows an atomic cell. | unsupported input at `u32` |
+| atomic_cell | A local atomic cell and a load. | unsupported expression at `atomic.new` |
+| atomic_input | An input that borrows an atomic cell. | unsupported name at `atomic` |
 | atomic_fence | A fence without a signature around it. | unsupported expression at `atomic.fence` |
 | option_kinds | Options of a record and of a text, in fields and results. | `value (entry (key 1, name none, place none), entry (key 2, name some "b", place some (point (x 3, y 4))), (0, 12))` |
 | option_arms | Arms that look into the payload: a numeral, a guard, a bool and parts. | `value ((1, 2, 3), (2, 0, 1), (1, 5, 106))` |
