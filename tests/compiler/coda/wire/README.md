@@ -64,3 +64,22 @@ Then two writers with a mistake have to be noticed: one that keeps the blocks in
 of the graph, and one that does not sort the constants. At last `optimize` folds a module
 that then has too many constants while passes are left. The refusal stands alone, without
 the request for these passes.
+
+## The text
+
+Suite 87 runs [assembled.lyr](assembled.lyr). It gives [`coda_asm`](../../../../coda/graph/asm.md)
+each file of [text](text/) that a line of text.txt names. The result has to be the bytes of
+the module of that line, from builder.lyr or `convert`, and `coda_dis` has to print the file
+from them again. The text of CW01 has to give the bytes of cw01.hex.
+
+A line of [assembled.txt](assembled.txt) is `NAME | TEXT | EDITS | ANSWER`:
+
+- TEXT is a file of text/ without its extension, and EDITS is as above. `~` and two digits
+  stand for a byte that a table cannot hold or a reader cannot see, as in `~0a` for the end
+  of a line or `~7c` for the bar.
+- `back` means that `coda_dis` prints the edited text again, and `as NAME` that the bytes are
+  those of another file.
+- Anything else is the whole refusal, and nothing may stand beside it.
+
+At the end stand names of 1,024 and 1,025 bytes, and a text with a comment of more than
+10 MiB.

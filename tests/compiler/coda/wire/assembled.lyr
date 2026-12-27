@@ -1,0 +1,226 @@
+// Suite 87 holds coda_asm to the text of Wire v2 and to its bytes. Each module of text.txt
+// that has a text goes back: coda_asm has to make the bytes from text/NAME.coda that
+// builder.lyr or `convert` makes, and coda_dis the same text from those.
+//
+// The lines of assembled.txt are `NAME | TEXT | EDITS | ANSWER`. TEXT is a file of text/
+// without its extension, and EDITS is `-` or `OLD => NEW; OLD => NEW`, as for builder.lyr.
+// There `~` and two digits are a byte, so `~0a` ends a line. The answers:
+//
+//   back             coda_dis prints the edited text again
+//   as OTHER         the bytes are those of text/OTHER.coda
+//   REFUSAL          nothing but this line, with status 1
+//
+// The last cases are texts that a table cannot hold.
+let main :=
+  | (_ : u32) -> (
+    let _     := select_output 2;
+    let _     := require (argc 0 = 3) "usage: coda-assembled LOWER0 DIR";
+    let dir   := append_bytes (path_arg 2) "/";
+    let _     := in_child dir "tools"  built;
+    let _     := in_child dir "vector" stated;
+    let texts := every_line dir (own_file "text.txt") returned;
+    let _     := report texts " lines about coda_dis hold for coda_asm\n";
+    let cases := every_line dir (own_file "assembled.txt") assembled;
+    let _     := report cases " texts got their answers\n";
+    let _     := in_child dir "names of every length" named;
+    let _     := in_child dir "a text without an end" endless;
+    show "no text is too long for an answer\n"
+  )
+
+let task := (
+  | built
+  | stated
+  | returned
+  | assembled
+  | named
+  | endless
+)
+
+let answer_line :=
+  | (dir line : bytes) (use : task) : u32 -> match use with
+    | built     -> build_tools dir
+    | stated    -> makes_vector dir
+    | returned  -> return_line dir line
+    | assembled -> case_line dir line
+    | named     -> name_lengths dir
+    | endless   -> refuses_long dir
+
+let build_tools :=
+  | (dir : bytes) : u32 -> (
+    let _ := build_tool dir (own_file "builder.lyr") "builder";
+    let _ := build_graph dir "convert";
+    let _ := build_graph dir "dis";
+    build_graph dir "asm"
+  )
+
+// The format states the bytes of CW01.
+let makes_vector :=
+  | (dir : bytes) : u32 -> (
+    let hex  := own_file "cw01.hex" |> load;
+    let made := made_by dir "asm" (text_file "cw01") "made" |> load;
+    octets hex
+      |> same made
+      |> require_named "coda_asm does not write CW01"
+  )
+
+// Run a tool that has to take its input, and return the path of its output.
+let made_by :=
+  | (dir tool input output : bytes) : bytes -> (
+    let path := append_bytes dir output;
+    let _    := run dir (append_bytes dir tool) input path 0;
+    path
+  )
+
+// A line of text.txt with a refusal has no text. Two of its requests ask for the words of
+// ASCII, where coda_dis has to print them again.
+let return_line :=
+  | (dir line : bytes) : u32 -> match same (part line 5) "text" with
+    | false -> 0
+    | true  -> (
+      let module := other_module dir (part line 1) (part line 2) (part line 3);
+      let text   := part line 0 |> text_file;
+      let made   := made_by dir "asm" text "made";
+      let _      := same_files made module |> require_named "other bytes";
+      let again  := match same (part line 4) "-" with
+        | true  -> made
+        | false -> with_request dir (part line 4) made;
+      load text |> observe_file dir (append_bytes dir "dis") again 0
+    )
+
+let same_files :=
+  | (one other : bytes) : bool -> load other |> same (load one)
+
+let other_module :=
+  | (dir name edits change : bytes) : bytes -> match find name 46 0 < size name with
+    | false -> bare_module dir name edits change
+    | true  -> (
+      let input := append_bytes "text/" name |> own_file;
+      made_by dir "convert" input "module"
+    )
+
+let text_file :=
+  | (name : bytes) : bytes ->
+    append_bytes name ".coda" |> append_bytes "text/" |> own_file
+
+let case_line :=
+  | (dir line : bytes) : u32 -> (
+    let path   := append_bytes dir "case.coda";
+    let text   := part line 1 |> text_file |> load;
+    let _      := part line 2 |> with_bytes text |> save path;
+    let answer := part line 3;
+    match true with
+      | _ when same answer "back" -> (
+        let made := made_by dir "asm" path "made";
+        load path |> observe_file dir (append_bytes dir "dis") made 0
+      )
+      | _ when starts_as answer   -> (
+        let made   := made_by dir "asm" path "made";
+        let other  := slice answer 3 (size answer) |> text_file;
+        let wanted := made_by dir "asm" other "wanted";
+        same_files made wanted |> require_named "other bytes"
+      )
+      | _                         -> refuses dir path answer
+  )
+
+let refuses :=
+  | (dir path answer : bytes) : u32 ->
+    append_bytes answer "\n" |> observe_file dir (append_bytes dir "asm") path 1
+
+let starts_as :=
+  | (answer : bytes) : bool -> match size answer < 4 with
+    | true  -> false
+    | false -> same (slice answer 0 3) "as "
+
+let with_bytes :=
+  | (text edits : bytes) : bytes -> match same edits "-" with
+    | true  -> text
+    | false -> (
+      let stop  := find edits 59 0;
+      let edit  := slice edits 0 stop;
+      let arrow := place_of edit " => " 0;
+      let old   := slice edit 0 arrow |> plain;
+      let new   := slice edit (arrow + 4) (size edit) |> plain;
+      let next  := edited text old new;
+      match size edits - stop with
+        | 0 -> next
+        | _ -> slice edits (stop + 2) (size edits) |> with_bytes next
+    )
+
+// Put a byte in the place of `~` and its two digits.
+let plain :=
+  | (text : bytes) : bytes -> (
+    let made := size text |> alloc;
+    let stop := plain_from text made 0 0;
+    slice made 0 stop
+  )
+
+let plain_from :=
+  | (text made : bytes) (from to : u32) : u32 -> match size text - from with
+    | 0 -> to
+    | _ -> match get (text, from) with
+      | 126 -> (
+        let _ := put (made, to, octet text (from + 1));
+        plain_from text made (from + 3) (to + 1)
+      )
+      | _   -> (
+        let _ := put (made, to, get (text, from));
+        plain_from text made (from + 1) (to + 1)
+      )
+
+// A name of 1,024 bytes comes back, and a longer one is too much for the tool.
+let name_lengths :=
+  | (dir : bytes) : u32 -> (
+    let path := append_bytes dir "case.coda";
+    let _    := with_name 1024 |> save path;
+    let made := made_by dir "asm" path "made";
+    let _    := load path |> observe_file dir (append_bytes dir "dis") made 0;
+    let _    := with_name 1025 |> save path;
+    refuses dir path "unsupported size"
+  )
+
+let with_name :=
+  | (length : u32) : bytes -> (
+    let name := filled length 120;
+    append_bytes "coda 2 {\n  export @main\n  @main() \xE2\x86\x92 () {\n  ^" name
+      |> before ":\n    \xE2\x86\x90\n  }\n}\n"
+  )
+
+let before :=
+  | (last text : bytes) : bytes -> append_bytes text last
+
+let filled :=
+  | (length x : u32) : bytes -> (
+    let made := alloc length;
+    let _    := fill_from made x 0;
+    made
+  )
+
+let fill_from :=
+  | (made : bytes) (x i : u32) : u32 -> match size made - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (made, i, x);
+      fill_from made x (i + 1)
+    )
+
+// A comment behind the module that goes on for more than the tool will read. The suite
+// writes it in parts, since it has less memory than that.
+let refuses_long :=
+  | (dir : bytes) : u32 -> (
+    let path := append_bytes dir "long.coda";
+    let fd   := checked (open_file path 577 384) path;
+    let head := text_file "cw01" |> load;
+    let _    := write_part fd head 0 (size head);
+    let _    := write_part fd "//" 0 2;
+    let _    := write_parts fd (filled 65536 120) 160;
+    let _    := checked (host_close fd) path;
+    refuses dir path "unsupported size"
+  )
+
+let write_parts :=
+  | (fd : u32) (text : bytes) (left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := write_part fd text 0 (size text);
+      write_parts fd text (left - 1)
+    )
