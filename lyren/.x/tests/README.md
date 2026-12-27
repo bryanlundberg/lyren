@@ -382,7 +382,7 @@ fails shows its exit status, never a verdict.
   EFF.FAIL.062, EFF.FAIL.063 and EFF.BATCH.265 observe. A failure payload that keeps
   a loan of the frame it leaves is `ownership` at the payload, so `escaping_loan` is
   ownership, as EFF.FAIL.073 observes. A write to a place that `mut` did not bind is `ownership` there, as is a new value for a `mut` input, so
-  `immutable_place`, `exclusive_place` and `overlapping_places` are ownership (TYP.ARRAY.092, MEM.PLACE.007, SYN.BIND.018). A write through a shared
+  `immutable_place` and `exclusive_place` are ownership (TYP.ARRAY.092, MEM.PLACE.007). Places of one write that overlap are too, as `overlapping_places` (SYN.BIND.018). A write through a shared
   loan is `type` there, so `shared_place` and `shared_to_exclusive` are type
   (RUN.PROG.131, MEM.PROJ.012). An owner that would leave a loan or an element is
   `ownership` at that part, so `move_from_borrow` is ownership (MEM.PROJ.010). A read of
