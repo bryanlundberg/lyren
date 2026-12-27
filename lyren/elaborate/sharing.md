@@ -128,7 +128,9 @@ The same holds where futures meet inside of a type: in the options, tuples or re
 that arms give, in the arguments of a generic function, and in a cell and what is set
 there (MEM.SHARE.271-276). Unification then writes the stricter answer into both types.
 Each use of a function has futures of its own in its result, so what one call meets says
-nothing about the next one (MEM.SHARE.278).
+nothing about the next one (MEM.SHARE.278). A function that also takes a future may give
+that one, as `second (future ())` or a local name of a generic function does. Its result
+stays with its inputs, and what one call meets counts for all (MEM.SHARE.280-282).
 
 ## Suspension
 

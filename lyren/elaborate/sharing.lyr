@@ -63,10 +63,48 @@ let meet_captures : bytes -> u32 -> u32 -> bool :=
 // A use of a function, with futures of its own in what the function gives. The uses
 // would share the type of its result otherwise, and meet_captures would write into
 // all of them. The inputs stay shared, since one may be of a place, as in cell.set c.
+// A function that also takes a future may give just that one, as pick (future ()) does.
+// So its result stays with its inputs, and what one call meets counts for all of them.
 let own_results : bytes -> u32 -> u32 :=
   | e ty -> match is_arrow e (resolve e ty) with
-    | true  -> own_futures e ty
     | false -> ty
+    | true  -> (
+      let own := own_futures e ty;
+      match own = ty with
+        | true  -> ty
+        | false -> match takes_future e ty with
+          | true  -> ty
+          | false -> own
+    )
+
+let takes_future : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when opposite (is_arrow e t)       -> false
+      | _ when has_future e (type_first e t) -> true
+      | _                                    -> takes_future e (type_second e t)
+  )
+
+// Whether a type has a future in any of its parts. Past a limit it counts as one.
+let has_future : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when kind = type_future             -> true
+      | _ when opposite (holds_part kind)     -> false
+      | _ when opposite (walk_into e nowhere) -> true
+      | _ -> (
+        let found := match has_future e (type_first e t) with
+          | true  -> true
+          | false -> match holds_second kind with
+            | true  -> has_future e (type_second e t)
+            | false -> false;
+        let _ := ascend_by e 2 0;
+        found
+      )
+  )
 
 let own_futures : bytes -> u32 -> u32 :=
   | e ty -> (

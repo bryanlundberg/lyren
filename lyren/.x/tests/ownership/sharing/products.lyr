@@ -306,17 +306,17 @@ let option_of_later_arm := (
   source := raw """
     let main :=
       | (first : bool) -> (
-        let x := mut (u32 0);
-        let p := ptr.from_mut x;
+        let x    := mut (u32 0);
+        let p    := ptr.from_mut x;
         let work := match first with
-          | true -> some (future ())
+          | true  -> some (future ())
           | false -> some (future (with unsafe (ptr.write p 1)));
         match work with
           | some job -> with scope (
-              let child := fork job;
-              child.await
-            )
-          | none -> ()
+            let child := fork job;
+            child.await
+          )
+          | none     -> ()
       )
     """,
   check := (
@@ -334,10 +334,10 @@ let tuple_of_later_arm := (
   source := raw """
     let main :=
       | (first : bool) -> (
-        let x := mut (u32 0);
-        let p := ptr.from_mut x;
+        let x    := mut (u32 0);
+        let p    := ptr.from_mut x;
         let work := match first with
-          | true -> (future (), u32 1)
+          | true  -> (future (), u32 1)
           | false -> (future (with unsafe (ptr.write p 1)), u32 2);
         let (job, _) := work;
         with scope (
@@ -362,7 +362,7 @@ let generic_choice := (
   source := raw """
     let pick :=
       | (first : bool) (x : a) (y : a) -> match first with
-        | true -> (
+        | true  -> (
           drop y;
           x
         )
@@ -373,8 +373,8 @@ let generic_choice := (
 
     let main :=
       | (first : bool) -> (
-        let x := mut (u32 0);
-        let p := ptr.from_mut x;
+        let x    := mut (u32 0);
+        let p    := ptr.from_mut x;
         let work := pick first (future ()) (future (with unsafe (ptr.write p 1)));
         with scope (
           let child := fork work;
@@ -397,16 +397,16 @@ let race_of_options := (
   source := raw """
     let main :=
       | () -> (
-        let x := mut (u32 0);
-        let p := ptr.from_mut x;
-        let left := future (some (future ()));
+        let x     := mut (u32 0);
+        let p     := ptr.from_mut x;
+        let left  := future (some (future ()));
         let right := future (some (future (with unsafe (ptr.write p 1))));
         match (race (left, right)).await with
           | some job -> with scope (
-              let child := fork job;
-              child.await
-            )
-          | none -> ()
+            let child := fork job;
+            child.await
+          )
+          | none     -> ()
       )
     """,
   check := (
@@ -426,8 +426,8 @@ let dropped_option := (
     let main :=
       | (first : bool) -> (
         let count := rc.new (u32 1);
-        let work := match first with
-          | true -> some (future ())
+        let work  := match first with
+          | true  -> some (future ())
           | false -> some (future (drop count));
         with scope (
           let child := fork (future (drop work));
@@ -451,7 +451,7 @@ let cell_set := (
     let main :=
       | () -> (
         let count := rc.new (u32 1);
-        let slot := cell (future ());
+        let slot  := cell (future ());
         cell.set slot (future (drop count));
         with scope (
           let child := fork (future (drop slot));
@@ -476,15 +476,15 @@ let plain_option := (
     let main :=
       | () -> (
         let first := true;
-        let work := match first with
-          | true -> some (future (u32 42))
+        let work  := match first with
+          | true  -> some (future (u32 42))
           | false -> some (future (u32 42));
         match work with
           | some job -> with scope (
-              let child := fork job;
-              child.await
-            )
-          | none -> 0
+            let child := fork job;
+            child.await
+          )
+          | none     -> 0
       )
     """,
   check := (
@@ -508,11 +508,11 @@ let call_of_its_own := (
 
     let main :=
       | () -> (
-        let x := u32 40;
-        let p := ptr.from_ref x;
+        let x     := u32 40;
+        let p     := ptr.from_ref x;
         let first := false;
-        let work := match first with
-          | true -> some (idle ())
+        let work  := match first with
+          | true  -> some (idle ())
           | false -> some (future (with unsafe (ptr.read p)));
         let far := with scope (
           let child := fork (idle ());
@@ -520,7 +520,7 @@ let call_of_its_own := (
         );
         match work with
           | some job -> far + 1 + job.await
-          | none -> 0
+          | none     -> 0
       )
     """,
   check := (
@@ -541,15 +541,15 @@ let local_option := (
   source := raw """
     let main :=
       | () -> (
-        let x := u32 42;
-        let p := ptr.from_ref x;
+        let x     := u32 42;
+        let p     := ptr.from_ref x;
         let first := false;
-        let work := match first with
-          | true -> some (future (u32 1))
+        let work  := match first with
+          | true  -> some (future (u32 1))
           | false -> some (future (with unsafe (ptr.read p)));
         match work with
           | some job -> job.await
-          | none -> 0
+          | none     -> 0
       )
     """,
   check := (
@@ -561,5 +561,99 @@ let local_option := (
     status := pass,
     value := "42",
     native := pass,
+  ),
+)
+
+// The function has its first input, so a future of its result is one of both.
+let later_input := (
+  id := "MEM.SHARE.280",
+  source := raw """
+    let second :=
+      | (x : a) (y : a) -> (
+        drop x;
+        y
+      )
+
+    let main :=
+      | () -> (
+        let x    := mut (u32 0);
+        let p    := ptr.from_mut x;
+        let half := second (future ());
+        let work := half (future (with unsafe (ptr.write p 1)));
+        with scope (
+          let child := fork work;
+          child.await
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 14, text := "fork"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+// A local name of a function has one type for both calls.
+let named_function := (
+  id := "MEM.SHARE.281",
+  source := raw """
+    let same :=
+      | (x : a) -> x
+
+    let main :=
+      | () -> (
+        let count := rc.new (u32 1);
+        let give  := same;
+        drop (give (future ()));
+        let work := some (give (future (drop count)));
+        match work with
+          | some job -> with scope (
+            let child := fork job;
+            child.await
+          )
+          | none     -> ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 12, text := "fork"),
+    message := "The capture cannot cross workers.",
+  ),
+)
+
+let plain_input := (
+  id := "MEM.SHARE.282",
+  source := raw """
+    let second :=
+      | (x : a) (y : a) -> (
+        drop x;
+        y
+      )
+
+    let main :=
+      | () -> (
+        let half := second (future (u32 1));
+        let work := half (future (u32 42));
+        with scope (
+          let child := fork work;
+          child.await
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pending,
   ),
 )
