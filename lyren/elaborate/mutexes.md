@@ -56,7 +56,9 @@ whoever has one could write any two numbers.
 - It never copies. No write and no `mem.swap` replaces it.
 - No task, future or function value captures one, no type parameter stands for one, and
   no declared record or sum holds one. Their types would not show it.
-- No name has a guard where its function waits, by `await` or by a call that may wait. A
+- No name has a guard or a loan of one where its function waits. A guard
+  that [an earlier argument](sharing.md#suspension) holds also prevents
+  a wait, by `await` or by a call that may wait. A
   declaration that calls for a guard may not wait at all. Let a function of its own hold
   the lock, and wait in its caller.
 
@@ -64,7 +66,7 @@ A shared loan of a mutex goes to another task if its contents may.
 
 ## Not yet
 
-- `mutex.lock`, which waits, `rw_lock`, and the import `env.std.mutex`.
+- `mutex.lock`, which waits, operations on `rw_lock`, and the import `env.std.mutex`.
 - A loan of the contents, which chapter 21 calls read. `mutex.get` copies them.
 - Contents that do not copy, or that hold a loan or a function.
 - The alternatives of `lock_error`. A program can match `err _` alone.

@@ -158,6 +158,7 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [destructors.lyr](destructors.lyr) finds the [destructors](declarations.md#destructors).
 43. [atomics.lyr](atomics.lyr) checks atomic cells and the orders of operations.
     [mutexes.lyr](mutexes.lyr) checks [mutexes](mutexes.md) and their guards.
+    [Sharing](sharing.md) covers worker transfer and guards across waits.
 44. [vectors.lyr](vectors.lyr) checks the operations on a
     [vector](vectors.md) and what an element may hold. [general.lyr](general.lyr) checks
     the [general `len`](slices.md#general-length) and [features.lyr](features.lyr) the

@@ -34,16 +34,21 @@ let locks :=
 let lock_word :=
   | (b : bytes) (head : u32) : bool -> match mutex_word b head with
     | true  -> true
-    | false -> guard_word b head
+    | false -> match guard_word b head with
+      | true  -> true
+      | false -> reads_shared_guard b head
 
-// mutex a or guard a in a type.
+// A mutex or either guard in a type.
 let lock_type :=
   | (b e : bytes) (head argument at : u32) : u32 -> match true with
     | _ when argument = 0                -> unsupported e missing_type_form at
     | _ when 0 < next_sibling b argument -> unsupported e missing_type_form at
     | _ -> (
       let contents := type_of_tree b e argument;
-      let owner    := new_type e type_mutex contents 0 0 at;
+      let kind     := match reads_shared_guard b head with
+        | true  -> type_rw_lock
+        | false -> type_mutex;
+      let owner := new_type e kind contents 0 0 at;
       match mutex_word b head with
         | true  -> owner
         | false -> guard_of e owner 0 at
@@ -156,24 +161,24 @@ let wait_lock :=
     | false -> 0
     | true  -> (
       let floor := newer (scope_floor e) (capture_floor e);
-      let _     := note_lock e lock_waits lock_held nowhere;
       match true with
-        | _ when elaborate_failed e                 -> 0
-        | _ when load_word e lock_state < lock_made -> 0
-        | _ when flow_ended e        -> 0
-        | _ when named_guard e floor -> unsupported e missing_effect_set nowhere
-        | _                          -> 0
+        | _ when elaborate_failed e -> 0
+        | _ when flow_ended e       -> 0
+        | _ when 0 < load_word e duties_pending / pending_guard ->
+          reject_rule e rule_ownership nowhere
+        | _ when named_guard e floor -> reject_rule e rule_ownership nowhere
+        | _                          -> note_lock e lock_waits lock_held nowhere
     )
 
 // Whether a name from index on still has a guard, on some path to here.
 let named_guard :=
-  | (e : bytes) (index : u32) : bool -> match index < binding_count e with
-    | false -> false
-    | true  -> match name_state e index % state_perhaps = state_moved with
-      | true  -> named_guard e (index + 1)
-      | false -> match holds_kind e (binding_type e index) type_guard with
-        | true  -> true
-        | false -> named_guard e (index + 1)
+  | (e : bytes) (index : u32) : bool -> match true with
+    | _ when load_word e lock_state < lock_made -> false
+    | _ when opposite (index < binding_count e) -> false
+    | _ when name_state e index % state_perhaps = state_moved ->
+      named_guard e (index + 1)
+    | _ when holds_kind e (binding_type e index) type_guard   -> true
+    | _ -> named_guard e (index + 1)
 
 let note_lock :=
   | (e : bytes) (fact other at : u32) : u32 -> (

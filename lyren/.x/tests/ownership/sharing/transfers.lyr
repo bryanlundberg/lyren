@@ -1,0 +1,472 @@
+// MEM.SHARE - chapters 21 and 29. Typed inputs isolate transfer and
+// suspension from construction, acquisition and counting. See #3111.
+
+let local_future := (
+  id := "MEM.SHARE.029",
+  source := raw """
+    let once :=
+      | (x : rc u32) -> (
+        let f := future (drop x; u32 1);
+        f.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let later_fork := (
+  id := "MEM.SHARE.030",
+  source := raw """
+    let send_to_worker :=
+      | (x : rc u32) -> with scope (
+        let f := future (drop x; u32 1);
+        let child := fork f;
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 4, text := "fork"),
+    message := "The future still owns an rc when it reaches fork.",
+  ),
+)
+
+let protected_cell := (
+  id := "MEM.SHARE.031",
+  source := raw """
+    let send_to_worker :=
+      | (x : arc (mutex (cell u32))) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let protected_local := (
+  id := "MEM.SHARE.032",
+  source := raw """
+    let send_to_worker :=
+      | (x : arc (mutex (rc u32))) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 3, text := "fork"),
+    message := "A mutex needs a payload that can move between workers.",
+  ),
+)
+
+let moved_readers := (
+  id := "MEM.SHARE.033",
+  source := raw """
+    let send_to_worker :=
+      | (x : rw_lock (cell u32)) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let shared_readers := (
+  id := "MEM.SHARE.034",
+  source := raw """
+    let send_to_worker :=
+      | (x : arc (rw_lock (cell u32))) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 3, text := "fork"),
+    message := "Shared readers could reach the same cell.",
+  ),
+)
+
+let parameter_cell := (
+  id := "MEM.SHARE.035",
+  source := raw """
+    let send_to_worker :=
+      | (x : arc (mutex a)) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+
+    let test := | (v : arc (mutex (cell u32))) -> send_to_worker v
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let parameter_local := (
+  id := "MEM.SHARE.036",
+  source := raw """
+    let send_to_worker :=
+      | (x : arc (mutex a)) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+
+    let test := | (v : arc (mutex (rc u32))) -> send_to_worker v
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := thread_transfer,
+    at := (line := 7, text := "send_to_worker v"),
+    message := "The type argument cannot move to the worker.",
+  ),
+)
+
+let rc_moved := (
+  id := "MEM.SHARE.037",
+  source := raw """
+    let consume :=
+      | (x : rc u32) -> (
+        drop x;
+        drop x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 4, text := "drop x"),
+    message := "The first drop took the handle.",
+  ),
+)
+
+let arc_moved := (
+  id := "MEM.SHARE.038",
+  source := raw """
+    let consume :=
+      | (x : arc u32) -> (
+        drop x;
+        drop x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 4, text := "drop x"),
+    message := "The first drop took the handle.",
+  ),
+)
+
+let mutex_moved := (
+  id := "MEM.SHARE.039",
+  source := raw """
+    let consume :=
+      | (x : mutex u32) -> (
+        drop x;
+        drop x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 4, text := "drop x"),
+    message := "The first drop took the handle.",
+  ),
+)
+
+let guard_in_argument := (
+  id := "MEM.SHARE.040",
+  source := raw """
+    let both :=
+      | (a : guard u32) (b : u32) -> drop a
+
+    let test :=
+      | (g : guard u32) -> (
+        let later := future (u32 2);
+        both g later.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := guard_suspension,
+    at := (line := 7, text := "later.await"),
+    message := "Release the guard before waiting.",
+  ),
+)
+
+let guard_in_pair := (
+  id := "MEM.SHARE.041",
+  source := raw """
+    let test :=
+      | (g : guard u32) -> (
+        let later := future (u32 2);
+        let p := (g, later.await);
+        drop p
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := guard_suspension,
+    at := (line := 4, text := "later.await"),
+    message := "Release the guard before waiting.",
+  ),
+)
+
+let guard_in_local := (
+  id := "MEM.SHARE.042",
+  source := raw """
+    let test :=
+      | (g : guard u32) -> (
+        let h := g;
+        let later := future (u32 2);
+        let _ := later.await;
+        drop h
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := guard_suspension,
+    at := (line := 5, text := "later.await"),
+    message := "Release the guard before waiting.",
+  ),
+)
+
+let guard_taken := (
+  id := "MEM.SHARE.043",
+  source := raw """
+    let both :=
+      | (a : guard u32) (b : u32) -> drop a
+
+    let test :=
+      | (g : guard u32) -> (
+        both g 2;
+        let later := future (u32 2);
+        later.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let waiting_reader := (
+  id := "MEM.SHARE.044",
+  source := raw """
+    let wait :=
+      | (g : read_guard u32) -> (
+        let later := future (u32 2);
+        let _ := later.await;
+        drop g
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := guard_suspension,
+    at := (line := 4, text := "later.await"),
+    message := "Release the guard before waiting.",
+  ),
+)
+
+let released_reader := (
+  id := "MEM.SHARE.045",
+  source := raw """
+    let wait :=
+      | (g : read_guard u32) -> (
+        let h := g;
+        let later := future (u32 2);
+        drop h;
+        later.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let one_release := (
+  id := "MEM.SHARE.046",
+  source := raw """
+    let wait := | (g : guard u32) (p : bool) -> (
+      let _ := match p with
+        | true -> drop g
+        | false -> ();
+      let later := future (u32 2);
+      later.await
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := guard_suspension,
+    at := (line := 6, text := "later.await"),
+    message := "Release the guard before waiting.",
+  ),
+)
+
+let both_release := (
+  id := "MEM.SHARE.047",
+  source := raw """
+    let wait := | (g : guard u32) (p : bool) -> (
+      let _ := match p with
+        | true -> drop g
+        | false -> drop g;
+      let later := future (u32 2);
+      later.await
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let renamed_option := (
+  id := "MEM.SHARE.048",
+  source := raw """
+    let env.builtin.(rc := option)
+
+    let send_to_worker :=
+      | (x : rc u32) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let shared_atomic := (
+  id := "MEM.SHARE.049",
+  source := raw """
+    let send_to_worker :=
+      | (x : arc (atomic u32)) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let reader_write := (
+  id := "MEM.SHARE.050",
+  source := raw """
+    let edit : mut (read_guard u32) -> u32 / state :=
+      | g -> mutex.write g 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 2, text := "g 1"),
+    message := "An exclusive mutex operation cannot take a shared reader guard.",
+  ),
+)
+
+let shared_refinement := (
+  id := "MEM.SHARE.051",
+  source := raw """
+    let small := refine u32 (| x -> x < 9)
+
+    let send_to_worker :=
+      | (x : arc (atomic small)) -> with scope (
+        let child := fork (future (drop x; u32 1));
+        child.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let shared_guard_loan := (
+  id := "MEM.SHARE.052",
+  source := raw """
+    let wait :=
+      | (g : ref (guard u32)) -> (
+        let later := future (u32 2);
+        let _ := later.await;
+        mutex.get g
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := guard_suspension,
+    at := (line := 4, text := "later.await"),
+    message := "Release the guard before waiting.",
+  ),
+)
+
+let exclusive_guard_loan := (
+  id := "MEM.SHARE.053",
+  source := raw """
+    let wait :=
+      | (g : mut (guard u32)) -> (
+        let later := future (u32 2);
+        let _ := later.await;
+        mutex.write g 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := guard_suspension,
+    at := (line := 4, text := "later.await"),
+    message := "Release the guard before waiting.",
+  ),
+)

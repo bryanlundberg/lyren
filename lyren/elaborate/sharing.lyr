@@ -1,0 +1,50 @@
+// read_guard has two more bytes than reads_word compares.
+let reads_shared_guard :=
+  | (b : bytes) (head : u32) : bool -> (
+    let name := uncoded_name b head;
+    let at   := syntax_source_base + node_start b name;
+    match true with
+      | _ when name = 0 -> false
+      | _ when opposite (node_end b name - node_start b name = 10) -> false
+      | _ when text_at b at 8 (packed 114 101 97 100) (packed 95 103 117 97) ->
+        text_at b (at + 8) 2 (packed 114 100 0 0) 0
+      | _                                                                    -> false
+  )
+
+// The three handle types each hold their payload in the first word.
+// A reader guard keeps the same kind of loan as a mutex guard. Its
+// owner is a reader-writer lock, so mutex.write cannot take it.
+let type_rc      := 75
+
+let type_arc     := 76
+
+let type_rw_lock := 77
+
+let written_kind :=
+  | (b : bytes) (head : u32) : u32 -> match word_code b head with
+    | 0 -> match true with
+      | _ when reads_word b head 2 (packed 114 99 0 0) 0  -> type_rc
+      | _ when reads_word b head 3 (packed 97 114 99 0) 0 -> type_arc
+      | _ when reads_word b head 7 (packed 114 119 95 108) (packed 111 99 107 0) ->
+        type_rw_lock
+      | _                                                                        -> 0
+    | _ -> applied_kind (word_code b head)
+
+// Both ownership and shared access to the payload must be safe for
+// an arc or a shared reader-writer lock. A mutex needs only ownership
+// transfer, because all access to its payload is exclusive.
+let shared_passage :=
+  | (e : bytes) (first inside depth : u32) : passage ->
+    worse (passage_of e first for_itself inside depth)
+      (passage_of e first with_others inside depth)
+
+// Creating a future that holds a local handle is legal. Only the fork
+// moves it between workers. A zero offset asks check_crossing to point
+// at that operation. Keep the original capture site for loan conflicts.
+let record_stay :=
+  | (e : bytes) (index at : u32) : u32 -> (
+    let ty := resolve e (binding_type e index);
+    match type_kind e ty - type_rc < 3 with
+      | true  -> add_crossing e index captures_stay 0
+      | false -> add_crossing e index captures_stay at
+  )

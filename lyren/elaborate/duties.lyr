@@ -8,9 +8,12 @@
 // parameter stands for, see solves, unless its function only hands it on, see
 // forwarding.lyr.
 //
-// Behind elaborate_signed stand how many values with a duty the calls and products
-// being checked have taken before they run, and how many of them the calls around the
-// innermost one took.
+// Count earlier arguments and parts that are waiting for the rest, and
+// those outside the innermost call. Each word holds the number of linear
+// duties below and the number of values holding guards above. Each is
+// bounded by the syntax tree. Only the former must survive a failure.
+let pending_guard  := 65536
+
 let duties_pending := 152940
 
 let duties_around  := 152944
@@ -207,9 +210,15 @@ let wait_owned :=
     let owned := match has_duty e ty with
       | true  -> true
       | false -> carries_linear e;
-    match owned with
-      | true  -> store_word e duties_pending (load_word e duties_pending + 1)
-      | false -> 0
+    let guards := match holds_guard e ty with
+      | true  -> pending_guard
+      | false -> 0;
+    let extra := match owned with
+      | true  -> guards + 1
+      | false -> guards;
+    match extra with
+      | 0 -> 0
+      | _ -> store_word e duties_pending (load_word e duties_pending + extra)
   )
 
 let take_owned :=
@@ -289,8 +298,11 @@ let leave_duties :=
       | _                                                   -> 0
   )
 
+let pending_duties :=
+  | (e : bytes) : u32 -> load_word e duties_pending % pending_guard
+
 let duty_waits :=
-  | (e : bytes) (from : u32) : bool -> match load_word e duties_pending with
+  | (e : bytes) (from : u32) : bool -> match pending_duties e with
     | 0 -> duty_from e from
     | _ -> true
 
@@ -314,6 +326,6 @@ let restore_duties :=
 
 // A failure in an attempt leaves what the calls around it took, which no floor tells.
 let try_duties :=
-  | (e : bytes) (at : u32) : u32 -> match load_word e duties_pending with
+  | (e : bytes) (at : u32) : u32 -> match pending_duties e with
     | 0 -> 0
     | _ -> unsupported e missing_effect_set at
