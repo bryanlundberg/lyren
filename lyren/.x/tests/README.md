@@ -160,10 +160,10 @@ and serials out of file names. Moving a case between shards preserves its ID.
 
 Use the next-dialect products in
 [constraints.lyr](inference/application/constraints.lyr). Each source is
-self-contained. The [reader](../runner/ir.lyr) parses [phase claims](../runner/claims.lyr) without running its
-declarations. Raw multiline strings preserve embedded escapes. Use a
-longer delimiter around an embedded triple quote. Keep invalid UTF-8 as
-a byte fixture in the [binary-safe corpus](../../../tests/README.md).
+self-contained, and [`lyr fmt`](../../fmt/README.md#programs-in-raw-texts) lays it out unless `// verbatim` stands above it.
+The [reader](../runner/ir.lyr) parses [phase claims](../runner/claims.lyr) without running its declarations. Raw multiline strings
+preserve embedded escapes. Use a longer delimiter around an embedded triple quote. Keep
+invalid UTF-8 as a byte fixture in the [binary-safe corpus](../../../tests/README.md).
 
 A case is an ID, a source and one product for each phase it observes,
 in this order. A phase without a product does not apply. A case that
