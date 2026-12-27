@@ -1,0 +1,122 @@
+// The input is a complete raw floppy. Keep the first track and the two
+// slots, then drain the rest with a separate, reusable amount of storage.
+// No file or device is opened by this program.
+let env.std.host.(argument, exit, failure, print, print_error, read_input_into)
+let env.std.host.(reason, success, write_output)
+let env.volume
+
+let main : () -> exit / io, alloc, state, diverge :=
+  | () -> match (argument 0, argument 1) with
+    | (none, none)             -> run false
+    | (some "--extract", none) -> run true
+    | _ -> stop 2 "usage: read-note [--extract] <disk.img"
+
+let run : bool -> exit / io, alloc, state, diverge :=
+  | extract -> match with (attempt oom) (read_image extract) with
+    | err _     -> stop 1 "input buffer exhausted"
+    | ok status -> status
+
+let stop : u8 -> string -> exit / io :=
+  | code message -> (
+    let _ := print_error "read-note: ${message}\n";
+    failure code
+  )
+
+let read_image : bool -> exit / io, alloc, state, fail oom, diverge :=
+  | extract -> (
+    let room := arena 65536;
+    let data := mut (vector.empty_in room ());
+    prefix extract data
+  )
+
+// A short read from a pipe need not mean end of input.
+let prefix :
+  bool -> mut (vector u8) -> exit / io, alloc, state, fail oom, diverge :=
+  | extract data -> match vector.len data with
+    | 10240 -> (
+      match extent 1464320 with
+        | ok _      -> inspect extract (vector.view data)
+        | err cause -> stop 1 cause
+    )
+    | n -> match read_input_into (10240 - n) data with
+      | err cause -> stop 1 (reason cause)
+      | ok 0      -> stop 1 "short floppy image"
+      | ok _      -> prefix extract data
+
+// One extra byte distinguishes a complete image from an oversized one.
+let extent : u32 -> result () string / io, alloc, state, fail oom, diverge :=
+  | left -> match discard (left + 1) with
+    | err cause             -> err cause
+    | ok 0 when left = 0    -> ok ()
+    | ok 0                  -> err "short floppy image"
+    | ok n when left < n    -> err "long floppy image"
+    | ok n                  -> extent (left - n)
+
+// read_input_into reserves at most 65,536 bytes. This arena ends before
+// the next call, including when an input error interrupts the read.
+let discard : u32 -> result u32 string / io, alloc, state, fail oom :=
+  | limit -> (
+    let room := arena 131072;
+    let data := mut (vector.empty_in room ());
+    match read_input_into limit data with
+      | err cause -> err (reason cause)
+      | ok n      -> ok n
+  )
+
+let inspect : bool -> bytes -> exit / io :=
+  | extract data when 10240 ≤ slice.len data -> (
+    let a := volume.inspect data[9216..9728];
+    let b := volume.inspect data[9728..10240];
+    let choice := volume.choose a b;
+    match extract with
+      | true  -> selected true choice data
+      | false -> match print "A  ${describe a}\nB  ${describe b}\n" with
+        | ok _      -> selected false choice data
+        | err cause -> stop 1 (reason cause)
+  )
+  | _ _ -> stop 1 "missing slots"
+
+let describe : volume.slot -> string :=
+  | volume.vacant -> "unused"
+  | volume.damaged why -> "damaged (${message why})"
+  | volume.saved (n, size) -> "generation ${n}, length ${size}"
+
+let message : volume.problem -> string :=
+  | volume.size_error     -> "sector size"
+  | volume.signature      -> "signature"
+  | volume.bad_generation -> "generation zero"
+  | volume.bad_length     -> "length"
+  | volume.bad_text       -> "non-printable byte"
+  | volume.bad_padding    -> "padding"
+  | volume.bad_sum        -> "checksum"
+
+let selected : bool -> volume.recovery -> bytes -> exit / io :=
+  | true volume.fresh _ -> stop 3 "NOTE.TXT has not been saved"
+  | false volume.fresh _ -> line "NOTE.TXT  not saved"
+  | _ volume.unavailable _ -> stop 1 "no complete copy of NOTE.TXT"
+  | extract (volume.use_a (n, size)) data -> emit extract "A" n 9224 size data
+  | extract (volume.use_b (n, size)) data -> emit extract "B" n 9736 size data
+
+let emit : bool -> str -> u32 -> u32 -> u32 -> bytes -> exit / io :=
+  | extract name n start size data -> (
+    let end := start + size;
+    match true with
+      | _ when start ≤ end ∧ end ≤ slice.len data -> (
+        let note := data[start..end];
+        match extract with
+          | true -> (
+            match write_output note with
+              | ok _      -> success
+              | err cause -> stop 1 (reason cause)
+          )
+          | false -> match str.from_utf8 note with
+            | err _   -> stop 1 "invalid text"
+            | ok text -> line "NOTE.TXT  ${name}  generation ${n}\n${text}"
+      )
+      | _ -> stop 1 "file outside the image"
+  )
+
+let line : string -> exit / io :=
+  | text -> match print "${text}\n" with
+    | ok _      -> success
+    | err cause -> stop 1 (reason cause)

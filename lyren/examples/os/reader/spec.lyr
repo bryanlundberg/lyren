@@ -1,0 +1,123 @@
+// The two byte sequences below come from consecutive writes by the guest.
+// Their checksums are part of the input, independent of the reader.
+let env.std.testing.(expect, it, missed, suite)
+let env.volume.(bad_sum, checksum, choose, damaged, fresh, inspect, recovery)
+let env.volume.(saved, signature, size_error, slot, unavailable, use_a, use_b, vacant)
+
+let room := arena 32768
+
+let main :=
+  | () -> with suite (
+    with (it "checks the standard nine bytes") (
+      expect "${checksum (bytes "123456789")}" "10673"
+    );
+    with (it "distinguishes absent, empty and damaged") (empty ());
+    with (it "selects the newest complete generation") (order ());
+    with (it "decodes a real guest sector") (guest ());
+    with (it "recovers after each possible one-bit change") (damage ())
+  )
+
+let empty : () -> () / missed, alloc, state :=
+  | () -> (
+    let blank := mut (vector.empty_in room ());
+    zeros 512 blank;
+    expect (status (inspect (vector.view blank))) "vacant";
+    expect (status (inspect (bytes "LYN1"))) "size";
+    expect (selection vacant vacant) "fresh";
+    expect (selection vacant (damaged signature)) "lost";
+    expect (selection (damaged bad_sum) (damaged signature)) "lost";
+    expect (selection (saved (1, 0)) vacant) "A 1 0"
+  )
+
+let zeros : u32 -> mut (vector u8) -> () / alloc, state :=
+  | 0 _ -> ()
+  | n data -> (
+    vector.push 0 data;
+    zeros (n - 1) data
+  )
+
+let status : slot -> string :=
+  | vacant             -> "vacant"
+  | damaged size_error -> "size"
+  | damaged bad_sum    -> "sum"
+  | damaged _          -> "other damage"
+  | saved (n, size)    -> "saved ${n} ${size}"
+
+let selection : slot -> slot -> string :=
+  | left right -> label (choose left right)
+
+let label : recovery -> string :=
+  | fresh           -> "fresh"
+  | unavailable     -> "lost"
+  | use_a (n, size) -> "A ${n} ${size}"
+  | use_b (n, size) -> "B ${n} ${size}"
+
+let order : () -> () / missed :=
+  | () -> (
+    let left  := saved (7, 18);
+    let right := saved (7, 1);
+    expect (selection left right) "A 7 18";
+    expect (selection left (saved (8, 0))) "B 8 0";
+    expect (selection (saved (65535, 4)) right) "A 65535 4";
+    expect (selection (damaged signature) right) "B 7 1"
+  )
+
+let guest : () -> () / missed, alloc, state :=
+  | () -> (
+    let data := mut (vector.empty_in room ());
+    vector.append (bytes "LYN1\x01\x00\x05\x00draft") data;
+    zeros 497 data;
+    vector.push 149 data;
+    vector.push 21 data;
+    expect (status (inspect (vector.view data))) "saved 1 5";
+    expect (selection (inspect (vector.view data)) (damaged bad_sum)) "A 1 5"
+  )
+
+let damage : () -> () / missed, alloc, state, diverge :=
+  | () -> (
+    let data := mut (vector.empty_in room ());
+    vector.append (bytes "LYN1\x02\x00\x06\x00draft1") data;
+    zeros 496 data;
+    vector.push 27 data;
+    vector.push 27 data;
+    expect (status (inspect (vector.view data))) "saved 2 6";
+    let count := try_bytes 0 0 data;
+    expect "${count}" "4096";
+    expect (status (inspect (vector.view data))) "saved 2 6"
+  )
+
+let try_bytes : u32 -> u32 -> mut (vector u8) -> u32 / state, diverge :=
+  | i n data when i < vector.len data -> (
+    let total := try_bits i 8 n data;
+    try_bytes (i + 1) total data
+  )
+  | _ n _ -> n
+
+// Change exactly one bit and restore the sector before the next trial.
+let try_bits : u32 -> u32 -> u32 -> mut (vector u8) -> u32 / state, diverge :=
+  | _ 0 n _ -> n
+  | i bit n data when i < vector.len data -> (
+    let old := data[i];
+    data[i] := old ^ one_bit (bit - 1);
+    let copy := inspect (vector.view data);
+    restore data i old;
+    let add := recovered copy;
+    try_bits i (bit - 1) (n + add) data
+  )
+  | _ _ _ _ -> 0
+
+let one_bit : u32 -> u8 :=
+  | 0 -> 1
+  | n -> one_bit (n - 1) << 1
+
+let restore : mut (vector u8) -> u32 -> u8 -> () / state :=
+  | data i old when i < vector.len data -> (data[i] := old; ())
+  | _ _ _ -> ()
+
+let recovered : slot -> u32 :=
+  | (damaged why) -> (
+    match choose (saved (1, 5)) (damaged why) with
+      | use_a (1, 5) -> 1
+      | _            -> 0
+  )
+  | _ -> 0

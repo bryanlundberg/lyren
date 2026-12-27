@@ -22,6 +22,9 @@ A failed save preserves the previously selected sector. No format or autosave.
 An invalid peer cannot displace a valid note. A saved empty note is valid.
 ```
 
+The [full-dialect reader](reader/README.md) extracts the selected file from
+a stopped guest's disk. It can inspect a damaged copy before the next boot.
+
 ## Save, reload and recover
 
 Work inside the private directory created by the README build. Quit QEMU before

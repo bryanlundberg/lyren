@@ -1,0 +1,107 @@
+// Desk volume, version 1. A valid record is never confused with an empty
+// sector, even if the file it describes contains no bytes.
+let {pub} problem := (
+  | size_error
+  | signature
+  | bad_generation
+  | bad_length
+  | bad_text
+  | bad_padding
+  | bad_sum
+)
+
+let {pub} slot := (
+  | vacant
+  | damaged problem
+  | saved (u32, u32)
+)
+
+let {pub} recovery := (
+  | fresh
+  | unavailable
+  | use_a (u32, u32)
+  | use_b (u32, u32)
+)
+
+// Recover each sector separately. Failure on one side cannot throw away
+// the other side's last complete write.
+let {pub} inspect : bytes -> slot :=
+  | data when ¬(slice.len data = 512) -> damaged size_error
+  | data when zeros data 0          -> vacant
+  | data -> match with attempt (decode data) with
+    | err cause    -> damaged cause
+    | ok (n, size) -> saved (n, size)
+
+let zeros : bytes -> u32 -> bool :=
+  | data i when i < slice.len data -> (
+    match data[i] with
+      | 0 -> zeros data (i + 1)
+      | _ -> false
+  )
+  | _ _ -> true
+
+let decode : bytes -> (u32, u32) / fail problem :=
+  | data when 512 ≤ slice.len data -> (
+    let stamp := (data[0], data[1], data[2], data[3]);
+    let n     := little data[4] data[5];
+    let size  := little data[6] data[7];
+    let check := little data[510] data[511];
+    match stamp with
+      | (76, 89, 78, 49) -> validate data n size check
+      | _                -> fail signature
+  )
+  | _ -> fail size_error
+
+let little : u8 -> u8 -> u32 :=
+  | low high -> u32 low + (u32 high << 8)
+
+let validate : bytes -> u32 -> u32 -> u32 -> (u32, u32) / fail problem :=
+  | _ 0 _ _ -> fail bad_generation
+  | _ _ size _ when 18 < size -> fail bad_length
+  | data n size check when 510 ≤ slice.len data -> (
+    match true with
+      | _ when ¬(printable data 8 (8 + size)) -> fail bad_text
+      | _ when ¬(zeros data[0..510] (8 + size)) -> fail bad_padding
+      | _ when ¬(checksum data[0..510] = check) -> fail bad_sum
+      | _ -> (n, size)
+  )
+  | _ _ _ _ -> fail size_error
+
+let printable : bytes -> u32 -> u32 -> bool :=
+  | _ i end when i = end -> true
+  | data i end when i < slice.len data -> (
+    let byte := data[i];
+    32 ≤ byte ∧ byte ≤ 126 ∧ printable data (i + 1) end
+  )
+  | _ _ _ -> false
+
+// CRC-16/CCITT-FALSE, most significant bit first, without a final xor.
+let {pub} checksum : bytes -> u32 :=
+  | data -> scan data 0 65535
+
+let scan : bytes -> u32 -> u32 -> u32 :=
+  | data i sum when i < slice.len data -> (
+    let input := sum ^ (u32 data[i] << 8);
+    scan data (i + 1) (shift 8 input)
+  )
+  | _ _ sum -> sum
+
+let shift : u32 -> u32 -> u32 :=
+  | 0 x -> x
+  | n x -> (
+    let next := (x << 1) & 65535;
+    match x & 32768 with
+      | 0 -> shift (n - 1) next
+      | _ -> shift (n - 1) (next ^ 0x1021)
+  )
+
+// Generations never wrap. A tie goes to sector A, including a tie between
+// different payloads. The same rule holds when the file has length zero.
+let {pub} choose : slot -> slot -> recovery :=
+  | (saved (a, _)) (saved (b, size)) when a < b -> use_b (b, size)
+  | (saved (a, size)) _ -> use_a (a, size)
+  | _ (saved (b, size)) -> use_b (b, size)
+  | vacant vacant -> fresh
+  | _ _ -> unavailable
+
+let env.module := env.volume
