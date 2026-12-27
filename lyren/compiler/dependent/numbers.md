@@ -90,8 +90,8 @@ order of factors agree, including the constant. Then equal term pointers
 identify the diagonal even if two terms happen to have equal values.
 
 Index the pairs by the symmetric hash of the combined factors. Check
-each candidate by degree and multiplicities, just as for
-[individual products](#indexing-products). Read the lists of factors
+each candidate by [matching factors](#indexing-products), just as for
+individual products. Read the lists of factors
 separately so that no product is allocated while the table is live.
 
 For m and n nonconstant terms, allow one extra term per side for the
@@ -204,13 +204,24 @@ cursor. The symmetric hash selects a starting slot. A consumed slot
 stays marked so the next search can reach other terms with the same
 hash. No record can be allocated during this walk.
 
-Each match checks the factors by record identity. Cancel a common
-prefix and compare a remaining pair in reverse order. Longer products
-must have the same degree and the same count of each variable on the
-left. These counts already sum to the degree, so the right has no
-other factors. This takes at most quadratic work in the remaining
-degree per probe. Removing factors by conversion could allocate a
-shorter product and overwrite the live table.
+Each match checks the factors by record identity. For individual
+products, cancel a common prefix and compare a remaining pair in
+reverse order. The general comparison also handles a pair of lists
+on each side, as in a [square of a sum](#grouping-term-pairs).
+
+Up to degree four on the left, keep its factors in four arguments
+with unused places at the end. Each right factor must remove one
+matching copy. Close the gap after each removal. When the right runs
+out, the first place is empty exactly when every copy was used.
+This covers products of two quadratics without counting each
+variable separately. The [order tests](../../../tests/compiler/evidence/shared.lyr)
+check a surplus factor on either side.
+
+Above degree four, require the same degree and the same count of each
+variable on the left. These counts already sum to the degree, so the
+right has no other factors. This still takes at most quadratic work
+in the remaining degree per probe. Neither comparison allocates a
+shorter product, which could overwrite the live table.
 
 For comparison, `at_most` consumes equal product records in order as
 long as each right coefficient is sufficient. At the first mismatch

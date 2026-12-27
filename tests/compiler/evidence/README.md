@@ -186,6 +186,16 @@ the same variables. Matching by presence alone accepted this false
 statement in a temporary checker. At x = 1 and y = 2 it says 4 = 6.
 The control uses `y*x*x` on the right.
 
+The [short product checks](shared.lyr) compare a quartic with a cubic
+and a cubic with a quartic. The orders use one direction of comparison
+so the reverse check cannot hide a leftover factor. At x = 2, y = 1
+and z = 0 the wrong orders give `5 <= 3` and `5 <= 1`. Each passed in a
+temporary checker that ignored a surplus on that side. The next order
+reverses five factors. Keeping only four lost a factor and rejected it.
+Finally, in `(x*a+x*b+x*c)*(d*a+d*b+d*c)`, the terms `x*a*d*b` and
+`x*b*d*a` must combine. The first match for x needs the last of the
+four places. The coefficient of that product in `(a+b+c)^2*x*d` is two.
+
 The distribution check compares `A*B + B*C` with `B*(A+C)` for sums of
 24 variables. A and C have twelve in common. Of 864 products, 288
 occur on both sides of the addition in opposite factor order. The

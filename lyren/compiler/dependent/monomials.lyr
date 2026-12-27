@@ -125,16 +125,46 @@ let same_factors :=
       | false -> false
     | _                                -> same_powers b x 0 y 0
 
-// Compare p*q with x*y without allocating the concatenations. A
-// zero pointer denotes the empty product. The multiplicities on the left must
-// agree and their sum must exhaust the degree on the right.
+// Compare p*q with x*y without allocating either concatenation.
+// Through degree four, cancel individual factors. For longer products
+// the counts on the left must agree and exhaust the degree on the right.
 let same_powers :=
-  | (b : bytes) (p q x y : u32) : bool ->
-    match degree b p (degree b q 0) = degree b x (degree b y 0) with
-      | false -> false
-      | true  -> match counts_agree b p p q x y with
+  | (b : bytes) (p q x y : u32) : bool -> (
+    let n := degree b p (degree b q 0);
+    match n with
+      | _ when n < 5 -> collect_four b p q x y 0 0 0 0
+      | _ when n = degree b x (degree b y 0) -> match counts_agree b p p q x y with
         | true  -> counts_agree b q p q x y
         | false -> false
+      | _                                    -> false
+  )
+
+// Keep the factors of p*q together at the front of four arguments.
+// Zero denotes both an empty product and an unused place.
+let collect_four :=
+  | (b : bytes) (p q x y a c d e : u32) : bool -> match tag_of b p with
+    | 0 when q = 0 -> cancel b x y a c d e
+    | 0            -> collect_four b q 0 x y a c d e
+    | 1            -> collect_four b q 0 x y p a c d
+    | _            -> collect_four b (second b p) q x y (first b p) a c d
+
+// Remove exactly one copy per factor of x*y. A missing copy fails
+// immediately. At the end a is zero only if no copies remain.
+let cancel :=
+  | (b : bytes) (x y a c d e : u32) : bool -> match x with
+    | 0 when y = 0 -> a = 0
+    | 0            -> cancel b y 0 a c d e
+    | _ -> (
+      let (v, rest) := match tag_of b x with
+        | 1 -> (x, 0)
+        | _ -> (first b x, second b x);
+      match v with
+        | _ when v = a -> cancel b rest y c d e 0
+        | _ when v = c -> cancel b rest y a d e 0
+        | _ when v = d -> cancel b rest y a c e 0
+        | _ when v = e -> cancel b rest y a c d 0
+        | _            -> false
+    )
 
 let degree :=
   | (b : bytes) (p n : u32) : u32 -> match tag_of b p with

@@ -101,7 +101,9 @@ after linking. Tests cover 784 terms of degree three and four. Two sums
 over disjoint variables expand directly, including a product of three
 12-term sums. When variables overlap, the index can group term pairs
 before building any products. When the two lists agree, the index visits
-each unordered pair once. When the product of the coefficient totals
+each unordered pair once. Through degree four it cancels factors one
+at a time. [Order tests](../tests/compiler/evidence/shared.lyr) check
+for an extra factor on either side. When the product of the coefficient totals
 fits in one limb, the index stores one coefficient per distinct product.
 When the degree bound leaves room, the checker reads those groups
 directly. [The fourth power check](../tests/compiler/evidence/shared.lyr)
