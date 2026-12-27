@@ -12,6 +12,7 @@ let main :=
     let _      := warm_root driver typed;
     let _      := changed_runner typed work;
     let _      := rejections driver work;
+    let _      := rejected_fields driver work;
     let _      := member_tasks driver work;
     let _      := planned_first driver work;
     let _      := root_wait driver work;
@@ -175,13 +176,16 @@ let rejections :=
   | (driver work : u32) : u32 -> (
     let listed   := "    ..steps\n";
     let unlisted := edited listed "";
-    let _     := rejected_root driver work "unlisted task" unlisted "\"code\":\"C8\"";
+    let c8       := "\"code\":\"C8\"";
+    let wait     := rejected_root driver work "unlisted task" unlisted c8;
+    let _        := at_declaration wait unlisted "let lint_all";
     let twice := edited listed "    lint_all,\n    ..steps\n";
     let _     := rejected_root driver work "duplicate task" twice "\"code\":\"C6\"";
     let profiles := edited ":= [dev]" ":= []";
-    let _ := rejected_root driver work "unlisted profile" profiles "\"code\":\"C8\"";
+    let build    := rejected_root driver work "unlisted profile" profiles c8;
+    let _        := at_declaration build profiles "let dev";
     let changed := edited "[build_app],\n" "[task (name := \"build\")],\n";
-    let _       := rejected_root driver work "changed task" changed "\"code\":\"C8\"";
+    let _       := rejected_root driver work "changed task" changed c8;
     let outside := edited "\".x/lint/tabs.lyr\"" "\"lint/tabs.lyr\"";
     let _       := rejected_root driver work "outside rule" outside "\"code\":\"C5\"";
     let unnamed := edited "[\"printf\"," "[\"\",";
@@ -201,6 +205,40 @@ let rejections :=
     rejected_root driver work "stream write" loud "\"code\":\"C14\""
   )
 
+// A missing task or profile points at its name, four bytes past "let ".
+let at_declaration :=
+  | (err source : u32) (start : bytes) : u32 -> (
+    let at    := text_at (buffer source) start 0 + 4;
+    let key   := "\"offset\":";
+    let _     := reports err key;
+    let begin := text_at (buffer err) key 0 + size key;
+    let end   := text_at (buffer err) "," begin;
+    ensure (same (slice err begin end) (digits at)) "Wrong declaration offset.\n"
+  )
+
+// The argument was computed before validation and belongs to its own
+// declaration. An inline argument belongs to the exported root instead.
+let rejected_fields :=
+  | (driver work : u32) : u32 -> (
+    let name   := literal "let bad_arg := \"two\\twords\"\n\n";
+    let root   := literal "let {pub} jobs := workspace (tasks := [\n";
+    let step   := literal "  task (name := \"say\", action := run [\"id\", bad_arg])\n";
+    let tasks  := cat root step (literal "])\n");
+    let names  := "run, task, workspace";
+    let tab    := importing names (append name tasks);
+    let wide   := replaced tab "two\\twords" "\\xc3\\xa9";
+    let c5     := "\"code\":\"C5\"";
+    let here   := "\"line\":3,\"column\":5,\"offset\":46,";
+    let _      := reports (rejected_root driver work "tab" tab c5) here;
+    let _      := reports (rejected_root driver work "wide" wide c5) here;
+    let inline := importing names (replaced tasks "bad_arg" "\"bad\\targ\"");
+    let err    := rejected_root driver work "inline" inline c5;
+    let _      := reports err "\"line\":3,\"column\":11,\"offset\":52,";
+    let (status, _, human) := typed_session driver (under work "tab") "\ttasks";
+    let _ := ensure (status = 1) "An invalid argument passed.\n";
+    reports human "printable ASCII"
+  )
+
 let edited :=
   | (old new : bytes) : u32 -> replaced (typed_root 0) old new
 
@@ -217,6 +255,7 @@ let typed_root :=
   | (_ : u32) : u32 -> file (literal "lyren/build/tests/typed/root.lyr")
 
 // A rejected root stops lyr tasks with its code before .work exists.
+// Return the diagnostic for checks of its position.
 let rejected_root :=
   | (driver work : u32) (name : bytes) (source : u32) (code : bytes) : u32 -> (
     let dir := typed_copy work name "root.lyr";
@@ -225,7 +264,8 @@ let rejected_root :=
     let _    := ensure (status = 1) "A rejected root did not fail.\n";
     let _    := reports err code;
     let made := host_open (0, 0, buffer (under dir ".work"));
-    ensure (made = 4294967294) "A rejected root created .work.\n"
+    let _ := ensure (made = 4294967294) "A rejected root created .work.\n";
+    err
   )
 
 // An edit that uses a name which the fixture does not imports it as well.

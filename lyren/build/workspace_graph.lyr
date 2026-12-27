@@ -150,17 +150,17 @@ let kept_rows :=
 
 // The tool helper checks a module and compiles it. Its root then runs on
 // the request and prints the package rows. A rejection is located in the
-// module, and nothing runs after one. The line behind the request asks the
-// program to mark what it does.
+// module, and nothing runs after one. V asks the program for value marks
+// with the arena positions of fields.
 let evaluated :=
   | (path source request : u32) : u32 -> (
     let program := located (module_program source) path source;
     let errors  := io_result (host_memfd "errors\x00");
-    let result  := run_program program (append request (lf 0)) errors;
+    let result  := run_program program (append request (literal "V")) errors;
     let said    := read_fd errors;
     match end_of result with
       | finished text -> (
-        let (rows, _) := last_mark (buffer text) 0 [];
+        let (rows, _) := last_mark (buffer text) 0 [] all_marks;
         slice text rows (length text)
       )
       | stopped text  -> stopped_module path source text said
@@ -174,31 +174,41 @@ let program_mark := (
   | value_ends
 )
 
-// Where the marks of a program end, and the value that it was building then, or
-// zero. The front end describes the marks (root.lyr).
+// No three-byte arena position can pass this address.
+let all_marks := 16777215
+
+// Where the marks end and which value was open there. For a rejected field,
+// stop at the first mark past its allocation. The arena only grows, so the
+// value open just before that mark made the field (compiler/build/root.lyr).
 let last_mark :=
-  | (text : bytes) (i : u32) (open : [u32]) : (u32, u32) ->
-    match mark_at text i with
+  | (text : bytes) (i : u32) (open : [u32]) (address : u32) : (u32, u32) ->
+    match mark_at text i address with
       | no_more_marks   -> (i, innermost open)
       | memory_is_out   -> (i, innermost open)
       | rows_follow     -> (i + 3, 0)
-      | value_starts at -> last_mark text (i + 3) [at, ..open]
+      | value_starts at -> last_mark text (i + 6) [at, ..open] address
       | value_ends -> match open with
-        | []           -> last_mark text (i + 3) []
-        | [_, ..outer] -> last_mark text (i + 3) outer
+        | []           -> last_mark text (i + 6) [] address
+        | [_, ..outer] -> last_mark text (i + 6) outer address
 
-// A buffer ends with NUL behind its text.
+// The buffer ends with NUL. Only a start or end has a second number.
 let mark_at :=
-  | (text : bytes) (i : u32) : program_mark -> match i with
+  | (text : bytes) (i address : u32) : program_mark -> match i with
     | _ when size text < i + 4 -> no_more_marks
     | _ -> (
-      let number := get (text, i) + get (text, i + 1) * 256;
-      match number + get (text, i + 2) * 65536 with
-        | 0        -> value_ends
+      let number := mark_number text i;
+      match number with
         | 1        -> memory_is_out
         | 16777215 -> rows_follow
-        | _        -> value_starts (number + get (text, i + 2) * 65536)
+        | _ when size text < i + 7                  -> no_more_marks
+        | _ when address < mark_number text (i + 3) -> no_more_marks
+        | 0 -> value_ends
+        | _ -> value_starts number
     )
+
+let mark_number :=
+  | (text : bytes) (i : u32) : u32 ->
+    get (text, i) + get (text, i + 1) * 256 + get (text, i + 2) * 65536
 
 let innermost :=
   | (open : [u32]) : u32 -> match open with
@@ -210,19 +220,33 @@ let innermost :=
 // value that it was building.
 let stopped_module :=
   | (path source text said : u32) : u32 -> (
-    let (end, value) := last_mark (buffer text) 0 [];
-    let rest    := slice text end (length text);
+    let (end, value) := last_mark (buffer text) 0 [] all_marks;
+    let rest := slice text end (length text);
+    let (code, origin) := match rest with
+      | _ when starts rest "C5@"      -> ("C5@", field_origin (buffer text) rest)
+      | _ when starts rest "C8@"      -> ("C8@", field_origin (buffer text) rest)
+      | _ when starts rest "C"        -> ("", 0)
+      | _ when is rest "\x01\x00\x00" -> ("C15@", value)
+      | _ when lacks_fuel said        -> ("C16@", value)
+      | _                             -> ("C17@", value);
     let prelude := length (file (sibling_path (literal "configure.lyr")));
-    let place   := match value with
-      | 0 -> 0
-      | _ -> value - prelude;
-    let code := match rest with
-      | _ when is rest "\x01\x00\x00" -> "C15@"
-      | _ when lacks_fuel said        -> "C16@"
-      | _                             -> "C17@";
-    match rest with
-      | _ when starts rest "C" -> fatal path source rest
+    let place := match origin < prelude with
+      | true  -> 0
+      | false -> origin - prelude;
+    match size code with
+      | 0 -> fatal path source rest
       | _ -> fatal path source (cat (literal code) (digits place) (lf 0))
+  )
+
+// The first mark names the root. Use it when there is no closer value,
+// including for fields without storage. A bad request has no marks.
+let field_origin :=
+  | (text : bytes) (rest : u32) : u32 -> (
+    let address := read_count (slice rest 3 (length rest - 1)) 0 0;
+    let (_, at) := last_mark text 0 [] address;
+    match at with
+      | 0 when length rest + 1 < size text -> mark_number text 0
+      | _                                  -> at
   )
 
 // Whether the last line of a program says that its fuel ran out. The limit

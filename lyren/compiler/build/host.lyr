@@ -33,14 +33,25 @@ let position := (
 // The name of the configured package and the machine that runs the product.
 let {pub} request := new (package : bytes, target : arch)
 
-// A diagnostic is C, a code, @ and an offset. Values computed during
-// evaluation have no source offset, so they use 0.
+// An empty field has no storage of its own, so use the root.
+let {pub} refuse_field :=
+  | (code : u32) (text : bytes) : u32 -> match size text with
+    | 0 -> host_refuse code
+    | _ -> refuse_at code (field_address text)
+
+// The front end supplies the address only for a request with field positions.
+let field_address :=
+  | (_ : bytes) : u32 -> 0
+
 let {pub} host_refuse :=
-  | (code : u32) : u32 -> (
+  | (code : u32) : u32 -> refuse_at code 0
+
+let refuse_at :=
+  | (code place : u32) : u32 -> (
     let _ := write 67;
     let _ := host_digits code;
     let _ := write 64;
-    let _ := write 48;
+    let _ := host_digits place;
     let _ := write 10;
     write 256
   )
@@ -87,21 +98,21 @@ let {pub} checked_name :=
 
 let name_from :=
   | (text : bytes) (i : u32) (at : position) : u32 -> match size text - i with
-    | 0 -> checked_end at
+    | 0 -> checked_end text at
     | _ -> match character_of (get (text, i)) with
       | letter    -> name_from text (i + 1) inside
       | digit     -> (
-        let _ := checked_end at;
+        let _ := checked_end text at;
         name_from text (i + 1) inside
       )
-      | slash     -> host_refuse 5
-      | separator -> host_refuse 5
-      | printable -> host_refuse 5
-      | forbidden -> host_refuse 5
+      | slash     -> refuse_field 5 text
+      | separator -> refuse_field 5 text
+      | printable -> refuse_field 5 text
+      | forbidden -> refuse_field 5 text
 
 let checked_end :=
-  | (at : position) : u32 -> match at with
-    | starting -> host_refuse 5
+  | (text : bytes) (at : position) : u32 -> match at with
+    | starting -> refuse_field 5 text
     | inside   -> 0
 
 // Quotes, backslashes, tabs and line breaks would change a row or the task
@@ -126,20 +137,20 @@ let {pub} checked_package :=
 
 let package_from :=
   | (text : bytes) (i : u32) (at : position) : u32 -> match size text - i with
-    | 0 -> checked_end at
+    | 0 -> checked_end text at
     | _ -> match character_of (get (text, i)) with
       | letter    -> package_from text (i + 1) inside
       | digit     -> (
-        let _ := checked_end at;
+        let _ := checked_end text at;
         package_from text (i + 1) inside
       )
       | slash     -> (
-        let _ := checked_end at;
+        let _ := checked_end text at;
         package_from text (i + 1) starting
       )
-      | separator -> host_refuse 5
-      | printable -> host_refuse 5
-      | forbidden -> host_refuse 5
+      | separator -> refuse_field 5 text
+      | printable -> refuse_field 5 text
+      | forbidden -> refuse_field 5 text
 
 // A source path is a nonempty run of printable bytes other than space. The
 // planner checks the path structure itself.
@@ -148,10 +159,10 @@ let {pub} checked_path :=
 
 let path_from :=
   | (text : bytes) (i : u32) (at : position) : u32 -> match size text - i with
-    | 0 -> checked_end at
-    | _ when get (text, i) = 32 -> host_refuse 5
+    | 0 -> checked_end text at
+    | _ when get (text, i) = 32 -> refuse_field 5 text
     | _ -> match character_of (get (text, i)) with
-      | forbidden -> host_refuse 5
+      | forbidden -> refuse_field 5 text
       | letter    -> path_from text (i + 1) inside
       | digit     -> path_from text (i + 1) inside
       | slash     -> path_from text (i + 1) inside
@@ -165,15 +176,15 @@ let {pub} checked_version :=
 
 let version_from :=
   | (text : bytes) (i : u32) (at : position) : u32 -> match size text - i with
-    | 0 -> checked_end at
+    | 0 -> checked_end text at
     | _ when get (text, i) = 95 -> version_part text i at
     | _ -> match character_of (get (text, i)) with
       | letter    -> version_from text (i + 1) inside
       | digit     -> version_from text (i + 1) inside
       | separator -> version_part text i at
-      | slash     -> host_refuse 5
-      | printable -> host_refuse 5
-      | forbidden -> host_refuse 5
+      | slash     -> refuse_field 5 text
+      | printable -> refuse_field 5 text
+      | forbidden -> refuse_field 5 text
 
 let {pub} checked_arguments :=
   | (items : [bytes]) : u32 -> match items with
@@ -188,7 +199,7 @@ let argument_from :=
   | (text : bytes) (i : u32) : u32 -> match size text - i with
     | 0 -> 0
     | _ -> match character_of (get (text, i)) with
-      | forbidden -> host_refuse 5
+      | forbidden -> refuse_field 5 text
       | letter    -> argument_from text (i + 1)
       | digit     -> argument_from text (i + 1)
       | slash     -> argument_from text (i + 1)
@@ -340,7 +351,7 @@ let checked_target :=
       | lib (..)      -> 0
       | binary (..)   -> 0
       | suite (..)    -> 0
-      | external (..) -> host_refuse 5
+      | external (..) -> refuse_field 5 name
       | generated (tool := pin, arguments := arguments, ..) -> (
         let _ := checked_tool pin;
         checked_arguments arguments
@@ -408,9 +419,9 @@ let checked_dependency :=
         checked_name name
       )
       | library_row   -> local_dependency items dependency name
-      | binary_row    -> host_refuse 8
-      | suite_row     -> host_refuse 8
-      | generated_row -> host_refuse 8
+      | binary_row    -> refuse_field 8 name
+      | suite_row     -> refuse_field 8 name
+      | generated_row -> refuse_field 8 name
   )
 
 let resolution := (
@@ -421,10 +432,10 @@ let resolution := (
 let local_dependency :=
   | (items : [target]) (dependency : target) (name : bytes) : u32 ->
     match target_named items name with
-      | unlisted   -> host_refuse 8
+      | unlisted   -> refuse_field 8 name
       | listed own -> match compare_target own dependency with
         | same      -> 0
-        | different -> host_refuse 8
+        | different -> refuse_field 8 name
 
 let target_named :=
   | (items : [target]) (name : bytes) : resolution -> match items with
@@ -517,7 +528,7 @@ let outside :=
     | false -> 0
     | true  -> match get (inner, size outer) with
       | 47 -> match compare_bytes outer inner (size outer) with
-        | same      -> host_refuse 5
+        | same      -> refuse_field 5 inner
         | different -> 0
       | _  -> 0
 
@@ -591,7 +602,7 @@ let child_rows :=
 
 let version_part :=
   | (text : bytes) (i : u32) (at : position) : u32 -> (
-    let _ := checked_end at;
+    let _ := checked_end text at;
     version_from text (i + 1) starting
   )
 

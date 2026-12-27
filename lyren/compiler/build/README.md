@@ -148,8 +148,18 @@ The root counts as a value, also if it is a function of `arch`. Only values of
 the module have marks, not those of the prelude. If the root reaches a `put`,
 only the root has them.
 
-The driver always asks for the marks and drops them in front of the rows. For a
-program that stopped it takes the value that was still open last and reports one
+The driver writes `V` after the request line. With this byte, each start and end
+mark also carries the end of the arena in use, another three bytes in the same
+order. The driver drops the marks before reading the rows.
+
+The host checks fields after evaluation. For C5 and C8 in this mode it gives
+the address of the rejected text or the name of the referenced value after
+the `@`. The arena only grows. The last value open when that address was
+allocated identifies the declaration to report, even if the field came from
+another value. The driver uses the root when there is no closer mark or no
+storage for the field. Without `V` these diagnostics still end in `@0`.
+
+For a trap the driver takes the value that was still open last and reports one
 of these codes at its declaration. No product or cache is written.
 
 | Diagnostic | How the driver knows it |
@@ -181,8 +191,9 @@ generate	parser	parser.lyr	gen	1.2	--grammar	lang.g
 Evaluation only builds this description. The front end has already shown
 that the root reaches no stream I/O, and plain C0 binds no host import,
 so no process can start. A version follows the workspace tool pin rule,
-and an argument may be empty or contain spaces but no tab, line break,
-quote or backslash. A rejected value stops publication with C5.
+and an argument may be empty or contain spaces. Its bytes must be printable
+ASCII except for double quotes and backslashes. A rejected value stops
+publication with C5.
 [`lyr plan`](../../build/plan.md#print-the-whole-plan) prints the row.
 
 ## Host and target

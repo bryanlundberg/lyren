@@ -237,13 +237,16 @@ let value_use := (
 let print_program :=
   | (b : bytes) (root : u32) (values : value_use) : u32 -> (
     let (comparer, publisher) := host_functions b root;
-    let _     := write_comparer b (host_start b comparer);
-    let mark  := marking b;
-    let first := arena_start + 1;
-    let end   := match values with
+    let _      := write_comparer b (host_start b comparer);
+    let mark   := marking b;
+    let fields := field_wish b;
+    let _      := write_address b (host_start b "field_address") fields;
+    let named  := value_marking b mark fields;
+    let first  := arena_start + 1;
+    let end    := match values with
       | built_again -> first
-      | built_once  -> share_values b (alloc 504) mark symbol_rows first;
-    let entry_parts := (end - arena_start, mark, host_start b publisher);
+      | built_once  -> share_values b (alloc 504) named symbol_rows first;
+    let entry_parts := (end - arena_start, mark, named, host_start b publisher);
     let start       := program_entry b root entry_parts;
     let _           := patch b (word b at_runtime_end - 3) start;
     let roots       := alloc 8;
@@ -275,6 +278,21 @@ let marking :=
     let _     := patch b quiet (pc b);
     let _     := ins b 2;
     let _     := patch b done (pc b);
+    let _     := ins b 15;
+    start
+  )
+
+// In the driver's V mode, follow each value mark with the end of the arena
+// in use. Allocations up to the next mark belong to the innermost open value.
+let value_marking :=
+  | (b : bytes) (mark fields : u32) : u32 -> (
+    let start := pc b;
+    let _     := emit b 14 mark;
+    let _     := emit b 14 fields;
+    let brief := ins b 13;
+    let _     := arena_top b;
+    let _     := emit b 14 mark;
+    let _     := patch b brief (pc b);
     let _     := ins b 15;
     start
   )
@@ -326,6 +344,16 @@ let write_comparer :=
     let _ := replace b (start + 3) 4  0;
     let _ := replace b (start + 4) 2  0;
     replace b (start + 5) 15 0
+  )
+
+// Bytes are a base and a length. Drop the length and keep the base only
+// for a request with field positions. Other rejections still have offset zero.
+let write_address :=
+  | (b : bytes) (start fields : u32) : u32 -> (
+    let _ := replace b start 2 0;
+    let _ := replace b (start + 1) 14 fields;
+    let _ := replace b (start + 2) 7 0;
+    replace b (start + 3) 15 0
   )
 
 let replace :=
@@ -453,7 +481,8 @@ let entry_frame := 1024
 // arena_start. Then it reads the request, evaluates the root and publishes the
 // result.
 let program_entry :=
-  | (b : bytes) (root : u32) ((cells, mark, publisher) : (u32, u32, u32)) : u32 -> (
+  | (b : bytes) (root : u32) (parts : (u32, u32, u32, u32)) : u32 -> (
+    let (cells, mark, named, publisher) := parts;
     let start := pc b;
     let _     := move_frame b (0 - entry_frame);
     let _     := lit b cells;
@@ -462,7 +491,7 @@ let program_entry :=
     let _     := ins b 2;
     let _     := emit b 14 (host_start b "pinned_request");
     let _     := keep_wish b;
-    let _     := put_mark b mark (word b root);
+    let _     := put_mark b named (word b root);
     let _     := match root_of b root with
       | no_root      -> 0
       | value_root _ -> 0
@@ -476,15 +505,31 @@ let program_entry :=
     start
   )
 
-// Whether the request asks for marks. Read gives a number above all bytes at
-// the end of the input.
+// No extra input means no marks (0). Any byte asks for marks (1), and V
+// asks for field positions too (2). Read returns more than 255 at EOF.
 let keep_wish :=
   | (b : bytes) : u32 -> (
     let _ := lit b arena_start;
     let _ := ins b 18;
+    let _ := ins b 3;
     let _ := lit b 256;
     let _ := ins b 11;
+    let _ := ins b 4;
+    let _ := lit b 86;
+    let _ := ins b 10;
+    let _ := ins b 5;
     ins b 17
+  )
+
+let field_wish :=
+  | (b : bytes) : u32 -> (
+    let start := pc b;
+    let _     := lit b arena_start;
+    let _     := ins b 16;
+    let _     := lit b 2;
+    let _     := ins b 10;
+    let _     := ins b 15;
+    start
   )
 
 // The request stays below the arch that it asks for.

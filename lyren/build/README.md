@@ -88,9 +88,12 @@ built. After a trap, such as `lyr: Out of fuel after 20 billion steps`, lyr
 adds `Stopped while building //PKG:ID`.
 
 A mistake in the text of a module is an ordinary compiler diagnostic at its
-place, and so are C12 to C14. The values are checked when the module runs,
-so C1 to C8 point at its first byte. C15 to C17 point at the value that the
-module was building [when it stopped](../compiler/build/README.md#when-a-program-stops).
+place, and so are C12 to C14. The host checks values when the module runs.
+C5 and C8 point at the declaration that produced the invalid field or the name
+of an unlisted value. If there is no closer declaration, they point at the
+exported root. C1, C4 and C6 point at the first byte of the module. C15 to C17
+point at the value the module was building
+[when it stopped](../compiler/build/README.md#when-a-program-stops).
 
 | Diagnostic | Meaning |
 | --- | --- |

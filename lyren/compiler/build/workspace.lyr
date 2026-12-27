@@ -17,7 +17,7 @@ let env.std.build.(
 let env.package.build.host.(
   both, checked_arguments, checked_name, checked_path, checked_tool, compare_text,
   compare_texts, comparison, dialect_row, different, fields, host_digits, host_refuse,
-  host_text, request, row, same, tab_fields,
+  host_text, refuse_field, request, row, same, tab_fields,
 )
 
 // What a backend adds to the row of its profile.
@@ -125,7 +125,7 @@ let checked_tasks :=
         let _ := match task_named rest name with
           | unlisted_task -> 0
           | listed_task _ -> host_refuse 6;
-        let _ := checked_action choices step;
+        let _ := checked_action choices step name;
         let _ := waited_tasks whole own scope after;
         checked_tasks whole own scope rest
       )
@@ -143,7 +143,7 @@ let task_named :=
 // Paths and labels are checked like target paths. The driver resolves the
 // rest of a path.
 let checked_action :=
-  | (items : [profile]) (step : action) : u32 -> match step with
+  | (items : [profile]) (step : action) (name : bytes) : u32 -> match step with
     | group -> 0
     | lint  -> 0
     | lint_rule path -> (
@@ -155,16 +155,16 @@ let checked_action :=
       listed_choice items choice
     )
     | test path -> checked_path path
-    | run argv  -> checked_program argv
+    | run argv  -> checked_program argv name
 
 // A lint rule lies in the root's development scope: .x/ and at least one
 // more byte.
 let scoped_rule :=
   | (path : bytes) : u32 -> match size path / 4 with
-    | 0 -> host_refuse 5
+    | 0 -> refuse_field 5 path
     | _ -> match get (path, 0) * 65536 + get (path, 1) * 256 + get (path, 2) with
       | 3045423 -> 0
-      | _       -> host_refuse 5
+      | _       -> refuse_field 5 path
 
 // A build names a profile value. The workspace must list the same value
 // under that name, or the row would select another backend (C8).
@@ -172,10 +172,10 @@ let listed_choice :=
   | (items : [profile]) (choice : profile) : u32 -> (
     let profile (name := name, ..) := choice;
     match profile_named items name with
-      | unlisted_profile     -> host_refuse 8
+      | unlisted_profile     -> refuse_field 8 name
       | listed_profile found -> match compare_profile found choice with
         | same      -> 0
-        | different -> host_refuse 8
+        | different -> refuse_field 8 name
   )
 
 let profile_named :=
@@ -201,7 +201,7 @@ let profile_parts :=
     let (kind, extra) := profile_backend item;
     match extra with
       | plain           -> [name, kind]
-      | featured listed -> [name, kind, feature_state listed]
+      | featured listed -> [name, kind, feature_state listed name]
       | linked argv     -> [name, kind, ..argv]
   )
 
@@ -210,29 +210,29 @@ let profile_parts :=
 // takes no program of Coda. Any other profile that asks for it is C5.
 let profile_backend :=
   | (item : profile) : (bytes, options) -> (
-    let profile (backend := choice, optimize := wanted, ..) := item;
+    let profile (name := name, backend := choice, optimize := wanted) := item;
     match wanted with
       | false -> backend_parts choice
-      | true  -> optimized_backend choice
+      | true  -> optimized_backend choice name
   )
 
 let optimized_backend :=
-  | (choice : backend) : (bytes, options) -> match choice with
+  | (choice : backend) (name : bytes) : (bytes, options) -> match choice with
     | native        -> ("native_optimized", plain)
     | aarch64_macos -> ("aarch64_macos_optimized", plain)
     | x64_linux (linker := argv,)  -> match argv with
       | []       -> ("x64_linux_optimized", plain)
-      | [_, .._] -> not_optimized 0
+      | [_, .._] -> not_optimized name
     | wasip1 (features := listed,) -> ("wasip1_optimized", featured listed)
     | wasip2 (features := listed,) -> ("wasip2_optimized", featured listed)
-    | b0      -> not_optimized 0
-    | llvm_ir -> not_optimized 0
-    | wasm1 (features := _,)  -> not_optimized 0
-    | wasip3 (features := _,) -> not_optimized 0
+    | b0      -> not_optimized name
+    | llvm_ir -> not_optimized name
+    | wasm1 (features := _,)  -> not_optimized name
+    | wasip3 (features := _,) -> not_optimized name
 
 let not_optimized :=
-  | (_ : u32) : (bytes, options) -> (
-    let _ := host_refuse 5;
+  | (name : bytes) : (bytes, options) -> (
+    let _ := refuse_field 5 name;
     ("", plain)
   )
 
@@ -248,15 +248,17 @@ let backend_parts :=
     | wasip2 (features := listed,) -> ("wasip2", featured listed)
     | wasip3 (features := listed,) -> ("wasip3", featured listed)
 
+// A conflict concerns the whole profile. Keep its name with the decisions
+// so a rejection can point back to that profile.
 let feature_state :=
-  | (listed : [proposal]) : bytes ->
-    constrained_proposals (decided_proposals (alloc 24) listed)
+  | (listed : [proposal]) (name : bytes) : bytes ->
+    constrained_proposals (decided_proposals (alloc 24) listed, name)
 
 // Threads, shared memory and atomics need one another. gc needs typed
 // function references and gc_types, and typed function references need
 // reference types.
 let constrained_proposals :=
-  | (state : bytes) : bytes -> (
+  | (state : (bytes, bytes)) : bytes -> (
     let _ := proposal_requires state "relaxed_simd"  "simd";
     let _ := proposal_requires state "threads"       "shared_memory";
     let _ := proposal_requires state "threads"       "atomics";
@@ -269,18 +271,19 @@ let constrained_proposals :=
     let _ := proposal_requires state "function_references" "reference_types";
     let _ := proposal_requires state "gc" "function_references";
     let _ := proposal_requires state "gc" "gc_types";
-    state
+    let (decisions, _) := state;
+    decisions
   )
 
 // Forbidding the required proposal forbids the dependent one as well.
 // Permitting the dependent one explicitly then conflicts (C5).
 let proposal_requires :=
-  | (state dependent required : bytes) : u32 -> (
+  | ((state, owner) : (bytes, bytes)) (dependent required : bytes) : u32 -> (
     let needed := numbered required;
     let number := numbered dependent;
     match get (state, needed) with
       | 1 -> match get (state, number) with
-        | 2 -> host_refuse 5
+        | 2 -> refuse_field 5 owner
         | _ -> put (state, number, 1)
       | _ -> 0
   )
@@ -299,7 +302,7 @@ let proposal_number :=
 // The validator switches shared memory and atomics with threads, so their
 // decision moves to threads. A different decision for threads is C5.
 let switched_with_threads :=
-  | (state name : bytes) : u32 -> (
+  | ((state, owner) : (bytes, bytes)) (name : bytes) : u32 -> (
     let number   := numbered name;
     let threads  := numbered "threads";
     let decision := get (state, number);
@@ -309,7 +312,7 @@ let switched_with_threads :=
       | _ when get (state, threads) = decision -> 0
       | _ -> match get (state, threads) with
         | 0 -> put (state, threads, decision)
-        | _ -> host_refuse 5
+        | _ -> refuse_field 5 owner
   )
 
 let decided_proposals :=
@@ -333,12 +336,13 @@ let decide_proposal :=
       | _ -> host_refuse 6
   )
 
-// A program needs a nonempty name. Its arguments may be empty.
+// A program needs a nonempty name. Its arguments may be empty. Without a
+// command there is no field to locate, so use the task or profile name.
 let checked_program :=
-  | (argv : [bytes]) : u32 -> match argv with
-    | [] -> host_refuse 5
+  | (argv : [bytes]) (name : bytes) : u32 -> match argv with
+    | [] -> refuse_field 5 name
     | [command, .._] -> match size command with
-      | 0 -> host_refuse 5
+      | 0 -> refuse_field 5 name
       | _ -> checked_arguments argv
 
 let waited_tasks :=
@@ -346,10 +350,11 @@ let waited_tasks :=
     match after with
       | [] -> 0
       | [item, ..rest] -> (
+        let task (name := name, ..) := item;
         let _ := match waited_scope whole own scope item with
           | held_by _ -> 0
-          | nowhere   -> host_refuse 8
-          | ambiguous -> host_refuse 8;
+          | nowhere   -> refuse_field 8 name
+          | ambiguous -> refuse_field 8 name;
         waited_tasks whole own scope rest
       )
 
@@ -468,7 +473,7 @@ let checked_profiles :=
         | unlisted_profile -> 0
         | listed_profile _ -> host_refuse 6;
       let (_, extra) := profile_backend item;
-      let _ := checked_options extra;
+      let _ := checked_options extra name;
       checked_profiles rest
     )
 
@@ -476,12 +481,12 @@ let checked_profiles :=
 // conflicting proposal leaves no rows (C4, C6, C5). An empty linker stands
 // for the built-in one, and any other names its program (C5).
 let checked_options :=
-  | (extra : options) : u32 -> match extra with
+  | (extra : options) (name : bytes) : u32 -> match extra with
     | plain           -> 0
-    | featured listed -> size (feature_state listed)
+    | featured listed -> size (feature_state listed name)
     | linked argv -> match argv with
       | []       -> 0
-      | [_, .._] -> checked_program argv
+      | [_, .._] -> checked_program argv name
 
 // A budget in KiB. One that is too large for a word is C5.
 let kibibytes :=
@@ -512,7 +517,7 @@ let profile_rows :=
       let _ := fields "profile" [name, kind];
       let _ := match extra with
         | plain           -> 0
-        | featured listed -> feature_fields (feature_state listed) proposals 9
+        | featured listed -> feature_fields (feature_state listed name) proposals 9
         | linked argv     -> tab_fields argv;
       let _ := write 10;
       profile_rows rest
