@@ -75,6 +75,12 @@ For any other function `a := linear t` is `unsupported generic`, also where brac
 it, as in `keep {a := linear t}`. That holds for `| f g x -> f (g x)` as well, where
 `g x` may give a function that waits with `x` in it.
 
+A parameter may also stand for a type function. With `{f := (| _ -> linear t)}` each value
+of a type `f u8` is linear, so the three rules hold for `f u8` as they do for `a`:
+`{f : type -> type} -> f u8 -> f u8` may hand such a value on with `| x -> x`, and
+[a function that loses it](../../tests/soundness/ownership/linear_by_type_function.lyr) is
+`unsupported generic`.
+
 ## In a type
 
 The usage is a part of the function type. `(v @ 0 : u32) -> u32` takes no function
