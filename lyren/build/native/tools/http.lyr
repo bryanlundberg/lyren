@@ -3,7 +3,7 @@
 // can enter the second URL. The server and all writers must be trusted.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get)
+let env.s0.mem.(alloc, bytes, get, size)
 
 let http_reply := (
   | offline
@@ -276,10 +276,14 @@ let image_stream : u32 -> u32 :=
         let args := image_urls origin keys 0 (cat (http_client 0) opts fmt);
         let fd   := io_result (host_memfd "stream\x00");
         let (status, data, info) := captured (buffer args) fd;
-        match status with
-          | 0 when length info < 53 ->
-            split_images keys 0 data 0 (buffer info) 0
-          | _                       -> 0
+        let _ := match status with
+          | 0 when length info < 53 -> (
+            let slots := alloc (length keys / 64 * 4);
+            let group := image_group (keys, data, buffer info, slots);
+            split_images group 0 0 0 fd (hash_args 0)
+          )
+          | _                       -> false;
+        io_result (host_close fd)
       )
       | _                              -> 0
   )
@@ -293,29 +297,34 @@ let image_urls : u32 -> u32 -> u32 -> u32 -> u32 :=
       image_urls origin keys (at + 64) next
     )
 
-// Check each boundary against the captured data. Even a valid length
-// cannot authorize the slice. Only emit records bound to their own key.
-let split_images : u32 -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 :=
-  | keys at data pos b i -> match length keys - at with
-    | 0 -> 0
-    | _ -> (
-      let end := line_end b i;
-      match end - i - 5 with
-        | _ when 7 < end - i - 5 -> 0
-        | _ when is (record_bytes b i (i + 4)) "200:" -> (
-          let n := body_size b (i + 4) 0;
-          match n with
-            | 0 -> 0
-            | _ when length data - pos < n -> 0
-            | _ -> (
-              let start := data + 4 + pos;
-              let job   := hash_part start n;
-              let _     := split_images keys (at + 64) data (pos + n) b (end + 1);
-              checked_part (slice keys at (at + 64)) start n (finish_digest job)
-            )
-        )
-        | _                                           -> 0
-    )
+// Keys, captured bytes, transfer reports and one word per image. Each
+// slot holds a descriptor until its provider row supplies the digest.
+let image_group := new (u32, u32, bytes, bytes)
+
+// Validate every boundary before running the provider. Unwind only after
+// all rows have been checked, including the last label and end of file.
+let split_images : image_group -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | group at pos i dst args -> (
+    let image_group (_, data, b, slots) := group;
+    match size slots - at * 4 with
+      | 0 when pos = length data -> match size b - i with
+        | 1 -> hash_parts args slots
+        | _ -> false
+      | 0 -> false
+      | _ -> (
+        let end := line_end b i;
+        match end - i - 5 with
+          | _ when 7 < end - i - 5 -> false
+          | _ when is (record_bytes b i (i + 4)) "200:" -> (
+            let n := body_size b (i + 4) 0;
+            match n with
+              | 0 -> false
+              | _ when length data - pos < n -> false
+              | _ -> stage_part group at pos n (end + 1) dst args
+          )
+          | _                                           -> false
+      )
+  )
 
 let body_size : bytes -> u32 -> u32 -> u32 :=
   | b i n -> match get (b, i) with
@@ -324,17 +333,50 @@ let body_size : bytes -> u32 -> u32 -> u32 :=
     | _ when get (b, i) - 48 < 10 -> body_size b (i + 1) (10 * n + get (b, i) - 48)
     | _                           -> 0
 
-// Start at most four checks before waiting. Reap even when a later
-// boundary is invalid. Frames carry their digest and may arrive in reverse.
-let hash_part : u32 -> u32 -> pending_capture :=
-  | start n -> (
-    let fd  := io_result (host_memfd "part\x00");
-    let _   := send_store start fd n;
-    let _   := position_fd fd 0;
-    let job := start_digest fd;
-    let _   := host_close fd;
-    job
+// The first destination is the client's spent stdin file. dup2 makes
+// the copy inheritable and leaves its source free as the next destination.
+// No file number is guessed. Close each one even on a malformed tail.
+let stage_part : image_group -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | group at pos n i dst args -> (
+    let image_group (keys, data, _, slots) := group;
+    let start := data + 4 + pos;
+    let fd    := io_result (host_memfd "part\x00");
+    let _     := send_store start fd n;
+    let _     := position_fd fd 0;
+    let _     := io_result (host_dup (fd, dst));
+    let _     := store_word slots (at * 4) dst;
+    let ok    := split_images group (at + 1) (pos + n) i fd (hash_arg args dst);
+    let _     := io_result (host_close fd);
+    match ok with
+      | false -> false
+      | true  -> (
+        let k := at * 64;
+        let h := load_word slots (at * 4);
+        let _ := checked_part (slice keys k (k + 64)) start n h;
+        true
+      )
   )
+
+let hash_parts : u32 -> bytes -> bool :=
+  | args slots -> (
+    let (status, rows, detail) := captured (buffer args) 0;
+    match status with
+      | 0 when length detail = 0 -> part_keys slots 0 rows 0
+      | _                        -> false
+  )
+
+let part_keys : bytes -> u32 -> u32 -> u32 -> bool :=
+  | slots at rows i -> match size slots - at with
+    | 0 -> i = length rows
+    | _ -> (
+      let (key, next) := named_digest rows i (load_word slots at);
+      match key with
+        | 0 -> false
+        | _ -> (
+          let _ := store_word slots at key;
+          part_keys slots (at + 4) rows next
+        )
+    )
 
 let checked_part : u32 -> u32 -> u32 -> u32 -> u32 :=
   | key start n h -> match same h key with

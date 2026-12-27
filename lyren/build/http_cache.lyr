@@ -312,9 +312,7 @@ let batch_keys : bytes -> u32 :=
     let pid := io_result (host_fork  0);
     let _   := match pid with
       | 0 -> (
-        let hash_command (hash, _, mode) := host_hash;
-        let command := append (literal hash) (literal mode);
-        let args    := hash_files t 0 command;
+        let args := hash_files t 0 (hash_args 0);
         exec_outputs (buffer args) dst err
       )
       | _ -> 0;
@@ -332,40 +330,29 @@ let hash_files : bytes -> u32 -> u32 -> u32 :=
   | t at args -> match size t - at with
     | 0 -> args
     | _ when load_word t (at + 12) = 1 -> (
-      let fd := load_word t at;
-      let _  := position_fd fd 0;
-      let _  := io_result (host_dup (fd, load_word t (at + 4)));
-      hash_files t (at + query_size) (cat args (literal "\x00") (hash_path t at))
+      let fd  := load_word t at;
+      let dst := load_word t (at + 4);
+      let _   := position_fd fd 0;
+      let _   := io_result (host_dup (fd, dst));
+      hash_files t (at + query_size) (hash_arg args dst)
     )
     | _                                -> hash_files t (at + query_size) args
 
-// Both providers print 64 lowercase digits, a space, '*' and the file
-// name followed by LF. An omitted or extra row invalidates the whole list.
+// An omitted or extra row invalidates the whole list.
 let named_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | t at rows i keys -> match size t - at with
     | 0 when i = length_only rows -> keys
     | 0 -> 0
     | _ when load_word t (at + 12) = 1 -> (
-      let suffix := cat (literal " *") (hash_path t at) (lf 0);
-      let n      := length_only suffix;
-      let next   := i + 64 + n;
-      match true with
-        | _ when length_only rows < next -> 0
-        | _ when equal_data (rows + 4 + i + 64) (suffix + 4) n -> (
-          let key := slice rows i (i + 64);
-          match digest_digits (buffer key) 0 with
-            | false -> 0
-            | true  -> (
-              let _ := store_word t (at + 16) key;
-              named_keys t (at + query_size) rows next (append keys key)
-            )
+      let (key, next) := named_digest rows i (load_word t (at + 4));
+      match key with
+        | 0 -> 0
+        | _ -> (
+          let _ := store_word t (at + 16) key;
+          named_keys t (at + query_size) rows next (append keys key)
         )
-        | _                                                    -> 0
     )
     | _                                -> named_keys t (at + query_size) rows i keys
-
-let hash_path : bytes -> u32 -> u32 :=
-  | t at -> append (literal "/dev/fd/") (digits (load_word t (at + 4)))
 
 // Group only a full set of distinct cold hits. Keep local checks, misses
 // and repeated digests on the independent path. Zero means no attempt.

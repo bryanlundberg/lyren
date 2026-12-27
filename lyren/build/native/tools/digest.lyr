@@ -10,6 +10,36 @@ let hash_command := new (bytes, u32, bytes)
 let openssl_hash : hash_command :=
   hash_command ("/usr/bin/openssl\x00dgst\x00-sha256\x00", 65, "-r")
 
+let hash_args : u32 -> u32 :=
+  | _ -> (
+    let hash_command (hash, _, mode) := host_hash;
+    append (literal hash) (literal mode)
+  )
+
+let hash_arg : u32 -> u32 -> u32 :=
+  | args fd -> cat args (literal "\x00") (hash_path fd)
+
+let hash_path : u32 -> u32 :=
+  | fd -> append (literal "/dev/fd/") (digits fd)
+
+// Both providers print 64 lowercase digits, a space, '*' and the exact
+// file name followed by LF. Callers must also check the final offset.
+let named_digest : u32 -> u32 -> u32 -> (u32, u32) :=
+  | rows i fd -> (
+    let suffix := cat (literal " *") (hash_path fd) (lf 0);
+    let n      := length_only suffix;
+    let next   := i + 64 + n;
+    match true with
+      | _ when length_only rows < next -> (0, 0)
+      | _ when equal_data (rows + 4 + i + 64) (suffix + 4) n -> (
+        let key := slice rows i (i + 64);
+        match digest_digits (buffer key) 0 with
+          | false -> (0, 0)
+          | true  -> (key, next)
+      )
+      | _                                                    -> (0, 0)
+  )
+
 // A failed filter can mark the output handle with the top bit.
 // Reject failure before touching the row, even if stdout looks valid.
 let digest_reply : u32 -> u32 -> u32 -> u32 :=
