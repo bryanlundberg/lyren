@@ -24,7 +24,8 @@ lists the full source order. The main groups after the record store are
 relative to `lyren/build/`.
 
 1. `native/paths.lyr`
-2. `native/tools/argv.lyr`, `native/tools/fields.lyr`, `native/tools/bridge.lyr`
+2. `native/tools/argv.lyr`, `native/tools/digest.lyr`, `native/tools/fields.lyr`,
+   `native/tools/bridge.lyr`
 3. `native/linux.lyr`, `native/workspace_host.lyr`
 4. `tests/trace.lyr` for the fixture driver or `native/quiet.lyr` for packaging
 5. `component.lyr`, `workspace_graph.lyr`, `module_lanes.lyr`, `budget.lyr`,
@@ -73,10 +74,10 @@ For `lyr-sys`, compile the native backend's `linux_x64.lyr` followed by
 generator with empty input and save its 771-byte stdout as mode 0700.
 
 For `lyr-tools`, use `tool_source` to combine the common prefix,
-`lyren/std/text/utf8.lyr`, the generated checker binding, `argv.lyr`, `policy.lyr`,
-`query.lyr`, `output.lyr`, `command.lyr`, `checker.lyr`, `http.lyr`, `store.lyr`,
-`module.lyr`, the driver's `native/paths.lyr`, `select.lyr`, `project.lyr` and
-`main.lyr` in order.
+`lyren/std/text/utf8.lyr`, the generated checker binding, `argv.lyr`, `digest.lyr`,
+`policy.lyr`, `query.lyr`, `output.lyr`, `command.lyr`, `checker.lyr`, `http.lyr`,
+`store.lyr`, `module.lyr`, the driver's `native/paths.lyr`, `select.lyr`,
+`project.lyr`, `lock.lyr` and `main.lyr` in order.
 
 The builder hard-links `check` as `lyr-check` and embeds the final
 executable's SHA-256 digest in `lyr-tools`. For an S0 check the driver
@@ -143,6 +144,8 @@ A tag mismatch skips the first field. A match requires hashing the
 copy again. If it fails, try the local file and then the blob store.
 Both fields stay out of the action preimage and the HTTP requests.
 
+Batch workers use the [same provider and reply checks](digest.lyr) as
+operation 52 to compute action keys without starting `lyr-tools`.
 Operation 57 checks the spelling of every digest and the number and
 size of rows. The driver matches them by action and rejects duplicates.
 Operation 58 receives only a validated digest and checks it again before

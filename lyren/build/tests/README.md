@@ -278,7 +278,10 @@ Through a link to the `.work` of another workspace nothing goes.
 The same suite uses a [shared directory](../shared_cache.md) between separate
 copies of the package and mixed fixtures. It compares the restored bytes, runs
 the resulting program and checks edits, a revert, a failed build and corruption.
-It also checks HTTP origin parsing offline. For real transfers use the
+It also checks HTTP origin parsing offline. A stand-in for the batch
+index records three keys on a cold build, none on a warm build and one
+after an edit. The suite checks the keys and B0 bytes against a directory
+writer and counts helper calls for action hashes. For real transfers use the
 [opt-in loopback replay](#replay-an-http-cache-on-macos).
 
 The suite checks the [conditional cache proof](../shared_cache.md#what-a-cache-hit-must-establish)

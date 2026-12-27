@@ -14,6 +14,7 @@ let main : u32 -> u32 :=
     let _      := check_batch_proof driver work;
     let _      := cache_addresses driver (copy_fixture work "packages" "addresses");
     let _      := check_sharing driver work;
+    let _      := batch_actions tools work;
     let _      := local_before_shared driver work;
     let _      := shared_modules driver work;
     let _      := source_edits tools work;
@@ -112,7 +113,10 @@ let check_batch_proof : u32 -> u32 -> u32 :=
     let _ := wrong_proof driver work args "Expected (wait = (elim";
     let _ := save (under work leaf) model;
     let _ := edit work leaf "r (| (a : answer) -> wait)" "r (| (a : answer) -> r)";
-    wrong_proof driver work args "Expected (answer) -> ((elim"
+    let _ := wrong_proof driver work args "Expected (answer) -> ((elim";
+    let _ := save (under work leaf) model;
+    let _ := edit work leaf "(marked r.1.1)" "(plain r.1.1)";
+    wrong_proof driver work args "r.1.0) = (ignore nat))"
   )
 
 let wrong_proof : u32 -> u32 -> bytes -> bytes -> u32 :=
@@ -177,6 +181,58 @@ let check_sharing : u32 -> u32 -> u32 :=
     let _ := refuses writer second args "E19";
     let _ := ensure (same result (file (under second image))) "Replaced B0.\n";
     damaged_share reader work store result
+  )
+
+// Record the index input instead of contacting a server. The directory
+// writer names each slot with the ordinary helper on the same inputs.
+let batch_actions : u32 -> u32 -> u32 :=
+  | tools work -> (
+    let copy   := under work "batch tools";
+    let _      := system_call "/bin/cp\t-R\t" (cat tools (literal "\t") copy);
+    let store  := under work "index reference";
+    let _      := system_call "mkdir\t" store;
+    let writer := copy_fixture work "packages" "reference writer";
+    let files  := "/bin/cp\t-R\tlyren/build/tests/writes/.\t";
+    let _      := system_call files (under writer "app");
+    let reader := under work "index reader";
+    let _      := system_call "/bin/cp\t-R\t" (cat writer (literal "\t") reader);
+    let flag   := literal "\t--write-shared-cache\t";
+    let path   := cat (under tools "lyr") flag store;
+    let _      := prints path writer "\tbuild\t--jobs\t1" "";
+    let hash   := literal "if [ \"$1\" = 52 ]; then printf H >>hashes; fi\n";
+    let index  := literal "if [ \"$1\" = 57 ]; then /bin/cat >>queries; exit 0; fi\n";
+    let _      := barrier copy "lyr-tools" (append hash index);
+    let driver := under copy "lyr";
+    let args   := "\t--batch-shared-cache\thttp://127.0.0.1:18764\tbuild\t--jobs\t3";
+    let _      := prints driver reader args "";
+    let keys   := file (under reader "queries");
+    let _      := ensure (length keys = 192) "Expected three action keys.\n";
+    let _      := match equal_data (keys + 4) (keys + 68) 64 with
+      | true  -> fail "Equal images hid different actions.\n"
+      | false -> 0;
+    let _    := check_action store keys 0   (under reader ".work/dev/app/direct.b0");
+    let _    := check_action store keys 64  (under reader ".work/dev/app/through.b0");
+    let _    := check_action store keys 128 (under reader ".work/dev/app/other.b0");
+    let _    := prints driver reader args "";
+    let _    := ensure (same keys (file (under reader "queries"))) "Warm query.\n";
+    let leaf := "app/direct.lyr";
+    let _    := edit writer leaf "answer 0" "answer 0 + 1";
+    let _    := edit reader leaf "answer 0" "answer 0 + 1";
+    let _    := prints path writer "\tbuild\t--jobs\t1" "";
+    let _    := prints driver reader args "";
+    let more := file (under reader "queries");
+    let _    := ensure (length more = 256) "Expected one changed key.\n";
+    let _    := check_action store more 192 (under reader ".work/dev/app/direct.b0");
+    match file_exists (under reader "hashes") with
+      | true  -> fail "Batch action launched the hash helper.\n"
+      | false -> 0
+  )
+
+let check_action : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | store keys at path -> (
+    let slot := cat store (literal "/") (slice keys at (at + 64));
+    let row  := file slot;
+    ensure (same (slice row 64 (length row)) (file path)) "Wrong action image.\n"
   )
 
 // The producer has published an exact match for the edited source. The

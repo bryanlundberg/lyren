@@ -107,6 +107,12 @@ An empty batch makes no request. The extra files and maximum request
 size limit grouping to sixteen lanes. Other lane counts and single-target
 commands use ordinary read-only lookups.
 
+For each unresolved action the worker runs the SHA-256 provider directly.
+The driver and helper share the [command and reply checks](native/tools/digest.lyr).
+A nonzero status, diagnostics, a wrong row length or a malformed digest
+skips the lookup and leaves the worker to compile. Checking an existing
+local image against a returned blob digest still uses operation 52.
+
 * One action uses the existing `ac/A` endpoint. For two or more, GET
   `/lyren-b0-v1/batch?actions=A1,A2,...,An` with each A a full lowercase
   hex digest. No inputs or candidate bytes enter the URL.
@@ -253,6 +259,15 @@ remaining requests. This relies on no new worker replacing an exiting
 one. Builds start targets in graph order, so [the last target's start
 bit](../cli/lanes.lyr) establishes that condition. If a failure prevents
 that target from starting, the driver keeps the original wait.
+
+`queries_safe` compares the keys queued by a worker with those from
+operation 52 for any ordered list of identical provider observations.
+Each observation records exit failure, diagnostics and the result of
+checking the output row. The worker marks a failed output handle. The
+helper receives a separate status. The proof preserves order and
+duplicates. It assumes the same inputs and provider results and does
+not constrain how the scheduler groups the keys. Removing the failure
+mark makes the [negative control](tests/budget.lyr) fail to type check.
 
 This model does not verify the [body analysis](../compiler/body_key.lyr),
 driver, IPC, HTTP parser, hash provider, producer authentication or atomic storage.
@@ -558,3 +573,28 @@ that also serialized verification took 1.622 s against 1.551 s in seven
 pairs. These trials show fewer connections and process starts. They do
 not establish a wall-time improvement. In particular, sequential GETs
 can lose parallelism on a remote link. Real HTTPS latency remains untested.
+
+## Computing action keys in workers
+
+Repeat the [cold restore comparison](#reusing-a-connection-for-cold-images)
+against `3785e10b6` with the same grouped transfers on both sides. Both
+drivers still run the SHA-256 provider for each of the 95 action keys.
+The new driver skips the extra helper process around each invocation.
+
+| Cold restore, four jobs | Helper | Worker |
+| --- | ---: | ---: |
+| Operation 52 starts | 95 | 0 |
+| All cache helper starts | 143 | 48 |
+| Median client CPU time, 13 pairs | 3.545 s | 3.460 s |
+| Median elapsed time, 13 pairs | 1.688 s | 1.705 s |
+| p95 elapsed time, 13 pairs | 2.988 s | 2.515 s |
+
+Every restore matched the clean build and used 119 GETs for 16,120,800
+bytes. Both untimed replays opened 48 connections. CPU time fell in
+eight pairs and elapsed time in five. The measured benefit is fewer
+process starts. Elapsed time did not improve consistently.
+
+A separate trial wrote the prefix and each field to the input file
+individually to save one copy. Median elapsed time barely changed
+(1.678 to 1.675 s) and CPU time increased in ten of thirteen pairs.
+The driver keeps the same framing code as the directory writer.
