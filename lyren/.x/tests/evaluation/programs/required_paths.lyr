@@ -1,0 +1,263 @@
+// RUN.PROG - 21 and 26. An owner that a scope has to end, moved, read or closed on
+// each of its paths.
+
+// The remaining tail must survive both moves until close has run.
+let remaining_tail := (
+  id := "RUN.PROG.416",
+  law := "R009",
+  source := raw """
+    let stream := (buffer : box u32, file : box u32, spare : box u32, tail : box u32,)
+
+    let close : box u32 -> () / log := | _ -> log "closed"
+
+    let drop : stream -> () / log := | s -> close s.file
+
+    let main :=
+      | () ->
+        let f := stream (buffer := box 1, file := box 2, spare := box 3, tail := box 4)
+        log "start"
+        let moved := f.buffer
+        log "read"
+        let other := f.spare
+        log "done"
+        u32 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("start", "read", "done", "closed"),
+    drops := ("main", "main", "close", "main", "main"),
+    destroys := ("box", "box", "box", "stream", "box"),
+    native := pass,
+  ),
+)
+
+// A successful sibling move does not release the obligation on file.
+let required_after_move := (
+  id := "RUN.PROG.417",
+  law := "R009",
+  source := raw """
+    let stream := (buffer : box u32, file : box u32, tail : box u32,)
+
+    let close : box u32 -> () / log := | _ -> log "closed"
+
+    let drop : stream -> () / log := | s -> close s.file
+
+    let main :=
+      | () ->
+        let f := stream (buffer := box 1, file := box 2, tail := box 3)
+        let moved := f.buffer
+        let other := f.file
+        u32 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 11, text := "f.file"),
+    message := "The destructor still needs file after buffer moved.",
+  ),
+)
+
+// Chapter 26's detach returns the buffer to the caller. The receiver
+// closes the file and drops its tail before the caller reads the box.
+let detached_input := (
+  id := "RUN.PROG.418",
+  law := "R009",
+  source := raw """
+    let stream := (file : box u32, buffer : box u32, tail : box u32,)
+
+    let close : box u32 -> () / log := | _ -> log "closed"
+
+    let drop : stream -> () / log := | s -> close s.file
+
+    let detach := | (s : stream) -> s.buffer
+
+    let main :=
+      | () ->
+        let f := stream (file := box 1, buffer := box 2, tail := box 3)
+        let moved := detach f
+        let (box n) := moved
+        log "read ${n}"
+        u32 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed", "read 2"),
+    drops := ("close", "detach", "detach", "main"),
+    destroys := ("box", "stream", "box", "box"),
+    native := pass,
+  ),
+)
+
+// Both arguments still belong to close on the failure path.
+let close_two_on_failure := (
+  id := "RUN.PROG.419",
+  law := "R009",
+  source := raw """
+    let stream := (file : box u32, buffer : box u32, key : box u32, tail : box u32,)
+
+    let close : box u32 -> box u32 -> () / log :=
+      | (box a) (box b) -> log "closed ${a} ${b}"
+
+    let drop : stream -> () / log := | s -> close s.file s.key
+
+    let risky :=
+      | () ->
+        let f := stream (file := box 1, buffer := box 2, key := box 3, tail := box 4)
+        let moved := f.buffer
+        log "read"
+        fail (u32 8)
+        u32 3
+
+    let main := | () -> with attempt (risky ())
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("read", "closed 1 3"),
+    drops := ("risky", "close", "close", "risky", "risky"),
+    destroys := ("box", "box", "box", "stream", "box"),
+    native := pass,
+  ),
+)
+
+// A borrowed second argument must also survive on every arm.
+let required_in_one_arm := (
+  id := "RUN.PROG.420",
+  law := "R009",
+  source := raw """
+    let stream := (file : box u32, buffer : box u32, key : box u32,)
+
+    let close : box u32 -> ref (box u32) -> () / log := | _ _ -> log "closed"
+
+    let drop : stream -> () / log := | s -> close s.file s.key
+
+    let main :=
+      | () ->
+        let f := stream (file := box 1, buffer := box 2, key := box 3)
+        let flag := true
+        let moved := match flag with | true -> f.buffer | false -> f.key
+        u32 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 11, text := "f.key"),
+    message := "The second input of close must still be available.",
+  ),
+)
+
+// A loan of file can end either side of the move. The helper reads
+// the tag and borrows file, leaving file for structural destruction.
+let read_required := (
+  id := "RUN.PROG.421",
+  law := "R009",
+  source := raw """
+    let stream := (file : box u32, buffer : box u32, tail : box u32, tag : u32,)
+
+    let peek : ref (box u32) -> () / log := | _ -> log "borrow"
+
+    let close : ref (box u32) -> u32 -> () / log := | _ n -> log "closed ${n}"
+
+    let drop : stream -> () / log := | s -> close s.file s.tag
+
+    let main :=
+      | () ->
+        let f := stream (file := box 1, buffer := box 2, tail := box 3, tag := u32 4)
+        peek f.file
+        let moved := f.buffer
+        peek f.file
+        u32 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("borrow", "borrow", "closed 4"),
+    drops := ("main", "main", "main", "main"),
+    destroys := ("box", "stream", "box", "box"),
+    native := pass,
+  ),
+)
+
+// A written drop still takes a complete receiver.
+let explicit_after_move := (
+  id := "RUN.PROG.422",
+  law := "R009",
+  source := raw """
+    let stream := (file : box u32, buffer : box u32, tail : box u32,)
+
+    let close : box u32 -> () / log := | _ -> log "closed"
+
+    let drop : stream -> () / log := | s -> close s.file
+
+    let main :=
+      | () ->
+        let f := stream (file := box 1, buffer := box 2, tail := box 3)
+        let moved := f.buffer
+        drop f
+        u32 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 11, text := "f"),
+    message := "Explicit drop requires the entire stream.",
+  ),
+)
+
+// Both arms leave the borrowed key in place. Only the chosen box moves.
+let siblings_in_arms := (
+  id := "RUN.PROG.423",
+  law := "R009",
+  source := raw """
+    let stream := (file : box u32, buffer : box u32, key : box u32, tail : box u32,)
+
+    let close : box u32 -> ref (box u32) -> () / log := | _ _ -> log "closed"
+
+    let drop : stream -> () / log := | s -> close s.file s.key
+
+    let main :=
+      | () ->
+        let f := stream (file := box 1, buffer := box 2, key := box 3, tail := box 4)
+        let flag := false
+        let moved := match flag with | true -> f.buffer | false -> f.tail
+        let (box n) := moved
+        log "read ${n}"
+        u32 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("read 4", "closed"),
+    drops := ("main", "close", "main", "main", "main"),
+    destroys := ("box", "box", "stream", "box", "box"),
+    native := pass,
+  ),
+)

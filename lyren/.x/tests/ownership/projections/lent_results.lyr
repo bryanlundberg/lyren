@@ -1,0 +1,253 @@
+// MEM.PROJ - 26, A field where a loan is required: what a function lends.
+
+// The handle stays in the record, which drops it once.
+let lent_resource := (
+  id := "MEM.PROJ.052",
+  source := raw """
+    let handle := new u32
+
+    let job := (file : handle, size : u32)
+
+    let file_of : ref job -> ref handle :=
+      | j -> j.file
+
+    let size : ref handle -> u32 :=
+      | _ -> 3
+
+    let main :=
+      | () -> (
+        let j := job (file := handle 1, size := 4);
+        size (file_of j) + j.size
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pass,
+  ),
+)
+
+// The receiver may be a loan that a call gave.
+let lent_through_call := (
+  id := "MEM.PROJ.053",
+  source := raw """
+    let handle := new u32
+
+    let job := (file : handle, size : u32)
+
+    let same : ref job -> ref job :=
+      | j -> j
+
+    let file_of : ref job -> ref handle :=
+      | j -> (same j).file
+
+    let size : ref handle -> u32 :=
+      | _ -> 3
+
+    let main :=
+      | () -> (
+        let j := job (file := handle 1, size := 4);
+        size (file_of j)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    native := pass,
+  ),
+)
+
+// Each arm lends the field that it names.
+let lent_numbers := (
+  id := "MEM.PROJ.054",
+  source := raw """
+    let size := (width : u32, height : u32)
+
+    let side : ref size -> bool -> ref u32 :=
+      | s wide -> match wide with
+        | true  -> s.width
+        | false -> s.height
+
+    let next : ref u32 -> u32 :=
+      | n -> n + 1
+
+    let main :=
+      | () -> (
+        let s := size (width := 6, height := 4);
+        (next (side s true), next (side s false))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(7, 5)",
+    native := pass,
+  ),
+)
+
+// The evaluator lends a component of a product as well.
+let lent_component := (
+  id := "MEM.PROJ.055",
+  source := raw """
+    let handle := new u32
+
+    let file_of : ref (file : handle, size : u32) -> ref handle :=
+      | j -> j.file
+
+    let size : ref handle -> u32 :=
+      | _ -> 3
+
+    let main :=
+      | () -> (
+        let j := (file := handle 1, size := 4);
+        size (file_of j)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    native := pass,
+  ),
+)
+
+// The caller writes through the loan, and x is free again after its last use.
+let written_results := (
+  id := "MEM.PROJ.056",
+  source := raw """
+    let size := (width : u32, height : u32)
+
+    let side : mut size -> bool -> mut u32 :=
+      | s wide -> match wide with
+        | true  -> s.width
+        | false -> s.height
+
+    let main :=
+      | () -> (
+        let s := mut (size (width := 1, height := 2));
+        let k := side s true;
+        k := 50;
+        let j := side s false;
+        j := j + 5;
+        (s.width, s.height)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(50, 7)",
+    native := pass,
+  ),
+)
+
+// The place of an element lies in the block of its array, so the loan that the call gives
+// back lasts longer than the call.
+let written_element := (
+  id := "MEM.PROJ.059",
+  source := raw """
+    let size := (width : u32, height : u32)
+
+    let side : mut size -> mut u32 :=
+      | s -> s.width
+
+    let main :=
+      | () -> (
+        let ss := mut [size (width := 1, height := 2), size (width := 3, height := 4)];
+        let k := side ss[1];
+        k := 50;
+        (ss[0].width, ss[1].width)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 50)",
+    native := pass,
+  ),
+)
+
+// The type of side does not say which field a call lends, so both results hold s.
+let swapped_results := (
+  id := "MEM.PROJ.057",
+  source := raw """
+    let size := (width : u32, height : u32)
+
+    let side : mut size -> bool -> mut u32 :=
+      | s wide -> match wide with
+        | true  -> s.width
+        | false -> s.height
+
+    let main :=
+      | () -> (
+        let s := mut (size (width := 1, height := 2));
+        mem.swap (side s true) (side s false);
+        s.width
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 11, text := "s false"),
+    message := "The first argument still holds s.",
+  ),
+)
+
+// What holds the loan holds s.
+let result_in_option := (
+  id := "MEM.PROJ.058",
+  source := raw """
+    let size := (width : u32, height : u32)
+
+    let side : mut size -> mut u32 :=
+      | s -> s.width
+
+    let widen : option (mut u32) -> () / state :=
+      | (some k) -> (k := 50;)
+      | none     -> ()
+
+    let main :=
+      | () -> (
+        let s := mut (size (width := 1, height := 2));
+        let o := some (side s);
+        s.height := 9;
+        widen o;
+        s.width
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 14, text := "s.height"),
+    message := "o still holds a loan of s.",
+  ),
+)

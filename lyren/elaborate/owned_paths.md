@@ -2,8 +2,8 @@
 
 The [declaration check](declarations.md#destructors) requires a destination
 for every construction. The following cases extend ordinary locals and
-owned inputs. See [RUN.PROG.404–423](../.x/tests/evaluation/programs/owned_paths.lyr)
-for the calls, drops and order observed by the two runtimes.
+owned inputs. See [RUN.PROG.404–415](../.x/tests/evaluation/programs/owned_paths.lyr)
+and [416–423](../.x/tests/evaluation/programs/required_paths.lyr) for the calls, drops and order observed by the two runtimes.
 
 ## Linear patterns
 

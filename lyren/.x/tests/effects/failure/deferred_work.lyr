@@ -1,0 +1,161 @@
+// EFF.FAIL - 21, Usage and lifetime: the work of let _ := with defer e; can itself fail.
+
+// A failure of the work takes the place of the value that the rest gave.
+let work_fails := (
+  id := "EFF.FAIL.383",
+  source := raw """
+    let use : () -> u32 / fail u32 :=
+      | () ->
+        let _ := with defer (fail (u32 2))
+        u32 1
+
+    let main :=
+      | () -> match with attempt (use ()) with
+        | ok n  -> n
+        | err n -> n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "2",
+    native := pass,
+  ),
+)
+
+// The other work still runs, and the first failure of it counts.
+let work_goes_on := (
+  id := "EFF.FAIL.384",
+  source := raw """
+    let use : () -> u32 / log, fail u32 :=
+      | () ->
+        let _ := with defer (fail (u32 4))
+        let _ := with defer (log "between")
+        let _ := with defer (fail (u32 3))
+        u32 1
+
+    let main :=
+      | () -> match with attempt (use ()) with
+        | err 3 -> log "third"
+        | _     -> log "other"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("between", "third"),
+    native := pass,
+  ),
+)
+
+// The rest and the work may fail with values of two types.
+let work_fails_otherwise := (
+  id := "EFF.FAIL.385",
+  source := raw """
+    let use : u32 -> u32 / fail u32, fail bool :=
+      | n ->
+        let _ := with defer (fail true)
+        match n with
+          | 0 -> fail (u32 3)
+          | _ -> 4
+
+    let show : u32 -> u32 :=
+      | n -> match with (attempt bool) (with (attempt u32) (use n)) with
+        | ok (ok n)  -> n
+        | ok (err n) -> n
+        | err _      -> 7
+
+    let main :=
+      | () -> show 0 * 10 + show 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "37",
+    native := pass,
+  ),
+)
+
+// The function around the work has to name its failure.
+let work_unnamed_failure := (
+  id := "EFF.FAIL.386",
+  source := raw """
+    let use : () -> u32 / log :=
+      | () ->
+        let _ := with defer (fail (u32 2))
+        u32 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 3, text := "fail"),
+    message := "The row of use names no failure.",
+  ),
+)
+
+// A failure of the work would drop a value of the rest that has to be used.
+let duty_left_by_work := (
+  id := "EFF.FAIL.387",
+  source := raw """
+    let ticket := new u32
+
+    let finish :=
+      | (t : linear ticket) : u32 -> (drop t; 1)
+
+    let use : () -> u32 / fail u32 :=
+      | () ->
+        let t := linear (ticket 3)
+        let k := (let _ := with defer (fail (u32 2)); t)
+        finish k
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := linear_exit,
+    at := (line := 9, text := "(fail"),
+    message := "The failure of the work leaves the ticket unused.",
+  ),
+)
+
+// A failed cleanup replaces a value but never an earlier failure.
+let two_work_failures := (
+  id := "EFF.FAIL.388",
+  source := raw """
+    let cleanup : u32 -> () / log, fail bool, fail u32 :=
+      | 0 -> (log "bool"; fail true)
+      | _ -> (log "number"; fail (u32 7))
+
+    let use : u32 -> u32 / log, fail bool, fail u32 :=
+      | n ->
+        let _ := with defer (cleanup n)
+        match n with
+          | 2 -> fail false
+          | _ -> 3
+
+    let main :=
+      | () -> (with attempt (use 0), with attempt (use 1), with attempt (use 2))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(err (inl true), err (inr 7), err (inl false))",
+    native := pass,
+  ),
+)

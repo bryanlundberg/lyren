@@ -206,7 +206,8 @@ The pattern `(linear x)` consumes a subject of type `linear t` and binds
 `x` at type `t`. It transfers the duty to `x`, even when `t` copies.
 Count its uses as for [`(x @ 1 : t)`](10-elaboration.md#usage-inference-and-polymorphism).
 Opening the wrapper alone leaves the duty outstanding. A wildcard cannot
-take it. See [RUN.PROG.144 and 398–403](../tests/evaluation/programs/endings.lyr).
+take it. See [RUN.PROG.144](../tests/evaluation/programs/endings.lyr) and
+[RUN.PROG.398–403](../tests/evaluation/programs/duties.lyr).
 
 Register delayed cleanup with `let _ := with defer ...;`. Execute nested cleanups in reverse acquisition order on success, failure and early exit. A transaction closes before its connection. Register the whole await expression when cleanup must suspend. Do not destroy an uninitialized slot or destroy a moved payload twice. A partial move cannot remove fields required by a custom destructor. See [inferred requirements and public move permissions](26-destruction.md).
 

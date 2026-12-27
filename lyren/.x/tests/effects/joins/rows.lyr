@@ -1,0 +1,206 @@
+// EFF.JOIN - 28, Joining latent effects: row variables and rows that the source writes.
+
+// Two effect variables join to a row that names both.
+let variables := (
+  id := "EFF.JOIN.035",
+  source := raw """
+    let pick :=
+      | (b : bool) (f : u8 -> u8 / e) (g : u8 -> u8 / d) ->
+        match b with | true -> f | false -> g
+
+    let main : () -> u8 / log :=
+      | () -> pick false (| x -> x) (| x -> (log "q"; x)) 4
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, trace := ("q",), native := pass),
+)
+
+let variables_pure := (
+  id := "EFF.JOIN.036",
+  source := raw """
+    let pick :=
+      | (b : bool) (f : u8 -> u8 / e) (g : u8 -> u8 / d) ->
+        match b with | true -> f | false -> g
+
+    let main : () -> u8 :=
+      | () -> pick true (| x -> x) (| x -> (log "q"; x)) 4
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 5, text := ": () -> u8"),
+    message := "The row names the variable of g too.",
+  ),
+)
+
+// The other order of EFF.JOIN.007, in an array.
+let input_after := (
+  id := "EFF.JOIN.037",
+  source := raw """
+    let a : (u8 -> u8) -> u8 := | f -> f 1
+
+    let b : (u8 -> u8 / log) -> u8 := | _ -> 1
+
+    let main := | () -> [b, a]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := input_mismatch,
+    at := (line := 5, text := "a]"),
+    message := "Function inputs must agree.",
+  ),
+)
+
+// An input of a result is an input as well.
+let inner_input := (
+  id := "EFF.JOIN.038",
+  source := raw """
+    let a : u8 -> (u8 -> u8) -> u8 := | _ f -> f 1
+
+    let b : u8 -> (u8 -> u8 / log) -> u8 := | _ _ -> 1
+
+    let main := | () -> [a, b]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := input_mismatch,
+    at := (line := 5, text := "b]"),
+    message := "Function inputs must agree.",
+  ),
+)
+
+let same_input := (
+  id := "EFF.JOIN.039",
+  source := raw """
+    let loud : u8 -> u8 / log := | x -> (log "x"; x)
+
+    let a : (u8 -> u8 / log) -> u8 := | _ -> 2
+
+    let b : (u8 -> u8 / log) -> u8 / log := | f -> f 1
+
+    let main : () -> u8 / log :=
+      | () -> (
+        let fs := [a, b];
+        fs[1] loud
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, trace := ("x",), native := pending),
+)
+
+// The written row admits both arms, and neither has to have it.
+let written_wide := (
+  id := "EFF.JOIN.040",
+  source := raw """
+    let calm : u8 -> u8 := | x -> x
+
+    let loud : u8 -> u8 / log := | x -> (log "x"; x)
+
+    let pick : bool -> (u8 -> u8 / log) :=
+      | b -> match b with | true -> calm | false -> loud
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let written_array := (
+  id := "EFF.JOIN.041",
+  source := raw """
+    let calm : u8 -> u8 := | x -> x
+
+    let loud : u8 -> u8 / log := | x -> (log "x"; x)
+
+    let fs : array (u8 -> u8) 2 := [calm, loud]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 5, text := "loud"),
+    message := "The written row excludes this effect.",
+  ),
+)
+
+// A written type does not make an input that differs an effect.
+let written_input := (
+  id := "EFF.JOIN.042",
+  source := raw """
+    let a : (u8 -> u8) -> u8 := | f -> f 1
+
+    let fs : array ((u8 -> u8 / log) -> u8) 1 := [a]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := input_mismatch,
+    at := (line := 3, text := "a]"),
+    message := "The input of a takes no function that logs.",
+  ),
+)
+
+let three_rows_reordered := (
+  id := "EFF.JOIN.067",
+  source := raw """
+    let calm : u8 -> u8 := | x -> x
+
+    let loud : u8 -> u8 / log := | x -> (log "x"; x)
+
+    let bad : u8 -> u8 / fail u8 := | x -> fail x
+
+    let pick :=
+      | (n : u8) -> match n with | 2 -> bad | 1 -> loud | 0 -> calm | _ -> calm
+
+    let main : () -> result u8 u8 / log :=
+      | () -> with attempt (pick 2 3)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "err 3", native := pass),
+)
+
+let reordered_without_log := (
+  id := "EFF.JOIN.068",
+  source := raw """
+    let calm : u8 -> u8 := | x -> x
+
+    let loud : u8 -> u8 / log := | x -> (log "x"; x)
+
+    let bad : u8 -> u8 / fail u8 := | x -> fail x
+
+    let pick :=
+      | (n : u8) -> match n with | 2 -> bad | 1 -> loud | 0 -> calm | _ -> calm
+
+    let main : () -> result u8 u8 :=
+      | () -> with attempt (pick 2 3)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 10, text := ": () -> result u8 u8"),
+    message := "Handling failure leaves the logging effect of the other arm.",
+  ),
+)

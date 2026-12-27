@@ -277,7 +277,7 @@ once the task goes on, so a task that is given up before leaves the vector as it
 
 The children of a `join` or a `race` run in rounds, see [joins.lyr](joins.lyr). In each
 round every child without a result runs in input order until it is done or pauses, as
-[RUN.UNIT.217](../.x/tests/evaluation/units/turns.lyr) shows. The first one that
+[RUN.UNIT.217](../.x/tests/evaluation/units/child_turns.lyr) shows. The first one that
 decides the scope ends the round, and no later child runs in it.
 
 A round is one turn of whoever awaits the scope. In a task the task pauses after it. In
