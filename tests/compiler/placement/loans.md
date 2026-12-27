@@ -101,13 +101,16 @@ then, and drops it where nothing calls the function.
 | taken_copies | Clauses write a captured array and copy it, and one writes a captured number twice. | see its `.out` |
 | taken_lent | A clause lends a record to a `mut` input and then moves it. | `heap+1 heap-1`, then `value 9` |
 | taken_lent_arm | Only one arm moves the record that the clause lent. A clause that nobody calls has another one. | Each box once, then `value (16, 8)` |
+| taken_lent_deferred | Delayed work in a clause lends the record and moves it. Its place gets another one later. | Two boxes, each once, then `value 14` |
 | taken_lent_words | A tuple and an option, whose boxes the loans replace, in a clause of a clause. | Four boxes, each once, then `value 20` |
 | taken_lent_failed | A request between the loan and the move fails. | `heap+1 r!8 heap-1`, then `fail oom` |
 
 Each box drops once. The checker accepts all but taken_escapes, whose region it leaves
-unsupported. The evaluator gives the same values. It leaves taken_field and the four
+unsupported. The evaluator gives the same values. It leaves taken_field and the
 taken_lent programs unsupported, `expression` at the `mut` input of the record or the
-tuple, so their values follow from the program text alone.
+tuple and a capture that owns for taken_lent_deferred, so their values follow from the
+program text alone. The programs `lent_then_taken` of
+[soundness](../../soundness/README.md) are near ones that the evaluator runs.
 
 ## Guards beside a loan
 
