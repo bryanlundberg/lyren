@@ -63,7 +63,7 @@ let loop :=
 
 写像 `f : a -> b` の `y` 上のファイバーの要素は，`x` とパス `y = f x` の組です．`ua f g s c d` では `g y` と `s y` が一つの組を与えます．証明 `c` と `d` は，パスの成分も含め，その組をほかの任意の組に結びます．[カーネル](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/kernel_glue.lyr)は必要な証明の型を自分で組み立て，セルごとに同値性を検査します．
 
-得られるパスは 0 で `a`，1 で `b` に計算されます．次元が自由なとき，[貼り合わせた型](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#glued-types)は写像と証明を保持します．[同じ写像の証明だけを替えた例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/path_forgets_its_proofs.lyr)でも `refl` による等しさの証明は通りません．設計では移送と順方向の写像を結ぶパスを検査することが求められます．現状では貼り合わせた型に沿う移送は中立項のまま計算が進まず，コード生成は E47 になります．
+得られるパスは 0 で `a`，1 で `b` に計算されます．次元が自由なとき，[貼り合わせた型](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/47-glued-types.md)は写像と証明を保持します．[同じ写像の証明だけを替えた例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/path_forgets_its_proofs.lyr)でも `refl` による等しさの証明は通りません．設計では移送と順方向の写像を結ぶパスを検査することが求められます．現状では貼り合わせた型に沿う移送は中立項のまま計算が進まず，コード生成は E47 になります．
 
 ## 演習 — 円を基点に縮められるか {#circle}
 

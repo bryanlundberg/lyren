@@ -262,20 +262,30 @@ let start :=
   | (a : type 0) : itself a 0 = a -> refl
 ```
 
-- **The proofs.** [Chapter 12](../../.x/spec/12-kernel.md#glued-types) has their types.
+- **The proofs.** [Chapter 47](../../.x/spec/47-glued-types.md) has their types.
   [An example](../examples/dependent/equivalence.lyr) makes the last two from the usual
   laws `y = f (g y)` and `g (f x) = x`, if these fit together.
 - **Between the ends.** `itself a` starts and ends at a, but between them it is a type
   of its own. So it is not `refl` by conversion. A glued type prints as
   `(glue {i -> (t, f)} a)`, with the map f from t to a on the face i. No program can
   write that.
-- **What computes.** `ua f g s c d` is a at 0 and b at 1. Nothing moves along it yet. An
-  induction along it is accepted, but its transport stays, and `refl` does not prove that
-  the result is f x. [The plan](cubical.md#glued-types) has the rule.
+- **Paths over it.** For `q : f x = y`, `glue q` is a path over `ua f g s c d` from x to
+  y, and `unglue` takes such a path back. [An example](../examples/dependent/elements.lyr)
+  leads from `on` to `off` over the path of a switch. The points between the ends print
+  as `(glue {i -> x} z)`, with the point x on the face i and the base z, and the base of
+  an unknown point h as `(unglue h)`.
+- **What computes.** `ua f g s c d` is a at 0 and b at 1. `unglue (glue q)` is q at every
+  place, and `glue (unglue h)` is h. A path that joins two others in a glued type has an
+  element at each place. Nothing moves along `ua` yet. An induction along it is accepted,
+  but its transport stays, and `refl` does not prove that the result is f x.
+  [The plan](cubical.md#glued-types) has the rule.
+- **Size.** The kernel checks an equivalence again at each glued type that it meets. A
+  glued type inside of a glued one soon ends in E39.
 - **Implementation.** [glue.lyr](glue.lyr) makes a glued type for the checker and the
-  kernel, [univalence.lyr](univalence.lyr) has the type of `ua` and
-  [kernel_glue.lyr](kernel_glue.lyr) the rule of the kernel. The
-  [cases](../../.x/tests/evidence/paths/glue.lyr), the
+  kernel, [univalence.lyr](univalence.lyr) has the types of `ua`, `glue` and `unglue`
+  and [kernel_glue.lyr](kernel_glue.lyr) the rules of the kernel. The cases about
+  [types](../../.x/tests/evidence/paths/glue.lyr) and
+  [elements](../../.x/tests/evidence/paths/elements.lyr), the
   [attacks](../../../tests/soundness/README.md) and the
   [damaged evidence](../../../tests/compiler/evidence/mutations.md) test each premise.
 

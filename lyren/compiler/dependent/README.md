@@ -46,7 +46,7 @@ from a later one, and all share the same arena. Other packages can import the
 6. [uses.lyr](uses.lyr) counts the uses of each input. [numbers.lyr](numbers.lyr)
    reads and types [sums, products and orders](numbers.md). [paths.lyr](paths.lyr)
    reads `x = y` and types [path, refl, points and elim](paths.md), and
-   [univalence.lyr](univalence.lyr) types [ua](paths.md#equal-types).
+   [univalence.lyr](univalence.lyr) types [ua, glue and unglue](paths.md#equal-types).
 7. [modules.lyr](modules.lyr) reads the [imports](modules.md) of a unit.
    [pairs.lyr](pairs.lyr) types [dependent pairs](pairs.md), structures and projections,
    then [sums.lyr](sums.lyr) declares [sums](sums.md) and types induction.

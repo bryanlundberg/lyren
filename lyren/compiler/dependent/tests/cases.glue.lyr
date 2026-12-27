@@ -1,8 +1,10 @@
 // Changes to the evidence of glued types. The program has a map f : a -> b and all
-// proofs that it is an equivalence as inputs, and returns its last input x : a. Each
-// case moves x along a line of glued types that it builds from the inputs, so no
-// elaborator has seen that line. This variant needs none of the other files.
+// proofs that it is an equivalence as inputs, and returns its last input x : a. Cases 0
+// to 20 and 42 move x along a line of glued types that they build from the inputs, so
+// no elaborator has seen that line. The other ones from 24 on return a path over such a
+// line, or what unglue gives. This variant needs none of the other files.
 let env.package.dependent.arena.(first, node, second, store32, third)
+let env.package.dependent.composition.(composed)
 let env.package.dependent.faces.(atom, either)
 let env.package.dependent.glue
 let env.package.dependent.substitution.(apply)
@@ -10,6 +12,10 @@ let env.package.dependent.tests.mutations.(copy_specimen, last_binder)
 
 let {super} copy_case :=
   | (b : bytes) (id : u32) -> match id with
+    | _ when is_about_one_point id ->
+      copy_proposition b (copy_specimen b "let main := " 0 0)
+    | _ when 23 < id ->
+      copy_inputs b (copy_specimen b "let main := | (a : type 0) " 0 0) 0
     | _ when 20 < id -> (
       let start := copy_specimen b "let knot : type 0 := ( | tie nat ) " 0 0;
       copy_specimen b "let main := | (x : knot) -> x" start 0
@@ -34,22 +40,45 @@ let inputs : u32 -> bytes :=
   | 4 -> "path {| i -> y = f (c y x q i)} (s y) q) "
   | _ -> "(x : a) -> x"
 
+let is_about_one_point : u32 -> bool :=
+  | 39 -> true
+  | 40 -> true
+  | 41 -> true
+  | 44 -> true
+  | 45 -> true
+  | 46 -> true
+  | _  -> false
+
+// Any two elements of a are one here, so | (x : a) -> e is an equivalence too.
+let copy_proposition :=
+  | (b : bytes) (start : u32) : u32 -> (
+    let one  := copy_specimen b "| (a : type 0) " start 0;
+    let near := copy_specimen b "(h : forall (x y : a) -> x = y) " one 0;
+    let far  := copy_specimen b "(e : a) (d : forall (y x : a) (q : y = e) -> " near 0;
+    copy_specimen b "path {| i -> y = e} (h y e) q) (x : a) -> x" far 0
+  )
+
 let {super} tamper :=
   | (b : bytes) (id entry : u32) -> match id with
     | 0              -> 0
+    | 42             -> change_line    b id entry
+    | _ when 23 < id -> change_element b id entry
     | _ when 20 < id -> change_payload b id entry
-    | _ -> (
-      let value := first b entry;
-      let i     := node b 1 0 0 0 0;
-      // No path binds this dimension.
-      let free  := atom b (node b 1 0 0 0 0) 1;
-      let right := map_with b value id;
-      let line  := line_for b value id i free right;
-      let x     := third b (last_binder b value);
-      let _     :=
-        store32 b (last_binder b value + 16) (node b 76 0 (node b 64 0 i 0 line) 0 x);
-      store32 b (last_binder b (second b entry) + 16) (claim_for b value id free right)
-    )
+    | _              -> change_line    b id entry
+
+let change_line :=
+  | (b : bytes) (id entry : u32) : u32 -> (
+    let value := first b entry;
+    let i     := node b 1 0 0 0 0;
+    // No path binds this dimension.
+    let free  := atom b (node b 1 0 0 0 0) 1;
+    let right := map_with b value id;
+    let line  := line_for b value id i free right;
+    let x     := third b (last_binder b value);
+    let _     :=
+      store32 b (last_binder b value + 16) (node b 76 0 (node b 64 0 i 0 line) 0 x);
+    store32 b (last_binder b (second b entry) + 16) (claim_for b value id free right)
+  )
 
 // A sum whose constructor takes an element of a glued type with functions from the sum.
 let change_payload :=
@@ -114,6 +143,11 @@ let line_for :=
       // No equivalence and no list of sides.
       | 18 -> glued b z (side b left (second b right) 0)
       | 19 -> glued b z right
+      // The equivalence of a with itself on a side of b.
+      | 42 -> (
+        let wrong := glue.itself b (first b right);
+        glued b z (side b left right (side b end wrong 0))
+      )
       | _  -> glued b z (side b left right 0)
   )
 
@@ -163,6 +197,7 @@ let claim_for :=
     // Without a side a glued type is still not the type in it.
     | 16 -> input b value 1
     | 17 -> input b value 0
+    | 42 -> input b value 0
     | 20 -> glued b (input b value 2) 0
     | _  -> glued b (input b value 1) 0
 
@@ -177,3 +212,214 @@ let glued :=
 
 let side :=
   | (b : bytes) (face map rest : u32) : u32 -> node b 61 0 face map rest
+
+// The path from x to f x over the line of types, or its bases.
+let change_element :=
+  | (b : bytes) (id entry : u32) : u32 -> (
+    let value := first b entry;
+    let i     := node b 1 0 0 0 0;
+    let x     := third b (last_binder b value);
+    let y     := match id with
+      | 43 -> x
+      | _ when is_about_one_point id -> input b value 2
+      | _                            -> apply b (input b value 4) x;
+    let ty     := type_at b value id i (glue.itself b (input b value 1));
+    let points := points_for b value id i x y;
+    let made   := node b 86 0 (base_for b value id i y) ty points;
+    let last   := last_binder b (second b entry);
+    let _      := store32 b (last_binder b value + 16) (term_for b value id i x made);
+    store32 b (last + 16) (path_for b value id i x y)
+  )
+
+let type_at :=
+  | (b : bytes) (value id i same : u32) : u32 -> (
+    let left := atom b i 0;
+    let end  := atom b i 1;
+    match id with
+      | _ when is_about_one_point id -> (
+        let map  := constant_map b value;
+        let face := match id with
+          | 44 -> end
+          | 45 -> end
+          | 46 -> end
+          | _  -> left;
+        glued b (input b value 0) (side b left map (side b face map 0))
+      )
+      | _ -> (
+        let z   := input b value 1;
+        let map := map_with b value 0;
+        match id with
+          | 31 -> glued b z (side b (either b left end) map 0)
+          | 32 -> glued b z (side b (either b left end) map 0)
+          // No side at all.
+          | 43 -> glued b z 0
+          | _  -> glued b z (side b left map (side b end same 0))
+      )
+  )
+
+let constant_map :=
+  | (b : bytes) (value : u32) : u32 -> (
+    let a     := input b value 0;
+    let h     := input b value 1;
+    let e     := input b value 2;
+    let y     := node b 1  0 0 0 0;
+    let x     := node b 1  0 0 0 0;
+    let q     := node b 1  0 0 0 0;
+    let given := node b 36 0 a y e;
+    let ends  := apply b (apply b h y) x;
+    let c     := node b 12 0 y a (node b 12 0 x a (node b 12 0 q given ends));
+    let s     := node b 12 0 y a (apply b (apply b h y) e);
+    let map   := node b 12 0 x a e;
+    glue.equivalence b a map (node b 12 0 y a y) s c (input b value 3)
+  )
+
+// The base of the element. It is f x, or another element of b.
+let base_for :=
+  | (b : bytes) (value id i y : u32) : u32 -> match id with
+    | 25 -> around b value y
+    | 31 -> (
+      let ends := node b 66 0 y (around b value y) 0;
+      node b 65 0 (apply b (input b value 6) y) ends (atom b i 1)
+    )
+    | _  -> y
+
+// The element f (g y), which is y by a path only.
+let around :=
+  | (b : bytes) (value y : u32) : u32 ->
+    apply b (input b value 4) (apply b (input b value 5) y)
+
+let points_for :=
+  | (b : bytes) (value id i x y : u32) : u32 -> (
+    let left := atom b i 0;
+    let end  := atom b i 1;
+    match id with
+      | 26 -> side b left x (side b end (around b value y) 0)
+      | 27 -> side b left x 0
+      | 28 -> side b left x (side b end y (side b end y 0))
+      | 29 -> side b end y (side b left x 0)
+      | 31 -> side b (either b left end) x 0
+      | 32 -> side b (either b left end) x 0
+      | 39 -> side b left x (side b left x 0)
+      | 40 -> side b left x (side b left y 0)
+      // e again, and a proof that the map takes to e as well.
+      | 41 -> side b left (input b value 1) (side b left (input b value 1) 0)
+      | 43 -> 0
+      // The second point is on the first face too.
+      | 46 -> side b left x (side b left x 0)
+      | _  -> side b left x (side b end  y 0)
+  )
+
+let term_for :=
+  | (b : bytes) (value id i x made : u32) : u32 -> (
+    let ty    := second b made;
+    let z     := first b ty;
+    let all   := node b 55 0 0 0 0;
+    let sides := third b ty;
+    let bases := match id with
+      | 30 -> node b 86 0 (first b made) z (third b made)
+      | 33 -> node b 87 0 made z sides
+      | 41 -> node b 87 0 made z sides
+      // An element of a, and an element whose type has another proof.
+      | 34 -> node b 87 0 x z sides
+      | 35 -> (
+        let again := side b (atom b i 0) (map_again b value) (third b sides);
+        node b 87 0 made z again
+      )
+      // A side that holds everywhere, whose map leads to another type or to b.
+      | 36 -> node b 87 0 x (input b value 2) (side b all (map_with b value 0) 0)
+      | 37 -> node b 87 0 x z (side b all (map_with b value 0) 0)
+      | 38 -> node b 87 0 made (input b value 2) sides
+      // e, taken from a pair with a proof that two elements are one. They have one base
+      // and one point at 0, but in case 44 another one at 1.
+      | 44 -> first_of_pair b value made x
+      | 45 -> first_of_pair b value made (input b value 2)
+      | 46 -> first_of_pair b value made x
+      | 47 -> first_of_box b value made (made, made)
+      // The points of the element on the two faces. They are one with it there, but two
+      // compositions compare their sides everywhere.
+      | 48 -> first_of_box b value made (x, second b (sides_after b made))
+      | _  -> made;
+    match id with
+      | 36 -> bases
+      | 37 -> bases
+      | _  -> node b 64 0 i 0 bases
+  )
+
+// f x, taken from a pair with a proof that a box in the glued type is the element that
+// section 6 of the paper gives. The box has no side of its own. The two elements fill
+// the boxes that the sides of its base come from.
+let first_of_box :=
+  | (b : bytes) (value made : u32) ((left, right) : (u32, u32)) : u32 -> (
+    let ty     := second b made;
+    let points := third b made;
+    let rest   := sides_after b made;
+    let y      := second b rest;
+    let a      := input b value 0;
+    let z      := input b value 1;
+    let i      := node b 1  0 0 0 0;
+    let none   := node b 78 0 i 0 0;
+    let whole  := composed b ty none made;
+    let image  := apply b (input b value 4) (up_to b a left i);
+    let last   := side b (first b rest) (up_to b z right i) 0;
+    let tube   := node b 78 0 i 0 (side b (first b points) image last);
+    let end    := side b (first b rest) (node b 77 0 z none y) 0;
+    let start  := node b 77 0 a none (second b points);
+    let base   := node b 77 0 z tube y;
+    let twin   := node b 86 0 base ty (side b (first b points) start end);
+    first_with b z y (node b 36 0 ty whole twin) whole
+  )
+
+let sides_after :=
+  | (b : bytes) (made : u32) : u32 -> third b (third b made)
+
+// The box without a side over x, up to the place i.
+let up_to :=
+  | (b : bytes) (ty x i : u32) : u32 -> (
+    let k := node b 1 0 0 0 0;
+    node b 77 0 ty (node b 78 0 k 0 (side b (atom b i 0) x 0)) x
+  )
+
+let first_with :=
+  | (b : bytes) (ty x proof end : u32) : u32 -> (
+    let key  := node b 1  0 0   0  0;
+    let both := node b 46 0 key ty proof;
+    node b 48 0 (node b 47 0 x (node b 36 0 0 end 0) both) 0 0
+  )
+
+let first_of_pair :=
+  | (b : bytes) (value made end : u32) : u32 -> (
+    let points := third b made;
+    let last   := side b (third b points |> first b) end 0;
+    let other  := side b (first b points) (second b points) last;
+    let twin   := node b 86 0 (first b made) (second b made) other;
+    let proof  := node b 36 0 (second b made) made twin;
+    first_with b (input b value 0) (first b made) proof made
+  )
+
+let path_for :=
+  | (b : bytes) (value id i x y : u32) : u32 -> (
+    // The same equivalence of b with itself, with its map and proofs.
+    let same := glue.written_out b (glue.itself b (input b value 1));
+    let line := node b 64 0 i 0 (type_at b value id i same);
+    match id with
+      | 31 -> node b 36 0 line x x
+      | 32 -> node b 36 0 line x x
+      | 36 -> input b value 2
+      | 37 -> input b value 1
+      | 41 -> node b 36 0 (input b value 0) y y
+      | 44 -> node b 36 0 (input b value 0) y y
+      | 45 -> node b 36 0 (input b value 0) y y
+      | 46 -> node b 36 0 (input b value 0) y y
+      | 43 -> (
+        let end := node b 86 0 x (glued b (input b value 1) 0) 0;
+        node b 36 0 line end end
+      )
+      | _ when id - 39 < 2 -> (
+        // No side holds at 1, so the end there is glued too.
+        let end := node b 86 0 y (glued b (input b value 0) 0) 0;
+        node b 36 0 line x end
+      )
+      | _ when id - 47 < 2 -> node b 36 0 (input b value 1) y y
+      | _ when id - 33 < 6 -> node b 36 0 (input b value 1) y y
+      | _                  -> node b 36 0 line x y
+  )

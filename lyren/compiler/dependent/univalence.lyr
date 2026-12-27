@@ -1,14 +1,15 @@
-// The path between two types that an equivalence gives. The checker calls this for the
-// prelude's ua, which takes a map f : a -> z and the four proofs that glue.lyr lists.
-// The kernel states the types of these proofs once more in kernel_glue.lyr.
+// The path between two types that an equivalence gives, and paths over it. The checker
+// calls this for the prelude's ua, glue and unglue. ua takes a map f : a -> z and the
+// four proofs that glue.lyr lists. The kernel states the types of these proofs again in
+// kernel_glue.lyr.
 let env.package.dependent.arena.(first, node, reject_at, second, tag_of, third)
-let env.package.dependent.check.(fits, infer_at, mismatch)
+let env.package.dependent.check.(applied, checked, fits, infer, infer_at, mismatch)
 let env.package.dependent.composition.(side)
-let env.package.dependent.faces.(atom)
+let env.package.dependent.faces.(atom, true_face)
 let env.package.dependent.glue
-let env.package.dependent.substitution.(apply, ends_of, point)
+let env.package.dependent.substitution.(apply, ends_of, instance, point, subst)
 let env.package.dependent.terms
-let env.package.dependent.terms.(fresh, typed, universe)
+let env.package.dependent.terms.(carrier_at, fresh, typed, universe)
 let env.package.dependent.uses
 
 // ua f is a function from the proofs to a = z. Both types live in one universe, and f
@@ -58,7 +59,7 @@ let along :=
     let c     := fresh b;
     let d     := fresh b;
     let i     := fresh b;
-    let end   := side b (atom b i 1) (glue.identity b z) 0;
+    let end   := side b (atom b i 1) (glue.itself b z) 0;
     let sides := side b (atom b i 0) (glue.equivalence b a f g s c d) end;
     let path  := node b 64 0 i 0 (glue.glued b z sides);
     let goal  := node b 36 0 sort a z;
@@ -111,3 +112,99 @@ let arrow_to :=
 
 let equal :=
   | (b : bytes) (ty x y : u32) : u32 -> node b 36 0 ty x y
+
+// glue q is a path over a line of glued types, which the expected type gives. As refl
+// does, it has no type without that (E38). The path q leads from the base of one end to
+// that of the other one, in the types inside. Whoever reads an end uses it, so glue q
+// uses both.
+let {super} glued_path :=
+  | (b : bytes) (env head arg expected : u32) : u32 -> (
+    let i  := fresh b;
+    let ty := glued_at b expected (atom b i 1);
+    match ty with
+      | 0 -> reject_at b 38 head
+      | _ -> (
+        let left   := second b expected;
+        let right  := third b expected;
+        let points := ends_on b head i left right (third b ty);
+        let goal   := between_bases b i ty left right;
+        let _      := terms.remember b head (arrow b goal expected);
+        let _      := uses.spend b env left;
+        let _      := uses.spend b env right;
+
+        let q     := fresh b;
+        let base  := point b q (ends_of b goal) (atom b i 1);
+        let value := node b 64 0 i 0 (glue.element b base ty points);
+        let fn    := typed b (node b 12 0 q goal value) (arrow_to b q goal expected);
+        applied b env fn (checked b env arg goal 37)
+      )
+  )
+
+// The glued type at the place r of a path over a line of them, or zero.
+let glued_at :=
+  | (b : bytes) (path r : u32) : u32 -> match tag_of b path with
+    | 36 -> (
+      let ty := carrier_at b path r;
+      match tag_of b ty with
+        | 84 -> ty
+        | _  -> 0
+    )
+    | _  -> 0
+
+// On each side of the glued type at i, the end of the path there. A side that is not at
+// one end alone has points that q does not give (E38).
+let ends_on :=
+  | (b : bytes) (head i left right sides : u32) : u32 -> match sides with
+    | 0 -> 0
+    | _ -> (
+      let face := first b sides;
+      let cell := first b face;
+      let end  := match second b face + third b cell with
+        | 0 when first b cell = i -> match second b cell with
+          | 0 -> left
+          | _ -> right
+        | _                       -> reject_at b 38 head;
+      side b face end (ends_on b head i left right (third b sides))
+    )
+
+// The type of a path from the base of left to that of right.
+let between_bases :=
+  | (b : bytes) (i ty left right : u32) : u32 -> (
+    let x     := fresh b;
+    let base  := glue.unglued b x (first b ty) (third b ty);
+    let start := node b 25 0 x left (node b 25 0 i 0 0);
+    let end   := node b 25 0 x right (node b 25 0 i (true_face b) 0);
+    equal b (line_of b i (first b ty)) (subst b start base) (subst b end base)
+  )
+
+// The line | i -> ty, which is ty itself if that is older than i.
+let line_of :=
+  | (b : bytes) (i ty : u32) : u32 -> match ty < i with
+    | true  -> ty
+    | false -> node b 64 0 i 0 ty
+
+// unglue h is the path of the bases of h, which is a path over a line of glued types.
+// At an end its map gives the base, so unglue uses the maps too.
+let {super} base_path :=
+  | (b : bytes) (env head arg : u32) : u32 -> (
+    let entry := infer b env arg;
+    let given := second b entry;
+    let i     := fresh b;
+    let ty    := glued_at b given (atom b i 1);
+    match ty with
+      | 0 -> reject_at b 37 arg
+      | _ -> (
+        let h     := fresh b;
+        let place := point b h (ends_of b given) (atom b i 1);
+        let base  := glue.unglued b place (first b ty) (third b ty);
+        let value := node b 64 0 i 0 base;
+        let left  := instance b value 0;
+        let right := instance b value (true_face b);
+        let found := equal b (line_of b i (first b ty)) left right;
+        let _     := terms.remember b head (arrow b given found);
+        let _     := uses.spend b env (third b ty);
+
+        let fn := typed b (node b 12 0 h given value) (arrow_to b h given found);
+        applied b env fn (first b entry)
+      )
+  )

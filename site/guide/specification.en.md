@@ -118,3 +118,5 @@ Find a design rule by subject. Some rules describe work in progress. For support
 [45 · Inspection, debugging and profiling](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/45-inspection.md)
 
 [46 · Standard library evidence and derived operations](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/46-library-laws.md)
+
+[47 · Glued types](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/47-glued-types.md)

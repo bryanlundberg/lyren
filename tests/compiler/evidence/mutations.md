@@ -518,10 +518,10 @@ Without a premise of the kernel one of them gives K: 2 to 4 for the declaration 
 
 The last filter has the
 [evidence of glued types](../../../lyren/compiler/dependent/tests/cases.glue.lyr), for
-the [rule of chapter 12](../../../lyren/.x/spec/12-kernel.md#glued-types). The program
+the [rules of chapter 47](../../../lyren/.x/spec/47-glued-types.md). The program
 takes types a and b, a map f from a to b, all proofs that it is an equivalence, and x in
-a. Each case moves x along a line of glued types over b that it builds from these
-inputs. The first side is f where the dimension of the line is 0.
+a. Cases 0 to 20 and 42 move x along a line of glued types over b that they build from
+these inputs. The first side is f where the dimension of the line is 0.
 
 | Byte | Evidence | Exit and stdout |
 | --- | --- | --- |
@@ -544,15 +544,62 @@ inputs. The first side is f where the dimension of the line is 0.
 | 21 | A constructor that takes a glued type over the functions of numbers | 0, K |
 | 22 | The same over functions from the sum itself | 1, E38@4 and LF |
 | 23 | Such functions as the type of a side that holds nowhere | 1, E38@4 and LF |
+| 42 | A second side, at 1, with the equivalence of a with itself | 1, E38@4 and LF |
 
 Without a premise of the kernel one of them gives another answer: 2 to 7 for the parts
 of an equivalence, 8 for a face, 9 for two sides that hold together, 11 for the second
-side and 13 for the second cell. In 14 and 15 the type and the map have a meaning on the
+side, 13 for the second cell and 42 for an equivalence without a map. In 14 and 15 the type and the map have a meaning on the
 cell alone, so the kernel would refuse them if it did not go there. The sources
 PRF.GLUE.008 to 013 ask the same of both halves.
 
 That a side holds an equivalence at all has no such case. A side with another record
 gives no type where it holds, and every line of types is read at its ends.
+
+The other cases return a path that they give by a [glued
+element](../../../lyren/.x/spec/47-glued-types.md#glued-elements) or a base at each
+place. The line has f at 0 and the equivalence of b with itself at 1. The element is
+between x and f x, with f x as its base. In 39 to 41 and 44 to 46 any two elements of a
+are one, and the map takes each x to one e.
+
+| Byte | Evidence | Exit and stdout |
+| --- | --- | --- |
+| 24 | The element as it is | 0, K |
+| 25 | f (g (f x)) as its base | 1, E38@4 and LF |
+| 26 | That one as its point at 1 | 1, E38@4 and LF |
+| 27–28 | Leave the second point out, or give one more | 1, E38@4 and LF |
+| 29 | The two points in the other order | 1, E38@4 and LF |
+| 30 | b as the type of the element | 1, E38@4 and LF |
+| 31 | One side at both ends, with a base that is f x only at 0 | 1, E38@4 and LF |
+| 32 | The same with the base f x | 0, K |
+| 33 | The base of the element | 0, K |
+| 34 | The base of x, which is no glued element | 1, E38@4 and LF |
+| 35 | The base over a type with another last proof | 1, E38@4 and LF |
+| 36 | The base by a side that holds everywhere, over a type that f does not lead to | 1, E38@4 and LF |
+| 37 | The same over b | 0, K |
+| 38 | The base over another type than b | 1, E38@4 and LF |
+| 39 | Two sides on one face with the point x | 0, K |
+| 40 | The same with x and e | 1, E38@4 and LF |
+| 41 | A proof that the map takes to e as well, in place of the point | 1, E38@4 and LF |
+| 43 | A base of type a, over b without a side | 1, E38@4 and LF |
+| 44 | `refl` for two elements with one base and different points at 1 | 1, E38@4 and LF |
+| 45 | The same with one point | 0, K |
+| 46 | A second point on the first face again | 1, E38@4 and LF |
+| 47 | `refl` for a box and the element that the chapter gives for it | 0, K |
+| 48 | The same with the points in place of the element in the sides of its base | 1, E38@4 and LF |
+
+Without a premise of the kernel one of them gives another answer: 25 and 31 for a base
+that does not meet its points, 27 and 28 for their number, 30 for the type of an
+element, 31 for the second cell, 35 for the element of a base, 36 for its type, 40 for
+two points that hold together, 41 for the type of a point, 43 for that of a base and 46
+for the faces. Case 47 fails without any part of the rule for boxes. In 48 both elements
+are one by the paper too. The checker refuses it, since two boxes compare their sides
+also off their faces.
+
+Three premises have no such case. The type of an element is checked although each type
+that it can meet was checked before. Two bases compare their types and sides too, and
+one element has only one type. A base asks for the type of the element that it takes
+apart. No line can put an element of another glued type there while transports along
+glued types stay.
 
 The kernel checks both arms before comparing their signatures. It opens
 the right prefix under the left binder identities, including named levels.

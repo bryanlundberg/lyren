@@ -1,4 +1,4 @@
-// Glued types (spec 12), which the checker and its kernel share like transport.lyr. A
+// Glued types (spec 47), which the checker and its kernel share like transport.lyr. A
 // glued type (84) has a type a and a system of sides (61). A side has an equivalence
 // (85) from a type t to a on its face. Where the face holds, the glued type is t. So a
 // line of glued types can lead from t to a.
@@ -11,12 +11,21 @@
 //   c : forall (y : a) (x : t) (q : y = f x) -> g y = x
 //   d : forall (y : a) (x : t) (q : y = f x) -> path {| i -> y = f (c y x q i)} (s y) q
 //
-// So g y with s y is one x with y = f x, and c and d lead from it to each other one.
+// So g y with s y is one x with y = f x, and c and d lead from it to each other one. An
+// equivalence without a map and links is that of t with itself, see identity below.
 // These are the types of section 6 of Cohen et al., Cubical Type Theory.
-let env.package.dependent.arena.(first, node, tag_of)
-let env.package.dependent.composition.(full_side)
+//
+// An element of a glued type is glued too (86). It has a base in a, its type and a side
+// for each of the type with a point that the map takes to the base. unglue (87) gives
+// the base of an element x again. No program writes them. The prelude's glue and unglue
+// make them at each place of a path, and a composition in a glued type gives one.
+let env.package.dependent.arena.(first, node, second, tag_of, third)
+let env.package.dependent.composition
+let env.package.dependent.composition.(composed, full_side, same_sides, side)
 let env.package.dependent.faces.(atom)
-let env.package.dependent.substitution.(eliminate, point)
+let env.package.dependent.kernel_paths.(endpoints)
+let env.package.dependent.substitution.(apply, convertible, eliminate, equal_children)
+let env.package.dependent.substitution.(point, same_fields, subst)
 let env.package.dependent.terms.(fresh)
 
 // The type a with a system of equivalences. It is t where a side holds everywhere.
@@ -29,9 +38,127 @@ let {super} glued :=
       | _  -> 0
   )
 
+// A glued element and another term of its type are one if their bases are and if they
+// have one point where a side holds. Any element of a glued type is made of these.
+let {super} same_element :=
+  | (b : bytes) (x y : u32) : bool -> (
+    let ty := second b x;
+    match convertible b (first b x) (unglued b y (first b ty) (third b ty)) with
+      | true  -> same_points b (third b x) y
+      | false -> false
+  )
+
+// The base of the element x of the type a with a system of equivalences. Where a side
+// holds everywhere x is a point of it, and its map gives the base. The base of an
+// element of another glued type says nothing. Such an x can stand on a side that does
+// not hold, and it has the right type once that side does.
+let {super} unglued :=
+  | (b : bytes) (x a sides : u32) : u32 -> (
+    let whole := full_side b sides;
+    match whole with
+      | 0 -> match tag_of b x with
+        | 86 when convertible b (second b x) (node b 84 0 a 0 sides) -> first b x
+        | _ -> node b 87 0 x a sides
+      | _ -> image b whole x
+  )
+
+// What the map of an equivalence gives for x.
+let {super} image :=
+  | (b : bytes) (map x : u32) : u32 -> match second b map with
+    | 0 -> x
+    | _ -> apply b (second b map) x
+
+let same_points :=
+  | (b : bytes) (sides y : u32) : bool -> match sides with
+    | 0 -> true
+    | _ -> match same_on b (first b sides) (second b sides) y with
+      | true  -> same_points b (third b sides) y
+      | false -> false
+
+// Whether two terms are one on each cell of a face.
+let same_on :=
+  | (b : bytes) (face x y : u32) : bool -> match face with
+    | 0 -> true
+    | _ -> (
+      let on_cell := endpoints b (first b face);
+      match convertible b (subst b on_cell x) (subst b on_cell y) with
+        | true  -> same_on b (second b face) x y
+        | false -> false
+    )
+
+// Two glued types have one type inside and the same equivalences on the same faces.
+let {super} same_glued :=
+  | (b : bytes) (x y : u32) : bool -> match convertible b (first b x) (first b y) with
+    | true  -> same_sides b 0 (third b x) 0 (third b y)
+    | false -> false
+
+// An equivalence without a map is the one that written_out gives.
+let {super} same_map :=
+  | (b : bytes) (x y : u32) : bool -> match second b x + second b y with
+    | 0 -> same_fields b x y
+    | _ -> same_fields b (written_out b x) (written_out b y)
+
+// The bases of one element, which has one type.
+let {super} same_unglued :=
+  | (b : bytes) (x y : u32) : bool -> match equal_children b x y with
+    | true  -> same_sides b 0 (third b x) 0 (third b y)
+    | false -> false
+
+// A box in a glued type. On a side it is the box in the type t there. Its base closes
+// the box of all bases, where a map takes the box in its t along.
+let {super} composed_glued :=
+  | (b : bytes) (ty tube x : u32) : u32 -> (
+    let a     := first b ty;
+    let maps  := third b ty;
+    let taken := taken_along b maps tube x;
+    let bases := composition.bases b ty tube taken;
+    element b (composed b a bases (unglued b x a maps)) ty (own_ends b maps tube x)
+  )
+
+// What each map gives for the part of the box in its type up to the dimension of the
+// tube.
+let taken_along :=
+  | (b : bytes) (maps tube x : u32) : u32 -> match maps with
+    | 0 -> 0
+    | _ -> (
+      let map  := second b maps;
+      let own  := composition.filled b (first b map) tube x (first b tube);
+      let rest := taken_along b (third b maps) tube x;
+      side b (first b maps) (image b map own) rest
+    )
+
+let own_ends :=
+  | (b : bytes) (maps tube x : u32) : u32 -> match maps with
+    | 0 -> 0
+    | _ -> (
+      let own := composed b (second b maps |> first b) tube x;
+      side b (first b maps) own (own_ends b (third b maps) tube x)
+    )
+
+// The element with a base and a point on each side of its type. It is that point where
+// the side holds everywhere.
+let {super} element :=
+  | (b : bytes) (base ty sides : u32) : u32 -> (
+    let whole := full_side b sides;
+    match whole with
+      | 0 -> node b 86 0 base ty sides
+      | _ -> whole
+  )
+
+// The equivalence of a type with itself. It has no map, so that no substitution copies
+// what identity says.
+let {super} itself :=
+  | (b : bytes) (a : u32) : u32 -> node b 85 0 a 0 0
+
+// An equivalence with its map and its proofs.
+let {super} written_out :=
+  | (b : bytes) (map : u32) : u32 -> match second b map with
+    | 0 -> identity b (first b map)
+    | _ -> map
+
 // The equivalence of a type with itself, by | x -> x. The last proof goes by induction
 // along q, since only refl is known to be constant.
-let {super} identity :=
+let identity :=
   | (b : bytes) (a : u32) : u32 -> (
     let y    := fresh b;
     let x    := fresh b;

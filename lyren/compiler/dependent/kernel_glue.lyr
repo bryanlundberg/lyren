@@ -1,11 +1,64 @@
-// The kernel's rules for glued types (spec 12). glue.lyr says what the records hold.
+// The kernel's rules for glued types (spec 47). glue.lyr says what the records hold.
 let env.package.dependent.arena.(first, node, second, tag_of, third)
 let env.package.dependent.faces
+let env.package.dependent.glue
 let env.package.dependent.kernel.(derive, invalid_evidence, sort_rank, verify_value)
 let env.package.dependent.kernel_paths.(endpoints, scope_on, verify_cells)
 let env.package.dependent.kernel_paths.(verify_overlaps)
-let env.package.dependent.substitution.(apply, point, subst)
+let env.package.dependent.substitution.(apply, convertible, point, subst)
 let env.package.dependent.terms.(fresh, universe)
+
+// An element of a glued type (86) has a base in the type inside. For each side of the
+// type it has a point on the same face, and the map there takes that to the base.
+let {super} derive_element :=
+  | (b : bytes) (scope term : u32) : u32 -> (
+    let base := first b term;
+    let ty   := second b term;
+    match tag_of b ty with
+      | 84 -> (
+        let _ := derive_glued b scope ty;
+        let _ := verify_value b scope base (first b ty);
+        let _ := verify_points b scope base (third b ty) (third b term);
+        ty
+      )
+      | _  -> invalid_evidence b
+  )
+
+let verify_points :=
+  | (b : bytes) (scope base side own : u32) : u32 -> match side with
+    | 0 when own = 0 -> 0
+    | 0              -> invalid_evidence b
+    | _ when own = 0 -> invalid_evidence b
+    | _ when faces.same b (first b side) (first b own) -> (
+      let _ := verify_point b scope base side (second b own) (first b side);
+      let _ := verify_overlaps b own (third b own);
+      verify_points b scope base (third b side) (third b own)
+    )
+    | _                                                -> invalid_evidence b
+
+let verify_point :=
+  | (b : bytes) (scope base side own face : u32) : u32 -> match face with
+    | 0 -> 0
+    | _ -> (
+      let on_cell := endpoints b (first b face);
+      let x       := subst b on_cell own;
+      let map     := subst b on_cell (second b side);
+      let _       := verify_value b (scope_on b on_cell scope) x (first b map);
+      match convertible b (glue.image b map x) (subst b on_cell base) with
+        | true  -> verify_point b scope base side own (second b face)
+        | false -> invalid_evidence b
+    )
+
+// The base (87) of an element of a glued type is in the type inside. A substitution can
+// make a side of the type hold, and then the map there gives the base.
+let {super} derive_unglued :=
+  | (b : bytes) (scope term : u32) : u32 -> (
+    let a     := second b term;
+    let sides := third b term;
+    let _     := derive_glued b scope (node b 84 0 a 0 sides);
+    let _     := verify_value b scope (first b term) (glue.glued b a sides);
+    a
+  )
 
 // A glued type (84) lives in the universe of its type a. Each side has an equivalence
 // to a from a type of that universe, and two sides that hold together have the same
@@ -41,9 +94,12 @@ let verify_map :=
     )
 
 // An equivalence (85) from t to a. For each y : a there must be one x : t with y = f x,
-// and a path from it to each other such pair. The four proofs say that part by part.
+// and a path from it to each other such pair. The four proofs say that part by part. An
+// equivalence without a map is written out first, so no rule trusts that it is one.
 let {super} verify_equivalence :=
   | (b : bytes) (scope a rank map : u32) : u32 -> match tag_of b map with
+    | 85 when second b map + third b map = 0 ->
+      verify_equivalence b scope a rank (glue.written_out b map)
     | 85 -> (
       let t    := first b map;
       let f    := second b map;

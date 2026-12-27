@@ -63,7 +63,7 @@ Suppose the base is `a` and the side on `i = 0` starts at a distinct `c`. Restri
 
 For a map `f : a -> b`, the fiber over `y` consists of an `x` and a path `y = f x`. In `ua f g s c d`, `g y` and `s y` give a chosen pair. The proofs `c` and `d` connect it to any other pair, including the path component. [The kernel](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/kernel_glue.lyr) constructs the required proof types and checks the equivalence on each cell.
 
-The resulting path computes to `a` at 0 and `b` at 1. At a free dimension the [glued type](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#glued-types) retains the map and proofs. Even changing just the [proofs for the same map](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/path_forgets_its_proofs.lyr) defeats the proposed equality by `refl`. The design calls for a checked path relating transport to the forward map. Today transport along glued types stays neutral, meaning computation stops there. Code generation for it gives E47.
+The resulting path computes to `a` at 0 and `b` at 1. At a free dimension the [glued type](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/47-glued-types.md) retains the map and proofs. Even changing just the [proofs for the same map](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/path_forgets_its_proofs.lyr) defeats the proposed equality by `refl`. The design calls for a checked path relating transport to the forward map. Today transport along glued types stays neutral, meaning computation stops there. Code generation for it gives E47.
 
 ## Exercise — can a circle collapse to its base? {#circle}
 

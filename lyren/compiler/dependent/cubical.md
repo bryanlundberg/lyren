@@ -51,7 +51,7 @@ stay until a later step or for good:
   moves can change the index of its constructor.
 - A box in a universe stays until step 8. It is not its base, even if no side holds or
   all sides are constant. With Glue the box is a type of its own there.
-- A transport along a line of glued types and a box in one stay until steps 6 and 7.
+- A transport along a line of glued types stays until step 7.
 - A box over an assumed type stays for good, and so does one without a side. Only the
   numbers have a rule for sides that do not change, because each path in them is
   constant.
@@ -74,15 +74,15 @@ and boxes chapter 12 says which premises it asks.
 - **Shared code.** Reductions and conversion stay in `substitution.lyr`, which
   the kernel shares with the checker.
 
-The kernel has 970 lines of its own and shares 1,760 with the checker.
+The kernel has 1,190 lines of its own and shares 2,850 with the checker.
 [The trusted base](trusted.md) says what a fault there proves. Transport added 60 lines
 to the kernel and 145 to the shared ones, composition 70 and 290, sums with paths
-120 to the shared ones, and glued types 80 and 20. For the others it is an estimate:
+120 to the shared ones, glued types 80 and 20, and their elements 40 and 150. For the
+others it is an estimate:
 
 | Step | Kernel | Shared lines |
 | --- | --- | --- |
 | 4 | 40 | 30 |
-| 6 | 50 | 80 |
 | 7 | 0 | 150 |
 | 8 | 0 | 60 |
 
@@ -122,15 +122,19 @@ of CCHM section 6 leave these choices:
 - **Parts instead of a pair.** An equivalence is a map and four proofs, and no element
   of a declared type. So the rule of the kernel names all it asks for, and no program
   can give the checker an equivalence that means something else.
-- **One name.** Only `ua` gives a glued type, because no program writes a face. What it
-  takes is checked like the arguments of a function.
+- **Three names.** Only `ua` gives a glued type, because no program writes a face. What
+  it takes is checked like the arguments of a function. In the same way `glue` and
+  `unglue` work on whole paths, and no program writes a single element.
+- **Boxes with the element.** The base of a box follows the image of the box in t, which
+  starts at the element itself, as in CCHM. On the face that is its point. Two boxes
+  compare their sides everywhere, so there the point would not do.
+- **Equivalence of a type with itself.** `ua` needs it at its end. Its record names the
+  type alone, since each substitution would copy its ten functions. The kernel writes it
+  out and checks it like any other one.
 
-Three steps are left. Each one is sound without the next, since a term without a rule
+Two steps are left. Each one is sound without the next, since a term without a rule
 stays.
 
-- **Elements and boxes.** `glue` makes an element from one of b and one of each t that
-  its map takes there, and `unglue` gives the one of b again. A box in a glued type is
-  the glued box of b, where the box of each t is on its face.
 - **Transport.** It takes an element to b, moves it there and corrects it with the
   proofs c and d of the equivalences at 1. On the faces that hold for all i it is the
   transport in t. Along `ua f g s c d` an element x comes to f x, up to a transport
@@ -177,7 +181,6 @@ h            : ... -> path {| j -> path {| i -> p (flat j i)} k l} m n
 | Step | Accepted | Rejected |
 | --- | --- | --- |
 | 4. Quotient | Maps into a set that take related elements to one | A map that tells two related elements apart |
-| 6. Elements and boxes of glued types | An element between two ends that f joins | One whose parts do not meet |
 | 7. Transport along them | `not` as a path from `bool` to `bool` that takes `true` to `false` | The same path as one that moves nothing |
 | 8. Boxes in a universe | Two such paths, one after the other, move a value twice | A box of types that is its base |
 

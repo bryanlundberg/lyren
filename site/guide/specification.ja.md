@@ -118,3 +118,5 @@
 [45 · デバッグと計測](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/45-inspection.md)
 
 [46 · ライブラリの法則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/46-library-laws.md)
+
+[47 · 貼り合わせた型](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/47-glued-types.md)
