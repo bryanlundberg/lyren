@@ -1,6 +1,4 @@
-// Conditional correctness of shared B0 reuse. The consumer checks a row
-// under one pinned request and policy. See lyren/build/shared_cache.md.
-// A concrete example instantiates the model with a small, pure compiler.
+// Conditional shared B0 reuse under one policy. See lyren/build/shared_cache.md.
 
 let reverse_path :=
   | {a : type 0} {x y : a} (h : x = y) : y = x ->
@@ -16,49 +14,48 @@ let outcome :=
     | built image
   )
 
-// The following are evidence about one publication, not fields received
-// over the wire. A trusted builder or independent replay must supply them.
-// In particular the producer ran on the exact snapshot used to name the row.
+// A trusted builder or replay supplies evidence for the snapshot behind the key.
+// The wire row alone cannot establish this.
 let issued :=
-  | (snap key image digest : type 0)
-    (clean : snap -> outcome image) (action : snap -> key) (hash : image -> digest)
-    (k : key) (d : digest) (source : snap) (product : image) : type 0 ->
-    (action source = k, (clean source = built product, hash product = d))
+  | (snap key image digest : type 0) (clean : snap -> outcome image)
+    (action : snap -> key) (hash : image -> digest) (k : key) (d : digest)
+    (source : snap) (product : image) : type 0 -> (
+      action source = k,
+      (clean source = built product, hash product = d)
+    )
 
-// Restrict the two semantic assumptions to the snapshots and bytes in
-// this lookup. Neither function needs to be globally injective.
+// Completeness and byte binding apply only to this request and product.
 let restore :=
-  | (snap key image digest : type 0)
-    (clean : snap -> outcome image) (action : snap -> key) (hash : image -> digest)
-    (request source : snap) (k : key) (d : digest) (product payload : image)
+  | (snap key image digest : type 0) (clean : snap -> outcome image)
+    (action : snap -> key) (hash : image -> digest) (request source : snap) (k : key)
+    (d : digest) (product payload : image)
     (origin : issued snap key image digest clean action hash k d source product)
     (key_ok : action request = k) (blob_ok : hash payload = d)
     (complete : action request = action source -> clean request = clean source)
     (binding : hash payload = hash product -> payload = product)
     : clean request = built payload ->
-    chain (complete (chain key_ok (reverse_path origin.0))) (
-      chain origin.1.0 (
-        elim (| (other : image) (q : payload = other) ->
-          built other = built payload
-        ) refl (binding (chain blob_ok (reverse_path origin.1.1)))
+      chain (complete (chain key_ok (reverse_path origin.0))) (
+        chain origin.1.0 (
+          elim (
+            | (other : image) (q : payload = other) -> built other = built payload
+          ) refl (binding (chain blob_ok (reverse_path origin.1.1)))
+        )
       )
-    )
 
-// A token is usable only at the generation at which it was checked.
-// A new input snapshot or a policy change advances this local generation.
-// The epoch test belongs at the point of installation.
+// Check the token's generation at installation. Input or policy changes advance it.
 let token :=
-  | (image : type 0) (want : outcome image) (now : nat) : type 0 ->
-    (seen : nat, (seen = now, (payload : image, want = built payload)))
+  | (image : type 0) (want : outcome image) (now : nat) : type 0 -> (
+    seen : nat,
+    (seen = now, (payload : image, want = built payload))
+  )
 
 let equal_pair := opaque
-  | (a b : type 0) {x y : a} (h : x = y) {u v : b} (k : u = v) :
-    (x, u) = (y, v) ->
-    elim (| (z : a) (p : x = z) -> (x, u) = (z, v))
-      (elim (| (w : b) (q : u = w) -> (x, u) = (x, w)) refl k) h
+  | (a b : type 0) {x y : a} (h : x = y) {u v : b} (k : u = v) : (x, u) = (y, v) ->
+    elim (| (z : a) (p : x = z) -> (x, u) = (z, v)) (
+      elim (| (w : b) (q : u = w) -> (x, u) = (x, w)) refl k
+    ) h
 
-// Each observation is untrusted. It may arrive in any order, including
-// duplicates. An observation can also be a timeout or missing data.
+// Untrusted replies may be missing, delayed, reordered or repeated.
 let history :=
   | (wire : type 0) : type 0 -> (
     | fallback
@@ -72,97 +69,104 @@ let decision :=
   )
 
 let require :=
-  | {a : type 0} (v : decision a) (b : type 0) (next : a -> decision b)
-    : decision b ->
+  | {a : type 0} (v : decision a) (b : type 0) (next : a -> decision b) : decision b ->
     elim (| (x : decision a) -> decision b) miss next v
 
-// Policy evidence is local to one generation and binds the entire row.
-// The bridge from that evidence to a real publication is a trust assumption.
+// Local policy binds the row at one generation. Publication evidence is assumed.
 let gate :=
-  | (snap key image digest : type 0)
-    (clean : snap -> outcome image) (action : snap -> key) (hash : image -> digest)
-    (request source : snap) (k : key) (d : digest) (product payload : image)
-    (seen now : nat) (trusted : nat -> key -> digest -> type 0)
-    (authorize : trusted seen k d ->
-      issued snap key image digest clean action hash k d source product)
-    (complete : action request = action source -> clean request = clean source)
+  | (snap key image digest : type 0) (clean : snap -> outcome image)
+    (action : snap -> key) (hash : image -> digest) (request source : snap) (k : key)
+    (d : digest) (product payload : image) (seen now : nat)
+    (trusted : nat -> key -> digest -> type 0) (
+    authorize :
+      trusted seen k d ->
+        issued snap key image digest clean action hash k d source product
+  ) (complete : action request = action source -> clean request = clean source)
     (binding : hash payload = hash product -> payload = product)
     (trust : decision (trusted seen k d)) (match_key : decision (action request = k))
     (match_blob : decision (hash payload = d)) (fresh : decision (seen = now))
     : decision (token image (clean request) now) ->
-    require trust (token image (clean request) now) (| (e : trusted seen k d) ->
-      require match_key (token image (clean request) now) (| (a : action request = k) ->
-        require match_blob (token image (clean request) now) (
-          | (b : hash payload = d) ->
-            require fresh (token image (clean request) now) (| (f : seen = now) ->
-              hit (seen, (f, (payload,
-                restore snap key image digest clean action hash
-                  request source k d product payload (authorize e) a b complete binding
-              )))
-            )
-        )
+      require trust (token image (clean request) now) (
+        | (e : trusted seen k d) ->
+          require match_key (token image (clean request) now) (
+            | (a : action request = k) ->
+              require match_blob (token image (clean request) now) (
+                | (b : hash payload = d) ->
+                  require fresh (token image (clean request) now) (
+                    | (f : seen = now) ->
+                      hit (
+                        seen,
+                        (
+                          f,
+                          (
+                            payload,
+                            restore snap key image digest clean action hash request source k d product payload (
+                              authorize e
+                            ) a b complete binding
+                          )
+                        )
+                      )
+                  )
+              )
+          )
       )
-    )
 
 let select :=
-  | (image : type 0) (want : outcome image) (now : nat)
-    (rest : (nat, outcome image)) (v : decision (token image want now))
-    : (nat, outcome image) ->
-    elim (| (x : decision (token image want now)) -> (nat, outcome image))
-      rest (| (t : token image want now) -> (t.0, built t.1.1.0)) v
+  | (image : type 0) (want : outcome image) (now : nat) (rest : (nat, outcome image))
+    (v : decision (token image want now)) : (nat, outcome image) ->
+      elim (
+        | (x : decision (token image want now)) -> (nat, outcome image)
+      ) rest (| (t : token image want now) -> (t.0, built t.1.1.0)) v
 
 let select_safe :=
-  | (image : type 0) (want : outcome image) (now : nat)
-    (rest : (nat, outcome image)) (ih : (now, want) = rest)
-    (v : decision (token image want now)) :
-    (now, want) = select image want now rest v ->
-    elim (| (x : decision (token image want now)) ->
-      (now, want) = select image want now rest x
-    ) ih (| (t : token image want now) ->
-      equal_pair nat (outcome image) (reverse_path t.1.0) t.1.1.1
-    ) v
+  | (image : type 0) (want : outcome image) (now : nat) (rest : (nat, outcome image))
+    (ih : (now, want) = rest) (v : decision (token image want now))
+    : (now, want) = select image want now rest v ->
+      elim (
+        | (x : decision (token image want now)) ->
+          (now, want) = select image want now rest x
+      ) ih (
+        | (t : token image want now) ->
+          equal_pair nat (outcome image) (reverse_path t.1.0) t.1.1.1
+      ) v
 
-// The consumer checks each raw reply under its own current policy.
-// No server-side check or delivery guarantee is assumed.
+// The consumer checks every reply under its current policy.
 let replay :=
   | (wire image : type 0) (want : outcome image) (now : nat)
     (check : wire -> decision (token image want now)) (xs : history wire)
     : (nat, outcome image) ->
-    elim (| (ys : history wire) -> (nat, outcome image))
-      (now, want)
-      (| (pair : (wire, history wire)) (rest : (nat, outcome image)) ->
-        select image want now rest (check pair.0))
-      xs
+      elim (| (ys : history wire) -> (nat, outcome image)) (now, want) (
+        | (pair : (wire, history wire)) (rest : (nat, outcome image)) ->
+          select image want now rest (check pair.0)
+      ) xs
 
 let safe :=
   | (wire image : type 0) (want : outcome image) (now : nat)
     (check : wire -> decision (token image want now)) (xs : history wire) : type 0 ->
-    (now, want) = replay wire image want now check xs
+      (now, want) = replay wire image want now check xs
 
 // Every finite history yields the same generation and build outcome.
 let transparent :=
   | (wire image : type 0) (want : outcome image) (now : nat)
     (check : wire -> decision (token image want now)) (xs : history wire)
     : safe wire image want now check xs ->
-    elim (safe wire image want now check) refl
-      (| (pair : (wire, history wire)) (ih : safe wire image want now check pair.1) ->
-        select_safe image want now (replay wire image want now check pair.1)
-          ih (check pair.0))
-      xs
+      elim (safe wire image want now check) refl (
+        | (pair : (wire, history wire)) (ih : safe wire image want now check pair.1) ->
+          select_safe image want now (
+            replay wire image want now check pair.1
+          ) ih (check pair.0)
+      ) xs
 
-// If execution factors through the observations, matching observations
-// are enough. This factorization is a concrete obligation of the driver.
+// The driver must establish that execution depends only on these observations.
 let from_observations :=
-  | (snap inputs image : type 0)
-    (observe : snap -> inputs) (run : inputs -> outcome image)
-    (x y : snap) (same : observe x = observe y) :
-    run (observe x) = run (observe y) ->
-    elim (| (other : inputs) (q : observe x = other) ->
-      run (observe x) = run other
-    ) refl same
+  | (snap inputs image : type 0) (observe : snap -> inputs)
+    (run : inputs -> outcome image) (x y : snap) (same : observe x = observe y)
+    : run (observe x) = run (observe y) ->
+      elim (
+        | (other : inputs) (q : observe x = other) -> run (observe x) = run other
+      ) refl same
 
-// A concrete instance. The first field is the input, the second a worker
-// identifier that cannot affect the output. The toy digest is the identity.
+// Example with an input, an irrelevant worker ID and the identity digest.
 let snapshot : type 0 := (nat, nat)
 
 let observe_input :=
@@ -182,9 +186,10 @@ let client : snapshot := (3, 8)
 let worker : snapshot := (3, 9)
 
 let recognized :=
-  | (epoch k d : nat) : type 0 ->
-    (epoch = 1,
-      issued snapshot nat nat nat compile observe_input exact k d worker 4)
+  | (epoch k d : nat) : type 0 -> (
+    epoch = 1,
+    issued snapshot nat nat nat compile observe_input exact k d worker 4
+  )
 
 let receipt : recognized 1 3 4 := (refl, (refl, (refl, refl)))
 
@@ -192,34 +197,35 @@ let receipt : recognized 1 3 4 := (refl, (refl, (refl, refl)))
 let same_as :=
   | (x : nat) : type 0 -> ∀ (y : nat) -> decision (x = y)
 
-let zero_case : same_as 0 :=
-  elim (| (y : nat) -> decision (0 = y)) (hit refl)
-    (| (y : nat) (prev : decision (0 = y)) -> miss)
+let zero_case : same_as 0 := elim (| (y : nat) -> decision (0 = y)) (hit refl) (
+  | (y : nat) (prev : decision (0 = y)) -> miss
+)
 
 let next_case :=
   | (x : nat) (check : same_as x) : same_as (x + 1) ->
-    elim (| (y : nat) -> decision (x + 1 = y)) miss
-      (| (y : nat) (prev : decision (x + 1 = y)) ->
-        require (check y) (x + 1 = y + 1) (| (h : x = y) ->
-          hit (elim (| (z : nat) (q : x = z) -> x + 1 = z + 1) refl h)
+    elim (| (y : nat) -> decision (x + 1 = y)) miss (
+      | (y : nat) (prev : decision (x + 1 = y)) ->
+        require (check y) (x + 1 = y + 1) (
+          | (h : x = y) -> hit (elim (| (z : nat) (q : x = z) -> x + 1 = z + 1) refl h)
         )
-      )
+    )
 
 let same_nat :=
   | (x : nat) : same_as x -> elim same_as zero_case next_case x
 
-// The local policy recognizes a single row. Neither the sender nor the
-// service supplies a proof of its own trustworthiness.
+// Only local policy can recognize the one authorized row.
 let inspect :=
   | (request : snapshot) (payload now : nat) (trust : decision (recognized 1 3 4))
     : decision (token nat (compile request) now) ->
-    gate snapshot nat nat nat compile observe_input exact
-      request worker 3 4 4 payload 1 now recognized
-      (| (e : recognized 1 3 4) -> e.1)
-      (from_observations snapshot nat nat observe_input compile_input request worker)
-      (| (h : exact payload = exact 4) -> h)
-      trust (same_nat (observe_input request) 3)
-      (same_nat (exact payload) 4) (same_nat 1 now)
+      gate snapshot nat nat nat compile observe_input exact request worker 3 4 4 payload 1 now recognized (
+        | (e : recognized 1 3 4) -> e.1
+      ) (
+        from_observations snapshot nat nat observe_input compile_input request worker
+      ) (
+        | (h : exact payload = exact 4) -> h
+      ) trust (
+        same_nat (observe_input request) 3
+      ) (same_nat (exact payload) 4) (same_nat 1 now)
 
 let accepted : token nat (compile client) 1 := (1, (refl, (4, refl)))
 
@@ -228,21 +234,22 @@ let reply : type 0 := (
   | delivered nat
 )
 
-let local_check : reply -> decision (token nat (compile client) 1) :=
-  elim (| (r : reply) -> decision (token nat (compile client) 1))
-    miss (| (payload : nat) -> inspect client payload 1 (hit receipt))
+let local_check : reply -> decision (token nat (compile client) 1) := elim (
+  | (r : reply) -> decision (token nat (compile client) 1)
+) miss (| (payload : nat) -> inspect client payload 1 (hit receipt))
 
 let any_delivery :=
-  | (xs : history reply) :
-    replay reply nat (compile client) 1 local_check xs = (1, built 4) ->
-    reverse_path (transparent reply nat (compile client) 1 local_check xs)
+  | (xs : history reply)
+    : replay reply nat (compile client) 1 local_check xs = (1, built 4) ->
+      reverse_path (transparent reply nat (compile client) 1 local_check xs)
 
 let did_hit : local_check (delivered 4) = hit accepted := refl
 
 // Even a distinguishable continuation must be skipped on a hit.
 let used_remote :
   select nat (compile client) 1 (1, failed) (local_check (delivered 4))
-    = (1, built 4) := refl
+    = (1, built 4) :=
+  refl
 
 let no_origin : inspect client 4 1 miss = miss := refl
 
@@ -252,8 +259,10 @@ let wrong_input : inspect (2, 8) 4 1 (hit receipt) = miss := refl
 
 let expired : inspect client 4 2 (hit receipt) = miss := refl
 
-let retries : history reply :=
-  try_reply (missing, try_reply (delivered 0, try_reply (delivered 4, fallback)))
+let retries : history reply := try_reply (
+  missing,
+  try_reply (delivered 0, try_reply (delivered 4, fallback))
+)
 
 let hit_result :
   replay reply nat (compile client) 1 local_check retries = (1, built 4) := refl
@@ -263,17 +272,15 @@ let refuse :=
 
 let still_failed : replay reply nat failed 2 refuse retries = (2, failed) := refl
 
-// A local product can satisfy a new request if the previous result still
-// applies. The comparison of the two consumers must justify 'same'. The
-// local stamp and product must still match when read together under lock.
+// Consumer comparison must justify equality. Read stamp and product under lock.
 let transfer_local :=
-  | (image : type 0) (want prior : outcome image) (now : nat)
-    (same : want = prior) (local : token image prior now)
-    : token image want now ->
-    (local.0, (local.1.0, (local.1.1.0, chain same local.1.1.1)))
+  | (image : type 0) (want prior : outcome image) (now : nat) (same : want = prior)
+    (local : token image prior now) : token image want now -> (
+      local.0,
+      (local.1.0, (local.1.1.0, chain same local.1.1.1))
+    )
 
-// Record the action sent to the index. An exact hit and a checked local
-// comparison both supply a token. Only a miss needs the full action key.
+// A local token from an exact hit or checked comparison saves the index query.
 let contact :=
   | (key : type 0) : type 0 -> (
     | skip
@@ -284,45 +291,43 @@ let lookup :=
   | (wire image key : type 0) (want : outcome image) (now : nat) (k : key)
     (check : wire -> decision (token image want now)) (replies : key -> history wire)
     (local : decision (token image want now)) : (contact key, (nat, outcome image)) ->
-    elim (| (v : decision (token image want now)) ->
-      (contact key, (nat, outcome image))
-    ) (ask k, replay wire image want now check (replies k))
-      (| (t : token image want now) -> (skip, (t.0, built t.1.1.0)))
-      local
+      elim (
+        | (v : decision (token image want now)) -> (contact key, (nat, outcome image))
+      ) (ask k, replay wire image want now check (replies k)) (
+        | (t : token image want now) -> (skip, (t.0, built t.1.1.0))
+      ) local
 
-// For every action, the log contains its full key exactly on a local miss.
-// Both routes deliver the generation and outcome of a clean build.
+// Query exactly on a local miss. Both paths must give the clean generation and result.
 let delta :=
   | (wire image key : type 0) (want : outcome image) (now : nat) (k : key)
     (check : wire -> decision (token image want now)) (replies : key -> history wire)
     (local : decision (token image want now)) : type 0 ->
-    (lookup wire image key want now k check replies local).1 = (now, want)
+      (lookup wire image key want now k check replies local).1 = (now, want)
 
 let delta_safe :=
   | (wire image key : type 0) (want : outcome image) (now : nat) (k : key)
     (check : wire -> decision (token image want now)) (replies : key -> history wire)
     (local : decision (token image want now))
     : delta wire image key want now k check replies local ->
-    elim (delta wire image key want now k check replies)
-      (reverse_path (transparent wire image want now check (replies k)))
-      (| (t : token image want now) ->
-        equal_pair nat (outcome image) t.1.0 (reverse_path t.1.1.1))
-      local
+      elim (delta wire image key want now k check replies) (
+        reverse_path (transparent wire image want now check (replies k))
+      ) (
+        | (t : token image want now) ->
+          equal_pair nat (outcome image) t.1.0 (reverse_path t.1.1.1)
+      ) local
 
 let no_request :=
   | (wire image key : type 0) (want : outcome image) (now : nat) (k : key)
     (check : wire -> decision (token image want now)) (replies : key -> history wire)
-    (t : token image want now) :
-    (lookup wire image key want now k check replies (hit t)).0 = skip -> refl
+    (t : token image want now)
+    : (lookup wire image key want now k check replies (hit t)).0 = skip -> refl
 
 let full_request :=
   | (wire image key : type 0) (want : outcome image) (now : nat) (k : key)
-    (check : wire -> decision (token image want now)) (replies : key -> history wire) :
-    (lookup wire image key want now k check replies miss).0 = ask k -> refl
+    (check : wire -> decision (token image want now)) (replies : key -> history wire)
+    : (lookup wire image key want now k check replies miss).0 = ask k -> refl
 
-// Model two library functions. The complete key includes both bodies.
-// This consumer observes only the first. Editing the second changes the key
-// and still permits a local hit. A different first body needs a lookup.
+// Both bodies enter the key. Only changes to the first require a lookup here.
 let before_edit : snapshot := (3, 7)
 
 let after_edit : snapshot := (3, 8)
@@ -332,16 +337,19 @@ let retained : token nat (compile before_edit) 1 := (1, (refl, (4, refl)))
 let edited :=
   | (s : snapshot) (same : observe_input s = observe_input before_edit)
     : token nat (compile s) 1 ->
-    transfer_local nat (compile s) (compile before_edit) 1
-      (from_observations snapshot nat nat observe_input compile_input
-        s before_edit same) retained
+      transfer_local nat (compile s) (compile before_edit) 1 (
+        from_observations
+          snapshot nat nat observe_input compile_input s before_edit same
+      ) retained
 
 let offline :=
   | (key : snapshot) : history reply -> fallback
 
 let unchanged_body :
-  lookup reply nat snapshot (compile after_edit) 1 after_edit local_check offline
-    (hit (edited after_edit refl)) = (skip, (1, built 4)) := refl
+  lookup reply nat snapshot (compile after_edit) 1 after_edit local_check offline (
+    hit (edited after_edit refl)
+  ) = (skip, (1, built 4)) :=
+  refl
 
 let caller : snapshot := (2, 8)
 
@@ -350,22 +358,22 @@ let absent_row :=
 
 let changed_body :
   lookup reply nat snapshot (compile caller) 1 caller absent_row offline miss
-    = (ask caller, (1, built 3)) := refl
+    = (ask caller, (1, built 3)) :=
+  refl
 
-// Once the index row is accepted, apply the same rule to its digest.
-// A copy of the old file is just a payload candidate. It must pass the
-// same gate as a download, independent of its original action.
+// After resolving the row, check an old file exactly as a downloaded payload.
 let blob_request :=
-  | (copy : nat) (replies : nat -> history reply) :
-    (contact nat, (nat, outcome nat)) ->
-    lookup reply nat nat (compile client) 1 4 local_check replies
-      (inspect client copy 1 (hit receipt))
+  | (copy : nat) (replies : nat -> history reply) : (contact nat, (nat, outcome nat)) ->
+    lookup reply nat nat (compile client) 1 4 local_check replies (
+      inspect client copy 1 (hit receipt)
+    )
 
 let blob_safe :=
-  | (copy : nat) (replies : nat -> history reply) :
-    (blob_request copy replies).1 = (1, built 4) ->
-    delta_safe reply nat nat (compile client) 1 4 local_check replies
-      (inspect client copy 1 (hit receipt))
+  | (copy : nat) (replies : nat -> history reply)
+    : (blob_request copy replies).1 = (1, built 4) ->
+      delta_safe reply nat nat (compile client) 1 4 local_check replies (
+        inspect client copy 1 (hit receipt)
+      )
 
 let available :=
   | (digest : nat) : history reply -> try_reply (delivered digest, fallback)
@@ -374,31 +382,32 @@ let only_index : blob_request 4 available = (skip, (1, built 4)) := refl
 
 let need_blob : blob_request 3 available = (ask 4, (1, built 4)) := refl
 
-// A successful publication carries the evidence required by restore.
-// The writer gets one snapshot. Neither the key nor the compiler can
-// consult a second snapshot when constructing this row.
+// The key and compiler observe one pinned snapshot for the publication.
 let publication :=
-  | (snap key image digest : type 0)
-    (clean : snap -> outcome image) (action : snap -> key) (hash : image -> digest)
-    (s : snap) : type 0 ->
-    (k : key, (d : digest, (p : image,
-      issued snap key image digest clean action hash k d s p)))
+  | (snap key image digest : type 0) (clean : snap -> outcome image)
+    (action : snap -> key) (hash : image -> digest) (s : snap) : type 0 -> (
+      k : key,
+      (d : digest, (p : image, issued snap key image digest clean action hash k d s p))
+    )
 
 let publish_pinned :=
-  | (snap key image digest : type 0)
-    (clean : snap -> outcome image) (action : snap -> key) (hash : image -> digest)
-    (s : snap) : decision (publication snap key image digest clean action hash s) ->
-    elim (| (result : outcome image) ->
-      ∀ (done : clean s = result) ->
-        decision (publication snap key image digest clean action hash s)
-    ) (| (bad : clean s = failed) -> miss)
-      (| (p : image) (ok : clean s = built p) ->
-        hit (action s, (hash p, (p, (refl, (ok, refl))))))
-      (clean s) refl
+  | (snap key image digest : type 0) (clean : snap -> outcome image)
+    (action : snap -> key) (hash : image -> digest) (s : snap)
+    : decision (publication snap key image digest clean action hash s) ->
+      elim (
+        | (result : outcome image) ->
+          ∀ (
+            done : clean s = result
+          ) -> decision (publication snap key image digest clean action hash s)
+      ) (| (bad : clean s = failed) -> miss) (
+        | (p : image) (ok : clean s = built p) ->
+          hit (action s, (hash p, (p, (refl, (ok, refl)))))
+      ) (clean s) refl
 
 let published :
-  publish_pinned snapshot nat nat nat compile observe_input exact worker =
-    hit (3, (4, (4, receipt.1))) := refl
+  publish_pinned snapshot nat nat nat compile observe_input exact worker
+    = hit (3, (4, (4, receipt.1))) :=
+  refl
 
 let broken :=
   | (s : snapshot) : outcome nat -> failed
@@ -406,49 +415,47 @@ let broken :=
 let no_publication :
   publish_pinned snapshot nat nat nat broken observe_input exact worker = miss := refl
 
-// The comparison needs two independently checked inputs. Keep the two
-// arguments of the comparison in their original roles in either order.
+// Preserve both argument roles when checking the inputs in either order.
 let compare_both :=
   | (a b result : type 0) (old : decision a) (now : decision b)
     (compare : a -> b -> decision result) : decision result ->
-    require old result (| (x : a) -> require now result (compare x))
+      require old result (| (x : a) -> require now result (compare x))
 
 let same_decision :=
-  | (a b result : type 0) (compare : a -> b -> decision result)
-    (old : decision a) (now : decision b) : type 0 ->
-    compare_both a b result old now compare =
-      compare_both b a result now old (| (y : b) (x : a) -> compare x y)
+  | (a b result : type 0) (compare : a -> b -> decision result) (old : decision a)
+    (now : decision b) : type 0 ->
+      compare_both a b result old now compare
+        = compare_both b a result now old (| (y : b) (x : a) -> compare x y)
 
 let current_first :=
-  | (a b result : type 0) (compare : a -> b -> decision result)
-    (old : decision a) (now : decision b)
-    : same_decision a b result compare old now ->
-    elim (| (v : decision a) -> same_decision a b result compare v now)
-      (elim (same_decision a b result compare miss) refl (| (y : b) -> refl) now)
-      (| (x : a) ->
-        elim (same_decision a b result compare (hit x)) refl (| (y : b) -> refl) now)
-      old
+  | (a b result : type 0) (compare : a -> b -> decision result) (old : decision a)
+    (now : decision b) : same_decision a b result compare old now ->
+      elim (| (v : decision a) -> same_decision a b result compare v now) (
+        elim (same_decision a b result compare miss) refl (| (y : b) -> refl) now
+      ) (
+        | (x : a) ->
+          elim (same_decision a b result compare (hit x)) refl (| (y : b) -> refl) now
+      ) old
 
-// With no spans in the current unit the comparison cannot yield a token,
-// even if the previous unit could have been linked successfully.
+// Without current spans even a valid old unit cannot yield a token.
 let no_spans :=
-  | (a b result : type 0) (old : decision a)
-    (compare : a -> b -> decision result) :
-    compare_both a b result old miss compare = miss ->
-    current_first a b result compare old miss
+  | (a b result : type 0) (old : decision a) (compare : a -> b -> decision result)
+    : compare_both a b result old miss compare = miss ->
+      current_first a b result compare old miss
 
-// The action log is observable as well as the returned generation and
-// bytes. Only an exact or checked local hit can remove an index request.
+// The action log is observable alongside the returned generation and bytes.
 let requested :=
   | (key evidence : type 0) (k : key) (local : decision evidence) : contact key ->
-    elim (| (v : decision evidence) -> contact key) (ask k)
-      (| (x : evidence) -> skip) local
+    elim (
+      | (v : decision evidence) -> contact key
+    ) (ask k) (| (x : evidence) -> skip) local
 
 let expected_step :=
   | (image key : type 0) (want : outcome image) (now : nat) (k : key)
-    (local : decision (token image want now)) :
-    (contact key, (nat, outcome image)) ->
-    (requested key (token image want now) k local, (now, want))
+    (local : decision (token image want now)) : (contact key, (nat, outcome image)) -> (
+      requested key (token image want now) k local,
+      (now, want)
+    )
 
 let same_head := opaque
   | (a b : type 0) (x : a) {u v : b} (h : u = v) : (x, u) = (x, v) ->
@@ -457,117 +464,118 @@ let same_head := opaque
 let exact_step := opaque
   | (wire image key : type 0) (want : outcome image) (now : nat) (k : key)
     (check : wire -> decision (token image want now)) (replies : key -> history wire)
-    (local : decision (token image want now)) :
-    lookup wire image key want now k check replies local =
-      expected_step image key want now k local ->
-    elim (| (v : decision (token image want now)) ->
-      lookup wire image key want now k check replies v =
-        expected_step image key want now k v
-    ) (same_head (contact key) (nat, outcome image) (ask k)
-         (delta_safe wire image key want now k check replies miss))
-      (| (t : token image want now) ->
-        same_head (contact key) (nat, outcome image) skip
-          (delta_safe wire image key want now k check replies (hit t)))
-      local
+    (local : decision (token image want now))
+    : lookup wire image key want now k check replies local = expected_step image key want now k local ->
+      elim (
+        | (v : decision (token image want now)) ->
+          lookup wire image key want now k check replies v
+            = expected_step image key want now k v
+      ) (
+        same_head (contact key) (nat, outcome image) (ask k) (
+          delta_safe wire image key want now k check replies miss
+        )
+      ) (
+        | (t : token image want now) ->
+          same_head (contact key) (nat, outcome image) skip (
+            delta_safe wire image key want now k check replies (hit t)
+          )
+      ) local
 
-// Reuse history as a finite list of tasks in one lane. Its private hint
-// can change after every step. The induction hypothesis must apply to
-// every next hint, including a stale one or an empty slot.
+// Induct over tasks in one lane with an arbitrary next hint, even a stale one.
 let walk_lane :=
   | (task state result : type 0) (step : task -> state -> result)
-    (advance : task -> state -> state) (xs : history task)
-    : ∀ (s : state) -> history result ->
-    elim (| (ys : history task) -> ∀ (s : state) -> history result)
-      (| (s : state) -> fallback)
-      (| (p : (task, history task)) (rest : state -> history result) (s : state) ->
-        try_reply (step p.0 s, rest (advance p.0 s))) xs
+    (advance : task -> state -> state) (xs : history task) : ∀ (s : state) ->
+      history result -> elim (
+        | (ys : history task) -> ∀ (s : state) -> history result
+      ) (| (s : state) -> fallback) (
+        | (p : (task, history task)) (rest : state -> history result) (s : state) ->
+          try_reply (step p.0 s, rest (advance p.0 s))
+      ) xs
 
 let cons :=
   | (a : type 0) (p : (a, history a)) : history a -> try_reply p
 
 let cons_equal := opaque
-  | (a : type 0) {x y : a} (h : x = y) {xs ys : history a} (t : xs = ys) :
-    cons a (x, xs) = cons a (y, ys) ->
-    elim (| (p : (a, history a)) (q : (x, xs) = p) ->
-      cons a (x, xs) = cons a p
-    ) refl (equal_pair a (history a) h t)
+  | (a : type 0) {x y : a} (h : x = y) {xs ys : history a} (t : xs = ys)
+    : cons a (x, xs) = cons a (y, ys) ->
+      elim (
+        | (p : (a, history a)) (q : (x, xs) = p) -> cons a (x, xs) = cons a p
+      ) refl (equal_pair a (history a) h t)
 
 let reference :=
   | (task result : type 0) (spec : task -> result) (xs : history task)
     : history result ->
-    elim (| (ys : history task) -> history result) fallback
-      (| (p : (task, history task)) (rest : history result) ->
-        try_reply (spec p.0, rest)) xs
+      elim (| (ys : history task) -> history result) fallback (
+        | (p : (task, history task)) (rest : history result) ->
+          try_reply (spec p.0, rest)
+      ) xs
 
 let lane_law :=
   | (task state result : type 0) (step : task -> state -> result)
     (advance : task -> state -> state) (spec : task -> result) (xs : history task)
     : type 0 ->
-    ∀ (s : state) ->
-      walk_lane task state result step advance xs s = reference task result spec xs
+      ∀ (
+        s : state
+      ) -> walk_lane task state result step advance xs s = reference task result spec xs
 
 let lane_induction := opaque
   | (task state result : type 0) (step : task -> state -> result)
     (advance : task -> state -> state) (spec : task -> result)
     (one : ∀ (x : task) (s : state) -> step x s = spec x) (xs : history task)
     : lane_law task state result step advance spec xs ->
-    elim (lane_law task state result step advance spec)
-      (| (s : state) -> refl)
-      (| (p : (task, history task))
-        (ih : lane_law task state result step advance spec p.1) (s : state) ->
-        cons_equal result (one p.0 s) (ih (advance p.0 s))) xs
+      elim (lane_law task state result step advance spec) (| (s : state) -> refl) (
+        | (p : (task, history task))
+          (ih : lane_law task state result step advance spec p.1) (s : state) ->
+            cons_equal result (one p.0 s) (ih (advance p.0 s))
+      ) xs
 
-// A slot changes which payloads are tried. It cannot authorize an index
-// hit or replace a checked token for the current task and generation.
+// The slot can suggest bytes. Only the current task's checked token permits reuse.
 let lane_safe := opaque
-  | (task state wire image key : type 0)
-    (want : task -> outcome image) (now : task -> nat) (action : task -> key)
+  | (task state wire image key : type 0) (want : task -> outcome image)
+    (now : task -> nat) (action : task -> key)
     (check : ∀ (x : task) -> wire -> decision (token image (want x) (now x)))
     (local : ∀ (x : task) -> decision (token image (want x) (now x)))
     (replies : state -> key -> history wire) (advance : task -> state -> state)
-    (xs : history task) :
-    lane_law task state (contact key, (nat, outcome image))
-      (| (x : task) (s : state) ->
-        lookup wire image key (want x) (now x) (action x) (check x) (replies s)
-          (local x))
-      advance
-      (| (x : task) -> expected_step image key (want x) (now x) (action x) (local x))
-      xs ->
-    lane_induction task state (contact key, (nat, outcome image))
-      (| (x : task) (s : state) ->
-        lookup wire image key (want x) (now x) (action x) (check x) (replies s)
-          (local x))
-      advance
-      (| (x : task) -> expected_step image key (want x) (now x) (action x) (local x))
-      (| (x : task) (s : state) ->
-        exact_step wire image key (want x) (now x) (action x) (check x) (replies s)
-          (local x)) xs
+    (xs : history task)
+    : lane_law task state (contact key, (nat, outcome image)) (| (x : task) (s : state) -> lookup wire image key (want x) (now x) (action x) (check x) (replies s) (local x)) advance (| (x : task) -> expected_step image key (want x) (now x) (action x) (local x)) xs ->
+      lane_induction task state (contact key, (nat, outcome image)) (
+        | (x : task) (s : state) ->
+          lookup wire image key (want x) (now x) (action x) (check x) (
+            replies s
+          ) (local x)
+      ) advance (
+        | (x : task) -> expected_step image key (want x) (now x) (action x) (local x)
+      ) (
+        | (x : task) (s : state) ->
+          exact_step wire image key (want x) (now x) (action x) (check x) (
+            replies s
+          ) (local x)
+      ) xs
 
-// After a matching index row, the checked candidate now depends on the
-// slot. Blob requests may change. The sequence of results must not.
+// Slot-dependent checks may change blob requests while preserving outcomes.
 let blob_lane_safe := opaque
-  | (task state wire image digest : type 0)
-    (want : task -> outcome image) (now : task -> nat) (blob : task -> digest)
+  | (task state wire image digest : type 0) (want : task -> outcome image)
+    (now : task -> nat) (blob : task -> digest)
     (check : ∀ (x : task) -> wire -> decision (token image (want x) (now x)))
     (copy : ∀ (x : task) -> state -> decision (token image (want x) (now x)))
     (replies : state -> digest -> history wire) (advance : task -> state -> state)
-    (xs : history task) :
-    lane_law task state (nat, outcome image)
-      (| (x : task) (s : state) ->
-        (lookup wire image digest (want x) (now x) (blob x) (check x) (replies s)
-          (copy x s)).1)
-      advance (| (x : task) -> (now x, want x)) xs ->
-    lane_induction task state (nat, outcome image)
-      (| (x : task) (s : state) ->
-        (lookup wire image digest (want x) (now x) (blob x) (check x) (replies s)
-          (copy x s)).1)
-      advance (| (x : task) -> (now x, want x))
-      (| (x : task) (s : state) ->
-        delta_safe wire image digest (want x) (now x) (blob x) (check x) (replies s)
-          (copy x s)) xs
+    (xs : history task)
+    : lane_law task state (nat, outcome image) (| (x : task) (s : state) -> (lookup wire image digest (want x) (now x) (blob x) (check x) (replies s) (copy x s)).1) advance (| (x : task) -> (now x, want x)) xs ->
+      lane_induction task state (nat, outcome image) (
+        | (x : task) (s : state) ->
+          (
+            lookup wire image digest (want x) (now x) (blob x) (check x) (
+              replies s
+            ) (copy x s)
+          ).1
+      ) advance (| (x : task) -> (now x, want x)) (
+        | (x : task) (s : state) ->
+          delta_safe wire image digest (want x) (now x) (blob x) (check x) (
+            replies s
+          ) (copy x s)
+      ) xs
 
-// One verified row asks for 4. The first copy is stale, the next is
-// usable. Both yield the current result, but only the first asks for 4.
+// Only the stale copy requires a GET for 4. Both copies yield the same result.
 let try_slot :=
   | (task s : nat) : (contact nat, (nat, outcome nat)) -> blob_request s available
 
@@ -575,78 +583,77 @@ let updated :=
   | (task s : nat) : nat -> 4
 
 let two_steps :
-  walk_lane nat nat (contact nat, (nat, outcome nat)) try_slot updated
-    (try_reply (1, try_reply (2, fallback))) 3 =
-    try_reply ((ask 4, (1, built 4)), try_reply ((skip, (1, built 4)), fallback)) :=
+  walk_lane nat nat (contact nat, (nat, outcome nat)) try_slot updated (
+    try_reply (1, try_reply (2, fallback))
+  ) 3 = try_reply ((ask 4, (1, built 4)), try_reply ((skip, (1, built 4)), fallback)) :=
   opaque refl
 
-// Each accepted row binds its own clean outcome to a product whose
-// digest is d. A single check of the shared bytes can serve both rows.
+// A single check can serve two independent claims on the same digest.
 let claim :=
-  | (image digest : type 0) (hash : image -> digest) (d : digest)
-    (want : outcome image) : type 0 ->
-    (product : image, (want = built product, hash product = d))
+  | (image digest : type 0) (hash : image -> digest) (d : digest) (want : outcome image)
+    : type 0 -> (product : image, (want = built product, hash product = d))
 
 let serve_one := opaque
-  | (image digest : type 0) (hash : image -> digest) (d : digest)
-    (want : outcome image) (row : claim image digest hash d want)
-    (copy : image) (checked : hash copy = d)
-    (binding : hash row.0 = hash copy -> row.0 = copy) :
-    want = built copy ->
-    chain row.1.0 (elim (| (x : image) (p : row.0 = x) ->
-      built row.0 = built x
-    ) refl (binding (chain row.1.1 (reverse_path checked))))
+  | (image digest : type 0) (hash : image -> digest) (d : digest) (want : outcome image)
+    (row : claim image digest hash d want) (copy : image) (checked : hash copy = d)
+    (binding : hash row.0 = hash copy -> row.0 = copy) : want = built copy ->
+      chain row.1.0 (
+        elim (
+          | (x : image) (p : row.0 = x) -> built row.0 = built x
+        ) refl (binding (chain row.1.1 (reverse_path checked)))
+      )
 
 let shared_body := opaque
   | (image digest : type 0) (hash : image -> digest) (d : digest)
-    (left right : outcome image)
-    (a : claim image digest hash d left) (b : claim image digest hash d right)
-    (copy : image) (checked : hash copy = d)
+    (left right : outcome image) (a : claim image digest hash d left)
+    (b : claim image digest hash d right) (copy : image) (checked : hash copy = d)
     (bind_a : hash a.0 = hash copy -> a.0 = copy)
-    (bind_b : hash b.0 = hash copy -> b.0 = copy) :
-    (left, right) = (built copy, built copy) ->
-    equal_pair (outcome image) (outcome image)
-      (serve_one image digest hash d left a copy checked bind_a)
-      (serve_one image digest hash d right b copy checked bind_b)
+    (bind_b : hash b.0 = hash copy -> b.0 = copy)
+    : (left, right) = (built copy, built copy) ->
+      equal_pair (outcome image) (outcome image) (
+        serve_one image digest hash d left a copy checked bind_a
+      ) (serve_one image digest hash d right b copy checked bind_b)
 
 // A transport may split a stream at arbitrary offsets. For each requested
 // row it must either provide a check of that very slice against that row's
 // digest or fall back to a clean build. A bad split can cost hits.
 let serve_slice :=
-  | (image digest : type 0) (hash : image -> digest) (d : digest)
-    (want : outcome image) (copy : image) (ok : decision (hash copy = d))
-    : outcome image ->
-    elim (| (v : decision (hash copy = d)) -> outcome image)
-      want (| (checked : hash copy = d) -> built copy) ok
+  | (image digest : type 0) (hash : image -> digest) (d : digest) (want : outcome image)
+    (copy : image) (ok : decision (hash copy = d)) : outcome image ->
+      elim (
+        | (v : decision (hash copy = d)) -> outcome image
+      ) want (| (checked : hash copy = d) -> built copy) ok
 
 let slice_safe := opaque
-  | (image digest : type 0) (hash : image -> digest) (d : digest)
-    (want : outcome image) (row : claim image digest hash d want)
-    (copy : image) (ok : decision (hash copy = d))
-    (binding : hash row.0 = hash copy -> row.0 = copy) :
-    serve_slice image digest hash d want copy ok = want ->
-    elim (| (v : decision (hash copy = d)) ->
-      serve_slice image digest hash d want copy v = want)
-      refl (| (proof : hash copy = d) ->
-        reverse_path (serve_one image digest hash d want row copy proof binding)) ok
+  | (image digest : type 0) (hash : image -> digest) (d : digest) (want : outcome image)
+    (row : claim image digest hash d want) (copy : image)
+    (ok : decision (hash copy = d)) (binding : hash row.0 = hash copy -> row.0 = copy)
+    : serve_slice image digest hash d want copy ok = want ->
+      elim (
+        | (v : decision (hash copy = d)) ->
+          serve_slice image digest hash d want copy v = want
+      ) refl (
+        | (proof : hash copy = d) ->
+          reverse_path (serve_one image digest hash d want row copy proof binding)
+      ) ok
 
 let stream_safe := opaque
-  | (task state image digest : type 0) (hash : image -> digest)
-    (key : task -> digest) (want : task -> outcome image)
+  | (task state image digest : type 0) (hash : image -> digest) (key : task -> digest)
+    (want : task -> outcome image)
     (row : ∀ (x : task) -> claim image digest hash (key x) (want x))
     (part : task -> state -> image) (advance : task -> state -> state)
-    (check : ∀ (x : task) (s : state) -> decision (hash (part x s) = key x))
-    (bind : ∀ (x : task) (s : state) ->
-      hash (row x).0 = hash (part x s) -> (row x).0 = part x s)
-    (xs : history task) :
-    lane_law task state (outcome image)
-      (| (x : task) (s : state) ->
-        serve_slice image digest hash (key x) (want x) (part x s) (check x s))
-      advance want xs ->
-    lane_induction task state (outcome image)
-      (| (x : task) (s : state) ->
-        serve_slice image digest hash (key x) (want x) (part x s) (check x s))
-      advance want
-      (| (x : task) (s : state) ->
-        slice_safe image digest hash (key x) (want x) (row x)
-          (part x s) (check x s) (bind x s)) xs
+    (check : ∀ (x : task) (s : state) -> decision (hash (part x s) = key x)) (
+    bind :
+      ∀ (x : task) (s : state) ->
+        hash (row x).0 = hash (part x s) -> (row x).0 = part x s
+  ) (xs : history task)
+    : lane_law task state (outcome image) (| (x : task) (s : state) -> serve_slice image digest hash (key x) (want x) (part x s) (check x s)) advance want xs ->
+      lane_induction task state (outcome image) (
+        | (x : task) (s : state) ->
+          serve_slice image digest hash (key x) (want x) (part x s) (check x s)
+      ) advance want (
+        | (x : task) (s : state) ->
+          slice_safe image digest hash (key x) (want x) (row x) (part x s) (
+            check x s
+          ) (bind x s)
+      ) xs
