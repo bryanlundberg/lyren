@@ -548,8 +548,8 @@ these inputs. The first side is f where the dimension of the line is 0.
 
 Without a premise of the kernel one of them gives another answer: 2 to 7 for the parts
 of an equivalence, 8 for a face, 9 for two sides that hold together, 11 for the second
-side, 13 for the second cell and 42 for an equivalence without a map. In 14 and 15 the type and the map have a meaning on the
-cell alone, so the kernel would refuse them if it did not go there. The sources
+side, 13 for the second cell and 42 for an equivalence without a map. In 14 and 15 the
+type and the map have a meaning on the cell alone, so the kernel would refuse them if it did not go there. The sources
 PRF.GLUE.008 to 013 ask the same of both halves.
 
 That a side holds an equivalence at all has no such case. A side with another record
@@ -586,6 +586,10 @@ are one, and the map takes each x to one e.
 | 46 | A second point on the first face again | 1, E38@4 and LF |
 | 47 | `refl` for a box and the element that the chapter gives for it | 0, K |
 | 48 | The same with the points in place of the element in the sides of its base | 1, E38@4 and LF |
+| 49 | 24 over a line whose second equivalence is written out | 1, E38@4 and LF |
+| 50 | 24, if a type takes no result from the [cell](../../../lyren/compiler/dependent/arena.lyr) of another record | 0, K |
+| 51 | 24, if it takes none from a record that is no cell | 0, K |
+| 52 | 24 with a cell that says something wrong, under the key of the first substitution of the kernel | 0, K |
 
 Without a premise of the kernel one of them gives another answer: 25 and 31 for a base
 that does not meet its points, 27 and 28 for their number, 30 for the type of an
@@ -593,13 +597,17 @@ element, 31 for the second cell, 35 for the element of a base, 36 for its type, 
 two points that hold together, 41 for the type of a point, 43 for that of a base and 46
 for the faces. Case 47 fails without any part of the rule for boxes. In 48 both elements
 are one by the paper too. The checker refuses it, since two boxes compare their sides
-also off their faces.
+also off their faces. Case 52 fails if the kernel does not clear the cells of the
+evidence first.
 
 Three premises have no such case. The type of an element is checked although each type
 that it can meet was checked before. Two bases compare their types and sides too, and
 one element has only one type. A base asks for the type of the element that it takes
-apart. No line can put an element of another glued type there while transports along
-glued types stay.
+apart, and each element that a transport puts there has the type at that place.
+
+The kernel has no rule of its own for transport along glued types, so no evidence can
+miss one. The [rows](../../../lyren/.x/tests/evidence/paths/moves.lyr) and the
+[attacks](../../soundness/README.md) test each step of the shared code.
 
 The kernel checks both arms before comparing their signatures. It opens
 the right prefix under the left binder identities, including named levels.

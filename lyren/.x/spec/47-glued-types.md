@@ -46,8 +46,13 @@ glue b [r -> (t, e), ..] = t         where r holds
 - **Conversion.** Two glued types convert if the types b do and if they have the same
   faces in the same order with equal types, maps and proofs. So the paths of two maps
   differ, and so do those of two proofs about one map.
-- **What stays.** A transport along a line of glued types is neutral, and no code comes
-  from it (E47).
+- **The equivalence of a type with itself.** `same` converts to itself alone. It does
+  not convert to the same equivalence written out, with the map that gives back its input
+  and with its proofs. A [transport](#transport-along-glued-types) computes another term
+  with each of them. If they converted, two equal lines would move one element to two
+  results that do not convert.
+- **What computes.** A value moves [along the path](#transport-along-glued-types) by the
+  map, unless an [erased input](#erased-inputs-and-paths-between-types) would say how.
 - **Kernel.** It checks each equivalence on each cell of its face, with the endpoints of
   the cell in place of the dimensions in the equivalence, in b and in the types of all
   variables in scope. It states the types of the four proofs itself. Two sides must have
@@ -101,3 +106,73 @@ to i = comp t [f -> u at (i ∧ k), i = 0 -> w] w
   each cell the point has to be of the type t there, and its map has to take it to the
   base. Two points must agree on each cell that both have. For a base it checks the
   glued type and that the element has it.
+
+## Transport along glued types
+
+A value moves along a line of glued types by its base. This is the operation of CCHM,
+section 6.2:
+
+```text
+tr {| i -> glue (b i) [r i -> (t i, e i), ..]} [h] x
+  = elem [r 1 -> x', ..] (comp (b 1) [r 1 -> p, .., h -> base x] y)
+
+y  = tr {| i -> b i} [h] (base x)
+x' = comp (t 1) [known -> c y z q] (g y)                 for e 1 = (f, g, s, c, d)
+p  = comp (b 1) [known -> d y z q, start -> y, end -> f x'] (s y)
+x' = y, and p = y                                        for e 1 = same
+```
+
+- **Known points.** The face known has the cells of r i that hold at every place i. There
+  z is x moved in t, and q leads from y to its image. The proofs c and d take g y and s y
+  to them, so x' is z there. Where h holds the line is constant, so each of its sides
+  holds at every place, and x' is x. A side with `same` needs no box, since x is its own
+  base there.
+- **Along ua.** `transport (ua f g s c d) x` is f x, moved along the constant line b. For
+  numbers and for a sum without parameters or indices that move changes nothing, and
+  `refl` proves the equation. For a type b that is assumed the move stays. An
+  [induction](../../compiler/examples/dependent/carry.lyr) proves it for every map.
+- **Functions, pairs and paths.** They move by their [parts](12-kernel.md#transport).
+- **Laws.** So far a law about a function moves over an equivalence only through an
+  [opaque](12-kernel.md#opaque-definitions) lemma, which states it for every path. The
+  same proof written for this path directly ends with E39, and so does the lemma
+  without `opaque`, since the checker then needs more records than it has.
+  [The example](../../compiler/examples/dependent/carry.lyr) has the lemma.
+- **Kernel.** The checker and the kernel compute the result with the same code, as for
+  each transport. The kernel derives a type for the parts that stay.
+
+## Erased inputs and paths between types
+
+**An erased input must not choose between two paths.** Two paths between the same types
+can move one value to two results. So whatever says along which path a value moves is
+used by the program. The rule has two parts:
+
+1. **A type uses what it names.** This holds for a type that is a value: what a function
+   to types gives, a line of types, the motive of a path induction and of an induction
+   over a sum with paths, and the parameters of a declared sum. Each input that such a
+   type names is used without a limit. An input with `@ 0` or `@ 1` cannot stand there
+   (E49). The types that a signature or a clause states for its inputs and its result,
+   and orders, still use nothing.
+2. **The value stays.** The type behind an input of a function or of a constructor can
+   name that input and change along the line. If the input has a usage of its own, or
+   the checker found that it is erased, the transport or composition is neutral. No
+   equation holds by `refl` (E38), and no code comes from it (E47).
+
+```lyren
+let light : type 0 := (
+  | on
+  | off
+)
+
+let moved :=
+  | (p : light -> type 0 -> type 0) (k : light) (h : light = light) (x : p k light)
+    : p k light -> elim (| (z : type 0) (r : light = z) -> p k z) x h
+```
+
+With `k @ 0` the first part rejects `moved`. For the second part take a path h between
+two families over `k @ 0 : light`. It moves a function `∀ (k @ 0 : light) -> n k` along
+the path `h k`, and that term stays.
+
+Both parts are the stricter choice, so a later rule can only accept more programs. The
+second one also refuses a function whose result takes the input as an erased one, where
+the choice would do no harm. `ua` itself does not use the types a and b, since only
+the map and its proofs say how a value moves.

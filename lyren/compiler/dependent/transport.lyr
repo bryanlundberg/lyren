@@ -10,10 +10,11 @@ let env.package.dependent.composition
 let env.package.dependent.composition.(side)
 let env.package.dependent.faces
 let env.package.dependent.faces.(atom, either, true_face)
+let env.package.dependent.glue
 let env.package.dependent.kernel_paths.(motive_at)
 let env.package.dependent.kernel_sums.(arguments, head_of, indices, renewed)
 let env.package.dependent.kernel_sums.(type_at, with_last)
-let env.package.dependent.substitution.(apply, instance, project, subst)
+let env.package.dependent.substitution.(apply, convertible, instance, project, subst)
 let env.package.dependent.terms.(carrier_at, fresh, primitive_type)
 
 // Path induction along | i -> t. The method moves over the motive at each point t with
@@ -47,13 +48,15 @@ let {super} moved :=
 
 // The result by the type of the line, or zero if the transport stays. An element of a
 // sum with parameters stays unless its constructor is known, and so does one of a family
-// with indices, where an input that moves can change the index.
+// with indices, where an input that moves can change the index. A function and an element
+// stay if one of their inputs may not say how the rest moves.
 let moved_at :=
   | (b : bytes) (line f x ty : u32) : u32 -> match tag_of b ty with
     | 3  -> x
     | 11 -> moved_function b line f x
     | 46 -> moved_pair     b line f x
-    | 36 when composition.known_path b x  -> moved_path     b line f x
+    | 84 -> glue.moved_glued b line f x
+    | 36 when composition.known_path b x  -> moved_path b line f x
     | _ when primitive_type (tag_of b ty) -> x
     | _ when tag_of b (head_of b ty) = 49 -> match arguments b ty with
       | 0 -> x
@@ -66,11 +69,40 @@ let moved_at :=
 // moves over the places of y on the way.
 let moved_function :=
   | (b : bytes) (line f x : u32) : u32 -> (
-    let y      := renewed b (first b (third b line));
-    let domain := inputs b line;
-    let start  := on_the_way b domain f y 0 1;
-    let value  := moved b (behind b line f y 1) f (apply b x start);
-    node b 12 0 y (instance b domain (true_face b)) value
+    let y    := renewed b (first b (third b line));
+    let rest := behind b line f y 1;
+    match may_not_choose b (third b line) rest with
+      | true  -> 0
+      | false -> (
+        let domain := inputs b line;
+        let start  := on_the_way b domain f y 0 1;
+        let value  := moved b rest f (apply b x start);
+        node b 12 0 y (instance b domain (true_face b)) value
+      )
+  )
+
+// Whether an input of the type ty says along which path the rest moves, and may not say
+// it (spec 47). The rest is the line of what stands behind that input. An input that is
+// erased must not decide what a program gives. One with another usage of its own must
+// not get a further use here.
+let {super} may_not_choose :=
+  | (b : bytes) (ty rest : u32) : bool -> match limited b (first b ty) with
+    | false -> false
+    | true  -> match convertible b (instance b rest 0) (third b rest) with
+      | true  -> false
+      | false -> names_input b ty
+
+let limited :=
+  | (b : bytes) (key : u32) : bool -> match second b key with
+    | 0 -> arena.zero_inferred b key
+    | _ -> true
+
+let names_input :=
+  | (b : bytes) (ty : u32) : bool -> (
+    let other := subst b (node b 25 0 (first b ty) (fresh b) 0) (third b ty);
+    match convertible b (third b ty) other with
+      | true  -> false
+      | false -> true
   )
 
 // The second component of a pair moves over the places of the first one on the way.
@@ -110,6 +142,7 @@ let moved_element :=
   )
 
 // The constructor at its first n inputs, moved, and the line of the types of the rest.
+// The value is zero if one of these inputs may not say how the rest moves.
 let moved_inputs :=
   | (b : bytes) (line f term n : u32) : (u32, u32) -> match n with
     | 0 -> (
@@ -121,9 +154,13 @@ let moved_inputs :=
     )
     | _ -> (
       let (value, types) := moved_inputs b line f (first b term) (n - 1);
-      let x := second b term;
-      let y := moved b (inputs b types) f x;
-      (apply b value y, behind b types f x 0)
+      let x    := second b term;
+      let y    := moved b (inputs b types) f x;
+      let rest := behind b types f x 0;
+      match value with
+        | 0 -> (0, rest)
+        | _ when may_not_choose b (third b types) rest -> (0, rest)
+        | _                                            -> (apply b value y, rest)
     )
 
 let {super} line_of :=
@@ -147,7 +184,7 @@ let behind :=
 // The place at r of x, which moves along a line from the given end. That is a
 // transport too, over the part of the line from there to r. Where r is that end, the
 // part is constant.
-let on_the_way :=
+let {super} on_the_way :=
   | (b : bytes) (line f x r end : u32) : u32 -> (
     let j    := fresh b;
     let part := match end with

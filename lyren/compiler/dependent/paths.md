@@ -35,8 +35,10 @@ let id_path :=
 - **Implicit inputs.** An argument of type `x = y` fixes the implicit
   inputs that its domain names as carrier or endpoints, as in
   `| {u : level} {a : type u} {x y : a} (h : x = y) : x = y -> h`.
-- **Usage.** Endpoints index a type, so neither former demands a runtime
-  value, even of an `@ 0` input. Whoever reads an end [uses it](#usage-of-an-end).
+- **Usage.** `refl` demands no runtime value, even of an `@ 0` input. Whoever reads an
+  end [uses it](#usage-of-an-end). In the type that a signature or a clause states, a
+  path type uses nothing. As a value it uses its ends and their type, like
+  [every type](../../.x/spec/47-glued-types.md#erased-inputs-and-paths-between-types).
   A proof is an ordinary value: an `@ 0` proof cannot be returned.
 
 The [kernel](kernel_paths.lyr) derives `type u` for a path type from its carrier's
@@ -126,7 +128,8 @@ let carry :=
   a [transport](#transport) of `d`. Along an assumed path the term stays, so `refl`
   cannot prove that it equals `d`, even for a constant motive.
 - **Usage.** Both the method and the path are used once. An `@ 0` input can
-  be neither, except in a type. The motive is erased.
+  be neither, except in a type. The motive says how the method moves, so all that it
+  names is used without a limit (E49).
 - **Code.** The [specializer](specialize.md) emits only terms without paths.
   The inputs of `main` are words and operations on words, so every proof
   there has reduced to `refl` and every induction to its method. An
@@ -197,12 +200,11 @@ let read :=
 ```
 
 - **An end.** For `p : x = y`, `p 0` uses p and all that x uses, `p 1` p and all that y
-  uses. With `n @ 0` in `read` it is rejected (E49). In a type and in an argument for an
-  `@ 0` input it uses nothing, as everything there.
+  uses. With `n @ 0` in `read` it is rejected (E49). In a type that an input states and
+  in an argument for an `@ 0` input it uses nothing, as everything there.
 - **Another place.** `p i` uses only p. It belongs to a clause around it, which is a
   path with ends of its own.
-- **A transport.** One that stays uses its element and each path whose points its line
-  goes through. The rest of the line is a type.
+- **A transport.** One that stays uses its element and all that its line names.
 - **Normal forms.** The checker counts in the normal form of the end. So `m * 0` does not
   use m, while `m * (n + k)` uses it twice and is rejected for `m @ 1`. Two
   [joined paths](#composition) hold their ends, so they use them.
@@ -276,9 +278,16 @@ let start :=
   an unknown point h as `(unglue h)`.
 - **What computes.** `ua f g s c d` is a at 0 and b at 1. `unglue (glue q)` is q at every
   place, and `glue (unglue h)` is h. A path that joins two others in a glued type has an
-  element at each place. Nothing moves along `ua` yet. An induction along it is accepted,
-  but its transport stays, and `refl` does not prove that the result is f x.
-  [The plan](cubical.md#glued-types) has the rule.
+  element at each place.
+- **Values move.** `transport (ua f g s c d) x` is f x. [An
+  example](../examples/dependent/carry.lyr) takes a light to a flag, a flag back and a
+  function on lights to one on flags. Chapter 47 has
+  [the rule](../../.x/spec/47-glued-types.md#transport-along-glued-types). A law about
+  such a function moves only through an [opaque](README.md#opaque-definitions) lemma so
+  far. The direct proof ends in E39.
+- **Erased inputs.** They cannot say along which path a value moves. Chapter 47 has [both
+  parts](../../.x/spec/47-glued-types.md#erased-inputs-and-paths-between-types) of that
+  rule, E49 in [uses.lyr](uses.lyr) and a term that stays in transport.lyr.
 - **Size.** The kernel checks an equivalence again at each glued type that it meets.
   Boxes and glued types name the same parts many times. So each keeps what the last
   substitution gave for it, and a part is copied once. A glued type inside of a glued one
@@ -286,8 +295,9 @@ let start :=
 - **Implementation.** [glue.lyr](glue.lyr) makes a glued type for the checker and the
   kernel, [univalence.lyr](univalence.lyr) has the types of `ua`, `glue` and `unglue`
   and [kernel_glue.lyr](kernel_glue.lyr) the rules of the kernel. The cases about
-  [types](../../.x/tests/evidence/paths/glue.lyr) and
-  [elements](../../.x/tests/evidence/paths/elements.lyr), the
+  [types](../../.x/tests/evidence/paths/glue.lyr),
+  [elements](../../.x/tests/evidence/paths/elements.lyr) and
+  [moved values](../../.x/tests/evidence/paths/moves.lyr), the
   [attacks](../../../tests/soundness/README.md) and the
   [damaged evidence](../../../tests/compiler/evidence/mutations.md) test each premise.
 

@@ -109,7 +109,7 @@ as covered. Cases from tests/cases keep their IDs and observations as
 | PRF.POINT | [Paths by points](../spec/12-kernel.md#paths-by-points) | [Points](evidence/paths/points.lyr), [lines](evidence/paths/lines.lyr) |
 | PRF.MOVE | [Transport](../spec/12-kernel.md#transport) | [Induction along points](evidence/paths/transport.lyr) |
 | PRF.COMP | [Composition](../spec/12-kernel.md#composition) | [Joined paths](evidence/paths/composition.lyr) |
-| PRF.GLUE | [Glued types](../spec/47-glued-types.md) | [Paths between types](evidence/paths/glue.lyr), [elements](evidence/paths/elements.lyr) |
+| PRF.GLUE | [Glued types](../spec/47-glued-types.md) | [Paths between types](evidence/paths/glue.lyr), [elements](evidence/paths/elements.lyr), [moved values](evidence/paths/moves.lyr) |
 | PRF.PATH | [Path induction](../spec/12-kernel.md#path-induction) | [Induction](evidence/paths/induction.lyr) |
 | PRF.PAIR | [Dependent pairs](../spec/12-kernel.md#dependent-pairs) | [Pairs](evidence/pairs/dependent.lyr), [structures](evidence/pairs/structures.lyr) |
 | PRF.SUM | [Declared sums](../spec/12-kernel.md#declared-sums) | [Sums](evidence/sums/declared.lyr), [induction](evidence/sums/induction.lyr), [families](evidence/sums/families.lyr), [groups](evidence/sums/groups.lyr), [functions](evidence/sums/functions.lyr) |

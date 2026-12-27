@@ -87,7 +87,7 @@ Each of these changes made the replay fail as shown.
 | Deriving a path type one level above its carrier in the kernel | TYP.LEVEL.008 rejected E38 at paths |
 | Giving `refl` the expected path type in the checker | TYP.LEVEL.100 rejected by the kernel, E38 at distinct instead of refl |
 | Comparing the endpoints of paths without their carriers | TYP.LEVEL.103 accepted |
-| Counting the left endpoint of a path as a runtime use | TYP.LEVEL.098 rejected E49 at x |
+| Counting no endpoint in a type that is a value | TYP.LEVEL.098 accepted |
 | Giving a pair type the universe of its domain in the checker | TYP.LEVEL.007 rejected E38 at the pair type |
 | The same in the kernel | TYP.LEVEL.007 rejected E38 at pairs |
 

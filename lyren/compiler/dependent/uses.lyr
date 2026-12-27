@@ -3,6 +3,7 @@
 // knows no usage, so it finds no fault here.
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, load32, second, store32, tag_of, third)
+let env.package.dependent.higher.(is_higher)
 let env.package.dependent.terms
 
 // Demand the locals in a normal term that nobody wrote, such as an implicit
@@ -27,8 +28,10 @@ let {super} push :=
 let {super} pop :=
   | (b : bytes) (outer : u32) : u32 -> store32 b 56 outer
 
-// Types and levels demand nothing, and a method of an induction can run many
-// times. An input counts as unrestricted if its function has no known type here.
+// Levels and refl demand nothing, and a method of an induction can run many times. An
+// input counts as unrestricted if its function has no known type here. A type is a value
+// like others, since elements move along paths between types. So what it names is used,
+// but not the domain that a clause states for its input.
 let {super} spend :=
   | (b : bytes) (env term : u32) : u32 -> (
     let depth := arena.enter b;
@@ -44,21 +47,30 @@ let {super} spend :=
         spend_at b m env (second b term)
       )
       | 12 -> spend b env (third b term)
+      | 17 -> spend b env (third b term)
       | 64 -> spend b env (third b term)
       | 65 -> spend b env (first b term)
+      // The line says how the element moves.
       | 76 -> (
-        let _ := spend_line b env (first b term);
+        let _ := spend_freely b env (first b term);
         spend b env (third b term)
       )
-      | 77 -> spend_both b env (second b term) (third b term)
+      | 77 -> (
+        let _ := spend_freely b env (first b term);
+        spend_both b env (second b term) (third b term)
+      )
       | 78 -> spend b env (third b term)
-      | 61 -> spend_both b env (second b term) (third  b term)
-      | 39 -> spend_both b env (second b term) (third  b term)
-      | 47 -> spend_both b env (first  b term) (second b term)
+      | 61 -> spend_both b env (second b term) (third b term)
+      | 39 -> (
+        let _ := spend_freely b env (first b term);
+        spend_both b env (second b term) (third b term)
+      )
+      | 47 -> spend_both b env (first b term) (second b term)
       | 48 -> spend b env (first b term)
       | 51 -> (
-        let _ := spend_at b (scaled b 0) env (second b term);
-        spend_at b (scaled b 0) env (third b term)
+        let _ := spend_motives b env (first  b term);
+        let _ := spend_freely  b env (second b term);
+        spend_freely b env (third b term)
       )
       | 53 -> spend_both b env (first b term) (second b term)
       | 68 -> (
@@ -70,81 +82,53 @@ let {super} spend :=
       )
       | 69 -> spend_both b env (first b term) (second b term)
       | 71 -> (
-        let _ := spend_at b (scaled b 0) env (second b term);
-        spend_at b (scaled b 0) env (third b term)
+        let _ := spend_freely b env (second b term);
+        spend_freely b env (third b term)
       )
       // A value can move along a glued type by its equivalences.
-      | 84 -> spend b env (third b term)
+      | 84 -> spend_both b env (first  b term) (third b term)
       | 85 -> spend_both b env (second b term) (third b term)
       | 86 -> spend_both b env (first  b term) (third b term)
       | 87 -> spend_both b env (first  b term) (third b term)
+      | 11 -> spend_type b env term
+      | 46 -> spend_type b env term
+      | 36 when 0 < third b term -> spend_type b env term
+      | _                        -> 0;
+    arena.leave b 0
+  )
+
+let {super} spend_freely :=
+  | (b : bytes) (env term : u32) : u32 -> spend_at b (scaled b 0) env term
+
+// Every name in scope, for the sum that a declaration introduces.
+let {super} spend_scope :=
+  | (b : bytes) (env : u32) : u32 -> match env with
+    | 0 -> 0
+    | _ -> (
+      let _ := spend_freely b env (second b env |> first b);
+      spend_scope b (third b env)
+    )
+
+let spend_type :=
+  | (b : bytes) (env ty : u32) : u32 -> (
+    let _ := match tag_of b ty with
+      | 36 -> spend_freely b env (first b ty)
       | _  -> 0;
-    arena.leave b 0
+    let _ := spend_freely b env (second b ty);
+    spend_freely b env (third b ty)
   )
 
-// A transport moves its element along the paths whose points (65) its line of types
-// goes through, so it uses them. All else in the line is a type and demands nothing. A
-// side (61) and a tube (78) are parts of a composition.
-let spend_line :=
-  | (b : bytes) (env term : u32) : u32 -> (
-    let depth := arena.enter b;
-    let _     := match tag_of b term with
-      | _ when arena.failed b -> 0
-      | 65 -> spend b env (first b term)
-      | 10 -> line_fields b env (first b term) (second b term) 0
-      | 11 -> line_fields b env 0 (second b term) (third b term)
-      | 12 -> line_fields b env 0 (second b term) (third b term)
-      | 17 -> spend_line b env (third b term)
-      | 47 -> line_fields b env (first b term) (second b term) 0
-      | 48 -> spend_line b env (first b term)
-      | 61 -> line_fields b env 0 (second b term) (third b term)
-      | 64 -> spend_line b env (third b term)
-      | 68 -> line_fields b env (first b term) 0 (third b term)
-      | 76 -> line_fields b env (first b term) 0 (third b term)
-      | 78 -> spend_line b env (third b term)
-      | 85 -> (
-        let _ := spend_line b env (first b term);
-        spend_both b env (second b term) (third b term)
-      )
-      // An element of a glued type stands between two ends as the point of a path does.
-      | 86 -> spend_element b env term
-      | 87 -> spend_element b env term
-      | _ when has_fields (tag_of b term) ->
-        line_fields b env (first b term) (second b term) (third b term)
-      | _                                 -> 0;
-    arena.leave b 0
-  )
-
-let spend_element :=
-  | (b : bytes) (env term : u32) : u32 -> (
-    let _ := spend_line b env (second b term);
-    spend b env term
-  )
-
-// The kinds whose three fields are terms or zero.
-let has_fields : u32 -> bool :=
-  | 36 -> true
-  | 39 -> true
-  | 46 -> true
-  | 51 -> true
-  | 53 -> true
-  | 69 -> true
-  | 70 -> true
-  | 71 -> true
-  | 72 -> true
-  | 73 -> true
-  | 74 -> true
-  | 75 -> true
-  | 77 -> true
-  | 84 -> true
-  | _  -> false
-
-let line_fields :=
-  | (b : bytes) (env x y z : u32) : u32 -> (
-    let _ := spend_line b env x;
-    let _ := spend_line b env y;
-    spend_line b env z
-  )
+// The links (53) to the motives of an induction. An element of a sum with paths can be
+// a box, and then the result moves along the types that the motive gives.
+let spend_motives :=
+  | (b : bytes) (env link : u32) : u32 -> match link with
+    | 0 -> 0
+    | _ -> (
+      let _ := spend_motives b env (second b link);
+      match is_higher b (third b link) with
+        | true  -> spend_freely b env (first b link)
+        | false -> 0
+    )
 
 // The multiplier of an argument for the input key. An input with an inferred
 // zero takes it like an @ 0 input.

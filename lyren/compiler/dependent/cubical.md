@@ -3,7 +3,7 @@
 The [checker](README.md) has dimensions, [paths by points](paths.md#points-of-a-path),
 [transport](paths.md#transport), [composition](paths.md#composition) and
 [sums with paths](sums.md#sums-with-paths), which were the first steps of this plan, and
-[paths between types](paths.md#equal-types) that move nothing yet. This page says which
+[paths between types](paths.md#equal-types) that move values. This page says which
 rules come next, in which order and what the kernel has to check.
 Each step moves its part into [chapter 12](../../.x/spec/12-kernel.md#cubical-core)
 and [paths.md](paths.md). The rules are those of
@@ -51,7 +51,6 @@ stay until a later step or for good:
   moves can change the index of its constructor.
 - A box in a universe stays until step 8. It is not its base, even if no side holds or
   all sides are constant. With Glue the box is a type of its own there.
-- A transport along a line of glued types stays until step 7.
 - A box over an assumed type stays for good, and so does one without a side. Only the
   numbers have a rule for sides that do not change, because each path in them is
   constant.
@@ -74,16 +73,15 @@ and boxes chapter 12 says which premises it asks.
 - **Shared code.** Reductions and conversion stay in `substitution.lyr`, which
   the kernel shares with the checker.
 
-The kernel has 1,190 lines of its own and shares 2,850 with the checker.
+The kernel has 1,230 lines of its own and shares 3,030 with the checker.
 [The trusted base](trusted.md) says what a fault there proves. Transport added 60 lines
 to the kernel and 145 to the shared ones, composition 70 and 290, sums with paths
-120 to the shared ones, glued types 80 and 20, and their elements 40 and 150. For the
-others it is an estimate:
+120 to the shared ones, glued types 80 and 20, their elements 40 and 150, and transport
+along them 150 to the shared ones. For the others it is an estimate:
 
 | Step | Kernel | Shared lines |
 | --- | --- | --- |
 | 4 | 40 | 30 |
-| 7 | 0 | 150 |
 | 8 | 0 | 60 |
 
 Glue is in files of its own, so that a reader can see which laws depend on it.
@@ -103,13 +101,18 @@ no owned values, so chapter 27's rules for them are not touched.
 An erased input can decide a path. A function `∀ (k @ 0 : a) -> p (z k)` can move along
 a path between two functions, `| i k -> h k i`, and then its body holds `h k`. The same
 [written by hand](../../../tests/soundness/kernel/proof_uses_an_erased_input.lyr) is
-rejected (E49). It does no harm while paths leave no data, and two things keep it so:
+rejected (E49). It would let an erased input choose a value, since a path between types can move one value
+to another. Three things prevent that:
 
 - No rule takes an erased input for irrelevant. `f 1 = f 2` has no proof by `refl`,
   also for `f : ∀ (k @ 0 : nat) -> nat`.
-- A path moves no number to another one. With step 7 it does. So that has to refuse a
-  line of functions with an erased input whose result depends on that input and on the
-  place, unless the result takes the input as an erased one.
+- A type is a value that uses what it names. So a motive or a function to types cannot
+  name an erased input (E49).
+- A function or a constructor stays if one of its inputs with a usage says how the rest
+  moves. This also refuses a result that takes the input as an erased one.
+
+[Chapter 47](../../.x/spec/47-glued-types.md#erased-inputs-and-paths-between-types) has
+the last two as rules.
 
 ## Glued types
 
@@ -130,15 +133,14 @@ of CCHM section 6 leave these choices:
   compare their sides everywhere, so there the point would not do.
 - **Equivalence of a type with itself.** `ua` needs it at its end. Its record names the
   type alone, since each substitution would copy its ten functions. The kernel writes it
-  out and checks it like any other one.
+  out and checks it like any other one. A transport closes no box for it, but it does for
+  the written form, so the two do not convert.
+- **Transport.** Its known points are those where a side holds at each place of the line.
+  CCHM also names the face where the line is constant. There each side holds at each
+  place, so that face adds nothing.
 
-Two steps are left. Each one is sound without the next, since a term without a rule
-stays.
+One step is left. The checker is sound without it, since a term without a rule stays.
 
-- **Transport.** It takes an element to b, moves it there and corrects it with the
-  proofs c and d of the equivalences at 1. On the faces that hold for all i it is the
-  transport in t. Along `ua f g s c d` an element x comes to f x, up to a transport
-  along the constant line b.
 - **Boxes of types.** A box in a universe is the glued type of its base with a side for
   each of its own. The equivalence there is the identity, moved back along the side.
 
@@ -181,7 +183,6 @@ h            : ... -> path {| j -> path {| i -> p (flat j i)} k l} m n
 | Step | Accepted | Rejected |
 | --- | --- | --- |
 | 4. Quotient | Maps into a set that take related elements to one | A map that tells two related elements apart |
-| 7. Transport along them | `not` as a path from `bool` to `bool` that takes `true` to `false` | The same path as one that moves nothing |
 | 8. Boxes in a universe | Two such paths, one after the other, move a value twice | A box of types that is its base |
 
 Each step has its cases, an example in the package and the rows of

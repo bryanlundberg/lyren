@@ -55,7 +55,7 @@ there. So an arm is left out only if its type has no values.
 | A path constructor may be used without its inputs | cubicaltt #27 | Refused: `path_with_a_false_input` |
 | The ends of a path constructor are computed wrongly in an induction, above all where the sum occurs in its own path | redtt #234, #254, #309, cubicaltt #35, #47, #102 | `recursive_path_ends`, `group_joined_ends`, `path_for_some_inputs`, `path_by_a_computed_type` |
 | A binder catches a dimension, or two dimensions become one in the wrong order | redtt #184, #367, cooltt #288 | `place_caught_by_a_binder`, `diagonal_of_a_square` |
-| V, Glue and composed types keep too little of their faces | redtt #249, #419, cubicaltt #52 | Absent. A transport along composed types stays as it is |
+| V, Glue and composed types keep too little of their faces | redtt #249, #419, cubicaltt #52 | Elements of glued types keep a point for each side: `element_on_an_inner_face`, `elements_that_meet_on_one_cell`. A transport along composed types stays as it is |
 | An assumed equation between two values makes all terms equal | redtt #49, #139 | Absent. A program cannot write a side or a box |
 | An induction over a path proves that all loops are constant | Arend #295 | Refused: `two_loops_one` |
 

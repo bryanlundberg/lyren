@@ -29,7 +29,7 @@ induction, never calls itself, and has no univalence.
 | --- | --- | --- |
 | A term on a face reduces before a substitution to something else than after it | #9032 | A place keeps `i ∧ ¬i`, which is no end: `middle_of_a_path`, `diagonal_of_a_square` |
 | Ends or sides are checked where a term is checked, not where its type is inferred or generated | #8587, #8683, #8689 | A path by its points needs a type, and its ends are compared there: `ends_of_an_argument`, `ends_of_a_method`, `path_over_other_line`. No program can write a box. If one can some day, its sides have to be compared in the kernel and not in the elaborator alone |
-| Glue: its universe, its conversion on a face, a map without a left inverse, its transport | #5661, #5838, #8974, #9031 | Absent, so no path joins two types that differ: `path_between_types`. Two glued values have to be compared on the face as well, and Glue lies in the larger universe of both parts |
+| Glue: its universe, its conversion on a face, a map without a left inverse, its transport | #5661, #5838, #8974, #9031 | A map needs an inverse and all paths to it: `path_from_a_constant_map`, `path_between_types`. Two glued values are compared on the face as well: `elements_with_one_base`. Both types of a path lie in one universe: `path_leaves_its_universe`. Transport goes by the map: `switched_value_stays`, `value_moves_back_by_the_map`, `path_of_a_map_is_refl` |
 | A clause for all other cases also takes boxes, or skips the ends of a path | #2956, #7033 | Absent. An induction names a method for each path, and its ends are compared: `joined_ends_told_apart`, `truth_out_of_a_truncation`, `two_loops_one` |
 
 ## Sums
@@ -55,7 +55,7 @@ induction, never calls itself, and has no univalence.
 | An erased path moves a value | #4784, #5448 | Refused: `erased_path_moves`, `proof_uses_an_erased_input` |
 | A sum has erased parts | #4638, #5079, #5920, #6413 | A constructor can take them in braces, and each method takes them erased: `erased_part_of_a_sum`, `path_end_of_an_erased_part`, `path_end_of_a_constructor` |
 | An erased value is an end of a path | own | It was accepted here, since `refl` uses no end and nobody counted the reader of one. Now the reader uses it: `path_end_*`, `erased_proof_in_an_implicit_input` |
-| A function with an erased input is moved to one that reads it | `TranspErasedPi`, `Erasure-subtyping` | Another type: `moved_function_reads_erased`, `reader_as_erased_function`. An erased input can still [choose a path](../../../lyren/compiler/dependent/cubical.md#the-erased-program), but no number: `erased_input_chooses_a_path` |
+| A function with an erased input is moved to one that reads it | `TranspErasedPi`, `Erasure-subtyping` | Another type: `moved_function_reads_erased`, `reader_as_erased_function`. No erased input [chooses a path](../../../lyren/.x/spec/47-glued-types.md#erased-inputs-and-paths-between-types): `erased_input_chooses_a_path`, `erased_input_chooses_a_type`, `erased_part_chooses_a_type`, `erased_input_in_a_motive` |
 | Two values that differ in an erased part are one | own | They stay apart: `erased_input_is_irrelevant`, `erased_part_is_irrelevant` |
 
 ## Ends of functions

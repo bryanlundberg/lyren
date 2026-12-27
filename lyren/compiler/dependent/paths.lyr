@@ -8,6 +8,7 @@ let env.package.dependent.check
 let env.package.dependent.check.(checked, fits, infer, infer_at)
 let env.package.dependent.faces
 let env.package.dependent.faces.(true_face)
+let env.package.dependent.higher.(is_higher)
 let env.package.dependent.kernel_paths.(in_one_type, motive_at, motive_type)
 let env.package.dependent.kernel_sums.(head_of, last_codomain)
 let env.package.dependent.numbers
@@ -50,7 +51,7 @@ let {super} reflexivity :=
 // Spec 11: a path between elements of a fixed type in type u also lives
 // in type u. The prelude's path applied to x is | (y : a) -> path x y at
 // the carrier a of x, so the right endpoint must inhabit a (E37).
-// Endpoints index a type, so x is erased and y has an inferred zero. A
+// The path type uses both endpoints where it is a value, see uses.lyr. A
 // carrier whose sort is unknown here leaves the level open (E36). The
 // occurrence of path records its type at this carrier. An argument in braces
 // without a name is a line of types.
@@ -61,11 +62,11 @@ let {super} from :=
 
 let from_left :=
   | (b : bytes) (env head arg : u32) : u32 -> (
-    let left    := infer_at b env arg 0;
+    let left    := infer_at b env arg (uses.scaled b 0);
     let carrier := terms.published b (second b left);
     let rank    := terms.sort_of b env carrier;
+    let _       := uses.spend_freely b env carrier;
     let y       := terms.fresh b;
-    let erased  := arena.mark_braces b y 2;
     let ty      := node b 11 0 y carrier (terms.universe b rank);
     let fact    := terms.remember b head (node b 11 0 (terms.fresh b) carrier ty);
     match rank with
@@ -81,8 +82,6 @@ let over_line :=
     let line  := first b entry;
     let start := terms.fresh b;
     let end   := terms.fresh b;
-    let _     := arena.mark_braces b start 2;
-    let _     := arena.mark_braces b end   2;
     let value := node b 36 0 line start end;
     let low   := carrier_at b value 0;
     let high  := carrier_at b value (true_face b);
@@ -102,7 +101,7 @@ let line_of :=
       | 12 when second b clause + second b arg = 0 -> match tag_of b body with
         | 12 -> reject_at b 36 (first b body)
         | _  -> (
-          let entry := check.annotation b inner body;
+          let entry := check.type_at b inner body (uses.scaled b 0);
           typed b (node b 64 0 (key_of b inner) 0 (first b entry)) (second b entry)
         )
       | _                                          -> reject_at b 37 arg
@@ -199,10 +198,10 @@ let {super} no_value :=
 
 // Spec 10: x = y is path x y at the common type of its endpoints. The left
 // one gives that type, unless it is a numeral, which has the type of the
-// other side. The endpoints index a type, so both are erased.
+// other side. The type uses both where it is a value, see uses.lyr.
 let {super} between :=
   | (b : bytes) (env left right : u32) -> (
-    let outer := uses.push b 0;
+    let outer := uses.push b (uses.scaled b 0);
     let entry := match tag_of b left with
       | 2 -> infer b env right
       | _ -> infer b env left;
@@ -211,6 +210,7 @@ let {super} between :=
     let ends    := match tag_of b left with
       | 2 -> node b 36 0 carrier (checked b env left carrier 37) known
       | _ -> node b 36 0 carrier known (checked b env right carrier 37);
+    let _    := uses.spend b env carrier;
     let _    := uses.pop b outer;
     let rank := terms.sort_of b env carrier;
     match rank with
@@ -252,6 +252,9 @@ let {super} induction_from :=
     let entry  := infer_at b env arg 0;
     let family := second b entry;
     let last   := second b (sums.last_input b family);
+    let _      := match moving b family with
+      | true  -> uses.spend_freely b env (first b entry)
+      | false -> 0;
     match tag_of b (head_of b last) with
       | _ when tag_of b family = 46 -> sums.induction b head arg entry
       | 49 when tag_of b (last_codomain b family) = 3 ->
@@ -261,14 +264,30 @@ let {super} induction_from :=
       | _  -> induction b head arg entry
   )
 
+// Whether an induction can move its result along the types that its motives give. It
+// does so along a path, and at a box in a sum with paths.
+let moving :=
+  | (b : bytes) (family : u32) : bool -> match tag_of b family with
+    | 46 -> match moving b (second b family) with
+      | true  -> true
+      | false -> moving b (third b family)
+    | _  -> (
+      let former := second b (sums.last_input b family) |> head_of b;
+      match tag_of b former with
+        | 49 -> is_higher b former
+        | 34 -> false
+        | 70 -> false
+        | _  -> true
+    )
+
 // Spec 12: path induction. The prelude's elim applied to a motive p of
 // type forall (z : a) -> path x z -> type v is the function
 // | (d @ 1 : p x refl) {z : a} (h @ 1 : path x z) : p z h -> elim p d h.
-// The motive must have that type for some a, x and v (E37). It only
-// indexes types, so it is erased, and the end z has an inferred zero. The
-// method is moved to the result once, as chapter 27 requires of identity
-// transport, and the proof decides whether it computes, so neither is
-// erased. The occurrence of elim records its type at this motive.
+// The motive must have that type for some a, x and v (E37). It says how the
+// method moves, so all that it names is used, see uses.lyr. The method is
+// moved to the result once, as chapter 27 requires of identity transport,
+// and the proof decides whether it computes, so neither is erased. The
+// occurrence of elim records its type at this motive.
 let induction :=
   | (b : bytes) (head arg entry : u32) : u32 -> (
     let motive := first b entry;

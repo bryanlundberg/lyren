@@ -225,14 +225,15 @@ tr {| i -> (y : b i, c i y)} [f] (x, z)
   one type at every i. Such a line is not known to be constant, as `| i -> x`
   [is not refl](#paths-by-points). `elim` proves that both paths are equal, and
   [an example](../../compiler/examples/dependent/constant.lyr) shows how.
-- **Usage.** One that stays uses x and each path whose points are in the line. All else
-  in the line is a type.
+- **Usage.** One that stays uses x and all that its line names.
+- **Inputs with a usage.** A function or a constructor stays if one of its inputs would
+  say how the rest moves and [may not](47-glued-types.md#erased-inputs-and-paths-between-types).
 - **Faces.** Where the face of a path holds everywhere, the path is refl. The kernel
   asks for each cell of a face whether the point at i converts to the point at 0, with
   the endpoints of the cell in place of its dimensions.
 
-A transport along [`ua`](#glued-types) stays too, until the
-[plan](../../compiler/dependent/cubical.md) comes to its rule.
+Along [`ua`](#glued-types) a value moves by the map. Chapter 47 has
+[the rule](47-glued-types.md#transport-along-glued-types).
 
 ## Composition
 
@@ -292,7 +293,7 @@ one after the other.
 
 A glued type is a type with an equivalence from another type on each of some faces. It
 makes a path between two types out of an equivalence. [Chapter 47](47-glued-types.md)
-has the rules for these types and their elements.
+has the rules for these types, for their elements and for values that move along them.
 
 ## Dependent pairs
 
