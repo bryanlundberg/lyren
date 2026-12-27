@@ -2,10 +2,10 @@
 // frames, and which declarations call themselves again other than in tail position.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put)
+let env.s0.mem.(bytes, put)
 
-// How many calls the bodies of a unit may have. One near the limits of the parser had
-// more than 4,096.
+// Keep the scan's own call limit. Its 1,024 declarations and 8,192
+// edges fit the tables later used by Wire (2,048 rows and 16,384 edges).
 let fr_ast_elimit := 8192
 
 // Pre-scan all top-level function declarations to detect:
@@ -16,6 +16,8 @@ let fr_ast_elimit := 8192
 // for the heap. A world keeps the heap for the texts of its callers.
 let fr_prescan_module :=
   | (b e f : bytes) (first : u32) (world : bool) : u32 -> (
+    let n := declaration_count e;
+    let _ := fr_clear_decls f n;
     let _ := fr_prescan_decls b e f first;
     let _ := match true with
       | _ when fr_is_prog f -> 0
@@ -23,9 +25,22 @@ let fr_prescan_module :=
       | _ -> match load_word f fr_mod_bump_off with
         | 0 -> store_word f fr_base_addr_off fr_prog_base_addr
         | _ -> 0;
-    let n := declaration_count e;
-    fr_mark_ast_cycles f 0 n
+    let _ := fr_mark_ast_cycles e f n;
+    // fr_record_func resets each new head. Row zero already exists for
+    // indirect calls, so discard its declaration edges here.
+    let _ := store_word f fr_edge_count_off 0;
+    store_word f (fr_fn_row 0 + 16) 0
   )
+
+let fr_clear_decls :=
+  | (f : bytes) (left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let i := left - 1;
+      let _ := put (f, fr_ast_cycle_base + i, 0);
+      let _ := store_word f (fr_fn_row i + 16) 0;
+      fr_clear_decls f i
+    )
 
 let fr_prescan_decls :=
   | (b e f : bytes) (node : u32) : u32 -> match node with
@@ -179,76 +194,30 @@ let fr_scan_children :=
 
 let fr_add_ast_edge :=
   | (e f : bytes) (caller callee : u32) (tail : bool) : u32 -> (
-    let cnt := load_word f fr_ast_ecnt_off;
+    let cnt := load_word f fr_edge_count_off;
     match true with
       | _ when opposite (cnt < fr_ast_elimit) ->
         exhausted e limit_steps 0
       | _ when opposite (caller < elaborate_declaration_limit) -> 0
       | _ when opposite (callee < elaborate_declaration_limit) -> 0
       | _ -> (
-        let idx  := cnt + 1;
-        let row  := fr_ast_edge_base + cnt * 8;
-        let prev := load_word f (fr_ast_head_base + caller * 4);
         let tbit := match tail with
           | true  -> 1
           | false -> 0;
-        let _ := store_word f row prev;
-        let _ := store_word f (row + 4) (callee * 2 + tbit);
-        let _ := store_word f (fr_ast_head_base + caller * 4) idx;
-        store_word f fr_ast_ecnt_off idx
+        fr_add_cg_edge e f caller callee tbit
       )
   )
 
-// Mark declaration `i` in `fr_ast_cycle_base` if reachable from itself via a
-// path containing at least one non-tail edge.
+// A closed walk through a declaration can use a non-tail edge exactly
+// when that edge lies inside its strongly connected component. The
+// endpoints are already row numbers. Count calls even when fr_begin_func
+// will never read a cycle flag, to keep the same limit on the scan.
 let fr_mark_ast_cycles :=
-  | (f : bytes) (i n : u32) : u32 -> match i < n with
-    | false -> 0
-    | true  -> (
-      let _ := fr_zero_bytes f fr_dfs_base 0 n;
-      let _ := match fr_ast_reaches_nontail f i i false with
-        | true  -> put (f, fr_ast_cycle_base + i, 1)
-        | false -> 0;
-      fr_mark_ast_cycles f (i + 1) n
-    )
-
-let fr_ast_reaches_nontail :=
-  | (f : bytes) (start cur : u32) (seen_nt : bool) : bool ->
-    fr_ast_walk_edges f start (load_word f (fr_ast_head_base + cur * 4)) seen_nt
-
-let fr_ast_walk_edges :=
-  | (f : bytes) (start edge : u32) (seen_nt : bool) : bool -> match edge with
-    | 0 -> false
+  | (e f : bytes) (n : u32) : u32 -> match true with
+    | _ when fr_is_prog f -> 0
+    | _ when load_word f fr_mod_frame_off = 0  -> 0
+    | _ when load_word f fr_edge_count_off = 0 -> 0
     | _ -> (
-      let row   := fr_ast_edge_base + (edge - 1) * 8;
-      let next  := load_word f row;
-      let pword := load_word f (row + 4);
-      let dst   := pword / 2;
-      let nt    := match pword % 2 with
-        | 0 -> true
-        | _ -> seen_nt;
-      match fr_ast_step_dst f start dst nt with
-        | true  -> true
-        | false -> fr_ast_walk_edges f start next seen_nt
+      let _ := fr_components e f n fr_decl_graph;
+      0
     )
-
-let fr_ast_step_dst :=
-  | (f : bytes) (start dst : u32) (nt : bool) : bool -> match dst = start with
-    | true  -> nt
-    | false -> (
-      let bit := match nt with
-        | true  -> 2
-        | false -> 1;
-      let vis := get (f, fr_dfs_base + dst);
-      match fr_has_vis_bit vis bit with
-        | true  -> false
-        | false -> (
-          let _ := put (f, fr_dfs_base + dst, vis + bit);
-          fr_ast_reaches_nontail f start dst nt
-        )
-    )
-
-let fr_has_vis_bit :=
-  | (vis bit : u32) : bool -> match bit with
-    | 1 -> vis % 2 = 1
-    | _ -> vis / 2 % 2 = 1

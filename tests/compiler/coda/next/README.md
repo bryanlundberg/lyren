@@ -43,6 +43,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    six rows in the frame graph. With 13 buckets the program entry and the
    row for calls through references share buckets 0 and 1 with `main` and
    `first`. Both lookups must compare the full function id.
+   In [`cycle_frames`](memory_programs.txt), only `main` allocates a cell.
+   The call from `step` to `hub` forces a frame on both and on `back`,
+   which can reach that call and return through `hub`. The caller `outside`
+   stays frameless. The generated `deep_frames` program reaches its one
+   cell through 512 functions, needs 64 bytes of room and returns 11.
    [entry_refusals.lyr](entry_refusals.lyr) holds
    what Program mode refuses. Missing or non-unit `main` entries and non-printable
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`

@@ -1,6 +1,5 @@
-// Per-function frame finalization (`enter`/`room`/`leave`), Wire v1 call-graph
-// recording, Tarjan SCC cycle analysis, and module `"room"` / `"memory"` page
-// computation for next_coda.
+// Finalize frames and analyze the calls between declarations, then
+// the calls between Wire functions, to size the module's memory.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
@@ -27,11 +26,8 @@ let fr_reset_module :=
     let _ := store_word f fr_fn_count_off   1;
     let _ := store_word f fr_edge_count_off 0;
     let _ := store_word f fr_any_frame_off  0;
-    let _ := store_word f fr_ast_ecnt_off   0;
     let _ := fr_zero_words f (fr_fn_row 0) 0 6;
-    let _ := store_word f (fr_fn_row 0) fr_any_ref_id;
-    let _ := fr_zero_bytes f fr_ast_cycle_base 0 1024;
-    fr_zero_words f fr_ast_head_base 0 1024
+    store_word f (fr_fn_row 0) fr_any_ref_id
   )
 
 let fr_zero_bytes :=
@@ -218,10 +214,9 @@ let fr_compute_room :=
     | _ when fr_heap_missed o f -> unsupported e missing_memory
       (load_word o out_bump_off - 1)
     | _ -> (
-      let n := load_word f fr_fn_count_off;
-      let _ := fr_resolve_edges f n (load_word f fr_edge_count_off);
-      let _ := fr_zero_words f fr_dfs_base 0 (n * 4);
-      let (has_nt, _, _) := fr_tarjan_all e f 0 n 0 0 false prog;
+      let n      := load_word f fr_fn_count_off;
+      let _      := fr_resolve_edges f n (load_word f fr_edge_count_off);
+      let has_nt := fr_components e f n (fr_wire_graph prog);
       match elaborate_failed e with
         | true  -> 0
         | false -> (
@@ -249,79 +244,119 @@ let fr_with_rec_room :=
       | true  -> raw_r
       | false -> raw_r + 65536
 
-let fr_tarjan_all :=
-  | (e f : bytes) (u n timer sp : u32) (has_nt prog : bool) : (bool, u32, u32) ->
-    match true with
-      | _ when elaborate_failed e   -> (has_nt, timer, sp)
-      | _ when opposite (u < n)     -> (has_nt, timer, sp)
-      | _ when 0 < fr_dfs_get f u 0 -> fr_tarjan_all e f (u + 1) n timer sp
-        has_nt prog
-      | _ -> (
-        let (nt1, t1, sp1) := fr_tarjan_dfs e f u timer sp has_nt prog;
-        fr_tarjan_all e f (u + 1) n t1 sp1 nt1 prog
-      )
+let fr_graph := (
+  | fr_decl_graph
+  | fr_wire_graph bool
+)
 
+let fr_components :=
+  | (e f : bytes) (n : u32) (graph : fr_graph) : bool -> (
+    let _ := fr_zero_words f fr_dfs_base 0 (n * 4);
+    fr_tarjan_all e f 0 n 0 false graph
+  )
+
+// Each new search starts with an empty stack. When it returns, even
+// the component of its root has been popped, or lowering has failed.
+let fr_tarjan_all :=
+  | (e f : bytes) (u n timer : u32) (has_nt : bool) (graph : fr_graph)
+    : bool -> match true with
+    | _ when elaborate_failed e   -> has_nt
+    | _ when opposite (u < n)     -> has_nt
+    | _ when 0 < fr_dfs_get f u 0 -> fr_tarjan_all e f (u + 1) n timer has_nt graph
+    | _ -> (
+      let (nt, t) := fr_tarjan_dfs e f u 1 timer 0 has_nt graph;
+      fr_tarjan_all e f (u + 1) n t nt graph
+    )
+
+// Keep the return to a parent in the on-stack word. Zero means off
+// the stack, 1 a search root and 2 a member of the component closing
+// now. Otherwise the low half holds the parent plus 3 and the high
+// half the next edge to take there. There are at most 2,048 functions
+// and 16,384 edges. Traversal takes constant host stack space.
 let fr_tarjan_dfs :=
-  | (e f : bytes) (u timer sp : u32) (has_nt prog : bool) : (bool, u32, u32) -> (
+  | (e f : bytes) (u back timer sp : u32) (has_nt : bool) (graph : fr_graph)
+    : (bool, u32) -> (
     let t1 := timer + 1;
     let _  := fr_dfs_set f u  0  t1;
     let _  := fr_dfs_set f u  4  t1;
-    let _  := fr_dfs_set f u  8  1;
+    let _  := fr_dfs_set f u  8  back;
     let _  := fr_dfs_set f sp 12 u;
-    let (nt1, t2, sp1) := fr_tarjan_edges e f u (load_word f (fr_fn_row u + 16))
-      t1 (sp + 1) has_nt prog;
-    match true with
-      | _ when elaborate_failed e -> (nt1, t2, sp1)
-      | _ when fr_dfs_get f u 4 = fr_dfs_get f u 0 -> (
-        let (nt2, sp2) := fr_close_scc e f u sp1 nt1 prog;
-        (nt2, t2, sp2)
-      )
-      | _                                          -> (nt1, t2, sp1)
+    fr_tarjan_edges e f u (load_word f (fr_fn_row u + 16)) t1 (sp + 1) has_nt graph
   )
 
 let fr_tarjan_edges :=
-  | (e f : bytes) (u edge timer sp : u32) (has_nt prog : bool)
-    : (bool, u32, u32) -> match edge with
-    | 0 -> (has_nt, timer, sp)
-    | _ when elaborate_failed e -> (has_nt, timer, sp)
+  | (e f : bytes) (u edge timer sp : u32) (has_nt : bool) (graph : fr_graph)
+    : (bool, u32) -> match edge with
+    | 0 -> fr_tarjan_return e f u timer sp has_nt graph
     | _ -> (
       let erow := fr_edge_row (edge - 1);
       let next := load_word f erow;
       let v    := load_word f (erow + 4);
       match v = fr_fn_limit with
-        | true  -> fr_tarjan_edges e f u next timer sp has_nt prog
+        | true  -> fr_tarjan_edges e f u next timer sp has_nt graph
         | false -> match fr_dfs_get f v 0 with
-          | 0 -> (
-            let (nt1, t1, sp1) := fr_tarjan_dfs e f v timer sp has_nt prog;
-            let _ := fr_lower_low f u (fr_dfs_get f v 4);
-            fr_tarjan_edges e f u next t1 sp1 nt1 prog
-          )
+          | 0 -> fr_tarjan_dfs e f v (u + 3 + 65536 * next) timer sp has_nt graph
           | _ -> (
             let _ := match fr_dfs_get f v 8 with
-              | 1 -> fr_lower_low f u (fr_dfs_get f v 0)
-              | _ -> 0;
-            fr_tarjan_edges e f u next timer sp has_nt prog
+              | 0 -> 0
+              | _ -> fr_lower_low f u (fr_dfs_get f v 0);
+            fr_tarjan_edges e f u next timer sp has_nt graph
           )
     )
 
-// Complete the SCC rooted at `root`: mark members with `on = 2`, check for
-// non-tail intra-SCC edges, compute finite `scc_room`, and pop the stack.
+// Closing a component clears the on-stack word. Pick up the return
+// first, then lower the parent's low link just as after a recursive call.
+let fr_tarjan_return :=
+  | (e f : bytes) (u timer sp : u32) (has_nt : bool) (graph : fr_graph)
+    : (bool, u32) -> (
+    let back := fr_dfs_get f u 8;
+    let (nt, left) := match fr_dfs_get f u 4 = fr_dfs_get f u 0 with
+      | true  -> fr_close_scc e f u sp has_nt graph
+      | false -> (has_nt, sp);
+    match back with
+      | 1 -> (nt, timer)
+      | _ when elaborate_failed e -> (nt, timer)
+      | _ -> (
+        let parent := back % 65536 - 3;
+        let _      := fr_lower_low f parent (fr_dfs_get f u 4);
+        fr_tarjan_edges e f parent (back / 65536) timer left nt graph
+      )
+  )
+
+// Mark members with 2 until every edge has been checked. The scan
+// needs one flag per declaration and Wire needs one room per function.
 let fr_close_scc :=
-  | (e f : bytes) (root sp : u32) (has_nt prog : bool) : (bool, u32) -> (
+  | (e f : bytes) (root sp : u32) (has_nt : bool) (graph : fr_graph)
+    : (bool, u32) -> (
     let base  := fr_mark_scc f root sp;
     let nt_in := fr_scc_has_nontail f base sp;
-    let _     := match nt_in with
-      | false -> 0
-      | true  -> match prog with
-        | true  -> unsupported e missing_memory (load_word f (fr_fn_row root + 12))
-        | false -> 0;
-    let room  := fr_scc_room   f base sp 0;
-    let _     := fr_finish_scc f base sp room;
+    let _     := match graph with
+      | fr_decl_graph -> fr_finish_decls f base sp nt_in
+      | fr_wire_graph prog -> (
+        let _ := match nt_in with
+          | false -> 0
+          | true  -> match prog with
+            | true  -> unsupported e missing_memory (load_word f (fr_fn_row root + 12))
+            | false -> 0;
+        fr_finish_scc f base sp (fr_scc_room f base sp 0)
+      );
     let nt_ok := match nt_in with
       | true  -> true
       | false -> has_nt;
     (nt_ok, base)
   )
+
+let fr_finish_decls :=
+  | (f : bytes) (i sp : u32) (nt : bool) : u32 -> match i < sp with
+    | false -> 0
+    | true  -> (
+      let w := fr_dfs_get f i 12;
+      let _ := fr_dfs_set f w 8 0;
+      let _ := match nt with
+        | true  -> put (f, fr_ast_cycle_base + w, 1)
+        | false -> 0;
+      fr_finish_decls f (i + 1) sp nt
+    )
 
 let fr_mark_scc :=
   | (f : bytes) (root sp : u32) : u32 -> (
