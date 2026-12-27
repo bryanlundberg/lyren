@@ -63,10 +63,12 @@ Separately, over all byte pairs, `x < n - 3` admits 759 counterexamples to
 the replacement without the guard and zero with it.
 
 The actual 32-bit `ranges` output must match the proposed graph in G and
-the input in M and J. Verify all nine modules. Compare eight executions
-per graph, including wrap boundaries. At `x = n = 0` and flag 1, both bad
+the input in M and J byte for byte. Verify all nine modules. Compare eight
+executions per graph, including wrap boundaries. At `x = n = 0` and flag 1, both bad
 proposals change 0 to 1. An inconclusive run stops the experiment.
 The byte sweep alone cannot establish a theorem for 32 bits.
+[Suite 52](../compiler/coda/graph/README.md#passes) uses the same generator
+in CI and checks the expected results of all eight runs in both wire formats.
 
 ## [4073](https://github.com/ubugeeei-prod/lyren/issues/4073) · Mutation of a library law
 

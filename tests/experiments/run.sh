@@ -85,9 +85,7 @@ window() {
     fi
     printf %s "${g}V" | "$d/window" |
       grep -Fx "without lower bound: 759, with bound: 0, $why"
-    tr -d '[:space:]' < "$wanted" > "$f.expected"
-    tr -d '[:space:]' < "$f.out" > "$f.actual"
-    cmp "$f.expected" "$f.actual"
+    cmp "$wanted" "$f.out"
   done
 }
 
