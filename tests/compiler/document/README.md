@@ -25,3 +25,6 @@ Last it prints how far [ownership, dependent types and
 effects](../../../lyren/.x/tests/finish.md) are, as
 [finish.lyr](../../../lyren/.x/runner/finish.lyr) counts it. The page and the
 cases in [finish.txt](finish.txt) have their answer in [finish.out](finish.out).
+A first line of `?` adds [the pending phases](finish.pending) before that
+answer. The sample checks a repeated case, an editor claim outside the count,
+a pending check, a native run waiting alone and a final run waiting in both engines.

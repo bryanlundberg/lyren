@@ -6,7 +6,8 @@
 //
 // and one for each system. A tick is closed when all its cases pass and none
 // of the four counts is zero. A name on the page that no case has stops the
-// program before it prints any of them.
+// program before it prints any totals. With ? on a line before the page, it
+// also lists pending claims as it reads the cases.
 let env.memory := 8
 
 let env.std.cmp.(same)
@@ -19,12 +20,27 @@ let env.std.text.find
 let env.std.text.list
 let env.std.text.scan
 
+let listing := (
+  | totals
+  | details bytes
+)
+
 let main :=
   | (_ : u32) : u32 -> (
-    let t     := new_table 0;
+    let t := new_table 0;
+    let table (line := line, ..) := t;
+    let item := next_kind line;
+    let (mode, start) := match item with
+      | inner_line n -> match n with
+        | 1 when get (line, 0) = 63 -> (details "", next_kind line)
+        | _                         -> (totals, item)
+      | no_line       -> (totals, item)
+      | tick_row _    -> (totals, item)
+      | case_start _  -> (totals, item)
+      | field_start _ -> (totals, item);
     let empty := page (names := [], places := 0, spans := []);
     let page (names := names, spans := spans, ..) :=
-      read_lines t empty [] elsewhere;
+      read_lines t empty [] elsewhere mode start;
     match wrong_names t names spans 0 with
       | 0 -> (
         let first := system (name := "", ticks := 0, closed := 0);
@@ -74,26 +90,41 @@ let field := (
 
 // Read every line. ticks holds the ticks that name the current case.
 let read_lines :=
-  | (t : table) (seen : page) (ticks : [u32]) (open : field) : page -> (
+  | (t : table) (seen : page) (ticks : [u32]) (open : field)
+    (mode : listing) (row : kind) : page -> (
     let table (line := line, ..) := t;
-    match next_kind line with
+    match row with
       | no_line    -> (
-        let _ := settle t ticks;
+        let _ := settle t seen ticks mode;
         seen
       )
-      | tick_row n -> read_lines t (with_tick seen (copy.take n line)) ticks open
+      | tick_row n -> (
+        let next := with_tick seen (copy.take n line);
+        read_lines t next ticks open mode (next_kind line)
+      )
       | case_start n -> (
-        let _ := settle t ticks;
-        read_lines t seen (ticks_of t seen (copy.take n line)) elsewhere
+        let _    := settle t seen ticks mode;
+        let text := copy.take n line;
+        let next := ticks_of t seen text;
+        let view := match mode with
+          | totals    -> totals
+          | details _ -> details (case_name text);
+        read_lines t seen next elsewhere view (next_kind line)
       )
       | field_start (n, next) -> (
         let _ := hear t n next;
-        read_lines t seen ticks next
+        read_lines t seen ticks next mode (next_kind line)
       )
       | inner_line n -> (
         let _ := hear t n open;
-        read_lines t seen ticks open
+        read_lines t seen ticks open mode (next_kind line)
       )
+  )
+
+let case_name :=
+  | (text : bytes) : bytes -> (
+    let start := size "  id := \"";
+    copy.slice start (scan.until 34 text start) text
   )
 
 // What a line is, with its size. A case writes its id and its phases two columns
@@ -308,11 +339,43 @@ let note :=
 
 // Add the notes of a case to its ticks and clear them for the next one.
 let settle :=
-  | (t : table) (ticks : [u32]) : u32 -> (
+  | (t : table) (seen : page) (ticks : [u32]) (mode : listing) : u32 -> (
     let table (counts := counts, said := said, ..) := t;
+    let _ := match mode with
+      | totals     -> 0
+      | details id -> (
+        let page (names := names, ..) := seen;
+        list_pending names ticks said id
+      );
     let _ := add_case counts said ticks;
     copy.fill said 0 notes 0
   )
+
+let list_pending :=
+  | (names : [bytes]) (ticks : [u32]) (said id : bytes) : u32 -> match ticks with
+    | [] -> 0
+    | [tick, ..rest] -> (
+      let waiting := get (said, check_waits);
+      let execute := get (said, run_waits);
+      let native  := get (said, native_waits);
+      match waiting + execute + native with
+        | 0 -> 0
+        | _ -> (
+          let _ := print.text (nth names (list.length names - 1 - tick));
+          let _ := write 32;
+          let _ := print.text id;
+          let _ := stage waiting " check";
+          let _ := stage execute " execute";
+          let _ := stage native  " native";
+          let _ := write 10;
+          list_pending names rest said id
+        )
+    )
+
+let stage :=
+  | (waiting : u32) (name : bytes) : u32 -> match waiting with
+    | 0 -> 0
+    | _ -> print.text name
 
 // Six words for a tick: its cases, those that pass, and the accepted checks,
 // refused checks, runs and native runs that pass.

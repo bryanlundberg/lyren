@@ -24,6 +24,13 @@ own.10 2 of 32 pass: 2 accepted, 0 refused, 0 run, 0 native
 own: 0 of 18 ticks closed
 ```
 
+To see which claims are still pending, put a line containing only `?` before
+the page. For example, prefix the list of files in the command above with
+`printf '?\n' | cat -` in place of `cat`. The same totals follow lines like
+`own.2 MEM.FACT.003 execute native` in the [sample](../../../tests/compiler/document/finish.txt).
+Read this as a case that still needs both a reference run and a native run.
+A tick with no pending claims may still lack one of the four kinds of evidence.
+
 CI runs [the program](../runner/finish.lyr) after the
 [replay](README.md#reproduce) of all cases and shows its lines in the log, so a
 case that says `pass` has passed. The last column names cases as `MEM.PROJ` for
