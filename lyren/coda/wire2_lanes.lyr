@@ -1,0 +1,109 @@
+// The operations of lane_ops.lyr and features.lyr in the bodies of Wire v2. All of them
+// stand behind the byte f0, which a byte for the operation follows. The numbers are those
+// of the table in coda/.x/spec/wire-v2-binary.md. Behind them stand the shape and the lane,
+// if the operation has one, and then the operands.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let w2_lanes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o f op a c d next -> (
+    let _ := w2_note o w2_uses_vectors;
+    let _ := w2_put  o 240;
+    let _ := w2_lanes_code op a |> w2_put o;
+    match op with
+      | 67 -> (
+        let _ := w2_shape o (a % shape_span);
+        w2_pair o f c d next
+      )
+      | 68 -> (
+        let _ := w2_shape o (a % shape_span);
+        w2_operand o f c next
+      )
+      | 70 -> (
+        let _ := w2_lane o a;
+        w2_operand o f c next
+      )
+      | 71 -> (
+        let _ := w2_lane o a;
+        w2_pair o f c d next
+      )
+      | 72 -> (
+        let _ := w2_words o f a 4;
+        w2_pair o f c d next
+      )
+      | 73 -> (
+        let _ := w2_operand o f a next;
+        w2_pair o f c d next
+      )
+      | 75 -> (
+        let _ := w2_note o w2_uses_memory;
+        w2_operand o f a next
+      )
+      | 76 -> (
+        let _ := w2_note o w2_uses_memory;
+        w2_pair o f a c next
+      )
+      | 77 -> (
+        let _ := w2_shape o a;
+        w2_operand o f c next
+      )
+      | 78 -> (
+        let _ := w2_note_feature o;
+        w2_gap o w2_gap_feature 0
+      )
+      | _  -> w2_pair o f c d next
+  )
+
+let w2_lanes_code : u32 -> u32 -> u32 :=
+  | op a -> match op with
+    | 67 -> match a / shape_span with
+      | _ when a / shape_span < 4 -> a / shape_span + 4
+      | _ when a / shape_span < 6 -> a / shape_span + 22
+      | _ when a / shape_span < 9 -> a / shape_span + 9
+      | _                         -> a / shape_span + 10
+    | 68 -> 8 * (a / shape_span)
+    | 69 -> a + 9
+    | 73 -> 21
+    | 77 -> 22
+    | 75 -> 23
+    | 76 -> 24
+    | 78 -> 25
+    | _  -> op - 69
+
+let w2_note_feature : bytes -> u32 :=
+  | o -> (
+    let _ := w2_note o w2_uses_vectors;
+    store_word o w2_feature_off 1
+  )
+
+let w2_shape : bytes -> u32 -> u32 :=
+  | o shape -> (
+    let _ := match shape < shape_f32 with
+      | true  -> 0
+      | false -> w2_note o w2_uses_floats;
+    w2_put o shape
+  )
+
+let w2_lane : bytes -> u32 -> u32 :=
+  | o joined -> (
+    let _ := w2_shape o (joined % shape_span);
+    w2_put o (joined / shape_span)
+  )
+
+let w2_pair : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o f left right next -> (
+    let _ := w2_operand o f left next;
+    w2_operand o f right next
+  )
+
+// The numbers of the bytes in a shuffle, four in each word of a list.
+let w2_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | o f at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let word := ir_vlist_at f at;
+      let _    := w2_put2 o word;
+      let _    := w2_put2 o (word / 65536);
+      w2_words o f (at + 1) (count - 1)
+    )

@@ -59,7 +59,7 @@ let w2_note_callees : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       w2_note_callees e o f (k + 1) count
     )
 
-// The profiles of floats, references and atomics are 32, 64 and 256.
+// The profiles of floats, references, atomics and vectors are 32, 64, 256 and 2048.
 let w2_need_flags : bytes -> u32 -> u32 :=
   | o flags -> (
     let _ := match coda_has_bit flags w2_uses_floats with
@@ -68,8 +68,11 @@ let w2_need_flags : bytes -> u32 -> u32 :=
     let _ := match coda_has_bit flags w2_uses_refs with
       | true  -> w2_need o 64
       | false -> 0;
-    match coda_has_bit flags w2_uses_atomics with
+    let _ := match coda_has_bit flags w2_uses_atomics with
       | true  -> w2_need o 256
+      | false -> 0;
+    match coda_has_bit flags w2_uses_vectors with
+      | true  -> w2_need o 2048
       | false -> 0
   )
 
@@ -84,7 +87,8 @@ let w2_fill_gaps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _    := w2_number o (match what % 4 with
         | 0 -> 2 * load_word o (w2_const_base + 16 * (what / 4) + 12) + 1
         | 1 -> w2_kind o (what / 4) 2
-        | _ -> w2_identity o (what / 4));
+        | 2 -> w2_identity o (what / 4)
+        | _ -> w2_feature o);
       w2_fill_gaps o next stop (k + 1) count
     )
 
@@ -213,7 +217,7 @@ let w2_pad : bytes -> u32 -> u32 :=
 
 let w2_names : bytes -> u32 :=
   | o -> (
-    let count := load_word o w2_func_count_off + load_word o w2_import_off;
+    let count := w2_name_count o;
     let taken := w2_name_sizes o 0 count 0;
     let _     := w2_open o 2 4 (4 * count + 8 + taken);
     let _     := w2_out4 o count;
@@ -278,8 +282,8 @@ let w2_type_texts : bytes -> u32 -> u32 -> u32 :=
       w2_type_texts o (k + 1) count
     )
 
-// The numbers of the constants go through i32, i64, f32 and f64. Those of 64 bits stand
-// first in the section.
+// The numbers of the constants go through i32, i64, f32, f64 and v128. The widest ones
+// stand first in the section.
 let w2_consts : bytes -> u32 :=
   | o -> match load_word o w2_const_count_off with
     | 0 -> 0
@@ -289,15 +293,18 @@ let w2_consts : bytes -> u32 :=
       let longs  := w2_kind_count o 1;
       let floats := w2_kind_count o 2;
       let wide   := longs + w2_kind_count o 3;
-      let _      := w2_open o 4 8 (24 + 4 * count + 4 * wide);
+      let lanes  := w2_kind_count o 4;
+      let narrow := count - lanes;
+      let _      := w2_open o 4 8 (24 + 4 * count + 4 * wide + 12 * lanes);
       let _      := w2_out4 o shorts;
       let _      := w2_out4 o longs;
       let _      := w2_out4 o floats;
       let _      := w2_out4 o (wide - longs);
+      let _      := w2_out4 o lanes;
       let _      := w2_out4 o 0;
-      let _      := w2_out4 o 0;
+      let _      := w2_const_values o narrow count;
       let _      := w2_const_values o shorts (shorts + longs);
-      let _      := w2_const_values o (shorts + longs + floats) count;
+      let _      := w2_const_values o (shorts + longs + floats) narrow;
       let _      := w2_const_values o 0 shorts;
       w2_const_values o (shorts + longs) (shorts + longs + floats)
     )
@@ -310,10 +317,17 @@ let w2_const_values : bytes -> u32 -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let row := w2_const_base + 16 * load_word o (w2_const_order + 4 * k);
-      let _   := w2_out4 o (load_word o row);
-      let _   := match load_word o (row + 8) % 2 with
-        | 0 -> 0
-        | _ -> w2_out4 o (load_word o (row + 4));
+      let low := load_word o row;
+      let _   := w2_out4 o low;
+      let _   := match load_word o (row + 8) with
+        | 1 -> w2_out4 o (load_word o (row + 4))
+        | 3 -> w2_out4 o (load_word o (row + 4))
+        | 4 -> (
+          let _ := w2_out4 o low;
+          let _ := w2_out4 o low;
+          w2_out4 o low
+        )
+        | _ -> 0;
       w2_const_values o (k + 1) count
     )
 
@@ -355,7 +369,13 @@ let w2_sigs_from : bytes -> u32 -> u32 -> u32 :=
       let _    := w2_set_func o k 3 type;
       let _    := w2_number o (w2_func o k 12);
       let _    := w2_number o type;
-      let _    := w2_put    o 0;
+      let _    := match w2_func o k 2 |> has_needs with
+        | false -> w2_put o 0
+        | true  -> (
+          let _ := w2_put    o 1;
+          let _ := w2_number o 1;
+          w2_number o (w2_feature o)
+        );
       w2_sigs_from o (k + 1) count
     )
 

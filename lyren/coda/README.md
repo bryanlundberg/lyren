@@ -79,10 +79,9 @@ printf 2P | cat - marked tree | next_coda > program.cw
 ```
 
 The driver asks for Wire v2 with `2P`. A unit that gets no program that way, such as one
-with vectors, goes the same way once more in JSON. In December 2026, a cold `lyr build`
-on x86-64 Linux took up to 0.3 ms longer like this than with JSON alone for programs that
-took 5 to 11 ms, and no longer from a hundred functions on. A vector program took 0.45 ms
-longer, since it runs `next_coda` twice.
+beyond a limit below, goes the same way once more in JSON. In December 2026, a cold
+`lyr build` on x86-64 Linux took up to 0.3 ms longer like this than with JSON alone for
+programs that took 5 to 11 ms, and no longer from a hundred functions on.
 
 The bytes are those that `//coda/graph:convert` makes of the JSON, without the optional
 names. [Suite 75](../../tests/compiler/coda/next/README.md) compares the two for each
@@ -90,11 +89,8 @@ program. `verify` has not seen the module here, while `convert` verifies what it
 The [literals](../../coda/graph/wire.md#the-way-back) stand in the operands, so `const`
 takes no step in Wire v2.
 
-Three things have no Wire v2 here and answer `unsupported wire@0`: a module with
-[vectors](../elaborate/lanes.md) or with [features of the
-processor](#features-of-the-processor), which only the [writer of
-Coda](../../coda/graph/wire.md) has so far, and [World mode](#world-mode), which writes a
-world in front of its module. Beyond
+[World mode](#world-mode) has no Wire v2 yet and answers `unsupported wire@0`. The
+functions at the border of a component are text there and have no records. Beyond
 [the limits of JSON](#supported-fragment), a module can have 4,095 functions, 512
 signatures, 16,384 constants and 65,536 places that name a constant, a type or a function.
 More answer `limit steps`. The text of JSON has no limit here, so a module that is too
@@ -263,7 +259,7 @@ takes no word. `env.target.find` gives `none`, since no profile promises a featu
 
 Coda wants a test in front of each call of a function that needs a feature. A Lyren program
 can keep the evidence in a record, or hand on a function that takes it, so the test may be far
-away. Each function with a `has avx2` among its inputs is therefore two in Wire v1:
+away. Each function with a `has avx2` among its inputs is therefore two in a module:
 
 | Function | What it does |
 | --- | --- |
@@ -545,10 +541,12 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     truth values.
 43. [wire2.lyr](wire2.lyr) holds the tables of a module in [Wire v2](#wire-v2),
     [wire2_code.lyr](wire2_code.lyr) writes the bodies,
+    [wire2_lanes.lyr](wire2_lanes.lyr) what [lane_ops.lyr](lane_ops.lyr) and
+    [features.lyr](features.lyr) put into them,
     [wire2_tables.lyr](wire2_tables.lyr) puts names, types and constants in order, and
     [wire2_write.lyr](wire2_write.lyr) fills the gaps and writes the sections. A new
     operation of [builder.lyr](builder.lyr) needs a line in `func_print.lyr` and one in
-    `wire2_code.lyr`.
+    `wire2_code.lyr`, or in `wire2_lanes.lyr` if it is about vectors.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is
