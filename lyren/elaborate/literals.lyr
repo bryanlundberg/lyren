@@ -129,6 +129,7 @@ let undecided :=
 let renders :=
   | (b e : bytes) (hole : u32) : bool -> (
     let inner := first_child b hole;
+    let _     := store_word e only_shown (unwrapped b inner);
     let shown := resolve e (read_number e (synth b e inner use_shared));
     let kind  := type_kind e shown;
     match true with
@@ -209,7 +210,8 @@ let text_parts :=
 // escapes, so str and string reject the same literals. A raw literal starts
 // with its prefix raw and keeps every byte as written: it has no escapes and
 // no holes. A literal with holes makes new storage each time it runs, which a
-// str or bytes, borrowing what exists, cannot hold here.
+// str or bytes, borrowing what exists, cannot hold here. So it requests storage as box
+// does, unless whatever is around it only reads the text, see only_shown.
 let text_literal :=
   | (b e : bytes) (node ty : u32) : u32 -> (
     let start := node_start b node;
@@ -217,6 +219,7 @@ let text_literal :=
     let named := match is_octets e ty with
       | true  -> octets
       | false -> scalars;
+    let stays      := stays_unowned b e node;
     let around     := load_word e hidden_hole;
     let _          := store_word e hidden_hole 0;
     let unrendered := match source_byte b start with
@@ -231,8 +234,49 @@ let text_literal :=
       | 0 -> ty
       | _ when borrows_literal e ty ->
         unsupported e missing_expression (node_start b holes)
-      | _ when unrendered = 0 -> ty
-      | _                     -> unsupported e missing_expression (unrendered - 1)
+      | _ when 0 < unrendered -> unsupported e missing_expression (unrendered - 1)
+      | _ when stays          -> ty
+      | _ -> (
+        let _ := note_storage e start;
+        let _ := add_effect_word e (storage_row e);
+        ty
+      )
+  )
+
+// The literal that the next check of an expression only reads: the entry of a log, a
+// text in the hole of another one, or an operand of a comparison, which has two. Such a
+// text ends where it was read, so chapter 14 lets a writer render it without an owner.
+let only_shown  := 83596
+
+let shown_left  := 83600
+
+let shown_right := 83604
+
+// Not 0 in a body that has no way to fail, outside of the functions in it. That is a
+// value of the top level, which has no row, and a clause that goes on with the
+// computation, which would lose it. A text there requests nothing, so a full memory
+// stays a limit. shown_next says it of the body that opens next.
+let shown_whole := 83608
+
+let shown_next  := 83612
+
+let stays_unowned :=
+  | (b e : bytes) (literal : u32) : bool -> match literal with
+    | _ when first_child b literal = 0         -> true
+    | _ when 0 < load_word e shown_whole       -> true
+    | _ when literal = load_word e only_shown  -> true
+    | _ when literal = load_word e shown_left  -> true
+    | _ when literal = load_word e shown_right -> true
+    | _                                        -> false
+
+// The head of a call. An entry is all that log takes.
+let called_head :=
+  | (b e : bytes) (call : u32) : u32 -> (
+    let head := first_child b call;
+    let _    := match prelude_head b e (unwrapped b head) word_log with
+      | true  -> store_word e only_shown (unwrapped b (next_sibling b head))
+      | false -> 0;
+    head
   )
 
 // The type of a literal where nothing expects one, chapter 14. It borrows from the

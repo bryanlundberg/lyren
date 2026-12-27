@@ -20,7 +20,7 @@ let {pub} open_book : () -> book :=
 let blank : () -> page :=
   | () -> page (revision := 0, body := "")
 
-let {pub} answer : ref book -> ref head -> str -> string / state :=
+let {pub} answer : ref book -> ref head -> str -> string / alloc, fail oom, state :=
   | shelf asked body -> match string.view asked.path with
     | "/notes/shift"   -> visit shelf.shift   asked body
     | "/notes/handoff" -> visit shelf.handoff asked body
@@ -33,33 +33,44 @@ let problem := (
   | stale
 )
 
-// Every branch restores the old page or installs its replacement before any I/O.
-let visit : ref (cell page) -> ref head -> str -> string / state :=
+// Every branch restores the old page or installs its replacement before any I/O. A
+// request that finds no memory for its answer restores it, too, and then fails.
+let visit : ref (cell page) -> ref head -> str -> string / alloc, fail oom, state :=
   | slot asked body -> (
-    let old  := cell.replace slot (blank ());
-    let bare := decide_bool (string.view asked.verb = "HEAD");
-    match string.view asked.verb with
-      | "PUT" -> (
-        match with attempt (replacement old asked body) with
-          | err cause -> (
-            cell.set slot old;
-            response.problem (status cause) "" false
-          )
-          | ok next   -> (
-            let code := match old.revision with
-              | 0 -> 201
-              | _ -> 200;
-            let wire := representation code next false;
-            cell.set slot next;
-            wire
-          )
+    let old := cell.replace slot (blank ());
+    match with attempt (answered old asked body) with
+      | ok (some next, wire) -> (
+        cell.set slot next;
+        wire
       )
-      | verb  -> (
-        let wire := inspect verb old bare;
+      | ok (none, wire) -> (
         cell.set slot old;
         wire
       )
+      | err (inl full)  -> (
+        cell.set slot old;
+        fail full
+      )
+      | err (inr cause) -> (
+        cell.set slot old;
+        response.problem (status cause) "" false
+      )
   )
+
+// The page that replaces the old one, if any, and the answer.
+let answered :
+  ref page -> ref head -> str ->
+    (option page, string) / alloc, fail oom, fail problem :=
+  | old asked body -> match string.view asked.verb with
+    | "PUT" -> (
+      let next := replacement old asked body;
+      let code := match old.revision with
+        | 0 -> 201
+        | _ -> 200;
+      let wire := representation code next false;
+      (some next, wire)
+    )
+    | verb  -> (none, inspect verb old (decide_bool (verb = "HEAD")))
 
 let status : problem -> u32 :=
   | too_large    -> 413
@@ -67,7 +78,7 @@ let status : problem -> u32 :=
   | conflict     -> 409
   | stale        -> 412
 
-let replacement : ref page -> ref head -> str -> page / fail problem :=
+let replacement : ref page -> ref head -> str -> page / alloc, fail oom, fail problem :=
   | old asked body -> (
     let n := str.len body;
     match n with
@@ -89,18 +100,18 @@ let authorize : u32 -> option u32 -> () / fail problem :=
   | r (some tag) when r = tag -> ()
   | _ _ -> fail stale
 
-let representation : u32 -> ref page -> bool -> string :=
+let representation : u32 -> ref page -> bool -> string / alloc, fail oom :=
   | code saved bare -> (
     let tag := "ETag: \"${saved.revision}\"\r\n";
     response.encode code tag "text/plain; charset=utf-8" "${saved.body}" bare
   )
 
-let inspect : str -> ref page -> bool -> string :=
+let inspect : str -> ref page -> bool -> string / alloc, fail oom :=
   | "GET" saved _ -> read_page saved false
   | _ saved true  -> read_page saved true
   | _ _ _         -> response.problem 405 "Allow: GET, HEAD, PUT\r\n" false
 
-let read_page : ref page -> bool -> string :=
+let read_page : ref page -> bool -> string / alloc, fail oom :=
   | saved bare -> match saved.revision with
     | 0 -> response.problem 404 "" bare
     | _ -> representation 200 saved bare

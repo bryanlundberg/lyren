@@ -99,7 +99,7 @@ Each of these changes makes the suite fail:
 - A call that ends a sequence but gives no tail call: lines ends with status 3
   before its last line.
 - A text that stays although its owner ends: freed_texts, freed_states, freed_items,
-  freed_rows or shown_texts stops with a full text space.
+  freed_rows or shown_texts fails with `oom`.
 - A field of an element that is read as a value and no loan: freed_rows ends the text of
   the element with the reader, and its next read never ends.
 - A `stack.array` that keeps the words of its block: unwritten ends with `value 6`.
@@ -120,6 +120,7 @@ Each of these changes makes the suite fail:
   array-space error but times out joining the idle worker instead of exiting with 3.
 - A task with connections that starts again at home when its worker is full: full_beside
   waits for a second caller.
+- A text for the log alone that fails with `oom`: full_shown completes.
 - A task that leaves although it writes to a vector around it: spread counts the tasks
   that may leave.
 - A task that leaves although a call of it writes to a place around it or waits: at_home

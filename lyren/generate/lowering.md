@@ -327,8 +327,11 @@ value. Status 1 means it failed and already dropped what it held.
   each hole's value rendered between its fragments, as chapter 14 asks.
   The values come first, left to right. Then
   `text_open` starts the string, a step for each fragment and each
-  value adds to it in source order and `text_close` ends it, so nothing else builds
-  in between and the string lies in one piece. `text_put` copies a text, `put_bool`
+  value adds to it in source order and `text_asked` ends it, so nothing else builds
+  in between and the string lies in one piece. Without room `text_asked` takes the parts
+  back and fails with `oom`. If the text is only read by `log`, by a hole or by a
+  comparison, or no row could show its failure, `text_close` ends it instead and stops
+  the program. `text_put` copies a text, `put_bool`
   writes `true` or `false`, and `put_decimal`, `put_signed`, `put_wide` or `put_wide_signed`
   writes an integer in decimal. A `u128` goes through `put_u128`, which the program writes for itself. A
   literal that starts with a text in a hole starts with `text_extend`

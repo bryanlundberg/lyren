@@ -7,7 +7,8 @@
 several need one value that changes, one worker owns it, and the others ask that one:
 
 ```text
-let keeper : line -> ref (cell u32) -> () / async, net, alloc, state, diverge :=
+let keeper :
+  line -> ref (cell u32) -> () / alloc, fail oom, async, net, state, diverge :=
   | end words -> match channel.receive end with
     | ok (some text) -> (
       cell.set words (cell.get words + u32 (str.len (string.view text)));

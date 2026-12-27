@@ -19,10 +19,10 @@ let ticket : () -> u32 / get u32, put u32 :=
     n
   )
 
-let seat : string -> string / get u32, put u32 :=
+let seat : string -> string / alloc, fail oom, get u32, put u32 :=
   | name -> "${name} has ${ticket ()}"
 
-let main : () -> ((string, string), u32) :=
+let main : () -> ((string, string), u32) / alloc, fail oom :=
   | () -> with (run 1) (seat "Ada", seat "Alan")
 $ lyr exec lyren/std/next/state.lyr tickets.lyr
 value (("Ada has 1", "Alan has 2"), 3)

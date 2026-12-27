@@ -16,7 +16,7 @@ let main :=
     log (seen "192.168.07.1")
   )
 
-let seen : str -> string :=
+let seen : str -> string / alloc, fail oom :=
   | source -> match with (attempt address.problem) (address.parse source) with
     | ok found -> "${address.text found} is ${named (address.kind_of found)}"
     | err why  -> "${source} ${address.message why}"
@@ -88,7 +88,7 @@ let main :=
     log (admitted "192.168.0.0/33" "192.168.7.1")
   )
 
-let admitted : str -> str -> string :=
+let admitted : str -> str -> string / alloc, fail oom :=
   | local client -> match with (attempt block.problem) (block.parse local) with
     | err why  -> "${local} ${block.message why}"
     | ok whole -> match with (attempt address.problem) (address.parse client) with

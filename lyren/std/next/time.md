@@ -13,12 +13,12 @@ the checker refuses to add two instants, or to take a time on a wall for an inst
 $ cat done.lyr
 let env.std.time
 
-let done : str -> string :=
+let done : str -> string / alloc, fail oom :=
   | started -> match (time.read started, 90 |> time.of time.minutes) with
     | (ok t, some long) -> ended (t |> time.later long)
     | _                 -> "no time"
 
-let ended : option time.instant -> string :=
+let ended : option time.instant -> string / alloc, fail oom :=
   | found -> match found with
     | some t -> time.show t
     | none   -> "never"
@@ -65,12 +65,12 @@ three numbers become a date only where the month has that day.
 $ cat due.lyr
 let env.std.time.calendar
 
-let due : str -> string :=
+let due : str -> string / alloc, fail oom :=
   | paid -> match calendar.read paid with
     | ok d  -> month_later d
     | err _ -> "no date"
 
-let month_later : ref calendar.date -> string :=
+let month_later : ref calendar.date -> string / alloc, fail oom :=
   | d -> match d |> calendar.add_months calendar.last_day 1 with
     | some next -> calendar.show next
     | none      -> "no day"

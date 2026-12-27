@@ -75,6 +75,8 @@ these units once
 - An offered function whose name is a word of `api.wit` is a root. The filter lowers a
   function only if a root reaches it, so neither a text nor an unsupported form of another
   function comes into the way. If there is no root, there is no module.
+- WIT has no effects, so an offered function has none, but `alloc, fail oom` may stand in
+  its row. The function around it traps if the memory is full.
 - A function with a string gets a function around it, since a `string` is one address here
   and two words in the Canonical ABI. `cabi_realloc` makes room for the inputs.
 - Each `cabi_post_NAME` sets the cursor of the memory back and clears what the call used.

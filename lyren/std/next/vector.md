@@ -37,7 +37,7 @@ let main :=
       | gap n   -> log "Kim belongs behind the first ${n}"
   )
 
-let named : string -> ref guest -> string :=
+let named : string -> ref guest -> string / alloc, fail oom :=
   | line g -> "${line} ${g.name}"
 
 let by_name := texts |> by (| (g : ref guest) -> string.view g.name)

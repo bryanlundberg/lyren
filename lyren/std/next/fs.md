@@ -14,7 +14,7 @@ let env.std.fs.path
 let env.std.host.(argument, exit, failure, io_error, print_error, reason, success)
 
 // Copy a file into the directory kept, which is made if it is missing.
-let main : () -> exit / fs.read, fs.write, io :=
+let main : () -> exit / alloc, fail oom, fs.read, fs.write, io :=
   | () -> match argument 0 with
     | none      -> failure 2
     | some file -> match kept file with
@@ -24,7 +24,7 @@ let main : () -> exit / fs.read, fs.write, io :=
         failure 1
       )
 
-let kept : ref string -> result () io_error / fs.read, fs.write :=
+let kept : ref string -> result () io_error / alloc, fail oom, fs.read, fs.write :=
   | file -> match fs.create_dir_all "kept" with
     | err cause -> err cause
     | ok _      -> fs.copy file ("kept" |> path.join (path.name (string.view file)))

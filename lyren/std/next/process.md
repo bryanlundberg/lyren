@@ -12,7 +12,7 @@ $ cat both.lyr
 let env.std.host.(command, tool, with_argument)
 let env.std.process
 
-let sleeps : string -> command :=
+let sleeps : string -> command / alloc, fail oom :=
   | seconds -> tool "sleep" |> with_argument seconds
 
 // This takes one second and not two.

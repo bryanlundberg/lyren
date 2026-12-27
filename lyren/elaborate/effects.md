@@ -44,7 +44,10 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   copy: `oom`, `zero_divisor`, `bounds`, `invalid_shift` and `out_of_range`.
   `box x`, `box.init` and the constructors of a recursive sum request `alloc, fail
   oom`, a division whose divisor may be zero requests `fail zero_divisor` and the
-  index of a vector `fail bounds`. The name is the constructor of the one value, too:
+  index of a vector `fail bounds`. A [text with a hole](../.x/spec/14-data.md#literal-ownership)
+  requests `alloc, fail oom` too, unless only `log`, a comparison or another hole reads it,
+  it stands in a value of the top level or its clause goes on with a computation. An error
+  at such a text says what to write behind the result type. The name is the constructor of the one value, too:
   `oom ()`, by [chapter 30](../.x/spec/30-execution.md#prelude-failure-values). So
   `fail (oom ())` requests `fail oom`, as an operation does. A written row that leaves
   such a failure out is an effect error at the payload of `fail`, as at the index of

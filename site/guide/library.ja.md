@@ -25,7 +25,7 @@ let env.std.text
 let main :=
   | () -> text.split "," told () "80, 8080, 80a, 65536,"
 
-let told : () -> str -> () / log :=
+let told : () -> str -> () / alloc, fail oom, log :=
   | _ part -> (
     let port := text.trim part;
     match parse.natural 65535 port with

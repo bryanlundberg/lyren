@@ -7,28 +7,28 @@ Divide an unsigned integer into four equal parts. If a division would leave a re
 Start at the bottom of [failures.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/failures.lyr). Copy the smallest operation first. Try 6 and 3 by writing their binary digits side by side.
 
 ```lyren
-let halve : u32 -> u32 / fail string :=
+let halve : u32 -> u32 / fail u32 :=
   | n -> match n & 1 with
     | 0 -> n >> 1
-    | _ -> fail "${n} is odd"
+    | _ -> fail n
 ```
 
-The mask `n & 1` keeps the lowest bit. For 6, written as 110 in binary, that bit is zero. The first clause shifts the bits one place to the right, leaving 11 in binary, or 3. For 3 the lowest bit is one. The second clause uses `fail` with the text `3 is odd`.
+The mask `n & 1` keeps the lowest bit. For 6, written as 110 in binary, that bit is zero. The first clause shifts the bits one place to the right, leaving 11 in binary, or 3. For 3 the lowest bit is one. The second clause uses `fail` with the number itself.
 
 Shifting 3 directly would give 1 and lose the remainder. Testing the bit before shifting preserves the reason you could not split the number evenly. Zero passes the test and gives zero.
 
 ## Carry the failure through two calls {#quarter}
 
-Place this definition above `halve`. Read the part after the slash in both signatures. Each function can give a `u32` on success or fail with a `string`.
+Place this definition above `halve`. Read the part after the slash in both signatures. Each function can give a `u32` on success or fail with another `u32`, the number that could not be halved.
 
 ```lyren
-let quarter : u32 -> u32 / fail string :=
+let quarter : u32 -> u32 / fail u32 :=
   | n -> halve (halve n)
 ```
 
 Work from the inner parentheses out. With 12, the first call gives 6 and the next gives 3. Stop there. The final answer can be odd because no third division is required.
 
-With 6, the first call gives 3. The outer call then fails on 3. With 5, the inner call already fails, so the outer one gets no argument. Both calls can raise the same kind of failure. One `fail string` in the signature covers them both.
+With 6, the first call gives 3. The outer call then fails on 3. With 5, the inner call already fails, so the outer one gets no argument. Both calls can raise the same kind of failure. One `fail u32` in the signature covers them both.
 
 ## Turn a failure into a result {#attempt}
 
@@ -41,7 +41,7 @@ let main :=
     log (told (with attempt (quarter 6)))
 ```
 
-The [rules for results](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/results.md) give each attempt the type `result u32 string`. Write the values reaching `told` beside the two lines. The first is `ok 3`. The second is `err "3 is odd"`. Now the caller can inspect either outcome using ordinary patterns.
+The [rules for results](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/results.md) give each attempt the type `result u32 u32`. Write the values reaching `told` beside the two lines. The first is `ok 3`. The second is `err 3`. Now the caller can inspect either outcome using ordinary patterns.
 
 Try enclosing only the inner `halve` in an attempt on paper. Its output would be a result, while the outer `halve` expects a number. Keeping the attempt around the whole calculation lets both divisions work directly with numbers.
 
@@ -50,12 +50,12 @@ Try enclosing only the inner `halve` in an attempt on paper. Its output would be
 Insert the missing definition of `told` between `main` and `quarter`. Follow the two values through its clauses.
 
 ```lyren
-let told : result u32 string -> string :=
-  | ok n      -> "a quarter is ${n}"
-  | err cause -> cause
+let told : result u32 u32 -> string / alloc, fail oom :=
+  | ok n    -> "a quarter is ${n}"
+  | err odd -> "${odd} is odd"
 ```
 
-The `ok` clause binds the number to `n` and inserts it into a sentence. The `err` clause takes the message already produced by `halve` and returns it unchanged. Both give `log` a string. A successful zero therefore has its own message and cannot be confused with a failed division.
+The `ok` clause binds the number to `n` and inserts it into a sentence. The `err` clause names the number that `halve` failed with and says what is wrong with it. Both give `log` a string. A new text needs memory, and there may be none left, so the type of `told` says `alloc, fail oom`. A text that only `log` or a comparison reads needs no such note. A successful zero therefore has its own message and cannot be confused with a failed division.
 
 ## Read the recorded output {#output}
 

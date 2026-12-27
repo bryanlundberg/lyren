@@ -9,7 +9,7 @@ a seed, and the same seed gives the same numbers on every machine.
 $ cat dice.lyr
 let env.std.random
 
-let two_dice : random.source -> string / diverge :=
+let two_dice : random.source -> string / alloc, fail oom, diverge :=
   | s -> match random.between 1 6 s with
     | (a, rest) -> match random.between 1 6 rest with
       | (b, _) -> "${a} and ${b}"

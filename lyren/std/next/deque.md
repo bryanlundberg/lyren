@@ -46,7 +46,7 @@ let undo : mut (deque string) -> () / state, log :=
     | none      -> log "nothing to undo"
     | some step -> log "undo ${step}"
 
-let told : string -> ref string -> string :=
+let told : string -> ref string -> string / alloc, fail oom :=
   | line step -> "${line} ${step},"
 $ lyr exec history.lyr
 to undo: light the lamp, sweep the floor, water the plants,

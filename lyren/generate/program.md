@@ -103,8 +103,9 @@ which an `attempt` or the `err` of a push handles: a heap or an arena without sl
 a vector, a box or a constructor without a block. An arena counts nothing for it.
 The block of a field comes before its request. Without room its words go to the spare
 block of `bytes_asked`, and the request refuses. A worker ends then, and its caller runs
-the task again, if it can. What no row shows is a limit of the program and ends it: a text,
-an array, a cell, a handler and the header of an empty vector.
+the task again, if it can. A text with a hole that the program keeps is such a request, too.
+What no row shows is a limit of the program and ends it: an array, a cell, a handler, the
+header of an empty vector and [the other texts](../.x/spec/14-data.md#literal-ownership).
 
 One limit of B0 stays whatever the memory. The
 [frames of all calls](../.x/spec/s0/nested-calls.md) share 64,512 bytes, so about

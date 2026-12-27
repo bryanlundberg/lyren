@@ -22,7 +22,7 @@ let main :=
     log "parts   ${shown (crc32.add (str.bytes "brown fox") first)}"
   )
 
-let shown : u32 -> string :=
+let shown : u32 -> string / alloc, fail oom :=
   | sum -> zeros 8 (based hexadecimal (u64 sum))
 $ lyr exec read.lyr
 crc32   b74574de

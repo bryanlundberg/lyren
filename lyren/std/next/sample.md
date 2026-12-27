@@ -16,7 +16,7 @@ let greatest : u64 := 0xffffffffffffffff
 let middle : u64 -> u64 -> u64 :=
   | a b -> (a + b) >> 1
 
-let between : () -> () / draw, missed :=
+let between : () -> () / alloc, fail oom, draw, missed :=
   | () -> (
     let a := up_to greatest;
     let b := a + up_to (greatest - a);

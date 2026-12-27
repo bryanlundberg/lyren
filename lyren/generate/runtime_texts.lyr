@@ -40,18 +40,53 @@ let text_owned :=
       | false -> false
   )
 
+// Not 0 once a part of the text found no room.
+let text_short := text_rooms + 112
+
+// End a text for which no row shows that it may find no room. That is a limit.
 let text_close :=
+  | (m : bytes) : u32 -> (
+    let key := text_ended m;
+    match key with
+      | 0 -> machine_full m "text space"
+      | _ -> key
+  )
+
+// End a text that the program asked for, which it hears as oom.
+let text_asked :=
+  | (m : bytes) : (u32, u32) -> (
+    let key := text_ended m;
+    match key with
+      | 0 -> short_failed m
+      | _ -> (0, key)
+  )
+
+// The key of the text, or zero without room for it. Then its bytes go, and so does the
+// text that it goes on from, whose owner gave it away.
+let text_ended :=
   | (m : bytes) : u32 -> (
     let start  := machine_built_bytes + word_at m 32;
     let length := machine_built_bytes + word_at m 28 - start;
     let key    := word_at m text_grown;
-    match key with
+    let _      := set_word m text_grown 0;
+    let made   := match key with
+      | _ when 0 < word_at m text_short -> 0
       | 0 -> text_over m start length
-      | _ -> (
-        let _ := set_word m text_grown 0;
-        text_grow m key start length
+      | _ -> text_grow m key start length;
+    match made with
+      | 0 -> (
+        let _ := set_word m text_short 0;
+        let _ := set_word m 28 (start - machine_built_bytes);
+        let _ := match key with
+          | 0 -> 0
+          | _ -> text_drop m key;
+        0
       )
+      | _ -> made
   )
+
+let text_lacks_room :=
+  | (m : bytes) : u32 -> set_word m text_short 1
 
 // The size of the room for so many bytes, and the word with the first free one. No
 // bytes take no room.
@@ -67,6 +102,7 @@ let room_from :=
 
 // The bytes end where the next ones go, so the text that they go on from comes in front
 // of them. Where its own room is large enough, or the last one, only the new bytes move.
+// Without room nothing has changed and the answer is zero.
 let text_grow :=
   | (m : bytes) (key start length : u32) : u32 -> (
     let record := text_record m key;
@@ -78,36 +114,42 @@ let text_grow :=
       | 0 -> false
       | _ -> old + before = start;
     match true with
-      | _ when last -> (
-        let _ := copy_octets m start (old + count) length;
-        let _ := text_end m old after;
-        let _ := set_word m (record + 4) whole;
-        key
-      )
+      | _ when last -> match text_fits m old after with
+        | false -> 0
+        | true  -> (
+          let _ := copy_octets m start (old + count) length;
+          let _ := text_end m old after;
+          let _ := set_word m (record + 4) whole;
+          key
+        )
       | _ when before = after -> (
         let _ := copy_octets m start (old + count) length;
         let _ := set_word m 28 (start - machine_built_bytes);
         let _ := set_word m (record + 4) whole;
         key
       )
-      | _ -> (
-        let _    := text_end m start whole;
-        let _    := copy_back m start (start + count) length;
-        let _    := copy_octets m old start count;
-        let made := text_over m start whole;
-        let _    := text_drop m key;
-        made
-      )
+      | _ -> match text_fits m start whole with
+        | false -> 0
+        | true  -> (
+          let _    := text_end m start whole;
+          let _    := copy_back m start (start + count) length;
+          let _    := copy_octets m old start count;
+          let made := text_over m start whole;
+          let _    := match made with
+            | 0 -> 0
+            | _ -> text_drop m key;
+          made
+        )
   )
 
 // The next bytes of a text go behind a room that starts here.
 let text_end :=
-  | (m : bytes) (start extent : u32) : u32 -> (
-    let used := start - machine_built_bytes + extent;
-    match built_capacity m < used with
-      | true  -> machine_full m "text space"
-      | false -> set_word m 28 used
-  )
+  | (m : bytes) (start extent : u32) : u32 ->
+    set_word m 28 (start - machine_built_bytes + extent)
+
+let text_fits :=
+  | (m : bytes) (start extent : u32) : bool ->
+    start - machine_built_bytes + extent < built_capacity m + 1
 
 // The same as copy_bytes for a place behind that of the bytes, the last one first.
 let copy_back :=
@@ -119,7 +161,7 @@ let copy_back :=
     )
 
 // A text of the last bytes, as those just built. They move to a free room if there is
-// one of their size.
+// one of their size. The answer is zero without room or without a record.
 let text_over :=
   | (m : bytes) (start length : u32) : u32 -> (
     let (extent, list) := text_room length;
@@ -127,10 +169,13 @@ let text_over :=
       | 0 -> 0
       | _ -> word_at m list;
     match room with
-      | 0 -> (
-        let _ := text_end m start extent;
-        text_kept m start length
-      )
+      | _ when records_full m = 1 -> 0
+      | 0 -> match text_fits m start extent with
+        | false -> 0
+        | true  -> (
+          let _ := text_end m start extent;
+          text_kept m start length
+        )
       | _ -> (
         let _ := set_word m list (word_at m room);
         let _ := copy_octets m start room length;
@@ -138,6 +183,14 @@ let text_over :=
         text_kept m room length
       )
   )
+
+// 1 if no text has a free record, else 0.
+let records_full :=
+  | (m : bytes) : u32 -> match word_at m machine_text_free with
+    | 0 -> match word_at m 24 = machine_built_limit with
+      | true  -> 1
+      | false -> 0
+    | _ -> 0
 
 // A record for a text, in its key.
 let text_kept :=
@@ -223,7 +276,7 @@ let put_label :=
     let count := size label;
     let used  := word_at m 28;
     match built_capacity m < used + count with
-      | true  -> machine_full m "text space"
+      | true  -> text_lacks_room m
       | false -> (
         let _ := copy_label m label (machine_built_bytes + used) 0;
         set_word m 28 (used + count)

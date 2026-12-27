@@ -21,13 +21,13 @@ let {pub} packet := (
 )
 
 // The stateless workbench also serves as the offline framing oracle.
-let {pub} advance : phase -> bytes -> step :=
+let {pub} advance : phase -> bytes -> step / alloc, fail oom :=
   | phase data -> match frame phase data with
     | waiting (next, n)     -> need (next, n)
     | refused wire          -> ready wire
     | message (asked, body) -> ready (routes.answer asked (string.view body))
 
-let {pub} frame : phase -> bytes -> packet :=
+let {pub} frame : phase -> bytes -> packet / alloc, fail oom :=
   | (scanning offset) data -> (
     match boundary offset data with
       | none when 8192 ≤ slice.len data -> reject 431 data
@@ -50,18 +50,18 @@ let pending : u32 -> packet :=
   | n when 3 < n -> waiting (scanning (n - 3), 8192 - n)
   | n            -> waiting (scanning 0, 8192 - n)
 
-let parse : u32 -> bytes -> packet :=
+let parse : u32 -> bytes -> packet / alloc, fail oom :=
   | end data when end ≤ slice.len data -> (
     match str.from_utf8 data[0..end] with
       | err _  -> reject 400 data
-      | ok raw -> match with attempt (request.parse_head raw) with
+      | ok raw -> match with (attempt u32) (request.parse_head raw) with
         | err code -> reject code data
         | ok asked -> finish end asked data
   )
   | _ data -> reject 400 data
 
 // Only the declared bytes belong to the body, even if a second request followed.
-let finish : u32 -> request.head -> bytes -> packet :=
+let finish : u32 -> request.head -> bytes -> packet / alloc, fail oom :=
   | start asked data -> (
     let stop := start + asked.length;
     match stop ≤ slice.len data with
@@ -69,7 +69,7 @@ let finish : u32 -> request.head -> bytes -> packet :=
       | true  -> render start stop asked data
   )
 
-let render : u32 -> u32 -> request.head -> bytes -> packet :=
+let render : u32 -> u32 -> request.head -> bytes -> packet / alloc, fail oom :=
   | start stop asked data when start ≤ stop ∧ stop ≤ slice.len data -> (
     match str.from_utf8 data[start..stop] with
       | err _   -> reject 400 data
@@ -78,11 +78,11 @@ let render : u32 -> u32 -> request.head -> bytes -> packet :=
   | _ _ _ data -> reject 400 data
 
 // EOF before a complete request. A peer that sent nothing needs no reply.
-let {pub} closed : bytes -> string :=
+let {pub} closed : bytes -> string / alloc, fail oom :=
   | data when slice.len data = 0 -> ""
   | data -> response.problem 400 "" (is_head data)
 
-let reject : u32 -> bytes -> packet :=
+let reject : u32 -> bytes -> packet / alloc, fail oom :=
   | code data -> refused (response.problem code "" (is_head data))
 
 let is_head : bytes -> bool :=

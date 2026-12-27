@@ -7,7 +7,8 @@
 // The world of the user stands behind the images and names what the module exports, see
 // reach.lyr. In front of the module stands all that the source offers, as a world of WIT
 // with its exact types. A module only has words, so without it nobody could tell a u8 from
-// an i32.
+// an i32. A function that asks for memory may say so with fail oom, which no caller is told
+// of. Without memory the call traps, as one whose type cannot say it.
 //
 //   world source {
 //     export greet: func(a: string) -> string;
@@ -62,9 +63,12 @@ let world_exports_off   := world_functions_off + 4
 
 let world_named_off     := world_functions_off + 8
 
-let world_text          := 115
+// Not 0 if the function gives a tag in front, see world_lift.
+let world_tagged_off := world_functions_off + 12
 
-let world_unit          := 1
+let world_text       := 115
+
+let world_unit       := 1
 
 let world_asked :=
   | (o : bytes) : bool -> 0 < load_word o out_world_off
@@ -194,8 +198,9 @@ let world_way_of :=
 
 let world_way :=
   | (b e o : bytes) (index : u32) : u32 -> (
-    let _     := store_word o world_count_off 0;
-    let _     := store_word o world_words_off 0;
+    let _     := store_word o world_count_off  0;
+    let _     := store_word o world_words_off  0;
+    let _     := store_word o world_tagged_off 0;
     let name  := declaration_name  e index;
     let value := declaration_value e index;
     let given := match declaration_kind e index with
@@ -214,27 +219,37 @@ let world_way :=
     let _ := store_word o world_result_off result;
     match result with
       | 0 -> world_hidden
-      | _ when result = world_text -> world_lifted
+      | _ when result = world_text              -> world_lifted
+      | _ when 0 < load_word o world_tagged_off -> world_lifted
       | _ -> match world_has_text o 0 with
         | true  -> world_lifted
         | false -> world_plain
   )
 
-// Note each input and return the type of the result, or 0 if one cannot cross. A failure
-// has no form here yet.
+// Note each input and return the type of the result, or 0 if one cannot cross. No failure
+// but oom has a form here yet.
 let world_inputs :=
   | (b e o : bytes) (ty pattern : u32) : u32 -> (
     let arrow := resolve e ty;
     match true with
       | _ when pattern = 0      -> arrow
       | _ when braced b pattern -> 0
-      | _ when opposite (type_kind e arrow = type_arrow)                 -> 0
-      | _ when mask_has (effect_bits (type_effects e arrow)) effect_fail -> 0
+      | _ when opposite (type_kind e arrow = type_arrow) -> 0
+      | _ when world_raises e o (type_effects e arrow)   -> 0
       | _ -> match resolve e (type_first e arrow) |> world_takes e o with
         | false -> 0
         | true  ->
           next_sibling b pattern |> world_inputs b e o (type_second e arrow)
   )
+
+// Whether a row has a failure other than oom. Note whether it has any.
+let world_raises :=
+  | (e o : bytes) (row : u32) : bool -> match row_has row effect_fail with
+    | false -> false
+    | true  -> (
+      let _ := store_word o world_tagged_off 1;
+      row_has (row_less e row (raised_failure failure_oom)) effect_fail
+    )
 
 // The parts of a tuple are inputs of their own.
 let world_takes :=
@@ -352,7 +367,8 @@ let world_lift_all :=
       )
   )
 
-// Values have the numbers in which they appear, first the words of the inputs.
+// Values have the numbers in which they appear, first the words of the inputs. A function
+// that may fail gives a tag before its result, which is 0 unless it failed.
 let world_lift :=
   | (b e o : bytes) (node : u32) : u32 -> (
     let words  := load_word o world_words_off;
@@ -370,7 +386,15 @@ let world_lift :=
       |> out_quoted_fn b e o;
     let _ := world_say_values o 0 0 words;
     let _ := out_put o 93;
-    let n := words + texts;
+    let n := words + texts + load_word o world_tagged_off;
+    let _ := match load_word o world_tagged_off with
+      | 0 -> 0
+      | _ -> (
+        let _ := out_say o "],\"end\":[\"switch\",";
+        let _ := out_decimal o (n - 1);
+        let _ := out_say o ",[[0,2]],[1]]},{\"args\":[],\"body\":[],";
+        out_say o "\"end\":[\"trap\"]},{\"args\":[],\"body\":["
+      );
     match true with
       | _ when result = world_unit -> out_say o "],\"end\":[\"return\"]}]}"
       | _ when result = world_text -> world_say_answer o n
@@ -451,7 +475,10 @@ let world_say_values :=
 // it is. The value n is the text of the program.
 let world_say_answer :=
   | (o : bytes) (n : u32) : u32 -> (
-    let _ := out_say     o ",[\"call\",\"rt_text_answer\",";
+    let _ := match load_word o world_tagged_off with
+      | 0 -> out_put o 44
+      | _ -> 0;
+    let _ := out_say     o "[\"call\",\"rt_text_answer\",";
     let _ := out_decimal o n;
     let _ := out_say     o "]],\"end\":[\"return\",";
     let _ := out_decimal o (n + 1);

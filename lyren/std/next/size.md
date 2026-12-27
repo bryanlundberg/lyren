@@ -9,7 +9,7 @@ counts bytes, as the length of a file does.
 $ cat upload.lyr
 let env.std.size
 
-let fits : u64 -> str -> string :=
+let fits : u64 -> str -> string / alloc, fail oom :=
   | length most -> match size.read most with
     | err size.malformed    -> "no size"
     | err size.unknown_unit -> "no such unit"

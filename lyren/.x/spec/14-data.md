@@ -169,6 +169,28 @@ ownership. Copy an owner with `string.copy (string.view s)`. An owned
 literal or interpolation accounts for the same possible construction
 effects. Elide a request only under the ordinary allocation contract.
 
+So a text with a hole that the program keeps needs `alloc, fail oom` in the
+row of its function. Without room it fails with `oom`, and the parts already
+written are gone. Three kinds of text have no row that could hold the request:
+
+- One that only `log`, a comparison or a hole of another text reads. It ends
+  with that read, and a logger can write its parts without building it.
+- One in a value of the top level, which exists before any function runs. A
+  function in such a value still has a row.
+- One in a clause of a handler that goes on with the computation, since such a
+  clause [may not fail](28-computation.md#handlers-by-clauses).
+
+Running out of memory for one of them is a
+[resource limit](31-cost.md#resource-boundaries) that ends the program.
+
+```lyren
+let told : u32 -> string / alloc, fail oom :=
+  | n -> "n = ${n}"
+
+let shown : u32 -> () / log :=
+  | n -> log "n = ${n}"
+```
+
 The standard log operation, text patterns, comparisons and rendering a
 hole read an owner by shared loan. End the loan after the read. A buffered
 logger must consume the bytes or secure its own storage before returning.

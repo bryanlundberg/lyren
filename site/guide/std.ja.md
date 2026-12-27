@@ -53,7 +53,7 @@ let main :=
 ## 失敗をメッセージに変える {#failure}
 
 ```lyren
-let read : str -> string / alloc :=
+let read : str -> string / alloc, fail oom :=
   | digits -> match with (attempt hex.problem) (hex.text digits) with
     | ok found -> found
     | err why  -> "[${digits}] ${hex.message why}"

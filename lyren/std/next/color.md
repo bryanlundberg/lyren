@@ -10,7 +10,7 @@ $ cat label.lyr
 let env.std.color
 
 // Black or white, whichever one reads better on a color.
-let label_on : ref color.rgb -> string :=
+let label_on : ref color.rgb -> string / alloc, fail oom :=
   | back -> (
     let black := color.rgb (red := 0,   green := 0,   blue := 0);
     let white := color.rgb (red := 255, green := 255, blue := 255);
@@ -19,7 +19,7 @@ let label_on : ref color.rgb -> string :=
       | false -> color.show white
   )
 
-let label : str -> string :=
+let label : str -> string / alloc, fail oom :=
   | text -> match color.read text with
     | some back -> label_on back
     | none      -> "no color"

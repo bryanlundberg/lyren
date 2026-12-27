@@ -22,7 +22,7 @@ let main :=
     log (shown (binary.u32_at binary.big    1 data))
   )
 
-let shown : option u32 -> string :=
+let shown : option u32 -> string / alloc, fail oom :=
   | some n -> "${n}"
   | none   -> "the bytes end first"
 $ lyr exec page.lyr
@@ -77,7 +77,7 @@ let main :=
     log (read "48 c3 a9")
   )
 
-let read : str -> string / alloc :=
+let read : str -> string / alloc, fail oom :=
   | digits -> match with (attempt hex.problem) (hex.text digits) with
     | ok found -> found
     | err why  -> "[${digits}] ${hex.message why}"
@@ -151,7 +151,7 @@ let main :=
     log (read "SMOp PyF+fg==")
   )
 
-let read : str -> string / alloc :=
+let read : str -> string / alloc, fail oom :=
   | signs ->
     match with (attempt base64.problem) (base64.text base64.standard signs) with
       | ok found -> found
@@ -228,7 +228,7 @@ let main :=
       | none -> log "no block"
   )
 
-let read : str -> string / alloc :=
+let read : str -> string / alloc, fail oom :=
   | body -> (
     let room := arena 64;
     let xs : vector u8 := mut (vector.empty_in room ());
@@ -355,7 +355,7 @@ let main :=
     log (read "100%")
   )
 
-let read : str -> string / alloc :=
+let read : str -> string / alloc, fail oom :=
   | source -> match with (attempt hex.problem) (percent.text source) with
     | ok found -> found
     | err why  -> "${source} ${hex.message why}"
@@ -367,9 +367,9 @@ café & tea/2
 
 | Function | Type | Answer |
 | --- | --- | --- |
-| `encode t` | `str -> string` | The text for a URL, with capitals in the digits |
+| `encode t` | `str -> string / alloc, fail oom` | The text for a URL, with capitals in the digits |
 | `into xs t` | `mut {r} (vector u8) -> str -> () / alloc, state r, fail hex.problem` | Puts the bytes that `t` stands for behind those of `xs` |
-| `text t` | `str -> string / alloc, fail hex.problem` | The text that `t` stands for |
+| `text t` | `str -> string / alloc, fail oom, fail hex.problem` | The text that `t` stands for |
 
 - A problem is the one of `hex`, and `hex.message` says it in words. Its offset is
   that of the wrong digit in the text. For bytes that are no text it is the offset in

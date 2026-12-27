@@ -17,7 +17,7 @@ let source : string := """
 let main :=
   | () -> text.lines setting "" (string.view source)
 
-let setting : string -> str -> string :=
+let setting : string -> str -> string / alloc, fail oom :=
   | shown line -> match text.cut "=" line with
     | none               -> shown
     | some (name, value) -> "${shown}[${text.trim name}: ${text.trim value}]"
@@ -128,7 +128,7 @@ let main :=
       | true  -> kind (text.trim value)
       | false -> "another header, ${ascii.lower name}"
 
-let kind : str -> string :=
+let kind : str -> string / alloc, fail oom :=
   | value -> match ascii.span in_kind value with
     | (family, _) -> "a file of ${ascii.upper family}"
 
@@ -181,7 +181,7 @@ let env.std.text.utf8
 let main :=
   | () -> mark "naïve" "ein naïve Idee, très naïve"
 
-let mark : str -> str -> () / log :=
+let mark : str -> str -> () / alloc, fail oom, log :=
   | word line -> match text.cut_last word line with
     | none -> log "no ${word}"
     | some (front, _) -> (
@@ -294,7 +294,7 @@ let main :=
     log (shown (utf16.place_of 9 "aé😀b"))
   )
 
-let shown : utf16.place -> string :=
+let shown : utf16.place -> string / alloc, fail oom :=
   | utf16.at_offset at -> "at byte ${at}"
   | utf16.inside    at -> "inside the character at byte ${at}"
   | utf16.past_end     -> "past the end"

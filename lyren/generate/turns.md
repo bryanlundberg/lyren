@@ -299,7 +299,8 @@ time, and these rules hold for it alone:
   another function, if it captures a vector or if the scope lies in a `with (alloc r)`. An
   arena around it could count what it asks for only at home.
 - If a table of its worker is full, or its texts have no room in the caller, the program
-  ends with status 3 and says what is full, as with one worker.
+  ends with status 3 and says what is full, as with one worker. A text that the task asks
+  for fails with `oom` instead, which the task hears as any other failure.
 - A scope that gives it up closes a pipe, on which the loop of the worker waits too. The
   task ends at its next turn and drops what it holds. One that computes without a pause
   goes on until then. If the program ends early with a reason of its own, it closes these

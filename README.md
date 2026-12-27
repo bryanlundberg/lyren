@@ -35,7 +35,7 @@ let main :=
     log (told packet[0..4])
     log (told packet[0..1])
 
-let told : ref (slice u8) -> string :=
+let told : ref (slice u8) -> string / alloc, fail oom :=
   | packet -> match length packet with
     | some n -> "the frame has ${n} bytes"
     | none   -> "the packet is too short"

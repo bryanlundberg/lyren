@@ -32,7 +32,7 @@ let sum : u32 -> u64 -> ref (vector u64) -> u64 / diverge :=
   | i total xs when i < vector.len xs -> sum (i + 1) (total + xs[i]) xs
   | _ total _ -> total
 
-let width : u32 -> u64 :=
+let width : u32 -> u64 / alloc, fail oom :=
   | n -> (
     let text := "${n}";
     u64 (str.len (string.view text))

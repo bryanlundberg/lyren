@@ -28,7 +28,7 @@ same bytes, so no read copies any, and a text that starts with a hole goes on be
 the text in that hole if nothing was written since:
 
 ```lyren
-let stars : u32 -> string -> string :=
+let stars : u32 -> string -> string / alloc, fail oom :=
   | n made -> match n with
     | 0 -> made
     | _ -> stars (n - 1) "${made}*"

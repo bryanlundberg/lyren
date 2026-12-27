@@ -412,7 +412,7 @@ the same types:
 ```lyren
 let env.module := env.demo.greet
 
-let {pub} greet : string -> string :=
+let {pub} greet : string -> string / alloc, fail oom :=
   | name -> "Hello, ${name}!"
 
 let {pub} add : u32 -> u32 -> u32 :=
@@ -446,7 +446,8 @@ A function that writes with `log` needs `import wasi:cli/stdout@0.2.0;` in the w
 limits of now are these:
 
 - Options, results, records, lists and resources cannot cross, and neither can a function
-  that may fail. The world cannot import functions.
+  that may fail, except with `oom`. WIT says nothing of that failure, and the call traps.
+  The world cannot import functions.
 - The inputs of a function take up to 16 words, and a `string` has two.
 - The unit has to be inside the [direct Coda fragment](../coda/README.md), without
   `comptime`. Only what the world reaches has to be, so N38 names a place that it needs.
