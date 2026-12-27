@@ -15,14 +15,17 @@ let env.s0.mem.(bytes, get, put)
 // How an owned value of the type leaves: a cell's record goes back to the
 // table, an array gives its block back, and any other value has a slot. The type of a
 // function value tells how its owner leaves, and that of a product is the action.
-let drop_action : u32 -> u32 :=
-  | ty -> match true with
+// Everybody sees the drop of an array of boxes. That of any other array is silent, so
+// owned_waiting passes over its block.
+let drop_action : bytes -> u32 -> u32 :=
+  | g ty -> match true with
     | _ when holds_owner ty   -> ty
     | _ when is_spread ty     -> ty
     | _ when is_mutex ty      -> unwind_mutex
     | _ when is_guard ty      -> unwind_guard
     | _ when is_cell ty       -> unwind_cell
     | _ when is_place ty      -> unwind_cell
+    | _ when boxed_array g ty -> unwind_boxes
     | _ when is_array ty      -> unwind_block
     | _ when is_vector ty     -> unwind_vector
     | _ when ty = type_string -> unwind_text
@@ -318,7 +321,8 @@ let store_contents : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 // caller keeps, and a copy as a dead one. The evaluator drops such a cell with the
 // callee's inputs, the last first, and the caller drops it after them. That
 // is the same order unless an owned argument stands before the cell, which
-// is unsupported if the drop of the cell or of an array's elements can be seen.
+// is unsupported if the drop of the cell or of an array's elements can be seen. The
+// same holds for whatever else is made for the loan.
 let waiting_action : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g found expected count at -> (
     let lent := match takes_loan expected with
@@ -327,7 +331,7 @@ let waiting_action : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let top := unwind_count g;
     match true with
       | _ when opposite (owned found) -> 0
-      | _ when opposite lent          -> drop_action found
+      | _ when opposite lent          -> drop_action g found
       | _ when boxed_array g found -> match owned_waiting g (top - count) top with
         | true  -> lacking g lacking_expression at
         | false -> unwind_block_lent
@@ -459,6 +463,7 @@ let keep_lent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 17  -> unwind_text
         | 20  -> unwind_mutex
         | 21  -> unwind_guard
+        | 23  -> unwind_drop
         | _ when shows_product action -> lent_owner action
         | _ when waits_element action -> action - 2
         | _ when shows_part action    -> action
