@@ -5,8 +5,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// Lower a match expression. When tail = true, each arm terminates the function
-// directly (return or tail call) and no join block is created.
+// Lower a match. With tail, each arm returns or tail calls and there is no join block.
 // The checker marks the group around a subject such as `(let x := 1; x)` with its
 // type and leaves the steps inside without one.
 let lower_match :=
@@ -153,14 +152,11 @@ let lower_match_switch :=
               st svs owns at;
             coda_lower_arm_body b e f (clause_body b def_arm) join_blk tail
           );
-        match r1 with
-          | true  -> true
-          | false -> r2
+        coda_either r1 r2
       )
   )
 
-// Collect distinct literal/tag cases into ir_scratch_base[base..] and return
-// (count, def_arm).
+// Collect the literal and tag cases into ir_scratch_base[base..], as (count, def_arm).
 let coda_collect_cases :=
   | (b e f : bytes) (base ty arm count at : u32) : (u32, u32) -> match arm with
     | 0 -> (count, 0)
@@ -224,8 +220,7 @@ let coda_has_case :=
       | true  -> true
       | false -> coda_has_case f base val (i + 1) count
 
-// Insertion sort scratch entries in [base, base + count) in ascending signed
-// 32-bit order.
+// Sort the entries in [base, base + count) by insertion, in signed 32-bit order.
 let coda_sort_cases :=
   | (f : bytes) (base i count : u32) : u32 -> match i < count with
     | false -> 0
@@ -288,9 +283,7 @@ let coda_emit_switch_arms :=
       let r1 := coda_lower_arm_body b e f (clause_body b arm) join_blk tail;
       let r2 := coda_emit_switch_arms b e f subj_ty svs base cstart (i + 1) count
         join_blk tail at;
-      match r1 with
-        | true  -> true
-        | false -> r2
+      coda_either r1 r2
     )
 
 // Sequential arm lowering for guarded, i64/u64, tuple/record, and nested matches.
@@ -328,9 +321,7 @@ let lower_match_seq :=
             let _        := ir_enter_block f next_blk;
             let r2       := lower_match_seq b e f subj_ty svs (next_sibling b arm)
               join_blk tail at;
-            match r1 with
-              | true  -> true
-              | false -> r2
+            coda_either r1 r2
           )
         | _ -> (
           let (tv, _)  := coda_test_pattern b e f pat subj_ty svs at;
@@ -356,11 +347,15 @@ let lower_match_seq :=
           let _  := ir_enter_block f next_blk;
           let r2 := lower_match_seq b e f subj_ty svs (next_sibling b arm)
             join_blk tail at;
-          match r1 with
-            | true  -> true
-            | false -> r2
+          coda_either r1 r2
         )
     )
+
+// Whether one of two arms jumped to the join block. Both are lowered before.
+let coda_either :=
+  | (first second : bool) : bool -> match first with
+    | true  -> true
+    | false -> second
 
 // Lower an arm body; return true if it jumped to join_blk.
 let coda_lower_arm_body :=
@@ -377,8 +372,7 @@ let coda_lower_arm_body :=
       )
   )
 
-// Emit a boolean (i32 0 or 1) test for whether pat matches (vstart, ty).
-// Returns (vid, words_consumed).
+// Test as an i32 whether pat matches (vstart, ty). Returns (vid, words_consumed).
 let coda_test_pattern :=
   | (b e f : bytes) (pat ty vstart at : u32) : (u32, u32) -> (
     let (head, held) := pattern_parts b pat;
@@ -534,8 +528,7 @@ let coda_test_tuple :=
         )
     )
 
-// Bind all variable names inside pat to the slice (vstart, vcount) in f's
-// vlist. Returns the number of flattened words consumed.
+// Bind the names in pat to the words from vstart on in f's vlist. Returns the count.
 let coda_bind_pattern :=
   | (b e f : bytes) (pat ty vstart at : u32) : u32 -> (
     let (head, held) := pattern_parts b pat;
