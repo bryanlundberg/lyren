@@ -74,9 +74,25 @@ The tool prints nothing else then. It adds these:
 | --- | --- |
 | `unsupported profile` | The module has vectors, or a profile that the reader does not take |
 | `unsupported request` | See above |
-| `unsupported size` | More work than the fuel of the tool allows: 32 Mi units in a pass, where a byte of output is one and a step of the arithmetic for a float is four. Thousands of ordinary floats fit, but only a few hundred different ones near the ends of the exponents of `f64` |
+| `unsupported size` | More work than the [limit](#the-limit) allows |
 
 The tool goes over a module once without output and then again with it, so this answer
 never follows a part of the text.
+
+## The limit
+
+A pass has at most 32 Mi units, where a byte of output is seven and a step of the
+arithmetic for a float is four. So about 4.8 million bytes of text fit. Thousands of
+ordinary floats fit, but only a few hundred different ones near the ends of the
+exponents of `f64`.
+
+The limit keeps the two passes inside the budget of the tool, 70 billion units of its
+own [fuel](../../lyren/compiler/backends/native/README.md), which also pays for the
+reader and the check. In a pass, modules near their limits cost up to 4,300 units for
+each byte and up to 3,600 for each step of a float. Without the limit, a module whose
+text is mostly types of 128 inputs and results ran out at about 6 MB, and one of calls
+with many results at about 9 MB. Measure again after a change that makes a pass or the
+check take more work. Suite 85 holds a text of 4.7 MB to fit and one of 4.9 MB to be
+refused.
 
 [Suite 85](../../tests/compiler/coda/wire/README.md) has the expected texts.

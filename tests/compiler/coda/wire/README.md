@@ -33,6 +33,10 @@ The cases `cw01` to `cw21` are those of the vectors, and `02 00` in numbers.txt 
 CW04, CW13, CW14 and CW20 need profiles that the graph does not have. The other cases about
 one rule differ from a valid module only in what breaks it.
 
+Last, two modules of [limits.lyr](../graph/limits.lyr) are at the
+[limit of coda_dis](../../../../coda/graph/dis.md#the-limit): the text of one has to be
+whole, and the other gets `unsupported size` alone.
+
 ## The way back
 
 Suite 86 runs [written.lyr](written.lyr), which takes modules from Wire v1 to Wire v2 and
