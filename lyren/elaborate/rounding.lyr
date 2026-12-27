@@ -1,0 +1,73 @@
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let rounds_float : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match rounding_mode b head with
+    | 0 -> false
+    | _ when name_module b head = module_builtin -> true
+    | _ -> (
+      let atom := first_child b head;
+      prelude_head b e atom (word_code b atom)
+    )
+
+let synth_rounding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head argument -> (
+    let at   := node_start b head;
+    let name := rounding_source b argument;
+    let word := word_code b name;
+    match true with
+      | _ when name = 0 -> unsupported e missing_expression at
+      | _ when opposite (prelude_head b e name word) ->
+        unsupported e missing_expression at
+      | _ when check_against b e argument (coded_scalar e word at) use_consume ->
+        check_rounding b e head (unwrapped b (next_sibling b name))
+      | _ -> reject_rule e rule_type (inner_start b argument)
+  )
+
+let long_work : bytes -> u32 -> u32 -> bool :=
+  | e count at -> elaborate_steps e (count / 8 + 1) at
+
+// The literal reader borrows token rows too. With at most 4,096 digits,
+// scaled_literal needs at most 4,096 bytes below digits_base, which a
+// previous reading of this unit may have used for deferred checks.
+let check_rounding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head numeral -> (
+    let number := unsigned_number b numeral;
+    let width  := node_end b number - node_start b number;
+    let at     := node_start b head;
+    let start  := digits_base - 4096;
+    match true with
+      | _ when 4096 < width -> exhausted e limit_steps at
+      | _ when start < unsettled_row (load_word e elaborate_checks) ->
+        exhausted e limit_checks at
+      | _ when elaborate_steps e (width * width / 32 + 512) at -> (
+        let _ := clear_words b start digits_base;
+        read_literal b e head number
+      )
+      | _                                                      -> 0
+  )
+
+let new_literal : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | b e head words exponent -> (
+    let name    := rounding_source b (next_sibling b head);
+    let numeral := unwrapped b (next_sibling b name);
+    let source  := word_code b name;
+    let target  := word_code b (first_child b head);
+    let (low, high) := literal_format b numeral source words exponent;
+    let (fits, _, _) := rounded_integer (rounding_mode b head) target source low high;
+    let at := node_start b head;
+    let ty := coded_scalar e target at;
+    match fits with
+      | true  -> ty
+      | false -> (
+        let (upper, lower) := float_infinity source;
+        let infinite := match source with
+          | 58 -> low % 2147483648 = lower
+          | _  -> high % 2147483648 = upper;
+        let reason := match infinite with
+          | true  -> reason_infinite
+          | false -> reason_beyond;
+        reject_because e reason ty rule_type at
+      )
+  )

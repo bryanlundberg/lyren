@@ -17,12 +17,6 @@ let format_word : u32 -> u32 :=
     | true  -> 58
     | false -> 59
 
-// The bits of the exponent and of the significand, with its leading one.
-let float_shape : u32 -> (u32, u32) :=
-  | word -> match word with
-    | 58 -> (8, 24)
-    | _  -> (11, 53)
-
 // Charge the work on long integers, a step for each eight bytes. Whether the
 // lowering may go on.
 let long_work : bytes -> u32 -> u32 -> bool :=
@@ -50,29 +44,11 @@ let float_numeral : bytes -> bytes -> u32 -> (u32, u32) :=
     (load_word g (generate_float_numeral + 4), load_word g (generate_float_numeral + 8))
   )
 
-// Round the significand that literals.lyr read and keep its words. An exponent
-// past 20,000 either way rounds as 20,000 does.
+// Keep the words of the rounded numeral.
 let new_literal : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
   | b g numeral words exponent -> (
-    let (high, second, third, last) := words;
-    let low  := jammed second (jammed third last);
-    let ty   := expected_type g b numeral;
-    let word := format_word ty;
-    let kept := match true with
-      | _ when exponent < one_exponent - 20000 -> one_exponent - 20000
-      | _ when one_exponent + 20000 < exponent -> one_exponent + 20000
-      | _                                      -> exponent;
-    let (exponents, _) := float_shape word;
-    let one := float_offset + power_of_two (exponents - 1) - 1;
-    let (upper, under) := match high with
-      | 0 -> (0, 0)
-      | _ -> rounded_words word high low (one + kept - one_exponent);
-    let sign := match node_kind b numeral = tree_prefix with
-      | true  -> 2147483648
-      | false -> 0;
-    let (lowest, highest) := match ty = type_f32 with
-      | true  -> (under + sign, 0)
-      | false -> (under, upper + sign);
+    let ty := expected_type g b numeral;
+    let (lowest, highest) := literal_format b numeral (format_word ty) words exponent;
     let _ := store_word g generate_float_numeral (numeral + ty);
     let _ := store_word g (generate_float_numeral + 4) lowest;
     store_word g (generate_float_numeral + 8) highest
@@ -328,4 +304,46 @@ let kept_bits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let first := fill_aliases g b entry (make_aliases g count at) count;
     let _     := pop_unwind g count;
     first
+  )
+
+let prelude_rounding : bytes -> u32 -> bool -> bool :=
+  | b head prelude -> match rounding_mode b head with
+    | 0              -> false
+    | _ when prelude -> true
+    | _              -> name_module b head = module_builtin
+
+let lower_rounding : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b head argument at -> (
+    let name := rounding_source b argument;
+    let atom := first_child b head;
+    let ty   := number_word b atom;
+    match true with
+      | _ when name = 0                -> not_lowered g at
+      | _ when 0 < find_local g b name -> not_lowered g at
+      | _ when 0 < find_declared g b name -> not_lowered g at
+      | _ -> (
+        let numeral := unwrapped b (next_sibling b name);
+        let _       := expect g b numeral (number_word b name);
+        let (low, high) := float_numeral g b numeral;
+        let (fits, lo, hi) := rounded_integer (rounding_mode b head)
+          (family_code b atom) (family_code b name) low high;
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when opposite fits       -> not_lowered g at
+          | _ -> (
+            let words  := words_of ty;
+            let result := begin_words g words at;
+            let _      := emit_comma g words 0;
+            let _      := emit_decimal g lo;
+            let _      := match words with
+              | 1 -> 0
+              | _ -> (
+                let _ := emit_comma g words 1;
+                emit_decimal g hi
+              );
+            let _ := end_list g words;
+            let _ := emit_byte g 59;
+            (noted_type g ty, result)
+          )
+      )
   )

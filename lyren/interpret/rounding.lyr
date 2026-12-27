@@ -1,0 +1,106 @@
+// Chapter 15. Round the bits of the source format, never the exact numeral.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let rounding_mode : bytes -> u32 -> u32 :=
+  | b head -> match node_kind b head = tree_select with
+    | false -> 0
+    | true  -> (
+      let atom := first_child b head;
+      rounding_member b (family_code b atom) (next_sibling b atom)
+    )
+
+// The significand and the exponent of a finite magnitude above zero.
+let opened_float : u32 -> (u32, u32) -> (u32, u32, u32) :=
+  | word magnitude -> (
+    let (high, low) := magnitude;
+    let (_, kept) := float_shape word;
+    let step  := power_of_two ((kept - 1) % 32);
+    let field := match kept with
+      | 53 -> high / step
+      | _  -> low / step;
+    let least := match field with
+      | 0 -> 1
+      | _ -> field;
+    let taken := (least - 1) * step;
+    let unit  := float_offset + least + 64 - kept;
+    match kept with
+      | 53 -> raised_bits (high - taken) low unit
+      | _  -> raised_bits high (low - taken) unit
+  )
+
+// The two bits below the unit distinguish exact, below half, tie and above half.
+// With fewer than two bits to spare the number is already integral, since even
+// f64 has only 53 significant bits.
+let integral_magnitude : u32 -> bool -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | mode negative high low places -> match places with
+    | 0 -> (high, low)
+    | 1 -> lowered high low 1
+    | _ -> (
+      let (top, bottom) := lowered high low (places - 2);
+      let whole := top % 4 * 1073741824 + bottom / 4;
+      let up    := match bottom % 4 with
+        | 0 -> 0
+        | _ when mode = round_floor   -> match negative with
+          | true  -> 1
+          | false -> 0
+        | _ when mode = round_ceil    -> match negative with
+          | true  -> 0
+          | false -> 1
+        | 2 when mode = round_nearest -> whole % 2
+        | 3 when mode = round_nearest -> 1
+        | _                           -> 0;
+      let carry := match whole + up < up with
+        | true  -> 1
+        | false -> 0;
+      (top / 4 + carry, whole + up)
+    )
+
+// Only the negative end of a signed range includes the power of two itself.
+let integral_fits : u32 -> bool -> u32 -> u32 -> bool :=
+  | target negative high low -> (
+    let (bits, signed) := rounding_range target;
+    let limit := power_of_two (bits % 32);
+    match true with
+      | _ when jammed high low = 0 -> true
+      | _ when negative  -> match true with
+        | _ when opposite signed -> false
+        | _ when bits < 32    -> match high with
+          | 0 -> low < limit + 1
+          | _ -> false
+        | _ when high = limit -> low = 0
+        | _                   -> high < limit
+      | _ when bits = 64 -> true
+      | _ when bits < 32 -> match high with
+        | 0 -> low < limit
+        | _ -> false
+      | _                -> high < limit
+  )
+
+// Return the sign-extended words of the integer, low first. A non-finite
+// magnitude has an exponent above every supported destination.
+let rounded_integer :
+  u32 -> u32 -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | mode target source least most -> (
+    let (negative, high, low) := match source with
+      | 58 -> (2147483647 < least, 0, least % 2147483648)
+      | _  -> (2147483647 < most, most % 2147483648, least);
+    match jammed high low with
+      | 0 -> (true, 0, 0)
+      | _ -> (
+        let (x, y, exponent) := opened_float source (high, low);
+        let (exponents, _) := float_shape source;
+        let top := float_offset + power_of_two (exponents - 1) - 1 + 63;
+        match top < exponent with
+          | true  -> (false, 0, 0)
+          | false -> (
+            let (hi, lo) := integral_magnitude mode negative x y (top - exponent);
+            let fits := integral_fits target negative hi lo;
+            match true with
+              | _ when opposite negative -> (fits, lo, hi)
+              | _ when lo = 0            -> (fits, 0, 0 - hi)
+              | _                        -> (fits, 0 - lo, 4294967295 - hi)
+          )
+      )
+  )

@@ -1,0 +1,51 @@
+// The checker and native generator can settle a conversion of a typed
+// floating literal without a run-time check.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let rounding_source : bytes -> u32 -> u32 :=
+  | b argument -> (
+    let call  := unwrapped b argument;
+    let name  := first_child b call;
+    let word  := family_code b name;
+    let given := next_sibling b name;
+    match true with
+      | _ when argument = 0                -> 0
+      | _ when 0 < next_sibling b argument -> 0
+      | _ when opposite (node_kind b call = tree_apply) -> 0
+      | _ when opposite (word - 58 < 2)                 -> 0
+      | _ when given = 0                -> 0
+      | _ when 0 < next_sibling b given -> 0
+      | _ when numeral_node b (unwrapped b given) -> name
+      | _                                         -> 0
+  )
+
+// The bits of the exponent and of the significand, with its leading one.
+let float_shape : u32 -> (u32, u32) :=
+  | word -> match word with
+    | 58 -> (8, 24)
+    | _  -> (11, 53)
+
+// An exponent past 20,000 either way rounds as 20,000 does.
+let literal_format :
+  bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 -> (u32, u32) :=
+  | b numeral word words exponent -> (
+    let (high, second, third, last) := words;
+    let low  := jammed second (jammed third last);
+    let kept := match true with
+      | _ when exponent < one_exponent - 20000 -> one_exponent - 20000
+      | _ when one_exponent + 20000 < exponent -> one_exponent + 20000
+      | _                                      -> exponent;
+    let (exponents, _) := float_shape word;
+    let one := float_offset + power_of_two (exponents - 1) - 1;
+    let (upper, under) := match high with
+      | 0 -> (0, 0)
+      | _ -> rounded_words word high low (one + kept - one_exponent);
+    let sign := match node_kind b numeral = tree_prefix with
+      | true  -> 2147483648
+      | false -> 0;
+    match word = 58 with
+      | true  -> (under + sign, 0)
+      | false -> (under, upper + sign)
+  )

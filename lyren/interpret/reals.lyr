@@ -70,27 +70,6 @@ let float_rank : u32 -> u32 -> u32 -> u32 :=
         | _ -> rank_finite
   )
 
-// The significand and the exponent of a finite magnitude above zero.
-let opened_float : u32 -> (u32, u32) -> (u32, u32, u32) :=
-  | word magnitude -> (
-    let (high, low) := magnitude;
-    let (exponents, kept) := float_shape word;
-    let step  := power_of_two ((kept - 1) % 32);
-    let field := match kept with
-      | 53 -> high / step
-      | _  -> low / step;
-    let least := match field with
-      | 0 -> 1
-      | _ -> field;
-    let taken := match field with
-      | 0 -> 0
-      | _ -> (field - 1) * step;
-    let unit := float_offset + least + 64 - kept;
-    match kept with
-      | 53 -> raised_bits (high - taken) low unit
-      | _  -> raised_bits high (low - taken) unit
-  )
-
 let quiet_nan : bytes -> u32 -> u32 -> u32 :=
   | v word at -> (
     let (_, kept) := float_shape word;
@@ -322,14 +301,17 @@ let views_bits : bytes -> bytes -> u32 -> u32 :=
       | _                                        -> target
   )
 
+let single_argument : bytes -> u32 -> bool :=
+  | b argument -> match argument with
+    | 0 -> false
+    | _ -> next_sibling b argument = 0
+
 // bits.u64 x and bits.f64 n keep the words of the number and change its type
 // alone. A number and its bits keep them in the same places.
 let evaluate_bits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v target argument at -> (
-    let single := match argument with
-      | 0 -> false
-      | _ -> next_sibling b argument = 0;
-    let given := match single with
+    let single := single_argument b argument;
+    let given  := match single with
       | true  -> evaluate b v argument take_consume
       | false -> 0;
     let source := bits_partner target;
@@ -353,3 +335,32 @@ let recoded_number : bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> value_u32;
     new_value v kind (value_first v number) target (value_third v number) at
   )
+
+let rounds_float : bytes -> bytes -> u32 -> bool :=
+  | b v head -> (
+    let atom := first_child b head;
+    match true with
+      | _ when rounding_mode b head = 0            -> false
+      | _ when name_module b head = module_builtin -> true
+      | _ when local_place b v atom                -> false
+      | _                                          -> lookup_declaration b v atom = 0
+  )
+
+let evaluate_rounding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v head argument at -> match single_argument b argument with
+    | false -> lacking v lacking_call at
+    | true  -> (
+      let value  := evaluate b v argument take_consume;
+      let source := value_second v value;
+      let target := word_code b (first_child b head);
+      match true with
+        | _ when run_halted v               -> 0
+        | _ when opposite (source - 58 < 2) -> lacking v lacking_expression at
+        | _ -> (
+          let (fits, low, high) := rounded_integer (rounding_mode b head)
+            target source (value_first v value) (value_third v value);
+          match fits with
+            | true  -> new_value v value_u32 low target high at
+            | false -> raise v (shared_value shared_range) at
+        )
+    )
