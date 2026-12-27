@@ -52,6 +52,11 @@ let capture_checker : bytes -> u32 -> (u32, u32) :=
 // the driver's diagnostic channel. Return the raw wait status, stdout and
 // stderr.
 let captured : bytes -> u32 -> (u32, u32, u32) :=
+  | args src -> finish_capture (start_capture args src)
+
+let pending_capture := new (u32, u32, u32)
+
+let start_capture : bytes -> u32 -> pending_capture :=
   | args src -> (
     let dst := io_result (host_memfd "reply\x00");
     let err := io_result (host_memfd "stderr\x00");
@@ -63,21 +68,32 @@ let captured : bytes -> u32 -> (u32, u32, u32) :=
         let _ := io_result (host_dup (err, 2));
         let _ := io_result (host_close 3);
         let _ := host_exec args;
-        (process_exit 127, 0, 0)
+        pending_capture (process_exit 127, 0, 0)
       )
-      | _ -> (
-        let status := io_result (host_wait pid);
-        let detail := read_fd err;
-        (status, read_fd dst, detail)
-      )
+      | _ -> pending_capture (pid, dst, err)
+  )
+
+let finish_capture : pending_capture -> (u32, u32, u32) :=
+  | (pending_capture (pid, dst, err)) -> (
+    let status := io_result (host_wait pid);
+    let detail := read_fd err;
+    (status, read_fd dst, detail)
   )
 
 // The optional cache uses the same bootstrap provider. Only lowercase
 // hex may become a filename or URL. A provider failure disables the lookup.
 let cache_digest : u32 -> u32 :=
+  | fd -> finish_digest (start_digest fd)
+
+let start_digest : u32 -> pending_capture :=
   | fd -> (
     let hash_command (hash, _, _) := host_hash;
-    let (status, row, detail) := captured hash fd;
+    start_capture hash fd
+  )
+
+let finish_digest : pending_capture -> u32 :=
+  | job -> (
+    let (status, row, detail) := finish_capture job;
     digest_reply status row detail
   )
 

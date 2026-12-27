@@ -280,7 +280,11 @@ let image_stream : u32 -> u32 :=
           | 0 when length info < 53 -> (
             let slots := alloc (length keys / 64 * 4);
             let group := image_group (keys, data, buffer info, slots);
-            split_images group 0 0 0 fd (hash_args 0)
+            // On large groups, concurrent reads outweigh process startup.
+            let hash := match 8388608 < length data with
+              | true  -> 0
+              | false -> hash_args 0;
+            split_images group 0 0 0 fd hash
           )
           | _                       -> false;
         io_result (host_close fd)
@@ -298,7 +302,7 @@ let image_urls : u32 -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Keys, captured bytes, transfer reports and one word per image. Each
-// slot holds a descriptor until its provider row supplies the digest.
+// slot holds a descriptor or a length until the provider supplies its digest.
 let image_group := new (u32, u32, bytes, bytes)
 
 // Validate every boundary before running the provider. Unwind only after
@@ -308,7 +312,7 @@ let split_images : image_group -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     let image_group (_, data, b, slots) := group;
     match size slots - at * 4 with
       | 0 when pos = length data -> match size b - i with
-        | 1 -> hash_parts args slots
+        | 1 -> hash_parts args slots (data + 4)
         | _ -> false
       | 0 -> false
       | _ -> (
@@ -333,20 +337,27 @@ let body_size : bytes -> u32 -> u32 -> u32 :=
     | _ when get (b, i) - 48 < 10 -> body_size b (i + 1) (10 * n + get (b, i) - 48)
     | _                           -> 0
 
-// The first destination is the client's spent stdin file. dup2 makes
-// the copy inheritable and leaves its source free as the next destination.
+// For a shared command, the first destination is the client's spent stdin.
+// dup2 makes the copy inheritable, freeing its source for the next file.
 // No file number is guessed. Close each one even on a malformed tail.
 let stage_part : image_group -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | group at pos n i dst args -> (
     let image_group (keys, data, _, slots) := group;
     let start := data + 4 + pos;
-    let fd    := io_result (host_memfd "part\x00");
-    let _     := send_store start fd n;
-    let _     := position_fd fd 0;
-    let _     := io_result (host_dup (fd, dst));
-    let _     := store_word slots (at * 4) dst;
-    let ok    := split_images group (at + 1) (pos + n) i fd (hash_arg args dst);
-    let _     := io_result (host_close fd);
+    let ok    := match args with
+      | 0 -> (
+        let _ := store_word slots (at * 4) n;
+        split_images group (at + 1) (pos + n) i dst 0
+      )
+      | _ -> (
+        let fd   := part_file start n;
+        let _    := io_result (host_dup (fd, dst));
+        let _    := store_word slots (at * 4) dst;
+        let next := hash_arg args dst;
+        let ok   := split_images group (at + 1) (pos + n) i fd next;
+        let _    := io_result (host_close fd);
+        ok
+      );
     match ok with
       | false -> false
       | true  -> (
@@ -357,13 +368,41 @@ let stage_part : image_group -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :
       )
   )
 
-let hash_parts : u32 -> bytes -> bool :=
-  | args slots -> (
-    let (status, rows, detail) := captured (buffer args) 0;
-    match status with
-      | 0 when length detail = 0 -> part_keys slots 0 rows 0
-      | _                        -> false
+let part_file : u32 -> u32 -> u32 :=
+  | start n -> (
+    let fd := io_result (host_memfd "part\x00");
+    let _  := send_store start fd n;
+    let _  := position_fd fd 0;
+    fd
   )
+
+let hash_parts : u32 -> bytes -> u32 -> bool :=
+  | args slots start -> match args with
+    | 0 -> parallel_parts slots 0 start
+    | _ -> (
+      let (status, rows, detail) := captured (buffer args) 0;
+      match status with
+        | 0 when length detail = 0 -> part_keys slots 0 rows 0
+        | _                        -> false
+    )
+
+// Overlap each large check with staging the next slice. Reap every
+// child and require all results before emitting any frames.
+let parallel_parts : bytes -> u32 -> u32 -> bool :=
+  | slots at start -> match size slots - at with
+    | 0 -> true
+    | _ -> (
+      let n   := load_word slots at;
+      let fd  := part_file start n;
+      let job := start_digest fd;
+      let _   := io_result (host_close fd);
+      let ok  := parallel_parts slots (at + 4) (start + n);
+      let key := finish_digest job;
+      let _   := store_word slots at key;
+      match key with
+        | 0 -> false
+        | _ -> ok
+    )
 
 let part_keys : bytes -> u32 -> u32 -> u32 -> bool :=
   | slots at rows i -> match size slots - at with
