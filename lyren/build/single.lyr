@@ -5,8 +5,8 @@
 // names are those of a build, see packages.md#modules.
 //
 // A single is the unit of the file, its rows for the linker and a table with
-// the path and the source of each row. Row 0 is the file. One that imports
-// nothing is its own unit and has no rows.
+// the path and the source of each row. Row 0 is the file. One that needs no
+// other module is its own unit and has no rows.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
@@ -20,6 +20,12 @@ let single_types :=
 
 let unit_of :=
   | (single (unit, _, _) : single) : u32 -> unit
+
+let imports_none :=
+  | (one : single) : bool -> (
+    let single (_, rows, _) := one;
+    rows = 0
+  )
 
 let own_facts :=
   | (one : single) (facts : u32) : u32 -> (
@@ -100,38 +106,29 @@ let file_suite_input :=
 let single_unit :=
   | (path source : u32) : single -> shown_unit path path source
 
-// Reports about the file itself name it as shown.
+// Reports about the file itself name it as shown. The linker sees each file, since it
+// also asks for the imports of the words that a file uses. Only a file that needs other
+// modules has to know the workspace around it.
 let shown_unit :=
-  | (shown path source : u32) : single -> match source with
-    | _ when spells_env (buffer source) 0 -> (
-      let (around, own) := home_of path source;
-      let files := alloc 65536;
-      let _     := list_file files 0 shown source;
-      let rows  := gather around own files 0 1;
-      match rows with
-        | 0 -> alone shown source
-        | _ -> single (ask_linker "S" rows files, rows, files)
-    )
-    | _                                   -> alone shown source
+  | (shown path source : u32) : single -> (
+    let files := alloc 65536;
+    let _     := list_file files 0 shown source;
+    let row   := unit_row 0 0 in_none (literal "-.lyr") source;
+    match true with
+      | _ when first_zero (buffer source) 0 < length source -> alone shown source
+      | _ when length (ask_linker "?" row files) = 0        -> alone shown source
+      | _ -> (
+        let (around, own) := home_of path source;
+        let rows := gather around own files 0 1;
+        single (ask_linker "S" rows files, rows, files)
+      )
+  )
 
-// Every import has env. in it, outside of comments and quotes. Most files do
-// not, and need no linker.
-let spells_env :=
-  | (b : bytes) (i : u32) : bool -> match get (b, i) with
-    | 0  -> false
-    | 34 -> spells_env b (quote_end b (i + 1))
-    | 47 when get (b, i + 1) = 47   -> spells_env b (line_end b i)
-    | 101 when get (b, i + 1) = 110 -> match i with
-      | _ when equal_chunk b i "env." 0 4 -> true
-      | _                                 -> spells_env b (i + 1)
-    | _                             -> spells_env b (i + 1)
-
-let quote_end :=
+// A zero byte ends a source in the request of the linker. C0 says where it is.
+let first_zero :=
   | (b : bytes) (i : u32) : u32 -> match get (b, i) with
-    | 0  -> i
-    | 34 -> i + 1
-    | 92 when 0 < get (b, i + 1) -> quote_end b (i + 2)
-    | _                          -> quote_end b (i + 1)
+    | 0 -> i
+    | _ -> first_zero b (i + 1)
 
 let alone :=
   | (path source : u32) : single -> (
@@ -411,17 +408,15 @@ let word_end :=
   )
 
 // Put the files of missing modules in front of the rows until none is found.
-// The rows are 0 while the file imports nothing. The linker reports a module
-// that has no file.
+// The linker reports a module that has no file.
 let gather :=
   | (around : surroundings) (own : u32) (files : bytes) (rows count : u32) : u32 -> (
     let all    := append rows own;
     let wanted := ask_linker "?" all files;
     let (more, next) := add_files around files (buffer wanted) 0 rows count;
     match wanted with
-      | _ when length wanted + rows = 0 -> 0
-      | _ when next = count             -> all
-      | _                               -> gather around own files more next
+      | _ when next = count -> all
+      | _                   -> gather around own files more next
   )
 
 // The path of a file from the workspace on, the one below its package and

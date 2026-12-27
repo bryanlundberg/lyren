@@ -92,5 +92,21 @@ A word that the module does not declare is E19 at the word, and so are a path wi
 a list, at its last name, and an import with a scope. `lyr` says E26 there, and it
 refuses a word that a file imports twice (E15) and an import behind a declaration
 (E10). C0 alone takes both, so the sources of S0 can stand one behind the other. None
-of the words can get another name yet. A word without an import still works, until all
-sources of the tree say where they have theirs from.
+of the words can get another name yet.
+
+A word that the file does not import is E67 at its first use. The message has the import
+to write, with all words of that module that the file uses:
+
+```text
+app/run.lyr:4:18  error[E67] Missing import let env.s0.io.(read, write)
+  |   | (_ : u32) -> write (read 0)
+  |                  ^
+  = help: Write this line at the top of the file. A file imports each word that it uses.
+```
+
+A name that a declaration gives itself is no word: behind `| (size : u32) ->` or
+`let size := 4;` the rest of that declaration can use `size` without an import. A program
+for the dependent checker can also declare a function `read` of its own and use it from
+there on. Each file counts for itself, also where one unit joins it with others. A raw
+text has code in its `{{holes}}` alone. C0 sees the joined unit and still takes a word
+without an import.

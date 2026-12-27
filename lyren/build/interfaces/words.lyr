@@ -2,34 +2,64 @@
 // whose sources are in lyren/std/core and lyren/std/s0. A file of S0 imports them like
 // any other name. No unit holds these sources, so this pass checks each such import
 // and leaves spaces in its place. Then no other pass meets one, and no place moves.
+// A file that uses a word without an import is refused with the line that it lacks.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
+let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
-let env.package.interfaces.input.(load)
+let env.package.interfaces.input.(emit, load)
 let env.package.interfaces.scan
 let env.package.interfaces.scan.(
-  finish, hidden, import_at, import_end, initial, names_at
+  after_scope, finish, hidden, import_at, import_end, initial, locate, names_at, part
 )
 let env.package.interfaces.scan.(next_name, path_end, quoted, refuse, skip)
 
 // A row holds the path of a module and its words, each with a space behind it. For the
-// place of a word there, the table of marks holds the last file that imports it.
+// place of a word there, the table of marks holds the last file that imports it, or one
+// more than the last file that declares a name like it. The second part of the table
+// holds the last file that uses the word, and the third the declaration that last gave a
+// name of its own to it, as in | (size : u32) -> size. The fourth part has a byte for
+// each value of outline. It is the place of the one word with this value, 1 for let and
+// when, or else zero. So most names cost one look. The last two words say where the
+// declaration around starts and whether names are bound there, see note_sign.
 let {super} take_words :=
   | (b : bytes) (p : u32) : u32 -> (
-    let core := "core.bool bool false true .\ncore.num u32 .\ns0.io read write .\n";
-    let mem  := "s0.mem alloc bytes get get4 put put4 size slack .\n";
-    let rows := alloc (size core + size mem);
-    let _    := append rows core 0 0;
-    let _    := append rows mem (size core) 0;
-    take_files b rows (alloc (4 * size rows)) p
+    let core  := "core.bool bool false true .\ncore.num u32 .\ns0.io read write .\n";
+    let mem   := "s0.mem alloc bytes get get4 put put4 size slack .\n";
+    let rows  := alloc (size core + size mem);
+    let _     := append rows core 0 0;
+    let _     := append rows mem (size core) 0;
+    let marks := alloc (12 * size rows + 264);
+    let _     := outline_words rows marks 0;
+    let _     := put (marks, outline rows "let"  0 3, 1);
+    let _     := put (marks, outline rows "when" 0 4, 1);
+    take_files b rows marks p
   )
 
 let append :=
-  | (rows part : bytes) (at i : u32) : u32 -> match i with
-    | _ when i = size part -> 0
+  | (rows row : bytes) (at i : u32) : u32 -> match i with
+    | _ when i = size row -> 0
     | _ -> (
-      let _ := put (rows, at + i, get (part, i));
-      append rows part at (i + 1)
+      let _ := put (rows, at + i, get (row, i));
+      append rows row at (i + 1)
     )
+
+// No two words have one value. The path of a module is no word.
+let outline_words :=
+  | (rows marks : bytes) (j : u32) : u32 -> match j with
+    | _ when j + 2 = size rows -> 0
+    | _ -> (
+      let next := next_word rows j;
+      let _    := match get (rows, j) with
+        | 46 -> 0
+        | _  -> put (marks, outline rows rows j (next - 1), j);
+      outline_words rows marks next
+    )
+
+// Where the third part of the table keeps names with such first and last letters.
+let outline :=
+  | (rows text : bytes) (i end : u32) : u32 ->
+    12 * size rows + (get (text, i) * 5 + get (text, end - 1) * 3) % 256
 
 let take_files :=
   | (b rows marks : bytes) (p : u32) : u32 -> match p with
@@ -43,7 +73,7 @@ let take_imports :=
   | (b rows marks : bytes) (p i : u32) : u32 -> (
     let path := import_at b i;
     match path with
-      | 0 -> refuse_later b rows p i
+      | 0 -> require_imports b rows marks p (use_words b rows marks p i false 0)
       | _ -> (
         let next := import_end b (path_end b path);
         let row  := row_of b rows path 0;
@@ -58,25 +88,213 @@ let take_imports :=
       )
   )
 
-// Imports stand before every declaration, and C0 alone would take these later, too.
-let refuse_later :=
-  | (b rows : bytes) (p i : u32) : u32 -> (
+// Mark each word that the file uses from i on and return the place of the first one that
+// it does not import, or zero. A raw text has code in its {{holes}} alone. Imports stand
+// before every declaration, and C0 alone would take one of a word later, too.
+let use_words :=
+  | (b rows marks : bytes) (p i : u32) (in_hole : bool) (first : u32) : u32 -> (
     let at := skip b i;
     let x  := get (b, at);
     match x with
-      | 0  -> 0
-      | 34 -> refuse_later b rows p (quoted b (at + 1))
+      | 0 -> first
+      | 34 when doubled b at 34 -> match get (b, at + 2) with
+        | 34 -> use_holes b rows marks p (at + 3) first
+        | _  -> use_words b rows marks p (at + 2) in_hole first
+      | 34 -> use_words b rows marks p (quoted b (at + 1)) in_hole first
+      | 125 when in_hole -> match doubled b at 125 with
+        | true  -> use_holes b rows marks p (at + 2) first
+        | false -> use_words b rows marks p (at + 1) true first
       | _ when initial x -> (
-        let path := import_at b at;
-        let _    := match path with
+        let end  := finish b at;
+        let here := match get (marks, outline rows b at end) with
           | 0 -> 0
-          | _ -> match row_of b rows path 0 with
-            | 0 -> 0
-            | _ -> refuse b p "E10" at;
-        refuse_later b rows p (finish b at)
+          | _ -> (
+            let _ := refuse_later b rows p at;
+            let _ := note_word b rows marks at;
+            use_word b rows marks p at end
+          );
+        use_words b rows marks p end in_hole (earlier first here)
       )
-      | _                -> refuse_later b rows p (at + 1)
+      | _ -> (
+        let _ := note_sign b rows marks at x;
+        use_words b rows marks p (at + 1) in_hole first
+      )
   )
+
+// The names behind let and those of a clause are new ones, up to a colon, an arrow or a
+// guard. The numbers are the bytes of let and when.
+let note_word :=
+  | (b rows marks : bytes) (at : u32) : u32 -> (
+    let word := get4 (b, at);
+    match true with
+      | _ when word % 16777216 = 7628140 -> match part (word / 16777216) with
+        | true  -> 0
+        | false -> (
+          let _ := match starts_line b at with
+            | true  -> put4 (marks, declaration_at rows, at + 1)
+            | false -> 0;
+          put4 (marks, declaration_at rows + 4, 1)
+        )
+      | _ when word = 1852139639 -> match part (get (b, at + 4)) with
+        | true  -> 0
+        | false -> put4 (marks, declaration_at rows + 4, 0)
+      | _                        -> 0
+  )
+
+let declaration_at :=
+  | (rows : bytes) : u32 -> 12 * size rows + 256
+
+let starts_line :=
+  | (b : bytes) (at : u32) : bool -> match at with
+    | 0 -> true
+    | _ -> get (b, at - 1) = 10
+
+let note_sign :=
+  | (b rows marks : bytes) (at x : u32) : u32 -> match x with
+    | 58 -> put4 (marks, declaration_at rows + 4, 0)
+    | 45 when doubled b at 62  -> put4 (marks, declaration_at rows + 4, 0)
+    | 124 when doubled b at 62 -> 0
+    | 124 -> put4 (marks, declaration_at rows + 4, 1)
+    | _   -> 0
+
+// Go on behind the next hole of a raw text that opens, or behind the text.
+let use_holes :=
+  | (b rows marks : bytes) (p i first : u32) : u32 -> match get (b, i) with
+    | 0 -> first
+    | 34 when doubled b i 34   -> match get (b, i + 2) with
+      | 34 -> use_words b rows marks p (i + 3) false first
+      | _  -> use_holes b rows marks p (i + 2) first
+    | 123 when doubled b i 123 -> use_words b rows marks p (i + 2) true first
+    | _                        -> use_holes b rows marks p (i + 1) first
+
+let doubled :=
+  | (b : bytes) (i x : u32) : bool -> get (b, i + 1) = x
+
+let earlier :=
+  | (first here : u32) : u32 -> match first with
+    | 0 -> here
+    | _ -> first
+
+let refuse_later :=
+  | (b rows : bytes) (p at : u32) : u32 -> (
+    let path := import_at b at;
+    match path with
+      | 0 -> 0
+      | _ -> match row_of b rows path 0 with
+        | 0 -> 0
+        | _ -> refuse b p "E10" at
+  )
+
+// The place of the name from at to end if it is a word without an import, or zero. A name
+// that the declaration around has bound is no word there, and one that the file declares
+// is none from there on.
+let use_word :=
+  | (b rows marks : bytes) (p at end : u32) : u32 -> (
+    let j      := any_word b rows marks at end;
+    let around := get4 (marks, declaration_at rows);
+    let bound  := 4 * (2 * size rows + j);
+    match true with
+      | _ when j = 0 -> 0
+      | _ when binds b rows marks at end j  -> (
+        let _ := match names_declaration b around at with
+          | true  -> put4 (marks, 4 * j, p + 1)
+          | false -> put4 (marks, bound, around);
+        0
+      )
+      | _ when get4 (marks, bound) = around -> 0
+      | _ when get4 (marks, 4 * j) = p + 1  -> 0
+      | _ -> (
+        let _ := put4 (marks, 4 * (size rows + j), p);
+        match get4 (marks, 4 * j) = p with
+          | true  -> 0
+          | false -> at
+      )
+  )
+
+// Whether the declaration around gives itself the name at at. Its let is at around - 1.
+let names_declaration :=
+  | (b : bytes) (around at : u32) : bool -> match around with
+    | 0 -> false
+    | _ -> after_scope b (skip b (around + 2)) = at
+
+// Whether the name from at to end is no word: a part of a longer path, a label, or a new
+// name. A new one stands where names are bound, or other names and a colon follow, as in
+// (size width : u32). A clause has true, false and the types as they are.
+let binds :=
+  | (b rows marks : bytes) (at end j : u32) : bool -> match true with
+    | _ when follows_dot b at     -> true
+    | _ when row_start rows j = 0 -> false
+    | _ when typed_name b end     -> true
+    | _ -> match get (rows, j) with
+      | 98  -> false
+      | 117 -> false
+      | _   -> get4 (marks, declaration_at rows + 4) = 1
+
+let follows_dot :=
+  | (b : bytes) (at : u32) : bool -> match at with
+    | 0 -> false
+    | _ -> get (b, at - 1) = 46
+
+let typed_name :=
+  | (b : bytes) (end : u32) : bool -> (
+    let next := skip b end;
+    match get (b, next) with
+      | 58 -> true
+      | _ when initial (get (b, next)) -> typed_name b (finish b next)
+      | _                              -> false
+  )
+
+// The place of the name from at to end among the words of all rows, or zero.
+let any_word :=
+  | (b rows marks : bytes) (at end : u32) : u32 -> (
+    let j := get (marks, outline rows b at end);
+    match j < 2 with
+      | true  -> 0
+      | false -> match after_name b at end rows j with
+        | 0 -> 0
+        | _ -> j
+  )
+
+// Refuse the file with the import that it lacks, which has all words of the module that
+// the file uses.
+let require_imports :=
+  | (b rows marks : bytes) (p first : u32) : u32 -> match first with
+    | 0 -> 0
+    | _ -> (
+      let j     := any_word b rows marks first (finish b first);
+      let start := row_start rows j;
+      let path  := next_word rows start - 1;
+      let _     := locate b p "E67" first;
+      let _     := emit " let env." 0     9;
+      let _     := emit rows        start path;
+      let _     := emit ".("        0     2;
+      let _     := print_used rows marks p (path + 1) false;
+      let _     := emit ")\n" 0 2;
+      write 256
+    )
+
+let row_start :=
+  | (rows : bytes) (j : u32) : u32 -> match j with
+    | 0 -> 0
+    | _ -> match get (rows, j - 1) with
+      | 10 -> j
+      | _  -> row_start rows (j - 1)
+
+let print_used :=
+  | (rows marks : bytes) (p j : u32) (listed : bool) : u32 -> match get (rows, j) with
+    | 46 -> 0
+    | _  -> (
+      let next := next_word rows j;
+      match get4 (marks, 4 * (size rows + j)) = p with
+        | false -> print_used rows marks p next listed
+        | true  -> (
+          let _ := match listed with
+            | true  -> emit ", " 0 2
+            | false -> 0;
+          let _ := emit rows j (next - 1);
+          print_used rows marks p next true
+        )
+    )
 
 // The place behind the path in its row, or zero for the path of any other module.
 let row_of :=
