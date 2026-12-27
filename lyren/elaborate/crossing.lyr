@@ -199,11 +199,9 @@ let note_crossing : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let _       := capture_lock e (binding_type e index) at;
         let _       := note_change e index how;
-        let arrives := match how = use_shared with
-          | true  -> with_others
-          | false -> for_itself;
-        let forked := open / 65536;
-        let _      := match 0 < forked with
+        let arrives := arrival_of how;
+        let forked  := open / 65536;
+        let _       := match 0 < forked with
           | false -> 0
           | true  -> match index < forked - 1 with
             | true  -> mark_crossed e (binding_type e index) arrives passage_levels
@@ -292,17 +290,24 @@ let add_crossing : bytes -> u32 -> u32 -> u32 -> u32 :=
     store_word e crossing_count (row + 1)
   )
 
-// The last use of a name only read a part of it that copies, see read_part. It
-// captures that part and leaves the place of the whole.
-let forget_crossing : bytes -> u32 -> u32 :=
-  | e name -> (
-    let made := load_word e crossing_count;
-    let last := crossing_rows + made * 8 - 8;
-    match made with
-      | 0 -> 0
-      | _ when load_word e last / 4 = name -> store_word e crossing_count (made - 1)
-      | _                                  -> 0
-  )
+// A body reads only a part of a name, and this part copies, see read_part. So the rows
+// from since on, which are about the whole, give way to one about the part. The rows
+// before them are of other uses, perhaps of the same name.
+let cross_part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e since index ty how at -> match load_word e crossing_open % 256 with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word e crossing_count since;
+      match passage_of e ty (arrival_of how) 0 passage_levels with
+        | may_cross     -> 0
+        | never_crosses -> add_crossing e index captures_stay   at
+        | not_told      -> add_crossing e index captures_untold at
+    )
+
+let arrival_of : u32 -> arrival :=
+  | how -> match how = use_shared with
+    | true  -> with_others
+    | false -> for_itself
 
 // How deep the walk looks into parts, fields and payloads.
 let passage_levels := 12

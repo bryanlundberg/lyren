@@ -92,6 +92,11 @@ a name. A task's result has to cross back too. The [walk](crossing.lyr) looks
 through records, products, payloads, loans and captures. It asks separately
 whether a worker can take a value (send) or share it (sync).
 
+A body that reads only a field or an element which copies captures that part alone.
+So a task may take `r.n` where `r.c` is a `ref (cell u32)`, and `r.c` itself is
+refused like the cell. Every other use of `r` in the body keeps its own answer. See
+[task_part_hides_use](../../tests/soundness/ownership/task_part_hides_use.lyr).
+
 | Type | Take | Share |
 | --- | --- | --- |
 | `rc t`, `guard t`, `read_guard t` | Never | Never |
