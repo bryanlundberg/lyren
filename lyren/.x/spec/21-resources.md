@@ -252,10 +252,10 @@ asks for it.
 | Value | On a second use |
 | --- | --- |
 | Number, `bool`, `()`, raw pointer, `str`, `bytes`, shared loan | Copies |
-| Product, record, sum, `option`, `result`, fixed array | Copies if each of its components, payloads or elements does |
+| Product, record, inline sum, `option`, `result`, fixed array | Copies if each of its components, payloads or elements does |
 | Function | Copies if each [capture](28-computation.md#functions) does |
 | Value of a type declared with `new` | Moves, whatever it holds |
-| Value of a recursive sum | Moves, since it owns the storage of its parts |
+| Sum represented by an implicit owning handle | Moves, since it owns its payload storage |
 | Exclusive loan, `box`, `vector`, `string`, `cell`, future, linear value | Moves |
 | Value of a type parameter | Copies where the type that a use puts there does |
 
@@ -278,10 +278,15 @@ the structure, so it is the one way to make an owner of something that copies, s
 as the number of an open file. To use such a value twice, lend it, or take it apart
 where its constructor is visible.
 
-- A sum is recursive if a payload leads back to it, directly or through other
-  declarations. In such a group each payload position whose type leads back into the
-  group holds a [handle](25-placement.md#finite-representation-and-costs), whichever
-  member declares it.
+- For storage and copying, a sum is recursive exactly when a path of
+  [inline fields](25-placement.md#finite-representation-and-costs) leads back
+  to it. Stop at an existing handle, a reference or a function signature.
+  An inline sum that can hold a box still moves, since the box owns its contents.
+- In `let step := (| more (u32 -> step) | done u32)`, the result of the
+  function contributes no stored `step`. The sum stays inline and copies
+  when all the function's captures copy, including when it has none.
+  The signature alone gives no permission to copy a captured owner.
+  See the [copy cases](../tests/types/layout/functions.lyr).
 - A function that uses a value of a type parameter twice needs a type that copies, in
   one arm or in all. Nobody writes that. It follows from the body and from the functions
   that the body uses, in groups of functions too, and each use of the name keeps to it,

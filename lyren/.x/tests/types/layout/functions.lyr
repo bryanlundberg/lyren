@@ -1,4 +1,5 @@
-// TYP.INDIRECT - 25, Finite representation and costs. #69.
+// TYP.INDIRECT - chapters 21 and 25, copying and finite representation.
+// A cycle of inline fields needs a handle. See #69 and #3588.
 
 let direct := (
   id := "TYP.INDIRECT.001",
@@ -101,4 +102,99 @@ let resume := (
     verdict := accept,
   ),
   execute := (status := pending, value := "7", native := pending),
+)
+
+// Neither child contributes the size of tree. Even a pure build can make a leaf.
+let boxed_children := (
+  id := "TYP.INDIRECT.008",
+  source := raw """
+    let tree := (| leaf u32 | node (box tree, box tree))
+
+    let build : u32 -> tree := | n -> leaf n
+
+    let main : () -> u32 :=
+      | () -> match build 4 with
+        | leaf n -> n
+        | node _ -> 0
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "4", native := pass),
+)
+
+// The same inline tree can own boxes. Even a leaf moves on its first use.
+let boxed_moves := (
+  id := "TYP.INDIRECT.009",
+  source := raw """
+    let tree := (| leaf u32 | node (box tree, box tree))
+
+    let read : tree -> u32 :=
+      | leaf n -> n
+      | node _ -> 0
+
+    let main : () -> u32 :=
+      | () -> (
+        let t := leaf 4;
+        let n := read t;
+        n + read t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 11, text := "t"),
+    message := "The first call to read moved t because tree can hold a box.",
+  ),
+)
+
+// The partial application retains only a u32. Each copy computes 3 + 4.
+let copy_function := (
+  id := "TYP.INDIRECT.010",
+  source := raw """
+    let step := (| more (u32 -> u32) | done u32)
+
+    let add : u32 -> u32 -> u32 := | x y -> x + y
+
+    let read : step -> u32 :=
+      | done n -> n
+      | more f -> f 4
+
+    let main : () -> u32 :=
+      | () -> (
+        let s := more (add 3);
+        let n := read s;
+        n + read s
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "14", native := pass),
+)
+
+// Returning step changes neither the size nor the captures of add 3.
+let copy_step := (
+  id := "TYP.INDIRECT.011",
+  source := raw """
+    let step := (| more (u32 -> step) | done u32)
+
+    let add : u32 -> u32 -> step := | x y -> done (x + y)
+
+    let read : step -> u32 :=
+      | done n -> n
+      | more f -> match f 4 with
+        | done n -> n
+        | more _ -> 0
+
+    let main : () -> u32 :=
+      | () -> (
+        let s := more (add 3);
+        let n := read s;
+        n + read s
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+  execute := (status := pending, value := "14", native := pending),
 )

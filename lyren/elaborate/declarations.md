@@ -107,10 +107,10 @@ overload sets. The [other rules](rules.md) hold inside them.
   bound twice in a pattern have no meaning in a chapter yet, so they are
   unsupported `pattern`.
 
-  A sum that names itself directly in a payload holds a unique handle, as
-  [chapter 25](../.x/spec/25-placement.md) says, so constructing a payload
-  requests storage and may fail. The checker infers `alloc, fail oom` for
-  it. A function with a written type, or with a row behind its result, must
+  A sum on a cycle of inline fields holds a
+  [unique handle](../.x/spec/25-placement.md#finite-representation-and-costs).
+  Constructing a payload requests storage and may fail. The checker infers
+  `alloc, fail oom`. A written function type or a row behind a result must
   [name both](../.x/spec/25-placement.md#storage-in-contracts). Where nothing else is
   missing, the unit is rejected `storage` at the first such constructor of the
   declaration, and the editor says what to write. A missing `log` beside them is an
@@ -118,19 +118,22 @@ overload sets. The [other rules](rules.md) hold inside them.
   `/ alloc, fail oom`. In a guard the request is an effect error too. A value of the
   top level has no row to write, so it is unsupported `effects`.
 
-  Each sum of a mutual group is a handle too, as `tree` and `forest` are when `tree`
-  has `node forest` and `forest` has `more (tree, forest)`. The outermost check of the
-  group finds its sums once it has read all payloads.
+  The cycle can pass through several sums. Both `tree` and `forest` are handles
+  when `tree` has `node forest` and `forest` has `more (tree, forest)`. The outermost
+  check of the group finds its sums once it has read all payloads.
 
-  A box or a vector already breaks the cycle. So a sum that leads back to itself only in
-  one of them, as `cons (u32, box list)` does, stays in line: `cons` requests nothing,
-  and `box` does. A sum that recurs behind a function or a record with type parameters
-  may be declared and matched. Constructing a payload of one is unsupported `recursion`.
+  A box or vector breaks the cycle. If the only path back goes through one,
+  as in `cons (u32, box list)`, the sum stays inline. Only the box requests storage.
+  A sum that recurs through a function or a record with type parameters can be
+  declared and matched. Constructing a payload still gives `unsupported recursion`.
 
-  A sum that is recursive or may hold an owner moves when it is used, so a
-  second use is an ownership error. Any other sum [copies](../.x/spec/21-resources.md#copying). A match moves the payloads that
-  its arm binds out of the subject, and what the arm does not bind is
-  dropped there.
+  A sum represented by a handle moves. An inline sum
+  [copies](../.x/spec/21-resources.md#copying) if all its payloads copy.
+  [TYP.INDIRECT.008–011](../.x/tests/types/layout/functions.lyr) cover both
+  rules, including the pending case where a function returns the sum itself.
+  See [#3588](https://github.com/ubugeeei-prod/lyren/issues/3588).
+  A match moves the payloads that its arm binds out of the subject and drops
+  the rest.
 - **Results.** `result t e` has the constructors `ok` and `err` and matches
   as an option does. [Results](results.md) gives its rules.
 - **Products.** `(a, b)` has the type `(t, u)`, `(a,)` the type `(t,)`, and a

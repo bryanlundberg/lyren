@@ -60,9 +60,10 @@ an explicit traversal or another checked transfer contract.
 
 Compute size dependencies after substitution and alias expansion. Follow
 inline fields through products, options, sums and nonempty arrays. Stop at
-an existing handle, reference or function signature. The size of a callable
-does not depend on the size of its answer. Compute its captured environment
-separately, checking actual stored fields, escape, loans and effects.
+a reference, a function signature or an existing handle such as a `box`.
+The size of a callable does not depend on the size of its answer.
+Compute its captured environment separately, checking actual stored
+fields, escape, loans and effects.
 An unsized capture cannot be hidden behind a signature.
 
 Only a cycle of remaining inline edges requires implicit handles. In each
@@ -77,6 +78,13 @@ Check strict positivity on the original type, including arrow inputs,
 before this analysis. See [function edges](../tests/types/layout/functions.lyr).
 No implicit reference counting, tracing, deep copying or user-written box
 is required. This layout does not imply positivity or termination.
+
+For `let list := (| nil | cons (u32, box list))`, the box breaks the only
+cycle. Given `xs : box list`, `cons (1, xs)` moves the box and requests no
+slot. In `cons (1, box nil)` only the box requests storage. The list stays
+inline and [moves](21-resources.md#copying). See the
+[boxed lists](../tests/evaluation/units/boxed_sums.lyr) and
+[mixed paths](../tests/types/recursion/storage.lyr).
 
 For the tree above with u32 payloads, each materialized leaf or node
 requests one payload slot. Evaluate child handles once left to right
@@ -95,9 +103,10 @@ is not a constant-stack guarantee. A [hard stack bound](31-cost.md#stack-capacit
 
 ## Storage in contracts
 
-A constructor with a payload of a recursive sum requests `alloc, fail oom`, as
-`box x` does. An inferred contract shows both. A written one must name them, or the
-constructor is an error there, since nothing at `cons (x, xs)` looks like a request.
+When a sum needs an [implicit handle](#finite-representation-and-costs), each
+constructor with a payload requests `alloc, fail oom`, as `box x` does. An
+inferred contract shows both. A written one must name them, or the constructor
+is an error there, since nothing at `cons (x, xs)` looks like a request.
 
 ```lyren
 let list := (
