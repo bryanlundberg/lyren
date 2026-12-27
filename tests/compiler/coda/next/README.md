@@ -19,6 +19,12 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    the sign bit. Sorting as unsigned fails verification with G5. A valid
    order can still take the wrong arm, so [cases.txt](cases.txt) checks
    both the result 4,441,352 and the arm for the word −2.
+   [`fail_columns`](failure_programs.txt) needs three `i32` and two `i64`
+   columns after the tag. The direct calls to `inspect` check the order and
+   zero padding on both edges. In `main` the records must be back in field
+   order. [`ref_columns`](ref_programs.txt) puts a callback between two
+   others with the same signature. The outer two must give `(2 + 3) * 4`
+   in that order. On failure, trap references fill the unused columns.
    [`read_xs` and `read_ys`](array_programs.txt) use the guard of
    [TYP.ARRAY.111](../../../../lyren/.x/tests/types/arrays/proofs.lyr)
    with two arrays of equal length. [The replay](frames.lyr) requires the

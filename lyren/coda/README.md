@@ -484,8 +484,9 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     and plain-literal `log "..."`.
 24. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
     records (with default initializers), projections and pattern classification.
-25. [columns.lyr](columns.lyr) finds the word columns that the result and the
-    failures of a function share, and packs and unpacks them.
+25. [columns.lyr](columns.lyr) borrows the value number table to count words by
+    kind for the result and each failure. It keeps the largest count of each kind
+    and takes consecutive columns in field order for packing and unpacking.
 26. [failures.lyr](failures.lyr) implements canonical failure-row sorting
     and structural type equality.
 27. [effects.lyr](effects.lyr) lowers catchable `fail e`, prelude failures,

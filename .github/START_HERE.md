@@ -121,6 +121,10 @@ below, at and one byte above its limit. Only the first fits as JSON.
 table before either writer starts.
 [`switch_keys`](../tests/compiler/coda/next/union_programs.txt) checks
 signed order in an inner switch and the arms of both switches.
+[Failure columns](../lyren/coda/columns.lyr) borrow the same space between
+switch sorts. [`fail_columns`](../tests/compiler/coda/next/failure_programs.txt)
+checks interleaved fields and [`ref_columns`](../tests/compiler/coda/next/ref_programs.txt)
+checks repeated callback signatures.
 The [frame graph](../lyren/coda/frame_graph.lyr) finds strongly connected
 components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.

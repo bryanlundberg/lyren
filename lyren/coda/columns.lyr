@@ -9,6 +9,15 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// Both writers assign value numbers after lowering. Borrow two ranges
+// of 4,096 words from their 16,384. The first holds counts or cursors
+// by kind (0..4 and up to 512 signatures). The second holds group ends
+// while counting, then source indices while packing. No map stays live
+// across a call to the expression lowerer or the switch sorter.
+let eff_aux_base   := ir_vnum_base + 4 * ir_atype_limit
+
+let eff_group_size := 16
+
 // The columns for `ok_ty` and the types in `row_base[0..count)`. The caller gives
 // the range back by setting `ir_atype_count_off` to `cs`, or keeps it.
 let eff_row_cols : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -25,8 +34,15 @@ let eff_pack_cols : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f ty vs cs cn at -> (
     let ts := load_word f ir_atype_count_off;
     let tn := coda_flatten_type e f ty at;
-    let _  := eff_pack_walk e f vs cs cn 0 ts tn at;
-    let _  := store_word f ir_atype_count_off ts;
+    let _  := match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let _ := eff_starts f cs cn;
+        let _ := clear_words f eff_aux_base (eff_aux_base + 4 * cn);
+        let _ := eff_scatter f vs ts tn;
+        eff_pack_walk e f cs cn 0 at
+      );
+    let _ := store_word f ir_atype_count_off ts;
     cn
   )
 
@@ -37,8 +53,13 @@ let eff_unpack_cols : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32,
     let ts    := load_word f ir_atype_count_off;
     let tn    := coda_flatten_type e f ty at;
     let out_s := ir_vlist_start f;
-    let _     := eff_unpack_walk e f col_v cs cn ts tn 0 at;
-    let _     := store_word f ir_atype_count_off ts;
+    let _     := match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let _ := eff_starts f cs cn;
+        eff_unpack_walk e f col_v ts tn at
+      );
+    let _ := store_word f ir_atype_count_off ts;
     (out_s, tn)
   )
 
@@ -57,74 +78,145 @@ let eff_cols_add_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
       eff_cols_add_row e f cs row_base (i + 1) count at
     )
 
-// Lay the words of `ty` behind the list, add the columns that they lack, and take
-// them away again.
+// Flatten after the current columns. Keep the union and release the temporary words.
 let eff_cols_add : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f cs ty at -> (
     let ts := load_word f ir_atype_count_off;
     let tn := coda_flatten_type e f ty at;
-    let te := eff_cols_add_words e f cs ts 0 tn at;
+    let te := match true with
+      | _ when tn = 0             -> ts
+      | _ when elaborate_failed e -> ts
+      | _                         -> eff_join_cols e f cs ts tn at;
     store_word f ir_atype_count_off te
   )
 
-// Returns the end of the list. A new column moves the words behind it up by one.
-let eff_cols_add_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f cs ts i tn at -> match i < tn with
-    | false -> ts
-    | true  -> (
-      let kind := ir_atype_get f (ts + i);
-      let nth  := eff_kind_count f ts (ts + i) kind;
-      match true with
-        | _ when elaborate_failed e -> ts
-        | _ when nth < eff_kind_count f cs ts kind ->
-          eff_cols_add_words e f cs ts (i + 1) tn at
-        | _ -> (
-          let _ := eff_cols_insert e f (eff_kind_end f cs ts kind) kind at;
-          eff_cols_add_words e f cs (ts + 1) (i + 1) tn at
-        )
-    )
-
-let eff_cols_insert : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f place kind at -> (
-    let last := load_word f ir_atype_count_off;
-    let _    := ir_push_atype e f kind at;
-    let _    := eff_cols_move_up f last place;
-    ir_atype_set f place kind
+// The larger count of each kind fits in the two lists together.
+// The previous insertion walk kept the incoming words after the result.
+// Preserve its peak capacity check and stop at the first failed insertion.
+let eff_join_cols : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs ts tn at -> (
+    let mid := eff_count_words f cs ts eff_aux_base 1;
+    let end := eff_count_words f ts (ts + tn) mid 65536;
+    let te  := eff_write_groups f eff_aux_base end cs;
+    match ir_atype_limit < te + tn with
+      | false -> te
+      | true  -> (
+        let _ := exhausted e limit_steps at;
+        ir_atype_limit + 1 - tn
+      )
   )
 
-let eff_cols_move_up : bytes -> u32 -> u32 -> u32 :=
-  | f onto place -> match place < onto with
-    | false -> 0
+// The two halves of a counter hold the old and incoming counts, each at
+// most 4,096. A group of 16 kinds can be far from the next one when the
+// payload holds references. A zero group end skips all its counters.
+// Clear each group only up to its highest kind as we extend the range.
+let eff_count_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f i stop end unit -> match i < stop with
+    | false -> end
     | true  -> (
-      let _ := ir_atype_set f onto (ir_atype_get f (onto - 1));
-      eff_cols_move_up f (onto - 1) place
+      let kind  := ir_atype_get f i;
+      let group := eff_aux_base + 4 * (kind / eff_group_size);
+      let next  := match group < end with
+        | true  -> end
+        | false -> (
+          let _ := clear_words f end (group + 4);
+          group + 4
+        );
+      let pos   := ir_vnum_base + 4 * kind;
+      let limit := load_word f group;
+      let _     := match pos < limit with
+        | true  -> 0
+        | false -> (
+          let start := match limit with
+            | 0 -> ir_vnum_base + 4 * (kind - kind % eff_group_size)
+            | _ -> limit;
+          let _ := clear_words f start (pos + 4);
+          store_word f group (pos + 4)
+        );
+      let _ := store_word f pos (load_word f pos + unit);
+      eff_count_words f (i + 1) stop next unit
     )
 
-let eff_pack_walk :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f vs cs cn i ts tn at -> match i < cn with
+let eff_write_groups : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f group end dest -> match group < end with
+    | false -> dest
+    | true  -> (
+      let start := ir_vnum_base + eff_group_size * (group - eff_aux_base);
+      let next  := eff_write_cols f start (load_word f group) dest;
+      eff_write_groups f (group + 4) end next
+    )
+
+let eff_write_cols : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f pos end dest -> match pos < end with
+    | false -> dest
+    | true  -> (
+      let counts := load_word f pos;
+      let a      := counts % 65536;
+      let b      := counts / 65536;
+      let n      := match a < b with
+        | true  -> b
+        | false -> a;
+      let _ := eff_repeat_col f dest n ((pos - ir_vnum_base) / 4);
+      eff_write_cols f (pos + 4) end (dest + n)
+    )
+
+let eff_repeat_col : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f dest n kind -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_atype_set f dest kind;
+      eff_repeat_col f (dest + 1) (n - 1) kind
+    )
+
+// Walk backwards so each kind points at its first column. Each payload
+// has at most as many words of that kind as there are consecutive columns.
+// Taking the next one in field order gives the same map in both directions.
+let eff_starts : bytes -> u32 -> u32 -> u32 :=
+  | f cs n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let kind := ir_atype_get f (cs + n - 1);
+      let _    := store_word f (ir_vnum_base + 4 * kind) (n - 1);
+      eff_starts f cs (n - 1)
+    )
+
+// Record source indices plus one. Walk the columns in order afterwards
+// so zero fillers, including reference traps, keep their emission order.
+let eff_scatter : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f vs ts n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let i := eff_next_column f (ir_atype_get f ts);
+      let _ := store_word f (eff_aux_base + 4 * i) (vs + 1);
+      eff_scatter f (vs + 1) (ts + 1) (n - 1)
+    )
+
+let eff_next_column : bytes -> u32 -> u32 :=
+  | f kind -> (
+    let pos := ir_vnum_base + 4 * kind;
+    let i   := load_word f pos;
+    let _   := store_word f pos (i + 1);
+    i
+  )
+
+let eff_pack_walk : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs cn i at -> match i < cn with
     | false -> 0
     | true  -> (
-      let kind  := ir_atype_get f (cs + i);
-      let nth   := eff_kind_count f cs (cs + i) kind;
-      let found := eff_kind_find f ts (ts + tn) kind nth;
-      let v     := match found with
-        | 0 -> eff_zero_word e f kind at
-        | _ -> ir_vlist_at f (vs + found - 1 - ts);
+      let v := match load_word f (eff_aux_base + 4 * i) with
+        | 0   -> eff_zero_word e f (ir_atype_get f (cs + i)) at
+        | pos -> ir_vlist_at f (pos - 1);
       let _ := ir_vlist_push e f v at;
-      eff_pack_walk e f vs cs cn (i + 1) ts tn at
+      eff_pack_walk e f cs cn (i + 1) at
     )
 
-let eff_unpack_walk :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f col_v cs cn ts tn i at -> match i < tn with
-    | false -> 0
-    | true  -> (
-      let kind  := ir_atype_get f (ts + i);
-      let nth   := eff_kind_count f ts (ts + i) kind;
-      let found := eff_kind_find f cs (cs + cn) kind nth;
-      let _     := ir_vlist_push e f (col_v + found - 1 - cs) at;
-      eff_unpack_walk e f col_v cs cn ts tn (i + 1) at
+let eff_unpack_walk : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f col_v ts n at -> match n with
+    | 0 -> 0
+    | _ -> (
+      let i := eff_next_column f (ir_atype_get f ts);
+      let _ := ir_vlist_push e f (col_v + i) at;
+      eff_unpack_walk e f col_v (ts + 1) (n - 1) at
     )
 
 let eff_zero_word : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -143,21 +235,3 @@ let eff_kind_count : bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> match ir_atype_get f from = kind with
       | true  -> 1 + eff_kind_count f (from + 1) to kind
       | false -> eff_kind_count f (from + 1) to kind
-
-// One more than the place of word `nth` of the type `kind` in `from..to`, or 0.
-let eff_kind_find : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | f from to kind nth -> match from < to with
-    | false -> 0
-    | true  -> match ir_atype_get f from = kind with
-      | false -> eff_kind_find f (from + 1) to kind nth
-      | true  -> match nth with
-        | 0 -> from + 1
-        | _ -> eff_kind_find f (from + 1) to kind (nth - 1)
-
-// The place behind the last column of `from..to` whose type is `kind` or before it.
-let eff_kind_end : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | f from to kind -> match from < to with
-    | false -> to
-    | true  -> match kind < ir_atype_get f from with
-      | true  -> from
-      | false -> eff_kind_end f (from + 1) to kind
