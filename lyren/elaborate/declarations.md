@@ -497,10 +497,10 @@ let drop : ref file -> () :=
 - **Counted owners.** A direct constructor in `rc.new` or `arc.new` transfers
   cleanup to the [block](sharing.md#payload-destruction).
 - **Order and effects.** The call uses the same [scopes as defer](results.md).
-  Both stages run it in reverse acquisition order, on success and on a handled
-  failure, before dropping the remaining fields. A preceding failure still runs
-  the call even when it skips an explicit `drop f`. A row that omits the effect of
-  an implicit call fails at the end of the scope.
+  Both stages use [reverse acquisition order](../../tests/next/exits/cleanup.lyr)
+  on return, handled failure and cancellation, before dropping the remaining fields.
+  A preceding failure still runs the call even when it skips an explicit `drop f`.
+  A row that omits the effect of an implicit call fails at the end of the scope.
 - **Other paths.** [Patterns, returns, branches, field moves and collections](owned_paths.md)
   require checked cleanup. Hidden owners, constructor values, aliases, sums and
   generic destructors remain unsupported. The restrictions of `defer` apply.
