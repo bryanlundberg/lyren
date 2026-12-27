@@ -67,6 +67,7 @@ Adding a normalized sum to itself takes the same linear coefficient-scaling
 path as multiplication by two. Other sums keep the general insertion path
 and its first-occurrence order. The shared evidence suite doubles a
 510-product sum and still rejects a neighboring coefficient of 14 for 13.
+Comparing one shared normal-form record with itself needs no term walk.
 
 The kernel checks every product and coefficient of a sum. It can check
 the next sum in a tail call when the link goes to an older record. The

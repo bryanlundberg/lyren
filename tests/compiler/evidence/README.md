@@ -378,6 +378,11 @@ without advancing the allocation cursor. Repeated terms exercise the
 first sufficient match and the rule that each place is used at most once,
 also when the arena lacks room for the index.
 
+[The identity probe](../../../lyren/compiler/dependent/tests/identity_bench.lyr)
+checks one shared 200-row normal form 10,000 times, then rejects the same
+sum with one added. Join it after the dependent core in place of
+`tests/arithmetic.lyr` to compare the native process across revisions.
+
 - **Equal.** Two trees are one number if and only if they agree at three drawn points
   modulo 65521.
 - **Below.** The two answers then hold at all 64 points that give each factor a number
