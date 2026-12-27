@@ -182,7 +182,7 @@ let clause_value : bytes -> bytes -> u32 -> (u32, u32) :=
       let draft := match origin = node with
         | true  -> (
           let shape := new_shape g node (environment g);
-          let _     := hold_names g b shape node syntax_node_base;
+          let _     := hold_names g b shape node (walk_start b node);
           shape
         )
         | false -> new_shape g origin environment_open;
@@ -193,12 +193,43 @@ let clause_value : bytes -> bytes -> u32 -> (u32, u32) :=
         | false -> (ty, gather_words g b (push_held g b (shape_of ty) 0 0 at) at)
     )
 
+// The first node that the parser made for the declaration around a clause. The walk of
+// hold_names goes up to the declaration and then on behind the root, see nodes_at.
+let walk_start : bytes -> u32 -> u32 :=
+  | b clause -> match nodes_at b (node_start b clause) with
+    | 0           -> syntax_node_base
+    | declaration -> lowest_node b declaration
+
+let lowest_node : bytes -> u32 -> u32 :=
+  | b node -> match own_node_before b node with
+    | 0      -> node
+    | before -> lowest_node b before
+
+// The node that the parser made before this one for the same declaration, or zero.
+let own_node_before : bytes -> u32 -> u32 :=
+  | b node -> (
+    let before := node - 20;
+    match true with
+      | _ when before < syntax_node_base             -> 0
+      | _ when node_kind b before = tree_declaration -> 0
+      | _                                            -> before
+  )
+
+// The declaration around the clause ends the first part of the walk. Where none is around
+// it, the walk goes through all nodes.
+let node_behind : bytes -> u32 -> u32 -> u32 :=
+  | b clause node -> match node_kind b node = tree_declaration with
+    | false -> node + 20
+    | true  -> match lies_inside b clause node with
+      | true  -> load_word b 52 + 20
+      | false -> node + 20
+
 // Every name inside the clause that is a local around it, held once.
 let hold_names : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b draft clause node -> match true with
     | _ when opposite (node < load_word b 20)  -> 0
     | _ when opposite (may_hold b clause node) ->
-      hold_names g b draft clause (node + 20)
+      hold_names g b draft clause (node_behind b clause node)
     | _ when generation_failed g -> 0
     | _ -> (
       let local := outer_local g b clause node;
@@ -221,7 +252,7 @@ let hold_names : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
             | _                                               -> borrowed_type used;
           hold_type g draft node ty (node_start b node)
         );
-      hold_names g b draft clause (node + 20)
+      hold_names g b draft clause (node_behind b clause node)
     )
 
 // Whether a node within a clause is a name or a path to a part.
