@@ -231,7 +231,7 @@ let pair_link :=
     )
 
 // A disjoint pair can use direct expansion. With shared variables,
-// group the pairs by product before computing any coefficients.
+// group the pairs by product before constructing the result.
 // Return zero for ordinary insertion if neither path applies.
 let {super} indexed_product :=
   | (b : bytes) (x y zero : u32) : u32 -> (
@@ -294,8 +294,9 @@ let visit_key :=
       | _                -> false
   )
 
-// Allow for a constant on either side. Divide before multiplying so
-// even an oversized pair count cannot wrap.
+// Allow for a constant on either side. The pair bound P is rows*cols
+// or rows*(rows+1)/2 for a square. Test P < room by division first,
+// so even an oversized pair count cannot wrap.
 let grouped :=
   | (b : bytes) (x y zero rows cols : u32) : u32 -> (
     let base   := arena.load32 b 20;
@@ -303,9 +304,16 @@ let grouped :=
     let square := match rows = cols with
       | true  -> same_terms b x y
       | false -> false;
-    match true with
-      | _ when too_large b x rows cols (room / rows) square -> 0
-      | _ when rows * cols < 16 -> 0
+    let twice := match square with
+      | true  -> rows + 1
+      | false -> 2 * cols;
+    match room with
+      | 0 -> 0
+      | _ when 2 * (room - 1) / rows < twice -> 0
+      | _ when rows * cols < 16              -> 0
+      | _ when small_counts b x y ->
+        accumulate b x y zero (rows * twice / 2) room square
+      | _ when too_large b x (rows * twice / 2) room -> 0
       | _ -> (
         let _ := match square with
           | true  -> pair_links b x 0 x
@@ -341,15 +349,137 @@ let same_order :=
       | false -> false
     | _                       -> false
 
-// Budget a link and five output records per pair. A square has at most
-// rows*(rows+1)/2 pairs. If six records per pair would not fit, check
-// for a linear left operand. Then merged copies at most one factor
-// instead of the two allowed for here.
+// Evaluate both sums at all ones. The product bounds every partial
+// coefficient, including doubled contributions in a square. Zero
+// signals overflow since each input has a positive nonconstant term.
+let small_counts :=
+  | (b : bytes) (x y : u32) : bool -> (
+    let a := total b x 0;
+    let c := total b y 0;
+    match a with
+      | 0            -> false
+      | _ when c = 0 -> false
+      | _            -> c < 1 + 999999999 / a
+  )
+
+let total :=
+  | (b : bytes) (x acc : u32) : u32 -> match x with
+    | 0 -> acc
+    | _ -> (
+      let (_, n, rest) := parts b x;
+      match n < 1000000000 - acc with
+        | true  -> total b rest (acc + n)
+        | false -> 0
+    )
+
+// At most 2*P+1 words of table and 3*P words of triples fit in P+1
+// records. Leave the cursor in place until the output estimate fits.
+let accumulate :=
+  | (b : bytes) (x y zero pairs room : u32) (square : bool) : u32 -> (
+    let width := 2 * pairs + 1;
+    let base  := arena.scratch_words b width;
+    let start := base + 4 * width;
+    match base with
+      | 0 -> 0
+      | _ -> (
+        let end := match square with
+          | true  -> collect b base width x 0 x start
+          | false -> collect b base width x y y start;
+        let groups := (end - start) / 12;
+        match too_large b x groups room with
+          | true  -> 0
+          | false -> (
+            let _ := keep_groups b start end;
+            build_groups b base (arena.load32 b 20) zero
+          )
+      )
+  )
+
+let collect :=
+  | (b : bytes) (table width x y inner end : u32) : u32 -> match x with
+    | 0 -> end
+    | _ -> (
+      let (p, a, xs) := parts b x;
+      let (q, c, ys) := parts b inner;
+      let count := match y with
+        | 0 when x = inner -> a * c
+        | 0                -> 2 * a * c
+        | _                -> a * c;
+      let next := match count with
+        | 0 -> end
+        | _ -> (
+          let hash := product_key b p (product_key b q 1);
+          gather b table width (hash % width) p q count end
+        );
+      match ys with
+        | 0 when y = 0 -> collect b table width xs 0 xs next
+        | 0            -> collect b table width xs y y  next
+        | _            -> collect b table width x  y ys next
+    )
+
+// Each slot points to the first pair's two products and the sum so far.
+let gather :=
+  | (b : bytes) (table width i p q n end : u32) : u32 -> (
+    let slot  := table + 4 * i;
+    let found := arena.load32 b slot;
+    match found with
+      | 0 -> (
+        let _ := arena.store32 b slot end;
+        let _ := arena.store32 b end  p;
+        let _ := arena.store32 b (end + 4) q;
+        let _ := arena.store32 b (end + 8) n;
+        end + 12
+      )
+      | _ -> (
+        let x := arena.load32 b found;
+        let y := arena.load32 b (found + 4);
+        match same_powers b p q x y with
+          | false -> gather b table width ((i + 1) % width) p q n end
+          | true  -> (
+            let _ := arena.store32 b (found + 8) (n + arena.load32 b (found + 8));
+            end
+          )
+      )
+  )
+
+// The table is dead. Copy its trailing triples to private records (53).
+// After i copies the cursor advances by 20*i, while the next triple
+// starts at 8*pairs + 4 + 12*i. No unread triple can be overwritten.
+let keep_groups :=
+  | (b : bytes) (at end : u32) : u32 -> match at with
+    | _ when at = end       -> 0
+    | _ when arena.failed b -> 0
+    | _ -> (
+      let p := arena.load32 b at;
+      let q := arena.load32 b (at + 4);
+      let _ := node b 53 (arena.load32 b (at + 8)) p q 0;
+      keep_groups b (at + 12) end
+    )
+
+// Only references belong in a link's fields. Clear each temporary
+// coefficient from its position word before handing the sum back.
+let build_groups :=
+  | (b : bytes) (base end sum : u32) : u32 -> match end with
+    | _ when arena.failed b -> 0
+    | _ when base = end     -> sum
+    | _ -> (
+      let at      := end - 20;
+      let product := merged b (first b at) (second b at);
+      let count   := arena.at_pos b at;
+      let _       := arena.store32 b (at + 4) 0;
+      let next    := match product with
+        | 0 -> numeral b count
+        | _ -> counted b product count sum;
+      build_groups b base at next
+    )
+
+// Budget a link and five output records per entry. If six records
+// would not fit, check for a linear left operand. Then merged copies
+// at most one factor instead of the two allowed for here.
 let too_large :=
-  | (b : bytes) (x rows cols per_row : u32) (square : bool) : bool -> match true with
-    | _ when square             -> per_row < 3 * (rows + 1)
-    | _ when per_row < 5 * cols -> true
-    | _ when per_row < 6 * cols -> (
+  | (b : bytes) (x entries room : u32) : bool -> match true with
+    | _ when room < 5 * entries -> true
+    | _ when room < 6 * entries -> (
       let (last, _) := linear_sum b x 0 true;
       last = 0
     )

@@ -100,9 +100,11 @@ after linking. Tests cover 784 terms of degree three and four. Two sums
 over disjoint variables expand directly, including a product of three
 12-term sums. When variables overlap, the index can group term pairs
 before building any products. When the two lists agree, the index visits
-each unordered pair once. [The fourth power check](../tests/compiler/evidence/shared.lyr)
-now covers 19 variables and 7,315 distinct products. With 20 variables
-the same comparison still runs out of space.
+each unordered pair once. When the product of the coefficient totals
+fits in one limb, the index stores one coefficient per distinct product.
+[The fourth power check](../tests/compiler/evidence/shared.lyr) now covers
+24 variables and 17,550 distinct products. With 25 variables the same
+comparison still runs out of space.
 
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then

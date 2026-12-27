@@ -199,13 +199,16 @@ Reject 13 in place of 12. The control `(c*a+c*b)*(d*b+d*a)` shares
 variables only in the second factors. The term `a*b*c*d` must count
 twice, even though the factors occur in different orders.
 
-For sums S of 12 and 19 distinct variables, compare `(S*S)*(S*S)` with
+For sums S of 12, 19 and 24 distinct variables, compare `(S*S)*(S*S)` with
 `S*(S*(S*S))` and reject an extra unit. With 19 variables, S squared
 has 190 terms. Its square needs 18,145 pairs with repetition in place
 of 36,100 ordered pairs. Both sides have 7,315 multisets of size four.
-For 19 variables, both checks used to run out of space. They need both
-the triangular traversal on the left and the tighter space estimate for
-the linear multiplier on the right.
+For 24 variables the left side squares a sum of 300 terms, giving
+45,150 unordered pairs and 17,550 products. The right side multiplies
+24 terms by 2,600 in its last step. Both checks used to run out of
+space. Accumulating
+[one coefficient per product](../../../lyren/compiler/dependent/numbers.md)
+lets both finish.
 For 32 variables, `(x0*S+3)^2` must have the cross term `6*x0*S`,
 with `5*x0*S` rejected.
 
@@ -220,6 +223,16 @@ Independently expand `(N*a*a + 2*a*b + b*b)^2` in descending powers
 of a. The coefficients are N squared, 4N, 2N+4, 4 and 1. For N equal
 to 1 and to 10^9, reject N+4 in the middle. A temporary checker that
 skipped the last of the three contributions accepted both wrong values.
+
+For two different cubics with coefficients (2, 3, 5, 7) and
+(11, 13, 17, 19) in descending order, the cubic term counts
+`2*19 + 3*17 + 5*13 + 7*11 = 231`. Reject 154, which omits the last pair.
+In `(25000*a*a + 2*a*b + 25000*b*b)^2` each pair contributes less than
+10^9, but the middle coefficient is `2*625000000 + 4`. Reject half
+the cross term. Finally, `(P+65536)^2` is `P*P + 131072*P + 4294967296`.
+Reject the equation without its constant. A temporary checker that
+left the constant out of the coefficient bound accepted that equation
+because the product wrapped to zero in 32 bits.
 
 ## Blocks
 

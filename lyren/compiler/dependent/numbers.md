@@ -89,31 +89,53 @@ Use the same list for both factors only if the terms, coefficients and
 order of factors agree, including the constant. Then equal term pointers
 identify the diagonal even if two terms happen to have equal values.
 
-Make a contiguous list of private links (53) in row order. Each link
-points to its two source terms. Index the links by the symmetric hash of
-the combined factors. Check each candidate by degree and multiplicities,
-just as for [individual products](#indexing-products). Reading the two
-lists of factors separately avoids allocating a product while the table
-is live.
+Index the pairs by the symmetric hash of the combined factors. Check
+each candidate by degree and multiplicities, just as for
+[individual products](#indexing-products). Read the lists of factors
+separately so that no product is allocated while the table is live.
 
+For m and n nonconstant terms, allow one extra term per side for the
+constant. The bound P on pairs is `(m+1)*(n+1)`, or `(m+1)*(m+2)/2` for
+a square. Check by division that P is smaller than the number of free
+records before forming either product.
+
+Evaluate each sum at all ones, including its constant. The product of
+the totals is the sum of all the contributions. They are nonnegative,
+so this bounds every intermediate coefficient, even after doubling.
+Stop adding before a total reaches the limb base B = 10^9. For positive totals
+u and v below B, test `v <= (B-1) / u` by integer division.
+
+If the bound fits in one limb, accumulate each coefficient directly.
+After a table of 2P+1 words, keep one triple per distinct product in
+first occurrence order. Each triple holds the first pair's two factor
+lists and the running coefficient. This uses at most 5P+1 words, within
+P+1 records. Check the output estimate against the actual group count
+before moving the cursor. Copy the triples forward into private links
+(53) over the dead table. After i copies the next triple is still at
+least `2*(P-i)+1` words ahead of the cursor. Use the position word for
+the coefficient and clear it on the reverse walk.
+
+Otherwise make a contiguous list of private links in row order, one
+per pair, pointing to the two source terms. Index those links.
 Each slot keeps the first pair of its group. The third fields of these
 pairs link the groups in reverse order of first occurrence. Within a
 group, the position word of its first pair points to the last duplicate.
 The third field of each duplicate points to the preceding duplicate.
 After probing, walk the groups, clear the temporary position words
-and add the contributions. Construct each product just once, in the
-factor order of the first pair. The constant pair comes last in row
-order, so the reversed walk starts with it when present.
+and add the contributions with the ordinary multiple-limb operations.
 
-For m and n nonconstant terms, allow one extra term per side for the
-constant. The estimate is `(m+1)*(n+1)` pairs, or `(m+1)*(m+2)/2` for
-a square. Check by division before forming these products. Allow six
-records per pair for the link, up to two copied factors, the sum cell,
+Both paths construct each product just once, in the factor order of
+the first pair. The constant pair comes last in row order, so the
+reversed walk starts with it when present.
+
+Allow six records per group in the first case and per possible pair
+in the second for the link, up to two copied factors, the sum cell,
 its numeral and the type of the numeral. For a rectangular product
 with an ordered linear sum on the left, five suffice in this estimate.
 Only the left factors are copied, at most one here. Higher degrees and
-extra limbs use the ordinary arena checks. The temporary table of two
-words per actual pair plus one word fits in the space for the result.
+extra limbs use the ordinary arena checks. With one link per pair,
+the table of two words per actual pair plus one word borrows the
+space for the result.
 
 When `(m+1)*(n+1) < 16` or the space check fails, use insertion.
 Factors requiring conversion also use insertion. That path and long
