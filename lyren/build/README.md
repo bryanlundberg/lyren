@@ -137,6 +137,14 @@ rebuilds the checked-in compiler from the root and member configurations.
 It executes the dev and release formatters, made by the ordinary and the
 compact lowerer, and compares their output.
 
+To fit the core into plain C0 the replay first runs
+[`trim`](native/trim_main.lyr). The [scanner](trim/trim.lyr) can carry a
+slash or a space into the next chunk. Offset zero is free for that byte.
+Reading pairs from offset one leaves a single byte at 65,535. Output
+uses little-endian words followed by up to three bytes. Suite 9 checks
+22 full chunks of repeated `abcde` with the final byte changed to a slash
+and `z/` appended. Every byte must survive within the ordinary step limit.
+
 ### Limits of a target
 
 lyr compiles with the packaged `c0_wide`, C0 with

@@ -94,6 +94,11 @@ The [C0 module linker](../lyren/bootstrap/c0/core/modules.lyr) resumes
 allocation at the last alias of a name. [Suite 65](../tests/compiler/native/)
 checks the last free row and the diagnostic positions in both layouts.
 
+The [source trimmer](../lyren/build/native/trim_main.lyr) reads pairs up to
+the last byte of each 65,535-byte chunk.
+[Suite 9](../tests/compiler/workspace/build.lyr) keeps a slash across the
+last full chunk and another at EOF.
+
 The [evaluator](../lyren/interpret/ownership.md) keeps an owner that a call
 lends into an option, a result or a letter, even when a local hides a
 prelude word. [RUN.UNIT.318–329](../lyren/.x/tests/evaluation/units/lent_owners.lyr)
