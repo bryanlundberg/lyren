@@ -19,15 +19,32 @@ let env.std.encoding.little
 let env.std.io.print
 let env.std.text.scan
 
-// Text goes to the buffer until it is full. Then the buffer and all that
-// follows leave as they are, without alignment. The buffer keeps the
-// length of its text and the columns of a line behind it.
-let {package} buffer : u32 -> bytes :=
-  | columns -> (
-    let text := alloc (text_limit + 8);
-    let _    := little.store text columns (text_limit + 4);
+// A text and a row for each of its lines. Several texts take turns in one page.
+let {package} page := new (bytes, bytes)
+
+let {package} new_page : u32 -> page :=
+  | _ -> page (alloc (text_limit + 12), alloc (table.row_size * table.max_lines))
+
+// Text goes to the page until it is full. Then the text and all that follows leave as
+// they are, without alignment. The page keeps the length of its text, the columns of a
+// line and the bytes of its rows behind the text. What the last text left is gone.
+let {package} begin : page -> u32 -> bytes :=
+  | (page (text, rows)) columns -> (
+    let _ := clear text 0 (little.load text text_limit);
+    let _ := clear rows 0 (little.load text (text_limit + 8));
+    let _ := little.store text 0 text_limit;
+    let _ := little.store text 0 (text_limit + 8);
+    let _ := little.store text columns (text_limit + 4);
     text
   )
+
+let clear : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when i < end -> (
+      let _ := little.store b 0 i;
+      clear b (i + 4) end
+    )
+    | _              -> 0
 
 let {package} push : bytes -> u32 -> u32 :=
   | text x -> (
@@ -53,17 +70,20 @@ let {package} growth := (
 
 // Align the buffered text and write it, or write it as it is when it would
 // grow by more than that.
-let {package} flush : bytes -> growth -> u32 :=
-  | text gain -> (
+let {package} flush : page -> growth -> u32 :=
+  | (page (text, rows)) gain -> (
     let n := little.load text text_limit;
     match n = text_limit with
       | true  -> 0
       | false -> (
-        let rows  := alloc (table.row_size * table.max_lines);
+        let all   := table.row_size * table.max_lines;
+        let _     := little.store text all (text_limit + 8);
         let count := lines.describe (text, rows, 0, 0, 0) 0;
         match count with
           | 0 -> write_text text 0 n
           | _ -> (
+            let used    := (count + 1) * table.row_size;
+            let _       := little.store text used (text_limit + 8);
             let headers := table.new_columns 0;
             let values  := table.new_columns 0;
             let _    := table.find (text, rows, headers, count, 0, table.header_table);

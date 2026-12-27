@@ -47,10 +47,9 @@ let opens_text : bytes -> u32 -> u32 -> bool :=
     | _ when get (text, past_spaces text i 4294967295) = 47 -> false
     | _ -> starts_at text (next - 1 - size raw_opening) raw_opening 0
 
-// The text of the file, what is done of it, the rows of the root with the place of the
-// file below it, and one window in which each text is put together. The driver gives no
-// memory back, so a window for each text would take all of it.
-let text_page := new (formatters, source_dialect, bytes, pieces, (bytes, bytes), bytes)
+// The text of the file, what is done of it, and the rows of the root with the place of
+// the file below it.
+let text_page := new (formatters, source_dialect, bytes, pieces, (bytes, bytes))
 
 let listed_texts : formatters -> source_dialect -> u32 -> u32 -> bytes -> u32 :=
   | forms dialect path laid text -> (
@@ -65,9 +64,11 @@ let listed_texts : formatters -> source_dialect -> u32 -> u32 -> bytes -> u32 :=
           | 0 -> laid
           | _ -> (
             let found := open_pieces "texts\x00";
-            let about := (known, place);
-            let page  := text_page (forms, dialect, text, found, about, alloc 32772);
-            let _     := text_lines page 0 false;
+            let page  := text_page (forms, dialect, text, found, (known, place));
+            let group := text_group (alloc 8, alloc 32772, open_pieces "layouts\x00");
+            let _     := ask_texts page group 0 false;
+            let text_group (_, _, answers) := group;
+            let _ := text_lines page (buffer (close_pieces answers)) 0 0 false;
             close_pieces found
           )
       )
@@ -97,26 +98,184 @@ let lies_below : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
     | _ when get (rows, i) = get (place, j) -> lies_below rows (i + 1) end place (j + 1)
     | _                                     -> false
 
-// Copy the lines from byte i on. kept tells that the line above asks for the bytes of a
-// text.
-let text_lines : text_page -> u32 -> bool -> u32 :=
+// Thousands of programs stand in a corpus, and starting a process for each takes many
+// times longer than its layout. So the texts of a file are read twice. The first time
+// they go to the formatter, up to 16 at once, and the second time their layouts go into
+// the file.
+//
+// The words of a group are the descriptor of its texts and their number, a window with
+// the last ones stands behind, and then come all layouts so far. A byte 255 ends each
+// text and each layout, and a layout without bytes says that the text stays as it is.
+let text_group := new (bytes, bytes, pieces)
+
+let most_texts := 16
+
+// kept tells that the line above asks for the bytes of a text.
+let ask_texts : text_page -> text_group -> u32 -> bool -> u32 :=
+  | page group i kept -> (
+    let text_page (forms, _, text, _, _) := page;
+    let next := page_line_end text i;
+    match next with
+      | _ when i = next -> lay_group forms group
+      | _ when opens_text text i next -> (
+        let close := text_close text next;
+        let _     := match text_tag page i kept with
+          | 0   -> 0
+          | tag -> ask_text page group (text_dialect page tag) next close;
+        ask_texts page group close false
+      )
+      | _ -> ask_texts page group next (asks_verbatim text i)
+  )
+
+let text_tag : text_page -> u32 -> bool -> u32 :=
   | page i kept -> (
-    let text_page (_, _, text, found, (rows, place), _) := page;
+    let text_page (_, _, text, _, (rows, place)) := page;
+    match kept with
+      | true  -> 0
+      | false -> labels_text rows place 0 text (past_spaces text i 4294967295)
+  )
+
+// Put the lines of a text into the group without the spaces that all of them have. A
+// text that no layout can have goes there without its lines.
+let ask_text : text_page -> text_group -> source_dialect -> u32 -> u32 -> u32 :=
+  | page group dialect i end -> (
+    let text_page (forms, _, text, _, _) := page;
+    let depth := past_spaces text end 4294967295 - end;
+    let last  := match plain_bytes text i end with
+      | false -> i
+      | true  -> match indented text depth i end with
+        | true  -> end
+        | false -> i;
+    match dialect with
+      | in_full -> (
+        let texts := group_texts group;
+        let _     := add_piece texts (page_form depth) 1 2;
+        let _     := lines_moved texts text depth 0 i last;
+        let _     := add_piece texts "\xff" 0 1;
+        match texts_waiting group with
+          | n when n < most_texts -> 0
+          | _                     -> lay_group forms group
+      )
+      | in_s0   -> (
+        let _     := lay_group forms group;
+        let texts := group_texts group;
+        let _     := lines_moved texts text depth 0 i last;
+        plain_layout forms group (close_pieces texts)
+      )
+  )
+
+// The formatter of S0 takes one text at a time.
+let plain_layout : formatters -> text_group -> u32 -> u32 :=
+  | (formatters (_, plain, form, _)) group texts -> (
+    let _      := forget_texts group;
+    let source := append (literal form) (slice texts 1 (length texts));
+    add_layout group (end_of (run_image plain source))
+  )
+
+let texts_waiting : text_group -> u32 :=
+  | (text_group (words, _, _)) -> load_word words 4
+
+// The pieces of the group with room for one more text. The first text opens them.
+let group_texts : text_group -> pieces :=
+  | (text_group (words, window, _)) -> (
+    let count := load_word words 4;
+    let _     := store_word words 4 (count + 1);
+    match count with
+      | 0 -> (
+        let _     := store_word words 0 (io_result (host_memfd "text\x00"));
+        let _     := store_word window 32768 0;
+        let texts := pieces (load_word words 0, window);
+        let _     := add_piece texts "\xfc" 0 1;
+        texts
+      )
+      | _ -> pieces (load_word words 0, window)
+  )
+
+let forget_texts : text_group -> u32 :=
+  | (text_group (words, _, _)) -> store_word words 4 0
+
+// One process lays out all texts of the group. A limit in one of them ends it, so then
+// each gets a process of its own.
+let lay_group : formatters -> text_group -> u32 :=
+  | forms group -> (
+    let text_group (words, window, answers) := group;
+    match load_word words 4 with
+      | 0 -> 0
+      | _ -> (
+        let texts := close_pieces (pieces (load_word words 0, window));
+        let _     := forget_texts group;
+        let formatters (full, _, _, _) := forms;
+        match end_of (run_image full texts) with
+          | finished laid -> add_piece answers (buffer laid) 0 (length laid)
+          | stopped _     -> lay_each full group texts (buffer texts) 1
+      )
+  )
+
+// The columns of a text stand at byte i.
+let lay_each : u32 -> text_group -> u32 -> bytes -> u32 -> u32 :=
+  | full group texts b i -> match length texts - i with
+    | 0 -> 0
+    | _ -> (
+      let end    := layout_end b (i + 1);
+      let lonely := append (literal "\xfd") (slice texts i end);
+      let _      := add_layout group (end_of (run_image full lonely));
+      lay_each full group texts b (end + 1)
+    )
+
+let add_layout : text_group -> filter_end -> u32 :=
+  | (text_group (_, _, answers)) result -> (
+    let _ := match result with
+      | stopped _     -> 0
+      | finished laid -> add_piece answers (buffer laid) 0 (length laid);
+    add_piece answers "\xff" 0 1
+  )
+
+// No text in UTF-8 has the byte that ends a layout.
+let plain_bytes : bytes -> u32 -> u32 -> bool :=
+  | text i end -> match i with
+    | _ when i = end             -> true
+    | _ when get (text, i) = 255 -> false
+    | _                          -> plain_bytes text (i + 1) end
+
+let layout_end : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 255 -> i
+    | _   -> layout_end b (i + 1)
+
+// Copy the lines from byte i on. The layout of the next text starts at byte at.
+let text_lines : text_page -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | page answers at i kept -> (
+    let text_page (_, _, text, found, _) := page;
     let next := page_line_end text i;
     let _    := add_piece found text i next;
     match next with
       | _ when i = next -> 0
       | _ when opens_text text i next -> (
         let close := text_close text next;
-        let tag   := match kept with
-          | true  -> 0
-          | false -> labels_text rows place 0 text (past_spaces text i 4294967295);
-        let _ := match tag with
-          | 0 -> add_piece found text next close
-          | _ -> laid_text page (text_dialect page tag) next close;
-        text_lines page close false
+        match text_tag page i kept with
+          | 0 -> (
+            let _ := add_piece found text next close;
+            text_lines page answers at close false
+          )
+          | _ -> (
+            let end := layout_end answers at;
+            let _   := put_text page answers at end next close;
+            text_lines page answers (end + 1) close false
+          )
       )
-      | _                             -> text_lines page next (asks_verbatim text i)
+      | _ -> text_lines page answers at next (asks_verbatim text i)
+  )
+
+// The layout from byte at to last in the place of the text from byte i to end.
+let put_text : text_page -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | page answers at last i end -> (
+    let text_page (_, _, text, found, _) := page;
+    let depth := past_spaces text end 4294967295 - end;
+    match last - at with
+      | 0 -> add_piece found text i end
+      | _ -> match fits_page answers at last depth depth with
+        | true  -> lines_moved found answers 0 depth at last
+        | false -> add_piece found text i end
   )
 
 let asks_verbatim : bytes -> u32 -> bool :=
@@ -160,33 +319,12 @@ let same_label : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
 
 let text_dialect : text_page -> u32 -> source_dialect :=
   | page tag -> (
-    let text_page (_, dialect, _, _, (rows, _), _) := page;
+    let text_page (_, dialect, _, _, (rows, _)) := page;
     let named := stop rows tag + 1;
     match true with
       | _ when column_is rows named "full" -> in_full
       | _ when column_is rows named "s0"   -> in_s0
       | _                                  -> dialect
-  )
-
-let laid_text : text_page -> source_dialect -> u32 -> u32 -> u32 :=
-  | page dialect i end -> (
-    let text_page (forms, _, text, found, _, window) := page;
-    let depth := past_spaces text end 4294967295 - end;
-    match indented text depth i end with
-      | false -> add_piece found text i end
-      | true  -> (
-        let _      := store_word window 32768 0;
-        let lonely := pieces (io_result (host_memfd "text\x00"), window);
-        let _      := lines_moved lonely text depth 0 i end;
-        match alone_laid forms dialect depth (close_pieces lonely) with
-          | stopped _     -> add_piece found text i end
-          | finished laid -> (
-            let inner := buffer laid;
-            match fits_page inner 0 depth depth with
-              | false -> add_piece found text i end
-              | true  -> lines_moved found inner 0 depth 0 (size inner - 1)
-          )
-      )
   )
 
 // Each line but the empty ones has at least the spaces in front of the quotes that end
@@ -203,21 +341,13 @@ let indented : bytes -> u32 -> u32 -> u32 -> bool :=
     )
     | _              -> true
 
-let alone_laid : formatters -> source_dialect -> u32 -> u32 -> filter_end :=
-  | (formatters (full, plain, form, _)) dialect depth source -> (
-    let result := match dialect with
-      | in_full -> run_image full (append (literal (page_form depth)) source)
-      | in_s0   -> run_image plain (append (literal form) source);
-    end_of result
-  )
-
 // Whether every line ends within its columns. A character has one byte below 128 or from
 // 192 on.
-let fits_page : bytes -> u32 -> u32 -> u32 -> bool :=
-  | text i depth used -> match size text - 1 - i with
+let fits_page : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | text i end depth used -> match end - i with
     | 0 -> true
     | _ -> match get (text, i) with
-      | 10 -> fits_page text (i + 1) depth depth
-      | _ when get (text, i) / 64 = 2 -> fits_page text (i + 1) depth used
+      | 10 -> fits_page text (i + 1) end depth depth
+      | _ when get (text, i) / 64 = 2 -> fits_page text (i + 1) end depth used
       | _ when 88 = used              -> false
-      | _                             -> fits_page text (i + 1) depth (used + 1)
+      | _                             -> fits_page text (i + 1) end depth (used + 1)

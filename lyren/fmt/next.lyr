@@ -13,17 +13,19 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put)
 
 // Store at most the source limit and read one byte past it. The rest of
-// an oversized input is never read or stored.
-let read_source_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b c i window -> match true with
-    | _ when c = 4294967295          -> i
+// an oversized input is never read or stored. The byte stop ends a source, or the end of
+// the input does.
+let read_source_bytes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stop c i window -> match true with
+    | _ when c = input_end           -> i
+    | _ when c = stop                -> i
     | _ when i = syntax_source_limit -> i + 1
     | _ -> (
       let _    := put (b, syntax_source_base + i, c);
       let next := reordering.seen window c;
       let x    := reordering.reordering next;
       match x with
-        | 0 -> read_source_bytes b (read 0) (i + 1) next
+        | 0 -> read_source_bytes b stop (read 0) (i + 1) next
         | _ -> reordering.refuse x next (i + 1) reordering.by_code
     )
 
@@ -368,15 +370,15 @@ let fmt_copy_layout : bytes -> bytes -> u32 -> u32 -> u32 :=
 // more bytes than a source, syntax_source_limit, so every layout can be
 // read, formatted and checked again. One past that has no source offset to
 // name.
-let fmt_rewrite : bytes -> bytes -> u32 :=
-  | b out -> (
+let fmt_rewrite : bytes -> bytes -> align.page -> u32 :=
+  | b out page -> (
     let length := output_length out;
     let _      := fmt_copy_layout b out 0 length;
     let _      := lex_source b length;
     let _      := store_word out 0 output_start;
     let _      := fmt_strings b out 0 0 0;
     match output_overflowed out with
-      | false -> fmt_align b out
+      | false -> fmt_align b out page
       | true  -> (
         let _ := print.text "The layout exceeds 131071 bytes\n";
         write 256
@@ -387,17 +389,17 @@ let fmt_rewrite : bytes -> bytes -> u32 :=
 // may take no more bytes than a source either, or it comes without alignment.
 // So does one that holds a byte that the pass reads as a mark: a zero, which a
 // comment can hold, or 254 or 255 in a declaration that did not parse.
-let fmt_align : bytes -> bytes -> u32 :=
-  | b out -> (
+let fmt_align : bytes -> bytes -> align.page -> u32 :=
+  | b out page -> (
     let length := output_length out;
     let _      := fmt_copy_layout b out 0 length;
     match fmt_marked b 0 length with
       | true  -> print.part out output_start (load_word out 0)
       | false -> (
         let _    := lex_source b length;
-        let text := align.buffer (fmt_columns b);
+        let text := align.begin page (fmt_columns b);
         let _    := fmt_fence b text 0 0;
-        align.flush text (align.at_most (syntax_source_limit - length))
+        align.flush page (align.at_most (syntax_source_limit - length))
       )
   )
 
@@ -527,8 +529,8 @@ let fmt_declarations : bytes -> u32 -> u32 :=
     )
 
 // A recovered expression has no layout and comes back as read.
-let lay_out : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b out root length -> match syntax_lays_out b root with
+let lay_out : bytes -> bytes -> align.page -> u32 -> u32 -> u32 :=
+  | b out page root length -> match syntax_lays_out b root with
     | false -> print.part b syntax_source_base (syntax_source_base + length)
     | true  -> (
       let _     := syntax_lay_out b root;
@@ -542,24 +544,47 @@ let lay_out : bytes -> bytes -> u32 -> u32 -> u32 :=
           fmt_children b first
         );
       let _ := syntax_write b out;
-      fmt_rewrite b out
+      fmt_rewrite b out page
     )
 
 // A source stands alone, or behind a byte 253, which UTF-8 does not hold, and a byte with
-// the columns that a line may have.
+// the columns that a line may have. Behind a byte 252 stand many sources, each with its
+// columns in front and a byte 255 behind it. That byte also ends each layout.
 let main : u32 -> u32 :=
   | _ -> (
     let b := alloc syntax_parse_size;
-    let x := read 0;
-    let (columns, first) := match x with
-      | 253 -> (read 0, read 0)
-      | _   -> (table.max_width, x);
-    let _ := store_word b fmt_page columns;
     // The layout buffer keeps its write position and overflow flag first.
-    let out    := alloc (output_start + syntax_source_limit);
-    let length := read_source_bytes b first 0 0;
+    let out  := alloc (output_start + syntax_source_limit);
+    let page := align.new_page 0;
+    match read 0 with
+      | 252 -> lay_out_all b out page (read 0)
+      | 253 -> (
+        let columns := read 0;
+        lay_out_source b out page columns input_end (read 0)
+      )
+      | x   -> lay_out_source b out page table.max_width input_end x
+  )
+
+let input_end : u32 := 4294967295
+
+let source_end := 255
+
+let lay_out_all : bytes -> bytes -> align.page -> u32 -> u32 :=
+  | b out page columns -> match columns = input_end with
+    | true  -> 0
+    | false -> (
+      let _ := lay_out_source b out page columns source_end (read 0);
+      let _ := write source_end;
+      lay_out_all b out page (read 0)
+    )
+
+// Several sources take turns in one arena, and a parse clears its registers.
+let lay_out_source : bytes -> bytes -> align.page -> u32 -> u32 -> u32 -> u32 :=
+  | b out page columns stop first -> (
+    let _      := store_word b fmt_page columns;
+    let length := read_source_bytes b stop first 0 0;
     let root   := syntax_parse b length;
     match syntax_failed b with
       | true  -> report_limit out (syntax_failure b) (load_word b 4)
-      | false -> lay_out b out (fmt_canonical b root length) length
+      | false -> lay_out b out page (fmt_canonical b root length) length
   )

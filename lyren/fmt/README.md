@@ -291,9 +291,13 @@ tree printer of observe.lyr, followed by the width pass of
 [width.lyr](width.lyr) and [operators.lyr](operators.lyr), and by
 [next.lyr](next.lyr). These files have no modules yet and form one.
 [memory.lyr](memory.lyr) stands in front of them and imports
-the [alignment pass](#alignment). It also asks for two MiB, which hold the text
+the [alignment pass](#alignment). It also asks for three MiB, which hold the text
 and the lines of that pass beside the arena of the syntax library, and give the
-filter the instructions that a source at the token limit takes. The filter
+filter the instructions that a source at the token limit takes. One run can lay out
+many sources, which take turns in this memory: behind a byte 252 each stands between
+a byte with its columns and a byte 255, which ends its layout too. So the driver
+lays out the [raw texts](#programs-in-raw-texts) of a file in groups of 16. A limit
+ends the whole run, and then each text of the group gets a run of its own. The filter
 parses the source and writes its [layout](../syntax/README.md#layout), which changes
 only whitespace between tokens and prints the [symbols](#symbols) in place
 of their ASCII spellings, once the [clause inputs](#clause-inputs)
