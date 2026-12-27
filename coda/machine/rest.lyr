@@ -1,17 +1,19 @@
 // What one run of a lowerer hands to the next one. A module can be more work than one
 // run can do. Then the answer is not a program but the rest, and the next run gets the
-// module once more with this answer behind it. The answer has five numbers and then
+// module once more with this answer behind it. The answer has six numbers and then
 // bytes as they are:
 //
-//   [TURN,PLACE,CODE,TABLE,MODULE]
+//   [TURN,STACK,PLACE,CODE,TABLE,MODULE]
 //
 //   TURN    the most that a run spends on functions, see allowance.lyr
+//   STACK   how many bytes the program gets for its stack, or 0 for what is usual
 //   PLACE   how many cells the functions have that are lowered
 //   CODE    how many bytes of code there are
 //   TABLE   how many bytes the table behind the code has, see arch/x64/debts.lyr
 //   MODULE  a number that another module hardly has
 //
-// A list with a turn alone asks for it in the first run. The bytes are the parts of the
+// A list with a turn alone, or a turn and a stack, asks for them in the first run. A turn
+// of 0 is none. The bytes are the parts of the
 // store that `parts` names. Nobody can tell whether they are what a lowerer wrote, so
 // only the numbers are checked.
 let env.core.bool.(bool, false, true)
@@ -46,15 +48,23 @@ let {pub} open : bytes -> u32 :=
       match text.peek b with
         | 93 -> 0
         | _  -> (
-          let _ := after_comma b tables.lowered;
-          let _ := after_comma b tables.code_size;
-          let _ := after_comma b tables.table_size;
-          let _ := after_comma b tables.module_mark;
+          let _ := after_comma b tables.wished;
           match text.peek b with
             | 93 -> 0
-            | _  -> text.refuse b 1
+            | _  -> of_an_earlier_run b
         )
     )
+
+let of_an_earlier_run : bytes -> u32 :=
+  | b -> (
+    let _ := after_comma b tables.lowered;
+    let _ := after_comma b tables.code_size;
+    let _ := after_comma b tables.table_size;
+    let _ := after_comma b tables.module_mark;
+    match text.peek b with
+      | 93 -> 0
+      | _  -> text.refuse b 1
+  )
 
 let number : bytes -> u32 -> u32 :=
   | b to -> text.amount b |> cells.store4 b to
@@ -114,6 +124,8 @@ let {pub} give : bytes -> u32 -> u32 -> u32 :=
   | b at to -> (
     let _ := write 91;
     let _ := cells.load4 b tables.asked |> text.decimal;
+    let _ := write 44;
+    let _ := cells.load4 b tables.wished |> text.decimal;
     let _ := write 44;
     let _ := (at - places.code) / 2 |> text.decimal;
     let _ := write 44;
@@ -176,10 +188,12 @@ let give_bytes : bytes -> u32 -> u32 -> u32 :=
       give_bytes b (at + 1) stop
     )
 
-// A number for the module, so that the rest of another one is not taken for its own.
+// A number for the module and its stack, so that the rest of another one is not taken for
+// its own. The code of a board knows the size of the stack from the first run on.
 let mark : bytes -> u32 :=
   | b -> (
-    let first := cells.load4 b places.memory + cells.load4 b places.room;
+    let sizes := cells.load4 b places.room + cells.load4 b tables.wished;
+    let first := cells.load4 b places.memory + sizes;
     let code  := mark_from b (cells.load4 b places.code_end) places.code first;
     mark_from b (segments.end b) (segments.first b) code % 2147483648
   )

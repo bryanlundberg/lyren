@@ -38,6 +38,9 @@ let main : u32 -> u32 :=
     let rests := every_line dir (fixture "rests.txt") handed;
     let _     := report rests " rests were taken or refused\n";
     let _     := in_child dir "other data" exchanged;
+    let sizes := every_line dir (fixture "sizes.txt") sized;
+    let _     := every_line dir (fixture "sizes_refused.txt") missized;
+    let _     := report sizes " programs got the stack that they asked for\n";
     let _     := every_line dir (lift_file "runs.txt") lifted;
     let _     := show "the programs of C0 did the same on the model\n";
     let _     := every_line dir (fixture "reach.txt") mistaken;
@@ -60,6 +63,8 @@ let task := (
   | unbounded
   | handed
   | exchanged
+  | sized
+  | missized
   | lifted
   | mistaken
   | linux_stated
@@ -76,6 +81,8 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | unbounded      -> unbounded_line dir line
     | handed         -> rest_line dir line
     | exchanged      -> other_data dir
+    | sized          -> size_line dir line
+    | missized       -> size_refuse_line dir line
     | lifted         -> lift_line dir line
     | mistaken       -> mistake_line dir line
     | linux_stated   -> linux_state_line   dir line
@@ -111,23 +118,30 @@ let linux_file : bytes -> bytes :=
 let end_of : bytes -> bytes -> bytes -> outcome :=
   | dir module input -> (
     let _ := lowered dir "program" module;
-    let _ := must_come_in_turns dir module (object_path dir);
+    let _ := must_come_in_turns dir module (code_path dir);
     on_model dir "usual" input
   )
 
 let lowered : bytes -> bytes -> bytes -> u32 :=
-  | dir tool module -> run dir (append_bytes dir tool) module (object_path dir) 0
+  | dir tool module -> run dir (append_bytes dir tool) module (code_path dir) 0
 
-let object_path : bytes -> bytes :=
+// For sized.lyr.
+let sized_module : bytes -> bytes -> bytes :=
+  | dir line -> part line 3 |> run_as_program dir (part line 1)
+
+let sized_end : bytes -> bytes -> outcome :=
+  | dir _ -> on_model dir "usual" "/dev/null"
+
+let code_path : bytes -> bytes :=
   | dir -> append_bytes dir "code.o"
 
 let on_model : bytes -> bytes -> bytes -> outcome :=
   | dir way input ->
-    outcome_of dir "system" (model_request dir way) (object_path dir) input
+    outcome_of dir "system" (model_request dir way) (code_path dir) input
 
 let model_request : bytes -> bytes -> bytes :=
   | dir way -> (
-    let length := object_path dir |> load_within 262144 |> size;
+    let length := code_path dir |> load_within 262144 |> size;
     append_bytes way " " |> with_line (digits length)
   )
 
@@ -159,7 +173,7 @@ let must_say : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
     let line  := model_request dir way;
     let fd    := checked (open_file path 577 384) path;
     let _     := write_part fd line 0 (size line);
-    let _     := object_path dir |> source_part fd (alloc 4096);
+    let _     := code_path dir |> source_part fd (alloc 4096);
     let input := behind request 60;
     let _     := write_part fd input 0 (size input);
     let _     := checked (host_close fd) path;
@@ -219,7 +233,7 @@ let linux_state_line : bytes -> bytes -> u32 :=
     let module  := run_as_program dir (part line 1) request;
     let _       := must_say_with dir "linux_program" "elf_system" module request
       (part line 3);
-    object_path dir |> must_come_in_turns_with dir "linux_program" module
+    code_path dir |> must_come_in_turns_with dir "linux_program" module
   )
 
 let must_come_in_turns_with : bytes -> bytes -> bytes -> bytes -> u32 :=
@@ -239,7 +253,7 @@ let must_say_with : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
     let line  := model_request dir way;
     let fd    := checked (open_file path 577 384) path;
     let _     := write_part fd line 0 (size line);
-    let _     := object_path dir |> source_part fd (alloc 4096);
+    let _     := code_path dir |> source_part fd (alloc 4096);
     let input := behind request 60;
     let _     := write_part fd input 0 (size input);
     let _     := checked (host_close fd) path;

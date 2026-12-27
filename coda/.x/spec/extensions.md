@@ -189,5 +189,8 @@ plus separate guard space and probe as required. A failed enter must
 trap before physical growth. No admitted depth may touch the guard.
 
 [Programs for Linux and macOS](../../machine/README.md#the-bound-of-the-stack) do this for
-modules that state a `room`. A board and functions for C still have a stack of a fixed size
-and compare each frame with its end.
+modules that state a `room`. The stack of any other module, and of every module on a board, is
+the checked explicit stack from above: the code compares each frame with its end before it
+grows, or a frame that does not fit faults below it. The caller of the lowerer can
+[state its size](../../machine/README.md#the-size-of-the-stack). Functions for C still have
+one of a fixed size.

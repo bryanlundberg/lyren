@@ -159,12 +159,13 @@ The answer of a lowerer for programs is then not the program but a *rest*, which
 the program. That has the same bytes however many runs it took.
 
 ```text
-[TURN,PLACE,CODE,TABLE,MODULE]BYTES
+[TURN,STACK,PLACE,CODE,TABLE,MODULE]BYTES
 ```
 
 | Part | Meaning |
 | --- | --- |
-| `TURN` | The most that one run may spend on functions |
+| `TURN` | The most that one run may spend on functions, or 0 for as much as it has |
+| `STACK` | How large the [stack](#the-size-of-the-stack) of the program is, or 0 for the usual size |
 | `PLACE` | How many cells the lowered functions have. If that is all of them, only the end is left |
 | `CODE` | How many bytes of code there are |
 | `TABLE` | How many bytes the [debts](../arch/x64/README.md#units) of x86-64 take |
@@ -172,7 +173,8 @@ the program. That has the same bytes however many runs it took.
 | `BYTES` | The code and what the lowerer knows, see [rest.lyr](rest.lyr) |
 
 The first run can have `[TURN]` behind its module. A run always lowers one function, so
-`[1]` asks for one function in each run. Without a request a run goes as far as it can.
+`[1]` asks for one function in each run. Without a request a run goes as far as it can. The
+first run can also have `[TURN,STACK]`, and the rests keep both numbers.
 
 A rest for another module, or one with a wrong length or place, is an `unsupported rest`.
 The bytes are taken as they are. Whoever changes them can change the program, so keep a rest
@@ -261,6 +263,38 @@ module that has a `room` and an import of C without that.
 
 [Linux](../system/README.md#linux) and [macOS](../system/README.md#macos) ask for the bound.
 A module without a `room` has none, and its functions look for the end of the stack themselves.
+
+## The size of the stack
+
+A function that calls another one compares its frame with the end of the stack before it
+writes to it, unless a bound shows that the frame fits. On x86-64 no code compares anything:
+the addresses below the stack do not exist, so a frame that does not fit
+[faults there](../arch/x64/faults.lyr). In both cases the program ends as the interpreter does
+with `inconclusive room`. So a full stack never becomes a trap or a wrong result. The format
+counts such a [checked stack](../.x/spec/memory.md#10-stack-capacity) like a bound, also for a
+recursion that nothing limits.
+
+| Program | Size of its stack | Who makes sure |
+| --- | --- | --- |
+| For Linux or macOS, the module has a `room` | What the bound says | The lowerer |
+| For Linux or macOS, any other module | 8 MiB | The program, while it runs |
+| For a [board](../system/README.md#a-board) | What the board gives, 64 KiB here | The program, while it runs |
+
+A board has little memory, and the bound of most modules is more than the program ever uses.
+So the lowerer does not ask for one there, also if the module has a `room`.
+
+`[0,STACK]` behind a module asks for another size in bytes. It is no part of the module, since
+it changes no result: a program with a larger stack only gets further before it has to end.
+
+```sh
+{ cat coda/examples/reverse.json; printf '[0,67108864]'; } | "$P/x64_linux" > reverse
+```
+
+The system rounds the size up, to 64 KiB on Linux, to 16 KiB on macOS and to 8 bytes on a
+board. Where the code compares, some of it is for the way out and not for functions: 32 KiB,
+or 1,280 bytes on a board. A lowerer refuses a size below twice that, one that the system or
+the board does not have, and one below the bound of a module with a `room`. The line is
+`unsupported size of the stack`, or `unsupported memory for this board`.
 
 ## Registers only
 

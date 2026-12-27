@@ -14,11 +14,21 @@ let env.package.graph.cells
 
 let env.package.graph.text
 
+let env.package.machine.tables
+
 let env.package.arch.board
 
 let env.package.system.descriptor
 
-let {pub} state := descriptor.ram + descriptor.stack_size
+let {pub} state : bytes -> u32 :=
+  | b -> descriptor.ram + stack_size b
+
+// The caller can state how large the stack is, see rest.lyr. A processor wants it to start
+// at a multiple of eight.
+let stack_size : bytes -> u32 :=
+  | b -> match cells.load4 b tables.wished with
+    | 0 -> descriptor.stack_size
+    | _ -> (cells.load4 b tables.wished + 7) / 8 * 8
 
 // The stack has this much left when the functions find no more room. A function that calls
 // no other one does not look. Its frame has less than 1000 bytes, and what the processor
@@ -28,17 +38,18 @@ let margin          := 1280
 let {pub} low_stack := descriptor.ram + margin
 
 let {pub} memory : bytes -> u32 :=
-  | b -> state + (board.state_bytes b + 7) / 8 * 8
+  | b -> state b + (board.state_bytes b + 7) / 8 * 8
 
 let {pub} end : bytes -> u32 :=
   | b -> memory b + 65536 * cells.load4 b places.memory
 
-// The board has to have all of that. The pages alone come first, since the end of too many
-// could start again at zero.
+// The board has to have all of that. The pages alone and the stack alone come first, since
+// the end of too many could start again at zero.
 let {pub} must_fit : bytes -> u32 :=
   | b -> match descriptor.ram_size with
     | _ when descriptor.ram_size / 65536 < cells.load4 b places.memory -> too_large 0
-    | _ when descriptor.stack_size < 2 * margin           -> too_large 0
+    | _ when descriptor.ram_size < stack_size b -> too_large 0
+    | _ when stack_size b < 2 * margin          -> too_large 0
     | _ when descriptor.ram_size < end b - descriptor.ram -> too_large 0
     | _                                                   -> 0
 

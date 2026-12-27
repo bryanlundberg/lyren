@@ -154,8 +154,9 @@ From high to low addresses a frame has these parts.
 | Largest frame | 1,048,576 bytes, else the module is refused |
 
 The stack has to hold what the module admits. [Memory](memory.md#10-stack-capacity) says
-how the lowerer computes the reserve from the charges and the frames. A function of a
-module without such charges compares first, as on arm64, before it touches its frame:
+how the lowerer computes the reserve from the charges and the frames. A module without a
+`room` has a checked stack: a frame that does not fit faults below it, or a function compares
+first, as on arm64, before it touches its frame:
 
 ```text
 lea  r11, [rsp - size]
@@ -164,8 +165,8 @@ jb   out_of_stack
 sub  rsp, size
 ```
 
-Only a function with a call needs this. A program of Lyren must not end there, so its
-build fails if a cycle of calls has neither a charge nor a bound.
+Only a function with a call needs this. A program of Lyren must not end there. So its module
+has a `room`, and its build fails if a cycle of calls has neither a charge nor a bound.
 
 ## 4. Instructions
 
@@ -527,8 +528,9 @@ flat memory when using fault-based bounds checks).
 
 - If code and constants reach the stack segment base, later segments shift up to the
   next page.
-- The stack has the size that the charges ask for (step M2), or 8 MiB as in main if the
-  module has none. 32 KiB of it stay free for the way out.
+- The stack has the size that the charges ask for (step M2). If the module has no `room`,
+  the caller can [state the size](../../machine/README.md#the-size-of-the-stack), and else it
+  has 8 MiB as in main. 32 KiB of it stay free for the way out.
 - All memory behind `.data` in segments 1 and 2 is zero without bytes in the file.
 
 ### 5.6 Linking

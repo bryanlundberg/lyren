@@ -346,7 +346,7 @@ show which reasons were one.
 | An export with a name that the compiler adds | V717 |
 | An object aligned to more than 16 | V712 |
 | More than 65,536 pages, or more code and types than main's `unsupported size` permits | V815 |
-| A cycle of calls that needs stack, without a charge or a bound | V815 |
+| A cycle of calls that needs stack, without a charge or a bound, in a module with a `room`. Without one the engine [checks its stack](memory.md#10-stack-capacity) | V815 |
 
 ## 11. Evidence
 

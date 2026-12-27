@@ -60,6 +60,8 @@ lowerer may make a program of, and the line that says why:
 NAME | MODULE | REQUEST | LINE
 ```
 
+The programs of [sizes.txt](../machine/README.md#programs) get a stack of another size.
+
 [sends.txt](sends.txt) has the same form as programs.txt. Its programs send bytes to a
 stream that does not exist, to stderr and between other output, and end with each kind of
 status. Every Linux target runs them. One of them loses its pipe, and the signal has to end

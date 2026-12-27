@@ -291,6 +291,16 @@ the object file that a single run writes. [rests.txt](rests.txt) states what the
 says to a changed rest. It also has to refuse the rest of a module that differs in its start
 data alone.
 
+[sizes.txt](sizes.txt) asks for a [size of the stack](../../../../coda/machine/README.md#the-size-of-the-stack)
+behind the module. [sized.lyr](../sized.lyr) makes each program in one run and in many, which
+have to give the same one, and the program has to end as the line says. The lines of
+[sizes_refused.txt](sizes_refused.txt) have the answer of the lowerer to a size that it cannot
+give. The suites of the Linux targets have the same lines.
+
+```text
+NAME | MODULE | STACK | REQUEST | END
+```
+
 ```text
 NAME | MODULE | REQUEST | ANSWER
 NAME | OLD => NEW | MODULE | REQUEST | ANSWER

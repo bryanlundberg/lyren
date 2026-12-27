@@ -1,0 +1,71 @@
+// How large the stack of a program is on a system that lets it choose.
+//
+// A module that counts the room for its frames gets as much as bound.lyr finds for its
+// functions, or it becomes no program. The stack of such a program is never full. For any
+// other module nothing is known. It gets 8 MiB, and the program finds out when they are
+// full: the code compares each frame with the end of the stack before it writes to it, or
+// a frame that does not fit faults below the stack.
+//
+// The caller of a lowerer can state another size, see rest.lyr. A module with a room gets
+// no program then if its functions need more.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.machine.tables
+
+let env.package.machine.prices
+
+let env.package.machine.allowance
+
+let env.package.machine.bound
+
+let usual := 8388608
+
+// So much is left when the functions find no more room. The routines for the streams, the
+// ways out and the library of a system run on the same stack and need less, and no single
+// frame is larger than 2 KiB.
+let {pub} spare := 32768
+
+// No stack has more than 248 MiB, a multiple of the largest page of a system.
+let {pub} most := 260046848
+
+// Choose the size once every function has its code and main is known. This is work, so it
+// can have to wait for the next run. The system gives memory in parts of so many bytes.
+let {pub} choose : bytes -> u32 -> allowance.progress -> u32 -> allowance.answer :=
+  | b part so_far main -> match cells.load4 b places.room with
+    | 0 -> keep b part (2 * spare) usual
+    | _ -> (
+      let cost := prices.module b prices.choosing;
+      match allowance.function b so_far cost with
+        | allowance.later -> allowance.later
+        | allowance.now   -> (
+          let needed := bound.of b main (most - spare) + spare;
+          keep b part needed needed
+        )
+    )
+
+// Take the size that the caller states, which has to be `least` bytes, or else the last
+// one.
+let keep : bytes -> u32 -> u32 -> u32 -> allowance.answer :=
+  | b part least otherwise -> (
+    let n := match cells.load4 b tables.wished with
+      | 0 -> otherwise
+      | _ -> cells.load4 b tables.wished |> must_be_within least;
+    let _ := (n + part - 1) / part * part |> cells.store4 b tables.stack;
+    allowance.now
+  )
+
+let must_be_within : u32 -> u32 -> u32 :=
+  | least n -> match n with
+    | _ when n < least -> does_not_fit 0
+    | _ when most < n  -> does_not_fit 0
+    | _                -> n
+
+let does_not_fit : u32 -> u32 :=
+  | _ -> text.stop "unsupported size of the stack"

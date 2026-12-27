@@ -450,6 +450,15 @@ The image makes the count true. The lowering knows the real frame of every funct
 4. If the target cannot give that much, the build fails. It also fails if a cycle of
    calls has no charge and no bound.
 
+These steps are for a module with a `room`. Without one a module promises nothing about its
+frames, and its image has a *checked stack*: a function that calls another one compares its
+frame with the end of the stack before it grows, or its first write faults at an address below
+the stack that does not exist. A full stack ends the run there, which is *inconclusive* and no
+trap. That counts like a bound, also for a cycle of calls. A board has a
+checked stack for every module, since a bound would often ask for more than all of its memory.
+How large a checked stack is does not change a result, so it is no part of the module. The
+caller of the lowering [states it](../../machine/README.md#the-size-of-the-stack).
+
 ## 11. Budgets
 
 `spend` takes units from the budget of a run. A Lyren program has none, so its lowering

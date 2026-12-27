@@ -39,6 +39,9 @@ let main : u32 -> u32 :=
     let _     := show "40 generated modules did the same\n";
     let ends  := every_line dir (fixture "programs.txt") stated;
     let _     := report ends " programs ended as stated\n";
+    let sizes := every_line dir (fixture "sizes.txt") sized;
+    let _     := every_line dir (fixture "sizes_refused.txt") missized;
+    let _     := report sizes " programs got the stack that they asked for\n";
     let fails := every_line dir (fixture "wrong.txt") mistaken;
     let _     := report fails " mistakes in the lowerer were noticed\n";
     let _     := in_child dir "small board" overflowed;
@@ -55,6 +58,8 @@ let task := (
   | lifted
   | grown
   | stated
+  | sized
+  | missized
   | mistaken
   | overflowed
 )
@@ -69,6 +74,8 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | lifted     -> lift_line dir line
     | grown      -> seed_line dir line
     | stated     -> state_line dir line
+    | sized      -> size_line dir line
+    | missized   -> size_refuse_line dir line
     | mistaken   -> mistake_line dir line
     | overflowed -> overflow dir
 
@@ -208,9 +215,9 @@ let compute_all : bytes -> u32 :=
 // state.
 let written_at := 131072
 
-let state_at   := 524288 + 65536
+let stack_at   := 524288
 
-let seen_size  := state_at + 4
+let usual      := 65536
 
 let end_of : bytes -> bytes -> bytes -> outcome :=
   | dir module input -> launched dir "program" module input
@@ -218,14 +225,43 @@ let end_of : bytes -> bytes -> bytes -> outcome :=
 // Lower a module with a tool and run it on the board.
 let launched : bytes -> bytes -> bytes -> bytes -> outcome :=
   | dir tool module input -> (
-    let exe  := append_bytes dir "started";
-    let _    := make_whole dir (append_bytes dir tool) (narrowed dir module) exe;
-    let b    := alloc seen_size;
+    let exe := append_bytes dir "started";
+    let _   := make_whole dir (append_bytes dir tool) (narrowed dir module) exe;
+    ended dir exe input usual
+  )
+
+// Run a program whose stack has so many bytes.
+let ended : bytes -> bytes -> bytes -> u32 -> outcome :=
+  | dir exe input stack -> (
+    let b    := alloc (stack_at + stack + 4);
     let _    := prepare_memory dir input;
     let _    := run_on_board dir exe b;
     let text := slice b written_at (written_at + get4 (b, 8));
-    outcome (text, get4 (b, state_at) |> ending, 0)
+    outcome (text, standing b |> ending, 0)
   )
+
+// The word that says how the run stands is the last one of what this suite sees.
+let standing : bytes -> u32 :=
+  | b -> get4 (b, size b - 4)
+
+// For sized.lyr. The stack is a multiple of eight.
+let sized_module : bytes -> bytes -> bytes :=
+  | dir line ->
+    part line 3 |> run_as_program dir (part line 1) |> narrowed dir
+
+let sized_end : bytes -> bytes -> outcome :=
+  | dir stack ->
+    (number_at stack 0 0 + 7) / 8 * 8
+      |> or_usual
+      |> ended dir (code_path dir) "/dev/null"
+
+let or_usual : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> usual
+    | _ -> n
+
+let code_path : bytes -> bytes :=
+  | dir -> append_bytes dir "started"
 
 // The words of coda/system/board/start.lyr as the interpreter says it.
 let ending : u32 -> bytes :=
@@ -329,7 +365,7 @@ let stop_board : u32 -> u32 -> u32 :=
 let wait_for_end : bytes -> bytes -> u32 -> u32 :=
   | dir b tries -> (
     let _ := read_memory dir b;
-    match get4 (b, state_at) - 2 < 5 with
+    match standing b - 2 < 5 with
       | true  -> 0
       | false -> (
         let _ := pause dir tries;

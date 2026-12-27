@@ -98,6 +98,9 @@ let main : u32 -> u32 :=
       | true  -> every_line dir (fixture "sends.txt") stated;
     let _ := every_line dir (fixture "unbounded.txt") unbounded;
     let _ := show "modules without a bound for the stack were refused\n";
+    let _ := every_line dir "tests/compiler/coda/machine/sizes.txt" sized;
+    let _ := every_line dir "tests/compiler/coda/machine/sizes_refused.txt" missized;
+    let _ := show "programs got the stack that they asked for\n";
     let _ := every_line dir (fixture "flat.txt") stated;
     let _ := match binds with
       | false -> 0
@@ -167,6 +170,8 @@ let task := (
   | refused
   | stated
   | unbounded
+  | sized
+  | missized
   | unread
   | mistaken
   | provided
@@ -194,6 +199,8 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | refused       -> refuse_line dir line
     | stated        -> state_line dir line
     | unbounded     -> unbounded_line dir line
+    | sized         -> size_line dir line
+    | missized      -> size_refuse_line dir line
     | unread        -> closed_pipe dir
     | mistaken      -> mistake_line dir line
     | provided      -> compile_callee dir
@@ -288,18 +295,26 @@ let fixture : bytes -> bytes :=
 
 let end_of : bytes -> bytes -> bytes -> outcome :=
   | dir module input -> (
-    let status := launched dir "program" module input;
-    let _      := append_bytes dir "started" |> must_come_in_turns dir module;
+    let _ := make_whole dir (append_bytes dir "program") module (code_path dir);
+    let _ := code_path dir |> must_come_in_turns dir module;
+    end_on dir input
+  )
+
+let end_on : bytes -> bytes -> outcome :=
+  | dir input -> (
+    let status := status_of dir (code_path dir) input;
     outcome (output_from dir, status_words status (errors_of dir), 0)
   )
 
-// Lower a module with a tool, run it on an input and return its status.
-let launched : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir tool module input -> (
-    let exe := append_bytes dir "started";
-    let _   := make_whole dir (append_bytes dir tool) module exe;
-    status_of dir exe input
-  )
+let code_path : bytes -> bytes :=
+  | dir -> append_bytes dir "started"
+
+// For sized.lyr.
+let sized_module : bytes -> bytes -> bytes :=
+  | dir line -> part line 3 |> run_as_program dir (part line 1)
+
+let sized_end : bytes -> bytes -> outcome :=
+  | dir _ -> end_on dir "/dev/null"
 
 // Run a program on an input and return its status.
 let status_of : bytes -> bytes -> bytes -> u32 :=
@@ -482,6 +497,14 @@ let must_end : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
     let _      := same (behind request 62) text |> demand "the program wrote " text;
     let said   := append_bytes (digits status) (said_by dir);
     same wanted said |> demand "the program ended with " said
+  )
+
+// Lower a module with a tool, run it on an input and return its status.
+let launched : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir tool module input -> (
+    let exe := append_bytes dir "started";
+    let _   := make_whole dir (append_bytes dir tool) module exe;
+    status_of dir exe input
   )
 
 // The line on stderr behind a blank, or nothing. A line has to end.

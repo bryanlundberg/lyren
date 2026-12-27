@@ -210,12 +210,12 @@ A program needs no library and no loader, unless it calls [C](#functions-of-c). 
 has. All its [addresses](linux/addresses.lyr) are fixed, and the layout of the processor
 divides the region that the system gives. An answer below zero is an error.
 
-The stack ends at a fixed address and grows down. [capacity.lyr](linux/capacity.lyr) says how
-far. A module with a `room` gets [as much as its calls can take](../machine/README.md#the-bound-of-the-stack)
+The stack ends at a fixed address and grows down. [stack.lyr](stack.lyr) says how far.
+A module with a `room` gets [as much as its calls can take](../machine/README.md#the-bound-of-the-stack)
 and 32 KiB for the routines of the streams and the ways out. It gets no program if nothing
 shows a bound, or if that is more than 247 MiB. So the stack of such a program is never full. Any
-other module gets 8 MiB and finds out when they are full. Below the stack at least 7 MiB of
-addresses do not exist.
+other module gets 8 MiB, or [what the caller asks for](../machine/README.md#the-size-of-the-stack),
+and finds out when they are full. Below the stack at least 7 MiB of addresses do not exist.
 
 The numbers in the header of the file have the [order](order.lyr) of the processor, the
 lowest byte first or the highest one.
@@ -241,10 +241,11 @@ imports, and a linker makes the program.
 
 The program maps its memory with `mmap` and leaves a 16 KiB page below the stack without
 access via `mprotect`, so no address is known before the start.
-[capacity.lyr](macos/capacity.lyr) chooses the size of the stack in multiples of 16 KiB:
-a module with a `room` gets [as much as its calls can take](../machine/README.md#the-bound-of-the-stack)
+[stack.lyr](stack.lyr) chooses the size of the stack as for Linux, in multiples of 16 KiB: a
+module with a `room` gets [as much as its calls can take](../machine/README.md#the-bound-of-the-stack)
 and 32 KiB for the library and the ways out, up to 248 MiB, and gets no program if nothing
-shows a bound. Any other module gets 8 MiB and finds out when they are full.
+shows a bound. Any other module gets 8 MiB, or what the caller asks for, and finds out when
+they are full.
 
 aarch64 is the only processor of this system here, so [start.lyr](macos/start.lyr) uses
 its instructions as they are.
@@ -257,7 +258,8 @@ refused, with the line `unsupported read without a system` or the same for `writ
 program leaves is its memory.
 
 [descriptor.lyr](board/descriptor.lyr) says which board that is: where its flash and its
-memory are, how large they are, and how many bytes the stack gets. The one here is the
+memory are, how large they are, and how many bytes the stack gets if the caller of the lowerer
+[asks for no other size](../machine/README.md#the-size-of-the-stack). The one here is the
 MPS2 board of Arm that QEMU calls `mps2-an385`. For another board change these five
 numbers. A module that needs more than the board has is refused.
 
@@ -269,8 +271,9 @@ The [memory](board/regions.lyr) has three parts, the lowest one first:
 | State | The word that says how the run stands, and what the processor keeps for a program |
 | Memory | The pages of the module |
 
-The word stands right behind the stack, so its address depends only on the board. It is the
-first thing that a program writes, and the last one:
+The word stands right behind the stack, so its address depends only on the board and on the
+size of the stack: it is the start of the memory and that size, rounded up to a multiple of
+eight. It is the first thing that a program writes, and the last one:
 
 | Word | Meaning |
 | --- | --- |
@@ -290,8 +293,8 @@ front of the code. [start.lyr](board/start.lyr) puts steps of the module `board`
 processor together, as Linux does. All faults have one handler, which writes 6. A program
 never lets an interrupt in.
 
-The code compares each frame with the limit of the stack before it writes, so an overflow
-ends with 5. The stack is at the lower end of the memory. If that test were wrong, most
+The code compares each frame with the limit of the stack before it writes, also in a module
+with a `room`, so an overflow ends with 5. The stack is at the lower end of the memory. If that test were wrong, most
 boards would find an access below their memory and end with 6.
 
 [Chapter 36](../../lyren/.x/spec/36-freestanding.md) asks for more than this. There is no

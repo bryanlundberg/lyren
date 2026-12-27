@@ -52,6 +52,15 @@ the board. The lowerer is the one without a mailbox, `plain`, or one for a small
 NAME | MODULE | REQUEST | LOWERER | LINE
 ```
 
+[sizes.txt](sizes.txt) and [sizes_refused.txt](sizes_refused.txt) ask for a
+[size of the stack](../../../../coda/machine/README.md#the-size-of-the-stack), as the
+[tables of the same names](../machine/README.md#programs) for a system do. The word that says how
+the run stands is behind that stack then.
+
+```text
+NAME | MODULE | STACK | REQUEST | END
+```
+
 [wrong.txt](wrong.txt) puts a mistake into the lowerer. The program has to write something
 else then or end in another way. The first OLD in the joined source becomes NEW, so `|`
 cannot be part of it.
