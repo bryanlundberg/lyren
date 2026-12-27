@@ -254,17 +254,14 @@ node of the declaration of that type, and a zero, then the
 argument of each conversion of an integer and the type that it has there, and a
 zero, all as little-endian words. The type is its width, with
 65,536 more for a sign and 262,144 more for a floating one. A numeral of a `fin`
-or of a fast type has no row. Then come the elements `xs[i]` with an index that is no
-numeral, the names of the divisions whose divisor needed a proof and the shifts whose
-count is no numeral, and a zero. Each index is below the length, each divisor is no zero
-and each count is below the width. A place that the program has to check is not among
-them. For a conversion it is the other way round: the name at its head is among them if
-the program has to check that the number fits. The name `fork` is among them if its task
-may run on a copy of the memory, see [tasks.lyr](tasks.lyr), and so is each `p.x` that
-[moves out of p](rules.md) and each local that is lent to a letter, as `x` in `id x` or
-`some x`, for reading or exclusively. Then come the fields and elements that a value lends
-exclusively because a type demands it, as the result `mut {r} u32` of `| p -> p.y` does,
-each name that passes on its loan or is lent exclusively to a letter, and a zero.
+or of a fast type has no row. The next list marks `xs[i]` with a nonliteral index,
+shifts with a nonliteral count and divisions that needed proof. Each index or count
+is in bounds and each divisor is nonzero. It also marks conversions checked at runtime,
+[`fork`](tasks.lyr) when its task may run on a copy of memory, each `p.x` that
+[moves out of p](rules.md) and each local lent to a letter for reading or exclusively,
+as `x` in `id x` or `some x`. A zero ends the list. Then come fields and elements lent
+exclusively by type, as `p.y` in `| p -> p.y` returning `mut {r} u32`, names that pass
+on a loan or are lent exclusively to a letter, and a zero.
 Then comes what each use of a declaration gave its inputs `{n : nat}`, four words each,
 and a zero: where the name of the use starts and the name node of `n`, then the name
 node of an input of the declaration around the use and how often it is taken. One row
