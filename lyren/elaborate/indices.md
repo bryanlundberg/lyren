@@ -119,6 +119,43 @@ The rows give the result of inference. They do not record the steps
 that led to it. On any other verdict the reply is exactly that of `C`,
 even if the checker already knows the indexes of earlier uses.
 
+### Reading the argument equations
+
+Ask the checker for `M` and the [settling filter](README.md#run-the-filters-by-hand)
+for `J`. Here the first input gives the area and the second gives one side.
+
+```lyren
+let shape :=
+  {n @ 0 : nat} -> {m @ 0 : nat} -> array u8 (n * m) -> array u8 m -> array u8 n
+let target := | (f : shape) (x : array u8 12) (y : array u8 3) -> f x y
+```
+
+```text
+accepted
+use@160 m@33 = 3
+use@160 n@16 = 4
+use@160 argument@162 m * n = 12
+use@160 argument@164 m = 3
+```
+
+Read the last two rows together. The length of `y` fixes `m` at 3, so
+the length of `x` requires `3 * n = 12`. The checker can put factors
+in a different order from the source. The offsets name the call and
+the argument, in bytes from zero.
+
+After the reply of `I`, [index_arguments.lyr](index_arguments.lyr) walks
+direct calls to names. On the left are the callee's parameters. On the
+right are lengths or `fin` bounds from the arguments. A name on the right
+carries its binder offset, so `n + 1 = n@85 + 3` has two different variables.
+For an array literal the filter counts the elements. A row ending in
+`given@94 n` points at the label of an explicit argument such as `{n := 2}`.
+
+These rows show the equalities visible in the checked unit. They can
+include redundant inputs and give no order of solver steps. The filter
+skips an equation if either side lacks a name it needs or the whole
+equation exceeds 511 bytes. An image without marks gives just the reply
+of `I`. A refusal gives only the verdict of `C`.
+
 ### Why a length fails
 
 The checker reports the constraint that remains after cancellation.

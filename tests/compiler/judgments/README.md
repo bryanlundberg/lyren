@@ -84,6 +84,12 @@ fix the same binder at 0 and 2. A later refusal suppresses both rows.
 A second argument fixes one factor of 12 and a product given in braces
 keeps the sums on either side grouped.
 
+With the marks from `M`, request `J` must give those rows and then
+[the argument equations](../../../lyren/elaborate/indices.md#reading-the-argument-equations).
+The replay checks both factors, two calls to one function, an explicit
+index, a literal, a `fin` input and two binders with the same name.
+A later refusal again leaves only the verdict.
+
 ## Marks
 
 [marked.lyr](marked.lyr) reads what request `M` of the checker adds to its

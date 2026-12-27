@@ -250,8 +250,9 @@ The settling filter reads either checked image, then the tree image. Its request
 and, after a verdict, the [reason](#reasons) for it. Its request `I` prints
 the line of `C` and, after `accepted`, the
 [values of index parameters](indices.md#reading-the-index-of-a-use).
-Its request `T` prints the
-line of `C` and, after `accepted`, the type of the declaration `target`, as
+Request `J` adds the [equations from call arguments](indices.md#reading-the-argument-equations)
+when the image has marks. Request `T` prints the line of `C` and, after
+`accepted`, the type of the declaration `target`, as
 in `accepted : u8 -> u8 / fail u16`. A type that holds a region, a type
 parameter that no binder in it makes, two effects without an order or
 anything else without a faithful spelling, see [spelling.lyr](spelling.lyr),
@@ -312,6 +313,8 @@ printf G | cat - image | "$t/next_groups"
 printf C | cat - image | "$t/lsp_check" > checked
 printf C | cat - checked image | "$t/lsp_settle"
 printf I | cat - checked image | "$t/lsp_settle"
+printf M | cat - image | "$t/lsp_check" > marked
+printf J | cat - marked image | "$t/lsp_settle"
 printf E | cat - checked image | "$t/lsp_settle" > solved
 printf L | cat - image solved | "$t/next_run" | "$t/next_observe"
 ```

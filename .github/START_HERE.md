@@ -230,6 +230,9 @@ product per side, so a later difference can still escape the preview.
 In the full dialect, request `I` of the settling filter shows the
 [index at each use](../lyren/elaborate/indices.md#reading-the-index-of-a-use)
 after a unit checks. The two offsets point to the use and the binder.
+With the marks from checker request `M`, request `J` adds
+[argument equations](../lyren/elaborate/indices.md#reading-the-argument-equations)
+for array lengths and `fin` bounds and points to indexes written in braces.
 
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then

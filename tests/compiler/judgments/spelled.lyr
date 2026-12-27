@@ -3,7 +3,7 @@
 // is a unit and the line that it must give, in the notation that chapter 10
 // writes types in. A type without a faithful spelling gives accepted alone,
 // since a conformance case compares the text with the type it expects.
-let env.core.bool.(bool, false)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 
@@ -190,10 +190,13 @@ let spelled_line : bytes -> bytes -> bytes -> bytes -> bytes -> bool :=
     let parse := append_bytes dir "judgments-parse";
     let _     := run dir parse (request_input dir buffer "I" path) image 0;
     let said  := append_bytes dir "case-said";
-    let _     := check_image dir buffer "judgments" image said;
-    let _     := settle_image dir buffer "judgments" request image said;
-    let line  := alloc 1024;
-    let n     := checked (read_file said line) said;
+    let mode  := match equal_prefix request "J" 1 with
+      | true  -> "M"
+      | false -> "C";
+    let _    := checked_file dir buffer mode image;
+    let _    := settle_image dir buffer "judgments" request image said;
+    let line := alloc 1024;
+    let n    := checked (read_file said line) said;
     match n with
       | _ when n = size expected -> equal_prefix line expected n
       | _                        -> false
@@ -223,7 +226,9 @@ let check_index_lines : bytes -> bytes -> u32 :=
     let bad   := append_bytes head  "15) -> f x\n";
     let line  := "accepted\nuse@110 n@14 = 4\n";
     let _     := require (spelled_line dir buffer "I" good line) "square witness";
-    let _ := require (spelled_line dir buffer "I" bad "rejected type@112\n") "square";
+    let _   := require (spelled_line dir buffer "I" bad "rejected type@112\n") "square";
+    let why := append_bytes line "use@110 argument@112 n * n = 16\n";
+    let _   := require (spelled_line dir buffer "J" good why) "square equation";
     let first := "let first : {n : nat} -> ref (array u32 (n + 1)) -> u32 := ";
     let xs    := append_bytes first "| xs -> xs[0]\nlet xs : array u32 1 := [5]\n";
     let ys    := append_bytes xs    "let ys : array u32 3 := [4, 5, 6]\n";
@@ -231,10 +236,14 @@ let check_index_lines : bytes -> bytes -> u32 :=
     let twice := append_bytes ys calls;
     let both  := "accepted\nuse@155 n@13 = 0\nuse@166 n@13 = 2\n";
     let _     := require (spelled_line dir buffer "I" twice both) "two uses";
+    let left  := append_bytes both "use@155 argument@161 n + 1 = 1\n";
+    let right := append_bytes left "use@166 argument@172 n + 1 = 3\n";
+    let _     := require (spelled_line dir buffer "J" twice right) "two arguments";
     let none  := append_bytes xs   "let ys : array u32 0 := []\n";
     let later := append_bytes none calls;
     let error := "rejected type@165\n";
-    require (spelled_line dir buffer "I" later error) "a refusal has no witnesses"
+    let _     := require (spelled_line dir buffer "I" later error) "no witnesses";
+    require (spelled_line dir buffer "J" later error) "a refusal has no equations"
   )
 
 // Only the later argument gives m, then n * 3 = 12 gives n. A product
@@ -247,11 +256,38 @@ let index_products : bytes -> bytes -> u32 :=
     let unit  := append_bytes types (append_bytes call "f x y\n");
     let lines := "accepted\nuse@158 m@31 = 3\nuse@158 n@14 = 4\n";
     let _     := require (spelled_line dir buffer "I" unit lines) "two factors";
-    let f     := "let f : {n : nat} -> u32 -> u32 := | x -> x\n";
-    let head  := "let target : {k : nat} -> u32 -> u32 := | x -> ";
-    let use   := append_bytes head "f {n := (k + 1) * (k + 2)} x\n";
-    let text  := "accepted\nuse@91 n@9 = (k + 1) * (k + 2)\n";
-    require (spelled_line dir buffer "I" (append_bytes f use) text) "sum factors"
+    let product := append_bytes lines   "use@158 argument@160 m * n = 12\n";
+    let why     := append_bytes product "use@158 argument@162 m = 3\n";
+    let _       := require (spelled_line dir buffer "J" unit why) "later factor";
+    let f       := "let f : {n : nat} -> u32 -> u32 := | x -> x\n";
+    let head    := "let target : {k : nat} -> u32 -> u32 := | x -> ";
+    let use     := append_bytes head "f {n := (k + 1) * (k + 2)} x\n";
+    let text    := "accepted\nuse@91 n@9 = (k + 1) * (k + 2)\n";
+    let source  := append_bytes f use;
+    let _       := require (spelled_line dir buffer "I" source text) "sum factors";
+    let given   := append_bytes text "use@91 given@94 n\n";
+    require (spelled_line dir buffer "J" source given) "a supplied index"
+  )
+
+// An array literal carries the expected type, so the elements give its
+// length. A fin gives its bound even if the call stops at that input.
+let index_sources : bytes -> bytes -> u32 :=
+  | dir buffer -> (
+    let keep  := "let keep : {n : nat} -> array u8 n -> array u8 n := | xs -> xs\n";
+    let list  := append_bytes keep "let main := | () -> keep [1, 2, 3]\n";
+    let rows  := "accepted\nuse@83 n@12 = 3\nuse@83 argument@88 n = 3\n";
+    let _     := require (spelled_line dir buffer "J" list rows) "literal length";
+    let of_   := "let of : {n : nat} -> fin n -> array u8 n -> u8 := | i xs -> xs[i]\n";
+    let call  := append_bytes of_ "let last : fin 3 := 2\nlet target := of last\n";
+    let fin   := "accepted\nuse@103 n@10 = 3\nuse@103 argument@106 n = 3\n";
+    let _     := require (spelled_line dir buffer "J" call fin) "fin bound";
+    let first := "let first : {n : nat} -> ref (array u32 (n + 1)) -> u32 := ";
+    let more  := "let more : {n : nat} -> ref (array u32 (n + 3)) -> u32 := ";
+    let a     := append_bytes first "| xs -> xs[0]\n";
+    let b     := append_bytes more  "| xs -> first xs\n";
+    let answer := "accepted\nuse@139 n@13 = n + 2\n";
+    let why    := append_bytes answer "use@139 argument@145 n + 1 = n@85 + 3\n";
+    require (spelled_line dir buffer "J" (append_bytes a b) why) "two binders named n"
   )
 
 let spelled_types : bytes -> bytes -> bytes :=
@@ -259,5 +295,6 @@ let spelled_types : bytes -> bytes -> bytes :=
     let _ := spelled_from dir buffer 0;
     let _ := check_index_lines dir buffer;
     let _ := index_products dir buffer;
+    let _ := index_sources  dir buffer;
     "37 types of target are spelled whole, and 24 units give a verdict alone\n"
   )

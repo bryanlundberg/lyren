@@ -1,0 +1,208 @@
+// Request J adds the equations visible in the marks of a checked call.
+// The head's arrow still names its own unknowns. Resolve the arrow, but
+// keep the index in its domain as written before those unknowns were solved.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes)
+
+let print_index_arguments : bytes -> bytes -> u32 -> bool -> u32 :=
+  | b e checks marked -> (
+    let _ := print_indices b e checks;
+    match true with
+      | _ when checks = 0      -> 0
+      | _ when opposite marked -> 0
+      | _ -> (
+        let uses := alloc ((source_length b + 1) * 4);
+        let _    := index_sites b e uses 0 checks;
+        indexed_calls b e uses (alloc spelling_size) syntax_node_base
+      )
+  )
+
+// At each use offset remember the last row of its parameters, counted
+// from one. Handler name nodes and type arguments have no entries here.
+let index_sites : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e uses i checks -> match i with
+    | _ when i = checks -> 0
+    | _ -> (
+      let row   := unsettled_row i;
+      let at    := load_word b (row + 4);
+      let about := load_word b (row + 8);
+      let _     := match row_code b row with
+        | 14 when at < source_length b -> match gives_type e about with
+          | true  -> 0
+          | false -> store_word uses (at * 4) (i + 1)
+        | _                            -> 0;
+      index_sites b e uses (i + 1) checks
+    )
+
+let indexed_calls : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e uses out node -> match true with
+    | _ when node = load_word b 20 -> 0
+    | _ -> (
+      let _ := match node_kind b node with
+        | 7 -> (
+          let head := first_child b node;
+          let at   := node_start b head;
+          match node_kind b head with
+            | 1 when at < source_length b -> match load_word uses (at * 4) with
+              | 0 -> 0
+              | n -> index_inputs b e out n (stated_type b e head) (next_sibling b head)
+            | _                           -> 0
+        )
+        | _ -> 0;
+      indexed_calls b e uses out (node + 20)
+    )
+
+let index_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e out n ty arg -> match true with
+    | _ when arg = 0 -> 0
+    | _ when braced b arg -> (
+      let _ := written_index b e n (first_child b arg);
+      index_inputs b e out n ty (next_sibling b arg)
+    )
+    | _ when ty = 0 -> 0
+    | _ when type_kind e ty = type_arrow -> (
+      let domain := lent_type e (type_first e ty);
+      let actual := lent_type e (stated_type b e arg);
+      let node   := unwrapped b arg;
+      let _      := match type_kind e domain with
+        | 46 when node_kind b node = tree_array   ->
+          length_equation b e out n arg (type_second e domain) (literal_count b node)
+        | 46 when type_kind e actual = type_array ->
+          length_equation b e out n arg (type_second e domain) (type_second e actual)
+        | 36 when type_kind e actual = type_fin   ->
+          length_equation b e out n arg (type_first e domain) (type_first e actual)
+        | _                                       -> 0;
+      let next := resolve e (type_second e ty);
+      index_inputs b e out n next (next_sibling b arg)
+    )
+    | _                                  -> 0
+
+// synth_array marks a checked literal with the expected type. Count its
+// elements as synth_array did, without opening a tuple inside parentheses.
+let literal_count : bytes -> u32 -> u32 :=
+  | b node -> (
+    let inner := first_child b node;
+    match node_kind b inner with
+      | 9 -> element_count b (first_child b inner) 0
+      | _ -> element_count b inner 0
+  )
+
+let element_count : bytes -> u32 -> u32 -> u32 :=
+  | b node count -> match node with
+    | 0 -> count
+    | _ -> element_count b (next_sibling b node) (count + 1)
+
+let written_index : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e n assignment -> match node_with b assignment tree_assignment 1 with
+    | false -> 0
+    | true  -> (
+      let label := first_child b assignment;
+      let at    := load_word b (unsettled_row (n - 1) + 4);
+      match index_name b e at n 0 label with
+        | 0    -> 0
+        | name -> (
+          let _ := index_place at " given@" (node_start b label);
+          let _ := print_source b (node_start b name) (node_end b name);
+          write 10
+        )
+    )
+
+// The argument must carry its own length. If the checker marked it with
+// the expected type, its unsolved names cannot serve as independent evidence.
+let length_equation :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e out n arg expected actual -> match true with
+    | _ when closed_index expected -> 0
+    | _ when expected = actual     -> 0
+    | _ -> (
+      let at    := load_word b (unsettled_row (n - 1) + 4);
+      let left  := spell_constraint b e out 1 n expected;
+      let right := spell_text out left " = " 0;
+      match spell_constraint b e out right 0 actual with
+        | 0   -> 0
+        | end -> (
+          let _ := index_place at " argument@" (node_start b arg);
+          let _ := print_spelling out 1 end;
+          write 10
+        )
+    )
+
+let index_place : u32 -> bytes -> u32 -> u32 :=
+  | at label place -> (
+    let _ := print_text "use@" 0;
+    let _ := print_decimal at;
+    let _ := print_text label 0;
+    let _ := print_decimal place;
+    write 32
+  )
+
+// The domain can name this use's unknowns. On the right (n = 0) only
+// rigid names qualify. A failed lookup or a full buffer suppresses the row.
+let spell_constraint : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e out i n index -> match true with
+    | _ when i = 0              -> 0
+    | _ when closed_index index -> spell_number out i index
+    | _ when is_factor e index -> (
+      let left := spell_factor b e out i n (factor_left e index);
+      spell_factor b e out (spell_text out left " * " 0) n (factor_right e index)
+    )
+    | _ -> (
+      let (record, count, rest) := index_term e index;
+      let part := match count with
+        | 1 -> i
+        | _ -> spell_text out (spell_number out i count) " * " 0;
+      let end := constraint_name b e out part n record;
+      match rest with
+        | 0 -> end
+        | _ -> spell_constraint b e out (spell_text out end " + " 0) n rest
+    )
+
+// A caller and callee can both bind n. Qualify the caller's n with the
+// byte offset of its binder so that n + 1 = n@85 + 3 has two distinct names.
+let constraint_name : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e out i n record -> match n with
+    | 0 when type_kind e record = type_parameter -> match type_first e record with
+      | 0    -> 0
+      | name -> (
+        let end := spell_node b out i name;
+        spell_number out (spell_byte out end 64) (node_start b name)
+      )
+    | 0 -> 0
+    | _ -> (
+      let at := load_word b (unsettled_row (n - 1) + 4);
+      match index_name b e at n record 0 with
+        | 0    -> 0
+        | name -> spell_node b out i name
+    )
+
+let spell_factor : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e out i n index -> (
+    let (_, _, rest) := index_term e index;
+    let sum   := 0 < rest;
+    let start := spell_paren out i 40 sum;
+    spell_paren out (spell_constraint b e out start n index) 41 sum
+  )
+
+// ask_parameters and ask_retained leave a consecutive group for each use.
+// Match an inferred index by record identity and a written one by its label.
+let index_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e at n record label -> match n with
+    | 0 -> 0
+    | _ -> (
+      let row   := unsettled_row (n - 1);
+      let about := load_word b (row + 8);
+      match row_code b row with
+        | 14 when load_word b (row + 4) = at -> (
+          let name  := type_second e about;
+          let found := match true with
+            | _ when gives_type e about -> false
+            | _ when label = 0          -> type_first e about = record
+            | _                         -> same_name b name label;
+          match found with
+            | true  -> name
+            | false -> index_name b e at (n - 1) record label
+        )
+        | _                                  -> 0
+    )
