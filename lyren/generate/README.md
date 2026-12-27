@@ -96,7 +96,7 @@ These files follow.
 | | [moves.lyr](moves.lyr) tells where an array moves and copies it anywhere else. |
 | | [value_copies.lyr](value_copies.lyr) does the same for an option, a tuple, a result, a record or a sum with an array in it, also for a name that a pattern binds in an element of a vec. |
 | | [patterns.lyr](patterns.lyr) checks the patterns of a bool, an option, a result, a product or a sum and binds an arm's names. |
-| | [decisions.lyr](decisions.lyr) decides between arms that look inside a payload. |
+| | [decisions.lyr](decisions.lyr) decides between arms that look inside a payload. [tags.lyr](tags.lyr) writes how a match reads a tag. |
 | | [comparisons.lyr](comparisons.lyr) lowers `<`, `>`, `<=` and `>=` of integers, `&&`, `\|\|` and `!` and `decide_bool` of an equality. |
 | | [guards.lyr](guards.lyr) runs the [guards](guards.md) of match arms and numbers the arms that they choose. |
 | | [bits.lyr](bits.lyr) lowers `&`, `\|`, `^`, `~`, `<<` and `>>` of integers and writes the helpers they call. |
