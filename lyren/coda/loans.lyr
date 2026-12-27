@@ -24,15 +24,36 @@ let lower_loses_loan :=
       | _           -> false
   )
 
+// Whether a node is a field or an element that the function lends at its end. A name is
+// a place as well, see lower_name.
+let lower_lends_place :=
+  | (b e f : bytes) (node : u32) (tail : bool) : bool -> match node_kind b node with
+    | 26 -> lower_lends_result e f tail
+    | 30 -> lower_lends_result e f tail
+    | _  -> false
+
 // Whether the function ends here and gives an exclusive loan.
+// Nothing is copied there, since a copy would take the writes.
 let lower_lends_result :=
   | (e f : bytes) (tail : bool) : bool -> match tail with
     | false -> false
     | true  -> type_kind e (resolve e (fr_fn_res_ty f)) = type_mut
 
+// The place of a name, or the words of a slice, which are the loan themselves.
+let lower_lent_name :=
+  | (b e f : bytes) (node binder at : u32) : (u32, u32) ->
+    match coda_is_heap_mut_target e (coda_unloan e (coda_node_type b e node)) with
+      | true  -> ir_lookup_node f binder
+      | false -> (
+        let (addr, _) := lower_place_name b e f node at;
+        match elaborate_failed e with
+          | true  -> (0, 0)
+          | false -> ir_vlist_one e f addr at
+      )
+
 // Read a local binder: for `mut` frame-place binders, load from the place address.
 let lower_local_read :=
-  | (b e f : bytes) (node binder at : u32) : (u32, u32) -> (
+  | (e f : bytes) (binder ty at : u32) : (u32, u32) -> (
     let fl       := fr_get_bflag f binder;
     let is_place := match fl = fr_flag_mut_local with
       | true  -> true
@@ -41,9 +62,20 @@ let lower_local_read :=
       | false -> ir_lookup_node f binder
       | true  -> (
         let (vs, _) := ir_lookup_node f binder;
-        let ty := coda_unloan e (coda_node_type b e node);
         coda_layout_load e f ty (ir_vlist_at f vs) 0 false at
       )
+  )
+
+// The type of what a closure holds of a place: the value where a loan is the address of
+// one, and the loan itself where it is what the value is, as for an array.
+let lower_held_type :=
+  | (e : bytes) (ty : u32) : u32 -> (
+    let t := resolve e ty;
+    match type_kind e t = type_mut with
+      | false -> ty
+      | true  -> match coda_is_heap_mut_target e (type_first e t) with
+        | true  -> ty
+        | false -> coda_unloan e t
   )
 
 // Whether a type is or holds an exclusive loan.

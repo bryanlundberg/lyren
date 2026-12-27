@@ -292,7 +292,8 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
 30. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
     exports, flat-memory containers, captures, and curried arities.
 31. [loans.lyr](loans.lyr) tells the place that a name of type `mut t` lends from the
-    value in it, and [expressions.lyr](expressions.lyr) lowers expressions, sequences,
+    value in it, reads the value for a use or for a closure, and
+    [expressions.lyr](expressions.lyr) lowers expressions, sequences,
     `let` bindings, tuples, calls and tail calls.
 32. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
     copies of values that hold flat-memory arrays, and nominal types with

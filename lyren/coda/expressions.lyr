@@ -10,9 +10,10 @@ let lower_expr :=
   | (b e f : bytes) (node : u32) (tail : bool) : (u32, u32) -> (
     let at := node_start b node;
     match true with
-      | _ when elaborate_failed e        -> (0, 0)
-      | _ when coda_hands_on b e node at -> lower_lent b e f node tail
-      | _                                -> lower_copied_value b e f node tail at
+      | _ when elaborate_failed e          -> (0, 0)
+      | _ when lower_lends_result e f tail -> lower_lent b e f node tail
+      | _ when coda_hands_on b e node at   -> lower_lent b e f node tail
+      | _                                  -> lower_copied_value b e f node tail at
   )
 
 // Lower a node that a loan reads, so the place keeps its value and nobody else gets it:
@@ -32,9 +33,14 @@ let lower_lent :=
 
 let lower_node :=
   | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) ->
-    match lower_loses_loan b e node tail with
-      | true  -> (unsupported e missing_expression at, 0)
-      | false -> lower_node_kind b e f node tail at
+    match true with
+      | _ when lower_loses_loan b e node tail    ->
+        (unsupported e missing_expression at, 0)
+      | _ when lower_lends_place b e f node tail -> (
+        let inner := resolve e (type_first e (resolve e (fr_fn_res_ty f)));
+        finish_tail e f (lower_mut_loan b e f node inner at) tail
+      )
+      | _                                        -> lower_node_kind b e f node tail at
 
 let lower_node_kind :=
   | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) ->
@@ -100,8 +106,11 @@ let lower_name :=
           (0, 0)
         )
         | _ when lower_lends_result e f tail ->
-          finish_tail e f (ir_lookup_node f binder) tail
-        | _ -> finish_tail e f (lower_local_read b e f node binder at) tail
+          finish_tail e f (lower_lent_name b e f node binder at) tail
+        | _ -> (
+          let ty := coda_unloan e (coda_node_type b e node);
+          finish_tail e f (lower_local_read e f binder ty at) tail
+        )
       | means_declared index -> match declaration_kind e index with
         | 2 -> (
           let (fn_id, fn_ty, arity) := inst_for_value b e f node index at;
@@ -647,11 +656,10 @@ let finish_tail :=
       let _ := match eff_fn_has_fail f with
         | true  -> eff_wrap_return e f vs vc 0
         | false -> (
-          let out_v := fr_fn_out_vid f;
-          let (fvs, _) := match out_v with
-            | 0 -> (vs, 0)
-            | _ -> fr_materialize_into e f (fr_fn_res_ty f) vs vc out_v 0
-              false false 0;
+          let (fvs, _) := match fr_has_out_vid f with
+            | false -> (vs, 0)
+            | true  -> fr_materialize_into e f (fr_fn_res_ty f) vs vc
+              (fr_fn_out_vid f) 0 false false 0;
           ir_end_return f fvs vc
         );
       (0, 0)
