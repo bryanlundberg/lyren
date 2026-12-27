@@ -69,13 +69,29 @@ quarters, `link` had 37 % more bytes than before and was no faster.
 ## Small modules
 
 `expand` does the same with the limits for the weight, the blocks and the length of a
-function four times as high, and the module may grow by three times its work. It does so in
-a module of less than 60,000 units of work and is `embed` in any other one. The program of a
-user is that small, and the tools of this repository are not. Its loops call functions that
-the generator wrote one for each arm, and a value of several words goes through the memory at
-each of these calls. `nbody` of [Are We Fast Yet](../../.x/bench/awfy/README.md) took 0.6
+function four times as high, and the module may grow by three times its work, but to no more
+than 160,000 units. So the more a module has, the less it grows. With two thirds of that it
+grows by half, and for a larger one `expand` is `embed`. The program of a user is that small,
+and so are the lesser tools of this repository. Its loops call functions that the generator
+wrote one for each arm, and a value of several words goes through the memory at each of these
+calls. `nbody` of [Are We Fast Yet](../../.x/bench/awfy/README.md) took 0.6
 times as long with it, `bounce` 0.8 and `towers` 0.7, and none of the twelve took longer than
 the noise of the machine.
+
+Until 2026-12-28 each module of less than 60,000 units could grow by three times its work,
+and any other one by half. `havlak` has about 60,000, so 1 % more code in the runtime made it
+take 9 % more instructions. With a total no program lies at such an edge. These are the
+millions of instructions and the bytes of two programs:
+
+| Most units after it | `cd` | Bytes | `havlak` | Bytes |
+| --- | ---: | ---: | ---: | ---: |
+| three times below 60,000 | 1,089.8 | 59,887 | 1,580.9 | 41,295 |
+| 120,000 | 1,089.8 | 59,887 | 1,394.0 | 63,893 |
+| 160,000 | 922.4 | 74,832 | 1,389.7 | 66,828 |
+| 200,000 | 893.0 | 86,146 | 1,387.6 | 68,620 |
+| 240,000 | 851.1 | 98,266 | 1,387.6 | 68,620 |
+
+With 240,000 `link` would have 215,676 bytes and not 146,516.
 
 ## A small change can move a whole weight
 
