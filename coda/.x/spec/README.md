@@ -13,6 +13,7 @@ Lyren.
 | --- | --- |
 | [Execution](semantics.md) | The Wire v1 rules. Its owned memory rules are for a later version |
 | [Extension contracts](extensions.md): F0, P2, F1, Flat F3, M2 | Settled. Requirements for future readers ([#3092][i3092], [#3093][i3093]) |
+| [Wire v2](wire-v2-binary.md) ([ADR-084](decisions.md#adr-084)) | Approved by a maintainer, not implemented |
 | Everything else that the other pages propose | Proposed. It awaits review and is not approved |
 
 The settled profiles do not include F2 owned memory, pointer niches or SIMD. A proposed
@@ -39,9 +40,9 @@ Start with the [overview](overview.md). Then read what your work needs.
 | [Wasm](wasm.md) | How does it become a Wasm module? |
 | [Optimization](optimization.md) | What does the proposal add to the plan of main? |
 | [Decisions](decisions.md) | Why is it so? |
-| [Wire v2 binary](wire-v2-binary.md) | Proposed canonical binary exchange format (`.cw`) |
+| [Wire v2 binary](wire-v2-binary.md) | Canonical binary exchange format (`.cw`), not implemented |
 | [Wire v2 records](wire-v2-records.md) | How are instructions, shared types and recursive shapes encoded? See [vectors](../tests/wire-v2.md) |
-| [Wire v2 text](wire-v2-text.md) | Proposed 1:1 Unicode-first text notation (`.coda`) |
+| [Wire v2 text](wire-v2-text.md) | 1:1 Unicode-first text notation (`.coda`), not implemented |
 | [Wire v2 roadmap](roadmap.md) | Measurements, first user (`next_coda`), and Wire v1-to-v2 migration plan |
 | [Later](later.md) | What about components, boards, caches and the rest? |
 | [Execution](semantics.md) | The Wire v1 execution rules and pass obligations |

@@ -1,10 +1,16 @@
 # Wire v2 acceptance vectors
 
-Status: proposed. [Records](../spec/wire-v2-records.md) and
+Status: approved ([ADR-084](../spec/decisions.md#adr-084)), not implemented.
+[Records](../spec/wire-v2-records.md) and
 [notation](../spec/wire-v2-text.md) define the expected translations.
 No Wire v2 tool runs these cases yet. Given each source, assemble and compare
 every byte below. Disassemble the bytes and reassemble with names preserved.
 Require byte equality again. Offsets below are decimal from byte zero.
+
+A case belongs to the [phase](../spec/roadmap.md#4-phased-migration-plan) that adds
+all profiles of its module. CW14 and CW20 need phase 4. CW02, and CW04 and CW13,
+which change it, need phase 6. Until then a tool answers `unsupported`. All other
+cases belong to phase 1.
 
 ## CW01. Return a constant
 

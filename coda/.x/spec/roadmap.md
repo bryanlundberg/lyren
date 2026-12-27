@@ -4,11 +4,13 @@
 [Records](wire-v2-records.md) · [Text notation](wire-v2-text.md) ·
 [Decisions](decisions.md#adr-084)
 
-Status: proposed. This page supplies the measurements, first user, and Wire v1-to-v2
-migration plan requested during review of [ADR-084](decisions.md#adr-084). Wire v1 and
-its settled [extension contracts](extensions.md) remain in effect on `main` unless the
-project owner approves Wire v2 under
-[roles and review](../../../.github/CONTRIBUTING.md#roles-and-review).
+Status: approved, not implemented. This page supplies the measurements, first user, and
+Wire v1-to-v2 migration plan of [ADR-084](decisions.md#adr-084). Maintainer wogikaze
+[approved](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031)
+them at `6c2b085f7`. ubugeeei, the owner, has recorded no approval. The gates of
+[section 4](#4-phased-migration-plan) were settled after that commit.
+Wire v1 and its [extension contracts](extensions.md) remain in effect on `main` until the
+phases below replace them.
 
 ## 1. Measurements
 
@@ -135,7 +137,7 @@ it." The first user is the full-dialect lowering path **`lyren` → `next_coda`*
 | --- | ---: | --- |
 | `tests/compiler/coda/` | 255 | Keep on v1 through Phases 1–4; convert to `.coda`/`.cw` in Phase 5 |
 | `coda/graph/*.md` | 7 | Update format docs when v1 retires in Phase 5 |
-| `coda/.x/spec/` | 6 | Update status from `proposed` to `main` as phases land |
+| `coda/.x/spec/` | 6 | Update status as phases land |
 | `coda/examples/*.json` | 4 | Add `.coda` equivalents in Phase 1; replace `.json` in Phase 5 |
 | `site/guide/coda.{en,ja}.md` | 2 | Update user guide examples in Phase 5 |
 | `coda/ownership/` | 2 | Fold into single `coda/graph` Wire v2 verifier in Phase 4 |
@@ -146,34 +148,23 @@ it." The first user is the full-dialect lowering path **`lyren` → `next_coda`*
 Because 17 downstream tools share `coda/graph`, adding a Wire v2 reader there unlocks the
 entire consumer side in one place. Following
 [breaking changes during pre-alpha](../../../.github/CONTRIBUTING.md#breaking-changes-during-pre-alpha),
-Wire v1 and Wire v2 coexist only during the bounded migration phases below, and Wire v1 is
+Wire v1 and Wire v2 coexist only during phases 1 to 5 below, and Wire v1 is
 removed once all in-tree producers and suites cut over—preserving
 [ADR-069](decisions.md#adr-069)'s invariant that the repository does not maintain two
 formats permanently.
 
 | Phase | Owner / entry point | Concrete deliverable | Exit gate |
 | --- | --- | --- | --- |
-| **0. Decision** | Owner (`ubugeeei`) | Explicit review decision on [ADR-084](decisions.md#adr-084) | Approval recorded on PR; no Wire v2 code lands beforehand |
-| **1. Core reader + tools** | `coda/graph` | Add `.cw` reader (format-detected on byte 0: `0x43` `"CODA\r\n\x1a\n"` vs `0x7B` `"{"`) and `.cw` writer in `coda/graph`, plus `coda_asm` and `coda_dis`. All 17 downstream tools inherit `.cw` input automatically | [CW01–CW21](../tests/wire-v2.md) pass; `coda_asm`/`coda_dis` round-trip byte-identical; all existing Wire v1 suites stay green |
-| **2. First user (`next_coda`)** | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`) | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon (`mac.yml`) over `.cw` |
+| **0. Decision** (done) | Maintainer (`wogikaze`) | Review decision on [ADR-084](decisions.md#adr-084) | [Approval](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031) of `6c2b085f7` recorded on PR #3725; `ubugeeei` has recorded none |
+| **1. Core reader + tools** | `coda/graph` | Add `.cw` reader (format-detected on byte 0: `0x43` `"CODA\r\n\x1a\n"` vs `0x7B` `"{"`) and `.cw` writer in `coda/graph`, plus `coda_asm` and `coda_dis`, for the profiles that `coda/graph` has, with [constants in the graph](wire-v2-binary.md#constants-in-a-graph). F2, F3 owned sync, F4, F5, `wait` and `wake` answer `unsupported`. All 17 downstream tools inherit `.cw` input automatically | [CW01, CW03, CW05–CW12, CW15–CW19 and CW21](../tests/wire-v2.md) pass; `coda_asm`/`coda_dis` round-trip byte-identical; all existing Wire v1 suites stay green |
+| **2. First user (`next_coda`)** | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`), still taking JSON from `lift` | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon (`mac.yml`) over `.cw` |
 | **3. Bootstrap producer (`lift`)** | `coda/lift` | Emit `.cw` from `lift`; run `./x boot` and `coda_tools.lyr` end-to-end over `.cw` | Bit-identical or differentially verified native/Wasm outputs across all compiler filters and drawn programs |
-| **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier; store stripped `.cw` (no `0x80 NAMES`) in LYRA Kind 4 and `.work/next/.cache/` | `coda/ownership` standalone reader retired; cache hit identity verified across stripped `.cw` |
+| **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier, with F3 owned sync and F4; store stripped `.cw` (no `0x80 NAMES`) in LYRA Kind 4 and `.work/next/.cache/` | CW14 and CW20 pass; `coda/ownership` standalone reader retired; cache hit identity verified across stripped `.cw` |
 | **5. Retire Wire v1** | `coda/graph`, `tests/compiler/coda/`, docs | Convert the 255 test fixtures and 4 examples to `.coda`/`.cw` via `coda_dis`/`coda_asm`; update remaining 18 doc/guide files; delete Wire v1 JSON reader/printer from `coda/graph` | Zero `"version":1` producers or readers remain in-tree; full CI (`check.yml` + `mac.yml`) passes with one verifier and one exchange format |
+| **6. F5, `wait` and `wake`** | `coda/graph` | Add the F5 forms and `wait`/`wake`, which Wire v1 lacks, so Phase 5 does not wait for them | CW02, CW04 and CW13 pass. No vector uses `wait` or `wake` yet, so add one first |
 
 ### When does Wire v1 end?
 
 Wire v1 ends at the completion of **Phase 5**, immediately after Phases 2–4 have passed
 Linux and Apple silicon CI cleanly with both `next_coda` and `lift` emitting `.cw`. There
 is no permanent dual-format support period.
-
-## 5. Smaller alternative (without a second format)
-
-If the owner decides to keep Wire v1 JSON under [ADR-069](decisions.md#adr-069) for now,
-three parts of this work still fit `main` independently:
-
-1. Clarifying `instructions.md` edge argument ordering and `memory.md` read-only grant
-   overlap rules across existing spec pages.
-2. Defining canonical table ordering for Wire v1 JSON so a Wire v1 module has a
-   deterministic byte identity for caching without introducing `.cw`.
-3. Reducing multi-turn serialization overhead in `optimize` and `x64_linux` (by raising
-   turn budgets or fusing stages in-process), which is independent of the wire encoding.

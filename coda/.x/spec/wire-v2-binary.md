@@ -3,8 +3,8 @@
 [Contents](README.md) · [Text notation](wire-v2-text.md) ·
 [Roadmap](roadmap.md) · [Decisions](decisions.md#adr-084) · [Contracts](contracts.md)
 
-Status: proposed. No tool reads Wire v2 yet. It awaits project review under
-[roles and review](../../../.github/CONTRIBUTING.md#roles-and-review).
+Status: approved ([ADR-084](decisions.md#adr-084)), not implemented. No tool reads
+Wire v2 yet.
 
 Wire v2 replaces the JSON exchange format of [Wire v1](../../graph/README.md) with a
 canonical, self-framed binary module (`.cw`) and a lossless 1:1
@@ -13,8 +13,8 @@ canonical, self-framed binary module (`.cw`) and a lossless 1:1
 The [record grammar](wire-v2-records.md) completes the layouts below.
 [Examples and mutations](../tests/wire-v2.md) give expected bytes. One version
 covers F0 through F5, P2 and M2. P3 producers preserve loans and owners through
-F2 grants and F4 shapes. A reader reports a valid profile it cannot execute
-as unsupported. Wire v1 and its JSON readers keep their contracts.
+F2 grants and F4 shapes. A reader answers `unsupported` for a profile that it
+does not implement. Wire v1 and its JSON readers keep their contracts.
 
 ## 1. Goals and boundaries
 
@@ -97,9 +97,11 @@ trailer = section(id = 0xFF, flags = 0x01, byte_len, [pad], trailer_payload)
 | 12 | `F4_SHAPES` | `SHAPETAB`, a shape or nullable type, or an F4 operation appears |
 | 13..15 | Reserved | Must be 0 |
 
-Framing, decoding, and graph verification run before target `unsupported` diagnostics so
-malformed modules are never misreported as target limitations
-([extensions](extensions.md)).
+For a profile that a reader implements, framing, decoding, and graph verification run
+before target `unsupported` diagnostics, so malformed modules are never misreported as
+target limitations ([extensions](extensions.md)). For a profile bit or a form that the
+reader does not implement yet ([phases](roadmap.md#4-phased-migration-plan)), it answers
+`unsupported`. That is no verdict about the module.
 
 ## 4. `PrefixVarInt` integer encoding
 
@@ -326,9 +328,26 @@ that the framing reaches exactly EOF.
     `(type, raw_bits)` constant values rather than raw `CONSTPOOL` IDs and must never
     merge functions whose addresses are observable
     ([36-freestanding.md](../../../lyren/.x/spec/36-freestanding.md#L121)).
-  - Because `const` instructions are removed, `coda/machine` assigns virtual spots in
-    dominating preheaders for non-immediate `i64`/`f64`/`v128` constants (G11) and checks
-    them in `witness.lyr`.
+  - A lowerer gets the [loader's cells](#constants-in-a-graph) as it gets the `const`
+    of a v1 module. Hoisting constants remains an optimization with its own check.
+
+### Constants in a graph
+
+Wire v2 has no `const` instruction, while the graph of `coda/graph` has one, which costs
+a unit of fuel in a Wire v1 module ([execution](semantics.md#fuel)). A v2 loader may put
+a `const` cell into the graph for a constant operand.
+
+- A cell stands in the block that uses it, ahead of its user. For an operand of an ending
+  it stands at the end of the body. One cell in block 0 would not do, since a block that
+  no path reaches sees only its own values.
+- The graph records the version once for the module, not for each cell. In a graph of a
+  v2 module no `const` costs fuel or takes the turn of a thread, also one that a pass
+  has made. A pass keeps this mark. The `.cw` writer turns each `const` back into a pool
+  operand, so writing a module and reading it again does not change the fuel of a run.
+- Cells count against a tool's limits on values of a function, instructions of a block,
+  cells and work. A tool answers `unsupported size` for a module that they push over.
+- `value_cnt`, `inst_cnt`, relative `ValRef`, `NAMES` and the places of refusals count
+  only what the `.cw` module has, without these cells.
 
 ## 11. Open points
 

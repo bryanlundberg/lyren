@@ -2,7 +2,7 @@
 
 [Contents](README.md) · [Overview](overview.md) · [Instructions](instructions.md)
 
-Status: proposed. Decisions after ADR-069 to ADR-084 (replaces chapters 35 and 36).
+Status: proposed, unless a record says otherwise. It replaces chapters 35 and 36.
 An accepted decision binds this proposal only and takes effect after review. The settled
 [extension contracts](extensions.md) win where a decision differs ([status](README.md#status)).
 Numbers never change or get reused; superseded records live in [the old table](decisions-old.md).
@@ -81,11 +81,13 @@ Rejected: a second format with a converter. Every rule would exist twice.
 ### ADR-084
 
 **Wire v2 replaces JSON on pipes and in artifacts with canonical `.cw` and `.coda` dumps.**
-Proposed. Would supersede [ADR-069](#adr-069) for Wire v2 (revisiting ADR-036/037 and
-proposing `.cw` without `0x80 NAMES` for [ADR-046](#adr-046)) only upon owner approval;
-settled [extension contracts](extensions.md) and Wire v1 stay on `main` until then.
-[`.cw`](wire-v2-binary.md) is canonical binary for pipes and artifacts; [`.coda`](wire-v2-text.md)
-is a 1:1 dump with no second verifier. See [roadmap](roadmap.md) and [vectors](../tests/wire-v2.md).
+Approved, not implemented: maintainer wogikaze [approved it](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031)
+at `6c2b085f7`, and ubugeeei, the owner, has recorded no approval. From
+[roadmap](roadmap.md) phase 5 on it supersedes what [ADR-069](#adr-069) says about JSON as
+the exchange format and a second format. Until then ADR-069 and the
+[extension contracts](extensions.md) hold for Wire v1. It ends the hold on
+[ADR-037](decisions-old.md#adr-037). `.coda` has no second verifier, and a loader's
+[`const` cells](wire-v2-binary.md#constants-in-a-graph) cost no fuel. [Vectors](../tests/wire-v2.md).
 
 ### ADR-075
 
@@ -539,7 +541,7 @@ changes of a tool.
 
 Code, source maps, evidence and dependencies are sections beside the module. Who takes a
 module out of a container verifies it as usual. Evidence never goes into the executable
-file. The section for the IR was meant for the binary form that ADR-069 has put on hold.
+file. The section for the IR holds `.cw` without `0x80 NAMES` ([ADR-084](#adr-084)).
 Rejected: put all of it into the module. Its identity would change with a source map.
 
 ## Targets and calls
@@ -658,7 +660,6 @@ Points about the forms of tokens are in [types](types.md) and [memory](memory.md
 | Which passes follow, and in which order? (ADR-044) | The [plan](optimization.md) needs passes for checks, loops and vectors. Each one needs a contract and a check first |
 | May a profile be an input? (ADR-043) | No, until that decision changes. Then the profile has to be part of the cache key |
 | Do limits on allocations or work need a field? (ADR-034) | The old text had seven fields for each function. The new forms have none |
-| What does the IR section of a container hold? (ADR-046) | JSON or a later binary form. Nobody has decided (proposed: canonical `.cw` without `0x80 NAMES`, [ADR-084](#adr-084)) |
 
 [graph]: ../../graph/README.md
 [order]: ../../optimizations/order.md#questions

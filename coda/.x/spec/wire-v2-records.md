@@ -1,6 +1,6 @@
 # Wire v2 records
 
-Status: proposed under [ADR-084](decisions.md#adr-084). These layouts complete
+Status: approved ([ADR-084](decisions.md#adr-084)), not implemented. These layouts complete
 the [binary format](wire-v2-binary.md) and [text notation](wire-v2-text.md).
 [Vectors](../tests/wire-v2.md) are expectations for future readers.
 

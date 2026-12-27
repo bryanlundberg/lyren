@@ -24,7 +24,7 @@ Any compiler can write a module, since the format is JSON with
 LLVM.
 
 > **Pre-alpha.** [Wire v1](graph/README.md) runs today. [Owned memory](#owned-memory) has
-> tools of its own, and [Wire v2](.x/spec/README.md#pages) is a proposal.
+> tools of its own, and [Wire v2](.x/spec/README.md#pages) is approved and not implemented.
 
 ## A first look
 
