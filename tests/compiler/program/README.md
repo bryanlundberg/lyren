@@ -82,6 +82,8 @@ Each of these changes makes the suite fail:
   free: waiting_arenas ends with status 3 and a full provider table.
 - A slot from the list that drops nothing: reuse prints the same.
 - A slot from the list that keeps its block: blocks says that the array space is full.
+- A push, a box or a constructor that ends the program without room for its block:
+  full_requests stops before its first `refused`, or before the next one.
 - A slot from the list that drops its block before it leaves the list: kept prints
   `main failed with oom`.
 - A drop that calls itself for each field: deep prints nothing and ends with

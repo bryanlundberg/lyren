@@ -164,8 +164,8 @@ capacity up to that, so a vector of words that grows to eight elements copies th
 capacity and the slots of the arena stay the same, and a test has a block for each buffer.
 
 A machine of a test has 64 KiB for all blocks, that of a user [158 MB](program.md) for
-the blocks and the built texts. Without room a test ends with `fault: array space full`
-and a program with `Not completed: the array space is full`. A block takes a power of
+the blocks and the built texts. Without room a test ends with `fault: array space full`.
+In a program the push [refuses](program.md) as if the arena were full. A block takes a power of
 two of words and its header, and the old and the new buffer live together for a moment.
 So a vector of words grows to 4,096 elements in a test and to 16,777,216 for a user, who
 has room for two of these. Three words for each element let it grow to 4,194,304, and

@@ -31,23 +31,26 @@ let lower_container :=
         let (word, used) := match family with
           | 0 -> (
             let fits := fields_fit ty 0;
-            let word := stage_field g b operand ty fits at;
+            let word := stage_field g b operand ty fits true at;
             match fits with
               | true  -> (word, words_of ty)
               | false -> (word, 1)
           )
           // count_new owns this row even when the provider refuses it.
-          | _ when 0 < cleanup -> (stage_cleanup_block g b operand ty cleanup at, 1)
+          | _ when 0 < cleanup -> (
+            let word := stage_cleanup_block g b operand ty cleanup true at;
+            (word, 1)
+          )
           | _ -> match counted_layout ty with
             | 0 when words_of ty = 0       -> (0, 1)
             | _ when counted_layout ty < 2 -> (operand, 1)
-            | _                            -> (stage_owner g b operand ty at, 1);
+            | _                            -> (stage_owner g b operand ty true at, 1);
         let _ := note_request g at;
         let _ := note_reason  g reason_oom;
         let (status, handle) := begin_step g at;
         let _ := match family with
           | 0 -> (
-            let _ := emit_text g "slot_place m ";
+            let _ := emit_text g (slot_call (fields_fit ty 0));
             let _ := emit_decimal g (layout_of ty 0);
             emit_text g " 0"
           )
@@ -123,16 +126,17 @@ let opened_slot :=
     | _ -> opened_slot g b ty (sibling_of b clause)
 
 // The operand of a field in the slot. Where the fields do not fit, one of several
-// words moves into a block, which waits on the unwind stack until the slot has it.
+// words moves into a block, which waits on the unwind stack until the slot has it. asks
+// says whether a request follows, which can refuse without room for the block.
 let stage_field :=
-  | (g b : bytes) (operand ty : u32) (fits : bool) (at : u32) : u32 -> (
+  | (g b : bytes) (operand ty : u32) (fits asks : bool) (at : u32) : u32 -> (
     let words := payload_words ty;
     match true with
       | _ when fits         -> operand
-      | _ when own_block ty -> stage_owner g b operand ty at
+      | _ when own_block ty -> stage_owner g b operand ty asks at
       | _ when words < 2    -> operand
       | _ -> (
-        let block := new_block g type_word words at;
+        let block := field_block g words asks at;
         let _     := put_field g b block operand 0 words;
         let _     := push_unwind g unwind_block block at;
         block
@@ -141,16 +145,16 @@ let stage_field :=
 
 // The block of a field with owners of its own starts with the number of its type.
 let stage_owner :=
-  | (g b : bytes) (operand ty at : u32) : u32 -> (
-    let block := stage_cleanup_block g b operand ty (kept_row g ty at) at;
+  | (g b : bytes) (operand ty : u32) (asks : bool) (at : u32) : u32 -> (
+    let block := stage_cleanup_block g b operand ty (kept_row g ty at) asks at;
     let _     := push_unwind g unwind_block block at;
     block
   )
 
 let stage_cleanup_block :=
-  | (g b : bytes) (operand ty action at : u32) : u32 -> (
+  | (g b : bytes) (operand ty action : u32) (asks : bool) (at : u32) : u32 -> (
     let words := words_of ty;
-    let block := new_block g type_word (words + 1) at;
+    let block := field_block g (words + 1) asks at;
     let _     := emit_text     g "block_put m ";
     let _     := emit_variable g block;
     let _     := emit_text     g " 0 ";
@@ -158,6 +162,17 @@ let stage_cleanup_block :=
     let _     := put_field g b block (operand - 1) 1 (words + 1);
     block
   )
+
+let field_block :=
+  | (g : bytes) (words : u32) (asks : bool) (at : u32) : u32 -> match asks with
+    | true  -> asked_block g words at
+    | false -> new_block g type_word words at
+
+// What requests a slot, whose fields fit in it or lie beside it.
+let slot_call :=
+  | (fits : bool) : bytes -> match fits with
+    | true  -> "slot_place m "
+    | false -> "slot_beside m "
 
 let put_field :=
   | (g b : bytes) (block operand index words : u32) : u32 -> match index = words with
@@ -181,11 +196,11 @@ let emit_payload :=
 
 // The provider around a constructor of a sum that names itself gives the slot.
 let request_slot :=
-  | (g : bytes) (at : u32) : (u32, u32) -> (
+  | (g : bytes) (fits : bool) (at : u32) : (u32, u32) -> (
     let _ := note_request g at;
     let _ := note_reason  g reason_oom;
     let (status, handle) := begin_step g at;
-    let _ := emit_text g "slot_place m ";
+    let _ := emit_text g (slot_call fits);
     (status, handle)
   )
 

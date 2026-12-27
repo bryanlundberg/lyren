@@ -112,22 +112,42 @@ let part_start :=
     | _ -> block_start m block + offset
 
 // The provider grants the new buffer before the old one goes, so a refusal changes
-// nothing. All blocks together have 1 GiB at most, and so have the elements that a slice
+// nothing. The memory behind the provider may have no room for it. That is a refusal too,
+// and it comes first, so the provider counts nothing. All blocks together have 1 GiB at most, and so have the elements that a slice
 // lends, so the bytes of twice a buffer fit a word. The elements stay where they are if
 // their block has room for all that the provider granted, see buffer_fits.
 let grow_vector :=
   | (m : bytes) (vector extent count : u32) : u32 -> (
     let provider := block_word m vector 3;
-    match grant_room m provider count with
+    let stays    := buffer_fits vector (block_word m vector 0) (count * extent);
+    let refused  := match stays with
+      | true  -> 0
+      | false -> match buffer_room m (count * extent) with
+        | true  -> 0
+        | false -> short_of_room m;
+    let granted := match refused with
+      | 0 -> grant_room m provider count
+      | _ -> false;
+    match granted with
       | false -> 1
       | true  -> (
-        let _ := match buffer_fits vector (block_word m vector 0) (count * extent) with
+        let _ := match stays with
           | true  -> 0
           | false -> move_buffer m vector extent count;
         let _ := block_put m vector 2 count;
         0
       )
   )
+
+// Whether there is room for such a buffer.
+let buffer_room :=
+  | (m : bytes) (extent : u32) : bool -> match true with
+    | _ when extent < 13 -> true
+    | _ when extent < 33 -> room_for m 3
+    | _ -> (
+      let words := extent / 4 + (extent % 4 + 3) / 4;
+      room_for m (block_size words 0 1)
+    )
 
 // The elements move in order and none of them is dropped.
 let move_buffer :=
@@ -177,6 +197,12 @@ let vector_push :=
       0
     )
     | _ -> 1
+
+// An element in a block of its own, which the program made just before, see bytes_asked.
+let vector_push_row :=
+  | (m : bytes) (vector block : u32) : u32 -> match block = machine_spare_block with
+    | true  -> short_of_room m
+    | false -> vector_push m vector 3 block
 
 // An element of one byte, and one of two.
 let vector_push_octet :=

@@ -96,8 +96,15 @@ them, so a task needs about 0.01 milliseconds more to start for each MiB that th
 Each program has 256 providers. The bytes of the texts take their room from one end and
 from the other the blocks of [arrays](arrays.md), of [vectors](vectors.md#runtime), of
 [handlers](../elaborate/handlers.md#in-native-code) and of fields that do not fit in a
-slot. So each of the two may take what the other leaves. A full table is a limit, but a
-heap without slots is `oom`, which an `attempt` handles.
+slot. So each of the two may take what the other leaves.
+
+A [request](../.x/spec/21-resources.md#placement-and-costs) that finds no room is `oom`,
+which an `attempt` or the `err` of a push handles: a heap or an arena without slots, and
+a vector, a box or a constructor without a block. An arena counts nothing for it.
+The block of a field comes before its request. Without room its words go to the spare
+block of `bytes_asked`, and the request refuses. A worker ends then, and its caller runs
+the task again, if it can. What no row shows is a limit of the program and ends it: a text,
+an array, a cell, a handler and the header of an empty vector.
 
 One limit of B0 stays whatever the memory. The
 [frames of all calls](../.x/spec/s0/nested-calls.md) share 64,512 bytes, so about

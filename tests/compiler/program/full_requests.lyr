@@ -1,0 +1,81 @@
+// A request finds the memory full although its arena has slots left. The program hears
+// that as oom and goes on, as chapter 21 says, and its cleanup runs.
+//
+// Each part asks until it is refused: for the two blocks of a constructor whose fields do
+// not fit in a slot, for that of a box, for rows with an owner, which a push gives back,
+// and for the buffer of a vector.
+let tree := (
+  | leaf ((u32, u32, u32), (u32, u32, u32, u32, u32))
+  | node (tree, tree)
+)
+
+let grown : u32 -> tree -> u32 / alloc, fail oom, diverge :=
+  | n t -> (
+    let two := leaf ((n, n, n), (n, n, n, n, n));
+    grown (n + 1) (node (t, two))
+  )
+
+let boxes : u32 -> mut (vector (box (u32, u32, u32))) -> u32 /
+  alloc, state, fail oom, diverge :=
+  | n xs -> (
+    let w := (n, n, n);
+    match vector.push (box w) xs with
+      | ok _  -> boxes (n + 1) xs
+      | err _ -> n
+  )
+
+let rows : box u32 -> mut (vector (option (box u32), (u32, u32, u32))) -> u32 /
+  alloc, state, diverge :=
+  | b xs -> match vector.push (some b, (3, 5, 7)) xs with
+    | ok _         -> bare xs
+    | err (row, _) -> weigh row
+
+let bare : mut (vector (option (box u32), (u32, u32, u32))) -> u32 /
+  alloc, state, diverge :=
+  | xs -> match vector.push (none, (3, 5, 7)) xs with
+    | ok _         -> bare xs
+    | err (row, _) -> weigh row
+
+let weigh : (option (box u32), (u32, u32, u32)) -> u32 :=
+  | (some _, _)       -> 100
+  | (none, (a, _, z)) -> a + z
+
+let numbers : u32 -> mut (vector u32) -> u32 / alloc, state, diverge :=
+  | n xs -> match vector.push n xs with
+    | ok _       -> numbers (n + 1) xs
+    | err (x, _) -> x - n
+
+let entry : ref (vector u32) -> u32 -> u32 / fail :=
+  | xs i -> xs[i]
+
+let told : result u32 oom -> str :=
+  | ok _  -> "given back"
+  | err _ -> "refused"
+
+let given : result u32 oom -> u32 :=
+  | ok n  -> n
+  | err _ -> 1
+
+let main :=
+  | () -> (
+    let r := arena 4000000000;
+    let a := with attempt (
+      let _ := with defer (log "the trees end");
+      with (alloc r) (grown 0 (leaf ((0, 0, 0), (0, 0, 0, 0, 0))))
+    );
+    log (told a);
+    let b := with attempt (
+      let _  := with defer (log "the boxes end");
+      let xs := mut (vector.empty_in r ());
+      with (alloc r) (boxes 0 xs)
+    );
+    log (told b);
+    let c := with attempt (
+      let xs := mut (vector.empty_in r ());
+      rows (box 5) xs
+    );
+    log (told c);
+    let xs := mut (vector.empty_in r ());
+    let n  := numbers 0 xs;
+    (given c, n, vector.len xs > 1000, entry xs 1000)
+  )

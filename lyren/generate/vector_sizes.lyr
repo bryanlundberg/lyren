@@ -153,15 +153,16 @@ let sole_inside :=
     )
 
 // The word that the buffer gets for an element with a block. Nothing fails until the
-// vector has it.
+// vector has it. asks says whether a push follows, which can refuse.
 let stage_element :=
-  | (g b : bytes) (element value at : u32) : u32 -> match has_block g element with
-    | false -> value
-    | true  -> stage_row g b element value at
+  | (g b : bytes) (element value : u32) (asks : bool) (at : u32) : u32 ->
+    match has_block g element with
+      | false -> value
+      | true  -> stage_row g b element value asks at
 
 let stage_row :=
-  | (g b : bytes) (held value at : u32) : u32 -> (
-    let block := stage_owner g b value held at;
+  | (g b : bytes) (held value : u32) (asks : bool) (at : u32) : u32 -> (
+    let block := stage_owner g b value held asks at;
     let _     := pop_unwind g 1;
     block
   )
@@ -170,8 +171,8 @@ let stage_row :=
 // end_row frees the block without dropping any owned parts.
 let stage_cell :=
   | (g b : bytes) (held value at : u32) : u32 -> match true with
-    | _ when in_block held                 -> stage_row g b held value at
-    | _ when is_stored held                -> stage_row g b held value at
+    | _ when in_block held                 -> stage_row g b held value false at
+    | _ when is_stored held                -> stage_row g b held value false at
     | _ when opposite (cell_in_block held) -> value
     | _ -> (
       let words := words_of held;
@@ -227,13 +228,19 @@ let free_refused :=
     emit_byte g 59
   )
 
-// How the vector drops the element: not at all, as a slot, a cell, a block or a text, or
-// the texts among its words, see text_layout.
+// The call that pushes an element of one word, up to the vector.
+let push_call :=
+  | (g : bytes) (element : u32) : bytes -> match has_block g element with
+    | true  -> "vector_push_row m "
+    | false -> "vector_push m "
+
+// How the vector drops the element, unless the call says it: not at all, as a slot, a
+// cell or a text, or the texts among its words, see text_layout.
 let emit_kind :=
   | (g : bytes) (element : u32) : u32 -> match true with
     | _ when opposite (owned element) -> emit_text g " 0 "
     | _ when is_cell element          -> emit_text g " 2 "
-    | _ when has_block g element      -> emit_text g " 3 "
+    | _ when has_block g element      -> emit_byte g 32
     | _ when in_block element -> (
       let _ := emit_byte g 32;
       let _ := emit_decimal g (text_layout g element);

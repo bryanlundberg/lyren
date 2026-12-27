@@ -97,3 +97,36 @@ let clear_words :=
 
 let block_new :=
   | (m : bytes) (count : u32) : u32 -> bytes_new m (count * 4)
+
+// The block of a field for a slot or a vector that the program asks for next. Without room
+// the words go to the spare block, which nobody reads. The request that follows finds its
+// number and refuses, and what ends the block then may do so as for any other. Two fields
+// can lie there at once, so the list of the spare block has a power of its own, which no
+// block has, and starts anew each time.
+let bytes_asked :=
+  | (m : bytes) (extent power : u32) : u32 -> match room_for m power with
+    | true  -> bytes_sized m extent power
+    | false -> (
+      let _ := put4 (m, machine_spare_block * 4 - 4, 31);
+      let _ := put4 (m, machine_block_base + 124, 31);
+      machine_spare_block
+    )
+
+// A slot with a field in a block of its own, which the program made just before, see
+// bytes_asked. The layout tells which of the words name one, see layout_of.
+let slot_beside :=
+  | (m : bytes) (layout tag first second : u32) : (u32, u32) -> match true with
+    | _ when is_spare (layout / 16) first  -> short_failed m
+    | _ when is_spare (layout / 64) second -> short_failed m
+    | _                                    -> slot_place m layout tag first second
+
+let is_spare :=
+  | (bits word : u32) : bool -> match bits % 2 with
+    | 0 -> false
+    | _ -> word = machine_spare_block
+
+let short_failed :=
+  | (m : bytes) : (u32, u32) -> (
+    let _ := short_of_room m;
+    refused_failed m
+  )

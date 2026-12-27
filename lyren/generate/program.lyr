@@ -22,8 +22,6 @@ let env.s0.mem.(bytes, get, get4, put, put4)
 
 let machine_provider_limit  := 256
 
-let machine_provider_base   := 64
-
 let machine_generation_base := 8256
 
 let machine_output_base     := 16384
@@ -135,6 +133,10 @@ let built_key :=
 
 // The free records and rooms of texts, see runtime_texts.lyr.
 let machine_text_free := 9280
+
+// The word behind the header of the spare block, see bytes_asked. Nothing else lies
+// between the free rooms of texts and the output.
+let machine_spare_block := 2369
 
 // Only a test wants to find a text that is read behind its end.
 let machine_spoils_texts := false
@@ -314,6 +316,27 @@ let bytes_sized :=
     let _      := put4 (m, head, get4 (m, record));
     let _      := put4 (m, record, power);
     block
+  )
+
+// Whether a block of a power has room, in one that serves again or in a new one.
+let room_for :=
+  | (m : bytes) (power : u32) : bool -> (
+    let free := get4 (m, power * 4 + machine_block_base);
+    match free with
+      | 0 -> power_of power 1 < (built_capacity m - word_at m 28) / 4
+      | _ -> true
+  )
+
+// The memory has no room for what the program asks for, which it hears as oom. A worker
+// that may run its task again leaves that to its caller, see machine_stop. The answer is
+// the status of a refusal.
+let short_of_room :=
+  | (m : bytes) : u32 -> (
+    let away := word_at m machine_away;
+    match away with
+      | 0 -> 1
+      | _ when away < away_once -> process_exit 2
+      | _                       -> 1
   )
 
 // How many bytes the built texts may take, now that the blocks have their part. The texts
@@ -577,9 +600,9 @@ let empty_slot :=
       | false -> drop_blocks m slot layout
   )
 
-// A handle, or zero from a provider without capacity. An arena counts every
-// request, since a drop gives it nothing back. An arena that still has some
-// must not fail, so a full table then ends the program.
+// A handle, or zero from a provider without capacity. An arena counts every request
+// that it grants, since a drop gives it nothing back. The slots behind it may be gone
+// while it still has some. It refuses then too, and counts nothing.
 let grant_slot :=
   | (m : bytes) : u32 -> match get4 (m, 0) with
     | 0 -> take_slot m
@@ -589,11 +612,13 @@ let grant_slot :=
       match capacity with
         | 0 -> 0
         | _ -> (
-          let _    := put4 (m, record, capacity - 1);
           let slot := take_slot m;
           match slot with
-            | 0 -> machine_full m "slot table"
-            | _ -> slot
+            | 0 -> short_of_room m - 1
+            | _ -> (
+              let _ := put4 (m, record, capacity - 1);
+              slot
+            )
         )
     )
 
