@@ -57,6 +57,21 @@ products still join like terms by conversion. The
 [arithmetic tests](tests/arithmetic.lyr) check both orders, a weighted
 expansion with constants and the multiplicities in a 36-variable square.
 
+The kernel checks every product and coefficient of a sum. It can check
+the next sum in a tail call when the link goes to an older record. The
+offset then strictly decreases. Other links keep the usual depth check.
+
+When two sums start with different product records, `at_most` can index
+the right side if every product on both sides is a variable or a pair
+of variables. For n such terms it borrows `2*n+1` words from the unused
+[arena](arena.lyr) without moving the allocation cursor. The symmetric
+hash selects a starting slot. Each match still checks the factors and
+the full coefficient. A consumed slot stays marked so the next search
+can reach other terms with the same hash. This preserves first-match
+order even for a damaged sum with duplicate terms. No record can be
+allocated during this walk. Other factors, nondecreasing links and
+insufficient room use the original search by conversion.
+
 A numeral uses base B = 10^9. To multiply by a numeral, take its limbs
 from the low end. Each row adds the other number times one limb to what
 remains of the preceding row. Keep the low limb of the result and pass

@@ -135,7 +135,7 @@ the other type.
 The elaborator and [the kernel](../../../lyren/compiler/dependent/kernel.lyr) share
 numbers, names, substitution and conversion. A fault there deceives both, and the
 [changed evidence](mutations.md) cannot show it. The thirteen
-sources of [shared.lyr](shared.lyr) have to fail under D at an exact place:
+rows of [shared_case](shared.lyr) have to fail under D at an exact place:
 
 | Source | Code | What it is for |
 | --- | --- | --- |
@@ -154,6 +154,10 @@ sources of [shared.lyr](shared.lyr) have to fail under D at an exact place:
 The conformance cases cover the rest. PRF.POINT.027 tells the points of a path at two
 dimensions apart. [The trusted base](../../../lyren/compiler/dependent/trusted.md) lists
 the shared code with a false statement for each part.
+
+[The same suite](shared.lyr) checks commutativity for two sums of 24 variables
+with 12 in common. Their product has 24² − 12·11/2 = 510 terms. Replacing c11
+with c12 on just one side preserves the size and gives E38 at `refl`.
 
 ## Blocks
 
@@ -365,6 +369,11 @@ part and writes K.
 | 22 | 60 pairs of numerals with up to seven limbs, checked modulo 65521 and 251 and against their successors. Also the exact square of 10^720 − 1 and its product with 10^720 in both orders |
 | 23 | A factor that stands alone, disjoint sums, the coefficients and display order of (2x + 3y + 5)(7x + 11y + 13), and each of the 36 diagonal terms and 630 distinct pairs of a square. Twelve successive squares of 10 fit the full arena. With only 1,000 records left the test requires E39 within twelve steps and checks each completed square |
 | 24–27 | 12 pairs of orders each, for the rules of their proofs |
+
+Part 23 reverses 324 distinct terms and compares them in both directions
+without advancing the allocation cursor. Repeated terms exercise the
+first sufficient match and the rule that each place is used at most once,
+also when the arena lacks room for the index.
 
 - **Equal.** Two trees are one number if and only if they agree at three drawn points
   modulo 65521.
