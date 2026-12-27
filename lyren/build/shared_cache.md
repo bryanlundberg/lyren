@@ -86,6 +86,43 @@ lookup. The driver sends only digests and images. The service can see
 request timing and retain images, including literals from the program.
 Omit the flag to stop contacting it. A local hit does no HTTP work.
 
+## Batch reads
+
+Use this experimental read-only mode only with a server that implements
+the extra GET below. The ordinary flags keep their original protocol.
+
+```sh
+lyr --batch-shared-cache https://cache.example build --jobs 4
+```
+
+For two to sixteen active lanes an unlabeled build can group unresolved
+actions. The [scheduler](../cli/lanes.lyr) counts a worker as ready when
+it finishes or sends a digest. Local hits send none. Workers wait for
+responses outside product locks. A free lane can take another job. The parent
+serves waiting workers when all remaining active workers have asked.
+A slow worker can delay the group. The extra files and maximum request
+size limit grouping to sixteen lanes. Other lane counts and single-target
+commands use ordinary read-only lookups.
+
+* One action uses the existing `ac/A` endpoint. For two or more, GET
+  `/lyren-b0-v1/batch?actions=A1,A2,...,An` with each A a full lowercase
+  hex digest. No inputs or candidate bytes enter the URL.
+* Return 200 and concatenate the available 128-byte `A || B` rows in
+  any order. Omit misses. An empty response is valid. A failed request,
+  partial row, invalid digest or more rows than keys drops the batch.
+  Ignore unrelated keys. Zero matches or multiple matches for a key
+  force a local build for that key, including identical duplicates.
+* If a later row names the parent's last verified shared image of up
+  to 16 KiB, it can return those same bytes immediately. Otherwise each
+  worker tries its own previous file against B. Workers needing the same
+  B in one group share one checked download. Singletons can download in
+  parallel. A failed shared download sends its waiters to local compilation.
+  The parent's record file only grows. Past 64 MiB new downloads go
+  to the workers. A new build starts with no shared images.
+
+The [loopback fixture](tests/README.md#replay-batch-reads-on-macos) includes
+a Lyren reader for the new route and deliberately reverses the rows.
+
 ## Action key and directory format
 
 [shared_cache.lyr](shared_cache.lyr) handles S0 targets with backend B or T.
@@ -122,6 +159,7 @@ Check the [model](../../tests/dependent/shared_cache.lyr) with a packed driver.
 
 ```sh
 lyr check --dependent tests/dependent/shared_cache.lyr
+lyr check --dependent tests/dependent/cache_batch.lyr
 ```
 
 For one pinned request, `restore` proves that a hit gives exactly the image
@@ -160,6 +198,16 @@ check, `blob_lane_safe` allows both the checked candidate and replies
 to depend on the slot. The sequence of generations and results stays
 the same even when the number of blob GETs changes. The `two_steps`
 example computes a GET for a stale copy and a skip for valid bytes.
+
+In [cache_batch.lyr](../../tests/dependent/cache_batch.lyr), `order_safe`
+shows that any finite sequence of adjacent exchanges preserves the
+choice for each action. The projection must compare the whole key.
+Keeping either the first or last conflicting row would break the exchange
+law. In the first model, `shared_body` derives two clean outcomes from
+separate claims for their actions and one check of a common payload.
+It requires byte binding for each claim. The implementation must deliver
+the exact bytes it checked. The proofs do not cover the scheduler, IPC,
+the HTTP parser or progress if a worker stops responding.
 
 This model does not verify the [body analysis](../compiler/body_key.lyr),
 driver, hash provider, producer authentication, atomic storage or progress.
@@ -345,3 +393,34 @@ On hits all twelve index requests remain. Four blob requests suffice
 for this workload. The warm median and cold p95 increased. On the actual
 95-target workspace a cold restore still took 190 GETs. This measures
 repeated images on loopback and leaves cross-host performance open.
+
+## Measuring batch reads
+
+Compare `--shared-cache` and `--batch-shared-cache` in the same driver
+with [the CGI fixture](tests/README.md#replay-batch-reads-on-macos).
+Use the twelve identical consumers and four jobs from the preceding
+experiment. Alternate the order for 21 pairs per row. Each output matched
+the independently compiled bytes. The counts include error bodies.
+The batch endpoint omits missing rows, so a batch of misses returns
+no bytes. Ordinary GETs for those keys return 404 pages.
+
+| Case | GETs | Response bytes | Median ms | p95 ms | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Twelve callers, hits | 16 → 4 | 6,892 → 2,875 | 148 → 155 | 187 → 288 | 5/21 |
+| Twelve callers, index misses | 12 → 3 | 2,832 → 0 | 131 → 151 | 162 → 184 | 2/21 |
+| Cold, repeated image | 16 → 4 | 6,892 → 2,875 | 130 → 137 | 172 → 203 | 5/21 |
+| Warm, unchanged | 0 | 0 | 59 → 63 | 97 → 94 | 9/21 |
+
+On hits the four requests were three index batches and one blob.
+The 95-target workspace used 24 index requests and 95 blob requests,
+down from 190 GETs. A warm build still sent none. Grouping cuts traffic
+but adds coordination and a CGI process for each batch on this fixture.
+Several requests in the ordinary mode already overlap.
+
+For a separate timing control, use a private copy of the helper for
+both modes. In `request_http`, run `/bin/sleep 0.025` via `captured`
+immediately before each curl invocation. Over 15 alternating pairs,
+medians in ms were 259 → 274 on edited hits, 213 → 241 on misses and
+247 → 259 on cold hits. This includes starting a process per delay.
+It models client-side waiting only. Cross-host HTTPS, bandwidth limits
+and a persistent batch server remain unmeasured.

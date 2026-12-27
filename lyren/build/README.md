@@ -282,6 +282,8 @@ For S0 programs and suites targeting B0, a caller can also opt into a
 [trusted shared directory or HTTP store](shared_cache.md).
 Use `--shared-cache DIR|URL` to read or `--write-shared-cache DIR|URL` to
 read and publish new builds. The local key and the sources in it stay here.
+With a server that [groups index requests](shared_cache.md#batch-reads),
+`--batch-shared-cache URL build` can read several actions together.
 For mixed targets, the key and lowering share the same
 [captured source rows](shared_cache.md#one-source-capture-per-action).
 

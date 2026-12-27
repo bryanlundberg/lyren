@@ -144,6 +144,7 @@ let blob_url : u32 -> u32 -> u32 :=
 
 let http_operation := (
   | index_get
+  | batch_get
   | image_get
   | store_put
 )
@@ -164,6 +165,7 @@ let request_http : u32 -> u32 -> http_operation -> http_reply :=
     match status with
       | 0 -> match op with
         | index_get -> downloaded reply 128
+        | batch_get -> downloaded reply 2048
         | image_get -> downloaded reply 16777216
         | store_put -> uploaded reply
       | _ when is reply "404" -> absent
@@ -172,6 +174,7 @@ let request_http : u32 -> u32 -> http_operation -> http_reply :=
 
 let http_options : http_operation -> u32 :=
   | index_get -> literal "128\x00"
+  | batch_get -> literal "2048\x00"
   | image_get -> literal "16777216\x00"
   | store_put -> (
     let put_body := literal "4096\x00--request\x00PUT\x00--data-binary\x00@-\x00";
@@ -195,3 +198,62 @@ let uploaded : u32 -> http_reply :=
     | _ when is reply "201" -> received 0
     | _ when is reply "204" -> received 0
     | _                     -> offline
+
+// Operation 57. Accept only complete lowercase digest fields in either
+// direction. A singleton uses the existing action endpoint.
+let batch_index : u32 -> u32 :=
+  | origin -> (
+    let keys := copy_fd 0;
+    let n    := length keys;
+    match n with
+      | 0 -> 0
+      | _ when 1024 < n -> 0
+      | _ when valid_fields keys 0 -> (
+        let fd  := io_result (host_memfd "batch\x00");
+        let url := match n with
+          | 64 -> action_url origin keys
+          | _  -> (
+            let prefix := append origin (literal "/lyren-b0-v1/batch?actions=");
+            batch_url keys 64 (append prefix (slice keys 0 64))
+          );
+        match request_http url fd batch_get with
+          | received rows -> match length rows % 128 with
+            | 0 when 2 * n < length rows -> 0
+            | 0 when valid_fields rows 0 -> out rows
+            | _ -> 0
+          | absent  -> 0
+          | offline -> 0
+      )
+      | _ -> 0
+  )
+
+let valid_fields : u32 -> u32 -> bool :=
+  | fields at -> match length fields - at with
+    | 0 -> true
+    | _ when length fields - at < 64 -> false
+    | _ -> match digest_digits (buffer (slice fields at (at + 64))) 0 with
+      | true  -> valid_fields fields (at + 64)
+      | false -> false
+
+let batch_url : u32 -> u32 -> u32 -> u32 :=
+  | keys at url -> match length keys - at with
+    | 0 -> url
+    | _ -> batch_url keys (at + 64) (cat url (literal ",") (slice keys at (at + 64)))
+
+// Operation 58. A single fetch and digest check can serve multiple
+// targets after each has resolved its action and tried its own file.
+let batch_image : u32 -> u32 :=
+  | origin -> (
+    let blob := copy_fd 0;
+    match length blob with
+      | 64 when valid_fields blob 0 -> (
+        let fd := io_result (host_memfd "blob\x00");
+        match request_http (blob_url origin blob) fd image_get with
+          | received image -> match matches_blob image blob with
+            | true  -> out image
+            | false -> 0
+          | absent  -> 0
+          | offline -> 0
+      )
+      | _ -> 0
+  )

@@ -1,0 +1,59 @@
+// Read-only CGI fixture for cache_httpd.conf. The wrapper passes QUERY_STRING
+// as one argument. Only fixed-width lowercase hex names can reach open.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _    := initialize_driver 0;
+    let query := arg 1;
+    let n     := length query;
+    let _    := out (literal "Content-Type: application/octet-stream\r\n\r\n");
+    match n with
+      | _ when n < 137  -> 0
+      | _ when 1047 < n -> 0
+      | _ -> match (n - 7) % 65 with
+        | 0 when is (slice query 0 8) "actions=" -> reverse_rows (buffer query) n
+        | _ -> 0
+  )
+
+// Deliberately disagree with request order. Omit missing or torn rows.
+let reverse_rows : bytes -> u32 -> u32 :=
+  | query end -> match end with
+    | 7 -> 0
+    | _ -> (
+      let start := end - 65;
+      let separator := match start with
+        | 7 -> 61
+        | _ -> 44;
+      match get (query, start) = separator with
+        | false -> 0
+        | true -> (
+          let _ := match hex_name query (start + 1) end with
+            | true  -> send_row (record_bytes query (start + 1) end)
+            | false -> 0;
+          reverse_rows query start
+        )
+    )
+
+let hex_name : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match end - i with
+    | 0 -> true
+    | _ when get (b, i) - 48 < 10 -> hex_name b (i + 1) end
+    | _ when get (b, i) - 97 < 6  -> hex_name b (i + 1) end
+    | _ -> false
+
+let send_row : u32 -> u32 :=
+  | key -> (
+    let path := append (literal "../objects/lyren-b0-v1/ac/") key;
+    let fd   := host_open (133120, 0, buffer path);
+    match fd with
+      | _ when 2147483647 < fd -> 0
+      | _ -> (
+        let _ := match extent fd with
+          | 128 -> out (copy_fd fd)
+          | _   -> 0;
+        host_close fd
+      )
+  )

@@ -2,7 +2,7 @@
 // the loopback fixture may use plain HTTP. Check this before any lookup.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 let valid_cache : u32 -> bool :=
   | store -> match record_byte store 0 with
@@ -47,34 +47,50 @@ let cache_port : bytes -> u32 -> u32 -> bool :=
     | _ when get (b, i) - 48 < 10 -> cache_port b (i + 1) (10 * n + get (b, i) - 48)
     | _                           -> false
 
-// Each lane copies the initial record file and uses it for successive
-// targets until records_up_to resets it. Reserve one fixed-size record
-// there, larger than small_record so the bytes survive a child exit.
-// Its contents are a length, a digest tag and at most 16 KiB of B0.
 let lane_image_limit := 16384
 
+// In batch mode keep one verified digest and its image in the parent.
+// Limit the extra files to 16 lanes and the index reply to 16 rows.
+let cache_plan := (
+  | individual u32
+  | grouped (u32, bytes, bytes)
+)
+
+let plan_reads : u32 -> u32 -> cache_plan :=
+  | count lanes -> (
+    let (_, access) := cache_options 0;
+    match access with
+      | local_only -> individual 0
+      | batch_reads store -> match lanes - 2 < 15 with
+        | true  -> grouped (cache_origin store, alloc (lanes * query_size), alloc 8)
+        | false -> individual (lane_blob_slot count lanes)
+      | use_shared (store, _) -> match record_byte store 0 with
+        | 47 -> individual 0
+        | _  -> individual (lane_blob_slot count lanes)
+  )
+
+// The ordinary client keeps one slot per lane in its record file until
+// records_up_to resets it. Reserve more than small_record so the length,
+// digest and up to 16 KiB of B0 survive a child exit.
 let lane_blob_slot : u32 -> u32 -> u32 :=
   | count lanes -> match lanes < count with
     | false -> 0
     | true  -> (
-      let (_, access) := cache_options 0;
-      match access with
-        | local_only -> 0
-        | use_shared (store, _) -> match record_byte store 0 with
-          | 47 -> 0
-          | _  -> (
-            let space := 4 + 64 + lane_image_limit;
-            record_bytes (alloc space) 0 space
-          )
+      let space := 4 + 64 + lane_image_limit;
+      record_bytes (alloc space) 0 space
     )
 
 // The helper returns the action alone on a miss, the blob digest and B0
 // on a hit. An empty reply disables publication, even for a writer.
 let read_http : u32 -> bool -> u32 -> u32 -> product_use -> shared_result :=
-  | origin can_write fields path use -> (
-    let slot := match use with
-      | its_place h -> h
-      | its_bytes   -> 0;
+  | origin can_write fields path use -> match use with
+    | in_batch (lane, writer, table) ->
+      read_batch origin fields path (channel (lane, writer, table))
+    | its_place slot -> read_individual origin can_write fields path slot
+    | its_bytes      -> read_individual origin can_write fields path 0
+
+let read_individual : u32 -> bool -> u32 -> u32 -> u32 -> shared_result :=
+  | origin can_write fields path slot -> (
     let recent    := lane_blob slot;
     let candidate := read_slot (buffer path) image_limit;
     let data := match recent with
@@ -106,3 +122,272 @@ let lane_blob : u32 -> u32 :=
         | _ when n - 65 < lane_image_limit -> slice slot 4 (4 + n)
         | _ -> 0
     )
+
+// The parent owns a table of at most 16 active lanes. A target gets an
+// anonymous file for one digest or reply and a pipe for the reply size.
+// The worker and parent take turns using the file. Only the existing
+// completion pipe has multiple writers, each writing a single byte.
+// Table words are file, reader, writer, phase and pending digest.
+let query_size := 20
+
+let channel := new (u32, u32, bytes)
+
+let batch_reply := (
+  | supplied u32
+  | fetch_alone
+)
+
+let reads_of : lane_work -> cache_plan :=
+  | work -> match work with
+    | builds (_, _, _, plan) -> plan
+    | tests _     -> individual 0
+    | steps _     -> individual 0
+    | groups _    -> individual 0
+    | manifests _ -> individual 0
+    | layouts _   -> individual 0
+    | mutants _   -> individual 0
+
+let lane_use : cache_plan -> u32 -> u32 -> product_use :=
+  | plan lane writer -> match plan with
+    | individual slot       -> its_place slot
+    | grouped (_, table, _) -> in_batch (lane, writer, table)
+
+let open_query : cache_plan -> u32 -> u32 :=
+  | plan lane -> match plan with
+    | individual _ -> 0
+    | grouped (_, t, _) -> (
+      let at := lane * query_size;
+      let (reader, writer) := host_pipe 0;
+      let _ := store_word t (at + 4) (io_result reader);
+      let _ := store_word t (at + 8) (io_result writer);
+      store_word t at (io_result (host_memfd "query\x00"))
+    )
+
+// No supervisor may keep a reply pipe writable if the parent exits.
+let close_senders : cache_plan -> u32 :=
+  | plan -> match plan with
+    | individual _      -> 0
+    | grouped (_, t, _) -> close_writers t 0
+
+let close_writers : bytes -> u32 -> u32 :=
+  | t at -> match size t - at with
+    | 0 -> 0
+    | _ -> (
+      let _ := match load_word t at with
+        | 0 -> 0
+        | _ -> io_result (host_close (load_word t (at + 8)));
+      close_writers t (at + query_size)
+    )
+
+// Keep the read end in the parent through wait, even if the child dies.
+// The pipe can hold the one outstanding word. Never reuse it for a new job.
+let close_query : cache_plan -> u32 -> u32 :=
+  | plan lane -> match plan with
+    | individual _ -> 0
+    | grouped (_, t, _) -> (
+      let at := lane * query_size;
+      let _ := io_result (host_close (load_word t at));
+      let _ := io_result (host_close (load_word t (at + 4)));
+      let _ := io_result (host_close (load_word t (at + 8)));
+      let _ := store_word t (at + 12) 0;
+      store_word t at 0
+    )
+
+// Only a failed local comparison reaches this point. Check the previous
+// file before joining a group of requests for the same body.
+let read_batch : u32 -> u32 -> u32 -> channel -> shared_result :=
+  | origin fields path pipe -> (
+    let action := shared_digest fields;
+    match action with
+      | 0 -> unshared
+      | _ -> (
+        match ask_parent pipe 1 action with
+          | fetch_alone -> unshared
+          | supplied row -> match length row with
+            | 64 -> read_body pipe origin row path
+            | _ when length row - 65 < lane_image_limit ->
+              fetched (slice row 64 (length row))
+            | _ -> unshared
+      )
+  )
+
+let read_body : channel -> u32 -> u32 -> u32 -> shared_result :=
+  | pipe origin blob path -> (
+    let candidate := read_slot (buffer path) image_limit;
+    let image := match length candidate with
+      | 0 -> ask_image pipe origin blob
+      | _ when same blob (shared_digest candidate) -> candidate
+      | _ -> ask_image pipe origin blob;
+    match length image - 1 < image_limit with
+      | true  -> fetched image
+      | false -> unshared
+  )
+
+// Singletons download concurrently in their own workers. A group with
+// repeated digests receives a shared, already checked copy from the parent.
+let ask_image : channel -> u32 -> u32 -> u32 :=
+  | pipe origin blob -> match ask_parent pipe 2 blob with
+    | fetch_alone -> fetch_image origin blob
+    | supplied h  -> h
+
+let ask_parent : channel -> u32 -> u32 -> batch_reply :=
+  | (channel (lane, writer, t)) phase key -> (
+    let at   := lane * query_size;
+    let fd   := load_word t at;
+    let word := alloc 4;
+    let _    := position_fd fd 0;
+    let _    := emit_data fd key;
+    let _    := put (word, 0, phase * most_lanes + lane);
+    let _    := write_all writer word 0 1;
+    let _    := read_all (load_word t (at + 4)) word 0 4;
+    let n    := load_word word 0;
+    match n with
+      | 0          -> supplied 0
+      | 4294967295 -> fetch_alone
+      | _          -> supplied (from_query fd n)
+  )
+
+let from_query : u32 -> u32 -> u32 :=
+  | fd n -> (
+    let h := reserve n;
+    let _ := position_fd fd 0;
+    let _ := receive_store (h + 4) fd n;
+    h
+  )
+
+let queued_read : cache_plan -> u32 -> u32 :=
+  | plan event -> match plan with
+    | individual _ -> 0
+    | grouped (_, t, _) -> (
+      let at  := event % most_lanes * query_size;
+      let key := from_query (load_word t at) 64;
+      let _   := store_word t (at + 16) key;
+      store_word t (at + 12) (event / most_lanes)
+    )
+
+// A worker either finishes or parks once per phase. Read the completion
+// pipe until every remaining worker is parked. Do not wait for a local
+// hit, a failed target or an unstarted lane to send a cache request.
+let flush_reads : cache_plan -> u32 -> u32 :=
+  | plan busy -> match plan with
+    | individual _ -> 0
+    | grouped (origin, t, recent) -> match pending_reads t 0 0 = busy with
+      | false -> 0
+      | true -> (
+        let keys := batch_keys t 0 0;
+        let rows := match keys with
+          | 0 -> 0
+          | _ -> call_tools 57 origin 0 keys;
+        let _ := send_rows t 0 rows recent;
+        send_images origin t 0 recent
+      )
+
+let pending_reads : bytes -> u32 -> u32 -> u32 :=
+  | t at count -> match size t - at with
+    | 0 -> count
+    | _ -> match load_word t (at + 12) with
+      | 0 -> pending_reads t (at + query_size) count
+      | _ -> pending_reads t (at + query_size) (count + 1)
+
+let batch_keys : bytes -> u32 -> u32 -> u32 :=
+  | t at keys -> match size t - at with
+    | 0 -> keys
+    | _ -> match load_word t (at + 12) with
+      | 1 -> batch_keys t (at + query_size) (append keys (load_word t (at + 16)))
+      | _ -> batch_keys t (at + query_size) keys
+
+// If a previous group verified this digest, send the same immutable
+// bytes with the row. The worker then needs no local hash or second turn.
+let send_rows : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | t at rows recent -> match size t - at with
+    | 0 -> 0
+    | _ -> (
+      let _ := match load_word t (at + 12) with
+        | 1 -> (
+          let blob := unique_row rows (load_word t (at + 16)) 0 0;
+          let data := match blob with
+            | 0 -> 0
+            | _ when same blob (load_word recent 0) ->
+              append blob (load_word recent 4)
+            | _ -> blob;
+          reply_to t at (supplied data)
+        )
+        | _ -> 0;
+      send_rows t (at + query_size) rows recent
+    )
+
+// The helper checked framing and hex. As in cache_batch.lyr, ignore
+// other keys and reject even an identical duplicate of this action.
+let unique_row : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | rows key i seen -> match length_only rows - i with
+    | 0 -> seen
+    | _ -> match equal_data (rows + 4 + i) (key + 4) 64 with
+      | false -> unique_row rows key (i + 128) seen
+      | true -> match seen with
+        | 0 -> unique_row rows key (i + 128) (slice rows (i + 64) (i + 128))
+        | _ -> 0
+
+let reply_to : bytes -> u32 -> batch_reply -> u32 :=
+  | t at reply -> (
+    let fd   := load_word t at;
+    let word := alloc 4;
+    let n    := match reply with
+      | fetch_alone -> 4294967295
+      | supplied h -> (
+        let _ := position_fd fd 0;
+        let _ := emit_data fd h;
+        length_only h
+      );
+    let _ := store_word word 0 n;
+    let _ := store_word t (at + 12) 0;
+    write_all (load_word t (at + 8)) word 0 4
+  )
+
+let send_images : u32 -> bytes -> u32 -> bytes -> u32 :=
+  | origin t at recent -> match size t - at with
+    | 0 -> 0
+    | _ -> (
+      let _ := match load_word t (at + 12) with
+        | 2 -> (
+          let blob := load_word t (at + 16);
+          match blob with
+            | _ when same blob (load_word recent 0) ->
+              send_group t at blob (load_word recent 4)
+            // The parent's record file is append-only. Stop collecting
+            // images there past 64 MiB. Workers can still read directly.
+            | _ when 67108864 < extent (data_fd 0) -> reply_to t at fetch_alone
+            | _ when wants_blob t (at + query_size) blob -> (
+              let image := fetch_image origin blob;
+              let _ := match length image - 1 < lane_image_limit with
+                | false -> 0
+                | true -> (
+                  let _ := store_word recent 0 blob;
+                  store_word recent 4 image
+                );
+              send_group t at blob image
+            )
+            | _ -> reply_to t at fetch_alone
+        )
+        | _ -> 0;
+      send_images origin t (at + query_size) recent
+    )
+
+let wants_blob : bytes -> u32 -> u32 -> bool :=
+  | t at blob -> match size t - at with
+    | 0 -> false
+    | _ -> match load_word t (at + 12) with
+      | 2 when same blob (load_word t (at + 16)) -> true
+      | _ -> wants_blob t (at + query_size) blob
+
+let send_group : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t at blob image -> match size t - at with
+    | 0 -> 0
+    | _ -> (
+      let _ := match load_word t (at + 12) with
+        | 2 when same blob (load_word t (at + 16)) -> reply_to t at (supplied image)
+        | _ -> 0;
+      send_group t (at + query_size) blob image
+    )
+
+let fetch_image : u32 -> u32 -> u32 :=
+  | origin blob -> call_tools 58 origin 0 blob

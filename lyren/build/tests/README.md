@@ -648,3 +648,121 @@ The first GET misses even when the 404 page exceeds 128 bytes. The second
 client restores identical bytes. Its warm build sends no request. Two
 different actions share one blob. The reader leaves damage in place and
 a failed blob PUT leaves no new index row.
+
+## Replay batch reads on macOS
+
+Use the same private test host, packed driver and free port as above.
+This separate replay enables a read-only CGI [fixture](cache_rows.lyr)
+outside the writable document root. It serves only the [batch
+route](../shared_cache.md#batch-reads), in reverse order. The three
+consumers have distinct keys. Two have the same image.
+
+```bash
+(
+  set -eo pipefail
+  lyr=$(cat .work/boot-path)
+  work=$(dirname "$lyr")
+  sdk=$(xcrun --sdk macosx --show-sdk-path)
+  url=http://127.0.0.1:18764
+  dir=$(mktemp -d "$PWD/.work/batches.XXXXXXXX")
+  store=$dir/objects/lyren-b0-v1
+  mkdir -p "$store/ac" "$store/cas" "$dir/cgi"
+  cp -R lyren/build/tests/packages "$dir/orig"
+  cp -R lyren/build/tests/writes/. "$dir/orig/app/"
+  bash .x/join.sh lyren/build/native/records.lyr lyren/build/tests/cache_rows.lyr |
+    "$work/bind" | "$work/link" >"$dir/rows.o"
+  ld -arch arm64 -platform_version macos 13.0 13.0 -syslibroot "$sdk" \
+    -lSystem -o "$dir/cgi/rows" "$dir/rows.o"
+  printf '%s\n' '#!/bin/sh' 'exec ./rows "$QUERY_STRING"' >"$dir/cgi/batch"
+  chmod 700 "$dir/cgi/batch"
+  /usr/sbin/httpd -D CACHE_BATCH -X -d "$dir" \
+    -f "$PWD/lyren/build/tests/cache_httpd.conf" &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || true' EXIT
+  for i in {1..100}; do
+    kill -0 "$pid"
+    [ ! -s "$dir/httpd.pid" ] || break
+    sleep 0.05
+  done
+  test "$(cat "$dir/httpd.pid")" = "$pid"
+  cd "$dir"
+  cp -R orig clean
+  cp -R orig writer
+  (cd clean && "$lyr" build --jobs 3)
+  (cd writer && "$lyr" --write-shared-cache "$url" build --jobs 1)
+  awk '$1=="GET" && /\/ac\// {print $2}' requests.log | cut -d/ -f4 >keys
+  first=$store/ac/$(sed -n 1p keys)
+  second=$store/ac/$(sed -n 2p keys)
+  third=$store/ac/$(sed -n 3p keys)
+  blob=$(tail -c64 "$first")
+  test "$(tail -c64 "$second")" = "$blob"
+  test "$(tail -c64 "$third")" != "$blob"
+
+  # Test the transport limit independently of the number of workers.
+  tools=$work/workspace-tools/lyr-tools
+  for i in {1..16}; do head -c64 "$first"; done >sixteen
+  "$tools" 57 "$url" 3>&2 <sixteen >reply
+  test "$(wc -c <reply)" -eq 2048
+  before=$(wc -l <requests.log)
+  head -c64 "$first" >>sixteen
+  "$tools" 57 "$url" 3>&2 <sixteen >reply
+  test ! -s reply
+  test "$(wc -l <requests.log)" -eq "$before"
+
+  check_batch() {
+    local client=$1 expected=$2 count=$3 before t
+    if [ ! -d "$client" ]; then cp -R orig "$client"; fi
+    before=$(wc -l <requests.log)
+    (cd "$client" && "$lyr" --batch-shared-cache "$url" build --jobs 3 2>../result)
+    tail -n "+$((before + 1))" requests.log >seen
+    test "$(awk '{print $1}' result | paste -sd, -)" = "$expected"
+    test "$(wc -l <seen)" -eq "$count"
+    test "$(awk '$1!="GET"{n++} END{print n+0}' seen)" -eq 0
+    for t in direct through other; do
+      cmp "clean/.work/dev/app/$t.b0" "$client/.work/dev/app/$t.b0"
+    done
+  }
+
+  check_batch cold Restored,Restored,Restored 3
+  test "$(grep -c '/batch 200 384' seen)" = 1
+  test "$(grep -c "/cas/$blob " seen)" = 1
+  check_batch cold Reused,Reused,Reused 0
+  cp "$second" original
+  cp "$first" "$second"
+  check_batch duplicate Built,Built,Restored 2
+  cp original "$second"
+  printf '%0128d' 0 | tr 0 X >"$second"
+  check_batch malformed Built,Built,Built 1
+  cp original "$second"
+  mv "$first" missing
+  check_batch partial Built,Restored,Restored 3
+  mv missing "$first"
+  cp "$store/cas/$blob" valid
+  printf broken >"$store/cas/$blob"
+  check_batch corrupt Built,Built,Restored 3
+  cp valid "$store/cas/$blob"
+
+  # Only two actions changed. Their old bytes already satisfy both new rows.
+  for t in through direct; do printf '\n// another key\n' >>"cold/app/$t.lyr"; done
+  cp -R orig next
+  cp cold/app/*.lyr next/app/
+  (cd next && "$lyr" --write-shared-cache "$url" build --jobs 1)
+  check_batch cold Restored,Restored,Reused 1
+  grep '/batch 200 256' seen
+
+  # A failed build must end and preserve the first compiler diagnostic.
+  cp -R orig failing
+  printf '\nlet broken := bad_name\n' >>failing/app/through.lyr
+  cp -R failing isolated
+  for client in isolated failing; do
+    flags=()
+    if [ "$client" = failing ]; then flags=(--batch-shared-cache "$url"); fi
+    if (cd "$client" && "$lyr" "${flags[@]}" build --jobs 3 2>../"$client.log")
+    then exit 1
+    else test "$?" -eq 1
+    fi
+    grep 'error\[' "$client.log" >"$client.err"
+  done
+  cmp failing.err isolated.err
+)
+```

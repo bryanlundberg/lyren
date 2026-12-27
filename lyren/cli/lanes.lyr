@@ -52,7 +52,7 @@ let changed_suite := (
 )
 
 // What the lanes do with each target. A build needs the directory, source, profile
-// and a private blob slot. The steps of lyr run (steps.lyr) wait for each other, and
+// and a cache plan. The steps of lyr run (steps.lyr) wait for each other, and
 // the last word says whether both streams of a step go to one file. A manifest only
 // gives its rows (module_lanes.lyr). A lint task checks groups of files
 // (lint_groups.lyr), and lyr fmt lays out groups of files with one filter (command.lyr
@@ -60,7 +60,7 @@ let changed_suite := (
 // the code (mutation.lyr).
 let lane_work := (
   | tests     test_mode
-  | builds    (planning, u32, u32, u32)
+  | builds    (planning, u32, u32, cache_plan)
   | steps     (step_list, worker_pool, bool)
   | manifests module_queue
   | groups    file_groups
@@ -121,16 +121,29 @@ let end_lanes : lane_run -> u32 :=
 // the first failure in order is found for any number of lanes.
 let follow_lanes : lane_run -> u32 -> u32 -> u32 -> u32 :=
   | run limit running shown -> (
-    let lane_run (work, _, _, _, _, _, _, _) := run;
+    let lane_run (work, _, _, _, _, state, (reader, _), _) := run;
     let busy := fill_lanes run shown limit 0 shown running;
     match busy with
       | 0 -> shown
       | _ -> (
-        let (target, code) := next_end run;
-        let later := match code with
-          | _ when goes_on work code -> limit
-          | _                        -> chunk (target, limit);
-        follow_lanes run later (busy - 1) (show_ready run shown)
+        let _      := flush_reads (reads_of work) busy;
+        let byte   := alloc 1;
+        let _      := read_all reader byte 0 1;
+        let lane   := get (byte, 0);
+        match lane < most_lanes with
+          | false -> (
+            let _ := queued_read (reads_of work) lane;
+            follow_lanes run limit busy shown
+          )
+          | true -> (
+            let code   := end_lane run lane;
+            let _      := close_query (reads_of work) lane;
+            let target := load_word state (lane * lane_size + 4);
+            let later  := match code with
+              | _ when goes_on work code -> limit
+              | _                        -> chunk (target, limit);
+            follow_lanes run later (busy - 1) (show_ready run shown)
+          )
       )
   )
 
@@ -248,9 +261,10 @@ let close_lanes : bytes -> u32 -> u32 :=
 
 let start_lane : lane_run -> u32 -> u32 -> u32 :=
   | run lane target -> (
-    let lane_run (_, _, _, _, results, state, _, base) := run;
+    let lane_run (work, _, _, _, results, state, _, base) := run;
     let at  := lane * lane_size;
     let _   := open_lane state at base;
+    let _   := open_query (reads_of work) lane;
     let pid := io_result (host_fork 0);
     let _   := match pid with
       | 0 -> supervise run lane target
@@ -265,6 +279,7 @@ let supervise : lane_run -> u32 -> u32 -> u32 :=
   | run lane target -> (
     let lane_run (work, targets, plans, _, _, state, (_, writer), _) := run;
     let at       := lane * lane_size;
+    let _        := close_senders (reads_of work);
     let output   := load_word state (at + 8);
     let messages := match output with
       | _ when in_one_file work -> output
@@ -279,7 +294,7 @@ let supervise : lane_run -> u32 -> u32 -> u32 :=
         let _ := io_result (host_dup (output,   1));
         let _ := io_result (host_dup (messages, 2));
         let _ := close_lanes state 0;
-        run_alone work handle plan
+        run_alone work handle plan lane writer
       )
       | _ when pid < 2147483648 -> ending_code (host_wait pid)
       | _                       -> 2;
@@ -323,13 +338,13 @@ let end_turn : lane_work -> u32 :=
     | layouts _          -> 0
     | mutants _          -> 0
 
-let run_alone : lane_work -> u32 -> u32 -> u32 :=
-  | work target plan -> (
+let run_alone : lane_work -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | work target plan lane writer -> (
     let _ := match work with
       | tests mode -> run_target mode target plan
-      | builds (planned, source, profile, slot) -> match profile with
+      | builds (planned, source, profile, cache) -> match profile with
         | 0 -> check_product planned target plan
-        | _ -> build_for (its_place slot) planned source plan target profile
+        | _ -> build_for (lane_use cache lane writer) planned source plan target profile
       | steps (list, pool, _) -> run_step list target plan (shared_turns pool)
       | manifests queue       -> out (queued_module queue target)
       | groups files          -> check_group files target plan

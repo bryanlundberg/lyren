@@ -125,6 +125,8 @@ the CLI diagnostic renderer for human or JSON output.
 | 54 | Given an origin and action digest, upload the B0 on stdin, then its index row. Return no bytes. |
 | 55 | As for 53, with a candidate B0 prefixed to stdin. Only fetch the blob if the candidate fails its digest check. |
 | 56 | As for 55, with an extra field before the local candidate for a previous hit in this build lane. The local candidate may be empty. |
+| 57 | Given an origin and one to sixteen concatenated action digests on stdin, fetch [index rows](../../shared_cache.md#batch-reads) in one GET. |
+| 58 | Given an origin and one blob digest on stdin, return the verified B0 or no bytes. |
 
 Operation 55 consumes a little-endian u32 byte count and that many bytes
 (1 byte to 16 MiB) before hashing the remainder exactly as
@@ -137,7 +139,13 @@ A tag mismatch skips the first field. A match requires hashing the
 copy again. If it fails, try the local file and then the blob store.
 Both fields stay out of the action preimage and the HTTP requests.
 
-Operations 53–56 are [opt-in HTTP requests](../../shared_cache.md#http-store).
+Operation 57 checks the spelling of every digest and the number and
+size of rows. The driver matches them by action and rejects duplicates.
+Operation 58 receives only a validated digest and checks it again before
+building the URL. Neither operation can publish. An unavailable store
+or invalid reply returns no bytes.
+
+Operations 53–58 are [opt-in HTTP requests](../../shared_cache.md#http-store).
 The [adapter](http.lyr) uses the host's `/usr/bin/curl` as a bootstrap
 dependency, with an empty environment and no config file. The package
 does not ship curl or its TLS libraries. The host operator maintains them.
