@@ -93,9 +93,11 @@ so the next use of the owner is refused.
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`
-pass revisits the users of a changed value. The [chain of 3,200
-inputs](../tests/compiler/coda/graph/apart.lyr) in suite 52 used to exhaust
-the budget and now drops all 3,200. The [dominator order](../coda/graph/flow.lyr)
+pass revisits the users of a changed value and keeps one argument from
+each agreeing prefix. [Suite 52](../tests/compiler/coda/graph/apart.lyr)
+drops all 3,200 inputs in a chain and all 3,001 in each of eight chains
+with a common exit per function. [Three results](../tests/compiler/coda/graph/modules/join_inputs.json)
+check which arguments have to stay. The [dominator order](../coda/graph/flow.lyr)
 uses subtree sizes to place blocks in two walks. The
 [graph tests](../tests/compiler/coda/graph/paths.lyr) check the order when a
 join separates a block from its dominator in postorder. Check the

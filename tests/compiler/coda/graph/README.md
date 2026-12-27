@@ -45,6 +45,11 @@ whole sibling branch once and keep the entry quotient for the last lookup.
 With an `i` the number counts block inputs after the entry. Each receives
 the preceding value or the original one, and a loop may give it back to
 itself. A scan of the whole function per change runs out of steps at 3,200.
+With a `j` the number counts functions. All 3,000 inputs in each chain
+also feed a final block. Its list starts with 1,024 copies of the original
+value. Checking those copies on every visit runs out of steps at `j8`.
+Keeping one copy lets [the pass](../../../../coda/graph/inputs.lyr) drop
+all 3,001 inputs in each function.
 
 | Module | Shows |
 | --- | --- |
@@ -317,6 +322,7 @@ NAME | MODULE | EDIT | REQUEST | ANSWER
 | [repeated](modules/repeated.json), [repeated_shared](modules/repeated_shared.json) | Equal values below each other are shared. Those of two sides, of another type and of calls are not |
 | [carried](modules/carried.json), [carried_dropped](modules/carried_dropped.json) | Inputs of a loop that never change go. Two that swap stay |
 | [forwarded_inputs](modules/forwarded_inputs.json) | Input 2 waits for 7, then for its replacement 3. An unreachable edge has no say. Changing the last argument to block 2 keeps both inputs of the loop |
+| [join_inputs](modules/join_inputs.json) | Each list starts with two copies of value 0. The first three results need the first value, the first disagreement and the rest of the list respectively. Only the fourth input of the join can go |
 | [later_literal](modules/later_literal.json) | Block 3 uses the value of block 2. When that value becomes a literal in the next round, only block 2 gains a literal |
 | [chain](modules/chain.json), [chain_straight](modules/chain_straight.json) | Blocks join, two empty ones go, and an endless empty loop stays |
 | [arms](modules/arms.json), [arms_alike](modules/arms_alike.json) | Ways that do the same become one, also in each other. A 0 and a 1 that a comparison decides are the comparison. Ways stay that differ in a charge, its number or its place, write, divide, end in other blocks, give 1 for 0, 2 for 1 or words of 64 bits, belong to another switch too, or that a number decides that is no comparison |
