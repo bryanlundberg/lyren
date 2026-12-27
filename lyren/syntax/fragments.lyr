@@ -37,25 +37,18 @@ let fragment_full      := 5
 
 let fragment_bounds    := 6
 
-// Decode the text from i to stop, which holds no line break of a multiline
-// string. Each step is one of text.lyr, in the order of contents_text, and
-// returns the offset after what it read or zero, so the loop calls only
-// itself and runs in constant call depth.
+// The scan stops at a failed escape, a hole or malformed UTF-8.
+// Their first bytes distinguish them without a second decoding pass.
 let fragment_text : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b out i stop mode -> match i with
-    | _ when i < stop -> (
-      let c := source_byte b i;
-      let (reason, next) := match c with
-        | _ when 127 < c             -> (fragment_malformed, contents_source b   out i)
-        | _ when mode = contents_raw -> (fragment_decoded,   contents_byte   out c   i)
-        | 36 when source_byte b (i + 1) = 123 -> (fragment_hole, 0)
-        | 92 -> (fragment_escape, contents_escape b out i mode)
-        | _  -> (fragment_decoded, contents_byte out c i);
-      match next with
-        | 0 -> (reason, i)
-        | _ -> fragment_text b out next stop mode
-    )
-    | _               -> (fragment_decoded, stop)
+  | b out i stop mode -> (
+    let at := contents_scan b out i i stop mode;
+    match at < stop with
+      | false -> (fragment_decoded, stop)
+      | true  -> match source_byte b at with
+        | 36 -> (fragment_hole,      at)
+        | 92 -> (fragment_escape,    at)
+        | _  -> (fragment_malformed, at)
+  )
 
 // The first line feed from i before stop, or stop.
 let fragment_break : bytes -> u32 -> u32 -> u32 :=

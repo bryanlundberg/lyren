@@ -51,6 +51,11 @@ kana and 4,000 of U+1F600 in a raw string repeat their pieces, and `ff`
 after 2,000 of U+00E9 leaves no contents. The main text.lyr, whose step
 for each scalar beyond ASCII called its loop again, traps on `wide`.
 
+`contents_room` gives the decoder five free bytes for `abcdéef`. The
+prefix ends with the first byte of U+00E9 and the full flag must be set.
+An invalid escape after eight ordinary bytes must still reject the text.
+Rounding the prefix down to a whole word fails `room`.
+
 Four more hold blank lines to the lexer, which reads a line of spaces,
 tabs and carriage returns alone as blank. Under a closing line of two
 spaces, a line of a space, a carriage return and a space and one of two
@@ -125,6 +130,12 @@ run backwards or past the literal with `fragment_bounds`. Each must leave
 out as it was. An out of thirteen bytes holds its header and the `ab[x]`
 of `"ab${x}cd"`, so the fragment after the hole fails with
 `fragment_full` at 7 and leaves those five bytes.
+
+`fragments_room` starts at offset nine. A word, an escaped newline and
+two more bytes fit exactly. Reporting overflow on an exact fit fails
+`fits`. A stray `ff` after eight ordinary bytes must still be reported at
+offset nine, with the original prefix intact. Checking the full flag
+before the error fails `late`.
 
 A ZX81 generator then draws 1,000 literals, ordinary, raw and multiline
 in turn, from pieces with a spelling and a rendering: letters, a space,

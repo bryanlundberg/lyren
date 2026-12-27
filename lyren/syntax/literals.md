@@ -91,8 +91,14 @@ the unit if `title` takes `220` in place of its first text.
   `"${x}\q"` fails its second fragment with `fragment_escape` at 5, where
   text.lyr only says that the literal has no contents.
 - A raw string has no holes, so its one fragment is the whole literal.
-- Each loop calls only itself and reads each byte once, so a fragment of
-  10,000 U+00E9 or 3,000 lines decodes in constant call depth.
+- The same scan checks contents and fragments. It validates each run of
+  unchanged UTF-8 up to an escape, a failure or the line end. Between
+  those points the input and output advance by the same number of bytes.
+  The decoder copies the part that fits in words and then single bytes,
+  updating the cursor once per run. Even after filling the buffer it
+  keeps checking the source, so a later source error takes precedence.
+  The scan and the copy each recur only into themselves. A fragment of
+  10,000 U+00E9 or 3,000 lines still decodes in constant call depth.
 
 The [reference evaluator](../interpret/) and the [generator](../generate/)
 decode fragments. The [next-dialect checker](../elaborate/) types each hole and

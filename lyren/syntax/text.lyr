@@ -148,51 +148,69 @@ let contents_tail : bytes -> u32 -> u32 -> u32 :=
     | _ when 63 < source_byte b (i + 3) - 128 -> i
     | _                                       -> i + 4
 
+// Copy the part that fits. A word may cross a scalar boundary. The
+// buffer holds bytes, and the flag marks any truncated output.
+let contents_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b out i at left -> match true with
+    | _ when 3 < left -> (
+      let _ := store_word out at (load_word b (syntax_source_base + i));
+      contents_copy b out (i + 4) (at + 4) (left - 4)
+    )
+    | _ when 0 < left -> (
+      let _ := put (out, at, source_byte b i);
+      contents_copy b out (i + 1) (at + 1) (left - 1)
+    )
+    | _               -> store_word out 0 at
+
+// Consecutive escapes often leave zero or one byte between them.
+// Advance to end even on overflow so a later source error still wins.
 let contents_span : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b out i end -> match i with
-    | _ when i < end -> (
+  | b out i end -> match end - i with
+    | 0     -> end
+    | 1     -> (
       let _ := contents_put out (source_byte b i);
-      contents_span b out (i + 1) end
+      end
     )
-    | _              -> i
+    | count -> (
+      let at        := load_word out 0;
+      let available := match at < size out with
+        | true  -> size out - at
+        | false -> 0;
+      let width := match available < count with
+        | false -> count
+        | true  -> (
+          let _ := store_word out 4 1;
+          available
+        );
+      let _ := contents_copy b out i at width;
+      end
+    )
 
-// A scalar of the source at i, which is malformed source unless it is
-// valid UTF-8: copy it and return the offset after it, or zero.
-let contents_source : bytes -> bytes -> u32 -> u32 :=
-  | b out i -> (
-    let end := contents_sequence_end b i;
-    match end with
-      | _ when end = i -> 0
-      | _              -> contents_span b out i end
-  )
+// Bytes from start up to i are valid UTF-8 that copies unchanged.
+// Flush them at an escape, a failure or the end of the line. Return the
+// first failed offset or stop. Only this loop recurs across escapes.
+let contents_scan : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b out start i stop mode -> match true with
+    | _ when i < stop -> match source_byte b i with
+      | c when 127 < c -> match contents_sequence_end b i with
+        | end when end = i -> contents_span b out start i
+        | end              -> contents_scan b out start end stop mode
+      | _ when mode = contents_raw -> contents_scan b out start (i + 1) stop mode
+      | 36 when source_byte b (i + 1) = 123 -> contents_span b out start i
+      | 92 -> (
+        let _ := contents_span b out start i;
+        match contents_escape b out i mode with
+          | 0    -> i
+          | next -> contents_scan b out next next stop mode
+      )
+      | _  -> contents_scan b out start (i + 1) stop mode
+    | _ -> (
+      let _ := contents_span b out start i;
+      stop
+    )
 
-// An ASCII byte that stands for itself. Return the offset after it.
-let contents_byte : bytes -> u32 -> u32 -> u32 :=
-  | out c i -> (
-    let _ := contents_put out c;
-    i + 1
-  )
-
-// Decode the bytes from i to stop of one line of text. Each step returns
-// the offset after what it read, or zero where the literal fails, which no
-// step after the opening quote returns otherwise. The loop calls only
-// itself, so it runs in constant call depth: when the step of a scalar
-// beyond ASCII called the loop again, 200 of U+00E9 exhausted the stack.
 let contents_text : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b out i stop mode -> match i with
-    | _ when i < stop -> (
-      let c    := source_byte b i;
-      let next := match c with
-        | _ when 127 < c             -> contents_source b   out i
-        | _ when mode = contents_raw -> contents_byte   out c   i
-        | 36 when source_byte b (i + 1) = 123 -> 0
-        | 92 -> contents_escape b out i mode
-        | _  -> contents_byte out c i;
-      match next with
-        | 0 -> false
-        | _ -> contents_text b out next stop mode
-    )
-    | _               -> true
+  | b out i stop mode -> contents_scan b out i i stop mode = stop
 
 let contents_run : bytes -> u32 -> u32 :=
   | b i -> match source_byte b i with

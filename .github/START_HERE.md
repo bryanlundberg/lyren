@@ -94,6 +94,11 @@ The [C0 module linker](../lyren/bootstrap/c0/core/modules.lyr) resumes
 allocation at the last alias of a name. [Suite 65](../tests/compiler/native/)
 checks the last free row and the diagnostic positions in both layouts.
 
+The [literal decoder](../lyren/syntax/literals.md#fragments) copies runs
+of unchanged UTF-8. The [literal tests](../tests/compiler/syntax/literals.md)
+check an exact fit, a prefix ending inside a scalar and a later error
+that takes precedence over the full buffer.
+
 The [source trimmer](../lyren/build/native/trim_main.lyr) reads pairs up to
 the last byte of each 65,535-byte chunk.
 [Suite 9](../tests/compiler/workspace/build.lyr) keeps a slash across the
