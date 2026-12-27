@@ -154,7 +154,10 @@ let find_components :=
     let declared := declaration_count e;
     let _        := search_from e g 0 declared;
     let _        := clear_words g group_frame_base (group_frame_base + 4 * graph_slots);
-    mark_recursive g 0 declared
+    let _        := mark_recursive g 0 declared;
+    // The last reader of the references has finished. Each declaration
+    // belongs to one component, so clear its two graph lists just once.
+    clear_words g group_reference_base (group_reference_base + 8 * declared)
   )
 
 // The closure of a group's size-change graphs under composition. A loop
@@ -162,9 +165,6 @@ let find_components :=
 // Charge each meeting, entry and comparison. Exhaustion points at the
 // group's root since no one call is to blame.
 let closure_work_limit := 65536
-
-let closure_step :=
-  | (e g : bytes) : bool -> closure_cost e g 1
 
 let closure_cost :=
   | (e g : bytes) (cost : u32) : bool -> (
@@ -269,32 +269,70 @@ let compose :=
 
 let compose_into_group :=
   | (e g : bytes) (a c : u32) : u32 ->
-    match graph_callee g a = graph_caller g c with
-      | false -> 0
-      | true  -> match graph_count g = group_graph_limit with
-        | true  -> exhausted e limit_calls (load_word g 60)
-        | false -> (
-          let _ := compose e g a c;
-          add_graph e g (load_word g 60)
-        )
+    match graph_count g = group_graph_limit with
+      | true  -> exhausted e limit_calls (load_word g 60)
+      | false -> (
+        let _ := compose e g a c;
+        add_graph e g (load_word g 60)
+      )
 
-// Each graph meets every graph before it and itself once, in both orders,
-// so every composition of two graphs of the group is in the closure.
+// Reuse the 16 KiB of references. The lists by caller and by callee
+// take two words per declaration, then two next links per graph.
+let by_caller := group_reference_base + 8 * elaborate_declaration_limit
+
+let by_callee := by_caller + 4 * group_graph_limit
+
+// Append in graph order. An empty list holds zero. Otherwise the low
+// half holds the first graph plus one and the high half holds the last.
+// The graph limit ends a chain since no stored graph has that number.
+let link_graph :=
+  | (g : bytes) (slot base x : u32) : u32 -> (
+    let pair  := load_word g slot;
+    let first := match pair with
+      | 0 -> x + 1
+      | _ -> (
+        let _ := store_word g (base + 4 * (pair / 65536)) x;
+        pair % 65536
+      );
+    let _ := store_word g (base + 4 * x) group_graph_limit;
+    store_word g slot (first + x * 65536)
+  )
+
+let first_graph :=
+  | (g : bytes) (slot : u32) : u32 -> (
+    let pair := load_word g slot;
+    match pair with
+      | 0 -> group_graph_limit
+      | _ -> pair % 65536 - 1
+  )
+
+// Merge graphs starting where x ends with those ending where x starts.
+// On a tie compose x then y before y then x, including both for x = y.
+// This keeps the first call site and the order of the comparison charges.
 let meet :=
-  | (e g : bytes) (x y : u32) : u32 -> match true with
-    | _ when x < y -> 0
-    | _ when opposite (closure_step e g) -> 0
-    | _ -> (
-      let _ := compose_into_group e g x y;
-      let _ := compose_into_group e g y x;
-      meet e g x (y + 1)
+  | (e g : bytes) (x forward reverse : u32) : u32 -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when reverse < forward  -> (
+      let _ := compose_into_group e g reverse x;
+      meet e g x forward (load_word g (by_callee + 4 * reverse))
     )
+    | _ when forward < group_graph_limit -> (
+      let _ := compose_into_group e g x forward;
+      meet e g x (load_word g (by_caller + 4 * forward)) reverse
+    )
+    | _                                  -> 0
 
+// Charge one meeting with every earlier graph and with x itself, even
+// for a pair that cannot compose. Every limit here points at the root.
 let close_graphs :=
   | (e g : bytes) (x : u32) : u32 -> match true with
-    | _ when opposite (x < graph_count g) -> 0
-    | _ when elaborate_failed e           -> 0
+    | _ when opposite (x < graph_count g)        -> 0
+    | _ when opposite (closure_cost e g (x + 1)) -> 0
     | _ -> (
-      let _ := meet e g x 0;
+      let caller := group_reference_base + 8 * graph_caller g x;
+      let callee := group_reference_base + 8 * graph_callee g x;
+      let _      := link_graph g caller by_caller x;
+      let _      := link_graph g (callee + 4) by_callee x;
+      let _      := meet e g x (first_graph g callee) (first_graph g (caller + 4));
       close_graphs e g (x + 1)
     )

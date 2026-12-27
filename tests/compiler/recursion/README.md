@@ -46,6 +46,10 @@ After the cases the suite writes a function of 511 locals, each of which
 reads the input behind all the others. The group filter must accept it, and
 with one local more it must end with `limit bindings`.
 
+Two functions calling one another with the same input give a loop in each
+direction. The first loop starts at the second call. The group filter
+must print `rejected termination@86`.
+
 The suite then writes 32 rings of ten functions and a last ring of eleven.
 Each function calls the next with its one input unchanged. Each ten-member
 ring fits the [closure budget](../../../lyren/elaborate/recursion.md)
@@ -53,8 +57,12 @@ with 100 graphs and 57,471 steps including the first idempotent loop check.
 Only the last ring exceeds the budget, at `f320`. The filter must print
 `limit calls@18984`.
 
-Two further units check graph composition.
+Three further units check graph composition.
 
+- With two inputs passed unchanged, 96 rings of ten fit. Each ring has
+  100 graphs and 5,050 meetings. Only 1,010 ordered compositions
+  have matching endpoints, including both orders for each self-call.
+  The last ring of eleven reaches `limit calls@75624` at `f960`.
 - With three inputs passed unchanged a ring of nine fits. A ring of ten
   starting at `f9` must reach `limit calls@850` since each composition
   costs nine entries, even with just three known relations.
@@ -197,6 +205,10 @@ Each of these changes made the replay fail.
   the last ring of rotations on Apple silicon. Charging only the rows
   accepts both rings of three-input functions. Following the output row
   directly in the first graph rejects swapped_descent.
+- Reversing the order on a tie moves the two-function rejection to byte
+  40. Scanning both orders of every pair ran out of native fuel before
+  the ring at `f960` on Apple silicon. Dropping the meeting charges lets
+  the ten-member ring of three-input functions pass.
 
 ## Run one program
 

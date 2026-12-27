@@ -380,6 +380,18 @@ keeps its source position. A hit on graph number `i` costs `i + 1`
 comparisons, counting from zero. A miss costs the number of graphs
 already present. Collisions leave these costs unchanged.
 
+Once recursive components are marked, the reference table is free.
+The filter reuses 12 KiB of it for graph lists by caller and by callee.
+Each declaration belongs to just one group. Before processing graph
+`x`, append it to both lists so a self-call can meet itself. Merge the
+list starting at its callee and the one ending at its caller in graph
+order. A graph `y` on both lists gives `x` then `y` first and `y` then
+`x` second. This preserves the order of discovery and the first
+diagnostic. Enumerating candidates takes one append per list per graph
+and one visit per ordered composition. Each graph still pays for all
+`x + 1` meetings at once, including pairs it skips. All limits during
+closure point at the same group root.
+
 Its own arena takes 87,892 bytes beside the
 syntax arena and the checker's. The search visits each declaration and
 follows each reference once. On Apple silicon, 200 functions naming 40
