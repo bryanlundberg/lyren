@@ -22,7 +22,7 @@ let partial_logs := (
     status := pass,
     checker := next,
     verdict := reject,
-    rule := type_mismatch,
+    rule := effect_mismatch,
     at := (line := 8, text := "(run"),
     message := "The argument logs, and g is pure.",
   ),
@@ -69,7 +69,7 @@ let named_logs := (
     status := pass,
     checker := next,
     verdict := reject,
-    rule := type_mismatch,
+    rule := effect_mismatch,
     at := (line := 8, text := "(run"),
     message := "run logs beside e, and g is pure.",
   ),
@@ -266,4 +266,124 @@ let diverging_row := (
     verdict := accept,
   ),
   execute := (status := pass, value := "3", native := pass),
+)
+
+// Chapter 28, Effects. The local's annotation alone rules out loud, even
+// when the body never calls it.
+let local_bound := (
+  id := "EFF.ROW.116",
+  law := "R055",
+  source := raw """
+    let loud : u32 -> u32 / log := | n -> (log "x"; n)
+
+    let main := | () -> (let f : u32 -> u32 := loud; 1)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 3, text := "loud"),
+    message := "f must be pure, but loud logs.",
+  ),
+)
+
+// Both functions fit the wider row. Binding either of them is pure.
+let local_wider := (
+  id := "EFF.ROW.117",
+  law := "R055",
+  source := raw """
+    let loud : u32 -> u32 / log := | n -> (log "x"; n)
+
+    let quiet : u32 -> u32 := | n -> n
+
+    let main : () -> u32 :=
+      | () -> (
+        let f : u32 -> u32 / log := loud;
+        let g : u32 -> u32 / log := quiet;
+        1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "1", native := pass),
+)
+
+// Allowing log alone would repair neither of these types.
+let other_input := (
+  id := "EFF.ROW.118",
+  source := raw """
+    let loud : u32 -> u32 / log := | n -> (log "x"; n)
+
+    let use : (u8 -> u32) -> u32 := | f -> f 1
+
+    let main := | () -> use loud
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 5, text := "loud"),
+    message := "use passes a u8, but loud takes a u32.",
+  ),
+)
+
+let other_result := (
+  id := "EFF.ROW.119",
+  source := raw """
+    let loud : u32 -> u32 / log := | n -> (log "x"; n)
+
+    let pick : () -> (u32 -> u8) := | () -> loud
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 3, text := "loud"),
+    message := "pick promises a function that returns a u8, but loud returns a u32.",
+  ),
+)
+
+// The row of the input differs. The outer functions are both pure.
+let other_callback := (
+  id := "EFF.ROW.120",
+  source := raw """
+    let use : (u32 -> u32) -> u32 := | f -> f 1
+
+    let run : (u32 -> u32 / log) -> u32 := use
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 3, text := ": (u32"),
+    message := "run may get a function that logs, but use needs a pure one.",
+  ),
+)
+
+// Only the last arrow of loud carries log.
+let curried_argument := (
+  id := "EFF.ROW.121",
+  law := "R055",
+  source := raw """
+    let loud : u32 -> u32 -> u32 / log := | x y -> (log "x"; x + y)
+
+    let use : (u32 -> u32 -> u32) -> u32 := | f -> f 1 2
+
+    let main := | () -> use loud
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 5, text := "loud"),
+    message := "Applying loud to both inputs logs, but use expects a pure function.",
+  ),
 )

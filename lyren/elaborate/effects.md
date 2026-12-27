@@ -8,6 +8,15 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   function type in a signature or an input has exactly the effects it
   names. A pure function fits where wider effects are allowed. Top-level
   initialization runs none.
+- **Function values.** If `loud : u32 -> u32 / log` stands where `u32 -> u32`
+  is expected, the error at `loud` is `effect` in an argument, a clause body,
+  an annotated `let`, a match arm or an array. If the result must be `u8`, the
+  error is `type`. After a failed comparison, [the checker](joins.lyr) tries
+  the function's own row in the expected arrow. A curried function can have
+  its row on a later arrow, so the rows in its result can grow as in a join.
+  See [chapter 28](../.x/spec/28-computation.md#effects), the
+  [written rows](../.x/tests/effects/rows/written.lyr) and
+  [#3612](https://github.com/ubugeeei-prod/lyren/issues/3612).
 - **Effect rows.** A row is a union: its order and a repeated effect mean
   nothing, and `state, state r` is `state`. `diverge` counts anywhere in
   it. Effects named beside a variable are not part of what the variable
@@ -83,8 +92,7 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   reaches the result of an arrow, a product, an array and an option, see
   [joins.lyr](joins.lyr). The inputs of such functions have to be the same, so a
   function that takes `u8 -> u8` and one that takes `u8 -> u8 / log` are a type error in
-  either order. Where a written row leaves out an effect of an arm or an element, that
-  is an effect error there. An argument that has too many effects stays a type error.
+  either order.
   The first alternative still fixes every other type around a function, as a box, a
   cell, a future in an array, `result` and a sum. A local whose type is open, as after
   `let n := none`, takes the effects of the alternatives before it, so in

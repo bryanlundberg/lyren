@@ -84,6 +84,13 @@ through a higher-order argument. Include implicit drops, handlers and
 possible failures. A pure arrow can satisfy a wider allowance. No reverse
 weakening. This inclusion rule creates no record or nominal subtyping.
 
+When a function exceeds its effect allowance and otherwise fits, report
+an effect error. Apply this rule to arguments, clause bodies,
+annotated `let` bindings, match arms and array elements. Report a type
+error if an input or the result also differs, or if the rows must be
+equal, as at an arrow input in a [join](#joining-latent-effects) or
+behind a mutable or invariant position.
+
 Unify equal prefixes modulo ordering, then solve each distinct open tail
 with the opposite residual prefix and one fresh shared tail. Propagate
 exclusions and reject occurs cycles. A closed side cannot absorb extra

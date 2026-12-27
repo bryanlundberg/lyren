@@ -112,11 +112,17 @@ let open_arrow :=
       let result := open_rows e (type_second e t) at;
       let letter := new_type e type_effect_variable joined_binder 0 0 at / 16;
       let row    := letter_effects letter;
-      let made   := new_type e (noted_word e t) (type_first e t) result row at;
-      let _      := copy_arrow_erasure e t made 0 at;
+      let made   := arrow_with_row e t result row at;
       let _      := solve e letter (type_effects e t);
       ascend_by e 2 made
     )
+
+let arrow_with_row :=
+  | (e : bytes) (t result row at : u32) : u32 -> (
+    let made := new_type e (noted_word e t) (type_first e t) result row at;
+    let _    := copy_arrow_erasure e t made 0 at;
+    made
+  )
 
 // The last alternative is checked, so the rows have all their effects.
 let close_joined :=
@@ -179,9 +185,48 @@ let found_row :=
       | _ -> load_word e (row + 4)
   )
 
-// An alternative does not fit the type of all of them. Where it would with more effects
-// in the rows that alternatives add to, a written row is what refuses it, as with the
-// signature of a declaration. An input that differs is a type error.
+// An excess effect has its own rule. The caller supplies the position and
+// handles any other mismatch, as for an alternative below.
+let refuse_expected :=
+  | (e : bytes) (expected found : u32) : bool -> match true with
+    | _ when elaborate_failed e -> false
+    | _ when differs_only_in_row e (resolve e expected) (resolve e found) -> (
+      let _ := note_reason e reason_row expected found;
+      0 < reject_rule e rule_effect nowhere
+    )
+    | _ -> (
+      let _ := note_reason e reason_expects expected found;
+      false
+    )
+
+// A top-level value (kind 3) in let g : t := f meets t at the signature.
+// Compare f as for a local let. A clause has its own inferred effects.
+let exceeds_bound :=
+  | (e : bytes) (kind written found : u32) : bool -> match kind with
+    | 3 when is_arrow e (resolve e written) ->
+      differs_only_in_row e (resolve e written) (resolve e found)
+    | _                                     -> same_shape e written found
+
+// Chapter 28. Retry a failed comparison with the function's own row. A fresh
+// letter here would still have to satisfy the bound that the call just missed.
+// A curried function carries its effects on a later arrow, so let the rows
+// in the result grow as for a join. Inputs and mutable places stay fixed.
+let differs_only_in_row :=
+  | (e : bytes) (wanted found : u32) : bool -> match true with
+    | _ when opposite (is_arrow e wanted) -> false
+    | _ when opposite (is_arrow e found)  -> false
+    | _ when joins_rows e wanted          -> false
+    | _ -> (
+      let result := resolve e (type_second e wanted);
+      let later  := open_rows e result nowhere;
+      let row    := type_effects e found;
+      match later - result with
+        | 0 when row = type_effects e wanted -> false
+        | _ -> unify e (arrow_with_row e wanted later row nowhere) found
+    )
+
+// meets_expected already compared arrows. Alternatives can also differ in
+// the rows of functions inside a product, an option or an array.
 let refuse_alternative :=
   | (e : bytes) (at : u32) : u32 -> (
     let reason := load_word e noted_reason;
@@ -190,6 +235,7 @@ let refuse_alternative :=
     match true with
       | _ when elaborate_failed e                 -> reject_rule e rule_type at
       | _ when opposite (reason = reason_expects) -> reject_rule e rule_type at
+      | _ when is_arrow e (resolve e wanted)      -> reject_rule e rule_type at
       | _ when unify e (open_rows e wanted at) found -> (
         let _ := note_reason e reason_row wanted found;
         reject_rule e rule_effect at
