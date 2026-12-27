@@ -501,9 +501,9 @@ let drop : ref file -> () :=
   an implicit call fails at the end of the scope.
 - **Unsupported.** Each construction needs a cleanup that reaches the declared
   destructor. Owners returned by functions, hidden in aggregates, made through
-  aliases or moved on only some paths give unsupported `destructor`. So do sums,
-  generic destructors and constructors passed as functions. The restrictions
-  of `defer` also apply.
+  aliases, moved on only some paths or beside a local `drop` give unsupported
+  `destructor`. So do sums, generic destructors and constructors passed as
+  functions. The restrictions of `defer` also apply.
 - **Not decided.** The chapter refuses a second input too, but `drop n xs` of
   [list.lyr](../std/next/list.lyr) has one beside the type `list`. A `drop` with two
   inputs stays an ordinary function
