@@ -2,12 +2,7 @@
 
 let
   inherit (pkgs.stdenv) hostPlatform;
-  # The pinned nixpkgs predates mold's Mach-O linker.
-  mold = pkgs.fetchzip {
-    name = "mold-3.1.0";
-    url = "https://github.com/rui314/mold/releases/download/v3.1.0/mold-3.1.0-arm64-macos.tar.gz";
-    hash = "sha256-TyPjXrPFk0/I9CuMcMHnKeyVMs82tXu59iGdvTReFLI=";
-  };
+  mold = pkgs.callPackage ./mold.nix { };
   tools =
     with pkgs;
     [
@@ -29,7 +24,7 @@ let
 in
 pkgs.mkShellNoCC {
   packages = tools;
-  passthru = { inherit tools mold; };
+  passthru = { inherit tools; };
   # The Darwin packer uses the host SDK.
   shellHook = pkgs.lib.optionalString hostPlatform.isDarwin ''
     unset DEVELOPER_DIR SDKROOT

@@ -12,23 +12,22 @@
         "x86_64-linux"
       ];
       pkgsFor = system: nixpkgs.legacyPackages.${system};
-      shells = eachSystem (system: import ./.x/nix/shell.nix { pkgs = pkgsFor system; });
+      shells = eachSystem (system: import ./nix/dev-shell.nix { pkgs = pkgsFor system; });
       packages = eachSystem (
         system:
         let
           pkgs = pkgsFor system;
-          shell = shells.${system};
-          lyren = pkgs.callPackage ./.x/nix/package.nix { inherit (shell) mold; };
+          lyren = pkgs.callPackage ./package.nix { };
         in
         {
           inherit lyren;
           default = lyren;
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-          inherit (shell) mold;
+          mold = pkgs.callPackage ./nix/mold.nix { };
           dev = pkgs.buildEnv {
             name = "lyren-dev-tools";
-            paths = map lib.getBin shell.tools;
+            paths = map lib.getBin shells.${system}.tools;
             pathsToLink = [ "/bin" ];
           };
         }

@@ -3,29 +3,31 @@
   stdenvNoCC,
   apple-sdk,
   bash,
+  callPackage,
   coreutils,
   diffutils,
   findutils,
   gitMinimal,
-  mold,
 }:
 
 let
   inherit (stdenvNoCC.hostPlatform) isDarwin isLinux;
+  # As an argument, callPackage would fill it with the mold of nixpkgs.
+  mold = callPackage ./nix/mold.nix { };
 in
 stdenvNoCC.mkDerivation {
   pname = "lyren";
   version = "unstable";
   src = lib.fileset.toSource {
-    root = ../..;
+    root = ./.;
     fileset = lib.fileset.unions [
-      ../../.config.lyr
-      (lib.fileset.difference ../../.x ../../.x/nix)
-      ../../coda
-      ../../lyren
-      ../../qy/error/.config.lyr
-      ../../tono
-      ../../tests/bootstrap/lower.b0
+      ./.config.lyr
+      ./.x
+      ./coda
+      ./lyren
+      ./qy/error/.config.lyr
+      ./tono
+      ./tests/bootstrap/lower.b0
     ];
   };
 

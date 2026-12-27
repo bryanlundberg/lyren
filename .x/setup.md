@@ -46,6 +46,14 @@ project. Commit its lock file and run `nix flake update lyren` to change the pin
 Both `packages.<system>.default` and `packages.<system>.lyren` install `bin/lyr`.
 Keep it with its private tools and standard library under `libexec/lyren`.
 
+To build with the nixpkgs of the other project instead, call the root
+[package.nix](../package.nix) from its outputs. It needs no further arguments and
+brings its own [linker for the Mac](../nix/mold.nix):
+
+```nix
+pkgs.callPackage "${lyren}/package.nix" { }
+```
+
 ### Work on Lyren
 
 `./x dev` opens the development shell on Apple silicon or Linux x86-64. On a Mac,
@@ -59,9 +67,10 @@ the same locked nixpkgs through [shell.nix](../shell.nix) without asking Nix to
 open the Git repository or copy local build outputs into the store.
 
 With direnv hooked into your shell, review [`.envrc`](../.envrc),
-[`shell.nix`](../shell.nix), [the tool list](nix/shell.nix) and the root lock
-before running `direnv allow .` in a trusted checkout. Both standard direnv and
-nix-direnv load the pinned shell directly. Run `direnv deny .` to opt out.
+[`shell.nix`](../shell.nix), [the tool list](../nix/dev-shell.nix), [the
+linker](../nix/mold.nix) and the root lock before running `direnv allow .` in a
+trusted checkout. Both standard direnv and nix-direnv load the pinned shell directly.
+Run `direnv deny .` to opt out.
 
 To test a committed revision locally, export its tracked files to a clean directory.
 This is also useful when Nix cannot open the checkout.
@@ -73,7 +82,7 @@ nix flake check --no-update-lock-file "path:$src"
 nix run "path:$src" -- --help
 ```
 
-The [package check](nix/package.nix) checks an S0 unit outside the source tree.
+The [package check](../package.nix) checks an S0 unit outside the source tree.
 It runs the packet example through the installed interpreter and native compiler
 and checks both outputs.
 The [Nix workflow](../.github/workflows/nix.yml) also builds a new project on Linux.

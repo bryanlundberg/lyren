@@ -8,4 +8,4 @@ in
 {
   pkgs ? import nixpkgs { },
 }:
-import ./.x/nix/shell.nix { inherit pkgs; }
+import ./nix/dev-shell.nix { inherit pkgs; }
