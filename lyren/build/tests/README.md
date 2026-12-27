@@ -750,6 +750,11 @@ if [ "$1" = 52 ] || [ "$1" = 58 ]; then
         echo ready >"$here/checked"
         break
       fi
+      if [ "$1" = 58 ] && [ -f "$here/pause" ]; then
+        /bin/sleep 0.45
+        echo ready >"$here/paused"
+        break
+      fi
       if [ "$1" = 58 ] && [ -s "$here/../tail/.work/dev/app/other.b0" ]; then
         echo ready >"$here/downloaded"
         break
@@ -776,6 +781,31 @@ SH
   test "$(grep -c '/batch 200 128' seen)" = 1
   test "$(grep -c '/ac/' seen)" = 1
   mv held-row "$first"
+
+  # With a fourth target still to start, keep the last two keys together.
+  # A split would also fetch their common blob twice.
+  cp -R orig four
+  cp four/app/other.lyr four/app/another.lyr
+  sed '/^let {pub} project/,$d' orig/app/.config.lyr >four/app/.config.lyr
+  cat >>four/app/.config.lyr <<'LYREN'
+let another := binary (name := "another", deps := [facade])
+
+let {pub} project := package (targets := [direct, through, other, another])
+LYREN
+  cp -R four publish
+  before=$(wc -l <requests.log)
+  (cd publish && "$work/lyr" --write-shared-cache "$url" build --jobs 1)
+  tail -n "+$((before + 1))" requests.log |
+    awk '$1=="GET" && /\/ac\// {print $2}' | cut -d/ -f4 >four-keys
+  row=$store/ac/$(sed -n 1p four-keys)
+  mv "$row" held-row
+  tail -c64 "$store/ac/$(sed -n 2p four-keys)" >slow/hold
+  touch slow/pause
+  check_batch four Built,Restored,Restored,Restored 4 2
+  test -s slow/paused
+  test "$(grep -c '/batch 200' seen)" = 2
+  cmp clean/.work/dev/app/other.b0 four/.work/dev/app/another.b0
+  mv held-row "$row"
   lyr=$work/lyr
 
   # A matching local file ends a check without a second message. The

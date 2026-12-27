@@ -98,9 +98,12 @@ lyr --batch-shared-cache https://cache.example build --jobs 4
 For two to sixteen active lanes an unlabeled build can group unresolved
 actions. The [scheduler](../cli/lanes.lyr) counts a worker as ready when
 it finishes or sends a digest. Local hits send none. Workers wait for
-responses outside product locks. A free lane can take another job. The parent
-requests index rows when all remaining active workers have asked for keys.
-A slow worker can delay this step. The extra files and maximum request
+responses outside product locks. A free lane can take another job. While
+targets remain to start, the parent groups keys from all active workers.
+Once the last target starts, workers that already received a final reply
+can finish a download or a compilation in parallel with the last index
+request. A worker that may still ask for a key or a blob holds the batch.
+An empty batch makes no request. The extra files and maximum request
 size limit grouping to sixteen lanes. Other lane counts and single-target
 commands use ordinary read-only lookups.
 
@@ -131,6 +134,9 @@ download already in progress.
 The [loopback fixture](tests/README.md#replay-batch-reads-on-macos) reverses
 the rows and holds one local check until two unrelated consumers have
 installed their common image. It checks a single GET for that image.
+With two jobs it also holds a download until the third and last target
+restores. Adding a fourth target changes the decision. The last two
+consumers must share one index request and one download.
 
 ## Action key and directory format
 
@@ -224,6 +230,14 @@ obtained after resolving every check. `dispatch_ready` proves that resolving
 the matching checks suffices to dispatch. The empty list needs no download.
 This assumes a fixed batch and a faithful projection of events, including
 exits. It says nothing about how soon each worker will decide.
+
+`last_batch_safe` compares the final index decision to one made after
+all workers with a final reply exit. Both wait or send the same ordered
+keys. `last_keys` uses `dispatch_safe` to relate the sent keys to all
+remaining requests. This relies on no new worker replacing an exiting
+one. Builds start targets in graph order, so [the last target's start
+bit](../cli/lanes.lyr) establishes that condition. If a failure prevents
+that target from starting, the driver keeps the original wait.
 
 This model does not verify the [body analysis](../compiler/body_key.lyr),
 driver, IPC, HTTP parser, hash provider, producer authentication or atomic storage.
@@ -472,3 +486,30 @@ The remaining rows use four jobs and the inputs above. The single image
 case has no unrelated digest to release. The full workspace returned
 16,120,800 bytes in both modes and the median regressed. With fewer than
 20 pairs the nearest-rank p95 is the maximum. Keep grouping opt-in.
+
+## The final index batch
+
+Compare batch mode at `bec76a90a` with the last-target check using the same
+paired macOS setup. For the first two rows use the two-job
+[tail case](tests/README.md#replay-batch-reads-on-macos) on fresh clients.
+Remove the first index row for each driver and leave the other two hits.
+Time the build with unmodified tools first. For a separate control wrap
+`lyr-tools` for both drivers to sleep 100 ms before each operation 58.
+Each build ran it twice. The timing trials omit the fixture's wait loop.
+
+| Case | Pairs | GETs | Median ms | p95 ms | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One miss and two hits | 21 | 4 | 121 → 118 | 205 → 150 | 10 |
+| Same with two added delays | 15 | 4 | 367 → 259 | 846 → 487 | 15 |
+| Twelve edited callers, hits | 21 | 4 | 206 → 195 | 545 → 459 | 7 |
+| Twelve edited callers, misses | 21 | 3 | 184 → 186 | 377 → 466 | 11 |
+| Cold, repeated image | 21 | 4 | 158 → 166 | 376 → 412 | 11 |
+| Warm, unchanged | 21 | 0 | 79 → 92 | 146 → 154 | 6 |
+| Cold, 95 targets | 7 | 119 | 1,807 → 1,831 | 1,964 → 2,227 | 3 |
+
+The last five rows use four jobs. All images matched independent builds.
+The two-job case returned 2,879 bytes per build. GETs and response bytes
+stayed the same within each pair. Only the delayed case consistently
+benefited. A separate trial skipped finishing lanes even before the last
+target started. In the four-target replay that split the last two keys,
+downloaded their common image twice and raised GETs from four to six.

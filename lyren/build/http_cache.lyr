@@ -129,7 +129,8 @@ let lane_blob : u32 -> u32 :=
 // completion pipe has multiple writers, each writing a single byte.
 // Table words are file, reader, writer, phase and digest. Phase 1 parks
 // for an index row, 2 parks for an image, and 3 checks a local candidate
-// for the given blob. Phase 0 has no outstanding request or check.
+// for the given blob. Phase 0 is vacant or may still request a key.
+// Phase 4 has received its final reply but has not exited yet.
 let query_size := 20
 
 let channel := new (u32, u32, bytes)
@@ -267,25 +268,32 @@ let queued_read : cache_plan -> u32 -> u32 :=
       store_word t (at + 12) (event / most_lanes)
     )
 
-// Keep the index batch together. Between batches, service each blob as
-// soon as its own local checks finish, even while other workers compile.
-let flush_reads : cache_plan -> u32 -> u32 :=
-  | plan busy -> match plan with
+// Builds start in graph order. Once the last target has started, no
+// finishing lane can add a replacement worker to the next index batch.
+let flush_reads : cache_plan -> bool -> u32 :=
+  | plan last -> match plan with
     | individual _ -> 0
-    | grouped (origin, t, recent) -> match pending_keys t 0 0 = busy with
-      | false -> send_images origin t 0 recent
-      | true -> (
-        let keys := batch_keys t 0 0;
-        let rows := call_tools 57 origin 0 keys;
-        send_rows t 0 rows recent
-      )
+    | grouped (origin, t, recent) -> (
+      let _ := send_images origin t 0 recent;
+      match index_ready t 0 last false with
+        | false -> 0
+        | true -> (
+          let keys := batch_keys t 0 0;
+          let rows := call_tools 57 origin 0 keys;
+          send_rows t 0 rows recent
+        )
+    )
 
-let pending_keys : bytes -> u32 -> u32 -> u32 :=
-  | t at count -> match size t - at with
-    | 0 -> count
+// last_batch_safe in tests/dependent/cache_batch.lyr. Keep earlier
+// batches together and never issue an empty request.
+let index_ready : bytes -> u32 -> bool -> bool -> bool :=
+  | t at last seen -> match size t - at with
+    | 0 -> seen
     | _ -> match load_word t (at + 12) with
-      | 1 -> pending_keys t (at + query_size) (count + 1)
-      | _ -> pending_keys t (at + query_size) count
+      | 0 when load_word t at = 0 -> index_ready t (at + query_size) last seen
+      | 1 -> index_ready t (at + query_size) last true
+      | 4 when last -> index_ready t (at + query_size) last seen
+      | _ -> false
 
 let batch_keys : bytes -> u32 -> u32 -> u32 :=
   | t at keys -> match size t - at with
@@ -345,7 +353,7 @@ let reply_to : bytes -> u32 -> batch_reply -> u32 :=
         length_only h
       );
     let _ := store_word word 0 n;
-    let _ := store_word t (at + 12) 0;
+    let _ := store_word t (at + 12) 4;
     write_all (load_word t (at + 8)) word 0 4
   )
 
