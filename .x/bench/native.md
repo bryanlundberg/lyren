@@ -71,8 +71,9 @@ their last two columns show how much a measurement differs. With the sources fro
 - **The input.** The lifter refused `host_read`, so `json` went on without Coda. It is a
   [call of the system](../../coda/lift/README.md#processes) in a module now.
 - **The square root** is [one instruction](../../coda/lift/README.md#floating-numbers).
-- **Floats** [live in registers for them](../../coda/machine/README.md) from one operation to the
-  next. On x86-64 alone so far.
+- **Floats** lived in registers for them from one operation to the next. A first form of that
+  made these times. The [registers of both processors](../../coda/machine/README.md) took its
+  place, see [below](#words-with-the-bits-of-a-float--2026-12-28).
 - **Whole words.** A program knows words of 32 bits, so an `f64` went through the memory in
   two halves. [`pairs`](../../coda/graph/README.md#optimize-a-module) makes one access of two.
 - **Loads.** [`loads`](../../coda/graph/checks.md) goes on behind a store that cannot be at the same
@@ -121,3 +122,43 @@ the time stayed the same, as that of the seven other programs that were measured
 tests for a NaN the loop took about 3 ms less, but the bits of a NaN are part of the language.
 
 `list` follows two addresses for each item, since a box is a slot that names another slot.
+
+## Words with the bits of a float · 2026-12-28
+
+The same machine, 15 runs in turn, the least and in brackets the median. Coda got registers for
+floats and vectors on both processors, which took the place of the first form above. The
+first row is `4e4ed129e`, and each row below it has the change of the ones above, too:
+
+| State | `mandelbrot` | `nbody` |
+| --- | ---: | ---: |
+| Before all of it | 106.6 (124.9) | 1,000.2 (1,063.4) |
+| The changes above with the new registers | 113.4 (122.5) | 59.6 (70.5) |
+| `fold` takes `bits` and `from_bits` of each other away again | 52.7 (59.9) | 30.1 (33.1) |
+| Words with the bits of a float are in float registers | 47.1 (49.9) | 22.9 (26.2) |
+| A block gets a float in place of its bits | 38.3 (46.9) | 24.8 (27.9) |
+
+The last row is also the newest state of the compiler. `nbody` gains nothing by it, as its
+medians lie within what two runs differ.
+
+- **Words.** An access has words and no floats, so a number went from one kind of register to
+  the other at each load and store. Now [the word is there from the start](../../coda/arch/x64/README.md#words-with-the-bits-of-a-float).
+  On x86-64 alone so far.
+- **Inputs.** A program keeps its floats as words over the edges of a loop. If all uses
+  want the float, [the input is one](../../coda/graph/shorter.md#floats-that-a-block-gets).
+
+All of it together, with the sources from before for the first column:
+
+| Program | `4e4ed129e` | Now |
+| --- | ---: | ---: |
+| `json` | 501.3 (571.6) | 32.6 (38.3) |
+| `cd` | 298.9 (321.8) | 96.6 (105.6) |
+| `havlak` | 187.2 (209.5) | 102.7 (121.6) |
+| `bounce` | 160.8 (176.0) | 29.7 (39.0) |
+| `list` | 79.4 (97.1) | 69.4 (82.2) |
+| `mandelbrot` | 113.7 (124.7) | 39.8 (45.6) |
+| `nbody` | 1,045.5 (1,065.7) | 23.0 (28.5) |
+| `permute` | 59.0 (65.7) | 37.2 (43.9) |
+| `queens` | 53.7 (64.6) | 16.5 (19.0) |
+| `sieve` | 100.3 (108.8) | 40.5 (44.8) |
+| `storage` | 350.3 (388.9) | 245.5 (271.7) |
+| `towers` | 134.9 (149.4) | 40.5 (44.8) |
