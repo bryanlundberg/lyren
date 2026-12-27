@@ -94,7 +94,8 @@ these two hold:
   comes back at its use. Results, effects and traps are the same, but a run in Wire v2 has
   fewer steps, since `const` is one in Wire v1.
 - No block stands in front of one that dominates it. Wire v1 allows it if no operand asks
-  for the other order. The writer puts such a block behind them and moves no other one.
+  for the other order. The writer takes the blocks in their order and puts those that
+  dominate one, and have no place yet, right in front of it.
 
 [written.txt](../../tests/compiler/coda/wire/written.txt) says for each module of the
 repository which of these holds.

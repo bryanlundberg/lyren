@@ -73,7 +73,7 @@ The tool prints nothing else then. It adds these:
 | --- | --- |
 | `unsupported profile` | The module has vectors, or a profile that the reader does not take |
 | `unsupported request` | See above |
-| `unsupported size` | More work than the fuel of the tool allows: 32 Mi units in a pass, where a byte of output is one and a step of the arithmetic for a float is four. Thousands of different floats come to it |
+| `unsupported size` | More work than the fuel of the tool allows: 32 Mi units in a pass, where a byte of output is one and a step of the arithmetic for a float is four. Thousands of ordinary floats fit, but only a few hundred different ones near the ends of the exponents of `f64` |
 
 The tool goes over a module once without output and then again with it, so this answer
 never follows a part of the text.
