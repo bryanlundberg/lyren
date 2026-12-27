@@ -103,21 +103,32 @@ with code addresses. The lowerer for the Cortex-M3 answers `unsupported type` or
 ## F1
 
 The reader, the verifier, the interpreter and the passes have [these
-floats](../../graph/floats.md), with a conversion to words only toward zero. So have the
-compilers for [WebAssembly and WASI](../../graph/floats.md#in-webassembly) and the lowerers
+floats](../../graph/floats.md). So have the compilers for
+[WebAssembly and WASI](../../graph/floats.md#in-webassembly) and the lowerers
 for all processors but the [Cortex-M3](../../arch/thumbv7m/README.md#floats), which has no
 instruction for floats. That lowerer answers `unsupported type` or `unsupported
 instruction`.
 
-Use binary32 and binary64 with gradual underflow and nearest ties to even.
-Round add, subtract, multiply, divide and square root once at result
-width. No contraction or reassociation. Arithmetic NaNs become 7fc00000
-or 7ff8000000000000. Loads, stores and reinterpretation preserve every bit.
+Use binary32 and binary64 with gradual underflow. Round floating-point
+results to nearest, ties to even. Round add, subtract, multiply, divide
+and square root once at result width. No contraction or reassociation.
+Arithmetic NaNs become 7fc00000 or 7ff8000000000000. Loads, stores and
+reinterpretation preserve every bit.
 Signed zeros compare equal. Unordered comparisons are false except
-inequality. Convert integers directly at destination precision. Round
-float to integer in the requested direction then trap on nonfinite or
-out-of-range results. Fallible source operations branch before a trap.
-See [number semantics](../../../lyren/.x/spec/15-numeric.md).
+inequality. Convert integers directly at destination precision.
+
+The only conversions from a float to an integer are `to_u` (unsigned)
+and `to_s` (signed). Both round toward zero and take no rounding mode.
+They trap on a nonfinite input or if the rounded integer falls outside
+the destination range. Thus `to_u` gives 0 for −0.75 and traps for −1.
+
+For other directions the front end rounds to an integral float first.
+In [Lyren](../../../lyren/.x/spec/15-numeric.md) this step applies to
+`floor`, `ceil` and `nearest` (ties to even). `trunc` already rounds
+toward zero. For a fallible conversion, check finiteness and the range
+of the rounded value and branch on failure before issuing `to_u` or `to_s`.
+For example, `floor` rounds −0.75 to −1, outside the unsigned range.
+
 On x64 use scalar SSE2, on AArch64 scalar FP and on RISC-V the matching
 F or D extension when available. Establish the rounding and subnormal
 mode and restore foreign state at boundaries. Wasm and native backends

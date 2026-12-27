@@ -69,9 +69,10 @@ Lyren program reaches a trap or shift modulo.
 | `["bits",a]`, `["from_bits",a]` | `T`, `F` | The same bits. 32 with 32, 64 with 64 | | F1 |
 | `["from_u",F,a]` `from_s` | `F` | The nearest float of a word | | F1 |
 | `["widen",a]`, `["narrow",a]` | `f64`, `f32` | Exact, and the nearest float | | F1 |
-| `["to_u",T,a]` `to_s` | `T` | Toward zero | NaN, or outside `T` | F1 |
+| `["to_u",T,a]` `to_s` | `T` | Toward zero | Nonfinite input or rounded integer outside the range of `T` | F1 |
 
-Rounding is to nearest, ties to even. A NaN that an operation produces is the
+Except for [conversion to an integer](extensions.md#f1), rounding is to
+nearest, ties to even. A NaN that an operation produces is the
 positive quiet NaN with only the high fraction bit set. A division by zero gives an
 infinity or a NaN and never traps. `fmuladd` is the only operation whose result a
 target chooses. Explicit non-default rounding modes, checked IEEE exception flags, and

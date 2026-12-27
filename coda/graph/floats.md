@@ -45,9 +45,10 @@ above is 2.
   a literal, `bits`, `from_bits`, an edge, a call and a store keep each bit.
 - 0 and -0 are equal, and a NaN equals nothing, not even itself. Two values are unequal
   where `feq` gives 0.
-- `to_u` and `to_s` trap for a NaN, an infinity, and a number that T does not have after its
-  fraction is gone. So `to_u` gives 0 for -0.5 and traps for -1. No other operation on
-  floats traps, also not a division by 0.
+- `to_u` and `to_s` always round toward zero. They trap for a NaN, an infinity, or a
+  number that T cannot hold after rounding. So `to_u` gives 0 for -0.75 and traps for -1.
+  The [front end](../.x/spec/extensions.md#f1) handles other rounding directions.
+  No other operation on floats traps, even a division by 0.
 
 A `load` or a `store` moves words, so a float goes through `bits` and `from_bits`. `switch`,
 the other operations and every action take words too, and a float is a refusal `G2` there. So
@@ -59,8 +60,6 @@ are two floats of different types. A type that an instruction cannot name is `P8
 - `fma` and `fmuladd` of the [proposed table](../.x/spec/instructions.md#3-floats). The
   contract names no operation with three inputs, and forbids that a target chooses whether
   a product is rounded.
-- A `to_u` or `to_s` that rounds in another direction than toward zero. The contract wants
-  the direction that the source asks for. This stays open.
 
 ## In the interpreter
 
