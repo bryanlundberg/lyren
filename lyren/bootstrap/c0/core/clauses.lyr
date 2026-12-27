@@ -493,7 +493,8 @@ let clause_cursor :=
     )
     | _          -> word b (p + 4)
 
-// The last binding can capture the remaining product.
+// The last binding can capture the remaining product. A wrapper has a group behind its
+// name.
 let pattern_more :=
   | (b : bytes) (p depth : u32) : bool -> match word b p with
     | 0  -> false
@@ -503,7 +504,8 @@ let pattern_more :=
       | _ -> pattern_more b (p + 12) (depth - 1)
     | _ when 0 < depth -> pattern_more b (p + 12) depth
     | 44               -> true
-    | _                -> word b (p + 12) = 44
+    | _ when word b (p + 12) = 40 -> pattern_more b (p + 12) 0
+    | _                           -> word b (p + 12) = 44
 
 // A field's pattern names its label, in the order of the type.
 let component :=
@@ -539,6 +541,26 @@ let pattern_items :=
       )
   )
 
+// One pattern for each input. One that leaves values out needs a function with a single
+// input, and one with the name of a wrapper needs parentheses here.
+let input_patterns :=
+  | (b : bytes) (t : u32) : u32 -> (
+    let k := peek b;
+    let _ := match narrows b k with
+      | true  -> at_token b (position b) 50
+      | false -> match k with
+        | _ when k < symbol_rows             -> 0
+        | _ when word b (k + 8) = 4294967293 -> at_token b (position b) 50
+        | _                                  -> 0;
+    match curried t with
+      | false -> pattern (b, t)
+      | true  -> (
+        let node := t - curried_types;
+        let _    := pattern (b, word b node);
+        input_patterns b (word b (node + 4))
+      )
+  )
+
 let pattern : (bytes, u32) -> u32 :=
   | (b, t) -> match peek b with
     | 40 when word b (position b + 12) = 41 -> (
@@ -550,8 +572,11 @@ let pattern : (bytes, u32) -> u32 :=
       let _     := take b;
       let items := match true with
         | _ when ends_open b (position b) 0 -> open_items b t
-        | _ when is_field b t               -> (let only := component b t; expect b 44)
-        | _                                 -> pattern_items b t;
+        | _ when simple_type t -> match pattern_more b (position b) 0 with
+          | true  -> fail b 11
+          | false -> pattern (b, t)
+        | _ when is_field b t  -> (let only := component b t; expect b 44)
+        | _                    -> pattern_items b t;
       expect b 41
     )
     | _  -> (

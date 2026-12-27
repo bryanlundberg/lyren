@@ -21,7 +21,8 @@ decl    = "let" name ":=" "(" ("|" name [type])+ ")"
         | "let" name ":=" "new" type
         | "let" name ":=" "|" group+ [":" type] "->" body
         | "let" name ":=" ("|" head [":" type] "->" body)+
-        | "let" name ":" type "->" type ":=" ("|" pat "->" body | arm+)
+        | "let" name ":" type ("->" type)+ ":=" ("|" input+ "->" body | arm+)
+input   = pat | "(" pat ")"
 head    = "(" shape ":" type ")" | shape
 shape   = decimal | "true" | "false" | name [pat] | "_"
         | "[" "]" | "[" pat "," ".." pat "]"
@@ -321,6 +322,29 @@ Every branch must agree. This check performs no conversion. The compiler
 collects annotated results before checking bodies, so the same spelling
 supports forward calls and mutual recursion. Omit the annotation when the
 body determines the result before its first use.
+
+### Functions of several inputs
+
+~~~lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
+let span := new (u32, u32)
+
+let inside : span -> u32 -> u32 -> u32 :=
+  | (span (low, high)) step n -> low + (n * step) % (high - low)
+
+let main : () -> u32 :=
+  | () -> write (inside (span (65, 91)) 1 27)
+~~~
+
+This program writes B. A signature has an arrow behind each input, and the clause gives
+each one a pattern, as in the full dialect. It means the same as a clause that writes the
+type of each input, `| (span (low, high) : span) (step n : u32) : u32 -> …`, and gives the
+same image. Prefer the signature: it shows the type in one place, and it is the form that
+both dialects read. The name of a wrapper with its pattern stands in parentheses. A
+pattern that leaves values out, such as 0, is E50 where a function has several inputs, so
+name the input and match it in the body.
 
 ### Clauses that name a shape
 
