@@ -289,6 +289,11 @@ between two matching key reads. A producer with an exact match for an
 unused edit must lose to the consumer's checked local image. Damage to
 that image forces a restore.
 
+In `pinned_modules` two private tool wrappers change a transitive source
+after the key is captured and put it back before publication. This makes
+the [snapshot test](../shared_cache.md#one-source-capture-per-action)
+independent of scheduling. Both workspaces must run the captured program.
+
 ### Check a large eviction reply
 
 The [row iterator](../capacity/entries.lyr) returns an index. Allocating

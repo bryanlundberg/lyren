@@ -151,14 +151,32 @@ real hit and reject both bad evidence and an unnecessary request.
 
 This model does not verify the [body analysis](../compiler/body_key.lyr),
 driver, hash provider, producer authentication, atomic storage or progress.
-The prototype assumes stable sources and stable trust in the store and its writers.
-For mixed units, [comparing the inputs before and after](shared_cache.lyr)
-cannot establish what the compiler read [in between](../../tests/dependent/reject/shared_cache.lyr).
-To lift that assumption, key and compile the same immutable snapshot.
+The prototype assumes stable planning, tool identities and trust in the store
+and its writers. See [how the writer pins inputs](#one-source-capture-per-action).
 To support revocation, recheck the generation under the installation lock
 and bind the local product to its trust policy on every reuse path.
 Today a [restored image](workspace.lyr) gets an ordinary local key.
 Turning off network access does not revoke earlier restores.
+
+## One source capture per action
+
+On the build path the [driver](workspace.lyr) captures the framed S0 sources,
+the joined full-dialect modules and their file maps. The key uses this input.
+After a miss, [lowering](written.lyr) replaces the full-dialect rows using
+the same captured text and copies the intervening S0 bytes unchanged.
+An exact local or early shared hit still needs no lowering. The local key
+and remote action formats are unchanged.
+
+In the [model](../../tests/dependent/shared_cache.lyr), `publish_pinned` produces
+a row with evidence for the same snapshot, or no row on failure.
+Two matching reads [cannot provide that evidence](../../tests/dependent/reject/shared_cache.lyr).
+The [regression](tests/budget.lyr) changes a transitive import after
+keying and restores it before publication. The producer and a fresh
+consumer must both print H. A subsequent edit must print J.
+
+This is a per-action capture. Files can change during discovery or between
+individual reads. Planning, negative lookups, the installation lock and
+policy revocation still need a common generation check.
 
 ## Whole workspace replay on a shared directory
 

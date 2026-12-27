@@ -15,6 +15,7 @@ let main : u32 -> u32 :=
     let _      := check_sharing driver work;
     let _      := local_before_shared driver work;
     let _      := shared_modules driver work;
+    let _      := pinned_modules tools work;
     let _      := check_choice     (under tools "evict");
     let _      := check_side_files (under tools "evict");
     let _      := check_file_sizes (under tools "evict");
@@ -52,6 +53,9 @@ let check_cache_proof : u32 -> u32 -> u32 :=
     let (_, extra) := answered driver work args 1;
     let _     := reports extra "error[E38]";
     let _     := reports extra "Expected (((ask key) k) = (skip key))";
+    let _     := save (under work leaf) model;
+    let _     := edit work leaf "exact worker =\n    hit" "exact caller =\n    hit";
+    let _     := wrong_proof driver work args "Expected ((2 = 3)";
     let _     := save (under work leaf) (cat model (lf 0) mixed);
     wrong_proof driver work args "Expected (((built nat) 4) = ((built nat) 3))"
   )
@@ -184,6 +188,53 @@ let shared_modules : u32 -> u32 -> u32 :=
     let _ := ensure (is text "H") "Wrong restored program.\n";
     let _ := edit second "kit/digits.lyr" "48" "47";
     prints reader second run "J"
+  )
+
+// Change a transitive source after hashing the action and restore it before
+// publication. The private tool copies act as barriers, without a timer.
+let pinned_modules : u32 -> u32 -> u32 :=
+  | tools work -> (
+    let copy   := under work "snapshot tools";
+    let _      := system_call "/bin/cp\t-R\t" (cat tools (literal "\t") copy);
+    let dir    := copy_fixture work "mixed" "snapshot writer";
+    let peer   := copy_fixture work "mixed" "snapshot reader";
+    let store  := under work "snapshot cache";
+    let _      := system_call "mkdir\t" store;
+    let leaf   := "kit/digits.lyr";
+    let source := file (under dir leaf);
+    let _      := save (under dir "original") source;
+    let _      := save (under dir "changed") source;
+    let _      := edit dir "changed" "48" "47";
+    let begin  := "if [ \"$1\" = 52 ] && [ -f changed ]; then\n";
+    let move   := "  /bin/mv changed kit/digits.lyr\nfi\n";
+    let _      := barrier copy "lyr-tools" (append (literal begin) (literal move));
+    let back   := "if [ -f original ] && [ ! -f changed ]; then\n";
+    let end    := "  /bin/mv original kit/digits.lyr\nfi\n";
+    let _      := barrier copy "interfaces" (append (literal back) (literal end));
+    let driver := under copy "lyr";
+    let writer := cat driver (literal "\t--write-shared-cache\t") store;
+    let reader := cat driver (literal "\t--shared-cache\t") store;
+    let run    := "\ttest\t//app:run";
+    let (made, _) := answered writer dir run 0;
+    let _ := match file_exists (under dir "original") with
+      | true  -> fail "No edit.\n"
+      | false -> 0;
+    let _ := ensure (same source (file (under dir leaf))) "Source not restored.\n";
+    let _ := ensure (is made "H") "Compiled a different input from the key.\n";
+    let (text, hit) := answered reader peer run 0;
+    let _ := reports hit "Restored  ";
+    let _ := ensure (is text "H") "Published a different input from the key.\n";
+    let _ := prints driver dir run "H";
+    let _ := edit dir leaf "48" "47";
+    prints driver dir run "J"
+  )
+
+let barrier : u32 -> bytes -> u32 -> u32 :=
+  | dir tool script -> (
+    let path := under dir tool;
+    let _    := save_mode (append path (literal ".real")) (file path) 448;
+    let run  := literal "exec \"$0.real\" \"$@\"\n";
+    save_mode path (cat (literal "#!/bin/sh\nset -e\n") script run) 448
   )
 
 // The request names products, plans and rows of modules, and files that lyr did
