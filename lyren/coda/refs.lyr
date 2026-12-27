@@ -52,13 +52,21 @@ let p2_off_off           := p2_base + 20
 
 let p2_defunc_base       := p2_base + 24
 
-let p2_sig_base          := p2_defunc_base + 2048
+// Slot zero holds a prefix length. Each other slot heads a chain of
+// one-based row numbers. Both counts and links fit in 16 bits.
+let p2_buckets        := 256
 
-let p2_sig_types_base    := p2_sig_base + 8192
+let p2_first_base     := p2_defunc_base + p2_defunc_limit * 4
 
-let p2_trap_base         := p2_sig_types_base + 16384
+let p2_next_base      := p2_first_base + p2_buckets * 2
 
-let p2_visit_base        := p2_trap_base + 2048
+let p2_sig_base       := p2_next_base + p2_defunc_limit * 2
+
+let p2_sig_types_base := p2_sig_base + 8192
+
+let p2_trap_base      := p2_sig_types_base + 16384
+
+let p2_visit_base     := p2_trap_base + 2048
 
 // Two bits per declaration, outside and inside flat memory. Round
 // up to whole words so p2_reset clears exactly this table.
@@ -189,13 +197,81 @@ let p2_is_p2_arrow :=
     match true with
       | _ when opposite (type_kind e t = type_arrow) -> false
       | _ when 0 < load_word f p2_off_off            -> false
-      | _ when p2_is_defunc e f t -> false
-      | _                         -> p2_arrow_depth e t 20 < 16
+      | _ when p2_check_defunc e f t false           -> false
+      | _                                            -> p2_arrow_depth e t 20 < 16
   )
 
-let p2_is_defunc :=
-  | (e f : bytes) (t : u32) : bool ->
-    p2_defunc_has e f t 0 (load_word f p2_defunc_count_off)
+// Report whether the resolved arrow was already present. During planning
+// append a new one before following its components. A miss at capacity
+// must still let the caller follow them.
+//
+// An open index can settle during cl_same_type and spend steps. Scan all
+// rows for an unclassified domain. Otherwise scan through the last such
+// row, then just the matching bucket, always in insertion order.
+let p2_check_defunc :=
+  | (e f : bytes) (t : u32) (remember : bool) : bool -> (
+    let n    := load_word f p2_defunc_count_off;
+    let slot := p2_domain_slot e t;
+    let stop := load_half f p2_first_base;
+    let (seen, link) := match true with
+      | _ when slot = p2_first_base       -> (p2_defunc_has e f t 0 n, slot)
+      | _ when p2_defunc_has e f t 0 stop -> (true, 0)
+      | _                                 -> p2_in_bucket e f t slot stop;
+    let _ := match true with
+      | _ when seen                -> 0
+      | _ when opposite remember   -> 0
+      | _ when n = p2_defunc_limit -> 0
+      | _ -> (
+        let _ := store_word f (p2_defunc_base + n * 4) t;
+        let _ := store_half f (p2_next_base   + 2 * n) 0;
+        let _ := store_half f link (n + 1);
+        store_word f p2_defunc_count_off (n + 1)
+      );
+    seen
+  )
+
+// Return the link to fill on a miss. When the prefix grows, every chain
+// built so far lies inside it. Treat its old head as an empty link.
+let p2_in_bucket :=
+  | (e f : bytes) (t link stop : u32) : (bool, u32) -> (
+    let row := load_half f link;
+    match stop < row with
+      | false -> (false, link)
+      | true  -> (
+        let i  := row - 1;
+        let ty := load_word f (p2_defunc_base + i * 4);
+        match cl_same_type e ty t with
+          | true  -> (true, 0)
+          | false -> p2_in_bucket e f t (p2_next_base + i * 2) stop
+      )
+  )
+
+// cl_same_pair compares the domain first. Different nominal owners or
+// closed bounds rule out a match before any recursive comparison. Keep
+// other fixed forms together, including equal integers of different kinds.
+let p2_domain_slot :=
+  | (e : bytes) (t : u32) : u32 -> (
+    let a := resolve e (type_first e t);
+    let k := match a with
+      | 0 -> 1
+      | _ -> match type_kind e a with
+        | 6  -> p2_number_key (type_first  e a)
+        | 43 -> p2_number_key (type_second e a)
+        | 46 -> p2_bound_key  (type_second e a)
+        | 36 -> p2_bound_key  (type_first  e a)
+        | 11 -> 0
+        | 50 -> 0
+        | _  -> 1;
+    p2_first_base + 2 * k
+  )
+
+let p2_bound_key :=
+  | (index : u32) : u32 -> match closed_index index with
+    | true  -> p2_number_key index
+    | false -> 0
+
+let p2_number_key :=
+  | (n : u32) : u32 -> 2 + n % (p2_buckets - 2)
 
 let p2_defunc_has :=
   | (e f : bytes) (t i n : u32) : bool -> match i < n with

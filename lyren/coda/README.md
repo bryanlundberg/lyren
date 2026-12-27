@@ -358,6 +358,13 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     where a stored function needs a tag. Set the bit before following fields
     or constructors. Keep the first 512 distinct pairs and continue walking
     uncached pairs in the same order after that.
+    The separate table of 512 arrows that need tags uses the first
+    argument to narrow the search. [refs.lyr](refs.lyr) groups nominal
+    types and sums by declaration, arrays and finite integers by closed
+    bound. Each candidate still needs a full type comparison. Settling
+    an open bound can spend checker steps, so search all rows for an
+    unclassified argument and always check the prefix through the last
+    such row first. The remaining chains keep insertion order.
 33. [loans.lyr](loans.lyr) tells the place that a name or a call of type `mut t` lends
     from the value in it, reads the value for a use or for a closure, moves arrays and
     cells out of a place, and

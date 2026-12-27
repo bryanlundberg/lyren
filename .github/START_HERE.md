@@ -111,6 +111,9 @@ that three strings with the same starting slot keep their first addresses.
 The [P2 scan](../lyren/coda/ref_plan.lyr) tracks two visits per declaration.
 [`ref_visits`](../tests/compiler/coda/next/ref_programs.txt) checks a function
 that reaches flat memory through both a sum and a record.
+The [table of arrows that need tags](../lyren/coda/refs.lyr) filters by
+the first argument. [`ref_domains`](../tests/compiler/coda/next/ref_programs.txt)
+checks that three colliding bounds leave one function eligible for `tail_ref`.
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`

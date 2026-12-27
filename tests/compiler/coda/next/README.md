@@ -25,6 +25,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [P2 scan](../../../../lyren/coda/ref_plan.lyr) has already visited both
    declarations outside memory. Revisiting them for the array lets the
    first handler add 7 to 5.
+   In [`ref_domains`](ref_programs.txt), the bounds 2, 256 and 510 share
+   a bucket. The functions stored in arrays return 7 and 19. The third
+   adds 5 to the total and must still use `tail_ref`, which
+   [the reference checks](replay.lyr) look for even if all three
+   functions would give the right answer with tags.
 2. Every row in [cases.txt](cases.txt) is checked in `//coda/graph:evaluate`, after
    `//coda/graph:optimize` (re-verified with `//coda/graph:verify`), after
    `//coda/graph:halves`, which writes it without an `i64` for processors of 32 bits,
