@@ -51,6 +51,102 @@ let lower_lent_name :=
           | false -> ir_vlist_one e f addr at
       )
 
+// The place that an exclusive loan is made of.
+let lower_mut_loan :=
+  | (b e f : bytes) (made inner_ty at : u32) : (u32, u32) ->
+    match true with
+      | _ when type_kind e inner_ty = type_slice  -> lower_lent b e f made false
+      | _ when coda_is_heap_mut_target e inner_ty -> lower_lent b e f made false
+      | _ -> (
+        let (addr, _) := lower_place_addr b e f made at;
+        match elaborate_failed e with
+          | true  -> (0, 0)
+          | false -> ir_vlist_one e f addr at
+      )
+
+// Whether a call that gives an exclusive loan stands where the value in the place is
+// wanted, such as before a `ref` input. What takes the loan asks for the place itself.
+let lower_reads_call :=
+  | (b e f : bytes) (node : u32) (tail : bool) : bool ->
+    match node_kind b node = tree_apply with
+      | false -> false
+      | true  -> (
+        let ty := resolve e (coda_node_type b e node);
+        match true with
+          | _ when lower_lends_result e f tail          -> false
+          | _ when opposite (type_kind e ty = type_mut) -> false
+          | _ -> opposite (coda_is_heap_mut_target e (type_first e ty))
+      )
+
+let lower_called_place :=
+  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+    let (addr, ty) := lower_place_apply b e f node at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> coda_layout_load e f ty addr 0 false at
+  )
+
+// Whether a node moves an array or a cell out of a place that can get a new value. That
+// is written over the old one, so what moved needs memory of its own. A copy takes the
+// other way, see lower_copied_value.
+let lower_moves_array :=
+  | (b e f : bytes) (node at : u32) : bool -> (
+    let ty := coda_node_type b e node;
+    match true with
+      | _ when ty = 0 -> false
+      | _ when type_kind e (resolve e ty) = type_mut -> false
+      | _ when copies_as_read e ty -> false
+      | _ when opposite (lower_of_changing b e f node) -> false
+      | _                                              -> 0 < fr_owned_bytes e ty at
+  )
+
+// Whether a node is a place, or a part of one, that an assignment can reach.
+let lower_of_changing :=
+  | (b e f : bytes) (node : u32) : bool -> match node_kind b node with
+    | 1  -> lower_name_changes b e f node
+    | 26 -> lower_part_changes b e f node
+    | 30 -> lower_part_changes b e f node
+    | _  -> false
+
+let lower_part_changes :=
+  | (b e f : bytes) (node : u32) : bool -> (
+    let base := unwrapped b (first_child b node);
+    match node_kind b base with
+      | 1  -> lower_name_changes b e f base
+      | 26 -> lower_part_changes b e f base
+      | 30 -> lower_part_changes b e f base
+      | _  -> true
+  )
+
+let lower_name_changes :=
+  | (b e f : bytes) (node : u32) : bool -> match marked_meaning e node with
+    | means_local binder -> (
+      let held := coda_unloan e (coda_node_type b e node);
+      match fr_get_bflag f binder with
+        | 1 -> true
+        | 3 -> true
+        | _ -> coda_is_heap_mut_target e held
+    )
+    | means_declared _   -> false
+    | means_prelude -> false
+    | means_nothing -> false
+
+// Give the arrays of a moved value memory of their own.
+let lower_moved :=
+  | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) -> (
+    let ty := coda_node_type b e node;
+    let (vs, vc) := lower_lent b e f node false;
+    match true with
+      | _ when elaborate_failed e            -> (0, 0)
+      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+      | _ -> (
+        let (room, align) := fr_out_bytes_align e ty at;
+        let slot := fr_alloc_slot e f room align at;
+        let (own, _)      := fr_materialize_into e f ty vs vc slot 0 false false at;
+        finish_tail e f (own, vc) tail
+      )
+  )
+
 // Read a local binder: for `mut` frame-place binders, load from the place address.
 let lower_local_read :=
   | (e f : bytes) (binder ty at : u32) : (u32, u32) -> (

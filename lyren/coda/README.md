@@ -299,8 +299,9 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     and `cl_trap_<k>` placeholder functions.
 30. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
     exports, flat-memory containers, captures, and curried arities.
-31. [loans.lyr](loans.lyr) tells the place that a name of type `mut t` lends from the
-    value in it, reads the value for a use or for a closure, and
+31. [loans.lyr](loans.lyr) tells the place that a name or a call of type `mut t` lends
+    from the value in it, reads the value for a use or for a closure, moves arrays and
+    cells out of a place, and
     [expressions.lyr](expressions.lyr) lowers expressions, sequences,
     `let` bindings, tuples, calls and tail calls.
 32. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
@@ -329,7 +330,9 @@ unsupported, because the functions that dispatch on them refuse the rest. A know
 still get a new rule: the checker lets its values copy, an element takes no storage, or a
 constant names one place. So each such property has a list there, and a form that is not on
 it is refused. `lower_expr` takes a value and asks `coda_hands_on`. Only a loan may use
-`lower_lent`, which reads an address without a second owner.
+`lower_lent`, which reads an address without a second owner. A value that moves has one
+owner too, but its place can get a new value, and arrays and cells are written where they
+are. So `lower_moves_array` gives what moves out of such a place memory of its own.
 
 [Suite 75](../../tests/compiler/coda/next/replay.lyr) verifies lowered modules
 with `//coda/graph:verify`, evaluates them with `//coda/graph:evaluate`, cross-checks them
