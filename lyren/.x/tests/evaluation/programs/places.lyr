@@ -17,13 +17,16 @@ let named_loan := (
         size r + size r
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
   ),
   execute := (
-    status := pending,
+    status := pass,
     value := "6",
-    native := pending,
+    drops := ("main",),
+    destroys := ("handle",),
+    native := pass,
   ),
 )
 
@@ -46,11 +49,98 @@ let closed_while_lent := (
         size r
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := overlapping_loans,
     at := (line := 13, text := "h"),
     message := "The owner stays while the name is used.",
+  ),
+)
+
+// Reading through the shared reborrow suspends writes until its last use.
+let resumed_writer := (
+  id := "RUN.PROG.730",
+  source := raw """
+    let read : ref u32 -> u32 :=
+      | n -> n + 7
+
+    let bump : mut {r} u32 -> () / state r :=
+      | n ->
+        n := n + 1
+        ()
+
+    let main :=
+      | () ->
+        let x := mut (u32 1)
+        let r := mut x
+        bump r
+        let s := ref r
+        let seen := read s
+        bump r
+        (seen, x + 0)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(9, 3)", native := pass),
+)
+
+let suspended_writer := (
+  id := "RUN.PROG.731",
+  source := raw """
+    let read : ref u32 -> u32 :=
+      | n -> n + 7
+
+    let bump : mut {r} u32 -> () / state r :=
+      | n ->
+        n := n + 1
+        ()
+
+    let main :=
+      | () ->
+        let x := mut (u32 1)
+        let r := mut x
+        bump r
+        let s := ref r
+        bump r
+        let seen := read s
+        (seen, x + 0)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 15, text := "r"),
+    message := "The shared reborrow is still in use.",
+  ),
+)
+
+// The box stays in its field while both names read its contents.
+let shared_box_field := (
+  id := "RUN.PROG.732",
+  source := raw """
+    let pair := (a : box u32, b : box u32)
+
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n + 0
+
+    let main :=
+      | () ->
+        let p := pair (a := box 2, b := box 7)
+        let r := ref p.b
+        peek r + peek p.b
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "14",
+    drops := ("main", "main", "main"),
+    destroys := ("pair", "box", "box"),
+    native := pass,
   ),
 )
 

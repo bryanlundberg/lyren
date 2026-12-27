@@ -3,6 +3,10 @@
 How the [checker](README.md) treats an assignment to a
 [mutable place](rules.md#mutable-places). For `xs[i] := e;` see [arrays](arrays.md).
 
+`ref e` borrows its operand as a shared input and keeps its origin in the result.
+The last use of the result releases the loan. When `ref` reborrows an exclusive
+loan, writes through the parent must wait until that last use.
+
 ```lyren
 let main :=
   | () ->
