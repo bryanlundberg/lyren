@@ -18,10 +18,15 @@ as unsupported. Wire v1 and its JSON readers keep their contracts.
 
 ## 1. Goals and boundaries
 
-1. **Single verification path.** Tools (`verify`, `evaluate`, `optimize`, `compile`,
-   `compile_wasi`, `narrow`, and native lowerers) read and write `.cw` directly. The
-   text notation has no second verifier; `coda_asm` and `coda_dis` translate between
-   `.coda` and `.cw` ([ADR-084](decisions.md#adr-084)).
+1. **In-memory pipeline first; single verification path.** In-process compiler stages
+   (lowering, verification, optimization passes, and code generation) connect directly
+   over the in-memory IR graph without serializing and reparsing between stages. `.cw` is
+   the canonical format for persistence, content-addressed caching (LYRA Kind 4),
+   standalone cross-process tool boundaries (`verify`, `evaluate`, `optimize`, `compile`,
+   `compile_wasi`, `narrow`, and native lowerers), and external front ends. `.coda` is a
+   human-readable dump and test notation with no second verifier; `coda_dis` dumps `.cw`
+   or in-memory IR as `.coda`, and `coda_asm` assembles test fixtures into `.cw`
+   ([ADR-084](decisions.md#adr-084)).
 2. **Streaming and random access.** A module consists of a fixed header, strictly ordered
    self-framed sections for one-pass pipe reading, and a mandatory trailing index
    (`0xFF TRAILER`) for O(1) `mmap` seeking, LPT parallel code generation, and identical

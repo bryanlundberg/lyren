@@ -73,15 +73,16 @@ proposed to be superseded for Wire v2 by [ADR-084](#adr-084) while keeping one v
 
 ### ADR-084
 
-**Wire v2 exchanges canonical binary (`.cw`) with a 1:1 text notation (`.coda`).**
-Proposed. Tools verify, run, optimize and lower [`.cw`](wire-v2-binary.md) (16-byte
-header, strictly ordered self-framed sections, `PrefixVarInt`, `CONSTPOOL` with bit-0
-tagged relative `ValRef`, closed `TYPETAB`, grouped opcodes with `0xF0..0xFE` pages, and
-a mandatory Zero-Trust `0xFF TRAILER` for streaming pipes and O(1) `mmap` indexing).
-[`.coda`](wire-v2-text.md) is a thin Unicode-first 1:1 notation with ASCII input aliases
-and no second verifier. One version covers F0 through F5. Keep recursive
-[shapes](wire-v2-records.md#shapes) separate from the shared type DAG.
-[Vectors](../tests/wire-v2.md) pin the bytes. Rejected: keeping JSON for Wire v2.
+**Wire v2 connects stages in memory, persists `.cw`, and dumps `.coda` for humans.**
+Proposed. In-process stages (lowering, verifier, optimizer, codegen) share the in-memory
+IR graph without serialize/reparse overhead. [`.cw`](wire-v2-binary.md) is the canonical
+format for persistence, LYRA Kind 4 caching and cross-process boundaries (16-byte header,
+strictly ordered self-framed sections, `PrefixVarInt`, `CONSTPOOL` with bit-0 tagged
+relative `ValRef`, closed `TYPETAB`, grouped opcodes with `0xF0..0xFE` pages, and a
+mandatory Zero-Trust `0xFF TRAILER`). [`.coda`](wire-v2-text.md) is strictly a human
+dump and test notation (Unicode-first, 1:1 ASCII aliases, no second verifier). One
+version covers F0–F5; recursive [shapes](wire-v2-records.md#shapes) stay separate from
+the type DAG; [vectors](../tests/wire-v2.md) pin bytes. Rejected: JSON for Wire v2.
 
 ### ADR-075
 

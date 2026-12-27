@@ -14,8 +14,13 @@ one-token lookahead and flat single-instruction SSA lines.
 
 ## 1. Role and correspondence with `.cw`
 
+- **Human dump and test notation.** In-process compiler stages connect directly in memory
+  and never serialize/reparse through `.coda` on the compilation hot path. `.coda` exists
+  as a human-readable dump and inspection format (`coda_dis`), plus a lossless input
+  format for hand-authored tests and debugging (`coda_asm`).
 - **Single verifier.** `.coda` carries no independent verification rules. `coda_asm`
-  parses `.coda` into canonical `.cw`, and `coda_dis` prints `.cw` as `.coda`.
+  parses `.coda` into canonical `.cw`, and `coda_dis` prints `.cw` or in-memory IR as
+  `.coda`.
 - **Self-delimited module.** Every module is wrapped in `coda 2 { ... }`, giving an
   unambiguous closing token `}` without reading to EOF.
 - **Exact round-trip.** Semantic sections round-trip 1:1 between `.coda` and `.cw`.
