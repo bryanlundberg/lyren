@@ -91,8 +91,9 @@ own [fuel](../../lyren/compiler/backends/native/README.md), which also pays for 
 reader and the check. In a pass, modules near their limits cost up to 4,300 units for
 each byte and up to 3,600 for each step of a float. Without the limit, a module whose
 text is mostly types of 128 inputs and results ran out at about 6 MB, and one of calls
-with many results at about 9 MB. Measure again after a change that makes a pass or the
-check take more work. Suite 85 holds a text of 4.7 MB to fit and one of 4.9 MB to be
-refused.
+with many results at about 9 MB. The white space of Wire v1 is no work, so a module can
+have at most 16 MiB with all of it. Measure again after a change that makes a pass or the
+check take more work. Suite 85 holds a text of 4.7 MB to fit, and one of 4.9 MB and a
+module behind 16 MiB of spaces to be refused.
 
 [Suite 85](../../tests/compiler/coda/wire/README.md) has the expected texts.

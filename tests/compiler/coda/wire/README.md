@@ -35,7 +35,8 @@ one rule differ from a valid module only in what breaks it.
 
 Last, two modules of [limits.lyr](../graph/limits.lyr) are at the
 [limit of coda_dis](../../../../coda/graph/dis.md#the-limit): the text of one has to be
-whole, and the other gets `unsupported size` alone.
+whole, and the other gets `unsupported size` alone. So does an example behind
+16 MiB of spaces.
 
 ## The way back
 
