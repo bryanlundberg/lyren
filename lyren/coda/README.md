@@ -309,6 +309,14 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
    gives every link, queue flag and counter its initial zero.
 7. [builder.lyr](builder.lyr) builds per-function SSA/CFG blocks (including `enter`,
    `room`, `leave`, `fill`, `load16`, `store16`).
+   The tables above the builder in `f` survive `ir_reset`. In the
+   [closure](closures.lyr), [frame](frames.lyr), [P2](refs.lyr) and
+   [instance](instances.lyr) regions, each `_pos` counts bytes from
+   the start of its region. Add the region base to get an address in `f`.
+   The next region starts at the current base plus the region's byte
+   count. C0 evaluates [computed values](../.x/spec/s0/README.md#computed-values)
+   at each use. A local sum of table sizes lets the optimizer fold it
+   without following every table address back to the builder.
 8. [func_print.lyr](func_print.lyr) renumbers their values and blocks in
    dominance-preserving emission order, and prints Wire v1 JSON.
 9. [requests.lyr](requests.lyr) implements the free-list heap of boxes and vectors

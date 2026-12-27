@@ -106,6 +106,9 @@ cycles, a chain of 512 functions, four live frames and shared buckets.
 The [worklist](../lyren/coda/instances.lyr) indexes specializations by
 declaration and first binding. [Eight calls](../tests/compiler/coda/next/instance_programs.txt)
 reuse four instances even when their types share buckets.
+The [lowerer](../lyren/coda/README.md#files) sums table sizes within each region.
+[`inst_layout`](../tests/compiler/coda/next/instance_programs.txt) keeps
+a wide value in a frame while a second instance captures string literals.
 Between the two graph traversals, the [literal pool](../lyren/coda/data.lyr)
 uses the same space to look up decoded strings.
 [`str_data_slots`](../tests/compiler/coda/next/string_programs.txt) checks

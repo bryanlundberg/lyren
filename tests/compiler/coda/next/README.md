@@ -14,6 +14,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    at `u32` and `u64`. The outer lambda forwards both choices and uses the
    same seed twice. The inner lambda captures the sum computed by the outer
    one. Returning 78 requires the second instance to keep the high word.
+   [`inst_layout`](instance_programs.txt) keeps 4294967309 in a cell
+   while the same lambda selects a string in another instance. It returns
+   1 only if the string and both words of the cell survive.
    [`inst_interleaved`](instance_programs.txt) calls two functions at two
    types each, then repeats all four calls with new values. The answer is 36
    and [the instance check](frames.lyr) requires exactly four specializations.
