@@ -1,4 +1,4 @@
-// Emit one function as WebAssembly. Each value is the local of its number,
+// Emit one function as WebAssembly. Each value but a literal has a local, see locals.lyr,
 // and the inputs of a block are set where an edge leads to it. The blocks
 // nest as shape.lyr found them: the head of a loop opens a `loop`, and each
 // join closes a `block` around the ones before it.
@@ -13,8 +13,6 @@ let env.package.graph.text
 
 let env.package.graph.words
 
-let env.package.graph.homes
-
 let env.package.graph.names
 
 let env.package.graph.code
@@ -25,7 +23,11 @@ let env.package.graph.shape
 
 let env.package.graph.binary
 
-let env.package.graph.binary.(get_global, get_local, set_global, set_local, trap_if)
+let env.package.graph.binary.(get_global, set_global)
+
+let env.package.graph.locals
+
+let env.package.graph.locals.(get_local, set_local)
 
 let env.package.graph.imports
 
@@ -223,44 +225,13 @@ let {pub} checked : u32 -> u32 :=
 let {pub} body : bytes -> u32 -> u32 -> u32 :=
   | b function at -> (
     let inputs := code.inputs b function |> cells.load b;
-    let count  := cells.load b places.value_count;
-    let groups := groups_from b inputs count 0;
-    let start  := binary.number b groups at |> locals b inputs count;
+    let count  := code.blocks b function |> cells.load b;
     let _      := match get (b, counting) with
       | 0 -> nans.skip b
-      | _ -> code.blocks b function |> cells.load b |> nans.find b;
+      | _ -> nans.find b count;
+    let start := locals.open b inputs count at;
     push b tree 0 0 0 0 |> run b start 0
   )
-
-// The end of a run of values that have one type.
-let run_end : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n count type -> match n with
-    | _ when n = count             -> n
-    | _ when local_type b n = type -> run_end b (n + 1) count type
-    | _                            -> n
-
-let local_type : bytes -> u32 -> u32 :=
-  | b n -> homes.type b n |> table.value_type
-
-let groups_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n count groups -> match n with
-    | _ when n = count -> groups
-    | _ -> (
-      let next := local_type b n |> run_end b n count;
-      groups_from b next count (groups + 1)
-    )
-
-let locals : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n count at -> match n with
-    | _ when n = count -> at
-    | _ -> (
-      let type := local_type b n;
-      let next := run_end b n count type;
-      checked at
-        |> binary.number b (next - n)
-        |> binary.byte b type
-        |> locals b next count
-    )
 
 // Write open parts until none is left. No path reaches the end of the
 // code, which the instruction `unreachable` tells a validator.
@@ -348,6 +319,7 @@ let ending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
         let next := checked at
           |> real_ops.before_end b last
           |> values b (last + 6)
+          |> get_local b (cells.load b (last + 2))
           |> table.tail_call b last;
         (next, level, count)
       )
@@ -414,17 +386,7 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let stop := code.after     b place;
       let next := checked at |> real_ops.before b place value;
       match words.form_of op with
-        | words.literal  -> (
-          let low  := cells.load4 b (place + 2);
-          let high := match words.is_wide type with
-            | true  -> code.high b place
-            | false -> binary.sign low;
-          let done := match words.is_float type with
-            | true  -> real_ops.literal b place next
-            | false -> binary.byte b (65 + type) next |> binary.signed b low high;
-          set_local b value done
-            |> instructions b stop last (value + 1)
-        )
+        | words.literal  -> instructions b stop last (value + 1) next
         | words.pair     -> (
           let left  := cells.load b (place + 2);
           let right := cells.load b (place + 4);
@@ -458,9 +420,12 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | words.charging ->
           charge b op (cells.load4 b (place + 2)) next
             |> instructions b stop last value
-        | words.on_vectors  ->
-          vector_ops.operation b place value next
-            |> instructions b stop last (value + 1)
+        | words.on_vectors  -> (
+          let done := match code.is_literal b place with
+            | true  -> next
+            | false -> vector_ops.operation b place value next;
+          instructions b stop last (value + 1) done
+        )
         | words.on_floats   ->
           real_ops.operation b place value next
             |> instructions b stop last (value + 1)
@@ -471,6 +436,7 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | words.calling_ref -> (
           let count := code.defined b place;
           values b (place + 6) next
+            |> get_local b (cells.load b (place + 2))
             |> table.call b place
             |> set_locals b value count
             |> instructions b stop last (value + count)
@@ -556,7 +522,7 @@ let store : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // When an extra page holds host scratch bytes behind user memory, check the
 // address against the module's declared byte limit before accessing memory.
 let bounds_check : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b addr pad at -> binary.must_end_below b addr pad (cells.load4 b (flags + 8)) at
+  | b addr pad at -> locals.must_end_below b addr pad (cells.load4 b (flags + 8)) at
 
 // The same for `count` bytes from the address on. With none of them the address can be the
 // limit itself. The end is a sum of 64 bits, so it cannot wrap.

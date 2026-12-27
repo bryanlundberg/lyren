@@ -78,6 +78,7 @@ of each function stay.
 | [costly](modules/costly.json) | Endless loops of transitions that take long |
 | [names](modules/names.json) | Two names with the same place in the table of names |
 | [literals](modules/literals.json) | The numbers on both sides of each length that WebAssembly has for a literal |
+| [constants](modules/constants.json) | Constants with many uses: from one literal and from several, two that differ only in their upper halves, an `f32` with the bits of an `i32`, a NaN, some in a loop and one that nothing takes |
 | [memory](modules/memory.json) | Loads and stores on both sides of the end of the memory |
 | [effects](modules/effects.json) | Input, output, units and nested calls |
 | [room](modules/room.json) | What is left of the room for frames |

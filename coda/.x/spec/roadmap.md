@@ -105,8 +105,8 @@ hyperfine "{ echo write; cat /tmp/bind.json; } | $coda/optimize > /dev/null"
 it." The first user is the full-dialect lowering path **`lyren` → `next_coda`**
 ([lyren/coda/README.md](../../../lyren/coda/README.md)):
 
-1. **Active direct-compilation path.** `lyr build FILE...` (Program mode `P`) and
-   `lyr build --world WIT FILE...` (World mode `W`) already route full-dialect units
+1. **Active direct-compilation path.** `lyr build FILE...` (Program mode `2P`) and
+   `lyr build --world WIT FILE...` (World mode `2W`) already route full-dialect units
    straight through `next_coda` → `optimize` → host target (`x64_linux`, `aarch64_macos`,
    `compile_wasi`, `compile_component`) without S0 or B0.
 2. **Where F2, F4, and cached IR artifacts land first.** `next_coda` already emits F0

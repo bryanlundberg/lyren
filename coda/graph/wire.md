@@ -87,6 +87,15 @@ modules in both formats and list every case where the answers differ.
   another order with `G1` at the first instruction of the block. A pass can still leave its
   blocks in any order.
 
+### Constants in WebAssembly
+
+The compilers for WebAssembly write a literal where an operand takes it. If that needs more
+bytes than a local, all literals of a function with the same type and bits share one, which
+gets its value at the start of the function. [locals.lyr](locals.lyr) counts the uses of a
+constant and not its literals. So a module takes the same number of bytes from both formats.
+Most have the same bytes, too. Only the numbers of locals differ if the writer has put the
+blocks in [another order](#the-way-back).
+
 ## The way back
 
 ```sh

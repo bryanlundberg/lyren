@@ -1,0 +1,350 @@
+// Where the code of a function in WebAssembly finds each value. A literal stands where an
+// instruction takes it. If that needs more bytes than a local, all literals with the same
+// bits share one, which the function sets at its start. Every other value has a local.
+//
+// So the code does not depend on where a module has its literals, or on how many there are
+// of one constant. Wire v2 has one for each use, see wire.md.
+//
+// The check has filled the rows of homes.lyr, and nothing asks for the block of a value any
+// more. `open` puts the number of the local there instead. The row of a literal becomes its
+// place in the code plus `in_code`.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.table
+
+let env.package.graph.binary
+
+let env.package.graph.constants
+
+// No type has a number that sets this bit of a row.
+let in_code := 2147483648
+
+// Constants with more than one byte behind their instruction. The table has a row of six
+// bytes for each: the place of its first literal, then how many operands take it. In the end
+// the last two are the number of its local plus one, or 0. The slots of the hash table have
+// the number of a row plus one. nans.lyr had this room before and is done with it.
+let rows  := places.own + 187680
+
+let slots := rows + 6 * places.value_room
+
+let row : u32 -> u32 :=
+  | n -> rows + 6 * n
+
+let shared : bytes -> u32 -> u32 :=
+  | b n -> cells.load b (row n + 4)
+
+// Put the value on the stack.
+let {pub} get_local : bytes -> u32 -> u32 -> u32 :=
+  | b v at -> (
+    let home := homes.both b v;
+    match home < in_code with
+      | true  -> binary.get_local b (home % 65536) at
+      | false -> constants.literal b (home - in_code) at
+  )
+
+// The value is no literal.
+let {pub} set_local : bytes -> u32 -> u32 -> u32 :=
+  | b v at -> binary.set_local b (homes.block b v) at
+
+// Set it and leave it on the stack.
+let {pub} tee_local : bytes -> u32 -> u32 -> u32 :=
+  | b v at -> binary.byte b 34 at |> binary.number b (homes.block b v)
+
+// Trap if the byte `pad` behind the address lies at the limit or above it. A limit of 0
+// leaves the check to the engine.
+let {pub} must_end_below : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b address pad limit at -> match limit with
+    | 0 -> at
+    | _ -> get_local b address at |> binary.must_be_below b (limit - pad)
+
+// Give each value of a function its place, and write its locals and what sets the shared
+// ones. The function has so many inputs and blocks, whose tables are filled. AT also has
+// room for a constant while this looks how long it is.
+let {pub} open : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs blocks at -> (
+    let count    := cells.load b places.value_count;
+    let literals := mark b 0 blocks 0;
+    let span     := slots_for literals 8;
+    let _        := cells.clear b slots (slots + 2 * span);
+    let found    := count_uses b span at 0 blocks 0;
+    let next     := choose b at 0 found 0 inputs;
+    let _        := number b 0 inputs 0;
+    let _        := number b inputs count next;
+    let (_, groups) := declare b found inputs count at;
+    let start := binary.number b groups at;
+    let (stop, _)   := declare b found inputs count start;
+    let _ := match next - inputs with
+      | 0 -> 0
+      | _ -> share b span inputs count;
+    set_shared b 0 found stop
+  )
+
+// Note the place of each literal. Return how many there are.
+let mark : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count literals -> match n with
+    | _ when n = count -> literals
+    | _ -> (
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      mark_from b (code.after_list b list) (flow.ending b n) v literals
+        |> mark b (n + 1) count
+    )
+
+let mark_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v literals -> match at with
+    | _ when at = last -> literals
+    | _ -> (
+      let (next, more) := code.step b at v;
+      match code.is_literal b at with
+        | false -> mark_from b next last more literals
+        | true  -> (
+          let place := in_code + at;
+          let _     := homes.set b v (place % 65536) (place / 65536);
+          mark_from b next last more (literals + 1)
+        )
+    )
+
+// At most half of the slots are in use, unless a function has nearly as many literals as it
+// can have values.
+let slots_for : u32 -> u32 -> u32 :=
+  | literals span -> match span with
+    | _ when 2 * literals < span + 1  -> span
+    | _ when span = places.value_room -> span
+    | _                               -> slots_for literals (2 * span)
+
+// Go over the operands of each block that the entry reaches, since only these get code.
+// Return the number of rows.
+let count_uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b span spare n count found -> match n with
+    | _ when n = count          -> found
+    | _ when flow.order b n = 0 -> count_uses b span spare (n + 1) count found
+    | _ -> (
+      let start := flow.start b n |> code.after_list b;
+      let last  := flow.ending b n;
+      let (_, from, stop) := code.last_operands b last;
+      let (way, left)     := code.first_edge b last;
+      body_uses b span spare start last found
+        |> list_uses  b span spare from stop
+        |> edge_uses  b span spare way left
+        |> count_uses b span spare (n + 1) count
+    )
+
+let body_uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b span spare at last found -> match at with
+    | _ when at = last -> found
+    | _ -> (
+      let (_, from, stop) := code.operands b at;
+      list_uses b span spare from stop found
+        |> body_uses b span spare (code.after b at) last
+    )
+
+let edge_uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b span spare way left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      list_uses b span spare (way + 4) (code.after_edge b way) found
+        |> edge_uses b span spare following rest
+    )
+
+let list_uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b span spare from stop found -> match from with
+    | _ when from = stop -> found
+    | _ -> (
+      let home := cells.load b from |> homes.both b;
+      let next := match home < in_code with
+        | true  -> found
+        | false -> use b span spare (home - in_code) found;
+      list_uses b span spare (from + 2) stop next
+    )
+
+// A constant with one byte behind its instruction is no longer than `local.get`.
+let use : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b span spare place found -> match constants.literal b place spare - spare < 3 with
+    | true  -> found
+    | false -> (
+      let slot := slot_of b span place;
+      let own  := cells.load b (slots + 2 * slot);
+      match own with
+        | 0 -> (
+          let _ := cells.store b (slots + 2 * slot) (found + 1);
+          let _ := cells.store4 b (row found) place;
+          let _ := cells.store b (row found + 4) 1;
+          found + 1
+        )
+        | _ -> (
+          let uses := shared b (own - 1);
+          let _    := match uses with
+            | 65535 -> 0
+            | _     -> cells.store b (row (own - 1) + 4) (uses + 1);
+          found
+        )
+    )
+
+// The slot of a constant, or the free one that it gets.
+let slot_of : bytes -> u32 -> u32 -> u32 :=
+  | b span place -> (
+    let stop := code.after b place;
+    let hash := hash_of b (place + 2) stop (cells.load b place);
+    slot_from b span place stop (hash / 65536 % span)
+  )
+
+let hash_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop hash -> match at with
+    | _ when at = stop -> hash * 2654435769
+    | _                -> hash_of b (at + 4) stop (hash * 2654435769 + cells.load4 b at)
+
+let slot_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b span place stop slot -> match cells.load b (slots + 2 * slot) with
+    | 0 -> slot
+    | n -> match cells.load4 b (row (n - 1)) |> is_same b place stop with
+      | true  -> slot
+      | false -> slot_from b span place stop ((slot + 1) % span)
+
+// Whether another literal has the type and the bits of the one up to STOP.
+let is_same : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b place stop other -> match cells.load b place = cells.load b other with
+    | false -> false
+    | true  -> same_words b (place + 2) stop (other + 2)
+
+let same_words : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop other -> match at with
+    | _ when at = stop -> true
+    | _ when cells.load4 b at = cells.load4 b other ->
+      same_words b (at + 4) stop (other + 4)
+    | _                                             -> false
+
+// Give a constant a local if that takes fewer bytes: one constant, one `local.set` and each
+// `local.get`, with two bytes for the type where it is not that of the local before. The
+// numbers go on from NEXT. Return the one behind them.
+let choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b spare n found before next -> match n with
+    | _ when n = found -> next
+    | _ -> (
+      let place  := cells.load4 b (row n);
+      let uses   := shared b n;
+      let type   := literal_type b place;
+      let long   := constants.literal b place spare - spare;
+      let access := 1 + binary.width next;
+      let extra  := match type with
+        | _ when type = before -> 0
+        | _                    -> 2;
+      match long + access * (uses + 1) + extra < long * uses with
+        | false -> (
+          let _ := cells.store b (row n + 4) 0;
+          choose b spare (n + 1) found before next
+        )
+        | true  -> (
+          let _ := cells.store b (row n + 4) (next + 1);
+          choose b spare (n + 1) found type (next + 1)
+        )
+    )
+
+let literal_type : bytes -> u32 -> u32 :=
+  | b place -> (
+    let type := match code.operation b place with
+      | 0 -> code.type b place
+      | _ -> words.vector;
+    table.value_type type
+  )
+
+// Number the values from v on that are no literals.
+let number : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v stop next -> match v with
+    | _ when v = stop -> next
+    | _ when homes.both b v < in_code -> (
+      let _ := homes.set b v next (homes.type b v);
+      number b (v + 1) stop (next + 1)
+    )
+    | _                               -> number b (v + 1) stop next
+
+// Write a group for each run of locals with one type. Return the place behind them and how
+// many there are.
+let declare : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b found v stop at -> (
+    let (type, amount, next, groups) := shared_groups b 0 found 0 0 at 0;
+    value_groups b v stop type amount next groups
+  )
+
+let shared_groups :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b n found type amount at groups -> match n with
+    | _ when n = found -> (type, amount, at, groups)
+    | _ when shared b n = 0 ->
+      shared_groups b (n + 1) found type amount at groups
+    | _ -> (
+      let own := cells.load4 b (row n) |> literal_type b;
+      match own with
+        | _ when own = type -> shared_groups b (n + 1) found type (amount + 1) at groups
+        | _ -> (
+          let (next, more) := group b type amount at groups;
+          shared_groups b (n + 1) found own 1 next more
+        )
+    )
+
+let value_groups :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v stop type amount at groups -> match v with
+    | _ when v = stop -> group b type amount at groups
+    | _ when in_code < homes.both b v + 1 ->
+      value_groups b (v + 1) stop type amount at groups
+    | _ -> (
+      let own := homes.type b v |> table.value_type;
+      match own with
+        | _ when own = type -> value_groups b (v + 1) stop type (amount + 1) at groups
+        | _ -> (
+          let (next, more) := group b type amount at groups;
+          value_groups b (v + 1) stop own 1 next more
+        )
+    )
+
+let group : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b type amount at groups -> match amount with
+    | 0 -> (at, groups)
+    | _ -> (binary.number b amount at |> binary.byte b type, groups + 1)
+
+// Let each literal with a shared constant stand for its local.
+let share : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b span v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let home := homes.both b v;
+      let _    := match home < in_code with
+        | true  -> 0
+        | false -> match shared_by b span (home - in_code) with
+          | 0     -> 0
+          | local -> homes.set b v (local - 1) 0;
+      share b span (v + 1) stop
+    )
+
+// The number of the local for the constant of a literal plus one, or 0.
+let shared_by : bytes -> u32 -> u32 -> u32 :=
+  | b span place -> (
+    let slot := slot_of b span place;
+    match cells.load b (slots + 2 * slot) with
+      | 0 -> 0
+      | n -> shared b (n - 1)
+  )
+
+let set_shared : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n found at -> match n with
+    | _ when n = found -> at
+    | _ -> match shared b n with
+      | 0     -> set_shared b (n + 1) found at
+      | local ->
+        constants.literal b (cells.load4 b (row n)) at
+          |> binary.set_local b (local - 1)
+          |> set_shared b (n + 1) found
