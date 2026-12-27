@@ -341,7 +341,8 @@ let main : () -> u32 :=
    comes back. If the rest leaves the handler, the work never runs. What it holds is
    then destroyed, the newest first, so a value that must be consumed cannot wait in
    it. An owner of the clause that the work does not name is destroyed before the rest
-   goes on.
+   goes on. No row counts the work that waits, so too much of it is a
+   [limit of the run](30-execution.md#limits-of-a-run).
 10. A clause names an operation of any effect, also one that the host knows. The host
     knows it by its name, so the clause answers the request of every module that
     declares it. A handler takes an entry out of the row if it has a clause for each

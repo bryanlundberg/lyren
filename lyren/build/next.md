@@ -358,7 +358,9 @@ instructions of B0, which can be a few seconds.
 
 A program of the direct Coda way ends as any
 [program of Coda](../../coda/system/README.md#how-a-program-ends) when its stack is
-full: with 2 and `total: Out of stack`, after far more waiting calls. A unit whose
+full: with 2 and `total: Out of stack`, after far more waiting calls. On both ways that is a
+[limit of the run](../.x/spec/30-execution.md#limits-of-a-run), so no `defer` and no
+destructor runs and no `attempt` hears it. A unit whose
 `main` may fail takes the way of the generator, so its program says which failure it was.
 
 The generator compiles less than the evaluator runs. It says N38 at the first

@@ -104,16 +104,17 @@ a vector, a box or a constructor without a block. An arena counts nothing for it
 The block of a field comes before its request. Without room its words go to the spare
 block of `bytes_asked`, and the request refuses. A worker ends then, and its caller runs
 the task again, if it can. A text with a hole that the program keeps is such a request, too.
-What no row shows is a limit of the program and ends it: an array, a cell, a handler, the
-header of an empty vector and [the other texts](../.x/spec/14-data.md#literal-ownership).
+What no row shows is a [limit of the run](../.x/spec/30-execution.md#limits-of-a-run) and
+ends the program without its cleanup: an array, a cell, a handler, the header of an empty
+vector and [the other texts](../.x/spec/14-data.md#literal-ownership).
 
 One limit of B0 stays whatever the memory. The
 [frames of all calls](../.x/spec/s0/nested-calls.md) share 64,512 bytes, so about
 1,900 calls of a small function may wait for one another. A generated function
 with a step that waits for a call first asks how many more calls can nest, and with
-less than 20 the program ends with `Not completed: the call stack is full`. The
-runtime nests 15 to write out a log entry. A tail call takes no frame, see
-[lowering](lowering.md), so a function whose only calls are such ones, as most
+less than 20 the program ends with `Not completed: the call stack is full`, which is a
+limit of the run too. The runtime nests 15 to write out a log entry. A tail call takes no
+frame, see [lowering](lowering.md), so a function whose only calls are such ones, as most
 loops are, takes a single frame and counts nothing.
 
 A program that comes [through Coda](#through-coda) runs as long as it likes. One that

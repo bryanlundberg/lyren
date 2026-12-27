@@ -46,8 +46,9 @@ cells, arrays, slices, `mut` places and closures all lie in frames runs directly
 `"room"`, `enter`, `room` and `leave`. One that needs the bump heap, which never frees
 (`box`, `vector`, `string`, a recursive sum, an atomic or a closure that escapes), still
 refuses with `unsupported memory@<offset>`, and so does a recursion that is no tail call
-and has a frame: how much room it may take is a question of
-[issue 3575](https://github.com/ubugeeei-prod/lyren/issues/3575). Host `io` operations such
+and has a frame. Too little room for it is a
+[limit of the run](../.x/spec/30-execution.md#limits-of-a-run), which the frames of
+`"room"` do not report yet. Host `io` operations such
 as `argument` continue refusing cleanly with `unsupported effects@<offset>`, since
 `argument` allocates flat-memory `string` values and requires a stderr error contract for
 non-UTF-8 arguments. The compiler for WebAssembly has neither `send` nor `stop`, so it

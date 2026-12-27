@@ -411,7 +411,8 @@ nothing more. Its access needs a grant from elsewhere.
 ## 10. Stack capacity
 
 [Lyren][l31] accepts a bound of the stack, or a check that decides before the stack
-grows. A bound needs nothing in the module. The check uses the
+grows. A bound needs nothing in the module. On a host a program may also end at a
+[limit of the run][limits], as [How a program ends][ends] says. The check uses the
 [actions of main][actions]. The module says in `room` how many bytes its frames have,
 and a call that could be one too many asks first ([ADR-073](decisions.md#adr-073)).
 
@@ -471,6 +472,8 @@ Bounds on work, allocations or bytes are no part of a module. A build can
 
 [graph]: ../../graph/README.md
 [actions]: semantics.md#actions
+[limits]: ../../../lyren/.x/spec/30-execution.md#limits-of-a-run
+[ends]: ../../system/README.md#how-a-program-ends
 [charges]: semantics.md#charges
 [l22]: ../../../lyren/.x/spec/22-memory.md
 [l23]: ../../../lyren/.x/spec/23-provenance.md#one-derivation-rule

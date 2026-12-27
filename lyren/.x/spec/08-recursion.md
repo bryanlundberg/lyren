@@ -80,7 +80,8 @@ an unsigned type.
 A distance takes part in size-change termination like any other argument. A
 number that is read again through a loan or a cell gives no relation, since a
 write may lie between the reads. A function that no rule certifies still runs
-with `diverge` in its type. See the
+with `diverge` in its type. Neither certificate nor `diverge` bounds the stack, see
+[limits of a run](30-execution.md#limits-of-a-run). See the
 [everyday programs](../tests/evaluation/programs/numbers.lyr) on numbers.
 
 ### Stable projections

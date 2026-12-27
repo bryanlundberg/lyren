@@ -23,9 +23,11 @@ insufficient. No new keyword or user-selectable safety switch is involved.
   access and expose typed failure. Without that channel require proof
   or reject. Preserve [partial cleanup](26-destruction.md#exit-paths).
   A destructor cannot panic to discharge an obligation. Require a stack
-  bound or a safe capacity protocol that can report failure before growth.
+  bound, a safe capacity protocol that can report failure before growth or
+  a host that stops the program at a [limit of the run](#limits-of-a-run).
 * A program entry must handle remaining failures or map them to a declared
   host result such as a process status. Reject implicit abort handlers.
+  The limits of a run are the one exception.
   A foreign boundary must cover memory safety and terminal behavior in
   its external contract. An ABI that forbids unwinding alone does not
   establish absence of aborts. Check the linked closure under the selected
@@ -35,6 +37,44 @@ insufficient. No new keyword or user-selectable safety switch is involved.
   behavior separate. The existing native `execution_release` probe observes
   a stage trap. It grants no permission to lower a safe failed check to
   that trap. See the [target observations](../tests/execution.jsonl).
+
+### Limits of a run
+
+A computation can need room that depends on its input while no row says so.
+On a host, running out of it ends the program. These are the cases:
+
+* The calls that wait in a recursion without a proved
+  [stack bound](31-cost.md#stack-capacity), also one that terminates.
+* The work that the clauses of a handler leave behind `k`, one piece for each
+  request.
+* Storage that the language makes without a request in the row: a cell, a
+  handler, an array, also one whose length only the run knows, and a text that
+  [nobody keeps](14-data.md#literal-ownership).
+
+```lyren
+let deep : u32 -> u32 / diverge :=
+  | 0 -> 0
+  | n -> 1 + deep (n - 1)
+```
+
+`deep 10` is 10. `deep 100000000` may be a limit, and the type is the same.
+
+1. Find the missing room before anything uses it, by a comparison or by guarded
+   memory behind the last frame. Going on without room is never permitted.
+2. Write the output so far, then a line on the error stream that names the
+   limit, and leave with a status that is not 0.
+3. Run nothing else of the program: no `defer`, no destructor, no exit path of
+   a handler and no other task. No `attempt` hears it. The host takes back
+   memory, files, connections and locks of the process. As after a kill, what
+   has to hold outside of the process must not rest on cleanup alone.
+4. Use this for nothing that a row shows. A request with `alloc, fail oom`
+   still fails with `oom`, and a failed check of a [precondition](#operation-preconditions)
+   still has its failure.
+5. It proves no bound. A declaration that promises one needs its evidence, and
+   a [target without a host](36-freestanding.md) rejects what has none.
+
+A program that has to survive such an input bounds it first, or keeps the
+waiting work in a vector, whose growth can fail with `oom`.
 
 ## Program entry
 

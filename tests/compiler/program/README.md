@@ -121,6 +121,7 @@ Each of these changes makes the suite fail:
 - A task with connections that starts again at home when its worker is full: full_beside
   waits for a second caller.
 - A text for the log alone that fails with `oom`: full_shown completes.
+- A full call stack that is a failure or that runs the cleanup: cut_short writes a line more.
 - A task that leaves although it writes to a vector around it: spread counts the tasks
   that may leave.
 - A task that leaves although a call of it writes to a place around it or waits: at_home

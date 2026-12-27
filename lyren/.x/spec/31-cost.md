@@ -158,7 +158,9 @@ fits, or equivalent overflow-safe arithmetic. A failed request creates
 no callee frame or callee-owned obligation. Effects of already evaluated
 arguments stand. Clean them up according to the actual transfer point.
 Never use a second fallible growth request as the only failure path.
-Without a proved bound or sufficient protocol reject the call. A dynamic
+Without a proved bound or sufficient protocol the call is a
+[limit of the run](30-execution.md#limits-of-a-run) on a host. Reject it on
+other targets and where a declaration promises a bound. A dynamic
 check cannot establish a promise to complete within a fixed budget.
 
 [Reference observations](../tests/models.md#resource-models) distinguish

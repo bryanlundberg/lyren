@@ -448,8 +448,9 @@ let packet :=
 4. Shape, storage and erasure are separate judgments. An unknown length
    does not request a variable stack frame, imply a heap fallback or
    satisfy a static size requirement. Check allocation failure, layout
-   and stack budgets independently. Retain a length whenever runtime
-   operations need it unless recoverable from retained data.
+   and stack budgets independently. Without a row that asks for the room, a lack
+   of it is a [limit of the run](30-execution.md#limits-of-a-run). Retain a length
+   whenever runtime operations need it unless recoverable from retained data.
 
 The example specifies successful shape and sequencing. A concrete reader
 must also expose any short-read, allocation or other failure policy.

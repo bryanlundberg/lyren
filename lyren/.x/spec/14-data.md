@@ -181,7 +181,7 @@ written are gone. Three kinds of text have no row that could hold the request:
   clause [may not fail](28-computation.md#handlers-by-clauses).
 
 Running out of memory for one of them is a
-[resource limit](31-cost.md#resource-boundaries) that ends the program.
+[limit of the run](30-execution.md#limits-of-a-run).
 
 ```lyren
 let told : u32 -> string / alloc, fail oom :=
