@@ -419,3 +419,142 @@ let observations : rows report := more (
 )
 
 let only_checked : queries worker_key observations = more (7, more (7, empty)) := refl
+
+// The provider labels each digest with the descriptor it read. Assume a
+// well-formed row for d contains hash d, and the comparator can only accept
+// equal labels. It may reject any pair. A failed group sends no prefix.
+let compare_tag :=
+  | (slot : type 0) : type 0 -> ∀ (x y : slot) -> candidate (x = y)
+
+let individual :=
+  | (slot : type 0) (hash : slot -> nat) (xs : rows slot) : rows nat ->
+    elim (| (ys : rows slot) -> rows nat) empty (
+      | (p : (slot, rows slot)) (rest : rows nat) -> more (hash p.0, rest)
+    ) xs
+
+let attach :=
+  | (slot : type 0) (hash : slot -> nat) (x y : slot) (ok : candidate (x = y))
+    (rest : delivery) : delivery ->
+      elim (| (v : candidate (x = y)) -> delivery) wait (
+        | (e : x = y) -> collect (wants (hash y)) rest
+      ) ok
+
+let end_tags :=
+  | (slot : type 0) (ys : rows slot) : delivery ->
+    elim (| (zs : rows slot) -> delivery) (send empty) (
+      | (p : (slot, rows slot)) (r : delivery) -> wait
+    ) ys
+
+let named :=
+  | (slot : type 0) (hash : slot -> nat) (check : compare_tag slot) (xs ys : rows slot)
+    : delivery ->
+      elim (| (zs : rows slot) -> rows slot -> delivery) (end_tags slot) (
+        | (p : (slot, rows slot)) (rest : rows slot -> delivery) (ts : rows slot) ->
+          elim (| (us : rows slot) -> delivery) wait (
+            | (q : (slot, rows slot)) (r : delivery) ->
+              attach slot hash p.0 q.0 (check p.0 q.0) (rest q.1)
+          ) ts
+      ) xs ys
+
+let attach_safe := opaque
+  | (slot : type 0) (hash : slot -> nat) (x y : slot) (ok : candidate (x = y))
+    (r : delivery) (ks : rows nat) (ih : complete r ks)
+    : complete (attach slot hash x y ok r) (more (hash x, ks)) ->
+      elim (
+        | (v : candidate (x = y)) ->
+          complete (attach slot hash x y v r) (more (hash x, ks))
+      ) refl (
+        | (e : x = y) ->
+          elim (
+            | (z : slot) (p : x = z) ->
+              complete (collect (wants (hash z)) r) (more (hash x, ks))
+          ) (collect_safe (wants (hash x)) r ks ih) e
+      ) ok
+
+let binding :=
+  | (slot : type 0) (hash : slot -> nat) (check : compare_tag slot) (xs : rows slot)
+    : type 0 ->
+      ∀ (
+        ys : rows slot
+      ) -> complete (named slot hash check xs ys) (individual slot hash xs)
+
+// For arbitrary requested and returned labels, either send nothing or
+// send exactly the individual hashes of the requests in their original order.
+let named_safe := opaque
+  | (slot : type 0) (hash : slot -> nat) (check : compare_tag slot) (xs : rows slot)
+    : binding slot hash check xs ->
+      elim (binding slot hash check) (
+        | (ys : rows slot) ->
+          elim (| (zs : rows slot) -> complete (end_tags slot zs) empty) refl (
+            | (q : (slot, rows slot)) (h : complete (end_tags slot q.1) empty) -> refl
+          ) ys
+      ) (
+        | (p : (slot, rows slot)) (ih : binding slot hash check p.1) (ys : rows slot) ->
+          elim (
+            | (zs : rows slot) ->
+              complete (
+                named slot hash check (more p) zs
+              ) (individual slot hash (more p))
+          ) refl (
+            | (q : (slot, rows slot)) (
+              h : complete (
+                named slot hash check (more p) q.1
+              ) (individual slot hash (more p))
+            ) ->
+              attach_safe slot hash p.0 q.0 (check p.0 q.0) (
+                named slot hash check p.1 q.1
+              ) (individual slot hash p.1) (ih q.1)
+          ) ys
+      ) xs
+
+// A comparator which accepts each label against itself cannot discard
+// a correctly ordered, complete reply. This includes repeated digests.
+let named_ready := opaque
+  | (slot : type 0) (hash : slot -> nat) (check : compare_tag slot)
+    (self : ∀ (x : slot) -> check x x = found refl) (xs : rows slot)
+    : named slot hash check xs xs = send (individual slot hash xs) ->
+      elim (
+        | (ys : rows slot) ->
+          named slot hash check ys ys = send (individual slot hash ys)
+      ) refl (
+        | (p : (slot, rows slot))
+          (ih : named slot hash check p.1 p.1 = send (individual slot hash p.1)) ->
+            chain (
+              elim (
+                | (v : candidate (p.0 = p.0)) (q : check p.0 p.0 = v) ->
+                  attach slot hash p.0 p.0 (check p.0 p.0) (
+                    named slot hash check p.1 p.1
+                  ) = attach slot hash p.0 p.0 v (named slot hash check p.1 p.1)
+              ) refl (self p.0)
+            ) (
+              elim (
+                | (d : delivery) (q : named slot hash check p.1 p.1 = d) ->
+                  collect (wants (hash p.0)) (named slot hash check p.1 p.1)
+                    = collect (wants (hash p.0)) d
+              ) refl ih
+            )
+      ) xs
+
+let match_name : compare_tag name :=
+  | (x y : name) ->
+    elim (| (a : name) -> candidate (a = y)) (
+      elim (| (b : name) -> candidate (first = b)) (found refl) ignore y
+    ) (elim (| (b : name) -> candidate (second = b)) ignore (found refl) y) x
+
+let example_keys :=
+  | (ys : rows name) : delivery ->
+    named name (
+      | (x : name) -> elim (| (n : name) -> nat) 7 8 x
+    ) match_name (more (first, more (second, empty))) ys
+
+let ordered_keys :
+  example_keys (more (first, more (second, empty)))
+    = send (more (7, more (8, empty))) :=
+  refl
+
+let no_prefix : example_keys (more (first, empty)) = wait := refl
+
+let wrong_slot : example_keys (more (second, more (first, empty))) = wait := refl
+
+let extra_slot :
+  example_keys (more (first, more (second, more (first, empty)))) = wait := refl
