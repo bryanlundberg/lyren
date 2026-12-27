@@ -74,6 +74,9 @@ Each of these changes makes the suite fail:
   release. After both joins no strong handle may remain. The program also
   checks a live and a dead payload separately and transfers two strong handles
   for the same slot. The replay counts the forks eligible for another worker.
+- [full_awaited.lyr](full_awaited.lyr) and [full_shared.lyr](full_shared.lyr) fail with
+  `oom` on another worker, and the `await` hears it. The replay checks that these tasks
+  leave: one that stayed would print the same.
 - A local arena that takes memory for its name: arenas prints nothing and ends with
   status 1.
 - Generations of a provider that do not start over: generations breaks the rule that a

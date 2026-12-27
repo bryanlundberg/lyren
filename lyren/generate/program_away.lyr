@@ -19,11 +19,15 @@
 // end of a second pipe, which the caller closes to give the task up. Such a task cannot run
 // again, so it ends the program where another one would do that.
 //
+// A task may also fail with oom, the only failure that the checker lets it have. One that
+// can run again does so and fails at home. The other ends with away_lacks, and its request
+// answers with the failure.
+//
 // Word 5 of the request is 9 and word 8 the scope, which gets the worker back. Word 7 is
 // the number of the thread, then zero once there is a result, or away_again. Word 9 is a
 // block: how many further words the result has, the frame, which words are texts, the
 // file for these or zero, one more than the writing end of the second pipe or zero, and
-// room for all the words. The first result word holds the arc mask up to the join.
+// room for all the words. Word 10 is 1 once the task failed. The first result word holds the arc mask up to the join.
 // In the worker word 8 is the request for the second pipe or zero.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -33,6 +37,15 @@ let away_kind := 9
 
 // More than the number of any thread.
 let away_again := 17
+
+// The status of the thread whose task failed with oom.
+let away_lacks := 3
+
+// Whether a thread that ended with this status did its task to the end.
+let away_told :=
+  | (ended : u32) : bool -> match ended with
+    | 0 -> true
+    | _ -> ended = away_lacks
 
 // How many workers the scope may still ask for, or zero if the task has to start here.
 // Where all of them are taken, one that has ended is free again.
@@ -142,11 +155,12 @@ let away_spawn :=
         let _ := block_put m block 2 texts;
         let _ := block_put m block 3 (file - 1);
         let _ := block_put m block 4 (once * (stopper + 1));
-        let _ := block_put m block   5 mask;
-        let _ := block_put m request 5 away_kind;
-        let _ := block_put m request 7 handle;
-        let _ := block_put m request 8 scope;
-        let _ := block_put m request 9 block;
+        let _ := block_put m block   5  mask;
+        let _ := block_put m request 5  away_kind;
+        let _ := block_put m request 7  handle;
+        let _ := block_put m request 8  scope;
+        let _ := block_put m request 9  block;
+        let _ := block_put m request 10 0;
         let _ := block_put m scope 5 (block_word m scope 5 - 1);
         let _ := begin_wait m request reader;
         1
@@ -200,8 +214,20 @@ let away_alone :=
         let _ := match ticket with
           | 0 -> 0
           | _ -> away_leave m ticket;
-        value
+        match status with
+          | 1 -> away_fail m
+          | _ -> value
       )
+  )
+
+// End the worker of a task that failed. Its cleanup is over.
+let away_fail :=
+  | (m : bytes) : u32 -> (
+    let away := word_at m machine_away;
+    let _    := match away < away_once with
+      | true  -> process_exit 2
+      | false -> end_worker_output m away;
+    process_exit away_lacks
   )
 
 // All threads share their descriptors, so the worker closes those of its loop.
@@ -301,13 +327,14 @@ let away_join :=
     let (ended, _) := host_join (block_word m request 7, words);
     let mask := block_word m block 5;
     let _    := match mask with
-      | 0                -> 0
-      | _ when ended = 0 -> unpin_captures m (block_word m block 1) mask 2 true
+      | 0 -> 0
+      | _ when away_told ended ->
+        unpin_captures m (block_word m block 1) mask 2 true
       | _ when ended = 2 -> machine_stop m "Cannot replay a shared task" "" "" 1
       | _                -> 0;
     let _ := match true with
       | _ when once = 0            -> 0
-      | _ when ended = 0           -> take_worker_output m (block_word m block 3)
+      | _ when away_told ended     -> take_worker_output m (block_word m block 3)
       | _ when ended < away_reason -> 0
       | _                          -> take_worker_output m (block_word m block 3);
     let status := match ended with
@@ -328,7 +355,8 @@ let away_join :=
     match status with
       | 2 when 0 < mask -> machine_full m "text space"
       | 2 when 0 < once -> machine_full m "text space"
-      | 0 -> (
+      | _ when away_told status -> (
+        let _ := block_put m request 10 (status / away_lacks);
         let _ := block_put m request 7 0;
         block_put m scope 5 (block_word m scope 5 + 1)
       )
@@ -481,13 +509,24 @@ let away_finish :=
           block_word m block 5
         )
         | _ -> (
-          let (_, value) := resume m child 0;
+          let (status, value) := resume m child 0;
+          let _ := block_put m request 10 status;
           value
         );
       let _ := block_drop m block;
       (first, kept m 0, kept m 1)
     )
     | _ -> driver_finish m request
+
+// The status that the request of a task answers with. The cleanup of its captures may
+// have noted another failure, so say here which one it was.
+let away_failed :=
+  | (m : bytes) (request : u32) : u32 -> match block_word m request 5 with
+    | 9 when block_word m request 10 = 1 -> (
+      let (status, _) := failed_with m 0;
+      status
+    )
+    | _                                  -> 0
 
 let away_kept :=
   | (m : bytes) (block i further : u32) : u32 -> match i < further with

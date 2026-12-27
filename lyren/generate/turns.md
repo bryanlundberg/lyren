@@ -228,7 +228,7 @@ does so if
 
 - its scope states a number, and fewer than `n - 1` of its tasks run elsewhere,
 - the source writes the future at the fork, as in `fork (future (e))`,
-- its effects are at most `async`, `diverge`, `state`, `alloc` and `net`.
+- its effects are at most `async`, `diverge`, `state`, `alloc`, `net` and `fail oom`.
   A task sharing counts can log but cannot use `net`,
 - it changes no place that it captures and does not own. It may read them,
 - its result is a number, a `fin`, a `bool`, `()`, an enumeration, a `string` or a product of
@@ -273,6 +273,11 @@ so in a scope that fails too, so the arena has granted the same as with one work
 scope asks for one worker less from then on. A worker has fuel of its own. If that ends,
 the program ends with status 1.
 
+A private task that fails with `oom` runs again in the same way and fails on the worker of
+the scope. A task that cannot run again does its cleanup on its own worker, which ends with
+a status for this failure. The caller takes its log and drops the frame with the captures,
+and the `await` hears `oom`. A task with any other failure in its row stays.
+
 ### Tasks with connections
 
 A task with `net` in its row waits in a loop of its own, with its own `epoll`, `join` and
@@ -300,7 +305,8 @@ time, and these rules hold for it alone:
   arena around it could count what it asks for only at home.
 - If a table of its worker is full, or its texts have no room in the caller, the program
   ends with status 3 and says what is full, as with one worker. A text that the task asks
-  for fails with `oom` instead, which the task hears as any other failure.
+  for fails with `oom` instead. The task hears that as any other failure, and else its
+  `await` does.
 - A scope that gives it up closes a pipe, on which the loop of the worker waits too. The
   task ends at its next turn and drops what it holds. One that computes without a pause
   goes on until then. If the program ends early with a reason of its own, it closes these
