@@ -1,6 +1,7 @@
 // The types of a module of Wire v2. A number below 16 is a primitive type, and the others
-// are entries of a table. The graph only has signatures there. Each one stands behind the
-// types in it, and one with a lower height comes first.
+// are entries of a table. Each one stands behind the types in it, and one with a lower
+// height comes first. The graph only has signatures. This also checks the entries for owned
+// memory, and then the reader stops behind the table, so all others see signatures alone.
 //
 // A row has the height, how deep signatures are nested, and the places of two lists of
 // cells: the types of the inputs and those of the results. A list has the form of those in
@@ -16,6 +17,8 @@ let env.package.graph.signatures
 let env.package.graph.text
 
 let env.package.graph.wire
+
+let env.package.graph.wire_owned
 
 let env.package.graph.wire_places
 
@@ -59,7 +62,7 @@ let entries : bytes -> u32 -> u32 -> u32 :=
         let at   := wire.position b;
         let from := bytes_of type;
         let _    := cells.store4 b wire_places.tape from;
-        let _    := signature b type;
+        let _    := entry b type;
         let end  := cells.load4 b wire_places.tape;
         let _    := cells.store4 b wire_places.tape 0;
         let _    := match before with
@@ -95,27 +98,32 @@ let depth : bytes -> u32 -> u32 :=
     | false -> cells.load4 b (row type + 4)
 
 // Read one entry. Its row has the greatest height and depth of its types so far.
-let signature : bytes -> u32 -> u32 :=
+let entry : bytes -> u32 -> u32 :=
   | b type -> (
     let at := wire.position b;
     let _  := cells.store4 b (offset type) at;
+    let _  := cells.clear b (row type) (row type + 16);
+    let _  := cells.store4 b wire_places.names_input 0;
     let x  := wire.byte b;
     let _  := match x with
-      | 0 -> 0
+      | 0 -> signature b type at
+      | 1 -> (
+        let _ := outcomes b type at;
+        note b type is_outcomes
+      )
+      | 2 -> (
+        let _ := wire_owned.alignment b;
+        note b type is_pointer
+      )
+      | 3 -> (
+        let _ := wire_owned.owner b;
+        note_duty b type
+      )
+      | 4 -> (
+        let _ := wire_owned.grants b;
+        note_duty b type
+      )
       | _ -> not_in_graph (x < 7) at;
-    let _  := cells.clear b (row type) (row type + 8);
-    let _  := list b type |> cells.store4 b (row type + 8);
-    let to := wire.position b;
-    let y  := wire.byte     b;
-    let _  := match y with
-      | 0 -> 0
-      | _ -> not_in_graph (y = 1) to;
-    let _ := list b type |> cells.store4 b (row type + 12);
-    let n := depth b type + 1;
-    let _ := wire.must (n < deepest + 1) 7 at;
-    let _ := match supported < n with
-      | true  -> text.stop "unsupported size"
-      | false -> cells.store4 b (row type + 4) n;
     cells.store4 b (row type) (height b type + 1)
   )
 
@@ -124,9 +132,82 @@ let not_in_graph : bool -> u32 -> u32 :=
     | true  -> wire.unsupported 0
     | false -> wire.refuse 8 at
 
-// Read a list of types and return its place.
-let list : bytes -> u32 -> u32 :=
+// What an entry is. A signature has the place of a list where the others have a 0, and
+// these have one of the numbers behind it. An owner or a state can speak about an input
+// of the function, and then only a result can have it.
+let is_a_signature := 0
+
+let is_outcomes    := 1
+
+let is_pointer     := 2
+
+let is_duty        := 3
+
+let is_result_duty := 4
+
+let form : bytes -> u32 -> u32 :=
+  | b type -> match inputs b type with
+    | 0 -> results b type
+    | _ -> is_a_signature
+
+let note : bytes -> u32 -> u32 -> u32 :=
+  | b type is -> (
+    let _ := wire.needs b wire.has_owned;
+    cells.store4 b (row type + 12) is
+  )
+
+let note_duty : bytes -> u32 -> u32 :=
+  | b type -> cells.load4 b wire_places.names_input + is_duty |> note b type
+
+let signature : bytes -> u32 -> u32 -> u32 :=
+  | b type at -> (
+    let _  := list b type true |> cells.store4 b (row type + 8);
+    let to := wire.position b;
+    let _  := match wire.byte b with
+      | 0 -> list b type false |> cells.store4 b (row type + 12)
+      | 1 -> several b type
+      | _ -> wire.refuse 8 to;
+    let n := depth b type + 1;
+    let _ := wire.must (n < deepest + 1) 7 at;
+    match supported < n with
+      | true  -> text.stop "unsupported size"
+      | false -> cells.store4 b (row type + 4) n
+  )
+
+// The number of an entry with outcomes stands where other signatures have a place.
+let several : bytes -> u32 -> u32 :=
   | b type -> (
+    let at := wire.position b;
+    let x  := wire.number   b;
+    let _  := wire.must (is_signature b x) 8 at;
+    let _  := wire.must (form b x = is_outcomes) 8 at;
+    let _  := inherit b type x;
+    cells.store4 b (row type + 12) x
+  )
+
+// Read two or more lists of results. Their cells stand one behind the other.
+let outcomes : bytes -> u32 -> u32 -> u32 :=
+  | b type at -> (
+    let to    := wire.position b;
+    let total := wire.items    b;
+    let _     := wire.must (1 < total) 8 to;
+    outcomes_from b type at total
+  )
+
+// The bytes of an entry are kept, and a list takes at most 263 of them.
+let outcomes_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let taken := wire.position b - at;
+      let _     := wire.must_fit (taken + 263 < wire_places.entry_room);
+      let _     := list b type false;
+      outcomes_from b type at (left - 1)
+    )
+
+// Read a list of types, which are inputs or results, and return its place.
+let list : bytes -> u32 -> bool -> u32 :=
+  | b type is_given -> (
     let taken := wire.items b;
     let to    := cells.load4 b wire_places.list_end;
     let end   := to + 2 + 2 * taken;
@@ -134,46 +215,86 @@ let list : bytes -> u32 -> u32 :=
       | true  -> text.stop "unsupported size"
       | false -> cells.store4 b wire_places.list_end end;
     let _ := cells.store b to taken;
-    let _ := children b type (to + 2) end;
+    let _ := children b type is_given (to + 2) end;
     to
   )
 
-let children : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b type to stop -> match to with
+let children : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b type is_given to stop -> match to with
     | _ when to = stop -> 0
     | _ -> (
-      let x := value b;
-      let _ := height b x |> raise b (row type);
-      let _ := depth b x |> raise b (row type + 4);
-      let _ := match has_float b x with
-        | true  -> put (b, wire_places.float_marks + type - first, 1)
-        | false -> 0;
-      let _ := match x < first with
-        | true  -> 0
-        | false -> put (b, wire_places.inner_marks + type - first, 1);
+      let x := child b is_given;
+      let _ := inherit b type x;
       let _ := cells.store b to x;
-      children b type (to + 2) stop
+      children b type is_given (to + 2) stop
     )
+
+// Read a type inside of an entry. A block alone can leave out what an owner or a state
+// says, and outcomes are no type of a value.
+let child : bytes -> bool -> u32 :=
+  | b is_given -> (
+    let at := wire.position b;
+    let x  := wire.number   b;
+    let _  := match x with
+      | 5 -> wire.needs b wire.has_owned
+      | 6 -> wire.refuse 8 at
+      | 7 -> wire.refuse 8 at
+      | 8 -> wire.needs b wire.has_owned
+      | _ when is_signature b x -> form b x |> may_stand b is_given at
+      | _                       -> must_be_type b x at;
+    x
+  )
+
+let may_stand : bytes -> bool -> u32 -> u32 -> u32 :=
+  | b is_given at is -> match is with
+    | _ when is = is_a_signature -> wire.needs b wire.has_references
+    | _ when is = is_outcomes    -> wire.refuse 8 at
+    | _ when is = is_result_duty -> match is_given with
+      | true  -> wire.refuse 8 at
+      | false -> 0
+    | _                          -> 0
+
+// An entry is above its types and has what they have inside.
+let inherit : bytes -> u32 -> u32 -> u32 :=
+  | b type x -> (
+    let _ := height b x |> raise b (row type);
+    let _ := depth b x |> raise b (row type + 4);
+    let _ := match has_float b x with
+      | true  -> put (b, wire_places.float_marks + type - first, 1)
+      | false -> 0;
+    match holds_signature b x with
+      | true  -> put (b, wire_places.inner_marks + type - first, 1)
+      | false -> 0
+  )
+
+let holds_signature : bytes -> u32 -> bool :=
+  | b type -> match type < first with
+    | true  -> false
+    | false -> match form b type with
+      | _ when form b type = is_a_signature -> true
+      | _                                   -> has_inner b type
 
 let raise : bytes -> u32 -> u32 -> u32 :=
   | b at n -> match cells.load4 b at < n with
     | true  -> cells.store4 b at n
     | false -> 0
 
-// Read the type of a value. In front of the end of the table it can only be an earlier
-// entry.
+// Read the type of a value behind the table, where each entry is a signature.
 let {pub} value : bytes -> u32 :=
   | b -> (
     let at := wire.position b;
     let x  := wire.number   b;
-    let _  := match x with
-      | _ when x < 2            -> 0
-      | _ when x < 4            -> wire.needs b wire.has_floats
-      | _ when x < 9            -> wire.unsupported 0
-      | _ when is_signature b x -> wire.needs b wire.has_references
-      | _                       -> wire.refuse 8 at;
+    let _  := must_be_type b x at;
     x
   )
+
+let must_be_type : bytes -> u32 -> u32 -> u32 :=
+  | b x at -> match x with
+    | _ when x < 2            -> 0
+    | _ when x < 4            -> wire.needs b wire.has_floats
+    | _ when x < 9            -> wire.unsupported 0
+    | _ when is_signature b x -> wire.needs b wire.has_references
+    | _                       -> wire.refuse 8 at
 
 let offset : u32 -> u32 :=
   | type -> wire_places.type_offsets + 4 * (type - first)

@@ -1,0 +1,132 @@
+// The types for owned memory in the table of a module of Wire v2: the alignment of a
+// pointer, the owner of an object and the grants of a state. The table knows no function,
+// so a place is a number of the same list or, in a result, an input of the function. That
+// such a value is there and has the right type shows where something takes the type.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.wire
+
+let env.package.graph.wire_places
+
+// An alignment of 1 is a primitive type, so the table only has greater ones.
+let {pub} alignment : bytes -> u32 :=
+  | b -> (
+    let at := wire.position b;
+    let n  := wire.number   b;
+    wire.must (is_power n) 8 at
+  )
+
+let is_power : u32 -> bool :=
+  | n -> match n with
+    | 2                -> true
+    | 0                -> false
+    | _ when n % 2 = 0 -> is_power (n / 2)
+    | _                -> false
+
+// An owner has the place of its pointer, a size and what ends the object: `free`, the end
+// of a slot or an import. The imports stand behind this table.
+let {pub} owner : bytes -> u32 :=
+  | b -> (
+    let _  := place b;
+    let _  := amount b wire_places.grants;
+    let at := wire.position b;
+    match wire.byte b with
+      | 0 -> 0
+      | 1 -> 0
+      | 2 -> wire.number b
+      | _ -> wire.refuse 8 at
+  )
+
+// A state without a grant is a primitive type.
+let {pub} grants : bytes -> u32 :=
+  | b -> (
+    let at    := wire.position b;
+    let total := wire.items    b;
+    let _     := wire.must (0 < total) 8 at;
+    let first := cells.load4 b wire_places.tape;
+    let _     := grant b (fields 0);
+    grants_from b 1 total first true true
+  )
+
+// The fields of two grants in a row stand in different places.
+let fields : u32 -> u32 :=
+  | k -> wire_places.grants + k % 2 * 32
+
+// One page sorts the grants by their numbers and the other one by their bytes, where 128
+// comes before 1. Until that is settled only a list that has neither order is refused,
+// which also covers one with the same grant twice.
+let grants_from : bytes -> u32 -> u32 -> u32 -> bool -> bool -> u32 :=
+  | b k total before in_numbers in_bytes -> match k with
+    | _ when k = total -> 0
+    | _ -> (
+      let at      := wire.position b;
+      let from    := cells.load4 b wire_places.tape;
+      let _       := grant b (fields k);
+      let stop    := cells.load4 b wire_places.tape;
+      let numbers := match in_numbers with
+        | true  -> is_less b (fields (k - 1)) (fields k) 8
+        | false -> false;
+      let octets := match in_bytes with
+        | true  -> wire.precedes b before from from stop
+        | false -> false;
+      let _ := match numbers with
+        | true  -> 0
+        | false -> wire.must octets 8 at;
+      grants_from b (k + 1) total from numbers octets
+    )
+
+let is_less : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b left right n -> match n with
+    | 0 -> false
+    | _ when cells.load4 b left = cells.load4 b right ->
+      is_less b (left + 4) (right + 4) (n - 1)
+    | _ -> cells.load4 b left < cells.load4 b right
+
+// Read a grant and write its place, the three words of each amount and its mode. The
+// shared modes are for the synchronization of owned memory.
+let grant : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _    := place b |> cells.store4 b to;
+    let _    := amount b (to + 4);
+    let _    := amount b (to + 16);
+    let at   := wire.position b;
+    let mode := wire.byte     b;
+    let _    := match mode with
+      | _ when mode < 3 -> 0
+      | _ when mode < 5 -> wire.unsupported 0
+      | _               -> wire.refuse 8 at;
+    cells.store4 b (to + 28) mode
+  )
+
+// An amount is a number of bytes, or the word at a place times a number.
+let amount : bytes -> u32 -> u32 :=
+  | b to -> (
+    let at   := wire.position b;
+    let form := wire.byte     b;
+    let _    := cells.store4 b to form;
+    let _    := match form with
+      | 0 -> cells.store4 b (to + 4) 0
+      | 1 -> place b |> cells.store4 b (to + 4)
+      | _ -> wire.refuse 8 at;
+    let last := wire.position b;
+    let n    := wire.number   b;
+    let _    := wire.must (form < n + 1) 8 last;
+    let _    := wire.must (n < 2147483648) 8 last;
+    cells.store4 b (to + 8) n
+  )
+
+// The lowest two bits say what the others count. A value of a function has no place in the
+// table, and nothing has the last tag.
+let place : bytes -> u32 :=
+  | b -> (
+    let at := wire.position b;
+    let x  := wire.number   b;
+    let _  := wire.must (x % 4 < 2) 8 at;
+    let _  := match x % 4 with
+      | 0 -> 0
+      | _ -> cells.store4 b wire_places.names_input 1;
+    x
+  )

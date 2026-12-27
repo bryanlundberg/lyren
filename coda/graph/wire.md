@@ -12,6 +12,7 @@ their input, and `convert` [translates](#the-way-back) from one to the other.
 [`coda_asm`](asm.md) makes a `.cw` module of that.
 
 Reader and writer take F0, F1, P2, M2, the flat atomic forms and `spawn` with `join`.
+Of F2 the reader checks [the table of types](#owned-memory) so far.
 
 | File | Contents |
 | --- | --- |
@@ -19,7 +20,8 @@ Reader and writer take F0, F1, P2, M2, the flat atomic forms and `spawn` with `j
 | [wire.lyr](wire.lyr) | Bytes, integers and refusals |
 | [wire_frames.lyr](wire_frames.lyr) | Sections and the frames inside of them |
 | [wire_strings.lyr](wire_strings.lyr) | Strings, the names of functions, and which strings are in use |
-| [wire_types.lyr](wire_types.lyr) | Signatures and their numbers in the graph |
+| [wire_types.lyr](wire_types.lyr) | Signatures and their numbers in the graph, and the other entries of the types |
+| [wire_owned.lyr](wire_owned.lyr) | Alignments, owners and grants in the types |
 | [wire_constants.lyr](wire_constants.lyr) | Constants by their number |
 | [wire_imports.lyr](wire_imports.lyr) | Imports, with the rules of [boundary.lyr](boundary.lyr) |
 | [wire_functions.lyr](wire_functions.lyr) | Signatures and exports of functions |
@@ -124,6 +126,7 @@ not give a code to each fault, so the reader takes these:
 
 | Fault | Code |
 | --- | --- |
+| A type that breaks a rule for [owned memory](#owned-memory) | D8 at the field |
 | A count of 0 for pages, room or blocks, as well as one above its limit | D7 |
 | `cfg_flags` of 0 or with a reserved bit | D4 |
 | A string, a type or a flag of `FUNC_SIGS` that is not there or has the wrong kind | D8 |
@@ -152,11 +155,11 @@ These lines are no verdict about a module:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The header claims, or a table has, a part of F2, F3 with owned memory, F4 or F5 |
+| `unsupported profile` | The header claims F3 with owned memory, F4 or F5, or the module has a part of these or of F2 |
 | `unsupported export` | An export for C. The graph has no such form |
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than those of Wire v1 |
 | `unsupported names` | A letter outside of ASCII in a name of a value or block. The tools have no tables of Unicode |
-| `unsupported size` | More than 65,536 strings, 4,096 functions with the imports, signatures nested deeper than 16, or 128 KiB for their lists. A function that is too large for Wire v1, a number of 2^31 or more in `spend`, `enter`, `leave` or a system call, and more than 4 MiB of names |
+| `unsupported size` | More than 65,536 strings, 4,096 functions with the imports, signatures nested deeper than 16, or 128 KiB for their lists. Outcomes of more than about 3.8 KB. A function that is too large for Wire v1, a number of 2^31 or more in `spend`, `enter`, `leave` or a system call, and more than 4 MiB of names |
 
 The writer has two of them. `unsupported profile` stands for a vector, which is F5.
 `unsupported size` stands for more than 65,536 constants, 2,048 signatures or 1 MiB of
@@ -164,3 +167,29 @@ strings, for signatures nested deeper than 16 with that of the function itself, 
 bodies that take more room than [wire_space.lyr](wire_space.lyr) has.
 
 The bits of the header have to be exact: each profile that the module needs and no other.
+
+## Owned memory
+
+The graph has no form for [F2](../.x/spec/types.md#31-grants-in-a-type) yet, but the reader
+checks its types. A module whose table has one gets `unsupported profile` behind the table,
+once all of the table is right. The forms of F2 in bodies and imports get that answer where
+they stand. A header that claims F2 for a module without any of it is refused with `D2@10`.
+
+The [records](../.x/spec/wire-v2-records.md#types-and-grants) say what an entry is. For
+what they leave open the reader takes the rules of the
+[standalone verifier](../ownership/README.md) where that has one:
+
+| Rule | Reason |
+| --- | --- |
+| An input of the function has a place in results alone, and a value of a function in no entry | The same there |
+| An amount is at most 2147483647, and a scale is at least 1 | The same there |
+| `own` and `state` without their parts stand in no entry | Only the inputs of a block [can leave them out](../.x/spec/types.md#31-grants-in-a-type) |
+| Outcomes stand behind the byte 01 of a signature and nowhere else, and there are two or more | The [binary format](../.x/spec/wire-v2-binary.md#6-section-catalog) |
+
+The pages sort the grants of a state in two ways, by their numbers and by their bytes, where
+128 comes before 1. So the reader only refuses a list that neither of them allows, such as
+one with a grant twice. A list in one order alone is no reason for a refusal until
+[one of them is chosen](https://github.com/ubugeeei-prod/lyren/issues/3819).
+
+Nothing checks yet that a place is there and has the right type, or that the import that
+ends an `own` exists.
