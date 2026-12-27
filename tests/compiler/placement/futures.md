@@ -51,15 +51,15 @@ and the evaluator say of them.
 | race_numeral | A numeral whose type another child tells. | unsupported expression at `race` |
 | join_arm | Two arms that give joins. | unsupported expression at the first `join` |
 | join_returned | A function that gives a join. | unsupported expression at `join` |
-| join_owned | A child that gives a list. | unsupported expression at `join` |
+| join_owned | A child that gives a list. | `value 3`, and no live block |
 
 The checker accepts every future program. The evaluator gives the same values and
 logs. It reaches limit 7 at
 future_tail and leaves future_open unsupported.
 
-It accepts task_order, task_held, task_failed, join_order, join_tasks, join_failed and
-race_first, whose runs give the same values and logs, and also task_arm, task_owned,
-race_numeral, join_arm, join_returned and join_owned, whose verdicts are the
+It accepts task_order, task_held, task_failed, join_order, join_tasks, join_failed,
+join_owned and race_first, whose runs give the same values and logs, and also
+task_arm, task_owned, race_numeral, join_arm and join_returned, whose verdicts are the
 generator's own. It rejects task_outlives at the same offset and leaves task_alone
 unsupported.
 
