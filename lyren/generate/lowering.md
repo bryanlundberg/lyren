@@ -301,7 +301,10 @@ value. Status 1 means it failed and already dropped what it held.
   of its owner [frees](runtime.md#room-of-texts) a text that the program built. A literal
   takes no variable, since it is its place in the table of texts, counted from
   65,536. S0 copies a literal each time it evaluates one, so `load_text m "hey"` puts
-  the text into the machine once, before `main` runs. The text is what the collect filter
+  the text into the machine once, before `main` runs. A function loads at most 32 texts
+  and 8,192 bytes, since four bytes make three of the 16,384 values that Coda takes in
+  one. A longer text goes on in the next function with `extend_text m "..."`.
+  The text is what the collect filter
   decoded with [fragments.lyr](../syntax/fragments.lyr): escapes read, a multiline
   literal's framing line breaks and closing indentation gone and a raw literal's bytes
   kept. The S0 literal spells a quote, a backslash and every byte outside printable

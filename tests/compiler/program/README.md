@@ -17,7 +17,7 @@ On Linux on x86-64 each program is built a second time [through
 Coda](../../../lyren/generate/program.md#through-coda) and has to do the same, if it only
 writes, ends and asks for the time. The others also read files or arguments, start
 programs or use workers, so the lifter has to refuse them. The suite fails if fewer than
-68 runs go through Coda. Raise the number in replay.lyr when new programs do.
+69 runs go through Coda. Raise the number in replay.lyr when new programs do.
 
 The generator writes each program twice, with request `P` and with `p`, which takes no
 [draft](../../../lyren/generate/drafts.lyr) of an earlier pass. The two have to be the
@@ -36,6 +36,9 @@ events show what happened to each slot.
 
 Each of these changes makes the suite fail:
 
+- A program that loads all of its texts in one function: `optimize` refuses long with
+  `G9`. One that begins a new text for each part of a long one: long prints
+  other texts.
 - A draft that stays although a function of its group was found later: drafts differs
   from the program without drafts. One that forgets which helpers it uses: fitting does.
 - A division that does not read what the checker proved: refined tests its divisors.
