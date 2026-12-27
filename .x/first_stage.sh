@@ -111,9 +111,12 @@ binder() { compiler "$1" "$n/process_entry.lyr" "${@:2}"; }
 # C0 has just enough room for the source of the binder, so half of the space in front of
 # each line goes, and so do lines that hold nothing. A block of steps ends by its column.
 # Half of the space keeps the order of all columns, none would not. No string of the
-# source goes over a line.
+# source goes over a line. The space that aligns a := or an arrow goes as well, if no
+# string stands in front of it.
 dense() {
-    sed 's/^\( *\)\1/\1/; /^[[:space:]]*$/d'
+    sed 's/^\( *\)\1/\1/; /^[[:space:]]*$/d
+        s/^\([^"]*[^" ]\)   *:= /\1 := /
+        s/^\([^"]*[^" ]\)   *-> /\1 -> /'
 }
 
 first_linker() {
