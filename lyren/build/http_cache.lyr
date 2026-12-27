@@ -124,7 +124,8 @@ let lane_blob : u32 -> u32 :=
     )
 
 // The parent owns a table of at most 16 active lanes. A target gets an
-// anonymous file for one digest or reply and a pipe for the reply size.
+// anonymous file for its framed action, a digest or a reply, and a pipe
+// for the reply size. The first message always uses a fresh, empty file.
 // The worker and parent take turns using the file. Only the existing
 // completion pipe has multiple writers, each writing a single byte.
 // Table words are file, reader, writer, phase, digest and event. Phase 1 parks
@@ -200,33 +201,15 @@ let close_query : cache_plan -> u32 -> u32 :=
 // file before joining a group of requests for the same body.
 let read_batch : u32 -> u32 -> u32 -> channel -> shared_result :=
   | origin fields path pipe -> (
-    let action := batch_action fields;
-    match action with
-      | 0 -> unshared
-      | _ -> (
-        let event := match standing_kind path with
-          | 0 -> 3
-          | _ -> 1;
-        match ask_parent pipe event action with
-          | fetch_alone  -> unshared
-          | supplied row -> match length row with
-            | 64 -> read_body pipe origin row path
-            | _ when length row - 65 < image_limit ->
-              fetched (slice row 64 (length row))
-            | _                                    -> unshared
-      )
-  )
-
-// The worker already has a private copy of the framed input. Run the
-// same provider as operation 52 directly, with captured diagnostics.
-let batch_action : u32 -> u32 :=
-  | fields -> (
-    let (hash, _) := checker_hash 0;
-    let src := input_fd fields;
-    let err := io_result (host_memfd "digest\x00");
-    let row := filter_streams hash src err;
-    let _   := io_result (host_close src);
-    digest_reply (row / 2147483648) row (read_fd err)
+    let event := match standing_kind path with
+      | 0 -> 3
+      | _ -> 1;
+    match ask_parent pipe event fields with
+      | fetch_alone  -> unshared
+      | supplied row -> match length row with
+        | 64 -> read_body pipe origin row path
+        | _ when length row - 65 < image_limit -> fetched (slice row 64 (length row))
+        | _                                    -> unshared
   )
 
 let read_body : channel -> u32 -> u32 -> u32 -> shared_result :=
@@ -249,12 +232,12 @@ let ask_image : channel -> u32 -> u32 -> u32 :=
     | supplied h  -> h
 
 let ask_parent : channel -> u32 -> u32 -> batch_reply :=
-  | (channel (lane, writer, t)) phase key -> (
+  | (channel (lane, writer, t)) phase data -> (
     let at   := lane * query_size;
     let fd   := load_word t at;
     let word := alloc 4;
     let _    := position_fd fd 0;
-    let _    := emit_data fd key;
+    let _    := emit_data fd data;
     let _    := put (word, 0, phase * most_lanes + lane);
     let _    := write_all writer word 0 1;
     let _    := read_all (load_word t (at + 4)) word 0 4;
@@ -277,12 +260,14 @@ let queued_read : cache_plan -> u32 -> u32 :=
   | plan event -> match plan with
     | individual _ -> 0
     | grouped (_, t, _) -> (
-      let at  := event % most_lanes * query_size;
-      let key := from_query (load_word t at) 64;
-      let _   := store_word t (at + 16) key;
+      let at := event % most_lanes * query_size;
       // Event 3 is an index request with no previous file to check.
       let kind := event / most_lanes;
-      let _    := store_word t (at + 20) kind;
+      let key  := match kind with
+        | 2 -> from_query (load_word t at) 64
+        | _ -> 0;
+      let _ := store_word t (at + 16) key;
+      let _ := store_word t (at + 20) kind;
       match kind with
         | 3 -> store_word t (at + 12) 1
         | _ -> store_word t (at + 12) kind
@@ -298,8 +283,10 @@ let flush_reads : cache_plan -> bool -> u32 :=
       match index_ready t 0 last false with
         | false -> 0
         | true  -> (
-          let keys  := batch_keys t 0 0;
-          let rows  := call_tools 57 origin 0 keys;
+          let keys := batch_keys t;
+          let rows := match keys with
+            | 0 -> 0
+            | _ -> call_tools 57 origin 0 keys;
           let parts := cold_images origin t rows recent;
           send_rows t 0 rows recent parts
         )
@@ -316,12 +303,85 @@ let index_ready : bytes -> u32 -> bool -> bool -> bool :=
       | 4 when last -> index_ready t (at + query_size) last seen
       | _           -> false
 
-let batch_keys : bytes -> u32 -> u32 -> u32 :=
-  | t at keys -> match size t - at with
-    | 0 -> keys
+// Use one provider process for the parked actions. No key leaves this
+// process until the entire reply has passed the descriptor and row checks.
+let batch_keys : bytes -> u32 :=
+  | t -> (
+    let (hash, _) := checker_hash 0;
+    let mode := match host_hash with
+      | openssl     -> literal "-r"
+      | sha256sum _ -> literal "-b";
+    let args := buffer (hash_files t 0 (append (literal hash) mode));
+    let dst  := io_result (host_memfd "digests\x00");
+    let err  := io_result (host_memfd "errors\x00");
+    let pid  := io_result (host_fork  0);
+    let _    := match pid with
+      | 0 -> (
+        let _ := io_result (host_dup (dst, 1));
+        let _ := io_result (host_dup (err, 2));
+        let _ := expose_actions t 0;
+        let _ := host_exec args;
+        process_exit 127
+      )
+      | _ -> 0;
+    let rows   := filter_reply pid dst;
+    let detail := read_fd err;
+    match rows / 2147483648 with
+      | 0 when length detail = 0 -> named_keys t 0 rows 0 0
+      | _                        -> 0
+  )
+
+let hash_files : bytes -> u32 -> u32 -> u32 :=
+  | t at args -> match size t - at with
+    | 0 -> args
     | _ -> match load_word t (at + 12) with
-      | 1 -> batch_keys t (at + query_size) (append keys (load_word t (at + 16)))
-      | _ -> batch_keys t (at + query_size) keys
+      | 1 -> hash_files t (at + query_size) (cat args (literal "\x00") (hash_path t at))
+      | _ -> hash_files t (at + query_size) args
+
+// Only in the child, replace each private reply reader with a duplicate
+// of its query file. These live descriptors are distinct from every input.
+// dup2 clears close-on-exec. Neither the parent nor a worker loses its pipe.
+let expose_actions : bytes -> u32 -> u32 :=
+  | t at -> match size t - at with
+    | 0 -> 0
+    | _ -> (
+      let _ := match load_word t (at + 12) with
+        | 1 -> (
+          let fd := load_word t at;
+          let _  := position_fd fd 0;
+          io_result (host_dup (fd, load_word t (at + 4)))
+        )
+        | _ -> 0;
+      expose_actions t (at + query_size)
+    )
+
+// Both providers print 64 lowercase digits, a space, '*' and the file
+// name followed by LF. An omitted or extra row invalidates the whole list.
+let named_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | t at rows i keys -> match size t - at with
+    | 0 when i = length_only rows -> keys
+    | 0 -> 0
+    | _ when load_word t (at + 12) = 1 -> (
+      let suffix := cat (literal " *") (hash_path t at) (lf 0);
+      let n      := length_only suffix;
+      let next   := i + 64 + n;
+      match true with
+        | _ when length_only rows < next -> 0
+        | _ when equal_data (rows + 4 + i + 64) (suffix + 4) n -> (
+          let key := slice rows i (i + 64);
+          match digest_digits (buffer key) 0 with
+            | false -> 0
+            | true  -> (
+              let _ := store_word t (at + 16) key;
+              named_keys t (at + query_size) rows next (append keys key)
+            )
+        )
+        | _                                                    -> 0
+    )
+    | _                                -> named_keys t (at + query_size) rows i keys
+
+let hash_path : bytes -> u32 -> u32 :=
+  | t at -> append (literal "/dev/fd/") (digits (load_word t (at + 4)))
 
 // Group only a full set of distinct cold hits. Keep local checks, misses
 // and repeated digests on the independent path. Zero means no attempt.
