@@ -710,10 +710,10 @@ consumers have distinct keys. Two have the same image.
   test "$(wc -l <requests.log)" -eq "$before"
 
   check_batch() {
-    local client=$1 expected=$2 count=$3 before t
+    local client=$1 expected=$2 count=$3 jobs=${4:-3} before t
     if [ ! -d "$client" ]; then cp -R orig "$client"; fi
     before=$(wc -l <requests.log)
-    (cd "$client" && "$lyr" --batch-shared-cache "$url" build --jobs 3 2>../result)
+    (cd "$client" && "$lyr" --batch-shared-cache "$url" build --jobs "$jobs" 2>../result)
     tail -n "+$((before + 1))" requests.log >seen
     test "$(awk '{print $1}' result | paste -sd, -)" = "$expected"
     test "$(wc -l <seen)" -eq "$count"
@@ -735,18 +735,23 @@ consumers have distinct keys. Two have the same image.
   cp clean/.work/dev/app/other.b0 held/.work/dev/app/
   cp -R "$work/workspace-tools" slow
   mv slow/lyr-tools slow/real
+  cp clean/.work/dev/app/other.b0 slow/hold
   cat >slow/lyr-tools <<'SH'
 #!/bin/sh
 set -eu
 here=${0%/*}
-if [ "$1" = 52 ]; then
+if [ "$1" = 52 ] || [ "$1" = 58 ]; then
   input="$here/input.$$"
   /bin/cat >"$input"
-  if /usr/bin/cmp -s "$input" "$here/../clean/.work/dev/app/other.b0"; then
+  if /usr/bin/cmp -s "$input" "$here/hold"; then
     app="$here/../held/.work/dev/app"
     for i in $(/usr/bin/seq 1 100); do
-      if [ -s "$app/direct.b0" ] && [ -s "$app/through.b0" ]; then
-        echo ready >"$here/ready"
+      if [ "$1" = 52 ] && [ -s "$app/direct.b0" ] && [ -s "$app/through.b0" ]; then
+        echo ready >"$here/checked"
+        break
+      fi
+      if [ "$1" = 58 ] && [ -s "$here/../tail/.work/dev/app/other.b0" ]; then
+        echo ready >"$here/downloaded"
         break
       fi
       /bin/sleep 0.02
@@ -760,7 +765,17 @@ SH
   lyr=$dir/slow/lyr
   check_batch held Restored,Restored,Restored 2
   test "$(grep -c "/cas/$blob " seen)" = 1
-  test -s slow/ready
+  test -s slow/checked
+
+  # Two jobs. An index miss frees a lane for the third and final key.
+  # Hold the second worker's download until the third target restores.
+  mv "$first" held-row
+  printf %s "$blob" >slow/hold
+  check_batch tail Built,Restored,Restored 4 2
+  test -s slow/downloaded
+  test "$(grep -c '/batch 200 128' seen)" = 1
+  test "$(grep -c '/ac/' seen)" = 1
+  mv held-row "$first"
   lyr=$work/lyr
 
   # A matching local file ends a check without a second message. The

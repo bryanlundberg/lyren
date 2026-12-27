@@ -244,3 +244,68 @@ let independent :
 let still_needed :
   dispatch (more (checking (wants 2), more (decided (wants 1), empty))) =
     wait := refl
+
+// After the last target starts, a lane that has consumed its final
+// reply cannot produce another key. A worker checking a body or waiting
+// for one still belongs to the preceding batch.
+let index_slot : type 0 := (
+  | vacant
+  | starting answer
+  | keyed nat
+  | handling_body
+  | finishing
+)
+
+// The reference waits for finishing workers to exit without replacement.
+// Only the remaining lanes participate in the next decision.
+let after_exits :=
+  | (xs : rows index_slot) : rows phase ->
+    elim (| (ys : rows index_slot) -> rows phase) empty
+      (| (p : (index_slot, rows index_slot)) (rest : rows phase) ->
+        elim (| (s : index_slot) -> rows phase)
+          rest (| (a : answer) -> more (checking a, rest))
+          (| (k : nat) -> more (decided (wants k), rest))
+          (more (checking away, rest)) rest p.0) xs
+
+// Use the current table directly. An empty send makes no HTTP request.
+let last_batch :=
+  | (xs : rows index_slot) : delivery ->
+    elim (| (ys : rows index_slot) -> delivery) (send empty)
+      (| (p : (index_slot, rows index_slot)) (r : delivery) ->
+        elim (| (s : index_slot) -> delivery)
+          r (| (a : answer) -> wait)
+          (| (k : nat) -> collect (wants k) r)
+          wait r p.0) xs
+
+let last_batch_safe := opaque
+  | (xs : rows index_slot) : last_batch xs = dispatch (after_exits xs) ->
+    elim (| (ys : rows index_slot) ->
+      last_batch ys = dispatch (after_exits ys)) refl
+      (| (p : (index_slot, rows index_slot))
+        (ih : last_batch p.1 = dispatch (after_exits p.1)) ->
+        elim (| (s : index_slot) ->
+          last_batch (more (s, p.1)) = dispatch (after_exits (more (s, p.1))))
+          ih (| (a : answer) -> refl)
+          (| (k : nat) ->
+            elim (| (d : delivery) (q : last_batch p.1 = d) ->
+              collect (wants k) (last_batch p.1) = collect (wants k) d) refl ih)
+          refl ih p.0) xs
+
+let last_keys := opaque
+  | (xs : rows index_slot) :
+    complete (last_batch xs) (recipients (after_exits xs)) ->
+    elim (| (d : delivery) (q : last_batch xs = d) ->
+      complete d (recipients (after_exits xs)) ->
+        complete (last_batch xs) (recipients (after_exits xs)))
+      (| (h : complete (last_batch xs) (recipients (after_exits xs))) -> h)
+      (last_batch_safe xs) (dispatch_safe (after_exits xs))
+
+let last_key : rows index_slot := more (keyed 7, more (finishing, empty))
+
+let early_index : last_batch last_key = send (more (7, empty)) := refl
+
+let open_index : last_batch (more (starting (wants 4), last_key)) = wait := refl
+
+let previous_body : last_batch (more (handling_body, last_key)) = wait := refl
+
+let no_index : last_batch (more (finishing, empty)) = send empty := refl
