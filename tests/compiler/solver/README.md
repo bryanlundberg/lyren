@@ -9,10 +9,16 @@ empty stderr.
 1. Build the [solver process](../../../tono/) and the
    [second client](../../solver/) as separate executables. The client
    includes no solver or compiler source.
-2. Build three files of the library with
-   [parts.lyr](../../../tono/tests/parts.lyr), four with
-   [sweeps.lyr](../../../tono/tests/sweeps.lyr) and eleven with
-   [models.lyr](../../../tono/tests/models.lyr), and run their checks.
+2. Run [parts.lyr](../../../tono/tests/parts.lyr),
+   [sweeps.lyr](../../../tono/tests/sweeps.lyr),
+   [models.lyr](../../../tono/tests/models.lyr) and
+   [inequalities.lyr](../../../tono/tests/inequalities.lyr) against the library.
+   The last checks all 64 sets of forward inequalities on four naturals.
+   A path from the first to the last requires a proof in 47 cases and the
+   other 17 require a model. Both a fresh session and one that just popped
+   a direct assumption must agree. Each final proof has to replay with the
+   original facts alone. With no budget the three-edge chain must report
+   exhaustion in both sessions.
 3. Pass the sessions of [wire.lyr](../../solver/wire.lyr), client phase W,
    through the solver process and let client phase C check the outputs.
 4. Pass client phases A and B through the solver process.
@@ -45,5 +51,6 @@ A larger file fails the suite with a line that names the file and the
 limit, such as `DIR/outputs holds more than 196608 bytes`.
 
 On failure inspect `DIR/parts-output`, `DIR/sweeps-output`, `DIR/models-output`,
-`DIR/phase`, `DIR/frames`, `DIR/outputs`, `DIR/second`, `DIR/wire-cases`, `DIR/report`, `DIR/mutants`,
+`DIR/inequalities-output`, `DIR/phase`, `DIR/frames`, `DIR/outputs`, `DIR/second`,
+`DIR/wire-cases`, `DIR/report`, `DIR/mutants`,
 `DIR/kernel-input`, `DIR/kernel`, `DIR/forged` and `DIR/sessions`.
