@@ -1,0 +1,81 @@
+// env.std.text.utf16: the units of UTF-16, the text of JavaScript, Windows and
+// language servers.
+//
+// A unit has 16 bits. A character from 65536 on takes two units, a high and a low one,
+// and every other character takes one. An editor counts the columns of a line in units,
+// and a text here is UTF-8, so units and place_of go from one to the other.
+
+// What a character is in units, a pair with its high unit first. The numbers from 55296
+// to 57343 are kept for the halves of a pair, and those from 1114112 on name nothing.
+let {pub} encoded := (
+  | unit u16
+  | pair (u16, u16)
+  | no_scalar
+)
+
+// Where a count of units ends in the bytes of a text: at an offset, inside the
+// character that starts at an offset, or past the end of the text.
+let {pub} place := (
+  | at_offset u32
+  | inside    u32
+  | past_end
+)
+
+// The units of the character with a number.
+let {pub} encode : u32 -> encoded :=
+  | code when code - 55296 < 2048 -> no_scalar
+  | code when code < 65536        -> unit (u16 (code & 65535))
+  | code when code < 1114112 -> (
+    let above := code - 65536;
+    let high  := 55296 + (above >> 10);
+    let low   := 56320 + (above & 1023);
+    pair (u16 (high & 65535), u16 (low & 65535))
+  )
+  | _                        -> no_scalar
+
+// The number of the character that a high and a low unit make, or none where one of
+// them is no such half.
+let {pub} decode : u16 -> u16 -> option u32 :=
+  | high low when u32 high - 55296 < 1024 ∧ u32 low - 56320 < 1024 ->
+    some (65536 + ((u32 high - 55296) << 10) + (u32 low - 56320))
+  | _ _ -> none
+
+// How many units a text takes.
+let {pub} units : str -> u32 :=
+  | text -> counted text 0 0
+
+// Where so many units end in the bytes of a text.
+let {pub} place_of : u32 -> str -> place :=
+  | count text -> walked text 0 0 count
+
+let counted : str -> u32 -> u32 -> u32 :=
+  | text at sum when at < str.len text ->
+    counted text (at + 1) (sum + units_of (byte at text))
+  | _ _ sum -> sum
+
+// The first byte of a character counts all its units, the others none.
+let units_of : u8 -> u32 :=
+  | byte when byte < 128 -> 1
+  | byte when byte < 192 -> 0
+  | byte when byte < 240 -> 1
+  | _                    -> 2
+
+// The second arm never runs.
+let byte : u32 -> str -> u8 :=
+  | at text -> match str.get at text with
+    | some c -> c
+    | none   -> 0
+
+// A byte inside of a character is passed first, so an offset is always the start of
+// one. seen counts the units so far.
+let walked : str -> u32 -> u32 -> u32 -> place :=
+  | text at seen count when at < str.len text ∧ units_of (byte at text) < 1 ->
+    walked text (at + 1) seen count
+  | _ at seen count when seen = count -> at_offset at
+  | text at seen count
+    when at < str.len text ∧ count < seen + units_of (byte at text) -> inside at
+  | text at seen count when at < str.len text ->
+    walked text (at + 1) (seen + units_of (byte at text)) count
+  | _ _ _ _ -> past_end
+
+let env.module := env.std.text.utf16

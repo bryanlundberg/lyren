@@ -275,3 +275,55 @@ value ()
 The [programs](../../../tests/next/text/place/) ask for each offset of five texts.
 Python's `count` and `rfind` give the lines of their
 [transcript](../../../tests/next/text/place/transcript.txt).
+
+## Units of UTF-16
+
+`env.std.text.utf16` counts as JavaScript, Windows and a language server do. Their
+texts are rows of units of 16 bits, and a character from 65536 on takes two of them.
+An editor names a column in units, and a text here is UTF-8.
+
+```text
+$ cat page.lyr
+let env.std.text.utf16
+
+let main :=
+  | () -> (
+    log "${utf16.units "aé😀b"}";
+    log (shown (utf16.place_of 2 "aé😀b"));
+    log (shown (utf16.place_of 3 "aé😀b"));
+    log (shown (utf16.place_of 9 "aé😀b"))
+  )
+
+let shown : utf16.place -> string :=
+  | utf16.at_offset at -> "at byte ${at}"
+  | utf16.inside    at -> "inside the character at byte ${at}"
+  | utf16.past_end     -> "past the end"
+$ lyr exec page.lyr
+5
+at byte 3
+inside the character at byte 3
+past the end
+value ()
+```
+
+| Function | Answer |
+| --- | --- |
+| `encode code` | `unit u` for a character below 65536, `pair (high, low)` for one above, and `no_scalar` for a half of a pair or a number from 1114112 on |
+| `decode high low` | The number of the character that the two halves make, or `none` |
+| `units text` | How many units the text takes |
+| `place_of count text` | `at_offset n` for the byte where so many units end, `inside n` if they end between the halves of the character at byte `n`, or `past_end` |
+
+- A text is valid UTF-8, so `units` reads only the first byte of each character.
+- `place_of` reads the text from its start. For many columns of one line, cut the line
+  out first.
+- Nothing here makes a text from units. Units can hold a half alone, which no text has.
+
+```text
+decode high low = some code, if encode code = pair (high, low)
+place_of (units text) text = at_offset (str.len text)
+```
+
+The [cases](../../../tests/next/text/utf16/cases.lyr) have the units that Python's
+`encode` with `utf-16-be` gives. The
+[transcript](../../../tests/next/text/utf16/transcript.txt) runs them with the evaluator
+and as a native program, and ends with the error for bytes in the place of a text.
