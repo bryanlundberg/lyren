@@ -558,3 +558,100 @@ let wrong_slot : example_keys (more (second, more (first, empty))) = wait := ref
 
 let extra_slot :
   example_keys (more (first, more (second, more (first, empty)))) = wait := refl
+
+// Operation 59. Observe frames in request order, independent of the
+// order of writes. A bad body drops one frame. A bad label drops all.
+let keep_body :=
+  | (x y : nat) (ok : candidate (x = y)) (rest : rows nat) : rows nat ->
+    elim (
+      | (v : candidate (x = y)) -> rows nat
+    ) rest (| (e : x = y) -> more (x, rest)) ok
+
+// Reference: check each file independently and retain its actual digest.
+let keep_actual :=
+  | (x y : nat) (ok : candidate (x = y)) (rest : rows nat) : rows nat ->
+    elim (
+      | (v : candidate (x = y)) -> rows nat
+    ) rest (| (e : x = y) -> more (y, rest)) ok
+
+let separate :=
+  | (s : type 0) (want hash : s -> nat) (eq : compare_tag nat) (xs : rows s)
+    : rows nat ->
+      elim (| (zs : rows s) -> rows nat) empty (
+        | (p : (s, rows s)) (r : rows nat) ->
+          keep_actual (want p.0) (hash p.0) (eq (want p.0) (hash p.0)) r
+      ) xs
+
+let paired :=
+  | (s : type 0) (want : s -> nat) (eq : compare_tag nat) (xs : rows s) (ks : rows nat)
+    : rows nat ->
+      elim (| (zs : rows s) -> rows nat -> rows nat) (| (ds : rows nat) -> empty) (
+        | (p : (s, rows s)) (rest : rows nat -> rows nat) (ds : rows nat) ->
+          elim (| (us : rows nat) -> rows nat) empty (
+            | (q : (nat, rows nat)) (r : rows nat) ->
+              keep_body (want p.0) q.0 (eq (want p.0) q.0) (rest q.1)
+          ) ds
+      ) xs ks
+
+let keep_safe := opaque
+  | (x y : nat) (ok : candidate (x = y)) (xs ys : rows nat) (ih : xs = ys)
+    : keep_body x y ok xs = keep_actual x y ok ys ->
+      elim (| (v : candidate (x = y)) -> keep_body x y v xs = keep_actual x y v ys) ih (
+        | (e : x = y) ->
+          elim (| (z : nat) (h : x = z) -> more (x, xs) = more (z, ys)) (
+            elim (
+              | (zs : rows nat) (h : xs = zs) -> more (x, xs) = more (x, zs)
+            ) refl ih
+          ) e
+      ) ok
+
+let paired_safe := opaque
+  | (s : type 0) (want hash : s -> nat) (eq : compare_tag nat) (xs : rows s)
+    : paired s want eq xs (individual s hash xs) = separate s want hash eq xs ->
+      elim (
+        | (zs : rows s) ->
+          paired s want eq zs (individual s hash zs) = separate s want hash eq zs
+      ) refl (
+        | (p : (s, rows s)) (
+          ih : paired s want eq p.1 (
+            individual s hash p.1
+          ) = separate s want hash eq p.1
+        ) ->
+          keep_safe (want p.0) (hash p.0) (eq (want p.0) (hash p.0)) (
+            paired s want eq p.1 (individual s hash p.1)
+          ) (separate s want hash eq p.1) ih
+      ) xs
+
+let map_send :=
+  | (f : rows nat -> rows nat) (r : delivery) : delivery ->
+    elim (| (d : delivery) -> delivery) wait (| (ks : rows nat) -> send (f ks)) r
+
+let map_safe := opaque
+  | (f : rows nat -> rows nat) (r : delivery) (xs ys : rows nat) (h : f xs = ys)
+    : (complete r xs -> complete (map_send f r) ys) ->
+      elim (
+        | (d : delivery) -> complete d xs -> complete (map_send f d) ys
+      ) (| (w : wait = wait) -> w) (
+        | (ks : rows nat) (e : ks = xs) ->
+          chain (elim (| (zs : rows nat) (a : ks = zs) -> f ks = f zs) refl e) h
+      ) r
+
+let frames :=
+  | (s : type 0) (want hash : s -> nat) (eq : compare_tag nat) (tag : compare_tag s)
+    (xs ys : rows s) : delivery ->
+      map_send (paired s want eq xs) (named s hash tag xs ys)
+
+// For any provider labels, either discard the group or retain exactly
+// the independently verified frames, including matches after a mismatch.
+let frames_safe := opaque
+  | (s : type 0) (want hash : s -> nat) (eq : compare_tag nat) (tag : compare_tag s)
+    (xs ys : rows s)
+    : complete (frames s want hash eq tag xs ys) (separate s want hash eq xs) ->
+      map_safe (paired s want eq xs) (named s hash tag xs ys) (individual s hash xs) (
+        separate s want hash eq xs
+      ) (paired_safe s want hash eq xs) (named_safe s hash tag xs ys)
+
+let skip_middle :
+  keep_body 1 1 (found refl) (keep_body 2 3 ignore (keep_body 4 4 (found refl) empty))
+    = more (1, more (4, empty)) :=
+  refl
