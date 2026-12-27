@@ -92,6 +92,7 @@ of each function stay.
 | [scalars](modules/scalars.json) | Floats at the boundary of an export for C, beside words, without an action |
 | [made](modules/made.json) | Floats that no list of types and no literal names |
 | [packed_lanes](modules/packed_lanes.json) | More vectors than there are registers, in slots, over a call and around a loop where each changes its place, and the one NaN in a lane. A digit for each lane says what it is, or 1 where it has the bits that it should |
+| [vectors_carried](modules/vectors_carried.json) | A vector that is only loaded and stored, so nothing else says that the module has [fewer pages](../../../../coda/graph/vectors.md#in-the-interpreter) |
 | [twos](modules/twos.json) | Operations on vectors in twos, which [AVX2](../../../../coda/arch/x64/README.md#avx2) can do at once: with the operands in one register, in halves of two, turned or shared, more pairs than there are registers, over a call and around a loop, loads and stores side by side and with a gap, and sums with factors |
 | [features](modules/features.json) | Functions that [need a feature](../../../../coda/graph/features.md) behind each kind of guard |
 | [rounded](modules/rounded.json) | Rounding, subnormal numbers and each source of a NaN, checked by the module itself, conversions to words at their ends, and a conversion right where the units end |
