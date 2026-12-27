@@ -1,0 +1,280 @@
+=== req_boxes
+// Program-mode boxes: box, box.init, box patterns (owned and borrowed),
+// nested boxes, and records inside box.
+let header := (
+  magic : u32,
+  tag   : u8,
+)
+
+let peek_box : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let unbox_u32 : box u32 -> u32 :=
+  | (box n) -> n
+
+let make_nested : u32 -> box (box (u32, i64)) / alloc, fail oom :=
+  | n -> box.init (box (n * 3, i64 (-5000000000) + i64 n))
+
+let main : () -> (u32, u32, i64, u32) / alloc, fail oom :=
+  | () -> (
+    let a := box (u32 19);
+    let p := peek_box a;
+    let u := unbox_u32 a;
+    let b := make_nested 7;
+    let box (box (k, w)) := b;
+    let h := box (header (magic := 123, tag := 9));
+    let box hv := h;
+    (p, u + k, w, hv.magic + u32 hv.tag)
+  )
+
+=== req_vectors
+// Program-mode vectors: arena, empty_in, push doubling growth, exact arena
+// exhaustion parity (returning err (x, oom) and leaving vector intact),
+// pop ownership, view, and records inside vector.
+let header := (
+  magic : u32,
+  tag   : u8,
+)
+
+let sum_slice : slice u32 -> u32 -> u32 -> u32 / diverge :=
+  | xs i acc when i < slice.len xs -> sum_slice xs (i + 1) (acc + xs[i])
+  | _ _ acc -> acc
+
+let main : () -> (u32, u32, u32, u32, u32) / alloc, state, diverge :=
+  | () -> (
+    let r := arena 7;
+    let xs : vector u32 := mut (vector.empty_in r ());
+    let _ := vector.push 10 xs;
+    let _ := vector.push 20 xs;
+    let _ := vector.push 30 xs;
+    let _ := vector.push 40 xs;
+    let rej := match vector.push 99 xs with
+      | ok _       -> 0
+      | err (x, _) -> x;
+    let s1 := sum_slice (vector.view xs) 0 0;
+    let popped := match vector.pop xs with
+      | some v -> v
+      | none   -> 0;
+    let _ := vector.push 55 xs;
+    let s2 := sum_slice (vector.view xs) 0 0;
+    let r2 := arena 7;
+    let hs : vector header := mut (vector.empty_in r2 ());
+    let _ := vector.push (header (magic := 40, tag := 2)) hs;
+    let _ := vector.push (header (magic := 60, tag := 5)) hs;
+    let _ := vector.push (header (magic := 80, tag := 8)) hs;
+    let hsum := match vector.pop hs with
+      | some h -> h.magic + u32 h.tag
+      | none   -> 0;
+    (rej, s1, popped, s2, hsum + vector.capacity hs)
+  )
+
+=== req_const_provider
+// Top-level constant providers (`arena n`): shared slot budget across vectors
+// and across helper calls, matching the Lyren evaluator at the exact refusal.
+let tiny := arena 1
+
+let room := arena 4
+
+let fill_one : mut (vector u32) -> u32 -> u32 / alloc, state :=
+  | xs v -> match vector.push v xs with
+    | ok _       -> 1
+    | err (x, _) -> x
+
+let main : () -> (u32, u32, u32, u32, u32) / alloc, state :=
+  | () -> (
+    let a : vector u32 := mut (vector.empty_in tiny ());
+    let b : vector u32 := mut (vector.empty_in tiny ());
+    let _ := vector.push 5 a;
+    let _ := vector.push 6 b;
+    let p : vector u32 := mut (vector.empty_in room ());
+    let q : vector u32 := mut (vector.empty_in room ());
+    let r1 := fill_one p 11;
+    let r2 := fill_one p 22;
+    let r3 := fill_one q 33;
+    let r4 := fill_one q 44;
+    (vector.len a, vector.len b, r1 + r2 + r3, r4, vector.len p + vector.len q)
+  )
+
+=== req_drops_containers
+// Drop semantics across containers: vector (box u32) with pop + remaining
+// drop, cell (box u32) overwrite and replace, mut (box u32) reassignment,
+// option/result/inline sum of boxes, and explicit `drop`.
+let tag_box := (
+  | empty
+  | hold (box u32)
+  | pair (box u32, box u32)
+)
+
+let peek : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let main : () -> (u32, u32, u32, u32) / alloc, state, fail oom :=
+  | () -> (
+    let r := arena 7;
+    let bs : vector (box u32) := mut (vector.empty_in r ());
+    let _ := vector.push (box (u32 10)) bs;
+    let _ := vector.push (box (u32 20)) bs;
+    let _ := vector.push (box (u32 30)) bs;
+    let popped := match vector.pop bs with
+      | some (box n) -> n
+      | none         -> 0;
+    let c := cell (box (u32 1));
+    cell.set c (box (u32 2));
+    let old := cell.replace c (box (u32 3));
+    let m := mut (box (u32 4));
+    m := box (u32 5);
+    let o : option (box u32) := some (box (u32 6));
+    let res : result (box u32) u32 := ok (box (u32 7));
+    let t := pair (box (u32 8), box (u32 9));
+    let tv := match t with
+      | empty          -> 0
+      | hold (box a)   -> a
+      | pair (a, b)    -> peek a + peek b;
+    let rv := match res with
+      | ok (box n) -> n
+      | err e      -> e;
+    let ov := match o with
+      | some (box n) -> n
+      | none         -> 0;
+    let tmp := box (u32 99);
+    drop tmp;
+    (popped, peek old + peek m, ov + rv, tv + vector.len bs)
+  )
+
+=== req_cond_move
+// Conditional moves across match arms (one arm moves a box/vector, another
+// borrows it) and tail calls with pending live drops in scope.
+let peek : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let consume : box u32 -> u32 :=
+  | (box n) -> n + 100
+
+let pick : bool -> u32 / alloc, fail oom :=
+  | flag -> (
+    let b := box (u32 7);
+    let x := match flag with
+      | true  -> consume b
+      | false -> peek b;
+    x + 1
+  )
+
+let sum_and_tail : u32 -> u32 -> u32 / alloc, diverge, fail oom :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> (
+      let b := box n;
+      let v := peek b;
+      sum_and_tail (n - 1) (acc + v)
+    )
+
+let main : () -> (u32, u32, u32) / alloc, diverge, fail oom :=
+  | () -> (pick true, pick false, sum_and_tail 20 0)
+
+=== req_later_moves
+// An owner that only a later arm of a match, or a later step after an attempt,
+// moves. A second drop would hand one block out twice, so that both of the
+// next boxes read 20.
+let bad := new u32
+
+let pick : u32 -> box u32 -> u32 / alloc, fail oom :=
+  | n a -> (
+    let k : box u32 := match n with
+      | 1 -> box 7
+      | _ -> a;
+    n
+  )
+
+let stop : u32 -> u32 / fail bad :=
+  | 3 -> fail (bad 3)
+  | n -> n
+
+let eat : box u32 -> u32 :=
+  | (box n) -> n
+
+let try : u32 -> box u32 -> result u32 bad :=
+  | n a -> (
+    let _ := with (attempt bad);
+    let m := stop n;
+    let q := eat a;
+    let r := stop (n + 1);
+    q + m + r
+  )
+
+let show : result u32 bad -> u32 :=
+  | ok n        -> n
+  | err (bad n) -> 100 + n
+
+let two : () -> (u32, u32) / alloc, fail oom :=
+  | () -> (
+    let first   := box 10;
+    let second  := box 20;
+    let box one := first;
+    let box two := second;
+    (one, two)
+  )
+
+let main : () -> (u32, (u32, u32), u32, u32, u32, (u32, u32)) / alloc, fail oom :=
+  | () -> (
+    let a := pick 2 (box 3);
+    let b := two ();
+    let c := show (try 1 (box 5));
+    let d := show (try 2 (box 5));
+    let e := show (try 3 (box 5));
+    (a, b, c, d, e, two ())
+  )
+
+=== req_unwind_drops
+// Unwind drops: failing inside a block drops earlier boxes and vectors before
+// `with attempt` catches the failure, and `box.init` frees its reserved block
+// when its initializer expression fails.
+let bad_init : bool -> u32 / fail u32 :=
+  | stop -> match stop with
+    | true  -> fail 77
+    | false -> 12
+
+let try_alloc : bool -> u32 / alloc, fail oom, fail u32 :=
+  | stop -> (
+    let a := box (u32 10);
+    let r := arena 7;
+    let v : vector u32 := mut (vector.empty_in r ());
+    let _ := vector.push 1 v;
+    let _ := vector.push 2 v;
+    let b := box.init (bad_init stop);
+    let box av := a;
+    let box bv := b;
+    av + bv + vector.len v
+  )
+
+let main : () -> (result u32 u32, result u32 u32) / alloc, fail oom :=
+  | () -> (
+    with (attempt u32) (try_alloc true),
+    with (attempt u32) (try_alloc false),
+  )
+
+=== req_generics
+// Step 3 + Step 4 combo: generic functions creating, transforming, and
+// dropping `box a` and `vector a` in Program mode.
+let wrap : a -> box a / alloc, fail oom :=
+  | x -> box x
+
+let unwrap : box a -> a :=
+  | (box x) -> x
+
+let push_two : a -> a -> u32 / alloc, state :=
+  | x y -> (
+    let r := arena 7;
+    let v : vector a := mut (vector.empty_in r ());
+    let _ := vector.push x v;
+    let _ := vector.push y v;
+    vector.len v + vector.capacity v
+  )
+
+let main : () -> (u32, i64, u32, u32) / alloc, state, fail oom :=
+  | () -> (
+    let a := unwrap (wrap (u32 42));
+    let b := unwrap (wrap (i64 (-9000000000)));
+    let c := push_two (box (u32 1)) (box (u32 2));
+    let d := push_two (u64 10, u64 20) (u64 30, u64 40);
+    (a, b, c, d)
+  )

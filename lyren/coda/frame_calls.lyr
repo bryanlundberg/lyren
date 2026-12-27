@@ -99,6 +99,7 @@ let fr_rw_parts :=
         | 15 -> fr_rw_slot e f (larger 1 (coda_layout_size e (type_first e t) at))
           (coda_layout_align e (type_first e t) at) vs vc i dst_base off at
         | 27 -> fr_rw_fields e f (coda_fields_of e t) vs vc i dst_base off at
+        | 30 -> fr_rw_slot e f 16 4 vs vc i dst_base off at
         | 33 -> fr_rw_pair e f t vs vc (i + 1) dst_base off at
         | 43 -> fr_rw_sum  e f t vs vc i dst_base off at
         | 44 -> fr_rw_pair e f t vs vc i dst_base off at
@@ -165,12 +166,15 @@ let fr_rw_ctors :=
           )
       )
 
-// Whether a call in tail position passes a loan/slice/closure that may point
-// into the caller's own frame (requiring demotion to an ordinary call).
+// Whether a call in tail position passes a loan/slice/closure/provider that may
+// point into the caller's own frame or borrow a live drop entry (requiring
+// demotion to an ordinary call).
 let fr_call_borrows_frame :=
   | (b e f : bytes) (arg callee_ty : u32) : bool -> (
-    let has_frame := 0 < load_word f fr_used_off + load_word f fr_in_off;
-    match has_frame with
+    let active := match 0 < load_word f fr_used_off + load_word f fr_in_off with
+      | true  -> true
+      | false -> dr_has_live f;
+    match active with
       | false -> false
       | true  -> fr_args_borrow_frame b e f arg callee_ty
   )
@@ -231,7 +235,8 @@ let fr_ty_carries_borrow :=
         | 27 -> fr_fields_carry_borrow e (coda_fields_of e t) (depth + 1)
         | 28 -> true
         | 29 -> fr_ty_carries_borrow e (type_first e t) (depth + 1)
-        | 30 -> fr_ty_carries_borrow e (type_first e t) (depth + 1)
+        | 30 -> true
+        | 31 -> true
         | 33 -> fr_pair_carries_borrow e t (depth + 1)
         | 43 -> fr_sum_carries_borrow  e t (depth + 1)
         | 44 -> fr_pair_carries_borrow e t (depth + 1)
@@ -387,3 +392,145 @@ let fr_ctors_have_arrow :=
         | false -> fr_ctors_have_arrow e t
           (later_constructor e (type_second e t) ctor) depth
     )
+
+// Lower call arguments, evaluating the last argument first if call_piped.
+// For specialized instances with known-callee parameters, lowers those args
+// directly (as `0`, forwarded `env_ptr`, or lambda env) without `cl_register_decl`.
+let lower_call_args :=
+  | (b e f : bytes) (node first_arg fn at : u32) : (u32, u32) ->
+    lower_call_args_inst b e f node (coda_explicit_from b first_arg) fn 0 at
+
+let lower_call_args_inst :=
+  | (b e f : bytes) (node first_arg fn fn_id at : u32) : (u32, u32) -> (
+    let mark := dr_mark f;
+    let res  := match node_detail b node = call_piped with
+      | false -> lower_args_lr_inst b e f first_arg 0 fn fn_id 0 0 0 at
+      | true  -> (
+        let last := coda_last_explicit b first_arg;
+        match last = first_arg with
+          | true  -> lower_args_lr_inst b e f first_arg 0 fn fn_id 0 0 0 at
+          | false -> (
+            let (lfn, lidx) := coda_input_of_idx b e first_arg last fn 0;
+            let (ls, lc)    := lower_arg_inst b e f last lfn fn_id lidx;
+            let _ := dr_push_arg_temp e f lfn ls lc at;
+            let (es, ec)    := lower_args_lr_inst b e f first_arg last fn fn_id
+              0 0 0 at;
+            let out_s := ir_vlist_start f;
+            let _     := ir_vlist_push_range e f es ec at;
+            let _     := ir_vlist_push_range e f ls lc at;
+            (out_s, ec + lc)
+          )
+      );
+    let _ := dr_disarm_inflight f mark;
+    res
+  )
+
+let dr_push_arg_temp :=
+  | (e f : bytes) (fn vs vc at : u32) : u32 -> match type_kind e fn = type_arrow with
+    | false -> 0
+    | true  -> dr_push_inflight e f (type_first e fn) vs vc at
+
+let coda_last_explicit :=
+  | (b : bytes) (arg : u32) : u32 -> (
+    let next := coda_next_explicit b arg;
+    match next with
+      | 0 -> arg
+      | _ -> coda_last_explicit b next
+  )
+
+let coda_input_of :=
+  | (b e : bytes) (arg wanted fn : u32) : u32 -> (
+    let (res, _) := coda_input_of_idx b e (coda_explicit_from b arg) wanted fn 0;
+    res
+  )
+
+let coda_input_of_idx :=
+  | (b e : bytes) (arg wanted fn idx : u32) : (u32, u32) -> match arg = wanted with
+    | true  -> (fn, idx)
+    | false -> coda_input_of_idx b e (coda_next_explicit b arg) wanted
+      (resolve e (type_second e fn)) (idx + 1)
+
+let lower_args_lr :=
+  | (b e f : bytes) (arg stop fn acc_s acc_c at : u32) : (u32, u32) ->
+    lower_args_lr_inst b e f (coda_explicit_from b arg) stop fn 0 0 acc_s acc_c at
+
+let lower_args_lr_inst :=
+  | (b e f : bytes) (arg stop fn fn_id idx acc_s acc_c at : u32) : (u32, u32) ->
+    match true with
+      | _ when arg = stop         -> (acc_s, acc_c)
+      | _ when arg = 0            -> (acc_s, acc_c)
+      | _ when elaborate_failed e -> (0, 0)
+      | _ -> (
+        let (ps, pc) := lower_arg_inst b e f arg fn fn_id idx;
+        let _        := dr_push_arg_temp e f fn ps pc at;
+        let merged_s := ir_vlist_start f;
+        let _        := ir_vlist_push_range e f acc_s acc_c at;
+        let _        := ir_vlist_push_range e f ps    pc    at;
+        lower_args_lr_inst b e f (coda_next_explicit b arg) stop
+          (resolve e (type_second e fn)) fn_id (idx + 1) merged_s (acc_c + pc) at
+      )
+
+let lower_arg_inst :=
+  | (b e f : bytes) (arg fn fn_id idx : u32) : (u32, u32) ->
+    match inst_param_is_known b e f fn_id idx with
+      | true  -> lower_known_arg_val b e f arg (node_start b arg)
+      | false -> lower_arg b e f arg fn
+
+let inst_param_is_known :=
+  | (b e f : bytes) (fn_id idx : u32) : bool -> match inst_fn_base - 1 < fn_id with
+    | false -> false
+    | true  -> (
+      let iidx := fn_id - inst_fn_base;
+      let row  := inst_row iidx;
+      let kcnt := load_word f (row + 28);
+      match kcnt with
+        | 0 -> false
+        | _ -> (
+          let decl   := load_word f row;
+          let clause := only_clause b (declaration_value e decl);
+          let pat    := cl_nth_explicit b
+            (first_child b (first_child b clause)) idx;
+          let binder := coda_param_binder b e pat;
+          match binder with
+            | 0 -> false
+            | _ -> inst_kpool_has f (load_word f (row + 24)) 0 kcnt binder
+        )
+    )
+
+let inst_kpool_has :=
+  | (f : bytes) (kstart i kcnt binder : u32) : bool -> match i < kcnt with
+    | false -> false
+    | true  -> match load_word f (inst_kpool_row (kstart + i)) = binder with
+      | true  -> true
+      | false -> inst_kpool_has f kstart (i + 1) kcnt binder
+
+let lower_known_arg_val :=
+  | (b e f : bytes) (arg at : u32) : (u32, u32) -> (
+    let inner := unwrapped b arg;
+    match node_kind b inner with
+      | 12 -> lower_lambda_env b e f inner at
+      | 1  -> match marked_meaning e inner with
+        | means_local lb   -> ir_lookup_node f lb
+        | means_declared _ -> ir_vlist_one e f (emit_const32 e f 0 at) at
+        | means_prelude    -> (unsupported e missing_expression at, 0)
+        | means_nothing    -> (unsupported e missing_expression at, 0)
+      | _  -> (unsupported e missing_expression at, 0)
+  )
+
+// Lower an argument for the first input of the arrow fn.
+let lower_arg :=
+  | (b e f : bytes) (arg fn : u32) : (u32, u32) -> (
+    let res := match type_kind e fn with
+      | 10 -> (
+        let dom := resolve e (type_first e fn);
+        match type_kind e dom with
+          | 8 -> lower_lent b e f (unwrapped b arg) false
+          | 9 -> lower_mut_loan b e f (unwrapped b arg)
+            (resolve e (type_first e dom)) (node_start b arg)
+          | _ -> lower_expr b e f arg false
+      )
+      | _  -> lower_expr b e f arg false;
+    match ir_blk_ended f (ir_cur_blk f) with
+      | true  -> (unsupported e missing_expression (node_start b arg), 0)
+      | false -> res
+  )

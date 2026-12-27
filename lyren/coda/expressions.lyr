@@ -8,20 +8,49 @@ let env.s0.mem.(bytes)
 // Lower a node whose value is taken, see coda_hands_on.
 let lower_expr :=
   | (b e f : bytes) (node : u32) (tail : bool) : (u32, u32) -> (
-    let at := node_start b node;
-    match true with
+    let at   := node_start b node;
+    let prev := dr_taking f;
+    let _    := dr_set_taking f true;
+    let res  := match true with
       | _ when elaborate_failed e              -> (0, 0)
       | _ when lower_lends_result e f tail     -> lower_lent b e f node tail
+      | _ when dr_takes_part b e node at       -> (unsupported e missing_memory at, 0)
       | _ when lower_moves_array b e f node at -> lower_moved b e f node tail at
-      | _ when coda_hands_on b e node at       -> lower_lent b e f node tail
-      | _                                      -> lower_copied_value b e f node tail at
+      | _ when coda_hands_on b e node at       -> lower_node_wrap b e f node tail at
+      | _                                      -> lower_copied_value b e f node tail at;
+    let _ := dr_set_taking f prev;
+    res
   )
 
 // Lower a node that a loan reads, so the place keeps its value and nobody else gets it:
 // the base of an index, a range or a field, and what a ref or mut input takes.
 let lower_lent :=
   | (b e f : bytes) (node : u32) (tail : bool) : (u32, u32) -> (
-    let at := node_start b node;
+    let at    := node_start b node;
+    let prev  := dr_taking f;
+    let fresh := dr_is_fresh_lent b node;
+    let _     := dr_set_taking f fresh;
+    let (vs, vc) := lower_node_wrap b e f node tail at;
+    let _ := match true with
+      | _ when opposite fresh     -> 0
+      | _ when tail               -> 0
+      | _ when elaborate_failed e -> 0
+      | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+      | _ -> dr_push_val e f (coda_node_type b e node) 0 vs vc at;
+    let _ := dr_set_taking f prev;
+    (vs, vc)
+  )
+
+// Lower a node inheriting the current `dr_taking` mode (used by groups,
+// sequences, and match arm bodies so loans flow inward without moving).
+let lower_in_taking :=
+  | (b e f : bytes) (node : u32) (tail : bool) : (u32, u32) ->
+    match dr_taking f with
+      | true  -> lower_expr b e f node tail
+      | false -> lower_node_wrap b e f node tail (node_start b node)
+
+let lower_node_wrap :=
+  | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) ->
     match true with
       | _ when elaborate_failed e           -> (0, 0)
       | _ when opposite (descend_by e 6 at) -> (0, 0)
@@ -30,7 +59,6 @@ let lower_lent :=
         let _   := ascend_by e 6 0;
         res
       )
-  )
 
 let lower_node :=
   | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) ->
@@ -103,17 +131,7 @@ let lower_name :=
           let _ := unsupported e missing_expression at;
           (0, 0)
         )
-      | means_local binder   -> match true with
-        | _ when coda_is_unsupported_fn_ty e (coda_node_type b e node) -> (
-          let _ := unsupported e missing_expression at;
-          (0, 0)
-        )
-        | _ when lower_lends_result e f tail ->
-          finish_tail e f (lower_lent_name b e f node binder at) tail
-        | _ -> (
-          let ty := coda_unloan e (coda_node_type b e node);
-          finish_tail e f (lower_local_read e f binder ty at) tail
-        )
+      | means_local binder   -> lower_local_var b e f node binder tail at
       | means_declared index -> match declaration_kind e index with
         | 2 -> (
           let (fn_id, fn_ty, arity) := inst_for_value b e f node index at;
@@ -138,6 +156,27 @@ let lower_name :=
         (0, 0)
       )
 
+let lower_local_var :=
+  | (b e f : bytes) (node binder : u32) (tail : bool) (at : u32) : (u32, u32) -> (
+    let ty := coda_node_type b e node;
+    match true with
+      | _ when coda_is_unsupported_fn_ty e ty -> (
+        let _ := unsupported e missing_expression at;
+        (0, 0)
+      )
+      | _ when lower_lends_result e f tail    ->
+        finish_tail e f (lower_lent_name b e f node binder at) tail
+      | _ -> (
+        let res := lower_local_read e f binder (coda_unloan e ty) at;
+        let _   := match dr_taking f with
+          | false -> 0
+          | true  -> match dr_type_owns e ty at with
+            | true  -> dr_mark_moved e f binder at
+            | false -> 0;
+        finish_tail e f res tail
+      )
+  )
+
 let lower_group :=
   | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) -> (
     let inner := first_child b node;
@@ -153,10 +192,18 @@ let lower_group :=
         (0, 0)
       )
       | _ when inner = 0 -> finish_tail e f (0, 0) tail
-      | _ when node_kind b inner = tree_sequence ->
-        lower_sequence b e f (first_child b inner) (node_detail b inner)
-          (coda_node_type b e node) tail
-      | _                                        -> lower_expr b e f inner tail
+      | _ when node_kind b inner = tree_sequence -> (
+        let mark := dr_mark f;
+        let res  := lower_sequence b e f (first_child b inner) (node_detail b inner)
+          (coda_node_type b e node) tail;
+        let _ := match true with
+          | _ when tail               -> 0
+          | _ when elaborate_failed e -> 0
+          | _ when ir_blk_ended f (ir_cur_blk f) -> dr_set_count f mark
+          | _                                    -> dr_emit_drops_to e f mark at;
+        res
+      )
+      | _                                        -> lower_in_taking b e f inner tail
   )
 
 let lower_tuple :=
@@ -170,7 +217,9 @@ let lower_tuple :=
       | _ when node_kind b first = tree_assignment ->
         lower_record_literal b e f node first at
       | _ -> (
+        let mark := dr_mark f;
         let (tmp_s, tmp_c) := lower_tuple_parts b e f first 0 0 at;
+        let _     := dr_disarm_inflight f mark;
         let out_s := ir_vlist_start f;
         let _     := ir_vlist_push_range e f tmp_s tmp_c at;
         (out_s, tmp_c)
@@ -191,6 +240,7 @@ let lower_tuple_parts :=
       match ir_blk_ended f (ir_cur_blk f) with
         | true  -> (unsupported e missing_expression (node_start b part), 0)
         | false -> (
+          let _        := dr_push_inflight e f (coda_node_type b e part) ps pc at;
           let merged_s := ir_vlist_start f;
           let _        := ir_vlist_push_range e f acc_s acc_c at;
           let _        := ir_vlist_push_range e f ps    pc    at;
@@ -227,7 +277,7 @@ let lower_sequence :=
           let _ := lower_discard_step b e f step at;
           finish_tail e f (0, 0) tail
         )
-        | _ -> lower_expr b e f step tail
+        | _ -> lower_in_taking b e f step tail
       | _ -> (
         let _ := lower_discard_step b e f step at;
         match ir_blk_ended f (ir_cur_blk f) with
@@ -238,12 +288,20 @@ let lower_sequence :=
 
 let lower_discard_step :=
   | (b e f : bytes) (step at : u32) : (u32, u32) -> (
-    let inner := unwrapped b step;
-    match node_kind b inner = tree_scope with
-      | true  -> match coda_is_attempt_handler b e (first_child b inner) with
-        | true  -> lower_attempt b e f inner true false (node_start b inner)
-        | false -> lower_expr b e f step false
-      | false -> lower_expr b e f step false
+    let inner  := unwrapped b step;
+    let is_att := match node_kind b inner = tree_scope with
+      | true  -> coda_is_attempt_handler b e (first_child b inner)
+      | false -> false;
+    match is_att with
+      | true  -> lower_attempt b e f inner true false (node_start b inner)
+      | false -> (
+        let (vs, vc) := lower_expr b e f step false;
+        let _ := match true with
+          | _ when elaborate_failed e            -> 0
+          | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+          | _ -> dr_drop_value e f (coda_node_type b e step) vs vc at;
+        (0, 0)
+      )
   )
 
 let lower_let_binding :=
@@ -301,18 +359,24 @@ let lower_let_bind_val :=
             let al   := coda_layout_align e rt at;
             let addr := fr_alloc_slot e f sz al at;
             let _    := coda_layout_store e f rt addr 0 vs at;
-            fr_bind_place e f pat addr fr_flag_mut_local at
+            let _    := fr_bind_place e f pat addr fr_flag_mut_local at;
+            dr_push_place e f rt pat addr at
           )
       )
       | false -> (
-        let (vs, _) := match coda_is_stack_array b e inner with
+        let (vs, vc) := match coda_is_stack_array b e inner with
           | true  -> lower_stack_array e f ty (node_start b inner)
           | false -> lower_made b e f inner ty;
+        let is_wild := match next_sibling b pat with
+          | 0 -> wildcard b pat
+          | _ -> false;
         match true with
           | _ when elaborate_failed e            -> 0
           | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+          | _ when is_wild -> dr_drop_value e f ty vs vc at
           | _ -> (
-            let _ := coda_bind_pattern b e f patterns ty vs at;
+            let _ := dr_bind_pattern_with b e f patterns ty vs
+              (dr_type_owns e ty at) at;
             match true with
               | _ when opposite (type_kind e rt = type_mut)        -> 0
               | _ when coda_is_heap_mut_target e (type_first e rt) -> 0
@@ -357,11 +421,28 @@ let lower_apply :=
         | means_declared index -> lower_declared_call b e f node index arg ty tail at
         | means_prelude        -> lower_prelude_call  b e f node head  arg ty tail at
         | means_local _        -> lower_closure_call  b e f node head  arg ty tail at
-        | means_nothing -> (
-          let _ := unsupported e missing_expression at;
-          (0, 0)
-        )
+        | means_nothing -> match true with
+          | _ when drop_word b head   -> lower_drop_call b e f arg tail at
+          | _ when linear_word b head -> lower_expr b e f arg tail
+          | _ -> (
+            let _ := unsupported e missing_expression at;
+            (0, 0)
+          )
   )
+
+let lower_drop_call :=
+  | (b e f : bytes) (arg : u32) (tail : bool) (at : u32) : (u32, u32) ->
+    match true with
+      | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let (vs, vc) := lower_expr b e f arg false;
+        let _ := match true with
+          | _ when elaborate_failed e            -> 0
+          | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+          | _ -> dr_drop_value e f (coda_node_type b e arg) vs vc at;
+        finish_tail e f (0, 0) tail
+      )
 
 let lower_select_call :=
   | (b e f : bytes) (node head arg ty at : u32) : (u32, u32) ->
@@ -412,9 +493,12 @@ let lower_prelude_call :=
       )
       | _ when coda_is_scalar_word code ->
         finish_tail e f (lower_convert b e f ty arg at) tail
-      | _ when code = 0 -> match integer_scalar b head with
-        | true  -> finish_tail e f (lower_convert b e f ty arg at) tail
-        | false -> (
+      | _ when code = 0 -> match true with
+        | _ when drop_word b head   -> lower_drop_call b e f arg tail at
+        | _ when linear_word b head -> lower_expr b e f arg tail
+        | _ when integer_scalar b head ->
+          finish_tail e f (lower_convert b e f ty arg at) tail
+        | _ -> (
           let _ := unsupported e missing_expression at;
           (0, 0)
         )
@@ -498,137 +582,6 @@ let lower_nominal_call :=
       )
       | _                             -> lower_expr b e f arg tail
 
-// Lower call arguments, evaluating the last argument first if call_piped.
-// For specialized instances with known-callee parameters, lowers those args
-// directly (as `0`, forwarded `env_ptr`, or lambda env) without `cl_register_decl`.
-let lower_call_args :=
-  | (b e f : bytes) (node first_arg fn at : u32) : (u32, u32) ->
-    lower_call_args_inst b e f node (coda_explicit_from b first_arg) fn 0 at
-
-let lower_call_args_inst :=
-  | (b e f : bytes) (node first_arg fn fn_id at : u32) : (u32, u32) ->
-    match node_detail b node = call_piped with
-      | false -> lower_args_lr_inst b e f first_arg 0 fn fn_id 0 0 0 at
-      | true  -> (
-        let last := coda_last_explicit b first_arg;
-        match last = first_arg with
-          | true  -> lower_args_lr_inst b e f first_arg 0 fn fn_id 0 0 0 at
-          | false -> (
-            let (lfn, lidx) := coda_input_of_idx b e first_arg last fn 0;
-            let (ls, lc)    := lower_arg_inst b e f last lfn fn_id lidx;
-            let (es, ec)    := lower_args_lr_inst b e f first_arg last fn fn_id
-              0 0 0 at;
-            let out_s := ir_vlist_start f;
-            let _     := ir_vlist_push_range e f es ec at;
-            let _     := ir_vlist_push_range e f ls lc at;
-            (out_s, ec + lc)
-          )
-      )
-
-let coda_last_explicit :=
-  | (b : bytes) (arg : u32) : u32 -> (
-    let next := coda_next_explicit b arg;
-    match next with
-      | 0 -> arg
-      | _ -> coda_last_explicit b next
-  )
-
-let coda_input_of :=
-  | (b e : bytes) (arg wanted fn : u32) : u32 -> (
-    let (res, _) := coda_input_of_idx b e (coda_explicit_from b arg) wanted fn 0;
-    res
-  )
-
-let coda_input_of_idx :=
-  | (b e : bytes) (arg wanted fn idx : u32) : (u32, u32) -> match arg = wanted with
-    | true  -> (fn, idx)
-    | false -> coda_input_of_idx b e (coda_next_explicit b arg) wanted
-      (resolve e (type_second e fn)) (idx + 1)
-
-let lower_args_lr :=
-  | (b e f : bytes) (arg stop fn acc_s acc_c at : u32) : (u32, u32) ->
-    lower_args_lr_inst b e f (coda_explicit_from b arg) stop fn 0 0 acc_s acc_c at
-
-let lower_args_lr_inst :=
-  | (b e f : bytes) (arg stop fn fn_id idx acc_s acc_c at : u32) : (u32, u32) ->
-    match true with
-      | _ when arg = stop         -> (acc_s, acc_c)
-      | _ when arg = 0            -> (acc_s, acc_c)
-      | _ when elaborate_failed e -> (0, 0)
-      | _ -> (
-        let (ps, pc) := lower_arg_inst b e f arg fn fn_id idx;
-        let merged_s := ir_vlist_start f;
-        let _        := ir_vlist_push_range e f acc_s acc_c at;
-        let _        := ir_vlist_push_range e f ps    pc    at;
-        lower_args_lr_inst b e f (coda_next_explicit b arg) stop
-          (resolve e (type_second e fn)) fn_id (idx + 1) merged_s (acc_c + pc) at
-      )
-
-let lower_arg_inst :=
-  | (b e f : bytes) (arg fn fn_id idx : u32) : (u32, u32) ->
-    match inst_param_is_known b e f fn_id idx with
-      | true  -> lower_known_arg_val b e f arg (node_start b arg)
-      | false -> lower_arg b e f arg fn
-
-let inst_param_is_known :=
-  | (b e f : bytes) (fn_id idx : u32) : bool -> match inst_fn_base - 1 < fn_id with
-    | false -> false
-    | true  -> (
-      let iidx := fn_id - inst_fn_base;
-      let row  := inst_row iidx;
-      let kcnt := load_word f (row + 28);
-      match kcnt with
-        | 0 -> false
-        | _ -> (
-          let decl   := load_word f row;
-          let clause := only_clause b (declaration_value e decl);
-          let pat    := cl_nth_explicit b
-            (first_child b (first_child b clause)) idx;
-          let binder := coda_param_binder b e pat;
-          match binder with
-            | 0 -> false
-            | _ -> inst_kpool_has f (load_word f (row + 24)) 0 kcnt binder
-        )
-    )
-
-let inst_kpool_has :=
-  | (f : bytes) (kstart i kcnt binder : u32) : bool -> match i < kcnt with
-    | false -> false
-    | true  -> match load_word f (inst_kpool_row (kstart + i)) = binder with
-      | true  -> true
-      | false -> inst_kpool_has f kstart (i + 1) kcnt binder
-
-let lower_known_arg_val :=
-  | (b e f : bytes) (arg at : u32) : (u32, u32) -> (
-    let inner := unwrapped b arg;
-    match node_kind b inner with
-      | 12 -> lower_lambda_env b e f inner at
-      | 1  -> match marked_meaning e inner with
-        | means_local lb   -> ir_lookup_node f lb
-        | means_declared _ -> ir_vlist_one e f (emit_const32 e f 0 at) at
-        | means_prelude    -> (unsupported e missing_expression at, 0)
-        | means_nothing    -> (unsupported e missing_expression at, 0)
-      | _  -> (unsupported e missing_expression at, 0)
-  )
-
-// Lower an argument for the first input of the arrow fn.
-let lower_arg :=
-  | (b e f : bytes) (arg fn : u32) : (u32, u32) -> (
-    let res := match type_kind e fn with
-      | 10 -> (
-        let dom := resolve e (type_first e fn);
-        match type_kind e dom with
-          | 8 -> lower_lent b e f (unwrapped b arg) false
-          | 9 -> lower_mut_loan b e f (unwrapped b arg)
-            (resolve e (type_first e dom)) (node_start b arg)
-          | _ -> lower_expr b e f arg false
-      )
-      | _  -> lower_expr b e f arg false;
-    match ir_blk_ended f (ir_cur_blk f) with
-      | true  -> (unsupported e missing_expression (node_start b arg), 0)
-      | false -> res
-  )
-
 let lower_direct_call :=
   | (b e f : bytes) (index arg_node callee_ty arg_n args_s args_c ty callee_eff : u32)
     (tail : bool) (at : u32) : (u32, u32) ->
@@ -651,6 +604,7 @@ let finish_tail :=
             | false -> (vs, 0)
             | true  -> fr_materialize_into e f (fr_fn_res_ty f) vs vc
               (fr_fn_out_vid f) 0 false false 0;
+          let _ := dr_emit_drops_keep e f 0 0;
           ir_end_return f fvs vc
         );
       (0, 0)

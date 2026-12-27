@@ -50,7 +50,11 @@ let fr_is_prog_off     := fr_meta_base + 68
 
 let fr_mod_bump_off    := fr_meta_base + 72
 
-let fr_bflag_base      := fr_meta_base + 76
+let fr_cprov_count_off := fr_meta_base + 76
+
+let fr_arena_dst_off   := fr_meta_base + 80
+
+let fr_bflag_base      := fr_meta_base + 84
 
 let fr_ast_cycle_base  := fr_bflag_base + 32768
 
@@ -62,9 +66,9 @@ let fr_dfs_base        := fr_edge_table_base + 196608
 
 let fr_arena_total     := fr_dfs_base + 32768
 
-let fr_prog_base_addr  := 4112
+let fr_prog_base_addr  := 4800
 
-let fr_lib_base_addr   := 1048576
+let fr_lib_base_addr   := 1049216
 
 let fr_max_bytes       := 1048572
 
@@ -111,20 +115,31 @@ let fr_fn_res_ty :=
 let fr_has_local_frame :=
   | (f : bytes) : bool -> 0 < load_word f fr_used_off + load_word f fr_in_off
 
+let fr_base_addr :=
+  | (f : bytes) : u32 -> load_word f fr_base_addr_off
+
+let fr_take_arena_dst :=
+  | (f : bytes) : u32 -> (
+    let dst := load_word f fr_arena_dst_off;
+    let _   := store_word f fr_arena_dst_off 0;
+    dst
+  )
+
 // Reset per-function frame metadata (called alongside `ir_reset`).
 let fr_reset_fn :=
   | (f : bytes) : u32 -> (
-    let _ := store_word f fr_used_off   0;
-    let _ := store_word f fr_align_off  1;
-    let _ := store_word f fr_in_off     0;
-    let _ := store_word f fr_fvid_off   0;
-    let _ := store_word f fr_tvid_off   0;
-    let _ := store_word f fr_tused_off  0;
-    let _ := store_word f fr_ovid_off   0;
-    let _ := store_word f fr_bump_off   0;
-    let _ := store_word f fr_esc_cl_off 0;
-    let _ := store_word f fr_stage_off  0;
-    let _ := store_word f fr_res_ty_off 0;
+    let _ := store_word f fr_used_off      0;
+    let _ := store_word f fr_align_off     1;
+    let _ := store_word f fr_in_off        0;
+    let _ := store_word f fr_fvid_off      0;
+    let _ := store_word f fr_tvid_off      0;
+    let _ := store_word f fr_tused_off     0;
+    let _ := store_word f fr_ovid_off      0;
+    let _ := store_word f fr_bump_off      0;
+    let _ := store_word f fr_esc_cl_off    0;
+    let _ := store_word f fr_stage_off     0;
+    let _ := store_word f fr_res_ty_off    0;
+    let _ := store_word f fr_arena_dst_off 0;
     store_word f fr_force_off 0
   )
 
@@ -259,6 +274,7 @@ let fr_owned_stats_in :=
       (round_up sz al, al, 1)
     )
     | 27 -> fr_owned_fields e (coda_fields_of e t) 0 1 0 at
+    | 30 -> (16, 4, 1)
     | 33 -> fr_owned_pair e (type_first e t) (type_second e t) at
     | 43 -> fr_owned_sum e t at
     | 44 -> fr_owned_pair e (type_first e t) (type_second e t) at
@@ -352,6 +368,7 @@ let fr_mat_parts :=
         | 15 -> fr_mat_one_cell e f t vs vc i dst_base off nullable overlap at
         | 27 -> fr_mat_fields e f (coda_fields_of e t) vs vc i dst_base off
           nullable overlap at
+        | 30 -> fr_mat_one_vec e f vs vc i dst_base off nullable overlap at
         | 33 -> fr_mat_pair e f t vs vc (i + 1) dst_base off true overlap at
         | 43 -> fr_mat_sum       e f t vs vc i dst_base off nullable overlap at
         | 44 -> fr_mat_pair      e f t vs vc i dst_base off nullable overlap at
@@ -390,6 +407,20 @@ let fr_mat_one_cell :=
     let _     := ir_vlist_push e f own at;
     let _     := ir_vlist_push_range e f (vs + i + 1) (vc - i - 1) at;
     (made, aoff + round_up sz al)
+  )
+
+let fr_mat_one_vec :=
+  | (e f : bytes) (vs vc i dst_base off : u32) (nullable overlap : bool)
+    (at : u32) : (u32, u32) -> (
+    let aoff := round_up off 4;
+    let src  := ir_vlist_at f (vs + i);
+    let dst  := heap_addr_at e f dst_base aoff at;
+    let own  := fr_mat_copy_slot e f dst src 16 nullable overlap at;
+    let made := ir_vlist_start f;
+    let _    := ir_vlist_push_range e f vs i at;
+    let _    := ir_vlist_push e f own at;
+    let _    := ir_vlist_push_range e f (vs + i + 1) (vc - i - 1) at;
+    (made, aoff + 16)
   )
 
 let fr_mat_copy_slot :=

@@ -1,25 +1,33 @@
-// Flat-memory lowering for growable vectors and arena providers in next_coda.
+// Frame-allocated headers and power-of-two requested buffers for growable
+// vectors and arena providers in next_coda.
 //
-// Representations (built on heap.lyr's 4-byte-aligned bump heap):
+// Representations:
 //   - vector t:     1 i32 pointer to 16-byte header [buf_ptr, len, cap, prov_ptr]
-//   - provider:     1 i32 pointer to 4-byte cell [remaining_slots]
+//                   (in frame storage, or inline inside its owning box/cell/array)
+//   - provider:     1 i32 pointer to 4-byte cell [remaining_slots] (in frame
+//                   storage for locals, or fixed header slot for top-level const)
 //   - alloc_error:  0 words
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// Lower `arena n`: allocate a 4-byte remaining-slots cell `[n]`.
+// Lower `arena n`: allocate a 4-byte remaining-slots cell `[n]` in the frame
+// (or in the fixed constant-provider slot when lowering a top-level constant).
 let lower_arena_new :=
   | (b e f : bytes) (arg at : u32) : (u32, u32) -> match true with
     | _ when arg = 0                -> (unsupported e missing_expression at, 0)
     | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
     | _ -> (
       let cap := lower_scalar b e f arg at;
-      match elaborate_failed e with
-        | true  -> (0, 0)
-        | false -> (
-          let addr := heap_alloc e f 4 at;
-          let _    := emit_store32 e f addr cap at;
+      match true with
+        | _ when elaborate_failed e            -> (0, 0)
+        | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+        | _ -> (
+          let dst  := fr_take_arena_dst f;
+          let addr := match dst with
+            | 0 -> fr_alloc_slot e f 4 4 at
+            | _ -> emit_const32 e f dst at;
+          let _ := emit_store32 e f addr cap at;
           ir_vlist_one e f addr at
         )
     )
@@ -60,10 +68,11 @@ let lower_vector_empty :=
             let _ := lower_expr   b e f unit_arg false;
             p
           );
-        match elaborate_failed e with
-          | true  -> (0, 0)
-          | false -> (
-            let hdr := heap_alloc e f 16 at;
+        match true with
+          | _ when elaborate_failed e            -> (0, 0)
+          | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+          | _ -> (
+            let hdr := fr_alloc_slot e f 16 4 at;
             let z   := emit_const32 e f 0 at;
             let _   := emit_store32 e f hdr z at;
             let _   := emit_store32 e f (heap_addr_at e f hdr 4  at) z    at;
@@ -172,18 +181,22 @@ let lower_vector_push_eval :=
       )
       | false -> (
         let (vs, vc) := lower_expr b e f val_arg false;
-        let vp := lower_scalar b e f vec_arg at;
+        let slot := dr_push_val e f elem 0 vs vc at;
+        let vp   := lower_scalar b e f vec_arg at;
+        let _    := dr_disarm_entry f slot;
         (vs, vc, vp)
       );
-    match elaborate_failed e with
-      | true  -> (0, 0)
-      | false -> (
+    match true with
+      | _ when elaborate_failed e            -> (0, 0)
+      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+      | _ -> (
         let stride := heap_type_bytes e f elem at;
         match stride with
           | 0 -> lower_vector_push_zst e f vptr elem ec at
           | _ -> match coda_count_values e elem at < 2 with
             | true  -> (unsupported e missing_type_form at, 0)
-            | false -> lower_vector_push_grow e f vptr elem evs ec stride at
+            | false -> lower_vector_push_grow e f vptr elem evs ec stride
+              (coda_layout_align e elem at) at
       )
   )
 
@@ -203,7 +216,7 @@ let lower_vector_push_zst :=
   )
 
 let lower_vector_push_grow :=
-  | (e f : bytes) (vptr elem evs ec stride at : u32) : (u32, u32) -> (
+  | (e f : bytes) (vptr elem evs ec stride al at : u32) : (u32, u32) -> (
     let j_at     := load_word f ir_atype_count_off;
     let _        := ir_push_atype e f coda_i32 at;
     let _        := coda_flatten_type e f elem at;
@@ -224,55 +237,51 @@ let lower_vector_push_grow :=
     let cur_buf  := emit_load32 e f vptr at;
     let _        := ir_end_jump f str_blk (ir_vlist_push e f cur_buf at) 1;
     let _        := lower_vector_alloc_copy e f grow_blk str_blk join_blk
-      vptr len cap evs ec stride at;
+      vptr len cap evs ec stride al at;
     lower_vector_store_slot e f str_blk join_blk vptr len_p len elem evs ec stride at
   )
 
+// Grow a full vector: check capacity & provider budget, request new buffer
+// BEFORE touching provider or freeing old buffer, roll back cleanly on OOM,
+// copy existing bytes with `copy`, and free old buffer via `rt_req_free`.
 let lower_vector_alloc_copy :=
-  | (e f : bytes) (grow_blk str_blk join_blk vptr len cap evs ec stride at : u32)
+  | (e f : bytes) (grow_blk str_blk join_blk vptr len cap evs ec stride al at : u32)
     : u32 -> (
-    let ref_blk := ir_new_block e f 0 0 at;
-    let alc_blk := ir_new_block e f 0 0 at;
-    let _       := ir_enter_block f grow_blk;
-    let is_z    := emit_binary e f op_eq cap (emit_const32 e f 0 at) at;
-    let new_cap := emit_binary e f op_or (emit_binary e f op_add cap cap at) is_z at;
-    let prov_p  := emit_load32 e f (heap_addr_at e f vptr 12 at) at;
-    let left    := emit_load32 e f prov_p at;
-    let no_room := emit_binary e f op_lt_u left new_cap at;
-    let cs1     := ir_case_start f;
-    let _       := ir_push_case e f 1 ref_blk 0 0 at;
-    let _       := ir_end_switch f no_room cs1 1 alc_blk 0 0;
-    let _       := ir_enter_block f ref_blk;
-    let _       := coda_emit_tagged_jump e f 0 evs ec join_blk at;
-    let _       := ir_enter_block f alc_blk;
-    let _       := emit_store32 e f prov_p (emit_binary e f op_sub left new_cap at) at;
-    let new_buf := heap_alloc_dyn e f new_cap stride at;
-    let old_buf := emit_load32 e f vptr at;
-    let cpy_len := emit_binary e f op_mul len (emit_const32 e f stride at) at;
-    lower_vector_copy_loop e f str_blk vptr old_buf new_buf new_cap cpy_len at
-  )
-
-let lower_vector_copy_loop :=
-  | (e f : bytes) (str_blk vptr old_buf new_buf new_cap cpy_len at : u32) : u32 -> (
-    let c_at     := load_word f ir_atype_count_off;
-    let _        := ir_push_atype e f coda_i32 at;
-    let cpy_hdr  := ir_new_block e f c_at 1 at;
-    let cpy_body := ir_new_block e f 0    0 at;
-    let cpy_done := ir_new_block e f 0    0 at;
-    let _        := ir_end_jump f cpy_hdr
-      (ir_vlist_push e f (emit_const32 e f 0 at) at) 1;
-    let _        := ir_enter_block     f cpy_hdr;
-    let off      := ir_blk_args_vstart f cpy_hdr;
-    let more     := emit_binary e f op_lt_u off cpy_len at;
+    let ref_blk  := ir_new_block e f 0 0 at;
+    let bud_blk  := ir_new_block e f 0 0 at;
+    let alc_blk  := ir_new_block e f 0 0 at;
+    let move_blk := ir_new_block e f 0 0 at;
+    let copy_blk := ir_new_block e f 0 0 at;
+    let upd_blk  := ir_new_block e f 0 0 at;
+    let _        := ir_enter_block f grow_blk;
+    let ok_dbl   := emit_binary e f op_lt_u cap (emit_const32 e f 2147483648 at) at;
+    let _        := ir_end_test e f ok_dbl bud_blk 0 0 ref_blk 0 0;
+    let _        := ir_enter_block f bud_blk;
+    let is_z     := emit_binary e f op_eq cap (emit_const32 e f 0 at) at;
+    let new_cap  := emit_binary e f op_or (emit_binary e f op_add cap cap at) is_z at;
+    let prov_p   := emit_load32 e f (heap_addr_at e f vptr 12 at) at;
+    let left     := emit_load32 e f prov_p at;
+    let no_room  := emit_binary e f op_lt_u left new_cap at;
+    let _        := ir_end_test e f no_room ref_blk 0 0 alc_blk 0 0;
+    let _        := ir_enter_block f alc_blk;
+    let new_buf  := req_emit_alloc_dyn e f new_cap stride al at;
+    let cs1      := ir_case_start f;
+    let _        := ir_push_case e f 0 ref_blk 0 0 at;
+    let _        := ir_end_switch f new_buf cs1 1 move_blk 0 0;
+    let _        := ir_enter_block f ref_blk;
+    let _        := coda_emit_tagged_jump e f 0 evs ec join_blk at;
+    let _        := ir_enter_block f move_blk;
+    let _        := emit_store32 e f prov_p (emit_binary e f op_sub left new_cap at) at;
+    let old_buf  := emit_load32 e f vptr at;
     let cs2      := ir_case_start f;
-    let _        := ir_push_case e f 0 cpy_done 0 0 at;
-    let _        := ir_end_switch f more cs2 1 cpy_body 0 0;
-    let _        := ir_enter_block f cpy_body;
-    let w        := emit_load32 e f (emit_binary e f op_add old_buf off at) at;
-    let _        := emit_store32 e f (emit_binary e f op_add new_buf off at) w at;
-    let next_off := emit_binary e f op_add off (emit_const32 e f 4 at) at;
-    let _        := ir_end_jump f cpy_hdr (ir_vlist_push e f next_off at) 1;
-    let _        := ir_enter_block f cpy_done;
+    let _        := ir_push_case e f 0 upd_blk 0 0 at;
+    let _        := ir_end_switch f cap cs2 1 copy_blk 0 0;
+    let _        := ir_enter_block f copy_blk;
+    let cpy_len  := emit_binary e f op_mul len (emit_const32 e f stride at) at;
+    let _        := emit_copy e f new_buf old_buf cpy_len at;
+    let _        := req_emit_free_dyn e f old_buf cap stride al at;
+    let _        := ir_end_jump f upd_blk 0 0;
+    let _        := ir_enter_block f upd_blk;
     let _        := emit_store32 e f vptr new_buf at;
     let _        := emit_store32 e f (heap_addr_at e f vptr 8 at) new_cap at;
     ir_end_jump f str_blk (ir_vlist_push e f new_buf at) 1
@@ -292,30 +301,6 @@ let lower_vector_store_slot :=
     let _        := coda_push_zero_words e f elem at;
     let _        := ir_end_jump f join_blk ok_vs (1 + ec);
     coda_finish_join e f join_blk (1 + ec) at
-  )
-
-// Dynamically bump-allocate `count * stride` bytes (rounded up to 4-byte
-// alignment) with overflow-free bounds checks.
-let heap_alloc_dyn :=
-  | (e f : bytes) (count stride at : u32) : u32 -> (
-    let _           := fr_use_bump f at;
-    let total_avail := heap_bytes - heap_base;
-    let max_count   := total_avail / stride;
-    let cap_ok      := emit_binary e f op_lt_u count
-      (emit_const32 e f (max_count + 1) at) at;
-    let _      := emit_check e f cap_ok at;
-    let raw_b  := emit_binary e f op_mul count (emit_const32 e f stride at) at;
-    let nbytes := emit_binary e f op_and
-      (emit_binary e f op_add raw_b (emit_const32 e f 3 at) at)
-      (emit_const32 e f (0 - 4) at) at;
-    let c0     := emit_const32 e f 0  at;
-    let cur    := emit_load32  e f c0 at;
-    let avail  := emit_binary e f op_sub (emit_const32 e f total_avail at) cur at;
-    let fit_ok := emit_bool_not e f (emit_binary e f op_lt_u avail nbytes at) at;
-    let _      := emit_check e f fit_ok at;
-    let next   := emit_binary e f op_add cur nbytes at;
-    let _      := emit_store32 e f c0 next at;
-    emit_binary e f op_add cur (emit_const32 e f heap_base at) at
   )
 
 // Lower general `len xs` (word_len = 90) for arrays, slices, vectors, and texts.

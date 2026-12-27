@@ -26,10 +26,12 @@ let coda_layout_load_in :=
       | 4  -> (0, 0)
       | 6  -> coda_load_nominal e f t base off copy_arrays at
       | 7  -> coda_load_option  e f t base off copy_arrays at
-      | 8  -> coda_layout_load e f (type_first e t) base off copy_arrays at
+      | 8  -> coda_load_ref e f (type_first e t) base off copy_arrays at
       | 9  -> coda_load_mut e f (type_first e t) base off at
+      | 15 -> coda_load_cell     e f t base off copy_arrays at
       | 27 -> coda_load_explicit e f t base off copy_arrays at
       | 28 -> coda_load_pair32 e f base off at
+      | 30 -> coda_load_vector e f base off copy_arrays at
       | 33 -> coda_load_result e f t base off copy_arrays at
       | 36 -> coda_load_fin e f (index_of e t) base off at
       | 43 -> coda_load_sum e f t base off copy_arrays at
@@ -69,6 +71,17 @@ let coda_load_float :=
       | false -> emit_load64 e f p at;
     ir_vlist_one e f (emit_unary e f op_from_bits bits at) at
   )
+
+let coda_load_ref :=
+  | (e f : bytes) (inner base off : u32) (copy_arrays : bool) (at : u32)
+    : (u32, u32) -> match type_kind e (resolve e inner) with
+    | 15 -> ir_vlist_one e f
+      (emit_load32 e f (heap_addr_at e f base off at) at) at
+    | 30 -> ir_vlist_one e f
+      (emit_load32 e f (heap_addr_at e f base off at) at) at
+    | 46 -> ir_vlist_one e f
+      (emit_load32 e f (heap_addr_at e f base off at) at) at
+    | _  -> coda_layout_load e f inner base off copy_arrays at
 
 let coda_load_mut :=
   | (e f : bytes) (inner base off at : u32) : (u32, u32) ->
@@ -133,15 +146,31 @@ let coda_load_array :=
     let layout (total, align, _, _, _, _) := lay;
     match total with
       | 0 -> ir_vlist_one e f (emit_const32 e f 0 at) at
-      | _ -> (
-        let src := heap_addr_at e f base off at;
-        match copy_arrays with
-          | false -> ir_vlist_one e f src at
-          | true  -> (
-            let dst := fr_alloc_slot e f total align at;
-            let _   := coda_copy_bytes e f dst src total false at;
-            ir_vlist_one e f dst at
-          )
+      | _ -> coda_load_inline_place e f base off total align copy_arrays at
+  )
+
+let coda_load_cell :=
+  | (e f : bytes) (t base off : u32) (copy_arrays : bool) (at : u32) : (u32, u32) -> (
+    let inner := resolve e (type_first e t);
+    let sz    := larger 1 (coda_layout_size e inner at);
+    let al    := coda_layout_align e inner at;
+    coda_load_inline_place e f base off sz al copy_arrays at
+  )
+
+let coda_load_vector :=
+  | (e f : bytes) (base off : u32) (copy_arrays : bool) (at : u32) : (u32, u32) ->
+    coda_load_inline_place e f base off 16 4 copy_arrays at
+
+let coda_load_inline_place :=
+  | (e f : bytes) (base off total align : u32) (copy_arrays : bool) (at : u32)
+    : (u32, u32) -> (
+    let src := heap_addr_at e f base off at;
+    match copy_arrays with
+      | false -> ir_vlist_one e f src at
+      | true  -> (
+        let dst := fr_alloc_slot e f total align at;
+        let _   := coda_copy_bytes e f dst src total false at;
+        ir_vlist_one e f dst at
       )
   )
 

@@ -1,0 +1,623 @@
+// Scope-exit, move-tracking, conditional-move, and unwind drop management
+// for non-cyclic `box` and `vector` owners in next_coda.
+//
+// Per-function drop stack lives above `inst_arena_total` inside `f`:
+//   - Each entry (28 bytes): (kind, ty, binder, vstart, vcount, state, flag_addr)
+//     kind:  1 = SSA value slice, 2 = frame place addr, 3 = raw box block
+//     state: 0 = moved/dead, 1 = live, 2 = dynamic frame flag at flag_addr
+//   - Snapshots store outer entries' static states across `match` arms.
+//   - Per-module `dr_fn_table` interns one iterative `rt_drop_<k>` helper per
+//     distinct owning type (emitted by `drop_emit.lyr`).
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let dr_fn_base       := 5000000
+
+let dr_fn_limit      := 256
+
+let dr_entry_limit   := 256
+
+let dr_snap_limit    := 32
+
+let dr_kind_val      := 1
+
+let dr_kind_place    := 2
+
+let dr_kind_raw_box  := 3
+
+let dr_inflight_tag  := 1
+
+let dr_base          := inst_arena_total
+
+let dr_count_off     := dr_base
+
+let dr_fn_count_off  := dr_base + 4
+
+let dr_fn_emit_off   := dr_base + 8
+
+let dr_snap_sp_off   := dr_base + 12
+
+let dr_taking_off    := dr_base + 16
+
+let dr_bind_owns_off := dr_base + 20
+
+let dr_m_mark_off    := dr_base + 24
+
+let dr_m_snap_off    := dr_base + 28
+
+let dr_m_owns_off    := dr_base + 32
+
+let dr_eff_mark_base := dr_base + 36
+
+let dr_fn_table_base := dr_eff_mark_base + 128
+
+let dr_entry_base    := dr_fn_table_base + 2048
+
+let dr_snap_base     := dr_entry_base + 7168
+
+let dr_arena_total   := dr_snap_base + 8192
+
+// Reset module-level drop helper table at module start.
+let dr_fn_base_id :=
+  | (_ : u32) : u32 -> dr_fn_base
+
+let dr_reset_module :=
+  | (f : bytes) : u32 -> (
+    let _ := store_word f dr_fn_count_off 0;
+    store_word f dr_fn_emit_off 0
+  )
+
+// Reset per-function drop stack (called from `ir_reset`).
+let dr_reset_fn :=
+  | (f : bytes) : u32 -> (
+    let _ := store_word f dr_count_off   0;
+    let _ := store_word f dr_snap_sp_off 0;
+    let _ := store_word f dr_taking_off  1;
+    store_word f dr_bind_owns_off 0
+  )
+
+let dr_taking :=
+  | (f : bytes) : bool -> load_word f dr_taking_off = 1
+
+let dr_set_taking :=
+  | (f : bytes) (taking : bool) : u32 -> match taking with
+    | true  -> store_word f dr_taking_off 1
+    | false -> store_word f dr_taking_off 0
+
+let dr_bind_owned_node :=
+  | (e f : bytes) (binder ty vstart cnt at : u32) : u32 -> match dr_bind_owns f with
+    | false -> 0
+    | true  -> dr_push_val e f ty binder vstart cnt at
+
+let dr_bind_owns :=
+  | (f : bytes) : bool -> load_word f dr_bind_owns_off = 1
+
+let dr_match_begin :=
+  | (b e f : bytes) (arms subj_ty at : u32) : (u32, u32, u32) -> (
+    let _    := dr_prepare_branch b e f arms at;
+    let mark := dr_mark f;
+    let snap := dr_save_snap e f mark at;
+    let owns := match dr_type_owns e subj_ty at with
+      | true  -> 1
+      | false -> 0;
+    let prev := (
+      load_word f dr_m_mark_off,
+      load_word f dr_m_snap_off,
+      load_word f dr_m_owns_off
+    );
+    let _ := store_word f dr_m_mark_off mark;
+    let _ := store_word f dr_m_snap_off snap;
+    let _ := store_word f dr_m_owns_off owns;
+    prev
+  )
+
+let dr_match_enter_arm :=
+  | (f : bytes) : bool -> (
+    let _ := dr_restore_snap f (load_word f dr_m_snap_off)
+      (load_word f dr_m_mark_off);
+    load_word f dr_m_owns_off = 1
+  )
+
+let dr_match_exit_arm :=
+  | (e f : bytes) (at : u32) : u32 ->
+    dr_emit_drops_to e f (load_word f dr_m_mark_off) at
+
+let dr_match_end :=
+  | (f : bytes) (prev : (u32, u32, u32)) : u32 -> (
+    let (pm, ps, po) := prev;
+    let snap := load_word f dr_m_snap_off;
+    let mark := load_word f dr_m_mark_off;
+    let _    := dr_restore_snap f snap mark;
+    let _    := dr_pop_snap f snap;
+    let _    := store_word f dr_m_mark_off pm;
+    let _    := store_word f dr_m_snap_off ps;
+    store_word f dr_m_owns_off po
+  )
+
+// Whether a node takes a part that owns heap requests out of a value. The value would
+// drop that part once more, since its entry stands for the whole.
+let dr_takes_part :=
+  | (b e : bytes) (node at : u32) : bool -> (
+    let ty := resolve e (coda_node_type b e node);
+    match node_kind b node with
+      | 26 -> dr_type_owns e ty at
+      | 30 -> dr_type_owns e ty at
+      | _  -> false
+  )
+
+// Bind `pat` with ownership tracking enabled when `owns` is true.
+let dr_bind_pattern_with :=
+  | (b e f : bytes) (pat ty vstart : u32) (owns : bool) (at : u32) : u32 -> (
+    let prev := load_word f dr_bind_owns_off;
+    let _    := match owns with
+      | true  -> store_word f dr_bind_owns_off 1
+      | false -> store_word f dr_bind_owns_off 0;
+    let used := coda_bind_pattern b e f pat ty vstart at;
+    let _    := store_word f dr_bind_owns_off prev;
+    used
+  )
+
+// Reassign a place `target` at `addr` of type `lhs_ty` to `vs`, dropping the
+// previous value if `lhs_ty` owns heap requests and the place was live.
+let dr_assign_place :=
+  | (b e f : bytes) (target addr lhs_ty vs at : u32) : u32 ->
+    match dr_type_owns e lhs_ty at with
+      | false -> coda_layout_store e f lhs_ty addr 0 vs at
+      | true  -> (
+        let slot := dr_place_slot b e f target;
+        match slot with
+          | 0 -> dr_overwrite_live e f addr lhs_ty vs at
+          | _ -> dr_overwrite_slot e f (slot - 1) addr lhs_ty vs at
+      )
+
+let dr_place_slot :=
+  | (b e f : bytes) (target : u32) : u32 -> match node_kind b target = tree_name with
+    | false -> 0
+    | true  -> match marked_meaning e target with
+      | means_local binder -> dr_place_slot_of f binder
+      | means_declared _   -> 0
+      | means_prelude      -> 0
+      | means_nothing      -> 0
+
+let dr_place_slot_of :=
+  | (f : bytes) (binder : u32) : u32 -> (
+    let found := dr_find_binder f binder (load_word f dr_count_off);
+    match found with
+      | 0 -> 0
+      | _ -> match load_word f (dr_entry_row (found - 1)) = dr_kind_place with
+        | true  -> found
+        | false -> 0
+  )
+
+let dr_overwrite_slot :=
+  | (e f : bytes) (idx addr lhs_ty vs at : u32) : u32 -> (
+    let row   := dr_entry_row idx;
+    let state := load_word f (row + 20);
+    match state with
+      | 0 -> (
+        let _ := coda_layout_store e f lhs_ty addr 0 vs at;
+        store_word f (row + 20) 1
+      )
+      | 1 -> dr_overwrite_live e f addr lhs_ty vs at
+      | _ -> (
+        let faddr  := load_word f (row + 24);
+        let flg    := emit_load32 e f faddr at;
+        let dead_b := ir_new_block e f 0 0 at;
+        let live_b := ir_new_block e f 0 0 at;
+        let done_b := ir_new_block e f 0 0 at;
+        let cs     := ir_case_start f;
+        let _      := ir_push_case e f 0 dead_b 0 0 at;
+        let _      := ir_end_switch f flg cs 1 live_b 0 0;
+        let _      := ir_enter_block f dead_b;
+        let _      := coda_layout_store e f lhs_ty addr 0 vs at;
+        let _      := emit_store32 e f faddr (emit_const32 e f 1 at) at;
+        let _      := ir_end_jump f done_b 0 0;
+        let _      := ir_enter_block f live_b;
+        let _      := dr_overwrite_live e f addr lhs_ty vs at;
+        let _      := ir_end_jump f done_b 0 0;
+        ir_enter_block f done_b
+      )
+  )
+
+let dr_overwrite_live :=
+  | (e f : bytes) (addr lhs_ty vs at : u32) : u32 -> (
+    let (old_vs, old_vc) := coda_layout_load e f lhs_ty addr 0 true at;
+    let _ := coda_layout_store e f lhs_ty addr 0 vs at;
+    dr_drop_value e f lhs_ty old_vs old_vc at
+  )
+
+// Whether a node evaluated under `lower_lent` produces a fresh owned value
+// (rather than borrowing an existing place/local).
+let dr_is_fresh_lent :=
+  | (b : bytes) (node : u32) : bool -> match node_kind b node with
+    | 1  -> false
+    | 8  -> false
+    | 10 -> false
+    | 17 -> false
+    | 26 -> false
+    | 30 -> false
+    | _  -> true
+
+let dr_mark :=
+  | (f : bytes) : u32 -> load_word f dr_count_off
+
+let dr_set_count :=
+  | (f : bytes) (count : u32) : u32 -> store_word f dr_count_off count
+
+let dr_set_eff_mark :=
+  | (f : bytes) (depth mark : u32) : u32 ->
+    store_word f (dr_eff_mark_base + depth * 4) mark
+
+let dr_get_eff_mark :=
+  | (f : bytes) (depth : u32) : u32 ->
+    load_word f (dr_eff_mark_base + depth * 4)
+
+// Whether `ty` owns any non-cyclic heap request (`box` or `vector` buffer).
+// Loans (`ref`/`mut`), slices, providers, arrows, `sum_handle`, and scalars do not.
+let dr_type_owns :=
+  | (e : bytes) (ty at : u32) : bool -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0              -> false
+      | _ when elaborate_failed e -> false
+      | _ when opposite (descend_by e 4 at) -> false
+      | _ -> (
+        let res := dr_type_owns_in e t at;
+        let _   := ascend_by e 4 0;
+        res
+      )
+  )
+
+let dr_type_owns_in :=
+  | (e : bytes) (t at : u32) : bool -> match type_kind e t with
+    | 6 when 0 < fields_of e t -> dr_fields_own e (fields_of   e t) at
+    | 6  -> dr_type_owns  e (type_second e t) at
+    | 7  -> dr_type_owns  e (type_first  e t) at
+    | 15 -> dr_type_owns  e (type_first  e t) at
+    | 27 -> match 0 < coda_fields_of e t with
+      | true  -> dr_fields_own e (coda_fields_of e t) at
+      | false -> dr_type_owns  e (type_first     e t) at
+    | 29 -> true
+    | 30 -> (
+      let elem := resolve e (type_first e t);
+      match 0 < coda_layout_size e elem at with
+        | true  -> true
+        | false -> dr_type_owns e elem at
+    )
+    | 33 -> match dr_type_owns e (type_first e t) at with
+      | true  -> true
+      | false -> dr_type_owns e (type_second e t) at
+    | 43 -> dr_sum_owns e t at
+    | 44 -> match dr_type_owns e (type_first e t) at with
+      | true  -> true
+      | false -> match type_second e t with
+        | 0 -> false
+        | _ -> dr_type_owns e (type_second e t) at
+    | 46 when closed_index (index_of e t) -> match index_of e t with
+      | 0 -> false
+      | _ -> dr_type_owns e (type_first e t) at
+    | _                                   -> false
+
+let dr_fields_own :=
+  | (e : bytes) (field at : u32) : bool -> match field with
+    | 0 -> false
+    | _ -> match dr_type_owns e (field_type e field) at with
+      | true  -> true
+      | false -> dr_fields_own e (next_field e field) at
+
+let dr_sum_owns :=
+  | (e : bytes) (t at : u32) : bool -> (
+    let index := type_second e t;
+    match true with
+      | _ when family_record e index -> dr_fields_own e (fields_of e t) at
+      | _ when 0 < sum_shape e index -> false
+      | _                            -> dr_ctors_own e t (first_constructor e index) at
+  )
+
+let dr_ctors_own :=
+  | (e : bytes) (t ctor at : u32) : bool -> match ctor with
+    | 0 -> false
+    | _ -> (
+      let pty := coda_ctor_payload e ctor t at;
+      let hit := match pty with
+        | 0 -> false
+        | _ -> dr_type_owns e pty at;
+      match hit with
+        | true  -> true
+        | false -> dr_ctors_own e t (later_constructor e (type_second e t) ctor) at
+    )
+
+// Push an owned SSA value slice onto the drop stack. Returns `entry_idx + 1`.
+let dr_push_val :=
+  | (e f : bytes) (ty binder vs vc at : u32) : u32 ->
+    match dr_type_owns e ty at with
+      | false -> 0
+      | true  -> dr_push_raw e f dr_kind_val (resolve e ty) binder vs vc at
+
+// Push an in-flight argument/element temporary onto the drop stack.
+let dr_push_inflight :=
+  | (e f : bytes) (ty vs vc at : u32) : u32 ->
+    dr_push_val e f ty dr_inflight_tag vs vc at
+
+// Push an owned frame place (`mut` local) onto the drop stack.
+let dr_push_place :=
+  | (e f : bytes) (ty binder addr at : u32) : u32 ->
+    match dr_type_owns e ty at with
+      | false -> 0
+      | true  -> dr_push_raw e f dr_kind_place (resolve e ty) binder addr 0 at
+
+// Push an uninitialized `box.init` block guard onto the drop stack.
+let dr_push_raw_box :=
+  | (e f : bytes) (inner addr at : u32) : u32 ->
+    dr_push_raw e f dr_kind_raw_box (resolve e inner) 0 addr 0 at
+
+let dr_push_raw :=
+  | (e f : bytes) (kind ty binder vs vc at : u32) : u32 -> (
+    let n := load_word f dr_count_off;
+    match n < dr_entry_limit with
+      | false -> exhausted e limit_bindings at
+      | true  -> (
+        let row := dr_entry_row n;
+        let _   := store_word f row kind;
+        let _   := store_word f (row + 4)  ty;
+        let _   := store_word f (row + 8)  binder;
+        let _   := store_word f (row + 12) vs;
+        let _   := store_word f (row + 16) vc;
+        let _   := store_word f (row + 20) 1;
+        let _   := store_word f (row + 24) 0;
+        let _   := store_word f dr_count_off (n + 1);
+        n + 1
+      )
+  )
+
+let dr_disarm_entry :=
+  | (f : bytes) (slot : u32) : u32 -> match slot with
+    | 0 -> 0
+    | _ -> store_word f (dr_entry_row (slot - 1) + 20) 0
+
+// Disarm only in-flight argument/element temporaries (`binder == 1`) pushed
+// at or above `mark`, leaving `ref` temporaries (`binder == 0`) live until
+// scope exit.
+let dr_disarm_inflight :=
+  | (f : bytes) (mark : u32) : u32 ->
+    dr_disarm_inflight_from f mark (load_word f dr_count_off)
+
+let dr_disarm_inflight_from :=
+  | (f : bytes) (i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let row := dr_entry_row i;
+      let _   := match load_word f (row + 8) = dr_inflight_tag with
+        | true  -> store_word f (row + 20) 0
+        | false -> 0;
+      dr_disarm_inflight_from f (i + 1) n
+    )
+
+// Mark the innermost live drop entry for `binder` as moved.
+let dr_mark_moved :=
+  | (e f : bytes) (binder at : u32) : u32 -> (
+    let found := dr_find_binder f binder (load_word f dr_count_off);
+    match found with
+      | 0 -> 0
+      | _ -> (
+        let row   := dr_entry_row (found - 1);
+        let state := load_word f (row + 20);
+        match state with
+          | 1 -> store_word f (row + 20) 0
+          | 2 -> emit_store32 e f (load_word f (row + 24))
+            (emit_const32 e f 0 at) at
+          | _ -> 0
+      )
+  )
+
+// Find innermost entry index + 1 matching `binder`, or 0.
+let dr_find_binder :=
+  | (f : bytes) (binder n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> match load_word f (dr_entry_row (n - 1) + 8) = binder with
+      | true  -> n
+      | false -> dr_find_binder f binder (n - 1)
+
+// Whether any entry in `[0..dr_count)` is currently live (`state > 0`).
+let dr_has_live :=
+  | (f : bytes) : bool -> dr_any_live f 0 (load_word f dr_count_off)
+
+let dr_any_live :=
+  | (f : bytes) (i n : u32) : bool -> match i < n with
+    | false -> false
+    | true  -> match 0 < load_word f (dr_entry_row i + 20) with
+      | true  -> true
+      | false -> dr_any_live f (i + 1) n
+
+// Promote any currently live (`state == 1`) outer binding referenced inside
+// `node` or a sibling after it to a dynamic frame drop flag (`state == 2`,
+// initialized to 1 in the dominating pre-branch block). The siblings count:
+// callers pass the first arm of a match or the first step after an attempt.
+let dr_prepare_branch :=
+  | (b e f : bytes) (node at : u32) : u32 ->
+    dr_promote_walk b e f node 0 (load_word f dr_count_off) at
+
+let dr_promote_walk :=
+  | (b e f : bytes) (node i n at : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let row    := dr_entry_row i;
+      let state  := load_word f (row + 20);
+      let binder := load_word f (row + 8);
+      let _      := match true with
+        | _ when opposite (state = 1) -> 0
+        | _ when binder = 0           -> 0
+        | _ when dr_ast_mentions_kids b e node binder 0 -> (
+          let faddr := fr_alloc_slot e f 4 4 at;
+          let _     := emit_store32 e f faddr (emit_const32 e f 1 at) at;
+          let _     := store_word f (row + 20) 2;
+          store_word f (row + 24) faddr
+        )
+        | _                                             -> 0;
+      dr_promote_walk b e f node (i + 1) n at
+    )
+
+let dr_ast_mentions :=
+  | (b e : bytes) (node binder depth : u32) : bool -> match true with
+    | _ when node = 0   -> false
+    | _ when 96 < depth -> true
+    | _ when node_kind b node = tree_name -> match marked_meaning e node with
+      | means_local lb   -> lb = binder
+      | means_declared _ -> false
+      | means_prelude    -> false
+      | means_nothing    -> false
+    | _ -> dr_ast_mentions_kids b e (first_child b node) binder (depth + 1)
+
+let dr_ast_mentions_kids :=
+  | (b e : bytes) (child binder depth : u32) : bool -> match child with
+    | 0 -> false
+    | _ -> match dr_ast_mentions b e child binder depth with
+      | true  -> true
+      | false -> dr_ast_mentions_kids b e (next_sibling b child) binder depth
+
+// Snapshot/restore static `state` bytes of entries `[0..count)` across arms.
+let dr_save_snap :=
+  | (e f : bytes) (count at : u32) : u32 -> (
+    let sp := load_word f dr_snap_sp_off;
+    match sp < dr_snap_limit with
+      | false -> exhausted e limit_steps at
+      | true  -> (
+        let base := dr_snap_base + sp * dr_entry_limit;
+        let _    := dr_copy_states_out f base 0 count;
+        let _    := store_word f dr_snap_sp_off (sp + 1);
+        sp
+      )
+  )
+
+let dr_restore_snap :=
+  | (f : bytes) (sp count : u32) : u32 -> (
+    let base := dr_snap_base + sp * dr_entry_limit;
+    let _    := dr_copy_states_in f base 0 count;
+    store_word f dr_count_off count
+  )
+
+let dr_pop_snap :=
+  | (f : bytes) (sp : u32) : u32 -> store_word f dr_snap_sp_off sp
+
+let dr_copy_states_out :=
+  | (f : bytes) (base i count : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := put (f, base + i, load_word f (dr_entry_row i + 20));
+      dr_copy_states_out f base (i + 1) count
+    )
+
+let dr_copy_states_in :=
+  | (f : bytes) (base i count : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f (dr_entry_row i + 20) (get (f, base + i));
+      dr_copy_states_in f base (i + 1) count
+    )
+
+// Emit drops for live entries from `dr_count - 1` down to `mark`, then pop.
+let dr_emit_drops_to :=
+  | (e f : bytes) (mark at : u32) : u32 -> (
+    let _ := dr_emit_drops_keep e f mark at;
+    store_word f dr_count_off mark
+  )
+
+// Emit drops for live entries from `dr_count - 1` down to `mark` without popping.
+let dr_emit_drops_keep :=
+  | (e f : bytes) (mark at : u32) : u32 ->
+    dr_emit_range e f (load_word f dr_count_off) mark at
+
+let dr_emit_range :=
+  | (e f : bytes) (top mark at : u32) : u32 -> match true with
+    | _ when elaborate_failed e            -> 0
+    | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+    | _ when opposite (mark < top)         -> 0
+    | _ -> (
+      let _ := dr_emit_one e f (top - 1) at;
+      dr_emit_range e f (top - 1) mark at
+    )
+
+let dr_emit_one :=
+  | (e f : bytes) (idx at : u32) : u32 -> (
+    let row   := dr_entry_row idx;
+    let kind  := load_word f row;
+    let ty    := load_word f (row + 4);
+    let vs    := load_word f (row + 12);
+    let vc    := load_word f (row + 16);
+    let state := load_word f (row + 20);
+    let faddr := load_word f (row + 24);
+    match state with
+      | 0 -> 0
+      | 1 -> dr_emit_entry_body e f kind ty vs vc at
+      | _ -> (
+        let flg    := emit_load32 e f faddr at;
+        let drop_b := ir_new_block e f 0 0 at;
+        let skip_b := ir_new_block e f 0 0 at;
+        let cs     := ir_case_start f;
+        let _      := ir_push_case e f 0 skip_b 0 0 at;
+        let _      := ir_end_switch f flg cs 1 drop_b 0 0;
+        let _      := ir_enter_block f drop_b;
+        let _      := dr_emit_entry_body e f kind ty vs vc at;
+        let _      := ir_end_jump f skip_b 0 0;
+        ir_enter_block f skip_b
+      )
+  )
+
+let dr_emit_entry_body :=
+  | (e f : bytes) (kind ty vs vc at : u32) : u32 -> match kind with
+    | 1 -> dr_drop_value e f ty vs vc at
+    | 2 -> (
+      let (lvs, lvc) := coda_layout_load e f ty vs 0 false at;
+      dr_drop_value e f ty lvs lvc at
+    )
+    | _ -> (
+      let (k, al) := req_box_class_align e ty at;
+      req_emit_free e f vs k al at
+    )
+
+// Emit a call to `rt_drop_<id>` for an owning value `(vs, vc)` of type `ty`.
+let dr_drop_value :=
+  | (e f : bytes) (ty vs vc at : u32) : u32 -> match dr_type_owns e ty at with
+    | false -> 0
+    | true  -> (
+      let fn_id := dr_intern_fn e f ty at;
+      match elaborate_failed e with
+        | true  -> 0
+        | false -> (
+          let _ := emit_call e f fn_id vs vc 0 at;
+          0
+        )
+    )
+
+// Find or register a drop helper `rt_drop_<id>` for concrete owning type `ty`.
+let dr_intern_fn :=
+  | (e f : bytes) (ty at : u32) : u32 -> (
+    let t     := resolve e ty;
+    let cnt   := load_word f dr_fn_count_off;
+    let found := dr_find_fn e f t 0 cnt;
+    match 0 < found with
+      | true  -> dr_fn_base + found - 1
+      | false -> match cnt < dr_fn_limit with
+        | false -> exhausted e limit_steps at
+        | true  -> (
+          let row := dr_fn_row cnt;
+          let _   := store_word f row t;
+          let _   := store_word f (row + 4) at;
+          let _   := store_word f dr_fn_count_off (cnt + 1);
+          dr_fn_base + cnt
+        )
+  )
+
+let dr_find_fn :=
+  | (e f : bytes) (t i cnt : u32) : u32 -> match i < cnt with
+    | false -> 0
+    | true  -> match inst_same_type e (load_word f (dr_fn_row i)) t with
+      | true  -> i + 1
+      | false -> dr_find_fn e f t (i + 1) cnt
+
+let dr_entry_row :=
+  | (i : u32) : u32 -> dr_entry_base + i * 28
+
+let dr_fn_row :=
+  | (i : u32) : u32 -> dr_fn_table_base + i * 8

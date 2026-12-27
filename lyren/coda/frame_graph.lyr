@@ -19,13 +19,14 @@ let fr_reset_module :=
     let pbit := match prog with
       | true  -> 1
       | false -> 0;
-    let _ := store_word f fr_base_addr_off  base;
-    let _ := store_word f fr_is_prog_off    pbit;
-    let _ := store_word f fr_mod_bump_off   0;
-    let _ := store_word f fr_mod_frame_off  0;
-    let _ := store_word f fr_fn_count_off   1;
-    let _ := store_word f fr_edge_count_off 0;
-    let _ := store_word f fr_any_frame_off  0;
+    let _ := store_word f fr_base_addr_off   base;
+    let _ := store_word f fr_is_prog_off     pbit;
+    let _ := store_word f fr_mod_bump_off    0;
+    let _ := store_word f fr_mod_frame_off   0;
+    let _ := store_word f fr_fn_count_off    1;
+    let _ := store_word f fr_edge_count_off  0;
+    let _ := store_word f fr_any_frame_off   0;
+    let _ := store_word f fr_cprov_count_off 0;
     let _ := fr_zero_words f (fr_fn_row 0) 0 6;
     store_word f (fr_fn_row 0) fr_any_ref_id
   )
@@ -198,29 +199,34 @@ let fr_add_cg_edge :=
       )
   )
 
-// Compute module `"room"` and `"memory"` pages from the Wire v1 call graph.
-// In Program mode, refuses non-tail recursive cycles cleanly.
+// Compute module `"room"`, `"memory"` pages, and request heap bounds from the
+// Wire v1 call graph. In Program mode, refuses non-tail recursive cycles cleanly.
 let fr_compute_room :=
-  | (e o f : bytes) (prog : bool) : u32 -> match load_word f fr_any_frame_off with
-    | 0 -> 0
-    | _ when fr_heap_missed o f -> unsupported e missing_memory
-      (load_word o out_bump_off - 1)
-    | _ -> (
-      let n      := load_word f fr_fn_count_off;
-      let _      := fr_resolve_edges f n (load_word f fr_edge_count_off);
-      let has_nt := fr_components e f n (fr_wire_graph prog);
-      match elaborate_failed e with
-        | true  -> 0
-        | false -> (
-          let raw_r    := fr_max_req_room f 0 n 0;
-          let with_rec := fr_with_rec_room raw_r has_nt;
-          let room     := larger 64 (round_up with_rec 8);
-          let base     := load_word f fr_base_addr_off;
-          let pages    := larger 1 ((base + room + 65535) / 65536);
-          let _        := store_word o out_room_off room;
-          store_word o out_pages_off pages
-        )
-    )
+  | (e o f : bytes) (prog : bool) : u32 -> (
+    let _ := match load_word f fr_any_frame_off with
+      | 0 -> 0
+      | _ when fr_heap_missed o f -> unsupported e missing_memory
+        (load_word o out_bump_off - 1)
+      | _                         -> fr_compute_frame_room e o f prog;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> req_compute_pages o f prog
+  )
+
+let fr_compute_frame_room :=
+  | (e o f : bytes) (prog : bool) : u32 -> (
+    let n      := load_word f fr_fn_count_off;
+    let _      := fr_resolve_edges f n (load_word f fr_edge_count_off);
+    let has_nt := fr_components e f n (fr_wire_graph prog);
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let raw_r    := fr_max_req_room f 0 n 0;
+        let with_rec := fr_with_rec_room raw_r has_nt;
+        let room     := larger 64 (round_up with_rec 8);
+        store_word o out_room_off room
+      )
+  )
 
 // Whether a function uses the heap although the scan found none, so that the frames would
 // lie on it.

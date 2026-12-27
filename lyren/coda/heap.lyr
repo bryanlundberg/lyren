@@ -52,7 +52,8 @@ let lower_cell_new :=
         )
     )
 
-// Lower `box e`: evaluate e, then allocate flat memory and store e's words.
+// Lower `box e`: evaluate e, then request a power-of-two block and store e's
+// Chapter 24 layout. On OOM, drops e before raising `fail oom` (storage.md).
 let lower_box_new :=
   | (b e f : bytes) (arg ty at : u32) : (u32, u32) -> match true with
     | _ when opposite (type_kind e ty = type_box) -> (
@@ -69,13 +70,29 @@ let lower_box_new :=
     )
     | _ -> (
       let inner := resolve e (type_first e ty);
-      let (vs, _) := lower_expr b e f arg false;
-      match elaborate_failed e with
-        | true  -> (0, 0)
-        | false -> ir_vlist_one e f (heap_alloc_and_store e f inner vs at) at
+      let (vs, vc) := lower_expr b e f arg false;
+      match true with
+        | _ when elaborate_failed e            -> (0, 0)
+        | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+        | _ -> (
+          let (k, al) := req_box_class_align e inner at;
+          let addr  := req_emit_alloc e f k al at;
+          let oom_b := ir_new_block e f 0 0 at;
+          let ok_b  := ir_new_block e f 0 0 at;
+          let cs    := ir_case_start f;
+          let _     := ir_push_case  e f    0  oom_b 0    0 at;
+          let _     := ir_end_switch f addr cs 1     ok_b 0 0;
+          let _     := ir_enter_block f oom_b;
+          let _     := dr_drop_value e f inner vs vc at;
+          let _     := eff_raise_or_trap e f (fixed_failure failure_oom) at;
+          let _     := ir_enter_block f ok_b;
+          let _     := coda_layout_store e f inner addr 0 vs at;
+          ir_vlist_one e f addr at
+        )
     )
 
-// Lower `box.init e`: reserve the slot before evaluating e, then store e's words.
+// Lower `box.init e`: reserve the block BEFORE evaluating e, freeing the raw
+// block on unwind if e fails, then store e's Chapter 24 layout.
 let lower_box_select :=
   | (b e f : bytes) (head arg ty at : u32) : (u32, u32) -> (
     let family := first_child b head;
@@ -97,14 +114,25 @@ let lower_box_select :=
         (0, 0)
       )
       | _ -> (
-        let inner  := resolve e (type_first e ty);
-        let nbytes := heap_min_bytes (heap_type_bytes e f inner at);
-        let addr   := heap_alloc e f nbytes at;
+        let inner := resolve e (type_first e ty);
+        let (k, al) := req_box_class_align e inner at;
+        let addr  := req_emit_alloc e f k al at;
+        let oom_b := ir_new_block e f 0 0 at;
+        let ok_b  := ir_new_block e f 0 0 at;
+        let cs    := ir_case_start f;
+        let _     := ir_push_case  e f    0  oom_b 0    0 at;
+        let _     := ir_end_switch f addr cs 1     ok_b 0 0;
+        let _     := ir_enter_block f oom_b;
+        let _     := eff_raise_or_trap e f (fixed_failure failure_oom) at;
+        let _     := ir_enter_block f ok_b;
+        let slot  := dr_push_raw_box e f inner addr at;
         let (vs, _) := lower_expr b e f arg false;
-        match elaborate_failed e with
-          | true  -> (0, 0)
-          | false -> (
-            let _ := heap_store_value e f inner addr 0 vs at;
+        let _ := dr_disarm_entry f slot;
+        match true with
+          | _ when elaborate_failed e            -> (0, 0)
+          | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+          | _ -> (
+            let _ := coda_layout_store e f inner addr 0 vs at;
             ir_vlist_one e f addr at
           )
       )
@@ -170,11 +198,18 @@ let lower_cell_write :=
             (a, ns)
           );
         match true with
-          | _ when elaborate_failed e -> (0, 0)
+          | _ when elaborate_failed e            -> (0, 0)
+          | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
           | _ when swaps -> (
             let old := coda_layout_load  e f inner addr 0 true at;
             let _   := coda_layout_store e f inner addr 0 vs   at;
             old
+          )
+          | _ when dr_type_owns e inner at -> (
+            let (old_vs, old_vc) := coda_layout_load e f inner addr 0 true at;
+            let _ := coda_layout_store e f inner addr 0 vs at;
+            let _ := dr_drop_value e f inner old_vs old_vc at;
+            (0, 0)
           )
           | _ -> (
             let _ := coda_layout_store e f inner addr 0 vs at;

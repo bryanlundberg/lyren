@@ -1,0 +1,302 @@
+// Non-recursive per-type Wire v1 `rt_drop_<k>` helper emission for next_coda.
+//
+// Each `rt_drop_<k>` has 0 frame bytes (all nested in-memory loads pass
+// `copy_arrays = false`) and drops fields/elements in reverse order before
+// returning any requested block to `rt_req_free`. A tail call keeps its arguments below
+// the frame while these run, see `fr_prepare_tail_args`, so none may ever `enter`.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Test and bind `box p` patterns (word_box = 45).
+let dr_test_box_pat :=
+  | (b e f : bytes) (held t vstart at : u32) : (u32, u32) -> (
+    let inner := resolve e (type_first e t);
+    let (pvs, _) := coda_layout_load e f inner (ir_vlist_at f vstart) 0 false at;
+    let (ok, _)  := coda_test_pattern b e f held inner pvs at;
+    (ok, 1)
+  )
+
+let dr_bind_box_pat :=
+  | (b e f : bytes) (held t vstart at : u32) : u32 -> (
+    let inner := resolve e (type_first e t);
+    let addr  := ir_vlist_at f vstart;
+    let owns  := dr_bind_owns f;
+    let (pvs, _) := coda_layout_load e f inner addr 0 owns at;
+    let _ := coda_bind_pattern b e f held inner pvs at;
+    let _ := match owns with
+      | true  -> dr_push_raw_box e f inner addr at
+      | false -> 0;
+    1
+  )
+
+// Drain the module's drop-helper worklist until every reachable subtype drop
+// helper has been emitted.
+let dr_emit_all_drop_fns :=
+  | (b e o f : bytes) : u32 -> (
+    let i := load_word f dr_fn_emit_off;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (i < load_word f dr_fn_count_off) -> 0
+      | _ -> (
+        let _ := store_word f dr_fn_emit_off (i + 1);
+        let _ := dr_emit_one_drop_fn b e o f i;
+        dr_emit_all_drop_fns b e o f
+      )
+  )
+
+let dr_emit_one_drop_fn :=
+  | (b e o f : bytes) (idx : u32) : u32 -> (
+    let row := dr_fn_row idx;
+    let ty  := load_word f row;
+    let at  := load_word f (row + 4);
+    let _   := ir_reset f;
+    let _   := eff_reset f;
+    let _   := coda_subst_clear e;
+    let a0  := load_word f ir_atype_count_off;
+    let ac  := coda_flatten_type e f ty at;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when 128 < ac           -> exhausted e limit_bindings at
+      | _ -> (
+        let _   := store_word f ir_fres_start_off 0;
+        let _   := store_word f ir_fres_count_off 0;
+        let blk := ir_new_block e f a0 ac at;
+        let _   := ir_enter_block f blk;
+        let vs  := ir_vlist_start f;
+        let _   := ir_vlist_push_seq e f (ir_blk_args_vstart f blk) ac at;
+        let _   := dr_emit_body e f ty vs at;
+        let _   := match ir_blk_ended f (ir_cur_blk f) with
+          | true  -> 0
+          | false -> ir_end_return f 0 0;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> (
+            let _ := inst_begin_print o f;
+            ir_print_func b e o f (dr_fn_base + idx)
+          )
+      )
+  )
+
+let dr_emit_body :=
+  | (e f : bytes) (ty vs at : u32) : u32 -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 6 when 0 < fields_of e t -> dr_drop_fields_rev e f (fields_of e t) vs at
+      | 6  -> dr_emit_body e f (type_second e t) vs at
+      | 7  -> dr_drop_option e f t vs at
+      | 15 -> dr_drop_cell e f t (ir_vlist_at f vs) at
+      | 27 -> match 0 < coda_fields_of e t with
+        | true  -> dr_drop_fields_rev e f (coda_fields_of e t) vs at
+        | false -> dr_emit_body e f (type_first e t) vs at
+      | 29 -> dr_drop_box    e f t (ir_vlist_at f vs) at
+      | 30 -> dr_drop_vector e f t (ir_vlist_at f vs) at
+      | 33 -> dr_drop_result   e f t vs at
+      | 43 -> dr_drop_sum      e f t vs at
+      | 44 -> dr_drop_prod_rev e f t vs at
+      | 46 -> dr_drop_array e f t (ir_vlist_at f vs) at
+      | _  -> 0
+  )
+
+// Drop a `box inner`: drop inner contents if owning, then free the block.
+let dr_drop_box :=
+  | (e f : bytes) (t addr at : u32) : u32 -> (
+    let inner  := resolve e (type_first e t);
+    let live_b := ir_new_block e f 0 0 at;
+    let done_b := ir_new_block e f 0 0 at;
+    let cs     := ir_case_start f;
+    let _      := ir_push_case e f 0 done_b 0 0 at;
+    let _      := ir_end_switch f addr cs 1 live_b 0 0;
+    let _      := ir_enter_block f live_b;
+    let _      := match dr_type_owns e inner at with
+      | false -> 0
+      | true  -> (
+        let (ivs, ivc) := coda_layout_load e f inner addr 0 false at;
+        dr_drop_value e f inner ivs ivc at
+      );
+    let (k, al) := req_box_class_align e inner at;
+    let _ := req_emit_free e f addr k al at;
+    let _ := ir_end_jump f done_b 0 0;
+    ir_enter_block f done_b
+  )
+
+// Drop a `vector elem`: drop elements from `len - 1` down to `0`, then free buf.
+let dr_drop_vector :=
+  | (e f : bytes) (t vptr at : u32) : u32 -> (
+    let elem   := resolve e (type_first e t);
+    let stride := coda_layout_size  e elem at;
+    let al     := coda_layout_align e elem at;
+    let live_b := ir_new_block e f 0 0 at;
+    let done_b := ir_new_block e f 0 0 at;
+    let cs     := ir_case_start f;
+    let _      := ir_push_case e f 0 done_b 0 0 at;
+    let _      := ir_end_switch f vptr cs 1 live_b 0 0;
+    let _      := ir_enter_block f live_b;
+    let buf    := emit_load32 e f vptr at;
+    let len    := emit_load32 e f (heap_addr_at e f vptr 4 at) at;
+    let cap    := emit_load32 e f (heap_addr_at e f vptr 8 at) at;
+    let _      := match dr_type_owns e elem at with
+      | false -> 0
+      | true  -> dr_drop_seq_loop e f elem buf len stride at;
+    let _ := match stride with
+      | 0 -> 0
+      | _ -> req_emit_free_dyn e f buf cap stride al at;
+    let _ := ir_end_jump f done_b 0 0;
+    ir_enter_block f done_b
+  )
+
+// Drop `array elem n`: drop elements from `n - 1` down to `0`.
+let dr_drop_array :=
+  | (e f : bytes) (t aptr at : u32) : u32 -> (
+    let elem   := resolve e (type_first e t);
+    let len    := index_of e t;
+    let stride := coda_layout_size e elem at;
+    let live_b := ir_new_block e f 0 0 at;
+    let done_b := ir_new_block e f 0 0 at;
+    let cs     := ir_case_start f;
+    let _      := ir_push_case e f 0 done_b 0 0 at;
+    let _      := ir_end_switch f aptr cs 1 live_b 0 0;
+    let _      := ir_enter_block f live_b;
+    let _      := dr_drop_seq_loop e f elem aptr (emit_const32 e f len at)
+      stride at;
+    let _ := ir_end_jump f done_b 0 0;
+    ir_enter_block f done_b
+  )
+
+let dr_drop_seq_loop :=
+  | (e f : bytes) (elem buf len stride at : u32) : u32 -> (
+    let hdr_b  := ir_new_i32_block e f 1;
+    let body_b := ir_new_block e f 0 0 at;
+    let exit_b := ir_new_block e f 0 0 at;
+    let _      := ir_end_jump f hdr_b (ir_vlist_push e f len at) 1;
+    let _      := ir_enter_block     f hdr_b;
+    let rem    := ir_blk_args_vstart f hdr_b;
+    let cs     := ir_case_start f;
+    let _      := ir_push_case e f 0 exit_b 0 0 at;
+    let _      := ir_end_switch f rem cs 1 body_b 0 0;
+    let _      := ir_enter_block f body_b;
+    let idx    := emit_binary e f op_sub rem (emit_const32 e f 1 at) at;
+    let eaddr  := coda_elem_addr e f buf idx stride at;
+    let (evs, evc) := coda_layout_load e f elem eaddr 0 false at;
+    let _ := dr_drop_value e f elem evs evc at;
+    let _ := ir_end_jump f hdr_b (ir_vlist_push e f idx at) 1;
+    ir_enter_block f exit_b
+  )
+
+// Drop `cell inner`: load inline contents and drop them.
+let dr_drop_cell :=
+  | (e f : bytes) (t cptr at : u32) : u32 -> (
+    let inner  := resolve e (type_first e t);
+    let live_b := ir_new_block e f 0 0 at;
+    let done_b := ir_new_block e f 0 0 at;
+    let cs     := ir_case_start f;
+    let _      := ir_push_case e f 0 done_b 0 0 at;
+    let _      := ir_end_switch f cptr cs 1 live_b 0 0;
+    let _      := ir_enter_block f live_b;
+    let (ivs, ivc) := coda_layout_load e f inner cptr 0 false at;
+    let _ := dr_drop_value e f inner ivs ivc at;
+    let _ := ir_end_jump f done_b 0 0;
+    ir_enter_block f done_b
+  )
+
+let dr_drop_option :=
+  | (e f : bytes) (t vs at : u32) : u32 -> (
+    let inner  := resolve e (type_first e t);
+    let ic     := coda_flat_count e f inner at;
+    let some_b := ir_new_block e f 0 0 at;
+    let done_b := ir_new_block e f 0 0 at;
+    let cs     := ir_case_start f;
+    let _      := ir_push_case e f 0 done_b 0 0 at;
+    let _      := ir_end_switch f (ir_vlist_at f vs) cs 1 some_b 0 0;
+    let _      := ir_enter_block f some_b;
+    let _      := dr_drop_value e f inner (vs + 1) ic at;
+    let _      := ir_end_jump f done_b 0 0;
+    ir_enter_block f done_b
+  )
+
+let dr_drop_result :=
+  | (e f : bytes) (t vs at : u32) : u32 -> (
+    let t1     := resolve e (type_first  e t);
+    let t2     := resolve e (type_second e t);
+    let n1     := coda_flat_count e f t1 at;
+    let n2     := coda_flat_count e f t2 at;
+    let b0     := ir_new_block e f 0 0 at;
+    let b1     := ir_new_block e f 0 0 at;
+    let done_b := ir_new_block e f 0 0 at;
+    let cs     := ir_case_start f;
+    let _      := ir_push_case e f 0 b0 0 0 at;
+    let _      := ir_end_switch f (ir_vlist_at f vs) cs 1 b1 0 0;
+    let _      := ir_enter_block f b0;
+    let _      := match is_either e t with
+      | true  -> dr_drop_value e f t1 (vs + 1) n1 at
+      | false -> dr_drop_value e f t2 (vs + 1 + n1) n2 at;
+    let _ := ir_end_jump f done_b 0 0;
+    let _ := ir_enter_block f b1;
+    let _ := match is_either e t with
+      | true  -> dr_drop_value e f t2 (vs + 1 + n1) n2 at
+      | false -> dr_drop_value e f t1 (vs + 1) n1 at;
+    let _ := ir_end_jump f done_b 0 0;
+    ir_enter_block f done_b
+  )
+
+let dr_drop_prod_rev :=
+  | (e f : bytes) (comp vs at : u32) : u32 -> (
+    let t1 := type_first  e comp;
+    let t2 := type_second e comp;
+    let n1 := coda_flat_count e f t1 at;
+    let _  := match t2 with
+      | 0 -> 0
+      | _ -> dr_drop_prod_rev e f t2 (vs + n1) at;
+    dr_drop_value e f t1 vs n1 at
+  )
+
+let dr_drop_fields_rev :=
+  | (e f : bytes) (field vs at : u32) : u32 -> match field with
+    | 0 -> 0
+    | _ -> (
+      let fty := field_type e field;
+      let cnt := coda_flat_count e f fty at;
+      let _   := dr_drop_fields_rev e f (next_field e field) (vs + cnt) at;
+      dr_drop_value e f fty vs cnt at
+    )
+
+let dr_drop_sum :=
+  | (e f : bytes) (t vs at : u32) : u32 -> (
+    let index := type_second e t;
+    match family_record e index with
+      | true  -> dr_drop_fields_rev e f (fields_of e t) vs at
+      | false -> dr_drop_inline_sum e f t (first_constructor e index) vs at
+  )
+
+let dr_drop_inline_sum :=
+  | (e f : bytes) (t first vs at : u32) : u32 -> (
+    let (cnt, _, _) := coda_sum_metrics e t first 0 0 1 at;
+    let done_b := ir_new_block e f 0 0 at;
+    let sbase  := load_word f ir_scratch_top_off;
+    let _      := store_word f ir_scratch_top_off (sbase + cnt);
+    let cs     := ir_case_start f;
+    let _      := coda_sum_alloc_arms e f sbase 0 cnt at;
+    let _      := ir_end_switch f (ir_vlist_at f vs) cs cnt done_b 0 0;
+    let _      := dr_drop_sum_arms e f t first sbase 0 done_b (vs + 1) at;
+    let _      := store_word f ir_scratch_top_off sbase;
+    ir_enter_block f done_b
+  )
+
+let dr_drop_sum_arms :=
+  | (e f : bytes) (t ctor sbase i done_b vs at : u32) : u32 -> match ctor with
+    | 0 -> 0
+    | _ -> (
+      let blk := load_word f (ir_scratch_base + (sbase + i) * 8);
+      let _   := ir_enter_block f blk;
+      let pty := coda_ctor_payload e ctor t at;
+      let cnt := match pty with
+        | 0 -> 0
+        | _ -> (
+          let n := coda_flat_count e f pty at;
+          let _ := dr_drop_value e f pty vs n at;
+          n
+        );
+      let _   := ir_end_jump f done_b 0 0;
+      let nxt := later_constructor e (type_second e t) ctor;
+      dr_drop_sum_arms e f t nxt sbase (i + 1) done_b (vs + cnt) at
+    )

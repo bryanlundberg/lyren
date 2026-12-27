@@ -234,6 +234,7 @@ let coda_next_check :=
     let _     := failing_main dir driver;
     let _     := many_cells dir driver;
     let _     := boxed_value dir driver;
+    let _     := lifted_string dir driver;
     let _     := two_tasks dir driver;
     let bin   := file (join dir (literal "coda_pure"));
     match takes_coda (buffer bin) with
@@ -357,22 +358,44 @@ let many_cells :=
     ensure (is shown "value 15150000\n") "Wrong value after many cells.\n"
   )
 
-// Heap requests (`box`) still refuse in next_coda until step 4, so the generator takes
-// the unit. On Linux the passes of Coda still lift its B0 program.
+// Step 4 lowers heap requests (`box`) and scope-exit drops directly in next_coda,
+// so Linux x86-64 and Apple silicon build it directly through Coda.
 let boxed_value :=
   | (dir driver : u32) : u32 -> (
     let head := literal "let main : () -> u32 / alloc, fail oom :=\n";
     let body := literal "  | () -> (\n    let _ := box (u32 10);\n    42\n  )\n";
     let _    := save (join dir (literal "boxed.lyr")) (append head body);
     let args := "boxed.lyr\t--out\tboxed";
-    let _    := program_report dir driver args "   Built  " "boxed"
+    let way  := program_report dir driver args "   Built  " "boxed";
+    let bin  := file (join dir (literal "boxed"));
+    let _    := match takes_coda (buffer bin) with
+      | false -> way_is through_b0 way
+      | true  -> (
+        let _ := way_is through_coda way;
+        match is_x64_elf (buffer bin) with
+          | true  -> ensure (length bin < 8192) "Expected a compact Coda ELF.\n"
+          | false -> 0
+      );
+    let shown := command dir (join dir (literal "boxed"));
+    ensure (is shown "value 42\n") "Wrong value after box.\n"
+  )
+
+// Dynamic strings still refuse in next_coda until step 5, so the generator takes
+// the unit. On Linux the passes of Coda still lift its B0 program.
+let lifted_string :=
+  | (dir driver : u32) : u32 -> (
+    let head := literal "let main : () -> u32 :=\n  | () -> (\n    let s := \"hi\";\n";
+    let body := literal "    str.len (string.view s) + 40\n  )\n";
+    let _    := save (join dir (literal "lifted.lyr")) (append head body);
+    let args := "lifted.lyr\t--out\tlifted";
+    let _    := program_report dir driver args "   Built  " "lifted"
       |> way_is through_b0;
-    let bin := file (join dir (literal "boxed"));
+    let bin := file (join dir (literal "lifted"));
     let _   := match is_x64_elf (buffer bin) with
       | true  -> ensure (length bin < 16384) "The passes of Coda did not run.\n"
       | false -> 0;
-    let shown := command dir (join dir (literal "boxed"));
-    ensure (is shown "value 42\n") "Wrong value after box.\n"
+    let shown := command dir (join dir (literal "lifted"));
+    ensure (is shown "value 42\n") "Wrong value after string.\n"
   )
 
 // Two tasks on workers ask for more of the system than any other program, so the table in
@@ -420,8 +443,8 @@ let is_x64_elf :=
 // that line is a failure there.
 let passed_over :=
   | (dir driver : u32) (filter want : bytes) : u32 -> (
-    let _     := broken_filter dir driver filter "boxed.lyr" 0 want;
-    let shown := command dir (join dir (literal ".work/next/boxed"));
+    let _     := broken_filter dir driver filter "lifted.lyr" 0 want;
+    let shown := command dir (join dir (literal ".work/next/lifted"));
     ensure (is shown "value 42\n") "Wrong value without Coda.\n"
   )
 

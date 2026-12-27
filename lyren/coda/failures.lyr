@@ -18,6 +18,12 @@ let eff_tmp_row_base  := 804520
 
 let eff_row_limit     := 16
 
+let eff_depth_off     := 52
+
+let eff_stack_base    := 802816
+
+let eff_stack_limit   := 32
+
 // Validate an effect word without collecting its row, returning true if any
 // catchable failure payload is present. Refuses bare `fail`, unsupported
 // effect families, open effect variables, and unsupported payload types.
@@ -423,3 +429,36 @@ let coda_same_prod :=
       false
     | _ when type_second e left = 0 -> type_second e right = 0
     | _ -> coda_same_type e (type_second e left) (type_second e right)
+
+let eff_push_slot :=
+  | (e f : bytes) (ok_ty err_ty target flags at : u32) : u32 -> (
+    let depth := load_word f eff_depth_off;
+    match depth < eff_stack_limit with
+      | false -> exhausted e limit_steps at
+      | true  -> (
+        let row := eff_slot_row depth;
+        let _   := store_word f row ok_ty;
+        let _   := store_word f (row + 4)  err_ty;
+        let _   := store_word f (row + 8)  target;
+        let _   := store_word f (row + 12) flags;
+        let _   := dr_set_eff_mark f depth (dr_mark f);
+        store_word f eff_depth_off (depth + 1)
+      )
+  )
+
+let eff_pop_reached :=
+  | (f : bytes) : bool -> (
+    let depth := load_word f eff_depth_off;
+    let idx   := depth - 1;
+    let flags := load_word f (eff_slot_row idx + 12);
+    let _     := store_word f eff_depth_off idx;
+    flags / 2 % 2 = 1
+  )
+
+let eff_set_reached :=
+  | (flags : u32) : u32 -> match flags / 2 % 2 with
+    | 0 -> flags + 2
+    | _ -> flags
+
+let eff_slot_row :=
+  | (idx : u32) : u32 -> eff_stack_base + idx * 16

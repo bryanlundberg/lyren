@@ -21,13 +21,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let tree_scope      := 28
-
-let eff_depth_off   := 52
-
-let eff_stack_base  := 802816
-
-let eff_stack_limit := 32
+let tree_scope := 28
 
 let eff_reset :=
   | (f : bytes) : u32 -> (
@@ -166,6 +160,7 @@ let eff_emit_direct_call :=
   | (e f : bytes) (index args_s args_c ty mc : u32) (actual_tail tail : bool)
     (at : u32) : (u32, u32) -> match true with
     | _ when actual_tail -> (
+      let _ := dr_emit_drops_keep e f 0 at;
       let _ := ir_end_tail f index args_s args_c;
       (0, 0)
     )
@@ -281,6 +276,7 @@ let eff_wrap_return :=
     let (mvs, _) := match fr_has_out_vid f with
       | false -> (vs, 0)
       | true  -> fr_materialize_into e f ok_ty vs vc (fr_fn_out_vid f) 0 false false at;
+    let _     := dr_emit_drops_keep e f 0 at;
     let tag   := emit_const32 e f 0 at;
     let out_s := ir_vlist_start f;
     let _     := ir_vlist_push e f tag at;
@@ -453,6 +449,7 @@ let eff_deliver_error :=
     let _      := match target with
       | 0 -> 0
       | _ -> store_word f (row + 12) (eff_set_reached flags);
+    let _ := dr_emit_drops_keep e f (dr_get_eff_mark f idx) at;
     match true with
       | _ when target = 0    -> eff_return_fail e f err_ty evs at
       | _ when flags % 2 = 1 -> ir_end_jump f target 0 0
@@ -573,7 +570,13 @@ let lower_attempt_run :=
       | false -> 0;
     let _ := match elaborate_failed e with
       | true  -> 0
-      | false -> eff_push_slot e f ok_ty err_ty join_blk (dbit + ubit) at;
+      | false -> (
+        let tgt := match body with
+          | 0 -> rest
+          | _ -> body;
+        let _ := dr_prepare_branch b e f tgt at;
+        eff_push_slot e f ok_ty err_ty join_blk (dbit + ubit) at
+      );
     match elaborate_failed e with
       | true  -> (0, 0)
       | false -> (
@@ -595,18 +598,11 @@ let lower_attempt_finish :=
       | true  -> (0, 0)
       | false -> (
         let normal := opposite (ir_blk_ended f (ir_cur_blk f));
+        let mark   := dr_get_eff_mark f (load_word f eff_depth_off);
         let _      := match normal with
-          | false -> 0
-          | true  -> match discard with
-            | true  -> ir_end_jump f join_blk 0 0
-            | false -> (
-              let tag   := emit_const32 e f 1 at;
-              let out_s := ir_vlist_start f;
-              let _     := ir_vlist_push e f tag at;
-              let _     := ir_vlist_push_range e f bvs bvc at;
-              let ec    := coda_push_zero_words e f err_ty at;
-              ir_end_jump f join_blk out_s (1 + bvc + ec)
-            );
+          | false -> dr_set_count f mark
+          | true  -> eff_jump_attempt_ok e f err_ty join_blk bvs bvc mark
+            discard at;
         let reached := match normal with
           | true  -> true
           | false -> caught;
@@ -625,34 +621,17 @@ let lower_attempt_finish :=
           )
       )
 
-let eff_push_slot :=
-  | (e f : bytes) (ok_ty err_ty target flags at : u32) : u32 -> (
-    let depth := load_word f eff_depth_off;
-    match depth < eff_stack_limit with
-      | false -> exhausted e limit_steps at
-      | true  -> (
-        let row := eff_slot_row depth;
-        let _   := store_word f row ok_ty;
-        let _   := store_word f (row + 4)  err_ty;
-        let _   := store_word f (row + 8)  target;
-        let _   := store_word f (row + 12) flags;
-        store_word f eff_depth_off (depth + 1)
+let eff_jump_attempt_ok :=
+  | (e f : bytes) (err_ty join_blk bvs bvc mark : u32) (discard : bool) (at : u32)
+    : u32 -> (
+    let _ := dr_emit_drops_to e f mark at;
+    match discard with
+      | true  -> ir_end_jump f join_blk 0 0
+      | false -> (
+        let out_s := ir_vlist_start f;
+        let _     := ir_vlist_push e f (emit_const32 e f 1 at) at;
+        let _     := ir_vlist_push_range e f bvs bvc at;
+        let ec    := coda_push_zero_words e f err_ty at;
+        ir_end_jump f join_blk out_s (1 + bvc + ec)
       )
   )
-
-let eff_pop_reached :=
-  | (f : bytes) : bool -> (
-    let depth := load_word f eff_depth_off;
-    let idx   := depth - 1;
-    let flags := load_word f (eff_slot_row idx + 12);
-    let _     := store_word f eff_depth_off idx;
-    flags / 2 % 2 = 1
-  )
-
-let eff_set_reached :=
-  | (flags : u32) : u32 -> match flags / 2 % 2 with
-    | 0 -> flags + 2
-    | _ -> flags
-
-let eff_slot_row :=
-  | (idx : u32) : u32 -> eff_stack_base + idx * 16
