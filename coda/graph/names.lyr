@@ -46,12 +46,17 @@ let {pub} count :=
 // Return the number of the name that was read last, which is new or known.
 // The factor scatters names that differ only in their last letters.
 let {pub} intern :=
-  | (b : bytes) : u32 ->
-    cells.load b places.string_hash * 40503 % 65536 / 8 |> probe b
+  | (b : bytes) : u32 -> first_slot b |> probe b
+
+let first_slot :=
+  | (b : bytes) : u32 -> cells.load b places.string_hash * 40503 % 65536 / 8
+
+let slot_of :=
+  | (n : u32) : u32 -> places.hashes + n % places.hash_room * 2
 
 let probe :=
   | (b : bytes) (n : u32) : u32 -> (
-    let slot := places.hashes + n % places.hash_room * 2;
+    let slot := slot_of n;
     match cells.load b slot with
       | 0 -> insert b slot
       | _ -> (
@@ -80,6 +85,28 @@ let insert :=
     let _ := cells.store4 b places.name_count (n + 1);
     let _ := cells.store b slot (n + 1);
     n
+  )
+
+// Whether that name is known or has a place. A tool can ask first if it has something to
+// do before it refuses a module.
+let {pub} has_room :=
+  | (b : bytes) : bool -> (
+    let end := cells.load4 b places.spelling_end + cells.load b places.string_size + 1;
+    match count b < places.name_room with
+      | false -> first_slot b |> is_known b
+      | true  -> match places.spelling_stop - places.spellings < end with
+        | true  -> first_slot b |> is_known b
+        | false -> true
+  )
+
+let is_known :=
+  | (b : bytes) (n : u32) : bool -> (
+    let entry := cells.load b (slot_of n);
+    match entry with
+      | 0 -> false
+      | _ -> match cells.is_same b (spelling b (entry - 1)) places.string with
+        | true  -> true
+        | false -> is_known b (n + 1)
   )
 
 let {pub} declare :=

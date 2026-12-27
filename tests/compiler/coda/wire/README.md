@@ -81,5 +81,5 @@ A line of [assembled.txt](assembled.txt) is `NAME | TEXT | EDITS | ANSWER`:
   those of another file.
 - Anything else is the whole refusal, and nothing may stand beside it.
 
-At the end stand names of 1,024 and 1,025 bytes, and a text with a comment of more than
-10 MiB.
+At the end stand names of 1,024 and 1,025 bytes, a text of 10 MiB and one with a byte more,
+and 4,097 names of functions.

@@ -7,6 +7,7 @@
 
 ```sh
 ./x build //coda/graph:coda_asm --profile release
+./x build //coda/graph:coda_dis --profile release
 P=.work/release/coda+graph
 "$P/coda_asm" < module.coda > module.cw
 "$P/coda_dis" < module.cw
@@ -99,6 +100,7 @@ These are no verdicts about a text:
 | `unsupported size` | A module beyond the [limits of the graph](README.md#refusals), a text of more than 10 MiB, more than 65,535 names or 1 MiB of them, 200,000 definitions with one, 1,024 bytes in one, 4,096 digits in a number, or too much work in all |
 
 The [cost](asm_cost.lyr) of a text is known before the tool writes its first byte, and it
-leaves enough of the budget for the output. A module of 4 MiB as text takes half of it.
+leaves enough of the budget for the output. Behind 10 MiB, or when the code of the graph
+is full, the tool stops at once. It then has not looked at the rest for `T1` and `T2`. A module of 4 MiB as text takes half of it.
 
 [Suite 87](../../tests/compiler/coda/wire/README.md#the-text) has the cases.

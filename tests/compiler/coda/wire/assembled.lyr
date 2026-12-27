@@ -24,6 +24,7 @@ let main :=
     let _     := report cases " texts got their answers\n";
     let _     := in_child dir "names of every length" named;
     let _     := in_child dir "a text without an end" endless;
+    let _     := in_child dir "names of functions"    crowded;
     show "no text is too long for an answer\n"
   )
 
@@ -34,6 +35,7 @@ let task := (
   | assembled
   | named
   | endless
+  | crowded
 )
 
 let answer_line :=
@@ -44,6 +46,7 @@ let answer_line :=
     | assembled -> case_line dir line
     | named     -> name_lengths dir
     | endless   -> refuses_long dir
+    | crowded   -> names_beyond dir
 
 let build_tools :=
   | (dir : bytes) : u32 -> (
@@ -203,18 +206,36 @@ let fill_from :=
       fill_from made x (i + 1)
     )
 
-// A comment behind the module that goes on for more than the tool will read. The suite
+// A comment behind the module can fill 10 MiB, and one byte more is too much. The suite
 // writes it in parts, since it has less memory than that.
 let refuses_long :=
   | (dir : bytes) : u32 -> (
+    let head := text_file "cw01" |> load;
+    let made := long_text dir (131070 - size head) |> made_of dir;
+    let _    := own_file "cw01.hex"
+      |> load
+      |> octets
+      |> same (load made)
+      |> require_named "a text of 10 MiB has other bytes";
+    let path := long_text dir (131071 - size head);
+    refuses dir path "unsupported size"
+  )
+
+let made_of :=
+  | (dir path : bytes) : bytes -> made_by dir "asm" path "made"
+
+// CW01, two slashes, and so many bytes with 158 times 64 KiB behind them.
+let long_text :=
+  | (dir : bytes) (rest : u32) : bytes -> (
     let path := append_bytes dir "long.coda";
     let fd   := checked (open_file path 577 384) path;
     let head := text_file "cw01" |> load;
     let _    := write_part fd head 0 (size head);
     let _    := write_part fd "//" 0 2;
-    let _    := write_parts fd (filled 65536 120) 160;
+    let _    := write_part fd (filled rest 120) 0 rest;
+    let _    := write_parts fd (filled 65536 120) 158;
     let _    := checked (host_close fd) path;
-    refuses dir path "unsupported size"
+    path
   )
 
 let write_parts :=
@@ -223,4 +244,35 @@ let write_parts :=
     | _ -> (
       let _ := write_part fd text 0 (size text);
       write_parts fd text (left - 1)
+    )
+
+// The graph has 4,096 names of functions. One more is too much, unless the text has a fault
+// for its reader further on. A name that is there already always has its place.
+let names_beyond :=
+  | (dir : bytes) : u32 -> (
+    let path := append_bytes dir "names.coda";
+    let _    := with_exports path 4096 "export @a0\n";
+    let _    := refuses dir path "T7@56250";
+    let _    := with_exports path 4096 "export @b\n";
+    let _    := refuses dir path "unsupported size";
+    let _    := with_exports path 4096 "export @b\n// \xFF";
+    refuses dir path "T1@56256"
+  )
+
+let with_exports :=
+  | (path : bytes) (count : u32) (last : bytes) : u32 -> (
+    let fd := checked (open_file path 577 384) path;
+    let _  := write_part fd "coda 2 {\n" 0 9;
+    let _  := exports_from fd 0 count;
+    let _  := write_part fd last 0 (size last);
+    checked (host_close fd) path
+  )
+
+let exports_from :=
+  | (fd n count : u32) : u32 -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let line := append_bytes (append_bytes "export @a" (digits n)) "\n";
+      let _    := write_part fd line 0 (size line);
+      exports_from fd (n + 1) count
     )
