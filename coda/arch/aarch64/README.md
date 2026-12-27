@@ -268,11 +268,33 @@ signal as it is.
 [access.lyr](access.lyr) has the accesses of two and eight bytes as well. They add 1 and 7 to
 the address before the comparison, and need no aligned address.
 
-`copy` and `fill` have a [routine](ranges.lyr) each. It takes its operands in x15 to x17 and
-changes no other register, so no value has to move. The routine compares the ends of all
-ranges in 64 bits before it writes the first byte. Then it goes on in words of eight bytes,
-and at the end in single ones. `copy` starts with the last bytes if the target starts
-inside of the source, so the result is that of a snapshot.
+`copy` and `fill` each have one [routine](ranges.lyr). They take their operands in
+x15 to x17 and save x0 and x1 together on the stack. Both compare the ends of all
+ranges in 64 bits before writing, even for a count of zero.
+
+The loop moves two pairs of eight-byte words at a time. When the target starts
+inside the source, `copy` walks backwards, including the order of the two pairs.
+Each load gets both words before the store. If 16 to 31 bytes remain, the
+routine copies one more pair in the same direction.
+For two to fifteen bytes the first and last words of two, four or eight bytes
+cover the range. They can overlap, so both loads precede either store. A single
+byte needs just one access on each side. For `fill` the low byte repeats in each
+word and the first and last stores may overlap even for a pair.
+
+[Suite 64](../../../tests/compiler/coda/machine/programs.txt) checks individual
+ranges and the bytes left after a trap. To sweep counts 0 to 260, 4096 and 65536
+at every alignment modulo 32, build the [program](#programs) of
+[pairs.json](../../../tests/compiler/coda/machine/pairs.json) with only `main`
+exported. Each copy starts with a sequence of bytes and checks the destination
+against the sequence. A mismatch traps. Run it on Apple silicon with the tool
+above.
+
+```sh
+jq -c '.exports=["main"]' tests/compiler/coda/machine/pairs.json |
+  "$P/aarch64_macos" > "$P/pairs.o"
+sdk=$(xcrun --sdk macosx --show-sdk-path)
+cc -isysroot "$sdk" "$P/pairs.o" -o "$P/pairs" && "$P/pairs"
+```
 
 ### Units and room
 
