@@ -1,0 +1,145 @@
+// The laws of env.std.text.utf16 for each text and each number of the lists below.
+// main writes each law that held and fails at one that did not. The characters of a
+// text come from env.std.text.utf8, so units is not checked with itself.
+let env.demo.laws.(broken, held, law, outcome)
+let env.std.text.utf16
+let env.std.text.utf8
+
+let main :=
+  | () -> (
+    every_code paired
+      |> law "decode high low = some c, if encode c = pair (high, low)"
+      |> log;
+    every_code sized
+      |> law "encode c is a unit below 65536, a pair up to 1114111, and none for a half"
+      |> log;
+    every counted
+      |> law "units t = the characters of t below 65536 + 2 times the others"
+      |> log;
+    every added
+      |> law "units (x + y) = units x + units y"
+      |> log;
+    every ended
+      |> law "place_of (units t) t = at_offset (str.len t)"
+      |> log;
+    every placed
+      |> law "place_of n t is past_end exactly if n is above units t"
+      |> log
+  )
+
+let paired : u32 -> bool :=
+  | c -> match utf16.encode c with
+    | utf16.pair (high, low) -> is c (utf16.decode high low)
+    | _                      -> true
+
+let is : u32 -> option u32 -> bool :=
+  | c (some d) -> decide_bool (c = d)
+  | _ none     -> false
+
+// 0 for no units, 1 for one and 2 for a pair.
+let sized : u32 -> bool :=
+  | c -> decide_bool (shape (utf16.encode c) = wanted c)
+
+let shape : utf16.encoded -> u32 :=
+  | utf16.no_scalar -> 0
+  | utf16.unit _    -> 1
+  | utf16.pair _    -> 2
+
+let wanted : u32 -> u32 :=
+  | c when c < 55296   -> 1
+  | c when c < 57344   -> 0
+  | c when c < 65536   -> 1
+  | c when c < 1114112 -> 2
+  | _                  -> 0
+
+let counted : str -> bool :=
+  | t -> decide_bool (utf16.units t = utf8.fold wide 0 t)
+
+let wide : u32 -> u32 -> u32 :=
+  | sum c when c < 65536 -> sum + 1
+  | sum _                -> sum + 2
+
+let added : str -> bool :=
+  | x -> added_from 0 x
+
+let added_from : u32 -> str -> bool :=
+  | n x -> match (n < 10, sums x (sample n)) with
+    | (false, _)    -> true
+    | (true, true)  -> added_from (n + 1) x
+    | (true, false) -> false
+
+let sums : str -> str -> bool :=
+  | x y -> (
+    let both := "${x}${y}";
+    decide_bool (utf16.units (string.view both) = utf16.units x + utf16.units y)
+  )
+
+let ended : str -> bool :=
+  | t -> match utf16.place_of (utf16.units t) t with
+    | utf16.at_offset at -> decide_bool (at = str.len t)
+    | _                  -> false
+
+let placed : str -> bool :=
+  | t -> placed_from 0 t
+
+// For each count from 0 to 13, which is above the units of every text of the list.
+let placed_from : u32 -> str -> bool :=
+  | n t -> match (n < 14, past n t (utf16.place_of n t)) with
+    | (false, _)    -> true
+    | (true, true)  -> placed_from (n + 1) t
+    | (true, false) -> false
+
+let past : u32 -> str -> utf16.place -> bool :=
+  | n t utf16.past_end       -> utf16.units t < n
+  | n t (utf16.at_offset at) -> n ≤ utf16.units t ∧ at ≤ str.len t
+  | n t (utf16.inside    at) -> n < utf16.units t ∧ at < str.len t
+
+let every : (str -> bool) -> outcome :=
+  | holds -> every_from 0 holds
+
+let every_from : u32 -> (str -> bool) -> outcome :=
+  | n holds -> match (n < 10, holds (sample n)) with
+    | (false, _)    -> held
+    | (true, true)  -> every_from (n + 1) holds
+    | (true, false) -> broken
+
+// Characters of one to four bytes, alone and next to each other.
+let sample : u32 -> str :=
+  | 0 -> ""
+  | 1 -> "a"
+  | 2 -> "\u{e9}"
+  | 3 -> "\u{65e5}"
+  | 4 -> "\u{1f600}"
+  | 5 -> "\u{ffff}\u{10000}"
+  | 6 -> "\u{10ffff}"
+  | 7 -> "\u{1f600}\u{1f601}\u{1f602}"
+  | 8 -> "e\u{301}x"
+  | _ -> "a\u{e9}\u{65e5}\u{1f600}b"
+
+let every_code : (u32 -> bool) -> outcome :=
+  | holds -> every_code_from 0 holds
+
+let every_code_from : u32 -> (u32 -> bool) -> outcome :=
+  | n holds -> match (n < 16, holds (code n)) with
+    | (false, _)    -> held
+    | (true, true)  -> every_code_from (n + 1) holds
+    | (true, false) -> broken
+
+// The numbers on both sides of each border.
+let code : u32 -> u32 :=
+  | 0  -> 0
+  | 1  -> 97
+  | 2  -> 55295
+  | 3  -> 55296
+  | 4  -> 56319
+  | 5  -> 56320
+  | 6  -> 57343
+  | 7  -> 57344
+  | 8  -> 65535
+  | 9  -> 65536
+  | 10 -> 65537
+  | 11 -> 128512
+  | 12 -> 1114110
+  | 13 -> 1114111
+  | 14 -> 1114112
+  | _  -> 4294967295

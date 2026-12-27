@@ -323,6 +323,10 @@ decode high low = some code, if encode code = pair (high, low)
 place_of (units text) text = at_offset (str.len text)
 ```
 
+A [program](../../../tests/next/text/utf16/utf16_laws.lyr) tries six laws on 10 texts
+and on 16 numbers at the borders. It takes the characters of a text from `utf8`, so
+`units` is not checked with itself.
+
 The [cases](../../../tests/next/text/utf16/cases.lyr) have the units that Python's
 `encode` with `utf-16-be` gives. The
 [transcript](../../../tests/next/text/utf16/transcript.txt) runs them with the evaluator
