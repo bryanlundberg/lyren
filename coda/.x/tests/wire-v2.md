@@ -304,6 +304,6 @@ flags and directory fields except the field under test.
 | CW17 | Two inputs, then add input 0 to input 1 | Instruction bytes 10 05 01. Result ID 2 |
 | CW18 | Call function 0 with no inputs and two results, then return both | Bytes 50 01 01 01 05 05 01 |
 | CW19 | One input, jump to block 1 passing it, then block 1 jumps to itself passing its parameter | Both endings 02 03 03 01. Set HAS_CYCLE |
-| CW20 | A shared.rw state used by a plain store | G13. An aligned atomic store with a valid protocol is allowed |
+| CW20 | A shared.rw state used by a plain store | F12. An aligned atomic store is allowed |
 | CW21 | Spend 100 then return with fuel 2 and budget 99 | Exhausted. Budget 100 permits the return |
 | CW23 | CW22 byte 11 from 0b to 03 | D2 |

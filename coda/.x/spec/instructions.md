@@ -221,25 +221,27 @@ each of them passes the `state` on.
 
 ## 9. What is refused
 
-The codes P1 to P9 and G1 to G7 and G9 (`G8` is unused) are [upstream's][refusals]. The new forms need these
-reasons besides. Upstream gives them their codes. The number is the one of the
-old registry.
+The codes P1 to P9 and G1 to G7 and G9 (`G8` is unused) are [upstream's][refusals]. The new
+forms need these reasons besides. Those of owned memory have the codes of the
+[standalone verifier](../../ownership/README.md#build-and-run), in both formats and with the
+same place, as in `F12@get.0.1`. The last column is the number of the old registry.
 
-| Reason | Old code |
-| --- | --- |
-| A linear value is used twice, or on some path never | V603, V604, V605 |
-| Two states at a `merge` overlap, or an edge or a return brings other grants than the list says | V606 |
-| A range in a list is not proved to have `from` ≤ `to` ≤ 2^63 − 1 | V606 |
-| Two ranges that a call lists overlap, and one of them is `rw` or `w` | V606 |
-| The access is not proved to be: aligned, | V608 |
-| on bytes with values, | V610 |
-| inside its object, | V611 |
-| granted by the state, also for a range that a call lists, | V612 |
-| to a living object | V613 |
-| `free` without the whole object, with a pointer that is not the one of its `own`, or for an object of an import | V615 |
-| The `own` of a `slot` leaves its function | |
-| Volatile access outside of a declared mapping, or of another width | V618 |
-| An order, type or operation that section 7 does not list | V619, V620, V621 |
+| Reason | Code | Old code |
+| --- | --- | --- |
+| A linear value is used twice, | F3 | V603, V604, V605 |
+| or on some path never | F4 | V603, V604, V605 |
+| Two states at a `merge` overlap, or an edge or a return brings other grants than the list says | F6 | V606 |
+| A range in a list is not proved to have `from` ≤ `to` ≤ 2^63 − 1 | F6 | V606 |
+| Two ranges that a call lists overlap, and one of them is `rw`, `w` or shared | F6 | V606 |
+| The access is not proved to be: aligned, | F8 | V608 |
+| on bytes with values, | F10 | V610 |
+| inside its object, | F11 | V611 |
+| granted by the state, also for a range that a call lists and with the mode that the access needs, | F12 | V612 |
+| to a living object | F13 | V613 |
+| `free` without the whole object, with a pointer that is not the one of its `own`, or for an object of an import | F15 | V615 |
+| The `own` of a `slot` leaves its function | F16 | |
+| Volatile access outside of a declared mapping, or of another width | | V618 |
+| An order, type or operation that section 7 does not list | | V619, V620, V621 |
 
 A place in a list that is no pointer or no word is G2, and one that does not exist or is
 not allowed there is G1. A second `free` needs no reason of its own, since `own` is linear.

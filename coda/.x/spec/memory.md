@@ -320,10 +320,17 @@ that also hands a `state` to the new thread and takes it back is missing.
 | Rule | |
 | --- | --- |
 | Exclusive | `r`, `w` and `rw` grants are held by one state. Another thread cannot touch these bytes |
-| `share` | The bytes need values first. Plain access to them ends |
-| `unshare` | Makes the grants exclusive again. All parts have to be merged before |
+| `share` | Each grant of the state is `r` or `rw` and becomes `shared.r` or `shared.rw`. The bytes need values first, so a `w` cannot be shared (F10). To share a part, `split` it off first |
+| `unshare` | Each grant of the state is shared and becomes `r` or `rw` again |
+| Shared grant | One state holds it, like any other grant, and `split` and `merge` divide it by bytes. `atomic_load_at` needs `shared.r` or `shared.rw`, and the other atomic forms need `shared.rw` |
+| Wrong mode | F12, for an atomic access through an exclusive grant, any other access through a shared one, `share` of a shared grant and `unshare` of an exclusive one. A `free` needs exclusive grants (F15) |
+| In a list | A function that lists `shared.r` gets it from `shared.r` or `shared.rw`, and one that lists `shared.rw` only from that. The caller has to `share` first. A shared range overlaps no other one |
 | Same bytes | Two atomic accesses to one place use the same width at the same address |
 | Waiting, time, volatile access | They order nothing between threads |
+
+No form gives two threads grants for the same bytes yet. Such a form comes with a
+[protocol](#protocols), which also has to say how its parts come together before `unshare`,
+and how the rule about the same bytes is kept. Until then only one thread has them.
 
 So a valid module has no data race inside of owned memory. For flat memory
 [Host](host.md#4-threads) says what a race gives.

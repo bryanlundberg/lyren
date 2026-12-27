@@ -118,7 +118,7 @@ to `p` + `to`, without the last one.
 | --- | --- |
 | `p` | The place of a pointer |
 | `from`, `to` | Amounts of bytes. A literal from 0 to 2147483647, or `["at",place,s]`: the word at that place, without a sign, times the literal s. The product is exact, and s is at least 1 |
-| `mode` | `"r"` to read, `"rw"` to read and write, both on bytes with values. `"w"` to write bytes that have no value yet |
+| `mode` | `"r"` to read, `"rw"` to read and write, both on bytes with values. `"w"` to write bytes that have no value yet. `"shared.r"` and `"shared.rw"` for [atomic access](memory.md#7-sharing-and-atomic-access) alone |
 
 | Place | Is | Allowed in |
 | --- | --- | --- |
@@ -392,7 +392,6 @@ then has to
 | How the verifier learns the width of `ptr` | An access to a `ptr` has 4 or 8 bytes, but a module names no target |
 | Function references in memory | No access has the type `fn`. A closure in a data structure has to keep a number, and a `switch` picks the function |
 | `ref` of an import | Refused with G10. The type `fn` has no convention. A function of the module that only calls the import does the same |
-| Shared mode in a grant | `share` makes grants that `r`, `rw` and `w` do not describe, and they have no notation |
 | A pointer that may be absent, as one word | No null exists. Until then a tag stands beside the pointer. For a result two [outcomes](instructions.md#outcomes) do it |
 | Where resource bounds are written | Beside the module. Its form belongs to the artifact |
 | Byte order on big-endian `s390x_linux` | Wire v1 flat memory stays little-endian; and so do `load128` and `store128`. Byte order for F2 owned memory and F3 atomics/futex on `s390x_linux` needs a decision |

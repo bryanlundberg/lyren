@@ -428,8 +428,8 @@ of main. Those for forms that main does not have are what its rules suggest.
 
 ### 9.2 New reasons
 
-These are the reasons of [instructions](instructions.md#9-what-is-refused). They get
-codes from upstream.
+These are the reasons of [instructions](instructions.md#9-what-is-refused), which also has
+the codes for owned memory. The others get theirs from upstream.
 
 | Old codes | Reason |
 | --- | --- |
