@@ -221,6 +221,32 @@ test('Watch recovers from a malformed shard path while Cases is open', async t =
   await page.locator('.revision').filter({hasText:'bbbbbbbbb'}).waitFor()
 })
 
+test('Watch keeps work areas open or closed by name across a reorder', async t => {
+  const {page, reply, tick} = await watchPage(t)
+  const areas = ['One', 'Two "quoted"', 'Three'].map(area =>
+    ({area, current:'Now', next:'Next'}))
+  const base = {...snapshot, areas, issueLinks:[], issues:[]}
+  await reply(200, base)
+  await page.locator('.area-links a').first().click()
+  const summary = page.locator('details summary')
+  const opened = () => page.locator('details[open] summary').allTextContents()
+  await page.locator('details[open]').waitFor()
+  await summary.nth(0).click()
+  await summary.nth(2).click()
+  await summary.nth(1).click()
+  await tick()
+  await reply(200, {...base, revision:'b'.repeat(40), areas:[...areas].reverse()})
+  await page.locator('.revision').filter({hasText:'bbbbbbbbb'}).waitFor()
+  assert.ok(page.url().endsWith('#areas?area=2'))
+  assert.deepEqual(await opened(), ['Three', 'Two "quoted"'])
+  assert.equal(await page.locator('summary:focus').innerText(), 'Two "quoted"')
+  await tick()
+  await reply(200, {...base, revision:'c'.repeat(40), areas:areas.slice(1)})
+  await page.locator('.revision').filter({hasText:'ccccccccc'}).waitFor()
+  assert.ok(page.url().endsWith('#areas'))
+  assert.deepEqual(await opened(), ['Two "quoted"', 'Three'])
+})
+
 test('Watch updates preserve the comparison, filters and search selection', async t => {
   const {page, reply, tick} = await watchPage(t)
   await reply(200, snapshot)

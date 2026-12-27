@@ -427,7 +427,7 @@ function results(page, params) {
       : related('area', a.area))
     const open = a => q || params.get('area') === String(data.areas.indexOf(a))
     format = a => `<details ${open(a) ? 'open' : ''}>
-      <summary>${esc(plain(a.area))}</summary>
+      <summary data-area="${esc(a.area)}">${esc(plain(a.area))}</summary>
       <div class="columns"><div><h3>On main</h3>${inline(a.current)}</div>
       <div><h3>Next steps</h3>${inline(a.next)}</div></div>
       <div class="guide">${inline(a.area)}${issueBadges('area',a.area)}</div></details>`
@@ -581,15 +581,37 @@ async function poll(session) {
   session.timer = setTimeout(() => poll(session), 3000)
 }
 
+function keepAreaTarget(snapshot) {
+  const [page, query] = location.hash.slice(1).split('?')
+  const params = new URLSearchParams(query)
+  if (!data || page !== 'areas' || !params.has('area')) return
+  const index = Number(params.get('area'))
+  const target = data.areas[index]?.area
+  const next = snapshot.areas.findIndex(a => a.area === target)
+  if (next === index) return
+  if (next < 0) params.delete('area')
+  else params.set('area', next)
+  history.replaceState(null, '', url(page, params.size ? params : null))
+}
+
 function refresh(snapshot) {
   const active = document.activeElement
-  const keys = ['name', 'data-action', 'data-step', 'type', 'href', 'tabindex']
+  const keys = ['name', 'data-action', 'data-step', 'data-area', 'type', 'href', 'tabindex']
   const key = keys.find(name => active.hasAttribute(name))
   const scope = active.closest('nav') ? 'nav ' : ''
   const { selectionStart, selectionEnd, selectionDirection } = active
+  const areas = new Map()
+  for (const summary of root.querySelectorAll('summary[data-area]')) {
+    areas.set(summary.dataset.area, summary.parentElement.open)
+  }
+  keepAreaTarget(snapshot)
   if (data) root.classList.remove('enter')
   data = snapshot
   render()
+  for (const summary of root.querySelectorAll('summary[data-area]')) {
+    const open = areas.get(summary.dataset.area)
+    if (open !== undefined) summary.parentElement.open = open
+  }
   if (!key) return
   const value = CSS.escape(active.getAttribute(key))
   const control = $(`${scope}${active.localName}[${key}="${value}"]`)
