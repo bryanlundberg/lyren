@@ -7,6 +7,12 @@
 // each way into the block puts together what it gave for them. That takes more code
 // than before, until `fold` finds that a word comes apart only to meet itself again. In
 // a loop it then stays whole from one turn to the next.
+//
+// An input that is a word but only has the bits of a float on some way changes in the same
+// manner. It becomes a float, the block begins with its bits, and each way makes a float of
+// what it gave:
+//
+//   block n (v)   ...   from_bits v   ...   jump n (bits x)
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -29,13 +35,15 @@ let env.package.graph.pen.(cell, word)
 let env.package.graph.graft.(number_of, set_number)
 
 // Two bytes for each value: 0, for a lower half the number of the upper one and one
-// more, and else one of these. No function is written in place of a call at the same
+// more, and else one of these: an upper half, one that no way makes more of, or a float. No function is written in place of a call at the same
 // time, so the table has the room for that.
 let mates := stand.grafted
 
 let upper := 65535
 
 let alone := 65534
+
+let real  := 65533
 
 // Two bytes for each cell of the function: the number of the word that a way has for
 // the lower half that stands there. Nothing else of this pass is needed by then.
@@ -54,16 +62,43 @@ let wide_left  := 267
 
 let wide_right := 268
 
+// `bits` of an f32 and `from_bits` of an i32. For 64 bits both types are one more.
+let bits       := 566
+
+let from_bits  := 8247
+
+let wide_types := 4352
+
 let mate :=
   | (b : bytes) (v : u32) : u32 -> match get (b, stand.pairs) with
     | 0 -> 0
     | _ -> cells.load b (mates + 2 * v)
 
+let {pub} is_active :=
+  | (b : bytes) : bool -> get (b, stand.pairs) = 1
+
 let {pub} is_lower :=
   | (b : bytes) (v : u32) : bool -> match mate b v with
     | 0 -> false
-    | _ when mate b v < alone -> true
-    | _                       -> false
+    | _ when mate b v < real -> true
+    | _                      -> false
+
+let {pub} is_real :=
+  | (b : bytes) (v : u32) : bool -> mate b v = real
+
+// Whether each way into the block has something else for such an input.
+let {pub} is_changed :=
+  | (b : bytes) (v : u32) : bool -> match is_real b v with
+    | true  -> true
+    | false -> is_lower b v
+
+// The type of an input after the change.
+let {pub} type_of :=
+  | (b : bytes) (v : u32) : u32 -> match is_real b v with
+    | true  -> homes.type b v + 2
+    | false -> match is_lower b v with
+      | true  -> 1
+      | false -> homes.type b v
 
 // Whether an input stays one, if only as a word.
 let {pub} has_input :=
@@ -89,6 +124,21 @@ let is_input :=
     | true  -> match stand.definition b v with
       | 0 -> mate b v < 1
       | _ -> false
+
+// Whether a value is a word that a block gets, and nothing is known about it yet. The first
+// block has those of the function.
+let {pub} can_be_real :=
+  | (b : bytes) (values v : u32) : bool -> match is_input b values v with
+    | false -> false
+    | true  -> match homes.block b v with
+      | 0 -> false
+      | _ -> homes.type b v < 2
+
+let {pub} make_real :=
+  | (b : bytes) (values v : u32) : u32 -> (
+    let _ := note b values v real;
+    1
+  )
 
 // Take one input for both of them. Return how many changes that makes.
 let {pub} join :=
@@ -116,11 +166,20 @@ let note :=
     cells.store b (mates + 2 * v) x
   )
 
-// Write both halves of an input at the start of its block. Return the place and the
-// number of the next value.
+let bits_type :=
+  | (b : bytes) (v : u32) : u32 -> wide_types * homes.type b v
+
+// Write both halves of an input at the start of its block, or the bits of a float. Return
+// the place and the number of the next value.
 let {pub} halves :=
   | (b : bytes) (v to value : u32) : (u32, u32) -> match is_lower b v with
-    | false -> (to, value)
+    | false -> match is_real b v with
+      | false -> (to, value)
+      | true  -> (
+        let whole := number_of b v;
+        let _     := set_number b v value;
+        (cell b (bits + bits_type b v) to |> cell b whole, value + 1)
+      )
     | true  -> (
       let whole := number_of b v;
       let _     := set_number b (mate b v - 1) (value + 3);
@@ -131,7 +190,7 @@ let {pub} halves :=
       (cell b wrap high |> cell b (value + 2), value + 4)
     )
 
-// Write the words that the ways out of block n have for such inputs, before its ending.
+// Write what the ways out of block n have for such inputs, before its ending.
 let {pub} before_ending :=
   | (b : bytes) (n to value : u32) : (u32, u32) -> match get (b, stand.pairs) with
     | 0 -> (to, value)
@@ -154,7 +213,14 @@ let for_inputs :=
   | (b : bytes) (v at stop to value : u32) : (u32, u32) -> match at with
     | _ when at = stop -> (to, value)
     | _ -> match is_lower b v with
-      | false -> for_inputs b (v + 1) (at + 2) stop to value
+      | false -> match is_real b v with
+        | false -> for_inputs b (v + 1) (at + 2) stop to value
+        | true  -> (
+          let x   := cells.load b at |> number_of b;
+          let _   := cells.store b (place_of b at) value;
+          let end := cell b (from_bits + bits_type b v) to |> cell b x;
+          for_inputs b (v + 1) (at + 2) stop end (value + 1)
+        )
       | true  -> (
         let other := at + 2 * (mate b v - 1 - v);
         let low   := cells.load b at    |> number_of b;
@@ -170,6 +236,6 @@ let for_inputs :=
 let place_of :=
   | (b : bytes) (at : u32) : u32 -> made + (at - stand.start_of b)
 
-// The number of the word for the lower half at a cell of an edge.
+// The number of the word or float for the argument at a cell of an edge.
 let {pub} word_at :=
   | (b : bytes) (at : u32) : u32 -> place_of b at |> cells.load b

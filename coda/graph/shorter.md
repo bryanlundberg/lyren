@@ -94,6 +94,26 @@ the same lower half. To keep both edges for this search, [inputs](inputs.lyr)
 records its shortcut separately. The shortcut table is free for the mates
 as soon as the search for replacements ends.
 
+## Floats that a block gets
+
+A program that knows no floats keeps the bits of one in a word. A loop then takes the
+number out of its input in each turn and hands on the bits of the next one, and each of
+them has to have the [NaN of the format](vectors.md#one-nan). So `inputs` looks for a
+`from_bits` of a word that a block gets. If some edge has the word from `bits`, or from
+another such input, the block gets the float:
+
+```text
+block 1 (v)                           block 1 (x)
+  y = from_bits v                       v = bits x
+  ...                                   y = from_bits v
+  jump 1 (bits z)                       ...
+                                        jump 1 (from_bits (bits z))
+```
+
+`fold` takes away what is there twice, and `dead` the bits if nobody else reads them. The
+inputs of the function itself stay, since its callers have words. See
+[float_inputs](../../tests/compiler/coda/graph/modules/float_inputs.json).
+
 ## Literals
 
 A literal right behind a comparison changes places with it. Else the zero of the first

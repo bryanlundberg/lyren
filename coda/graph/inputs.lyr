@@ -52,7 +52,7 @@ let {pub} function :=
       let _     := cells.clear b places.notes (arguments values);
       let top   := gather b reached 0 bottom;
       let found := work b top bottom;
-      halves b reached values 0 found
+      halves b reached values 0 found |> reals b reached values 0
     )
 
 // Fill the stack in block order. Selecting replacements reverses it again.
@@ -291,3 +291,75 @@ let comes_whole :=
         | true  -> true
         | false -> comes_whole b (cells.load b (row i)) distance
     )
+
+// Look for words that a block gets, that it takes for the bits of a float and that some
+// edge has from one.
+let reals :=
+  | (b : bytes) (reached values k found : u32) : u32 -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let at   := flow.start b n |> code.after_list b;
+      let more := reals_in b values at (flow.ending b n) found;
+      reals b reached values (k + 1) more
+    )
+
+let reals_in :=
+  | (b : bytes) (values at last found : u32) : u32 -> match at with
+    | _ when at = last -> found
+    | _ -> (
+      let next := code.after b at;
+      match code.operation b at with
+        | 55 -> (
+          let v := cells.load b (at + 2) |> stand.resolve b;
+          try_real b values v most_loops found |> reals_in b values next last
+        )
+        | _  -> reals_in b values next last found
+    )
+
+// A loop inside of this many others still gives them what it has.
+let most_loops := 8
+
+let try_real :=
+  | (b : bytes) (values v left found : u32) : u32 ->
+    match paired.can_be_real b values v with
+      | false -> found
+      | true  -> (
+        let i := cells.load b (arguments v);
+        match comes_from_float b values i with
+          | false -> found + paired.leave b values v
+          | true  -> match left with
+            | 0 -> found
+            | _ ->
+              found + paired.make_real b values v |> givers b values i (left - 1)
+      )
+
+// The inputs that come to such an input over an edge.
+let givers :=
+  | (b : bytes) (values i left found : u32) : u32 -> match i with
+    | 0 -> found
+    | _ -> (
+      let v    := cells.load b (stand.start_of b + 2 * i) |> stand.resolve b;
+      let more := try_real b values v left found;
+      givers b values (cells.load b (row i)) left more
+    )
+
+// Whether an edge gives the bits of a float.
+let comes_from_float :=
+  | (b : bytes) (values i : u32) : bool -> match i with
+    | 0 -> false
+    | _ -> (
+      let v := cells.load b (stand.start_of b + 2 * i) |> stand.resolve b;
+      match has_float b values v with
+        | true  -> true
+        | false -> comes_from_float b values (cells.load b (row i))
+    )
+
+let has_float :=
+  | (b : bytes) (values v : u32) : bool -> match v < values with
+    | false -> false
+    | true  -> match paired.is_real b v with
+      | true  -> true
+      | false -> match stand.definition b v with
+        | 0 -> false
+        | _ -> code.operation b (stand.definition b v) = 54
