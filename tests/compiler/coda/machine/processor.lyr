@@ -407,24 +407,14 @@ let on_both : bytes -> u32 -> u32 -> u32 :=
     state.give m (state.target w) low high
   )
 
-// Only a comparison takes the stack pointer, in the form that can also take only the lowest
-// one or two bytes of the second operand.
+// Only a comparison takes the stack pointer, in the form that can also take only the
+// lowest one or two bytes of the second operand.
 let sums : bytes -> u32 -> u32 :=
   | m w -> (
     let type := state.type_of w;
     let (bl, bh) := state.value m type (state.second w);
     match state.field w 21 3 with
-      | 0 -> (
-        let _ := state.need (state.field w 10 6) 0;
-        match state.field w 29 2 with
-          | 0 -> on_both m w add
-          | 2 -> on_both m w sub
-          | 3 -> (
-            let (al, ah) := state.value m type (state.first w);
-            compare m w al ah bl bh
-          )
-          | _ -> state.unknown w
-      )
+      | 0 -> plain_sums m w (state.field w 10 6)
       | 1 when type = 0 -> (
         let _     := state.need (state.field w 29 2) 3;
         let _     := state.need (state.target w) 31;
@@ -442,6 +432,32 @@ let sums : bytes -> u32 -> u32 :=
         compare m w al ah bl bh
       )
       | _ -> state.unknown w
+  )
+
+// The lowerer shifts the second operand of `add` alone. No word shifts by its width.
+let plain_sums : bytes -> u32 -> u32 -> u32 :=
+  | m w by -> match state.field w 29 2 with
+    | 0 when by < 32 * state.type_of w + 32 -> add_shifted m w by
+    | 2 when by = 0 -> on_both m w sub
+    | 3 when by = 0 -> compare_both m w
+    | _             -> state.unknown w
+
+let add_shifted : bytes -> u32 -> u32 -> u32 :=
+  | m w by -> (
+    let type := state.type_of w;
+    let (al, ah)    := state.value m type (state.first  w);
+    let (bl, bh)    := state.value m type (state.second w);
+    let (yl, yh)    := compute shl type bl bh by 0;
+    let (low, high) := compute add type al ah yl yh;
+    state.give m (state.target w) low high
+  )
+
+let compare_both : bytes -> u32 -> u32 :=
+  | m w -> (
+    let type := state.type_of w;
+    let (al, ah) := state.value m type (state.first  w);
+    let (bl, bh) := state.value m type (state.second w);
+    compare m w al ah bl bh
   )
 
 // `csinc` takes the first operand, or the second one plus 1. `csel` adds nothing.

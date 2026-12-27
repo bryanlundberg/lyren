@@ -49,6 +49,11 @@ itself, see [zeros.lyr](zeros.lyr). If something else reads the result, `extend_
 needs a move, and none if both values share a register. A literal that comes to an
 operation on 64 bits this way is never below zero.
 
+`add x (mul y 4)` is one `add` that shifts y, if nothing else reads the product and it
+stands in the same block. The factor can be 2, 4 or 8, also as a shift, and the sum has
+the width of the product. [scales.lyr](scales.lyr) finds these sums behind zeros.lyr, so
+an index of 32 bits in an address of 64 needs no instruction of its own.
+
 ## Floats and vectors
 
 A [float](../../graph/floats.md) and a [vector](../../graph/vectors.md) live in v registers,
@@ -359,6 +364,34 @@ At that budget, one unit below it and 40 equally spaced points in the last
 tenth, output, diagnostics and exit status agreed. One unit too few still
 gave the whole image, then the program reported exhaustion.
 
+### Measuring zeros and scales
+
+On 27 December 2026 the lowerer at `2eef3d6b7`, the one with [zeros.lyr](zeros.lyr) and
+the one with [scales.lyr](scales.lyr) as well lowered the same modules on an Apple M3
+Pro. Those of the [library probes](../../../.x/bench/std/README.md) are what `lyr build`
+hands to the lowerer. After a warm-up the three programs ran in turns, nine times each and
+in both orders, under `/usr/bin/time -l` with a load between 8 and 20. The table has
+medians of retired instructions and cycles in millions, and the bytes of `__text`.
+
+| Work | Instructions | Cycles | Bytes |
+| --- | ---: | ---: | ---: |
+| Powers of large numbers, `powers` | 3200.22 → 3005.53 → 2937.90 | 389.57 → 368.73 → 363.38 | 98400 → 97632 → 97424 |
+| Rows that a test draws, `samples` | 16207.07 → 15979.01 → 15879.75 | 2298.67 → 2303.59 → 2295.01 | 72856 → 72608 → 72548 |
+| Counts in a map, `tally` | 2518.69 → 2501.44 → 2471.46 | 713.06 → 709.30 → 706.62 | 32200 → 32112 → 32072 |
+| A stable sort, `stable` | 3941.21 → 3904.13 → 3875.03 | 654.90 → 656.30 → 644.60 | 24540 → 24492 → 24448 |
+| Digits of pi, `digits` | 4621.90 → 4610.01 → 4492.65 | 656.13 → 654.51 → 655.30 | 59188 → 58780 → 58676 |
+| All passes on lifted C0 | 733.04 → 732.98 → 730.51 | 180.83 → 181.05 → 180.86 | 629144 → 629144 → 627172 |
+| This lowerer on C0 | 141.53 → 142.87 → 143.26 | 37.33 → 37.89 → 37.98 | 420340 → 421656 → 426652 |
+| This lowerer on the optimiser | 761.77 → 769.40 → 778.72 | 189.88 → 192.46 → 195.06 | 420340 → 421656 → 426652 |
+
+All three programs of a row wrote the same bytes, apart from the last two rows, where
+each lowerer had built itself and writes its own code. Only `powers` and `stable` got
+faster beyond doubt. They stayed so when an unused function in front moved the code by 8
+to 64 bytes. That alone moved the cycles of
+[json_lines.lyr](../../../.x/bench/json_lines.lyr) by up to 12 %, so a small difference in
+cycles says little. The lifted modules of C0, the verifier and the optimiser had no
+`extend_u`, and only four sums of C0 changed.
+
 ## Measurement
 
 The following medians are from an Apple M5 Pro on 25 December 2026,
@@ -461,6 +494,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [bank.lyr](bank.lyr) | Which registers there are, and what each is for |
 | [branches.lyr](branches.lyr) | Branches, and how one gets its distance |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
+| [scales.lyr](scales.lyr) | Sums with a product by 2, 4 or 8 |
 | [forms.lyr](forms.lyr) | Which literals an instruction can hold, and switches on flags |
 | [encoder.lyr](encoder.lyr) | The instructions as numbers |
 | [steps.lyr](steps.lyr) | One step of a value between registers, slots and literals |
