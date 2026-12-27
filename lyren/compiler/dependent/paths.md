@@ -56,10 +56,18 @@ mean the two sides of the goal.
 
 When the constants agree, the renderer follows matching product records
 in both [normal forms](numbers.md). For `s + 2*x = s + 3*x` it can name
-the coefficient of x. At the first unshared product it stops, since
-two sums can list their terms in different orders. The renderer reads
-the saved terms only when the goal uses the full preview budget and the
-witness has a reflexive natural equality as its result type.
+the coefficient of x. In `s + 2*x*y + z = s + z + 3*y*x` both terms
+and factors have moved. The renderer finds the same product x*y on
+both sides and reports the counts 2 and 3. For `s + 2*x = s + 3*y`
+it says that only the left side has the term 2*x.
+
+Only inspect the saved terms when the goal fills its preview budget and
+the witness has a reflexive natural equality as its result type. After a
+common prefix, look up the first remaining product on each side in the
+opposite sum. These two searches can miss a later difference. Each
+query takes at most four fresh variables, counting repeats. A search
+stops at an unknown factor such as `f x` and makes no claim of absence.
+This calls no solver and builds no second normal form.
 
 ## Points of a path
 

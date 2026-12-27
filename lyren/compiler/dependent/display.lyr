@@ -9,6 +9,7 @@ let env.package.dependent.arena.(first, load32, second, third)
 let env.package.dependent.arithmetic.(constant, parts)
 let env.package.dependent.facts
 let env.package.dependent.facts.(print_text)
+let env.package.dependent.monomials.(all_variables, degree, same_factors)
 let env.package.dependent.syntax.(compare_nat, split_nat)
 
 // Allocate the vocabulary once per query. Byte literals consume arena
@@ -542,23 +543,87 @@ let explain_sides : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// Matching positions alone say nothing about which product they count.
-// Stop as soon as the two terms no longer share a product.
+// Skip the common prefix. At a change in order try just the first
+// remaining product on each side, at most two scans of the saved sums.
 let explain_counts : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b pool x y -> (
     let (p, a, xs) := parts b x;
     let (q, c, ys) := parts b y;
     match p with
-      | 0 -> 0
-      | _ when p = q -> match compare_nat b a c 0 with
+      | 0 when q = 0 -> 0
+      | _ when same_term b p q -> match compare_nat b a c 0 with
         | 0 -> explain_counts b pool xs ys
-        | _ -> (
-          let _ := print_text ". The coefficient of ";
-          let _ := arena.store32 b 44 12;
-          let _ := show_product_of b pool p;
-          show_difference b pool a c
-        )
-      | _            -> 0
+        | _ -> show_count b pool p a c
+      | _ -> (
+        let right := lookup_count b p y a;
+        match compare_nat b a right 0 with
+          | 0 -> (
+            let left := lookup_count b q x c;
+            match compare_nat b left c 0 with
+              | 0               -> 0
+              | _ when left = 0 -> show_missing b pool q c    false
+              | _               -> show_count   b pool q left c
+          )
+          | _ when right = 0 -> show_missing b pool p a true
+          | _                -> show_count   b pool p a right
+      )
+  )
+
+// Separately allocated products may still have identical factors.
+let same_term : bytes -> u32 -> u32 -> bool :=
+  | b p q -> match p with
+    | _ when p = q -> true
+    | _ when q = 0 -> false
+    | _ when small_product b p -> match all_variables b q with
+      | true  -> same_factors b p q
+      | false -> false
+    | _                        -> false
+
+// Limit each lookup to a query of at most four fresh variables.
+let small_product : bytes -> u32 -> bool :=
+  | b p -> match p with
+    | 0 -> false
+    | _ when all_variables b p -> degree b p 0 < 5
+    | _                        -> false
+
+// Return the original count when we cannot establish a difference.
+let lookup_count : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p sum original -> match small_product b p with
+    | true  -> find_count b p sum original
+    | false -> original
+
+let find_count : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p sum original -> (
+    let (q, count, rest) := parts b sum;
+    match q with
+      | 0 -> 0
+      | _ when all_variables b q -> match same_factors b p q with
+        | true  -> count
+        | false -> find_count b p rest original
+      | _                        -> original
+  )
+
+let show_count : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pool p a c -> (
+    let _ := print_text ". The coefficient of ";
+    let _ := arena.store32 b 44 12;
+    let _ := show_product_of b pool p;
+    show_difference b pool a c
+  )
+
+let show_missing : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | b pool p n left -> (
+    let _ := match left with
+      | true  -> print_text ". Only the left side has the term "
+      | false -> print_text ". Only the right side has the term ";
+    let _ := match n with
+      | 1 -> 0
+      | _ -> (
+        let _ := show_nat b pool n 12;
+        symbol pool 112 3
+      );
+    let _ := arena.store32 b 44 12;
+    show_product_of b pool p
   )
 
 let show_difference : bytes -> bytes -> u32 -> u32 -> u32 :=

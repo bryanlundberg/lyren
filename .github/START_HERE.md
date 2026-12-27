@@ -213,7 +213,9 @@ variables the same comparison still runs out of space.
 
 When a long natural equality hides the right side of a goal for `refl`,
 the [diagnostic](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
-can show a differing constant or the coefficient of a shared product.
+can show a differing constant, a term on only one side or a differing
+coefficient even when terms and factors move. It looks up at most one
+product per side, so a later difference can still escape the preview.
 
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then
