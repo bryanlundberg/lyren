@@ -573,8 +573,8 @@ view of a future, suspension itself, loans kept inside other values apart from
 in options, a type letter whose loan only a signature, a function's result or a part of
 an argument shows, whose place then moves, the exclusivity of a `mut` loan
 taken as a value or by a type letter, patterns of products
-with labels that no record declares, moving a field that does not copy out by value, the
-leading-dot projection function `.name`, what the
+with labels that no record declares, moving a field that does not copy out by value,
+leading-dot projections that lack a written function type, what the
 [handlers](../elaborate/handlers.md) of a program do not take, destructors with effects
 and constructor clauses are missing, and so is the checker's choice between heads that one
 value class does not tell apart, as `u8` and `u32` inputs, for a numeral that no written
