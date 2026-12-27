@@ -560,8 +560,8 @@ follows the name `raw`, which the layout keeps on a line of its own.
   Its content, or each component of a product, starts a line one level
   past the line that opened it, and the closing delimiter starts a line
   at that line's level. Inner groups break in turn while their lines
-  still pass the limit. Only the [names of an import](#names-of-an-import)
-  share lines.
+  still pass the limit. Only the [names of an import](#names-of-an-import) and the
+  components of a group of numbers alone share lines.
 - Operators break before a group next to them, if they join a value, a body or the
   content of a group whose line passes the limit. Each operator of the loosest
   power starts a line, one level in, and a tighter one stays with its operands, as in
