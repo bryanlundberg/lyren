@@ -446,6 +446,7 @@ did. With `some` it runs as many of them as [fit](#size-of-a-request).
 | `ahead` | Asks once [in front of a loop](checks.md#checks-in-front-of-a-loop) whether the numbers of all its rounds stay below their limits, and then takes a copy of it without these tests | [L14](../optimizations/loops.md) |
 | `abreast`, `across` | Compute a loop over numbers side by side [in lanes](vectors.md#loops-in-lanes), or one [around others](vectors.md#loops-around-others), so two or four rounds at once. Only `all lanes` and `bare lanes` have them, since some lowerers have no vectors | [V1](../optimizations/loops.md) |
 | `seek` | Lets a loop that looks for a byte ask for [eight of them at a time](reduction.md#a-byte-that-a-loop-looks-for). The loop has to read one byte of the memory a turn and do nothing else | [L13](../optimizations/loops.md) |
+| `repeat` | Puts a comparison again [in front of each switch](shorter.md#a-comparison-for-several-switches) on it, if nothing but switches and a check right behind it reads the answer | [G3](../optimizations/machine.md) |
 
 Every pass also leaves out the blocks that no path reaches any more (C2). A pass
 [finds out](stand.lyr) which value or literal can stand for each value and which
@@ -589,13 +590,12 @@ address of the arena a literal in the whole program.
 
 `halt` finds the functions in which no path leads to a `return`, or to a tail call of a
 function that may come back. Such a path ends in a trap, turns in a loop for ever or calls
-another function of this kind. The pass looks through the module at most four times for
-those. A function that only calls itself for ever is not one of them, since its tail call
-counts as one that may come back. Most of these functions write an error and stop. What a
-caller has behind the call then needs no register and no way back into the rest of its code,
-and `ranges` knows more behind the test in front of it. The literal 0 has to stand in the
-block of the check. So `ranges` comes first, since it writes one there for a test that
-always fails.
+another function of this kind. The pass looks through the module at most four times for those.
+A function that only calls itself for ever is not one of them, since its tail call counts as
+one that may come back. Most of these functions write an error and stop. What a caller has
+behind the call then needs no register and no way back into the rest of its code, and `ranges`
+knows more behind the test in front of it. The literal 0 has to stand in the block of the
+check. So `ranges` comes first, since it writes one there for a test that always fails.
 
 In the report `inline`, `embed`, `expand`, `move`, `jumps` and `loop` count calls, `thread`
 counts edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the

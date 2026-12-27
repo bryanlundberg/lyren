@@ -1,0 +1,133 @@
+// Repeat a comparison in front of each switch on it.
+//
+//   t = lt_u x y        t = lt_u x y
+//   switch t ...        switch t ...
+//   ...                 ...
+//   switch t ...        t' = lt_u x y
+//                       switch t' ...
+//
+// A processor branches on a comparison right in front of the branch. Else it needs a
+// register for the answer, and instructions that make a number of it and compare that again.
+// If anything other than a switch right behind an equal comparison reads the answer, the
+// number is there anyway, and the switches use it.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+// Two bytes for each value: 1 if something other than a switch reads it.
+let others := stand.hoist_end
+
+// Return how many comparisons were repeated. The writer puts them where hoist.lyr lets it put
+// instructions, but they also stay where they are.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b reached count -> (
+    let _ := cells.clear b stand.hoist_head (stand.hoist_head + 2 * count);
+    let _ := cells.clear b stand.hoist_dest stand.hoist_end;
+    let _ := cells.clear b others (cells.load b places.value_count * 2 + others);
+    let _ := each b reached 0 note 0;
+    each b reached 0 decide 0
+  )
+
+let turn := (
+  | note
+  | decide
+)
+
+let each : bytes -> u32 -> u32 -> turn -> u32 -> u32 :=
+  | b reached k it found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let last := flow.ending b n;
+      let more := match it with
+        | note   -> (
+          let _ := body b (flow.start b n |> code.after_list b) last;
+          ending b last
+        )
+        | decide -> switch b n last;
+      each b reached (k + 1) it (found + more)
+    )
+
+let body : bytes -> u32 -> u32 -> u32 :=
+  | b at last -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let (one, from, stop) := code.operands b at;
+      let _ := note_one b one;
+      let _ := note_all b from stop;
+      body b (code.after b at) last
+    )
+
+let ending : bytes -> u32 -> u32 :=
+  | b at -> (
+    let (one, from, stop) := code.last_operands b at;
+    let _ := match code.finish b at with
+      | words.switch   -> 0
+      | words.tail_ref -> note_one b one
+      | words.return   -> 0
+      | words.jump     -> 0
+      | words.tail     -> 0
+      | words.trap     -> 0
+      | words.endless  -> 0;
+    let _ := note_all b from stop;
+    let (way, left) := code.first_edge b at;
+    edges b way left
+  )
+
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := code.after_edge b way |> note_all b (way + 4);
+      let (following, rest) := code.next_edge b way left;
+      edges b following rest
+    )
+
+let note_one : bytes -> u32 -> u32 :=
+  | b place -> match place with
+    | 0 -> 0
+    | _ -> cells.store b (2 * cells.load b place + others) 1
+
+let note_all : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := note_one b at;
+      note_all b (at + 2) stop
+    )
+
+let switch : bytes -> u32 -> u32 -> u32 :=
+  | b n last -> match code.finish b last with
+    | words.switch   -> cells.load b (last + 2) |> repeat b n last
+    | words.return   -> 0
+    | words.jump     -> 0
+    | words.tail     -> 0
+    | words.trap     -> 0
+    | words.tail_ref -> 0
+    | words.endless  -> 0
+
+let repeat : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n last v -> (
+    let from := stand.definition b v;
+    match from with
+      | 0 -> 0
+      | _ when from + 6 = last -> 0
+      | _ when 0 < cells.load b (2 * v + others) -> 0
+      | _ when code.operation b from - words.first_comparison < 4 -> (
+        let _ := stand.mark_hoists b;
+        let _ := cells.store b (stand.hoist_head + 2 * n) (v + 1);
+        let _ := cells.store b (stand.hoist_next + 2 * v) 0;
+        1
+      )
+      | _                                                         -> 0
+  )

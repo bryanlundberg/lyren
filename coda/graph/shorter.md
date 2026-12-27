@@ -150,6 +150,16 @@ input that no edge gives from `bits` stays a word, since that would only move th
 [functions](../../tests/compiler/coda/graph/modules/viewed.json) of the suite show both
 widths, two floats that change places, a NaN with other bits and what stays as it is.
 
+## A comparison for several switches
+
+A program asks twice whether an index is below a length, once to read and once to write.
+`share` makes one comparison of both, and the second switch then finds a number in a
+register. A processor has to make that number and compare it again, while a comparison right
+in front of a switch needs neither. So `repeat` writes the comparison
+[once more](repeats.lyr) in front of each switch that stands elsewhere, as the last pass but
+`dead`. If a sum, a call or an edge reads the answer, the number is there anyway, and
+nothing changes. The operands of the comparison may live longer than before.
+
 ## Literals
 
 A literal right behind a comparison changes places with it. Else the zero of the first
