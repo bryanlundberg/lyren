@@ -73,12 +73,30 @@ in a C signature. A signature with a raw pointer among its inputs, also in a fie
 a `layout c` record, must name `unsafe`, an effect error at the signature otherwise.
 A row that names `log`, another effect of the host or an operation of the program is an
 effect error at the row, since no handler can answer for such a function.
+
+An input written as an arrow in parentheses is a
+[callback](../.x/spec/35-abi.md#foreign-target-arms-and-callback-loans), as in
+`let apply : (u32 -> u32) -> u32 := foreign (...)`. Its inputs and its result need a
+place in a C signature too, and its row is empty or names `unsafe`. Any other effect
+is an error at that row, and an effect letter is unsupported. If the row names `unsafe`
+or the callback gives C a raw pointer, the signature names `unsafe` too, since only the
+caller knows what the function that it passes asks for, see
+[chapter 30](../.x/spec/30-execution.md#no-implicit-permission-for-undefined-behavior).
+C may call it any number of times, so a function that
+[consumes a capture](calls.md) is an ownership error as the argument. It is a code
+pointer and a context, so no export of the same symbol agrees with it. An alias of an
+arrow and a callback that takes another one are unsupported, and so is a function among
+the inputs of an exported subject.
+[ABI.EDGE](../.x/tests/abi/boundaries/callbacks.lyr) shows these, also
+[who takes the obligation](../.x/tests/abi/boundaries/obligations.lyr). This is a check
+alone: nothing lowers a callback to C yet, and no program [calls](#calls) one.
+
 Anywhere but as the whole body of a declaration `foreign` names nothing, a scope
 error, unless the unit declares that name itself.
 
 [ABI.CALL](../.x/tests/abi/calls/foreign.lyr) shows each rule. A match with a
-`foreign` body in an arm is unsupported, since no chapter spells the target that it
-would match.
+`foreign` body in an arm is unsupported: the checker does not read `env.target.name`
+yet, which [ABI.EDGE](../.x/tests/abi/boundaries/signatures.lyr) keeps pending.
 
 ## Calls
 

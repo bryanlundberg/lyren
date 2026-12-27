@@ -1,0 +1,233 @@
+// ABI.EDGE - 35, Foreign functions, rule 4, and 30, No implicit permission for undefined
+// behavior, rule 4: a safe function meets the obligations of every input it admits. So a
+// foreign signature with a callback that needs unsafe names it too, for its caller.
+
+// The signature passes the obligation on.
+let exposed := (
+  id := "ABI.EDGE.023",
+  source := raw """
+    let apply : (u32 -> u32 / unsafe) -> u32 / unsafe := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// One unsafe callback among the inputs is enough.
+let later_input := (
+  id := "ABI.EDGE.024",
+  source := raw """
+    let apply : (u32 -> u32) -> (u32 -> u32 / unsafe) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 1, text := ": (u32 -> u32) -> (u32"),
+    message := "The second callback needs unsafe.",
+  ),
+)
+
+// So is one arrow of a callback with two inputs.
+let first_arrow := (
+  id := "ABI.EDGE.025",
+  source := raw """
+    let apply : (u32 -> (u32 -> u32) / unsafe) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 1, text := ": (u32 -> (u32"),
+    message := "The first arrow of the callback needs unsafe.",
+  ),
+)
+
+// A name of a row is the row.
+let named_row := (
+  id := "ABI.EDGE.026",
+  source := raw """
+    let careful : effect := unsafe
+
+    let apply : (u32 -> u32 / careful) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 3, text := ": (u32 -> u32 / careful)"),
+    message := "careful is unsafe.",
+  ),
+)
+
+// A caller without the effect cannot make C run an unsafe function.
+let hidden_call := (
+  id := "ABI.EDGE.027",
+  source := raw """
+    let step : u32 -> u32 / unsafe := foreign (
+      symbol     := "ly_step",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let apply : (u32 -> u32 / unsafe) -> u32 / unsafe := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let use : () -> u32 :=
+      | () -> apply step
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 15, text := ": () -> u32"),
+    message := "The call requests unsafe.",
+  ),
+)
+
+// It takes the obligation at the call.
+let bounded_call := (
+  id := "ABI.EDGE.028",
+  source := raw """
+    let step : u32 -> u32 / unsafe := foreign (
+      symbol     := "ly_step",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let apply : (u32 -> u32 / unsafe) -> u32 / unsafe := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let use : () -> u32 :=
+      | () -> with unsafe (apply step)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// A pure callback takes no unsafe function, also within a boundary around the call.
+let unsafe_argument := (
+  id := "ABI.EDGE.029",
+  source := raw """
+    let step : u32 -> u32 / unsafe := foreign (
+      symbol     := "ly_step",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let apply : (u32 -> u32) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let use : () -> u32 :=
+      | () -> with unsafe (apply step)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 16, text := "step)"),
+    message := "The callback admits no unsafe call.",
+  ),
+)
+
+// A function that meets the obligation itself is pure.
+let bounded_argument := (
+  id := "ABI.EDGE.030",
+  source := raw """
+    let step : u32 -> u32 / unsafe := foreign (
+      symbol     := "ly_step",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let apply : (u32 -> u32) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let use : () -> u32 :=
+      | () -> apply (| x -> with unsafe (step x))
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// A letter could stand for unsafe or for a failure. The checker knows no such
+// foreign signature, and chapter 35 admits a pure row or unsafe alone.
+let open_row := (
+  id := "ABI.EDGE.031",
+  source := raw """
+    let apply : (u32 -> u32 / e) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := callback,
+    at := (line := 1, text := "e)"),
+    message := "The row of a foreign callback is pure or unsafe.",
+  ),
+)
+
+// Neither does unsafe on both rows settle what the letter adds.
+let open_beside_unsafe := (
+  id := "ABI.EDGE.032",
+  source := raw """
+    let apply : (u32 -> u32 / (unsafe, e)) -> u32 / unsafe := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := callback,
+    at := (line := 1, text := "(unsafe, e)"),
+    message := "The row of a foreign callback is pure or unsafe.",
+  ),
+)

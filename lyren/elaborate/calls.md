@@ -89,9 +89,10 @@ let twice : (() -> ()) -> () :=
 
 A written signature changes nothing, as the body tells. Where no body tells, the
 function may be called again: the input of an input, a field of a record, the
-payload of a sum and the element of an array. There a function that runs once is
-an ownership error if the type was written and unsupported `generic` if it was
-inferred, since another type may fit.
+payload of a sum, the element of an array and a
+[callback of a foreign function](bindings.md#foreign-functions). There a function
+that runs once is an ownership error if the type was written and unsupported
+`generic` if it was inferred, since another type may fit.
 
 ## What is missing
 

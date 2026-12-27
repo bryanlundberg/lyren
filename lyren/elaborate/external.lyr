@@ -271,10 +271,58 @@ let place_carried : bytes -> u32 -> u32 -> bool -> u32 :=
       | _ -> place_type e element at board
   )
 
+// The arrow that the first input of a written signature has in parentheses, or zero.
+// Chapter 35 takes it for a callback, and so no alias of an arrow, which declares none.
+let written_callback : bytes -> u32 -> u32 :=
+  | b written -> match codomain_of b written with
+    | 0 -> 0
+    | _ -> (
+      let input := first_child b (unwrapped b written);
+      match 0 < codomain_of b input with
+        | true  -> input
+        | false -> 0
+    )
+
+// Neither a failure, a suspension nor a request crosses the boundary, so chapter 35
+// lets the row of a callback be empty or name unsafe. This reads the known effects alone.
+// A row that also names a letter may stand for others, so it is unsupported.
+let admits_callback : u32 -> bool :=
+  | word -> match row_has word effect_unsafe with
+    | true  -> effect_bits word = effect_unsafe
+    | false -> effect_bits word = 0
+
+let check_callback_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e written arrow at -> (
+    let codomain := codomain_of b written;
+    let result   := resolve e (type_second e arrow);
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (admits_callback (type_effects e arrow)) ->
+        reject_rule e rule_effect (row_start b codomain at)
+      | _ when names_any (type_effects e arrow) ->
+        unsupported e missing_effect_set (row_start b codomain at)
+      | _ when type_kind e result = type_arrow  ->
+        check_callback_rows b e (without_row b codomain) result at
+      | _                                       -> 0
+  )
+
+// An input of a signature. A callback has a C signature of its own, whose inputs are
+// no callbacks: written is zero there.
+let place_parameter : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e written input at board -> match written_callback b written with
+    | 0 -> place_carried e input at board
+    | callback -> (
+      let _ := check_callback_rows b e callback input at;
+      check_c_signature b e 0 input 0 at board
+    )
+
 // Check a signature from its input number i on. A unit is no C value, but
-// a unit result states no value and a lone unit input no parameters.
-let check_c_signature : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | e arrow i at board -> (
+// a unit result states no value and a lone unit input no parameters. written is what
+// a foreign function writes from that input on, and zero for the subject of an export,
+// which chapter 35 gives no callbacks.
+let check_c_signature :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e written arrow i at board -> (
     let input  := resolve e (type_first  e arrow);
     let result := resolve e (type_second e arrow);
     let word   := type_effects e arrow;
@@ -284,11 +332,14 @@ let check_c_signature : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       | _                    -> false;
     let _ := match alone with
       | true  -> 0
-      | false -> place_carried e input at board;
+      | false -> place_parameter b e written input at board;
     match true with
       | _ when crosses word   -> reject_rule e rule_effect at
       | _ when names_any word -> unsupported e missing_effect_set at
-      | _ when more           -> check_c_signature e result (i + 1) at board
+      | _ when more -> (
+        let rest := without_row b (codomain_of b written);
+        check_c_signature b e rest result (i + 1) at board
+      )
       | _ when result = prim type_unit -> 0
       | _                              -> place_type e result at board
   )
@@ -362,7 +413,7 @@ let check_subject : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
         | 0 -> unsupported e missing_expression at
         | _ when declaration_kind e (named - 1) = 1 ->
           unsupported e missing_expression at
-        | _                                         -> check_c_signature e t 0 at board
+        | _ -> check_c_signature b e 0 t 0 at board
       | _  -> reject_rule e rule_type at
   )
 
@@ -505,14 +556,27 @@ let field_points : bytes -> u32 -> bool :=
     | _ when holds_pointer e (field_type e field) -> true
     | _                                           -> field_points e (next_field e field)
 
-// The author of a foreign function vouches for what holds at every call. So one that
-// takes a raw pointer has to name unsafe, and its caller takes the obligation.
+// Whether an input leaves an obligation that only its call can meet: a raw pointer, or a
+// callback that gives C one or that needs unsafe itself. By chapter 30 a safe function
+// meets the obligations of every input it admits, and C cannot meet those of a function
+// that the caller chooses.
+let leaves_obligation : bytes -> u32 -> bool :=
+  | e input -> (
+    let t := resolve e input;
+    match true with
+      | _ when opposite (type_kind e t = type_arrow)    -> holds_pointer e t
+      | _ when row_has (type_effects e t) effect_unsafe -> true
+      | _ -> leaves_obligation e (type_second e t)
+  )
+
+// The author of a foreign function vouches for what holds at every call. So one with
+// such an input has to name unsafe, and its caller takes the obligation.
 let check_obligation : bytes -> u32 -> u32 -> bool -> u32 :=
-  | e arrow at points -> (
+  | e arrow at left -> (
     let result := resolve e (type_second e arrow);
-    let given  := match points with
+    let given  := match left with
       | true  -> true
-      | false -> holds_pointer e (type_first e arrow);
+      | false -> leaves_obligation e (type_first e arrow);
     match true with
       | _ when elaborate_failed e              -> 0
       | _ when type_kind e result = type_arrow -> check_obligation e result at given
@@ -528,6 +592,7 @@ let check_foreign : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let symbol    := record_elements b argument;
     let arrow     := resolve e ty;
     let signature := declaration_signature b (declaration_name e index);
+    let written   := first_child b signature;
     let at        := node_start b signature;
     let known     := match true with
       | _ when symbol = 0 -> false
@@ -538,8 +603,8 @@ let check_foreign : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when elaborate_failed e -> 0
       | _ when opposite known -> unsupported e missing_type_form (node_start b value)
       | _ -> (
-        let _ := asks_nobody b e (codomain_of b (first_child b signature)) arrow at;
-        let _ := check_c_signature e arrow 0 at (names_board b symbol);
+        let _ := asks_nobody b e (codomain_of b written) arrow at;
+        let _ := check_c_signature b e written arrow 0 at (names_board b symbol);
         let _ := check_obligation e arrow at false;
         check_symbol_fields b e index binds_in symbol
       )

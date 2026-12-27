@@ -1,0 +1,300 @@
+// ABI.EDGE - 35, Foreign target arms and callback loans: an arrow in parentheses among
+// the inputs of a foreign signature is a callback, which C calls any number of times
+// before it returns. signatures.lyr has the first two and obligations.lyr those that
+// need unsafe. These are checks alone, since nothing lowers a callback to C yet.
+
+// Nobody can vouch for an unsafe function that each call may choose anew.
+let unsafe_row := (
+  id := "ABI.EDGE.009",
+  source := raw """
+    let apply : (u32 -> u32 / unsafe) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 1, text := ": (u32 -> u32 / unsafe)"),
+    message := "An unsafe callback asks for unsafe on the signature.",
+  ),
+)
+
+// Nobody answers a request that C would pass on.
+let request := (
+  id := "ABI.EDGE.010",
+  source := raw """
+    let apply : (u32 -> u32 / io) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := callback,
+    at := (line := 1, text := "io"),
+    message := "A foreign callback asks nobody.",
+  ),
+)
+
+// The row of a callback behind another input counts as well.
+let later_failure := (
+  id := "ABI.EDGE.011",
+  source := raw """
+    let apply : u32 -> (u32 -> u32 -> u32 / fail u8) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := callback,
+    at := (line := 1, text := "fail u8"),
+    message := "A foreign callback cannot propagate failure.",
+  ),
+)
+
+// The inputs of a callback need a place in a C signature.
+let truth_input := (
+  id := "ABI.EDGE.012",
+  source := raw """
+    let apply : (bool -> u32) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := abi_signature,
+    at := (line := 1, text := ": (bool"),
+    message := "A bool has no C type here.",
+  ),
+)
+
+// So does its result.
+let truth_result := (
+  id := "ABI.EDGE.013",
+  source := raw """
+    let apply : (u32 -> bool) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := abi_signature,
+    at := (line := 1, text := ": (u32 -> bool)"),
+    message := "A bool has no C type here.",
+  ),
+)
+
+// A raw pointer that C gives to a callback depends on no input of the call.
+let pointer_taken := (
+  id := "ABI.EDGE.014",
+  source := raw """
+    let apply : (ptr u8 -> u32) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// One that the callback gives to C comes from the caller, as an input does.
+let pointer_given := (
+  id := "ABI.EDGE.015",
+  source := raw """
+    let apply : (u32 -> ptr u8) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 1, text := ": (u32 -> ptr u8)"),
+    message := "The callback gives C a raw pointer, which asks for unsafe.",
+  ),
+)
+
+// With unsafe the caller vouches for it.
+let pointer_vouched := (
+  id := "ABI.EDGE.016",
+  source := raw """
+    let apply : (u32 -> ptr u8) -> u32 / unsafe := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// A callback captures by loan, so the box is there after the call.
+let lent_capture := (
+  id := "ABI.EDGE.017",
+  source := raw """
+    let apply : (u32 -> u32) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let peek :=
+      | (b : ref (box u32)) : u32 -> 1
+
+    let use : box u32 -> u32 :=
+      | b -> (
+        let r := apply (| x -> x + peek b);
+        r + peek b
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// C may call it again, so it cannot consume what it captured.
+let consumed_capture := (
+  id := "ABI.EDGE.018",
+  source := raw """
+    let apply : (u32 -> u32) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let eat :=
+      | (b : box u32) : u32 -> 1
+
+    let use : box u32 -> u32 :=
+      | b -> apply (| x -> eat b)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 12, text := "(| x -> eat b)"),
+    message := "C may call the callback again, which consumes b.",
+  ),
+)
+
+// A slice beside the one that C writes may be read.
+let other_capture := (
+  id := "ABI.EDGE.019",
+  source := raw """
+    let apply : (u32 -> u32) -> mut (slice u32 4) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let use : mut (slice u32 4) -> slice u32 4 -> u32 :=
+      | xs ys -> apply (| x -> x + ys[0]) xs
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// But not the slice that another input borrows alone.
+let aliased_capture := (
+  id := "ABI.EDGE.020",
+  source := raw """
+    let apply : (u32 -> u32) -> mut (slice u32 4) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let use : mut (slice u32 4) -> u32 / state :=
+      | xs -> apply (| x -> x + xs[0]) xs
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 9, text := ") xs"),
+    message := "The callback reads what C writes.",
+  ),
+)
+
+// A callback is a code pointer and a context, and no data pointer converts to code.
+let data_pointers := (
+  id := "ABI.EDGE.021",
+  source := raw """
+    let apply : (u32 -> u32) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let change :=
+      | (f : ptr u8) (c : ptr u8) : u32 -> 0
+
+    let change_export := (
+      subject    := change,
+      direction  := "export",
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := abi_signature,
+    at := (line := 14, text := "\"ly_apply\""),
+    message := "The first parameters differ.",
+  ),
+)
+
+// A program that only declares it runs. No callback does.
+let uncalled := (
+  id := "ABI.EDGE.022",
+  source := raw """
+    let apply : (u32 -> u32) -> u32 := foreign (
+      symbol     := "ly_apply",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+
+    let main :=
+      | () -> u32 4
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "4", native := pass),
+)
