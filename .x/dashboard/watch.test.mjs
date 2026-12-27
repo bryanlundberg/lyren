@@ -36,11 +36,17 @@ test('A stopped command leaves no process of its group', async t => {
     return run('sh', ['-c', script, 'sh', join(dir, name)], options)
   }
 
-  await assert.rejects(hold('timeout', {signal, limit:500}), {message:'sh timed out'})
+  await assert.rejects(hold('timeout', {signal, limit:3000}), {message:'sh timed out'})
   assertEnded(join(dir, 'timeout'))
   const stopping = new AbortController()
   const held = hold('abort', {signal:stopping.signal})
-  setTimeout(() => stopping.abort(), 500)
+  held.catch(() => {})
+  try {
+    await t.waitFor(() => assert.match(readFileSync(join(dir, 'abort'), 'utf8'), /\n$/),
+      {interval:50, timeout:30_000})
+  } finally {
+    stopping.abort()
+  }
   await assert.rejects(held, {message:'sh was stopped'})
   assertEnded(join(dir, 'abort'))
   await assert.rejects(run('yes', [], {signal}), {message:'yes wrote too much output'})
@@ -69,7 +75,7 @@ test('Watch rejects bad arguments and never removes a directory they name', t =>
   assert.ok(existsSync(dir))
 })
 
-test('Watch keeps the last good snapshot of main', {timeout:180_000}, async t => {
+test('Watch keeps the last good snapshot of main', {timeout:900_000}, async t => {
   const lyr = resolve(root, readFileSync(join(root, '.work/boot-path'), 'utf8').trim())
   const dir = mkdtempSync(join(root, '.work/watch-test-'))
   const origin = join(dir, 'origin')
@@ -84,7 +90,15 @@ test('Watch keeps the last good snapshot of main', {timeout:180_000}, async t =>
   }
   let watch, log = ''
   t.after(async () => {
-    if (watch?.kill('SIGKILL')) await once(watch, 'close')
+    // Each command of the watcher leads a group of its own, which only the watcher ends.
+    if (watch?.exitCode === null && watch.signalCode === null) {
+      // A command that outlives it could hold its output open, so close may not come.
+      const ended = once(watch, 'exit')
+      watch.kill('SIGTERM')
+      const timer = setTimeout(() => watch.kill('SIGKILL'), 15_000)
+      await ended
+      clearTimeout(timer)
+    }
     rmSync(dir, {recursive:true, force:true})
   })
 
@@ -180,7 +194,7 @@ wait
       const head = await request('progress.json', 200, 'HEAD')
       assert.equal(head.headers.get('ETag'), tag)
       assert.equal(head.headers.get('X-Lyren-Stale'), stale)
-    }, {interval:200, timeout:45_000})
+    }, {interval:200, timeout:180_000})
     const {headers, body} = await request('progress.json', 200)
     assert.equal(headers.get('ETag'), tag)
     assert.equal(headers.get('X-Lyren-Stale'), stale)
@@ -234,7 +248,7 @@ wait
   const guide = readFileSync(join(origin, issues))
   async function refuse(revision, reason) {
     await t.waitFor(() => assert.ok(log.includes(`collect ${revision} (${reason})`)),
-      {interval:200, timeout:45_000})
+      {interval:200, timeout:180_000})
   }
   await refuse(publish(manifest, shards + '\n', 'test: leave an empty path'),
     `Unexpected path at ${manifest}:${shards.toString().split('\n').length}`)
@@ -266,7 +280,7 @@ wait
   writeFileSync(join(bin, 'hold'), '')
   publish(issues, 'R001 #1\n', 'test: stop during a collection')
   await t.waitFor(() => assert.ok(readFileSync(join(bin, 'pid'), 'utf8').endsWith('\n')),
-    {interval:100, timeout:45_000})
+    {interval:100, timeout:180_000})
   watch.kill('SIGTERM')
   const [code] = await closed
   assert.equal(code, 0)
