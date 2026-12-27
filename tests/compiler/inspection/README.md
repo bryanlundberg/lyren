@@ -90,6 +90,8 @@ The cases cover these observations.
   view refuses a padded, repeated or seventeenth root, a root that is no
   declared name and a foreign image. The profiling pass refuses an
   unknown request, a foreign image and a sidecar of an inlined image.
+- **Programs of `bind`.** With the byte 2 in front of a unit `origins` tells of an image
+  that is as long as the one of `bind`. Without it the functions for `link` are gone.
 - **Names.** A 255-byte function name goes through `origins` and back out
   of the lookup. `origins` refuses a 256-byte name, which no reader would
   take, before it writes a sidecar byte.

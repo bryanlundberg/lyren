@@ -18,14 +18,18 @@ let env.package.inspect.identity
 // Each function takes seven words: name offset, first record, record
 // count, name length, the name's place in the name pool, and where its
 // declaration starts and stops in the source.
-let function_limit := 512
+//
+// The tables grow with the arena. That of layout.lyr leaves room for 512 functions and
+// 4,096 bytes of names, and that of layout_wide.lyr for 4,368 and 65,792.
+let function_limit := arena_size / 1910
 
-let name_limit     := 4096
+let name_limit     := (function_limit - 256) * 16
 
 // Rows follow declaration order, which is also the order of name offsets.
 let main : u32 -> u32 :=
   | _ -> (
     let b     := alloc (arena_size - 16000);
+    let bound := without_marks b (ingest b 0);
     let count := analyze b true;
     let table := alloc (function_limit * 28);
     let names := alloc name_limit;
@@ -34,10 +38,13 @@ let main : u32 -> u32 :=
     let _     := match n with
       | 0 -> refuse "origins: no functions\n"
       | _ -> check_layout b table n 0 base count;
-    let roots      := alloc 4;
-    let entry      := word b at_main;
-    let _          := save roots 0 (word b (entry + 16));
-    let kept       := shake b count roots 1;
+    let roots := alloc (4 + 4 * n);
+    let entry := word b at_main;
+    let _     := save roots 0 (word b (entry + 16));
+    let known := match bound with
+      | true  -> host_roots table names roots n 0 1
+      | false -> 1;
+    let kept       := shake b count roots known;
     let image_stop := instruction_rows + kept * 5;
     let checksum   := identity.checksum b image_magic image_stop;
     let _          := print_text "lyren-inspect 1\ntarget b0\nimage ";
@@ -47,6 +54,87 @@ let main : u32 -> u32 :=
     let _          := print_rows b table names (row_words 0) n 0;
     print_text "end\n"
   )
+
+// The input of bind can start with a library whose declarations have marks, see
+// drop_unused in lyren/compiler/backends/native/process_entry.lyr. The byte 2 in front of
+// the input says that bind compiles it. Then the source goes to the start without that
+// byte and the marks. Whatever the program does not use, shake drops here.
+let without_marks : bytes -> u32 -> bool :=
+  | b n -> match get (b, 0) with
+    | 2 -> (
+      let _ := move_marked b n 1 0;
+      true
+    )
+    | _ -> false
+
+let move_marked : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at to -> match get (b, at) with
+    | 1 -> (
+      let length := decimal b (at + 1) 0;
+      let start  := word b at_stop + 1;
+      let end    := move_text b start (start + length) to;
+      move_marked b n (start + length) end
+    )
+    | _ -> put (b, move_text b at n to, 0)
+
+let move_text : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop to -> match from with
+    | _ when from = stop -> to
+    | _ -> (
+      let _ := put (b, to, get (b, from));
+      move_text b (from + 1) stop (to + 1)
+    )
+
+// bind keeps main and each function that link looks for, whether the program calls it or
+// not. A text takes new memory each time that it is read, so each list is read once.
+let host_roots : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | table names roots n k known -> match k with
+    | 8 -> known
+    | _ ->
+      listed_roots table names roots (linked_names k) n 0 known
+        |> host_roots table names roots n (k + 1)
+
+let listed_roots : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | table names roots list n k known -> match k with
+    | _ when k = n -> known
+    | _ -> match lists names (detail table k 4) (detail table k 3) list 0 with
+      | false -> listed_roots table names roots list n (k + 1) known
+      | true  -> (
+        let _ := save roots (4 * known) (detail table k 1);
+        listed_roots table names roots list n (k + 1) (known + 1)
+      )
+
+// The names that link gives to its imports, each with a space behind it.
+let linked_names : u32 -> bytes :=
+  | 0 -> "argc arg_is open_arg select_output process_exit host_arg host_open host_read "
+  | 1 -> "host_write host_close host_pipe host_fork host_dup host_exec host_wait "
+  | 2 -> "host_monotonic host_memfd host_seek host_scratch host_command host_lock "
+  | 3 -> "host_spawn host_join host_finish host_thread host_make_folder host_set_mode "
+  | 4 -> "host_remove_file host_remove_folder host_rename host_link host_symlink "
+  | 5 -> "host_stat host_lstat host_readlink host_entries host_folder host_signal "
+  | 6 -> "host_poll host_queue host_ring host_socket host_open_below "
+  | 7 -> "host_remove_below host_remove_folder_below "
+  | _ -> ""
+
+// Whether the list from i on has the name.
+let lists : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
+  | names at length list i -> match i with
+    | _ when i = size list -> false
+    | _ -> match same_word names at length list i 0 with
+      | true  -> true
+      | false -> lists names at length list (behind_space list i)
+
+let same_word : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | names at length list i k -> match k with
+    | _ when k = length -> get (list, i + k) = 32
+    | _ when get (names, at + k) = get (list, i + k) ->
+      same_word names at length list i (k + 1)
+    | _                                              -> false
+
+let behind_space : bytes -> u32 -> u32 :=
+  | list i -> match get (list, i) with
+    | 32 -> i + 1
+    | _  -> behind_space list (i + 1)
 
 // Token rows hold the token, a cache word and its source offset. A let
 // outside every parenthesis starts a declaration, as in C0's skip_body,
@@ -141,7 +229,7 @@ let add_groups : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // The record count is filled in once the layout has been checked.
 let add_function : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b table names start row n -> match function_limit - n with
-    | 0 -> refuse "origins: more than 512 functions\n"
+    | 0 -> refuse "origins: too many functions\n"
     | _ -> (
       let offset := word b (row + 8);
       let length := word b (word b row + 4);
@@ -178,7 +266,7 @@ let copy_new_name : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     match true with
       | _ when 255 < length -> refuse "origins: a name exceeds 255 bytes\n"
       | _ when name_limit < at + length ->
-        refuse "origins: names exceed 4096 bytes\n"
+        refuse "origins: too many bytes of names\n"
       | _ -> (
         let _ := copy_name b names offset at length;
         at

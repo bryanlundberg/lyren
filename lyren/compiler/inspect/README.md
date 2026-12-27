@@ -606,11 +606,11 @@ at the first byte past a bound. It finds a subject by bisection and
 computes the checksum once.
 
 `origins` accepts every unit C0 accepts for an executable, within C0's
-own limits and these: 512 functions and 4,096 bytes of names. It gives C0
-16,000 bytes less of arena than C0 has, so a unit whose clause groups need
-those fails here with C0's E56. The layout file of the C0 core sets the other
-limits. The packaged `origins` has layout_wide.lyr, like the `c0_wide` that
-compiles for `lyr profile`.
+own limits and these: 512 functions and 4,096 bytes of names, or 4,368 and 65,792 with
+layout_wide.lyr, which the packaged one has like the `c0_wide` for `lyr profile`. It gives C0
+16,000 bytes less of arena than C0 has, so a unit whose clause groups need those fails here
+with C0's E56. A byte 2 in front of a unit says that `bind` compiles it. Then the sidecar is
+that of its image, but for the memory size in the header and so the checksum.
 Its own failures print one line starting with `origins:` before any
 sidecar byte.
 
