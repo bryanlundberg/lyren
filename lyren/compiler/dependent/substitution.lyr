@@ -366,7 +366,9 @@ let rebind :=
       | _ -> subst b env raw;
     let key   := node b 1 0 0 usage (third b old);
     let flags := arena.mark_braces b key (get (b, old + 2));
-    let body  := rebind_body b env old (parameter b key domain) (third b term);
+    let body  := match arena.repeated_domain b term with
+      | true  -> domain
+      | false -> rebind_body b env old (parameter b key domain) (third b term);
     node b kind 0 key domain body
   )
 
@@ -433,7 +435,7 @@ let same_binder :=
     match same_input b left x right y domain other with
       | false -> false
       | true  -> match true with
-        | _ when repeated_domain b x y          -> true
+        | _ when arena.both_repeat b x y        -> true
         | _ when shared_binder b left x right y -> convertible b (third b x) (third b y)
         | _ -> (
           let key := parameter b (fresh b) domain;
@@ -579,10 +581,20 @@ let {super} equal_children :=
 // of a variable p is unknown, so | i -> p i is not p.
 let same_path :=
   | (b : bytes) (x y : u32) : bool -> match x with
-    | _ when convertible b (third b x) (third b y) -> match x with
-      | _ when convertible b (second b x) (second b y) -> same_carrier b x y
-      | _                                              -> false
-    | _                                            -> false
+    | _ when convertible b (third b x) (third b y) ->
+      match repeats_field b x y (third b x) (third b y) with
+        | true  -> same_carrier b x y
+        | false -> match convertible b (second b x) (second b y) with
+          | true  -> same_carrier b x y
+          | false -> false
+    | _ -> false
+
+// A pair can repeat its first component and a path its right endpoint.
+// One comparison suffices only if both sides repeat their own record.
+let repeats_field :=
+  | (b : bytes) (x y left right : u32) : bool -> match second b x = left with
+    | true  -> second b y = right
+    | false -> false
 
 let same_points :=
   | (b : bytes) (x y : u32) : bool -> match faces.same b (second b x) (second b y) with
@@ -617,7 +629,10 @@ let same_carrier :=
 // ends, but the kernel must see all that substitution can take out of a term.
 let {super} same_fields :=
   | (b : bytes) (x y : u32) : bool -> match x with
-    | _ when convertible b (third b x) (third b y) -> equal_children b x y
+    | _ when convertible b (third b x) (third b y) ->
+      match repeats_field b x y (first b x) (first b y) with
+        | true  -> convertible b (first b x) (first b y)
+        | false -> equal_children b x y
     | _                                            -> false
 
 // A label belongs to the identity of a pair type (spec 2), unlike the name
@@ -649,18 +664,3 @@ let shared_binder :=
   | (b : bytes) (left x right y : u32) : bool -> match left + right with
     | 0 -> first b x = first b y
     | _ -> false
-
-// For (a, a) and (b, b), same_input already compared both components.
-// The domain precedes its binder, so opening the body adds
-// nothing to the outer renaming. Keep the full walk for unordered records.
-let repeated_domain :=
-  | (b : bytes) (x y : u32) : bool -> match get (b, 25) with
-    | 0 when tag_of b x = 46 -> match repeats b x with
-      | true  -> repeats b y
-      | false -> false
-    | _                      -> false
-
-let repeats :=
-  | (b : bytes) (term : u32) : bool -> match second b term = third b term with
-    | true  -> second b term < first b term
-    | false -> false

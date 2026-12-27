@@ -6,6 +6,9 @@ let verify_shared :=
   | (dir : bytes) : u32 -> (
     let cli := append_bytes dir "evidence-cli";
     let _   := shared_pairs dir cli;
+    let _   := shared_values dir cli;
+    let _   := shared_types dir cli;
+    let _   := shared_families dir cli;
     let _   := large_products  dir cli;
     let _   := large_constants dir cli;
     let _   := distributed dir cli;
@@ -58,6 +61,94 @@ let pair_level :=
     let head  := append_bytes "let " (append_bytes name (digits n));
     let pair  := append_bytes child (append_bytes ", " child);
     append_bytes head (append_bytes " := (" (append_bytes pair ") "))
+  )
+
+// These pairs carry values. Both types are identical even when the second
+// component differs. No local demand can arise in this closed equality.
+let shared_values :=
+  | (dir cli : bytes) : u32 -> (
+    let base := "let a0 : nat := 1 let b0 : nat := 1 let two : nat := 2 ";
+    let head := append_bytes base "let a1 := (a0, a0) let b1 := (b0, ";
+    let tail := append_bytes (pair_levels 22) "let goal : a22 = b22 := refl";
+    let yes  := append_bytes "b0) " tail;
+    let no   := append_bytes "two) " tail;
+    check_tree dir cli head yes no "E38@990"
+  )
+
+// Independently named trees agree at every level. Change the codomain
+// of one arrow or the left end of one path, keeping the other child.
+let shared_types :=
+  | (dir cli : bytes) : u32 -> (
+    let _ := conversion_case dir cli " -> " "b0 -> b0" "b0 -> bool" "E38@973";
+    let _ := conversion_case dir cli " = " "b0 = b0" "bool = b0" "E38@929";
+    let types := append_bytes "let a0 := nat " (pair_types 16);
+    let head  := append_bytes types "let main := | (x : a16) ";
+    check_tree dir cli head "-> (x, x)" ": (a16, bool) -> (x, x)" "E37@382"
+  )
+
+let conversion_case :=
+  | (dir cli op yes no code : bytes) : u32 -> (
+    let base := "let a0 := nat let b0 := nat ";
+    let head := append_bytes base (append_bytes (binary_type "a" op 1) "let b1 := ");
+    let body := append_bytes (binary_types op 22) "let main := | (x : a22) : b22 -> x";
+    let tail := append_bytes " " body;
+    check_tree dir cli head (append_bytes yes tail) (append_bytes no tail) code
+  )
+
+let binary_types :=
+  | (op : bytes) (n : u32) : bytes -> match n with
+    | 1 -> ""
+    | _ -> append_bytes (binary_types op (n - 1))
+      (append_bytes (binary_type "a" op n) (binary_type "b" op n))
+
+let binary_type :=
+  | (name op : bytes) (n : u32) : bytes -> (
+    let child := append_bytes name (digits (n - 1));
+    let head  := append_bytes "let " (append_bytes name (digits n));
+    let body  := append_bytes child (append_bytes op child);
+    append_bytes head (append_bytes " := " (append_bytes body " "))
+  )
+
+let pair_types :=
+  | (n : u32) : bytes -> match n with
+    | 0 -> ""
+    | _ -> append_bytes (pair_types (n - 1)) (pair_level "a" n)
+
+// Substitution must preserve sharing under a free type variable. The first
+// result asks the kernel for a universe, the second for a well-formed domain.
+let shared_families :=
+  | (dir cli : bytes) : u32 -> (
+    let wrap   := "let wrap := | (a : type 0) : type 0 -> (a -> a) ";
+    let double :=
+      "let twice := | (g : type 0 -> type 0) (a : type 0) : type 0 -> g (g a) ";
+    let call   := "let sixteen := twice (twice (twice (twice wrap))) u32";
+    let good   := append_bytes wrap (append_bytes double call);
+    let _      := require_row good (same_text (accepted dir cli "D" good) "D");
+    let twice := "let twice := | (a : type 0) -> a -> a ";
+    let base  := append_bytes twice "let t0 := | (a : type 0) -> a ";
+    let types := append_bytes base (families 22);
+    let head  := append_bytes types "let main := | (a : type 0) ";
+    let _ := check_tree dir cli head
+      ": type 0 -> t22 a" ": type 0 -> t22 (type 0)" "E37@1039";
+    check_tree dir cli head "(x : t22 a) -> x" "(x : t22 a) : a -> x" "E38@1041"
+  )
+
+let families :=
+  | (n : u32) : bytes -> match n with
+    | 0 -> ""
+    | _ -> (
+      let name := append_bytes "let t" (digits n);
+      let head := append_bytes name " := | (a : type 0) -> twice (t";
+      let tail := append_bytes (digits (n - 1)) " a) ";
+      append_bytes (families (n - 1)) (append_bytes head tail)
+    )
+
+let check_tree :=
+  | (dir cli head yes no code : bytes) : u32 -> (
+    let good := append_bytes head yes;
+    let bad  := append_bytes head no;
+    let _    := require_row good (same_text (accepted dir cli "D" good) "D");
+    rejected_as dir bad (cli_status dir cli "D" bad) code
   )
 
 // There are 12 choices for each factor and 1728 distinct products.
