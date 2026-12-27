@@ -41,7 +41,7 @@ the module header that gives its import path.
 | [num/f64.lyr](num/f64.lyr) and [num/shortest.lyr](num/shortest.lyr) | `env.std.num.f64`, see [floating numbers](floats.md), and `env.std.num.shortest` below it |
 | [math.lyr](math.lyr) and [math/angle.lyr](math/angle.lyr) | `env.std.math` and `env.std.math.angle`, see [mathematics](math.md) |
 | [num/rational.lyr](num/rational.lyr) and [num/decimal.lyr](num/decimal.lyr) | `env.std.num.rational` and `env.std.num.decimal`, see [exact numbers](exact.md) |
-| [num/big.lyr](num/big.lyr), [num/limbs.lyr](num/limbs.lyr), [num/numerals.lyr](num/numerals.lyr) and [num/u128.lyr](num/u128.lyr) | `env.std.num.big`, see [whole numbers of any length](big.md), and below it its digits, their texts and sizes of 128 bits, which exact numbers take too |
+| [num/big.lyr](num/big.lyr), [num/limbs.lyr](num/limbs.lyr), [num/rows.lyr](num/rows.lyr), [num/numerals.lyr](num/numerals.lyr) and [num/u128.lyr](num/u128.lyr) | `env.std.num.big`, see [whole numbers of any length](big.md), and below it its digits, the loops over them, their texts and sizes of 128 bits, which exact numbers take too |
 | [num/complex.lyr](num/complex.lyr) | `env.std.num.complex`, see [complex numbers](math.md#complex-numbers) |
 | [num/vector.lyr](num/vector.lyr) | `env.std.num.vector`, see [vectors](math.md#vectors) |
 | [num/wide.lyr](num/wide.lyr) | `env.std.num.wide`, see [pairs](math.md#pairs) |

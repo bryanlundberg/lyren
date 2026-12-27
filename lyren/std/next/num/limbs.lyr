@@ -12,6 +12,7 @@ let env.core.mem.(alloc, arena, mut, stack)
 let env.core.num.(u32, u64, u128)
 let env.core.result.(err, ok)
 let env.std.cmp
+let env.std.num.rows
 let env.std.num.u128.(low)
 let env.std.num.u64
 
@@ -68,61 +69,28 @@ let {pub} less : slice u64 -> slice u64 -> vector u64 / alloc, fail oom :=
 
 // zs += ys * 2^(64 at), and the digit that has no place in zs.
 let add_at : u32 -> slice u64 -> mut {r} (vector u64) -> u64 / state r :=
-  | at ys zs when at ≤ vector.len zs -> add_part ys (mut zs[at..vector.len zs])
+  | at ys zs when at ≤ vector.len zs -> rows.add ys (mut zs[at..vector.len zs])
   | _ _ _ -> 0
-
-let add_part : slice u64 -> mut {r} (slice u64) -> u64 / state r :=
-  | ys zs -> carried (slice.len ys) (add_row 0 0 ys zs) zs
-
-let add_row : u32 -> u64 -> slice u64 -> mut {r} (slice u64) -> u64 / state r :=
-  | i c ys zs when i < slice.len ys ∧ i < slice.len zs -> (
-    let t := u128 zs[i] + u128 ys[i] + u128 c;
-    zs[i] := low t;
-    add_row (i + 1) (low (t >> 64)) ys zs
-  )
-  | _ c _ _ -> c
-
-let carried : u32 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
-  | _ 0 _ -> 0
-  | i c zs when i < slice.len zs -> (
-    let t := u128 zs[i] + u128 c;
-    zs[i] := low t;
-    carried (i + 1) (low (t >> 64)) zs
-  )
-  | _ c _ -> c
 
 // zs -= ys * 2^(64 at), and 1 if zs was less.
 let less_at : u32 -> slice u64 -> mut {r} (vector u64) -> u64 / state r :=
-  | at ys zs when at ≤ vector.len zs -> less_part ys (mut zs[at..vector.len zs])
+  | at ys zs when at ≤ vector.len zs -> rows.less ys (mut zs[at..vector.len zs])
   | _ _ _ -> 0
-
-let less_part : slice u64 -> mut {r} (slice u64) -> u64 / state r :=
-  | ys zs -> borrowed (slice.len ys) (less_row 0 0 ys zs) zs
-
-let less_row : u32 -> u64 -> slice u64 -> mut {r} (slice u64) -> u64 / state r :=
-  | i c ys zs when i < slice.len ys ∧ i < slice.len zs -> (
-    let t := u128 zs[i] - u128 ys[i] - u128 c;
-    zs[i] := low t;
-    less_row (i + 1) (low (t >> 64) & 1) ys zs
-  )
-  | _ c _ _ -> c
-
-let borrowed : u32 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
-  | _ 0 _ -> 0
-  | i c zs when i < slice.len zs -> (
-    let t := u128 zs[i] - u128 c;
-    zs[i] := low t;
-    borrowed (i + 1) (low (t >> 64) & 1) zs
-  )
-  | _ c _ -> c
 
 let push : u64 -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
   | x zs -> match vector.push x zs with
     | ok _  -> ()
     | err _ -> fail (oom ())
 
-let append : slice u64 -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
+let {super} append :
+  slice u64 -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
   | xs zs -> match vector.append xs zs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {super} keep :
+  vector u64 -> mut {r} (vector (vector u64)) -> () / alloc, fail oom, state r :=
+  | xs rows -> match vector.push xs rows with
     | ok _  -> ()
     | err _ -> fail (oom ())
 
@@ -167,13 +135,8 @@ let by_halves : u32 -> u32 -> slice u64 -> slice u64 -> vector u64 / alloc, fail
     let _      := less_at 0 (vector.view lower) middle;
     let _      := less_at 0 (vector.view upper) middle;
     trim middle;
-    let zs := mut (copied (vector.view lower));
-    pad (2 * k - vector.len zs) zs;
-    append (vector.view upper) zs;
-    pad (slice.len xs + slice.len ys - vector.len zs) zs;
-    let _ := add_at k (vector.view middle) zs;
-    trim zs;
-    zs
+    let size := slice.len xs + slice.len ys;
+    joined size k (vector.view lower) (vector.view middle) (vector.view upper)
   )
   | depth k ys xs when k ≤ slice.len xs -> (
     let lower := product depth ys xs[0..k];
@@ -186,7 +149,27 @@ let by_halves : u32 -> u32 -> slice u64 -> slice u64 -> vector u64 / alloc, fail
   )
   | _ _ ys xs -> by_rows ys xs
 
+// lower + middle * 2^(64 k) + upper * 2^(128 k) for a product of at most n digits. The
+// middle part may reach further up than upper does.
+let joined :
+  u32 -> u32 -> slice u64 -> slice u64 -> slice u64 -> vector u64 / alloc, fail oom :=
+  | n k lower middle upper -> (
+    let zs := mut (copied lower);
+    pad (2 * k - vector.len zs) zs;
+    append upper zs;
+    pad (n - vector.len zs) zs;
+    let _ := add_at k middle zs;
+    trim zs;
+    zs
+  )
+
 let by_rows : slice u64 -> slice u64 -> vector u64 / alloc, fail oom :=
+  | ys xs when slice.len ys = 1 -> (
+    let zs := mut (copied xs);
+    extend (digit 0 ys) 0 zs;
+    trim zs;
+    zs
+  )
   | ys xs -> (
     let zs := mut (zeros (slice.len xs + slice.len ys));
     add_rows 0 ys xs zs;
@@ -196,7 +179,7 @@ let by_rows : slice u64 -> slice u64 -> vector u64 / alloc, fail oom :=
 
 let add_rows : u32 -> slice u64 -> slice u64 -> mut {r} (vector u64) -> () / state r :=
   | j ys xs zs when j < slice.len ys ∧ j ≤ vector.len zs -> (
-    let c := add_times 0 0 ys[j] xs (mut zs[j..vector.len zs]);
+    let c := rows.add_times ys[j] xs (mut zs[j..vector.len zs]);
     set (j + slice.len xs) c zs;
     add_rows (j + 1) ys xs zs
   )
@@ -208,15 +191,48 @@ let set : u32 -> u64 -> mut {r} (vector u64) -> () / state r :=
   )
   | _ _ _ -> ()
 
-// zs += y * xs, and the digit behind the last one of xs.
-let add_times :
-  u32 -> u64 -> u64 -> slice u64 -> mut {r} (slice u64) -> u64 / state r :=
-  | i c y xs zs when i < slice.len xs ∧ i < slice.len zs -> (
-    let t := u128 y * u128 xs[i] + u128 zs[i] + u128 c;
-    zs[i] := low t;
-    add_times (i + 1) (low (t >> 64)) y xs zs
+// xs * xs.
+let {super} square : slice u64 -> vector u64 / alloc, fail oom :=
+  | xs -> squared 32 xs
+
+// Below this many digits a square is made of rows.
+let few_squared : u32 := 48
+
+let squared : u32 -> slice u64 -> vector u64 / alloc, fail oom :=
+  | 0 xs -> by_triangle xs
+  | _ xs when slice.len xs < few_squared -> by_triangle xs
+  | n xs -> (
+    let k      := slice.len xs - (slice.len xs >> 1);
+    let lower  := squared (n - 1) xs[0..k];
+    let upper  := squared (n - 1) xs[k..slice.len xs];
+    let x      := plus xs[k..slice.len xs] xs[0..k];
+    let middle := mut (squared (n - 1) (vector.view x));
+    let _      := less_at 0 (vector.view lower) middle;
+    let _      := less_at 0 (vector.view upper) middle;
+    trim middle;
+    let size := 2 * slice.len xs;
+    joined size k (vector.view lower) (vector.view middle) (vector.view upper)
   )
-  | _ c _ _ _ -> c
+
+// Each product of two different digits counts twice, so it is made once.
+let by_triangle : slice u64 -> vector u64 / alloc, fail oom :=
+  | xs -> (
+    let zs := mut (zeros (2 * slice.len xs));
+    add_triangle 0 xs zs;
+    rows.add_squares xs (mut zs[0..vector.len zs]);
+    trim zs;
+    zs
+  )
+
+let add_triangle : u32 -> slice u64 -> mut {r} (vector u64) -> () / state r :=
+  | i xs zs when i < slice.len xs ∧ 2 * i + 1 ≤ vector.len zs -> (
+    let c := rows.add_times xs[i] xs[i + 1..slice.len xs] (
+      mut zs[2 * i + 1..vector.len zs]
+    );
+    set (i + slice.len xs) c zs;
+    add_triangle (i + 1) xs zs
+  )
+  | _ _ _ -> ()
 
 let {pub} zeros : u32 -> vector u64 / alloc, fail oom :=
   | n -> (
@@ -225,7 +241,7 @@ let {pub} zeros : u32 -> vector u64 / alloc, fail oom :=
     zs
   )
 
-let pad : u32 -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
+let {super} pad : u32 -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
   | 0 _ -> ()
   | n zs when n < 12 -> (
     push 0 zs;
@@ -250,41 +266,23 @@ let {pub} raised : u32 -> slice u64 -> vector u64 / alloc, fail oom :=
   | n xs -> (
     let zs := mut (zeros (n >> 6));
     append xs zs;
-    match raise_row 0 0 n (mut zs[0..vector.len zs]) with
+    match rows.raise (n & 63) (mut zs[0..vector.len zs]) with
       | 0 -> ()
       | c -> push c zs;
     trim zs;
     zs
   )
 
-let raise_row : u32 -> u64 -> u32 -> mut {r} (slice u64) -> u64 / state r :=
-  | i c n zs when i < slice.len zs -> (
-    let x := zs[i];
-    zs[i] := (x << (n & 63)) + c;
-    raise_row (i + 1) (x >> 1 >> (63 - (n & 63) & 63)) n zs
-  )
-  | _ c _ _ -> c
-
 // xs / 2^n without what stands behind the point.
 let {pub} lowered : u32 -> slice u64 -> vector u64 / alloc, fail oom :=
   | n xs -> match n >> 6 with
     | at when at ≤ slice.len xs -> (
       let zs := mut (copied xs[at..slice.len xs]);
-      lower_row (vector.len zs) 0 n (mut zs[0..vector.len zs]);
+      rows.lower (n & 63) (mut zs[0..vector.len zs]);
       trim zs;
       zs
     )
     | _                         -> zeros 0
-
-// The digits below the i-th one from the top down. c came out of the one above.
-let lower_row : u32 -> u64 -> u32 -> mut {r} (slice u64) -> () / state r :=
-  | 0 _ _ _ -> ()
-  | i c n zs when i - 1 < slice.len zs -> (
-    let x := zs[i - 1];
-    zs[i - 1] := (x >> (n & 63)) + c;
-    lower_row (i - 1) (x << 1 << (63 - (n & 63) & 63)) n zs
-  )
-  | _ _ _ _ -> ()
 
 let {pub} division := (
   whole : vector u64,
@@ -298,7 +296,94 @@ let {pub} over : slice u64 -> slice u64 -> division / alloc, fail oom :=
   | ys xs -> match slice.len ys with
     | 0 -> division (whole := zeros 0, rest := copied xs)
     | 1 -> over_digit (digit 0 ys) xs
+    | n when are_long n (slice.len xs) -> by_halving ys xs
     | n -> over_row (u64.leading_zeros (digit (n - 1) ys)) ys xs
+
+// Below this many digits of the divisor or of the quotient the digits of the quotient
+// are found one by one.
+let far : u32 := 48
+
+let are_long : u32 -> u32 -> bool :=
+  | n m when n ≤ m ∧ far ≤ n ∧ far ≤ m - n -> true
+  | _ _ -> false
+
+let by_halving : slice u64 -> slice u64 -> division / alloc, fail oom :=
+  | ys xs -> (
+    let n    := u64.leading_zeros (digit (slice.len ys - 1) ys);
+    let vs   := raised n ys;
+    let us   := raised n xs;
+    let made := by_pieces 32 (vector.view vs) (vector.view us);
+    division (whole := made.whole, rest := lowered n (vector.view made.rest))
+  )
+
+// Pieces of half as many digits as ys take the place of digits, as Burnikel and Ziegler
+// divide, so most of the work goes into products. The highest bit of ys is 1.
+let by_pieces : u32 -> slice u64 -> slice u64 -> division / alloc, fail oom :=
+  | n ys xs when 0 < n ∧ are_long (slice.len ys) (slice.len xs) -> (
+    let at   := slice.len xs - slice.len ys + 1;
+    let qs   := mut (zeros at);
+    let top  := copied (above at xs);
+    let rest := pieces at (n - 1) at ys xs top qs;
+    trim qs;
+    division (whole := qs, rest := rest)
+  )
+  | _ ys xs -> by_digits ys xs
+
+let by_digits : slice u64 -> slice u64 -> division / alloc, fail oom :=
+  | ys xs when slice.len xs < slice.len ys ->
+    division (whole := zeros 0, rest := copied xs)
+  | ys xs -> over_row 0 ys xs
+
+// The digits behind the n lowest ones.
+let above : u32 -> slice u64 -> slice u64 :=
+  | n xs when n ≤ slice.len xs -> xs[n..slice.len xs]
+  | _ xs -> xs[0..0]
+
+// The piece of the quotient below the place at and all lower ones, where rest is what
+// the higher ones left.
+let pieces :
+  u32 -> u32 -> u32 -> slice u64 -> slice u64 -> vector u64 -> mut {r} (vector u64) ->
+    vector u64 / alloc, fail oom, state r :=
+  | n depth at ys xs rest qs when 0 < n ∧ 0 < at -> (
+    let k  := least at (slice.len ys + 1 >> 1);
+    let zs := mut (copied (below at xs |> above (at - k)));
+    append (vector.view rest) zs;
+    trim zs;
+    let made := piece depth k ys (vector.view zs);
+    let _    := add_at (at - k) (vector.view made.whole) qs;
+    pieces (n - 1) depth (at - k) ys xs made.rest qs
+  )
+  | _ _ _ _ _ rest _ -> rest
+
+let below : u32 -> slice u64 -> slice u64 :=
+  | n xs when n ≤ slice.len xs -> xs[0..n]
+  | _ xs -> xs
+
+// xs / ys for a quotient of at most k digits. The k highest digits of ys give one that
+// is at most a few too large.
+let piece : u32 -> u32 -> slice u64 -> slice u64 -> division / alloc, fail oom :=
+  | n k ys xs when far ≤ k ∧ k ≤ slice.len ys ∧ slice.len ys ≤ slice.len xs -> (
+    let s    := slice.len ys - k;
+    let made := by_pieces n (above s ys) (above s xs);
+    let rest := mut (copied (below s xs));
+    append (vector.view made.rest) rest;
+    trim rest;
+    let taken := times (below s ys) (vector.view made.whole);
+    settled 4 ys (vector.view taken) made.whole rest
+  )
+  | _ _ ys xs -> by_digits ys xs
+
+let settled :
+  u32 -> slice u64 -> slice u64 -> vector u64 -> vector u64 ->
+    division / alloc, fail oom :=
+  | n ys taken whole rest -> match (n, order (vector.view rest) taken) with
+    | (0, _) -> division (whole := whole, rest := rest)
+    | (_, cmp.less) -> (
+      let one := single 1;
+      let q   := less (vector.view one) (vector.view whole);
+      settled (n - 1) ys taken q (plus ys (vector.view rest))
+    )
+    | _             -> division (whole := whole, rest := less taken (vector.view rest))
 
 // The divisor is shifted until its highest bit is 1, and the number as far.
 let over_digit : u64 -> slice u64 -> division / alloc, fail oom :=
@@ -306,7 +391,7 @@ let over_digit : u64 -> slice u64 -> division / alloc, fail oom :=
     let n    := u64.leading_zeros y;
     let d    := y << (n & 63);
     let zs   := mut (raised n xs);
-    let rest := divide_row (vector.len zs) 0 d (inverse d) (mut zs[0..vector.len zs]);
+    let rest := rows.divide d (rows.inverse d) (mut zs[0..vector.len zs]);
     trim zs;
     division (whole := zs, rest := single (rest >> (n & 63)))
   )
@@ -319,47 +404,13 @@ let {pub} single : u64 -> vector u64 / alloc, fail oom :=
     zs
   )
 
-// zs = zs / d from the digit below n down, and what is left over.
-let divide_row : u32 -> u64 -> u64 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
-  | 0 r _ _ _  -> r
-  | n r d v zs -> match n - 1 with
-    | i when i < slice.len zs -> (
-      let (q, s) := digit_over d v r zs[i];
-      zs[i] := q;
-      divide_row i s d v zs
-    )
-    | _                       -> r
-
-// 2^128 - 1 over d less 2^64, for a d whose highest bit is 1.
-let inverse : u64 -> u64 :=
-  | d -> match u128 d with
-    | 0 -> 0
-    | n -> low (div (0xffffffffffffffffffffffffffffffff - (n << 64)) n)
-
-// The quotient of a * 2^64 + b by d and the rest, for an a below d. v is the inverse
-// of d, so two products take the place of a division. See Möller and Granlund, Improved
-// division by invariant integers.
-let digit_over : u64 -> u64 -> u64 -> u64 -> (u64, u64) :=
-  | d v a b -> (
-    let t := u128 v * u128 a + (u128 a << 64) + u128 b;
-    let q := low (t >> 64) + 1;
-    let r := b - q * d;
-    match low t < r with
-      | true  -> digit_near d (q - 1) (r + d)
-      | false -> digit_near d q r
-  )
-
-let digit_near : u64 -> u64 -> u64 -> (u64, u64) :=
-  | d q r when r < d -> (q, r)
-  | d q r            -> (q + 1, r - d)
-
 // The digits of xs in the base d, the lowest one first, for a d whose highest bit is 1.
 let {pub} parts : u64 -> slice u64 -> vector u64 / alloc, fail oom :=
   | d xs -> (
     let zs   := mut (copied xs);
     let made := mut (vector.empty_in desk ());
     trim zs;
-    take_parts (2 * slice.len xs) d (inverse d) zs made;
+    take_parts (2 * slice.len xs) d (rows.inverse d) zs made;
     made
   )
 
@@ -369,8 +420,8 @@ let take_parts :
   | 0 _ _ _ _     -> ()
   | n d v zs made -> match vector.len zs with
     | 0 -> ()
-    | k -> (
-      let rest := divide_row k 0 d v (mut zs[0..vector.len zs]);
+    | _ -> (
+      let rest := rows.divide d v (mut zs[0..vector.len zs]);
       push rest made;
       trim zs;
       take_parts (n - 1) d v zs made
@@ -379,69 +430,68 @@ let take_parts :
 // zs = zs * y + c.
 let {pub} extend :
   u64 -> u64 -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
-  | y c zs -> match times_row 0 c y (mut zs[0..vector.len zs]) with
+  | y c zs -> match rows.times y c (mut zs[0..vector.len zs]) with
     | 0 -> ()
     | c -> push c zs
 
-let times_row : u32 -> u64 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
-  | i c y zs when i < slice.len zs -> (
-    let t := u128 y * u128 zs[i] + u128 c;
-    zs[i] := low t;
-    times_row (i + 1) (low (t >> 64)) y zs
-  )
-  | _ c _ _ -> c
-
-// Knuth's algorithm D. n is how far both numbers are shifted.
+// Knuth's algorithm D. It guesses from the highest digits after a shift by n, which
+// makes the highest bit of ys 1. The quotient is the same without that shift, so the
+// rows themselves stay as they are.
 let over_row : u32 -> slice u64 -> slice u64 -> division / alloc, fail oom :=
   | n ys xs -> (
-    let vs := raised n ys;
-    let us := mut (raised n xs);
-    pad (slice.len xs + 1 - vector.len us) us;
+    let us    := mut (copied xs);
     let steps := slice.len xs - slice.len ys + 1;
     let qs    := mut (zeros steps);
-    let k     := vector.len vs;
-    let top   := digit (k - 1) (vector.view vs);
-    let v     := inverse top;
-    let next  := digit (k - 2) (vector.view vs);
-    let under := vs[0..k];
-    divide steps top v next under (mut us[0..vector.len us]) (mut qs[0..vector.len qs]);
+    let top   := shifted n (slice.len ys - 1) ys;
+    let next  := shifted n (slice.len ys - 2) ys;
+    let v     := rows.inverse top;
+    push 0 us;
+    divide steps (n, top, v, next) ys (mut us[0..vector.len us]) (
+      mut qs[0..vector.len qs]
+    );
     trim qs;
     trim us;
-    division (whole := qs, rest := lowered n (vector.view us))
+    division (whole := qs, rest := us)
   )
 
+// The digit at i after a shift by n, which is below 64.
+let shifted : u32 -> u32 -> slice u64 -> u64 :=
+  | n i xs -> joint n (digit i xs) (digit (i - 1) xs)
+
+let joint : u32 -> u64 -> u64 -> u64 :=
+  | n x below -> (x << (n & 63)) + (below >> 1 >> (63 - (n & 63) & 63))
+
 let divide :
-  u32 -> u64 -> u64 -> u64 -> slice u64 -> mut {r} (slice u64) -> mut {s} (slice u64) ->
-    () / state r, state s :=
-  | 0 _ _ _ _ _ _ -> ()
-  | n top v next vs us qs when n - 1 < slice.len qs -> (
-    qs[n - 1] := quotient (n - 1) (n - 1 + slice.len vs) top v next vs us;
-    divide (n - 1) top v next vs us qs
+  u32 -> (u32, u64, u64, u64) -> slice u64 -> mut {r} (slice u64) ->
+    mut {s} (slice u64) -> () / state r, state s :=
+  | 0 _ _ _ _ -> ()
+  | n by vs us qs when n - 1 < slice.len qs -> (
+    qs[n - 1] := quotient (n - 1) (n - 1 + slice.len vs) by vs us;
+    divide (n - 1) by vs us qs
   )
-  | _ _ _ _ _ _ _ -> ()
+  | _ _ _ _ _ -> ()
 
 // The digit of the quotient at the place at. Its multiple of vs leaves us.
 let quotient :
-  u32 -> u32 -> u64 -> u64 -> u64 -> slice u64 -> mut {r} (slice u64) ->
+  u32 -> u32 -> (u32, u64, u64, u64) -> slice u64 -> mut {r} (slice u64) ->
     u64 / state r :=
-  | at end top v next vs us when at ≤ end ∧ end < slice.len us -> (
-    let a := us[end];
-    let q := guess top v next a (behind 1 us[0..end]) (behind 2 us[0..end]);
-    let c := less_times 0 0 q vs (mut us[at..end]);
-    us[end] := a - c;
-    match c ≤ a with
+  | at end (n, top, v, next) vs us when at ≤ end ∧ end < slice.len us -> (
+    let high := us[end];
+    let x    := digit (end - 1) us[0..end];
+    let y    := digit (end - 2) us[0..end];
+    let z    := digit (end - 3) us[0..end];
+    let q    := guess top v next (joint n high x) (joint n x y) (joint n y z);
+    let c    := rows.less_times q vs (mut us[at..end]);
+    us[end] := high - c;
+    match c ≤ high with
       | true  -> q
       | false -> (
-        let c := add_row 0 0 vs (mut us[at..end]);
+        let c := rows.add_row 0 0 vs (mut us[at..end]);
         us[end] := us[end] + c;
         q - 1
       )
   )
-  | _ _ _ _ _ _ _ -> 0
-
-// The k-th digit from the end.
-let behind : u32 -> slice u64 -> u64 :=
-  | k xs -> digit (slice.len xs - k) xs
+  | _ _ _ _ _ -> 0
 
 // The quotient of the three highest digits by the two of the divisor, at most one too
 // high for all of it.
@@ -449,7 +499,7 @@ let guess : u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 :=
   | top v next a b c -> match a < top with
     | false -> 0xffffffffffffffff
     | true  -> (
-      let (q, r) := digit_over top v a b;
+      let (q, r) := rows.digit_over top v a b;
       corrected 2 q r top next c
     )
 
@@ -460,20 +510,6 @@ let corrected : u32 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 :=
     | false -> match r + top < r with
       | true  -> q - 1
       | false -> corrected (n - 1) (q - 1) (r + top) top next c
-
-// zs -= y * xs, and what the digit behind loses.
-let less_times :
-  u32 -> u64 -> u64 -> slice u64 -> mut {r} (slice u64) -> u64 / state r :=
-  | i c y xs zs when i < slice.len xs ∧ i < slice.len zs -> (
-    let t := u128 y * u128 xs[i] + u128 c;
-    let z := zs[i];
-    zs[i] := z - low t;
-    let more := match z < low t with
-      | true  -> 1
-      | false -> 0;
-    less_times (i + 1) (low (t >> 64) + more) y xs zs
-  )
-  | _ c _ _ _ -> c
 
 // How many bits the number needs. Its row does not end with 0.
 let {pub} width : slice u64 -> u32 :=

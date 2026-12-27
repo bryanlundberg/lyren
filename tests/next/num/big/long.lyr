@@ -1,0 +1,170 @@
+// The operations that split long numbers, on pairs that a linear congruential generator
+// gives, with up to 511 digits of 64 bits. A line holds the CRC-32 of a text with all
+// answers, one on each line. Python gave the same numbers.
+let env.std.checksum.crc32
+let env.std.num
+let env.std.num.big
+let env.std.num.big.(big)
+let env.std.text.builder
+let env.std.text.builder.(builder)
+
+let room := arena 40000000
+
+let main :=
+  | () -> (
+    log "times ${tally 1 60 times}";
+    log "square ${tally 2 60 square}";
+    log "over ${tally 3 200 over}";
+    log "cut ${tally 4 200 cut}";
+    log "decimal ${tally 5 60 decimal}";
+    log "power_in ${tally 6 60 power_in}";
+    log "31 bits ${tally 7 12 (raised 31)}";
+    log "32 bits ${tally 8 12 (raised 32)}";
+    log "139 bits ${tally 9 12 (raised 139)}";
+    log "140 bits ${tally 10 12 (raised 140)}";
+    log "399 bits ${tally 11 12 (raised 399)}";
+    log "400 bits ${tally 12 12 (raised 400)}";
+    log "1099 bits ${tally 13 12 (raised 1099)}";
+    log "1100 bits ${tally 14 12 (raised 1100)}";
+    log "1500 bits ${tally 15 12 (raised 1500)}";
+    log "tens ${tens 1300}"
+  )
+
+let tally :
+  u64 -> u32 -> (ref big -> ref big -> string / (alloc, fail oom)) ->
+    u32 / alloc, fail oom :=
+  | seed n f -> (
+    let page := mut (builder.empty_in room);
+    answers n (seed * 0x9e3779b97f4a7c15) f page;
+    crc32.of (str.bytes (builder.view page))
+  )
+
+let answers :
+  u32 -> u64 -> (ref big -> ref big -> string / (alloc, fail oom)) -> mut {r} builder ->
+    () / alloc, fail oom, state r :=
+  | 0 _ _ _ -> ()
+  | n seed f page -> (
+    let (x, seed) := drawn seed;
+    let (y, seed) := drawn seed;
+    let text := f x y;
+    builder.add (string.view text) page;
+    builder.add "\n" page;
+    answers (n - 1) seed f page
+  )
+
+let next : u64 -> u64 :=
+  | x -> x * 6364136223846793005 + 1442695040888963407
+
+// The low bits of a state repeat soon, so its high half counts.
+let high : u64 -> u64 :=
+  | x -> x >> 32
+
+// One number in four is short. Of the digits one in four is all zeros or ones.
+let drawn : u64 -> (big, u64) / alloc, fail oom :=
+  | seed -> (
+    let kind := high seed;
+    let size := match kind & 3 with
+      | 0 -> u32 (kind >> 2 & 3)
+      | _ -> u32 (kind >> 2 & 511);
+    let (made, after) := digits size (next seed) (big.of 0);
+    match kind >> 16 & 1 with
+      | 0 -> (made, after)
+      | _ -> (big.negated made, after)
+  )
+
+let digits : u32 -> u64 -> big -> (big, u64) / alloc, fail oom :=
+  | 0 seed made -> (made, seed)
+  | n seed made -> (
+    let up   := made |> big.doubled 64;
+    let more := up |> big.plus (big.of_u64 (digit seed));
+    digits (n - 1) (next (next seed)) more
+  )
+
+let digit : u64 -> u64 :=
+  | x -> match high x & 7 with
+    | 0 -> 0
+    | 1 -> 0xffffffffffffffff
+    | _ -> (x & 0xffffffff00000000) + high (next x)
+
+let hex : ref big -> string / alloc, fail oom :=
+  | x -> big.shown_in num.hexadecimal x
+
+let times : ref big -> ref big -> string / alloc, fail oom :=
+  | x y -> hex (x |> big.times y)
+
+let square : ref big -> ref big -> string / alloc, fail oom :=
+  | x _ -> hex (x |> big.power 2)
+
+let over : ref big -> ref big -> string / alloc, fail oom :=
+  | x y -> both (with (attempt zero_divisor) (x |> big.over y))
+
+let cut : ref big -> ref big -> string / alloc, fail oom :=
+  | x y -> both (with (attempt zero_divisor) (x |> big.cut y))
+
+let both : result big.division zero_divisor -> string / alloc, fail oom :=
+  | (ok made) -> "${hex made.whole} ${hex made.rest}"
+  | (err _)   -> "none"
+
+// The text and the number that it gives again.
+let decimal : ref big -> ref big -> string / alloc, fail oom :=
+  | x _ -> (
+    let text := big.shown x;
+    match big.parse (string.view text) with
+      | ok back -> "${text} ${hex back}"
+      | err _   -> text
+  )
+
+// x to a power of up to 21 bits over y, a number of either sign.
+let power_in : ref big -> ref big -> string / alloc, fail oom :=
+  | x y -> (
+    let count := big.of_u64 (u64 (big.width x) * 47 & 0x1fffff);
+    match with (attempt zero_divisor) (x |> big.power_in y count) with
+      | ok (some rest) -> hex rest
+      | _              -> "none"
+  )
+
+// x to a power of so many bits over a number of up to seven digits. The bits decide how
+// many of them power_in takes at once. The other bits of the power are those of x.
+let raised : u32 -> ref big -> ref big -> string / alloc, fail oom :=
+  | bits x y -> (
+    let one   := big.of 1;
+    let top   := one |> big.doubled (bits - 1);
+    let count := top |> big.plus (rest_over top (big.absolute x));
+    let short := one |> big.doubled 448;
+    match with (attempt zero_divisor) (x |> big.power_in (rest_over short y) count) with
+      | ok (some rest) -> hex rest
+      | _              -> "none"
+  )
+
+// What cut leaves, for a y that is not 0.
+let rest_over : ref big -> ref big -> big / alloc, fail oom :=
+  | y x -> match with (attempt zero_divisor) (x |> big.cut y) with
+    | ok made -> made.rest
+    | err _   -> big.of 0
+
+// The texts of 10^n - 1, 10^n and 10^n + 1 for each n up to a last one, where one digit
+// of a text is what a part of 19 digits holds more or less.
+let tens : u32 -> u32 / alloc, fail oom :=
+  | last -> (
+    let page := mut (builder.empty_in room);
+    add_tens last (big.of 1) page;
+    crc32.of (str.bytes (builder.view page))
+  )
+
+let add_tens : u32 -> big -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 _ _    -> ()
+  | n x page -> (
+    let one := big.of 1;
+    add_text (x |> big.less one) page;
+    add_text x page;
+    add_text (x |> big.plus one) page;
+    let ten := big.of 10;
+    add_tens (n - 1) (x |> big.times ten) page
+  )
+
+let add_text : ref big -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | x page -> (
+    let text := decimal x x;
+    builder.add (string.view text) page;
+    builder.add "\n" page
+  )

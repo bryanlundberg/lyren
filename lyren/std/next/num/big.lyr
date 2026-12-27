@@ -4,12 +4,12 @@
 // sign. The last digit is above 0, and 0 is positive, so equal numbers have equal
 // parts. Each function makes new numbers and changes none. All of them lend their
 // inputs.
-let env.core.arith.(saturating)
+let env.core.arith.(div, saturating)
 let env.core.array.(slice, vector)
 let env.core.bool.(bool, decide_bool, false, true)
 let env.core.effect.(fail)
 let env.core.failure.(oom, zero_divisor)
-let env.core.mem.(alloc, ref)
+let env.core.mem.(alloc, arena, mut, ref)
 let env.core.num.(f64, i32, i64, u32, u64, u128)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok, result)
@@ -122,50 +122,135 @@ let {pub} power : u32 -> ref big -> big / alloc, fail oom :=
   | 0 _ -> of 1
   | n x -> (
     let half   := power (n >> 1) x;
-    let square := half |> times half;
+    let square := signed positive (limbs.square (vector.view half.digits));
     match n & 1 with
       | 0 -> square
       | _ -> square |> times x
   )
 
 // x to the power n, divided by m. The answer is the rest of over, so it has the sign
-// of m.
+// of m. Only the last step needs signs, as x^n is |x|^n or 0 - |x|^n.
 let {pub} power_in :
   ref big -> ref big -> ref big -> option big / alloc, fail oom, fail zero_divisor :=
-  | m n x -> match n.side with
-    | negative -> none
-    | positive -> (
-      let start := x |> rest_by m;
-      let one   := of 1;
-      let first := one |> rest_by m;
-      some (raised_in (width n) m n start first)
+  | m n x -> match (n.side, is_zero m) with
+    | (negative, _)    -> none
+    | (positive, true) -> fail (zero_divisor ())
+    | _ -> (
+      let count := vector.view n.digits;
+      let side  := match limbs.digit 0 count & 1 with
+        | 0 -> positive
+        | _ -> x.side;
+      let size  := raised_in (vector.view m.digits) count (vector.view x.digits);
+      let split := signed side size |> over m;
+      some split.rest
     )
 
-// The bits of n below k, from the highest one down.
-let raised_in :
-  u32 -> ref big -> ref big -> ref big -> big ->
-    big / alloc, fail oom, fail zero_divisor :=
-  | 0 _ _ _ made -> made
-  | k m n x made -> raised_in (k - 1) m n x (made |> with_bit (k - 1) m n x)
+// The tables of powers.
+let shelf := arena 4294967295
 
-let with_bit :
-  u32 -> ref big -> ref big -> ref big -> big ->
-    big / alloc, fail oom, fail zero_divisor :=
-  | k m n x made -> (
-    let product := made |> times made;
-    let square  := product |> rest_by m;
-    match limbs.digit (k >> 6) (vector.view n.digits) >> (k & 63) & 1 with
-      | 0 -> square
+// The bits of n are taken in groups. Each group costs as many squares as it has bits,
+// but only one product, with the power of x in the table that its bits name.
+let raised_in : slice u64 -> slice u64 -> slice u64 -> vector u64 / alloc, fail oom :=
+  | m n x -> (
+    let (k, count) := groups (limbs.width n) (slice.len m);
+    let one   := limbs.single 1;
+    let start := (vector.view one) |> rest_in m;
+    let first := x |> rest_in m;
+    match k with
+      | 1 -> by_bits count m n (vector.view first) start
       | _ -> (
-        let more := square |> times x;
-        more |> rest_by m
+        let table := mut (vector.empty_in shelf ());
+        limbs.keep (limbs.copied (vector.view first)) table;
+        add_powers ((u32 1 << (k & 7)) - 2) m (vector.view first) table;
+        by_groups count k m n table start
       )
   )
 
-let rest_by : ref big -> ref big -> big / alloc, fail oom, fail zero_divisor :=
+// How many bits of the exponent go into a group, and how many groups that makes.
+let groups : u32 -> u32 -> (u32, u32) :=
+  | 0 _ -> (1, 0)
+  | bits size -> match fitting (widest bits) size with
+    | 0 -> (1, bits)
+    | k -> (k, div (bits - 1) k + 1)
+
+// This takes the fewest products, those for the table included.
+let widest : u32 -> u32 :=
+  | bits when bits < 32   -> 1
+  | bits when bits < 140  -> 3
+  | bits when bits < 400  -> 4
+  | bits when bits < 1100 -> 5
+  | _                     -> 6
+
+// A table of more than 65,536 digits would take more room than the numbers themselves,
+// so a long m gets smaller groups.
+let fitting : u32 -> u32 -> u32 :=
+  | k size when 1 < k ∧ u32 65536 >> (k & 31) < size -> fitting (k - 1) size
+  | k _ -> k
+
+let rest_in : slice u64 -> slice u64 -> vector u64 / alloc, fail oom :=
   | m x -> (
-    let made := x |> over m;
+    let made := x |> limbs.over m;
     made.rest
+  )
+
+// A one-bit window uses the reduced base directly without building a table.
+let by_bits :
+  u32 -> slice u64 -> slice u64 -> slice u64 -> vector u64 ->
+    vector u64 / alloc, fail oom :=
+  | 0 _ _ _ made -> made
+  | n m count base made ->
+    by_bits (n - 1) m count base (made |> with_bit (n - 1) m count base)
+
+let with_bit :
+  u32 -> slice u64 -> slice u64 -> slice u64 -> vector u64 ->
+    vector u64 / alloc, fail oom :=
+  | n m count base made -> (
+    let up := squared_in 1 m made;
+    match limbs.bits n count & 1 with
+      | 0 -> up
+      | _ -> (
+        let more := vector.view up |> limbs.times base;
+        vector.view more |> rest_in m
+      )
+  )
+
+// Put n more powers of x behind the last one. None has more digits than it needs.
+let add_powers :
+  u32 -> slice u64 -> slice u64 -> mut {r} (vector (vector u64)) ->
+    () / alloc, fail oom, state r :=
+  | n m x table when 0 < n ∧ 0 < vector.len table -> (
+    let more := vector.view table[vector.len table - 1] |> limbs.times x;
+    limbs.keep (vector.view more |> rest_in m) table;
+    add_powers (n - 1) m x table
+  )
+  | _ _ _ _ -> ()
+
+// The n lowest groups, where made is what the higher ones gave.
+let by_groups :
+  u32 -> u32 -> slice u64 -> slice u64 -> ref (vector (vector u64)) -> vector u64 ->
+    vector u64 / alloc, fail oom :=
+  | 0 _ _ _ _ made -> made
+  | n k m count table made ->
+    by_groups (n - 1) k m count table (made |> with_group (n - 1) k m count table)
+
+let with_group :
+  u32 -> u32 -> slice u64 -> slice u64 -> ref (vector (vector u64)) -> vector u64 ->
+    vector u64 / alloc, fail oom :=
+  | n k m count table made -> (
+    let up := squared_in k m made;
+    match u32 (limbs.bits (n * k) count & 63) & (u32 1 << (k & 7)) - 1 with
+      | i when 0 < i ∧ i - 1 < vector.len table -> (
+        let more := vector.view up |> limbs.times (vector.view table[i - 1]);
+        vector.view more |> rest_in m
+      )
+      | _                                       -> up
+  )
+
+let squared_in : u32 -> slice u64 -> vector u64 -> vector u64 / alloc, fail oom :=
+  | 0 _ x -> x
+  | n m x -> (
+    let square := limbs.square (vector.view x);
+    squared_in (n - 1) m (vector.view square |> rest_in m)
   )
 
 // The greatest number that divides both. That of 0 and 0 is 0.

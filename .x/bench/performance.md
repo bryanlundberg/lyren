@@ -600,3 +600,43 @@ nobody asks to be [total](../../lyren/elaborate/recursion.md) was refused where 
 a proof took too long, and keeps `diverge` now. `[]` where a slice is expected kept the checker
 busy without end. A [long unit](../../lyren/build/next.md#modules-and-files) leaves out more of
 what it does not need, since a program with this module and one for files had too many nodes.
+
+## Long numbers by halves · 2026-12-27
+
+[`env.std.num.big`](../../lyren/std/next/big.md#cost) went through all digits of a
+number for each 19 digits of its decimal text, and multiplied for each 1 in the exponent
+of `power_in`. Two programs of the [library probe](std/README.md) use it:
+
+| Program | | Before | After |
+| --- | --- | ---: | ---: |
+| `powers` | Instructions | 5,768 M | 3,022 M |
+| | Cycles | 1,186 M | 427 M |
+| | Peak memory | 2.20 MB | 2.33 MB |
+| `digits` | Instructions | 9,997 M | 4,889 M |
+| | Cycles | 1,669 M | 822 M |
+| | Peak memory | 1.74 MB | 1.84 MB |
+
+- **Compiler.** The tools of a boot at `67edc1795` built both sides with
+  `lyr build --dialect full`. Before is the library of that commit.
+- **Runs.** An Apple M3 Pro with macOS 27.2.1. The finished programs ran, so no build or
+  its cache is in the numbers. Each ran once to warm up, then three times in turn with
+  the other side, one after another. The table has the medians of `/usr/bin/time -l`.
+  The output was the same in every byte.
+- **Load.** Other work kept the load average at 150. Instructions varied by less than
+  0.5 percent between runs and cycles by up to 4 percent.
+
+1. **Halves of 32 bits.** On this processor a sum of 128 bits in a loop put its upper
+   half into the memory and took it back. The [loops](../../lyren/std/next/num/rows.lyr)
+   add halves of digits in 64 bits instead. A factor below 2^32, as each one of `digits`
+   is, takes two products for a digit and not four.
+2. **No shift for a division.** Knuth's algorithm needs the highest digits after a
+   shift, but the quotient is the same without it. So the rows are neither shifted nor
+   shifted back.
+3. **Texts by halves.** A power of ten cuts the number or the text in halves, down to 32
+   parts of 19 digits. This only helps since a long division is one of halves as well.
+4. **Groups of bits.** `power_in` squares for each bit and multiplies once for each
+   group of up to 6. It keeps the signs for its last step.
+
+Work on numbers of one or two digits of 64 bits changed less, in instructions: `shown`
+takes 11 percent fewer, `power_in` 10, `power` 7 and `times` 3. `parse` takes 9 percent
+more and `over` 7, for the question whether the number is long.

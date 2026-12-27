@@ -99,19 +99,40 @@ n and m are the digits of 64 bits of the two inputs, the longer one first.
 | --- | --- |
 | `plus`, `less`, `order`, `doubled`, `halved`, `copy` | n |
 | `times` | n * m, and from 32 digits on n * m^0.59, by Karatsuba's three products of halves |
-| `over`, `cut` | (n - m) * m, by Knuth's algorithm D |
+| `power` | Squares, with about half of the products of digits that `times` takes |
+| `over`, `cut` | (n - m) * m. [Long ones](#long-numbers) take less |
 | `gcd` | n * n, by Lehmer's method, which goes through the digits once for about 37 steps of Euclid's |
 | `root` | A division for each of Newton's steps. Each of these doubles the digits that are right |
-| `power_in` | A product and a division for each bit of the exponent, and one more of both for each 1 |
-| `parse`, `shown` in decimal | n * n, 19 decimal digits at a time |
+| `power_in` | A square and a division for each bit, and a [table](#long-numbers) |
+| `parse`, `shown` in decimal | n * n. [Long ones](#long-numbers) take less |
 | `parse_in`, `shown_in` in the other bases | n |
 
-The digits lie in [limbs.lyr](num/limbs.lyr) and their texts in
-[numerals.lyr](num/numerals.lyr). All of them come from one arena, which can
+The digits lie in [limbs.lyr](num/limbs.lyr), the loops over them in
+[rows.lyr](num/rows.lyr) and their texts in [numerals.lyr](num/numerals.lyr). All rows
+of digits come from one arena, which can
 [give no digit twice](../../elaborate/vectors.md). A number that ends hands its memory
 back, but a program that made 4,294,967,295 digits in all, 34 GB of them, gets `oom` for
-the next one. [Two programs](../../../.x/bench/std/README.md) measure long numbers
-beside Go and MoonBit.
+the next one. Texts and the lists of powers below have arenas of their own.
+[Two programs](../../../.x/bench/std/README.md) measure long numbers beside Go and
+MoonBit.
+
+The module and what it is made of have about 13,400 of the 32,768
+[tokens](../../syntax/README.md) that the parser takes for one program.
+
+### Long numbers
+
+- **Division.** Knuth's algorithm D finds the quotient digit by digit. If the divisor
+  and the quotient have 48 digits or more, products of halves do most of the work, as
+  Burnikel and Ziegler divide.
+- **Decimal texts.** A power of ten cuts the number or its text in two, and each half
+  again, until a piece has at most 32 parts of 19 decimal digits. That makes O(log n)
+  levels, and each one takes products and divisions of all n digits together. The powers
+  are made once for all levels. Zeros in front of a text are only read.
+- **Powers over a number.** `power_in` takes up to 6 bits of the exponent at once. For
+  that it first makes a table with up to 63 powers of `x`, one product and one division
+  for each, and then needs one of both for a group of bits. An exponent below 32 bits
+  gets no table. A long `m` gets smaller groups, so that no table has more than 65,536
+  digits.
 
 This is no arithmetic for secrets. The time of a step depends on the numbers, and a
 number that ends stays in the memory until something else takes its place.
@@ -129,6 +150,11 @@ The [cases](../../../tests/next/num/big/cases.lyr) have each sign, each kind of 
 that a division corrects and each damage of a text, and the
 [numbers](../../../tests/next/num/big/numbers.lyr) the powers, roots and conversions.
 [many.lyr](../../../tests/next/num/big/many.lyr) compares 2,820 answers on numbers of up
-to 8,000 bits with those of Python. The
+to 8,000 bits with those of Python, and
+[long.lyr](../../../tests/next/num/big/long.lyr) 748 on numbers of up to 32,704 bits,
+with exponents on both sides of each size of a group, and the texts of 3,900 numbers
+beside a power of ten. [space.lyr](../../../tests/next/num/big/space.lyr) runs in 16 MB,
+where a table of long powers of 1 or one for the zeros in front of a text would not fit.
+The
 [transcript](../../../tests/next/num/big/transcript.txt) runs them, most also in the
 evaluator, and shows the error for a bare number in the place of a `big`.

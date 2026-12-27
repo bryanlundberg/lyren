@@ -101,12 +101,9 @@ changed.
 What is left, in the order of what it costs:
 
 - Coda has no instruction for the upper 64 bits of a product, which each of its
-  processors of 64 bits has. A product of two digits of a long number takes 22
-  instructions and a call in its place, and more than half of `digits` goes into such
-  products and their sums.
-- The decimal text of a long number takes the time of its length squared, in both
-  directions. Go cuts the number in halves with a power of ten. `power_in` multiplies
-  for each 1 in the exponent, where tables of a few powers would save most of these.
+  processors of 64 bits has. So the product of two digits of a long number is made of
+  four products of 32 bits. The times of `digits` and `powers` above are older than a
+  [change][halves] that took half of their instructions away.
 - A vector is the number of a block, which has its length and leads to its items. So
   `xs[i][j]` reads the number, the block and the item, one after another, where the other
   three have the length and the place of the inner row in the outer one. `roads` takes
@@ -191,3 +188,5 @@ What is left, in the order of what it costs:
   one another. `lyr lint` wants each function below its first caller, so a module can have
   no longer chain of calls. A check in the order of the
   [groups](../elaborate/recursion.md) would need no limit.
+
+[halves]: ../../.x/bench/performance.md#long-numbers-by-halves--2026-12-27

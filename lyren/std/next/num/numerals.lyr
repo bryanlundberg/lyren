@@ -5,11 +5,12 @@ let env.core.array.(slice, vector)
 let env.core.bool.(false, true)
 let env.core.effect.(fail, state)
 let env.core.failure.(oom)
-let env.core.mem.(alloc, arena, mut)
+let env.core.mem.(alloc, arena, mut, ref, stack)
 let env.core.num.(u8, u32, u64, u128)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok, result)
 let env.core.text.(str, string)
+let env.std.cmp
 let env.std.num.(base, binary, decimal, hexadecimal, octal)
 let env.std.num.(problem, radix, stray, unfinished)
 let env.std.num.limbs
@@ -19,11 +20,14 @@ let env.std.num.u64
 
 let page := arena 4294967295
 
+// The powers of ten that a text is halved with.
+let shelf := arena 4294967295
+
 let {pub} shown : base -> slice u64 -> string / alloc, fail oom :=
   | base xs -> match slice.len xs with
     | 0 -> "0"
     | _ -> match bits base with
-      | 0 -> by_parts (limbs.parts ten_to_19 xs)
+      | 0 -> by_parts (parts xs)
       | k -> by_bits k xs
 
 // How many bits a digit of the base has, or 0 where that is no whole number.
@@ -35,6 +39,74 @@ let bits : base -> u32 :=
 
 // The greatest power of ten in 64 bits. Its highest bit is 1.
 let ten_to_19 : u64 := 10000000000000000000
+
+// The digits of xs in the base 10^19, the lowest one first. A digit of 64 bits has a
+// little more than one of these.
+let parts : slice u64 -> vector u64 / alloc, fail oom :=
+  | xs -> match halvings 0 (slice.len xs + (slice.len xs >> 6) + 1) with
+    | (0, _)    -> limbs.parts ten_to_19 xs
+    | (k, size) -> (
+      let powers := tens k size;
+      let made   := mut (limbs.zeros 0);
+      split k size powers xs made;
+      made
+    )
+
+// Up to this many parts one follows the other. More of them come from two halves.
+let few : u32 := 32
+
+// How often a row of n parts is halved, and how many parts each of the last pieces has
+// at most.
+let halvings : u32 -> u32 -> (u32, u32) :=
+  | k n when few < n ∧ k < 32 -> halvings (k + 1) (n - (n >> 1))
+  | k n -> (k, n)
+
+// 10^19 to the power size * 2^i for each i below k, which is above 0.
+let tens : u32 -> u32 -> vector (vector u64) / alloc, fail oom :=
+  | k size -> (
+    let made  := mut (vector.empty_in shelf ());
+    let first := mut (limbs.single 1);
+    raise size first;
+    limbs.keep first made;
+    squares (k - 1) made;
+    made
+  )
+
+let raise : u32 -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
+  | 0 _  -> ()
+  | n zs -> (
+    limbs.extend ten_to_19 0 zs;
+    raise (n - 1) zs
+  )
+
+let squares : u32 -> mut {r} (vector (vector u64)) -> () / alloc, fail oom, state r :=
+  | n made when 0 < n ∧ 0 < vector.len made -> (
+    let next := limbs.square (vector.view made[vector.len made - 1]);
+    limbs.keep next made;
+    squares (n - 1) made
+  )
+  | _ _ -> ()
+
+// Put the parts of xs behind the others. They are at most size * 2^k.
+let split :
+  u32 -> u32 -> ref (vector (vector u64)) -> slice u64 -> mut {r} (vector u64) ->
+    () / alloc, fail oom, state r :=
+  | k size powers xs made when 0 < k ∧ k - 1 < vector.len powers -> (
+    let power := vector.view powers[k - 1];
+    match limbs.order xs power with
+      | cmp.less -> split (k - 1) size powers xs made
+      | _ -> (
+        let halves := xs |> limbs.over power;
+        let end    := vector.len made + (size << (k - 1 & 31));
+        split (k - 1) size powers (vector.view halves.rest) made;
+        limbs.pad (end - vector.len made) made;
+        split (k - 1) size powers (vector.view halves.whole) made
+      )
+  )
+  | _ _ _ xs made -> (
+    let last := limbs.parts ten_to_19 xs;
+    limbs.append (vector.view last) made
+  )
 
 // The parts have 19 digits, but the last one stands first and has no zeros in front.
 let by_parts : vector u64 -> string / alloc, fail oom :=
@@ -96,15 +168,37 @@ let write_bits : u32 -> u32 -> slice u64 -> mut {r} (slice u8) -> () / state r :
 
 let blank : u32 -> vector u8 / alloc, fail oom :=
   | n -> (
-    let row := mut (vector.empty_in page ());
-    zeros n row;
+    let row   := mut (vector.empty_in page ());
+    let zeros := mut (stack.array u8 64);
+    match n < 64 with
+      | true  -> fill n  48 (mut zeros[0..64])
+      | false -> fill 64 48 (mut zeros[0..64]);
+    add_zeros n zeros[0..64] row;
     row
   )
 
-let zeros : u32 -> mut {r} (vector u8) -> () / alloc, fail oom, state r :=
-  | 0 _   -> ()
-  | n row -> match vector.push 48 row with
-    | ok _  -> zeros (n - 1) row
+// Write c to the first n places.
+let fill : u32 -> u8 -> mut {r} (slice u8) -> () / state r :=
+  | 0 _ _   -> ()
+  | n c row -> match n - 1 with
+    | i when i < slice.len row -> (
+      row[i] := c;
+      fill i c row
+    )
+    | _                        -> ()
+
+let add_zeros :
+  u32 -> slice u8 -> mut {r} (vector u8) -> () / alloc, fail oom, state r :=
+  | n zeros row when 64 < n -> (
+    append zeros row;
+    add_zeros (n - 64) zeros row
+  )
+  | n zeros row when n ≤ slice.len zeros -> append zeros[0..n] row
+  | _ _ _ -> ()
+
+let append : slice u8 -> mut {r} (vector u8) -> () / alloc, fail oom, state r :=
+  | xs row -> match vector.append xs row with
+    | ok _  -> ()
     | err _ -> fail (oom ())
 
 let text : vector u8 -> string / alloc :=
@@ -118,7 +212,7 @@ let {pub} read : base -> u32 -> str -> result (vector u64) problem / alloc, fail
     | some stop -> err (stray stop)
     | none when str.len text ≤ at -> err unfinished
     | none -> match bits base with
-      | 0 -> ok (read_parts at text)
+      | 0 -> ok (read_parts (behind_zeros at text) text)
       | k -> ok (read_bits at k text)
 
 // Where the first byte stands that is no digit.
@@ -135,27 +229,62 @@ let worth : option u8 -> u32 :=
   | (some c) when c - 97 < 26 -> u32 (c - 87)
   | _                         -> 99
 
+// Zeros in front would count as parts, and the powers of ten grow with these.
+let behind_zeros : u32 -> str -> u32 :=
+  | at text when at < str.len text -> (
+    match str.get at text with
+      | some 48 -> behind_zeros (at + 1) text
+      | _       -> at
+  )
+  | at _ -> at
+
 let read_parts : u32 -> str -> vector u64 / alloc, fail oom :=
-  | at text -> (
+  | at text -> match halvings 0 (div (str.len text - at + 18) 19) with
+    | (0, _)    -> one_by_one at (str.len text) text
+    | (k, size) -> (
+      let powers := tens k size;
+      halved k size powers at (str.len text) text
+    )
+
+// The number between the offsets at and end, which has at most size * 2^k parts of 19
+// digits.
+let halved :
+  u32 -> u32 -> ref (vector (vector u64)) -> u32 -> u32 -> str ->
+    vector u64 / alloc, fail oom :=
+  | k size powers at end text when 0 < k ∧ k - 1 < vector.len powers -> (
+    match 19 * (size << (k - 1 & 31)) with
+      | n when n < end - at -> (
+        let low  := halved (k - 1) size powers (end - n) end text;
+        let high := halved (k - 1) size powers at (end - n) text;
+        let up   := vector.view high |> limbs.times (vector.view powers[k - 1]);
+        limbs.plus (vector.view low) (vector.view up)
+      )
+      | _                   -> halved (k - 1) size powers at end text
+  )
+  | _ _ _ at end text -> one_by_one at end text
+
+let one_by_one : u32 -> u32 -> str -> vector u64 / alloc, fail oom :=
+  | at end text -> (
     let zs := mut (limbs.zeros 0);
-    add_parts at 1 0 text zs;
+    add_parts at end 1 0 text zs;
     zs
   )
 
 // So far part has the digits since the last ones that went to zs, and scale is ten to
 // their number.
 let add_parts :
-  u32 -> u64 -> u64 -> str -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
-  | at scale part text zs when str.len text ≤ at -> limbs.extend scale part zs
-  | at scale part text zs -> (
+  u32 -> u32 -> u64 -> u64 -> str -> mut {r} (vector u64) ->
+    () / alloc, fail oom, state r :=
+  | at end scale part text zs when at < end -> (
     let n := part * 10 + u64 (worth (str.get at text));
     match scale with
       | 1000000000000000000 -> (
         limbs.extend ten_to_19 n zs;
-        add_parts (at + 1) 1 0 text zs
+        add_parts (at + 1) end 1 0 text zs
       )
-      | _                   -> add_parts (at + 1) (scale * 10) n text zs
+      | _                   -> add_parts (at + 1) end (scale * 10) n text zs
   )
+  | _ _ scale part _ zs -> limbs.extend scale part zs
 
 let read_bits : u32 -> u32 -> str -> vector u64 / alloc, fail oom :=
   | at k text -> (

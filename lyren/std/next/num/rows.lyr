@@ -1,0 +1,222 @@
+// env.std.num.rows: the loops over digits that num.limbs is made of, see big.md. Each
+// one changes a row where it lies and gives what has no place there.
+//
+// Coda gives no upper half of a product of 64 bits. So a loop that runs for each pair
+// of digits splits them into halves of 32 bits and adds each part where the sum cannot
+// pass 64 bits. What runs once for a digit, as add_squares, carried and digit_over, has
+// sums of 128 bits.
+let env.core.arith.(div)
+let env.core.array.(slice)
+let env.core.bool.(false, true)
+let env.core.effect.(state)
+let env.core.mem.(mut)
+let env.core.num.(u32, u64, u128)
+let env.std.num.u128.(low)
+
+let ones : u64 := 0xffffffffffffffff
+
+let half : u64 := 0xffffffff
+
+// zs += ys, and the digit that has no place in zs.
+let {super} add : slice u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | ys zs -> carried (slice.len ys) (add_row 0 0 ys zs) zs
+
+// zs += ys for the digits that both have, and 1 if the last sum had no room.
+let {super} add_row : u32 -> u64 -> slice u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | i c ys zs when i < slice.len ys ∧ i < slice.len zs -> (
+    let y := ys[i];
+    let z := zs[i];
+    let t := z + y + c;
+    zs[i] := t;
+    add_row (i + 1) ((z & y | (z | y) & (ones - t)) >> 63) ys zs
+  )
+  | _ c _ _ -> c
+
+let carried : u32 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | _ 0 _ -> 0
+  | i c zs when i < slice.len zs -> (
+    let t := u128 zs[i] + u128 c;
+    zs[i] := low t;
+    carried (i + 1) (low (t >> 64)) zs
+  )
+  | _ c _ -> c
+
+// zs -= ys, and 1 if zs was less.
+let {super} less : slice u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | ys zs -> borrowed (slice.len ys) (less_row 0 0 ys zs) zs
+
+let less_row : u32 -> u64 -> slice u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | i c ys zs when i < slice.len ys ∧ i < slice.len zs -> (
+    let y := ys[i];
+    let z := ones - zs[i];
+    let t := z + y + c;
+    zs[i] := ones - t;
+    less_row (i + 1) ((z & y | (z | y) & (ones - t)) >> 63) ys zs
+  )
+  | _ c _ _ -> c
+
+let borrowed : u32 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | _ 0 _ -> 0
+  | i c zs when i < slice.len zs -> (
+    let t := u128 zs[i] - u128 c;
+    zs[i] := low t;
+    borrowed (i + 1) (low (t >> 64) & 1) zs
+  )
+  | _ c _ -> c
+
+// zs = zs * y + c.
+let {super} times : u64 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | y c zs when y ≤ half ∧ c ≤ half -> times_half 0 c y zs
+  | y c zs -> times_row  0 c y zs
+
+let times_half : u32 -> u64 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | i c y zs when i < slice.len zs -> (
+    let z := zs[i];
+    let s := y * (z & half) + c;
+    let t := y * (z >> 32) + (s >> 32);
+    zs[i] := (t << 32) + (s & half);
+    times_half (i + 1) (t >> 32) y zs
+  )
+  | _ c _ _ -> c
+
+let times_row : u32 -> u64 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | i c y zs when i < slice.len zs -> (
+    let z := zs[i];
+    let s := (y & half) * (z & half) + (c & half);
+    let t := (y & half) * (z >> 32) + (s >> 32);
+    let u := (y >> 32) * (z & half) + (t & half) + (c >> 32);
+    zs[i] := (u << 32) + (s & half);
+    times_row (i + 1) ((y >> 32) * (z >> 32) + (t >> 32) + (u >> 32)) y zs
+  )
+  | _ c _ _ -> c
+
+// zs += y * xs, and the digit behind the last one of xs.
+let {super} add_times : u64 -> slice u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | y xs zs -> add_products 0 xs zs 0 y
+
+let add_products :
+  u32 -> slice u64 -> mut {r} (slice u64) -> u64 -> u64 -> u64 / state r :=
+  | i xs zs c y when i < slice.len xs ∧ i < slice.len zs -> (
+    let n := xs[i];
+    let z := zs[i];
+    let s := (y & half) * (n & half) + (z & half) + (c & half);
+    let t := (y & half) * (n >> 32) + (z >> 32) + (s >> 32);
+    let u := (y >> 32) * (n & half) + (t & half) + (c >> 32);
+    zs[i] := (u << 32) + (s & half);
+    add_products (i + 1) xs zs ((y >> 32) * (n >> 32) + (t >> 32) + (u >> 32)) y
+  )
+  | _ _ _ c _ -> c
+
+// zs -= y * xs, and what the digit behind loses. As 2^64 - 1 - z grows where z falls,
+// this adds the product to digits that are turned round.
+let {super} less_times : u64 -> slice u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | 0 _ _                 -> 0
+  | y xs zs when y ≤ half -> less_halves   0 xs zs 0 y
+  | y xs zs               -> less_products 0 xs zs 0 y
+
+let less_halves :
+  u32 -> slice u64 -> mut {r} (slice u64) -> u64 -> u64 -> u64 / state r :=
+  | i xs zs c y when i < slice.len xs ∧ i < slice.len zs -> (
+    let n := xs[i];
+    let z := ones - zs[i];
+    let s := y * (n & half) + (z & half) + c;
+    let t := y * (n >> 32) + (z >> 32) + (s >> 32);
+    zs[i] := ones - ((t << 32) + (s & half));
+    less_halves (i + 1) xs zs (t >> 32) y
+  )
+  | _ _ _ c _ -> c
+
+let less_products :
+  u32 -> slice u64 -> mut {r} (slice u64) -> u64 -> u64 -> u64 / state r :=
+  | i xs zs c y when i < slice.len xs ∧ i < slice.len zs -> (
+    let n := xs[i];
+    let z := ones - zs[i];
+    let s := (y & half) * (n & half) + (z & half) + (c & half);
+    let t := (y & half) * (n >> 32) + (z >> 32) + (s >> 32);
+    let u := (y >> 32) * (n & half) + (t & half) + (c >> 32);
+    zs[i] := ones - ((u << 32) + (s & half));
+    less_products (i + 1) xs zs ((y >> 32) * (n >> 32) + (t >> 32) + (u >> 32)) y
+  )
+  | _ _ _ c _ -> c
+
+// zs = 2 * zs + xs * xs for a zs with twice the digits.
+let {super} add_squares : slice u64 -> mut {r} (slice u64) -> () / state r :=
+  | xs zs -> square_row 0 0 xs zs 0
+
+let square_row :
+  u32 -> u32 -> slice u64 -> mut {r} (slice u64) -> u64 -> () / state r :=
+  | i k xs zs c when i < slice.len xs ∧ k < slice.len zs ∧ k + 1 < slice.len zs -> (
+    let x := xs[i];
+    let t := u128 x * u128 x;
+    let s := (u128 zs[k] << 1) + u128 (low t) + u128 c;
+    let u := (u128 zs[k + 1] << 1) + (t >> 64) + (s >> 64);
+    zs[k] := low s;
+    zs[k + 1] := low u;
+    square_row (i + 1) (k + 2) xs zs (low (u >> 64))
+  )
+  | _ _ _ _ _ -> ()
+
+// zs = zs * 2^n for an n below 64, and what goes behind the last digit.
+let {super} raise : u32 -> mut {r} (slice u64) -> u64 / state r :=
+  | n zs -> raise_row 0 0 n zs
+
+let raise_row : u32 -> u64 -> u32 -> mut {r} (slice u64) -> u64 / state r :=
+  | i c n zs when i < slice.len zs -> (
+    let x := zs[i];
+    zs[i] := (x << (n & 63)) + c;
+    raise_row (i + 1) (x >> 1 >> (63 - (n & 63) & 63)) n zs
+  )
+  | _ c _ _ -> c
+
+// zs = zs / 2^n for an n below 64, without what stands behind the point.
+let {super} lower : u32 -> mut {r} (slice u64) -> () / state r :=
+  | n zs -> lower_row (slice.len zs) 0 n zs
+
+// The digits below the i-th one from the top down. c came out of the one above.
+let lower_row : u32 -> u64 -> u32 -> mut {r} (slice u64) -> () / state r :=
+  | 0 _ _ _ -> ()
+  | i c n zs when i - 1 < slice.len zs -> (
+    let x := zs[i - 1];
+    zs[i - 1] := (x >> (n & 63)) + c;
+    lower_row (i - 1) (x << 1 << (63 - (n & 63) & 63)) n zs
+  )
+  | _ _ _ _ -> ()
+
+// zs = zs / d and what is left over, for a d whose highest bit is 1 and its inverse v.
+let {super} divide : u64 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | d v zs -> divide_row (slice.len zs) 0 d v zs
+
+let divide_row : u32 -> u64 -> u64 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | 0 r _ _ _  -> r
+  | n r d v zs -> match n - 1 with
+    | i when i < slice.len zs -> (
+      let (q, s) := digit_over d v r zs[i];
+      zs[i] := q;
+      divide_row i s d v zs
+    )
+    | _                       -> r
+
+// 2^128 - 1 over d less 2^64, for a d whose highest bit is 1.
+let {super} inverse : u64 -> u64 :=
+  | d -> match u128 d with
+    | 0 -> 0
+    | n -> low (div (0xffffffffffffffffffffffffffffffff - (n << 64)) n)
+
+// The quotient of a * 2^64 + b by d and the rest, for an a below d. v is the inverse
+// of d, so two products take the place of a division. See Möller and Granlund, Improved
+// division by invariant integers.
+let {super} digit_over : u64 -> u64 -> u64 -> u64 -> (u64, u64) :=
+  | d v a b -> (
+    let t := u128 v * u128 a + (u128 a << 64) + u128 b;
+    let q := low (t >> 64) + 1;
+    let r := b - q * d;
+    match low t < r with
+      | true  -> digit_near d (q - 1) (r + d)
+      | false -> digit_near d q r
+  )
+
+let digit_near : u64 -> u64 -> u64 -> (u64, u64) :=
+  | d q r when r < d -> (q, r)
+  | d q r            -> (q + 1, r - d)
+
+let env.module := env.std.num.rows
