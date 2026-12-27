@@ -77,16 +77,21 @@ Comparison uses storage identity of the supported scalar, independent of
 overloaded equality. compare_exchange and compare_exchange_weak take the
 cell, expected, desired, success order and failure order. Return the old
 value as a `result t t`, under ok on success and under err on failure. Success is one RMW. Failure reads only.
-Only weak may fail on equality. No ABA protection is implied. Use this
+Only weak may fail on equality. So the constructor tells whether the cell was
+written, and a comparison of the old value with the expected one does not. Both
+arms have the type `t`, since a failed comparison is a read, and a read gives a
+value that meets the predicate of the cell. No ABA protection is implied. Use this
 portable subset even if a backend accepts stronger failure orders.
 
 A cell may hold a [refinement](09-types.md#propositions-and-equality) of such an
-integer. Its predicate then holds for every value that any thread reads there, in
-each order: the first value and every written one need evidence. A store, a swap and
-the desired value of a comparison enter the refinement as any value does. The
-expected value need not. Any other update needs evidence that it keeps the predicate
-for every old value that has it. A guard on an earlier load is none, since another
-thread may write in between. A loan of such a cell is no loan of a cell of the integer.
+integer. Its predicate then holds for every value that any thread reads there,
+in each order: the first value and every written one need evidence. A store, a
+swap and the desired value of a comparison enter the refinement as any value
+does. The expected value need not. Any other update needs evidence that it keeps
+the predicate for every old value that has it. If the refinement has a [second
+predicate](09-types.md#transitions), each write needs evidence for it too. A
+guard on an earlier load is none, since another thread may write in between. A
+loan of such a cell is no loan of a cell of the integer.
 
 | Success | Valid failure |
 | --- | --- |

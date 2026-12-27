@@ -92,6 +92,40 @@ A Boolean decision supplies proof evidence only through a checked reflection lem
 
 A refinement combines a representation with a predicate. Require evidence at construction. Nominality alone does not exclude zero. Track pre-state and post-state separately for mutable contracts, e.g. a sort preserves length. A public precondition constrains callers. A postcondition constrains implementations. A theorem about a definition may also be proved separately without attaching additional obligations to every call.
 
+### Transitions
+
+A refinement may have a second predicate, over two values. It says which value may follow another one in the same place:
+
+```text
+let phase := refine u32 (| s -> s < 4) (| old new -> (new = old) ∨ (new = old + 1))
+```
+
+A value enters the type by the first predicate alone, also as the first value of a place, since no value was there before. Every later write needs evidence for both. The old value is the one that the write replaces. If the program does not know it, the evidence has to hold for every value of the type.
+
+Both predicates are conditions, as that of a guard is, and not propositions. So their arithmetic wraps at the width of the type: `new = old + 1` lets 0 follow the greatest `u32`, unless the first predicate excludes one of the two.
+
+A write of the value that is there already is a step from it to itself, and the relation has to allow it. This includes an atomic `fetch_max` that keeps the old number. So any two neighboring writes of a place are related, and a proof about its history needs no exception. Two reads that are further apart are related only by a chain of such steps. A relation need not be transitive.
+
+Knowledge of the old value ends wherever something else may write the place: at a call that gets the place or a loan of its owner, at a function value that may have captured it, and behind arms of which one wrote. The guard of a mutex keeps other threads out while it lives. Between two operations on an atomic cell another thread may always write, so only a successful comparison knows what it replaced.
+
+An operation that writes without asking for evidence rejects such a type. A swap, a replacement and a function over a type parameter are written for every type and know no relation. Accepting one there would lose the relation without a word. For the same reason an exclusive loan of a `phase` is neither one of a `u32` nor one of another refinement.
+
+Both predicates may have several clauses, which take the values apart as the clauses of a function do. The first one that matches decides, and together they have to cover the type:
+
+```text
+let run := refine job
+  (| (running n) -> n < 4
+   | _           -> true)
+  (| idle        (running n) -> n = 0
+   | (running a) (running b) -> b = a + 1
+   | (running _) done        -> true
+   | _           _           -> false)
+```
+
+So a state machine reads as a table of its steps. A clause that is never reached, and a value that no clause takes, are errors as in any `match`.
+
+The states may be the constructors of a sum. A relation says nothing about progress: no state has to be reached. Nothing tests it at run time. [Transitions](../../elaborate/transitions.md) has the subset that the checker accepts now.
+
 In a proposition a machine number stands for the integer that it holds, as in an index. `i + 1` is one more than `i` also for the greatest `u32`, and it does not wrap. In `at xs i` for a function with an input `{h @ 0 : i < n}`, the search for the omitted proof may use all that holds at the call. A written one, as in `at xs i {h := e}`, has to show the proposition by itself.
 
 Use ordinary proof terms, scoped rule sets, automatic proof search and interactive holes. A hole reports the local context, target and unresolved constraints. A tactic receives the expected proposition and produces evidence for independent checking. A simplifier rule is not a new definitional equality. Search limits are measured in deterministic steps. Timeout, exhaustion and unknown never count as success. No proof from unchecked foreign behavior or unverified automation may enter the kernel.

@@ -21,9 +21,8 @@ Nothing tests either condition when the program runs. The place needs no thread 
 field, an [atomic cell](atomics.md) and the contents of a [mutex](mutexes.md) follow the
 same rule.
 
-[Chapter 9](../.x/spec/09-types.md#propositions-and-equality) asks to track the state before
-and behind a change separately. It does not give the words for it. The second clause and
-the rules here are a proposal for that.
+[Chapter 9](../.x/spec/09-types.md#transitions) has the rule and its reasons. This page says
+what the checker accepts now.
 
 ## States with names
 
