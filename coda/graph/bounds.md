@@ -16,8 +16,7 @@ A `load8` gives a number from 0 to 255, and a `load16` one from 0 to 65535. Behi
 
 This holds in the block behind the edge if no other edge leads there, and in
 all blocks below that one. An input of a block can be what any of its edges
-gives. The pass goes through the blocks once, so an input of a loop can be any
-number.
+gives. For an input of a loop see [below](#rounds-of-a-loop).
 
 | Found | Then |
 | --- | --- |
@@ -31,6 +30,28 @@ So a check goes away behind an equal or a stronger one. A division stays as
 long as its divisor can be 0. The pass knows nothing about 64 bits. It takes a
 limited number of steps for each block, so it can miss a decision in a function
 with very many tests.
+
+## Rounds of a loop
+
+The pass goes through the blocks in one direction, and an edge back to a loop comes
+from a block that it has not seen yet. So it guesses, see [turns.lyr](turns.lyr):
+
+```text
+i = 2; while i < 100 { ... i = i + 1 }
+
+first    i is 2          the way back gives 3, so the upper bound breaks
+second   i is 2 or more  the way back gives 3 to 100, and nothing breaks
+```
+
+An input has the bounds that the edges into the loop give it. If a way back leaves one of
+them, that one becomes 0 or 4294967295, and the pass starts again. Once no bound breaks,
+all of them hold in each round, since they held in the one before. Then the pass goes
+through the function once more and uses them. Before that it changes nothing. So here
+`i - 1` cannot wrap, and the check that it is below 100 goes away.
+
+A step that a run brings along can lead anywhere, and then both bounds break. After four
+times without an end an input of a loop can be any number. The same holds in a module of
+38,000 units of work or more, since all passes of a request have to fit one budget.
 
 ## Items of a window
 

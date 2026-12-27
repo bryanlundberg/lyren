@@ -1,0 +1,119 @@
+// What holds for the inputs of a loop in every round. An input starts with what the edges
+// into the loop give it, and a round may give it anything else. So `ranges` goes through
+// the function a few times without changing it:
+//
+//   i = 2 at first         2 to 2
+//   i + 1 at the end       3 is outside of that, so 2 to 4294967295
+//   i + 1, if i < 100      3 to 100, which is inside
+//
+// A bound that some round breaks gives way to the one that always holds. Once no round
+// breaks any, all of them hold: at the start by the edges into the loops, and in each
+// round since they held in the one before it. Then `ranges` goes through the function once
+// more, and that time it uses them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.homes
+
+let env.package.graph.bounds
+
+let env.package.graph.notes
+
+// Eight bytes for each value: the least and the greatest number of an input of a loop.
+let guesses := notes.stop
+
+// A byte for each value: 1 if its least number gave way, and 2 more if the greatest did.
+let broken := guesses + 8 * places.value_room
+
+// What `ranges` does now, and how many bounds gave way in this round.
+let state      := broken + places.value_room + 4
+
+let changes    := state + 4
+
+let {pub} stop := changes + 4
+
+let {pub} mode := (
+  | plain // An input of a loop can be anything
+  | trying // Nothing changes but the guesses
+  | sure // The guesses hold
+)
+
+let {pub} now : bytes -> mode :=
+  | b -> match cells.load4 b state with
+    | 0 -> plain
+    | 1 -> trying
+    | _ -> sure
+
+let {pub} go_on : bytes -> mode -> u32 :=
+  | b it -> (
+    let _ := cells.store4 b changes 0;
+    match it with
+      | plain  -> cells.store4 b state 0
+      | trying -> cells.store4 b state 1
+      | sure   -> cells.store4 b state 2
+  )
+
+let {pub} forget : bytes -> u32 :=
+  | b -> cells.clear b broken (broken + cells.load b places.value_count / 2 * 2 + 2)
+
+let {pub} changed : bytes -> u32 :=
+  | b -> cells.load4 b changes
+
+// The inputs of a block that a later one leads back to. The edges before it have told what
+// they give.
+let {pub} open : bytes -> u32 -> u32 -> u32 :=
+  | b v last -> match v with
+    | _ when v = last -> 0
+    | _ -> (
+      let _ := match homes.type b v with
+        | 0 -> match now b with
+          | plain  -> notes.define b v 0 bounds.most
+          | trying -> guess b v (notes.least b v) (notes.greatest b v)
+          | sure   -> take b v
+        | _ -> notes.define b v 0 bounds.most;
+      open b (v + 1) last
+    )
+
+// An input without a number has no edge before it.
+let guess : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v low high -> (
+    let gone := get (b, broken + v);
+    let from := match high < low with
+      | true  -> 0
+      | false -> low * (1 - gone % 2);
+    let to := match gone / 2 with
+      | 0 when low < high + 1 -> high
+      | _                     -> bounds.most;
+    let _ := cells.store4 b (guesses + 8 * v) from;
+    let _ := cells.store4 b (guesses + 8 * v + 4) to;
+    take b v
+  )
+
+let take : bytes -> u32 -> u32 :=
+  | b v ->
+    cells.load4 b (guesses + 8 * v + 4)
+      |> notes.define b v (cells.load4 b (guesses + 8 * v))
+
+// An edge back to a loop gives its input v these numbers.
+let {pub} come_back : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v low high -> match homes.type b v with
+    | 0 -> (
+      let gone := get (b, broken + v);
+      let less := match low < cells.load4 b (guesses + 8 * v) with
+        | true  -> 1
+        | false -> 0;
+      let more := match cells.load4 b (guesses + 8 * v + 4) < high with
+        | true  -> 2
+        | false -> 0;
+      match less + more with
+        | 0 -> 0
+        | _ -> (
+          let _ := put (b, broken + v, gone + less + more);
+          cells.store4 b changes (cells.load4 b changes + 1)
+        )
+    )
+    | _ -> 0

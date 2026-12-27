@@ -65,10 +65,11 @@ needs `moved.lyr`, which knows neither, and is never the reason for another answ
 | `unwritten` | `convert` has no module of Wire v2, and its refusal is not the answer of the tool: the graph has no such profile, or a size is over a limit of the format | Yes |
 | `differs` | None of these | Yes |
 
-A line of [formats.txt](formats.txt) is `CASE | TOOLS | KIND | ANSWER`, where ANSWER is the
-first line of what the module of Wire v2 gets, `-` for a program. A case with a difference
-that has no line fails and prints it. A line can name several tools, and a new one needs a
-reason. The `differs` lines have these:
+A line of [formats.txt](formats.txt) is `CASE | TOOLS | KIND | ANSWER`, where ANSWER is
+the first line of what the module of Wire v2 gets, `-` for a program, and only `some`
+where [`optimize` has to go on](../../../coda/graph/groups.md#a-pass-in-several-requests).
+A case with a difference that has no line fails and prints it. A line can name several
+tools, and a new one needs a reason. The `differs` lines have these:
 
 | Cases | Reason |
 | --- | --- |
@@ -77,6 +78,7 @@ reason. The `differs` lines have these:
 | `moved_many` | A function would have more literals than [the reader of Wire v2](../../../coda/graph/wire.md#the-way-back) takes, so it stays as it was |
 | `halted_waits`, `thread_send_store` | Two threads take other turns, since a literal is no step |
 | `priced` | A literal is no instruction, so a module of Wire v2 has less work and fewer bytes of records |
+| `check_sum`, `check_wrong`, `compile_sum` | A literal is no instruction, so the work of one turn of `optimize` ends behind a later pass. The last turn gives the same program |
 | `far_across`, `far_trap` | riscv64 writes the far jumps of an island in the order of the name numbers, which the two readers give [differently](../../../coda/graph/wire.md#the-graph-of-a-module). Both programs end the same |
 | The rows of `across_twice` | The pass puts the new blocks of a loop behind the old ones, and Wire v2 writes them in the order of the graph. A program has them in the order of its module. `moved.lyr` knows the order only in suite 86, from [written.txt](wire/written.txt). Both programs end the same |
 

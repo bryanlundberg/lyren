@@ -30,10 +30,14 @@ let env.package.graph.notes
 
 let env.package.graph.window
 
+let env.package.graph.starts
+
+let env.package.graph.turns
+
 // Twenty bytes for each block: how many edges can lead to it, how many of
 // them the pass has seen, what these say, two free bytes, then the least and
 // the greatest number of a case and the place of the switch.
-let doors := notes.stop
+let doors := turns.stop
 
 // Two bytes for the block that the pass is in, and two free ones.
 let current := doors + 81920
@@ -45,14 +49,76 @@ let {pub} extent := current + 4
 // How many blocks above a comparison the pass asks for one that says as much.
 let most_above := 8
 
+// In a module of less work than this the pass goes through a function with a loop up to so
+// many times more, to find what holds in every round, see turns.lyr. All passes of a request
+// still fit the budget then, if they have that little to do.
+let small      := 38000
+
+let most_tries := 4
+
 // Return how many values and switches got an answer.
 let {pub} function : bytes -> u32 -> u32 :=
+  | b reached -> (
+    let tries := match starts.total b < small with
+      | true  -> most_tries
+      | false -> 0;
+    let _ := turns.go_on b turns.plain;
+    match has_loop b reached 0 with
+      | true  -> (
+        let _ := turns.forget b;
+        try b reached tries
+      )
+      | false -> once b reached
+  )
+
+let once : bytes -> u32 -> u32 :=
   | b reached -> (
     let _ := notes.begin b;
     let _ := each_door b reached 0;
     let _ := each_edge b reached 0;
     blocks b reached 0 0 0
   )
+
+let try : bytes -> u32 -> u32 -> u32 :=
+  | b reached left -> match left with
+    | 0 -> (
+      let _ := turns.go_on b turns.plain;
+      once b reached
+    )
+    | _ -> (
+      let _ := turns.go_on b turns.trying;
+      let _ := once b reached;
+      match turns.changed b with
+        | 0 -> (
+          let _ := turns.go_on b turns.sure;
+          once b reached
+        )
+        | _ -> try b reached (left - 1)
+    )
+
+// Whether an edge leads back to a block with an input.
+let has_loop : bytes -> u32 -> u32 -> bool :=
+  | b reached k -> match k with
+    | _ when k = reached -> false
+    | _ -> (
+      let n := flow.nth b reached k;
+      let (edge, left) := stand.edges b n;
+      match leads_back b n edge left with
+        | true  -> true
+        | false -> has_loop b reached (k + 1)
+    )
+
+let leads_back : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n edge left -> match left with
+    | 0 -> false
+    | _ -> (
+      let to := cells.load b edge;
+      let (following, rest) := code.next_edge b edge left;
+      match cells.load b (edge + 2) with
+        | 0 -> leads_back b n following rest
+        | _ when flow.order b to < flow.order b n -> leads_back b n following rest
+        | _                                       -> true
+    )
 
 let door : u32 -> u32 :=
   | n -> doors + 20 * n
@@ -136,7 +202,7 @@ let inputs : bytes -> u32 -> u32 -> u32 -> access -> u32 :=
       let _     := listen b n;
       given
     )
-    | unseen -> unknown b first last
+    | unseen -> turns.open b first last
     | barred -> unknown b first last
 
 let unknown : bytes -> u32 -> u32 -> u32 :=
@@ -160,7 +226,7 @@ let settle : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let one_number : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v low high -> match high - low with
-    | 0 when stand.is_original b v -> stand.set_literal b v low 0
+    | 0 when stand.is_original b v -> literal_for b v low 0
     | _                            -> 0
 
 // What a switch reads if it takes the only edge to a block.
@@ -271,10 +337,24 @@ let check : bytes -> u32 -> u32 -> u32 :=
       let _ := notes.learn b v 1 bounds.most notes.far;
       0
     )
-    | _ -> (
-      let _ := stand.settle b at;
-      1
-    )
+    | _ -> match is_trying b with
+      | true  -> 0
+      | false -> (
+        let _ := stand.settle b at;
+        1
+      )
+
+// While the guesses about loops may be wrong, nothing changes.
+let is_trying : bytes -> bool :=
+  | b -> match turns.now b with
+    | turns.trying -> true
+    | turns.plain  -> false
+    | turns.sure   -> false
+
+let literal_for : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v low high -> match is_trying b with
+    | true  -> 0
+    | false -> stand.set_literal b v low high
 
 let pair : bytes -> u32 -> u32 -> u32 :=
   | b at v -> (
@@ -289,7 +369,7 @@ let pair : bytes -> u32 -> u32 -> u32 :=
     let _ := notes.define b v low high;
     match bounds.gist_of op low high xl xh yl yh with
       | bounds.itself    -> compare b op v x y
-      | bounds.only k    -> stand.set_literal b v k 0
+      | bounds.only k    -> literal_for b v k 0
       | bounds.the_left  -> stand_for b v x
       | bounds.the_right -> stand_for b v y
   )
@@ -299,7 +379,7 @@ let compare : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b op v x y -> match bounds.kind_of op with
     | bounds.test r   -> match notes.can_meet b x y with
       | notes.possible -> 0
-      | notes.left_out -> stand.set_literal b v r 0
+      | notes.left_out -> literal_for b v r 0
     | bounds.below    -> match stand.meaning_of x with
       | stand.known -> 0
       | stand.other_value -> match stand.definition b x |> wrap_test b v y with
@@ -315,7 +395,7 @@ let told_above : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0               -> 0
     | _ when left = 0 -> 0
     | _ -> match says_below b n x y with
-      | true  -> stand.set_literal b v 1 0
+      | true  -> literal_for b v 1 0
       | false -> told_above b (flow.parent b n) v x y (left - 1)
 
 let says_below : bytes -> u32 -> u32 -> u32 -> bool :=
@@ -372,7 +452,7 @@ let sum_at : bytes -> u32 -> u32 :=
 let no_wrap : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v p q -> match bounds.most - notes.greatest b p with
     | _ when bounds.most - notes.greatest b p < notes.greatest b q -> 0
-    | _ -> stand.set_literal b v 0 0
+    | _ -> literal_for b v 0 0
 
 // Only a comparison of 64 bits gives a value with bounds.
 let wide_pair : bytes -> u32 -> u32 -> u32 :=
@@ -384,10 +464,12 @@ let wide_pair : bytes -> u32 -> u32 -> u32 :=
   )
 
 let stand_for : bytes -> u32 -> u32 -> u32 :=
-  | b v x -> (
-    let _ := stand.set b v x;
-    1
-  )
+  | b v x -> match is_trying b with
+    | true  -> 0
+    | false -> (
+      let _ := stand.set b v x;
+      1
+    )
 
 // The edges that a run can take from the end of a block.
 let ways := (
@@ -432,10 +514,12 @@ let switch : bytes -> u32 -> u32 -> access -> u32 :=
     match open with
       | any    -> 0
       | no_way -> 0
-      | only edge -> (
-        let _ := stand.decide b n edge;
-        1
-      )
+      | only edge -> match is_trying b with
+        | true  -> 0
+        | false -> (
+          let _ := stand.decide b n edge;
+          1
+        )
   )
 
 // Go through all numbers that a switch can read, if they are few. If it can
@@ -522,8 +606,21 @@ let follow : bytes -> u32 -> u32 -> u32 -> word -> u32 :=
         let v  := flow.first_value b to;
         give b (edge + 4) (code.after_edge b edge) v from says
       )
-      | _                                       -> 0
+      | _ -> match turns.now b with
+        | turns.trying ->
+          flow.first_value b to |> back b (edge + 4) (code.after_edge b edge)
+        | turns.plain  -> 0
+        | turns.sure   -> 0
   )
+
+let back : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let x := cells.load b at |> stand.resolve b;
+      let _ := notes.greatest b x |> turns.come_back b v (notes.least b x);
+      back b (at + 2) last (v + 1)
+    )
 
 let remember : bytes -> u32 -> u32 -> word -> u32 :=
   | b at from says -> match says with
