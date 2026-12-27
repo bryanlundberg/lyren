@@ -60,7 +60,12 @@ if [ "${1-}" = dashboard ]; then
     shift
     case ${1-} in
         --help) echo "$usage"; exit ;;
-        --watch) watch=1; shift; set -- progress "$@" ;;
+        --watch)
+            shift
+            [ "${1-}" != --help ] || { echo "$usage"; exit; }
+            exec node .x/dashboard/watch.mjs "$@" ;;
+        # watch.mjs asks for its tools in a directory that it owns and removes.
+        --prepare) watch=${2:?}; set -- progress ;;
         '')
             [ -s .work/progress.json ] || { echo 'Run ./x progress first.' >&2; exit 1; }
             page=$(mktemp .work/page.XXXXXXXX)
@@ -101,8 +106,11 @@ fi
 if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
     boot=${lyr%/*}
     tools=$boot/workspace-tools
-    work=$(mktemp -d .work/progress.XXXXXXXX)
-    trap 'rm -rf "$work"' EXIT
+    work=$watch
+    if [ -z "$work" ]; then
+        work=$(mktemp -d .work/progress.XXXXXXXX)
+        trap 'rm -rf "$work"' EXIT
+    fi
     progress_program() {
         "$2" < "$work/$1.lyr" > "$work/$1.image"
         if [ "$(uname -s)" = Darwin ]; then
@@ -128,7 +136,7 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
         node .x/dashboard/terminal.mjs "$snapshot" "$work/tui" "$painter"
         exit
     fi
-    if [ -z "$watch" ] && [ "$#" != 1 ] && { [ "$#" != 2 ] || [ "$2" != --github ]; }; then
+    if [ "$#" != 1 ] && { [ "$#" != 2 ] || [ "$2" != --github ]; }; then
         echo 'Usage: ./x progress [--github]' >&2
         exit 2
     fi
@@ -139,10 +147,10 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
     "$work/report" --reader > "$work/cases.lyr"
     progress_program cases "$tools/c0_wide" "$tools/darwin_arm64" "$tools/filter"
     if [ -n "$watch" ]; then
-        shift
         cp .x/coverage.lyr .x/laws.lyr "$work/"
         dashboard > "$work/index.html"
-        exec node .x/dashboard/watch.mjs "$work" "$lyr" "$@"
+        printf '%s\n' "$lyr"
+        exit
     fi
     "$work/report" "$work" "$lyr" > "$work/progress.json"
     if [ "${2-}" = --github ]; then

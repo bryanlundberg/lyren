@@ -207,6 +207,20 @@ test('Watch retries serially and keeps the last valid revision when stale', asyn
   assert.equal(await status.innerText(), 'Following origin/main')
 })
 
+test('Watch recovers from a malformed shard path while Cases is open', async t => {
+  const {page, reply, tick} = await watchPage(t)
+  await reply(200, snapshot)
+  await visit(page, 'Cases')
+  const invalid = structuredClone({...snapshot, revision:'c'.repeat(64), issueLinks:[], issues:[]})
+  invalid.shards[0].source = '/' + invalid.shards[0].source
+  await tick()
+  await reply(200, invalid)
+  await page.getByRole('status', {name:'Updates'}).filter({hasText:/stale/i}).waitFor()
+  await tick()
+  await reply(200, {...snapshot, revision:'b'.repeat(64)})
+  await page.locator('.revision').filter({hasText:'bbbbbbbbb'}).waitFor()
+})
+
 test('Watch updates preserve the comparison, filters and search selection', async t => {
   const {page, reply, tick} = await watchPage(t)
   await reply(200, snapshot)

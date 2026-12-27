@@ -1,18 +1,72 @@
 // Run after ./x boot. Both checkouts come from committed sources only.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import {
-  mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync,
+  unlinkSync, writeFileSync
 } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { run } from './process.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
 const manifest = 'lyren/.x/runner/shards.txt'
+const rules = 'lyren/.x/spec/rules.files'
 const issues = '.x/progress/issues.txt'
+
+function assertEnded(file) {
+  const pid = Number(readFileSync(file, 'utf8'))
+  assert.ok(pid > 0)
+  assert.throws(() => process.kill(pid, 0), {code:'ESRCH'})
+}
+
+test('A stopped command leaves no process of its group', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'watch-group-'))
+  t.after(() => rmSync(dir, {recursive:true, force:true}))
+  const {signal} = new AbortController()
+
+  // The leader ends on SIGTERM. Its child ignores the signal.
+  function hold(name, options) {
+    const script = `(trap '' TERM; exec sleep 60) > /dev/null & echo $! > "$1"; wait`
+    return run('sh', ['-c', script, 'sh', join(dir, name)], options)
+  }
+
+  await assert.rejects(hold('timeout', {signal, limit:500}), {message:'sh timed out'})
+  assertEnded(join(dir, 'timeout'))
+  const stopping = new AbortController()
+  const held = hold('abort', {signal:stopping.signal})
+  setTimeout(() => stopping.abort(), 500)
+  await assert.rejects(held, {message:'sh was stopped'})
+  assertEnded(join(dir, 'abort'))
+  await assert.rejects(run('yes', [], {signal}), {message:'yes wrote too much output'})
+})
+
+test('A failed command reports its status without its output', async () => {
+  const {signal} = new AbortController()
+  const script = 'echo secret; echo secret >&2; '
+  await assert.rejects(run('sh', ['-c', script + 'exit 3'], {signal}),
+    {message:'sh exited with code 3'})
+  await assert.rejects(run('sh', ['-c', script + 'kill -9 $$'], {signal}),
+    {message:'sh was ended by SIGKILL'})
+})
+
+test('Watch rejects bad arguments and never removes a directory they name', t => {
+  mkdirSync(join(root, '.work'), {recursive:true, mode:0o700})
+  const dir = mkdtempSync(join(root, '.work/progress.ab'))
+  t.after(() => rmSync(dir, {recursive:true, force:true}))
+  const path = '.work/' + dir.split('/').at(-1)
+  const watch = args => spawnSync(process.execPath, ['.x/dashboard/watch.mjs', ...args],
+    {cwd:root, encoding:'utf8'})
+  for (const args of [[path, 'lyr'], ['--interval', '0'], ['--port', '65536']]) {
+    const {status, stderr} = watch(args)
+    assert.equal(status, 2, stderr)
+  }
+  assert.ok(existsSync(dir))
+})
 
 test('Watch keeps the last good snapshot of main', {timeout:180_000}, async t => {
   const lyr = resolve(root, readFileSync(join(root, '.work/boot-path'), 'utf8').trim())
@@ -20,11 +74,12 @@ test('Watch keeps the last good snapshot of main', {timeout:180_000}, async t =>
   const origin = join(dir, 'origin')
   const client = join(dir, 'client')
   const work = join(client, '.work')
+  const bin = join(dir, 'bin')
   const env = {
-    PATH:process.env.PATH, TMPDIR:dir, LYREN:lyr, GIT_ALLOW_PROTOCOL:'file',
+    PATH:bin + ':' + process.env.PATH, TMPDIR:dir, LYREN:lyr, GIT_ALLOW_PROTOCOL:'file',
     GIT_CONFIG_GLOBAL:'/dev/null', GIT_CONFIG_NOSYSTEM:'1'
   }
-  let watch
+  let watch, log = ''
   t.after(async () => {
     if (watch?.kill('SIGKILL')) await once(watch, 'close')
     rmSync(dir, {recursive:true, force:true})
@@ -36,11 +91,24 @@ test('Watch keeps the last good snapshot of main', {timeout:180_000}, async t =>
 
   function publish(path, content, message) {
     writeFileSync(join(origin, path), content)
+    return commit(path, message)
+  }
+
+  function commit(path, message) {
     git(origin, 'add', '--', path)
     git(origin, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
       'commit', '-q', '-m', message)
     return git(origin, 'rev-parse', 'HEAD')
   }
+
+  // While the file hold exists, tar waits for a child of its own.
+  const tar = execFileSync('sh', ['-c', 'command -v tar'], {encoding:'utf8'}).trim()
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'tar'), `#!/bin/sh
+[ -e '${bin}/hold' ] || exec '${tar}' "$@"
+sleep 60 & echo $! > '${bin}/pid'
+wait
+`, {mode:0o700})
 
   git(dir, 'clone', '-q', '--no-local', '--depth=1', pathToFileURL(root).href, origin)
   git(origin, 'remote', 'remove', 'origin')
@@ -70,7 +138,11 @@ test('Watch keeps the last good snapshot of main', {timeout:180_000}, async t =>
   const shards = readFileSync(join(origin, manifest))
   publish(manifest, 'missing final LF', 'test: start without a valid snapshot')
   watch = spawn('./x', ['dashboard', '--watch', '--interval', '1', '--port', '0'], {
-    cwd:client, env, stdio:['ignore', 'pipe', 'inherit']
+    cwd:client, env, stdio:['ignore', 'pipe', 'pipe']
+  })
+  watch.stderr.setEncoding('utf8').on('data', text => {
+    log += text
+    process.stderr.write(text)
   })
   const closed = once(watch, 'close')
   const lines = createInterface({input:watch.stdout})
@@ -124,10 +196,37 @@ test('Watch keeps the last good snapshot of main', {timeout:180_000}, async t =>
   await snapshot(publish(manifest, shards, 'test: repair the corpus'))
   checkClient()
 
+  // Both paths and the link exist, but lead out of the archived commit.
+  const texts = readFileSync(join(origin, rules), 'utf8')
+  const guide = readFileSync(join(origin, issues))
+  async function refuse(revision, reason) {
+    await t.waitFor(() => assert.ok(log.includes(`collect ${revision} (${reason})`)),
+      {interval:200, timeout:45_000})
+  }
+  await refuse(publish(manifest, shards + '\n', 'test: leave an empty path'),
+    `Unexpected path at ${manifest}:${shards.toString().split('\n').length}`)
+  await refuse(publish(manifest, '/' + shards, 'test: start with a slash'),
+    `Unexpected path at ${manifest}:1`)
+  publish(manifest, shards, 'test: restore the shards')
+  await refuse(publish(rules, '../../../' + texts, 'test: leave the tree'),
+    `Unexpected path at ${rules}:1`)
+  publish(rules, texts, 'test: restore the rules')
+  unlinkSync(join(origin, issues))
+  symlinkSync(join(client, issues), join(origin, issues))
+  await refuse(commit(issues, 'test: link to the client'), 'Symbolic link in the data')
+  unlinkSync(join(origin, issues))
+  await snapshot(publish(issues, guide, 'test: restore the issues'))
+  checkClient()
+
+  writeFileSync(join(bin, 'hold'), '')
+  publish(issues, 'R001 #1\n', 'test: stop during a collection')
+  await t.waitFor(() => assert.ok(readFileSync(join(bin, 'pid'), 'utf8').endsWith('\n')),
+    {interval:100, timeout:45_000})
   watch.kill('SIGTERM')
-  const [code, signal] = await closed
-  assert.ok(code === 0 || signal === 'SIGTERM', `Watch exited with ${code ?? signal}`)
-  assert.deepEqual(readdirSync(dir).sort(), ['client', 'origin'])
+  const [code] = await closed
+  assert.equal(code, 0)
+  assertEnded(join(bin, 'pid'))
+  assert.deepEqual(readdirSync(dir).sort(), ['bin', 'client', 'origin'])
   assert.deepEqual(readdirSync(work).sort(), ['dashboard.html', 'progress.json'])
   checkClient()
 })

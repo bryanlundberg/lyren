@@ -10,6 +10,7 @@ const evidence = {
   both: 'Both sides', one: 'One side', model: 'Models only', none: 'No evidence'
 }
 const pages = { overview: 'Overview', cases: 'Cases', rules: 'Rules', areas: 'Work areas', issues: 'Issues' }
+const sourcePath = /^(?:[\w-]+\/)*[\w-]+\.lyr$/
 const fmt = v => v.toLocaleString('en-US')
 const percent = (a, b) => b ? +(a * 100 / b).toFixed(1) + '%' : '—'
 const has = (obj, key) => Object.hasOwn(obj, key)
@@ -40,7 +41,7 @@ function readSnapshot(json) {
   const topics = new Map(), cases = new Map(), summary = empty()
   let waiting = 0
   for (const shard of d.shards) {
-    requireField(typeof shard.source === 'string' && /^[\w/-]+\.lyr$/.test(shard.source)
+    requireField(typeof shard.source === 'string' && sourcePath.test(shard.source)
       && Array.isArray(shard.cases), 'source')
     const key = shard.source.split('/')[0]
     if (!topics.has(key)) topics.set(key, { key, cases: 0, ...empty() })
@@ -134,6 +135,6 @@ function referenceCounts(ticket) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { readSnapshot, pages, phases, category, evidence, states, issueUrl,
+  module.exports = { readSnapshot, sourcePath, pages, phases, category, evidence, states, issueUrl,
     plain, references, referenceCounts, fmt, percent, total }
 }

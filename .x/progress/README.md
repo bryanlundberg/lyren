@@ -23,15 +23,20 @@ for a free port. Stop the server with Ctrl-C.
 
 The host updates only the remote-tracking branch `origin/main`. It reads
 the corpus, rules and handoff from one commit at a time in a private
-directory. It uses the local collector and viewer. Your current branch,
-index, edits and saved files in `.work` stay in place. The live view uses
-the issue links in the commit without querying GitHub for their states.
+directory. It uses the local collector and viewer. It refuses a commit with
+symbolic links in this data or an unexpected path in a manifest. Your
+current branch, index, edits and saved files in `.work` stay in place. The
+live view uses the issue links in the commit without querying GitHub for
+their states.
 
 The page shows the measured revision and keeps your search and comparison
 when the revision changes. If a fetch or collection fails, it marks the
-last good snapshot as stale and tries again. If you open a local JSON file,
-select **Follow origin/main** to resume. Restart the command after updating
-the local tools to read a newer corpus format.
+last good snapshot as stale and tries again. The terminal names the step that
+failed but not the output of Git. Run `git fetch origin main` to see it. The
+host cannot ask for a password, so set up a credential helper or an SSH agent.
+If you open a local JSON file, select **Follow origin/main** to resume.
+Restart the command after updating the local tools to read a newer corpus
+format.
 
 ## Generate data
 
