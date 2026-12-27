@@ -158,9 +158,12 @@ a little-endian u32 length followed by a 64-byte digest and 1 byte to
 16 MiB of B0. The length includes the digest. Records can be missing
 or out of order. The driver selects by digest. A failed client process
 returns no records. Keep the client's status and size reports on stderr
-so that an image can contain arbitrary bytes. A boundary only selects
-bytes to check. Each hash provider sees a private copy of that slice.
-Start at most four providers and wait for all of them before exiting.
+so that an image can contain arbitrary bytes. Require one complete report
+per key and consume the exact response size. Stage each slice in a private
+file and pass all the descriptor names to one SHA-256 process. The
+[same row check](digest.lyr) as for action keys must succeed for the entire
+list before emitting any record. Compare each digest with its own key.
+A mismatch omits only that image, even between two valid images.
 
 Operations 53–59 are [opt-in HTTP requests](../../shared_cache.md#http-store).
 The [adapter](http.lyr) uses the host's `/usr/bin/curl` as a bootstrap

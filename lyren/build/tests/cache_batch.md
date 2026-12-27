@@ -241,6 +241,13 @@ the index in that copy only. The index records its input and returns a
 miss. No HTTP server is needed. Three valid inputs use one process and
 send three keys. Even a fault in the last row must prevent every query.
 
+To exercise the same faults on downloads, run the block with
+`export CHECK_BLOBS=1` on the [private host](README.md#replay-an-http-cache-on-macos)
+with port 18764 free. Three bodies must use a single provider. Corrupt
+the middle body and require both other frames byte for byte. A bad
+provider reply must suppress the whole group. A zero-length middle
+body must reject the transfer before the provider starts.
+
 ```sh
 (
   set -euo pipefail
@@ -296,6 +303,50 @@ INDEX
       for f in .work/dev/app/*.b0; do cmp "$f" "../good/$f"; done
     )
   done
+  if [ "${CHECK_BLOBS:-0}" != 1 ]; then exit 0; fi
+  url=http://127.0.0.1:18764
+  store=$dir/objects/lyren-b0-v1/cas
+  mkdir -p "$store"
+  printf 'a\000b' >first
+  printf 'mid' >middle
+  printf 'end' >last
+  for f in first middle last; do
+    shasum -a 256 "$f" | awk '{printf "%s",$1}' >"$f.key"
+    cp "$f" "$store/$(cat "$f.key")"
+  done
+  cat first.key middle.key last.key >keys
+  printf 'bad' >"$store/$(cat middle.key)"
+  /usr/sbin/httpd -X -d "$dir" -f "$dir/lyren/build/tests/cache_httpd.conf" &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || true' EXIT
+  for i in {1..100}; do
+    kill -0 "$pid"
+    [ ! -s httpd.pid ] || break
+    sleep 0.05
+  done
+  test "$(cat httpd.pid)" = "$pid"
+  for mode in good failed noisy hex width swapped wrong short extra duplicate; do
+    (
+      cd "$mode"
+      : >calls
+      "$tools/lyr-tools" 59 "$url" 3>&2 <../keys >reply
+      if [ "$mode" = good ]; then
+        for f in last first; do
+          printf '\103\000\000\000'
+          cat "../$f.key" "../$f"
+        done >expected
+        cmp expected reply
+      else
+        test ! -s reply
+      fi
+      test "$(wc -l <calls)" -eq 1
+    )
+  done
+  : >"$store/$(cat middle.key)"
+  cd good
+  "$tools/lyr-tools" 59 "$url" 3>&2 <../keys >reply
+  test ! -s reply
+  test "$(wc -l <calls)" -eq 1
 )
 ```
 

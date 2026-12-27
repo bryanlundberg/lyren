@@ -140,10 +140,11 @@ Checking an existing local image against a blob still uses operation 52.
   hits, the parent can use [one client](native/tools/README.md) for their
   blob GETs. A match in its recent slot, any missing or ambiguous action,
   or a repeated digest keeps the usual path. The client can reuse its
-  connection. The transfers are sequential, each with its own timeout,
-  and the checks run in parallel. A transfer failure can send the whole
-  group to compilation. A digest mismatch drops just that image. Neither
-  failure retries the GET. Larger batches retain concurrent downloads.
+  connection. The transfers are sequential, each with its own timeout.
+  One SHA-256 process checks the staged bodies in order. A failed transfer
+  or malformed provider reply sends the group to compilation. A digest
+  mismatch drops just that image. Neither failure retries the GET.
+  Larger batches retain concurrent downloads.
 
 For each bare digest returned to a worker the parent tracks one possible
 request for that blob. The worker either asks for it or exits, for instance
@@ -285,6 +286,11 @@ the expected sequence of names passes when each name matches itself.
 Both assume the digest on a valid row is the hash of the input for its
 label. The [provider replay](tests/cache_batch.md#check-the-local-hash-provider)
 also exercises status, framing and ordering faults in a real process.
+
+`frames_safe` applies this result to body verification. In request order
+the group either emits nothing or retains exactly the frames selected
+by independent checks. The comparison must witness equal digests on a
+match. The model abstracts away the order of writes to the pipe.
 
 This model does not verify the [body analysis](../compiler/body_key.lyr),
 driver, IPC, HTTP parser, hash provider, producer authentication or atomic storage.
@@ -642,3 +648,19 @@ with the index returning no rows. Compare the sorted keys with the slot
 names from a fresh directory writer using the same tools. Both sets of
 95 keys matched. The grouped provider read four inputs 23 times and three
 inputs once. A warm repeat added no calls. These counts exclude blob checks.
+
+## One hash process per cold image group
+
+Repeat the [cold restore comparison](#reusing-a-connection-for-cold-images)
+against `2995cc689`. Replay the 24 groups from one request log through
+operation 59 with the [wrapper](tests/cache_batch.md#check-the-local-hash-provider).
+The 95 body checks used 24 processes instead of 95, with identical frames.
+Both versions used 119 GETs, 48 connections and 16,120,800 response bytes.
+
+| 13 pairs each, four jobs | Median client CPU | Median elapsed | Max elapsed |
+| --- | ---: | ---: | ---: |
+| Loopback | 2.917 → 2.849 s | 1.504 → 1.499 s | 1.835 → 1.666 s |
+| CGI +25 ms per index | 3.050 → 2.930 s | 2.422 → 2.309 s | 3.292 → 4.185 s |
+
+All 4,940 restored images matched clean builds. Elapsed time fell in six
+and seven pairs respectively. The delay only models index service time.
