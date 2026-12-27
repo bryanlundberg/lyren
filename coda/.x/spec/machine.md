@@ -247,8 +247,8 @@ numbers into zero.
 
 ### 4.3 Flat memory, streams and charges
 
-On main, static `x64_linux` programs place flat memory at a fixed address with 4 GiB of
-unmapped guard pages behind it (trapping via SIGSEGV on a 64 KiB altstack) and use
+On main, static `x64_linux` programs place flat memory at a fixed address with 4 GiB
+and 16 MiB of unmapped guard pages behind it (trapping via SIGSEGV on a 64 KiB altstack) and use
 64 KiB stream buffers (`coda/arch/x64/README.md`). Where explicit bounds checks are
 used (e.g., relocatable `ET_REL` objects or >255-page shared layouts):
 

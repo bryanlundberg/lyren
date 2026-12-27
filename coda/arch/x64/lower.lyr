@@ -62,6 +62,8 @@ let env.package.arch.frame
 
 let env.package.arch.distances
 
+let env.package.arch.covers
+
 let env.package.arch.values
 
 let env.package.arch.wides
@@ -108,6 +110,7 @@ let {pub} prepare :=
       | 0 -> 0
       | _ -> code.blocks b at |> cells.load b |> nans.find b;
     let _ := distances.function b at reached;
+    let _ := covers.function b reached;
     needs.function b at reached
   )
 
@@ -227,7 +230,7 @@ let blocks :=
       let _ := rooms.start_block b n;
       jumps.start_block b n to
         |> body b n (code.after_list b list) last v 0
-        |> ending b room last follower
+        |> ending b room n last follower
         |> blocks b room reached (k + 1)
     )
 
@@ -285,14 +288,14 @@ let call_through :=
 // The block that the code of the next one follows is known, so a jump to
 // it needs no instruction.
 let ending :=
-  | (b : bytes) (room at follower to : u32) : u32 -> match code.finish b at with
+  | (b : bytes) (room n at follower to : u32) : u32 -> match code.finish b at with
     | words.return   ->
       debts.settle b (cells.load b places.at_function |> debts.left_by b) to
         |> rooms.settle b
         |> pass b (at + 2)
         |> frame.leave b room
         |> encoder.return b
-    | words.jump     -> last_edge b follower (at + 2) to
+    | words.jump     -> only_edge b n follower (at + 2) to
     | words.switch   -> match witness.subject_of b at with
       | forms.flags -> on_flags b follower at to
       | forms.value -> (
@@ -350,6 +353,82 @@ let last_edge :=
     match n with
       | _ when n = follower -> next
       | _                   -> jumps.to_block b branches.jump n next
+  )
+
+// The jump at the end of a loop goes to a block that decides whether to go on. If that one
+// is short, its code stands here again. Then each turn takes one branch and not two.
+let only_edge :=
+  | (b : bytes) (from follower way to : u32) : u32 -> (
+    let n := cells.load b way;
+    match n with
+      | _ when n = follower     -> last_edge b follower way to
+      | _ when decides b from n -> (
+        let _ := collect b way;
+        debts.cross b n to
+          |> rooms.cross b n
+          |> moves.settle b
+          |> decide b from n follower
+      )
+      | _                       -> last_edge b follower way to
+  )
+
+// Whether block n is a short one that has its code already and starts a loop with `from`.
+let decides :=
+  | (b : bytes) (from n : u32) : bool -> match jumps.block_place b n with
+    | 0 -> false
+    | _ when flow.dominates b n from -> (
+      let last := flow.ending b n;
+      let (_, left) := code.first_edge b last;
+      match left with
+        | 2 -> is_short b (flow.start b n |> code.after_list b) last most_again
+        | _ -> false
+    )
+    | _                              -> false
+
+let most_again := 8
+
+let is_short :=
+  | (b : bytes) (at stop left : u32) : bool -> match left with
+    | _ when at = stop -> true
+    | 0                -> false
+    | _ -> match code.form b at with
+      | words.literal     -> is_short b (code.after b at) stop (left - 1)
+      | words.pair        -> is_short b (code.after b at) stop (left - 1)
+      | words.single      -> is_short b (code.after b at) stop (left - 1)
+      | words.on_floats   -> is_short b (code.after b at) stop (left - 1)
+      | words.acting      -> false
+      | words.charging    -> false
+      | words.referring   -> false
+      | words.calling     -> false
+      | words.on_vectors  -> false
+      | words.calling_ref -> false
+      | words.atomic      -> false
+      | words.spawning    -> false
+      | words.joining     -> false
+      | words.formless    -> false
+
+// Write block n again behind the moves of the edge to it. The way that stays in the loop
+// is the one of the branch.
+let decide :=
+  | (b : bytes) (from n follower to : u32) : u32 -> (
+    let list := flow.start b n;
+    let v    := flow.first_value b n + cells.load b list;
+    let last := flow.ending b n;
+    let _    := debts.start_block b n;
+    let _    := rooms.start_block b n;
+    let next := body b n (code.after_list b list) last v 0 to;
+    let (way, left) := code.first_edge b last;
+    match witness.subject_of b last with
+      | forms.value -> cases b follower (cells.load b (last + 2)) way left next
+      | forms.flags -> (
+        let (condition, ready) := compute.compare b (last - 6) next;
+        let w   := branches.jump_if condition;
+        let yes := way_for b 1 way left;
+        let no  := way_for b 0 way left;
+        match flow.dominates b (cells.load b no) from with
+          | true -> case_edge b (branches.unless w) no ready |> last_edge b follower yes
+          | false -> two_ways b follower w yes no ready
+      )
   )
 
 // Take an edge if the branch w goes. An edge with moves has them right

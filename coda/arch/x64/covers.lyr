@@ -1,0 +1,150 @@
+// A check that the access behind it makes as well.
+//
+//   check (lt_u s L)
+//   load32 s, with the distance D
+//
+// If s is L or more and L + D + 4 is more than the size of the memory, the load leads
+// outside of it. Nothing is there, so it faults, and that is a trap as well. The sum of s
+// and D has 64 bits in the processor, so it does not begin again at 0. So the check can go.
+//
+// What stands between the two then runs before the trap. It can be a trap itself, since one
+// is like the other, and a store, since no byte of the memory counts after a trap. It can be
+// nothing that another program or thread sees, that pays or that calls.
+//
+// Such a check gets the literal as its operand, which is not 0. So it needs no code, and
+// the comparison has no reader any more.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.constants
+
+let env.package.machine.widths
+
+let env.package.arch.layout
+
+let env.package.arch.distances
+
+// So many instructions behind a check are looked at.
+let most_looks := 12
+
+// distances.lyr has been here, so the accesses have their last operands and the values
+// their definitions.
+let {pub} function :=
+  | (b : bytes) (reached : u32) : u32 -> blocks b reached 0
+
+let blocks :=
+  | (b : bytes) (reached k : u32) : u32 -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let _ := body b (flow.start b n |> code.after_list b) (flow.ending b n);
+      blocks b reached (k + 1)
+    )
+
+let body :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let next := code.after b at;
+      let _    := match code.operation b at with
+        | 31 -> check b at next stop
+        | _  -> 0;
+      body b next stop
+    )
+
+let check :=
+  | (b : bytes) (at next stop : u32) : u32 -> (
+    let from := cells.load b (at + 2) |> constants.definition b;
+    match has_limit b from with
+      | false -> 0
+      | true  -> (
+        let limit := cells.load b (from + 4);
+        let s     := cells.load b (from + 2);
+        match is_covered b next stop s (constants.low b limit) most_looks with
+          | true  -> cells.store b (at + 2) limit
+          | false -> 0
+      )
+  )
+
+// Whether an instruction compares an i32 with a literal above 0. The code of `lt_u` is 16.
+let has_limit :=
+  | (b : bytes) (at : u32) : bool -> match at with
+    | 0 -> false
+    | _ -> match code.operation b at + 256 * code.type b at with
+      | 16 -> cells.load b (at + 4) |> is_positive b
+      | _  -> false
+
+let is_positive :=
+  | (b : bytes) (v : u32) : bool -> match constants.is_known b v with
+    | false -> false
+    | true  -> 0 < constants.low b v
+
+// Whether an access from here on faults if s is n or more.
+let is_covered :=
+  | (b : bytes) (at stop s n left : u32) : bool -> match left with
+    | 0                -> false
+    | _ when at = stop -> false
+    | _ -> match code.form b at with
+      | words.literal   -> is_covered b (code.after b at) stop s n (left - 1)
+      | words.pair      -> is_covered b (code.after b at) stop s n (left - 1)
+      | words.single    -> is_covered b (code.after b at) stop s n (left - 1)
+      | words.on_floats -> is_covered b (code.after b at) stop s n (left - 1)
+      | words.acting     -> match code.operation b at |> words.action_of with
+        | words.load8     -> accessed b at stop s n left widths.one
+        | words.store8    -> accessed b at stop s n left widths.one
+        | words.load16    -> accessed b at stop s n left widths.two
+        | words.store16   -> accessed b at stop s n left widths.two
+        | words.load32    -> accessed b at stop s n left widths.four
+        | words.store32   -> accessed b at stop s n left widths.four
+        | words.load64    -> accessed b at stop s n left widths.eight
+        | words.store64   -> accessed b at stop s n left widths.eight
+        | words.check     -> is_covered b (code.after b at) stop s n (left - 1)
+        | words.room_left -> is_covered b (code.after b at) stop s n (left - 1)
+        | words.load128   -> false
+        | words.store128  -> false
+        | words.input     -> false
+        | words.output    -> false
+        | words.sending   -> false
+        | words.stopping  -> false
+        | words.copying   -> false
+        | words.filling   -> false
+      | words.charging   -> false
+      | words.referring  -> false
+      | words.calling    -> false
+      | words.on_vectors -> false
+      | words.calling_ref -> false
+      | words.atomic      -> false
+      | words.spawning    -> false
+      | words.joining     -> false
+      | words.formless    -> false
+
+let accessed :=
+  | (b : bytes) (at stop s n left : u32) (many : widths.width) : bool ->
+    match faults b at s n many with
+      | true  -> true
+      | false -> is_covered b (code.after b at) stop s n (left - 1)
+
+let faults :=
+  | (b : bytes) (at s n : u32) (many : widths.width) : bool ->
+    match cells.load b (at + 2) = s with
+      | true  -> is_outside b n (distances.of b at) many
+      | false -> false
+
+// Whether an access at n and this distance, and so one at any place above, is outside.
+let is_outside :=
+  | (b : bytes) (n distance : u32) (many : widths.width) : bool -> (
+    let (end, high) := widths.end_for b many;
+    match high with
+      | 0 when distance < layout.beyond - 8 -> match distance < end with
+        | true  -> end - distance - 1 < n
+        | false -> true
+      | _                                   -> false
+  )

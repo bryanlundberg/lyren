@@ -114,6 +114,8 @@ of each function stay.
 | [most](modules/most.json) | A memory of 1 GiB and its last bytes |
 | [top](modules/top.json) | The largest memory, which ends at 2^32: accesses, `copy` and `fill` at its end, at literals around 2^31, with more values than registers and at sums with literals behind 2^31 |
 | [distant](modules/distant.json) | Accesses at sums with literals behind comparisons that say enough for a [distance](../../../../coda/arch/x64/README.md#distances) and behind some that do not, over both ends of an i32, with sums that something else needs, and with more distances than one place of the table |
+| [covered](modules/covered.json) | Checks in front of accesses that [fault at the same places](../../../../coda/arch/x64/README.md#checks-that-an-access-makes), and beside them some with a limit one too small, in front of an access somewhere else, in one way only, or with an output or a call between |
+| [again](modules/again.json) | Loops whose head is short enough to [stand at their end too](../../../../coda/arch/x64/README.md#loops), which go on at 0 or at 1, swap their values, hand on what the head computes or stand in one another, and one with a longer head |
 | [bounded](modules/bounded.json) | Accesses at sums of a literal and a value that no comparison limits, but its own operation: a byte, half a word, a remainder, a mask, a shift or a product. Beside them are the same operations with too large a result or with a second operand that nobody knows, where the sum begins again at 0 |
 | [lengths](modules/lengths.json) | A `copy` of each length up to 136 bytes by a distance, up or down, and a number for the words at both ends and in the middle of each |
 | [top_long](modules/top_long.json) | A word of 64 bits in the largest memory |
