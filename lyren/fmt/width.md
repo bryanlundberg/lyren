@@ -63,6 +63,9 @@ follows the name `raw`, which the layout keeps on a line of its own.
   it stands alone behind an operator that starts one.
 - A pattern that would not fit on a line of its own breaks like a value. The clause goes
   on behind its closing delimiter.
+- A result type or a guard that passes the limit on a line of its own, up to the arrow or
+  the delimiter that opens the body, breaks like a value. The body follows the last of its
+  lines.
 - The function type of an input or a field, as in `(g : a -> b)`, leaves a line that it
   starts and that passes the limit. It breaks after its arrows like the type of a
   declaration, one level in, as in [arguments.in](../../tests/compiler/fmt/arguments.in).
@@ -111,7 +114,7 @@ let combined :=
   combine first_value second_value third_value fourth_value fifth_value sixth_value sum
 ```
 
-A single result type, guard or word longer than the limit keeps its line.
+A single word longer than the limit keeps its line.
 
 The pass reads at most 131,072 token steps per source. Each line it
 measures, each header it fills and each body it moves pays for the

@@ -21,6 +21,64 @@ let fmt_long_inputs : bytes -> u32 -> u32 -> u32 :=
       fmt_long_inputs b (next_sibling b pattern) level
     )
 
+// The result type and the guard of a clause that still pass the limit on lines of their
+// own break inside. The line of the arrow is measured up to it, or up to the sign that
+// opens a body, so the body starts a line meanwhile. Its lines then move in with the one
+// that introduces them.
+let fmt_long_slots : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b clause body after -> (
+    let arrow := first_token b body - 1;
+    let tail  := match fmt_grouped b body with
+      | true  -> arrow + 2
+      | false -> arrow + 1;
+    let slot := next_sibling b (first_child b clause);
+    match fmt_long_slot b slot body tail with
+      | false -> 0
+      | true  -> (
+        let level  := fmt_level b (fmt_line_start b arrow);
+        let layout := token_layout b tail;
+        let indent := token_indent b tail;
+        let _      := set_layout b tail layout_line indent;
+        let _      := fmt_slots b slot body tail;
+        let _      := set_layout b tail layout indent;
+        let _      := store_word b fmt_fitting 0;
+        let deeper := fmt_level b (fmt_line_start b arrow) - level;
+        let _      := fmt_spend b ((after - arrow) * deeper);
+        fmt_shift_by b (arrow + 1) after deeper
+      )
+  )
+
+let fmt_long_slot : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b slot body tail -> match true with
+    | _ when slot = body -> false
+    | _ when fmt_slot_long b slot body tail -> true
+    | _ -> fmt_long_slot b (next_sibling b slot) body tail
+
+let fmt_slot_long : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b slot body tail -> (
+    let first := first_token b slot;
+    let next  := next_sibling b slot;
+    let end   := match next = body with
+      | true  -> tail
+      | false -> first_token b next;
+    match fmt_starts b first with
+      | true  -> fmt_passes b first (end - 1)
+      | false -> false
+  )
+
+let fmt_slots : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b slot body tail -> match slot = body with
+    | true  -> 0
+    | false -> (
+      let _ := match fmt_slot_long b slot body tail with
+        | true  -> (
+          let _ := fmt_wrap b (first_child b slot);
+          fmt_overlong b (first_child b slot)
+        )
+        | false -> 0;
+      fmt_slots b (next_sibling b slot) body tail
+    )
+
 // Visit the values and bodies of a declaration once more, after all other breaks. A call
 // on one line that still passes the limit has no group that could break, or only groups
 // that already have. Its arguments then leave the line of the function.
