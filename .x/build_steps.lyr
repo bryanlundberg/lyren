@@ -1,8 +1,8 @@
 // The steps that build one native tool: run a program, compile a filter with
 // C0, or bind and link a process. workspace.lyr says which tools to build.
-let env.core.bool.(bool, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes, get, put)
 
 let assemble :=
   | (dir : u32) (id : bytes) (paths : u32) : u32 -> (
@@ -189,4 +189,42 @@ let run_generator :=
     let path  := under work "generator";
     let _     := save_mode path (run_filter (under dir "filter") image) 448;
     must_run path input 0
+  )
+
+// Sources of S0 that stand one behind the other, as one file. A file imports the words
+// of S0 at its top alone. So all of them stand there, and no source has such an import.
+let one_file :=
+  | (sources : u32) : u32 -> (
+    let words := "let env.core.bool.(bool, false, true)\nlet env.core.num.(u32)\n";
+    let io    := "let env.s0.io.(read, write)\nlet env.s0.mem.(alloc, bytes, get)\n";
+    let more  := "let env.s0.mem.(get4, put, put4, size, slack)\n";
+    let text  := buffer sources;
+    let _     := clear_words text 0;
+    let _     := put (text, length sources, 10);
+    cat (append (literal words) (literal io)) (literal more) (literal text)
+  )
+
+let clear_words :=
+  | (b : bytes) (i : u32) : u32 -> match get (b, i) with
+    | 0 -> 0
+    | _ -> match takes_word b i with
+      | true  -> clear_words b (clear_import b i)
+      | false -> clear_words b (line_end b i + 1)
+
+// Whether the line at i imports from env.core or env.s0.
+let takes_word :=
+  | (b : bytes) (i : u32) : bool -> match equal_chunk b i "let env.core." 0 13 with
+    | true  -> true
+    | false -> equal_chunk b i "let env.s0." 0 11
+
+// Leave spaces for an import, whose list can take several lines, up to its end.
+let clear_import :=
+  | (b : bytes) (i : u32) : u32 -> (
+    let x := get (b, i);
+    let _ := match x with
+      | 10 -> 0
+      | _  -> put (b, i, 32);
+    match x with
+      | 41 -> i + 1
+      | _  -> clear_import b (i + 1)
   )
