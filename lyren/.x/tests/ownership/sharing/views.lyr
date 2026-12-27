@@ -11,7 +11,9 @@ let last_use := (
         let t := rc.view x;
         let n := t + u32 1;
         drop x;
-        match rc.upgrade w with | some _ -> u32 0 | none -> n
+        match rc.upgrade w with
+          | some _ -> u32 0
+          | none   -> n
       )
     """,
   check := (status := pass, checker := next, verdict := accept),
@@ -35,7 +37,7 @@ let clone_during_loan := (
     let main :=
       | () -> (
         let x := rc.new (token 7);
-        let t := rc.view x;
+        let t := rc.view  x;
         let y := rc.clone x;
         drop y;
         let n := read t;
@@ -89,7 +91,7 @@ let upgraded_owner := (
             drop x;
             n + u32 1
           )
-          | none -> u32 0
+          | none   -> u32 0
       )
     """,
   check := (status := pass, checker := next, verdict := accept),
@@ -109,7 +111,12 @@ let guard_ends := (
       | () -> (
         let x := arc.new (mutex.new (u32 3));
         match mutex.try_lock (arc.view x) with
-          | ok g -> (let n := mutex.get g; drop g; drop x; n)
+          | ok g  -> (
+            let n := mutex.get g;
+            drop g;
+            drop x;
+            n
+          )
           | err _ -> u32 0
       )
     """,
@@ -128,10 +135,10 @@ let lent_to_worker := (
   source := raw """
     let main :=
       | () -> with scope (
-        let x := arc.new (atomic.new (u32 7));
+        let x    := arc.new (atomic.new (u32 7));
         let slot := arc.view x;
-        let p := fork (future (atomic.load slot acquire));
-        let n := p.await;
+        let p    := fork (future (atomic.load slot acquire));
+        let n    := p.await;
         drop x;
         n
       )
@@ -154,14 +161,16 @@ let refined_store := (
     let main :=
       | () -> with scope (
         let c : atomic small := atomic.new 3;
-        let x := arc.new c;
-        let y := arc.clone x;
-        let worker := fork (future (
-          let slot := arc.view y;
-          atomic.store slot 8 release;
-          drop y
-        ));
-        let _ := worker.await;
+        let x      := arc.new   c;
+        let y      := arc.clone x;
+        let worker := fork (
+          future (
+            let slot := arc.view y;
+            atomic.store slot 8 release;
+            drop y
+          )
+        );
+        let _    := worker.await;
         let slot := arc.view x;
         atomic.load slot acquire
       )
@@ -179,8 +188,9 @@ let refined_store := (
 let protected_pair := (
   id := "MEM.SHARE.088",
   source := raw """
-    let ledger :=
-      refine (u32, u32) (| (free, used) -> (free + used = 8) ∧ (free < 9) ∧ (used < 9))
+    let ledger := refine (u32, u32) (
+      | (free, used) -> (free + used = 8) ∧ (free < 9) ∧ (used < 9)
+    )
 
     let write : ref (mutex ledger) -> bool / state :=
       | m -> match mutex.try_lock m with
@@ -188,14 +198,17 @@ let protected_pair := (
           let g := mut held;
           let (free, used) := mutex.get g;
           match free with
-            | n when 0 < n -> (let _ := mutex.write g (n - 1, used + 1); true)
-            | _ -> false
+            | n when 0 < n -> (
+              let _ := mutex.write g (n - 1, used + 1);
+              true
+            )
+            | _            -> false
         )
-        | err _ -> false
+        | err _   -> false
 
     let read : ref (mutex ledger) -> u32 / state :=
       | m -> match mutex.try_lock m with
-        | ok g -> (
+        | ok g  -> (
           let (free, used) := mutex.get g;
           free * 10 + used
         )
@@ -204,9 +217,15 @@ let protected_pair := (
     let main :=
       | () -> with scope (
         let m : mutex ledger := mutex.new (6, 2);
-        let x := arc.new m;
-        let y := arc.clone x;
-        let worker := fork (future (let ok := write (arc.view y); drop y; ok));
+        let x      := arc.new   m;
+        let y      := arc.clone x;
+        let worker := fork (
+          future (
+            let ok := write (arc.view y);
+            drop y;
+            ok
+          )
+        );
         let done := worker.await;
         (done, read (arc.view x))
       )
@@ -226,7 +245,7 @@ let weak := (
   source := raw """
     let main :=
       | () -> (
-        let x := rc.new (u32 7);
+        let x    := rc.new (u32 7);
         let weak := rc.downgrade x;
         rc.view weak
       )
@@ -268,7 +287,7 @@ let other_owner := (
       | () -> (
         let x := rc.new (u32 7);
         let y := rc.clone x;
-        let t := rc.view x;
+        let t := rc.view  x;
         drop x;
         t + u32 1
       )
@@ -312,7 +331,10 @@ let local_owner := (
   source := raw """
     let main :=
       | () -> (
-        let t := (let x := rc.new (u32 7); rc.view x);
+        let t := (
+          let x := rc.new (u32 7);
+          rc.view x
+        );
         t + u32 1
       )
     """,
@@ -321,7 +343,7 @@ let local_owner := (
     checker := next,
     verdict := reject,
     rule := escaping_loan,
-    at := (line := 3, text := "rc.view"),
+    at := (line := 5, text := "rc.view"),
     message := "The owner ends in the inner block.",
   ),
 )
@@ -331,11 +353,12 @@ let no_take := (
   source := raw """
     let token := new u32
 
-    let take := | (x : token) -> drop x
+    let take :=
+      | (x : token) -> drop x
 
     let main :=
       | () -> (
-        let x := rc.new (token 7);
+        let x       := rc.new (token 7);
         let payload := rc.view x;
         take payload
       )
@@ -345,7 +368,7 @@ let no_take := (
     checker := next,
     verdict := reject,
     rule := type_mismatch,
-    at := (line := 9, text := "payload"),
+    at := (line := 10, text := "payload"),
     message := "A shared view cannot transfer the token.",
   ),
 )
@@ -353,7 +376,8 @@ let no_take := (
 let no_write := (
   id := "MEM.SHARE.095",
   source := raw """
-    let change := | (n : mut u32) -> ()
+    let change :=
+      | (n : mut u32) -> ()
 
     let main :=
       | () -> (
@@ -367,7 +391,7 @@ let no_write := (
     checker := next,
     verdict := reject,
     rule := shared_to_exclusive,
-    at := (line := 7, text := "t"),
+    at := (line := 8, text := "t"),
     message := "A shared view gives no exclusive access.",
   ),
 )
@@ -401,7 +425,10 @@ let guard_live := (
       | () -> (
         let x := arc.new (mutex.new (u32 3));
         match mutex.try_lock (arc.view x) with
-          | ok g -> (drop x; mutex.get g)
+          | ok g  -> (
+            drop x;
+            mutex.get g
+          )
           | err _ -> u32 0
       )
     """,
@@ -410,7 +437,7 @@ let guard_live := (
     checker := next,
     verdict := reject,
     rule := overlapping_loans,
-    at := (line := 5, text := "x;"),
+    at := (line := 6, text := "x;"),
     message := "The guard still borrows the mutex through the view.",
   ),
 )
@@ -423,7 +450,10 @@ let guard_wait := (
         let x := arc.new (mutex.new (u32 1));
         let m := arc.view x;
         match mutex.try_lock m with
-          | ok g -> (let _ := (future true).await; mutex.get g)
+          | ok g  -> (
+            let _ := (future true).await;
+            mutex.get g
+          )
           | err _ -> u32 0
       )
     """,
@@ -432,7 +462,7 @@ let guard_wait := (
     checker := next,
     verdict := reject,
     rule := guard_suspension,
-    at := (line := 6, text := "(future true"),
+    at := (line := 7, text := "(future true"),
     message := "The guard obtained through the view cannot cross a wait.",
   ),
 )
@@ -442,9 +472,9 @@ let worker_live := (
   source := raw """
     let main :=
       | () -> with scope (
-        let x := arc.new (atomic.new (u32 7));
+        let x    := arc.new (atomic.new (u32 7));
         let slot := arc.view x;
-        let p := fork (future (atomic.load slot acquire));
+        let p    := fork (future (atomic.load slot acquire));
         drop x;
         p.await
       )
@@ -464,11 +494,13 @@ let worker_local := (
   source := raw """
     let main :=
       | () -> with scope (
-        let x := rc.new (u32 7);
-        let child := fork (future (
-          let t := rc.view x;
-          t + u32 1
-        ));
+        let x     := rc.new (u32 7);
+        let child := fork (
+          future (
+            let t := rc.view x;
+            t + u32 1
+          )
+        );
         child.await
       )
     """,
@@ -487,8 +519,8 @@ let not_sync := (
   source := raw """
     let main :=
       | () -> with scope (
-        let x := arc.new (cell (u32 7));
-        let slot := arc.view x;
+        let x     := arc.new (cell (u32 7));
+        let slot  := arc.view x;
         let child := fork (future (cell.get slot));
         child.await
       )
@@ -511,14 +543,16 @@ let outside_bound := (
     let main :=
       | () -> with scope (
         let c : atomic small := atomic.new 3;
-        let x := arc.new c;
-        let y := arc.clone x;
-        let worker := fork (future (
-          let slot := arc.view y;
-          atomic.store slot 9 release;
-          drop y
-        ));
-        let _ := worker.await;
+        let x      := arc.new   c;
+        let y      := arc.clone x;
+        let worker := fork (
+          future (
+            let slot := arc.view y;
+            atomic.store slot 9 release;
+            drop y
+          )
+        );
+        let _    := worker.await;
         let slot := arc.view x;
         atomic.load slot acquire
       )
@@ -528,7 +562,7 @@ let outside_bound := (
     checker := next,
     verdict := reject,
     rule := type_mismatch,
-    at := (line := 10, text := "9 release"),
+    at := (line := 11, text := "9 release"),
     message := "The view keeps the bound on the atomic payload.",
   ),
 )
