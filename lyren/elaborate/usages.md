@@ -25,9 +25,9 @@ ignores it, and so is an argument that computes with `x`.
 
 A call evaluates what it gives to an erased input and drops the value, so the log
 and a failure of the argument stay. `t` copies or is `linear` and holds no loan;
-passing a `linear` local at `@ 0` does not discharge its linear duty, and passing
-a fresh `linear` temporary is rejected as `unused_linear`. Any other `t` is
-`unsupported binder`.
+passing a `linear` local at `@ 0` does not discharge its linear duty, so the local
+stays with the caller, which still has to consume it. Passing a fresh `linear`
+temporary is rejected as `unused_linear`. Any other `t` is `unsupported binder`.
 
 ## An input that is used once
 
