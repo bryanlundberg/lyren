@@ -29,6 +29,12 @@ let lower_lent :=
 
 let lower_node :=
   | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) ->
+    match lower_loses_loan b e node tail with
+      | true  -> (unsupported e missing_expression at, 0)
+      | false -> lower_node_kind b e f node tail at
+
+let lower_node_kind :=
+  | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) ->
     match node_kind b node with
       | 1  -> lower_name b e f node tail at
       | 2  -> finish_tail e f (ir_vlist_one e f (lower_numeral b e f node 0 at) at) tail
@@ -85,13 +91,14 @@ let lower_name :=
           let _ := unsupported e missing_expression at;
           (0, 0)
         )
-      | means_local binder   ->
-        match coda_is_unsupported_fn_ty e (coda_node_type b e node) with
-          | true  -> (
-            let _ := unsupported e missing_expression at;
-            (0, 0)
-          )
-          | false -> finish_tail e f (lower_local_read b e f node binder at) tail
+      | means_local binder   -> match true with
+        | _ when coda_is_unsupported_fn_ty e (coda_node_type b e node) -> (
+          let _ := unsupported e missing_expression at;
+          (0, 0)
+        )
+        | _ when lower_lends_result e f tail ->
+          finish_tail e f (ir_lookup_node f binder) tail
+        | _ -> finish_tail e f (lower_local_read b e f node binder at) tail
       | means_declared index -> match declaration_kind e index with
         | 2 -> (
           let (fn_id, fn_ty, arity) := inst_for_value b e f node index at;
@@ -298,22 +305,6 @@ let lower_let_bind_val :=
                 fr_set_bflag f pat fr_flag_mut_local
               | _                              -> 0
           )
-      )
-  )
-
-// Read a local binder: for `mut` frame-place binders, load from the place address.
-let lower_local_read :=
-  | (b e f : bytes) (node binder at : u32) : (u32, u32) -> (
-    let fl       := fr_get_bflag f binder;
-    let is_place := match fl = fr_flag_mut_local with
-      | true  -> true
-      | false -> fl = fr_flag_mut_param;
-    match is_place with
-      | false -> ir_lookup_node f binder
-      | true  -> (
-        let (vs, _) := ir_lookup_node f binder;
-        let ty := coda_unloan e (coda_node_type b e node);
-        coda_layout_load e f ty (ir_vlist_at f vs) 0 false at
       )
   )
 
