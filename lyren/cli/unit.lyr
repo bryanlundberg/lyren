@@ -47,7 +47,9 @@ let unit_from :=
       | 0 -> named
       | _ -> (
         let found := alloc (12 * (count + 303));
-        let (n, _) := find_files (unit_home root tally) found 0 (buffer lines) 0 met;
+        let home  := unit_home root tally;
+        let walk  := file_search (home, found, alloc (20 * 300));
+        let n     := find_files walk 0 0 lines (buffer lines) 0 met;
         append_rows found n named 0
       );
     match load_word tally tally_narrow * load_word tally tally_bare with
@@ -68,16 +70,26 @@ let tally_bare := 8
 // places of its findings, which take about four more copies.
 let counted_text :=
   | (tally : bytes) (source : u32) : bytes -> (
-    let n    := length source;
-    let left := 600000 - load_word tally 0;
-    let _    := ensure (n < left + 1) "The files of this unit exceed 600000 bytes.";
-    let _    := store_word tally 0 (load_word tally 0 + n);
+    let _    := count_source tally source;
     let text := buffer source;
-    let _    := match narrow_from text 0 with
-      | true  -> store_word tally tally_narrow 1
-      | false -> 0;
+    let _    := note_scope tally text;
     text
   )
+
+let count_source :=
+  | (tally : bytes) (source : u32) : u32 -> (
+    let n := length source;
+    let _ := ensure (fits_unit tally n) "The files of this unit exceed 600000 bytes.";
+    store_word tally 0 (load_word tally 0 + n)
+  )
+
+let fits_unit :=
+  | (tally : bytes) (n : u32) : bool -> n < 600001 - load_word tally 0
+
+let note_scope :=
+  | (tally text : bytes) : u32 -> match narrow_from text 0 with
+    | true  -> store_word tally tally_narrow 1
+    | false -> 0
 
 // The line of name_package names the module of the root here, and not only its package.
 // A root with a header of its own holds several modules, or says this itself, so
@@ -240,44 +252,78 @@ let directory_of :=
       | _ -> dir
   )
 
-// Enter the file of each module in the lines from i on, from row n on, behind those that
-// it imports itself. So the checks meet a declaration before its uses, which costs them
-// no depth. Return the number of rows and all modules that are known then.
-let find_files :=
-  | (place : unit_place) (found : bytes) (n : u32) (lines : bytes) (i : u32)
-    (known : bytes) : (u32, bytes) -> match get (lines, i) with
-    | 0 -> (n, known)
-    | _ -> (
-      let end := line_end lines i;
-      let (more, now) := match has_line known 0 lines i (end - i) with
-        | true  -> (n, known)
-        | false -> find_file place found n (column lines i) known;
-      find_files place found more lines (end + 1) now
-    )
+// Finish imports before the file that needs them, even on a chain of 300 files.
+// Each pending file has its three words as in found, then the list of imports to
+// return to and the offset of its next line. Only finished files count towards n.
+let file_search := new (unit_place, bytes, bytes)
 
+let find_files :=
+  | (walk : file_search) (n depth list : u32) (lines : bytes) (i : u32)
+    (known : bytes) : u32 -> (
+    let file_search (_, found, pending) := walk;
+    match get (lines, i) with
+      | 0 -> match depth with
+        | 0 -> n
+        | _ -> (
+          let at := 20 * (depth - 1);
+          let _  := write_part pending found at (at + 12) (12 * n);
+          let up := load_word pending (at + 12);
+          let to := load_word pending (at + 16);
+          find_files walk (n + 1) (depth - 1) up (buffer up) to known
+        )
+      | _ -> (
+        let end := line_end lines i;
+        let (more, now) := match has_line known 0 lines i (end - i) with
+          | true  -> (0, known)
+          | false -> find_file walk n depth (column lines i) known;
+        match more with
+          | 0 -> find_files walk n depth list lines (end + 1) now
+          | _ -> (
+            let _ := store_word pending (20 * depth + 12) list;
+            let _ := store_word pending (20 * depth + 16) (end + 1);
+            find_files walk n (depth + 1) more (buffer more) 0 now
+          )
+      )
+  )
+
+// Save a matching file and return its imports, or 0 if there is no such file.
 let find_file :=
-  | (place : unit_place) (found : bytes) (n module : u32) (known : bytes)
-    : (u32, bytes) -> (
+  | (walk : file_search) (n depth module : u32) (known : bytes) : (u32, bytes) -> (
+    let file_search (place, _, pending) := walk;
     let sought := with_lines known (append module (lf 0));
     match module_at place module with
-      | no_module -> (n, sought)
+      | no_module -> (0, sought)
       | module_file (path, _, source) -> (
         let unit_place (_, _, tally) := place;
-        let text := counted_text tally source;
-        let (links, own) := links_of text 0 (literal "") (literal "");
-        let wanted := in_own_package links (package_of module);
-        match names_module own module with
-          | false -> (n, sought)
-          | true  -> (
-            let met := with_lines sought own;
-            let (row, now) := find_files place found n (buffer wanted) 0 met;
-            let _ := ensure (row < 300)
-              "A unit has more modules than the checks take.";
-            let close := match length own with
-              | 0 -> header_of module
-              | _ -> literal "";
-            let _ := enter_file found row path source close;
-            (row + 1, now)
+        match fits_unit tally (length_only source) with
+          | false -> (
+            let room := alloc (32768 + length module + 64);
+            let _    := put (room, 0, 10);
+            let own  := large_headers room (source + 4) (length source) (literal "");
+            let _    := match names_module own module with
+              | false -> 0
+              | true  -> count_source tally source;
+            (0, sought)
+          )
+          | true -> (
+            let text := buffer source;
+            let (links, own) := links_of text 0 (literal "") (literal "");
+            match names_module own module with
+              | false -> (0, sought)
+              | true  -> (
+                let _ := ensure (n + depth < 300)
+                  "A unit has more modules than the checks take.";
+                let _ := count_source tally source;
+                let _ := note_scope tally text;
+                let close := match length own with
+                  | 0 -> header_of module
+                  | _ -> literal "";
+                let at := 20 * depth;
+                let _  := store_word pending at path;
+                let _  := store_word pending (at + 4) source;
+                let _  := store_word pending (at + 8) close;
+                (in_own_package links (package_of module), with_lines sought own)
+              )
           )
       )
   )

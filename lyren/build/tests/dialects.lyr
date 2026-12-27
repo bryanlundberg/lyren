@@ -287,23 +287,60 @@ let up_to :=
 let module_cases :=
   | (driver dir : u32) : u32 -> (
     let _     := system_call "/bin/mkdir\t" dir;
-    let _     := save_modules dir 0;
+    let notes := doubled (literal "// Notes in front of a program.\n") 15;
+    let _     := header_limit driver dir notes;
+    let _     := save_modules dir 0 120 12;
     let last  := "let env.m_number_119.(value_119)\n\nlet main := | () -> value_119\n";
     let _     := save (under dir "last.lyr") (literal last);
-    prints driver dir "\texec\tlast.lyr" "value 119\n"
+    let _     := prints driver dir "\texec\tlast.lyr" "value 119\n";
+    chain_cases driver dir
+  )
+
+// Only the matching header puts the file in the unit, one byte over its limit.
+let header_limit :=
+  | (driver dir notes : u32) : u32 -> (
+    let root  := literal "let env.other.(foo)\n\nlet main := | () -> 3\n";
+    let _     := save (under dir "root.lyr") root;
+    let path  := under dir "other.lyr";
+    let check := "\tcheck\t--dialect\tfull\troot.lyr";
+    let n     := 600001 - length root;
+    let wrong := literal "let env.module := env.wrong\n";
+    let _     := save path (up_to n notes wrong);
+    let (_, err) := answered driver dir check 2;
+    let _     := reports err "N31";
+    // The header starts on the last byte of the first 32 KiB block.
+    let split := up_to (32767 + length wrong) notes wrong;
+    let _     := save path (append split (slice notes 0 (600001 - length split)));
+    let (_, big) := answered driver dir check 2;
+    let _     := reports big "N31";
+    let _     := save path (up_to n notes (literal "let env.module := env.other\n"));
+    refuses driver dir check "The files of this unit exceed 600000 bytes."
+  )
+
+// One import per file takes the search all the way down before any file closes.
+let chain_cases :=
+  | (driver dir : u32) : u32 -> (
+    let _     := save_modules dir 0 301 1;
+    let path  := under dir "last.lyr";
+    let check := "\tcheck\tlast.lyr";
+    let _     := save path (import_lines 299 300);
+    let (_, err) := answered driver dir check 2;
+    let _     := reports err "N31";
+    let _     := save path (import_lines 300 301);
+    refuses driver dir check "A unit has more modules than the checks take."
   )
 
 let save_modules :=
-  | (dir i : u32) : u32 -> match i with
-    | 120 -> 0
-    | _   -> (
+  | (dir i end width : u32) : u32 -> match end - i with
+    | 0 -> 0
+    | _ -> (
       let name  := cat (literal "m_number_") (digits i) (literal ".lyr");
       let front := match i with
-        | _ when i < 12 -> import_lines 0 i
-        | _             -> import_lines (i - 12) i;
+        | _ when i < width -> import_lines 0 i
+        | _                -> import_lines (i - width) i;
       let value := cat (literal "\nlet {pub} value_") (digits i) (literal " : u32 := ");
       let _     := save (join dir name) (cat front value (append (digits i) (lf 0)));
-      save_modules dir (i + 1)
+      save_modules dir (i + 1) end width
     )
 
 let import_lines :=

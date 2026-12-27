@@ -5,18 +5,52 @@
 
 // Read the lines from i on for links. An import and a header start their line with let.
 let links_of :=
-  | (b : bytes) (i wanted known : u32) : (u32, u32) -> (
-    let at := after_env b i;
-    let (more, own) := match at with
-      | 0 -> (wanted, known)
-      | _ when equal_chunk b at "module := env." 0 14 ->
-        (wanted, with_module b (at + 14) known)
-      | _ -> (with_module b at wanted, known);
-    let next := next_let b (i + 1);
-    match next with
-      | 0 -> (more, own)
-      | _ -> links_of b next more own
+  | (b : bytes) (i wanted known : u32) : (u32, u32) ->
+    links_through b i (size b) wanted known
+
+// A file too large to join can still be for another module. Read just its headers
+// in blocks. Keep the preceding byte and look ahead far enough to compare a header
+// starting at the last byte of the block with the whole module name.
+let large_headers :=
+  | (b : bytes) (at left own : u32) : u32 -> (
+    let n  := chunk (left, size b - 2);
+    let fd := data_fd 0;
+    let _  := position_fd fd at;
+    let _  := read_all fd b 1 n;
+    let _  := put (b, n + 1, 0);
+    let k  := chunk (left, 32768);
+    let first := next_let b 1;
+    let more  := match first with
+      | 0 -> own
+      | _ -> (
+        let (_, names) := links_through b first k 0 own;
+        names
+      );
+    match left - k with
+      | 0 -> more
+      | _ -> (
+        let _ := put (b, 0, get (b, k));
+        large_headers b (at + k) (left - k) more
+      )
   )
+
+// Read declarations starting at or before end. With wanted at 0 only headers count.
+let links_through :=
+  | (b : bytes) (i end wanted known : u32) : (u32, u32) -> match end < i with
+    | true  -> (wanted, known)
+    | false -> (
+      let at := after_env b i;
+      let (more, own) := match at with
+        | 0 -> (wanted, known)
+        | _ when equal_chunk b at "module := env." 0 14 ->
+          (wanted, with_module b (at + 14) known)
+        | _ when wanted = 0 -> (wanted, known)
+        | _ -> (with_module b at wanted, known);
+      let next := next_let b (i + 1);
+      match next with
+        | 0 -> (more, own)
+        | _ -> links_through b next end more own
+    )
 
 // Where the next line that starts with let is from i on, or 0. This reads each source
 // as a whole, so it takes eight bytes in one step. The LF before such a line and the let
