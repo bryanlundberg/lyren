@@ -608,3 +608,45 @@ let shared_body := opaque
     equal_pair (outcome image) (outcome image)
       (serve_one image digest hash d left a copy checked bind_a)
       (serve_one image digest hash d right b copy checked bind_b)
+
+// A transport may split a stream at arbitrary offsets. For each requested
+// row it must either provide a check of that very slice against that row's
+// digest or fall back to a clean build. A bad split can cost hits.
+let serve_slice :=
+  | (image digest : type 0) (hash : image -> digest) (d : digest)
+    (want : outcome image) (copy : image) (ok : decision (hash copy = d))
+    : outcome image ->
+    elim (| (v : decision (hash copy = d)) -> outcome image)
+      want (| (checked : hash copy = d) -> built copy) ok
+
+let slice_safe := opaque
+  | (image digest : type 0) (hash : image -> digest) (d : digest)
+    (want : outcome image) (row : claim image digest hash d want)
+    (copy : image) (ok : decision (hash copy = d))
+    (binding : hash row.0 = hash copy -> row.0 = copy) :
+    serve_slice image digest hash d want copy ok = want ->
+    elim (| (v : decision (hash copy = d)) ->
+      serve_slice image digest hash d want copy v = want)
+      refl (| (proof : hash copy = d) ->
+        reverse_path (serve_one image digest hash d want row copy proof binding)) ok
+
+let stream_safe := opaque
+  | (task state image digest : type 0) (hash : image -> digest)
+    (key : task -> digest) (want : task -> outcome image)
+    (row : ∀ (x : task) -> claim image digest hash (key x) (want x))
+    (part : task -> state -> image) (advance : task -> state -> state)
+    (check : ∀ (x : task) (s : state) -> decision (hash (part x s) = key x))
+    (bind : ∀ (x : task) (s : state) ->
+      hash (row x).0 = hash (part x s) -> (row x).0 = part x s)
+    (xs : history task) :
+    lane_law task state (outcome image)
+      (| (x : task) (s : state) ->
+        serve_slice image digest hash (key x) (want x) (part x s) (check x s))
+      advance want xs ->
+    lane_induction task state (outcome image)
+      (| (x : task) (s : state) ->
+        serve_slice image digest hash (key x) (want x) (part x s) (check x s))
+      advance want
+      (| (x : task) (s : state) ->
+        slice_safe image digest hash (key x) (want x) (row x)
+          (part x s) (check x s) (bind x s)) xs
