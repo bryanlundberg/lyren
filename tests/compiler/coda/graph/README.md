@@ -14,6 +14,16 @@ the [example](../../../../coda/examples/sum.json) of the format. EDIT is `-`,
 or `OLD => NEW` to replace the first OLD in its text. An OLD that the text
 does not have fails the suite. ANSWER is `valid` or the whole refusal.
 
+The [reader](../../../../coda/graph/text.lyr) matches required field names
+as it reads. A different valid name gives P4 at the next token. An invalid
+letter gives P2 at that byte even after a mismatch.
+
+Three unknown operations start in the same [table slots](../../../../coda/graph/words.lyr)
+as known ones. `consacd` shares the first four bytes of `const`, and
+`ayyurn` shares the last four of `return` including the terminator.
+The [atomic case](atomic_cases.txt) checks the middle too, since
+`atomaacroad` shares both ends of `atomic_load`.
+
 For the module `limit`, EDIT is a request to [limits.lyr](limits.lyr), which
 writes a module of that size. Each limit has a line for the largest module
 that fits and one for the next larger one. A tool also refuses a module that

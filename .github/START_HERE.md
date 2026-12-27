@@ -73,6 +73,9 @@ uses subtree sizes to place blocks in two walks. The
 join separates a block from its dominator in postorder. Check the
 [pass cases](../tests/compiler/coda/graph/README.md#passes) and compare
 the final modules when changing [request sizes](../coda/graph/README.md#size-of-a-request).
+The [Wire reader](../coda/graph/text.lyr) matches required fields as they
+arrive. [Verifier cases](../tests/compiler/coda/graph/README.md) cover
+malformed fields and collisions in short and long instruction names.
 The [direct native path](../lyren/coda/README.md) takes staged `u64`
 values. The [natural number checker](../lyren/compiler/dependent/numbers.md)
 multiplies numerals a limb at a time and matches shared variables before
