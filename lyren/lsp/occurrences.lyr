@@ -1,0 +1,626 @@
+// What each name of a next-dialect document stands for: the filter lsp_names, which
+// answers definition, references and highlights. The walk of the group filter reads the
+// names with the scope rules of the checker and needs no type, so a document that the
+// checker refuses has answers too. It follows no import into its file: such a name
+// stands for itself in the import.
+//
+// The host sends request D, W, U or L, a packet with the JSON-encoded request ID, the
+// byte offset of the cursor and the JSON-encoded URI, each after a tab, then the image
+// when the parse succeeded. D asks for the definition, W for the references with the
+// definition among them, U for those without it and L for the highlights.
+
+// A name of the source, by its first byte.
+let found_name := (
+  | no_name
+  | name_at u32
+)
+
+// A word for each byte of the source stands behind the tables of the group filter. Where
+// a name starts it holds the offset of the name that introduces it, counted from one, in
+// 17 bits, whether that one is the label of a field, and the length of the name.
+let occurrence_base  := group_arena_size
+
+let occurrence_label := 131072
+
+let occurrence_unit  := 262144
+
+// The kinds of a clause, a match and a declaration, which tree.lyr leaves without a name.
+let kind_clause      := 13
+
+let kind_match       := 17
+
+let kind_declaration := 18
+
+let main :=
+  | (_ : u32) -> (
+    let request := read 0;
+    let b       := alloc syntax_arena_size;
+    match request with
+      | 68 -> query_reply b request
+      | 76 -> query_reply b request
+      | 85 -> query_reply b request
+      | 87 -> query_reply b request
+      | _  -> write 256
+  )
+
+// The result after the ID that query_reply wrote, with left bytes of the packet still to
+// read.
+let query_result :=
+  | (b : bytes) (request left : u32) : u32 -> (
+    let (cursor, after) := read_number left 0;
+    let uri := match after < 65537 with
+      | true  -> alloc after
+      | false -> alloc 0;
+    let _ := match size uri = after with
+      | true  -> read_into uri 0 after
+      | false -> drain after;
+    let root  := load_tree b;
+    let e     := alloc elaborate_shared;
+    let g     := alloc (occurrence_base + syntax_source_limit * 4);
+    let known := match true with
+      | _ when opposite (size uri = after) -> false
+      | _ when root = 0                 -> false
+      | _ when cursor < source_length b -> read_names b e g root
+      | _                               -> false;
+    let name := match known with
+      | true  -> name_around g cursor cursor
+      | false -> no_name;
+    match name with
+      | no_name -> say_text "null" 0
+      | name_at start -> match request with
+        | 68 -> say_location b g uri (origin_of g start) (alloc 12)
+        | _ when stands_for_field g start -> say_text "null" 0
+        | _ -> say_occurrences b g uri request (origin_of g start)
+      )
+
+let note_use :=
+  | (b e g : bytes) (name : u32) : u32 -> (
+    let local    := find_local b e name;
+    let declared := find_declaration b e name;
+    match true with
+      | _ when 0 < local    -> note_name b g name (binding_name e (local - 1))
+      | _ when declared = 0 -> 0
+      | _ when names_module b (declaration_value e (declared - 1)) name -> 0
+      | _ -> note_name b g name (declaration_name e (declared - 1))
+  )
+
+// Whether this name of the prelude is also that of a module that an import gives. Such a
+// module stands before a dot, and after let env.std.vector the type vector u32 is still
+// the one of the prelude.
+let names_module :=
+  | (b : bytes) (value name : u32) : bool -> (
+    let last := next_sibling b (first_child b value);
+    match true with
+      | _ when node_fact b name = 0       -> false
+      | _ when opposite (selects b value) -> false
+      | _ when opposite (node_kind b last = tree_name) -> false
+      | _ -> opposite (source_byte b (node_end b name) = 46)
+  )
+
+let note_label :=
+  | (b g : bytes) (name : u32) : u32 -> (
+    let at := occurrence_row (node_start b name);
+    match load_word g at / occurrence_label % 2 with
+      | 0 -> store_word g at (load_word g at + occurrence_label)
+      | _ -> 0
+  )
+
+let occurrence_row :=
+  | (at : u32) : u32 -> occurrence_base + at * 4
+
+// Keep what a name stands for. The parse filter makes names of its own, as for the input
+// of (_ + _) or of clauses by pattern, over a piece of the source that is no name.
+let note_name :=
+  | (b g : bytes) (name origin : u32) : u32 -> (
+    let start  := node_start b name;
+    let from   := node_start b origin;
+    let length := node_end b name - start;
+    let label  := match stands_for_field g from with
+      | true  -> occurrence_label
+      | false -> 0;
+    let word := length * occurrence_unit + label + from + 1;
+    match true with
+      | _ when 16381 < length - 1 -> 0
+      | _ when wildcard b name    -> 0
+      | _ when spells_name b start (start + length) ->
+        store_word g (occurrence_row start) word
+      | _                                           -> 0
+  )
+
+// Letters, digits, underscores and the bytes of other scripts. A dot stands in the name
+// of a module and what it gives, see denoted_name.
+let spells_name :=
+  | (b : bytes) (i end : u32) : bool -> (
+    let c := source_byte b i;
+    match true with
+      | _ when i = end     -> true
+      | _ when 127 < c     -> spells_name b (i + 1) end
+      | _ when c - 97 < 26 -> spells_name b (i + 1) end
+      | _ when c - 65 < 26 -> spells_name b (i + 1) end
+      | _ when c - 48 < 10 -> spells_name b (i + 1) end
+      | _ when c = 95      -> spells_name b (i + 1) end
+      | _ when c = 46      -> spells_name b (i + 1) end
+      | _                  -> false
+  )
+
+let origin_of :=
+  | (g : bytes) (at : u32) : u32 ->
+    load_word g (occurrence_row at) % occurrence_label - 1
+
+let stands_for_field :=
+  | (g : bytes) (at : u32) : bool ->
+    load_word g (occurrence_row at) / occurrence_label % 2 = 1
+
+// The name around the cursor, which starts at i or in front of it.
+let name_around :=
+  | (g : bytes) (cursor i : u32) : found_name -> (
+    let length := length_at g i;
+    match true with
+      | _ when cursor < i + length -> match stands_at g i with
+        | true  -> name_at i
+        | false -> no_name
+      | _ when 0 < length -> no_name
+      | _ when i = 0      -> no_name
+      | _                 -> name_around g cursor (i - 1)
+  )
+
+let length_at :=
+  | (g : bytes) (at : u32) : u32 -> load_word g (occurrence_row at) / occurrence_unit
+
+// Whether a name starts there and stands for one of the document.
+let stands_at :=
+  | (g : bytes) (at : u32) : bool ->
+    0 < load_word g (occurrence_row at) % occurrence_label
+
+// Read what each name of a complete tree stands for. What the group filter refuses ends
+// one declaration, and the names of the others still count.
+let read_names :=
+  | (b e g : bytes) (root : u32) : bool -> match syntax_complete b with
+    | false -> false
+    | true  -> (
+      let _ := elaborate_reset e;
+      let _ := group_reset g;
+      let _ := declare_names b e g (first_child b root);
+      let _ := classify_declarations b e g;
+      let _ := go_on e;
+      let _ := list_names b g syntax_node_base;
+      let _ := find_operations  b e g syntax_node_base;
+      let _ := find_annotations b e g syntax_node_base;
+      let _ := drop_members b g syntax_node_base;
+      let _ := find_imports b e g syntax_node_base;
+      let _ := note_declarations b e g 0;
+      let _ := read_uses b e g 0;
+      let _ := part_clauses    b g syntax_node_base;
+      let _ := part_signatures b g syntax_node_base;
+      true
+    )
+
+let go_on :=
+  | (e : bytes) : u32 -> store_word e 0 0
+
+let declare_names :=
+  | (b e g : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> (
+      let head := first_child b node;
+      let name := match braced b head with
+        | true  -> next_sibling b head
+        | false -> head;
+      let _ := match selects b name with
+        | true  -> declare_imported b e name (section_of b (next_sibling b node))
+        | false -> declare_name b e name (declaration_body b name);
+      let _ := go_on e;
+      declare_names b e g (next_sibling b node)
+    )
+
+// The module that the declarations from node on belong to, see link.lyr.
+let section_of :=
+  | (b : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> (
+      let head := first_child b node;
+      let name := match braced b head with
+        | true  -> next_sibling b head
+        | false -> head;
+      match node_kind b name = tree_name with
+        | true  -> name_module b name
+        | false -> section_of b (next_sibling b node)
+    )
+
+// let env.path.(a, b := c) gives a and b, and let env.path the last name of the path.
+// This name gets the module that the uses below the import have.
+let declare_imported :=
+  | (b e : bytes) (select section : u32) : u32 -> (
+    let last  := next_sibling b (first_child b select);
+    let inner := first_child b last;
+    match node_kind b last with
+      | 1 when section = 0 -> declare_name b e last select
+      | 1 -> (
+        let _ := put (b, last + 1, section);
+        declare_name b e last select
+      )
+      | _ -> match node_kind b inner with
+        | 9 -> declare_listed b e select (first_child b inner)
+        | _ -> declare_listed b e select inner
+  )
+
+let declare_listed :=
+  | (b e : bytes) (select element : u32) : u32 -> match element with
+    | 0 -> 0
+    | _ -> (
+      let name := match node_kind b element = tree_assignment with
+        | true  -> first_child b element
+        | false -> element;
+      let _ := declare_name b e name select;
+      let _ := go_on e;
+      declare_listed b e select (next_sibling b element)
+    )
+
+let note_declarations :=
+  | (b e g : bytes) (index : u32) : u32 -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let _ := note_binder b g (declaration_name e index);
+      note_declarations b e g (index + 1)
+    )
+
+let note_binder :=
+  | (b g : bytes) (name : u32) : u32 -> note_name b g name name
+
+let read_uses :=
+  | (b e g : bytes) (index : u32) : u32 -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let _ := read_references b e g index;
+      let _ := go_on e;
+      read_uses b e g (index + 1)
+    )
+
+// The parse filter changes a complete tree, and some names of the source are in no part
+// of the new one: the word of an operation in a clause of a handler, an input that each
+// clause of a set gives the same name, and an import from a module of the document. Their
+// records stay. So each name of the records gets a word without an origin first, and the
+// walk over the tree has the last say.
+//
+// The rest of a computation, as k in | (ask () k) -> k 1, stays without one. The filter
+// writes over the records of its uses.
+let list_names :=
+  | (b g : bytes) (node : u32) : u32 -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_name with
+        | true  -> list_name b g node
+        | false -> 0;
+      list_names b g (node + 20)
+    )
+
+let list_name :=
+  | (b g : bytes) (name : u32) : u32 -> (
+    let start := node_start b name;
+    let end   := node_end   b name;
+    match true with
+      | _ when end = start           -> 0
+      | _ when 16381 < end - start   -> 0
+      | _ when 0 < length_at g start -> 0
+      | _ when wildcard b name       -> 0
+      | _ when spells_name b start end ->
+        store_word g (occurrence_row start) ((end - start) * occurrence_unit)
+      | _                              -> 0
+  )
+
+// The label of a field and what a selection takes stand for nothing here.
+let drop_members :=
+  | (b g : bytes) (node : u32) : u32 -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let first := first_child b node;
+      let _     := match node_kind b node with
+        | 25 -> drop_member b g first
+        | 26 -> drop_member b g (next_sibling b first)
+        | _  -> 0;
+      drop_members b g (node + 20)
+    )
+
+let drop_member :=
+  | (b g : bytes) (name : u32) : u32 -> match node_kind b name = tree_name with
+    | false -> 0
+    | true  -> store_word g (occurrence_row (node_start b name)) 0
+
+// What an import from a module of the document gives stands for the declaration there.
+// Any other import declares its names itself.
+let find_imports :=
+  | (b e g : bytes) (node : u32) : u32 -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let select := first_child b node;
+      let last   := next_sibling b (first_child b select);
+      let _      := match true with
+        | _ when opposite (node_kind b node = kind_declaration) -> 0
+        | _ when opposite (selects b select)              -> 0
+        | _ when opposite (node_kind b last = tree_group) -> 0
+        | _ when node_kind b (first_child b last) = tree_tuple ->
+          find_elements b e g (first_child b (first_child b last))
+        | _ -> find_elements b e g (first_child b last);
+      find_imports b e g (node + 20)
+    )
+
+let find_elements :=
+  | (b e g : bytes) (element : u32) : u32 -> match element with
+    | 0 -> 0
+    | _ -> (
+      let first := first_child b element;
+      let _     := match node_kind b element with
+        | 1 -> find_element b e g element element
+        | 25 when node_fact b first = name_linked -> (
+          let _ := find_element b e g first first;
+          find_element b e g (next_sibling b first) first
+        )
+        | _                                       -> 0;
+      find_elements b e g (next_sibling b element)
+    )
+
+let find_element :=
+  | (b e g : bytes) (name denoting : u32) : u32 -> (
+    let declared := find_declaration b e denoting;
+    match declared with
+      | 0 -> 0
+      | _ -> note_name b g name (declaration_name e (declared - 1))
+  )
+
+// The name of an operation in a row and in a clause of a handler.
+let find_operations :=
+  | (b e g : bytes) (node : u32) : u32 -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_name with
+        | true  -> find_operation_name b e g node
+        | false -> 0;
+      find_operations b e g (node + 20)
+    )
+
+let find_operation_name :=
+  | (b e g : bytes) (name : u32) : u32 -> (
+    let declared := match node_fact b name with
+      | 0 -> find_declaration b e name
+      | _ -> 0;
+    match true with
+      | _ when declared = 0 -> 0
+      | _ when names_operation b e (declared - 1) ->
+        note_name b g name (declaration_name e (declared - 1))
+      | _                                         -> 0
+  )
+
+// The parse filter gives an operation a value that starts where its name does. An
+// import may give one, too.
+let names_operation :=
+  | (b e : bytes) (index : u32) : bool -> (
+    let value := declaration_value e index;
+    match true with
+      | _ when value = 0       -> false
+      | _ when selects b value -> true
+      | _ ->
+        node_start b value = node_start b (declaration_name e index)
+  )
+
+// The type of an input, as tree in | (l : tree) -> l. No local but a letter is in it.
+let find_annotations :=
+  | (b e g : bytes) (node : u32) : u32 -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_ascription with
+        | true  -> find_types b e g (next_sibling b (first_child b node))
+        | false -> 0;
+      find_annotations b e g (node + 20)
+    )
+
+let find_types :=
+  | (b e g : bytes) (ty : u32) : u32 -> match ty with
+    | 0 -> 0
+    | _ -> (
+      let _ := match node_kind b ty = tree_name with
+        | true  -> find_type b e g ty
+        | false -> find_types b e g (first_child b ty);
+      find_types b e g (next_sibling b ty)
+    )
+
+let find_type :=
+  | (b e g : bytes) (name : u32) : u32 -> (
+    let declared := find_declaration b e name;
+    match true with
+      | _ when declared = 0 -> 0
+      | _ when names_module b (declaration_value e (declared - 1)) name -> 0
+      | _ -> note_name b g name (declaration_name e (declared - 1))
+  )
+
+// A set of clauses by pattern is one clause with a match in the tree, and an input that
+// each clause gives the same name is an input of that one, see arms.lyr. The first
+// clause that names it keeps the name, so the uses in the others have to find their own.
+let part_clauses :=
+  | (b g : bytes) (node : u32) : u32 -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let patterns := first_child b node;
+      let _        := match node_kind b node = kind_clause with
+        | true  -> match node_start b patterns = node_end b patterns with
+          | true  -> part_inputs b g (first_child b patterns) (joined_arms b patterns)
+          | false -> 0
+        | false -> 0;
+      part_clauses b g (node + 20)
+    )
+
+// The first arm of the match that the clauses became, or zero.
+let joined_arms :=
+  | (b : bytes) (patterns : u32) : u32 -> (
+    let chosen := last_sibling b patterns;
+    match node_with b chosen kind_match 1 with
+      | true  -> first_child b (next_sibling b (first_child b chosen))
+      | false -> 0
+  )
+
+let part_inputs :=
+  | (b g : bytes) (input arm : u32) : u32 -> match input * arm with
+    | 0 -> 0
+    | _ -> (
+      let at := node_start b input;
+      let _  := match node_kind b input = tree_name with
+        | false -> 0
+        | true  -> match spells_name b at (node_end b input) with
+          | true  -> part_arms b g at arm
+          | false -> 0;
+      part_inputs b g (next_sibling b input) arm
+    )
+
+let part_arms :=
+  | (b g : bytes) (origin arm : u32) : u32 -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let start := node_start b arm;
+      let body  := node_start b (last_sibling b (first_child b arm));
+      let own   := own_input b g origin start body;
+      let _     := match own with
+        | _ when own = body -> 0
+        | _                 -> move_uses g origin own own (node_end b arm);
+      part_arms b g origin (next_sibling b arm)
+    )
+
+// Where the clause from at to its body names that input, or its body.
+let own_input :=
+  | (b g : bytes) (origin at body : u32) : u32 -> (
+    let length := length_at g origin;
+    match true with
+      | _ when at = body -> body
+      | _ when opposite (length_at g at = length) -> own_input b g origin (at + 1) body
+      | _ when stands_at g at -> own_input b g origin (at + 1) body
+      | _ when same_source b at origin length 0 -> at
+      | _                                       -> own_input b g origin (at + 1) body
+  )
+
+let move_uses :=
+  | (g : bytes) (origin own at end : u32) : u32 -> match at < end with
+    | false -> 0
+    | true  -> (
+      let moved := match true with
+        | _ when at = own -> true
+        | _ when opposite (stands_at g at) -> false
+        | _                                -> origin_of g at = origin;
+      let _ := match moved with
+        | true  -> store_word g (occurrence_row at) (
+          length_at g at * occurrence_unit + own + 1
+        )
+        | false -> 0;
+      move_uses g origin own (at + 1) end
+    )
+
+// The filter hangs the result of a signature below each clause, too, so the walk reads
+// x = x in (x : u32) -> x = x with the inputs of the clause. In the signature these names
+// are those of its own binders. Records of an inner arrow come first.
+let part_signatures :=
+  | (b g : bytes) (node : u32) : u32 -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let domain := first_child b node;
+      let _      := match true with
+        | _ when opposite (node_with b node tree_infix 10) -> 0
+        | _ when node_kind b domain = tree_apply ->
+          part_binders b g node (next_sibling b (first_child b domain)) domain
+        | _                                      -> part_binder b g node domain domain;
+      part_signatures b g (node + 20)
+    )
+
+let part_binders :=
+  | (b g : bytes) (arrow binder domain : u32) : u32 -> match binder with
+    | 0 -> 0
+    | _ -> (
+      let _ := part_binder b g arrow binder domain;
+      part_binders b g arrow (next_sibling b binder) domain
+    )
+
+// Let the uses behind domain that no inner binder has stand for the name that a group
+// with a type introduces.
+let part_binder :=
+  | (b g : bytes) (arrow binder domain : u32) : u32 -> (
+    let place := first_child b binder;
+    let name  := first_child b place;
+    match true with
+      | _ when opposite (node_with b binder tree_group 40)    -> 0
+      | _ when opposite (node_kind b place = tree_ascription) -> 0
+      | _ when opposite (node_kind b name = tree_name)        -> 0
+      | _ -> (
+        let at := node_start b name;
+        let _  := note_name b g name name;
+        claim_uses b g at (node_start b arrow) (node_end b domain) (node_end b arrow)
+      )
+  )
+
+let claim_uses :=
+  | (b g : bytes) (origin start at end : u32) : u32 -> match at < end with
+    | false -> 0
+    | true  -> (
+      let length := length_at g origin;
+      let inside := match stands_at g at with
+        | true  -> origin_of g at - start < end - start
+        | false -> false;
+      let _ := match true with
+        | _ when opposite (length_at g at = length) -> 0
+        | _ when inside -> 0
+        | _ when same_source b at origin length 0 ->
+          store_word g (occurrence_row at) (length * occurrence_unit + origin + 1)
+        | _                                       -> 0;
+      claim_uses b g origin start (at + 1) end
+    )
+
+let say_location :=
+  | (b g uri : bytes) (at : u32) (cursor : bytes) : u32 -> (
+    let _ := say_text "{\"uri\":" 0;
+    let _ := say_text uri 0;
+    let _ := say_text ",\"range\":" 0;
+    let _ := say_name b g at cursor;
+    write 125
+  )
+
+let say_name :=
+  | (b g : bytes) (at : u32) (cursor : bytes) : u32 -> (
+    let (line, column) := position_of b cursor at;
+    let (end_line, end_column) := position_of b cursor (at + length_at g at);
+    say_range line column end_line end_column
+  )
+
+// A reply lists at most this many names, as the router does for the other dialects.
+let occurrence_limit := 4096
+
+let say_occurrences :=
+  | (b g uri : bytes) (request origin : u32) : u32 -> (
+    let _ := write 91;
+    let _ := say_uses b g uri (alloc 12) request origin 0 0;
+    write 93
+  )
+
+let say_uses :=
+  | (b g uri cursor : bytes) (request origin at said : u32) : u32 -> (
+    let own := match length_at g at with
+      | 0 -> false
+      | _ -> origin_of g at = origin;
+    let listed := match request with
+      | 85 when at = origin -> false
+      | _                   -> own;
+    match true with
+      | _ when at = source_length b    -> 0
+      | _ when said = occurrence_limit -> 0
+      | _ when listed -> (
+        let _ := match said with
+          | 0 -> 0
+          | _ -> write 44;
+        let _ := say_use b g uri cursor request at;
+        say_uses b g uri cursor request origin (at + 1) (said + 1)
+      )
+      | _             -> say_uses b g uri cursor request origin (at + 1) said
+  )
+
+let say_use :=
+  | (b g uri cursor : bytes) (request at : u32) : u32 -> match request with
+    | 76 -> (
+      let _ := say_text "{\"range\":" 0;
+      let _ := say_name b g at cursor;
+      say_text ",\"kind\":1}" 0
+    )
+    | _  -> say_location b g uri at cursor

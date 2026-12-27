@@ -14,7 +14,11 @@ to the checker only once the filter accepts it. The list
 `tree.lyr`, `words.lyr`, `print.lyr`, `arena.lyr`, `nodes.lyr`,
 `scope.lyr` and `report.lyr`, which give it the checker's declaration
 table, scope rules, limits and verdicts without any type, then these
-files and [recursion.lyr](recursion.lyr) for the filter. The checker's
+files, [recursion.lyr](recursion.lyr) for the order of the passes and
+[grouping.lyr](grouping.lyr) for the entry of the filter. The walk tells
+`note_use`, `note_binder` and `note_label` of each name that it meets. They do
+nothing here, and [occurrences.lyr](../lsp/occurrences.lyr) of the editor, whose
+unit has it in place of `grouping.lyr`, keeps what the names stand for. The checker's
 effect sets, moved states and default resolutions stay in its own files,
 so this unit does not carry them. Joined, it takes 226,000 bytes and
 46,100 tokens of the 327,678 that the wide compiler reads.

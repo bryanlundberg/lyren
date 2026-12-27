@@ -304,9 +304,42 @@ URI over 4,096 bytes have none.
 | N21 to N28 | A [parser limit](../syntax/README.md#limits-and-cost), numbered 20 plus its reason, at the offset where the parse failed |
 
 A limit publishes that error alone, since a failed parse has no tree. A
-snapshot shows at most 200 syntax errors. Definition, references,
-highlights and inlay hints answer `null` for a next-dialect source,
-whose facts the editor does not read yet.
+snapshot shows at most 200 syntax errors. Inlay hints answer `null` for a
+next-dialect source, whose types the editor does not read yet.
+
+Definition, references and highlights follow the names of a next-dialect
+source. [occurrences.lyr](occurrences.lyr) finds them with the
+[scope rules](../elaborate/README.md#binding-scopes) of the checker and
+needs no type, so they also work in a document with a type error. A syntax
+error leaves no answer until it is repaired. Take this source:
+
+```lyren
+let env.std.option
+
+let shape := (
+  | round u32
+  | plain
+)
+
+let ask : () -> u32 / ask
+
+let area : shape -> u32 -> u32 :=
+  | plain n     -> n
+  | (round r) n -> r * n
+```
+
+| Name | Where its definition is |
+| --- | --- |
+| A local, an input, a letter of a type | At its binder. The last `n` belongs to the last clause. The binder of `(x : t) -> ...` holds for the signature alone |
+| `shape`, `plain`, `area` | At the declaration or the constructor, also when that comes later |
+| An operation, as `ask` in a row, in a clause of a handler or in a call | At its declaration |
+| An imported name | At the import in this document, since no other file is read. An import from a module of the same document leads on to its declaration, also under a new name |
+| `option` in `option.map` | At `let env.std.option`. In `option u32` it is the type of the prelude and has none |
+| The label of a field or of a part of a constructor | At itself. It has no references or highlights, since a selection as `p.x` needs the type of `p` |
+
+A word of the prelude, the name after the dot of a selection and the rest of a
+computation, as `k` in `| (ask () k) -> k 1`, give `null`. So do the names of
+a handler whose clauses have a shape that the parse filter does not join.
 
 Hover over a string literal shows its contents as the
 [syntax library](../syntax/README.md#literal-contents) reads them, in
@@ -449,13 +482,17 @@ framing of `common.lyr` and `response.lyr`.
   for diagnostics and the rows of dependent hover. The [CLI filter][checker] links the same
   checker with the specializer and has its own request protocol.
 
-Next-dialect sources need five more filters, and a list beside the sources
+Next-dialect sources need six more filters, and a list beside the sources
 [names the files of each](../elaborate/README.md#add-a-file). `lsp_parse` is the
 [parse filter](../elaborate/parse.files). `lsp_syntax` has the files of
 [syntax.files](syntax.files), so it loads the tree image that `lsp_parse` writes
 and never parses. `lsp_hover` starts with the same three files and is
-[hover.files](hover.files). [query.lyr](query.lyr) holds
-what both share: the reply envelope, UTF-16 positions and the search for
+[hover.files](hover.files). `lsp_names` has those and the walk of the
+[group filter](../elaborate/recursion.md) in [occurrences.files](occurrences.files),
+where [occurrences.lyr](occurrences.lyr) takes the place of the filter's entry
+[grouping.lyr](../elaborate/grouping.lyr) and writes down what each name stands
+for. [query.lyr](query.lyr) holds
+what these share: the reply envelope, UTF-16 positions and the search for
 the node at an offset. Each filter defines the result of its own
 requests. `lsp_check` and `lsp_settle` are the
 [checker's two filters](../elaborate/README.md) in the order of its README.
@@ -504,16 +541,19 @@ Operation 18 runs like 15 for a session without flag 8, and the
 renderer then drops all related information.
 Operation 16 asks for an outline: a request
 byte, S for symbols, R for folding ranges, P for selection ranges, A
-for quick fixes or H for hover, then the JSON-encoded request ID. For P
-the byte offset of each position follows the ID, and for H that of the
-cursor, each after a tab. For A the offsets of both ends of the range
-and the JSON-encoded URI follow, each after a tab.
-The host sends `lsp_hover` for H and `lsp_syntax` for the others that
+for quick fixes, H for hover, D for a definition, L for highlights, U for
+references or W for these with the declaration, then the JSON-encoded
+request ID. For P
+the byte offset of each position follows the ID, and for D, H, L, U and W that
+of the cursor, each after a tab. For A the offsets of both ends of the range
+follow. For A, D, L, U and W the JSON-encoded URI comes last, after a tab.
+The host sends `lsp_hover` for H, `lsp_names` for D, L, U and W and
+`lsp_syntax` for the others that
 byte, the rest as a packet and the tree image if the parse succeeded,
 and its output is the whole reply. The image is the one that the
 snapshot's diagnostics kept, so a query parses only a snapshot without
 one, as [the native host](native/README.md#resource-and-failure-behavior)
-describes. The five next-dialect filters lie beside
+describes. The six next-dialect filters lie beside
 `lsp_server`, and only the child that runs one builds its path, so the
 long-lived host allocates no path per request.
 Operation 9 drops the snapshot.

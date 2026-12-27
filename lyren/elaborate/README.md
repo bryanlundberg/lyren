@@ -320,7 +320,7 @@ and for a command by hand, so a new file is one new line in one list:
 | [run](../interpret/run.files), [observe](../interpret/observe.files) | `next_run`, `next_observe` |
 | [collect](../generate/collect.files), [generate](../generate/generate.files), [program](../generate/program.files) | `next_collect`, `next_generate` and what a generated program follows |
 | [module](../modules/module.files) | `next_module` |
-| [syntax](../lsp/syntax.files), [hover](../lsp/hover.files), [next](../fmt/next.files) | `lsp_syntax`, `lsp_hover`, `fmt_next` |
+| [syntax](../lsp/syntax.files), [hover](../lsp/hover.files), [occurrences](../lsp/occurrences.files), [next](../fmt/next.files) | `lsp_syntax`, `lsp_hover`, `lsp_names`, `fmt_next` |
 
 A line may name another list. `shared.files` in a directory holds what several of its
 filters start with, and [parser.files](../syntax/parser.files) is the parser. A line

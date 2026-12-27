@@ -28,6 +28,7 @@ in the order of its README.
 | `lsp_parse` | `elaborate/parse.files` |
 | `lsp_syntax` | `lsp/syntax.files` |
 | `lsp_hover` | `lsp/hover.files` |
+| `lsp_names` | `lsp/occurrences.files` |
 | `lsp_check` | `elaborate/check.files` |
 | `lsp_settle` | `elaborate/settle.files` |
 | `next_groups` | `elaborate/groups.files`, for `lyr check` alone |
@@ -121,6 +122,11 @@ prefix. It covers string, byte and numeral hover, the counts of bytes and
 scalars, IEEE bits, fixed integer widths and the kept tree of a snapshot
 across compaction and closing.
 
+For `lsp_names_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr` and
+[names.lyr](../../../tests/compiler/lsp/names.lyr) to another copy of the prefix. It
+asks for definitions, references and highlights of locals, declarations, operations,
+imports and signatures, and at places that have none.
+
 For `lsp_import_tests`, append `client.lyr`, `documents.lyr` and
 [imports.lyr](../../../tests/compiler/lsp/imports.lyr) to another copy of the
 prefix. Its second argument is the absolute path of a copy of
@@ -178,7 +184,8 @@ two filters to test UTF-16 locations and malformed rows. Run
 `"$dir/lsp_config_tests" "$dir"` the same way, which prints
 `Configuration LSP tests passed.`, `"$dir/lsp_next_tests" "$dir"`, which prints
 `Next-dialect LSP tests passed.`, and `"$dir/lsp_hover_tests" "$dir"`,
-which prints `Next-dialect hover tests passed.` From the root of the
+which prints `Next-dialect hover tests passed.` `"$dir/lsp_names_tests" "$dir"`
+prints `Next-dialect name tests passed.` From the root of the
 repository, `"$dir/lsp_warm_tests" "$dir" tests/compiler/lsp/traces.txt`
 prints how many traces, edits and answers it compared. A number after the
 path draws other traces. If two replies differ, the program prints the edits,
@@ -259,9 +266,9 @@ The [record store](../../build/native/records.lyr) holds packets in an anonymous
 file. The dense index retains four offsets per open document: its URI, its
 snapshot, the answer of `lyr lsp dialect` and, for a snapshot in the full dialect
 that parsed, the tree image that `lsp_parse` wrote for its diagnostics. Outline, selection and quick fix
-requests send that image to `lsp_syntax`, and hover requests to
-`lsp_hover`, instead of parsing the same snapshot again, and only a
-snapshot without one, as after a parse limit, parses per request. A new snapshot drops the image of the old one. Lookup
+requests send that image to `lsp_syntax`, hover requests to `lsp_hover` and
+those about a name to `lsp_names`, instead of parsing the same snapshot again,
+and only a snapshot without one, as after a parse limit, parses per request. A new snapshot drops the image of the old one. Lookup
 compares URI bytes linearly. Closing swaps in the last entry. At a request
 boundary the host copies only live records, images included, when
 discarded data reaches the live size plus 1 MiB. The index holds 32,768

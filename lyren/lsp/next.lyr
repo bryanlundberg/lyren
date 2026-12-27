@@ -1,7 +1,7 @@
 // Requests of a next-dialect session. The router asks this file for the
 // dialect of a source and for the outline that a client wants.
 let env.package.message.(
-  about, array_at, doc_of, identifier, invalid_position, message, success,
+  about, array_at, doc_of, identifier, invalid_position, is_set, message, success,
 )
 let env.package.position
 let env.std.encoding.json
@@ -192,14 +192,76 @@ let {package} hover :=
     | next_dialect  -> about "hover" request
 
 let {package} hover_query :=
-  | (request : message) (text : bytes) : u32 ->
+  | (request : message) (text : bytes) : u32 -> (
+    let _ := cursor_request 72 request text;
+    0
+  )
+
+// Ask the host about the byte under the cursor, whose offset follows the ID after a
+// tab, or reply without it. Whether the host was asked.
+let cursor_request :=
+  | (kind : u32) (request : message) (text : bytes) : bool ->
     match position.locate_at "/params/position" request text with
-      | position.malformed -> invalid_position request
-      | position.outside   -> success request "null"
+      | position.malformed -> (
+        let _ := invalid_position request;
+        false
+      )
+      | position.outside   -> (
+        let _ := success request "null";
+        false
+      )
       | position.inside cursor -> match cursor with
-        | _ when cursor = size text -> success request "null"
-        | _ -> (
-          let _ := tree_head 72 request;
-          let _ := write 9;
-          print.decimal cursor
+        | _ when cursor = size text -> (
+          let _ := success request "null";
+          false
         )
+        | _ -> (
+          let _ := tree_head kind request;
+          let _ := write 9;
+          let _ := print.decimal cursor;
+          true
+        )
+
+// What a name stands for comes from its tree, too. lsp_names answers request D with the
+// definition, L with the highlights, U with the references and W with those and the
+// definition.
+let name_form := (
+  | definition
+  | highlights
+  | references
+  | no_names
+)
+
+let {package} names :=
+  | (request : message) (dialect : reader) : bool -> match dialect with
+    | configuration -> false
+    | first_dialect -> false
+    | next_dialect  -> match name_form_of request with
+      | definition -> true
+      | highlights -> true
+      | references -> true
+      | no_names   -> false
+
+let name_form_of :=
+  | (request : message) : name_form -> match true with
+    | _ when about "definition" request        -> definition
+    | _ when about "documentHighlight" request -> highlights
+    | _ when about "references" request        -> references
+    | _                                        -> no_names
+
+let {package} names_query :=
+  | (request : message) (text : bytes) (uri : u32) : u32 -> (
+    let kind := match name_form_of request with
+      | definition -> 68
+      | highlights -> 76
+      | references -> match is_set "/params/context/includeDeclaration" request with
+        | true  -> 87
+        | false -> 85
+      | no_names   -> 68;
+    match cursor_request kind request text with
+      | false -> 0
+      | true  -> (
+        let _ := write 9;
+        json.print_source (doc_of request) uri
+      )
+  )
