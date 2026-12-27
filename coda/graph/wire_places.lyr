@@ -2,7 +2,10 @@
 // what each tool needs alone, which are free until a tool has read its module, see
 // places.lyr. Behind it other_data stays free for the start data. A tool may count on
 // zeros in both, so reader.lyr cleans them in the end, and nobody may ask for the tables
-// after that.
+// after that. Most tables have room for far more than a module fills, so `clean` only
+// wipes as far as the reader has written. A new table, or a write behind the counts that
+// `clean` goes by, needs its line there. Suites 85 and 86 look for what is left.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -73,6 +76,22 @@ let {pub} has_fault := wrong_flags + 4
 
 // A byte for each flag that something in the function needs, see wire_flags.lyr.
 let {pub} evidence := has_fault + 4
+
+// The most blocks and values of a function so far, the end of the cells that have waited,
+// and the number of strings that the names of values take, see wire_names.lyr.
+let {pub} top_blocks   := evidence + 8
+
+let {pub} top_values   := top_blocks  + 4
+
+let {pub} top_waiting  := top_values  + 4
+
+let {pub} name_strings := top_waiting + 4
+
+// Note that a table is used up to n.
+let {pub} reach : bytes -> u32 -> u32 -> u32 :=
+  | b top n -> match cells.load4 b top < n with
+    | true  -> cells.store4 b top n
+    | false -> 0
 
 // All strings one behind the other. Four bytes for each one say where it starts, and a byte
 // says whether anything has named it.
@@ -158,10 +177,84 @@ let {pub} references_end := references + 2 * places.value_room
 // A bit for each constant that something uses. This stands behind places.own.
 let {pub} constant_marks := values - constant_room / 8
 
-// Write zeros over all of them.
+// Write zeros over what the reader has written of them. The counts that say how far stand
+// in front of the strings, so these go last.
 let {pub} clean : bytes -> u32 :=
   | b -> (
-    let _ := cells.clear b limit stop;
-    let _ := cells.clear b references references_end;
-    cells.clear b places.own places.asked
+    let _ := clean_strings   b;
+    let _ := clean_constants b;
+    let _ := clean_types     b;
+    let _ := clean_functions b;
+    let _ := clean_bodies    b;
+    cells.clear b limit string_bytes
   )
+
+let clean_strings : bytes -> u32 :=
+  | b -> (
+    let n := cells.load4 b string_count;
+    let _ := wipe b string_bytes (cells.load4 b (starts + 4 * n));
+    let _ := wipe b starts (4 * n + 4);
+    wipe b string_marks n
+  )
+
+// The names of values write four bytes for each of their strings over the constants. A bit
+// says for each constant whether something uses it.
+let clean_constants : bytes -> u32 :=
+  | b -> (
+    let longs  := count_of b 1 + count_of b 3;
+    let shorts := count_of b 0 + count_of b 2;
+    let taken  := 8 * longs + 4 * shorts;
+    let named  := 4 * cells.load4 b name_strings;
+    let _      := match taken < named with
+      | true  -> wipe b constants named
+      | false -> wipe b constants taken;
+    wipe b constant_marks ((longs + shorts + 7) / 8)
+  )
+
+let count_of : bytes -> u32 -> u32 :=
+  | b type -> cells.load4 b (constant_count + 4 * type)
+
+// A list of types has its numbers of the graph at the same distance from their start.
+let clean_types : bytes -> u32 :=
+  | b -> (
+    let n     := cells.load4 b type_count;
+    let taken := cells.load4 b list_end - lists;
+    let _     := wipe b types (16 * n);
+    let _     := wipe b lists taken;
+    let _     := wipe b graph_lists taken;
+    let _     := wipe b entries (2 * entry_room);
+    let _     := wipe b type_numbers (2 * n);
+    let _     := wipe b type_marks  n;
+    let _     := wipe b float_marks n;
+    let _     := wipe b inner_marks n;
+    wipe b type_offsets (4 * n)
+  )
+
+let clean_functions : bytes -> u32 :=
+  | b -> (
+    let n := cells.load4 b function_count;
+    let _ := wipe b functions (32 * n);
+    let _ := wipe b exports (4 * cells.load4 b export_count);
+    wipe b export_marks n
+  )
+
+// The search for a cycle keeps twelve bytes for each block of its way where cells wait.
+let clean_bodies : bytes -> u32 :=
+  | b -> (
+    let extent  := cells.load4 b top_blocks;
+    let defined := cells.load4 b top_values;
+    let way     := waiting + 12 * extent;
+    let cell    := cells.load4 b top_waiting;
+    let _       := wipe b endings (4 * extent);
+    let _       := wipe b colors extent;
+    let _       := match way < cell with
+      | true  -> cells.clear b waiting cell
+      | false -> cells.clear b waiting way;
+    let _ := wipe b keys   (4 * key_room);
+    let _ := wipe b values (2 * defined);
+    wipe b references (2 * defined)
+  )
+
+// Write zeros over n bytes, and over one more if n is odd.
+let wipe : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> cells.clear b at (at + n + n % 2)

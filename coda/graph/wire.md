@@ -52,8 +52,9 @@ takes the first byte, which a tool has read to tell the format, and leaves the b
 the module as the next one of the input.
 
 The tables take the second space for code and what each tool needs alone. Tools count on
-zeros there, so reader.lyr wipes them once the module is read. Whoever calls wire_reader.lyr
-without reader.lyr still finds them.
+zeros there, so reader.lyr wipes them once the module is read. It wipes each table as far
+as the reader has written, since wiping all of their 2.7 MB took most of the time of a
+small module. Whoever calls wire_reader.lyr without reader.lyr still finds them.
 
 The [suites of Coda](../../tests/compiler/coda/README.md#both-formats) give each tool their
 modules in both formats and list every case where the answers differ.
