@@ -43,9 +43,11 @@ and the rest is what so many times the literal leaves of the word. That is more
 instructions in fewer cycles, and the literal needs no register outside of them. The
 other divisions stay, also the rest of a division by 1.
 
-An i32 in a register has zeros above it. An instruction that writes 32 bits
-clears the rest, so `extend_u` only needs a move, and none if both values share
-a register.
+An i32 in a register has zeros above it, since an instruction that writes 32 bits
+clears the rest. So an operation that takes the result of `extend_u` takes the word
+itself, see [zeros.lyr](zeros.lyr). If something else reads the result, `extend_u` only
+needs a move, and none if both values share a register. A literal that comes to an
+operation on 64 bits this way is never below zero.
 
 ## Floats and vectors
 
@@ -458,6 +460,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | --- | --- |
 | [bank.lyr](bank.lyr) | Which registers there are, and what each is for |
 | [branches.lyr](branches.lyr) | Branches, and how one gets its distance |
+| [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
 | [forms.lyr](forms.lyr) | Which literals an instruction can hold, and switches on flags |
 | [encoder.lyr](encoder.lyr) | The instructions as numbers |
 | [steps.lyr](steps.lyr) | One step of a value between registers, slots and literals |

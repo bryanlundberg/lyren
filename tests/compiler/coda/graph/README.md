@@ -87,6 +87,7 @@ search without a bound spends the steps of `compile`.
 | [costly](modules/costly.json) | Endless loops of transitions that take long |
 | [names](modules/names.json) | Two names with the same place in the table of names |
 | [literals](modules/literals.json) | The numbers on both sides of each length that WebAssembly has for a literal |
+| [longer](modules/longer.json) | Words of 32 bits in operations on 64, where `extend_u` stands between: literals on both sides of 0, results of operations, a sign beside it, a loop, two arms and more words than registers |
 | [constants](modules/constants.json) | Constants with many uses: from one literal and from several, two that differ only in their upper halves, an `f32` with the bits of an `i32`, a NaN, some in a loop and one that nothing takes |
 | [memory](modules/memory.json) | Loads and stores on both sides of the end of the memory |
 | [effects](modules/effects.json) | Input, output, units and nested calls |
