@@ -51,11 +51,13 @@ has to be the one of Wire v2 too.
 `wrap` is not compared: it writes its answer from the JSON text of a second copy of the
 module.
 
-Where the two answers differ, the stand-in finds out why:
+Where the two answers differ, the stand-in finds out why. A fault of the reader or the
+writer of Wire v2 is in the answer and in the text of `convert` alike. So `literals` also
+needs `moved.lyr`, which knows neither, and is never the reason for another answer of `run`:
 
 | Kind | Meaning | Needs a line |
 | --- | --- | --- |
-| `literals` | Wire v2 has the answer to the text that `convert` writes of the module. That text has one literal for each use, see [the way back](../../../coda/graph/wire.md#the-way-back) | No |
+| `literals` | Wire v2 has the answer to the text that `convert` writes of the module. That text has one literal for each use, see [the way back](../../../coda/graph/wire.md#the-way-back). [moved.lyr](wire/moved.lyr) has to make the same text of the module | No |
 | `fuel` | A run answers the same with all the fuel there is. A literal of Wire v2 costs none | Yes |
 | `room` | The literals take room in the graph, and the module of Wire v2 has too much | Yes |
 | `unwritten` | `convert` has no module of Wire v2, and its refusal is not the answer of the tool: the graph has no such profile, or a size is over a limit of the format | Yes |
@@ -70,7 +72,7 @@ reason. The `differs` lines have these:
 | --- | --- |
 | `text_byte_after` | Something stands behind the module, so both refuse it, each at an offset of its own format |
 | `no_bracket`, `number_missing`, `number_more`, `number_too_large` | The refusal of a rest counts from the start of the input, which the shorter module moves |
-| `halted_waits` | Two threads take other turns, since a literal is no step |
+| `halted_waits`, `thread_send_store` | Two threads take other turns, since a literal is no step |
 | `priced` | A literal is no instruction, so a module of Wire v2 has less work and fewer bytes of records |
 | `far_across`, `far_trap` | riscv64 writes the far jumps of an island in the order of the name numbers, which the two readers give [differently](../../../coda/graph/wire.md#the-graph-of-a-module). Both programs end the same |
 

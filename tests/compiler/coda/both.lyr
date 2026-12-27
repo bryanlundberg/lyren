@@ -119,11 +119,7 @@ let plain :=
   )
 
 let converted :=
-  | (dir input output : bytes) : u32 -> (
-    let writer := append_bytes dir "both-convert";
-    let from   := append_bytes dir input;
-    started writer from (append_bytes dir output) (append_bytes dir "both.err3")
-  )
+  | (dir input output : bytes) : u32 -> started_in dir "both-convert" input output
 
 // Whether the answers to a module and to its other format are the same. A module in an
 // answer is in the format of the input.
@@ -164,8 +160,9 @@ let alike :=
   )
 
 // Say why two answers differ. A run of Wire v2 pays no fuel for a literal, so it may only
-// need less of it. And a text can give one literal several uses, which Wire v2 cannot, so
-// the text that `convert` writes of the module is another one.
+// need less of it, and a literal changes nothing else there. For the other tools a text can
+// give one literal several uses, which Wire v2 cannot, so the text that `convert` writes of
+// the module is another one.
 let unlike :=
   | (dir name buf chunk : bytes) (at other : u32) (rest : bytes) : u32 -> (
     let fuel := match is_run name with
@@ -173,7 +170,7 @@ let unlike :=
       | false -> false;
     match fuel with
       | true  -> logged dir name "fuel" buf "both.out2"
-      | false -> match as_written dir name buf chunk at other rest with
+      | false -> match by_literals dir name buf chunk at other rest with
         | true  -> logged dir name "literals" buf "both.out2"
         | false -> match begins_at (head_of dir "both.out2") "unsupported size" 0 0 with
           | true  -> logged dir name "room"    buf "both.out2"
@@ -203,14 +200,48 @@ let refueled :=
     checked (host_close fd) path
   )
 
+let by_literals :=
+  | (dir name buf chunk : bytes) (at other : u32) (rest : bytes) : bool ->
+    match is_run name with
+      | true  -> false
+      | false -> match as_written dir name buf chunk at other rest with
+        | true  -> only_moved dir chunk
+        | false -> false
+
+// Whether the text of `convert` is that of the input with each literal in front of its
+// use. moved.lyr makes this of what `write` prints, without the graph and Wire v2. A
+// reader or a writer that makes another module of the input would do so for the answers
+// and for the text of `convert` alike, so only this check sees it.
+let only_moved :=
+  | (dir chunk : bytes) : bool -> (
+    let _ := with_line dir chunk "write\n" "both.module" "both.in6";
+    let _ := started_in dir "both-optimize" "both.in6" "both.text";
+    let _ := with_line dir chunk "\n" "both.text" "both.in7";
+    let _ := started_in dir "both-moved" "both.in7" "both.moved";
+    alike dir "both.moved" "both.canon"
+  )
+
+let started_in :=
+  | (dir tool input output : bytes) : u32 -> (
+    let from := append_bytes dir input;
+    let to   := append_bytes dir output;
+    started (append_bytes dir tool) from to (append_bytes dir "both.err3")
+  )
+
+let with_line :=
+  | (dir chunk line input leaf : bytes) : u32 -> (
+    let path := append_bytes dir leaf;
+    let fd   := checked (open_file path 577 384) path;
+    let _    := write_part fd line 0 (size line);
+    let _    := source_part fd chunk (append_bytes dir input);
+    checked (host_close fd) path
+  )
+
 let as_written :=
   | (dir name buf chunk : bytes) (at other : u32) (rest : bytes) : bool ->
     match converted dir "both.cw" "both.canon" with
       | 0 -> (
-        let lead := match is_run name with
-          | true  -> append_bytes "\n" rest
-          | false -> rest;
-        let _    := joined dir chunk "both.in3" at "both.canon" lead;
+        let _    := joined dir chunk "both.in3" at "both.canon" rest;
         let done := run_on dir name "both.in3" "both.out3" "both.err3";
         match done = other with
           | true  -> agrees dir name buf chunk "both.out3" "both.out2"

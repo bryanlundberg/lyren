@@ -7,7 +7,7 @@
 // The first line of the input has the new order of the blocks of each function, as in
 // `0 2 1; 0 1 3 2`. A function behind the last order keeps its own, and so does each one if
 // the line is empty. The module follows.
-let env.memory := 7
+let env.memory := 15
 
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -18,14 +18,19 @@ let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
 // its literal or 0, the place of its results if it is a reference or 0, and its new number.
 let source := 64
 
-let values := 524288
+let values := 1572864
 
-let order  := 1310720
+let order  := 2359296
 
-// The first value and the number of values that an item at each place of the text defines.
-let defined := 1376256
+// The first value and the number of values that an item of the text defines. No two items
+// start in the same eight bytes.
+let defined := 2424832
 
-let room    := 5570560
+// The place of the name of each import and function, and behind the last one 0. So a call
+// need not go through the whole text.
+let names_at := 3997696
+
+let room     := 4259840
 
 // Cells: the next value, the next new number, whether the body has an instruction yet, the
 // place of the order of this function, and the literals of the instruction so far.
@@ -56,11 +61,22 @@ let main :=
     let _    := first_line b order 0 (read 0);
     let _    := put4 (b, turn, order);
     let stop := load b source (read 0);
+    let _    := list_names b "\"name\":" source stop 0;
     let at   := find b "\"functions\":[" source + 16;
     let _    := copy b source at;
     let last := functions b at;
     copy b last stop
   )
+
+let list_names :=
+  | (b word : bytes) (at stop count : u32) : u32 -> match stop - at < size word with
+    | true  -> put4 (b, names_at + 4 * count, 0)
+    | false -> match stands b at word 0 (size word) with
+      | false -> list_names b word (at + 1) stop count
+      | true  -> (
+        let _ := put4 (b, names_at + 4 * count, at + size word);
+        list_names b word (at + size word) stop (count + 1)
+      )
 
 let first_line :=
   | (b : bytes) (at n x : u32) : u32 -> match x with
@@ -128,9 +144,12 @@ let number :=
 // Keep which values came with the item at a place, where the first one had this number.
 let noted :=
   | (b : bytes) (at first : u32) : u32 -> (
-    let _ := put4 (b, defined + 8 * at, first);
-    put4 (b, defined + 8 * at + 4, get4 (b, old) - first)
+    let _ := put4 (b, row_of at, first);
+    put4 (b, row_of at + 4, get4 (b, old) - first)
   )
+
+let row_of :=
+  | (at : u32) : u32 -> defined + at / 8 * 8
 
 let args_of :=
   | (at : u32) : u32 -> at + 8
@@ -198,14 +217,14 @@ let number_results :=
 
 // The list of results of the import or the function whose name stands here in quotes.
 let results_of :=
-  | (b : bytes) (name : u32) : u32 -> find b "\"results\":" (named b name source) + 10
+  | (b : bytes) (name : u32) : u32 -> find b "\"results\":" (named b name 0) + 10
 
 let named :=
-  | (b : bytes) (name from : u32) : u32 -> (
-    let at := find b "\"name\":" from + 7;
+  | (b : bytes) (name k : u32) : u32 -> (
+    let at := get4 (b, names_at + 4 * k);
     match alike b name at with
       | true  -> at
-      | false -> named b name at
+      | false -> named b name (k + 1)
   )
 
 let alike :=
@@ -278,7 +297,7 @@ let instructions :=
 // Give the next new numbers to the values of an item.
 let rename :=
   | (b : bytes) (at : u32) : u32 ->
-    rename_from b (get4 (b, defined + 8 * at)) (get4 (b, defined + 8 * at + 4))
+    rename_from b (get4 (b, row_of at)) (get4 (b, row_of at + 4))
 
 let rename_from :=
   | (b : bytes) (v count : u32) : u32 -> match count with
