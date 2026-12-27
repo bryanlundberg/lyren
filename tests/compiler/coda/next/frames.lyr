@@ -7,7 +7,7 @@
 // Two controls change next_coda and must fail.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
+let env.s0.mem.(alloc, bytes, put, size)
 
 // The suite keeps its input tables across forks. Give the generated
 // chain its own child so its buffers die before the other stress runs.
@@ -103,6 +103,7 @@ let run_request_stress :=
     let _ := stress_vec_reuse   dir;
     let _ := stress_box_reuse   dir;
     let _ := stress_req_align16 dir;
+    let _ := stress_refilled    dir;
     stress_heap_oom dir
   )
 
@@ -128,6 +129,21 @@ let stress_req_align16 :=
     let hdr := "{\"version\":1,\"memory\":1,";
     run_native_prog_pages dir "coda-emit" "req_align16" src 1 hdr 0
       "value (132, 92)\n" ""
+  )
+
+// A box that is dropped twice or never ends these turns, or changes what they add up.
+let stress_refilled :=
+  | (dir : bytes) : u32 -> (
+    let _ := stress_turns dir "req_refilled" "value (190000, 2, 1)\n";
+    stress_turns dir "req_lent_values" "value 420000\n"
+  )
+
+let stress_turns :=
+  | (dir name expected : bytes) : u32 -> (
+    let few  := load (section_source dir "entry-" name);
+    let many := edited few "turn 30 0" "turn 20000 0";
+    let hdr  := "{\"version\":1,\"memory\":1,";
+    run_native_prog_pages dir "coda-emit" "turns" many 1 hdr 0 expected ""
   )
 
 // Step 4 vector reuse stress: 50,000 iterations creating and dropping a
@@ -258,9 +274,8 @@ let test_shift_control :=
 // 1-page box reuse stress test fails with `main failed with oom` (exit 1).
 let test_free_control :=
   | (dir : bytes) : u32 -> (
-    let old  := "let _      := emit_store32 e f slot addr 0;";
-    let new  := "let _      := 0;";
-    let unit := write_edited_within 1048576 dir "coda-emit.lyr" old new "wrong-free";
+    let unit := write_edited_within 1048576 dir "coda-emit.lyr"
+      "emit_store32 e f slot addr 0" "0" "wrong-free";
     let _    := compile_wide dir unit "wrong-free";
     let src  := box_reuse_source "10000";
     let hdr  := "{\"version\":1,\"memory\":1,";

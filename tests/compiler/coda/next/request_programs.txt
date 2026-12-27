@@ -368,3 +368,141 @@ let main : () -> (u32, u32, u32) / alloc, fail oom :=
     ) 5;
     (a, app (| b -> k) 6, made (| n -> box (n * k)) 3)
   )
+
+=== req_refilled
+// A place that lost its value drops nothing when it gets a new one, and what it got in
+// one arm only is dropped at the end. frames.lyr takes 20,000 turns in one page.
+let pair := (
+  a : box u32,
+  n : u32
+)
+
+let eat : pair -> u32 :=
+  | (a := box a, n := n) -> a + n
+
+let open : box u32 -> u32 :=
+  | (box n) -> n
+
+let first : array (box u32) 2 -> u32 / state, alloc, fail oom :=
+  | xs -> (
+    let ys := mut xs;
+    open (cell.replace (cell (box 7)) (box 8)) + 1
+  )
+
+let turn : u32 -> u32 -> u32 / state, alloc, fail oom, diverge :=
+  | n s -> match n with
+    | 0 -> s
+    | _ -> (
+      let p := mut (pair (a := box n, n := 1));
+      let a := eat p;
+      let b := match n & 1 with
+        | 1 -> (
+          p := pair (a := box 5, n := 2);
+          1
+        )
+        | _ -> 0;
+      let xs : array (box u32) 2 := mut [box n, box 2];
+      let c := first xs;
+      xs := [box 3, box 4];
+      let ys := xs;
+      xs := [box 5, box 6];
+      turn (n - 1) (s + a - n + b + c)
+    )
+
+let main : () -> (u32, u32, u32) / state, alloc, fail oom, diverge :=
+  | () -> (
+    let c : cell (box u32) := mut (cell (box 1));
+    let d := c;
+    c := cell (box 2);
+    let e := open (cell.replace c (box 3));
+    let f := open (cell.replace d (box 4));
+    (turn 30 0, e, f)
+  )
+
+=== req_lent_values
+// A value that is made where a loan is read is dropped at the end of the scope, also
+// when a block, a match or a caught failure makes it.
+let pair := (
+  a : box u32,
+  n : u32
+)
+
+let peek : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let mk : u32 -> box u32 / alloc, fail oom :=
+  | n -> box n
+
+let both : u32 -> pair / alloc, fail oom :=
+  | n -> pair (a := box n, n := n)
+
+let turn : u32 -> u32 -> u32 / state, alloc, fail oom, diverge :=
+  | n s -> match n with
+    | 0 -> s
+    | _ -> (
+      let k := n & 1;
+      let c := box 1;
+      let a := peek (
+        let b := box 5;
+        mk 2
+      );
+      let b := peek (
+        match k with
+          | 1 -> c
+          | _ -> box 1
+      );
+      let d := (
+        match k with
+          | 1 -> both 3
+          | _ -> both 3
+      ).n;
+      let box e := cell.replace (cell (box 4)) (box 9);
+      let g := peek (
+        match with attempt (mk 5) with
+          | ok b  -> b
+          | err _ -> box 0
+      );
+      let other := box 6;
+      turn (n - 1) (s + a + b + d + e + g + peek other)
+    )
+
+let main : () -> u32 / state, alloc, fail oom, diverge :=
+  | () -> turn 30 0
+
+=== req_lent_inward
+// A block and the arms of a match lend their array of boxes to a `mut` input. A copy at
+// one of them would lose the write, and a drop would free the boxes twice.
+let peek : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let put : mut (array (box u32) 2) -> u32 -> u32 / state, alloc, fail oom :=
+  | xs n -> (
+    xs[0] := box n;
+    peek xs[0] + peek xs[1]
+  )
+
+let by_block : u32 -> u32 / state, alloc, fail oom :=
+  | n -> (
+    let x := mut [box n, box 2];
+    let r := put (
+      let z := box 1;
+      let _ := z;
+      x
+    ) 5;
+    r * 10 + peek x[0]
+  )
+
+let by_arm : u32 -> u32 / state, alloc, fail oom :=
+  | k -> (
+    let x := mut [box 1, box 2];
+    let y := mut [box 3, box 4];
+    let r := put (
+      match k with
+        | 1 -> x
+        | _ -> y
+    ) 7;
+    r * 100 + peek y[0] * 10 + peek x[0]
+  )
+
+let main : () -> u32 / state, alloc, fail oom :=
+  | () -> by_block 1 + by_arm 0 + by_arm 1

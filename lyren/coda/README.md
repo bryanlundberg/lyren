@@ -246,6 +246,10 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
 10. [drops.lyr](drops.lyr) and [drop_emit.lyr](drop_emit.lyr) keep the owners of a
    function, the flags of those that only one arm moves, `box p` patterns and the
    drops of a failure, and emit one `rt_drop_<k>` for each type.
+   An entry stands for a whole value, so a field or an element that owns requests and
+   moves out of its owner refuses with `unsupported memory@<offset>`. A name that lost its
+   value keeps its entry, since an assignment can fill the place again, also in one arm
+   of a `match` only. `lower_lent` drops at the end of the scope what is made for a loan.
    [owner_cycles.lyr](owner_cycles.lyr) finds the types that hold themselves.
 11. [heap.lyr](heap.lyr) implements the flat-memory bump allocator (including
    8-byte-aligned allocation for 64-bit atomics), `cell`/`box` operations, and

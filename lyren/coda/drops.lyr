@@ -182,15 +182,11 @@ let dr_place_slot :=
       | means_prelude      -> 0
       | means_nothing      -> 0
 
+// The entry of a local that is assigned. The value of a `mut` array or cell is the
+// address of its place, so an entry of values stands for a place there.
 let dr_place_slot_of :=
-  | (f : bytes) (binder : u32) : u32 -> (
-    let found := dr_find_binder f binder (load_word f dr_count_off);
-    match found with
-      | 0 -> 0
-      | _ -> match load_word f (dr_entry_row (found - 1)) = dr_kind_place with
-        | true  -> found
-        | false -> 0
-  )
+  | (f : bytes) (binder : u32) : u32 ->
+    dr_find_binder f binder (load_word f dr_count_off)
 
 let dr_overwrite_slot :=
   | (e f : bytes) (idx addr lhs_ty vs at : u32) : u32 -> (
@@ -229,14 +225,12 @@ let dr_overwrite_live :=
     dr_drop_value e f lhs_ty old_vs old_vc at
   )
 
-// Whether a node evaluated under `lower_lent` produces a fresh owned value
-// (rather than borrowing an existing place/local).
+// Whether a node under `lower_lent` makes an owned value, which somebody has to drop. A
+// name, a field and an element are places that keep theirs. The checker moves what a
+// block or a match gives, also out of a name.
 let dr_is_fresh_lent :=
-  | (b : bytes) (node : u32) : bool -> match node_kind b node with
+  | (b : bytes) (node : u32) : bool -> match node_kind b (unwrapped b node) with
     | 1  -> false
-    | 8  -> false
-    | 10 -> false
-    | 17 -> false
     | 26 -> false
     | 30 -> false
     | _  -> true
@@ -444,10 +438,10 @@ let dr_any_live :=
       | true  -> true
       | false -> dr_any_live f (i + 1) n
 
-// Promote any currently live (`state == 1`) outer binding referenced inside
-// `node` or a sibling after it to a dynamic frame drop flag (`state == 2`,
-// initialized to 1 in the dominating pre-branch block). The siblings count:
-// callers pass the first arm of a match or the first step after an attempt.
+// Give each outer binding that `node` or a sibling after it mentions a flag in the frame
+// that says whether it is live (`state == 2`). It begins with the state before the
+// branch: one arm may move what is live, or fill a moved place again. The siblings
+// count: callers pass the first arm of a match or the first step after an attempt.
 let dr_prepare_branch :=
   | (b e f : bytes) (node at : u32) : u32 ->
     dr_promote_walk b e f node 0 (load_word f dr_count_off) at
@@ -460,11 +454,11 @@ let dr_promote_walk :=
       let state  := load_word f (row + 20);
       let binder := load_word f (row + 8);
       let _      := match true with
-        | _ when opposite (state = 1) -> 0
-        | _ when binder = 0           -> 0
+        | _ when 1 < state  -> 0
+        | _ when binder = 0 -> 0
         | _ when dr_ast_mentions_kids b e node binder 0 -> (
           let faddr := fr_alloc_slot e f 4 4 at;
-          let _     := emit_store32 e f faddr (emit_const32 e f 1 at) at;
+          let _     := emit_store32 e f faddr (emit_const32 e f state at) at;
           let _     := store_word f (row + 20) 2;
           store_word f (row + 24) faddr
         )
