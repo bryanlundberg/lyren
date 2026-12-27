@@ -27,6 +27,7 @@ value "[width: 88][title: 1 + 1 = 2]"
 
 | Function | Answer |
 | --- | --- |
+| `equal x` | Whether the text has the same bytes as `x` |
 | `starts x`, `ends x`, `has x` | Whether `x` stands at the start, at the end or anywhere |
 | `matches pattern` | Whether all of the text follows a pattern such as `*.lyr` |
 | `find x`, `find_last x` | The first or the last offset of `x`, or `none` |
@@ -42,6 +43,10 @@ value "[width: 88][title: 1 + 1 = 2]"
 - All but the last two copy nothing. What they give is a part of the text that they
   read, so it may not outlive that text. A function that makes a text and gives
   `text.trim` of it is an ownership error.
+- `equal` compares bytes and nothing else. A zero and a U+FEFF count, `が` differs from
+  `か` with the mark U+3099, and `Ａ` and `a` differ from `A`. `ascii.same` leaves out the
+  case of the ASCII letters. Nothing here compares by
+  [canonical equivalence](../../.x/spec/14-data.md#text-operations) yet.
 - `*` is the only sign of a pattern. It stands for any text, also for an empty one and
   for a `/`. Every other character stands for itself, so no pattern is wrong, and there
   is none for a real `*`.
@@ -62,6 +67,9 @@ value "[width: 88][title: 1 + 1 = 2]"
 
 The [programs](../../../tests/next/text/) try chosen texts and the laws. Python's
 bytes give the lines of their [transcript](../../../tests/next/text/transcript.txt).
+[equal.lyr](../../../tests/next/text/equal.lyr) runs the comparisons of
+[INF.TEXT.025 to 030](../../.x/tests/operations/unicode/comparison.lyr). These cases stay
+pending, since their runner gives the checker no file of the library.
 
 ## Signatures and laws
 
@@ -71,7 +79,7 @@ one from 9 to 13.
 
 | Path | Inputs | Result |
 | --- | --- | --- |
-| text.starts, ends, has, matches | str, str | bool |
+| text.equal, starts, ends, has, matches | str, str | bool |
 | text.find, find_last | str, str | option u32 |
 | text.cut, cut_last | str, str | option (str, str) |
 | text.drop_start, drop_end | str, str | option str |
@@ -88,6 +96,7 @@ once for each part, from left to right, and lines once for each line, which ends
 line feed and leaves out one carriage return before it.
 
 ```text
+equal x t if and only if x and t have the same length and the same byte at each offset
 starts x t if and only if find x t = some 0
 ends x (t + x) and starts x (x + t)
 matches p t if and only if p = t, if p has no *
