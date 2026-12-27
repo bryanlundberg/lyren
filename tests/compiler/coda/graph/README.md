@@ -126,6 +126,7 @@ on [written modules](written_modules.md) has their letters.
 | [shown_sums](modules/shown_sums.json), [shown_peek](modules/shown_peek.json), [shown_chosen](modules/shown_chosen.json), [shown_step](modules/shown_step.json) | What some of these exports need of it, reduced by hand |
 | [texts](modules/texts.json) | Exports with strings and what a host calls around them, for [components](../component/README.md#what-stays) |
 | [texts_echo](modules/texts_echo.json), [texts_title](modules/texts_title.json), [texts_count](modules/texts_count.json) | What some of these exports need of it, reduced by hand |
+| [leaving](modules/leaving.json) | Loops with several ways out, whose edges move other values, two at once, out of two loops and behind units that are not paid |
 | [laden](modules/laden.json) | A loop between many values that live across it, so there is no register for each |
 | [frames](modules/frames.json) | Functions that give back all room that they take, over branches, loops and calls |
 | [unlike](modules/unlike.json) | A function that takes 65,535 bytes of room on one way and fewer on the other |

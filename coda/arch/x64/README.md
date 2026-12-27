@@ -397,6 +397,12 @@ turn takes two branches. If the head has at most 8 instructions that only comput
 [lower.lyr](lower.lyr) writes them again in the place of that jump, and the branch behind them
 goes to the body or leaves. The first turn still enters by the head.
 
+An edge with moves has them right behind its branch, and the other way jumps over them. If the
+edge [leaves a loop](../../machine/loops.lyr), each turn would take that jump. So its moves
+stand [behind the function](asides.lyr), and only who leaves takes a branch. The processor
+remembers the branches that were taken to guess the next one, and it sees more turns that way.
+An edge that has to pay units or room first stays where it is.
+
 ## Workers
 
 A module can import numbers from `linux` that no system has. The program answers them itself:
@@ -491,6 +497,7 @@ the files of the unit.
 | [behind.lyr](behind.lyr) | [Numbers](#large-literals) and repairs of NaNs behind the code of a function |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), and sums with a [factor](#scaled-sums) |
+| [asides.lyr](asides.lyr) | Moves of an edge that [leaves a loop](#loops) |
 | [covers.lyr](covers.lyr) | Checks that an [access](#checks-that-an-access-makes) makes as well |
 | [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |
 | [joins.lyr](joins.lyr), [vex.lyr](vex.lyr) | Two vectors in one register, and the instructions of AVX |

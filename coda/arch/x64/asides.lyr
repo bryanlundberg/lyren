@@ -1,0 +1,90 @@
+// The moves of an edge that leaves a loop. They stand right behind the branch of any other
+// edge, and the way that goes on jumps over them. In a loop each turn would take that jump
+// then, and the processor remembers only so many of the branches that were taken when it
+// guesses the next one. So the moves of such an edge stand behind the function, and only
+// who leaves takes a branch.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.flow
+
+let env.package.machine.tables
+
+let env.package.machine.loops
+
+let env.package.machine.jumps
+
+// The spots are chosen, so nobody needs the weights any more. The loops of loops.lyr move
+// there, since jumps.lyr is about to take their cells. The first bytes are for behind.lyr.
+let first := tables.weights + 9232
+
+let loop : u32 -> u32 :=
+  | number -> first + 2 * number
+
+// How many edges wait, and eight bytes for each: its place in the module, and the target
+// of its branch for jumps.lyr.
+let count := first + 8200
+
+let row : u32 -> u32 :=
+  | i -> first + 8208 + 8 * i
+
+let {pub} most := 256
+
+// The first place that is free again. All of it has 32,768 bytes.
+let {pub} stop := first + 8208 + 8 * most
+
+let {pub} plan : bytes -> u32 -> u32 :=
+  | b reached -> (
+    let _ := cells.store4 b count 0;
+    keep b reached
+  )
+
+let keep : bytes -> u32 -> u32 :=
+  | b number -> match number with
+    | 0 -> cells.store b (loop 0) 0
+    | _ -> (
+      let _ := loops.row number |> cells.load b |> cells.store b (loop number);
+      keep b (number - 1)
+    )
+
+let loop_of : bytes -> u32 -> u32 :=
+  | b number ->
+    loop number |> cells.load b |> loops.innermost number
+
+// Whether an edge from one block to another leaves a loop and there is room to note it.
+let {pub} takes : bytes -> u32 -> u32 -> bool :=
+  | b from to -> (
+    let left := flow.order b from |> loop_of b;
+    match left with
+      | 0 -> false
+      | _ when cells.load4 b count = most -> false
+      | _ -> flow.order b to |> loop_of b |> is_outside b left
+  )
+
+// Whether a loop is another one, and none inside of the one that is left.
+let is_outside : bytes -> u32 -> u32 -> bool :=
+  | b left at -> match at with
+    | 0                -> true
+    | _ when at = left -> false
+    | _                -> loops.around (cells.load b (loop at)) |> is_outside b left
+
+let {pub} wait : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b w way to -> (
+    let i := cells.load4 b count;
+    let _ := cells.store4 b count (i + 1);
+    let _ := cells.store4 b (row i) way;
+    let _ := cells.store4 b (row i + 4) 0;
+    jumps.branch b w (row i + 4) to
+  )
+
+let {pub} waiting : bytes -> u32 :=
+  | b -> cells.load4 b count
+
+// The branch of edge i arrives here. Return the place of the edge.
+let {pub} arrive : bytes -> u32 -> u32 -> u32 :=
+  | b i to -> (
+    let _ := jumps.settle b (row i + 4) to;
+    cells.load4 b (row i)
+  )
