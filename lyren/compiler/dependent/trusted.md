@@ -28,7 +28,7 @@ That the records say what the source says is the word of the elaborator alone.
 ## Code that both halves use
 
 One fault here deceives both halves at once, so this is where a mistake costs most. It
-is about 3,030 of the 4,470 lines that the kernel runs, without comments and blank
+is about 3,030 of the 4,600 lines that the kernel runs, without comments and blank
 lines.
 Normal forms of numbers and the orders of proofs have 980 of them,
 [composition.lyr](composition.lyr) and [transport.lyr](transport.lyr) 410, and
@@ -64,6 +64,7 @@ For each row a copy of the checker got the fault, and accepted the statement.
 | | `same_element` skips the points | Two elements of a type are one because a map takes them to one |
 | | `same_on` skips the second cell of a face | The same where they agree on the first cell |
 | | `moved_glued` moves an element as if it were its base | A light that is switched on its way stays as it was |
+| Ends of paths, [kernel_ends.lyr](kernel_ends.lyr) | `chosen` finds nothing else that a dimension moves | An erased input chooses which of two paths a value takes |
 | Pairs, substitution.lyr | `same_components` skips the second ones | `(p.0, p.0) = p` |
 | Projections, substitution.lyr | `project` takes the other component | `(1, 2).0 = 2` |
 | Induction, [kernel_sums.lyr](kernel_sums.lyr) | A method gets its own claim | Any claim about the elements of a sum |
@@ -83,10 +84,12 @@ conformance case already notice the fault.
 
 ## Code of the kernel alone
 
-The other 1,440 lines, in kernel.lyr, [kernel_paths.lyr](kernel_paths.lyr),
+The other 1,570 lines, in kernel.lyr, [kernel_paths.lyr](kernel_paths.lyr),
 kernel_sums.lyr, [kernel_glue.lyr](kernel_glue.lyr), [kernel_uses.lyr](kernel_uses.lyr),
-arithmetic.lyr and arena.lyr. The elaborator has the same rules in code of its own. So a
-fault here lets damaged records pass, but no source. Only glued types need
+[kernel_ends.lyr](kernel_ends.lyr), arithmetic.lyr and arena.lyr. The elaborator has the
+same rules in code of its own. So a fault here lets damaged records pass, but no source.
+The exception is `chooses` in kernel_uses.lyr with all of kernel_ends.lyr, which the
+elaborator asks too. Only glued types need
 kernel_glue.lyr and glue.lyr, so a unit without `ua` rests on neither.
 
 | Functions | They ask |

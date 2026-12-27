@@ -73,7 +73,7 @@ and boxes chapter 12 says which premises it asks.
 - **Shared code.** Reductions and conversion stay in `substitution.lyr`, which
   the kernel shares with the checker.
 
-The kernel has 1,440 lines of its own and shares 3,030 with the checker.
+The kernel has 1,570 lines of its own and shares 3,030 with the checker.
 [The trusted base](trusted.md) says what a fault there proves. Transport added 60 lines
 to the kernel and 145 to the shared ones, composition 70 and 290, sums with paths
 120 to the shared ones, glued types 80 and 20, their elements 40 and 150, and transport
@@ -102,7 +102,7 @@ An erased input can decide a path. A function `∀ (k @ 0 : a) -> p (z k)` can m
 a path between two functions, `| i k -> h k i`, and then its body holds `h k`. The same
 [written by hand](../../../tests/soundness/kernel/proof_uses_an_erased_input.lyr) is
 rejected (E49). It would let an erased input choose a value, since a path between types can move one value
-to another. Three things prevent that:
+to another. Four things prevent that:
 
 - No rule takes an erased input for irrelevant. `f 1 = f 2` has no proof by `refl`,
   also for `f : ∀ (k @ 0 : nat) -> nat`.
@@ -110,9 +110,11 @@ to another. Three things prevent that:
   name an erased input (E49).
 - A function or a constructor stays if one of its inputs with a usage says how the rest
   moves. This also refuses a result that takes the input as an erased one.
+- A point uses the ends of its path if the dimension moves something else too. So `refl`
+  for an erased end cannot hide that the end says how the rest moves.
 
 [Chapter 47](../../.x/spec/47-glued-types.md#erased-inputs-and-paths-between-types) has
-the last two as rules.
+the last three as rules.
 
 ## Glued types
 

@@ -6,15 +6,15 @@ checker counts first and reports E49. So the
 [kernel probe](mutations.md) checks a program without usages and then writes one into the
 input of its last function and into the stated type.
 
-[cases.uses.lyr](../../../lyren/compiler/dependent/tests/cases.uses.lyr) has 26
-programs with a letter each. A row has three characters:
+[cases.uses.lyr](../../../lyren/compiler/dependent/tests/cases.uses.lyr) has 35
+programs with a letter each, a to z and then A to I. A row has three characters:
 
 - the letter of the program,
 - the place of the input behind `(q : usage) (z @ 0 : nat)`,
 - the new usage, which is 0, 1 or 2 for q.
 
-The byte is the number of the row. The kernel accepts bytes 0 to 43, the rows of
-`accepted`, and refuses bytes 44 to 137, those of `refused`, with E38@418. The last two
+The byte is the number of the row. The kernel accepts bytes 0 to 56, the rows of
+`accepted`, and refuses bytes 57 to 167, those of `refused`, with E38@418. The last two
 are about a sum, so their error stands at its name (E38@4). Four places have a meaning
 of their own:
 
@@ -44,6 +44,12 @@ These rows give another answer if the kernel lacks a part of the rule:
 | The map and proofs of a glued type, but not its two types | j20 to j60 against j00 and j10 |
 | The same where they take an element of that type to its base | l20 to l60 against l00 and l10 |
 | The base and points of a glued element, and taking one apart | k70, k80, k90, l90 |
+| The ends of a path whose dimension moves another path too | A10, A20, A11, G10 and H10 |
+| The same with the clause around it, or a face, as the other thing | B10, B20, D80 |
+| One path at two places, also as two records | C10, C20, I10, I20 |
+| Each side of a composition for itself, with its faces | i11, i20, i30 |
+| The types of a glued type if they move with a dimension | E30 and F30 against D00, D10 and j00 |
+| These ends at `@ 1` too, in what a path moves and below a projection | G11 and H11 against h31, s31 and t31 |
 | The usage of the input that takes an argument | m31, n31, n42 and q00 against n22, n32 and n51 |
 | No proof of an order | p00, p10, p20, p21 |
 | The parameters of a sum as arguments of a constructor, but not its payload | y00 and y01 against y10 and y11 |
@@ -62,10 +68,11 @@ cells the 40 levels of `shared_counts` in [shared.lyr](shared.lyr) run out of fu
 is for one term, scope and multiplier. If all cells share one slot of the table, these
 rows also notice a missing comparison of any of the three.
 
-Three parts have no row. The kernel skips a term that is older than the input, which only
+Four parts have no row. The kernel skips a term that is older than the input, which only
 saves time. It does not trust a slot of the table that names a record that is gone, which
 no row reaches. It takes an argument at any multiplier if the head of the call has no
-known type, which no evidence that passed the other checks has.
+known type, which no evidence that passed the other checks has. It uses the ends of a path
+at a dimension from outside of the function, whose clause it does not see.
 
 The rows have small programs. To look for a sound program that the kernel refuses, compare
 it with a kernel without the rule on drawn programs, where each input gets the strictest

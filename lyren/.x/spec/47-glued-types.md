@@ -144,7 +144,7 @@ x' = y, and p = y                                        for e 1 = same
 
 **An erased input must not choose between two paths.** Two paths between the same types
 can move one value to two results. So whatever says along which path a value moves is
-used by the program. The rule has two parts:
+used by the program. The rule has three parts:
 
 1. **A type uses what it names.** This holds for a type that is a value: what a function
    to types gives, a line of types, the motive of a path induction and of an induction
@@ -156,6 +156,11 @@ used by the program. The rule has two parts:
    name that input and change along the line. If the input has a usage of its own, or
    the checker found that it is erased, the transport or composition is neutral. No
    equation holds by `refl` (E38), and no code comes from it (E47).
+3. **One dimension, one path.** `refl` joins an erased n to itself, so a path `p : n = n`
+   says nothing about n. In `| k -> f (p k)` it does not have to, since with `refl` for p
+   that path rests, whatever n is. But if k moves something else too, n says how. So a
+   point `p r` uses the ends of p without a limit, unless p is all that each dimension of
+   r moves in its clause (E49).
 
 ```lyren
 let light : type 0 := (
@@ -170,9 +175,31 @@ let moved :=
 
 With `k @ 0` the first part rejects `moved`. For the second part take a path h between
 two families over `k @ 0 : light`. It moves a function `∀ (k @ 0 : light) -> n k` along
-the path `h k`, and that term stays.
+the path `h k`, and that term stays. The third part is about programs such as this one:
 
-Both parts are the stricter choice, so a later rule can only accept more programs. The
+```lyren
+let pick : light -> type 0 -> type 0 := elim (
+  | (x : light) -> type 0 -> type 0
+) (| (t : type 0) -> t) (| (t : type 0) -> light)
+
+let both :=
+  | (n : light) (p : n = n) (q : light = light) : pick n light = pick n light -> (
+    | k -> pick (p k) (q k)
+  )
+```
+
+With `refl` for p a light moves along q if n is `on`, and stays as it is if n is `off`. So
+n cannot have `@ 0` here. For the third part these rules say what else a dimension moves:
+
+- Another path, also one that starts at the point, as in `| i -> e (p i) i`.
+- A face, unless p is all else that moves in the box or glued type with this face.
+- The same path at two places, as in `a (p i) (p (¬i))`, is one path.
+- Each side of a composition is a clause of its own.
+- A dimension from outside of the function with the input always moves something else.
+- A type that a glued type joins uses what it names if it changes with a dimension.
+
+All parts are the stricter choice, so a later rule can only accept more programs. The
 second one also refuses a function whose result takes the input as an erased one, where
-the choice would do no harm. `ua` itself does not use the types a and b, since only
-the map and its proofs say how a value moves.
+the choice would do no harm. The third one refuses a pair `(p i, q i)` with erased ends,
+which chooses nothing before `| i -> pick (r i).0 (r i).1`. `ua` itself does not use the
+types a and b, since only the map and its proofs say how a value moves.

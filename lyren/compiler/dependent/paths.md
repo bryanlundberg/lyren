@@ -202,14 +202,17 @@ let read :=
 - **An end.** For `p : x = y`, `p 0` uses p and all that x uses, `p 1` p and all that y
   uses. With `n @ 0` in `read` it is rejected (E49). In a type that an input states and
   in an argument for an `@ 0` input it uses nothing, as everything there.
-- **Another place.** `p i` uses only p. It belongs to a clause around it, which is a
-  path with ends of its own.
+- **Another place.** `p i` uses only p if p is all that i moves. It belongs to a clause
+  around it, which is a path with ends of its own. If i also moves another path, as in
+  `| i -> f (p i) (q i)`, it uses the ends of both. Chapter 47 has
+  [the reason](../../.x/spec/47-glued-types.md#erased-inputs-and-paths-between-types).
 - **A transport.** One that stays uses its element and all that its line names.
 - **Normal forms.** The checker counts in the normal form of the end. So `m * 0` does not
   use m, while `m * (n + k)` uses it twice and is rejected for `m @ 1`. Two
   [joined paths](#composition) hold their ends, so they use them.
 
-Only [the count](uses.lyr) knows this. The kernel does not look at usage in a body.
+[The count](uses.lyr) knows this. The kernel asks again in the
+[normal form](../../.x/spec/12-kernel.md#usage-in-a-normal-form) of the body.
 
 ## Composition
 
@@ -292,7 +295,7 @@ let start :=
   [the rule](../../.x/spec/47-glued-types.md#transport-along-glued-types). A law about
   such a function moves only through an [opaque](README.md#opaque-definitions) lemma so
   far. The direct proof ends in E39.
-- **Erased inputs.** They cannot say along which path a value moves. Chapter 47 has [both
+- **Erased inputs.** They cannot say along which path a value moves. Chapter 47 has [all
   parts](../../.x/spec/47-glued-types.md#erased-inputs-and-paths-between-types) of that
   rule, E49 in [uses.lyr](uses.lyr) and a term that stays in transport.lyr.
 - **Size.** The kernel checks an equivalence again at each glued type that it meets.

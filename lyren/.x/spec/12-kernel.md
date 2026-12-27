@@ -142,7 +142,8 @@ p 0 converts to x, p 1 to y and (| i -> t) r to t at r
   belongs is rejected, and so is a value where a dimension belongs (E37).
 - A path does not use its ends, so `refl` can join an erased value to itself. Whoever
   reads an end uses it: for `p : x = y`, `p 0` uses p and x, and `p 1` uses p and y. Any
-  other point uses p alone (E49).
+  other point uses p alone, and [both ends](47-glued-types.md#erased-inputs-and-paths-between-types)
+  if its dimension moves something else too (E49).
 - Two terms r convert if they have one normal form in the free De Morgan algebra of
   the [cubical core](#cubical-core). So `¬(i ∧ j)` is `¬i ∨ ¬j`, but `i ∧ ¬i` is not 0.
 - The ends of a clause must convert to those of the path type that is expected (E38).
@@ -575,19 +576,20 @@ x @ q    t has at most one use of x, at multiplier q
 - **Multiplier.** It is 1 for t and multiplied by the usage of the input for an argument.
   As in the source, a use is unrestricted in a type that is a value, in the motive of a
   path induction or of an induction over a sum with paths, and in the methods and the
-  element of an induction. A usage is 0, 1 or a parameter. Any other number counts as
+  element of an induction, and in the ends of a path that a point uses. A usage is 0, 1 or a parameter. Any other number counts as
   unrestricted.
 - **No use.** The types that stand beside a value, the parameters of a constructor, the
   proofs of orders and what fills an `@ 0` input have no use of x. Neither have a line of
   types that does not vary, the type of a composition and the two types that an
-  equivalence joins. An erased input can come there when a function moves along a path,
-  and it chooses nothing. The map and the proofs of the equivalence do have uses, also
+  equivalence joins, unless they change with a dimension. An erased input can come there
+  when a function moves along a path, and it chooses nothing. The map and the proofs of the equivalence do have uses, also
   where they take a glued element to its base.
 - **Sums.** The types of the constructors use the parameters of their sum without a limit.
   So the family of a declared sum has no usage at a parameter.
 - **Copies.** Computing copies a value where it moves a pair along a path or multiplies a
   sum. For `@ 1` and `@ q` a projection and all that a path moves are therefore no use,
-  and a sum has the uses of the part that has most.
+  except for the ends and types that say how something moves. A sum has the uses of the
+  part that has most.
 - **What stays open.** `x + x` is `2 * x` with a single x. So `| (x @ 1 : nat) -> x + x`
   and `| (x @ 1 : nat) -> 3` are wrong by the count of the checker alone (E49).
 

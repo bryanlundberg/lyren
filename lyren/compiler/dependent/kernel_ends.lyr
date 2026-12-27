@@ -1,0 +1,158 @@
+// What a dimension moves, for the usage of the ends of a path (spec 12). refl joins an
+// erased x to itself, so the path p of type x = x asks for no use of x. In | i -> f (p i)
+// that stays right, since refl gives a path that rests, whatever x is. But p can be refl
+// in | i -> f (p i) (q i) too. That is f x (q i), which moves as x says. So who gives one
+// dimension to two paths uses the ends of both.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.dependent.arena
+let env.package.dependent.arena.(
+  failed, first, load32, node, second, store32, tag_of, third
+)
+let env.package.dependent.faces
+let env.package.dependent.substitution.(convertible)
+
+// Whether the point at r uses the ends of its path. The scope has the body of the clause
+// for each dimension that began inside of the walk. Around that nobody looks, so another
+// dimension counts as one that has more to move.
+let {super} chosen : bytes -> u32 -> u32 -> bool :=
+  | b env r -> match r with
+    | 0 -> false
+    | _ when shared_atom b env (first b r) -> true
+    | _                                    -> chosen b env (second b r)
+
+let shared_atom : bytes -> u32 -> u32 -> bool :=
+  | b env atom -> match atom with
+    | 0 -> false
+    | _ when several b env (first b atom) -> true
+    | _                                   -> shared_atom b env (third b atom)
+
+let several : bytes -> u32 -> u32 -> bool :=
+  | b env i -> match env with
+    | 0 -> true
+    | _ -> (
+      let input := second b env;
+      let body  := second b input |> first b;
+      match true with
+        | _ when 0 < first b input - i -> several b (third b env) i
+        | _ when body = 0              -> true
+        | _                            -> taker b i body = 1
+    )
+
+// Whether a dimension of the scope occurs in a term.
+let {super} moving : bytes -> u32 -> u32 -> bool :=
+  | b env term -> match env with
+    | 0 -> false
+    | _ -> (
+      let input := second b env;
+      match second b input |> tag_of b with
+        | 56 when 0 < taker b (first b input) term -> true
+        | _                                        -> moving b (third b env) term
+    )
+
+// The only path in a term that takes the dimension i, 0 for none, 2 for a face alone and
+// 1 for all else. A composition of p i with sides at the ends of i is p between two other
+// paths, so there the path stands for the faces too.
+let taker : bytes -> u32 -> u32 -> u32 :=
+  | b i term -> match tag_of b term with
+    | _ when failed b       -> 1
+    | _ when older b term i -> 0
+    | 55 -> match faces.names b term i with
+      | true  -> 2
+      | false -> 0
+    | _ when closed (tag_of b term) -> 0
+    | _ -> (
+      let depth := arena.enter b;
+      let cell  := kept b i 4 term;
+      let found := match cell with
+        | 0 -> keep b i 4 term (taker_in b i term)
+        | _ -> third b cell;
+      arena.leave b found
+    )
+
+let taker_in : bytes -> u32 -> u32 -> u32 :=
+  | b i term -> (
+    let x    := first b term;
+    let head := taker b i x;
+    match tag_of b term with
+      | 10 -> taker b i (second b term) |> either b head
+      | 48 -> head
+      // The type of a glued element moves as the element does.
+      | 86 -> taker b i (third b term) |> either b head
+      | 87 -> taker b i (third b term) |> either b head
+      | 65 -> match faces.names b (third b term) i with
+        | true  -> either b head x
+        | false -> head
+      | _  -> (
+        let rest := taker b i (second b term) |> either b head;
+        let all  := taker b i (third  b term) |> either b rest;
+        match tag_of b term with
+          | 61             -> all
+          | 78             -> all
+          | _ when all = 2 -> 1
+          | _              -> all
+      )
+  )
+
+// Numerals, names and what has no scope name no dimension.
+let closed : u32 -> bool :=
+  | kind -> match kind with
+    | 48               -> false
+    | _ when kind < 10 -> true
+    | _ when kind - 49 < 2 -> true
+    | 67 -> true
+    | _  -> false
+
+let either : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> match true with
+    | _ when x = 0             -> y
+    | _ when y = 0             -> x
+    | _ when x = y             -> x
+    | _ when x = 1             -> 1
+    | _ when y = 1             -> 1
+    | _ when x = 2             -> y
+    | _ when y = 2             -> x
+    | _ when convertible b x y -> x
+    | _                        -> 1
+
+// A key precedes every term that contains it. Byte 25 says that this may be wrong here,
+// see relevant in substitution.lyr.
+let {super} older : bytes -> u32 -> u32 -> bool :=
+  | b term key -> match get (b, 25) with
+    | 0 -> term < key
+    | _ -> false
+
+// Terms share records, and in fork (x, wrap x) each level would double the work of the
+// one below. So a cell (99) keeps what a walk found in a term, under two numbers that
+// name the walk. The unused end of the arena is a table of the cells. The records can
+// grow into it, so a slot can hold anything.
+let {super} kept : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env m term -> (
+    let cell  := slot_of b env m term |> load32 b;
+    let place := cell - 65620;
+    match true with
+      | _ when load32 b 20 - 65620 < place + 1 -> 0
+      | _ when 0 < place % 20              -> 0
+      | _ when 0 < tag_of b cell - 99      -> 0
+      | _ when 0 < arena.at_pos b cell - m -> 0
+      | _ when 0 < first b cell - term     -> 0
+      | _ when second b cell = env         -> cell
+      | _                                  -> 0
+  )
+
+let {super} keep : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env m term found -> (
+    let slot := slot_of b env m term;
+    let cell := node b 99 m term env found;
+    let _    := match slot < load32 b 20 with
+      | true  -> 0
+      | false -> store32 b slot cell;
+    found
+  )
+
+let slot_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env m term -> (
+    let hash := (term * 2654435761 + env) * 2246822519 + m;
+    arena.blocks b - 32768 + hash % 8192 * 4
+  )

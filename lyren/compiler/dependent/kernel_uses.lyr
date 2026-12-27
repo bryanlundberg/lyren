@@ -6,17 +6,18 @@
 //
 // Computing also copies. A pair that moves along a path becomes the pair of its moved
 // components, and x * (y + 1) becomes x * y + x. So for an input @ 1 or @ q the kernel
-// counts no projection and nothing that a path moves, and of a sum only the part that
-// uses it most.
+// counts no projection and nothing that a path moves, but for what chooses a path there.
+// Of a sum it counts only the part that uses the input most.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(
-  failed, first, load32, node, second, store32, tag_of, third
+  failed, first, node, second, tag_of, third
 )
 let env.package.dependent.higher.(is_higher)
 let env.package.dependent.kernel.(invalid_evidence)
+let env.package.dependent.kernel_ends.(chosen, keep, kept, moving, older)
 let env.package.dependent.kernel_sums.(arguments, head_of, parameters)
 let env.package.dependent.substitution.(convertible, instance)
 let env.package.dependent.terms.(neutral_type)
@@ -32,6 +33,10 @@ let {super} verify_usage : bytes -> u32 -> u32 -> u32 :=
         | _ -> 0
   )
 
+// Whether a body uses the input of its clause in a place that the checker does not count.
+let {super} chooses : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b env key body -> 0 < uses b env key 3 body
+
 // The scope as the environment that neutral_type reads.
 let locals : bytes -> u32 -> u32 :=
   | b scope -> match scope with
@@ -43,7 +48,8 @@ let local : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // How often the term uses the key: 0, 1 or 2 for more. A use counts as more if it is not
 // at the usage of the key. The multiplier m is 0, 1, 2 for unrestricted or the key of a
-// usage parameter.
+// usage parameter. At 3 only what chooses a path counts: the ends of one that shares its
+// dimension, and a type that moves beside a value. They have the multiplier 2.
 let uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env key m term -> (
     let depth := arena.enter b;
@@ -57,38 +63,14 @@ let uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     arena.leave b count
   )
 
-// Terms share records, and in fork (x, wrap x) each level would double the work of the
-// one below. So a cell (99) keeps what a part has, and its scope belongs to one walk and
-// holds the key. The unused end of the arena is a table of the cells. The records can
-// grow into it, so a slot can hold anything.
 let counted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env key m term -> (
-    let hash := (term * 2654435761 + env) * 2246822519 + m;
-    let slot := arena.blocks b - 32768 + hash % 8192 * 4;
-    match keeps b (load32 b slot) env m term with
-      | true  -> load32 b slot |> third b
-      | false -> (
-        let count := match tag_of b term - 76 < 12 with
-          | true  -> moves b env key m term
-          | false -> parts b env key m term;
-        let cell := node b 99 m term env count;
-        let _    := match slot < load32 b 20 with
-          | true  -> 0
-          | false -> store32 b slot cell;
-        count
-      )
-  )
-
-let keeps : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b cell env m term -> (
-    let place := cell - 65620;
-    match true with
-      | _ when load32 b 20 - 65620 < place + 1 -> false
-      | _ when 0 < place % 20              -> false
-      | _ when 0 < tag_of b cell - 99      -> false
-      | _ when 0 < arena.at_pos b cell - m -> false
-      | _ when 0 < first b cell - term     -> false
-      | _                                  -> second b cell = env
+    let cell := kept b env m term;
+    match cell with
+      | 0 -> keep b env m term (match tag_of b term - 76 < 12 with
+        | true  -> moves b env key m term
+        | false -> parts b env key m term)
+      | _ -> third b cell
   )
 
 // The scope without the inputs that the term is too old to have. So a part has the same
@@ -103,6 +85,7 @@ let met : bytes -> u32 -> u32 -> u32 :=
   | b usage m -> (
     let own := multiplier b usage;
     match own with
+      | _ when m = 3   -> 0
       | 2              -> 2
       | _ when own = m -> 1
       | _              -> 2
@@ -119,20 +102,14 @@ let multiplier : bytes -> u32 -> u32 :=
       | _                        -> 2
     | _ -> usage
 
-// A key precedes every term that contains it. Byte 25 says that this may be wrong here,
-// see relevant in substitution.lyr.
-let older : bytes -> u32 -> u32 -> bool :=
-  | b term key -> match get (b, 25) with
-    | 0 -> term < key
-    | _ -> false
-
 // What moves along a path (spec 47). The line says how the element moves, if it varies.
 // Computing can put an erased input into a line that does not, or into the type of a
 // composition. A glued type uses its maps and their proofs but not the types that they
-// join, and so does what takes an element of it to its base.
+// join, and so does what takes an element of it to its base. If such a type changes with
+// a dimension, it says how a value moves there and has a use too.
 let moves : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env key m term -> match erased b key with
-    | false -> 0
+    | false -> moved b env key 3 term
     | true  -> moved b env key m term
 
 let moved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -140,17 +117,38 @@ let moved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let x := first b term;
     let y := second b term;
     let z := third b term;
+    let w := freely m;
     match tag_of b term with
-      | 76 when varies b x -> add (uses b env key 2 x) (uses b env key m z)
+      | 76 when varies b x -> add (uses b env key w x) (uses b env key m z)
       | 76                 -> uses b env key m z
       | 77                 -> both b env key m y z
-      | 78                 -> uses b env key m z
-      | 84                 -> uses b env key m z
-      | 85                 -> both b env key m y z
+      | 78                 -> sides b env key m x z
+      | 84                 -> add (beside b env key x) (uses b env key m z)
+      | 85                 -> add (beside b env key x) (both b env key m y z)
       | 86                 -> both b env key m x z
       | 87                 -> both b env key m x z
       | _                  -> 0
   )
+
+// Each side of a tube is a clause of its own over the dimension i of the tube.
+let sides : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env key m i side -> match side with
+    | 0 -> 0
+    | _ -> (
+      let point := second b side;
+      let below := local b env i (interval b point);
+      sides b env key m i (third b side) |> add (uses b below key m point)
+    )
+
+// The domain of a dimension that begins here. It has the body of its clause.
+let interval : bytes -> u32 -> u32 :=
+  | b body -> node b 56 0 body 0 0
+
+// A type that stands beside a value has a use if it moves with a dimension.
+let beside : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env key ty -> match moving b env ty with
+    | true  -> uses b env key 2 ty
+    | false -> 0
 
 let erased : bytes -> u32 -> bool :=
   | b key -> multiplier b (second b key) = 0
@@ -167,23 +165,27 @@ let parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let x := first b term;
     let y := second b term;
     let z := third b term;
+    let w := freely m;
     match tag_of b term with
       | 10            -> add (uses b env key m x) (argument b env key m term)
-      | 11            -> binder b env key term
-      | 46            -> binder b env key term
+      | 11            -> binder b env key w term
+      | 46            -> binder b env key w term
       | 12            -> uses b (local b env x y) key m z
-      | 36 when 0 < z -> add (uses b env key 2 x) (both b env key 2 y z)
-      | 39            -> add (uses b env key 2 x) (both b env key m y z)
+      | 36 when 0 < z -> add (uses b env key w x) (both b env key w y z)
+      | 39            -> add (uses b env key w x) (both b env key m y z)
       | 47            -> both b env key m x y
       | 48 when erased b key -> uses b env key m x
-      | 51 -> add (motives b env key x) (both b env key 2 y z)
+      | 48 -> uses b env key 3 x
+      | 51 -> add (motives b env key w x) (both b env key w y z)
       | 53 -> both b env key m x y
       | 61 -> both b env key m y z
-      | 64 -> uses b env key m z
+      | 64 -> uses b (local b env x (interval b z)) key m z
+      | 65 when chosen b env z -> add (uses b env key m x) (uses b env key 2 y)
       | 65 -> uses b env key m x
+      | 66 -> both b env key m x y
       | 68 -> most (uses b env key m x) (uses b env key m z)
       | 69 -> both b env key m x y
-      | 71 -> both b env key 2 y z
+      | 71 -> both b env key w y z
       | _  -> 0
   )
 
@@ -191,12 +193,17 @@ let parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env key m x y -> add (uses b env key m x) (uses b env key m y)
 
+// The multiplier of a place that can run more often.
+let freely : u32 -> u32 :=
+  | 3 -> 3
+  | _ -> 2
+
 // A function type or a pair type that is a value.
-let binder : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env key term -> (
+let binder : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env key m term -> (
     let x := first b term;
     let y := second b term;
-    add (uses b env key 2 y) (uses b (local b env x y) key 2 (third b term))
+    add (uses b env key m y) (uses b (local b env x y) key m (third b term))
   )
 
 let add : u32 -> u32 -> u32 :=
@@ -217,11 +224,11 @@ let argument : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when older b (second b call) key -> 0
     | _ when parameter b (first b call)  -> 0
     | _ -> (
-      let ty     := neutral_type b env (first b call);
-      let demand := match tag_of b ty with
-        | 11 -> times b m (first b ty |> second b)
-        | _  -> 2;
-      uses b env key demand (second b call)
+      let ty    := neutral_type b env (first b call);
+      let usage := match tag_of b ty with
+        | 11 -> first b ty |> second b
+        | _  -> 0;
+      uses b env key (times b m usage) (second b call)
     )
 
 // Whether a constructor takes a parameter of its sum next. It is a part of the type and
@@ -240,6 +247,7 @@ let times : bytes -> u32 -> u32 -> u32 :=
     match own with
       | 0              -> 0
       | 1              -> m
+      | _ when m = 3   -> 3
       | _ when m = 1   -> own
       | _ when m = own -> m
       | _              -> 2
@@ -247,12 +255,12 @@ let times : bytes -> u32 -> u32 -> u32 :=
 
 // An element of a sum with paths can move along the types that the motive gives, see
 // uses.lyr.
-let motives : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env key link -> match link with
+let motives : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env key m link -> match link with
     | 0 -> 0
     | _ -> (
-      let rest := motives b env key (second b link);
+      let rest := motives b env key m (second b link);
       match is_higher b (third b link) with
-        | true  -> add rest (uses b env key 2 (first b link))
+        | true  -> add rest (uses b env key m (first b link))
         | false -> rest
     )
