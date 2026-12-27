@@ -191,6 +191,14 @@ The distribution check compares `A*B + B*C` with `B*(A+C)` for sums of
 occur on both sides of the addition in opposite factor order. The
 remaining 576 occur once. A third copy of `a0*b0` must give E38.
 
+Three disjoint sums of 12 variables give 1,728 distinct products
+under either grouping. Adding one on the right must give E38.
+For disjoint sums X and Y of 28 variables each, compare
+`(z*X+3)*(w*Y+4)` with `(X*Y)*(z*w) + 4*(z*X) + 3*(w*Y) + 12`.
+Reject 13 in place of 12. The control `(c*a+c*b)*(d*b+d*a)` shares
+variables only in the second factors. The term `a*b*c*d` must count
+twice, even though the factors occur in different orders.
+
 ## Blocks
 
 [blocks.lyr](blocks.lyr) sends one program to the filter in both spellings.
@@ -413,6 +421,13 @@ four coefficients. Building 44 links would leave only two records.
 checks one shared 200-row normal form 10,000 times, then rejects the same
 sum with one added. Join it after the dependent core in place of
 `tests/arithmetic.lyr` to compare the native process across revisions.
+
+Run the [product probe](../../../lyren/compiler/dependent/tests/product_bench.lyr)
+the same way. Each input byte selects a position to compute
+`(a*b + c)*(d + e)` 5,000 times in one arena and compare the last
+result with the sum of the two columns. Byte 0 uses offset 70,000,
+byte 1 uses 3,400,000 and bytes 2 and 3 leave 2,000 bytes free.
+Only byte 3 puts the variables near the end too. All four must write K.
 
 - **Equal.** Two trees are one number if and only if they agree at three drawn points
   modulo 65521.

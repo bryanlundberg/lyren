@@ -1,4 +1,4 @@
-// Index terms of natural sums for comparison and addition. The table
+// Index products in natural sums for comparison and arithmetic. The table
 // lives beyond the arena cursor. Check both inputs before probing and
 // never allocate a record while the table is in use.
 let env.package.dependent.arena
@@ -209,3 +209,78 @@ let pair_link :=
       let _ := arena.store32 b (link + 12) (first b other);
       arena.store32 b (other + 8) 0
     )
+
+// Last variable of a strictly increasing list, or zero on failure.
+// A plain list has only unit coefficients and no trailing numeral.
+let {super} linear_sum :=
+  | (b : bytes) (x previous : u32) (plain : bool) : (u32, bool) ->
+    match tag_of b x with
+      | 0 -> (previous, plain)
+      | 2 -> (previous, false)
+      | _ -> (
+        let (term, count, rest) := parts b x;
+        match tag_of b term with
+          | 1 when previous < term -> match count with
+            | 0 -> (0, false)
+            | 1 -> linear_sum b rest term plain
+            | _ -> linear_sum b rest term false
+          | _                      -> (0, false)
+      )
+
+let variable_pass := (
+  | clear_right
+  | mark_left
+  | check_right
+)
+
+// Borrow the bytes beyond the cursor. Only the variables on
+// the right will be read, so clear just those bytes before marking the
+// left. Clearing the whole table would charge every small multiplication
+// for all the records of the preceding declarations.
+let {super} disjoint :=
+  | (b : bytes) (x y : u32) : bool -> (
+    let table := arena.load32 b 20;
+    let m     := simple_length b x 0;
+    let n     := simple_length b y 0;
+    // Both sums need links, including their optional constants.
+    match m with
+      | 0            -> false
+      | _ when n = 0 -> false
+      | _ when arena.blocks b < table + (m + n + 2) * 20 -> false
+      | _ when visit_terms b table y clear_right ->
+        match visit_terms b table x mark_left with
+          | true  -> visit_terms b table y check_right
+          | false -> false
+      | _                                        -> false
+  )
+
+let visit_terms :=
+  | (b : bytes) (table x : u32) (pass : variable_pass) : bool -> (
+    let (p, _, rest) := parts b x;
+    match p with
+      | 0 -> true
+      | _ when visit_factors b table p pass -> visit_terms b table rest pass
+      | _                                   -> false
+  )
+
+let visit_factors :=
+  | (b : bytes) (table p : u32) (pass : variable_pass) : bool -> match tag_of b p with
+    | 1 -> visit_key b table p pass
+    | _ when visit_key b table (first b p) pass ->
+      visit_factors b table (second b p) pass
+    | _                                         -> false
+
+// A variable has a distinct 20-byte record. Wrap its index if only
+// a small tail is free. A collision can only cause a fallback. Every
+// right slot is cleared before any left slot is marked.
+let visit_key :=
+  | (b : bytes) (table v : u32) (pass : variable_pass) : bool -> (
+    let slot := table + ((v - 65620) / 20) % (arena.blocks b - table);
+    match true with
+      | _ when v < 65620 -> false
+      | _ when v < table -> match pass with
+        | clear_right -> put (b, slot, 0) = 0
+        | mark_left   -> put (b, slot, 1) = 1
+        | check_right -> get (b, slot) = 0
+      | _                -> false
+  )

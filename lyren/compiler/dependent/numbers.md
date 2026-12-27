@@ -52,10 +52,33 @@ For distinct variables v and w in both sums, the coefficient of `v*w` is
 one multiplication. The constant counts the empty product, last in
 either sum. Walking the links backwards while prepending terms preserves
 the order of first occurrence in the displayed type. This takes `m*n`
-pair visits and at most `m+n` links for sums of m and n terms. Other
-pairs of sums still join like terms by conversion. The
+pair visits and at most `m+n` links for sums of m and n terms. The
 [arithmetic tests](tests/arithmetic.lyr) check both orders, a weighted
 expansion with constants and the multiplicities in a 36-variable square.
+
+### Products over disjoint variables
+
+For two other sums of products of fresh variables, check whether the
+sets of variables are disjoint. If they are, the factors in either set
+recover that side of a pair from its product. The empty product recovers
+the constant. Each pair therefore gives a distinct product. The same
+expansion visits all pairs with no matches between the two lists.
+The two reversed lists preserve term order and keep the constant last.
+
+[monomials.lyr](monomials.lyr) borrows the unused end of the arena for
+one byte per variable record, wrapping the index if needed. Clear the
+positions used on the right, mark the positions used on the left and
+check the right again. A shared variable always finds its mark. A
+collision can only send disjoint inputs to the general search. These
+walks take time proportional to the factors in the two sums. Clearing
+every slot instead exhausted the native step budget in the
+[repeated product probe](tests/product_bench.lyr).
+
+Shared variables, factors that need conversion and insufficient room
+for the links use repeated insertion. This can take quadratic time
+in the number of pairs.
+
+### Single multipliers and addition
 
 Multiplying a sum by a positive numeral changes only the coefficients.
 For one, reuse the sum. For larger numerals, link the terms in reverse
