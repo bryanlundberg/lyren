@@ -76,8 +76,9 @@ multiplies numerals a limb at a time and matches shared variables before
 expanding ordered linear sums. [Part 23](../tests/compiler/evidence/README.md#numbers-of-the-kernel)
 checks every pair in a square of 36 variables. Comparisons can index
 products of one or two variables. The [shared cases](../tests/compiler/evidence/shared.lyr)
-check a product of 510 terms in both orders. Adding a constant to a long
-sum still rebuilds its prefix in `joined`.
+check a product of 510 terms in both orders and its scalar multiples.
+Scaling takes one pass over the coefficients after linking the terms.
+Adding a constant to a long sum still rebuilds its prefix in `joined`.
 
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then

@@ -57,6 +57,12 @@ products still join like terms by conversion. The
 [arithmetic tests](tests/arithmetic.lyr) check both orders, a weighted
 expansion with constants and the multiplicities in a 36-variable square.
 
+Multiplying a sum by a positive numeral changes only the coefficients.
+For one, reuse the sum. For larger numerals, link the terms in reverse
+order and take a single row of the expansion with the empty product.
+This visits each term a constant number of times even for products of
+higher degree. Multiplication by zero returns zero immediately.
+
 The kernel checks every product and coefficient of a sum. It can check
 the next sum in a tail call when the link goes to an older record. The
 offset then strictly decreases. Other links keep the usual depth check.

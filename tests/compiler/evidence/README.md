@@ -158,6 +158,9 @@ the shared code with a false statement for each part.
 [The same suite](shared.lyr) checks commutativity for two sums of 24 variables
 with 12 in common. Their product has 24² − 12·11/2 = 510 terms. Replacing c11
 with c12 on just one side preserves the size and gives E38 at `refl`.
+The suite multiplies the same product by 0, 1 and 13, rejecting 14 in
+place of 13. Multiplying `3*x*y + 5*y + 7` by 10^9 checks each coefficient
+against its shifted value and rejects one extra copy of `y*x`.
 
 ## Blocks
 
