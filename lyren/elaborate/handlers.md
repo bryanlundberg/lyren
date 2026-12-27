@@ -43,10 +43,13 @@ unit gets wrong.
   `pour_random` does cross, on loan: a clause may add bytes to it before `k`.
 - A `str` or `bytes` is a loan that no table shows once it is an input. So an operation
   that never comes back takes none. What a request lends may have ended after `k`, so to
-  name it there is rejected `region`. The work after `k` names nothing else of its clause
-  whose type has room for a loan, and neither does the clause of an operation that
-  answers with such a type name anything around it. `lending_name` in
-  [settled.lyr](settled.lyr) looks for these names. Send a `string` instead.
+  name it there is rejected `region`. The work after `k` names nothing else of its
+  clause whose type has room for a loan. See [settled.lyr](settled.lyr).
+- A clause can return the loan from a request directly, even when the request
+  input shadows an outer loan. If it returns a captured `str` or `bytes` input
+  directly and the computation returns a type parameter, the checker rejects
+  `region` at the answer. Other possible captures in borrowed answers are
+  unsupported. See the [loan cases](../.x/tests/effects/handlers/lent.lyr).
 - The inputs that a handler keeps hold no loan and no function. One may have the type of
   a parameter, as `s` in `keep : s -> (() -> a / (get s, put s, e)) -> (a, s) / e`. Then
   each use of `keep` puts a type there that holds none, or it is unsupported `region` at
