@@ -95,6 +95,10 @@ the relation has to allow `new = old` if the program does it.
 Another thread can write an atomic cell between any two operations. So only a comparison
 knows the number that it replaces.
 
+`atomic.fetch_max c 4` leaves a greater number where it is. That is a step from this
+number to itself, so `old < new` does not allow it and `old ≤ new` does. The same holds
+for `fetch_min`.
+
 [current.lyr](current.lyr) keeps what is known of one place, the last one that was read or
 written. A read is an operand, the subject of a `match` or the value of a `let`. What is
 known ends
