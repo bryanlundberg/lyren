@@ -1,0 +1,100 @@
+// What lyr build keeps below .work/next/.cache for units of the full dialect: the
+// programs and, for a unit of the direct Coda way, the module that next_coda wrote.
+// Each file has a key beside it with all that it was made from.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+
+let digest_of : [u32] -> u32 -> u32 :=
+  | input key -> match input with
+    | []              -> key
+    | [field, ..rest] -> digest_of rest (cache_key field key 0)
+
+// Where the program of an input is, and its bytes or 0. The key beside a program has
+// the digest of these bytes, so a damaged one is made again, and then all of the
+// input. Two inputs can have one digest, and anybody can write such a pair. The
+// second one goes on to a place of its own, so nothing replaces a program that is
+// about to start.
+let kept_program : u32 -> [u32] -> (u32, u32) :=
+  | path input -> (
+    let key := optional (append path (literal ".key"));
+    match key with
+      | 0 -> (path, 0)
+      | _ when has_fields key 16 input -> (
+        let program := optional path;
+        match program with
+          | _ when same (slice key 0 16) (cache_key program 0 0) -> (path, program)
+          | _                                                    -> (path, 0)
+      )
+      | _                              -> kept_program (append path (literal "+")) input
+  )
+
+// Another command may make the same program now, from files with the same names.
+// So only one at a time writes here, and one that waited finds the program. The
+// lock ends with the process at the latest. The key comes last, so a program that
+// something has stopped has none.
+let make_program : u32 -> u32 -> [u32] -> (u32, u32) :=
+  | first object input -> make_kept a_program first object input
+
+let kept_form := (
+  | a_program
+  | a_module
+)
+
+let make_kept : kept_form -> u32 -> u32 -> [u32] -> (u32, u32) :=
+  | form first object input -> (
+    let dir  := parent_dir first;
+    let _    := ensure_directory dir;
+    let lock := io_result (host_open (0, 0, buffer dir));
+    let _    := host_lock (lock, 2);
+    let (path, old) := kept_program first input;
+    let program := match length old with
+      | 0 -> (
+        let _ := match form with
+          | a_program -> publish_code path object
+          | a_module  -> save path object;
+        let program := file path;
+        let key     := with_fields (cache_key program 0 0) input;
+        let _       := save (append path (literal ".key")) key;
+        program
+      )
+      | _ -> old;
+    let _ := host_close lock;
+    (path, program)
+  )
+
+// The module of a unit as next_coda wrote it, in Wire v2 and before optimize: where it
+// is and what it was made from, which is the source and the tools up to next_coda. So
+// a build after a change of a later tool starts there. A module has no target, since
+// nothing has lowered it yet. One that a later tool refuses is not kept, because its
+// unit goes on in JSON.
+let kept_code := new (u32, [u32])
+
+let module_place : u32 -> [u32] -> kept_code :=
+  | program input -> (
+    let place := cat (parent_dir program) (literal "/") (digest_of input 0);
+    kept_code (append place (literal ".cw"), input)
+  )
+
+let module_input : u32 -> [u32] :=
+  | source -> own_tools [source]
+    |> named_tools ["lsp_parse", "next_groups", "lsp_check", "lsp_settle"]
+    |> named_tools ["next_run", "next_coda"]
+
+// The program of a module that an earlier build kept, or 0. The passes and the lowerer
+// check it like a new one.
+let program_of_kept : kept_code -> u32 :=
+  | (kept_code (first, input)) -> (
+    let (_, module) := kept_program first input;
+    match length module with
+      | 0 -> 0
+      | _ -> match record_byte (native_selector 0) 0 with
+        | 69 -> lowered_coda "x64_linux"     module
+        | 77 -> lowered_coda "aarch64_macos" module
+        | _  -> 0
+  )
+
+let keep_module : kept_code -> u32 -> u32 :=
+  | (kept_code (first, input)) module -> (
+    let _ := make_kept a_module first module input;
+    0
+  )

@@ -196,54 +196,12 @@ let native_program : u32 -> memory_choice -> bytes -> (u32, u32, product_state) 
     let (path, old) := kept_program first input;
     match length old with
       | 0 -> (
-        let (object, state)    := native_unit files source memory;
+        let kept := module_input source |> module_place first;
+        let (object, state)    := native_unit files source memory kept;
         let (made_at, program) := make_program path object input;
         (made_at, program, state)
       )
       | _ -> (path, old, reused)
-  )
-
-// Where the program of an input is, and its bytes or 0. The key beside a program has
-// the digest of these bytes, so a damaged one is made again, and then all of the
-// input. Two inputs can have one digest, and anybody can write such a pair. The
-// second one goes on to a place of its own, so nothing replaces a program that is
-// about to start.
-let kept_program : u32 -> [u32] -> (u32, u32) :=
-  | path input -> (
-    let key := optional (append path (literal ".key"));
-    match key with
-      | 0 -> (path, 0)
-      | _ when has_fields key 16 input -> (
-        let program := optional path;
-        match program with
-          | _ when same (slice key 0 16) (cache_key program 0 0) -> (path, program)
-          | _                                                    -> (path, 0)
-      )
-      | _                              -> kept_program (append path (literal "+")) input
-  )
-
-// Another command may make the same program now, from files with the same names.
-// So only one at a time writes here, and one that waited finds the program. The
-// lock ends with the process at the latest. The key comes last, so a program that
-// something has stopped has none.
-let make_program : u32 -> u32 -> [u32] -> (u32, u32) :=
-  | first object input -> (
-    let dir  := parent_dir first;
-    let _    := ensure_directory dir;
-    let lock := io_result (host_open (0, 0, buffer dir));
-    let _    := host_lock (lock, 2);
-    let (path, old) := kept_program first input;
-    let program := match length old with
-      | 0 -> (
-        let _       := publish_code path object;
-        let program := file path;
-        let key     := with_fields (cache_key program 0 0) input;
-        let _       := save (append path (literal ".key")) key;
-        program
-      )
-      | _ -> old;
-    let _ := host_close lock;
-    (path, program)
   )
 
 // All that the program depends on: its source, its memory, the texts of the runtime and
@@ -274,11 +232,6 @@ let named_tools : [bytes] -> [u32] -> [u32] :=
   | names input -> match names with
     | []             -> input
     | [unit, ..rest] -> named_tools rest [tool unit, ..input]
-
-let digest_of : [u32] -> u32 -> u32 :=
-  | input key -> match input with
-    | []              -> key
-    | [field, ..rest] -> digest_of rest (cache_key field key 0)
 
 let program_runtime : u32 -> u32 :=
   | _ -> file (sibling_path (literal "next_runtime"))
@@ -311,13 +264,20 @@ let asks_workers : u32 -> bool :=
     | _ -> starts text "// Generated from a full-dialect unit with floats and workers"
 
 // next_coda gives each program the same memory, so one that asks for a size goes past it.
-let native_unit : bytes -> u32 -> memory_choice -> (u32, product_state) :=
-  | files source memory -> (
+let native_unit : bytes -> u32 -> memory_choice -> kept_code -> (u32, product_state) :=
+  | files source memory kept -> match memory with
+    | asked_memory _ -> checked_unit files source memory kept
+    | usual_memory   -> match program_of_kept kept with
+      | 0       -> checked_unit files source memory kept
+      | program -> (program, made_through_coda)
+
+let checked_unit : bytes -> u32 -> memory_choice -> kept_code -> (u32, product_state) :=
+  | files source memory kept -> (
     let unit   := accepted_unit files source (native_aim 0);
     let plain  := valued_image files unit;
     let object := match memory with
       | asked_memory _ -> 0
-      | usual_memory   -> coda_program unit plain;
+      | usual_memory   -> coda_program unit plain kept;
     match object with
       | 0 -> (
         let table   := generated files "next_collect" "" [plain];
@@ -337,10 +297,10 @@ let native_unit : bytes -> u32 -> memory_choice -> (u32, product_state) :=
 // refuses, and on other hosts, so that native_unit goes on with next_generate.
 // K retains each checked comptime node and appends its value. Only the
 // original node has a type mark. Both paths read the very same valued tree.
-let coda_program : accepted -> u32 -> u32 :=
-  | unit plain -> match record_byte (native_selector 0) 0 with
-      | 69 -> coda_target "x64_linux"     unit plain
-      | 77 -> coda_target "aarch64_macos" unit plain
+let coda_program : accepted -> u32 -> kept_code -> u32 :=
+  | unit plain kept -> match record_byte (native_selector 0) 0 with
+      | 69 -> coda_target "x64_linux"     unit plain kept
+      | 77 -> coda_target "aarch64_macos" unit plain kept
       | _  -> 0
 
 // The program of a bound image through the passes of Coda, which make it several times
@@ -403,25 +363,28 @@ let native_aim : u32 -> unit_aim :=
     | 77 -> for_program
     | _  -> for_value
 
-let coda_target : bytes -> accepted -> u32 -> u32 :=
-  | target unit image -> (
+let coda_target : bytes -> accepted -> u32 -> kept_code -> u32 :=
+  | target unit image kept -> (
     let accepted (_, _, _, marks) := unit;
     let marked := coda_answer "lsp_check" (end_of marks);
     match marked with
       | 0 -> 0
-      | _ -> checked_target target [marked, image]
+      | _ -> checked_target target [marked, image] kept
   )
 
 // The request 2P asks next_coda for Wire v2, and P for JSON, see ../coda/README.md.
 // A module can be beyond a limit of Wire v2 alone, and only then the unit goes the same way
 // once more in JSON. Any other refusal of next_coda is one for both formats.
-let checked_target : bytes -> [u32] -> u32 :=
-  | target texts -> match ask "next_coda" "2P" texts with
+let checked_target : bytes -> [u32] -> kept_code -> u32 :=
+  | target texts kept -> match ask "next_coda" "2P" texts with
     | finished module -> (
       let program := lowered_coda target module;
       match program with
         | 0 -> json_target target texts
-        | _ -> program
+        | _ -> (
+          let _ := keep_module kept module;
+          program
+        )
     )
     | stopped verdict -> match can_be_json verdict with
       | true  -> json_target target texts

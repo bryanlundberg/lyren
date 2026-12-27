@@ -1,0 +1,81 @@
+// lyr build keeps the module that next_coda wrote, see lyren/cli/kept.lyr. A build that
+// starts from it shows nothing of that, so these put the module of another program
+// there.
+let env.core.num.(u32)
+
+let module_checks : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let folder := join dir (literal "kept_modules");
+    let _      := command dir (literal "/bin/mkdir\tkept_modules");
+    let _      := module_case folder driver "one.lyr" "let main :=\n  | () -> 7001\n";
+    let _      := module_script folder "mv .work/next/.cache one";
+    let _      := module_case folder driver "two.lyr" "let main :=\n  | () -> 7002\n";
+    let _      := plant_module folder;
+    let _      := module_shows folder driver "value 7002\n" "A module was not used.\n";
+
+    // Its key has the digest of the module, so a damaged one is made again.
+    let _ := damage_module folder;
+    let _ := module_shows folder driver "value 7001\n" "A damaged module was used.\n";
+    let _ := module_script folder "cmp .work/next/.cache/*.cw sound";
+
+    // The generator takes this unit, so there is no module of it.
+    let _   := module_script folder "mv .work/next/.cache made";
+    let far := file (literal "tests/next/total.lyr");
+    let _   := save (join folder (literal "far.lyr")) far;
+    let _   := module_build folder driver "far.lyr";
+    module_script folder "! ls .work/next/.cache/*.cw 2> /dev/null"
+  )
+
+// Put the module of two.lyr behind the key of one.lyr. The first 16 bytes of a key are
+// the digest of what stands beside it.
+let plant_module : u32 -> u32 :=
+  | folder -> (
+    let _ := module_script folder "cp one/*.cw sound; mv .work/next/.cache two";
+    let _ := module_script folder "head -c 16 two/*.cw.key > key";
+    let _ := module_script folder "tail -c +17 one/*.cw.key >> key";
+    let _ := module_script folder "cp key one/*.cw.key; cp two/*.cw one/*.cw";
+    only_module folder "one"
+  )
+
+// A cache with the module and without the program, which a build would take first.
+let only_module : u32 -> bytes -> u32 :=
+  | folder from -> (
+    let _    := module_script folder "mkdir .work/next/.cache";
+    let copy := cat (literal "cp ") (literal from) (literal "/*.cw ");
+    let keys := cat (literal from) (literal "/*.cw.key .work/next/.cache") (lf 0);
+    let _    := command folder (cat (literal "/bin/sh\t-c\t") copy keys);
+    0
+  )
+
+let damage_module : u32 -> u32 :=
+  | folder -> (
+    let _ := module_script folder "mv .work/next/.cache used";
+    let _ := module_script folder "for x in used/*.cw; do echo no > $x; done";
+    only_module folder "used"
+  )
+
+let module_case : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | folder driver name text -> (
+    let _ := save (join folder (literal name)) (literal text);
+    module_build folder driver name
+  )
+
+let module_build : u32 -> u32 -> bytes -> u32 :=
+  | folder driver name -> (
+    let args := append (literal "\tbuild\t--dialect\tfull\t") (literal name);
+    let _    := check_result folder (append driver args) 0;
+    0
+  )
+
+let module_shows : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | folder driver want wrong -> (
+    let _     := module_build folder driver "one.lyr";
+    let shown := command folder (join folder (literal ".work/next/one"));
+    ensure (is shown want) wrong
+  )
+
+let module_script : u32 -> bytes -> u32 :=
+  | folder script -> (
+    let _ := command folder (append (literal "/bin/sh\t-c\t") (literal script));
+    0
+  )

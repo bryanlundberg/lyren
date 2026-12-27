@@ -305,6 +305,8 @@ Then it replays all transcripts, on Linux and on a
 [Mac](../../../tests/compiler/darwin/README.md#run-it). typed.lyr reads its
 transcript with the same functions.
 
+[kept_modules.lyr](kept_modules.lyr) puts the module of another program into the cache of
+`lyr build`, so that the output shows which module a build used.
 [refused_modules.lyr](refused_modules.lyr) puts a filter in the place of `optimize` or of the
 lowerer that refuses each module of Wire v2. The driver has to go back to JSON then, for a
 module of `next_coda`, for one of `lift` and for a profile with `optimize`.

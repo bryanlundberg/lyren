@@ -333,6 +333,14 @@ the same, since two sources can have
 [one digest](../../tests/next/twins/README.md). Builds at the same time do not
 disturb each other, also those of one unit: the first one makes the program, and
 the others wait for it.
+For a unit that goes through Coda the directory also has its module, as `next_coda` wrote
+it in [Wire v2](../../coda/.x/spec/wire-v2-binary.md), in a file `.cw` with a key of its own.
+That key has the source and the tools up to `next_coda`. So if only a later tool has
+changed, such as `optimize` or the lowerer, a build starts from the module and skips the
+checks, which this module has passed. It checks the bytes of both files like those of a
+program. A unit that goes on in JSON, a unit with `--memory` and a component keep no module.
+A new release changes `lyr` itself, and so does a pass that writes other code for the tools.
+So this saves time only for work on the later tools.
 You can delete the directory when no build runs.
 
 `lyr exec --native FILE... [-- ARGUMENT...]` builds the unit in the same
