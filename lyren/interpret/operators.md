@@ -168,7 +168,7 @@ an unsigned one with zeros, as
 its minus. Every width from 1 to 64 runs this way, whether a prelude
 word names it or not: `i7 (-64) - 1` is 63, as
 [RUN.NUM.780 to 785](../.x/tests/evaluation/numbers/widths_arbitrary.lyr)
-show for a few. A minus right before a number belongs to the numeral, as
+show for a few. A minus before a number belongs to the numeral, as
 the checker reads it, so `i8 (-128)` holds -128. A number of more bits is
 kept [in as many words as it needs](#wide-numbers). The
 [RUN.NUM cases](../.x/tests/evaluation/numbers/fixed.lyr) pin each width's

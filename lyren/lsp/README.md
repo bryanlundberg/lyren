@@ -387,8 +387,8 @@ bits`. A hex numeral reads the same way, so `0x1.8p+1` shows the bits of
 written right against the numeral belongs to it, as the
 [data chapter](../.x/spec/14-data.md) reads `-128`: hovering over the
 digits shows `-128`, its bits with the sign set, and `i8 i16 i32 i64`,
-over both tokens. A minus a space apart is an operator, and the hover
-keeps the numeral. A value with a fraction reads `none, the value has a
+over both tokens. With a space between them, which the formatter takes
+away, the hover shows the number alone. A value with a fraction reads `none, the value has a
 fraction`.
 
 Inside a hole the literal of its expression answers, so in

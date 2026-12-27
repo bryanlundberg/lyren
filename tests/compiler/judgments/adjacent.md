@@ -37,7 +37,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [negative](cases/negative.lyr) | judgments_range | No octet holds `-1`: a type error, never wrapped to 255. |
 | [signed_range](cases/signed_range.lyr) | judgments_range | No `i8` holds 128, although it holds -128. |
 | [negative_untyped](cases/negative_untyped.lyr) | judgments_range | Without an expected type `-1` is unsupported, where full Lyren keeps the exact integer. |
-| [minus_apart](cases/minus_apart.lyr) | judgments_range | In `- 128` the minus stands a space apart, so it is an operator: unsupported, where `-128` is an `i8`. |
+| [minus_apart](cases/minus_apart.lyr) | judgments_range | A space between the minus and the number changes nothing: `- 128` is an `i8` like `-128`. |
 | [negated](cases/negated.lyr) | judgments_range | `-one` negates a value, which is an operation and no numeral: unsupported. |
 | [untyped_beyond](cases/untyped_beyond.lyr) | judgments_range | Without an expected type 4294967296 is unsupported, where full Lyren keeps the exact integer: the run never starts, so nothing truncates it. |
 | [untyped_half](cases/untyped_half.lyr) | judgments_range | Without an expected type 1.5 is unsupported, where full Lyren keeps the exact fraction: nothing rounds it. |

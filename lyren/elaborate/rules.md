@@ -32,7 +32,7 @@ have the rules for [guards and patterns](guards.md) and for
   Boolean. A numeral checked against an integer type, as an argument, a
   constructor body, a typed value or the body of `| () : u8 -> 255`,
   must spell an integer within the type, so `u8 256`, `u64
-  18446744073709551616` and `1.5` are type errors. A minus right before
+  18446744073709551616` and `1.5` are type errors. A minus before
   a number belongs to the numeral, so `-128` is an `i8`, while `128` at
   `i8` and `-1` at `u8` are type errors. The parse filter reads every
   digit and records how many bits the value has, so a numeral of any
@@ -42,7 +42,7 @@ have the rules for [guards and patterns](guards.md) and for
   numeral whose digits below the point, once its exponent moves it, are
   zeros, as `2.0`, `1e2` and `1.5e1`. Elsewhere what uses the numeral
   gives it a type, see open numerals. A minus before anything else, as
-  `-n`, or a space apart, as `- 1`, is an operation and unsupported. A text
+  `-n` or `-(1)`, is an operation and unsupported. A space, as in `- 1`, changes nothing. A text
   literal is a `str`, or a `string` where one is [expected](results.md#text-literals).
   Parentheses change neither literal, so `(255)` checks as an octet.
 - **Open numerals.** A numeral that no type is expected of takes the type
