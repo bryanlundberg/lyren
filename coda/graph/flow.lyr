@@ -75,14 +75,14 @@ let clear :=
     cells.store4 b (row n + 12) 0
   )
 
-// Order the blocks and find their dominators. Every edge must lead to a
-// block other than the entry. Return the number of blocks that the entry
-// reaches.
+// Survey has cleared the rows. Only a failed quick search needs them
+// cleared again. Every edge must lead to a block other than the entry.
+// Return the number of blocks that the entry reaches.
 let {pub} analyse :=
   | (b : bytes) (count : u32) : u32 -> (
     let reached := match count with
-      | _ when count < most_quick -> quick b count
-      | _                         -> 0;
+      | _ when count < most_quick -> quick b
+      | _                         -> thorough b count;
     match reached with
       | 0 -> (
         let _ := clear_from b 0 count;
@@ -109,56 +109,47 @@ let {pub} most_quick := 64
 
 // Return 0 if a loop has more than one entry, or else the number of blocks.
 let quick :=
-  | (b : bytes) (count : u32) : u32 -> (
-    let _       := open b 0 0;
-    let reached := walk b 1 0;
+  | (b : bytes) : u32 -> (
+    let reached := open b places.visits 0 0;
     let _       := set_parent b 0 0;
     match meet_all b reached with
       | false -> 0
-      | true  -> (
-        let _ := weigh b reached 0;
-        let _ := rank b count reached;
-        reached
-      )
+      | true  -> rank b reached
   )
 
-// The walk is at a block. It has the number no_block until the walk leaves it.
+// Only a new block needs a visit on the stack. Keep the current one
+// in the arguments, including while following edges to known blocks.
 let open :=
-  | (b : bytes) (depth n : u32) : u32 -> (
-    let at := places.visits + 8 * depth;
-    let (edge, left) := ending b n |> code.first_edge b;
+  | (b : bytes) (at n numbered : u32) : u32 -> (
     let _ := set_order  b n no_block;
     let _ := set_weight b n 1;
-    let _ := cells.store4 b at (n + 65536 * left);
-    cells.store4 b (at + 4) edge
+    let (edge, left) := ending b n |> code.first_edge b;
+    walk b at n edge left numbered
   )
 
 let walk :=
-  | (b : bytes) (depth numbered : u32) : u32 -> match depth with
-    | 0 -> numbered
-    | _ -> (
-      let at   := places.visits + 8 * (depth - 1);
-      let both := cells.load4 b at;
-      let n    := both % 65536;
-      match both / 65536 with
-        | 0 -> (
-          let _ := cells.store b (places.sequence + 2 * numbered) n;
-          let _ := set_order b n (numbered + 1);
-          walk b (depth - 1) (numbered + 1)
-        )
+  | (b : bytes) (at n edge left numbered : u32) : u32 -> match left with
+    | 0 -> (
+      let _ := cells.store b (places.sequence + 2 * numbered) n;
+      let _ := set_order b n (numbered + 1);
+      match at with
+        | _ when at = places.visits -> numbered + 1
         | _ -> (
-          let edge   := cells.load4 b (at + 4);
-          let target := cells.load b edge;
-          let (following, rest) := code.next_edge b edge (both / 65536);
+          let both := cells.load4 b (at - 8);
+          let next := cells.load4 b (at - 4);
+          walk b (at - 8) (both % 65536) next (both / 65536) (numbered + 1)
+        )
+    )
+    | _ -> (
+      let target := cells.load b edge;
+      let (following, rest) := code.next_edge b edge left;
+      match order b target with
+        | 0 -> (
           let _ := cells.store4 b at (n + 65536 * rest);
           let _ := cells.store4 b (at + 4) following;
-          match order b target with
-            | 0 -> (
-              let _ := open b depth target;
-              walk b (depth + 1) numbered
-            )
-            | _ -> walk b depth numbered
+          open b (at + 8) target numbered
         )
+        | _ -> walk b at n following rest numbered
     )
 
 // Take the first `left` blocks of the sequence from the last one on, so a block comes
@@ -209,17 +200,7 @@ let {pub} thorough :=
     let _       := arrive b count 0;
     let _       := dominators.find b reached;
     let _       := adopt b count 0;
-    let _       := weigh b reached 0;
-    let _       := rank b count reached;
-    reached
-  )
-
-// Give the blocks their numbers in the order.
-let rank :=
-  | (b : bytes) (count reached : u32) : u32 -> (
-    let _ := cells.store b (cursor 0) reached;
-    let _ := arrange b reached 0;
-    sort b count 0
+    rank b reached
   )
 
 // A visit has the block, the number of its edges still to follow and the
@@ -311,46 +292,48 @@ let {pub} nth :=
   | (b : bytes) (reached k : u32) : u32 ->
     cells.load b (places.sequence + 2 * (reached - 1 - k))
 
-// Count the blocks below each one. A block has a lower number in postorder
-// than its dominator, so its own count is complete when it is added.
+// Work up the dominator tree in postorder, then down it in reverse.
+let rank :=
+  | (b : bytes) (reached : u32) : u32 -> (
+    let _ := weigh b reached 0;
+    let _ := arrange b (reached - 1);
+    reached
+  )
+
+// The walk and the search for dominators have finished with visits.
+// Keep a block and its position within its parent's interval in four bytes.
+let position :=
+  | (k : u32) : u32 -> places.visits + 4 * k
+
+// In postorder every child comes before its parent. Adding a subtree
+// gives the parent's count so far. Subtract the parent itself to get
+// the last position of that subtree, counting from one.
 let weigh :=
   | (b : bytes) (reached k : u32) : u32 -> match reached - k with
     | 1 -> 0
     | _ -> (
-      let n    := cells.load b (places.sequence + 2 * k);
-      let over := parent b n;
-      let _    := weight b over + weight b n |> set_weight b over;
+      let n     := cells.load b (places.sequence + 2 * k);
+      let over  := parent b n;
+      let total := weight b over + weight b n;
+      let _     := set_weight b over total;
+      let _     := cells.store4 b (position k) (n + 65536 * (total - 1));
       weigh b reached (k + 1)
     )
 
-// The highest number that is left for the blocks below one.
-let cursor :=
-  | (n : u32) : u32 -> places.visits + 2 * n
-
-// A block takes the highest number left below its dominator, and as many
-// after it as it dominates.
+// The entry already has the highest number. In reverse postorder every
+// parent has its final interval when a child needs it. Write the number
+// and the block at that number together, leaving unreachable blocks alone.
 let arrange :=
-  | (b : bytes) (reached k : u32) : u32 -> match k with
-    | _ when k = reached -> 0
+  | (b : bytes) (left : u32) : u32 -> match left with
+    | 0 -> 0
     | _ -> (
-      let n     := nth b reached k;
-      let place := parent b n |> cursor;
-      let first := cells.load b place;
-      let _     := cells.store b place (first - weight b n);
-      let _     := cells.store b (cursor n) (first - 1);
-      let _     := set_order b n first;
-      arrange b reached (k + 1)
-    )
-
-let sort :=
-  | (b : bytes) (count n : u32) : u32 -> match n with
-    | _ when n = count -> 0
-    | _ -> (
-      let number := order b n;
-      let _      := match number with
-        | 0 -> 0
-        | _ -> cells.store b (places.sequence + 2 * number - 2) n;
-      sort b count (n + 1)
+      let both   := cells.load4 b (position (left - 1));
+      let n      := both % 65536;
+      let over   := parent b n;
+      let number := order b over - weight b over + both / 65536;
+      let _      := set_order b n number;
+      let _      := cells.store b (places.sequence + 2 * (number - 1)) n;
+      arrange b (left - 1)
     )
 
 // Whether every path from the entry to block n passes through block over.

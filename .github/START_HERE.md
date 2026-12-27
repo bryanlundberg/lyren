@@ -67,7 +67,10 @@ The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`
 pass revisits the users of a changed value. The [chain of 3,200
 inputs](../tests/compiler/coda/graph/apart.lyr) in suite 52 used to exhaust
-the budget and now drops all 3,200. Check the
+the budget and now drops all 3,200. The [dominator order](../coda/graph/flow.lyr)
+uses subtree sizes to place blocks in two walks. The
+[graph tests](../tests/compiler/coda/graph/paths.lyr) check the order when a
+join separates a block from its dominator in postorder. Check the
 [pass cases](../tests/compiler/coda/graph/README.md#passes) and compare
 the final modules when changing [request sizes](../coda/graph/README.md#size-of-a-request).
 The [direct native path](../lyren/coda/README.md) takes staged `u64`

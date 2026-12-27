@@ -109,6 +109,10 @@ entries. For each pair of blocks it looks for a way from the entry to the one
 without the other. It shares no code with
 [dominators.lyr](../../../../coda/graph/dominators.lyr) and the quick search in
 [flow.lyr](../../../../coda/graph/flow.lyr), and holds both to it.
+It also checks the exact order of a fork with a shared successor and an
+unreachable block. Reversing two edges puts the shared successor inside
+or outside another subtree in postorder. Both searches must put the
+subtree back together and give the same order in either case.
 
 [compile.txt](compile.txt) has the same form for the
 [compiler](../../../../coda/graph/README.md#compile-a-module). It also refuses
