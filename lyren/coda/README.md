@@ -481,9 +481,9 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     comparison, logical and checked conversion operations.
 23. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`.
-24. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
-    records, projections and pattern classification. Defaults see all earlier
-    fields and can reuse scalar bindings until the first one changes.
+24. [adts.lyr](adts.lyr) lowers zero fillers, options, results, sums, records
+    and patterns. Defaults reuse earlier scalar bindings until the first changes.
+    Projections count fixed scalar words directly after the first depth check.
 25. [columns.lyr](columns.lyr) borrows the value number table to count words by
     kind for the result and each failure. It keeps the largest count of each kind
     and takes consecutive columns in field order for packing and unpacking.

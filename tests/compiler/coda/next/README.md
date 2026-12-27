@@ -35,6 +35,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    The step of 6 gives 11 and the last field totals 27. The second record
    overrides `next` with 1 and takes the first sum as its step, giving
    16 and 37. [Both cases](cases.txt) check the same two constructions.
+   [`projection_words`](float_programs.txt) puts a unit between an `i64` and
+   a pair, with a strict `f32` after the pair. The record and labeled tuple
+   each take six words. At 1 the two end fields trade places and the pair
+   comes out reversed, giving the five digits 1, 3, 2, 4, 4 in [main](float_cases.txt).
    [`read_xs` and `read_ys`](array_programs.txt) use the guard of
    [TYP.ARRAY.111](../../../../lyren/.x/tests/types/arrays/proofs.lyr)
    with two arrays of equal length. [The replay](frames.lyr) requires the
