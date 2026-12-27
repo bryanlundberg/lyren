@@ -332,6 +332,8 @@ let fold : u32 -> u32 -> u32 -> u32 :=
     | 45 -> a + b
     | 46 -> a - b
     | 47 -> a * b
+    | 48 -> a / b
+    | 49 -> a % b
     | 50 -> match a = b with
       | true  -> 1
       | false -> 0
@@ -379,6 +381,30 @@ let with_register : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _  -> gen (t, 1795162143 + field) + gen_cset t id ra
   )
 
+// 32 is outside the shift range and keeps zero on the checked path.
+let power_shift : u32 -> u32 -> u32 :=
+  | k n -> match k with
+    | 0 -> 32
+    | 1 -> n
+    | _ -> match k % 2 with
+      | 0 -> power_shift (k / 2) (n + 1)
+      | _ -> 32
+
+// LSR encodes the shift in immr. AND keeps n low bits with imms = n - 1.
+let by_power : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t id q n -> match n with
+    | 0 -> match id with
+      | 48 -> 0
+      | _  -> (let _ := set_entry t q 2 0; 0)
+    | _ -> (
+      let a := into_reg t q;
+      let _ := put (t, 2576 + q, 1);
+      let r := (q % 9) * 33;
+      match id with
+        | 48 -> a + gen (t, 1392540672 + n * 65536 + r)
+        | _  -> a + gen (t, 301989888 + (n - 1) * 1024 + r)
+    )
+
 // Positions q and q + 1 hold a and b. The result replaces a in w(q % 9).
 let cache_binary : bytes -> u32 -> u32 :=
   | t id -> (
@@ -392,9 +418,12 @@ let cache_binary : bytes -> u32 -> u32 :=
       | _ -> 0;
     let folded := match ak + bk with
       | 4 -> match id - 48 < 2 with
-        | true  -> false
+        | true  -> 0 < bv
         | false -> true
       | _ -> false;
+    let shift := match id - 48 < 2 with
+      | true  -> power_shift bv 0
+      | false -> 32;
     let immediate := match bk with
       | 2 -> match bv < 4096 with
         | true  -> match id with
@@ -410,6 +439,7 @@ let cache_binary : bytes -> u32 -> u32 :=
         let _ := set_entry t q 2 (fold id (constant_at t q) bv);
         loads
       )
+      | _ when shift < 32 -> loads + by_power t id q shift
       | _ when immediate -> (
         let a := into_reg t q;
         let _ := put (t, 2576 + q, 1);

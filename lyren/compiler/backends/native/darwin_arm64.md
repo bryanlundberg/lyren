@@ -134,8 +134,11 @@ signed 9-bit LDUR or STUR offset.
 Inside a segment the operand stack lives in registers and constants.
 The stack position p, counted in words from x20, keeps a register value
 in w(p mod 9), so at most nine positions are cached. Const pushes a
-known value. Arithmetic folds two constants, takes a 12-bit constant
-as an immediate, and otherwise works on registers. Swap moves values
+known value. Arithmetic folds two constants, except for division and
+remainder by zero. A constant divisor of 2^n gives an unsigned shift
+or a low-bit mask. Division by one keeps the input and remainder by
+one gives zero. Other operations use a 12-bit immediate where possible
+and registers otherwise. Swap moves values
 between the two registers. Drop of an uncached slot only lowers the
 virtual top. A push that needs a tenth position first stores the
 lowest one. Before a header, a self-checked record or a record that
@@ -187,6 +190,8 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | Q, R | Exit 1 on fallthrough or return past the last Call |
 | S, T, U | Reject unreachable bad opcode, out-of-range target or reserved operand |
 | V, W | Reject a partial record or 65,537 records |
+| X | Divide and take remainders of an input byte and EOF by constant divisors |
+| Y | Take a remainder of two input bytes and reject a zero divisor |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.
