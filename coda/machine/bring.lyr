@@ -1,6 +1,7 @@
 // Where an instruction finds its operands and leaves its result, on a processor that
 // computes in registers only. A value without a spot is a literal that is written where
-// it is needed, or a result that nobody reads.
+// it is needed, or a result that nobody reads. One in a register for floats comes to a
+// register for words, unless who asks can take either.
 let env.package.graph.cells
 
 let env.package.arch.bank
@@ -17,7 +18,17 @@ let {pub} value :=
     match tables.spot b v |> registers.home_of with
       | registers.nowhere    -> steps.number b v given to
       | registers.register x -> (bank.register_of x, to)
+      | registers.float    f -> (given, steps.move b given (bank.float_of f) to)
       | registers.slot     n -> (given, steps.fetch b given n to)
+
+// Bring a value into a register of either kind.
+let {pub} any :=
+  | (b : bytes) (v given to : u32) : (u32, u32) ->
+    match tables.spot b v |> registers.home_of with
+      | registers.nowhere    -> value b v given to
+      | registers.register _ -> value b v given to
+      | registers.float    f -> (bank.float_of f, to)
+      | registers.slot     _ -> value b v given to
 
 let {pub} operand :=
   | (b : bytes) (place given to : u32) : (u32, u32) -> (
@@ -30,13 +41,37 @@ let {pub} target :=
   | (b : bytes) (v : u32) : u32 -> match tables.spot b v |> registers.home_of with
     | registers.nowhere    -> bank.spare
     | registers.register d -> bank.register_of d
+    | registers.float    _ -> bank.spare
     | registers.slot     _ -> bank.spare
+
+// The same if the instruction can leave its result in a register of either kind.
+let {pub} any_target :=
+  | (b : bytes) (v : u32) : u32 -> match tables.spot b v |> registers.home_of with
+    | registers.nowhere    -> target b v
+    | registers.register _ -> target b v
+    | registers.float    f -> bank.float_of f
+    | registers.slot     _ -> target b v
 
 let {pub} keep :=
   | (b : bytes) (v d to : u32) : u32 -> match tables.spot b v |> registers.home_of with
     | registers.nowhere    -> to
     | registers.register _ -> to
+    | registers.float    f -> between b (bank.float_of f) d to
     | registers.slot     n -> steps.keep b d n to
+
+// Take a value that is in some register to its spot.
+let {pub} settle :=
+  | (b : bytes) (v from to : u32) : u32 ->
+    match tables.spot b v |> registers.home_of with
+      | registers.nowhere    -> to
+      | registers.register d -> between b (bank.register_of d) from to
+      | registers.float    f -> between b (bank.float_of f) from to
+      | registers.slot     n -> steps.keep b from n to
+
+let between :=
+  | (b : bytes) (d x to : u32) : u32 -> match x with
+    | _ when x = d -> to
+    | _            -> steps.move b d x to
 
 // A literal takes a register only if something needs it there.
 let {pub} literal :=

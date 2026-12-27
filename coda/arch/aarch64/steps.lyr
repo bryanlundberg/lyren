@@ -1,6 +1,7 @@
 // The single steps of aarch64 that bring a value from one place to another: a
 // register, a slot of the frame, a literal, or a word for a value that a call
-// or a return passes without a register.
+// or a return passes without a register. The registers are of either kind, but for the
+// words that a call passes and for literals that `number` gives.
 let env.package.graph.cells
 
 let env.package.arch.bank
@@ -12,12 +13,52 @@ let env.package.machine.constants
 let env.package.arch.encoder
 
 let {pub} move :=
-  | (b : bytes) (d x to : u32) : u32 -> encoder.move b d x to
+  | (b : bytes) (d x to : u32) : u32 -> encoder.move_either b d x to
 
 // The literal v in a register. An i32 has zeros above it, as everywhere.
 let {pub} literal :=
-  | (b : bytes) (v d to : u32) : u32 ->
-    encoder.literal b d (constants.low b v) (constants.high b v) to
+  | (b : bytes) (v d to : u32) : u32 -> match d < encoder.floats_from with
+    | true  -> encoder.literal b d (constants.low b v) (constants.high b v) to
+    | false -> float b (constants.low b v) (constants.high b v) d to
+
+// The bits of a float in a register for these. If they are no short number they come
+// through the second register of the lowerer, since the first one can have a value of a
+// circle.
+let float :=
+  | (b : bytes) (low high d to : u32) : u32 -> (
+    let f    := d - encoder.floats_from;
+    let half := match high with
+      | 0 -> short_of low 8388608 524288
+      | _ -> short_of high 1048576 65536;
+    match low with
+      | 0 when high = 0 -> encoder.load_float b 1 f 31 to
+      | _ when half = no_short -> through b low high d to
+      | _ when high = 0 -> encoder.short_float b 0 f half to
+      | 0 -> encoder.short_float b 1 f half to
+      | _ -> through b low high d to
+  )
+
+let through :=
+  | (b : bytes) (low high d to : u32) : u32 ->
+    encoder.literal b bank.other low high to |> encoder.move_either b d bank.other
+
+let no_short := 256
+
+// The eight bits that stand for a float, whose upper 32 bits are n. The exponent counts in
+// steps of `one`, and the fraction has four bits, in steps of `last`. The exponent is that
+// of 1/8 to 16: its highest bit, all others but two that are the opposite of it, and two.
+let short_of :=
+  | (n one last : u32) : u32 -> (
+    let sign     := n / 2147483648;
+    let exponent := n % 2147483648 / one;
+    let middle   := 1073741824 / one;
+    match n % last with
+      | 0 when exponent - (middle - 4) < 4 ->
+        128 * sign + 64 + (exponent - (middle - 4)) * 16 + n % one / last
+      | 0 when exponent - middle < 4 ->
+        128 * sign + (exponent - middle) * 16 + n % one / last
+      | _ -> no_short
+  )
 
 // A register that has the literal v from here on, which can be the given one.
 let {pub} number :=

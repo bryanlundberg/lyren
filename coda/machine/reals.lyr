@@ -1,0 +1,80 @@
+// Which values want a register for floats. A value is its bits wherever it lives, so any
+// answer gives right code, and this one looks for the fewest moves between the two kinds
+// of registers.
+//
+// A float that some instruction computes, or computes something from, wants one. So does a
+// word that only comes from the bits of a float or only becomes one, for example what a
+// load gives for `from_bits`. An instruction for words can read none of these registers.
+let env.package.graph.cells
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+// What is known about a value, in the byte that also has its trait.
+let computed := 4
+
+let handed   := 8
+
+let word     := 16
+
+let late     := 32
+
+let has :=
+  | (b : bytes) (v bit : u32) : bool -> get (b, tables.traits + v) / bit % 2 = 1
+
+let mark :=
+  | (b : bytes) (v bit : u32) : u32 -> match has b v bit with
+    | true  -> 0
+    | false -> put (b, tables.traits + v, get (b, tables.traits + v) + bit)
+
+// An instruction computes the value as a float, or something from it.
+let {pub} compute :=
+  | (b : bytes) (v : u32) : u32 -> (
+    let _ := cells.store b tables.reals 1;
+    mark b v computed
+  )
+
+// The value is the bits of a float that is computed, or becomes one.
+let {pub} hand :=
+  | (b : bytes) (v : u32) : u32 -> (
+    let _ := cells.store b tables.reals 1;
+    mark b v handed
+  )
+
+// Something needs the value in a register for words.
+let {pub} take :=
+  | (b : bytes) (v : u32) : u32 -> mark b v word
+
+// A routine that can change the registers for floats runs before the last use.
+let {pub} disturb :=
+  | (b : bytes) (v : u32) : u32 -> mark b v late
+
+let {pub} is_real :=
+  | (b : bytes) (v : u32) : bool -> match bank.floats with
+    | 0                    -> false
+    | _ when has b v late  -> false
+    | _ when wants b v     -> true
+    | _                    -> false
+
+let wants :=
+  | (b : bytes) (v : u32) : bool -> match has b v computed with
+    | true  -> true
+    | false -> match has b v handed with
+      | true  -> match has b v word with
+        | true  -> false
+        | false -> true
+      | false -> false
+
+// The two values of an edge agree if one of them wants such a register and nothing needs
+// the other one as a word.
+let {pub} agree :=
+  | (b : bytes) (v w : u32) : u32 -> (
+    let _ := follow b v w;
+    follow b w v
+  )
+
+let follow :=
+  | (b : bytes) (v w : u32) : u32 -> match wants b v with
+    | true  -> mark b w handed
+    | false -> 0

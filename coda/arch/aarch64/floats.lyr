@@ -1,8 +1,10 @@
 // Floats on aarch64. A value of type f32 or f64 is its bits in a spot like that of any
-// other value, with zeros above an f32. So moves, slots, calls and the bound of the stack
-// know nothing of floats, and nothing on the way can change a bit of a NaN. An instruction
-// brings the bits into d0 and d1 and takes its result out again. No float lives in such a
-// register, so no call has to save one, and an entry changes none that its caller keeps.
+// other value, with zeros above an f32. The spot can be a register for floats, see
+// reals.lyr, and then an instruction computes right there. Else it brings the bits into d0
+// and d1 and takes its result out again. No way changes a bit of a NaN. A call may change
+// all registers that have floats here, and an entry changes none that its caller keeps.
+let env.package.graph.cells
+
 let env.package.graph.words
 
 let env.package.graph.code
@@ -18,6 +20,8 @@ let env.package.machine.jumps
 let env.package.machine.bring
 
 let env.package.arch.encoder
+
+let env.package.arch.steps
 
 let env.package.arch.branches
 
@@ -53,41 +57,48 @@ let {pub} instruction :=
 // The types of the encoder: 1 for 64 bits.
 let compute :=
   | (b : bytes) (op : words.floating) (at v to : u32) : u32 -> (
-    let d    := bring.target b v;
     let from := code.input_type  b at % 2;
     let type := code.result_type b at % 2;
-    let done := match op with
-      | words.fadd  -> arithmetic b encoder.float_add at type d to
-      | words.fsub  -> arithmetic b encoder.float_sub at type d to
-      | words.fmul  -> arithmetic b encoder.float_mul at type d to
-      | words.fdiv  -> arithmetic b encoder.float_div at type d to
-      | words.fsqrt ->
-        input b type at to |> encoder.root b type first first |> result b type d
-      | words.feq   -> relation b encoder.equal     at from d to
-      | words.flt   -> relation b encoder.negative  at from d to
-      | words.fle   -> relation b encoder.not_above at from d to
-      | words.bits  -> same b at d to
-      | words.from_bits -> same b at d to
-      | words.from_u    -> converted b encoder.unsigned at from type d to
-      | words.from_s    -> converted b encoder.signed   at from type d to
-      | words.widen     -> resized b at from type d to
-      | words.narrow    -> resized b at from type d to
-      | words.to_u ->
-        input b from at to
-          |> encoder.whole b from first first
+    match op with
+      | words.fadd  -> arithmetic b encoder.float_add at type v to
+      | words.fsub  -> arithmetic b encoder.float_sub at type v to
+      | words.fmul  -> arithmetic b encoder.float_mul at type v to
+      | words.fdiv  -> arithmetic b encoder.float_div at type v to
+      | words.fsqrt -> (
+        let (x, next) := input b at to;
+        let d := target b v;
+        encoder.root b type d x next |> keep b v d
+      )
+      | words.feq   -> relation b encoder.equal     at from v to
+      | words.flt   -> relation b encoder.negative  at from v to
+      | words.fle   -> relation b encoder.not_above at from v to
+      | words.bits  -> same b at v to
+      | words.from_bits -> same b at v to
+      | words.from_u    -> converted b encoder.unsigned at from type v to
+      | words.from_s    -> converted b encoder.signed   at from type v to
+      | words.widen     -> resized b at from v to
+      | words.narrow    -> resized b at from v to
+      | words.to_u -> (
+        let (x, there) := input b at to;
+        let d    := bring.target b v;
+        let next := encoder.whole b from first x there
           |> below_limit b from (type + 1) encoder.unsigned
           |> encoder.compare_float_zero b from first
           |> trap_if b encoder.negative
-          |> encoder.word_of b encoder.unsigned from type d first
-      | words.to_s ->
-        input b from at to
-          |> encoder.whole b from first first
+          |> encoder.word_of b encoder.unsigned from type d first;
+        bring.keep b v d next
+      )
+      | words.to_s -> (
+        let (x, there) := input b at to;
+        let d    := bring.target b v;
+        let next := encoder.whole b from first x there
           |> below_limit b from (type + 1) encoder.signed
           |> encoder.negate b from second second
           |> encoder.compare_floats b from first second
           |> trap_if b encoder.negative
           |> encoder.word_of b encoder.signed from type d first;
-    bring.keep b v d done
+        bring.keep b v d next
+      )
   )
 
 // The numbers of d0 and d1.
@@ -95,58 +106,79 @@ let first  := 0
 
 let second := 1
 
-// Bring the first operand into d0, and both into d0 and d1.
-let input :=
-  | (b : bytes) (type at to : u32) : u32 -> (
-    let (x, next) := bring.operand b (at + 2) bank.spare to;
-    encoder.load_float b type first x next
+// Find a float in a register for floats, which is its own or the given one.
+let float :=
+  | (b : bytes) (v given to : u32) : (u32, u32) -> (
+    let own       := encoder.floats_from + given;
+    let (x, next) := bring.any b v own to;
+    match x < encoder.floats_from with
+      | true  -> (given, steps.move b own x next)
+      | false -> (x - encoder.floats_from, next)
   )
+
+let input :=
+  | (b : bytes) (at to : u32) : (u32, u32) ->
+    float b (cells.load b (at + 2)) first to
 
 let inputs :=
-  | (b : bytes) (type at to : u32) : u32 -> (
-    let then := input b type at to;
-    let (y, next) := bring.operand b (at + 4) bank.spare then;
-    encoder.load_float b type second y next
+  | (b : bytes) (at to : u32) : (u32, u32, u32) -> (
+    let (x, then) := input b at to;
+    let (y, next) := float b (cells.load b (at + 4)) second then;
+    (x, y, next)
   )
 
-let arithmetic :=
-  | (b : bytes) (op at type d to : u32) : u32 ->
-    inputs b type at to
-      |> encoder.compute_float b op type first first second
-      |> result b type d
+// The register for floats in which a value is computed. If it is a NaN it has the bits that
+// the format states, since frame.round asks the processor for that.
+let target :=
+  | (b : bytes) (v : u32) : u32 -> (
+    let d := bring.any_target b v;
+    match d < encoder.floats_from with
+      | true  -> first
+      | false -> d - encoder.floats_from
+  )
 
-// Take the result out of d0. If it is a NaN it has the bits that the format states, since
-// frame.round asks the processor for that.
-let result :=
-  | (b : bytes) (type d to : u32) : u32 -> encoder.float_bits b type d first to
+let keep :=
+  | (b : bytes) (v d to : u32) : u32 -> bring.settle b v (encoder.floats_from + d) to
+
+let arithmetic :=
+  | (b : bytes) (op at type v to : u32) : u32 -> (
+    let (x, y, next) := inputs b at to;
+    let d := target b v;
+    encoder.compute_float b op type d x y next |> keep b v d
+  )
 
 // Each of the three conditions says no if one of the floats is a NaN.
 let relation :=
-  | (b : bytes) (condition at type d to : u32) : u32 ->
-    inputs b type at to
-      |> encoder.compare_floats b type first second
+  | (b : bytes) (condition at type v to : u32) : u32 -> (
+    let (x, y, next) := inputs b at to;
+    let d := bring.target b v;
+    encoder.compare_floats b type x y next
       |> encoder.set_if b d condition
+      |> bring.keep b v d
+  )
 
+// The bits go to their spot, and through a register only if both are in the frame.
 let same :=
-  | (b : bytes) (at d to : u32) : u32 -> (
-    let (x, next) := bring.operand b (at + 2) bank.spare to;
-    match x with
-      | _ when x = d -> next
-      | _            -> encoder.move b d x next
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let d         := bring.any_target b v;
+    let (x, next) := bring.any b (cells.load b (at + 2)) d to;
+    bring.settle b v x next
   )
 
 // The nearest float to a word. No word is a NaN.
 let converted :=
-  | (b : bytes) (way at wide type d to : u32) : u32 -> (
+  | (b : bytes) (way at wide type v to : u32) : u32 -> (
     let (x, next) := bring.operand b (at + 2) bank.spare to;
-    encoder.float_of b way type wide first x next |> encoder.float_bits b type d first
+    let d := target b v;
+    encoder.float_of b way type wide d x next |> keep b v d
   )
 
 let resized :=
-  | (b : bytes) (at from type d to : u32) : u32 ->
-    input b from at to
-      |> encoder.other_width b from first first
-      |> result b type d
+  | (b : bytes) (at from v to : u32) : u32 -> (
+    let (x, next) := input b at to;
+    let d := target b v;
+    encoder.other_width b from d x next |> keep b v d
+  )
 
 // Trap unless the number in d0 is below the first one that the word does not have, which
 // is a power of two and stays in d1. The word has 32 bits for each of `count`. A NaN is not
