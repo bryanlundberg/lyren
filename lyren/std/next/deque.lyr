@@ -1,7 +1,7 @@
 // env.std.deque: items in a row that takes and gives them at both ends, see deque.md.
 //
 // The row goes round in one vector of slots, whose number is 0 or a power of two. The
-// item behind the first i ones is in the slot head + i, counted round. A slot without an
+// item behind the first i is in slot head + i, counted round. A slot without an
 // item has none, so an item leaves its slot at once when it leaves the row.
 let env.core.array.(vector)
 let env.core.bool.(false, true)
@@ -50,30 +50,21 @@ let {pub} push_back : a -> mut (deque a) -> () / alloc, fail oom, state, diverge
   | x d -> match vector.len d.slots with
     | 0     -> begin x d
     | slots -> (
-      grow slots d;
-      set_back x d
+      let count := d.count;
+      let mask  := grow slots count d - 1;
+      insert (d.head + count & mask) count x d
     )
-
-let set_back : a -> mut (deque a) -> () / state :=
-  | x d -> (
-    put (slot_of d.count d) x d;
-    d.count := d.count + 1;
-  )
 
 let {pub} push_front : a -> mut (deque a) -> () / alloc, fail oom, state, diverge :=
   | x d -> match vector.len d.slots with
     | 0     -> begin x d
     | slots -> (
-      grow slots d;
-      set_front x d
+      let count := d.count;
+      let mask  := grow slots count d - 1;
+      let slot  := d.head - 1 & mask;
+      d.head := slot;
+      insert slot count x d
     )
-
-let set_front : a -> mut (deque a) -> () / state :=
-  | x d -> (
-    d.head := slot_of (0 - 1) d;
-    put d.head x d;
-    d.count := d.count + 1;
-  )
 
 // The first item of all makes the first slot, so an evaluator sees what a slot takes.
 let begin : a -> mut (deque a) -> () / alloc, fail oom, state :=
@@ -83,17 +74,24 @@ let begin : a -> mut (deque a) -> () / alloc, fail oom, state :=
     )
     | err _ -> fail (oom ())
 
+let insert : u32 -> u32 -> a -> mut (deque a) -> () / state :=
+  | slot count x d -> (
+    put slot x d;
+    d.count := count + 1;
+  )
+
 let put : u32 -> a -> mut (deque a) -> () / state :=
   | slot x d when slot < vector.len d.slots -> (
-    d.slots[slot] := some x;
+    let _ := mem.replace d.slots[slot] (some x);
   )
   | _ _ _ -> ()
 
 let {pub} pop_front : mut (deque a) -> option a / state :=
   | d when 0 < d.count -> (
-    let slot := d.head;
+    let count := d.count;
+    let slot  := d.head;
     d.head := slot_of 1 d;
-    d.count := d.count - 1;
+    d.count := count - 1;
     take slot d
   )
   | _                  -> none
@@ -126,7 +124,7 @@ let looked : (b -> ref a -> b / e) -> b -> ref (option a) -> b / e :=
   | step so_far (some x) -> step so_far x
   | _ so_far none        -> so_far
 
-// Put an item in the place of the one behind the first n, and give that one. Without one
+// Replace the item behind the first n and give that item back. Without one
 // there the new item is dropped.
 let {pub} replace : u32 -> a -> mut (deque a) -> option a / state :=
   | n x d when n < d.count -> trade (slot_of n d) x d
@@ -181,27 +179,25 @@ let {pub} truncate : u32 -> mut (deque a) -> () / state, diverge :=
 let {pub} clear : mut (deque a) -> () / state, diverge :=
   | d -> truncate 0 d
 
-// A full row gets twice its slots.
-let grow : u32 -> mut (deque a) -> () / alloc, fail oom, state, diverge :=
-  | slots d when d.count < slots -> ()
-  | slots d -> (
+// Growth can move the head but preserves the count. Give the new length for the mask.
+let grow : u32 -> u32 -> mut (deque a) -> u32 / alloc, fail oom, state, diverge :=
+  | slots count d when count < slots -> slots
+  | slots _ d -> (
     widen slots (2 * slots) d;
-    unfold slots d
+    unfold slots d;
+    vector.len d.slots
   )
 
 let widen : u32 -> u32 -> mut (deque a) -> () / alloc, fail oom, state, diverge :=
   | before after d when vector.len d.slots < after -> (
     match vector.push none d.slots with
       | ok _  -> widen before after d
-      | err _ -> stay before d
+      | err _ -> (
+        vector.truncate before d.slots;
+        fail (oom ())
+      )
   )
   | _ _ _ -> ()
-
-let stay : u32 -> mut (deque a) -> () / fail oom, state, diverge :=
-  | before d -> (
-    vector.truncate before d.slots;
-    fail (oom ())
-  )
 
 // All old slots have an item. The row broke off behind the last one of them and went on
 // at the first. Of the two parts the shorter one moves, so that it goes on again.
