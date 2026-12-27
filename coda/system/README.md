@@ -164,8 +164,34 @@ Some modules get no program:
 | `unsupported import that can call back` | The reach is `"all"`. A program has no export that foreign code could call within its instance |
 | `unsupported import of main` | The program defines this symbol itself |
 | `unsupported import of a service beside C` | On Linux, the module also imports a [service of the process](../graph/imports.md#services-of-the-process). Those read the arguments where the system leaves them, and the runtime of C promises no such place |
-| `unsupported import without a bound for its stack` | On Linux and macOS, the module has a `room`. Such a program only starts if its stack [cannot be full](../machine/README.md#the-bound-of-the-stack), and nothing shows how much a function of C takes |
+| `unsupported import without a bound for its stack` | On Linux and macOS, the module has a `room`. Such a program only starts if its stack [cannot be full](../machine/README.md#the-bound-of-the-stack), and this import does not state its [`stack`](../graph/imports.md#the-stack-of-a-function-of-c) |
 | `unsupported size` | The program has more than 140 places for a linker. Each import takes one, and the program some more of its own |
+
+### The stack of C
+
+The stack on which functions of C run belongs to the runtime of C, and the user limits it, for
+example with `ulimit -s`. The system lets it grow while a program uses it, and ends the program
+with a signal behind the limit. Imports can state
+[how much they take](../graph/imports.md#the-stack-of-a-function-of-c). None of them calls back
+into the module, so only one takes some at a time. A program with such an import does this when
+it starts, before the first function of the module and so before the first import:
+
+1. It takes the largest `stack` of its imports, and adds 2 KiB for the inputs without a
+   register and the words of the bridge.
+2. It goes down from the stack pointer in steps of a page, to the end of all that. At each step
+   it lets the system write a few bytes there: the time on [Linux](linux/depth.lyr), and a limit
+   on [macOS](macos/depth.lyr). Nothing reads them. Unlike a store of the program, such a
+   call answers with an error if it cannot write.
+3. If a call fails, the stack cannot reach that far. The program writes `NAME: Out of stack`
+   and ends with status 2, the [end](#how-a-program-ends) for a full stack. It has written no
+   output and called no import then.
+
+The steps are not larger than a page since the system keeps at least a page without access
+below the stack. A larger step could go over that and write to the memory of a library.
+
+This makes the memory for the pages, so state what the function needs and not much more. A
+program whose imports state nothing starts as before. If C takes more than its import states,
+the promise is broken, and the program can stop with a signal as any program in C does.
 
 An import has as many inputs as it says, so no import can be a function with a variable
 number of them, such as `printf`. The convention of macOS is another one for these. Write a
@@ -208,9 +234,9 @@ them.
 
 ## macOS
 
-A program calls [seven functions of the library](macos/calls.lyr), as macOS promises
+A program calls up to [eight functions of the library](macos/calls.lyr), as macOS promises
 nothing about the numbers of its calls. The [object file](macos/object.lyr) has a symbol
-and a relocation for each, as for each [function of C](#functions-of-c) that the module
+and a relocation for each that it calls, as for each [function of C](#functions-of-c) that the module
 imports, and a linker makes the program.
 
 The program maps its memory with `mmap` and leaves a 16 KiB page below the stack without

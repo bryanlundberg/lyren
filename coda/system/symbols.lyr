@@ -37,7 +37,38 @@ let {pub} must_fit : bytes -> u32 -> u32 :=
     | _ when imports.reach b at = words.all ->
       text.stop "unsupported import that can call back"
     | _ when is_main b at -> text.stop "unsupported import of main"
-    | _                   -> 0
+    | _                   -> must_have_a_bound b at
+
+// The stack of a module with a room has a bound that is shown before the program starts,
+// see machine/bound.lyr. So a function of C has to state how much it takes there.
+let must_have_a_bound : bytes -> u32 -> u32 :=
+  | b at -> match cells.load4 b places.room with
+    | 0 -> 0
+    | _ -> match imports.stack b at with
+      | 0 -> text.stop "unsupported import without a bound for its stack"
+      | _ -> 0
+
+// How many bytes of a stack the functions of C take at most, as far as their imports state
+// it, or 0. None of them calls back, so only one takes some at a time. The bridge puts the
+// inputs without a register there as well.
+let {pub} deepest : bytes -> u32 :=
+  | b -> match deepest_from b imports.first (imports.stop b) 0 with
+    | 0 -> 0
+    | _ -> (deepest_from b imports.first (imports.stop b) 0 + for_inputs + 15) / 16 * 16
+
+// 128 inputs of eight bytes, and what a convention keeps free beside them.
+let for_inputs := 2048
+
+let deepest_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop most -> match at with
+    | _ when at = stop -> most
+    | _ -> (
+      let own  := imports.stack b at;
+      let next := imports.after b at;
+      match most < own with
+        | true  -> deepest_from b next stop own
+        | false -> deepest_from b next stop most
+    )
 
 // The program defines this symbol itself.
 let is_main : bytes -> u32 -> bool :=

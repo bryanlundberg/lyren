@@ -37,8 +37,9 @@ uint32_t coda_next(void) {
 // The stream of C is written when the C runtime ends the program.
 void coda_print(int32_t n) { printf("[%d]", (int)n); }
 
-// Each level takes 64 KiB, and the stack has to be a multiple of 16 for a local that is.
-uint32_t coda_deep(uint32_t n) {
+// Each level takes 64 KiB, and the stack has to be a multiple of 16 for a local that is. A
+// compiler that puts one level into another would take more at once.
+__attribute__((noinline)) uint32_t coda_deep(uint32_t n) {
   volatile _Alignas(16) uint8_t part[65536];
   uintptr_t at = (uintptr_t)part;
   __asm__("" : "+r"(at)); // Or the compiler takes the rest below for 0.

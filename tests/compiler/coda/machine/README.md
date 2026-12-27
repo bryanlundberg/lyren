@@ -251,6 +251,7 @@ The first line for the model names its way and the size of the file.
 | `preserved` | Every call succeeds, and the model prints the checked bytes of memory after exit |
 | `asking` | The model writes `<` when the program waits for input |
 | `telling` | The model writes what the line for a spent budget says |
+| `shallow` | The stack for functions of C ends 512 KiB below its start, and 8 MiB in any other way |
 | `full`, `unguarded`, `deaf`, `torn`, `closed` | The call for memory, the guard page, the signal, the input or the output fails |
 
 The answer has the output and the end, in the words of the interpreter:
@@ -276,6 +277,8 @@ line for the user is no answer.
 [symbols](../graph/modules/symbols.json) imports. It takes the inputs from the registers and
 the packed bytes of the stack where a compiler for macOS puts them, and leaves garbage above
 a narrow result. A call from the stack of the program instead of the first one stops the run.
+[depth.lyr](depth.lyr) remembers how far a program has tried the first stack. A step of more
+than a page stops the run, and so does a function that needs more than the program has tried.
 [Suite 69](../linux/README.md#functions-of-c) and the check
 [on a Mac](../../../../lyren/build/tests/README.md) run the same module with a C compiler.
 

@@ -252,9 +252,12 @@ This needs the frames of all functions, so it is the last work of a lowerer and 
 one thing it took 52 % of that at most.
 
 An [import](../system/README.md#imports) with the reach `"args"` or `"memory"` calls no
-function of the module. It takes a few words for its inputs, and the system has a stack of its own. Nothing
-says how much a [function of C](../system/README.md#functions-of-c) takes, so Linux and macOS
-refuse a module that has a `room` and imports one.
+function of the module. It takes a few words for its inputs, and the system has a stack of
+its own. A [function of C](../system/README.md#functions-of-c) runs on another stack than the
+module, so the bound does not count it. Its import has to state
+[how much it takes](../graph/imports.md#the-stack-of-a-function-of-c), and the program
+[makes sure](../system/README.md#the-stack-of-c) that this is there. Linux and macOS refuse a
+module that has a `room` and an import of C without that.
 
 [Linux](../system/README.md#linux) and [macOS](../system/README.md#macos) ask for the bound.
 A module without a `room` has none, and its functions look for the end of the stack themselves.

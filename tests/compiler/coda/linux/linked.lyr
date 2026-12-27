@@ -3,6 +3,8 @@
 // `symbols` imports, and its linker joins both. Only a target that can go to a linker
 // has such runs.
 //
+// The lines of stacks.txt have a limit for the stack as well.
+//
 // The lines of symbols.txt have the parts `NAME | REQUEST | END` as in programs.txt,
 // where the end can also be a signal. Those of TARGET.symbols.txt put a mistake into
 // the lowerer, in lines `NAME | OLD => NEW | REQUEST | END`. Such a program may go on
@@ -281,11 +283,17 @@ let is_big_endian : u32 -> bool :=
 
 let must_link : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir tool module request wanted -> (
+    let exe := make_linked dir tool module request;
+    starter exe |> must_go dir (append_bytes dir "input") request wanted
+  )
+
+// Leave the input for the program too, and return its path.
+let make_linked : bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir tool module request -> (
     let _ := make_whole dir (append_bytes dir tool) module (append_bytes dir "part.o");
     let _ := link dir "-no-pie";
-    let input := append_bytes dir "input";
-    let _     := behind request 60 |> save input;
-    must_go dir input request wanted
+    let _ := behind request 60 |> save (append_bytes dir "input");
+    append_bytes dir "started"
   )
 
 let link : bytes -> bytes -> u32 :=
@@ -296,11 +304,25 @@ let link : bytes -> bytes -> u32 :=
     use_compiler dir (arg (way, arg (append_bytes dir "part.o", rest)))
   )
 
-let must_go : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir input request wanted -> (
+// A line `NAME | KIB | REQUEST | END` of stacks.txt has how many KiB of a stack the user
+// allows. QEMU gives a program its own stack, and it takes the size of that from a variable.
+let limited_line : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let request := part line 2;
+    let module  := module_as_program dir (module_path dir "stacks") request;
+    let exe     := make_linked dir "program" module request;
+    let started := arg (allowance, arg (part line 1, starter exe));
+    arg ("/bin/sh", arg ("-c", started))
+      |> must_go dir (append_bytes dir "input") request (part line 3)
+  )
+
+let allowance : bytes :=
+  "ulimit -s $0 && export QEMU_STACK_SIZE=$(($0 * 1024)) && exec \"$@\""
+
+let must_go : bytes -> bytes -> bytes -> bytes -> argv -> u32 :=
+  | dir input request wanted args -> (
     let error := append_bytes dir "lines";
-    let exe   := append_bytes dir "started";
-    let pid   := spawn (starter exe) input (append_bytes dir "stdout") error false;
+    let pid   := spawn args input (append_bytes dir "stdout") error false;
     let said  := match wait_process pid with
       | failed n   -> append_bytes "errno "  (digits n)
       | signaled n -> append_bytes "signal " (digits n)
@@ -319,6 +341,10 @@ let link_static : bytes -> u32 :=
     let _      := make_whole dir (append_bytes dir "program") module object;
     link dir "-static"
   )
+
+let start_again : bytes -> u32 :=
+  | dir ->
+    append_bytes dir "started" |> starter |> must_go dir "/dev/null" start_request "0"
 
 let start_request : bytes := "1 sums 16 5 0 > 532 "
 
@@ -341,11 +367,13 @@ let all_links : bytes -> u32 :=
       report rows " C-import ELF64 objects were verified\n"
     )
     | true  -> (
-      let _     := in_child dir "callee" provided;
-      let rows  := every_line dir (fixture "symbols.txt") linked;
-      let _     := in_child dir "static" fixed;
-      let _     := every_seed dir "start " started_again 1 40;
-      let _     := report rows " programs called functions of C\n";
+      let _    := in_child dir "callee" provided;
+      let rows := every_line dir (fixture "symbols.txt") linked;
+      let kept := every_line dir (fixture "stacks.txt")  limited;
+      let _ := report kept " programs found the stack that C needs or did not start\n";
+      let _ := in_child dir "static" fixed;
+      let _ := every_seed dir "start " started_again 1 40;
+      let _ := report rows " programs called functions of C\n";
       let wrong := append_bytes target ".symbols.txt" |> fixture;
       let fails := every_line dir wrong mislinked;
       report fails " mistakes in calls of C were noticed\n"

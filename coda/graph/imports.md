@@ -29,6 +29,7 @@ order:
 | `args` | The types of the inputs as foreign code gets them, 128 at most |
 | `results` | No type or one |
 | `reach` | `"args"`, `"memory"` or `"all"`, see [below](#what-a-module-promises) |
+| `stack` | How many bytes of the stack the code takes at most, from 1 to 2147483647. Only with `["c",symbol]`, and it can be left out, see [below](#the-stack-of-a-function-of-c) |
 
 | `from` | Means |
 | --- | --- |
@@ -108,8 +109,27 @@ next call of an import, atomic form or fence orders what it has written until th
 load gives the old or the new value of each byte, so read a word that foreign code will
 change with [`atomic_load`](atomics.md).
 
-Nobody can check the types or the reach, so whoever writes the import has to know them.
-Write `"all"` if you do not know the reach.
+Nobody can check the types, the reach or the stack, so whoever writes the import has to know
+them. Write `"all"` if you do not know the reach, and leave out a `stack` that you do not
+know.
+
+## The stack of a function of C
+
+A function of C runs on a stack that is not the one of the module, and nothing here shows how
+much it takes. An import can state that:
+
+```json
+{"name":"sort","from":["c","sort_words"],"args":[["flat","rw",["arg",1,4]],"i32"],"results":[],"reach":"args","stack":65536}
+```
+
+The function takes at most so many bytes, with all that it calls. The place to return to
+counts, and inputs without a register do not. A compiler can say how much one function takes,
+as `-fstack-usage` of GCC does. If it calls others, add up the deepest way through them.
+
+A module with a `room` only becomes a program if the stack cannot be full. So each of its
+imports of C needs a `stack`, and it gets [a refusal](../system/README.md#functions-of-c)
+otherwise. In any module the program [makes sure at its start](../system/README.md#the-stack-of-c)
+that the stack reaches as far as the imports state. It ends there if it does not.
 
 ## Refusals
 
@@ -119,12 +139,13 @@ that is wrong, and one about a length, a system call or a service behind the lis
 | Code | Reason |
 | --- | --- |
 | P2 | A symbol that is no identifier of C, or another character in a name for WebAssembly |
+| P3 | A system call or a `stack` above 2147483647 |
 | P5 | A second import or function of one name, or an export that names an import |
 | P8 | An empty list of imports, or an unknown origin, service, type, mode or reach |
 | P9 | A symbol, or a name for WebAssembly, with more than 4,096 letters |
 | P11 | More than one result, or a range or a hidden type as the result |
 | P12 | A length that names no input, a narrow one or a range, or a factor of 0 |
-| P13 | A system call with more than six inputs that are not hidden, with a float, or with another result than one `i64`. A [service](#services-of-the-process) with other types than its own |
+| P13 | A system call with more than six inputs that are not hidden, with a float, or with another result than one `i64`. A [service](#services-of-the-process) with other types than its own. A `stack` of 0 bytes, or of another origin than C |
 | G6 | A tail call to an import. Foreign code has another convention, so call it and return |
 | G7 | A range in a module without memory. The refusal names the import, as in `G7@imports.write_out`, and comes before those of the functions |
 | G10 | A [reference](references.md) to an import, since foreign code has another convention |

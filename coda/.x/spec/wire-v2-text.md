@@ -124,7 +124,7 @@ room   <bytes>                                 // 1..2147483647
 shape  #<k> := <size>@<align> { <offset>: child #<j>, ... }
 type   #<k> := <type>
 data   <addr> = x"<hex>" | b"<bytes>"          // sorted, disjoint
-imp    @<name> = <origin> (<b_args>) → <b_res> [choose <cond>] !<reach>
+imp    @<name> = <origin> (<b_args>) → <b_res> [choose <cond>] !<reach> [!stack(<bytes>)]
 export @<name> [as c "<sym>" (<b_args>) → <b_res>]
 map    $<name> = <base> + <size> align <a> [<widths>] <dir> <order>    // F3
 proto  $<name> = <kind> <order> <scope> <grant_sig>                    // F3
@@ -142,7 +142,8 @@ proto  $<name> = <kind> <order> <scope> <grant_sig>                    // F3
   [records](wire-v2-records.md#other-sections) for direction, bus order,
   protocol kind, order, scope and nonempty choose. A grant signature is a
   function type. Number shapes consecutively from zero in declaration order.
-- **Reach:** `!args`, `!memory` or `!all`.
+- **Reach:** `!args`, `!memory` or `!all`. `!stack(<bytes>)` behind it, from 1 to 2147483647,
+  states how much of its stack a function of C takes. Only `c "<sym>"` can have it.
 
 ## 6. Types
 

@@ -405,7 +405,7 @@ let forks_agree : place -> u32 -> u32 :=
 // Programs with imports of C on a Mac. The compiler of the system makes the functions,
 // and the usual linker joins them with the object of Coda. The rows and the module are
 // those of suite 69, which does this on Linux, in lines `NAME | REQUEST > OUTPUT |
-// END`.
+// END`. A line of stacks.txt has KIB behind the name, the limit of the stack.
 let check_links : place -> u32 :=
   | at -> (
     let place (tools := tools, work := work, kind := kind, ..) := at;
@@ -420,25 +420,35 @@ let check_links : place -> u32 :=
         let system := append (literal "-isysroot\t") sdk;
         let line   := cat (append flags system) from (under work "callee.o");
         let _      := must_run line 0 0;
-        let rows   := file (literal "tests/compiler/coda/linux/symbols.txt");
-        each_link at wrap rows 0
+        let linked := file (literal "tests/compiler/coda/linux/symbols.txt");
+        let _      := each_link at wrap unlimited linked 0;
+        let small  := file (literal "tests/compiler/coda/linux/stacks.txt");
+        each_link at wrap limited small 0
       )
   )
 
-let each_link : place -> u32 -> u32 -> u32 -> u32 :=
-  | at wrap rows from -> match from with
+let allowance := (
+  | unlimited
+  | limited
+)
+
+let each_link : place -> u32 -> allowance -> u32 -> u32 -> u32 :=
+  | at wrap stack rows from -> match from with
     | _ when from = length rows -> 0
     | _ -> (
       let end := line_end (buffer rows) from;
-      let _   := slice rows from end |> link_one at wrap;
-      each_link at wrap rows (end + 1)
+      let _   := slice rows from end |> link_one at wrap stack;
+      each_link at wrap stack rows (end + 1)
     )
 
-let link_one : place -> u32 -> u32 -> u32 :=
-  | at wrap row -> (
+let link_one : place -> u32 -> allowance -> u32 -> u32 :=
+  | at wrap stack row -> (
     let place (coda := coda, ..) := at;
-    let b       := buffer row;
-    let first   := next_bar b 0 + 2;
+    let b     := buffer row;
+    let named := next_bar b 0 + 2;
+    let first := match stack with
+      | unlimited -> named
+      | limited   -> next_bar b named + 2;
     let second  := next_bar b first;
     let request := slice row first (second - 1);
     let arrow   := arrow_in b first second;
@@ -446,12 +456,23 @@ let link_one : place -> u32 -> u32 -> u32 :=
     let wanted  := match arrow < second with
       | true  -> slice row (arrow + 2) (second - 1)
       | false -> 0;
-    let symbols := file (literal "tests/compiler/coda/graph/modules/symbols.json");
-    let module  := cat command (lf 0) (append symbols symbols) |> run_filter wrap;
-    let end     := slice row (second + 2) (length row);
+    let source := match stack with
+      | unlimited -> literal "tests/compiler/coda/graph/modules/symbols.json" |> file
+      | limited   -> literal "tests/compiler/coda/graph/modules/stacks.json"  |> file;
+    let module := cat command (lf 0) (append source source) |> run_filter wrap;
+    let end    := slice row (second + 2) (length row);
     match object_of coda module with
       | refused (_, why) -> must_be (append row why) false "Coda refuses it.\n"
-      | given object     -> link_symbols at object |> must_end request wanted end
+      | given object     -> (
+        let exe := link_symbols at object;
+        let run := match stack with
+          | unlimited -> exe
+          | limited   -> (
+            let shell := literal "/bin/sh\t-c\tulimit -s $1 && exec \"$0\"\t";
+            cat (append shell exe) (literal "\t") (slice row named (first - 3))
+          );
+        must_end request wanted end run
+      )
   )
 
 let next_bar : bytes -> u32 -> u32 :=

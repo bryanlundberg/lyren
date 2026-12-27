@@ -1,0 +1,51 @@
+// How far down the stack of the runtime reaches in the model, on which functions of C run.
+// Nothing stands there. So the model only remembers how far the program has tried it, as a
+// distance from the place where the program found it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.deps.coda.graph.cells
+
+let env.deps.coda.graph.text
+
+let env.package.compiler.coda.machine.state
+
+let {pub} usual   := 8388608
+
+let {pub} shallow := 524288
+
+// A call of the system writes to this place below the stack, which grows by it if it
+// reaches that far. A step of more than a page can pass the gap at the end of the stack and
+// write to something else.
+let {pub} grows : bytes -> (u32, u32) -> u32 -> u32 -> bool :=
+  | m place page reach -> (
+    let (low, high) := place;
+    let start := cells.load4 m state.caller_end;
+    let next  := start - low;
+    let tried := cells.load4 m state.reached;
+    let above := match start < low with
+      | true  -> 4294967295
+      | false -> 0;
+    let _ := match high = above with
+      | true  -> 0
+      | false -> text.stop "a place far from the stack";
+    let _ := match next - tried - 1 < page with
+      | true  -> 0
+      | false -> text.stop "a step over the end of the stack";
+    match reach < next with
+      | true  -> false
+      | false -> (
+        let _ := cells.store4 m state.reached next;
+        true
+      )
+  )
+
+// Each level of coda_deep takes 64 KiB here, from the stack pointer down, and adds one. The
+// program must have tried all that before it calls.
+let {pub} deep : bytes -> u32 -> u32 -> u32 :=
+  | m pointer levels -> (
+    let taken := cells.load4 m state.caller_end - pointer + 65536 * (levels + 1);
+    match cells.load4 m state.reached < taken with
+      | true  -> text.stop "C needs more of the stack than the program has tried"
+      | false -> levels + 1
+  )

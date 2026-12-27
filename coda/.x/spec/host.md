@@ -87,7 +87,8 @@ main, that each run starts with fresh memory, is the case of an instance with on
 
 An import is a function without a body. `call` uses its name. It stands in one space
 with the functions. Omit `imports` when empty. Fields of an import stand in this fixed
-order: `name`, `from`, `args`, optional `choose`, `results`, `reach`.
+order: `name`, `from`, `args`, optional `choose`, `results`, `reach`,
+optional `stack`.
 
 | Field | Contents |
 | --- | --- |
@@ -97,8 +98,9 @@ order: `name`, `from`, `args`, optional `choose`, `results`, `reach`.
 | `choose` | Optional (`"zero"`, `"not_zero"`, `"not_negative"`), only with 2-outcome `or` `results` (step F2) |
 | `results` | Result types at the boundary. At most one result besides `own` and `state` |
 | `reach` | `"args"`: of the memory it touches only the ranges in `args`, and it calls no export. `"memory"`: it may use all of the flat memory, also after the call, and it calls no export. `"all"`: anything |
+| `stack` | Optional, from 1 to 2147483647, only with `["c",symbol]`: the code and all that it calls take at most so many bytes of the stack on which it runs |
 
-Nobody can check `reach` and the types. They are a reviewed assumption, like every
+Nobody can check `reach`, `stack` and the types. They are a reviewed assumption, like every
 declaration of foreign code.
 
 | `from` | Means |
@@ -296,6 +298,7 @@ filter. Lyren's `io.read` returns its failure, so it uses an import.
 | More than one result besides `own` and `state`, `flat` or `hidden` as a result | New reason |
 | A length that names no input, has `s < 1` or negative literal, or names an input other than `i32`, `i64`, `"hidden"`, or `["hidden","i64"]` | New reason |
 | A system call with more than six non-`hidden` inputs or a float, or with another result than one `i64` | New reason |
+| A `stack` of 0 bytes, or of another origin than C | P13 |
 | `choose` without 2-outcome `or` results, missing C return type across both outcomes, inconsistent C return types, or `"not_negative"` on non-signed type | New reason |
 | A deallocator import named in `by` that does not consume all `[0, size)` grants of its `own` or returns grants for that pointer | New reason |
 | `flat` in a module without `memory` | G7 |

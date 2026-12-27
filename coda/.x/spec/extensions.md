@@ -62,7 +62,7 @@ A bounds trap changes no byte. This grants no cross-thread atomicity.
 
 An optional nonempty imports list declares unique function names in the
 ordinary function namespace. Fields in order are name, from, args,
-results and reach. Use exact boundary types and at most one scalar result.
+results, reach and an optional stack. Use exact boundary types and at most one scalar result.
 Resolve all imports before starting. Bind ["linux",n] to the selected
 Linux syscall ABI with up to six integer inputs and a signed i64 result,
 ["c",symbol] to a declared target C symbol, ["wasm",module,name] to a
@@ -72,7 +72,11 @@ stubs or C symbols. Never introduce implicit libc linkage. "args" permits
 only declared argument ranges during the call with no callback. Require
 "memory" for any other access and for retention: it permits all of the flat
 memory, during the call and after it, with no callback. Require "all" for
-possible callbacks or unknown reach. With "args" an unannotated integer
+possible callbacks or unknown reach. A stack of 1 to 2147483647 bytes is a
+promise of a C symbol alone: it and all that it calls take no more of the
+stack on which it runs. A target with a checked stack refuses a C symbol
+without it, and a program that cannot get the largest one stops before its
+first call. With "args" an unannotated integer
 grants no range. Audit these promises at the boundary.
 
 A process receives a fresh instance. Start services expose argc, indexed

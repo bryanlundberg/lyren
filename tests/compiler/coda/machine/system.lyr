@@ -8,6 +8,7 @@
 // each time that the program waits for input, or `telling` to say what the line
 // for a spent budget says. Any other one lets one of the calls fail: `full` that
 // for memory, `unguarded` that for the guard page, `deaf` that for the signal,
+// `shallow` those for more than 512 KiB of the stack,
 // `torn` those for input and `closed` those for output. The functions of C that
 // symbols.json imports are in callee.lyr.
 //
@@ -32,6 +33,8 @@ let env.package.compiler.coda.machine.processor
 let env.package.compiler.coda.machine.file
 
 let env.package.compiler.coda.machine.callee
+
+let env.package.compiler.coda.machine.depth
 
 let name       := 0
 
@@ -157,10 +160,10 @@ let connect : bytes -> u32 -> u32 -> u32 :=
       connect b (k + 1) count
     )
 
-let service_names : bytes := "mmap mprotect signal read write getprogname dprintf "
+let service_names : bytes := "mmap mprotect signal read write getprogname dprintf getrlimit "
 
 // The functions of C have the numbers behind those of the system.
-let first_of_c := 7
+let first_of_c := 8
 
 let lookup : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b needed i k -> match i with
@@ -295,6 +298,7 @@ let service := (
   | write_some
   | getprogname
   | dprintf
+  | getrlimit
 )
 
 let service_of : u32 -> service :=
@@ -305,7 +309,8 @@ let service_of : u32 -> service :=
     | 3 -> read_some
     | 4 -> write_some
     | 5 -> getprogname
-    | _ -> dprintf
+    | 6 -> dprintf
+    | _ -> getrlimit
 
 // The name of the program, which the line for the user has in the place of
 // `%s`. It comes over the stack.
@@ -322,6 +327,7 @@ let perform : bytes -> bytes -> service -> u32 :=
       | write_some  -> send b m
       | getprogname -> its_name
       | dprintf     -> print_line b m
+      | getrlimit   -> try_stack b m
   )
 
 // A function of the system finds 16 KiB on the stack, wherever that is.
@@ -416,6 +422,17 @@ let begins : bytes -> u32 -> bytes -> u32 -> bool :=
     | _ when i = size what -> get (b, at + i) = 0
     | _ when get (b, at + i) = get (what, i) -> begins b at what (i + 1)
     | _                                      -> false
+
+let try_stack : bytes -> bytes -> u32 :=
+  | b m -> (
+    let _     := must_be m 0 3 "another limit";
+    let reach := match goes b "shallow" with
+      | true  -> depth.shallow
+      | false -> depth.usual;
+    match depth.grows m (state.value m 1 1) 16384 reach with
+      | true  -> 0
+      | false -> 4294967295
+  )
 
 let ignore_signal : bytes -> bytes -> u32 :=
   | b m -> (

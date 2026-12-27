@@ -188,6 +188,11 @@ file of the module [symbols](../graph/modules/symbols.json):
 - [symbols.txt](symbols.txt) has lines `NAME | REQUEST | END`, where the end can be a
   `signal`. Each END follows from what the C code does. On a Mac
   [coda_native.lyr](../../../../lyren/build/tests/coda_native.lyr) runs the same lines.
+- [stacks.txt](stacks.txt) has lines `NAME | KIB | REQUEST | END` for the module
+  [stacks](../graph/modules/stacks.json), whose imports state
+  [how much of the stack](../../../../coda/system/README.md#the-stack-of-c) they take. The
+  program gets a stack of KIB, from `ulimit -s` or from QEMU. It ends with the line for a
+  full stack before it calls anything, or C finds what it needs.
 - A static program starts 40 times. The system puts the heap somewhere else each time, and it
   may not be in the way of the fixed region.
 - `TARGET.symbols.txt` has [mistakes](#mistakes) in lines `NAME | OLD => NEW | REQUEST | END`.

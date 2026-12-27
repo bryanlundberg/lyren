@@ -1,0 +1,46 @@
+// The functions of C run on the stack that the program was started with. The user says how
+// large it is, and what stands below that has no access. An import can state how much it
+// takes, so a program tries that much when it starts, and says that the stack is full if it
+// is not there. No import runs before that.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.machine.tables
+
+let env.package.machine.jumps
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.system.symbols
+
+let env.package.system.calls
+
+let env.package.system.capacity
+
+// Nobody wants to know the limit here. A store of the program itself ends with a signal
+// where it cannot write. `getrlimit` asks the system to write 16 bytes to a place of our
+// choice. If the stack does not reach that place, nothing is written and the answer is not
+// 0. This goes down page by page, so it stops at the first one without access, whatever
+// stands below that. No call changes x20 and x21, and the frame of the entry has kept them.
+let {pub} ask : bytes -> u32 -> u32 :=
+  | b to -> match symbols.deepest b with
+    | 0 -> to
+    | _ -> (
+      let steps := (symbols.deepest b + capacity.page - 1) / capacity.page;
+      let again := encoder.move b 20 29 to |> encoder.literal b 21 steps 0;
+      encoder.sub_pages b 20 20 (capacity.page / 4096) again
+        |> encoder.literal b 0 of_the_stack 0
+        |> encoder.move b 1 20
+        |> calls.enter b calls.getrlimit
+        |> jumps.to_known b (if_any 0) tables.crowded
+        |> encoder.sub_number b 0 21 21 1
+        |> branches.back b (if_any 21) again
+    )
+
+// A branch if a register is not 0.
+let if_any : u32 -> u32 :=
+  | x -> branches.jump_if_zero 0 x |> branches.unless
+
+// `RLIMIT_STACK` of macOS.
+let of_the_stack := 3

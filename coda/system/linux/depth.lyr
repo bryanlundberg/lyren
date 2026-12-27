@@ -1,0 +1,55 @@
+// The functions of C run on the stack of the C runtime. A part of it is there from the start.
+// The system adds more when the program uses it, up to a limit of the user, and ends the
+// program with a signal behind that limit. An import can state how much it takes, so a
+// program asks for that much when it starts, and says that the stack is full if it does not
+// get it. No import runs before that.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.machine.tables
+
+let env.package.machine.jumps
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.layout
+
+let env.package.arch.linux
+
+let env.package.system.symbols
+
+let env.package.system.calls
+
+// Nobody wants to know the time here. A stack only grows if something writes to it, and a
+// store of the program itself ends with a signal where it cannot. `clock_gettime` is a call
+// that writes 16 bytes to a place of our choice. If the stack does not reach that place, it
+// writes nothing and its answer is not 0.
+//
+// The system keeps at least a page free between the stack and what stands below it. So this
+// goes down in steps of the smallest page. A larger step could pass that gap and write to
+// the memory of a library.
+let {pub} ask : bytes -> u32 -> u32 :=
+  | b to -> match symbols.deepest b with
+    | 0 -> to
+    | _ -> (
+      let steps := (symbols.deepest b + step - 1) / step;
+      let place := linux.kept_of 0;
+      let left  := linux.kept_of 1;
+      let again := linux.load b place layout.outer_stack to
+        |> encoder.literal b left steps 0;
+      let told := linux.less b place step again
+        |> linux.move  b (linux.input_of 1) place
+        |> linux.input b 0 0
+        |> calls.choose b calls.tell_time
+        |> calls.enter  b calls.tell_time
+        |> linux.wait_if_zero b linux.answer;
+      let there := jumps.to_known b branches.jump tables.crowded told;
+      let _     := branches.aim b (told - 4) there;
+      let last  := linux.less b left 1 there |> linux.wait_if_zero b left;
+      let over  := branches.back b branches.jump again last;
+      let _     := branches.aim b (last - 4) over;
+      over
+    )
+
+let step := 4096
