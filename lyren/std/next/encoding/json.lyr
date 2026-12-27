@@ -1,5 +1,4 @@
 // JSON values as RFC 8259 has them, from a text and to one.
-let env.core.arith.(mod)
 let env.core.array.(slice, vector)
 let env.core.bool.(bool, decide_bool, false, true)
 let env.core.effect.(fail, state)
@@ -86,9 +85,9 @@ let value : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
       )
       | 91  -> array_from left at source
       | 123 -> object_from left at source
-      | 116 -> (flag true,  word "true"  at data)
-      | 102 -> (flag false, word "false" at data)
-      | 110 -> (null, word "null" at data)
+      | 116 -> (flag true, word 114 117 101 (at + 1) data)
+      | 102 -> (flag false, word 108 115 101 (behind_one 97 (at + 1) data) data)
+      | 110 -> (null, word 117 108 108 (at + 1) data)
       | _   -> number_from at source
   )
 
@@ -98,14 +97,17 @@ let number_from : u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
     let from := match byte_at at data with
       | 45 -> at + 1
       | _  -> at;
-    let point := whole_end from data;
-    let stop  := match byte_at point data with
+    let (point, sum) := whole_end from data;
+    let stop := match byte_at point data with
       | 46 -> digits_end (point + 1) data
       | _  -> point;
     let end := match byte_at stop data | 32 with
       | 101 -> digits_end (behind_sign (stop + 1) data) data
       | _   -> stop;
-    (number_of (decide_bool (end = point)) (between at end source) at, end)
+    match decide_bool (end = point) with
+      | true when (point - from < 19) ∧ (from = at) -> (whole sum, end)
+      | true when (point - from < 19) ∧ (0 < sum)   -> (whole (0 - sum), end)
+      | is_whole -> (number_of is_whole (between at end source) at, end)
   )
 
 // No i64 is a zero with a sign.
@@ -149,11 +151,22 @@ let digits_from : u32 -> bytes -> u32 :=
   )
   | at _ -> at
 
-// A number starts with 0 only if that is all of it in front of the point.
-let whole_end : u32 -> bytes -> u32 / fail problem :=
+// The place behind the digits in front of the point, and their number if they are fewer
+// than 19, which an i64 always holds. A 0 comes first only if it is all of them.
+let whole_end : u32 -> bytes -> (u32, i64) / fail problem :=
   | at data -> match byte_at at data with
-    | 48 -> at + 1
-    | _  -> digits_end at data
+    | 48 -> (at + 1, 0)
+    | _  -> match summed at 0 data with
+      | (end, sum) when at < end -> (end, sum)
+      | _                        -> missing at data
+
+let summed : u32 -> i64 -> bytes -> (u32, i64) :=
+  | at sum data when at < slice.len data -> (
+    match data[at] - 48 with
+      | d when d < 10 -> summed (at + 1) (sum * 10 + i64 d) data
+      | _             -> (at, sum)
+  )
+  | at sum _ -> (at, sum)
 
 let between : u32 -> u32 -> str -> str :=
   | from to source -> match str.slice from to source with
@@ -257,17 +270,15 @@ let unit_pair : u32 -> u32 -> bytes -> (u32, u32) / fail problem :=
   | at unit _ when unit - 0xdc00 < 0x400    -> wrong half_pair at
   | at unit _ -> (unit, at + 6)
 
-// The place behind a word, all of which has to stand there.
-let word : str -> u32 -> bytes -> u32 / fail problem :=
-  | expected at data -> matched expected 0 at data
+// The place behind the last three bytes of true, false or null, which have to stand
+// there. The failure is at the first one that does not.
+let word : u8 -> u8 -> u8 -> u32 -> bytes -> u32 / fail problem :=
+  | b c d at data -> behind_one d (behind_one c (behind_one b at data) data) data
 
-let matched : str -> u32 -> u32 -> bytes -> u32 / fail problem :=
-  | expected i at data when i < str.len expected -> (
-    match str.get i expected with
-      | some c when byte_at at data = c -> matched expected (i + 1) (at + 1) data
-      | _                               -> missing at data
-  )
-  | _ _ at _ -> at
+let behind_one : u8 -> u32 -> bytes -> u32 / fail problem :=
+  | c at data -> match decide_bool (byte_at at data = c) with
+    | true  -> at + 1
+    | false -> missing at data
 
 let missing : u32 -> bytes -> a / fail problem :=
   | at data when at < slice.len data -> wrong stray at
@@ -330,9 +341,9 @@ let object_from : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail probl
           str.len source
         ) (left - 1) from 0 nil source;
         let made := list.reverse made;
-        match seen < twice with
-          | true  -> ()
-          | false -> all_new from made data;
+        match seen with
+          | all when all = twice -> all_new from made data
+          | _                    -> ();
         (members made, end)
       )
   )
@@ -351,7 +362,7 @@ let all_new :
   )
 
 // Each member has a byte at least. seen has a bit for each of the names, see mark_of,
-// and the highest one once two names have the same bit.
+// and all bits once two names have the same one.
 let members_from :
   u32 -> u32 -> u32 -> u64 -> list (string, json) -> str ->
     (list (string, json), u32, u64) / alloc, fail oom, fail problem :=
@@ -362,7 +373,7 @@ let members_from :
     let mark := mark_of (string.view name);
     let seen := match seen & mark with
       | 0 -> (seen | mark)
-      | _ -> (seen | twice);
+      | _ -> twice;
     let colon := first_solid end data;
     let (x, end) := value left (behind 58 colon data) source;
     let next := first_solid end data;
@@ -381,21 +392,21 @@ let name_from : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
 
 // The first solid byte behind a byte that has to stand at a place.
 let behind : u8 -> u32 -> bytes -> u32 / fail problem :=
-  | c at data -> match decide_bool (byte_at at data = c) with
-    | true  -> first_solid (at + 1) data
-    | false -> missing at data
+  | c at data -> first_solid (behind_one c at data) data
 
-// One of the lower 63 bits for a name. Two names with the same one may still differ.
+// One of 64 bits for a name. Two names with the same one may still differ, which costs
+// a search for the name, so the byte in the middle tells name from note.
 let mark_of : str -> u64 :=
   | name -> (
     let data := str.bytes name;
     let size := slice.len data;
-    let sum  := size * 7 + u32 (byte_at 0 data) + u32 (byte_at (size - 1) data) * 3;
+    let ends := u32 (byte_at 0 data) + u32 (byte_at (size - 1) data) * 3;
+    let sum  := size * 5 + ends + u32 (byte_at (size >> 1) data) * 7;
     let one : u64 := 1;
-    one << (mod sum 63 & 63)
+    one << (sum & 63)
   )
 
-let twice : u64 := 0x8000000000000000
+let twice : u64 := 0xffffffffffffffff
 
 // The text of a value without a blank. A number that is not finite is written as null,
 // since JSON has no word for it.
