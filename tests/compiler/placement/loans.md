@@ -99,10 +99,15 @@ then, and drops it where nothing calls the function.
 | taken_field | Clauses read a field of a record with a box, which stays outside. | `value 27` |
 | taken_forked | A task takes a box. | `value 5` |
 | taken_copies | Clauses write a captured array and copy it, and one writes a captured number twice. | see its `.out` |
+| taken_lent | A clause lends a record to a `mut` input and then moves it. | `heap+1 heap-1`, then `value 9` |
+| taken_lent_arm | Only one arm moves the record that the clause lent. A clause that nobody calls has another one. | Each box once, then `value (16, 8)` |
+| taken_lent_words | A tuple and an option, whose boxes the loans replace, in a clause of a clause. | Four boxes, each once, then `value 20` |
+| taken_lent_failed | A request between the loan and the move fails. | `heap+1 r!8 heap-1`, then `fail oom` |
 
 Each box drops once. The checker accepts all but taken_escapes, whose region it leaves
-unsupported. The evaluator gives the same values. It
-leaves taken_field unsupported.
+unsupported. The evaluator gives the same values. It leaves taken_field and the four
+taken_lent programs unsupported, `expression` at the `mut` input of the record or the
+tuple, so their values follow from the program text alone.
 
 ## Guards beside a loan
 
