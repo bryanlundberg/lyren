@@ -55,6 +55,13 @@ the guard already reaches. The guard may end before the mutex. See the
 [short arena](../../tests/soundness/effects/mutex_short_arena.lyr) and its
 [twin](../../tests/soundness/effects/mutex_same_arena.lyr).
 
+A guard may be of any of [several mutexes](../../tests/soundness/ownership/mutex_of_two.lyr),
+and its type tells only which storage ends first. So the loans of the guard decide. Each
+mutex that it may lock has to be a local that began in the scope of the arena and holds
+storage of it already. A function that takes a loan as an input knows no such mutex, so
+in the scope of an arena of its own it writes no storage of that arena into any. The same
+holds for a [function that is given the guard](../../tests/soundness/ownership/mutex_stored_by_helper.lyr).
+
 `drop g` ends a guard early. Otherwise the guard ends with its scope,
 including on failure. A guard dropped by failure after a successful write
 poisons the mutex. Failure while computing the first replacement leaves

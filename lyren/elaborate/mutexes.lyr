@@ -268,20 +268,83 @@ let check_protected : bytes -> mutex_member -> u32 -> u32 -> u32 :=
         | _                                       -> unsupported e missing_expression at
     )
 
+// Whether a guard in a local, counted from one, leads only to mutexes that end before
+// the given arena. The guard may come from any of several mutexes, and its type shows
+// what the first of them to end holds. So each has to be a local of its own that began
+// in the scope of the arena and holds storage that ends no later. Its type keeps it
+// from leaving that scope with the new storage. A loan that no row shows came from a
+// caller, and nothing tells whether the guard has it too.
+let locks_within : bytes -> u32 -> u32 -> bool :=
+  | e holder end -> match holds_kind e (binding_type e (holder - 1)) type_guard with
+    | false -> false
+    | true  -> match lends_unseen e (binding_count e) with
+      | true  -> false
+      | false -> locked_within e holder end 0 false
+
+let locked_within : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | e holder end i met -> match i < loan_count e with
+    | false -> met
+    | true  -> match loan_holder e i = holder with
+      | false -> locked_within e holder end (i + 1) met
+      | true  -> match lender_within e i end with
+        | true  -> locked_within e holder end (i + 1) true
+        | false -> false
+
+let lender_within : bytes -> u32 -> u32 -> bool :=
+  | e i end -> match sort_of (loan_place e i) with
+    | name_place n     -> (
+      let ty := match n with
+        | 0 -> 0
+        | _ -> binding_type e (n - 1);
+      match true with
+        | _ when n = 0 -> false
+        | _ when mask_has (loan_flags e i) loan_doubtful -> false
+        | _ when owner_end n < end -> false
+        | _ when shares_place e ty -> false
+        | _                        -> opposite (ending_now e (arena_of e ty) < end)
+    )
+    | read_place _     -> false
+    | computed_place _ -> false
+    | no_place -> false
+
+// Whether one of the first bindings holds a loan that no row of the table tells: an
+// input, moved on or not, or a local that got it from somewhere else. A local that moved
+// gave its rows to another.
+let lends_unseen : bytes -> u32 -> bool :=
+  | e count -> match count with
+    | 0 -> false
+    | _ -> (
+      let index := count - 1;
+      match loan_free e (binding_type e index) with
+        | true  -> lends_unseen e index
+        | false -> match true with
+          | _ when is_input e index true -> true
+          | _ when binding_moved e index -> lends_unseen e index
+          | _ when holds_row e count 0   -> lends_unseen e index
+          | _                            -> true
+    )
+
+let holds_row : bytes -> u32 -> u32 -> bool :=
+  | e holder i -> match i < loan_count e with
+    | false -> false
+    | true  -> match loan_holder e i = holder with
+      | true  -> true
+      | false -> holds_row e holder (i + 1)
+
 // The guard can end well before the mutex. A replacement may only
-// bring storage that lasts as long as what the guard already reaches.
+// bring storage that lasts as long as what the mutex holds already.
 let place_lock : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head ty given at -> match mutex_operation b head with
       | repairs_mutex  -> ty
       | copies_guarded -> ty
       | writes_guarded -> (
-        let target := next_sibling b head;
-        let guard  := local_type b e target;
-        let old    := arena_of e guard;
-        match true with
-          | _ when ending_now e old < ending_now e given ->
-            unsupported e missing_region (stored_at e at given)
-          | _ -> marked b e ty (loosened given) at
+        let end   := ending_now e given;
+        let lasts := match end with
+          | 0 -> lasts_shorter
+          | _ -> lasting b e (next_sibling b head) end;
+        match lasts = lasts_shorter with
+          | false -> unsupported e missing_region (stored_at e at given)
+          | true  -> marked b e ty (loosened given) at
       )
       | makes_mutex    -> marked b e ty given at
       | acquires_mutex _ -> marked b e ty given at

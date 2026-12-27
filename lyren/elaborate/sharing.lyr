@@ -206,3 +206,126 @@ let counted_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | no_count -> 0;
     result
   )
+
+// Whether a value of this type may lead to a place outside of it that has room for
+// storage: through a loan or a function, or through a counted handle, whose clones lead
+// there too. Such a place may outlast the value. Nobody here can look into a value of a
+// type parameter. A type that is nested deeper than so many levels counts as one that may.
+let shared_levels := 32
+
+// The digit of the answer in the byte that free_bound has for each declaration.
+let shared_digit := 16
+
+let shares_place : bytes -> u32 -> bool :=
+  | e ty -> shares_within e ty shared_levels
+
+let shares_within : bytes -> u32 -> u32 -> bool :=
+  | e ty depth -> (
+    let t     := resolve e ty;
+    let kind  := type_kind  e t;
+    let first := type_first e t;
+    match kind with
+      | _ when keeps_apart e t -> false
+      | _ when depth = 0       -> true
+      | _ when opposite (elaborate_step e 0) -> true
+      | 6  -> shares_declared e t first depth
+      | 16 -> shares_field e first (depth - 1)
+      | 18 -> false
+      | 33 -> shares_either e t (depth - 1)
+      | 42 -> false
+      | 43 -> match 0 < first with
+        | false -> shares_declared e t (type_second e t) depth
+        | true  -> match shares_within e first (depth - 1) with
+          | true  -> true
+          | false -> shares_declared e t (type_second e t) depth
+      | 44 -> shares_either e t (depth - 1)
+      | 48 -> false
+      | _ when owns_part kind   -> shares_within e first (depth - 1)
+      | _ when runs_apart kind  -> reaches_cell e t
+      | _ when reaches_cell e t -> true
+      | _ when holds_kind e first type_parameter -> true
+      | _ when holds_kind e first type_applied   -> true
+      | _                                        -> holds_kind e first type_meta
+  )
+
+// Most values hold no loan and have no room for storage behind a handle.
+let keeps_apart : bytes -> u32 -> bool :=
+  | e t -> match loan_free e t with
+    | true  -> opposite (reaches_cell e t)
+    | false -> false
+
+// The types whose value owns all that its one part leads to: an option, a cell, a box,
+// a vector, an array, a linear and a refined value and a mutex.
+let owns_part : u32 -> bool :=
+  | kind -> match kind with
+    | 7  -> true
+    | 15 -> true
+    | 29 -> true
+    | 30 -> true
+    | 46 -> true
+    | 58 -> true
+    | 66 -> true
+    | 68 -> true
+    | _  -> false
+
+// The components of a product, whose second word is zero behind the last one, and the
+// two types of a result.
+let shares_either : bytes -> u32 -> u32 -> bool :=
+  | e t depth -> (
+    let rest := type_second e t;
+    match true with
+      | _ when shares_within e (type_first e t) depth -> true
+      | _ when rest = 0 -> false
+      | _               -> shares_within e rest depth
+  )
+
+// The answer for a declared record or sum is kept as in free_kept: one if it may, two
+// if not, and three while its walk goes on. So a sum that reaches itself adds nothing.
+// A type parameter in it leads to no place, and the argument is asked apart.
+let shares_declared : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e t index depth -> (
+    let place := free_bound + index;
+    match get (e, place) / shared_digit % 4 with
+      | 1 -> true
+      | 2 -> false
+      | 3 -> false
+      | _ when opposite (constructors_known e t) -> true
+      | _ -> (
+        let outer  := enter_walk e place shared_digit;
+        let found  := shares_parts e t index (depth - 1);
+        let answer := match found with
+          | false -> 3
+          | true  -> match depth = shared_levels with
+            | true  -> 1
+            | false -> 0;
+        let _ := leave_walk e place shared_digit outer answer 2;
+        found
+      )
+  )
+
+let shares_parts : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e t index depth -> match type_kind e t = type_sum with
+    | false -> shares_within e (type_second e t) depth
+    | true  -> match family_record e index with
+      | true  -> shares_field e (declared_first e index) depth
+      | false -> shares_payload e index (first_constructor e index) depth
+
+let shares_field : bytes -> u32 -> u32 -> bool :=
+  | e field depth -> match field with
+    | 0 -> false
+    | _ -> match shares_within e (field_type e field) depth with
+      | true  -> true
+      | false -> shares_field e (next_field e field) depth
+
+let shares_payload : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e index constructor depth -> (
+    let ty    := declaration_type e constructor;
+    let found := match type_kind e ty = type_arrow with
+      | true  -> shares_within e (type_first e ty) depth
+      | false -> false;
+    let next := later_constructor e index constructor;
+    match true with
+      | _ when found    -> true
+      | _ when next = 0 -> false
+      | _               -> shares_payload e index next depth
+  )

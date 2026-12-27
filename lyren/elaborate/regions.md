@@ -94,6 +94,12 @@ unsupported `region`, also in some correct programs:
   keeps one, may store a box in an older cell that it is lent or, unless it
   is a declared function, in one that it captured. So may an `await`. A
   counter in a cell that a local function keeps is refused in this way too.
+- The older cell of such a call or of a write may stand anywhere in the type of a local:
+  behind a loan [in a pair](../../tests/soundness/ownership/cell_stored_through_pair.lyr),
+  or behind a [counted handle](../../tests/soundness/ownership/cell_stored_through_clone.lyr)
+  that has clones. Nothing tells the end of such a place, so it counts as older. What the
+  local owns ends with it, and nobody here can look into a value of a type parameter. For
+  a guard the loans tell its places, see [mutexes](mutexes.md#operations).
 - A callback whose effects a letter names, as `f : u32 -> box u32 / e`, may
   request and write. So a call of it counts as both.
 - A function that such a call takes may write, too, once the call has run it. It counts
