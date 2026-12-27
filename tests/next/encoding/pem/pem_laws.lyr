@@ -1,0 +1,177 @@
+// The laws of env.std.encoding.pem for each block of the list below. main writes each
+// law that held and fails at one that did not. The bytes of two blocks are compared
+// one by one, and lines are counted byte by byte.
+let env.demo.laws.(broken, held, law, outcome)
+let env.std.encoding.base64
+let env.std.encoding.pem
+let env.std.text
+
+let main :=
+  | () -> (
+    every returned
+      |> law "find (encode l d) = some (l, b, nothing), and into reads d from b"
+      |> log;
+    every sized
+      |> law "str.len (encode l d) = 32 + 2 * str.len l + the signs of d + their lines"
+      |> log;
+    every filled
+      |> law "the lines between the first and the last have 64 signs, and the last 1 to 64"
+      |> log;
+    every among
+      |> law "find (x + encode l d + y) gives l, the bytes d and y, if x is whole lines"
+      |> log;
+    every twice
+      |> law "find (encode l d + encode m e) gives l and encode m e, which gives m and e"
+      |> log
+  )
+
+let returned : u32 -> bool / alloc :=
+  | n -> (
+    let data := made n;
+    match written (label n) (string.view data) with
+      | none       -> false
+      | some block -> found (label n) (string.view data) "" (string.view block)
+  )
+
+// The block, or none if no room is left for it.
+let written : str -> str -> option string / alloc :=
+  | name data -> match with (attempt oom) (pem.encode name (str.bytes data)) with
+    | ok block -> some block
+    | err _    -> none
+
+// Whether the first block of a text has this label and these bytes, and this text
+// behind it.
+let found : str -> str -> str -> str -> bool / alloc :=
+  | name data behind source -> match pem.find source with
+    | none -> false
+    | some (given, body, rest) ->
+      decide_bool (given = name) ∧ decide_bool (rest = behind) ∧ reads data body
+
+let reads : str -> str -> bool / alloc :=
+  | data body -> (
+    let room := arena 512;
+    let xs : vector u8 := mut (vector.empty_in room ());
+    match with (attempt base64.problem) (pem.into xs body) with
+      | err _ -> false
+      | ok _  -> same (vector.view xs) (str.bytes data)
+  )
+
+let same : bytes -> bytes -> bool :=
+  | a b -> decide_bool (slice.len a = slice.len b) ∧ alike (slice.len a) 0 a b
+
+let alike : u32 -> u32 -> bytes -> bytes -> bool :=
+  | 0 _ _ _ -> true
+  | left i a b when i < slice.len a ∧ i < slice.len b ->
+    decide_bool (a[i] = b[i]) ∧ alike (left - 1) (i + 1) a b
+  | _ _ _ _ -> false
+
+let sized : u32 -> bool / alloc :=
+  | n -> (
+    let data   := made n;
+    let signs  := 4 * div (size n + 2) 3;
+    let rows   := div (signs + 63) 64;
+    let wanted := 32 + 2 * str.len (label n) + signs + rows;
+    match written (label n) (string.view data) with
+      | none       -> false
+      | some block -> decide_bool (str.len (string.view block) = wanted)
+  )
+
+let filled : u32 -> bool / alloc :=
+  | n -> (
+    let data  := made n;
+    let first := 17 + str.len (label n);
+    let last  := 15 + str.len (label n);
+    match written (label n) (string.view data) with
+      | none       -> false
+      | some block -> between first last (string.view block)
+  )
+
+let between : u32 -> u32 -> str -> bool :=
+  | first last it when first + last ≤ str.len it -> full it first (str.len it - last) 0
+  | _ _ _ -> false
+
+// Whether each line from at to stop has 64 bytes, and the last of them 1 to 64. run
+// is the length of the line so far. at comes closer to stop.
+let full : str -> u32 -> u32 -> u32 -> bool :=
+  | text at stop run when at + 1 < stop ∧ at < str.len text ∧ ends_line at text ->
+    run ≤ 64 ∧ 64 ≤ run ∧ full text (at + 1) stop 0
+  | text at stop run when at < stop ∧ at < str.len text ∧ ends_line at text     ->
+    0 < run ∧ run ≤ 64
+  | text at stop run when at < stop ∧ at < str.len text ->
+    full text (at + 1) stop (run + 1)
+  | _ _ _ run -> run < 1
+
+let ends_line : u32 -> str -> bool :=
+  | at text -> is_end (str.get at text)
+
+let is_end : option u8 -> bool :=
+  | some 10 -> true
+  | _       -> false
+
+let among : u32 -> bool / alloc :=
+  | n -> (
+    let data := made n;
+    match written (label n) (string.view data) with
+      | none -> false
+      | some block -> (
+        let whole := "a note\n\n-----BEGIN\n${string.view block}the rest\n-----";
+        found (label n) (string.view data) "the rest\n-----" (string.view whole)
+      )
+  )
+
+let twice : u32 -> bool / alloc :=
+  | n -> (
+    let data   := made n;
+    let other  := made (mod (n + 3) 8);
+    let first  := written (label n) (string.view data);
+    let second := written (label (n + 1)) (string.view other);
+    match (first, second) with
+      | (some block, some next) -> (
+        let whole := "${string.view block}${string.view next}";
+        found (
+          label n
+        ) (
+          string.view data
+        ) (
+          string.view next
+        ) (
+          string.view whole
+        ) ∧ found (label (n + 1)) (string.view other) "" (string.view next)
+      )
+      | _                       -> false
+  )
+
+let every : (u32 -> bool / alloc) -> outcome / alloc :=
+  | holds -> every_from 0 holds
+
+let every_from : u32 -> (u32 -> bool / alloc) -> outcome / alloc :=
+  | n holds -> match (n < 8, holds n) with
+    | (false, _)    -> held
+    | (true, true)  -> every_from (n + 1) holds
+    | (true, false) -> broken
+
+let label : u32 -> str :=
+  | n -> match mod n 3 with
+    | 0 -> "A"
+    | 1 -> "DATA"
+    | _ -> "RSA PRIVATE KEY"
+
+// So many bytes: characters of one to four bytes again and again, and then q.
+let made : u32 -> string :=
+  | n -> (
+    let groups := text.repeat (div (size n) 11) "a\u{e9}\u{65e5}\u{1f600}Z";
+    let ends   := text.repeat (mod (size n) 11) "q";
+    "${string.view groups}${string.view ends}"
+  )
+
+// None, the counts around one group of three bytes and around one line of 48 bytes,
+// and one in the third line.
+let size : u32 -> u32 :=
+  | 0 -> 0
+  | 1 -> 1
+  | 2 -> 2
+  | 3 -> 3
+  | 4 -> 47
+  | 5 -> 48
+  | 6 -> 49
+  | _ -> 97

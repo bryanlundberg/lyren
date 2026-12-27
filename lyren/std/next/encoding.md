@@ -268,6 +268,10 @@ value ()
 find (encode label data) = some (label, lines, "") and into gives data for lines
 ```
 
+A [program](../../../tests/next/encoding/pem/pem_laws.lyr) tries five laws on 8 blocks
+with three labels. Among them: each line but the last has 64 signs, and `find` gives
+two blocks after each other.
+
 The [cases](../../../tests/next/encoding/pem/cases.lyr) use signs that Python's `base64`
 gives. The [transcript](../../../tests/next/encoding/pem/transcript.txt) runs them with
 the evaluator and as a native program, and ends with the error for bytes in the place
