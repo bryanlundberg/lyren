@@ -62,21 +62,15 @@ let {pub} function :=
     let _    := cells.load b places.value_count |> tables.forget b;
     let _    := cells.store b tables.calls 0;
     let _    := cells.store b tables.reals 0;
-    let _    := cells.store b tables.disturbs 0;
     let list := code.inputs b at;
     let _    := arrivals b 0 0 (cells.load b list);
     let _    := look b reached 0;
-    let _    := match cells.load b tables.calls with
+    let _    := match cells.load b tables.reals with
       | 0 -> 0
-      | _ -> cross b by_call reached 0;
-    match cells.load b tables.reals with
+      | _ -> same_side b reached 0;
+    match cells.load b tables.calls with
       | 0 -> 0
-      | _ -> (
-        let _ := same_side b reached 0;
-        match cells.load b tables.disturbs with
-          | 0 -> 0
-          | _ -> cross b by_routine reached 0
-      )
+      | _ -> cross b reached 0
   )
 
 // A wish is a spot, or a value plus 64 whose spot would do. The first one
@@ -279,23 +273,20 @@ let acting :=
   | (b : bytes) (at : u32) : u32 -> match code.operation b at |> words.action_of with
     | words.load8     -> cells.load b (at + 2) |> need_moved b
     | words.load32    -> cells.load b (at + 2) |> need_moved b
-    | words.input     -> asks_system b
+    | words.input     -> cells.store b tables.calls 1
     | words.room_left -> 0
     | words.check     -> match forms.subject_of b at with
       | forms.flags -> 0
       | forms.value -> cells.load b (at + 2) |> need_moved b
     | words.output    -> (
-      let _ := asks_system b;
+      let _ := cells.store b tables.calls 1;
       cells.load b (at + 2) |> need_moved b
     )
     | words.store8    -> stored b at
     | words.store32   -> either_stored b at
-    | words.sending   -> (
-      let _ := asks_system b;
-      routine b at
-    )
+    | words.sending   -> routine b at
     | words.stopping  -> (
-      let _ := asks_system b;
+      let _ := cells.store b tables.calls 1;
       cells.load b (at + 2) |> need_moved b
     )
     | words.load16    -> cells.load b (at + 2) |> need_moved b
@@ -306,12 +297,6 @@ let acting :=
     | words.store128  -> stored b at
     | words.copying   -> routine b at
     | words.filling   -> routine b at
-
-let asks_system :=
-  | (b : bytes) : u32 -> (
-    let _ := cells.store b tables.disturbs 1;
-    cells.store b tables.calls 1
-  )
 
 // A routine takes the three operands.
 let routine :=
@@ -352,7 +337,7 @@ let passed :=
     | _ when at = stop -> 0
     | _ -> (
       let v := cells.load b at;
-      let _ := need_moved b v;
+      let _ := need_anywhere b v;
       let _ := match spot with
         | _ when spot < bank.passing + 1 -> wish b v spot
         | _                              -> 0;
@@ -442,36 +427,10 @@ let agree_all :=
       agree_all b (at + 2) stop (input + 1)
     )
 
-// What a value can live across: a call, which changes registers of both kinds, or a
-// routine that can change those for floats.
-let break := (
-  | by_call
-  | by_routine
-)
-
-let breaks_at :=
-  | (b : bytes) (kind : break) (at : u32) : bool -> match kind with
-    | by_call    -> match code.form b at with
-      | words.literal     -> false
-      | words.pair        -> false
-      | words.single      -> false
-      | words.calling     -> true
-      | words.acting      -> false
-      | words.charging    -> false
-      | words.on_vectors  -> false
-      | words.on_floats   -> false
-      | words.referring   -> false
-      | words.calling_ref -> true
-      | words.atomic      -> false
-      | words.spawning    -> false
-      | words.joining     -> false
-      | words.formless    -> false
-    | by_routine -> operands.changes_floats b at
-
-// A value lives across one if it stands between its definition and its last use in some
-// block.
+// A value lives across a call if one stands between its definition and its
+// last use in some block.
 let cross :=
-  | (b : bytes) (kind : break) (reached k : u32) : u32 -> match k with
+  | (b : bytes) (reached k : u32) : u32 -> match k with
     | _ when k = reached -> 0
     | _ -> (
       let n    := flow.nth b reached k;
@@ -481,56 +440,65 @@ let cross :=
       let next := v + cells.load b list;
       let at   := code.after_list b list;
       let stop := flow.ending b n;
-      let call := find_break b kind at stop 1;
-      let _    := needs.head b n |> cross_list b kind call;
-      let _    := cross_range b kind call v next;
-      let _    := cross_body b kind at stop next 1 call;
-      cross b kind reached (k + 1)
+      let call := find_call b at stop 1;
+      let _    := needs.head b n |> cross_list b call;
+      let _    := cross_range b call v next;
+      let _    := cross_body b at stop next 1 call;
+      cross b reached (k + 1)
     )
 
-// The number of the first one from here on. A block without one has it beyond its end.
-let find_break :=
-  | (b : bytes) (kind : break) (at stop i : u32) : u32 -> match at with
-    | _ when at = stop             -> lasts.beyond
-    | _ when breaks_at b kind at   -> i
-    | _ -> find_break b kind (code.after b at) stop (i + 1)
+// The number of the first call from here on. A block without one has it
+// beyond its end.
+let find_call :=
+  | (b : bytes) (at stop i : u32) : u32 -> match at with
+    | _ when at = stop -> lasts.beyond
+    | _ -> match code.form b at with
+      | words.literal     -> find_call b (code.after b at) stop (i + 1)
+      | words.pair        -> find_call b (code.after b at) stop (i + 1)
+      | words.single      -> find_call b (code.after b at) stop (i + 1)
+      | words.calling     -> i
+      | words.acting      -> find_call b (code.after b at) stop (i + 1)
+      | words.charging    -> find_call b (code.after b at) stop (i + 1)
+      | words.on_vectors  -> find_call b (code.after b at) stop (i + 1)
+      | words.on_floats   -> find_call b (code.after b at) stop (i + 1)
+      | words.referring   -> find_call b (code.after b at) stop (i + 1)
+      | words.calling_ref -> i
+      | words.atomic      -> find_call b (code.after b at) stop (i + 1)
+      | words.spawning    -> find_call b (code.after b at) stop (i + 1)
+      | words.joining     -> find_call b (code.after b at) stop (i + 1)
+      | words.formless    -> lasts.beyond
 
 let cross_list :=
-  | (b : bytes) (kind : break) (call entry : u32) : u32 -> match entry with
+  | (b : bytes) (call entry : u32) : u32 -> match entry with
     | 0 -> 0
     | _ -> (
       let v := needs.value b entry;
-      let _ := cross_range b kind call v (v + 1);
-      needs.next b entry |> cross_list b kind call
+      let _ := cross_range b call v (v + 1);
+      needs.next b entry |> cross_list b call
     )
 
 let cross_range :=
-  | (b : bytes) (kind : break) (call v stop : u32) : u32 -> match v with
+  | (b : bytes) (call v stop : u32) : u32 -> match v with
     | _ when v = stop -> 0
     | _ -> (
       let _ := match trait_of b v with
         | unneeded -> 0
         | needed   -> match v with
-          | _ when call < lasts.of b v -> crosses b kind v
+          | _ when call < lasts.of b v -> raise b v crossing
           | _                          -> 0
         | crossing -> 0;
-      cross_range b kind call (v + 1) stop
+      cross_range b call (v + 1) stop
     )
 
-let crosses :=
-  | (b : bytes) (kind : break) (v : u32) : u32 -> match kind with
-    | by_call    -> raise b v crossing
-    | by_routine -> reals.disturb b v
-
 let cross_body :=
-  | (b : bytes) (kind : break) (at stop v i call : u32) : u32 -> match at with
+  | (b : bytes) (at stop v i call : u32) : u32 -> match at with
     | _ when at = stop -> 0
     | _ -> (
       let next  := code.after b at;
       let later := match i with
         | _ when i < call -> call
-        | _               -> find_break b kind next stop (i + 1);
+        | _               -> find_call b next stop (i + 1);
       let end := v + code.defined b at;
-      let _   := cross_range b kind later v end;
-      cross_body b kind next stop end (i + 1) later
+      let _   := cross_range b later v end;
+      cross_body b next stop end (i + 1) later
     )

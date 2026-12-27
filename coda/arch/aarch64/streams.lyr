@@ -1,6 +1,6 @@
 // The input and the output of a program go through buffers of 16 KiB below its
 // memory. The two routines for one byte take or give it in x15, and change no
-// other register than x15 to x17. So no value has to move for them. The one for
+// other register than x15 to x17 that a value lives in. So no value has to move for them. The one for
 // many bytes takes stream, address and count in x15, x16 and x17, and leaves
 // the answer in x15.
 //
@@ -162,11 +162,29 @@ let stop :=
       |> jumps.to_known b branches.jump tables.leave
   )
 
-// Put x0 to x14 and x30 on the stack, or take them back.
+// Put x0 to x14, x30 and the registers with floats on the stack, or take them back. The
+// library of the system can change all of these.
 let aside :=
-  | (b : bytes) (way : frame.direction) (to : u32) : u32 -> match way with
-    | frame.saving    -> encoder.push_two b 0 1 16 to |> others b way 2
-    | frame.restoring -> others b way 2 to |> encoder.pop_two b 0 1 16
+  | (b : bytes) (way : frame.direction) (to : u32) : u32 -> (
+    let words := 16 + bank.floats;
+    match way with
+      | frame.saving    ->
+        encoder.push_two b 0 1 words to |> others b way 2 |> floats b way 0
+      | frame.restoring ->
+        floats b way 0 to |> others b way 2 |> encoder.pop_two b 0 1 words
+  )
+
+let floats :=
+  | (b : bytes) (way : frame.direction) (n to : u32) : u32 -> match n with
+    | _ when n = bank.floats -> to
+    | _ -> (
+      let next := match way with
+        | frame.saving    ->
+          encoder.store b (bank.float_of n) encoder.stack (16 + n) to
+        | frame.restoring ->
+          encoder.load b (bank.float_of n) encoder.stack (16 + n) to;
+      floats b way (n + 1) next
+    )
 
 let others :=
   | (b : bytes) (way : frame.direction) (x to : u32) : u32 -> match x with

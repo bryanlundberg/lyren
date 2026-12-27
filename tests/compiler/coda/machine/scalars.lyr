@@ -34,6 +34,7 @@ let {pub} step :=
         let _ := state.need (state.type_of w) 0;
         match state.field w 10 6 with
           | 8 -> compare m w
+          | _ when state.field w 10 3 = 4  -> short m w
           | _ when state.field w 10 5 = 16 -> on_one m w
           | _ when state.field w 10 2 = 2  -> on_two m w
           | _                              -> state.unknown w
@@ -45,11 +46,31 @@ let {pub} step :=
 let has_one_nan :=
   | (m : bytes) : bool -> cells.load4 m state.mode = 33554432
 
-// `fmov` between the two kinds of registers.
+// `fmov` between registers of any kind, or with a number.
 let only_moves :=
   | (w : u32) : bool -> match state.field w 10 6 with
-    | 0 -> state.field w 17 4 = 3
-    | _ -> false
+    | 0  -> state.field w 17 4 = 3
+    | 16 -> state.field w 16 5 = 0
+    | _  -> state.field w 10 3 = 4
+
+// `fmov` with eight bits: a sign, one that is the opposite of the highest bit of the
+// exponent and stands in all others of it but two, these two, and four of the fraction.
+let short :=
+  | (m : bytes) (w : u32) : u32 -> (
+    let _        := state.need (state.field w 5 5) 0;
+    let n        := state.field w 13 8;
+    let sign     := n / 128 * 2147483648;
+    let fraction := n % 64;
+    let double   := kind w = 3;
+    let copies   := match n / 64 % 2 with
+      | 0 -> 1073741824
+      | _ -> match double with
+        | true  -> 1069547520
+        | false -> 1040187392;
+    match double with
+      | true  -> state.set_float m (state.target w) 0 (sign + copies + fraction * 65536)
+      | false -> state.set_float m (state.target w) (sign + copies + fraction * 524288) 0
+  )
 
 // Moves and conversions between the two kinds of registers.
 let between :=
@@ -115,6 +136,7 @@ let on_one :=
     let type := kind w;
     let (al, ah)    := state.first w |> value m type;
     let (low, high) := match state.field w 15 6 with
+      | 0  -> (al, ah)
       | 2  -> opposite type al ah
       | 3  -> (
         let (rl, rh) := compute words.fsqrt type type al ah 0 0;

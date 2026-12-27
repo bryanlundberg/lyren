@@ -24,13 +24,21 @@ let {pub} step :=
       | 56 -> match state.field w 21 1 with
         | 0 -> after_one m w base
         | _ -> at_register m w base
-      | 57 -> (
-        let far := state.field w 10 12 * number.power (state.field w 30 2);
-        let _   := aligned w (base + far);
-        one m w (base + far)
+      | 60 -> (
+        let _ := state.need (state.field w 21 1) 1;
+        at_register m w base
       )
+      | 57 -> at_number m w base
+      | 61 -> at_number m w base
       | _  -> state.unknown w;
     at + 4
+  )
+
+let at_number :=
+  | (m : bytes) (w base : u32) : u32 -> (
+    let far := state.field w 10 12 * number.power (state.field w 30 2);
+    let _   := aligned w (base + far);
+    one m w (base + far)
   )
 
 // `ldar`, `stlr`, `ldaxr` and `stlxr`, the only ones here that need an address that is a
@@ -284,18 +292,43 @@ let after_one :=
     state.set m (state.first w) (base + n) 0
   )
 
-// The size of an access is a power of two, up to eight bytes.
+// The size of an access is a power of two, up to eight bytes. Bit 26 says that a register
+// for floats has the bytes, of which there are at least four then.
 let one :=
   | (m : bytes) (w address : u32) : u32 -> (
     let bytes_of := state.field w 30 2 |> number.power;
     let n        := state.target w;
+    match state.field w 26 1 with
+      | 0 -> one_word m w n bytes_of address
+      | _ -> (
+        let _ := state.need (state.field w 31 1) 1;
+        one_float m w n bytes_of address
+      )
+  )
+
+// A load clears what is above its bytes.
+let one_float :=
+  | (m : bytes) (w n length address : u32) : u32 -> (
+    let (low, high) := state.float m n;
+    match state.field w 22 2 |> way_of with
+      | storing -> keep m address length low high
+      | loading -> (
+        let _  := reach m address length loading;
+        let at := backing m address;
+        match length with
+          | 4 -> state.set_float m n (cells.load4 m at) 0
+          | _ -> state.set_float m n (cells.load4 m at) (cells.load4 m (at + 4))
+      )
+  )
+
+let one_word :=
+  | (m : bytes) (w n bytes_of address : u32) : u32 ->
     match state.field w 22 2 |> way_of with
       | loading -> fetch m n bytes_of address
       | storing -> (
         let (low, high) := state.value m 1 n;
         keep m address bytes_of low high
       )
-  )
 
 // The other register has a number of bytes without a sign.
 let at_register :=
