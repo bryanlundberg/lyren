@@ -78,6 +78,10 @@ printf 2 | cat - marked tree | next_coda > module.cw
 printf 2P | cat - marked tree | next_coda > program.cw
 ```
 
+The driver still passes JSON. In December 2026, a cold `lyr build` on x86-64 Linux took
+0.10 to 0.15 ms longer through `.cw` for programs that took 6 to 11 ms, and no longer from
+a hundred functions on. A vector program also ran `next_coda` twice, once for each format.
+
 The bytes are those that `//coda/graph:convert` makes of the JSON, without the optional
 names. [Suite 75](../../tests/compiler/coda/next/README.md) compares the two for each
 program. `verify` has not seen the module here, while `convert` verifies what it reads.
