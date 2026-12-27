@@ -1,0 +1,77 @@
+// A capture is 21 editor bytes followed by VGA rows 124 through 131.
+// Compare the Notes client only. The Pulse task keeps repainting behind it.
+let env.std.host.(argument, exit, failure, gather_input, print_error, success)
+
+let main : () -> exit / io, alloc, state, fail oom, diverge :=
+  | () -> match (argument 0, argument 1) with
+    | (some expected, none) -> check (str.bytes (string.view expected))
+    | _ -> rejected "usage: recovery_check NOTE"
+
+let check : bytes -> exit / io, alloc, state, fail oom, diverge :=
+  | expected -> (
+    let room := arena 16384;
+    let data := mut (vector.empty_in room ());
+    match gather_input data with
+      | err _ -> rejected "capture read failed"
+      | ok () -> judge expected (vector.view data)
+  )
+
+let judge : bytes -> bytes -> exit / io, diverge :=
+  | wanted data when 18 < slice.len wanted -> rejected "expected note too long"
+  | wanted data when slice.len data = 5162 -> (
+    match (editor wanted data 0, editor wanted data 2581) with
+      | (false, _) -> rejected "first editor mismatch"
+      | (_, false) -> rejected "restored editor mismatch"
+      | _ -> match pixels data (8 * slice.len wanted) 1216 with
+        | true  -> success
+        | false -> rejected "restored ink or caret mismatch"
+  )
+  | _ _ -> rejected "wrong capture length"
+
+let editor : bytes -> bytes -> u32 -> bool :=
+  | wanted data at -> (
+    let n := slice.len wanted;
+    match (octet data at, octet data (at + 1), octet data (at + 2 + n)) with
+      | (lo, 0, 0) when lo = n -> contents wanted data (at + 2) 0
+      | _ -> false
+  )
+
+let octet : bytes -> u32 -> u32 :=
+  | data i -> match slice.get i data with
+    | some value -> u32 value
+    | none       -> 256
+
+let contents : bytes -> bytes -> u32 -> u32 -> bool :=
+  | wanted data start i when i < slice.len wanted -> (
+    match (slice.get i wanted, slice.get (start + i) data) with
+      | (some a, some b) when a = b -> contents wanted data start (i + 1)
+      | _ -> false
+  )
+  | _ _ _ _ -> true
+
+let pixels : bytes -> u32 -> u32 -> bool :=
+  | _ _ 0 -> true
+  | data caret count -> (
+    let i := count - 1;
+    let x := mod i 152;
+    let at := 21 + div i 152 * 320 + 132 + x;
+    match (slice.get at data, slice.get (2581 + at) data) with
+      | (some a, some b) when a = b -> (
+        match color_ok x caret a with
+          | true  -> pixels data caret (count - 1)
+          | false -> false
+      )
+      | _ -> false
+  )
+
+let color_ok : u32 -> u32 -> ref u8 -> bool :=
+  | x caret 0 when x < caret -> true
+  | x caret pixel when x < caret -> decide_bool (pixel = 3)
+  | x caret pixel when x < caret + 2 -> decide_bool (pixel = 6)
+  | _ _ pixel -> decide_bool (pixel = 3)
+
+let rejected : str -> exit / io :=
+  | why -> (
+    let _ := print_error "${why}\n";
+    failure 1
+  )

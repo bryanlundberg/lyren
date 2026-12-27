@@ -1,0 +1,305 @@
+// Emit the BIOS volume service. BP is 0 for reload, 1 for save, 2 for mount.
+// DS is zero. Each transfer establishes ES independently of the compositor.
+let env.x86
+let env.boot
+let env.x86.(
+  ax, bx, cx, dx, si, di, bp, mov, load, store, assign, copy, compare,
+  compare_al, compare_registers, branch, equal, below, at_least, different,
+  bind, forward, jump, call, ret, here, add, inc, dec, next_byte, pair, byte
+)
+
+let {pub} length := 4118
+
+let {pub} note   := 4120
+
+let {pub} status := 4164
+
+let slot_a       := 8192
+
+let slot_b       := 8704
+
+let staging      := 9216
+
+let gen_a        := 4166
+
+let gen_b        := 4168
+
+let damage       := 4170
+
+let selected     := 4172
+
+let generation   := 4174
+
+let target       := 4176
+
+let {pub} service :=
+  | (b : bytes) (serial : u32) : u32 ->
+    let crc   := checksum b
+    let check := validator b crc
+    let entry := here b
+    assign b damage 0
+    mov b cx 1
+    mov b bx slot_a
+    transfer b 2
+    let io_a := branch b below
+    mov b cx 2
+    mov b bx slot_b
+    transfer b 2
+    let io_b := branch b below
+    inspect b check slot_a gen_a
+    inspect b check slot_b gen_b
+    choose b
+    compare b bp 1
+    let saving := branch b equal
+    restore b serial
+    bind b saving
+    save b crc serial
+    bind b io_a
+    bind b io_b
+    message b serial "DISK ERROR"
+    ret b
+    entry
+
+// CRC-16/CCITT-FALSE. DS:SI names the first of 510 protected bytes.
+// Return AX, leaving SI pointing at the little-endian CRC field.
+let checksum :=
+  | (b : bytes) : u32 ->
+    let entry := here b
+    mov b dx 65535
+    mov b cx 510
+    let octet := here b
+    next_byte b
+    // XOR DH,AL mixes this octet into the high byte of the remainder.
+    pair b 48 198
+    mov b bx 8
+    let bit := here b
+    // SHL DX,1 moves the leading bit to carry for the polynomial step.
+    pair b 209 226
+    let clear := branch b at_least
+    pair b 129 242
+    x86.word b 4129
+    bind b clear
+    dec b bx
+    let next := branch b equal
+    jump b bit
+    bind b next
+    dec b cx
+    let done := branch b equal
+    jump b octet
+    bind b done
+    copy b ax dx
+    ret b
+    entry
+
+// SI names a sector in low RAM. Return its generation or zero.
+// Distinguish a virgin all-zero slot from damage before inspecting metadata.
+// LODSW advances SI by two bytes after each little-endian field.
+let validator :=
+  | (b : bytes) (crc : u32) : u32 ->
+    let entry := here b
+    copy b di si
+    mov b ax 0
+    mov b cx 256
+    // REPE SCASW compares against AX=0 and stops at the first nonzero word.
+    pair b 243 175
+    let blank := branch b equal
+    x86.push b si
+    call b crc
+    // CMP AX,[SI] compares the computed and stored CRC.
+    pair b 59 4
+    x86.pop b si
+    let bad_crc := branch b different
+    byte b 173
+    compare b ax 22860
+    let bad_magic := branch b different
+    byte b 173
+    compare b ax 12622
+    let bad_version := branch b different
+    byte b 173
+    copy b dx ax
+    compare b ax 0
+    let zero := branch b equal
+    byte b 173
+    compare b ax 19
+    let long := branch b at_least
+    copy b cx ax
+    let chars := here b
+    compare b cx 0
+    let tail := branch b equal
+    next_byte b
+    compare_al b 32
+    let low := branch b below
+    compare_al b 127
+    let high := branch b at_least
+    dec b cx
+    jump b chars
+    bind b tail
+    // DI still points immediately past the first nonzero word from SCASW.
+    // The checked magic occupies that word, so the CRC begins at DI + 508.
+    add b di 508
+    let padding := here b
+    compare_registers b si di
+    let valid := branch b equal
+    next_byte b
+    compare_al b 0
+    let junk := branch b different
+    jump b padding
+    bind b valid
+    copy b ax dx
+    ret b
+    bind b bad_crc
+    bind b bad_magic
+    bind b bad_version
+    bind b zero
+    bind b long
+    bind b low
+    bind b high
+    bind b junk
+    assign b damage 1
+    bind b blank
+    mov b ax 0
+    ret b
+    entry
+
+// CL is the 1-based sector on head 1. ES:BX is a 512-byte buffer.
+// Keep the operation selector across the interrupt and preserve BIOS carry.
+let transfer :=
+  | (b : bytes) (op : u32) : () ->
+    mov b ax 0
+    x86.set_es b
+    load b dx boot.drive
+    add b dx 256
+    mov b ax (op * 256 + 1)
+    x86.push b bp
+    x86.interrupt b 19
+    x86.pop b bp
+    x86.cld b
+
+let inspect :=
+  | (b : bytes) (check slot result : u32) : () ->
+    mov b si slot
+    call b check
+    store b result ax
+
+let choose :=
+  | (b : bytes) : () ->
+    load b ax gen_a
+    load b bx gen_b
+    compare_registers b ax bx
+    let newer_b := branch b below
+    assign b selected slot_a
+    assign b target 2
+    compare b ax 0
+    let exists := branch b different
+    assign b target 1
+    bind b exists
+    let chosen := forward b
+    bind b newer_b
+    assign b selected slot_b
+    assign b target 1
+    copy b ax bx
+    bind b chosen
+    store b generation ax
+
+// Install editor bytes only after validating both reads. REP MOVSB copies
+// the bounded payload and STOSB appends the in-memory terminator.
+let restore :=
+  | (b : bytes) (serial : u32) : () ->
+    load b ax generation
+    compare b ax 0
+    let missing := branch b equal
+    load b si selected
+    add b si 6
+    byte b 173
+    store b length ax
+    copy b cx ax
+    mov b di note
+    pair b 243 164
+    mov b ax 0
+    byte b 170
+    load b ax damage
+    compare b ax 0
+    let clean := branch b equal
+    message b serial "RECOVERED"
+    ret b
+    bind b clean
+    message b serial "LOADED"
+    ret b
+    bind b missing
+    load b ax damage
+    compare b ax 0
+    let unused := branch b equal
+    message b serial "DAMAGED"
+    ret b
+    bind b unused
+    compare b bp 2
+    let mount := branch b equal
+    message b serial "NO FILE"
+    ret b
+    bind b mount
+    caption b "NEW FILE"
+    ret b
+
+// REP STOSW clears the staging sector. REP MOVSB installs the payload.
+// Verification uses REPE CMPSW over all 256 words, including the CRC.
+let save :=
+  | (b : bytes) (crc serial : u32) : () ->
+    load b ax generation
+    compare b ax 65535
+    let exhausted := branch b equal
+    inc b ax
+    copy b dx ax
+    mov b ax 0
+    mov b di staging
+    mov b cx 256
+    pair b 243 171
+    assign b staging 22860
+    assign b (staging + 2) 12622
+    store b (staging + 4) dx
+    load b cx length
+    store b (staging + 6) cx
+    mov b si note
+    mov b di (staging + 8)
+    pair b 243 164
+    mov b si staging
+    call b crc
+    store b (staging + 510) ax
+    load b cx target
+    mov b bx staging
+    transfer b 3
+    let denied := branch b below
+    load b cx target
+    mov b bx slot_a
+    transfer b 2
+    let unread := branch b below
+    mov b si staging
+    mov b di slot_a
+    mov b cx 256
+    pair b 243 167
+    let mismatch := branch b different
+    message b serial "SAVED"
+    ret b
+    bind b exhausted
+    message b serial "VOLUME FULL"
+    ret b
+    bind b denied
+    bind b unread
+    bind b mismatch
+    message b serial "SAVE FAILED"
+    ret b
+
+let message :=
+  | (b : bytes) (serial : u32) (text : bytes) : () ->
+    caption b text
+    boot.log b serial text
+    boot.log b serial "\n"
+
+let {pub} caption :=
+  | (b text : bytes) : () ->
+    let skip := forward b
+    let addr := here b
+    x86.literal b text 0
+    bind b skip
+    assign b status addr
+
+let env.module := env.volume

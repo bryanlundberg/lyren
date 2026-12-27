@@ -9,6 +9,8 @@ Two windows share a 320 by 200 indexed framebuffer.
 
 * **Notes** starts in front. Type up to 18 printable ASCII characters. Backspace
   removes one. An empty deletion, an extra character or Enter has no effect.
+* **F2** writes NOTE.TXT. **F3** discards edits and reloads the saved file.
+  Boot opens the newest valid revision. See the [two-boot demo](volume.md).
 * **Tab** raises the other window and gives it keyboard focus.
 * **Pulse** shows a sweep driven by the BIOS clock. With Pulse in front,
   **Space** toggles between LIVE and HOLD. Tab back to see the note again.
@@ -23,11 +25,12 @@ in the order below for C0. Each library closes its S0 module with
    writes the padded image. The four-byte host cursor stays out of the disk.
 2. [boot.lyr](boot.lyr) initializes COM1, loads the kernel and supplies a
    serial byte routine that remains callable after boot.
-3. [tasks.lyr](tasks.lyr) switches stacks and runs keyboard and timer tasks.
-4. [video.lyr](video.lyr) sets the palette, renders rectangles and BIOS
+3. [volume.lyr](volume.lyr) assembles the BIOS reader, validator and writer.
+4. [tasks.lyr](tasks.lyr) switches stacks and runs keyboard and timer tasks.
+5. [video.lyr](video.lyr) sets the palette, renders rectangles and BIOS
    glyphs into RAM and copies completed frames to VGA.
-5. [desktop.lyr](desktop.lyr) composes the windows and reports visible pixels.
-6. [main.lyr](main.lyr) connects the routines, starts the tasks and places
+6. [desktop.lyr](desktop.lyr) composes the windows and reports visible pixels.
+7. [main.lyr](main.lyr) connects the routines, starts the tasks and places
    the end marker.
 
 [check.lyr](check.lyr) is a separate native test program with its own entry.
@@ -44,9 +47,10 @@ tools=$(dirname "$(cat .work/boot-path)")/workspace-tools
 tools=$(cd "$tools" && pwd)
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 src="$root/lyren/examples/os"
-work=$(mktemp -d)
+mkdir -p .work
+work=$(mktemp -d "$root/.work/desktop.XXXXXX")
 cd "$work"
-cat "$src/x86.lyr" "$src/boot.lyr" "$src/tasks.lyr" "$src/video.lyr" \
+cat "$src/x86.lyr" "$src/boot.lyr" "$src/volume.lyr" "$src/tasks.lyr" "$src/video.lyr" \
     "$src/desktop.lyr" "$src/main.lyr" >unit.lyr
 "$tools/c0" <unit.lyr >os.b0
 "$tools/darwin_arm64" <os.b0 >os.o
@@ -67,7 +71,7 @@ directory. Use only disposable regular files and QEMU's emulated devices.
 ## Boot and test
 
 From the same scratch directory, use the QEMU monitor on standard input.
-The guest has a read-only floppy and no network interface.
+This regression opens a read-only floppy. The save demo uses a writable copy.
 
 ```text
 /opt/homebrew/bin/qemu-system-x86_64 -machine pc,accel=tcg -m 16M \
@@ -153,6 +157,8 @@ the transfer only. It cannot detect arbitrary changes elsewhere in the kernel.
 | Physical address | Use |
 | --- | --- |
 | `0x1000..0x1041` | Stack pointers, flags, tick, note and ROM font offset |
+| `0x1042..0x1051` | Boot drive, status and revision selection |
+| `0x2000..0x25ff` | Two sector reads and one staged write |
 | `0x4000`, `0x5000`, `0x6000`, `0x7000` | Paint, timer, keys and idle stack tops |
 | `0x7c00..0x7dff` | Boot sector ending in `55 aa` |
 | `0x7e00..0x9fff` | Loaded kernel, padding and `LY` |
@@ -173,5 +179,6 @@ Only startup and accepted input request pixel reports.
 
 This is a cooperative real-mode teaching kernel for a 386 or newer emulated PC
 with BIOS services, a VGA ROM font and COM1. A stalled task can block the
-others. Windows have fixed bounds. There is no preemption, process isolation,
-filesystem, persistent storage, UEFI path or support for physical installation.
+others. Windows have fixed bounds. Storage is limited to one file
+with two revision slots. There is no preemption, process isolation,
+UEFI path or support for physical installation.
