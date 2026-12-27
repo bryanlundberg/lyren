@@ -271,8 +271,8 @@ point in the order of all threads.
 ## Memory
 
 The parts of a program have [fixed addresses](layout.lyr). Nothing is below the
-stack, and nothing for 4 GiB behind the start of the memory unless the module asks
-for it. So the code compares no address and no stack pointer. An access outside of
+stack, and nothing for 4 GiB and 16 MiB behind the start of the memory unless the module
+asks for it. So the code compares no address and no stack pointer. An access outside of
 the memory faults, and [linux.lyr](linux.lyr) has a handler on a second stack that
 ends the program as a trap. A fault below the stack means that it is full, which only a
 module without a [room](../../system/README.md#linux) can reach. An
@@ -302,6 +302,19 @@ no sum either. A product or a shift to the left says nothing once it can pass 2^
 
 A sum that something else needs stays as it is, and its accesses take it. An access with no
 such limit keeps its sum, too.
+
+### Checks that an access makes
+
+A `check` of `s < L` needs no code if an access at s behind it leads outside of the memory for
+every s from L on. For four bytes at the distance D that is so if `L + D + 4` is more than the
+size of the memory. The access faults then, and a fault is a trap as well. Its address is the
+sum of s and D in 64 bits, which stays inside of the 4 GiB and 16 MiB where nothing is.
+
+[covers.lyr](covers.lyr) looks for the access among the next 12 instructions of the block. A
+store may stand between, since no byte of the memory counts after a trap. A call, a charge, an
+input, an output or an atomic form may not, since someone could see that it ran. The
+[lifter](../../lift/README.md#the-end-of-the-memory) puts the memory that a program of the
+full dialect works in at the end, so there a check of its size is such a check.
 
 ## Wide accesses and ranges
 
@@ -373,6 +386,13 @@ bytes on the same path. A function that calls nothing never changes r14.
 
 This takes for granted that every function gives back what it took. The programs of C0
 do. For a module with another function r14 follows each `enter` and `leave`.
+
+## Loops
+
+A loop decides at its head whether to go on, and its last block jumps back there. So each
+turn takes two branches. If the head has at most 8 instructions that only compute,
+[lower.lyr](lower.lyr) writes them again in the place of that jump, and the branch behind them
+goes to the body or leaves. The first turn still enters by the head.
 
 ## Workers
 
@@ -468,6 +488,7 @@ the files of the unit.
 | [behind.lyr](behind.lyr) | [Numbers](#large-literals) and repairs of NaNs behind the code of a function |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), and sums with a [factor](#scaled-sums) |
+| [covers.lyr](covers.lyr) | Checks that an [access](#checks-that-an-access-makes) makes as well |
 | [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |
 | [joins.lyr](joins.lyr), [vex.lyr](vex.lyr) | Two vectors in one register, and the instructions of AVX |
 | [moves.lyr](moves.lyr) | Moves that happen at once |
