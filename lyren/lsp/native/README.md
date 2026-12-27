@@ -44,12 +44,10 @@ in the order of its README.
 
 [checker]: ../../compiler/dependent/README.md#checker-source-order
 
-A `.config.lyr` is an ordinary module. The host sends `configure` the
-packaged `configure.lyr`, which joins `std/build/build.lyr`,
-`compiler/build/host.lyr` and `compiler/build/workspace.lyr`, followed by
-the snapshot, as the
-[configuration service](../../compiler/build/#in-the-workspace-driver)
-does for `lyr check`. Nothing in the module runs.
+A `.config.lyr` is an ordinary module. The host asks `lyr lsp check` about a
+snapshot of one, so the [configuration
+service](../../compiler/build/#in-the-workspace-driver) reports there what
+`lyr check` reports. Nothing in the module runs.
 
 The host and [test client](../../../tests/compiler/lsp/) are independent
 process units. Both use `stage_process` to bind, link and install the

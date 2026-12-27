@@ -35,12 +35,12 @@ let next_on_text :=
 
 let diagnostics :=
   | (op uri slot snapshot : u32) (server label : bytes) (tools : analyzers) -> (
-    let analyzers (_, config, lint, _, _, prefix, _, _) := tools;
+    let analyzers (_, lint, _, _, _, _, _) := tools;
     let told := current_dialect 0;
     let (mode, error) := match names_dialect told with
       | false -> (6, told)
       | true  -> match op with
-        | 7  -> (7, configuration_error label prefix snapshot config)
+        | 7  -> (7, import_error server label uri snapshot)
         | 15 -> (15, next_items server label uri slot snapshot)
         | 18 -> (18, next_items server label uri slot snapshot)
         | 20 -> (6, import_error server label uri snapshot)
@@ -54,91 +54,6 @@ let diagnostics :=
     let _        := packet fd warnings;
     fd
   )
-
-// The front end checks the module in a .config.lyr and runs nothing in it,
-// so the editor reports what lyr check reports.
-let configuration_error :=
-  | (label prefix : bytes) (snapshot : u32) (config : configuration) : u32 ->
-    match config with
-      | configuration_tools (front_end, prelude) -> (
-        let (unit, start) := module_unit label prelude snapshot;
-        match invoke (front_end, label, unit) with
-          | accepted _      -> 0
-          | rejected result -> diagnostic prefix (relocated result start)
-      )
-
-// The front end reads the packaged prelude, env.std.build and its comptime
-// host, and then the module. Return that unit and the module's offset in it.
-// The text of a snapshot follows its length and version words.
-let module_unit :=
-  | (label prelude : bytes) (snapshot : u32) : (u32, u32) -> (
-    let unit  := io_result (host_memfd label);
-    let fd    := io_result (host_open (0, 0, prelude));
-    let start := extent fd;
-    let _     := transfer fd 0 unit 0 start;
-    let _     := io_result (host_close fd);
-    let _     := transfer (data_fd 0) (snapshot + 8) unit start (length snapshot - 4);
-    (unit, start)
-  )
-
-// Preserve the diagnostic envelope consumed by render.lyr. Native reject
-// writes Ecode@offset or Ccode@offset and LF before its byte trap.
-let diagnostic :=
-  | (prefix : bytes) (h : u32) : u32 -> (
-    let n     := chunk (length h, 4096);
-    let b     := scratch 0;
-    let fd    := data_fd 0;
-    let _     := position_fd fd (h + 4);
-    let _     := read_all fd b 16 n;
-    let count := match n with
-      | 0 -> 0
-      | _ when get (b, 15 + n) = 10 -> n - 1
-      | _                           -> n;
-    let result := reserve (size prefix + count);
-    let _      := write_all fd prefix 0 (size prefix);
-    let _      := write_all fd b 16 count;
-    result
-  )
-
-// Count a rejection's offset from the module instead of the unit. An
-// offset in the prelude, such as a host function that the module's root
-// reaches, points at the start of the module, as in lyr check.
-let relocated :=
-  | (h start : u32) : u32 -> (
-    let n  := chunk (length h, 4096);
-    let b  := scratch 0;
-    let _  := position_fd (data_fd 0) (h + 4);
-    let _  := read_all (data_fd 0) b 16 n;
-    let at := at_sign b 16 (16 + n);
-    match at with
-      | _ when at = 16 + n -> h
-      | _ -> (
-        let offset := decimal_value b (at + 1) (16 + n) 0;
-        let moved  := match offset with
-          | _ when offset < start -> 0
-          | _                     -> offset - start;
-        append (slice h 0 (at - 16 + 1)) (digits moved)
-      )
-  )
-
-// The index of the first @ in b from i, or end without one.
-let at_sign :=
-  | (b : bytes) (i end : u32) : u32 -> match i with
-    | _ when i = end -> end
-    | _ -> match get (b, i) with
-      | 64 -> i
-      | _  -> at_sign b (i + 1) end
-
-// Read the decimal digits from i on, up to end or the first other byte.
-let decimal_value :=
-  | (b : bytes) (i end value : u32) : u32 -> match i with
-    | _ when i = end -> value
-    | _ -> (
-      let digit := get (b, i) - 48;
-      match digit with
-        | _ when digit < 10 -> decimal_value b (i + 1) end (value * 10 + digit)
-        | _                 -> value
-    )
 
 // Request I of the parse filter writes a tree image, or a limit failure
 // before a trap. Request V of lsp_syntax takes the checker's verdict on a
@@ -254,6 +169,25 @@ let driver_error :=
     | 0 -> diagnostic early result
     | _ -> diagnostic (alloc 0) result
 
+// Preserve the diagnostic envelope consumed by render.lyr. Native reject
+// writes Ecode@offset or Ccode@offset and LF before its byte trap.
+let diagnostic :=
+  | (prefix : bytes) (h : u32) : u32 -> (
+    let n     := chunk (length h, 4096);
+    let b     := scratch 0;
+    let fd    := data_fd 0;
+    let _     := position_fd fd (h + 4);
+    let _     := read_all fd b 16 n;
+    let count := match n with
+      | 0 -> 0
+      | _ when get (b, 15 + n) = 10 -> n - 1
+      | _                           -> n;
+    let result := reserve (size prefix + count);
+    let _      := write_all fd prefix 0 (size prefix);
+    let _      := write_all fd b 16 count;
+    result
+  )
+
 // The dialect of the document that a request names: what its slot keeps or what the
 // driver says, which reads the configurations around the file. A client that chose a
 // dialect has set the flags already. If a configuration is wrong, the document shows
@@ -304,7 +238,7 @@ let ask_driver :=
 
 let check_snapshot :=
   | (op : u32) (label : bytes) (snapshot : u32) (tools : analyzers) : (u32, u32) -> (
-    let analyzers (check, _, _, _, _, prefix, fragment, _) := tools;
+    let analyzers (check, _, _, _, prefix, fragment, _) := tools;
     // Standalone suites (14) still get lint and optional template checks.
     // They have no enclosing program to check in the renderer.
     let (path, mode) := match op with
@@ -347,7 +281,7 @@ let clear_diagnostics :=
 // does. Its failure names the limit and the byte itself.
 let formatting :=
   | (op id snapshot : u32) (server label : bytes) (tools : analyzers) -> (
-    let analyzers (_, _, _, fmt, _, prefix, _, _) := tools;
+    let analyzers (_, _, fmt, _, prefix, _, _) := tools;
     match op with
       | 17 -> (
         let laid := next_on_text server label next_layout_tool 0 snapshot;
@@ -387,7 +321,7 @@ let hover :=
 // even when the declaration surrounding that token is dependent.
 let hover_source :=
   | (op data snapshot : u32) (label render : bytes) (tools : analyzers) : u32 -> (
-    let analyzers (_, _, _, _, types, _, _, signatures) := tools;
+    let analyzers (_, _, _, types, _, _, signatures) := tools;
     match size signatures with
       | 0 -> ordinary_hover op data snapshot label types render
       | _ -> match analyze_source signatures label snapshot with

@@ -525,8 +525,8 @@ Without flag 16 it sets flag 4 itself for each replay, as the document needs it.
 Operations 3 and 4 exit after
 or before shutdown. Operations 6–8 carry new snapshots and select the S0,
 configuration or dependent checker respectively. For operation 7 the host
-joins the text to `configure.lyr` for `configure` and counts the offset of a
-rejection from the module, where an offset in the prelude is 0. Operation 14
+asks `lyr lsp check`, which counts the offset of a rejection from the module,
+where an offset in the prelude is 0. Operation 14
 carries a standalone suite. The host keeps lint and optional template
 diagnostics for suites and sends the result to the renderer as operation 6.
 Only the router needs to distinguish suites from dependent declarations.

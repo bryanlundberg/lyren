@@ -3,8 +3,10 @@
 A `.config.lyr` describes one package or one workspace as data.
 [build.lyr](build.lyr) defines the values that it writes down. Each name is an
 ordinary type or constructor, and a module imports each one that it uses at
-its top. Nothing is in scope without an import. An unknown field, a missing
-one or a value of the wrong type is a check error at its place. The
+its top. Nothing is in scope without an import. That holds for the words of the
+language too: a helper from `bytes` to `lib` needs `let env.s0.mem.(bytes)`, and
+the check names the missing line (E67). An unknown field, a missing one or a value
+of the wrong type is a check error at its place. The
 [comptime host](../../compiler/build/) checks the described value and
 publishes it to the build.
 
@@ -81,6 +83,7 @@ A module whose value depends on the machine that runs the product is a
 function of `arch`, which is `x86_64` or `arm64`.
 
 ```lyren
+let env.s0.mem.(bytes)
 let env.std.build.(arch, arm64, binary, package, x86_64)
 
 let start_source :=
