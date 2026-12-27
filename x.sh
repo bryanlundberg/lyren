@@ -20,12 +20,8 @@ if [ "${1-}" = boot ]; then
     exec bash .x/boot.sh "$@"
 fi
 
-# Package a saved snapshot without a boot or a checkout of the measured revision.
-if [ "${1-}" = dashboard ]; then
-    [ "$#" = 1 ] || { echo 'Usage: ./x dashboard' >&2; exit 2; }
-    [ -s .work/progress.json ] || { echo 'Run ./x progress first.' >&2; exit 1; }
-    page=$(mktemp .work/page.XXXXXXXX)
-    trap 'rm -f "$page"' EXIT
+# The same viewer serves a saved snapshot and the live feed.
+dashboard() {
     # The page loads nothing, so each file that a style names goes into it.
     embed() {
         while IFS= read -r line; do
@@ -39,21 +35,42 @@ if [ "${1-}" = dashboard ]; then
         done
     }
     {
-        sed '/^<link /,$d' .x/dashboard/index.html
+        sed "/^<link /,\$d; s/^<html lang=\"en\">/<html lang=\"en\"${watch:+ data-watch}>/" \
+            .x/dashboard/index.html
         echo '<link rel="icon" href="url(../../site/public/assets/mark.svg)">' | embed |
             sed 's/"url(\(.*\))"/"\1"/'
         echo '<style>'
         cat site/ui/palette.css
         embed < .x/dashboard/style.css
-        echo '</style></head><body><script type="application/json" id="snapshot">'
-        sed 's/</\\u003c/g' .work/progress.json
-        echo '</script><script>'
+        echo '</style></head><body>'
+        if [ -z "$watch" ]; then
+            echo '<script type="application/json" id="snapshot">'
+            sed 's/</\\u003c/g' .work/progress.json
+            echo '</script>'
+        fi
+        echo '<script>'
         cat .x/dashboard/snapshot.js .x/dashboard/dashboard.js
         echo '</script></body></html>'
-    } > "$page"
-    mv "$page" .work/dashboard.html
-    echo 'Open .work/dashboard.html'
-    exit
+    }
+}
+
+watch=
+if [ "${1-}" = dashboard ]; then
+    usage='Usage: ./x dashboard [--watch [--interval seconds] [--port number]]'
+    shift
+    case ${1-} in
+        --help) echo "$usage"; exit ;;
+        --watch) watch=1; shift; set -- progress "$@" ;;
+        '')
+            [ -s .work/progress.json ] || { echo 'Run ./x progress first.' >&2; exit 1; }
+            page=$(mktemp .work/page.XXXXXXXX)
+            trap 'rm -f "$page"' EXIT
+            dashboard > "$page"
+            mv "$page" .work/dashboard.html
+            echo 'Open .work/dashboard.html'
+            exit ;;
+        *) echo "$usage" >&2; exit 2 ;;
+    esac
 fi
 
 if [ "${1-}" = tui ]; then
@@ -111,7 +128,7 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
         node .x/dashboard/terminal.mjs "$snapshot" "$work/tui" "$painter"
         exit
     fi
-    if [ "$#" != 1 ] && { [ "$#" != 2 ] || [ "$2" != --github ]; }; then
+    if [ -z "$watch" ] && [ "$#" != 1 ] && { [ "$#" != 2 ] || [ "$2" != --github ]; }; then
         echo 'Usage: ./x progress [--github]' >&2
         exit 2
     fi
@@ -121,6 +138,12 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
     progress_program report "$boot/bind" "$boot/link" "$boot/link"
     "$work/report" --reader > "$work/cases.lyr"
     progress_program cases "$tools/c0_wide" "$tools/darwin_arm64" "$tools/filter"
+    if [ -n "$watch" ]; then
+        shift
+        cp .x/coverage.lyr .x/laws.lyr "$work/"
+        dashboard > "$work/index.html"
+        exec node .x/dashboard/watch.mjs "$work" "$lyr" "$@"
+    fi
     "$work/report" "$work" "$lyr" > "$work/progress.json"
     if [ "${2-}" = --github ]; then
         # Ask only for the linked numbers. No source text goes into the query.
