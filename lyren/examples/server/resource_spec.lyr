@@ -1,0 +1,88 @@
+// Drive the framing phase and note store without a socket or a clock.
+let env.exchange
+let env.notes
+let env.std.testing.(expect, it, missed, suite)
+let env.std.text
+
+let main :=
+  | () -> with suite (
+    with (it "commits only complete UTF-8 representations") (fragmented ());
+    with (it "parses one canonical condition on note PUT") (conditions ());
+    with (it "keeps the last representable revision") (last_revision ())
+  )
+
+let fragmented : () -> () / state, missed :=
+  | () -> (
+    let book := notes.open_book ();
+    let start := exchange.scanning 0;
+    let raw :=
+      bytes "PUT /notes/shift HTTP/1.1\r\nHost:x\r\nContent-Length:2\r\n\r\n\xc3";
+    match exchange.frame start raw with
+      | exchange.waiting (next, 1) -> (
+        expect (read_shift book) "404 Not Found";
+        let line := "PUT /notes/shift HTTP/1.1\r\nHost:x\r\nContent-Length:2\r\n\r\n";
+        // Reuse the head offsets against equal-length prefix data with a bad suffix.
+        let broken := invalid_pair ();
+        expect (outcome book next broken) "400 Bad Request";
+        expect (read_shift book) "404 Not Found";
+        let full := "${line}é";
+        let fresh := outcome book (exchange.scanning 0) (str.bytes (string.view full));
+        expect fresh "201 Created";
+        expect (read_shift book) "200 OK"
+      )
+      | _ -> expect "early response" "one more byte"
+  )
+
+let invalid_pair : () -> bytes :=
+  | () ->
+    bytes "PUT /notes/shift HTTP/1.1\r\nHost:x\r\nContent-Length:2\r\n\r\n\xc3\xff"
+
+let read_shift : ref notes.book -> string / state :=
+  | book -> outcome book (exchange.scanning 0)
+    (bytes "GET /notes/shift HTTP/1.1\r\nHost:x\r\n\r\n")
+
+let outcome : ref notes.book -> exchange.phase -> bytes -> string / state :=
+  | book phase data -> match exchange.frame phase data with
+    | exchange.waiting (_, n) -> "need ${n}"
+    | exchange.refused wire -> status wire
+    | exchange.message (asked, body) ->
+      status (notes.answer book asked (string.view body))
+
+let status : string -> string :=
+  | wire -> match text.cut "\r\n" (string.view wire) with
+    | some (line, _) -> (match text.cut " " line with
+      | some (_, rest) -> "${rest}"
+      | _ -> "missing status"
+    )
+    | _ -> "missing first line"
+
+let conditions : () -> () / state, missed :=
+  | () -> (
+    let book := notes.open_book ();
+    expect (put book "If-Match: \"1\"\r\n") "412 Precondition Failed";
+    expect (put book "If-Match: \"1\"\r\nIf-Match: \"1\"\r\n") "400 Bad Request";
+    expect (put book "If-Match: W/\"1\"\r\n") "400 Bad Request";
+    expect (put book "If-Match: *\r\n") "400 Bad Request";
+    expect (put book "If-Match: \"01\"\r\n") "400 Bad Request";
+    expect (put book "If-Match: \"4294967296\"\r\n") "400 Bad Request";
+    expect (put book "") "201 Created";
+    expect (put book "If-Match: \"1\"\r\n") "200 OK"
+  )
+
+let put : ref notes.book -> str -> string / state :=
+  | book field -> (
+    let line := "PUT /notes/shift HTTP/1.1\r\nHost:x\r\n";
+    let raw := "${line}${field}Content-Length: 1\r\n\r\nx";
+    outcome book (exchange.scanning 0) (str.bytes (string.view raw))
+  )
+
+let last_revision : () -> () / state, missed :=
+  | () -> (
+    let book := notes.open_book ();
+    cell.set book.shift (notes.page (revision := 4294967294, body := "old"));
+    expect (put book "If-Match: \"4294967294\"\r\n") "200 OK";
+    expect (put book "If-Match: \"4294967295\"\r\n") "409 Conflict";
+    let saved := cell.replace book.shift (notes.page (revision := 0, body := ""));
+    expect "${saved.revision}" "4294967295";
+    expect saved.body "x"
+  )

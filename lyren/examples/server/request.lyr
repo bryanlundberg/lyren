@@ -8,11 +8,13 @@ let {pub} head := (
   verb   : string,
   path   : string,
   length : u32,
+  tag    : option u32,
 )
 
 let fields := (
   host   : bool,
   length : option u32,
+  tag    : option u32,
 )
 
 let {pub} parse_head : str -> head / fail u32 :=
@@ -20,10 +22,10 @@ let {pub} parse_head : str -> head / fail u32 :=
     | none -> fail 400
     | some (line, rest) -> (
       let (verb, path) := start line;
-      let empty := fields (host := false, length := none);
-      let found := headers 100 empty rest;
-      let n     := body_size verb found.length;
-      head (verb := "${verb}", path := "${path}", length := n)
+      let empty := fields (host := false, length := none, tag := none);
+      let found := headers (writes_note verb path) 100 empty rest;
+      let n     := body_size verb path found.length;
+      head (verb := "${verb}", path := "${path}", length := n, tag := found.tag)
     )
 
 let start : str -> (str, str) / fail u32 :=
@@ -63,17 +65,22 @@ let visible : u32 -> str -> bool :=
     | some c when 32 < c ∧ c < 127 -> visible (i - 1) target
     | _                            -> false
 
+let writes_note : str -> str -> bool :=
+  | "PUT" "/notes/shift"   -> true
+  | "PUT" "/notes/handoff" -> true
+  | _ _ -> false
+
 // Split on CRLF only. Reject stray CR or LF before trimming a value.
-let headers : u32 -> fields -> str -> fields / fail u32 :=
-  | _ found "\r\n" when found.host -> found
-  | _ _ "\r\n" -> fail 400
-  | 0 _ _      -> fail 431
-  | left found rest -> match text.cut "\r\n" rest with
+let headers : bool -> u32 -> fields -> str -> fields / fail u32 :=
+  | _ _ found "\r\n" when found.host -> found
+  | _ _ _ "\r\n" -> fail 400
+  | _ 0 _ _    -> fail 431
+  | note left found rest -> match text.cut "\r\n" rest with
     | none -> fail 400
     | some (line, tail) -> match text.cut ":" line with
       | some (name, raw) when token name ∧ legal (str.len raw) raw -> (
-        let next := field found name (text.trim raw);
-        headers (left - 1) next tail
+        let next := field note found name (text.trim raw);
+        headers note (left - 1) next tail
       )
       | _                                                          -> fail 400
 
@@ -83,21 +90,48 @@ let legal : u32 -> str -> bool :=
     | some c when (c = 9) ∨ (32 ≤ c ∧ c < 127) -> legal (i - 1) value
     | _                                        -> false
 
-let field : fields -> str -> str -> fields / fail u32 :=
-  | found name value when ascii.same name "host" -> (
+let field : bool -> fields -> str -> str -> fields / fail u32 :=
+  | _ found name value when ascii.same name "host" -> (
     match (found.host, value) with
       | (false, host) when 0 < str.len host ∧ visible (str.len host) host ->
-        fields (host := true, length := found.length)
+        fields (host := true, length := found.length, tag := found.tag)
       | _                                                                 -> fail 400
   )
-  | found name value when ascii.same name "content-length" -> (
+  | _ found name value when ascii.same name "content-length" -> (
     match found.length with
       | some _ -> fail 400
-      | none   -> fields (host := found.host, length := some (count value))
+      | none ->
+        fields (host := found.host, length := some (count value), tag := found.tag)
   )
-  | _ name _ when ascii.same name "transfer-encoding" -> fail 501
-  | _ name _ when ascii.same name "expect"            -> fail 417
-  | found _ _ -> found
+  | true found name value when ascii.same name "if-match" -> (
+    match found.tag with
+      | some _ -> fail 400
+      | none ->
+        fields (host := found.host, length := found.length,
+          tag := some (revision value))
+  )
+  | _ _ name _ when ascii.same name "transfer-encoding" -> fail 501
+  | _ _ name _ when ascii.same name "expect"            -> fail 417
+  | _ found _ _ -> found
+
+// The conditional PUT subset takes one strong decimal tag exactly as issued.
+let revision : str -> u32 / fail u32 :=
+  | raw -> match text.cut "\"" raw with
+    | some ("", rest) -> (match text.cut "\"" rest with
+      | some (digits, "") -> decimal_tag digits
+      | _                 -> fail 400
+    )
+    | _ -> fail 400
+
+let decimal_tag : str -> u32 / fail u32 :=
+  | digits -> match parse.natural 4294967295 digits with
+    | ok n when 0 < n ∧ n ≤ 4294967295 -> (
+      let canonical := "${n}";
+      match decide_bool (digits = string.view canonical) with
+        | true  -> u32 n
+        | false -> fail 400
+    )
+    | _ -> fail 400
 
 let count : str -> u32 / fail u32 :=
   | value -> match parse.natural 16384 value with
@@ -105,9 +139,11 @@ let count : str -> u32 / fail u32 :=
     | err (parse.outside _) -> fail 413
     | _                     -> fail 400
 
-let body_size : str -> option u32 -> u32 / fail u32 :=
-  | _ (some n)  -> n
-  | "POST" none -> fail 411
-  | _ none      -> 0
+let body_size : str -> str -> option u32 -> u32 / fail u32 :=
+  | verb path (some n) when writes_note verb path ∧ 1024 < n -> fail 413
+  | _ _ (some n) -> n
+  | verb path none when writes_note verb path -> fail 411
+  | "POST" _ none -> fail 411
+  | _ _ none -> 0
 
 let env.module := env.request

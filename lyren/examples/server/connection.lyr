@@ -1,36 +1,48 @@
 // The timeout runs inside accept, so both a timeout and a normal return close
 // the stream. An allocation failure also returns through the callback.
 let env.exchange
+let env.notes
 let env.std.net.tcp
 
 let {pub} serve : tcp.stream -> () / async, net, state, alloc, diverge :=
-  | peer -> match with (attempt oom) (limited peer) with
+  | peer -> (
+    let book := notes.open_book ();
+    serve_book book peer
+  )
+
+let {pub} serve_book :
+  ref notes.book -> tcp.stream -> () / async, net, state, alloc, diverge :=
+  | book peer -> match with (attempt oom) (limited book peer) with
     | ok _  -> ()
     | err _ -> ()
 
-let limited : tcp.stream -> () / async, net, state, alloc, fail oom, diverge :=
-  | peer -> (
-    let work := future (exchange_one peer);
+let limited :
+  ref notes.book -> tcp.stream -> () / async, net, state, alloc, fail oom, diverge :=
+  | book peer -> (
+    let work := future (exchange_one book peer);
     let timer := future (deadline ());
     (race (work, timer)).await
   )
 
-let exchange_one : tcp.stream -> () / async, net, state, alloc, fail oom, diverge :=
-  | peer -> (
+let exchange_one :
+  ref notes.book -> tcp.stream -> () / async, net, state, alloc, fail oom, diverge :=
+  | book peer -> (
     let room := arena 131072;
     let data := mut (vector.empty_in room ());
-    receive peer data (exchange.scanning 0)
+    receive book peer data (exchange.scanning 0)
   )
 
 let receive :
-  tcp.stream -> mut (vector u8) -> exchange.phase ->
+  ref notes.book -> tcp.stream -> mut (vector u8) -> exchange.phase ->
     () / async, net, state, alloc, fail oom, diverge :=
-  | peer data phase -> match exchange.advance phase (vector.view data) with
-    | exchange.ready wire -> send peer wire
-    | exchange.need (next, limit) -> match tcp.read_into peer limit data with
+  | book peer data phase -> match exchange.frame phase (vector.view data) with
+    | exchange.refused wire -> send peer wire
+    | exchange.message (asked, body) ->
+      send peer (notes.answer book asked (string.view body))
+    | exchange.waiting (next, limit) -> match tcp.read_into peer limit data with
       | err _ -> ()
       | ok 0  -> send peer (exchange.closed (vector.view data))
-      | ok _  -> receive peer data next
+      | ok _  -> receive book peer data next
 
 // The stream is closing either way. Never retry a partially sent response.
 let send : tcp.stream -> string -> () / async, net, diverge :=
