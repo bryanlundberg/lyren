@@ -57,17 +57,43 @@ slice.len xs - i`, or where the row allows `fail bounds`. `simd.store` is a call
 same elements end, a shared slice is a type error, and a write through a loan of the
 caller has the state of its region.
 
-[Chapter 43](../.x/spec/43-operations.md#partition-parallel-execution-and-simd)
-asks for alignment or legal unaligned access. A slice promises the alignment of
-its element alone, and the book lets a target without a fitting instruction go
-lane by lane, which is legal at any such address. So the checker asks for no
-alignment, and `simd.load` takes what `simd.load_unaligned` does. Code for either
-load or for the store must not assume more. No chapter tells the two loads apart.
-If `simd.load` is to promise the alignment of the vector, it needs a type that
-states it.
+[Chapter 35](../.x/spec/35-abi.md#portable-lane-access) asks for the alignment of the
+element alone, which a slice promises, and for no separate unaligned operation. So
+`simd.load` takes what `simd.load_unaligned` does, and code for either load or for the
+store must not assume more.
+
+No load or store takes a mask. A loop over a slice of any length takes whole blocks
+behind the guard above and the elements behind the last block one by one, as
+[chapter 43](../.x/spec/43-operations.md#partition-parallel-execution-and-simd) says. If
+the rest has a known length, a shorter vector such as `simd u8 3` reads just that.
 
 `simd.count_true` gives a `nat` because the book adds it to a count that ends as
 the result of `iter.count`, which chapter 43 types as a `nat`.
+
+## Where vectors run
+
+One source with vectors serves every target that has them. `next_coda` divides one into
+[parts of 128 bits](../coda/README.md#vectors-of-lanes), so its number of lanes need not
+be that of a register.
+
+| Route | Vectors |
+| --- | --- |
+| `lyr exec` | The evaluator goes lane by lane, for every form above |
+| `lyr build --world` | [128-bit SIMD](../../coda/graph/vectors.md#in-webassembly) of WebAssembly. An engine without it refuses the module |
+| `lyr build` on Linux x86-64 | [SSE2](../../coda/graph/vectors.md#on-x86-64-and-aarch64), and AVX2 in a function that takes [`has avx2`](features.md) |
+| `lyr build` on Apple silicon | The vector registers that each aarch64 processor has. `cpu.find avx2` gives `none` |
+| Coda for aarch64 on Linux or for C | The same registers, but `lyr build` does not choose these lowerers |
+| Coda for riscv64, loongarch64, ppc64le, s390x or a board | [`unsupported vector`](../../coda/graph/vectors.md#the-other-tools) |
+
+Compiled code has no scalar form to fall back on. `next_coda` refuses
+[some forms](../coda/README.md#vectors-of-lanes), among them `simd.count_true` and lanes
+of 128 bits. `lyr build` then tries the [generator](../generate/README.md), which has no
+vectors, and answers `N38`. With `--memory` it asks the generator alone. A suite with
+[env.std.testing](../std/next/testing.md) needs the generator too, so `lyr test` gives
+`N38` for one with a vector.
+
+Nothing chooses wider instructions while the program runs, unless the source asks with
+`cpu.find avx2` and has a function for either answer.
 
 ## What is missing
 
@@ -80,10 +106,8 @@ the result of `iter.count`, which chapter 43 types as a `nat`.
 - A conversion between lanes of integers and floating lanes.
 - A write such as `xs[1] := v` to an array whose elements are vectors, which the
   evaluator does not run yet. `simd.store` writes to an array of scalars.
-- Native programs for other processors than x86-64. Their lowerers in
-  [Coda](../../coda/graph/vectors.md#the-other-tools) and the
-  [generator](../generate/README.md) answer `unsupported` for each use of a vector. So
-  `lyr build` takes one for WebAssembly and for Linux on x86-64, and `lyr test` takes none.
+- Vectors in the [generator](../generate/README.md) and on
+  [some processors](#where-vectors-run).
 
 [RUN.LANE](../.x/tests/evaluation/lanes/vectors.lyr) shows the rules, also those of
 [loads and stores](../.x/tests/evaluation/lanes/memory.lyr), of

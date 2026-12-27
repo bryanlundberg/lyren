@@ -25,7 +25,7 @@ Together they made the pyramid of 820 boxes 4.6 times as fast in the plane and
 ### Vectors
 
 The [vectors of the checker](../../../elaborate/lanes.md) compile through Coda, as Wasm and
-for x86-64:
+for x86-64 and aarch64:
 
 | Wanted | What happens | In its place |
 | --- | --- | --- |
