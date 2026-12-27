@@ -122,6 +122,17 @@ to their cell. A line without anything in it is no row, so a row of one empty
 cell has quotes. A cell that starts with `=` is a formula to a spreadsheet,
 and `encode` writes it as it is.
 
+### What the CSV suite leaves
+
+The [suite](csv_spec.lyr) checks the bytes of a quoted carriage return. A round
+trip alone misses the quotes because the reader also accepts a bare return.
+
+`lyr test --mutate //std/encoding:csv_spec` leaves two changes to
+[`before_return`](csv.lyr). Both skip the guard for an empty cell before LF.
+The reader skips empty lines before it starts a row, so such a cell follows
+a separator. No separator is CR. Looking back one byte therefore leaves the
+end of the cell at LF, just as the guard does.
+
 ## XML
 
 [xml.lyr](xml/xml.lyr) reads a document of XML 1.0 into a tree of elements and texts,
