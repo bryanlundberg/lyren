@@ -58,11 +58,12 @@ let main : u32 -> u32 :=
 // The way through the whole image. Nothing goes out before its end.
 let walk : bytes -> u32 :=
   | b -> (
-    let _ := read 0 |> image.take b |> asked b |> functions.find b;
+    let stop := read 0 |> image.take b |> asked b;
+    let _    := find_main b (runtime.call_of_main + 1) stop;
+    let _    := functions.find b stop;
     let _ := number_all b;
     let _ := out.set_round b out.written;
     let _ := entry b;
-    let _ := allocator b;
     let _ := match starts.emits b with
       | true  -> starts.emit b
       | false -> 0;
@@ -72,7 +73,8 @@ let walk : bytes -> u32 :=
     let _ := match starts.starts b with
       | true  -> starts.list_strings b
       | false -> 0;
-    each b 0 (functions.count b)
+    let _ := each b 0 (functions.count b);
+    allocator b
   )
 
 // Whether a module can do what the program asks of the system is known before the walk.
@@ -97,6 +99,19 @@ let asks : bytes -> u32 -> u32 -> u32 :=
       asks b (i + 1) stop
     )
 
+// Look behind the call of the entry for another one to the main function.
+let find_main : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i with
+    | _ when i = stop -> stop
+    | _ when image.operand b i = image.operand b runtime.call_of_main -> (
+      let _ := match image.code_at b i with
+        | 12 -> put (b, room.calls_main, 1)
+        | 14 -> put (b, room.calls_main, 1)
+        | _  -> 0;
+      find_main b (i + 1) stop
+    )
+    | _ -> find_main b (i + 1) stop
+
 // The page count of the module.
 let pages : bytes -> u32 :=
   | b -> (
@@ -112,12 +127,12 @@ let number_all : bytes -> u32 :=
     let _     := wire.begin b;
     let count := origins.number b;
     let _     := wire.identify b names.main count;
-    let _     := wire.identify b names.allocator (count + 1);
-    count + 2
+    count + 1
       |> number_if b (starts.emits b)          names.emit
       |> number_if b (imports.reads_at_once b) names.take
       |> number_if b (starts.starts b)         names.vector
       |> number_from b 0
+      |> wire.identify b names.allocator
   )
 
 // The number of a function that only some modules have. Return the next one.
@@ -129,9 +144,10 @@ let number_if : bytes -> bool -> u32 -> u32 -> u32 :=
       n + 1
     )
 
+// Return the number behind the last one.
 let number_from : bytes -> u32 -> u32 -> u32 :=
   | b n next -> match n with
-    | _ when n = functions.count b -> 0
+    | _ when n = functions.count b -> next
     | _ when body.is_left_out b n  -> number_from b (n + 1) next
     | _ -> (
       let _ := wire.identify b (names.functions + n) next;
@@ -160,20 +176,24 @@ let entry : bytes -> u32 :=
     out.finish b
   )
 
-// Its routine for more of the memory.
+// The routine for more of the memory. body.lyr can have given the last bytes away.
 let allocator : bytes -> u32 :=
   | b -> (
     let _     := out.function b names.allocator 1 1;
     let _     := calls.begin b 1;
     let place := out.literal b 8;
     let start := calls.one b codes.load32 place;
-    let limit := out.literal b (image.memory b + 1);
+    let limit := cells.load4 b room.last_bytes |> before_last b |> out.literal b;
     let left  := calls.two b codes.sub limit start;
     let _     := calls.two b codes.lt_u 0 left |> calls.holds b;
     let _     := calls.two b codes.add start 0 |> out.pair b codes.store32 place;
     let _     := calls.gives b start;
     out.finish b
   )
+
+// Where the memory of the routine ends, behind which stand so many bytes, and one more.
+let before_last : bytes -> u32 -> u32 :=
+  | b extent -> image.memory b + 1 - extent
 
 // What the entry pays for its records, unless the module counts no units.
 let charge : bytes -> u32 -> u32 :=
