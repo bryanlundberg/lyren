@@ -45,6 +45,33 @@ numbers, bits, mathematics, random numbers, times, paths and files. The
 What stays out: a type of its own for shared cells (`Rc`, `Ref`), since a loan does most of
 that, and `lazy`, which [functional.md](functional.md) decides.
 
+## Where to pick up
+
+Steps 1 to 13 are on main, and none of the others has begun. The
+[library in S0](README.md) has a part of each, whose cases show what the answers are:
+
+| Step | In S0 | To decide or to write |
+| --- | --- | --- |
+| 14, `net.url` | [`url` and `query`](net/README.md#urls): `parse`, `join`, `resolve`, the target and the host of a request, and the pairs of a query | S0 gives new texts for the parts. A record with an `option str` for each part can lend them from the text, evaluated and native |
+| 15, `compress.deflate` | [Unpacking](compress/README.md) a stream of RFC 1951 with a limit for its size | Packing, and the frames of gzip and zlib with their [checksums](next/checksum.md) |
+| 16, `text.diff` | [`changes` and `unified`](text/diff.lyr), by the search of Myers | The same on slices of lines, and whether `expect` of [testing](next/testing.md) shows it |
+
+Four repairs come next in Lyren itself, those that more programs would notice first:
+
+1. Room for [long programs](#what-the-language-lacks). `regex` and `sorted_map` do not fit
+   in one program, and each module that grows makes more of such pairs.
+2. A pass of Coda that moves loads out of a loop. The search in `sorted_map` waits for it,
+   see [Speed](#speed).
+3. The upper 64 bits of a product in Coda, for `num.big`.
+4. Destructors that run, so that a file closes itself. That is
+   [issue 3114](https://github.com/ubugeeei-prod/lyren/issues/3114).
+
+A step ends with a page, laws and a transcript for the module, as the
+[skill for the library](../../.agents/skills/lyren-stdlib/SKILL.md) says. Then a program in
+[.x/bench/std](../../.x/bench/std/README.md) runs beside the other languages. What it shows
+to be slow or refused gets a repair with a regression, and the new times go into the table
+below.
+
 ## Speed
 
 The [programs](../../.x/bench/std/README.md) do the same work in each language and have to
@@ -66,8 +93,8 @@ in brackets the median, in milliseconds.
 | `letters`: 3,000,000 bytes as Base64 and back, 16 times | 172.6 (173.9) | 67.3 (86.2) | | 936.3 (940.8) |
 | `rows`: a CSV table of 500,000 rows with five cells, written and read | 284.0 (285.7) | 301.7 (383.9) | | 317.1 (321.2) |
 | `documents`: a JSON text of 100,000 objects, read, added up and written again | 261.8 (265.3) | 512.1 (552.7) | | 236.7 (240.1) |
-| `digits`: the first 3,000 digits of pi, on numbers of up to 50,000 bits | 429.3 (430.7) | 153.2 (159.2) | | 126.4 (126.9) |
-| `powers`: 3^200,000 as a decimal text and back, then 24 powers of numbers of 2,048 bits, divided by a third one | 317.0 (318.1) | 28.6 (31.4) | | 55.7 (56.3) |
+| `digits`: the first 3,000 digits of pi, on numbers of up to 50,000 bits | 188.9 (202.7) | 166.7 (175.0) | | 128.6 (131.5) |
+| `powers`: 3^200,000 as a decimal text and back, then 24 powers of numbers of 2,048 bits, divided by a third one | 169.5 (172.0) | 29.2 (31.0) | | 56.4 (57.4) |
 | `samples`: 1,000,000 rows of up to 20 numbers that a test draws, then 1,000,000 pairs | 527.8 (530.7) | 596.9 (606.8) | | 413.3 (419.8) |
 | `groups`: 3,000,000 numbers under 200,000 keys, each group in order | 461.7 (491.0) | 358.4 (364.4) | 227.2 (230.0) | 334.5 (344.1) |
 | `roads`: 1,000,000 places with 6,000,000 neighbors in vectors of their own, and a walk to all of them | 910.9 (956.8) | 458.6 (515.8) | 494.9 (540.7) | 638.3 (686.4) |
@@ -79,7 +106,8 @@ in brackets the median, in milliseconds.
 The library of Rust has no checksums, no encodings, no long numbers, no samples and no
 regular expressions, that of MoonBit no checksums and no files, and that of Go no map in
 order. Their `sums` are loops with a table of 256 numbers. All times are from one session on
-a shared machine. Where the median stands far above the lowest time, other work took the
+a shared machine, but those of `digits` and `powers`, which ran again after a later
+[change][halves]. Where the median stands far above the lowest time, other work took the
 memory or the processor.
 
 Before step 1 the first four took 1,409, 2,153, 2,297 and 276 ms. The reports on
@@ -102,8 +130,7 @@ What is left, in the order of what it costs:
 
 - Coda has no instruction for the upper 64 bits of a product, which each of its
   processors of 64 bits has. So the product of two digits of a long number is made of
-  four products of 32 bits. The times of `digits` and `powers` above are older than a
-  [change][halves] that took half of their instructions away.
+  four products of 32 bits. `powers` takes six times as long as Go.
 - A vector is the number of a block, which has its length and leads to its items. So
   `xs[i][j]` reads the number, the block and the item, one after another, where the other
   three have the length and the place of the inner row in the outer one. `roads` takes
