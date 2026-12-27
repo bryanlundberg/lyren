@@ -88,7 +88,10 @@ like terms when adding two sums, including 288 matches in an expansion
 of 864 products. Multiplying a sum by one product visits each term once
 after linking. Tests cover 784 terms of degree three and four. Two sums
 over disjoint variables expand directly, including a product of three
-12-term sums. Nonlinear sums that share variables still use insertion.
+12-term sums. When variables overlap, the index can group term pairs
+before building any products. The fourth power of a 12-term sum gives
+1,365 products from 6,084 pairs. Large expansions can still exceed
+the space for one link per pair and use repeated insertion.
 
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then

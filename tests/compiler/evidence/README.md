@@ -199,6 +199,17 @@ Reject 13 in place of 12. The control `(c*a+c*b)*(d*b+d*a)` shares
 variables only in the second factors. The term `a*b*c*d` must count
 twice, even though the factors occur in different orders.
 
+For the sum S of 12 distinct variables, compare `(S*S)*(S*S)` with
+`S*(S*(S*S))` and reject an extra unit. S squared has 78 terms. The
+6,084 pairs on the left reduce to the 1,365 multisets of size four.
+For 32 variables, `(x0*S+3)^2` must have the cross term `6*x0*S`,
+with `5*x0*S` rejected.
+
+Independently expand `(N*a*a + 2*a*b + b*b)^2` in descending powers
+of a. The coefficients are N squared, 4N, 2N+4, 4 and 1. For N equal
+to 1 and to 10^9, reject N+4 in the middle. A temporary checker that
+skipped the last of the three contributions accepted both wrong values.
+
 ## Blocks
 
 [blocks.lyr](blocks.lyr) sends one program to the filter in both spellings.

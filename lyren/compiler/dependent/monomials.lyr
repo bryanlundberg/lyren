@@ -3,8 +3,9 @@
 // never allocate a record while the table is in use.
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, tag_of, third)
-let env.package.dependent.arithmetic.(by_search, constant, parts)
-let env.package.dependent.syntax.(compare_nat)
+let env.package.dependent.arithmetic.(by_search, constant, disjoint_product, parts)
+let env.package.dependent.arithmetic.(counted, merged, numeral, times_nat)
+let env.package.dependent.syntax.(add_nat, compare_nat)
 
 // Once the orders differ, give each right-hand term its own slot.
 // Linear probing in source order preserves the first sufficient match
@@ -73,6 +74,7 @@ let key :=
 
 let product_key :=
   | (b : bytes) (p acc : u32) : u32 -> match tag_of b p with
+    | 0 -> acc
     | 1 -> acc * (p * 2654435761 + 1)
     | _ -> product_key b (second b p) (acc * (first b p * 2654435761 + 1))
 
@@ -121,22 +123,40 @@ let same_factors :=
     | _ when tag_of b (second b x) = 1 -> match first b x = second b y with
       | true  -> second b x = first b y
       | false -> false
-    | _                                -> same_powers b x y x y
+    | _                                -> same_powers b x 0 y 0
 
-// Walk p and q together to check equal degree. For every variable in
-// x compare its multiplicity in both products. With equal degrees
-// there can be no other variables in y.
+// Compare p*q with x*y without allocating the concatenations. A
+// zero pointer denotes the empty product. The multiplicities on the left must
+// agree and their sum must exhaust the degree on the right.
 let same_powers :=
-  | (b : bytes) (x y p q : u32) : bool -> match tag_of b p with
-    | 1 when tag_of b q = 1 -> copies b p x 0 = copies b p y 0
-    | 1 -> false
-    | _ when tag_of b q = 1 -> false
-    | _ when copies b (first b p) x 0 = copies b (first b p) y 0 ->
-      same_powers b x y (second b p) (second b q)
-    | _                                                          -> false
+  | (b : bytes) (p q x y : u32) : bool ->
+    match degree b p (degree b q 0) = degree b x (degree b y 0) with
+      | false -> false
+      | true  -> match counts_agree b p p q x y with
+        | true  -> counts_agree b q p q x y
+        | false -> false
+
+let degree :=
+  | (b : bytes) (p n : u32) : u32 -> match tag_of b p with
+    | 0 -> n
+    | 1 -> n + 1
+    | _ -> degree b (second b p) (n + 1)
+
+let counts_agree :=
+  | (b : bytes) (rest p q x y : u32) : bool -> match tag_of b rest with
+    | 0 -> true
+    | 1 -> same_count b rest p q x y
+    | _ when same_count b (first b rest) p q x y ->
+      counts_agree b (second b rest) p q x y
+    | _                                          -> false
+
+let same_count :=
+  | (b : bytes) (v p q x y : u32) : bool ->
+    copies b v p (copies b v q 0) = copies b v x (copies b v y 0)
 
 let copies :=
   | (b : bytes) (v p count : u32) : u32 -> match tag_of b p with
+    | 0            -> count
     | 1 when v = p -> count + 1
     | 1            -> count
     | _ when v = first b p -> copies b v (second b p) (count + 1)
@@ -227,6 +247,22 @@ let {super} linear_sum :=
           | _                      -> (0, false)
       )
 
+// A disjoint pair can use direct expansion. With shared variables,
+// group the pairs by product before computing any coefficients.
+// Return zero for ordinary insertion if neither path applies.
+let {super} indexed_product :=
+  | (b : bytes) (x y zero : u32) : u32 -> (
+    let table := arena.load32 b 20;
+    let m     := simple_length b x 0;
+    let n     := simple_length b y 0;
+    match m with
+      | 0            -> 0
+      | _ when n = 0 -> 0
+      | _ when arena.blocks b < table + (m + n + 2) * 20 -> 0
+      | _ when disjoint b table x y -> disjoint_product b x y zero
+      | _                           -> grouped b x y zero (m + 1) (n + 1)
+  )
+
 let variable_pass := (
   | clear_right
   | mark_left
@@ -237,22 +273,12 @@ let variable_pass := (
 // the right will be read, so clear just those bytes before marking the
 // left. Clearing the whole table would charge every small multiplication
 // for all the records of the preceding declarations.
-let {super} disjoint :=
-  | (b : bytes) (x y : u32) : bool -> (
-    let table := arena.load32 b 20;
-    let m     := simple_length b x 0;
-    let n     := simple_length b y 0;
-    // Both sums need links, including their optional constants.
-    match m with
-      | 0            -> false
-      | _ when n = 0 -> false
-      | _ when arena.blocks b < table + (m + n + 2) * 20 -> false
-      | _ when visit_terms b table y clear_right ->
-        match visit_terms b table x mark_left with
-          | true  -> visit_terms b table y check_right
-          | false -> false
-      | _                                        -> false
-  )
+let disjoint :=
+  | (b : bytes) (table x y : u32) : bool -> match visit_terms b table y clear_right with
+    | false -> false
+    | true  -> match visit_terms b table x mark_left with
+      | true  -> visit_terms b table y check_right
+      | false -> false
 
 let visit_terms :=
   | (b : bytes) (table x : u32) (pass : variable_pass) : bool -> (
@@ -284,3 +310,112 @@ let visit_key :=
         | check_right -> get (b, slot) = 0
       | _                -> false
   )
+
+// Allow for a constant on either side. Divide before multiplying so
+// even an oversized pair count cannot wrap. Budget a link and five
+// output records per pair. The table shares the output space.
+let grouped :=
+  | (b : bytes) (x y zero rows cols : u32) : u32 -> (
+    let base := arena.load32 b 20;
+    let room := (arena.blocks b - base) / 20;
+    match true with
+      | _ when room / rows < 6 * cols -> 0
+      | _ when rows * cols < 16       -> 0
+      | _ -> (
+        let _     := pair_links b x y y;
+        let width := 2 * ((arena.load32 b 20 - base) / 20) + 1;
+        let table := arena.scratch_words b width;
+        match table with
+          | 0 -> 0
+          | _ -> build_sum b (index_pairs b base table width 0) zero
+      )
+  )
+
+// One contiguous link (53) per pair, in row order. Keep both source
+// terms intact so neither their product nor its coefficient is needed
+// while the borrowed table is live.
+let pair_links :=
+  | (b : bytes) (x y inner : u32) : u32 -> match x with
+    | _ when arena.failed b -> 0
+    | 0 -> 0
+    | _ -> (
+      let (_, a, xs) := parts b x;
+      let (_, c, ys) := parts b inner;
+      let _ := match a with
+        | 0            -> 0
+        | _ when c = 0 -> 0
+        | _            -> node b 53 0 x inner 0;
+      match ys with
+        | 0 -> pair_links b xs y y
+        | _ -> pair_links b x  y ys
+    )
+
+let index_pairs :=
+  | (b : bytes) (at table width heads : u32) : u32 -> match at with
+    | _ when at = table -> heads
+    | _ -> (
+      let (p, _, _) := parts b (first b at);
+      let (q, _, _) := parts b (second b at);
+      let hash := product_key b p (product_key b q 1);
+      let next := place_pair b table width (hash % width) at p q heads;
+      index_pairs b (at + 20) table width next
+    )
+
+// A slot keeps the first pair. The third field links first occurrences
+// in reverse order. A later pair uses its third field to link to the
+// previous duplicate. Only the first pair needs a temporary list head
+// in its position word.
+let place_pair :=
+  | (b : bytes) (table width i at p q heads : u32) : u32 -> (
+    let slot  := table + 4 * i;
+    let found := arena.load32 b slot;
+    match found with
+      | 0 -> (
+        let _ := arena.store32 b (at + 16) heads;
+        arena.store32 b slot at
+      )
+      | _ when same_pair b p q found -> (
+        let _ := arena.store32 b (at + 16) (arena.at_pos b found);
+        let _ := arena.store32 b (found + 4) at;
+        heads
+      )
+      | _ -> place_pair b table width ((i + 1) % width) at p q heads
+  )
+
+let same_pair :=
+  | (b : bytes) (p q link : u32) : bool -> (
+    let (x, _, _) := parts b (first b link);
+    let (y, _, _) := parts b (second b link);
+    same_powers b p q x y
+  )
+
+// The table can now be overwritten. Construct each product once, using
+// the factor order of its first pair. The constant comes last in row
+// order, so it can only be the first group visited here.
+let build_sum :=
+  | (b : bytes) (heads sum : u32) : u32 -> match heads with
+    | _ when arena.failed b -> 0
+    | 0 -> sum
+    | _ -> (
+      let (p, a, _) := parts b (first b heads);
+      let (q, c, _) := parts b (second b heads);
+      let more    := arena.at_pos b heads;
+      let _       := arena.store32 b (heads + 4) 0;
+      let count   := contributions b more (times_nat b a c);
+      let product := merged b p q;
+      let next    := match product with
+        | 0 -> numeral b count
+        | _ -> counted b product count sum;
+      build_sum b (third b heads) next
+    )
+
+let contributions :=
+  | (b : bytes) (link acc : u32) : u32 -> match link with
+    | _ when arena.failed b -> 0
+    | 0 -> acc
+    | _ -> (
+      let (_, a, _) := parts b (first b link);
+      let (_, c, _) := parts b (second b link);
+      let next := add_nat b acc (times_nat b a c) 0 0;
+      contributions b (third b link) next
+    )

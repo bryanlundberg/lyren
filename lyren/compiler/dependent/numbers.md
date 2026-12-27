@@ -74,9 +74,39 @@ walks take time proportional to the factors in the two sums. Clearing
 every slot instead exhausted the native step budget in the
 [repeated product probe](tests/product_bench.lyr).
 
-Shared variables, factors that need conversion and insufficient room
-for the links use repeated insertion. This can take quadratic time
-in the number of pairs.
+### Grouping term pairs
+
+When the sets overlap, different pairs can have the same product.
+For each product r, its coefficient is the sum of `a[p]*b[q]` over
+all pairs with `p*q = r`. For example, in `(N*a*a + 2*a*b + b*b)^2`
+the three contributions to `a*a*b*b` are N, 4 and N.
+
+Make a contiguous list of private links (53) in row order. Each link
+points to its two source terms. Index the links by the symmetric hash of
+the combined factors. Check each candidate by degree and multiplicities,
+just as for [individual products](#indexing-products). Reading the two
+lists of factors separately avoids allocating a product while the table
+is live.
+
+Each slot keeps the first pair of its group. The third fields of these
+pairs link the groups in reverse order of first occurrence. Within a
+group, the position word of its first pair points to the last duplicate.
+The third field of each duplicate points to the preceding duplicate.
+After probing, walk the groups, clear the temporary position words
+and add the contributions. Construct each product just once, in the
+factor order of the first pair. The constant pair comes last in row
+order, so the reversed walk starts with it when present.
+
+For m and n nonconstant terms the upper estimate is `(m+1)*(n+1)`
+pairs. Check by division before forming this product. Allow six records
+per estimated pair for the link, up to two copied factors, the sum cell,
+its numeral and the type of the numeral. Higher degrees and extra limbs
+use the ordinary arena checks. The temporary table of two words per
+actual pair plus one word fits in the space for the result.
+
+Below 16 estimated pairs, or if the space check fails, use insertion.
+Factors requiring conversion also use insertion. That path and long
+probe chains can still take quadratic time in the number of pairs.
 
 ### Single multipliers and addition
 
