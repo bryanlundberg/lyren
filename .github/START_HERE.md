@@ -112,8 +112,10 @@ block the verifier allows and adds a single literal.
 The [general dominator search](../coda/graph/flow.lyr) keeps the depth-first
 tree and its postorder when every reachable edge starts in the subtree
 of its target's parent. The [graph tests](../tests/compiler/coda/graph/paths.lyr)
-check a cycle with and without a second entry at maximum depth. On a small
-graph each source contributes just once per target. In suite 52
+check a cycle with and without a second entry at maximum depth. Below
+64 blocks, the walk records extra predecessors and back edges in
+[one list per block](../tests/compiler/coda/graph/README.md). Resolve
+the predecessors before checking a back edge. In suite 52
 `report fold` on [`s240`](../tests/compiler/coda/graph/apart.lyr) now
 keeps all 1,044,960 cells within the step budget. Check the
 [pass cases](../tests/compiler/coda/graph/README.md#passes) and compare

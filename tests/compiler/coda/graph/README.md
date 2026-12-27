@@ -147,6 +147,12 @@ It also checks the exact order of a fork with a shared successor and an
 unreachable block. Reversing two edges puts the shared successor inside
 or outside another subtree in postorder. Both searches must put the
 subtree back together and give the same order in either case.
+In `two_entries` the walk sees the back edge from 3 to 2 before the
+edge from 0 to 3. The quick search has to use the latter first to
+see that 1 does not dominate 2. In `crowded` the only way out of the
+entry leads to block 1. Every other block has a switch with 496 cases
+and a default. All 61 children of 1 must have weight one. The word
+behind the 32 KiB of visits must survive all 30,814 switch edges.
 The general search can use the depth-first tree if every edge it
 follows starts in the subtree of its target's parent. One graph sends
 control to a finished sibling while that parent is still open.

@@ -123,95 +123,127 @@ let clear_from :=
 // the steps up would add up, so the graph has few blocks.
 let {pub} most_quick := 64
 
+// Reserve eight bytes per stack frame in visits, then four per extra
+// edge. At most 62 descents and 62 returns split the walk into at most
+// 125 runs from one source. Each adds at most one edge per non-entry
+// target. So 512 + 4 * 125 * 62 bytes fit in the 32 KiB of visits.
+let edges := 8 * most_quick
+
 // Return 0 if a loop has more than one entry, or else the number of blocks.
 let quick :=
   | (b : bytes) : u32 -> (
-    let reached := open b places.visits 0 0;
-    let _       := set_parent b 0 0;
-    match meet_all b reached with
-      | false -> 0
-      | true  -> rank b reached
+    let (reached, used) := open b places.visits 0 0 0 edges;
+    match used with
+      | _ when used = edges       -> reached
+      | _ when meet_all b reached -> rank b reached
+      | _                         -> 0
   )
 
-// Only a new block needs a visit on the stack. Keep the current one
-// in the arguments, including while following edges to known blocks.
+// Start with the depth-first parent and count completed blocks to
+// get the subtree size. If there are no other edges to consider, the
+// tree and its postorder already give all the answers.
 let open :=
-  | (b : bytes) (at n numbered : u32) : u32 -> (
-    let _ := set_order  b n no_block;
-    let _ := set_weight b n 1;
+  | (b : bytes) (at n from numbered free : u32) : (u32, u32) -> (
+    let _ := cells.store4 b (row n + 12) (65536 * numbered);
+    let _ := cells.store4 b (row n + 8) (no_block + 65536 * from);
     let (edge, left) := ending b n |> code.first_edge b;
-    walk b at n edge left numbered
+    walk b at n edge left numbered free
   )
 
+// Keep the low weight byte for the subtree size. The high byte
+// remembers the last source until the walk has taken every edge.
 let walk :=
-  | (b : bytes) (at n edge left numbered : u32) : u32 -> match left with
+  | (b : bytes) (at n edge left numbered free : u32) : (u32, u32) -> match left with
     | 0 -> (
       let _ := cells.store b (places.sequence + 2 * numbered) n;
       let _ := set_order b n (numbered + 1);
+      let _ := put (b, row n + 14, numbered + 1 - get (b, row n + 14));
       match at with
-        | _ when at = places.visits -> numbered + 1
+        | _ when at = places.visits -> (numbered + 1, free)
         | _ -> (
           let both := cells.load4 b (at - 8);
           let next := cells.load4 b (at - 4);
-          walk b (at - 8) (both % 65536) next (both / 65536) (numbered + 1)
+          walk b (at - 8) (both % 65536) next (both / 65536) (numbered + 1) free
         )
     )
     | _ -> (
       let target := cells.load b edge;
       let (following, rest) := code.next_edge b edge left;
-      match order b target with
+      let found := tree b target;
+      match found % 65536 with
         | 0 -> (
           let _ := cells.store4 b at (n + 65536 * rest);
           let _ := cells.store4 b (at + 4) following;
-          open b (at + 8) target numbered
+          open b (at + 8) target n numbered free
         )
-        | _ -> walk b at n following rest numbered
+        | _ -> (
+          let next := extra b n target found free;
+          walk b at n following rest numbered next
+        )
     )
 
-// Take the first `left` blocks of the sequence from the last one on, so a block comes
-// behind all those that lead to it.
+// The tree parent already contributes. If it is the entry, no edge
+// can change it. For any other source, keep one edge per target in a run.
+let extra :=
+  | (b : bytes) (n target found free : u32) : u32 -> match found / 65536 with
+    | 0 -> free
+    | _ when found / 65536 = n                -> free
+    | _ when get (b, row target + 15) = n + 1 -> free
+    | _ -> (
+      let _ := put (b, row target + 15, n + 1);
+      match found % 65536 with
+        | 65535 -> add_edge b free n (target + most_quick)
+        | _     -> add_edge b free target n
+    )
+
+// The first-value field heads a list of edges for each block. While
+// the block is open, add its edges back to ancestors, tagged by
+// most_quick. Only after it closes can other sources add their edges
+// into it. Prepending puts these predecessors before the back edges.
+let add_edge :=
+  | (b : bytes) (free n other : u32) : u32 -> (
+    let _ := cells.store4 b (places.visits + free) (other + 65536 * first_value b n);
+    let _ := set_first_value b n free;
+    free + 4
+  )
+
+// Reverse postorder puts each forward predecessor before its target.
+// Reset the first value and weight for rank as each list is taken.
 let meet_all :=
   | (b : bytes) (left : u32) : bool -> match left with
     | 0 -> true
     | _ -> (
-      let n := cells.load b (places.sequence + 2 * (left - 1));
-      let (edge, count) := ending b n |> code.first_edge b;
-      match meet b n edge count with
-        | false -> false
-        | true  -> meet_all b (left - 1)
+      let n    := cells.load b (places.sequence + 2 * (left - 1));
+      let head := first_value b n;
+      let _    := cells.store4 b (row n + 12) 65536;
+      meet b n head (left - 1)
     )
 
-// The walk is over. Reuse one byte of visits per target for the last
-// source that contributed to its parent. The first edge to a target
-// other than the entry sees no_block and writes the byte before any read.
-// All edges from n are together. Once the parent dominates n, another
-// edge from n cannot change it. The entry already dominates every source.
+// Find the common dominator of the tree parent and all other
+// predecessors first. Now an edge back to a loop header is harmless
+// if the header's parent dominates this source. Otherwise use the
+// general search for the loop with more than one entry.
 let meet :=
-  | (b : bytes) (n edge left : u32) : bool -> match left with
-    | 0 -> true
+  | (b : bytes) (n head left : u32) : bool -> match head with
+    | 0 -> meet_all b left
     | _ -> (
-      let target := cells.load b edge;
-      let (following, rest) := code.next_edge b edge left;
-      let last := places.visits + target;
-      let over := parent b target;
-      let both := match over with
-        | 65535 -> (
-          let _ := put (b, last, n);
-          n
+      let pair  := cells.load4 b (places.visits + head);
+      let other := pair % 65536;
+      match other with
+        | _ when other < most_quick -> (
+          let over := parent b n;
+          let _    := match over with
+            | 0 -> 0
+            | _ -> common b over other |> set_parent b n;
+          meet b n (pair / 65536) left
         )
-        | 0     -> 0
-        | _ when get (b, last) = n -> over
         | _ -> (
-          let _ := put (b, last, n);
-          common b over n
-        );
-      match both with
-        | _ when both = over -> meet b n following rest
-        | _ when order b target < order b n -> (
-          let _ := set_parent b target both;
-          meet b n following rest
+          let over := parent b (other - most_quick);
+          match over with
+            | 0 -> meet b n (pair / 65536) left
+            | _ when over = common b over n -> meet b n (pair / 65536) left
+            | _                             -> false
         )
-        | _                                 -> false
     )
 
 // The lowest block that dominates both or is one of them.
