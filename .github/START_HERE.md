@@ -109,10 +109,10 @@ When the chain settles backwards, `inputs` visits the replacements
 in reverse order to shorten them before rewriting. The `r4094` case
 in [suite 52](../tests/compiler/coda/graph/passes.txt) uses every
 block the verifier allows and adds a single literal.
-The [dominator order](../coda/graph/flow.lyr)
-uses subtree sizes to place blocks in two walks. The
-[graph tests](../tests/compiler/coda/graph/paths.lyr) check the order when a
-join separates a block from its dominator in postorder. On a small
+The [general dominator search](../coda/graph/flow.lyr) keeps the depth-first
+tree and its postorder when every reachable edge starts in the subtree
+of its target's parent. The [graph tests](../tests/compiler/coda/graph/paths.lyr)
+check a cycle with and without a second entry at maximum depth. On a small
 graph each source contributes just once per target. In suite 52
 `report fold` on [`s240`](../tests/compiler/coda/graph/apart.lyr) now
 keeps all 1,044,960 cells within the step budget. Check the

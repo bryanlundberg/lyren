@@ -630,7 +630,7 @@ of `coda/graph` and its six programs.
 | [types.lyr](types.lyr), [signatures.lyr](signatures.lyr) | The text of a type, and the number of each signature of a [reference](references.md) |
 | [code.lyr](code.lyr) | Steps through the cells |
 | [dominators.lyr](dominators.lyr) | The block above each one, found in nearly linear time |
-| [flow.lyr](flow.lyr) | Blocks, their order and which ones dominate others. A small function has a quicker search for that |
+| [flow.lyr](flow.lyr) | Blocks, their order and which ones dominate others. Small functions have a quick search. The general search uses the depth-first tree itself when every reachable edge starts in the subtree of its target's parent |
 | [homes.lyr](homes.lyr) | The block and the type of each value |
 | [work.lyr](work.lyr), [starts.lyr](starts.lyr) | The work for a module and the place and work of each function |
 | [segments.lyr](segments.lyr), [filled.lyr](filled.lyr) | [Start data](data.md) in a tool, and as a part of a WebAssembly module |

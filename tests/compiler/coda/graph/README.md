@@ -59,10 +59,10 @@ first block after the entry should gain a literal.
 With an `s` the number counts functions of 63 blocks, the most that
 take the [quick dominator search](../../../../coda/graph/flow.lyr).
 The first 62 blocks form a path to a switch. Its 1,024 cases alternate
-between blocks 2 and 3 and the default also goes to 3. In `s240` the
-two searches for `report fold` spend the budget if they climb the path
-for every edge. Two targets need just two climbs per search. Nothing
-folds, so all 4,354 cells of each function stay.
+between blocks 2 and 3 and the default also goes to 3. The two targets
+need just two climbs of the path per search. In `s240` the verifier
+keeps the blocks for `report fold`. Nothing folds, so all 4,354 cells
+of each function stay.
 
 | Module | Shows |
 | --- | --- |
@@ -147,6 +147,13 @@ It also checks the exact order of a fork with a shared successor and an
 unreachable block. Reversing two edges puts the shared successor inside
 or outside another subtree in postorder. Both searches must put the
 subtree back together and give the same order in either case.
+The general search can use the depth-first tree if every edge it
+follows starts in the subtree of its target's parent. One graph sends
+control to a finished sibling while that parent is still open.
+Two more reach the limit of 4,096 blocks. The entry leads to block 1
+of a cycle through 4,095 blocks. An extra edge from the entry straight
+to block 4,095 changes its immediate dominator from 4,094 to 0 and
+reduces the subtree of block 1 by one. The walk sees this edge last.
 Repeated edges contribute the same predecessor. The verifier still
 checks each argument. In [same_target_unseen](cases.txt) the second
 case supplies a value from a sibling block and must give G1.
