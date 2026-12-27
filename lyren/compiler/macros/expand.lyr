@@ -99,15 +99,54 @@ let source_start :=
       | _                                -> i
   )
 
+// The expansion of the unit as its length, with the imports of the file in front.
+let expansion :=
+  | (b out : bytes) (start : u32) : u32 -> (
+    let at := copy_source out 0 b 0 (import_stop b);
+    expand_calls b out (source_start b start) at
+  )
+
+// Where the text behind the imports of the file starts, or 0 if it has none.
+let import_stop :=
+  | (b : bytes) : u32 -> (
+    let p := behind_imports b token_rows;
+    match p = token_rows with
+      | true  -> 0
+      | false -> source_start b (word b (p - 4) + 1)
+  )
+
+// The token behind the imports from p on. Each has a list of words, and any other let
+// of a path, such as env.memory, has a sign or the next let behind the path.
+let behind_imports :=
+  | (b : bytes) (p : u32) : u32 -> match word b p with
+    | 128 when word b (p + 24) = 46 -> (
+      let next := words_end b (p + 36);
+      match next with
+        | 0 -> p
+        | _ -> behind_imports b next
+    )
+    | _                             -> p
+
+let words_end :=
+  | (b : bytes) (p : u32) : u32 -> match word b p with
+    | 0   -> 0
+    | 41  -> p + 12
+    | 128 -> 0
+    | 139 -> 0
+    | _   -> words_end b (p + 12)
+
 let prepare_unit :=
   | (b : bytes) -> (
     let length := ingest b 0;
     let _      := copy_span b instruction_rows b 0 length;
     let _      := lex b 0 token_rows 0 expects_any;
-    let _      := seek_token b token_rows;
-    let start  := templates b 0;
-    let first  := position b;
-    let _      := match start with
+    let head   := behind_imports b token_rows;
+    let _      := seek_token b head;
+    let start  := match word b (head + 24) with
+      | 33 -> templates b (import_stop b)
+      | _  -> 0;
+    let first := position b;
+    let _     := match start with
       | 0 -> next_call b first plain_unit
       | _ -> (
         let _ := check_globals b;

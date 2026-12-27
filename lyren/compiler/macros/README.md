@@ -127,6 +127,9 @@ Append these files in order, with LF between files.
 3. [expand.lyr](expand.lyr) checks arguments and expands at token boundaries.
 4. [filter.lyr](filter.lyr) checks the staged unit and owns main.
 
+The imports of the words that a file uses stand in front of its templates. They stay in
+front of the expansion, and a place in them is its own origin.
+
 The unit exceeds the 122,879 source bytes that C0 reads, so compile it with the
 [wide compiler](../../bootstrap/c0/core/README.md#units-with-more-tokens) and
 lower it as an ordinary native program.
