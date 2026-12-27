@@ -94,6 +94,12 @@ alias that the checker cannot resolve gives `err reentrant` at run time.
 Sharing a loan across workers requires [both send and sync](sharing.md)
 of the payload.
 
+No request has priority. Readers that overlap without a gap can keep a
+writer waiting for as long as they go on. The wait of a native program has
+a limit, as that for a mutex has. Behind it the program ends with
+`Not completed: mutex stalled`. A long computation under a lock can reach
+that limit, so do it before you take the guard.
+
 ## Recovery
 
 `lock_error a` can hold a recovery handle. Until a match rules that out,
