@@ -19,19 +19,23 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
 3. Selected cases are wrapped with [`wrap.lyr`](../machine/wrap.lyr), lowered
    to standalone Linux x86-64 binaries with `//coda/targets:x64_linux`, executed
    natively, and compared with `//coda/graph:evaluate`.
-4. Every program in [entry_programs.txt](entry_programs.txt) runs through
+4. Every program in [entry_programs.txt](entry_programs.txt) and
+   [frame_programs.txt](frame_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
    executes natively, and compares exact stdout, stderr and exit status against the
    Lyren reference evaluator (`P`), covering normal values, `main : () -> exit`
-   entries lowered through the F0 `["start", "exit"]` import, and uncaught
+   entries lowered through the F0 `["start", "exit"]` import, uncaught
    prelude/user failures (`main failed with ...\n` via `send` on stream 2 and
-   `stop 1`, which WebAssembly lacks). [entry_refusals.lyr](entry_refusals.lyr) holds
+   `stop 1`, which WebAssembly lacks), layouts, and frames with cells, arrays, `mut`
+   places and closures. [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
+   array and 1,000,000 that make a cell and an array, each in 64 bytes of room.
+   [entry_refusals.lyr](entry_refusals.lyr) holds
    what Program mode refuses. Missing or non-unit `main` entries and non-printable
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`
-   and an unsupported host effect refuse with `unsupported effects@<offset>`, and user
-   flat memory refuses with `unsupported memory@<offset>`: the native runs of `fill`
-   show the end of that memory.
+   and an unsupported host effect refuse with `unsupported effects@<offset>`, and the
+   bump heap and a frame in a recursion that is no tail call refuse with
+   `unsupported memory@<offset>`: the native runs of `fill` show the end of that memory.
 5. Every module in [refusals.txt](refusals.txt) is accepted by `lsp_settle` and
    refused cleanly by `next_coda` with exit 1 and the expected verdict and
    source offset.

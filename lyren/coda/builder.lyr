@@ -197,6 +197,18 @@ let op_send         := 59
 
 let op_stop         := 60
 
+let op_load16   := 61
+
+let op_store16  := 62
+
+let op_fill     := 63
+
+let op_enter    := 64
+
+let op_leave    := 65
+
+let op_room     := 66
+
 // Block ending kinds.
 let end_open     := 0
 
@@ -228,6 +240,7 @@ let ir_reset :=
     let _ := store_word f ir_rt_mask_off     0;
     let _ := store_word f coda_val_depth_off 0;
     let _ := store_word f coda_val_count_off 0;
+    let _ := fr_reset_fn f;
     store_word f ir_scratch_top_off 0
   )
 
@@ -282,11 +295,29 @@ let ir_vlist_push_seq :=
       ir_vlist_push_seq e f (vstart + 1) (count - 1) at
     )
 
+let fr_flag_value       := 0
+
+let fr_flag_mut_local   := 1
+
+let fr_flag_borrowed    := 2
+
+let fr_flag_mut_param   := 3
+
 let ir_bind_node :=
   | (f : bytes) (node vstart vcount : u32) : u32 -> (
     let row := ir_binder_row node;
     let _   := store_word f row vstart;
-    store_word f (row + 4) vcount
+    let _   := store_word f (row + 4) vcount;
+    fr_set_bflag f node fr_flag_value
+  )
+
+let fr_bind_place :=
+  | (e f : bytes) (node addr flag at : u32) : u32 -> (
+    let vl  := ir_vlist_push e f addr at;
+    let row := ir_binder_row node;
+    let _   := store_word f row vl;
+    let _   := store_word f (row + 4) 1;
+    fr_set_bflag f node flag
   )
 
 let ir_lookup_node :=
@@ -341,6 +372,81 @@ let emit_write :=
 
 let emit_stop :=
   | (e f : bytes) (a at : u32) : u32 -> ir_emit e f op_stop a 0 0 0 at
+
+let emit_load16 :=
+  | (e f : bytes) (addr at : u32) : u32 -> (
+    let _ := ir_use_memory f at;
+    ir_emit e f op_load16 addr 0 0 1 at
+  )
+
+let emit_store16 :=
+  | (e f : bytes) (addr val at : u32) : u32 -> (
+    let _ := ir_use_memory f at;
+    ir_emit e f op_store16 addr val 0 0 at
+  )
+
+let emit_fill :=
+  | (e f : bytes) (addr val count at : u32) : u32 -> (
+    let _ := ir_use_memory f at;
+    ir_emit e f op_fill addr val count 0 at
+  )
+
+let emit_room :=
+  | (e f : bytes) (at : u32) : u32 -> ir_emit e f op_room 0 0 0 1 at
+
+// Prepend an instruction with pre-allocated `vstart`/`vcount` to `blk`.
+let ir_prepend_inst :=
+  | (e f : bytes) (blk op a b c vstart vcount at : u32) : u32 -> (
+    let used := load_word f ir_inst_count_off;
+    match true with
+      | _ when elaborate_failed e              -> 0
+      | _ when opposite (used < ir_inst_limit) -> exhausted e limit_steps at
+      | _ -> (
+        let idx  := used + 1;
+        let row  := ir_inst_row idx;
+        let brow := ir_blk_row blk;
+        let head := load_word f (brow + 12);
+        let _    := store_word f ir_inst_count_off idx;
+        let _    := store_word f row head;
+        let _    := store_word f (row + 4)  op;
+        let _    := store_word f (row + 8)  a;
+        let _    := store_word f (row + 12) b;
+        let _    := store_word f (row + 16) c;
+        let _    := store_word f (row + 20) vstart;
+        let _    := store_word f (row + 24) vcount;
+        let _    := store_word f (brow + 12) idx;
+        match head with
+          | 0 -> store_word f (brow + 16) idx
+          | _ -> idx
+      )
+  )
+
+// Append an instruction (0 results) to a specific block `blk`.
+let ir_append_inst_to :=
+  | (e f : bytes) (blk op a b c at : u32) : u32 -> (
+    let used := load_word f ir_inst_count_off;
+    match true with
+      | _ when elaborate_failed e              -> 0
+      | _ when opposite (used < ir_inst_limit) -> exhausted e limit_steps at
+      | _ -> (
+        let idx  := used + 1;
+        let row  := ir_inst_row idx;
+        let brow := ir_blk_row blk;
+        let tail := load_word f (brow + 16);
+        let _    := store_word f ir_inst_count_off idx;
+        let _    := store_word f row 0;
+        let _    := store_word f (row + 4)  op;
+        let _    := store_word f (row + 8)  a;
+        let _    := store_word f (row + 12) b;
+        let _    := store_word f (row + 16) c;
+        let _    := store_word f (row + 20) 0;
+        let _    := store_word f (row + 24) 0;
+        let _    := match tail with
+          | 0 -> store_word f (brow + 12) idx
+          | _ -> store_word f (ir_inst_row tail) idx;
+        store_word f (brow + 16) idx
+      )
+  )
 
 // Append an instruction to the current block, returning its first virtual vid.
 let ir_emit :=

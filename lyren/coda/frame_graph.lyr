@@ -1,0 +1,438 @@
+// Per-function frame finalization (`enter`/`room`/`leave`), Wire v1 call-graph
+// recording, Tarjan SCC cycle analysis, and module `"room"` / `"memory"` page
+// computation for next_coda.
+
+let fr_fn_limit   := 2048
+
+let fr_edge_limit := 16384
+
+// Initialize module-level frame and call-graph tables. Row 0 of the functions is
+// `fr_any_ref_id`: a call through a reference goes to it, and from it a tail edge goes to
+// every function that a reference names.
+let fr_reset_module :=
+  | (f : bytes) (prog : bool) : u32 -> (
+    let base := match prog with
+      | true  -> fr_prog_base_addr
+      | false -> fr_lib_base_addr;
+    let pbit := match prog with
+      | true  -> 1
+      | false -> 0;
+    let _ := store_word f fr_base_addr_off  base;
+    let _ := store_word f fr_is_prog_off    pbit;
+    let _ := store_word f fr_mod_bump_off   0;
+    let _ := store_word f fr_mod_frame_off  0;
+    let _ := store_word f fr_fn_count_off   1;
+    let _ := store_word f fr_edge_count_off 0;
+    let _ := store_word f fr_any_frame_off  0;
+    let _ := store_word f fr_ast_ecnt_off   0;
+    let _ := fr_zero_words f (fr_fn_row 0) 0 6;
+    let _ := store_word f (fr_fn_row 0) fr_any_ref_id;
+    let _ := fr_zero_bytes f fr_ast_cycle_base 0 1024;
+    fr_zero_words f fr_ast_head_base 0 1024
+  )
+
+let fr_zero_bytes :=
+  | (f : bytes) (base i count : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := put (f, base + i, 0);
+      fr_zero_bytes f base (i + 1) count
+    )
+
+let fr_zero_words :=
+  | (f : bytes) (base i count : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f (base + i * 4) 0;
+      fr_zero_words f base (i + 1) count
+    )
+
+// Finalize the current function's frame prologue/epilogues (`enter`/`room`/
+// `leave`) and record it and its outgoing calls in the Wire v1 call graph.
+let fr_finalize_func :=
+  | (e f : bytes) (fn_id at : u32) : u32 -> (
+    let used  := load_word f fr_used_off;
+    let align := load_word f fr_align_off;
+    let in_b  := load_word f fr_in_off;
+    let tused := load_word f fr_tused_off;
+    let pad   := match 8 < align with
+      | true  -> align - 8
+      | false -> 0;
+    let raw_t := round_up used 8 + pad + in_b;
+    let need  := match raw_t with
+      | 0 -> match load_word f fr_force_off with
+        | 0 -> 0
+        | _ -> 64
+      | _ -> larger 64 (round_up raw_t 8);
+    let _ := match true with
+      | _ when 0 < need -> (
+        let _ := store_word f fr_any_frame_off 1;
+        let _ := fr_prepend_prologue e f need used align tused at;
+        fr_append_leaves e f need 0 (load_word f ir_emit_count_off) at
+      )
+      | _ when tused = 1 -> fr_prepend_frameless_top e f at
+      | _                -> 0;
+    fr_record_func e f fn_id need (load_word f fr_stage_off) at
+  )
+
+let fr_prepend_prologue :=
+  | (e f : bytes) (need used align tused at : u32) : u32 -> (
+    let blk0 := load_word f ir_emit_base;
+    let fvid := load_word f fr_fvid_off;
+    let tvid := load_word f fr_tvid_off;
+    let base := load_word f fr_base_addr_off;
+    let need_addr := 0 < used + tused;
+    let _ := match need_addr with
+      | false -> 0
+      | true  -> (
+        let rvid := ir_alloc_vids e f 1 at;
+        let bvid := ir_alloc_vids e f 1 at;
+        let raw  := match 8 < align with
+          | true  -> ir_alloc_vids e f 1 at
+          | false -> fvid;
+        let _ := match tused with
+          | 0 -> 0
+          | _ -> (
+            let nvid := ir_alloc_vids e f 1 at;
+            let _    := ir_prepend_inst e f blk0 op_add raw nvid 0 tvid 1 at;
+            ir_prepend_inst e f blk0 op_const32 need 0 0 nvid 1 at
+          );
+        let _ := match 8 < align with
+          | false -> 0
+          | true  -> (
+            let m1   := ir_alloc_vids e f 1 at;
+            let msk  := ir_alloc_vids e f 1 at;
+            let sum  := ir_alloc_vids e f 1 at;
+            let _    := ir_prepend_inst e f blk0 op_and sum msk 0 fvid 1 at;
+            let _    := ir_prepend_inst e f blk0 op_const32 (0 - align) 0 0 msk 1 at;
+            let _    := ir_prepend_inst e f blk0 op_add raw m1 0 sum 1 at;
+            ir_prepend_inst e f blk0 op_const32 (align - 1) 0 0 m1 1 at
+          );
+        let _ := ir_prepend_inst e f blk0 op_add rvid bvid 0 raw 1 at;
+        let _ := ir_prepend_inst e f blk0 op_const32 base 0 0 bvid 1 at;
+        ir_prepend_inst e f blk0 op_room 0 0 0 rvid 1 at
+      );
+    ir_prepend_inst e f blk0 op_enter need 0 0 0 0 at
+  )
+
+let fr_prepend_frameless_top :=
+  | (e f : bytes) (at : u32) : u32 -> (
+    let blk0 := load_word f ir_emit_base;
+    let tvid := load_word f fr_tvid_off;
+    let base := load_word f fr_base_addr_off;
+    let rvid := ir_alloc_vids e f 1 at;
+    let bvid := ir_alloc_vids e f 1 at;
+    let _    := ir_prepend_inst e f blk0 op_add rvid bvid 0 tvid 1 at;
+    let _    := ir_prepend_inst e f blk0 op_const32 base 0 0 bvid 1 at;
+    ir_prepend_inst e f blk0 op_room 0 0 0 rvid 1 at
+  )
+
+let fr_append_leaves :=
+  | (e f : bytes) (need k count at : u32) : u32 -> match k < count with
+    | false -> 0
+    | true  -> (
+      let blk  := load_word f (ir_emit_base + k * 4);
+      let kind := load_word f (ir_blk_row blk + 20);
+      let _    := match kind with
+        | 1 -> ir_append_inst_to e f blk op_leave need 0 0 at
+        | 4 -> ir_append_inst_to e f blk op_leave need 0 0 at
+        | 6 -> ir_append_inst_to e f blk op_leave need 0 0 at
+        | _ -> 0;
+      fr_append_leaves e f need (k + 1) count at
+    )
+
+// Record a finalized function and its outgoing `call`/`tail` edges in the
+// module call-graph table.
+let fr_record_func :=
+  | (e f : bytes) (fn_id frame_size stage at : u32) : u32 -> (
+    let idx := load_word f fr_fn_count_off;
+    match idx < fr_fn_limit with
+      | false -> exhausted e limit_steps at
+      | true  -> (
+        let row := fr_fn_row idx;
+        let _   := store_word f row        fn_id;
+        let _   := store_word f (row + 4)  frame_size;
+        let _   := store_word f (row + 8)  stage;
+        let _   := store_word f (row + 12) at;
+        let _   := store_word f (row + 16) 0;
+        let _   := store_word f (row + 20) 0;
+        let _   := store_word f fr_fn_count_off (idx + 1);
+        fr_scan_ir_blocks e f idx 0 (load_word f ir_emit_count_off)
+      )
+  )
+
+let fr_scan_ir_blocks :=
+  | (e f : bytes) (src_idx k count : u32) : u32 -> match k < count with
+    | false -> 0
+    | true  -> (
+      let blk  := load_word f (ir_emit_base + k * 4);
+      let brow := ir_blk_row blk;
+      let _    := fr_scan_ir_insts e f src_idx (load_word f (brow + 12));
+      let _    := match load_word f (brow + 20) with
+        | 4 -> fr_add_cg_edge e f src_idx (load_word f (brow + 24)) 1
+        | 6 -> fr_add_cg_edge e f src_idx fr_any_ref_id 1
+        | _ -> 0;
+      fr_scan_ir_blocks e f src_idx (k + 1) count
+    )
+
+let fr_scan_ir_insts :=
+  | (e f : bytes) (src_idx idx : u32) : u32 -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row  := ir_inst_row idx;
+      let next := load_word f row;
+      let _    := match load_word f (row + 4) with
+        | 23 -> fr_add_cg_edge e f src_idx (load_word f (row + 8)) 0
+        | 52 -> fr_add_cg_edge e f 0       (load_word f (row + 8)) 1
+        | 53 -> fr_add_cg_edge e f src_idx fr_any_ref_id 0
+        | _  -> 0;
+      fr_scan_ir_insts e f src_idx next
+    )
+
+let fr_add_cg_edge :=
+  | (e f : bytes) (src_idx target_id is_tail : u32) : u32 -> (
+    let ec := load_word f fr_edge_count_off;
+    match ec < fr_edge_limit with
+      | false -> exhausted e limit_steps 0
+      | true  -> (
+        let eid  := ec + 1;
+        let erow := fr_edge_row ec;
+        let frow := fr_fn_row src_idx;
+        let prev := load_word f (frow + 16);
+        let _    := store_word f erow        prev;
+        let _    := store_word f (erow + 4)  target_id;
+        let _    := store_word f (erow + 8)  is_tail;
+        let _    := store_word f (frow + 16) eid;
+        store_word f fr_edge_count_off eid
+      )
+  )
+
+// Compute module `"room"` and `"memory"` pages from the Wire v1 call graph.
+// In Program mode, refuses non-tail recursive cycles cleanly.
+let fr_compute_room :=
+  | (e o f : bytes) (prog : bool) : u32 -> match load_word f fr_any_frame_off with
+    | 0 -> 0
+    | _ when fr_heap_missed o f -> unsupported e missing_memory
+      (load_word o out_bump_off - 1)
+    | _ -> (
+      let n := load_word f fr_fn_count_off;
+      let _ := fr_zero_words f fr_dfs_base 0 (n * 4);
+      let (has_nt, _, _) := fr_tarjan_all e f 0 n 0 0 false prog;
+      match elaborate_failed e with
+        | true  -> 0
+        | false -> (
+          let raw_r    := fr_max_req_room f 0 n 0;
+          let with_rec := fr_with_rec_room raw_r has_nt;
+          let room     := larger 64 (round_up with_rec 8);
+          let base     := load_word f fr_base_addr_off;
+          let pages    := larger 1 ((base + room + 65535) / 65536);
+          let _ := store_word o out_room_off  room;
+          store_word o out_pages_off pages
+        )
+    )
+
+// Whether a function uses the heap although the scan found none, so that the frames would
+// lie on it.
+let fr_heap_missed :=
+  | (o f : bytes) : bool -> match load_word o out_bump_off with
+    | 0 -> false
+    | _ -> load_word f fr_base_addr_off = fr_prog_base_addr
+
+let fr_with_rec_room :=
+  | (raw_r : u32) (has_nt : bool) : u32 -> match has_nt with
+    | false -> raw_r
+    | true  -> match 131072 < raw_r with
+      | true  -> raw_r
+      | false -> raw_r + 65536
+
+let fr_tarjan_all :=
+  | (e f : bytes) (u n timer sp : u32) (has_nt prog : bool) : (bool, u32, u32) ->
+    match true with
+      | _ when elaborate_failed e -> (has_nt, timer, sp)
+      | _ when opposite (u < n)   -> (has_nt, timer, sp)
+      | _ when 0 < fr_dfs_get f u 0 -> fr_tarjan_all e f (u + 1) n timer sp
+        has_nt prog
+      | _ -> (
+        let (nt1, t1, sp1) := fr_tarjan_dfs e f u n timer sp has_nt prog;
+        fr_tarjan_all e f (u + 1) n t1 sp1 nt1 prog
+      )
+
+let fr_tarjan_dfs :=
+  | (e f : bytes) (u n timer sp : u32) (has_nt prog : bool) : (bool, u32, u32) -> (
+    let t1 := timer + 1;
+    let _  := fr_dfs_set f u  0 t1;
+    let _  := fr_dfs_set f u  4 t1;
+    let _  := fr_dfs_set f u  8 1;
+    let _  := fr_dfs_set f sp 12 u;
+    let (nt1, t2, sp1) := fr_tarjan_edges e f u (load_word f (fr_fn_row u + 16))
+      n t1 (sp + 1) has_nt prog;
+    match true with
+      | _ when elaborate_failed e -> (nt1, t2, sp1)
+      | _ when fr_dfs_get f u 4 = fr_dfs_get f u 0 -> (
+        let (nt2, sp2) := fr_close_scc e f u n sp1 nt1 prog;
+        (nt2, t2, sp2)
+      )
+      | _ -> (nt1, t2, sp1)
+  )
+
+let fr_tarjan_edges :=
+  | (e f : bytes) (u edge n timer sp : u32) (has_nt prog : bool)
+    : (bool, u32, u32) -> match edge with
+    | 0 -> (has_nt, timer, sp)
+    | _ when elaborate_failed e -> (has_nt, timer, sp)
+    | _ -> (
+      let erow := fr_edge_row (edge - 1);
+      let next := load_word f erow;
+      let v    := fr_find_fn_idx f (load_word f (erow + 4)) 0 n;
+      match v = fr_fn_limit with
+        | true  -> fr_tarjan_edges e f u next n timer sp has_nt prog
+        | false -> match fr_dfs_get f v 0 with
+          | 0 -> (
+            let (nt1, t1, sp1) := fr_tarjan_dfs e f v n timer sp has_nt prog;
+            let _ := fr_lower_low f u (fr_dfs_get f v 4);
+            fr_tarjan_edges e f u next n t1 sp1 nt1 prog
+          )
+          | _ -> (
+            let _ := match fr_dfs_get f v 8 with
+              | 1 -> fr_lower_low f u (fr_dfs_get f v 0)
+              | _ -> 0;
+            fr_tarjan_edges e f u next n timer sp has_nt prog
+          )
+    )
+
+// Complete the SCC rooted at `root`: mark members with `on = 2`, check for
+// non-tail intra-SCC edges, compute finite `scc_room`, and pop the stack.
+let fr_close_scc :=
+  | (e f : bytes) (root n sp : u32) (has_nt prog : bool) : (bool, u32) -> (
+    let base  := fr_mark_scc f root sp;
+    let nt_in := fr_scc_has_nontail f base sp n;
+    let _     := match nt_in with
+      | false -> 0
+      | true  -> match prog with
+        | true  -> unsupported e missing_memory (load_word f (fr_fn_row root + 12))
+        | false -> 0;
+    let room  := fr_scc_room f base sp n 0;
+    let _     := fr_finish_scc f base sp room;
+    let nt_ok := match nt_in with
+      | true  -> true
+      | false -> has_nt;
+    (nt_ok, base)
+  )
+
+let fr_mark_scc :=
+  | (f : bytes) (root sp : u32) : u32 -> (
+    let k := sp - 1;
+    let w := fr_dfs_get f k 12;
+    let _ := fr_dfs_set f w 8 2;
+    match w = root with
+      | true  -> k
+      | false -> fr_mark_scc f root k
+  )
+
+let fr_scc_has_nontail :=
+  | (f : bytes) (i sp n : u32) : bool -> match i < sp with
+    | false -> false
+    | true  -> (
+      let u := fr_dfs_get f i 12;
+      match fr_edges_have_intra_nt f (load_word f (fr_fn_row u + 16)) n with
+        | true  -> true
+        | false -> fr_scc_has_nontail f (i + 1) sp n
+    )
+
+let fr_edges_have_intra_nt :=
+  | (f : bytes) (edge n : u32) : bool -> match edge with
+    | 0 -> false
+    | _ -> (
+      let erow := fr_edge_row (edge - 1);
+      let next := load_word f erow;
+      match fr_edge_is_intra_nt f erow n with
+        | true  -> true
+        | false -> fr_edges_have_intra_nt f next n
+    )
+
+let fr_edge_is_intra_nt :=
+  | (f : bytes) (erow n : u32) : bool -> match load_word f (erow + 8) with
+    | 0 -> (
+      let v := fr_find_fn_idx f (load_word f (erow + 4)) 0 n;
+      match v < fr_fn_limit with
+        | true  -> fr_dfs_get f v 8 = 2
+        | false -> false
+    )
+    | _ -> false
+
+let fr_scc_room :=
+  | (f : bytes) (i sp n best : u32) : u32 -> match i < sp with
+    | false -> best
+    | true  -> (
+      let u    := fr_dfs_get f i 12;
+      let frow := fr_fn_row u;
+      let nf   := load_word f (frow + 4);
+      let stg  := load_word f (frow + 8);
+      let b1   := larger best (nf + stg);
+      let b2   := fr_scc_edges_room f (load_word f (frow + 16)) nf n b1;
+      fr_scc_room f (i + 1) sp n b2
+    )
+
+let fr_scc_edges_room :=
+  | (f : bytes) (edge nf n best : u32) : u32 -> match edge with
+    | 0 -> best
+    | _ -> (
+      let erow := fr_edge_row (edge - 1);
+      let next := load_word f erow;
+      let nb   := fr_edge_room_need f erow nf n best;
+      fr_scc_edges_room f next nf n nb
+    )
+
+let fr_edge_room_need :=
+  | (f : bytes) (erow nf n best : u32) : u32 -> (
+    let v := fr_find_fn_idx f (load_word f (erow + 4)) 0 n;
+    match true with
+      | _ when v = fr_fn_limit      -> best
+      | _ when fr_dfs_get f v 8 = 2 -> best
+      | _ -> (
+        let vr := load_word f (fr_fn_row v + 20);
+        match load_word f (erow + 8) with
+          | 0 -> larger best (nf + vr)
+          | _ -> larger best vr
+      )
+  )
+
+let fr_finish_scc :=
+  | (f : bytes) (i sp room : u32) : u32 -> match i < sp with
+    | false -> 0
+    | true  -> (
+      let w := fr_dfs_get f i 12;
+      let _ := fr_dfs_set f w 8 0;
+      let _ := store_word f (fr_fn_row w + 20) room;
+      fr_finish_scc f (i + 1) sp room
+    )
+
+let fr_max_req_room :=
+  | (f : bytes) (i n best : u32) : u32 -> match i < n with
+    | false -> best
+    | true  -> fr_max_req_room f (i + 1) n
+      (larger best (load_word f (fr_fn_row i + 20)))
+
+let fr_find_fn_idx :=
+  | (f : bytes) (fn_id i n : u32) : u32 -> match i < n with
+    | false -> fr_fn_limit
+    | true  -> match load_word f (fr_fn_row i) = fn_id with
+      | true  -> i
+      | false -> fr_find_fn_idx f fn_id (i + 1) n
+
+let fr_fn_row :=
+  | (idx : u32) : u32 -> fr_fn_table_base + idx * 24
+
+let fr_edge_row :=
+  | (idx : u32) : u32 -> fr_edge_table_base + idx * 12
+
+let fr_lower_low :=
+  | (f : bytes) (u v : u32) : u32 -> match v < fr_dfs_get f u 4 with
+    | true  -> fr_dfs_set f u 4 v
+    | false -> 0
+
+let fr_dfs_get :=
+  | (f : bytes) (u off : u32) : u32 -> load_word f (fr_dfs_base + u * 16 + off)
+
+let fr_dfs_set :=
+  | (f : bytes) (u off v : u32) : u32 -> store_word f (fr_dfs_base + u * 16 + off) v

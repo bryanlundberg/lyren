@@ -74,7 +74,7 @@ let lower_lambda :=
               let cs     := load_word f (row + 16);
               let cc     := load_word f (row + 20);
               let pbytes := cl_caps_bytes e f cs 0 cc 0 at;
-              let addr   := heap_alloc e f (4 + pbytes) at;
+              let addr   := cl_alloc_env e f (4 + pbytes) at;
               let _      := emit_store32 e f addr (emit_const32 e f tag at) at;
               let _      := cl_store_caps e f cs 0 cc addr 4 at;
               ir_vlist_one e f addr at
@@ -89,10 +89,16 @@ let lower_p2_lambda :=
       let cs     := load_word f (row + 16);
       let cc     := load_word f (row + 20);
       let pbytes := cl_caps_bytes e f cs 0 cc 0 at;
-      let addr   := heap_alloc e f (heap_min_bytes pbytes) at;
+      let addr   := cl_alloc_env e f pbytes at;
       let _      := cl_store_caps e f cs 0 cc addr 0 at;
       p2_make_pair e f (cl_fn_base + tag) addr at
     )
+
+// Room for the environment of a closure: in the frame if the closure cannot outlive it.
+let cl_alloc_env :=
+  | (e f : bytes) (nbytes at : u32) : u32 -> match fr_fn_closure_escapes f with
+    | true  -> heap_alloc    e f (heap_min_bytes nbytes)   at
+    | false -> fr_alloc_slot e f (heap_min_bytes nbytes) 8 at
 
 let cl_register_lambda :=
   | (b e f : bytes) (lam at : u32) : u32 -> (
@@ -292,7 +298,8 @@ let lower_over_decl :=
       | true  -> lower_arg b e f last (coda_input_of b e arg last dty)
       | false -> (0, 0);
     let (as1, ac1) := lower_args_lr b e f arg after dty 0 0 at;
-    let (fvs, fvc) := lower_direct_call b e f index as1 ac1 rem_ty 0 false at;
+    let (fvs, fvc) := lower_direct_call b e f index arg dty arity as1 ac1 rem_ty 0
+      false at;
     let (as2, ac2) := lower_args_lr b e f after last rem_ty 0 0 at;
     let is_p2      := p2_is_p2_arrow e f rem_ty;
     let want_c     := match is_p2 with
@@ -362,10 +369,20 @@ let cl_emit_dispatch_call :=
   | (b e f : bytes) (fn_val call_ty arg_n args_s args_c res_ty : u32) (tail : bool)
     (at : u32) : (u32, u32) -> (
     let disp := cl_register_dispatch e f call_ty arg_n at;
-    let vl   := ir_vlist_start f;
-    let _    := ir_vlist_push e f fn_val at;
-    let _    := ir_vlist_push_range e f args_s args_c at;
-    lower_direct_call b e f (cl_disp_fn_base + disp) vl (1 + args_c) res_ty 0 tail at
+    let can_tail := match tail with
+      | false -> false
+      | true  -> opposite (fr_has_local_frame f);
+    let (p_s, p_c) := fr_prepare_call_args e f call_ty arg_n args_s args_c
+      can_tail at;
+    let vl := ir_vlist_start f;
+    let _  := ir_vlist_push e f fn_val at;
+    let _  := ir_vlist_push_range e f p_s p_c at;
+    let res := lower_direct_call b e f (cl_disp_fn_base + disp) 0 0 0 vl
+      (1 + p_c) res_ty 0 can_tail at;
+    let rem_tail := match tail with
+      | true  -> opposite can_tail
+      | false -> false;
+    finish_tail e f res rem_tail
   )
 
 // Register or look up a partial-application closure entry.
@@ -404,7 +421,7 @@ let cl_emit_partial_val :=
         | true  -> 4
         | false -> 0;
       let abytes := cl_arrow_bytes e f orig_ty supplied_k at;
-      let addr   := heap_alloc e f (4 + ebytes + abytes) at;
+      let addr   := cl_alloc_env e f (4 + ebytes + abytes) at;
       let _      := emit_store32 e f addr (emit_const32 e f pa_tag at) at;
       let off0   := match has_opt with
         | true  -> (
@@ -578,79 +595,6 @@ let cl_arrow_after :=
       | _ when opposite (type_kind e t = type_arrow) -> 0
       | _ -> cl_arrow_after e (type_second e t) (k - 1)
   )
-
-// Structural runtime type equality for closed defunctionalization dispatch.
-// Ignores effects, regions, slice static lengths, and default numeral wrappers.
-let cl_same_type :=
-  | (e : bytes) (a b : u32) : bool -> (
-    let t1 := resolve e a;
-    let t2 := resolve e b;
-    match true with
-      | _ when t1 = t2 -> true
-      | _ when t1 = 0  -> false
-      | _ when t2 = 0  -> false
-      | _ when type_kind e t1 = type_fin -> match type_kind e t2 = type_fin with
-        | true  -> index_of e t1 = index_of e t2
-        | false -> false
-      | _ when type_kind e t2 = type_fin -> false
-      | _ when coda_is_int e t1 -> cl_same_int e t1 t2
-      | _ when opposite (type_kind e t1 = type_kind e t2) -> false
-      | _                                                 -> cl_same_compound e t1 t2
-  )
-
-let cl_same_int :=
-  | (e : bytes) (t1 t2 : u32) : bool -> match true with
-    | _ when opposite (coda_is_int e t2) -> false
-    | _ when opposite (coda_int_width e t1 = coda_int_width e t2) -> false
-    | _ -> match coda_int_signed e t1 with
-      | true  -> coda_int_signed e t2
-      | false -> opposite (coda_int_signed e t2)
-
-let cl_same_compound :=
-  | (e : bytes) (t1 t2 : u32) : bool -> match type_kind e t1 with
-    | 1  -> true
-    | 3  -> true
-    | 4  -> true
-    | 18 -> true
-    | 31 -> true
-    | 45 -> true
-    | 56 -> true
-    | 6  -> type_first e t1 = type_first e t2
-    | 7  -> cl_same_type e (type_first e t1) (type_first e t2)
-    | 8  -> cl_same_type e (type_first e t1) (type_first e t2)
-    | 9  -> cl_same_type e (type_first e t1) (type_first e t2)
-    | 10 -> cl_same_pair e t1 t2
-    | 15 -> cl_same_type e (type_first e t1) (type_first e t2)
-    | 28 -> cl_same_type e (type_first e t1) (type_first e t2)
-    | 29 -> cl_same_type e (type_first e t1) (type_first e t2)
-    | 30 -> cl_same_type e (type_first e t1) (type_first e t2)
-    | 33 -> cl_same_result e t1 t2
-    | 38 -> type_first e t1 = type_first e t2
-    | 39 -> type_first e t1 = type_first e t2
-    | 43 -> match type_second e t1 = type_second e t2 with
-      | false -> false
-      | true  -> cl_same_type e (type_first e t1) (type_first e t2)
-    | 44 -> cl_same_pair e t1 t2
-    | 46 -> match index_of e t1 = index_of e t2 with
-      | false -> false
-      | true  -> cl_same_type e (type_first e t1) (type_first e t2)
-    | 52 -> cl_same_type e (type_first e t1) (type_first e t2)
-    | 65 -> type_first e t1 = type_first e t2
-    | _  -> false
-
-let cl_same_result :=
-  | (e : bytes) (t1 t2 : u32) : bool -> match true with
-    | _ when is_either e t1 -> match is_either e t2 with
-      | true  -> cl_same_pair e t1 t2
-      | false -> false
-    | _ when is_either e t2 -> false
-    | _                     -> cl_same_pair e t1 t2
-
-let cl_same_pair :=
-  | (e : bytes) (t1 t2 : u32) : bool ->
-    match cl_same_type e (type_first e t1) (type_first e t2) with
-      | true  -> cl_same_type e (type_second e t1) (type_second e t2)
-      | false -> false
 
 let cl_entry_row :=
   | (tag : u32) : u32 -> cl_entry_base + tag * 32

@@ -36,7 +36,8 @@ let coda_is_stack_array :=
       | means_local _    -> false
       | means_declared _ -> false
 
-// Lower `stack.array t n`: bump-allocate zero-initialized flat memory.
+// Lower `stack.array t n`: allocate zero-initialized frame storage.
+// Frame bytes are reused across calls, so `fill` explicitly zeroes them.
 let lower_stack_array :=
   | (e f : bytes) (ty at : u32) : (u32, u32) -> (
     let len := index_of e ty;
@@ -47,15 +48,22 @@ let lower_stack_array :=
         (unsupported e missing_type_form at, 0)
       | _ -> (
         let elem   := resolve e (type_first e ty);
-        let stride := heap_type_bytes  e f   elem   at;
-        let total  := heap_array_bytes e len stride at;
-        match total with
-          | 0 -> ir_vlist_one e f (emit_const32 e f 0     at) at
-          | _ -> ir_vlist_one e f (heap_alloc   e f total at) at
+        let stride := coda_layout_size  e elem at;
+        let align  := coda_layout_align e elem at;
+        let total  := fr_array_bytes e len stride at;
+        match true with
+          | _ when elaborate_failed e -> (0, 0)
+          | _ when total = 0 -> ir_vlist_one e f (emit_const32 e f 0 at) at
+          | _ -> (
+            let addr := fr_alloc_slot e f total align at;
+            let _    := emit_fill e f addr (emit_const32 e f 0 at)
+              (emit_const32 e f total at) at;
+            ir_vlist_one e f addr at
+          )
       )
   )
 
-// Lower an array literal `[e0, e1, ...]`.
+// Lower an array literal `[e0, e1, ...]` into frame storage.
 let lower_array_lit :=
   | (b e f : bytes) (node at : u32) : (u32, u32) -> (
     let ty  := coda_node_type b e node;
@@ -67,11 +75,13 @@ let lower_array_lit :=
         (unsupported e missing_type_form at, 0)
       | _ -> (
         let elem   := resolve e (type_first e ty);
-        let stride := heap_type_bytes  e f   elem   at;
-        let total  := heap_array_bytes e len stride at;
-        let addr   := match total with
-          | 0 -> emit_const32 e f 0 at
-          | _ -> heap_alloc e f total at;
+        let stride := coda_layout_size  e elem at;
+        let align  := coda_layout_align e elem at;
+        let total  := fr_array_bytes e len stride at;
+        let addr   := match true with
+          | _ when elaborate_failed e -> 0
+          | _ when total = 0          -> emit_const32 e f 0 at
+          | _                         -> fr_alloc_slot e f total align at;
         let inner := first_child b node;
         let first := match node_kind b inner = tree_tuple with
           | true  -> first_child b inner
@@ -156,45 +166,134 @@ let lower_slice_bounds :=
       )
   )
 
-// Lower `xs[i] := e;`: evaluate xs, then i and its bounds check, then e, then store.
+// Lower a place assignment `lhs := rhs;` (element, field, or `mut` place).
 let lower_elem_assign :=
   | (b e f : bytes) (node at : u32) : (u32, u32) -> (
     let target := unwrapped b (first_child b node);
     let rhs    := next_sibling b (first_child b node);
-    let ok_lhs := match true with
-      | _ when opposite (node_detail b node = role_update) -> false
-      | _ when opposite (node_kind b target = tree_index)  -> false
-      | _ -> opposite (selects_range b target);
-    match ok_lhs with
+    match node_detail b node = role_update with
       | false -> (unsupported e missing_expression at, 0)
       | true  -> (
-        let operand := first_child b target;
-        let idx_nd  := first_child b (next_sibling b operand);
-        let (raw_p, raw_l, elem, is_vec) := lower_indexed_target b e f operand at;
-        match elaborate_failed e with
-          | true  -> (0, 0)
-          | false -> lower_elem_assign_at b e f idx_nd rhs raw_p raw_l elem is_vec at
-      )
-  )
-
-let lower_elem_assign_at :=
-  | (b e f : bytes) (idx_nd rhs raw_p raw_l elem : u32) (is_vec : bool) (at : u32)
-    : (u32, u32) -> (
-    let (idx_v, idx_ty) := lower_index_value b e f idx_nd at;
-    match elaborate_failed e with
-      | true  -> (0, 0)
-      | false -> (
-        let (base, len_v) := coda_resolve_indexed e f raw_p raw_l is_vec at;
-        let idx32  := coda_check_index e f idx_v idx_ty len_v at;
-        let stride := heap_type_bytes e f elem at;
-        let addr   := coda_elem_addr e f base idx32 stride at;
-        let (vs, _) := lower_expr b e f rhs false;
+        let (addr, lhs_ty) := lower_place_addr b e f target at;
         match true with
           | _ when elaborate_failed e            -> (0, 0)
           | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
           | _ -> (
-            let _ := heap_store_value e f elem addr 0 vs at;
-            (0, 0)
+            let (vs, _) := lower_expr b e f rhs false;
+            match true with
+              | _ when elaborate_failed e            -> (0, 0)
+              | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+              | _ -> (
+                let _ := coda_layout_store e f lhs_ty addr 0 vs at;
+                (0, 0)
+              )
+          )
+      )
+  )
+
+// Lower a place expression (`x`, `p.f`, `xs[i]`, `(p)`, `mut p`) to its
+// flat-memory `(addr_vid, inner_type)`.
+let lower_place_addr :=
+  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+    let inner := unwrapped b node;
+    match node_kind b inner with
+      | 1  -> lower_place_name b e f inner at
+      | 7  -> lower_place_apply b e f inner at
+      | 26 -> lower_place_select b e f inner at
+      | 30 when opposite (selects_range b inner) ->
+        lower_place_index b e f inner at
+      | _  -> (unsupported e missing_expression at, 0)
+  )
+
+let lower_place_name :=
+  | (b e f : bytes) (node at : u32) : (u32, u32) ->
+    match marked_meaning e node with
+      | means_local binder -> (
+        let fl := fr_get_bflag f binder;
+        let ty := coda_unloan e (coda_node_type b e node);
+        let (vs, _) := ir_lookup_node f binder;
+        match true with
+          | _ when fl = fr_flag_mut_local -> (ir_vlist_at f vs, ty)
+          | _ when fl = fr_flag_mut_param -> (ir_vlist_at f vs, ty)
+          | _ when coda_is_heap_mut_target e ty -> (ir_vlist_at f vs, ty)
+          | _ -> (unsupported e missing_expression at, 0)
+      )
+      | means_declared _ -> (unsupported e missing_expression at, 0)
+      | means_prelude    -> (unsupported e missing_expression at, 0)
+      | means_nothing    -> (unsupported e missing_expression at, 0)
+
+let lower_place_apply :=
+  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+    let head := first_child b node;
+    let arg  := next_sibling b head;
+    match true with
+      | _ when word_code b head = word_mut -> match marked_meaning e head with
+        | means_nothing    -> lower_place_addr b e f arg at
+        | means_prelude    -> lower_place_addr b e f arg at
+        | means_local _    -> (unsupported e missing_expression at, 0)
+        | means_declared _ -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let (vs, vc) := lower_lent b e f node false;
+        let ty       := coda_unloan e (coda_node_type b e node);
+        match true with
+          | _ when elaborate_failed e -> (0, 0)
+          | _ when vc = 1             -> (ir_vlist_at f vs, ty)
+          | _                         -> (unsupported e missing_expression at, 0)
+      )
+  )
+
+let lower_place_select :=
+  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+    let base  := first_child b node;
+    let label := next_sibling b base;
+    let (baddr, bt) := lower_place_addr b e f base at;
+    let fields      := coda_fields_of e bt;
+    match true with
+      | _ when elaborate_failed e            -> (0, 0)
+      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+      | _ when 0 < fields -> (
+        let foff := coda_layout_field_off b e bt label at;
+        let fty  := coda_field_ty_named b e fields label at;
+        (heap_addr_at e f baddr foff at, fty)
+      )
+      | _ when type_kind e bt = type_product -> (
+        let coff := coda_layout_comp_off b e bt label at;
+        let cty  := coda_comp_ty_named b e bt label at;
+        (heap_addr_at e f baddr coff at, cty)
+      )
+      | _ -> (unsupported e missing_expression at, 0)
+  )
+
+let coda_field_ty_named :=
+  | (b e : bytes) (field label at : u32) : u32 -> match field with
+    | 0 -> unsupported e missing_expression at
+    | _ -> match same_name b label (field_name b (field_element e field)) with
+      | true  -> resolve e (field_type e field)
+      | false -> coda_field_ty_named b e (next_field e field) label at
+
+let coda_comp_ty_named :=
+  | (b e : bytes) (comp label at : u32) : u32 -> match comp with
+    | 0 -> unsupported e missing_expression at
+    | _ -> match same_name b label (component_label e comp) with
+      | true  -> resolve e (type_first e comp)
+      | false -> coda_comp_ty_named b e (type_second e comp) label at
+
+let lower_place_index :=
+  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+    let operand := first_child b node;
+    let idx_nd  := first_child b (next_sibling b operand);
+    let (raw_p, raw_l, elem, is_vec) := lower_indexed_target b e f operand at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let (idx_v, idx_ty) := lower_index_value b e f idx_nd at;
+        match elaborate_failed e with
+          | true  -> (0, 0)
+          | false -> (
+            let (base, len_v) := coda_resolve_indexed e f raw_p raw_l is_vec at;
+            let idx32  := coda_check_index e f idx_v idx_ty len_v at;
+            let stride := coda_layout_size e elem at;
+            (coda_elem_addr e f base idx32 stride at, elem)
           )
       )
   )

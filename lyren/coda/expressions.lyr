@@ -91,10 +91,11 @@ let lower_name :=
             let _ := unsupported e missing_expression at;
             (0, 0)
           )
-          | false -> finish_tail e f (ir_lookup_node f binder) tail
+          | false -> finish_tail e f (lower_local_read b e f node binder at) tail
       | means_declared index -> match declaration_kind e index with
         | 2 -> finish_tail e f (lower_decl_value b e f index at) tail
-        | 3 -> lower_direct_call b e f index 0 0 (coda_node_type b e node) 0 tail at
+        | 3 -> lower_direct_call b e f index 0 0 0 0 0
+          (coda_node_type b e node) 0 tail at
         | 7 -> finish_tail e f (lower_nullary_ctor b e f node index at) tail
         | _ -> (
           let _ := unsupported e missing_expression at;
@@ -245,25 +246,89 @@ let lower_let_binding :=
             let _ := lower_attempt b e f inner true false (node_start b inner);
             0
           )
-          | false -> (
-            let (vs, _) := match coda_is_stack_array b e inner with
-              | true  -> lower_stack_array e f ty (node_start b inner)
-              | false -> lower_made b e f inner ty;
-            match true with
-              | _ when elaborate_failed e            -> 0
-              | _ when ir_blk_ended f (ir_cur_blk f) -> 0
-              | _ -> coda_bind_pattern b e f patterns ty vs at
+          | false -> lower_let_bind_val b e f patterns pat value inner ty at
+      )
+  )
+
+let lower_let_bind_val :=
+  | (b e f : bytes) (patterns pat value inner ty at : u32) : u32 -> (
+    let rt := resolve e ty;
+    let mut_place := match true with
+      | _ when inner = value                -> false
+      | _ when type_kind e rt = type_mut    -> false
+      | _ when coda_is_heap_mut_target e rt -> false
+      | _                                   -> coda_binds_name b e pat;
+    match mut_place with
+      | true -> (
+        let (vs, _) := lower_expr b e f inner false;
+        match true with
+          | _ when elaborate_failed e            -> 0
+          | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+          | _ -> (
+            let sz   := larger 1 (coda_layout_size e rt at);
+            let al   := coda_layout_align e rt at;
+            let addr := fr_alloc_slot e f sz al at;
+            let _    := coda_layout_store e f rt addr 0 vs at;
+            fr_bind_place e f pat addr fr_flag_mut_local at
           )
+      )
+      | false -> (
+        let (vs, _) := match coda_is_stack_array b e inner with
+          | true  -> lower_stack_array e f ty (node_start b inner)
+          | false -> lower_made b e f inner ty;
+        match true with
+          | _ when elaborate_failed e            -> 0
+          | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+          | _ -> (
+            let _ := coda_bind_pattern b e f patterns ty vs at;
+            match true with
+              | _ when opposite (type_kind e rt = type_mut) -> 0
+              | _ when coda_is_heap_mut_target e (type_first e rt) -> 0
+              | _ when coda_binds_name b e pat ->
+                fr_set_bflag f pat fr_flag_mut_local
+              | _ -> 0
+          )
+      )
+  )
+
+// Read a local binder: for `mut` frame-place binders, load from the place address.
+let lower_local_read :=
+  | (b e f : bytes) (node binder at : u32) : (u32, u32) -> (
+    let fl := fr_get_bflag f binder;
+    let is_place := match fl = fr_flag_mut_local with
+      | true  -> true
+      | false -> fl = fr_flag_mut_param;
+    match is_place with
+      | false -> ir_lookup_node f binder
+      | true  -> (
+        let (vs, _) := ir_lookup_node f binder;
+        let ty      := coda_unloan e (coda_node_type b e node);
+        coda_layout_load e f ty (ir_vlist_at f vs) 0 false at
       )
   )
 
 // Lower e in mut e, whose type is ty. Where e is a place that may change, ty is a loan of
 // that place, and any other e gives a value.
 let lower_made :=
-  | (b e f : bytes) (made ty : u32) : (u32, u32) ->
-    match type_kind e (resolve e ty) = type_mut with
-      | true  -> lower_lent b e f (unwrapped b made) false
+  | (b e f : bytes) (made ty : u32) : (u32, u32) -> (
+    let rt := resolve e ty;
+    match type_kind e rt = type_mut with
+      | true  -> lower_mut_loan b e f (unwrapped b made)
+        (resolve e (type_first e rt)) (node_start b made)
       | false -> lower_expr b e f made false
+  )
+
+let lower_mut_loan :=
+  | (b e f : bytes) (made inner_ty at : u32) : (u32, u32) ->
+    match true with
+      | _ when type_kind e inner_ty = type_slice -> lower_lent b e f made false
+      | _ when coda_is_heap_mut_target e inner_ty -> lower_lent b e f made false
+      | _ -> (
+        let (addr, _) := lower_place_addr b e f made at;
+        match elaborate_failed e with
+          | true  -> (0, 0)
+          | false -> ir_vlist_one e f addr at
+      )
 
 // Applications: bounded ops, divisions, log, some/ok/err, records, new,
 // sum constructors, decide_bool, scalar conversions, and user calls.
@@ -272,7 +337,10 @@ let lower_apply :=
     let head := first_child b node;
     let arg  := next_sibling b head;
     let ty   := coda_node_type b e node;
+    let lq   := coda_layout_query_kind b e head;
     match true with
+      | _ when 0 < lq ->
+        finish_tail e f (lower_layout_query b e f lq arg at) tail
       | _ when coda_is_unsupported_fn_ty e ty -> (
         let _ := unsupported e missing_expression at;
         (0, 0)
@@ -370,6 +438,8 @@ let lower_declared_call :=
     let kind := declaration_kind e index;
     let dty  := resolve e (declaration_type e index);
     match kind with
+      | 1 when type_kind e dty = type_layout_of ->
+        finish_tail e f (lower_record_call b e f ty arg at) tail
       | 1 when opposite (type_kind e dty = type_nominal) ->
         finish_tail e f (lower_convert b e f ty arg at) tail
       | 1 -> lower_nominal_call b e f node dty ty arg tail at
@@ -385,7 +455,7 @@ let lower_declared_call :=
           | _ when arg_n = arity -> (
             let (as_, ac)  := lower_call_args b e f node arg dty at;
             let callee_eff := coda_call_effects b e arg dty at;
-            lower_direct_call b e f index as_ ac ty callee_eff tail at
+            lower_direct_call b e f index arg dty arity as_ ac ty callee_eff tail at
           )
           | _ -> lower_declared_fn_call b e f node index dty arity arg arg_n ty tail at
       )
@@ -452,10 +522,14 @@ let lower_args_lr :=
 let lower_arg :=
   | (b e f : bytes) (arg fn : u32) : (u32, u32) -> (
     let res := match type_kind e fn with
-      | 10 -> match type_kind e (resolve e (type_first e fn)) with
-        | 8 -> lower_lent b e f (unwrapped b arg) false
-        | 9 -> lower_lent b e f (unwrapped b arg) false
-        | _ -> lower_expr b e f arg false
+      | 10 -> (
+        let dom := resolve e (type_first e fn);
+        match type_kind e dom with
+          | 8 -> lower_lent b e f (unwrapped b arg) false
+          | 9 -> lower_mut_loan b e f (unwrapped b arg)
+            (resolve e (type_first e dom)) (node_start b arg)
+          | _ -> lower_expr b e f arg false
+      )
       | _  -> lower_expr b e f arg false;
     match ir_blk_ended f (ir_cur_blk f) with
       | true  -> (unsupported e missing_expression (node_start b arg), 0)
@@ -463,9 +537,10 @@ let lower_arg :=
   )
 
 let lower_direct_call :=
-  | (b e f : bytes) (index args_s args_c ty callee_eff : u32) (tail : bool)
-    (at : u32) : (u32, u32) ->
-    eff_call_direct b e f index args_s args_c ty callee_eff tail at
+  | (b e f : bytes) (index arg_node callee_ty arg_n args_s args_c ty callee_eff : u32)
+    (tail : bool) (at : u32) : (u32, u32) ->
+    eff_call_direct b e f index arg_node callee_ty arg_n args_s args_c ty
+      callee_eff tail at
 
 // Finish a tail expression that produced a value slice (not already ended by
 // a tail call, match, or fail).
@@ -477,7 +552,14 @@ let finish_tail :=
     | _ -> (
       let (vs, vc) := res;
       let _ := match eff_fn_has_fail f with
-        | false -> ir_end_return f vs vc
-        | true  -> eff_wrap_return e f vs vc 0;
+        | true  -> eff_wrap_return e f vs vc 0
+        | false -> (
+          let out_v := fr_fn_out_vid f;
+          let (fvs, _) := match out_v with
+            | 0 -> (vs, 0)
+            | _ -> fr_materialize_into e f (fr_fn_res_ty f) vs vc out_v 0
+              false false 0;
+          ir_end_return f fvs vc
+        );
       (0, 0)
     )

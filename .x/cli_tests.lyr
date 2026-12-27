@@ -226,6 +226,7 @@ let coda_next_check :=
     let _     := ensure (same (command dir (append driver run)) want) "Wrong output.\n";
     let _     := failing_main dir driver;
     let _     := many_cells dir driver;
+    let _     := boxed_value dir driver;
     let _     := two_tasks dir driver;
     let bin   := file (join dir (literal "coda_pure"));
     match takes_coda (buffer bin) with
@@ -318,9 +319,9 @@ let failing_main :=
     ensure said "A native program does not name its failure.\n"
   )
 
-// 300,000 cells, one after the other. The flat memory of next_coda never frees and
-// holds 262,143, and then the program would stop without a word. On Linux the passes of
-// Coda still see its program, which has less than half of the bytes then.
+// 300,000 cells, one after the other. Step 2a places local cells in a charge-addressed
+// frame that tail calls reuse, so Linux x86-64 and Apple silicon build it directly
+// through Coda.
 let many_cells :=
   | (dir driver : u32) : u32 -> (
     let zero  := literal "  | n acc -> match n with\n    | 0 -> acc\n";
@@ -335,13 +336,36 @@ let many_cells :=
     let unit  := cat (cat cells use next) turns (append again entry);
     let _     := save (join dir (literal "cells.lyr")) unit;
     let args  := "cells.lyr\t--out\tcells";
-    let _   := program_report dir driver args "   Built  " "cells" |> way_is through_b0;
-    let bin := file (join dir (literal "cells"));
-    let _   := match is_x64_elf (buffer bin) with
-      | true  -> ensure (length bin < 16384) "The passes of Coda did not run.\n"
-      | false -> 0;
+    let way   := program_report dir driver args "   Built  " "cells";
+    let bin   := file (join dir (literal "cells"));
+    let _     := match takes_coda (buffer bin) with
+      | false -> way_is through_b0 way
+      | true  -> (
+        let _ := way_is through_coda way;
+        match is_x64_elf (buffer bin) with
+          | true  -> ensure (length bin < 8192) "Expected a compact Coda ELF.\n"
+          | false -> 0
+      );
     let shown := command dir (join dir (literal "cells"));
     ensure (is shown "value 15150000\n") "Wrong value after many cells.\n"
+  )
+
+// Heap requests (`box`) still refuse in next_coda until step 4, so the generator takes
+// the unit. On Linux the passes of Coda still lift its B0 program.
+let boxed_value :=
+  | (dir driver : u32) : u32 -> (
+    let head  := literal "let main : () -> u32 / alloc, fail oom :=\n";
+    let body  := literal "  | () -> (\n    let _ := box (u32 10);\n    42\n  )\n";
+    let _     := save (join dir (literal "boxed.lyr")) (append head body);
+    let args  := "boxed.lyr\t--out\tboxed";
+    let _     := program_report dir driver args "   Built  " "boxed"
+      |> way_is through_b0;
+    let bin   := file (join dir (literal "boxed"));
+    let _     := match is_x64_elf (buffer bin) with
+      | true  -> ensure (length bin < 16384) "The passes of Coda did not run.\n"
+      | false -> 0;
+    let shown := command dir (join dir (literal "boxed"));
+    ensure (is shown "value 42\n") "Wrong value after box.\n"
   )
 
 // Two tasks on workers ask for more of the system than any other program, so the table in
@@ -389,9 +413,9 @@ let is_x64_elf :=
 // that line is a failure there.
 let passed_over :=
   | (dir driver : u32) (filter want : bytes) : u32 -> (
-    let _     := broken_filter dir driver filter "cells.lyr" 0 want;
-    let shown := command dir (join dir (literal ".work/next/cells"));
-    ensure (is shown "value 15150000\n") "Wrong value without Coda.\n"
+    let _     := broken_filter dir driver filter "boxed.lyr" 0 want;
+    let shown := command dir (join dir (literal ".work/next/boxed"));
+    ensure (is shown "value 42\n") "Wrong value without Coda.\n"
   )
 
 // A filter of Coda that ends without a refusal has an error. The generator and the

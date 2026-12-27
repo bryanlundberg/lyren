@@ -1,0 +1,229 @@
+=== layout_ch24
+// Chapter 24 layout tables: mem.size_of / align_of / offset_of + compact
+// in-memory round-trips for narrow ints, niches, options, and cells.
+let header := (
+  magic : u32,
+  tag   : u8,
+)
+
+let hdr_c      := layout c header
+let hdr_packed := layout packed header
+let hdr_c16    := layout (align 16) (layout c header)
+let hdr_p16    := layout (align 16) (layout packed header)
+
+let main : () -> (
+  (u64, u64, u64, u64, u64, u64, u64),
+  (u64, u64, u64, u64, u64, u64, u64, u64),
+  (i8, i16, option (option (fin 254)), option (option (fin 254)),
+    option (option (fin 254)), u32),
+) / state :=
+  | () -> (
+    let t1 := (
+      mem.size_of (fin 254),
+      mem.size_of (option (fin 254)),
+      mem.size_of (option (option (fin 254))),
+      mem.size_of (option (option (option (fin 254)))),
+      mem.size_of (option (fin 255)),
+      mem.size_of (option (fin 256)),
+      mem.size_of (option u64),
+    );
+    let t2 := (
+      mem.size_of hdr_c,
+      mem.align_of hdr_c,
+      mem.size_of hdr_packed,
+      mem.align_of hdr_packed,
+      mem.size_of hdr_c16,
+      mem.align_of hdr_c16,
+      mem.size_of hdr_p16,
+      mem.offset_of hdr_packed tag,
+    );
+    let bs : array i8 3 := mut [-128, 0, 127];
+    let hs : array i16 2 := mut [-32000, 32000];
+    let fs : array (option (option (fin 254))) 3 := mut [
+      none,
+      some none,
+      some (some 253),
+    ];
+    let hc := cell (header (magic := 42, tag := 7));
+    let pv := (cell.get hc).magic + u32 (cell.get hc).tag;
+    (t1, t2, (bs[0], hs[0], fs[0], fs[1], fs[2], pv))
+  )
+
+=== frame_cells
+// Program-mode frame-allocated cells: mutations, cell.replace, loans, and
+// tail-recursive frame reuse across many iterations.
+let add_into : ref {r} (cell u32) -> u32 -> () / state r :=
+  | c n -> cell.set c (cell.get c + n)
+
+let cell_loop : u32 -> u32 -> u32 / state, diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> (
+      let c := cell n;
+      add_into c 1;
+      let old := cell.replace c (n * 2);
+      cell_loop (n - 1) (acc + old + cell.get c)
+    )
+
+let main : () -> (u32, i64) / state, diverge :=
+  | () -> (
+    let p := cell (u32 7, i64 5000000000);
+    let (a, b) := cell.replace p (u32 9, i64 (-4999999900));
+    let (c, d) := cell.get p;
+    (cell_loop 30 0 + a + c, b + d)
+  )
+
+=== frame_arrays
+// Program-mode frame-allocated arrays: literals, stack.array re-zeroing on
+// reused frames, slices, owned pass-by-value, destination-passed return, and
+// caught bounds failure.
+let dirty_frame : u32 -> u32 / state :=
+  | k -> (
+    let a := mut [k, k + 1, k + 2, k + 3, k + 4, k + 5, k + 6, k + 7];
+    a[0] + a[7]
+  )
+
+let fresh_zero : () -> u32 / state :=
+  | () -> (
+    let buf := mut (stack.array u32 8);
+    buf[3] := 11;
+    buf[0] + buf[1] + buf[2] + buf[3] + buf[7]
+  )
+
+let made : u32 -> array u32 4 / state :=
+  | first -> (
+    let buf := mut (stack.array u32 4);
+    buf[0] := first;
+    buf[3] := first * 2;
+    buf
+  )
+
+let same : array u32 4 -> array u32 4 :=
+  | xs -> xs
+
+let sum_slice : slice u32 -> u32 -> u32 -> u32 / diverge :=
+  | xs i acc -> match i < slice.len xs with
+    | true  -> sum_slice xs (i + 1) (acc + xs[i])
+    | false -> acc
+
+let read_oob : u32 -> u32 / fail bounds :=
+  | i -> (
+    let xs : array u32 3 := [10, 20, 30];
+    xs[i]
+  )
+
+let main : () -> (u32, u32, u32, result u32 bounds) / state, diverge :=
+  | () -> (
+    let _ := dirty_frame 99;
+    let z := fresh_zero ();
+    let a := made 5;
+    let b := made 8;
+    let c := same a;
+    let s := sum_slice b[0..4] 0 0 + c[0] + c[3];
+    (z, a[0] + a[3], s, with attempt (read_oob 5))
+  )
+
+=== frame_turn_small
+// `turn` (tail-recursive owned array rotation) plus
+// multi-array owned tail swap, cross-checked with the Lyren evaluator.
+let turn : u32 -> array u32 3 -> u32 / diverge :=
+  | n xs -> match n with
+    | 0 -> xs[1]
+    | _ -> turn (n - 1) [xs[1], xs[2], xs[0]]
+
+let swap_tail : u32 -> array u32 2 -> array u32 2 -> u32 / diverge :=
+  | n a b -> match n with
+    | 0 -> a[0] * 100 + a[1] * 10 + b[0]
+    | _ -> swap_tail (n - 1) b a
+
+let main : () -> (u32, u32, u32) / diverge :=
+  | () -> (
+    turn 25 [10, 20, 30],
+    swap_tail 25 [1, 2] [3, 4],
+    swap_tail 26 [1, 2] [3, 4],
+  )
+
+=== frame_mut_places
+// Program-mode frame-allocated `mut` places, nested field loans, and updates.
+let point := (
+  x : u32,
+  y : u64,
+)
+
+let line := (
+  tag  : bool,
+  from : point,
+  to   : point,
+  mark : option u32,
+)
+
+let set64 : mut u64 -> u64 -> () / state :=
+  | a n -> (a := n;)
+
+let bump_pt : mut point -> mut (option u32) -> u32 -> () / state :=
+  | p m n -> (
+    p.x := p.x + n;
+    p.y := 5000000000;
+    m := some p.x;
+  )
+
+let within : mut (slice line 2) -> u32 -> () / state, fail bounds :=
+  | ls i -> (
+    set64 ls[i].to.y 9;
+    bump_pt ls[i].from ls[i].mark 4;
+  )
+
+let make_line : u32 -> line :=
+  | n -> line (
+    tag  := true,
+    from := point (x := n, y := 1),
+    to   := point (x := n + 1, y := 2),
+    mark := none,
+  )
+
+let main : () -> (u32, u32, u64, option u32) / state, fail bounds :=
+  | () -> (
+    let x := mut (u32 5);
+    x := x + 7;
+    let ls := mut [make_line 1, make_line 10, make_line 20];
+    within (mut ls[1..3]) 1;
+    let l := ls[2];
+    (x, l.from.x, l.from.y + l.to.y, l.mark)
+  )
+
+=== frame_closures
+// Program-mode frame-allocated capturing closures (including inside tail loops).
+let iterate : u32 -> (u32 -> u32) -> u32 -> u32 / diverge :=
+  | n f x -> match n with
+    | 0 -> x
+    | _ -> iterate (n - 1) f (f x)
+
+let loop_cap : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> (
+      let f : u32 -> u32 := | x -> x + n;
+      loop_cap (n - 1) (f acc)
+    )
+
+let main : () -> (u32, u32, u32) / diverge :=
+  | () -> (
+    let k := u32 5;
+    let f : u32 -> u32 := | x -> x + k;
+    (f 3, iterate 20 (| x -> x + k) 0, loop_cap 20 0)
+  )
+
+=== frame_fail_bounds
+// Program-mode fallible main using frame storage: rt_err [0..4100) and
+// frames [4112..) coexist cleanly and report failure on stderr with exit 1.
+let read_at : u32 -> u32 / fail bounds :=
+  | i -> (
+    let xs : array u32 3 := [10, 20, 30];
+    xs[i]
+  )
+
+let main : () -> u32 / log, fail bounds :=
+  | () -> (
+    log "before oob";
+    read_at 9
+  )

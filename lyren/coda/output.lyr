@@ -9,16 +9,19 @@
 //   16     1 + source offset of the first load or store (0 = pure, no "memory" field)
 //   20     bitmask of required Wire v1 runtime helpers (`rt_*`)
 //   24     number of registered constructor-clause functions
-//   28     8 bytes per constructor-clause function (256 entries): (tag_id, mode)
-//   2076   4 bytes per declaration (1024 entries):
+//   28     1 + source offset of the first unfreed bump-heap allocation (0 = none)
+//   32     total module `"room"` bytes for frames (0 = omit `"room"`)
+//   36     total module `"memory"` pages (0 = default `heap_pages`)
+//   44     8 bytes per constructor-clause function (256 entries): (tag_id, mode)
+//   2092   4 bytes per declaration (1024 entries):
 //            0     = skipped (type/row alias)
 //            1     = emitted with source spelling
 //            2 + k = emitted with collision-free mangled name "fn_<k>"
-//   6172   1 byte per declaration (1024 entries): 1 if exported, 0 otherwise
-//   7196   JSON text buffer (262144 bytes)
-//   269340 what world mode keeps, see world.lyr (92 bytes)
-//   269432 1 byte per declaration: 1 once its name was written, 2 once it is there itself
-//   270456 1 byte per declaration: 1 for a root, see reach.lyr
+//   6188   1 byte per declaration (1024 entries): 1 if exported, 0 otherwise
+//   7212   JSON text buffer (262144 bytes)
+//   269356 what world mode keeps, see world.lyr (92 bytes)
+//   269448 1 byte per declaration: 1 once its name was written, 2 once it is there itself
+//   270472 1 byte per declaration: 1 for a root, see reach.lyr
 
 let out_used_off       := 0
 
@@ -34,15 +37,21 @@ let out_rt_off         := 20
 
 let out_ctor_count_off := 24
 
-let out_ctor_base      := 28
+let out_bump_off       := 28
+
+let out_room_off       := 32
+
+let out_pages_off      := 36
+
+let out_ctor_base      := 44
 
 let out_ctor_limit     := 256
 
-let out_name_base      := 2076
+let out_name_base      := 2092
 
-let out_exp_base       := 6172
+let out_exp_base       := 6188
 
-let out_text_base      := 7196
+let out_text_base      := 7212
 
 let out_text_limit     := 262144
 
@@ -77,11 +86,14 @@ let out_add_ctor :=
       )
   )
 
-// Merge a lowered function's memory offset and runtime helper bitmask into `o`.
+// Merge a lowered function's memory/bump offsets and runtime helper bitmask into `o`.
 let out_note_func :=
   | (o f : bytes) : u32 -> (
     let _ := match load_word o out_mem_off with
       | 0 -> store_word o out_mem_off (load_word f ir_uses_mem_off)
+      | _ -> 0;
+    let _ := match load_word o out_bump_off with
+      | 0 -> store_word o out_bump_off (fr_fn_bump_off f)
       | _ -> 0;
     let rt := load_word f ir_rt_mask_off;
     store_word o out_rt_off (coda_mask_or (load_word o out_rt_off) rt 1 0)
@@ -105,14 +117,27 @@ let out_flush_module :=
 
 let out_write_head :=
   | (o f : bytes) : u32 -> (
-    let _ := out_write_lit "{\"version\":1," 0;
-    let _ := match load_word o out_mem_off with
+    let _    := out_write_lit "{\"version\":1," 0;
+    let room := load_word o out_room_off;
+    let mem  := load_word o out_mem_off;
+    let _    := match mem + room with
       | 0 -> 0
       | _ -> (
+        let raw_p := load_word o out_pages_off;
+        let pages := match raw_p with
+          | 0 -> heap_pages
+          | _ -> raw_p;
         let _ := out_write_lit "\"memory\":" 0;
-        let _ := print_decimal heap_pages;
+        let _ := print_decimal pages;
         let _ := write 44;
         data_write_field f
+      );
+    let _ := match room with
+      | 0 -> 0
+      | _ -> (
+        let _ := out_write_lit "\"room\":" 0;
+        let _ := print_decimal room;
+        write 44
       );
     host_write_imports o
   )

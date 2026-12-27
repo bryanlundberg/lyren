@@ -15,7 +15,7 @@
 //     `array`, `slice`, `vector`, recursive sum, closure/partial env), uses
 //     mixed/partial indirect arity, or exceeds P2 signature nesting limits.
 //
-// P2 tables live right above `cl_arena_total` inside `f` so `ir_reset` never
+// P2 tables live right above `fr_arena_total` inside `f` so `ir_reset` never
 // clears them.
 
 let cl_trap_fn_base      := 3000000
@@ -30,7 +30,7 @@ let p2_trap_limit        := 512
 
 let p2_visit_limit       := 512
 
-let p2_base              := cl_arena_total
+let p2_base              := fr_arena_total
 
 let p2_defunc_count_off  := p2_base
 
@@ -61,8 +61,10 @@ let p2_emit_call_ref :=
     let vl := ir_vlist_start f;
     let _  := ir_vlist_push e f env_v at;
     let _  := ir_vlist_push_range e f args_s args_c at;
+    let (out_b, _) := fr_out_bytes_align e res_ty at;
     match true with
-      | _ when tail -> match eff_fn_has_fail f with
+      | _ when 0 < out_b -> (unsupported e missing_memory at, 0)
+      | _ when tail -> match p2_must_return f with
         | false -> (
           let _ := ir_end_tail_ref f fn_ref vl (1 + args_c);
           (0, 0)
@@ -72,8 +74,7 @@ let p2_emit_call_ref :=
           let vs  := emit_call_ref e f fn_ref vl (1 + args_c) rc at;
           let res := ir_vlist_start f;
           let _   := ir_vlist_push_seq e f vs rc at;
-          let _   := eff_wrap_return e f res rc at;
-          (0, 0)
+          finish_tail e f (res, rc) true
         )
       | _ -> (
         let rc  := coda_flat_count e f res_ty at;
@@ -83,6 +84,13 @@ let p2_emit_call_ref :=
         (res, rc)
       )
   )
+
+// Whether a call in tail position has to come back here: to say that nothing failed, or
+// because the environment or an input may lie in this frame.
+let p2_must_return :=
+  | (f : bytes) : bool -> match eff_fn_has_fail f with
+    | true  -> true
+    | false -> fr_has_local_frame f
 
 // Construct a P2 closure value `(ref cl_<tag>, env)` in `f`'s vlist.
 let p2_make_pair :=
@@ -102,7 +110,7 @@ let p2_emit_partial_env :=
       | 0 -> emit_const32 e f 0 at
       | _ -> (
         let abytes := cl_arrow_bytes e f orig_ty supplied_k at;
-        let addr   := heap_alloc e f (heap_min_bytes abytes) at;
+        let addr   := cl_alloc_env e f abytes at;
         let _      := cl_store_arrows e f orig_ty supplied_k addr 0 args_vs at;
         addr
       )
@@ -150,9 +158,11 @@ let p2_emit_one_decl_trampoline :=
         let blk  := ir_new_block e f astart acount at;
         let _    := ir_enter_block f blk;
         let a_v0 := ir_blk_args_vstart f blk;
+        let _    := fr_begin_func e f (cl_fn_base + tag) 0 res_ty false at;
         let vl   := ir_vlist_start f;
         let _    := ir_vlist_push_seq e f (a_v0 + 1) pcount at;
         let _    := ir_end_tail f target vl pcount;
+        let _    := fr_finalize_func e f (cl_fn_base + tag) at;
         match elaborate_failed e with
           | true  -> 0
           | false -> (

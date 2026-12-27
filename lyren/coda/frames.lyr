@@ -1,0 +1,462 @@
+// Charge-addressed frame storage, owned-input passing, destination passing,
+// and tail-call frame reuse for next_coda (chapter 24).
+//
+// Each function with frame storage N > 0 (multiple of 8, >= 64) enters N bytes
+// at entry (`["enter", N]`), computes `frame_addr = frame_base + ["room"]`,
+// places locals at `[frame_addr .. frame_addr + used)` and owned in-memory
+// inputs at `[frame_addr + N - in_bytes .. frame_addr + N)`, and emits
+// `["leave", N]` right before every `return` and `tail` exit.
+
+let fr_meta_base        := cl_arena_total
+
+let fr_used_off         := fr_meta_base
+
+let fr_align_off        := fr_meta_base + 4
+
+let fr_in_off           := fr_meta_base + 8
+
+let fr_fvid_off         := fr_meta_base + 12
+
+let fr_tvid_off         := fr_meta_base + 16
+
+let fr_tused_off        := fr_meta_base + 20
+
+let fr_ovid_off         := fr_meta_base + 24
+
+let fr_bump_off         := fr_meta_base + 28
+
+let fr_esc_cl_off       := fr_meta_base + 32
+
+let fr_stage_off        := fr_meta_base + 36
+
+let fr_force_off        := fr_meta_base + 40
+
+let fr_base_addr_off    := fr_meta_base + 44
+
+let fr_mod_frame_off    := fr_meta_base + 48
+
+let fr_fn_count_off     := fr_meta_base + 52
+
+let fr_edge_count_off   := fr_meta_base + 56
+
+let fr_any_frame_off    := fr_meta_base + 60
+
+let fr_res_ty_off       := fr_meta_base + 64
+
+let fr_is_prog_off      := fr_meta_base + 68
+
+let fr_mod_bump_off     := fr_meta_base + 72
+
+let fr_bflag_base       := fr_meta_base + 76
+
+let fr_ast_cycle_base   := fr_bflag_base + 32768
+
+let fr_ast_head_base    := fr_ast_cycle_base + 1024
+
+let fr_ast_edge_base    := fr_ast_head_base + 4096
+
+let fr_ast_ecnt_off     := fr_ast_edge_base + 32768
+
+let fr_fn_table_base    := fr_ast_ecnt_off + 4
+
+let fr_edge_table_base  := fr_fn_table_base + 49152
+
+let fr_dfs_base         := fr_edge_table_base + 196608
+
+let fr_arena_total      := fr_dfs_base + 32768
+
+let fr_prog_base_addr   := 4112
+
+let fr_lib_base_addr    := 1048576
+
+let fr_max_bytes        := 1048572
+
+let fr_prog_main_id     := 3900000
+
+// The node of the graph of calls that stands for every function a reference may name.
+let fr_any_ref_id       := 3900001
+
+let fr_set_bflag :=
+  | (f : bytes) (node flag : u32) : u32 -> put (f, fr_bflag_idx node, flag)
+
+let fr_get_bflag :=
+  | (f : bytes) (node : u32) : u32 -> get (f, fr_bflag_idx node)
+
+let fr_bflag_idx :=
+  | (node : u32) : u32 -> fr_bflag_base + (node - syntax_node_base) / 20
+
+let fr_fn_bump_off :=
+  | (f : bytes) : u32 -> load_word f fr_bump_off
+
+let fr_use_bump :=
+  | (f : bytes) (at : u32) : u32 -> match load_word f fr_bump_off with
+    | 0 -> store_word f fr_bump_off (at + 1)
+    | _ -> 0
+
+let fr_fn_closure_escapes :=
+  | (f : bytes) : bool -> 0 < load_word f fr_esc_cl_off
+
+let fr_fn_out_vid :=
+  | (f : bytes) : u32 -> load_word f fr_ovid_off
+
+let fr_set_out_vid :=
+  | (f : bytes) (vid : u32) : u32 -> store_word f fr_ovid_off vid
+
+let fr_fn_res_ty :=
+  | (f : bytes) : u32 -> load_word f fr_res_ty_off
+
+let fr_has_local_frame :=
+  | (f : bytes) : bool -> 0 < load_word f fr_used_off + load_word f fr_in_off
+
+// Reset per-function frame metadata (called alongside `ir_reset`).
+let fr_reset_fn :=
+  | (f : bytes) : u32 -> (
+    let _ := store_word f fr_used_off   0;
+    let _ := store_word f fr_align_off  1;
+    let _ := store_word f fr_in_off     0;
+    let _ := store_word f fr_fvid_off   0;
+    let _ := store_word f fr_tvid_off   0;
+    let _ := store_word f fr_tused_off  0;
+    let _ := store_word f fr_ovid_off   0;
+    let _ := store_word f fr_bump_off   0;
+    let _ := store_word f fr_esc_cl_off 0;
+    let _ := store_word f fr_stage_off  0;
+    let _ := store_word f fr_res_ty_off 0;
+    store_word f fr_force_off 0
+  )
+
+// Initialize per-function frame state after block 0 has been created.
+let fr_begin_func :=
+  | (e f : bytes) (fn_id in_bytes res_ty : u32) (esc_cl : bool) (at : u32) : u32 -> (
+    let fvid := ir_alloc_vids e f 1 at;
+    let tvid := ir_alloc_vids e f 1 at;
+    let prog := fr_is_prog f;
+    let _    := store_word f fr_in_off     in_bytes;
+    let _    := store_word f fr_fvid_off   fvid;
+    let _    := store_word f fr_tvid_off   tvid;
+    let _    := store_word f fr_res_ty_off res_ty;
+    let esc_bit := match esc_cl with
+      | true  -> 1
+      | false -> 0;
+    let _ := store_word f fr_esc_cl_off esc_bit;
+    let force := match true with
+      | _ when prog -> 0
+      | _ when fn_id < elaborate_declaration_limit ->
+        match load_word f fr_mod_frame_off with
+          | 0 -> 0
+          | _ -> get (f, fr_ast_cycle_base + fn_id)
+      | _ when cl_fn_base - 1 < fn_id -> match fn_id < cl_disp_fn_base with
+        | true  -> load_word f fr_any_frame_off
+        | false -> 0
+      | _ -> 0;
+    store_word f fr_force_off force
+  )
+
+let fr_is_prog :=
+  | (f : bytes) : bool -> load_word f fr_is_prog_off = 1
+
+// Allocate a frame slot of `nbytes` with `align` in the current function's
+// charge-addressed frame, returning its `i32` address vid.
+let fr_alloc_slot :=
+  | (e f : bytes) (nbytes align at : u32) : u32 -> (
+    let req_a := match align with
+      | 0 -> 1
+      | _ -> align;
+    let req_n := match nbytes with
+      | 0 -> 1
+      | _ -> nbytes;
+    let used  := load_word f fr_used_off;
+    let off   := round_up used req_a;
+    let next  := off + req_n;
+    match true with
+      | _ when fr_max_bytes < req_n -> unsupported e missing_memory at
+      | _ when fr_max_bytes < next  -> unsupported e missing_memory at
+      | _ -> (
+        let cur_a := load_word f fr_align_off;
+        let _     := store_word f fr_used_off  next;
+        let _     := store_word f fr_align_off (larger cur_a req_a);
+        let _     := ir_use_memory f at;
+        let base  := load_word f fr_fvid_off;
+        heap_addr_at e f base off at
+      )
+  )
+
+// Check array byte size `count * stride <= fr_max_bytes` without overflow.
+let fr_array_bytes :=
+  | (e : bytes) (count stride at : u32) : u32 -> match stride with
+    | 0 -> 0
+    | _ when fr_max_bytes / stride < count -> unsupported e missing_memory at
+    | _                                    -> count * stride
+
+// Total destination bytes & alignment needed when a function returns `ty`.
+let fr_out_bytes_align :=
+  | (e : bytes) (ty at : u32) : (u32, u32) -> (
+    let (b, a, c) := fr_owned_stats e ty at;
+    match c with
+      | 0 -> (0, 1)
+      | _ -> (round_up b a, a)
+  )
+
+// Total owned-input frame bytes (multiple of 8) across `k` arrow parameters.
+let fr_params_in_bytes :=
+  | (e : bytes) (ty k at : u32) : u32 -> (
+    let (b, _, c) := fr_arrows_in_stats e ty k 0 1 0 at;
+    match c with
+      | 0 -> 0
+      | _ -> round_up b 8
+  )
+
+let fr_arrows_in_stats :=
+  | (e : bytes) (ty k acc_b acc_a acc_c at : u32) : (u32, u32, u32) ->
+    match k with
+      | 0 -> (acc_b, acc_a, acc_c)
+      | _ -> (
+        let arrow := resolve e ty;
+        match type_kind e arrow = type_arrow with
+          | false -> (acc_b, acc_a, acc_c)
+          | true  -> (
+            let (sb, sa, sc) := fr_owned_stats e (type_first e arrow) at;
+            let (nb, na, nc) := fr_owned_add acc_b acc_a acc_c sb sa sc;
+            fr_arrows_in_stats e (type_second e arrow) (k - 1) nb na nc at
+          )
+      )
+
+// Return `(bytes, align, slot_count)` for owned in-memory `array`/`cell` parts
+// of type `ty`. Loans (`ref`/`mut`), slices, boxes, vectors, and closures stop.
+let fr_owned_stats :=
+  | (e : bytes) (ty at : u32) : (u32, u32, u32) -> (
+    let t := resolve e ty;
+    match true with
+      | _ when elaborate_failed e           -> (0, 1, 0)
+      | _ when t = 0                        -> (0, 1, 0)
+      | _ when opposite (descend_by e 4 at) -> (0, 1, 0)
+      | _ -> (
+        let res := fr_owned_stats_in e t at;
+        let _   := ascend_by e 4 0;
+        res
+      )
+  )
+
+let fr_owned_stats_in :=
+  | (e : bytes) (t at : u32) : (u32, u32, u32) -> match type_kind e t with
+    | 6 when 0 < fields_of e t -> fr_owned_fields e (fields_of e t) 0 1 0 at
+    | 6  -> fr_owned_stats e (type_second e t) at
+    | 7  -> fr_owned_stats e (type_first  e t) at
+    | 15 -> (
+      let inner := resolve e (type_first e t);
+      let sz    := larger 1 (coda_layout_size e inner at);
+      let al    := coda_layout_align e inner at;
+      (round_up sz al, al, 1)
+    )
+    | 27 -> fr_owned_fields e (coda_fields_of e t) 0 1 0 at
+    | 33 -> fr_owned_pair e (type_first e t) (type_second e t) at
+    | 43 -> fr_owned_sum  e t at
+    | 44 -> fr_owned_pair e (type_first e t) (type_second e t) at
+    | 46 when closed_index (index_of e t) -> (
+      let sz := coda_layout_size  e t at;
+      let al := coda_layout_align e t at;
+      match sz with
+        | 0 -> (0, 1, 0)
+        | _ -> (sz, al, 1)
+    )
+    | _ -> (0, 1, 0)
+
+let fr_owned_pair :=
+  | (e : bytes) (t1 t2 at : u32) : (u32, u32, u32) -> (
+    let (b1, a1, c1) := fr_owned_stats e t1 at;
+    match t2 with
+      | 0 -> (b1, a1, c1)
+      | _ -> (
+        let (b2, a2, c2) := fr_owned_stats e t2 at;
+        fr_owned_add b1 a1 c1 b2 a2 c2
+      )
+  )
+
+let fr_owned_fields :=
+  | (e : bytes) (field acc_b acc_a acc_c at : u32) : (u32, u32, u32) ->
+    match field with
+      | 0 -> (acc_b, acc_a, acc_c)
+      | _ -> (
+        let (sb, sa, sc) := fr_owned_stats e (field_type e field) at;
+        let (nb, na, nc) := fr_owned_add acc_b acc_a acc_c sb sa sc;
+        fr_owned_fields e (next_field e field) nb na nc at
+      )
+
+let fr_owned_sum :=
+  | (e : bytes) (t at : u32) : (u32, u32, u32) -> (
+    let index := type_second e t;
+    match true with
+      | _ when family_record e index -> fr_owned_fields e (fields_of e t) 0 1 0 at
+      | _ when 0 < sum_shape e index -> (0, 1, 0)
+      | _ -> fr_owned_ctors e t (first_constructor e index) 0 1 0 at
+  )
+
+let fr_owned_ctors :=
+  | (e : bytes) (t ctor acc_b acc_a acc_c at : u32) : (u32, u32, u32) ->
+    match ctor with
+      | 0 -> (acc_b, acc_a, acc_c)
+      | _ -> (
+        let pty := coda_ctor_payload e ctor t at;
+        let (nb, na, nc) := match pty with
+          | 0 -> (acc_b, acc_a, acc_c)
+          | _ -> (
+            let (sb, sa, sc) := fr_owned_stats e pty at;
+            fr_owned_add acc_b acc_a acc_c sb sa sc
+          );
+        let nxt := later_constructor e (type_second e t) ctor;
+        fr_owned_ctors e t nxt nb na nc at
+      )
+
+let fr_owned_add :=
+  | (acc_b acc_a acc_c sb sa sc : u32) : (u32, u32, u32) -> match sc with
+    | 0 -> (acc_b, acc_a, acc_c)
+    | _ -> (
+      let off := round_up acc_b sa;
+      (off + sb, larger acc_a sa, acc_c + sc)
+    )
+
+// Copy owned `array`/`cell` parts of `(vs, vc)` into `dst_base + off` (returning
+// `(new_vs, next_off)`). When `nullable` is true, skip copying a zero address.
+let fr_materialize_into :=
+  | (e f : bytes) (ty vs vc dst_base off : u32) (nullable overlap : bool)
+    (at : u32) : (u32, u32) -> (
+    let (nvs, noff) := fr_mat_parts e f ty vs vc 0 dst_base off nullable overlap at;
+    (nvs, noff)
+  )
+
+let fr_mat_parts :=
+  | (e f : bytes) (ty vs vc i dst_base off : u32) (nullable overlap : bool)
+    (at : u32) : (u32, u32) -> (
+    let t := resolve e ty;
+    let (_, _, sc) := fr_owned_stats e t at;
+    match true with
+      | _ when elaborate_failed e -> (vs, off)
+      | _ when sc = 0             -> (vs, off)
+      | _ -> match type_kind e t with
+        | 6 when 0 < fields_of e t -> fr_mat_fields e f (fields_of e t) vs vc i
+          dst_base off nullable overlap at
+        | 6  -> fr_mat_parts e f (type_second e t) vs vc i dst_base off
+          nullable overlap at
+        | 7  -> fr_mat_parts e f (type_first  e t) vs vc (i + 1) dst_base off
+          true overlap at
+        | 15 -> fr_mat_one_cell e f t vs vc i dst_base off nullable overlap at
+        | 27 -> fr_mat_fields e f (coda_fields_of e t) vs vc i dst_base off
+          nullable overlap at
+        | 33 -> fr_mat_pair e f t vs vc (i + 1) dst_base off true overlap at
+        | 43 -> fr_mat_sum  e f t vs vc i dst_base off nullable overlap at
+        | 44 -> fr_mat_pair e f t vs vc i dst_base off nullable overlap at
+        | 46 -> fr_mat_one_array e f t vs vc i dst_base off nullable overlap at
+        | _  -> (vs, off)
+  )
+
+let fr_mat_one_array :=
+  | (e f : bytes) (t vs vc i dst_base off : u32) (nullable overlap : bool)
+    (at : u32) : (u32, u32) -> (
+    let sz   := coda_layout_size  e t at;
+    let al   := coda_layout_align e t at;
+    let aoff := round_up off al;
+    let src  := ir_vlist_at f (vs + i);
+    let dst  := heap_addr_at e f dst_base aoff at;
+    let own  := fr_mat_copy_slot e f dst src sz nullable overlap at;
+    let made := ir_vlist_start f;
+    let _    := ir_vlist_push_range e f vs i at;
+    let _    := ir_vlist_push e f own at;
+    let _    := ir_vlist_push_range e f (vs + i + 1) (vc - i - 1) at;
+    (made, aoff + sz)
+  )
+
+let fr_mat_one_cell :=
+  | (e f : bytes) (t vs vc i dst_base off : u32) (nullable overlap : bool)
+    (at : u32) : (u32, u32) -> (
+    let inner := resolve e (type_first e t);
+    let sz    := larger 1 (coda_layout_size e inner at);
+    let al    := coda_layout_align e inner at;
+    let aoff  := round_up off al;
+    let src   := ir_vlist_at f (vs + i);
+    let dst   := heap_addr_at e f dst_base aoff at;
+    let own   := fr_mat_copy_slot e f dst src sz nullable overlap at;
+    let made  := ir_vlist_start f;
+    let _     := ir_vlist_push_range e f vs i at;
+    let _     := ir_vlist_push e f own at;
+    let _     := ir_vlist_push_range e f (vs + i + 1) (vc - i - 1) at;
+    (made, aoff + round_up sz al)
+  )
+
+let fr_mat_copy_slot :=
+  | (e f : bytes) (dst src sz : u32) (nullable overlap : bool) (at : u32) : u32 ->
+    match nullable with
+      | false -> (
+        let _ := coda_copy_bytes e f dst src sz overlap at;
+        dst
+      )
+      | true -> (
+        let j_at     := load_word f ir_atype_count_off;
+        let _        := ir_push_atype e f coda_i32 at;
+        let join_blk := ir_new_block e f j_at 1 at;
+        let zero_blk := ir_new_block e f 0 0 at;
+        let live_blk := ir_new_block e f 0 0 at;
+        let cs       := ir_case_start f;
+        let _        := ir_push_case e f 0 zero_blk 0 0 at;
+        let _        := ir_end_switch f src cs 1 live_blk 0 0;
+        let _        := ir_enter_block f zero_blk;
+        let _        := ir_end_jump f join_blk
+          (ir_vlist_push e f (emit_const32 e f 0 at) at) 1;
+        let _        := ir_enter_block f live_blk;
+        let _        := coda_copy_bytes e f dst src sz overlap at;
+        let _        := ir_end_jump f join_blk (ir_vlist_push e f dst at) 1;
+        let _        := ir_enter_block f join_blk;
+        ir_blk_args_vstart f join_blk
+      )
+
+let fr_mat_pair :=
+  | (e f : bytes) (t vs vc i dst_base off : u32) (nullable overlap : bool)
+    (at : u32) : (u32, u32) -> (
+    let (vs1, off1) := fr_mat_parts e f (type_first e t) vs vc i dst_base off
+      nullable overlap at;
+    match type_second e t with
+      | 0 -> (vs1, off1)
+      | _ -> fr_mat_parts e f (type_second e t) vs1 vc
+        (i + coda_flat_count e f (type_first e t) at) dst_base off1
+        nullable overlap at
+  )
+
+let fr_mat_fields :=
+  | (e f : bytes) (field vs vc i dst_base off : u32) (nullable overlap : bool)
+    (at : u32) : (u32, u32) -> match field with
+    | 0 -> (vs, off)
+    | _ -> (
+      let fty := field_type e field;
+      let (vs1, off1) := fr_mat_parts e f fty vs vc i dst_base off
+        nullable overlap at;
+      fr_mat_fields e f (next_field e field) vs1 vc (i + coda_flat_count e f fty at)
+        dst_base off1 nullable overlap at
+    )
+
+let fr_mat_sum :=
+  | (e f : bytes) (t vs vc i dst_base off : u32) (nullable overlap : bool)
+    (at : u32) : (u32, u32) -> (
+    let index := type_second e t;
+    match true with
+      | _ when family_record e index ->
+        fr_mat_fields e f (fields_of e t) vs vc i dst_base off nullable overlap at
+      | _ when 0 < sum_shape e index -> (vs, off)
+      | _ -> fr_mat_ctors e f t (first_constructor e index) vs vc (i + 1)
+        dst_base off true overlap at
+  )
+
+let fr_mat_ctors :=
+  | (e f : bytes) (t ctor vs vc i dst_base off : u32) (nullable overlap : bool)
+    (at : u32) : (u32, u32) -> match ctor with
+    | 0 -> (vs, off)
+    | _ -> (
+      let nxt := later_constructor e (type_second e t) ctor;
+      let pty := coda_ctor_payload e ctor t at;
+      match pty with
+        | 0 -> fr_mat_ctors e f t nxt vs vc i dst_base off nullable overlap at
+        | _ -> (
+          let (vs1, off1) := fr_mat_parts e f pty vs vc i dst_base off
+            nullable overlap at;
+          fr_mat_ctors e f t nxt vs1 vc (i + coda_flat_count e f pty at)
+            dst_base off1 nullable overlap at
+        )
+    )

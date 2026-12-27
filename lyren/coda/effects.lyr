@@ -104,25 +104,71 @@ let eff_has_handler :=
     0 < eff_find_handler e f (resolve e err_ty) (load_word f eff_depth_off)
 
 // Lower a direct call to a declared function or constant, preserving Wire v1
-// tail calls when caller and callee share the exact same failure row and columns.
+// tail calls when caller and callee share failure rows and no local frame place
+// is borrowed by the callee, copying owned in-memory inputs, and passing a
+// destination pointer when the return type holds frame storage.
 let eff_call_direct :=
-  | (b e f : bytes) (index args_s args_c ty callee_eff : u32) (tail : bool)
-    (at : u32) : (u32, u32) -> (
+  | (b e f : bytes) (index arg_node callee_ty arg_n args_s args_c ty callee_eff : u32)
+    (tail : bool) (at : u32) : (u32, u32) -> (
     let mc := match callee_eff with
       | 0 -> 0
       | _ -> eff_collect_row b e f callee_eff eff_call_row_base at;
-    match true with
-      | _ when elaborate_failed e -> (0, 0)
-      | _ when tail -> eff_call_tail e f index args_s args_c ty mc at
-      | _ when mc = 0 -> (
-        let rc  := coda_flat_count e f ty at;
-        let vs  := emit_call e f index args_s args_c rc at;
-        let res := ir_vlist_start f;
-        let _   := ir_vlist_push_seq e f vs rc at;
-        (res, rc)
+    let fc := load_word f eff_fn_meta_base;
+    let borrows := match arg_node with
+      | 0 -> false
+      | _ -> fr_call_borrows_frame b e f arg_node callee_ty;
+    let can_tail := match true with
+      | _ when opposite tail -> false
+      | _ when borrows       -> false
+      | _ when mc = 0        -> fc = 0
+      | _                    -> eff_tail_compatible e f ty mc fc at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let (p_s, p_c) := match arg_n with
+          | 0 -> (args_s, args_c)
+          | _ -> fr_prepare_call_args e f callee_ty arg_n args_s args_c
+            can_tail at;
+        let (f_s, f_c) := eff_attach_out_ptr e f p_s p_c ty can_tail at;
+        eff_emit_direct_call e f index f_s f_c ty mc can_tail tail at
       )
-      | _ -> eff_call_nontail_fail e f index args_s args_c ty mc at
   )
+
+let eff_attach_out_ptr :=
+  | (e f : bytes) (args_s args_c ty : u32) (actual_tail : bool) (at : u32)
+    : (u32, u32) -> (
+    let (out_b, out_a) := fr_out_bytes_align e ty at;
+    match out_b with
+      | 0 -> (args_s, args_c)
+      | _ -> (
+        let dst := match actual_tail with
+          | true  -> fr_fn_out_vid f
+          | false -> fr_alloc_slot e f out_b out_a at;
+        let ns  := ir_vlist_start f;
+        let _   := ir_vlist_push_range e f args_s args_c at;
+        let _   := ir_vlist_push e f dst at;
+        (ns, args_c + 1)
+      )
+  )
+
+let eff_emit_direct_call :=
+  | (e f : bytes) (index args_s args_c ty mc : u32) (actual_tail tail : bool)
+    (at : u32) : (u32, u32) -> match true with
+    | _ when actual_tail -> (
+      let _ := ir_end_tail f index args_s args_c;
+      (0, 0)
+    )
+    | _ when mc = 0 -> (
+      let rc  := coda_flat_count e f ty at;
+      let vs  := emit_call e f index args_s args_c rc at;
+      let res := ir_vlist_start f;
+      let _   := ir_vlist_push_seq e f vs rc at;
+      finish_tail e f (res, rc) tail
+    )
+    | _ -> (
+      let res := eff_call_nontail_fail e f index args_s args_c ty mc at;
+      finish_tail e f res tail
+    )
 
 // Lower `fail expr`: evaluate payload and branch/return to the innermost
 // matching failure handler on the stack.
@@ -214,33 +260,6 @@ let coda_is_attempt_handler :=
         | means_declared _ -> false
   )
 
-let eff_call_tail :=
-  | (e f : bytes) (index args_s args_c ty mc at : u32) : (u32, u32) -> (
-    let fc := load_word f eff_fn_meta_base;
-    match true with
-      | _ when mc = 0 -> match fc with
-        | 0 -> (
-          let _ := ir_end_tail f index args_s args_c;
-          (0, 0)
-        )
-        | _ -> (
-          let rc  := coda_flat_count e f ty at;
-          let vs  := emit_call e f index args_s args_c rc at;
-          let res := ir_vlist_start f;
-          let _   := ir_vlist_push_seq e f vs rc at;
-          let _   := eff_wrap_return e f res rc at;
-          (0, 0)
-        )
-      | _ when eff_tail_compatible e f ty mc fc at -> (
-        let _ := ir_end_tail f index args_s args_c;
-        (0, 0)
-      )
-      | _ -> (
-        let res := eff_call_nontail_fail e f index args_s args_c ty mc at;
-        finish_tail e f res true
-      )
-  )
-
 // Wrap a normal return value `(vs, vc)` in a fallible function as
 // `(0, <packed ok columns>)` and emit `return`.
 let eff_wrap_return :=
@@ -248,10 +267,14 @@ let eff_wrap_return :=
     let ok_ty := load_word f (eff_fn_meta_base + 4);
     let cs    := load_word f (eff_fn_meta_base + 8);
     let cn    := load_word f (eff_fn_meta_base + 12);
+    let out_v := fr_fn_out_vid f;
+    let (mvs, _) := match out_v with
+      | 0 -> (vs, 0)
+      | _ -> fr_materialize_into e f ok_ty vs vc out_v 0 false false at;
     let tag   := emit_const32 e f 0 at;
     let out_s := ir_vlist_start f;
     let _     := ir_vlist_push e f tag at;
-    let pc    := eff_pack_cols e f ok_ty vs cs cn at;
+    let pc    := eff_pack_cols e f ok_ty mvs cs cn at;
     ir_end_return f out_s (1 + pc)
   )
 

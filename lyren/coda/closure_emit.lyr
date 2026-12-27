@@ -73,7 +73,11 @@ let cl_emit_one_lambda :=
     let _ := match eff_word_has_fail e f eff_word at with
       | true  -> unsupported e missing_effect_set at
       | false -> 0;
-    let acount := env_n + pcount;
+    let (out_b, _) := fr_out_bytes_align e res_ty at;
+    let out_n := match out_b with
+      | 0 -> 0
+      | _ -> ir_push_atype e f coda_i32 at;
+    let acount := env_n + pcount + out_n;
     let rstart := load_word f ir_atype_count_off;
     let rcount := match elaborate_failed e with
       | true  -> 0
@@ -83,26 +87,39 @@ let cl_emit_one_lambda :=
       | _ when 128 < acount       -> exhausted e limit_bindings at
       | _ when 128 < rcount       -> exhausted e limit_bindings at
       | _ -> (
-        let _    := store_word f ir_fres_start_off rstart;
-        let _    := store_word f ir_fres_count_off rcount;
-        let blk  := ir_new_block e f astart acount at;
-        let _    := ir_enter_block     f blk;
-        let a_v0 := ir_blk_args_vstart f blk;
-        let off0 := match is_p2 with
+        let fn_id  := cl_fn_base + tag;
+        let arity  := load_word f (row + 12);
+        let in_b   := fr_params_in_bytes e fn_ty arity at;
+        let esc_cl := match fr_caps_hold_arrow e f cs 0 cc with
+          | true  -> true
+          | false -> fr_fn_may_escape_cl e f fn_ty arity res_ty;
+        let _      := store_word f ir_fres_start_off rstart;
+        let _      := store_word f ir_fres_count_off rcount;
+        let blk    := ir_new_block e f astart acount at;
+        let _      := ir_enter_block     f blk;
+        let a_v0   := ir_blk_args_vstart f blk;
+        let _      := fr_begin_func e f fn_id in_b res_ty esc_cl at;
+        let _      := match out_n with
+          | 0 -> 0
+          | _ -> fr_set_out_vid f (a_v0 + env_n + pcount);
+        let off0   := match is_p2 with
           | true  -> 0
           | false -> 4;
-        let _    := match has_env with
+        let _      := match has_env with
           | 0 -> 0
           | _ -> cl_load_caps e f cs 0 cc a_v0 off0 at;
         let vstart := ir_vlist_start f;
         let _      := ir_vlist_push_seq e f (a_v0 + env_n) pcount at;
         let _      := coda_bind_params b e f fn_ty pats vstart at;
         let _      := lower_expr b e f (clause_body b clause) true;
+        let _      := match elaborate_failed e with
+          | true  -> 0
+          | false -> fr_finalize_func e f fn_id at;
         match elaborate_failed e with
           | true  -> 0
           | false -> (
             let _ := out_put o 44;
-            ir_print_func b e o f (cl_fn_base + tag)
+            ir_print_func b e o f fn_id
           )
       )
   )
@@ -211,21 +228,27 @@ let cl_emit_one_partial :=
       | false -> match has_env with
         | 0 -> 0
         | _ -> ir_push_atype e f coda_i32 at;
-    let pcount := cl_flatten_n_arrows e f fn_ty arity at;
-    let acount := env_n + pcount;
-    let res_ty := cl_arrow_after e fn_ty arity;
-    let rstart := load_word f ir_atype_count_off;
-    let rcount := coda_flatten_type e f res_ty at;
+    let pcount     := cl_flatten_n_arrows e f fn_ty arity at;
+    let res_ty     := cl_arrow_after e fn_ty arity;
+    let (out_b, _) := fr_out_bytes_align e res_ty at;
+    let out_n      := match out_b with
+      | 0 -> 0
+      | _ -> ir_push_atype e f coda_i32 at;
+    let acount     := env_n + pcount + out_n;
+    let rstart     := load_word f ir_atype_count_off;
+    let rcount     := coda_flatten_type e f res_ty at;
     match true with
       | _ when elaborate_failed e -> 0
       | _ when 128 < acount       -> exhausted e limit_bindings at
       | _ when 128 < rcount       -> exhausted e limit_bindings at
       | _ -> (
-        let _    := store_word f ir_fres_start_off rstart;
-        let _    := store_word f ir_fres_count_off rcount;
-        let blk  := ir_new_block e f astart acount at;
-        let _    := ir_enter_block     f blk;
-        let a_v0 := ir_blk_args_vstart f blk;
+        let fn_id := cl_fn_base + tag;
+        let _     := store_word f ir_fres_start_off rstart;
+        let _     := store_word f ir_fres_count_off rcount;
+        let blk   := ir_new_block e f astart acount at;
+        let _     := ir_enter_block     f blk;
+        let a_v0  := ir_blk_args_vstart f blk;
+        let _     := fr_begin_func e f fn_id 0 res_ty true at;
         let base_off := match is_p2 with
           | true  -> 0
           | false -> 4;
@@ -239,13 +262,14 @@ let cl_emit_one_partial :=
         let all_s := ir_vlist_start f;
         let _     := ir_vlist_push_range e f tvs tvc at;
         let _     := ir_vlist_push_range e f svs svc at;
-        let _     := ir_vlist_push_seq e f (a_v0 + env_n) pcount at;
-        let _     := ir_end_tail f t_fn_id all_s (tvc + svc + pcount);
+        let _     := ir_vlist_push_seq e f (a_v0 + env_n) (pcount + out_n) at;
+        let _     := ir_end_tail f t_fn_id all_s (tvc + svc + pcount + out_n);
+        let _     := fr_finalize_func e f fn_id at;
         match elaborate_failed e with
           | true  -> 0
           | false -> (
             let _ := out_put o 44;
-            ir_print_func b e o f (cl_fn_base + tag)
+            ir_print_func b e o f fn_id
           )
       )
   )
@@ -286,28 +310,38 @@ let cl_emit_one_dispatch :=
     let at      := load_word f (drow + 8);
     let astart  := load_word f ir_atype_count_off;
     let _       := ir_push_atype e f coda_i32 at;
-    let pcount  := cl_flatten_n_arrows e f call_ty k at;
-    let acount  := 1 + pcount;
-    let res_ty  := cl_arrow_after e call_ty k;
-    let rstart  := load_word f ir_atype_count_off;
-    let rcount  := coda_flatten_type e f res_ty at;
+    let pcount     := cl_flatten_n_arrows e f call_ty k at;
+    let res_ty     := cl_arrow_after e call_ty k;
+    let (out_b, _) := fr_out_bytes_align e res_ty at;
+    let out_n      := match out_b with
+      | 0 -> 0
+      | _ -> ir_push_atype e f coda_i32 at;
+    let acount     := 1 + pcount + out_n;
+    let rstart     := load_word f ir_atype_count_off;
+    let rcount     := coda_flatten_type e f res_ty at;
     match true with
       | _ when elaborate_failed e -> 0
       | _ when 128 < acount       -> exhausted e limit_bindings at
       | _ when 128 < rcount       -> exhausted e limit_bindings at
       | _ -> (
-        let _    := store_word f ir_fres_start_off rstart;
-        let _    := store_word f ir_fres_count_off rcount;
-        let blk  := ir_new_block e f astart acount at;
-        let _    := ir_enter_block     f blk;
-        let fn_v := ir_blk_args_vstart f blk;
-        let arg0 := fn_v + 1;
-        let _    := cl_emit_disp_body e f call_ty k fn_v arg0 pcount at;
+        let fn_id := cl_disp_fn_base + d;
+        let _     := store_word f ir_fres_start_off rstart;
+        let _     := store_word f ir_fres_count_off rcount;
+        let blk   := ir_new_block e f astart acount at;
+        let _     := ir_enter_block     f blk;
+        let fn_v  := ir_blk_args_vstart f blk;
+        let arg0  := fn_v + 1;
+        let _     := fr_begin_func e f fn_id 0 res_ty true at;
+        let _     := match out_n with
+          | 0 -> 0
+          | _ -> fr_set_out_vid f (arg0 + pcount);
+        let _     := cl_emit_disp_body e f call_ty k fn_v arg0 (pcount + out_n) at;
+        let _     := fr_finalize_func e f fn_id at;
         match elaborate_failed e with
           | true  -> 0
           | false -> (
             let _ := out_put o 44;
-            ir_print_func b e o f (cl_disp_fn_base + d)
+            ir_print_func b e o f fn_id
           )
       )
   )
@@ -477,3 +511,79 @@ let cl_count_n_arrow_words :=
       let own   := coda_flat_count e f (type_first e arrow) at;
       own + cl_count_n_arrow_words e f (type_second e arrow) (k - 1) at
     )
+
+// Structural runtime type equality for closed defunctionalization dispatch.
+// Ignores effects, regions, slice static lengths, and default numeral wrappers.
+let cl_same_type :=
+  | (e : bytes) (a b : u32) : bool -> (
+    let t1 := resolve e a;
+    let t2 := resolve e b;
+    match true with
+      | _ when t1 = t2 -> true
+      | _ when t1 = 0  -> false
+      | _ when t2 = 0  -> false
+      | _ when type_kind e t1 = type_fin -> match type_kind e t2 = type_fin with
+        | true  -> index_of e t1 = index_of e t2
+        | false -> false
+      | _ when type_kind e t2 = type_fin -> false
+      | _ when coda_is_int e t1 -> cl_same_int e t1 t2
+      | _ when opposite (type_kind e t1 = type_kind e t2) -> false
+      | _                                                 -> cl_same_compound e t1 t2
+  )
+
+let cl_same_int :=
+  | (e : bytes) (t1 t2 : u32) : bool -> match true with
+    | _ when opposite (coda_is_int e t2) -> false
+    | _ when opposite (coda_int_width e t1 = coda_int_width e t2) -> false
+    | _ -> match coda_int_signed e t1 with
+      | true  -> coda_int_signed e t2
+      | false -> opposite (coda_int_signed e t2)
+
+let cl_same_compound :=
+  | (e : bytes) (t1 t2 : u32) : bool -> match type_kind e t1 with
+    | 1  -> true
+    | 3  -> true
+    | 4  -> true
+    | 18 -> true
+    | 31 -> true
+    | 45 -> true
+    | 56 -> true
+    | 6  -> type_first e t1 = type_first e t2
+    | 7  -> cl_same_type e (type_first e t1) (type_first e t2)
+    | 8  -> cl_same_type e (type_first e t1) (type_first e t2)
+    | 9  -> cl_same_type e (type_first e t1) (type_first e t2)
+    | 10 -> cl_same_pair e t1 t2
+    | 15 -> cl_same_type e (type_first e t1) (type_first e t2)
+    | 27 -> match same_layout e t1 t2 with
+      | true  -> cl_same_type e (type_first e t1) (type_first e t2)
+      | false -> false
+    | 28 -> cl_same_type e (type_first e t1) (type_first e t2)
+    | 29 -> cl_same_type e (type_first e t1) (type_first e t2)
+    | 30 -> cl_same_type e (type_first e t1) (type_first e t2)
+    | 33 -> cl_same_result e t1 t2
+    | 38 -> type_first e t1 = type_first e t2
+    | 39 -> type_first e t1 = type_first e t2
+    | 43 -> match type_second e t1 = type_second e t2 with
+      | false -> false
+      | true  -> cl_same_type e (type_first e t1) (type_first e t2)
+    | 44 -> cl_same_pair e t1 t2
+    | 46 -> match index_of e t1 = index_of e t2 with
+      | false -> false
+      | true  -> cl_same_type e (type_first e t1) (type_first e t2)
+    | 52 -> cl_same_type e (type_first e t1) (type_first e t2)
+    | 65 -> type_first e t1 = type_first e t2
+    | _  -> false
+
+let cl_same_result :=
+  | (e : bytes) (t1 t2 : u32) : bool -> match true with
+    | _ when is_either e t1 -> match is_either e t2 with
+      | true  -> cl_same_pair e t1 t2
+      | false -> false
+    | _ when is_either e t2 -> false
+    | _                     -> cl_same_pair e t1 t2
+
+let cl_same_pair :=
+  | (e : bytes) (t1 t2 : u32) : bool ->
+    match cl_same_type e (type_first e t1) (type_first e t2) with
+      | true  -> cl_same_type e (type_second e t1) (type_second e t2)
+      | false -> false

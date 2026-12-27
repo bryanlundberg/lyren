@@ -1,0 +1,301 @@
+// Chapter 24 memory layout, `mem.{size_of,align_of,offset_of}` queries, and
+// layout-driven load/store/copy lowering for next_coda.
+//
+// Uses `lyren/compiler/layout/extents.lyr` and `lyren/elaborate/layouts.lyr`
+// so `mem.size_of`, `mem.align_of`, `mem.offset_of`, array strides, cells,
+// `mut` places, and explicit `layout packed/c/(align n)` all follow one rule.
+
+// Adapter required by `lyren/elaborate/layouts.lyr`: value AST node of a type
+// declaration, or 0 for prelude names.
+let layout_declared :=
+  | (b e : bytes) (name : u32) : u32 -> (
+    let denoted := denoted_name b name;
+    let found   := find_declaration b e denoted;
+    match found with
+      | 0 -> 0
+      | _ -> declaration_value e (found - 1)
+  )
+
+// Return 1 (`mem.size_of`), 2 (`mem.align_of`), 3 (`mem.offset_of`), or 0.
+let coda_layout_query_kind :=
+  | (b e : bytes) (head : u32) : u32 -> (
+    let query := layout_query b head;
+    match query with
+      | 0 -> 0
+      | _ -> match marked_meaning e (first_child b head) with
+        | means_nothing    -> query
+        | means_prelude    -> query
+        | means_local _    -> 0
+        | means_declared _ -> 0
+  )
+
+// Lower `mem.size_of t`, `mem.align_of t`, or `mem.offset_of t field` to u64.
+let lower_layout_query :=
+  | (b e f : bytes) (query arg at : u32) : (u32, u32) -> (
+    let (known, number) := query_answer b e query arg;
+    match known with
+      | false -> (unsupported e missing_type_form at, 0)
+      | true  -> ir_vlist_one e f (emit_const64 e f number 0 at) at
+  )
+
+// Memory byte size (rounded up to alignment, so also array element stride).
+let coda_layout_size :=
+  | (e : bytes) (ty at : u32) : u32 -> (
+    let (whole, _) := coda_type_layout e ty at;
+    let layout (extent, _, _, _, _, _) := whole;
+    extent
+  )
+
+// Memory byte alignment (>= 1, power of two).
+let coda_layout_align :=
+  | (e : bytes) (ty at : u32) : u32 -> (
+    let (whole, _) := coda_type_layout e ty at;
+    let layout (_, align, _, _, _, _) := whole;
+    align
+  )
+
+// Byte offset of record field `label` in record / layout type `ty`.
+let coda_layout_field_off :=
+  | (b e : bytes) (ty label at : u32) : u32 -> (
+    let t     := resolve e ty;
+    let tight := placing_code e t = layout_packed;
+    coda_field_off_scan b e (coda_fields_of e t) label tight (bare_layout 0 1) at
+  )
+
+// Record fields of `ty`, unwrapping `layout m t` modifiers as well as nominal
+// records and record families.
+let coda_fields_of :=
+  | (e : bytes) (ty : u32) : u32 -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 27 -> coda_fields_of e (type_first e t)
+      | _  -> fields_of e t
+  )
+
+let coda_field_off_scan :=
+  | (b e : bytes) (field label : u32) (tight : bool) (placed : layout) (at : u32)
+    : u32 -> match field with
+    | 0 -> 0
+    | _ -> (
+      let (flay, _) := coda_type_layout e (field_type e field) at;
+      match same_name b label (field_name b (field_element e field)) with
+        | true  -> field_start placed flay tight
+        | false -> coda_field_off_scan b e (next_field e field) label tight
+          (add_field placed flay tight) at
+    )
+
+// Byte offset of labeled tuple component `label` in product type `ty`.
+let coda_layout_comp_off :=
+  | (b e : bytes) (ty label at : u32) : u32 ->
+    coda_comp_off_scan b e (resolve e ty) label (bare_layout 0 1) at
+
+let coda_comp_off_scan :=
+  | (b e : bytes) (comp label : u32) (placed : layout) (at : u32) : u32 ->
+    match comp with
+      | 0 -> 0
+      | _ -> (
+        let (clay, _) := coda_type_layout e (type_first e comp) at;
+        match same_name b label (component_label e comp) with
+          | true  -> field_start placed clay false
+          | false -> coda_comp_off_scan b e (type_second e comp) label
+            (add_field placed clay false) at
+      )
+
+// Compute Chapter 24 `(layout, inhabited)` for any supported `next_coda` type.
+let coda_type_layout :=
+  | (e : bytes) (ty at : u32) : (layout, bool) -> (
+    let t := resolve e ty;
+    match true with
+      | _ when elaborate_failed e           -> (bare_layout 0 1, true)
+      | _ when t = 0                        -> (bare_layout 0 1, true)
+      | _ when opposite (descend_by e 4 at) -> (bare_layout 0 1, true)
+      | _ -> (
+        let res := coda_type_layout_in e t at;
+        let _   := ascend_by e 4 0;
+        res
+      )
+  )
+
+let coda_type_layout_in :=
+  | (e : bytes) (t at : u32) : (layout, bool) -> match type_kind e t with
+    | 1  -> (boolean_layout 0, true)
+    | 3  -> (bare_layout 4 4,  true)
+    | 4  -> (bare_layout 0 1,  true)
+    | 6  -> coda_nominal_layout e t at
+    | 7  -> coda_option_layout  e t at
+    | 8  -> coda_type_layout    e (type_first e t) at
+    | 9  -> coda_mut_layout     e (type_first e t)
+    | 10 -> (bare_layout 4 4,  true)
+    | 15 -> (bare_layout 4 4,  true)
+    | 18 -> (bare_layout 4 4,  true)
+    | 27 -> coda_explicit_layout e t at
+    | 28 -> (bare_layout 8 4,  true)
+    | 29 -> (bare_layout 4 4,  true)
+    | 30 -> (bare_layout 4 4,  true)
+    | 31 -> (bare_layout 4 4,  true)
+    | 33 -> coda_result_layout  e t at
+    | 36 -> coda_fin_layout     e t
+    | 38 when type_first e t = 0 -> (bare_layout 4 4, true)
+    | 39 when type_first e t = 0 -> (bare_layout 8 8, true)
+    | 43 -> coda_sum_layout     e t at
+    | 44 -> coda_product_layout e t (bare_layout 0 1) true at
+    | 45 -> (bare_layout 0 1,  false)
+    | 46 -> coda_array_layout   e t at
+    | 52 -> (bare_layout 4 4,  true)
+    | 56 -> (bare_layout 0 1,  true)
+    | 65 -> (bare_layout 0 1,  true)
+    | _ when coda_is_int e t -> (coda_int_layout e t, true)
+    | _ -> (
+      let _ := unsupported e missing_type_form at;
+      (bare_layout 0 1, true)
+    )
+
+let coda_int_layout :=
+  | (e : bytes) (t : u32) : layout -> (
+    let w := coda_int_width e t;
+    match true with
+      | _ when w < 9  -> bare_layout 1 1
+      | _ when w < 17 -> bare_layout 2 2
+      | _ when w < 33 -> bare_layout 4 4
+      | _             -> bare_layout 8 8
+  )
+
+let coda_fin_layout :=
+  | (e : bytes) (t : u32) : (layout, bool) -> (
+    let n := index_of e t;
+    match n with
+      | 0 -> (fin_layout 0, false)
+      | _ -> (fin_layout n, true)
+  )
+
+let coda_mut_layout :=
+  | (e : bytes) (inner : u32) : (layout, bool) ->
+    match type_kind e (resolve e inner) = type_slice with
+      | true  -> (bare_layout 8 4, true)
+      | false -> (bare_layout 4 4, true)
+
+let coda_nominal_layout :=
+  | (e : bytes) (t at : u32) : (layout, bool) -> match 0 < fields_of e t with
+    | true  -> coda_fields_layout e (fields_of e t) false (bare_layout 0 1) true at
+    | false -> coda_type_layout   e (type_second e t) at
+
+let coda_explicit_layout :=
+  | (e : bytes) (t at : u32) : (layout, bool) -> (
+    let code := layout_code e t;
+    match code with
+      | 1 -> coda_fields_layout e (coda_fields_of e t) true  (bare_layout 0 1) true at
+      | 2 -> coda_fields_layout e (coda_fields_of e t) false (bare_layout 0 1) true at
+      | _ -> (
+        let (inner, inhab) := coda_type_layout e (type_first e t) at;
+        let layout (extent, needed, na, nw, ns, nsp) := inner;
+        let req   := aligned_bytes code 1;
+        let align := larger needed req;
+        (closed (layout (extent, align, na, nw, ns, nsp)), inhab)
+      )
+  )
+
+let coda_option_layout :=
+  | (e : bytes) (t at : u32) : (layout, bool) -> (
+    let (inner, inhab) := coda_type_layout e (type_first e t) at;
+    (option_over inhab inner, true)
+  )
+
+let coda_result_layout :=
+  | (e : bytes) (t at : u32) : (layout, bool) -> (
+    let (l1, _) := coda_type_layout e (type_first  e t) at;
+    let (l2, _) := coda_type_layout e (type_second e t) at;
+    let layout (s1, a1, _, _, _, _) := l1;
+    let layout (s2, a2, _, _, _, _) := l2;
+    let palign := larger a1 a2;
+    let psize  := larger s1 s2;
+    let poff   := round_up 1 palign;
+    (layout (round_up (poff + psize) palign, palign, 0, 1, 2, 254), true)
+  )
+
+let coda_sum_layout :=
+  | (e : bytes) (t at : u32) : (layout, bool) -> (
+    let index := type_second e t;
+    match true with
+      | _ when family_record e index ->
+        coda_fields_layout e (fields_of e t) false (bare_layout 0 1) true at
+      | _ when sum_shape e index = sum_handle -> (bare_layout 4 4, true)
+      | _ -> coda_inline_sum_layout e t (first_constructor e index) at
+  )
+
+let coda_inline_sum_layout :=
+  | (e : bytes) (t first at : u32) : (layout, bool) -> (
+    let (cnt, max_s, max_a) := coda_sum_metrics e t first 0 0 1 at;
+    match cnt with
+      | 0 -> (bare_layout 0 1, false)
+      | 1 -> (
+        let pty := coda_ctor_payload e first t at;
+        match pty with
+          | 0 -> (bare_layout 0 1, true)
+          | _ -> coda_type_layout e pty at
+      )
+      | _ -> (
+        let tbytes := code_bytes cnt;
+        let align  := larger (scalar_align tbytes) max_a;
+        let poff   := round_up tbytes max_a;
+        let total  := round_up (poff + max_s) align;
+        match true with
+          | _ when tbytes = 1 -> match cnt < 256 with
+            | true  -> (layout (total, align, 0, 1, cnt, 256 - cnt), true)
+            | false -> (bare_layout total align, true)
+          | _ -> (bare_layout total align, true)
+      )
+  )
+
+let coda_sum_metrics :=
+  | (e : bytes) (t ctor cnt max_s max_a at : u32) : (u32, u32, u32) ->
+    match ctor with
+      | 0 -> (cnt, max_s, max_a)
+      | _ -> (
+        let pty := coda_ctor_payload e ctor t at;
+        let (ps, pa) := match pty with
+          | 0 -> (0, 1)
+          | _ -> (
+            let (pl, _) := coda_type_layout e pty at;
+            let layout (s, a, _, _, _, _) := pl;
+            (s, a)
+          );
+        let next := later_constructor e (type_second e t) ctor;
+        coda_sum_metrics e t next (cnt + 1) (larger max_s ps) (larger max_a pa) at
+      )
+
+let coda_fields_layout :=
+  | (e : bytes) (field : u32) (tight : bool) (placed : layout) (inhab : bool)
+    (at : u32) : (layout, bool) -> match field with
+    | 0 -> (closed placed, inhab)
+    | _ -> (
+      let (flay, fi) := coda_type_layout e (field_type e field) at;
+      let ok := match inhab with
+        | true  -> fi
+        | false -> false;
+      coda_fields_layout e (next_field e field) tight (add_field placed flay tight)
+        ok at
+    )
+
+let coda_product_layout :=
+  | (e : bytes) (comp : u32) (placed : layout) (inhab : bool) (at : u32)
+    : (layout, bool) -> match comp with
+    | 0 -> (closed placed, inhab)
+    | _ -> (
+      let (clay, ci) := coda_type_layout e (type_first e comp) at;
+      let ok := match inhab with
+        | true  -> ci
+        | false -> false;
+      coda_product_layout e (type_second e comp) (add_field placed clay false) ok at
+    )
+
+let coda_array_layout :=
+  | (e : bytes) (t at : u32) : (layout, bool) -> (
+    let len := index_of e t;
+    let (elay, ei) := coda_type_layout e (type_first e t) at;
+    let layout (stride, align, _, _, _, _) := elay;
+    let total := heap_array_bytes e len stride at;
+    let inhab := match len with
+      | 0 -> true
+      | _ -> ei;
+    (bare_layout total align, inhab)
+  )

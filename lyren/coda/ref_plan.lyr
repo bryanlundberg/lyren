@@ -301,7 +301,9 @@ let p2_scan_type :=
         | 10 -> (
           let _ := match in_heap with
             | true  -> p2_mark_defunc e f t
-            | false -> 0;
+            | false -> match p2_moves_frame e t 0 with
+              | true  -> p2_mark_defunc e f t
+              | false -> 0;
           let _ := p2_scan_type e f (type_first  e t) in_heap (depth - 1);
           p2_scan_type e f (type_second e t) in_heap (depth - 1)
         )
@@ -322,6 +324,57 @@ let p2_scan_type :=
         | 52 -> p2_scan_type e f (type_first e t) true (depth - 1)
         | _  -> 0
   )
+
+// Whether a call of arrow t moves an array or a cell. Its bytes lie in a frame, and only
+// a direct call says where, see frame_calls.lyr.
+let p2_moves_frame :=
+  | (e : bytes) (t depth : u32) : bool -> match type_kind e t = type_arrow with
+    | false -> p2_in_frame e t depth
+    | true  -> match p2_in_frame e (type_first e t) depth with
+      | true  -> true
+      | false -> p2_moves_frame e (resolve e (type_second e t)) depth
+
+let p2_in_frame :=
+  | (e : bytes) (ty depth : u32) : bool -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | _ when t = 0      -> false
+      | _ when 12 < depth -> true
+      | 6 when 0 < fields_of e t -> p2_field_in_frame e (fields_of e t) (depth + 1)
+      | 6  -> p2_in_frame e (type_second e t) (depth + 1)
+      | 7  -> p2_in_frame e (type_first  e t) (depth + 1)
+      | 15 -> true
+      | 27 -> p2_field_in_frame e (coda_fields_of e t) (depth + 1)
+      | 33 -> p2_either_in_frame e t (depth + 1)
+      | 43 when family_record e (type_second e t) ->
+        p2_field_in_frame e (fields_of e t) (depth + 1)
+      | 43 when 0 < sum_shape e (type_second e t) -> false
+      | 43 -> p2_ctor_in_frame e t (first_constructor e (type_second e t)) (depth + 1)
+      | 44 -> p2_either_in_frame e t (depth + 1)
+      | 46 -> true
+      | _  -> false
+  )
+
+let p2_either_in_frame :=
+  | (e : bytes) (t depth : u32) : bool ->
+    match p2_in_frame e (type_first e t) depth with
+      | true  -> true
+      | false -> p2_in_frame e (type_second e t) depth
+
+let p2_field_in_frame :=
+  | (e : bytes) (field depth : u32) : bool -> match field with
+    | 0 -> false
+    | _ -> match p2_in_frame e (field_type e field) depth with
+      | true  -> true
+      | false -> p2_field_in_frame e (next_field e field) depth
+
+let p2_ctor_in_frame :=
+  | (e : bytes) (t ctor depth : u32) : bool -> match ctor with
+    | 0 -> false
+    | _ -> match p2_in_frame e (coda_ctor_payload e ctor t 0) depth with
+      | true  -> true
+      | false ->
+        p2_ctor_in_frame e t (later_constructor e (type_second e t) ctor) depth
 
 let p2_scan_nominal :=
   | (e f : bytes) (t : u32) (in_heap : bool) (depth : u32) : u32 -> (

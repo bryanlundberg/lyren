@@ -20,7 +20,7 @@ let heap_bytes := 1048576
 
 let heap_base  := 4
 
-// Lower `cell e`: allocate flat memory for e's flattened words and store them.
+// Lower `cell e`: allocate frame storage for e's Chapter 24 layout and store it.
 let lower_cell_new :=
   | (b e f : bytes) (arg ty at : u32) : (u32, u32) -> match true with
     | _ when opposite (type_kind e ty = type_cell) -> (
@@ -40,7 +40,13 @@ let lower_cell_new :=
       let (vs, _) := lower_expr b e f arg false;
       match elaborate_failed e with
         | true  -> (0, 0)
-        | false -> ir_vlist_one e f (heap_alloc_and_store e f inner vs at) at
+        | false -> (
+          let sz   := larger 1 (coda_layout_size e inner at);
+          let al   := coda_layout_align e inner at;
+          let addr := fr_alloc_slot e f sz al at;
+          let _    := coda_layout_store e f inner addr 0 vs at;
+          ir_vlist_one e f addr at
+        )
     )
 
 // Lower `box e`: evaluate e, then allocate flat memory and store e's words.
@@ -163,12 +169,12 @@ let lower_cell_write :=
         match true with
           | _ when elaborate_failed e -> (0, 0)
           | _ when swaps -> (
-            let old := heap_load_value e f inner addr 0 at;
-            let _   := heap_store_value e f inner addr 0 vs at;
+            let old := coda_layout_load e f inner addr 0 true at;
+            let _   := coda_layout_store e f inner addr 0 vs at;
             old
           )
           | _ -> (
-            let _ := heap_store_value e f inner addr 0 vs at;
+            let _ := coda_layout_store e f inner addr 0 vs at;
             (0, 0)
           )
       )
@@ -329,118 +335,34 @@ let heap_alloc_and_store :=
   )
 
 let heap_min_bytes :=
-  | (n : u32) : u32 -> match n < 4 with
-    | true  -> 4
-    | false -> n
+  | (n : u32) : u32 -> match n with
+    | 0 -> 4
+    | _ -> round_up n 4
 
-// Load all flattened words of `ty` from `base + byte_off` into a fresh vlist.
+// Load all flattened words of `ty` from `base + byte_off` using Chapter 24 layout.
 let heap_load_value :=
-  | (e f : bytes) (ty base byte_off at : u32) : (u32, u32) -> (
-    let at_start := load_word f ir_atype_count_off;
-    let vc       := coda_flatten_type e f ty at;
-    let out_s    := ir_vlist_start f;
-    let _        := heap_load_words e f at_start 0 vc base byte_off at;
-    let _        := store_word f ir_atype_count_off at_start;
-    (out_s, vc)
-  )
-
-let heap_load_words :=
-  | (e f : bytes) (at_start i vc base byte_off at : u32) : u32 -> match i < vc with
-    | false -> 0
-    | true  -> match ir_atype_get f (at_start + i) with
-      | 0 -> (
-        let p := heap_addr_at e f base byte_off at;
-        let v := emit_load32 e f p at;
-        let _ := ir_vlist_push e f v at;
-        heap_load_words e f at_start (i + 1) vc base (byte_off + 4) at
-      )
-      | 2 -> (
-        let p := heap_addr_at e f base byte_off at;
-        let w := emit_load32 e f p at;
-        let v := emit_unary e f op_from_bits w at;
-        let _ := ir_vlist_push e f v at;
-        heap_load_words e f at_start (i + 1) vc base (byte_off + 4) at
-      )
-      | 3 -> (
-        let p := heap_addr_at e f base byte_off at;
-        let w := emit_load64 e f p at;
-        let v := emit_unary e f op_from_bits w at;
-        let _ := ir_vlist_push e f v at;
-        heap_load_words e f at_start (i + 1) vc base (byte_off + 8) at
-      )
-      | _ -> (
-        let p := heap_addr_at e f base byte_off at;
-        let v := emit_load64 e f p at;
-        let _ := ir_vlist_push e f v at;
-        heap_load_words e f at_start (i + 1) vc base (byte_off + 8) at
-      )
+  | (e f : bytes) (ty base byte_off at : u32) : (u32, u32) ->
+    coda_layout_load e f ty base byte_off false at
 
 // Store all flattened words of `ty` from vlist `vs` at `base + byte_off`.
 let heap_store_value :=
-  | (e f : bytes) (ty base byte_off vs at : u32) : u32 -> (
-    let at_start := load_word f ir_atype_count_off;
-    let vc       := coda_flatten_type e f ty at;
-    let _        := heap_store_words e f at_start 0 vc base byte_off vs at;
-    store_word f ir_atype_count_off at_start
-  )
+  | (e f : bytes) (ty base byte_off vs at : u32) : u32 ->
+    coda_layout_store e f ty base byte_off vs at
 
-let heap_store_words :=
-  | (e f : bytes) (at_start i vc base byte_off vs at : u32) : u32 -> match i < vc with
-    | false -> 0
-    | true  -> (
-      let vid := ir_vlist_at f (vs + i);
-      match ir_atype_get f (at_start + i) with
-        | 0 -> (
-          let p := heap_addr_at e f base byte_off at;
-          let _ := emit_store32 e f p vid at;
-          heap_store_words e f at_start (i + 1) vc base (byte_off + 4) vs at
-        )
-        | 2 -> (
-          let p := heap_addr_at e f base byte_off at;
-          let w := emit_unary e f op_bits vid at;
-          let _ := emit_store32 e f p w at;
-          heap_store_words e f at_start (i + 1) vc base (byte_off + 4) vs at
-        )
-        | 3 -> (
-          let p := heap_addr_at e f base byte_off at;
-          let w := emit_unary e f op_bits vid at;
-          let _ := emit_store64 e f p w at;
-          heap_store_words e f at_start (i + 1) vc base (byte_off + 8) vs at
-        )
-        | _ -> (
-          let p := heap_addr_at e f base byte_off at;
-          let _ := emit_store64 e f p vid at;
-          heap_store_words e f at_start (i + 1) vc base (byte_off + 8) vs at
-        )
-    )
-
-// Byte footprint of flattened `ty` (4 bytes per i32/f32, 8 bytes per i64/f64).
+// Byte footprint of `ty` under Chapter 24 layout.
 let heap_type_bytes :=
-  | (e f : bytes) (ty at : u32) : u32 -> (
-    let at_start := load_word f ir_atype_count_off;
-    let vc       := coda_flatten_type e f ty at;
-    let total    := heap_atype_bytes f at_start 0 vc 0;
-    let _        := store_word f ir_atype_count_off at_start;
-    total
-  )
+  | (e f : bytes) (ty at : u32) : u32 -> coda_layout_size e ty at
 
-let heap_atype_bytes :=
-  | (f : bytes) (start i count acc : u32) : u32 -> match i < count with
-    | false -> acc
-    | true  -> (
-      let step := match ir_atype_get f (start + i) with
-        | 0 -> 4
-        | 2 -> 4
-        | _ -> 8;
-      heap_atype_bytes f start (i + 1) count (acc + step)
-    )
-
-// Bump-allocate `nbytes` (multiple of 4, >= 4) from flat memory with an
-// overflow-free bounds check (`cur < heap_bytes - heap_base - nbytes + 1`).
+// Bump-allocate `nbytes` (rounded to multiple of 4, >= 4) from flat memory
+// with an overflow-free bounds check (`cur < heap_bytes - heap_base - n + 1`).
 let heap_alloc :=
-  | (e f : bytes) (nbytes at : u32) : u32 -> match nbytes with
-    | _ when heap_bytes - heap_base < nbytes -> unsupported e missing_memory at
-    | _                                      -> heap_alloc_fitting e f nbytes at
+  | (e f : bytes) (nbytes at : u32) : u32 -> (
+    let rounded := heap_min_bytes nbytes;
+    let _       := fr_use_bump f at;
+    match heap_bytes - heap_base < rounded with
+      | true  -> unsupported e missing_memory at
+      | false -> heap_alloc_fitting e f rounded at
+  )
 
 // The bytes of `count` elements. A length that the memory cannot hold is refused before
 // the product, which could wrap to a small number: the array would then lie on others.
@@ -523,25 +445,10 @@ let emit_store8 :=
 // x86-64 about 100 ns right behind a store into the source.
 let few_bytes := 32
 
-// Copy `total` bytes, a multiple of four, from `from` into memory of its own. A few are
-// copied by a load and a store for every eight.
+// Copy `total` bytes from `from` to `onto`.
 let heap_copy_words :=
-  | (e f : bytes) (onto from total at : u32) : u32 -> match few_bytes < total with
-    | true  -> emit_copy e f onto from (emit_const32 e f total at) at
-    | false -> heap_copy_few e f onto from 0 total at
-
-let heap_copy_few :=
-  | (e f : bytes) (onto from off total at : u32) : u32 -> match total - off with
-    | 0 -> 0
-    | 4 -> (
-      let v := emit_load32 e f (heap_addr_at e f from off at) at;
-      emit_store32 e f (heap_addr_at e f onto off at) v at
-    )
-    | _ -> (
-      let v := emit_load64 e f (heap_addr_at e f from off at) at;
-      let _ := emit_store64 e f (heap_addr_at e f onto off at) v at;
-      heap_copy_few e f onto from (off + 8) total at
-    )
+  | (e f : bytes) (onto from total at : u32) : u32 ->
+    coda_copy_bytes e f onto from total false at
 
 // Copy `count` bytes from `from` on to `onto` and behind it.
 let emit_copy :=

@@ -136,7 +136,7 @@ let lower_vector_pop_ir :=
     let _        := emit_store32 e f len_p nlen at;
     let buf      := emit_load32 e f vptr at;
     let addr     := coda_elem_addr e f buf nlen (heap_type_bytes e f elem at) at;
-    let (evs, _) := heap_load_value e f elem addr 0 at;
+    let (evs, _) := coda_layout_load e f elem addr 0 true at;
     let _ := coda_emit_tagged_jump e f 1 evs ec join_blk at;
     coda_finish_join e f join_blk (1 + ec) at
   )
@@ -177,7 +177,7 @@ let lower_vector_push_eval :=
       | false -> (
         let stride := heap_type_bytes e f elem at;
         match stride with
-          | 0 -> lower_vector_push_zst e f vptr at
+          | 0 -> lower_vector_push_zst e f vptr elem ec at
           | _ -> match coda_count_values e elem at < 2 with
             | true  -> (unsupported e missing_type_form at, 0)
             | false -> lower_vector_push_grow e f vptr elem evs ec stride at
@@ -186,14 +186,17 @@ let lower_vector_push_eval :=
 
 // Zero-sized elements take no provider slots (matching chapter 43).
 let lower_vector_push_zst :=
-  | (e f : bytes) (vptr at : u32) : (u32, u32) -> (
+  | (e f : bytes) (vptr elem ec at : u32) : (u32, u32) -> (
     let len_p := heap_addr_at e f vptr 4 at;
     let cap_p := heap_addr_at e f vptr 8 at;
     let len   := emit_load32 e f len_p at;
     let nlen  := emit_binary e f op_add len (emit_const32 e f 1 at) at;
     let _     := emit_store32 e f len_p nlen at;
     let _     := emit_store32 e f cap_p (emit_const32 e f 4294967295 at) at;
-    ir_vlist_one e f (emit_const32 e f 1 at) at
+    let out   := ir_vlist_start f;
+    let _     := ir_vlist_push e f (emit_const32 e f 1 at) at;
+    let _     := coda_push_zero_words e f elem at;
+    (out, 1 + ec)
   )
 
 let lower_vector_push_grow :=
@@ -288,15 +291,20 @@ let lower_vector_store_slot :=
     coda_finish_join e f join_blk (1 + ec) at
   )
 
-// Dynamically bump-allocate `count * stride` bytes with overflow-free bounds checks.
+// Dynamically bump-allocate `count * stride` bytes (rounded up to 4-byte
+// alignment) with overflow-free bounds checks.
 let heap_alloc_dyn :=
   | (e f : bytes) (count stride at : u32) : u32 -> (
+    let _           := fr_use_bump f at;
     let total_avail := heap_bytes - heap_base;
     let max_count   := total_avail / stride;
     let cap_ok      := emit_binary e f op_lt_u count
       (emit_const32 e f (max_count + 1) at) at;
     let _      := emit_check e f cap_ok at;
-    let nbytes := emit_binary e f op_mul count (emit_const32 e f stride at) at;
+    let raw_b  := emit_binary e f op_mul count (emit_const32 e f stride at) at;
+    let nbytes := emit_binary e f op_and
+      (emit_binary e f op_add raw_b (emit_const32 e f 3 at) at)
+      (emit_const32 e f (0 - 4) at) at;
     let c0     := emit_const32 e f 0  at;
     let cur    := emit_load32  e f c0 at;
     let avail  := emit_binary e f op_sub (emit_const32 e f total_avail at) cur at;

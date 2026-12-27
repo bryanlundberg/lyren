@@ -1,0 +1,238 @@
+// What the tree tells before anything is lowered: whether a module needs the bump heap or
+// frames, and which declarations call themselves again other than in tail position.
+
+let fr_ast_elimit := 4096
+
+// Pre-scan all top-level function declarations to detect:
+//   1. Whether the module constructs any frame-allocated storage.
+//   2. Which declarations belong to a non-tail-recursive call cycle.
+//
+// The frames of a library stand behind the bump heap, or at its place if nothing asks
+// for the heap. A world keeps the heap for the texts of its callers.
+let fr_prescan_module :=
+  | (b e f : bytes) (first : u32) (world : bool) : u32 -> (
+    let _ := fr_prescan_decls b e f first;
+    let _ := match true with
+      | _ when fr_is_prog f -> 0
+      | _ when world        -> 0
+      | _ -> match load_word f fr_mod_bump_off with
+        | 0 -> store_word f fr_base_addr_off fr_prog_base_addr
+        | _ -> 0;
+    let n := declaration_count e;
+    fr_mark_ast_cycles f 0 n
+  )
+
+let fr_prescan_decls :=
+  | (b e f : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> (
+      let name  := coda_bound_name b node;
+      let found := match selects b name with
+        | true  -> 0
+        | false -> find_declaration b e name;
+      let _ := match found with
+        | 0 -> 0
+        | _ -> fr_prescan_one b e f (found - 1);
+      fr_prescan_decls b e f (next_sibling b node)
+    )
+
+let fr_prescan_one :=
+  | (b e f : bytes) (decl : u32) : u32 -> (
+    let kind := declaration_kind e decl;
+    let val  := declaration_value e decl;
+    match kind with
+      | 6 when sum_shape e decl = sum_handle -> store_word f fr_mod_bump_off 1
+      | 2 -> (
+        let clause := only_clause b val;
+        match clause with
+          | 0 -> 0
+          | _ -> fr_scan_expr b e f decl (clause_body b clause) true 0
+      )
+      | 3 -> fr_scan_expr b e f decl val true 0
+      | _ -> 0
+  )
+
+let fr_scan_expr :=
+  | (b e f : bytes) (caller node : u32) (tail : bool) (depth : u32) : u32 ->
+    match true with
+      | _ when node = 0      -> 0
+      | _ when 96 < depth    -> exhausted e limit_steps (node_start b node)
+      | _ -> match node_kind b node with
+        | 3  -> (
+          let _ := store_word f fr_mod_bump_off 1;
+          fr_scan_children b e f caller (first_child b node) (depth + 1)
+        )
+        | 7  -> fr_scan_apply b e f caller node tail depth
+        | 8  -> fr_scan_expr b e f caller (first_child b node) tail (depth + 1)
+        | 10 -> fr_scan_seq b e f caller (first_child b node) (node_detail b node)
+          tail (depth + 1)
+        | 12 -> (
+          let _ := store_word f fr_mod_bump_off 1;
+          fr_scan_children b e f caller (first_child b node) (depth + 1)
+        )
+        | 17 -> fr_scan_match b e f caller node tail (depth + 1)
+        | 29 -> (
+          let _ := store_word f fr_mod_frame_off 1;
+          fr_scan_children b e f caller (first_child b node) (depth + 1)
+        )
+        | _  -> fr_scan_children b e f caller (first_child b node) (depth + 1)
+
+let fr_scan_apply :=
+  | (b e f : bytes) (caller node : u32) (tail : bool) (depth : u32) : u32 -> (
+    let head := first_child b node;
+    let arg  := next_sibling b head;
+    let _    := match coda_is_stack_array b e node with
+      | true  -> store_word f fr_mod_frame_off 1
+      | false -> fr_scan_apply_head b e f caller head arg tail;
+    let _ := fr_scan_expr b e f caller head false (depth + 1);
+    fr_scan_children b e f caller arg (depth + 1)
+  )
+
+let fr_scan_apply_head :=
+  | (b e f : bytes) (caller head arg : u32) (tail : bool) : u32 ->
+    match node_kind b head with
+      | 26 -> match coda_prelude_code b e (first_child b head) with
+        | 45 -> store_word f fr_mod_bump_off 1
+        | 46 -> store_word f fr_mod_bump_off 1
+        | _  -> 0
+      | 1  -> match marked_meaning e head with
+        | means_prelude -> match word_code b head with
+          | 10 -> store_word f fr_mod_frame_off 1
+          | 22 -> store_word f fr_mod_frame_off 1
+          | 45 -> store_word f fr_mod_bump_off  1
+          | 48 -> store_word f fr_mod_bump_off  1
+          | _  -> 0
+        | means_declared callee -> fr_scan_decl_call b e f caller callee arg tail
+        | means_local _         -> 0
+        | means_nothing         -> 0
+      | _  -> 0
+
+let fr_scan_decl_call :=
+  | (b e f : bytes) (caller callee arg : u32) (tail : bool) : u32 -> (
+    let _ := match declaration_kind e callee = 2 with
+      | false -> 0
+      | true  -> match cl_count_siblings b arg < cl_decl_arity b e callee with
+        | true  -> store_word f fr_mod_bump_off 1
+        | false -> 0;
+    fr_add_ast_edge e f caller callee tail
+  )
+
+let fr_scan_seq :=
+  | (b e f : bytes) (caller step trailing : u32) (tail : bool) (depth : u32)
+    : u32 -> match step with
+    | 0 -> 0
+    | _ -> (
+      let next := next_sibling b step;
+      let is_t := match next with
+        | 0 -> match trailing with
+          | 1 -> false
+          | _ -> tail
+        | _ -> false;
+      let _ := fr_scan_expr b e f caller step is_t depth;
+      fr_scan_seq b e f caller next trailing tail depth
+    )
+
+let fr_scan_match :=
+  | (b e f : bytes) (caller node : u32) (tail : bool) (depth : u32) : u32 -> (
+    let subj := first_child b node;
+    let _    := fr_scan_expr b e f caller subj false depth;
+    let arms := next_sibling b subj;
+    fr_scan_arms b e f caller (first_child b arms) tail depth
+  )
+
+let fr_scan_arms :=
+  | (b e f : bytes) (caller arm : u32) (tail : bool) (depth : u32) : u32 ->
+    match arm with
+      | 0 -> 0
+      | _ -> (
+        let _ := fr_scan_expr b e f caller (clause_body b arm) tail depth;
+        let g := coda_clause_guard b arm;
+        let _ := match g with
+          | 0 -> 0
+          | _ -> fr_scan_expr b e f caller (first_child b g) false depth;
+        fr_scan_arms b e f caller (next_sibling b arm) tail depth
+      )
+
+let fr_scan_children :=
+  | (b e f : bytes) (caller child depth : u32) : u32 -> match child with
+    | 0 -> 0
+    | _ -> (
+      let _ := fr_scan_expr b e f caller child false depth;
+      fr_scan_children b e f caller (next_sibling b child) depth
+    )
+
+let fr_add_ast_edge :=
+  | (e f : bytes) (caller callee : u32) (tail : bool) : u32 -> (
+    let cnt := load_word f fr_ast_ecnt_off;
+    match true with
+      | _ when opposite (cnt < fr_ast_elimit) ->
+        exhausted e limit_steps 0
+      | _ when opposite (caller < elaborate_declaration_limit) -> 0
+      | _ when opposite (callee < elaborate_declaration_limit) -> 0
+      | _ -> (
+        let idx  := cnt + 1;
+        let row  := fr_ast_edge_base + cnt * 8;
+        let prev := load_word f (fr_ast_head_base + caller * 4);
+        let tbit := match tail with
+          | true  -> 1
+          | false -> 0;
+        let _ := store_word f row prev;
+        let _ := store_word f (row + 4) (callee * 2 + tbit);
+        let _ := store_word f (fr_ast_head_base + caller * 4) idx;
+        store_word f fr_ast_ecnt_off idx
+      )
+  )
+
+// Mark declaration `i` in `fr_ast_cycle_base` if reachable from itself via a
+// path containing at least one non-tail edge.
+let fr_mark_ast_cycles :=
+  | (f : bytes) (i n : u32) : u32 -> match i < n with
+    | false -> 0
+    | true  -> (
+      let _ := fr_zero_bytes f fr_dfs_base 0 n;
+      let _ := match fr_ast_reaches_nontail f i i false with
+        | true  -> put (f, fr_ast_cycle_base + i, 1)
+        | false -> 0;
+      fr_mark_ast_cycles f (i + 1) n
+    )
+
+let fr_ast_reaches_nontail :=
+  | (f : bytes) (start cur : u32) (seen_nt : bool) : bool ->
+    fr_ast_walk_edges f start (load_word f (fr_ast_head_base + cur * 4)) seen_nt
+
+let fr_ast_walk_edges :=
+  | (f : bytes) (start edge : u32) (seen_nt : bool) : bool -> match edge with
+    | 0 -> false
+    | _ -> (
+      let row   := fr_ast_edge_base + (edge - 1) * 8;
+      let next  := load_word f row;
+      let pword := load_word f (row + 4);
+      let dst   := pword / 2;
+      let nt    := match pword % 2 with
+        | 0 -> true
+        | _ -> seen_nt;
+      match fr_ast_step_dst f start dst nt with
+        | true  -> true
+        | false -> fr_ast_walk_edges f start next seen_nt
+    )
+
+let fr_ast_step_dst :=
+  | (f : bytes) (start dst : u32) (nt : bool) : bool -> match dst = start with
+    | true  -> nt
+    | false -> (
+      let bit := match nt with
+        | true  -> 2
+        | false -> 1;
+      let vis := get (f, fr_dfs_base + dst);
+      match fr_has_vis_bit vis bit with
+        | true  -> false
+        | false -> (
+          let _ := put (f, fr_dfs_base + dst, vis + bit);
+          fr_ast_reaches_nontail f start dst nt
+        )
+    )
+
+let fr_has_vis_bit :=
+  | (vis bit : u32) : bool -> match bit with
+    | 1 -> vis % 2 = 1
+    | _ -> vis / 2 % 2 = 1

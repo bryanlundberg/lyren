@@ -23,25 +23,35 @@ let run_entry_refusals :=
     let _ := bad_main dir "fn_fail" "u32 / fail (u32 -> u32) :=\n  | () -> 1\n";
     let _ := expect_entry_refusal dir "bare_fail"
       (append_bytes m "u32 / fail :=\n  | () -> fail 7\n") "unsupported effects@4\n";
-    let _ := kept_mem dir "kept_cell"
-      (append_bytes m "u32 / state :=\n  | () -> (\n    let c := ")
-      "cell (u32 10);\n    cell.get c\n  )\n";
+    let _ := kept_mem dir "kept_box"
+      (append_bytes m "u32 / alloc, fail oom :=\n  | () -> (\n    let _ := ")
+      "box (u32 10);\n    1\n  )\n";
+    let _ := kept_rec_frame dir;
     let _ := kept_mem dir "kept_atomic"
       (append_bytes m "u32 / sync :=\n  | () -> (\n    let c := ")
       "atomic.new (u32 10);\n    atomic.load c acquire\n  )\n";
-    let _ := kept_mem dir "kept_str"
-      (append_bytes m "string :=\n  | () -> ") "\"hi\"\n";
-    let p0 := append_bytes m "u32 :=\n  | () -> (\n    let k := u32 5;\n";
-    kept_mem dir "kept_closure" (append_bytes p0 "    let f : u32 -> u32 := ")
-      "| x -> x + k;\n    f 3\n  )\n"
+    kept_mem dir "kept_str" (append_bytes m "string :=\n  | () -> ") "\"hi\"\n"
+  )
+
+// How much room a recursion may take waits for issue 3575.
+let kept_rec_frame :=
+  | (dir : bytes) : u32 -> (
+    let p0     := "let rec_cell : u32 -> u32 / state, diverge :=\n";
+    let p1     := "  | n -> match n with\n    | 0 -> 0\n    | _ -> (\n";
+    let p2     := "      let c := cell n;\n      cell.get c + rec_cell (n - 1)\n";
+    let p3     := "    )\n\nlet main : () -> u32 / state, diverge :=\n";
+    let p4     := "  | () -> rec_cell 5\n";
+    let head   := append_bytes (append_bytes p0 p1) p2;
+    let source := append_bytes head (append_bytes p3 p4);
+    expect_entry_refusal dir "kept_rec_frame" source "unsupported memory@4\n"
   )
 
 let bad_main :=
   | (dir name rest : bytes) : u32 -> expect_entry_refusal dir name
     (append_bytes "let main : () -> " rest) "unsupported entry@4\n"
 
-// Library mode takes flat memory, but Program mode refuses it because bump memory
-// never frees and ends without a word.
+// Library mode takes the bump heap, but Program mode refuses it because it never frees
+// and ends without a word.
 let kept_mem :=
   | (dir name head tail : bytes) : u32 -> expect_entry_refusal dir name
     (append_bytes head tail)
