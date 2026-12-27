@@ -613,9 +613,9 @@ bytes across the unit. That would exceed the arena before rechecking.
 
 The rechecker reconstructs types from binder identities and domains. It
 shares the arena representation, natural numbers, substitution and
-conversion with the elaborator. It discards previous application caches
-and checks the signature separately before comparing it with the derived
-type. Cases 18–24 all reduce the call to `true`. They exercise argument
+conversion with the elaborator. It discards what the elaborator kept in
+applications, boxes and glued types. It checks the signature separately
+before comparing it with the derived type. Cases 18–24 all reduce the call to `true`. They exercise argument
 checks that cannot be recovered from that result alone. The kernel checks
 the supplied context and argument against the retained lambda domain.
 It then repeats substitution and compares the result by conversion.

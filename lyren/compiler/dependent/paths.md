@@ -279,8 +279,10 @@ let start :=
   element at each place. Nothing moves along `ua` yet. An induction along it is accepted,
   but its transport stays, and `refl` does not prove that the result is f x.
   [The plan](cubical.md#glued-types) has the rule.
-- **Size.** The kernel checks an equivalence again at each glued type that it meets. A
-  glued type inside of a glued one soon ends in E39.
+- **Size.** The kernel checks an equivalence again at each glued type that it meets.
+  Boxes and glued types name the same parts many times. So each keeps what the last
+  substitution gave for it, and a part is copied once. A glued type inside of a glued one
+  can still end in E39.
 - **Implementation.** [glue.lyr](glue.lyr) makes a glued type for the checker and the
   kernel, [univalence.lyr](univalence.lyr) has the types of `ua`, `glue` and `unglue`
   and [kernel_glue.lyr](kernel_glue.lyr) the rules of the kernel. The cases about

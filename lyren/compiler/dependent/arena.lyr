@@ -437,6 +437,39 @@ let memo_derive_const :=
     )
     | _ -> memo_derive_put b term res (load32 b 52)
 
+// Boxes, transports, glued types and paths by their points repeat the same parts many
+// times. Each keeps its last substitution in a cell (98), which its spare word names.
+// The key stands for the environment and the round of the kernel. So a cell of an older
+// round has another key. If its room went to another record, the tag or owner differs.
+let {super} kept :=
+  | (b : bytes) (term key kind : u32) : u32 -> match keeps kind with
+    | false -> 0
+    | true  -> (
+      let cell := load32 b (term + 4);
+      match get (b, cell) with
+        | 98 when first b cell = term -> match second b cell = key with
+          | true  -> third b cell
+          | false -> 0
+        | _                           -> 0
+    )
+
+let {super} keep :=
+  | (b : bytes) (term key kind result : u32) : u32 -> match keeps kind with
+    | false -> result
+    | true  -> (
+      let _ := store32 b (term + 4) (node b 98 0 term key result);
+      result
+    )
+
+let keeps : u32 -> bool :=
+  | 64 -> true
+  | 76 -> true
+  | 77 -> true
+  | 84 -> true
+  | 86 -> true
+  | 87 -> true
+  | _  -> false
+
 // Return true when term lies in the immutable [base, perm) region of the
 // current recheck_from call.
 let in_perm :=
@@ -509,7 +542,8 @@ let {super} check_fields :=
 
 // How many fields of a term or an entry name others. The next one can hold a
 // cache (10), a number (15, 29) or the index of a component (48). No rule
-// reads the lists of the parser and the elaborator (9, 14, 21, 52, 60, 62).
+// reads the lists of the parser and the elaborator (9, 14, 21, 52, 60, 62) or the cells
+// that a substitution left (98).
 let {super} field_count : u32 -> u32 :=
   | 3  -> 1
   | 9  -> 0
@@ -523,6 +557,7 @@ let {super} field_count : u32 -> u32 :=
   | 52 -> 0
   | 60 -> 0
   | 62 -> 0
+  | 98 -> 0
   | _  -> 3
 
 // The library faces.lyr reads no tags and takes a key and an endpoint for one
@@ -530,8 +565,10 @@ let {super} field_count : u32 -> u32 :=
 // path (64) or a transport (76) name must be what they stand for, also in a type that
 // no rule derives. Each part is older than the whole, so every list ends. The ends of
 // a path (66) must be ends: a clause that converts to them by eta has other fields.
+// The kernel takes no result from the cell of a term.
 let {super} check_dimension :=
   | (b : bytes) (at kind : u32) : u32 -> (
+    let _ := store32 b (at + 4) 0;
     let _ := check_fields b at 3 (at - 65620);
     let x := first b at;
     let y := second b at;
