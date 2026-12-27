@@ -225,11 +225,11 @@ are zero. There is no infinite pair.
 
 ## Cost
 
-The functions allocate nothing. A native program does its arithmetic of `f64` in
-software so far. So a call of `sqrt` takes about 25 microseconds, one of `exp` or
-`log` 70 and one of `power` 220, and the fuel of a program ends after some 40,000,
-15,000 or 5,000 of them. The reference evaluator has room for
-two hundred calls of `power` in a run and for more of the others.
+The functions allocate nothing. A native program through Coda takes one instruction for
+`sqrt`, about 0.16 microseconds for `exp`, 0.25 for `log` and 0.7 for `power`. That is the
+least of 11 runs with a million calls each, on x86-64 on 2026-12-27. Without Coda the
+arithmetic of `f64` is software and far slower. The reference evaluator has room for two
+hundred calls of `power` in a run and for more of the others.
 
 ## Tests
 

@@ -70,30 +70,28 @@ from the start of the process to its end. The others measure their benchmark alo
 start of Node does not count. Each process runs the benchmark once, which gives a compiler
 that works while the program runs little time to warm up.
 
-These are the medians of five runs on 2026-12-27 under WSL2, with g++ 11.4 `-O3`, rustc 1.90
-`-C opt-level=3`, Go 1.27.5, Zig 0.17.1 `-O ReleaseFast`, moon 0.1.20261218 `--release` for
-native code and Node 26.12.1. C++ and Zig check no bounds this way, and the others do:
+These are the medians of nine runs on 2026-12-27 under WSL2 on an Intel Core Ultra 7 155H, with
+g++ 13.3 `-O3`, rustc 1.91 `-C opt-level=3`, Go 1.27.5, Zig 0.17.1 `-O ReleaseFast`, moon
+0.1.20261218 `--release` for native code and Node 25.2.1. Every process ran on the same
+processor. C++ and Zig check no bounds this way, and the others do:
 
 | Benchmark | Lyren | C++ | Rust | Go | Zig | MoonBit | Node |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `json` | 436.5 | 123.0 | 20.8 | 25.7 | 23.3 | 15.9 | 57.0 |
-| `cd` | 1120.0 | 33.3 | 29.8 | 70.7 | 27.6 | 80.2 | 115.3 |
-| `havlak` | 212.6 | 102.8 | 49.4 | 141.8 | 33.8 | 168.3 | 228.6 |
-| `bounce` | 175.3 | 10.8 | 12.2 | 27.9 | 12.5 | 19.2 | 41.7 |
-| `list` | 85.4 | 18.5 | 22.8 | 19.1 | 20.6 | 95.7 | 46.5 |
-| `mandelbrot` | 869.6 | 34.0 | 34.2 | 34.3 | 34.2 | 34.7 | 40.7 |
-| `nbody` | 5615.9 | 27.2 | 10.5 | 18.4 | 9.7 | 16.5 | 28.1 |
-| `permute` | 54.8 | 21.5 | 23.5 | 25.7 | 21.3 | 25.7 | 51.2 |
-| `queens` | 49.9 | 11.9 | 10.5 | 14.5 | 5.1 | 13.1 | 35.8 |
-| `sieve` | 81.2 | 19.6 | 15.7 | 33.3 | 16.8 | 28.8 | 65.3 |
-| `storage` | 413.4 | 196.7 | 244.5 | 294.8 | 79.6 | 146.0 | 101.5 |
-| `towers` | 152.5 | 10.9 | 18.1 | 17.9 | 9.9 | 44.6 | 46.5 |
+| `json` | 47.7 | 133.8 | 21.2 | 40.3 | 33.8 | 18.2 | 101.3 |
+| `cd` | 137.0 | 41.5 | 40.1 | 92.2 | 37.7 | 87.6 | 221.5 |
+| `havlak` | 140.3 | 103.6 | 53.6 | 194.9 | 57.6 | 152.8 | 341.1 |
+| `bounce` | 33.0 | 16.9 | 11.7 | 36.8 | 14.7 | 19.2 | 60.1 |
+| `list` | 84.2 | 19.3 | 19.8 | 19.9 | 18.3 | 71.7 | 50.9 |
+| `mandelbrot` | 58.1 | 39.7 | 41.7 | 41.1 | 42.3 | 38.3 | 54.4 |
+| `nbody` | 26.5 | 12.5 | 12.5 | 21.2 | 9.8 | 14.9 | 32.6 |
+| `permute` | 55.4 | 19.7 | 30.4 | 31.1 | 27.6 | 49.0 | 53.5 |
+| `queens` | 42.2 | 19.3 | 12.5 | 16.0 | 6.6 | 16.9 | 43.2 |
+| `sieve` | 87.8 | 29.8 | 25.2 | 31.8 | 22.8 | 38.4 | 96.4 |
+| `storage` | 330.3 | 271.7 | 320.7 | 311.6 | 151.1 | 180.2 | 104.4 |
+| `towers` | 54.2 | 20.7 | 17.1 | 16.7 | 19.2 | 34.4 | 47.1 |
 
-`mandelbrot`, `nbody` and `cd` computed in software at the time of this table. They have
-[instructions of the machine](../../../coda/lift/README.md#floating-numbers) since
-[then](../native.md#floating-numbers-in-hardware--2026-12-27). The square root in
-`nbody` and `cd` is still
-[a function of the library](../../../lyren/std/next/math.md#cost).
+[Generated programs](../native.md#floats-in-registers-and-whole-words--2026-12-27) says what the
+last changes brought.
 
 ## Where they differ
 
@@ -107,8 +105,10 @@ asks for some differences, and a comparison should know them:
   ones each time.
 - Havlak numbers its blocks with a path of its own, where the original calls itself. About
   [1,900 calls](../../../lyren/build/next.md#native-programs) can wait for one another here.
-- The vectors of `sieve`, `permute` and the like grow by `vector.push`, where the original
-  asks for the whole array at once.
+- The vectors of `sieve` and `storage` grow by `vector.push`, where the original asks for the
+  whole array at once.
+- `sieve` and `bounce` lend their vector as a slice for the whole run. An array of C++ or a
+  slice of Rust says the same: nothing in the run makes it longer or puts it elsewhere.
 - `json` reads its text from the standard input before it starts. As a literal in the
   source it is longer than what Coda takes, `G9` in
   [its limits](../../../coda/graph/README.md), and `lyr build` would go on without Coda.

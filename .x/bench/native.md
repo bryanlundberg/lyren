@@ -1,8 +1,8 @@
 # Generated programs beside C++ and Rust
 
 What a change to native code brings for the [programs of Are We Fast Yet](awfy/README.md)
-and how far they still are from the original. All run on the same Apple silicon Mac. That
-in C++ is built with `clang++ -O3`. Changes of the passes alone stand in
+and how far they still are from the original. All run on the same Apple silicon Mac, unless a
+section says otherwise. That in C++ is built with `clang++ -O3`. Changes of the passes alone stand in
 [optimizer.md](optimizer.md).
 
 ## Floating numbers in hardware · 2026-12-27
@@ -41,3 +41,45 @@ instructions and of cycles:
 
 Few cycles go with them, since the processor did both beside the next operation. What an
 operation waits for are the moves between the integer registers and the others.
+
+## Floats in registers and whole words · 2026-12-27
+
+This one is x86-64: an Intel Core Ultra 7 155H under WSL2, where every process ran on the same
+processor. The compiler before is the one of `4e4ed129e`. The least of 15 runs in turn and in
+brackets the median, in milliseconds with the start of the process. The third column has the
+new compiler with the sources from before, and the fourth the new sources, too:
+
+| Program | Before | The compiler | And the sources |
+| --- | ---: | ---: | ---: |
+| `json` | 547.5 (594.6) | 40.7 (47.5) | 40.4 (45.3) |
+| `cd` | 303.8 (338.1) | 125.7 (135.7) | 117.4 (137.6) |
+| `havlak` | 189.6 (210.0) | 123.4 (132.1) | 123.4 (133.3) |
+| `bounce` | 158.0 (177.0) | 31.7 (41.1) | 29.8 (35.3) |
+| `list` | 92.1 (108.5) | 86.0 (110.3) | 93.7 (107.2) |
+| `mandelbrot` | 124.0 (139.5) | 52.7 (64.4) | 49.4 (63.0) |
+| `nbody` | 1,046.0 (1,144.0) | 24.5 (28.5) | 23.5 (28.1) |
+| `permute` | 57.0 (67.0) | 62.0 (72.8) | 48.4 (56.5) |
+| `queens` | 59.9 (68.5) | 56.3 (66.6) | 39.7 (48.5) |
+| `sieve` | 92.9 (120.3) | 96.5 (121.3) | 74.3 (93.8) |
+| `storage` | 371.7 (411.5) | 323.8 (347.1) | 325.5 (354.6) |
+| `towers` | 138.7 (152.9) | 54.9 (65.4) | 48.8 (53.8) |
+
+The sources of `json`, `cd`, `havlak`, `list`, `mandelbrot`, `nbody` and `storage` are the same, so
+their last two columns show how much a measurement differs. With the sources from before,
+`permute` and `sieve` gain nothing.
+
+- **The input.** The lifter refused `host_read`, so `json` went on without Coda. It is a
+  [call of the system](../../coda/lift/README.md#processes) in a module now.
+- **The square root** is [one instruction](../../coda/lift/README.md#floating-numbers).
+- **Floats** [live in registers for them](../../coda/machine/README.md) from one operation to the
+  next. On x86-64 alone so far.
+- **Whole words.** A program knows words of 32 bits, so an `f64` went through the memory in
+  two halves. [`pairs`](../../coda/graph/README.md#optimize-a-module) makes one access of two.
+- **Loads.** [`loads`](../../coda/graph/checks.md) goes on behind a store that cannot be at the same
+  place, since the difference of the two addresses is known.
+- **Loans.** A loan of an [element](../../lyren/generate/owners.md) took a cell for each of its words and
+  copied them back. Now the words stay where they are.
+
+What was tried and left out: the values that live across a call were computed again or loaded
+once behind it, in place of a slot for their whole life. All twelve programs took the same
+time as before to within what two runs differ.
