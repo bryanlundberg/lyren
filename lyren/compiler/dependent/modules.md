@@ -6,11 +6,11 @@ A dependent file imports others at its top, as [an S0 file does](../../build/pac
 let env.std.proof.path
 let env.std.proof.path.(symm)
 
-let back :=
-  | {a : type 0} {x y : a} (h : x = y) : y = x -> symm h
+let back : ∀ {a : type 0} {x y : a} -> x = y -> y = x :=
+  | h -> symm h
 
-let around :=
-  | {a : type 0} {x y : a} (h : x = y) : x = x -> path.trans h (back h)
+let around : ∀ {a : type 0} {x y : a} -> x = y -> x = x :=
+  | h -> path.trans h (back h)
 ```
 
 `lyr check` and `lyr types` find the files of the modules and their imports. An import of

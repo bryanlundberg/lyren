@@ -7,8 +7,8 @@
 この[依存型チェッカーの例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/order_never_holds_refuted.lyr)は受理を期待しています．
 
 ```lyren
-let right :=
-  | (n : nat) (h : n < n) : true = false -> elim (| (_h : n < n) -> true = false) h
+let right : ∀ (n : nat) -> n < n -> true = false :=
+  | n h -> elim (| (_h : n < n) -> true = false) h
 ```
 
 ここで閉じた項は関数です．結論の等式を取り出すには，自然数と，その数が自分自身より小さいという証拠を渡す必要があります．条件を満たす自然数はありません．この不可能な順序関係の除去規則から指定した結論を導けます．では 2 か所の `n < n` を `n ≤ 0` に替えるとどうでしょうか．今度は 0 が仮定を満たします．[変更後の証明](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/order_that_holds_refuted.lyr)の期待値は E37 です．

@@ -84,8 +84,8 @@ let slot := (
   limit : u32,
 )
 
-let publish :=
-  | (from : ref slot) (into : mut (cell u32)) : bool / state -> (
+let publish : ref slot -> mut (cell u32) -> bool / state :=
+  | from into -> (
     cell.set into from.value;
     from.value < from.limit
   )
@@ -261,8 +261,8 @@ on a profile or on the time that the compiler had.
 | Prior work | [Compile-time parameters in Zig][zig] |
 
 ```lyren
-let twice :=
-  | (f : a -> a) (x : a) : a -> f (f x)
+let twice : (a -> a) -> a -> a :=
+  | f x -> f (f x)
 
 let next : u32 -> u32 :=
   | n -> n + 1
@@ -289,8 +289,8 @@ operations, cleanup, effects and identity
 | Prior work | [Stream fusion][stream], [Stream fusion, to completeness][complete] |
 
 ```lyren
-let compose :=
-  | (f g : nat -> nat) (x : nat) : nat -> f (g x)
+let compose : (nat -> nat) -> (nat -> nat) -> nat -> nat :=
+  | f g x -> f (g x)
 
 let fuse : ∀ (f g : nat -> nat) (x : nat) -> compose f g x = f (g x) :=
   | (f g : nat -> nat) (x : nat) -> refl

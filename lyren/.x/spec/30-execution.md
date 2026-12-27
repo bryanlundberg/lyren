@@ -137,8 +137,8 @@ uses ordinary lexical lookup. These unit constructors carry no data.
 let byte_at :=
   | {n @ 0 : nat} (xs : ref (array u8 n)) (i : fin n) : u8 -> xs[i]
 
-let lookup :=
-  | (xs : ref (array u8 4)) (i : u32) : u8 / fail bounds -> xs[i]
+let lookup : ref (array u8 4) -> u32 -> u8 / fail bounds :=
+  | xs i -> xs[i]
 ```
 
 For `byte_at`, the index carries the bound. For `lookup`, 3 succeeds and

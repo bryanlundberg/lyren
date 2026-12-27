@@ -228,8 +228,8 @@ A body behind the arrow of a clause and a value behind `:=` can stand in a
 [block](../../.x/spec/s0/blocks.md), by the same rules as in S0:
 
 ```text
-let compose :=
-  | (a b c : type 0) (g : b -> c) (f : a -> b) (x : a) : c ->
+let compose : ∀ (a b c : type 0) -> (b -> c) -> (a -> b) -> a -> c :=
+  | a b c g f x ->
     g
       (f x)
 ```
@@ -304,18 +304,18 @@ For example, the following declarations exercise grouped parameters,
 type-valued functions, partial application and a value-dependent domain.
 
 ```lyren
-let first :=
-  | (u : level) (a b : type u) (x : a) (y : b) : a -> x
+let first : ∀ (u : level) (a b : type u) -> a -> b -> a :=
+  | u a b x y -> x
 
 let select := first 1 (type 0) (type 0) bool
 
 let flag : select u32 := false
 
-let family :=
-  | (n : u32) : type 0 -> bool
+let family : u32 -> type 0 :=
+  | n -> bool
 
-let use :=
-  | (p : u32 -> type 0) (n : u32) (x : p n) : p n -> x
+let use : ∀ (p : u32 -> type 0) (n : u32) -> p n -> p n :=
+  | p n x -> x
 
 let result : bool := use family 3 flag
 ```
@@ -332,12 +332,12 @@ function from its carrier and relation to such a type, a schema over the
 levels of both. Applying the law gives the premise or result it states.
 
 ```lyren
-let symmetric :=
-  | (v u : level) (a : type v) (r : a -> a -> type u) : type (max v u) ->
+let symmetric : ∀ (v u : level) (a : type v) -> (a -> a -> type u) -> type (max v u) :=
+  | v u a r ->
     ∀ (x y : a) -> r x y -> r y x
 
-let transitive :=
-  | (v u : level) (a : type v) (r : a -> a -> type u) : type (max v u) ->
+let transitive : ∀ (v u : level) (a : type v) -> (a -> a -> type u) -> type (max v u) :=
+  | v u a r ->
     ∀ (x y z : a) -> r x y -> r y z -> r x z
 
 let euclidean :
@@ -402,8 +402,8 @@ Braces mark an implicit input, a level or a type, as in the
 [motivating example](../../.x/spec/11-levels.md) of universe schemas:
 
 ```lyren
-let id :=
-  | {u : level} {a : type u} (x : a) : a -> x
+let id : ∀ {u : level} {a : type u} -> a -> a :=
+  | x -> x
 
 let small  := id nat
 

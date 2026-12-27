@@ -24,8 +24,8 @@ let user_id := new u32
 let same : a -> a :=
   | x -> x
 
-let id_path :=
-  | (n : nat) : path (id n) n -> refl
+let id_path : ∀ (n : nat) -> path (id n) n :=
+  | n -> refl
 ```
 
 Use `let name := expression` uniformly, including locals, aliases, modules,
@@ -418,13 +418,14 @@ For example, the caller supplies a length reader and an operation that
 returns exactly the requested number of bytes on success.
 
 ```lyren
-let packet :=
-  | (read : unit -> nat / io) (take : (k : nat) -> array u8 k / io)
-    : (size : nat, array u8 size) / io -> (
-      let n := read ();
-      let data : array u8 n := take n;
-      (n, data)
-    )
+let packet :
+  (unit -> nat / io) -> ((k : nat) -> array u8 k / io) ->
+    (size : nat, array u8 size) / io :=
+  | read take -> (
+    let n := read ();
+    let data : array u8 n := take n;
+    (n, data)
+  )
 ```
 
 1. Check the producer as a computation. On a successful continuation,

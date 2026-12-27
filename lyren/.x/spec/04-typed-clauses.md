@@ -20,8 +20,8 @@ let id :=
 let copy :=
   | (n : nat) (xs : array u8 n) -> xs
 
-let id_path :=
-  | (n : nat) : path (id n) n -> refl
+let id_path : ∀ (n : nat) -> path (id n) n :=
+  | n -> refl
 ```
 
 A definition binds one expression. A clause expression is a value, including
@@ -49,14 +49,14 @@ ends.
 ## One application rule
 
 ```text
-let add :=
-  | (x y : u32) : u32 -> x + y
+let add : u32 -> u32 -> u32 :=
+  | x y -> x + y
 
-let id :=
-  | (u : level) (a : type u) (x : a) : a -> x
+let id : (u : level) -> (a : type u) -> a -> a :=
+  | u a x -> x
 
-let family :=
-  | (u : level) (a b : type u) : type u -> a -> b
+let family : (u : level) -> type u -> type u -> type u :=
+  | u a b -> a -> b
 ```
 
 Successive inputs form a sequence of binders. Grouping names with one
@@ -257,8 +257,8 @@ Assume the indexed list constructors from [the language chapter](02-language.md#
 let first :=
   | {n : nat} (cons (x, _) : ilist u8 (succ n)) -> x
 
-let rebuild :=
-  | (n : nat) (xs : ilist u8 n) : ilist u8 n / alloc, fail oom ->
+let rebuild : (n : nat) -> ilist u8 n -> ilist u8 n / alloc, fail oom :=
+  | n xs ->
     match xs with
       | nil          -> nil
       | cons (x, ys) -> cons (x, ys)
@@ -332,8 +332,8 @@ let convert :=
   | (x : u32)  : u32 -> x
   | (b : bool) : u32 -> 1
 
-let id :=
-  | (u : level) (a : type u) (x : a) : a -> x
+let id : (u : level) -> (a : type u) -> a -> a :=
+  | u a x -> x
 
 let number   := convert (u32 42)
 

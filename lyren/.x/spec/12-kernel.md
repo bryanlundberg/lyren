@@ -482,8 +482,8 @@ program should have to prove it. So conversion compares natural numbers by a nor
 form: a sum of products, each with a numeral that counts it.
 
 ```lyren
-let square :=
-  | (m n : nat) : (m + n) * (m + n) = m * m + 2 * m * n + n * n -> refl
+let square : ∀ (m n : nat) -> (m + n) * (m + n) = m * m + 2 * m * n + n * n :=
+  | m n -> refl
 ```
 
 - **Conversion.** Two numbers with equal normal forms are equal by conversion. The
@@ -517,9 +517,8 @@ let step := opaque
   | (n : nat) (h : 2 * sum n = n * (n + 1)) : 2 * sum (n + 1) = (n + 1) * (n + 2) ->
     cong h (| x -> x + 2 * n + 2)
 
-let law :=
-  | (n : nat) : 2 * sum n = n * (n + 1) ->
-    elim (| (n : nat) -> 2 * sum n = n * (n + 1)) refl step n
+let law : ∀ (n : nat) -> 2 * sum n = n * (n + 1) :=
+  | n -> elim (| (n : nat) -> 2 * sum n = n * (n + 1)) refl step n
 ```
 
 ### Proofs of orders
@@ -528,11 +527,11 @@ let law :=
 the operations of numbers build their proofs:
 
 ```lyren
-let cell :=
-  | (i j w h : nat) (p : i < h) (q : j < w) : i * w + j < h * w -> w * p + q
+let cell : ∀ (i j w h : nat) -> i < h -> j < w -> i * w + j < h * w :=
+  | i j w h p q -> w * p + q
 
-let squares :=
-  | (a b : nat) (h : a ≤ b) : 2 * a * b ≤ a * a + b * b -> h * h
+let squares : ∀ (a b : nat) -> a ≤ b -> 2 * a * b ≤ a * a + b * b :=
+  | a b h -> h * h
 ```
 
 - **Sum.** For `h : a ≤ b` and `k : c ≤ d`, `h + k` proves `a + c ≤ b + d`.

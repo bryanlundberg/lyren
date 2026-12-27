@@ -5,14 +5,14 @@ the first. [Chapter 12](../../.x/spec/12-kernel.md#dependent-pairs) gives the
 contract that [pairs.lyr](pairs.lyr) and the [kernel](kernel.lyr) implement.
 
 ```lyren
-let singleton :=
-  | (n : nat) : type 0 -> (m : nat, n = m)
+let singleton : nat -> type 0 :=
+  | n -> (m : nat, n = m)
 
-let center :=
-  | (n : nat) : singleton n -> (n, refl)
+let center : ∀ (n : nat) -> singleton n :=
+  | n -> (n, refl)
 
-let witness :=
-  | (n : nat) (p : singleton n) : n = p.0 -> p.1
+let witness : ∀ (n : nat) (p : singleton n) -> n = p.0 :=
+  | n p -> p.1
 ```
 
 - **Type.** `(x : a, b x)` binds `x` in the second component only. `(a, b)`

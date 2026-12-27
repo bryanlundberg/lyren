@@ -80,8 +80,8 @@ it to an input that does. Then a function that runs once is an ownership error a
 the argument:
 
 ```lyren
-let twice :=
-  | (f : () -> ()) : () -> (
+let twice : (() -> ()) -> () :=
+  | f -> (
     f ();
     f ()
   )

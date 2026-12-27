@@ -245,6 +245,13 @@ bindings that merely pass a result along.
     | _ _ n -> n
   ```
 
+  A type names an input only if a later part speaks of it, as in a theorem:
+
+  ```lyren
+  let singleton : ∀ (n : nat) (p : (m : nat, n = m)) -> n = p.0 :=
+    | n p -> p.1
+  ```
+
   Leave the type out where the compiler infers all of it, as for a lambda that is an
   argument. Never write a type at an input of a clause that has a declared type.
 - Put clauses, constructors and `match` arms on separate lines. Indent

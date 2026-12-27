@@ -20,8 +20,8 @@ let env.std.io.print
 let env.std.text.unicode
 
 // How many of the code points below 256 are letters.
-let letters :=
-  | (table : unicode.table) (code sum : u32) : u32 -> match code with
+let letters : unicode.table -> u32 -> u32 -> u32 :=
+  | table code sum -> match code with
     | 256 -> sum
     | _   -> match unicode.letter table code with
       | true  -> letters table (code + 1) (sum + 1)

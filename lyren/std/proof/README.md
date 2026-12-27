@@ -92,8 +92,8 @@ let within := opaque
   | (lo hi : nat) (h : lo ≤ hi) (small : hi < two 32) : lo + half lo hi ≤ hi ->
     at_most (gap lo hi h small) + shift_most (sub 32 hi lo) 1
 
-let middle :=
-  | (lo hi : nat) (h : lo ≤ hi) (small : hi < two 32) : add 32 lo (half lo hi) ≤ hi ->
+let middle : ∀ (lo hi : nat) -> lo ≤ hi -> hi < two 32 -> add 32 lo (half lo hi) ≤ hi :=
+  | lo hi h small ->
     at_most (
       wrap_same 32 (lo + half lo hi) (within lo hi h small + small)
     ) + within lo hi h small

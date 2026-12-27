@@ -12,15 +12,15 @@ let num : type 0 := (
   | succ num
 )
 
-let plus :=
-  | (m n : num) : num -> elim (| (x : num) -> num) n (| (x r : num) -> succ r) m
+let plus : num -> num -> num :=
+  | m n -> elim (| (x : num) -> num) n (| (x r : num) -> succ r) m
 
-let succ_equal :=
-  | (x y : num) (h : x = y) : succ x = succ y ->
+let succ_equal : ∀ (x y : num) -> x = y -> succ x = succ y :=
+  | x y h ->
     elim (| (z : num) (q : x = z) -> succ x = succ z) refl h
 
-let plus_zero :=
-  | (m : num) : plus m zero = m ->
+let plus_zero : ∀ (m : num) -> plus m zero = m :=
+  | m ->
     elim (
       | (x : num) -> plus x zero = x
     ) refl (| (x : num) (r : plus x zero = x) -> succ_equal (plus x zero) x r) m

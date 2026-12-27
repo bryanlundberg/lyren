@@ -8,11 +8,11 @@ A path is `refl` or is given by [its points](#points-of-a-path), and
 [`refl`](../../.x/spec/09-types.md#propositions-and-equality) inhabits a path type.
 
 ```lyren
-let id :=
-  | (n : nat) : nat -> n
+let id : nat -> nat :=
+  | n -> n
 
-let id_path :=
-  | (n : nat) : id n = n -> refl
+let id_path : ∀ (n : nat) -> id n = n :=
+  | n -> refl
 ```
 
 - **Names.** Like `nat`, `path`, `refl` and `elim` are prelude names after every
@@ -112,8 +112,8 @@ breaks each premise of the kernel once.
 the function `| (d : p x refl) {z : a} (h : x = z) : p z h`.
 
 ```lyren
-let carry :=
-  | (f : nat -> type 0) (x y : nat) (h : x = y) (w : f x) : f y ->
+let carry : ∀ (f : nat -> type 0) (x y : nat) -> x = y -> f x -> f y :=
+  | f x y h w ->
     elim (| (z : nat) (q : x = z) -> f z) w h
 ```
 
@@ -159,11 +159,11 @@ each point of the path the motive gives one type of that line.
 [Chapter 12](../../.x/spec/12-kernel.md#transport) has the rules.
 
 ```lyren
-let fun_ext :=
-  | (f g : nat -> nat) (h : ∀ (n : nat) -> f n = g n) : f = g -> (| i n -> h n i)
+let fun_ext : ∀ (f g : nat -> nat) -> (∀ (n : nat) -> f n = g n) -> f = g :=
+  | f g h -> (| i n -> h n i)
 
-let carry :=
-  | (f g : nat -> nat) (h : ∀ (n : nat) -> f n = g n) (r : f 2 = 5) : g 2 = 5 ->
+let carry : ∀ (f g : nat -> nat) -> (∀ (n : nat) -> f n = g n) -> f 2 = 5 -> g 2 = 5 :=
+  | f g h r ->
     elim (| (k : nat -> nat) (q : f = k) -> k 2 = 5) r (fun_ext f g h)
 ```
 
@@ -195,8 +195,8 @@ value that nobody was allowed to use, and the count has to come where the end is
 let same : ∀ (n @ 0 : nat) -> n = n :=
   | (n @ 0 : nat) -> refl
 
-let read :=
-  | (n : nat) : nat -> same n 0
+let read : nat -> nat :=
+  | n -> same n 0
 ```
 
 - **An end.** For `p : x = y`, `p 0` uses p and all that x uses, `p 1` p and all that y
@@ -221,8 +221,8 @@ and they close a box with the point as its base. That gives one path after the o
 [with its points](../examples/dependent/compose.lyr).
 
 ```lyren
-let along :=
-  | {a : type 0} {x y : a} (p : x = y) : x = y -> (| i -> p i)
+let along : ∀ {a : type 0} {x y : a} -> x = y -> x = y :=
+  | p -> (| i -> p i)
 
 let join :=
   | {a : type 0} {x y : a} (p : x = y) {z : a} (q : y = z) : x = z ->
@@ -254,8 +254,8 @@ equivalence is a map f with an inverse g and three proofs. They say that each y 
 from one x alone, which is g y.
 
 ```lyren full
-let itself :=
-  | (a : type 0) : a = a -> (
+let itself : ∀ (a : type 0) -> a = a :=
+  | a -> (
     ua (
       | (x : a) -> x
     ) (
@@ -270,8 +270,8 @@ let itself :=
     )
   )
 
-let start :=
-  | (a : type 0) : itself a 0 = a -> refl
+let start : ∀ (a : type 0) -> itself a 0 = a :=
+  | a -> refl
 ```
 
 - **The proofs.** [Chapter 47](../../.x/spec/47-glued-types.md) has their types.

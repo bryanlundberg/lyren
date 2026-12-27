@@ -19,8 +19,8 @@ let main : () -> () :=
     ()
   )
 
-let summed :=
-  | (team : thread.team) (region : bytes) (sum : u32) : u32 ->
+let summed : thread.team -> bytes -> u32 -> u32 :=
+  | team region sum ->
     match thread.next team with
       | thread.work job    -> (
         little.store region (job * job) 0 |> thread.finish team;

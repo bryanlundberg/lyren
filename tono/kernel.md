@@ -96,18 +96,23 @@ counts in the same way:
 ```lyren
 let int : type 0 := (nat, nat)
 
-let whole := | (n : nat) : int -> (n, 0)
+let whole : nat -> int :=
+  | n -> (n, 0)
 
-let below := | (n : nat) : int -> (0, n)
+let below : nat -> int :=
+  | n -> (0, n)
 
-let add := | (x y : int) : int -> (x.0 + y.0, x.1 + y.1)
+let add : int -> int -> int :=
+  | x y -> (x.0 + y.0, x.1 + y.1)
 
-let mul :=
-  | (x y : int) : int -> (x.0 * y.0 + x.1 * y.1, x.0 * y.1 + x.1 * y.0)
+let mul : int -> int -> int :=
+  | x y -> (x.0 * y.0 + x.1 * y.1, x.0 * y.1 + x.1 * y.0)
 
-let most := | (x y : int) : type 0 -> x.0 + y.1 ≤ y.0 + x.1
+let most : int -> int -> type 0 :=
+  | x y -> x.0 + y.1 ≤ y.0 + x.1
 
-let less := | (x y : int) : type 0 -> x.0 + y.1 < y.0 + x.1
+let less : int -> int -> type 0 :=
+  | x y -> x.0 + y.1 < y.0 + x.1
 ```
 
 So the constant -5 is `below 5`, and a number has many pairs, such as `(0, 5)` and
@@ -198,15 +203,16 @@ let num : type 0 := (
   | succ num
 )
 
-let plus :=
-  | (m n : num) : num -> elim (| (x : num) -> num) m (| (x r : num) -> succ r) n
+let plus : num -> num -> num :=
+  | m n -> elim (| (x : num) -> num) m (| (x r : num) -> succ r) n
 
-let by_cases :=
-  | (x : num) (p : num -> type 0) (m0 : p zero)
-    (m1 : ∀ (a0 : num) (r0 : p a0) -> p (succ a0)) : p x -> elim p m0 m1 x
+let by_cases :
+  ∀ (x : num) (p : num -> type 0) ->
+    p zero -> (∀ (a0 : num) (r0 : p a0) -> p (succ a0)) -> p x :=
+  | x p m0 m1 -> elim p m0 m1 x
 
-let zero_plus :=
-  | (n : num) : plus zero n = n ->
+let zero_plus : ∀ (n : num) -> plus zero n = n :=
+  | n ->
     goal_proof num zero (
       | (x : num) -> succ x
     ) plus n by_cases (

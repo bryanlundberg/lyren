@@ -7,8 +7,8 @@ A proof can end in `true = false` without breaking consistency. Read the inputs 
 The [dependent checker example](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/order_never_holds_refuted.lyr) expects acceptance.
 
 ```lyren
-let right :=
-  | (n : nat) (h : n < n) : true = false -> elim (| (_h : n < n) -> true = false) h
+let right : ∀ (n : nat) -> n < n -> true = false :=
+  | n h -> elim (| (_h : n < n) -> true = false) h
 ```
 
 The closed term here is a function. To get the advertised equality out of it, supply a natural number and evidence that it is less than itself. No natural meets that condition. Elimination of this impossible order allows the stated result. Replace both occurrences of `n < n` with `n ≤ 0`. Now 0 satisfies the premise. The [changed proof](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/order_that_holds_refuted.lyr) expects E37.

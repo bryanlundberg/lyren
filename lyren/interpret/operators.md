@@ -232,8 +232,8 @@ operation where neither shows it stays unsupported 1 rather than guess the
 width. Its operands run before that is known.
 
 ```lyren
-let bump :=
-  | (f : u8 -> u8) : u8 -> f (u8 255) + 1
+let bump : (u8 -> u8) -> u8 :=
+  | f -> f (u8 255) + 1
 
 let same : u8 -> u8 :=
   | x -> x

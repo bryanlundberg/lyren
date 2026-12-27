@@ -54,8 +54,8 @@ unread, since a line that starts with `let` begins another declaration.
 The library and a lemma stay:
 
 ```lyren
-let twice :=
-  | (n : nat) : nat -> 2 * n
+let twice : nat -> nat :=
+  | n -> 2 * n
 
 let grows := opaque
   | (n : nat) : n ≤ twice n -> refl

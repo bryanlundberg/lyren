@@ -31,8 +31,8 @@ let symm :=
 ## 応答の型の間で値を輸送する {#transport}
 
 ```lyren
-let relay :=
-  | (reply : nat -> type 0) (n m : nat) (h : n = m) (x : reply n) : reply m ->
+let relay : ∀ (reply : nat -> type 0) (n m : nat) -> n = m -> reply n -> reply m :=
+  | reply n m h x ->
     transport (cong reply h) x
 ```
 

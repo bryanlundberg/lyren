@@ -11,8 +11,8 @@ on stdin and writes a complete S0 program on stdout. Its root must be named
 specializes the level and type of an identity function and leaves the input open.
 
 ```lyren
-let main :=
-  | (x0 : u32) : u32 -> x0
+let main : u32 -> u32 :=
+  | x0 -> x0
 ```
 
 [The pass](specialize.lyr) uses the checked environment recorded by
@@ -101,8 +101,8 @@ takes three operations and two numbers. Two paths through the polymorphic
 functions produce the same call. The other path reverses the composition.
 
 ```lyren
-let specialized :=
-  | (x3 : u32) (x4 : u32) : u32 -> (
+let specialized : u32 -> u32 -> u32 :=
+  | x3 x4 -> (
     let v0 := op0 (op1 x3);
     op2 (op2 v0 v0) (op1 (op0 x4))
   )

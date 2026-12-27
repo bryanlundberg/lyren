@@ -31,8 +31,8 @@ For `f : a -> b`, `cong f h` instead gives `f x = f y`. Its initial goal is `f x
 ## Transport between reply types {#transport}
 
 ```lyren
-let relay :=
-  | (reply : nat -> type 0) (n m : nat) (h : n = m) (x : reply n) : reply m ->
+let relay : ∀ (reply : nat -> type 0) (n m : nat) -> n = m -> reply n -> reply m :=
+  | reply n m h x ->
     transport (cong reply h) x
 ```
 

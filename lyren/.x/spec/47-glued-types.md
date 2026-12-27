@@ -168,9 +168,10 @@ let light : type 0 := (
   | off
 )
 
-let moved :=
-  | (p : light -> type 0 -> type 0) (k : light) (h : light = light) (x : p k light)
-    : p k light -> elim (| (z : type 0) (r : light = z) -> p k z) x h
+let moved :
+  ∀ (p : light -> type 0 -> type 0) (k : light) ->
+    light = light -> p k light -> p k light :=
+  | p k h x -> elim (| (z : type 0) (r : light = z) -> p k z) x h
 ```
 
 With `k @ 0` the first part rejects `moved`. For the second part take a path h between
@@ -182,10 +183,8 @@ let pick : light -> type 0 -> type 0 := elim (
   | (x : light) -> type 0 -> type 0
 ) (| (t : type 0) -> t) (| (t : type 0) -> light)
 
-let both :=
-  | (n : light) (p : n = n) (q : light = light) : pick n light = pick n light -> (
-    | k -> pick (p k) (q k)
-  )
+let both : ∀ (n : light) -> n = n -> light = light -> pick n light = pick n light :=
+  | n p q -> (| k -> pick (p k) (q k))
 ```
 
 With `refl` for p a light moves along q if n is `on`, and stays as it is if n is `off`. So

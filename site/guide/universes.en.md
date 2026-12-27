@@ -13,11 +13,11 @@ In [reject/levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/co
 [levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr) uses one operation twice, with the result of the first application becoming the input of the second. This explains why both sides of `step` must be `a`.
 
 ```lyren
-let twice :=
-  | {u : level} {a : type u} (step : a -> a) (x : a) : a -> step (step x)
+let twice : ∀ {u : level} {a : type u} -> (a -> a) -> a -> a :=
+  | step x -> step (step x)
 
-let pair :=
-  | (a : type 0) : type 0 -> (a, a)
+let pair : type 0 -> type 0 :=
+  | a -> (a, a)
 ```
 
 Braces mark implicit inputs. In `twice pair u32`, the first explicit argument `pair` has type `type 0 -> type 0`. Matching that against `a -> a` gives `a` equal to `type 0`. That universe lives in `type 1`, so `u` is 1. The next argument `u32` now fits.

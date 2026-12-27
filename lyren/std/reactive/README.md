@@ -24,8 +24,8 @@ let refresh :=
     signal.take graph 3
   )
 
-let complete :=
-  | (ticket : u32) : (u32, bool) -> (
+let complete : u32 -> (u32, bool) :=
+  | ticket -> (
     let (phase, generation) := resource.begin 2;
     resource.settle phase generation ticket true
   )

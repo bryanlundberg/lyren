@@ -169,9 +169,10 @@ that they agree for every pair of lengths.
 </p>
 
 ```lyren
-let doubled :=
-  | {a : type 0} {m : nat} (xs : vec a m) {n : nat} (ys : vec a n)
-    : vec a (2 * (n + m)) -> append (append xs ys) (append ys xs)
+let doubled :
+  ∀ {a : type 0} {m : nat} -> vec a m -> ∀ {n : nat} -> vec a n ->
+    vec a (2 * (n + m)) :=
+  | xs ys -> append (append xs ys) (append ys xs)
 
 let pair : vec u32 2 := cons (7, cons (8, nil))
 
@@ -187,8 +188,8 @@ Change the final `6` to `5` and the declaration fails to type-check.
 The same checker accepts a polynomial identity by normalization.
 
 ```lyren
-let square :=
-  | (m n : nat) : (m + n) * (m + n) = m * m + 2 * m * n + n * n -> refl
+let square : ∀ (m n : nat) -> (m + n) * (m + n) = m * m + 2 * m * n + n * n :=
+  | m n -> refl
 ```
 
 - **Universes.** A type is a value, so it has a type: `u32 : type 0`, `type 0 : type 1`

@@ -73,8 +73,8 @@ when another declaration is rejected.
 ```lyren
 let a : type 0 := 7
 
-let b :=
-  | (x : u32) : u32 -> x
+let b : u32 -> u32 :=
+  | x -> x
 ```
 
 On the last `x` the answer holds the error in `a` and the context in `b`:

@@ -13,11 +13,11 @@
 [levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr) では同じ操作を二度適用し，一度目の結果を二度目の入力にします．このため `step` の入力と出力はともに `a` である必要があります．
 
 ```lyren
-let twice :=
-  | {u : level} {a : type u} (step : a -> a) (x : a) : a -> step (step x)
+let twice : ∀ {u : level} {a : type u} -> (a -> a) -> a -> a :=
+  | step x -> step (step x)
 
-let pair :=
-  | (a : type 0) : type 0 -> (a, a)
+let pair : type 0 -> type 0 :=
+  | a -> (a, a)
 ```
 
 波括弧は暗黙の引数を示します．`twice pair u32` で最初に明示した引数 `pair` の型は `type 0 -> type 0` です．これを `a -> a` と照合すると，`a` は `type 0` に決まります．この宇宙は `type 1` に属するので `u` は 1 です．これで次の引数 `u32` が要求に合います．

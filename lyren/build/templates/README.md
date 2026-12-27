@@ -168,8 +168,8 @@ the call with a constant type family. The driver passes the result to
 the ordinary S0 checker before publishing this program.
 
 ~~~lyren
-let main :=
-  | (x0 : u32) : u32 -> 1
+let main : u32 -> u32 :=
+  | x0 -> 1
 ~~~
 
 Change just the first call to `index!(false)`. The witness of `p 1`
@@ -209,8 +209,8 @@ the wrong witness. Expect E38 at that use of `second` and no output.
 The original example specializes to this S0 declaration.
 
 ~~~lyren
-let specialized :=
-  | (x0 : u32) (x1 : u32) : u32 -> x1
+let specialized : u32 -> u32 -> u32 :=
+  | x0 x1 -> x1
 ~~~
 
 Append the [two-byte caller](../../../tests/dependent/specialize/wrapper.lyr)

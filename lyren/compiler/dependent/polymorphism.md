@@ -14,8 +14,8 @@ holds when it runs. The [specializer](specialize.md) removes every level,
 type and function argument, and all three programs become this one:
 
 ```lyren
-let main :=
-  | (x0 : u32) : u32 -> x0
+let main : u32 -> u32 :=
+  | x0 -> x0
 ```
 
 ## A function for every universe
@@ -24,20 +24,20 @@ let main :=
 `id` on the type `u32`, which lives in `type 0`, and on a word:
 
 ```lyren
-let id :=
-  | {u : level} {a : type u} (x : a) : a -> x
+let id : ∀ {u : level} {a : type u} -> a -> a :=
+  | x -> x
 
-let apply :=
-  | {u v : level} {a : type u} {b : type v} (f : a -> b) (x : a) : b -> f x
+let apply : ∀ {u v : level} {a : type u} {b : type v} -> (a -> b) -> a -> b :=
+  | f x -> f x
 
-let reply :=
-  | (version : u32) : type 0 -> u32
+let reply : u32 -> type 0 :=
+  | version -> u32
 
-let same :=
-  | (x : u32) : u32 -> x
+let same : u32 -> u32 :=
+  | x -> x
 
-let main :=
-  | (x : apply reply 7) : id u32 -> apply same (id x)
+let main : apply reply 7 -> id u32 :=
+  | x -> apply same (id x)
 ```
 
 Braces mark the inputs that a call leaves out. The checker reads them off
@@ -54,12 +54,12 @@ to an `id` over `type 0` and fails with E37.
 writes `map_twice` once for every constructor that has a map:
 
 ```lyren
-let mapping :=
-  | (f : type 0 -> type 0) : type 1 -> ∀ (a b : type 0) -> (a -> b) -> f a -> f b
+let mapping : (type 0 -> type 0) -> type 1 :=
+  | f -> ∀ (a b : type 0) -> (a -> b) -> f a -> f b
 
-let map_twice :=
-  | (f : type 0 -> type 0) (map : mapping f) (a : type 0) (step : a -> a) (x : f a)
-    : f a -> map a a step (map a a step x)
+let map_twice :
+  ∀ (f : type 0 -> type 0) -> mapping f -> ∀ (a : type 0) -> (a -> a) -> f a -> f a :=
+  | f map a step x -> map a a step (map a a step x)
 ```
 
 It then passes `plain`, which is the type itself, and `reader`, a value
@@ -74,8 +74,8 @@ passes the type `u32` instead and fails with E37.
 for a function that works at every type, and uses it at two:
 
 ```lyren
-let apply_both :=
-  | (f : ∀ (a : type 0) -> a -> a) (step : u32 -> u32) (x : u32) : u32 ->
+let apply_both : (∀ (a : type 0) -> a -> a) -> (u32 -> u32) -> u32 -> u32 :=
+  | f step x ->
     f (u32 -> u32) step (f u32 x)
 ```
 

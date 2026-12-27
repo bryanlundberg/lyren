@@ -314,8 +314,8 @@ matches an option of a word, and its `payload none` reports `value 0`
 natively too. An option is a value, never a slot:
 
 ```lyren full
-let lr_payload :=
-  | (m : bytes) (v1 v2 : u32) : (u32, u32) -> (
+let lr_payload : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m v1 v2 -> (
     match v1 with
       | 2 -> ((0, v2))
       | _ -> ((0, 0))
