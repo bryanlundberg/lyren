@@ -123,15 +123,18 @@ wait
   git(client, 'add', '--', manifest)
   const index = git(client, 'write-tree')
   writeFileSync(join(client, manifest), 'unstaged')
-  mkdirSync(work)
+  // A workspace marker below a development scope would be skipped by lyr.
+  mkdirSync(join(client, '.x', '.work'))
+  symlinkSync('.x/.work', work, 'dir')
   writeFileSync(join(work, 'dashboard.html'), 'local HTML')
   writeFileSync(join(work, 'progress.json'), 'local JSON')
+  const status = git(client, 'status', '--porcelain')
 
   function checkClient() {
     assert.equal(git(client, 'branch', '--show-current'), 'topic')
     assert.equal(git(client, 'rev-parse', 'HEAD'), head)
     assert.equal(git(client, 'write-tree'), index)
-    assert.equal(git(client, 'status', '--porcelain'), 'MM ' + manifest)
+    assert.equal(git(client, 'status', '--porcelain'), status)
     assert.equal(readFileSync(join(client, manifest), 'utf8'), 'unstaged')
     assert.equal(readFileSync(join(work, 'dashboard.html'), 'utf8'), 'local HTML')
     assert.equal(readFileSync(join(work, 'progress.json'), 'utf8'), 'local JSON')
@@ -192,17 +195,25 @@ wait
 
   // Boots eventually remove the version that started the watcher.
   unlinkSync(boot)
+  const config = join(client, '.config.lyr')
+  const original = readFileSync(config)
+  // While the checkout changes, its workspace may not even parse.
+  const unfinished = 'let root = workspace\n'
+  writeFileSync(config, unfinished)
   // Include IDs that share a slot or cross a read boundary, wherever the
   // corpus puts them. Their links must still follow the order of issues.txt.
   const ids = corpus.shards.flatMap(shard => shard.cases.map(c => c.id)).reverse()
   const links = 'R001 #123456\n' + ids.map(id => id + ' #1\n').join('')
   const fresh = publish(issues, links, 'test: link a rule and every case')
   const body = await snapshot(fresh)
+  assert.equal(readFileSync(config, 'utf8'), unfinished)
+  writeFileSync(config, original)
   const {issueLinks} = JSON.parse(body)
   assert.deepEqual(issueLinks[0], {number:123456, kind:'rule', target:'R001'})
   assert.deepEqual(issueLinks.slice(1, ids.length + 1),
     ids.map(target => ({number:1, kind:'case', target})))
-  publish(issues, links + 'UNKNOWN.CASE.001 #1\n', 'test: link an unknown case')
+  const unknown = publish(issues, links + 'UNKNOWN.CASE.001 #1\n', 'test: link an unknown case')
+  await refuse(unknown, 'report exited with code 1')
   assert.ok(await snapshot(fresh, '1') === body, 'A partial list of links escaped')
   const repaired = publish(issues, 'R001 #123456\n', 'test: restore the links')
   const restored = await snapshot(repaired)

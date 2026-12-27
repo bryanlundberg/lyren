@@ -1,7 +1,7 @@
 // Host for the progress collector. Only data comes from origin/main. The viewer,
-// reader, coverage program and driver belong to the checkout that started it.
+// reader and coverage program belong to the checkout that started it.
 import { once } from 'node:events'
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -61,15 +61,12 @@ async function collect(revision) {
   await run('git', ['archive', '--format=tar', '--output', archive, revision, '--', ...inputs])
   await run('tar', ['-xf', archive, '-C', tree])
   await checkTree()
-  for (const file of ['coverage.lyr', 'laws.lyr']) {
-    await copyFile(resolve(work, file), resolve(tree, '.x', file))
-  }
-  const body = await run(resolve(work, 'report'), [work, driver, revision], { cwd: tree })
+  const body = await run(resolve(work, 'report'), [work, revision], { cwd: tree })
   if (model.readSnapshot(body).revision !== revision) throw new Failure('Wrong revision')
   return { body, tag: '"' + revision + '"' }
 }
 
-let driver, snapshot, stale = false
+let snapshot, stale = false
 async function update() {
   let step = 'fetch origin/main'
   try {
@@ -93,9 +90,8 @@ async function update() {
 }
 
 async function watch({ port, interval }) {
-  const tools = await run('./x', ['dashboard', '--prepare', work],
+  await run('./x', ['dashboard', '--prepare', work],
     { limit: 600_000, stdio: ['ignore', 'pipe', 'inherit'] })
-  driver = resolve(root, tools.trim())
   const html = await readFile(resolve(work, 'index.html'))
   const server = createServer((req, res) => {
     const send = (status, body) => {

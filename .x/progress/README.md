@@ -23,8 +23,10 @@ for a free port. Stop the server with Ctrl-C.
 
 The host updates only the remote-tracking branch `origin/main`. It reads
 the corpus, rules and handoff from one commit at a time in a private
-directory. It uses the local collector and viewer. It refuses a commit with
-symbolic links in this data or an unexpected path in a manifest. Your
+directory. The watcher builds the collector, case reader and coverage
+program from local sources once at startup. A refresh does not load the
+checkout's `.config.lyr` again. The host refuses a commit with symbolic
+links in this data or an unexpected path in a manifest. Your
 current branch, index, edits and saved files in `.work` stay in place. The
 live view uses the issue links in the commit without querying GitHub for
 their states.
