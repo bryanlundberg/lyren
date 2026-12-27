@@ -41,14 +41,68 @@ let unit_from :=
     let place := unit_root (root, shown);
     let (wanted, known) := name_files named paths place 0 none none;
     let lines := unmet (buffer wanted) 0 (buffer known);
-    match length lines with
+    let rows  := match length lines with
       | 0 -> named
       | _ -> (
-        let found := alloc (12 * (count + 301));
+        let found := alloc (12 * (count + 303));
         let (n, _) := find_files (unit_home root) found 0 lines known;
         append_rows found n named 0
-      )
+      );
+    match has_narrow rows 0 with
+      | false -> rows
+      | true  -> tell_place rows 0
   )
+
+// Whether a file gives a name to some modules only, as let {super} and let {package} do.
+// Then the parse filter has to know which module the root is.
+let has_narrow :=
+  | (rows : bytes) (row : u32) : bool -> match load_word rows (12 * row) with
+    | 0 -> false
+    | _ -> match narrow_from (buffer (load_word rows (12 * row + 4))) 0 with
+      | true  -> true
+      | false -> has_narrow rows (row + 1)
+
+// A line from i on that starts with let and a scope other than {pub} and {self}.
+let narrow_from :=
+  | (b : bytes) (i : u32) : bool -> match scope_at_let b i with
+    | true  -> true
+    | false -> (
+      let next := next_let b (i + 1);
+      match next with
+        | 0 -> false
+        | _ -> narrow_from b next
+    )
+
+let scope_at_let :=
+  | (b : bytes) (i : u32) : bool -> match equal_chunk b i "let {" 0 5 with
+    | false -> false
+    | true  -> match 0 with
+      | _ when equal_chunk b (i + 5) "pub}" 0 4  -> false
+      | _ when equal_chunk b (i + 5) "self}" 0 5 -> false
+      | _                                        -> true
+
+// The line of name_package names the module of the root here, and not only its package.
+// A root with a header of its own holds several modules, or says this itself.
+let tell_place :=
+  | (rows : bytes) (row : u32) : bytes -> match load_word rows (12 * row + 12) with
+    | 0 -> (
+      let path   := load_word rows (12 * row);
+      let source := load_word rows (12 * row + 4);
+      let (_, own) := links_of (buffer source) 0 (literal "") (literal "");
+      match length own with
+        | 0 -> (
+          let at := match row with
+            | 0 -> row
+            | _ when load_word rows (12 * row - 12) = path -> row - 1
+            | _                                            -> row;
+          let _ := name_package rows at path (module_path path path);
+          let _ := enter_file rows (at + 1) path source (literal "");
+          let _ := store_word rows (12 * at + 24) 0;
+          rows
+        )
+        | _ -> rows
+    )
+    | _ -> tell_place rows (row + 1)
 
 // The path of the root and its text, or 0 for that of the file.
 let unit_root := new (u32, u32)
@@ -91,7 +145,8 @@ let name_files :=
     )
 
 // The root has no header that would name its package, so a line in front of it does. It
-// has a row of its own, since no place in a file moves then. Give the row of the root.
+// has a row of its own, since no place in a file moves then. Give the row of the root. A
+// path that goes on behind the package is that of the root itself, see tell_place.
 let name_package :=
   | (named : bytes) (i path whose : u32) : u32 -> match length whose with
     | 0 -> i

@@ -10,14 +10,19 @@
 //
 // The table holds the end of the rows of modules at 0, that of the import
 // entries at 4, that of the export entries at 8, at 12 whether the unit selects
-// something from env.target, and at 16 the package of the module being linked, as the
-// node of its path. Then come a row of
+// something from env.target, at 16 the package of the module being linked, as the
+// node of its path, at 20 that path itself, and at 24 the audience of what is being
+// passed on, see audience.lyr. Then come a row of
 // each closed module, the first import and the first export of each hash
 // bucket, an entry of each name that the module being linked imports and
 // one of each name that a closed module gives to others.
-let module_row_base  := 20
+let module_row_base  := 28
 
 let package_cell     := 16
+
+let place_cell       := 20
+
+let audience_cell    := 24
 
 let import_head_base := 2048
 
@@ -29,7 +34,7 @@ let import_base      := 6144
 // takes two at least, its own and a comma, a dot or a bar.
 let export_base     := 202752
 
-let link_table_size := 399360
+let link_table_size := 464896
 
 // A row holds the path of a module, its first declaration and its header.
 let module_row_size := 12
@@ -46,7 +51,7 @@ let spells :=
     match true with
       | _ when opposite (node_kind b name = tree_name) -> false
       | _ when length = 3 -> load_word b start % 16777216 = first
-      | _ when opposite (load_word b start = first)    -> false
+      | _ when opposite (load_word b start = first) -> false
       | _ when length = 8 -> load_word b (start + 4) = second
       | _ when length = 7 -> load_word b (start + 4) % 16777216 = second
       | _ when length = 6 -> load_word b (start + 4) % 65536    = second
@@ -144,6 +149,7 @@ let package_path :=
   | (b : bytes) (path : u32) : u32 -> (
     let above := first_child b path;
     match true with
+      | _ when path = 0 -> 0
       | _ when opposite (node_kind b path = tree_select)     -> 0
       | _ when first_part b path 3 (packed 115 116 100 0)    -> path
       | _ when first_part b above 4 (packed 100 101 112 115) -> path
@@ -151,7 +157,8 @@ let package_path :=
   )
 
 // The last module has no header, but let env.package := env.deps.kit in front of it may
-// say whose file it is. Give that path if this declaration does, or zero.
+// say whose file it is, and env.deps.kit.run which one, as a scope may ask. Give that
+// path if this declaration does, or zero.
 let owner_path :=
   | (b : bytes) (declaration : u32) : u32 -> match declaration with
     | 0 -> 0
@@ -224,16 +231,18 @@ let bound_pattern :=
       | false -> head
   )
 
-// Only the scope {pub} lets another module use what is bound.
-let published :=
-  | (b : bytes) (declaration : u32) : bool -> (
-    let scope := first_child b declaration;
-    match true with
-      | _ when opposite (node_kind b scope = tree_group) -> false
-      | _ when 0 < next_sibling b (first_child b scope) -> false
-      | _ ->
-        spells b (first_child b scope) (packed 112 117 98 0) 0
-  )
+// The audience of what a declaration of the module being linked binds.
+let audience_of :=
+  | (b l : bytes) (declaration : u32) : u32 ->
+    scope_audience b (first_child b declaration) (load_word l place_cell)
+
+// Whether another module may use what is bound.
+let gives_away :=
+  | (audience : u32) : bool -> match audience with
+    | 0 -> false
+    | 3 -> false
+    | 4 -> false
+    | _ -> true
 
 // The first element in the group of an import, or zero when the import has
 // none or lists anything but names and renames.
@@ -344,7 +353,7 @@ let prelude_word :=
 // An export holds the element that binds its name, the number of its module
 // below 256 times the next export of its bucket, and what it stands for:
 // the name that it gives, the number of the module that it passes a name
-// on from, or zero when no declaration gives one.
+// on from, or zero when no declaration gives one. Last comes its audience.
 let enter_export :=
   | (b l : bytes) (element number target : u32) : u32 -> (
     let entry := load_word l 8;
@@ -352,8 +361,9 @@ let enter_export :=
     let _     := store_word l entry element;
     let _     := store_word l (entry + 4) (number + load_word l head * 256);
     let _     := store_word l (entry + 8) target;
+    let _     := store_word l (entry + 12) (load_word l audience_cell);
     let _     := store_word l head entry;
-    store_word l 8 (entry + 12)
+    store_word l 8 (entry + export_size)
   )
 
 let export_name :=
@@ -369,6 +379,8 @@ let export_constructors :=
       let _ := export_name b l (first_child b (first_child b alternative)) number;
       export_constructors b l (next_sibling b alternative) number
     )
+
+let export_size := 16
 
 // The names of let {pub} env.path.(names). An import that will not link
 // binds them itself, as a declaration does.
@@ -387,10 +399,12 @@ let export_list :=
 
 let export_declaration :=
   | (b l : bytes) (declaration number : u32) : u32 -> (
-    let bound := bound_pattern b declaration;
+    let bound    := bound_pattern b declaration;
+    let audience := audience_of b l declaration;
+    let _        := store_word l audience_cell audience;
     match true with
-      | _ when opposite (published b declaration) -> 0
-      | _ when node_kind b bound = tree_name -> (
+      | _ when opposite (gives_away audience) -> 0
+      | _ when node_kind b bound = tree_name  -> (
         let _ := export_name b l bound number;
         export_constructors b l (first_alternative b declaration) number
       )
@@ -415,13 +429,20 @@ let first_of_path :=
   | (b l : bytes) (row : u32) : bool ->
     find_module b l (load_word l row) module_row_base = row
 
+// The path of the module being linked, and with it the package.
+let enter_place :=
+  | (b l : bytes) (path : u32) : u32 -> (
+    let _ := store_word l place_cell path;
+    store_word l package_cell (package_path b path)
+  )
+
 let export_modules :=
   | (b l : bytes) (row : u32) : u32 -> match row = load_word l 0 with
     | true  -> 0
     | false -> (
       let first  := load_word l (row + 4);
       let header := load_word l (row + 8);
-      let _      := store_word l package_cell (package_path b (load_word l row));
+      let _      := enter_place b l (load_word l row);
       let _      := match first_of_path b l row with
         | true  -> export_module b l first header (row_module row)
         | false -> 0;
@@ -479,11 +500,16 @@ let keep_given :=
       | _                                -> given
   )
 
-// The name that the closed module with this number gives under this one, or
-// zero.
+// The name that the closed module with this number gives the module being linked under
+// this one, or zero. A name that is passed on goes no further than its own scope.
 let given_name :=
   | (b l : bytes) (name number : u32) : u32 -> (
-    let entry := export_of b l name number;
-    let steps := (load_word l 8 - export_base) / 12;
-    keep_given b l entry (follow b l entry steps)
+    let entry    := export_of b l name number;
+    let steps    := (load_word l 8 - export_base) / export_size;
+    let audience := load_word l (entry + 12);
+    match true with
+      | _ when entry = 0 -> 0
+      | _ when opposite (reaches b audience (load_word l place_cell))   -> 0
+      | _ when opposite (covers b audience (load_word l audience_cell)) -> 0
+      | _ -> keep_given b l entry (follow b l entry steps)
   )

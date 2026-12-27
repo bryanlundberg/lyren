@@ -114,17 +114,23 @@ let mark_misplaced :=
   | (b : bytes) (select : u32) : u32 -> put (b, select + 1, module_unresolved)
 
 // let env.path.(names), from a closed module or from env.builtin, which
-// stands for the prelude. Any other path stays, as does a scope that is
-// not {pub}, and binds its names as a declaration does.
+// stands for the prelude. Any other path stays, as does a scope that no rule
+// knows, and binds its names as a declaration does.
 let link_list :=
   | (b l : bytes) (declaration select number : u32) : u32 -> (
-    let names := imported_names b select;
-    let given := match link_source b l declaration select with
+    let names    := imported_names b select;
+    let audience := audience_of b l declaration;
+    let _        := store_word l audience_cell audience;
+    let given    := match link_source b l select with
       | from_module other -> other
       | from_prelude      -> module_builtin
       | from_elsewhere    -> 0;
     match true with
       | _ when names = 0 -> 0
+      | _ when audience = audience_nowhere -> (
+        let _ := mark_misplaced b select;
+        own_names b l names number
+      )
       | _ when given = 0 -> own_names b l names number
       | _ when given = number -> (
         let _ := mark_misplaced b select;
@@ -135,12 +141,11 @@ let link_list :=
   )
 
 let link_source :=
-  | (b l : bytes) (declaration select : u32) : import_source -> (
+  | (b l : bytes) (select : u32) : import_source -> (
     let source := source_of b l (first_child b select) (imported_names b select);
-    match true with
-      | _ when first_child b declaration = select -> source
-      | _ when published b declaration            -> source
-      | _                                         -> from_elsewhere
+    match load_word l audience_cell = audience_unread with
+      | true  -> from_elsewhere
+      | false -> source
   )
 
 // let env.package names the root module of the package as the package.
@@ -313,6 +318,7 @@ let link_body :=
     | true  -> 0
     | false -> (
       let bound := bound_pattern b node;
+      let _     := mark_scope b node (load_word l place_cell);
       let _     := match node_kind b bound = tree_select with
         | true  -> mark_misplaced b bound
         | false -> link_declaration b l node bound number;
@@ -342,7 +348,7 @@ let link_modules :=
     | true  -> 0
     | false -> (
       let header := load_word l (row + 8);
-      let _      := store_word l package_cell (package_path b (load_word l row));
+      let _      := enter_place b l (load_word l row);
       let _      := link_module b l (load_word l (row + 4)) header (row_module row);
       let _      := match first_of_path b l row with
         | true  -> mark_linked b header
@@ -355,6 +361,7 @@ let link_module :=
   | (b l : bytes) (node header number : u32) : u32 -> (
     let _    := clear_imports l import_head_base;
     let body := link_imports b l node header number;
+    let _    := store_word l audience_cell audience_self;
     link_body b l body header number
   )
 
@@ -362,7 +369,7 @@ let link_module :=
 let link_open :=
   | (b l : bytes) (first : u32) : u32 -> (
     let owner := owner_path b first;
-    let _     := store_word l package_cell owner;
+    let _     := enter_place b l owner;
     match owner with
       | 0 -> link_module b l first 0 0
       | _ -> (

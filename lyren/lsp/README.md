@@ -277,7 +277,7 @@ up in a unit, since each look reads the whole tree. Every other row ends with
 `Write ) where it should end`.
 If the `)` stands in a string that never ends, as in `f ("a)`, only the error of the
 string is shown. The command also asks the [group filter](../elaborate/README.md#recursive-groups),
-whose N31 for `let {package} n := 3` is `Not checked yet: unsupported visibility`. At
+whose N31 for `let {friends} n := 3` is `Not checked yet: unsupported visibility`. At
 the name of a public binding `of the type that this name has` follows.
 
 A missing `)`, `]` or `}` also carries related information at the token

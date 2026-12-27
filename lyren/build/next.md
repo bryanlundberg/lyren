@@ -115,7 +115,9 @@ misuse.lyr:4:18  error[N30] Expected u32, found bool
 
 The last file has no header. If it asks for `env.package`, the driver puts the line
 `let env.package := env.deps.kit` [in front of it](../elaborate/modules.md), which no
-place in a finding counts.
+place in a finding counts. If a file of the unit has a
+[scope](../elaborate/modules.md#scopes) such as `{super}`, the line names the module of
+the last file, as `env.deps.kit.text.run`.
 
 A finding names the file that holds it. [cli/unit.lyr](../cli/unit.lyr) looks for the
 files.

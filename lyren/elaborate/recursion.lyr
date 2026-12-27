@@ -62,20 +62,19 @@ let print_groups :=
 // Binding scopes, chapter 18. Every name of one unit is visible to the
 // whole unit, so a scope changes no lookup, but the interface of a public
 // binding must be valid throughout its audience. A name there of a
-// declaration bound without the public scope is a scope error, and a
+// declaration that part of the audience cannot see is a scope error, and a
 // public set with a private discriminating head, which chapter 42
 // rejects, is one. A body may call private helpers and is never read.
 //
-// self is the scope of a binding without one. Any other scope, as super
-// or package, names an audience beyond this unit and is not in this
-// fragment. A scope or an interface this filter does not read is the
-// missing feature visibility.
-// Flag each public binding of the unit. A scope word is read by its
+// self is the scope of a binding without one. The parse filter has judged any other
+// one, as super or package, see audience.lyr. A scope or an interface this filter does
+// not read is the missing feature visibility.
+// Mark each binding of the unit that others may import. A scope word is read by its
 // spelling, since scope words are contextual, so a local named public
 // changes nothing. {pub} before an import or any other pattern stops
 // as unsupported.
 let mark_scopes :=
-  | (b e g : bytes) (node : u32) : u32 -> match node with
+  | (b e : bytes) (node : u32) : u32 -> match node with
     | 0 -> 0
     | _ -> match elaborate_step e (node_start b node) with
       | false -> 0
@@ -83,6 +82,7 @@ let mark_scopes :=
         let scope  := first_child b node;
         let word   := first_child b scope;
         let name   := next_sibling b scope;
+        let mark   := scope_mark b scope;
         let at     := node_start b scope;
         let length := node_end b word - node_start b word;
         let found  := match node_kind b name = tree_name with
@@ -93,15 +93,14 @@ let mark_scopes :=
           | false -> false;
         let _ := match true with
           | _ when opposite (braced b scope) -> 0
+          | _ when mark = scope_wrong        -> reject_rule e rule_scope at
+          | _ when 0 < mark * found          -> set_audience e (found - 1) mark
           | _ when opposite (node_kind b word = tree_name) ->
             unsupported e missing_visibility at
           | _ when old_public b word length -> reject_rule e rule_scope at
           | _ when self_scope               -> 0
-          | _ when opposite (names_public b scope) ->
-            unsupported e missing_visibility at
-          | _ when found = 0 -> unsupported e missing_visibility at
-          | _                -> set_flag g (found - 1) flag_public true;
-        mark_scopes b e g (next_sibling b node)
+          | _                               -> unsupported e missing_visibility at;
+        mark_scopes b e (next_sibling b node)
       )
 
 // Whether a scope has the former spelling {public}, so its rejection can name {pub}.
@@ -112,8 +111,8 @@ let old_public :=
       | false -> false
       | true  -> spelled_word b word 4 % 65536 = packed 105 99 0 0
 
-// In an interface every name must name a public declaration, and a
-// constructor is public with its sum. An import keeps the scope it has in
+// In an interface every name must name a declaration that all who see the binding see
+// too, and a constructor is as visible as its sum. An import keeps the scope it has in
 // its own module, which this unit cannot see.
 let refer_outside :=
   | (e g : bytes) (target at : u32) : u32 -> (
@@ -124,9 +123,9 @@ let refer_outside :=
       | true  -> false
       | false -> load_word g 28 = pass_interface;
     match true with
-      | _ when has_flag g declared flag_public -> 0
-      | _ when rejects -> reject_rule e rule_scope at
-      | _              -> unsupported e missing_visibility at
+      | _ when sees_too e declared -> 0
+      | _ when rejects             -> reject_rule e rule_scope at
+      | _                          -> unsupported e missing_visibility at
   )
 
 // What the clauses of a function write of its interface: the types of inputs and of
@@ -208,16 +207,18 @@ let read_interfaces :=
     | _ when opposite (index < declaration_count e) -> 0
     | _ when elaborate_failed e -> 0
     | _ -> (
-      let _ := match has_flag g index flag_public with
-        | true  -> read_interface b e g index
-        | false -> 0;
+      let mark := audience_mark e index;
+      let _    := store_word e audience_shown mark;
+      let _    := match mark with
+        | 0 -> 0
+        | _ -> read_interface b e g index;
       read_interfaces b e g (index + 1)
     )
 
-// Flag the public bindings first, since an interface may name a later one.
+// Mark the bindings first, since an interface may name a later one.
 let check_scopes :=
   | (b e g : bytes) (root : u32) : u32 -> (
-    let _ := mark_scopes b e g (first_child b root);
+    let _ := mark_scopes b e (first_child b root);
     read_interfaces b e g 0
   )
 

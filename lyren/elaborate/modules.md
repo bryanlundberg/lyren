@@ -36,13 +36,14 @@ let main :=
   modules may give one name. Types, constructors and prelude words take a new
   name the same way. An element of a list is either of the two forms.
 - `let {pub} env.path.(name, ...)` imports the names and gives them to
-  other modules too. Each keeps the declaration that it had.
+  other modules too. Each keeps the declaration that it had. A narrower
+  [scope](#scopes) gives them to fewer modules.
 - `env.package` at the start of an import is the package of the importing module, by its
   path: `env.deps.kit` in `env.deps.kit.text`, and `env.std` in each module of the
   library. A module of any other path has none, so that import is the missing feature
   `import`. `let env.package` alone imports the root module `env.deps.kit` as `kit`. The
   last module of a unit has no header, so its first line may say
-  `let env.package := env.deps.kit`.
+  `let env.package := env.deps.kit`, or `env.deps.kit.text.run` to name the module itself.
 - `env.builtin` stands for the prelude, whose words stay in scope without
   an import. A module may have the name of one, as `env.std.vector` has. Then
   `vector.push` is still the operation of the prelude, unless the module declares a
@@ -57,9 +58,40 @@ let main :=
   the [features of the processor](features.md) in the same way.
   [library.lyr](library.lyr) has the names of all three modules.
 
-Only `{pub}` declarations can be imported, and a public sum gives its
-constructors, each under its own name. The last module has no header, and
+A sum that can be imported gives its constructors, each under its own name. The last module has no header, and
 `main` is looked up there. A unit without headers is one module.
+
+### Scopes
+
+The scope of a binding says which modules may import the name, by [chapter
+18](../.x/spec/18-interfaces.md#binding-visibility). In `env.deps.kit.text.lines`:
+
+| Scope | Modules that may import the name |
+| --- | --- |
+| none, `{self}` | none |
+| `{super}` | `env.deps.kit.text` and all below it |
+| `{super.super}`, `{package}` | `env.deps.kit` and all below it |
+| `{env.package.text}` | `env.deps.kit.text` and all below it |
+| `{pub}` | all |
+
+- An import that a scope does not reach is rejected for `scope` at the name, and so is one
+  that passes a name on further than the scope of that name goes.
+- A scope that steps out of the package, or names a module that does not lie around its
+  own, is rejected for `scope` at the scope.
+- Who sees a binding has to see each name in its interface, see [binding
+  scopes](README.md#binding-scopes).
+- A path that names no package, as `env.steps`, belongs to one package without a name,
+  whose root is `env`. So `{package}` and `{super}` in `env.steps` reach the other files
+  beside the program and no module of `env.deps` or `env.std`. The last module lies
+  directly below `env` unless its first line says more. `lyr` writes that line where a
+  file of the unit has such a scope.
+
+[audience.lyr](audience.lyr) has these rules. Headers leave the tree, so a scope keeps
+how many steps its module lies below `env`. Two scopes that one module can name lie both
+around it, so the one with fewer steps is the wider one, which is all that the later
+filters ask.
+
+### Linking
 
 The parse filter links the unit once, after the parse, and writes the
 result into the tree image. A name of a closed module, or one imported from
@@ -87,13 +119,14 @@ import of one module and a second header of one path, at the path. A name
 that modules only pass on to each other is one that none of them gives. A
 path that no closed module of the unit has is the missing feature `import`,
 since the unit cannot tell whether that module exists, and so are an empty
-list, a selection inside a list, as `(option.map)`, and an import with any
-scope but `{pub}`. An input without a written type cannot take the name
+list, a selection inside a list, as `(option.map)`, and an import of a whole module
+with a scope. An input without a written type cannot take the name
 of a renamed import yet, unsupported `binder`. A unit holds at most 126
 closed modules, and a header past them is unsupported too.
 LIB.MOD shows each rule, for [imports](../.x/tests/library/modules/imports.lyr),
 the [order](../.x/tests/library/modules/order.lyr) of modules, their
-[packages](../.x/tests/library/modules/package.lyr),
+[packages](../.x/tests/library/modules/package.lyr) and
+[scopes](../.x/tests/library/modules/scopes.lyr),
 [patterns](../.x/tests/library/modules/patterns.lyr) and
 [renames](../.x/tests/library/modules/renames.lyr). The pass hashes the names
 that each closed module gives. Importing 480 of 1,200 names takes 1.47 of the

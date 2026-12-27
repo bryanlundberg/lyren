@@ -1,0 +1,153 @@
+// The scope of a binding, chapter 18, says which modules may use its name. {self} is the
+// module itself, and {pub} every module. Any other scope is a module and all below it:
+// {super} the one above, {super.super} the one above that, {package} the package of the
+// module and {env.package.a} the module a of it, which has to lie around this one.
+//
+// Only a header tells the path of a module, and it leaves the tree once the unit is
+// linked. So link.lyr judges here which imports a scope reaches. For the filters after
+// the parse a scope keeps one number, see mark_scope.
+//
+// A path that names no package, as env.steps of a file beside the program, belongs to
+// the nameless package of all such modules, whose root is env.
+
+// What a scope says. Any other value is the path of the module that it names, in the
+// header of the module that writes it.
+let audience_self   := 0
+
+let audience_all    := 1
+
+let audience_beside := 2
+
+// A step out of the package, or a module that does not lie around this one.
+let audience_nowhere := 3
+
+// A scope that no rule knows.
+let audience_unread := 4
+
+// The path above this one, or zero where that is env itself.
+let path_above :=
+  | (b : bytes) (path : u32) : u32 -> (
+    let above := first_child b path;
+    match node_kind b above = tree_select with
+      | true  -> above
+      | false -> 0
+  )
+
+let below_path :=
+  | (path : u32) : u32 -> match path with
+    | 0 -> audience_beside
+    | _ -> path
+
+// The audience of a scope in the module at a path. The path is zero for a last module
+// that does not say where it stands. It lies directly below env then.
+let scope_audience :=
+  | (b : bytes) (scope path : u32) : u32 -> (
+    let word  := first_child b scope;
+    let owner := package_path b path;
+    let ups   := count_ups b word;
+    match true with
+      | _ when opposite (node_kind b scope = tree_group) -> audience_self
+      | _ when opposite (node_detail b scope = 123)      -> audience_self
+      | _ when 0 < next_sibling b word -> audience_unread
+      | _ when spells_short b word 4 (packed 115 101 108 102) -> audience_self
+      | _ when spells_short b word 3 (packed 112 117 98 0)    -> audience_all
+      | _ when spells b word (packed 112 97 99 107) (packed 97 103 101 0) ->
+        below_path owner
+      | _ when 0 < ups         -> audience_above  b path owner ups
+      | _ when env_path b word -> audience_around b word path  owner
+      | _                      -> audience_unread
+  )
+
+// How many steps up super.super is, or zero for anything else.
+let count_ups :=
+  | (b : bytes) (word : u32) : u32 -> (
+    let last := match node_kind b word = tree_select with
+      | true  -> next_sibling b (first_child b word)
+      | false -> word;
+    let up := match spells_short b last 5 (packed 115 117 112 101) with
+      | true  -> source_byte b (node_start b last + 4) = 114
+      | false -> false;
+    match true with
+      | _ when opposite up -> 0
+      | _ when last = word -> 1
+      | _ -> (
+        let before := count_ups b (first_child b word);
+        match before with
+          | 0 -> 0
+          | _ -> before + 1
+      )
+  )
+
+let audience_above :=
+  | (b : bytes) (path owner ups : u32) : u32 -> match true with
+    | _ when ups = 0      -> below_path path
+    | _ when path = 0     -> audience_nowhere
+    | _ when path = owner -> audience_nowhere
+    | _                   -> audience_above b (path_above b path) owner (ups - 1)
+
+// The module at this path or around it that env.package.a names.
+let audience_around :=
+  | (b : bytes) (scope path owner : u32) : u32 -> match true with
+    | _ when names_around b scope path owner -> below_path path
+    | _ when path = 0     -> audience_nowhere
+    | _ when path = owner -> audience_nowhere
+    | _                   -> audience_around b scope (path_above b path) owner
+
+let names_around :=
+  | (b : bytes) (scope path owner : u32) : bool -> match true with
+    | _ when names_package b scope -> path = owner
+    | _ when path = 0              -> false
+    | _ when path = owner          -> false
+    | _ when opposite (node_kind b scope = tree_select) -> false
+    | _ -> (
+      let above := first_child b scope;
+      let name  := next_sibling b (first_child b path);
+      match alike b (next_sibling b above) name with
+        | true  -> names_around b above (path_above b path) owner
+        | false -> false
+    )
+
+// Whether the module at a path is in an audience.
+let reaches :=
+  | (b : bytes) (audience path : u32) : bool -> match true with
+    | _ when audience = audience_all        -> true
+    | _ when audience = audience_beside     -> package_path b path = 0
+    | _ when audience < audience_unread + 1 -> false
+    | _ when path = 0 -> false
+    | _ when same_path b audience path -> true
+    | _                                -> reaches b audience (path_above b path)
+
+// Whether each module of the inner audience is in the outer one.
+let covers :=
+  | (b : bytes) (outer inner : u32) : bool -> match true with
+    | _ when outer = audience_all    -> true
+    | _ when inner = audience_all    -> false
+    | _ when inner = audience_self   -> true
+    | _ when inner = audience_beside -> outer = audience_beside
+    | _                              -> reaches b outer inner
+
+// Leave the audience of a scope in its fact. Two scopes that one module may name both
+// lie around it, so of these the one with fewer steps from env is wider. That number
+// of steps is all that the checks of an interface need, see scope_mark in scope.lyr.
+let mark_scope :=
+  | (b : bytes) (declaration path : u32) : u32 -> (
+    let scope    := first_child b declaration;
+    let audience := scope_audience b scope path;
+    match audience with
+      | 0 -> 0
+      | 1 -> 0
+      | 2 -> put (b, scope + 3, scope_widest)
+      | 3 -> put (b, scope + 3, scope_wrong)
+      | 4 -> 0
+      | _ -> (
+        let steps := scope_widest + path_steps b audience 0;
+        match steps < scope_wrong with
+          | true  -> put (b, scope + 3, steps)
+          | false -> 0
+      )
+  )
+
+let path_steps :=
+  | (b : bytes) (path n : u32) : u32 -> match path with
+    | 0 -> n
+    | _ -> path_steps b (path_above b path) (n + 1)

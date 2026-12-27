@@ -575,11 +575,12 @@ describes its files, rules, verdicts and limits.
 ### Binding scopes
 
 Every module binding has a scope, `self` when it has none, as [binding
-visibility](../.x/spec/18-interfaces.md#binding-visibility) describes. Only `{pub}`
-lets another [module](modules.md) of the unit import a name. Within a module a scope
-changes no lookup, but a public binding's interface must be valid throughout its
-audience: a name there of a declaration bound without `{pub}` is rejected for `scope`
-at that name. A constructor is public with its sum. A body may call private helpers, and
+visibility](../.x/spec/18-interfaces.md#binding-visibility) describes. It says which
+other [modules](modules.md#scopes) of the unit may import the name. Within a module a
+scope changes no lookup, but the interface of a binding must be valid throughout its
+audience: a name there that part of the audience cannot see is rejected for `scope`
+at that name, as one without `{pub}` for a public binding and one with `{super}` for a
+binding with `{package}`. A constructor is as visible as its sum. A body may call private helpers, and
 no filter reads it for that. A public set whose input names a private head, which
 [exported overloads](../.x/spec/42-inference.md#interface-and-editing) rejects, is one
 such error.
@@ -601,8 +602,8 @@ catch a private failure and fail with a public type.
 Scope words are contextual, so a declaration named `pub` leaves `{pub}` the public
 scope. Each of these stops as unsupported `visibility`, never as a rejection:
 
-- a scope other than `self` and `pub`, as `{package}` or `{super}`, whose audience is
-  more than one module, and `{pub}` before an import or anything but a name;
+- a scope that chapter 18 does not have, and any scope but `{self}` before anything but a
+  name or the import of a list;
 - an inferred type with a private refinement, which may stand for its carrier and
   its predicate, or with a part that nothing fixes, as in `let {pub} v := none`;
 - a binder inside a type, as `(n : u32) -> array u8 n`, whose name may
