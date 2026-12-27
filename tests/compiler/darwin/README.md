@@ -34,6 +34,7 @@ must be new. The unit, the table and the object of each program stay there.
 | --- | --- | --- |
 | `tables` | [tables.lyr](tables.lyr) | The [calls of a process](#calls-of-a-process), [malformed images](#malformed-images-and-runtime-guards) and the [word reader](#word-reader-leaf) |
 | `loaded` | [loaded.lyr](loaded.lyr) | [Programs in memory](#programs-in-memory) |
+| `lifted` | [lifted.lyr](lifted.lyr) | [Calls through Coda](#calls-through-coda) |
 | `workers` | [replay.lyr](../workers/replay.lyr) | [Worker threads](../workers/) of LRP5 programs, as suite 60 does on Linux |
 | `files` | [replay.lyr](../files/replay.lyr) | The [calls for files and folders](../files/), as suite 71 does on Linux |
 | `cold`, `warm` | [hosts.lyr](../../../lyren/build/tests/hosts.lyr) | The launcher, the [language server](../../../lyren/lsp/native/README.md#launch-and-test) and the [tool helper](../tools/). `warm` compares a server that has followed edits with fresh ones, which takes as long as the rest |
@@ -139,3 +140,24 @@ loader has to refuse damaged objects.
 The host checks that it inherits no descriptor beyond stderr. If the caller of
 the replay holds one open, such as a lock, the suite ends with
 `expected exit 127`.
+
+## Calls through Coda
+
+[lifted.lyr](lifted.lyr) makes a program of [streams.lyr](streams.lyr) twice, with the
+process linker and with the [lifter](../../../coda/lift/README.md#on-macos), the passes
+and the lowerer of Coda. Both have to give the stated answers: a range that leaves its
+bytes ends the program before the system gets anything, a descriptor that is not open
+gives -9 and a directory -21, and a file or a pipe comes in as many parts as the system
+has.
+
+[piped.c](piped.c) starts a program with a pipe for stderr that nobody reads, once with
+`SIGPIPE` ignored and once not. Either way the write gives -32 and the program goes on.
+The runner ignores that signal itself, and a program that it starts would inherit this.
+
+Then the object of each is linked with [interrupted.c](interrupted.c), whose `read`,
+`write` and `close` fail with `EINTR` at first. The first two go on and the close does
+not. With a first stack of 64 KiB the program of Coda says that it is out of stack,
+before it reads.
+
+The lifter has to refuse [mixed.lyr](mixed.lyr), which reads one byte of its input and
+then a slice. The program of the process linker gets the bytes right behind the first.

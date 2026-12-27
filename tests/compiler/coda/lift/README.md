@@ -12,7 +12,8 @@ they also spend the same units, and with fewer units both run out. The head of
 
 The suite also asks for each of these modules in Wire v2, with and without a budget, with
 the pages of a request and with the imports of a process. The two programs of
-[suite 71](../../files) that call for files show every import. The bytes have to be those that
+[suite 71](../../files) that call for files show every import, and
+[streams.lyr](../../darwin/streams.lyr) those for macOS. The bytes have to be those that
 [`convert`](../../../../coda/graph/wire.md#the-way-back) makes of the JSON. A refusal has
 to be the same in both formats, with no part of a module before it in Wire v2.
 
@@ -67,7 +68,8 @@ jump_behind | turns | record 289 12 268 | unsupported record 289
 
 `record` has the place, the operation and the operand of a record, `byte` the
 offset and the value of a byte, and `size` cuts the image. `table` writes a table of
-imports in front, with a number and the first record for two of them. The image of
+imports in front, with a number and the first record for two of them. `front` writes a
+byte in front, such as the 77 that asks for a module for macOS. The image of
 [meets.lyr](programs/meets.lyr) is too much as it is, so its line changes nothing.
 
 A line of [pages.txt](pages.txt) puts a request in front of the image of a program. A

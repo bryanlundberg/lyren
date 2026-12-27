@@ -25,8 +25,11 @@ so nothing ends it for lack of them. `lyr build` asks for
 [a program of the full dialect](../../lyren/generate/program.md#through-coda) so, since
 [Lyren gives none a budget](../.x/spec/memory.md#11-budgets).
 
+An `M` asks for a module that calls the [library of macOS](#on-macos) and not Linux. It
+stands behind the `F` if both are there.
+
 A `P`, a number of pages and a line feed in front of the image ask for a module with that
-`memory`, instead of the pages of the image. It stands behind the `F` if both are there.
+`memory`, instead of the pages of the image. It stands behind the `F` and the `M`.
 Only the field changes. The allocator still ends where the image has it, so with fewer
 pages a program can trap on memory that it was given. The changed runs of `lyr`
 [ask for 4,096](../../lyren/build/optimize.lyr) this way, since the budget of a module grows
@@ -184,8 +187,8 @@ traps, and so does a path that is empty, has no zero octet at its end or is long
 number from -4095 to -1 as in the image.
 [edges.lyr](../../tests/compiler/files/edges.lyr) tries each of these on both ways.
 
-The numbers are those of Linux on x86-64, the one system whose process linker has a
-lowerer beside it. Another target refuses a module with such an import. The module names
+The numbers are those of Linux on x86-64. Another target refuses a module with such an
+import, or would call something else. The module names
 only those that its program can call, so one of a program that writes and ends has none.
 The system writes the time to addresses 16 to 31, where the image has frames and a module
 has nothing.
@@ -196,6 +199,46 @@ all calls first and refuses a program that uses one of these. One that only has 
 table is fine, as each generated program has all of them there.
 [lyr build](../../lyren/generate/program.md#through-coda) sends such a program to the
 process linker.
+
+### On macOS
+
+macOS promises nothing about the numbers of its calls. Behind an `M` the module imports
+[functions of C](../system/README.md#functions-of-c) instead and does what the
+[process linker of a Mac](../../lyren/compiler/backends/native/darwin_host.lyr) writes:
+
+| Import | In the module |
+| --- | --- |
+| 0, 4, 5 and 18 | The same as for Linux |
+| 7, `host_read` | `read`, again if a signal comes first |
+| 8, `host_write` | `write`, again if a signal comes first |
+| 9, `host_close` | `close`, once |
+| 15, `host_monotonic` | `clock_gettime` with the number 6, and a `check` of the 0 |
+
+The library says -1 for a failure and keeps the reason in `errno`, outside of the
+memory of the module. `__error` gives the address of that. For Coda this is an `i64`
+that it can [only pass on](../.x/spec/host.md#31-types-at-the-boundary), so `memcpy`
+brings the four bytes to address 16, where the time comes, too. The answer is the
+reason below zero, as on Linux. Nothing between the two calls changes `errno`: the
+output that waits has gone out before the first one.
+
+`send` would lose that reason, and a module with one leaves `SIGPIPE` as it is. A module
+for macOS has none, so its program [ignores the
+signal](../system/README.md#how-a-program-ends) and a pipe that nobody reads is an error
+of the write, as in a program of the process linker.
+
+Each import states a `stack` of 32 KiB. That is as much as the
+[lowerer](../system/stack.lyr) leaves for the functions that it calls itself, and a
+program [makes sure of it](../system/README.md#the-stack-of-c) when it starts.
+
+Any other import is `unsupported import N`, since its flags or records differ there, or
+C gives it a variable number of inputs as `open`. So a program that opens a file goes to
+the process linker. So does one that reads single bytes with `read` and also calls
+import 7 or 9. Coda [reads ahead](../system/README.md#imports) for single bytes, and the
+linker of a Mac does not, so the slice would miss what the buffer holds. No program of
+the full dialect reads single bytes.
+
+[lifted.lyr](../../tests/compiler/darwin/lifted.lyr) runs these calls on both ways, and
+with a library that lets a signal come first.
 
 Only the image of a process can have more memory than 15 MiB. The last byte of its header
 is then the power of two of its bytes, from 24 for 16 MiB to 30 for 1 GiB.
@@ -229,8 +272,8 @@ to them:
 
 | Answer | Meaning |
 | --- | --- |
-| `malformed image` | The number behind `P` is not from 1 to 65536 or has no line feed, the header is wrong, a record is cut off or unknown, or a branch leaves the image |
-| `unsupported import N` | The program calls import N of the table of LRPD, which the lifter has no blocks for. A worker of LRP5 has the number from 41 on that it has in LRPE. This is the first line |
+| `malformed image` | The letters in front stand in another order, the number behind `P` is not from 1 to 65536 or has no line feed, the header is wrong, a record is cut off or unknown, or a branch leaves the image |
+| `unsupported import N` | The program calls import N of the table of LRPD, which the lifter has no blocks for, or none for [macOS](#on-macos). A worker of LRP5 has the number from 41 on that it has in LRPE. This is the first line |
 | `unsupported record N` | C0 does not write record N there, or the lifter does not follow it, such as the 1,025th word of a function on the stack, or the 129th where two ways meet. For N = 0 the first 246 records are not the ones that it knows |
 | `unsupported size` | More than 458,752 records, which C0 never writes, or 4,000 functions, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 48 imports |
 

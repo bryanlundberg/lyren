@@ -1,0 +1,157 @@
+// The calls that the lifter of Coda has for macOS, see coda/lift/bodies.lyr.
+// streams.lyr becomes a program twice, by the process linker and through Coda, and both
+// have to answer as the cases here state. The arguments are the directory of a boot,
+// the one with the programs and a fresh one, all absolute.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The packaged tools and the fresh directory.
+let place := new (
+  tools : u32,
+  own   : u32,
+)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _      := initialize_driver 0;
+    let _      := ensure (argc 0 = 4) "Usage: lifted BOOT PROGRAMS DIRECTORY\n";
+    let at     := place (tools := under (arg 1) "workspace-tools", own := arg 3);
+    let linked := under (arg 2) "streams";
+    let table  := file (append linked (literal ".lrp"));
+    let object := through_coda at table;
+    let helper := under (under (arg 1) "workspace-tools") "lyr-tools";
+    let lifted := publish_object helper (under (arg 3) "lifted") object;
+    let piped  := literal "tests/compiler/darwin/piped.c";
+    let _      := compiled piped (under (arg 3) "piped");
+    let _      := both at linked lifted 0;
+    let _      := one_way at (under (arg 2) "mixed");
+    let first  := interrupted at linked "linked";
+    let second := interrupted at lifted "again";
+    let _      := signals at first;
+    let _      := signals at second;
+    let _      := small_stack at lifted;
+    out (literal "Lifted programs passed.\n")
+  )
+
+// The way of lyr build. The module is small, so one run of each tool is enough.
+let through_coda : place -> u32 -> u32 :=
+  | at table -> (
+    let module := append (literal "FM") table |> filtered at "lift";
+    append (literal "bare\n") module
+      |> filtered at "optimize"
+      |> filtered at "aarch64_macos"
+  )
+
+let filtered : place -> bytes -> u32 -> u32 :=
+  | at tool input -> (
+    let place (tools := tools, own := own) := at;
+    let path := under own "input";
+    let _    := save path input;
+    finished (under tools tool) path
+  )
+
+let both : place -> u32 -> u32 -> u32 -> u32 :=
+  | at linked lifted i -> match i with
+    | 29 -> 0
+    | _  -> (
+      let (script, expected) := case_at i;
+      let _ := says at linked script expected;
+      let _ := says at lifted script expected;
+      both at linked lifted (i + 1)
+    )
+
+// Run a shell script whose $0 is the program. The status stands in front of what the
+// program writes to stdout and, in the next line, to stderr.
+let says : place -> u32 -> bytes -> bytes -> u32 :=
+  | at program script expected -> (
+    let place (own := own, ..) := at;
+    let shell  := cat (literal "/bin/sh\t-c\t") (literal script) (literal "\t");
+    let actual := observed (append shell program) 0 own;
+    expect actual (literal expected) script
+  )
+
+// The letters stand for the cases of streams.lyr. A range that leaves its bytes ends
+// the program with status 1, although descriptor 99 would be an error of the system.
+let case_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 0  -> ("exec \"$0\" a", "0\n\n-9 ")
+    | 1  -> ("exec \"$0\" b", "0\n\n-9 ")
+    | 2  -> ("exec \"$0\" c", "1\n\n")
+    | 3  -> ("exec \"$0\" d", "1\n\n")
+    | 4  -> ("exec \"$0\" e", "1\n\n")
+    | 5  -> ("exec \"$0\" f", "1\n\n")
+    | 6  -> ("exec \"$0\" g", "1\n\n")
+    | 7  -> ("printf 1234567 > seven; exec \"$0\" h < seven", "0\n\n0 ")
+    | 8  -> ("exec \"$0\" h", "0\n\n0 ")
+    | 9  -> ("exec \"$0\" i", "0\n\n0 ")
+    | 10 -> ("exec \"$0\" i < seven", "0\n\n4 ")
+    | 11 -> ("exec \"$0\" i < /", "0\n\n-21 ")
+    | 12 -> ("exec \"$0\" i <&-", "0\n\n-9 ")
+    | 13 -> ("exec \"$0\" j < seven", "0\n\n3 (123)3 (456)1 0 ")
+    | 14 -> (
+      "{ printf 1; sleep 0.2; printf 23; } | \"$0\" j",
+      "0\n\n1 (1\x00\x00)2 (23\x00)0 0 "
+    )
+    | 15 -> (
+      "head -c 200001 /bin/ls > big; \"$0\" k < big | cmp - big",
+      "0\n\n0 "
+    )
+    | 16 -> ("cat big | \"$0\" k | cmp - big", "0\n\n0 ")
+    | 17 -> ("exec \"$0\" l", "0\n\n-9 ")
+    | 18 -> ("exec \"$0\" m < seven", "0\n\n0 -9 -9 ")
+    | 19 -> ("exec \"$0\" n", "0\n\n0 ")
+    | 20 -> ("exec \"$0\" o", "0\n\n-9 3 7 2 ")
+    | 21 -> ("exec \"$0\" p", "0\n\n-9 ")
+    | 22 -> ("exec \"$0\" q", "1\n\n")
+    | 23 -> ("exec \"$0\" r", "1\n\n")
+    | 24 -> ("exec \"$0\" s", "0\nabc\n")
+    | 25 -> ("exec \"$0\" t 2>&-", "9\n\n")
+    | 26 -> ("exec ./piped default \"$0\" t", "32\n\n")
+    | 27 -> ("exec ./piped ignored \"$0\" t", "32\n\n")
+    | _  -> ("exec \"$0\" u", "2\n\n")
+
+// The object beside a program with the functions of interrupted.c.
+let interrupted : place -> u32 -> bytes -> u32 :=
+  | at program name -> (
+    let place (own := own, ..) := at;
+    let source := literal ".o\ttests/compiler/darwin/interrupted.c";
+    compiled (append program source) (under own name)
+  )
+
+// What the C compiler of the system makes of these files.
+let compiled : u32 -> u32 -> u32 :=
+  | files path -> (
+    let flags := literal "/usr/bin/xcrun\t--sdk\tmacosx\tcc\t-arch\tarm64\t-o\t";
+    let _     := finished (cat flags path (append (literal "\t") files)) 0;
+    path
+  )
+
+// The program of the linker reads one byte of its input at a time, so the slice gets
+// the next ones. Coda would have them in a buffer, and the lifter refuses the program.
+let one_way : place -> u32 -> u32 :=
+  | at linked -> (
+    let place (tools := tools, own := own) := at;
+    let _      := says at linked "exec \"$0\" < seven"     "0\n1\n2345";
+    let _      := says at linked "printf 1234567 | \"$0\"" "0\n1\n2345";
+    let path   := under own "input";
+    let table  := file (append linked (literal ".lrp"));
+    let _      := save path (append (literal "FM") table);
+    let actual := observed (under tools "lift") path own;
+    expect actual (literal "1\nunsupported import 7\n\n") "a mixed input"
+  )
+
+// A read goes on behind a signal, and a close does not.
+let signals : place -> u32 -> u32 :=
+  | at program -> (
+    let _ := says at program "exec \"$0\" a" "0\n\n-9 ";
+    let _ := says at program "exec \"$0\" j < seven" "0\n\n3 (123)3 (456)1 0 ";
+    says at program "exec \"$0\" m < seven" "0\n\n-4 4 -5 "
+  )
+
+// The library runs on the first stack. If that has less than the imports state, the
+// program says so before it reads anything.
+let small_stack : place -> u32 -> u32 :=
+  | at program -> (
+    let few := "ulimit -s 64; exec \"$0\" i < seven";
+    says at program few "2\n\nlifted: Out of stack\n"
+  )

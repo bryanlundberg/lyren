@@ -91,16 +91,16 @@ let {pub} count : bytes -> u32 :=
 let row : u32 -> u32 :=
   | k -> room.import_rows + 4 * k
 
-// Read the request behind a 2 for a module of Wire v2: an F, then a P with the page
-// count of the module and a line feed, both of them only if wanted. Its first byte has
-// been read. The header of the image follows, and the table in front of it, if there is
-// one. The table starts with LRP and ends where the image does with LB0, which is above
-// the number of each record. Return the first byte behind the header. A table can be
-// longer than the room for it, since the linkers get new imports. That refuses the size
-// and not the image, so lyr build gives the program to a linker.
+// Read the request behind a 2 for a module of Wire v2: an F, then an M, then a P with
+// the page count of the module and a line feed, each of them only if wanted. Its first
+// byte has been read. The header of the image follows, and the table in front of it, if
+// there is one. The table starts with LRP and ends where the image does with LB0, which
+// is above the number of each record. Return the first byte behind the header. A table
+// can be longer than the room for it, since the linkers get new imports. That refuses
+// the size and not the image, so lyr build gives the program to a linker.
 let {pub} take : bytes -> u32 -> u32 :=
   | b first -> (
-    let x := behind_free b first |> behind_pages b;
+    let x := behind_free b first |> behind_mac b |> behind_pages b;
     let _ := match x with
       | 4294967295 -> refusal.malformed b
       | _ -> (
@@ -117,6 +117,15 @@ let behind_free : bytes -> u32 -> u32 :=
   | b x -> match x with
     | 70 -> (
       let _ := put (b, room.free, 1);
+      read 0
+    )
+    | _  -> x
+
+// The same behind an M.
+let behind_mac : bytes -> u32 -> u32 :=
+  | b x -> match x with
+    | 77 -> (
+      let _ := put (b, room.mac, 1);
       read 0
     )
     | _  -> x
@@ -181,13 +190,66 @@ let search : bytes -> u32 -> u32 -> place :=
     | _ when cells.load4 b (row (left - 1)) = record -> at (place_of b (left - 1))
     | _                                              -> search b record (left - 1)
 
+// Whether the module calls the library of macOS and not Linux.
+let {pub} on_mac : bytes -> bool :=
+  | b -> get (b, room.mac) = 1
+
+// What the library of macOS does with inputs and results as Linux has them. The others
+// have flags, records or a variable number of inputs that differ there.
+let is_on_mac : import -> bool :=
+  | it -> match it with
+    | process_exit   -> true
+    | write_slice    -> true
+    | clock          -> true
+    | argument_count -> true
+    | copy_argument  -> true
+    | read_slice     -> true
+    | close_file     -> true
+    | scratch        -> true
+    | _              -> false
+
+let offered : bytes -> u32 -> answer :=
+  | b k -> match import_of k with
+    | cannot -> cannot
+    | can it -> match on_mac b with
+      | false -> can it
+      | true  -> match is_on_mac it with
+        | true  -> can it
+        | false -> cannot
+
 // Note a call of an import, or refuse the program if no module can do what it asks.
 let {pub} called : bytes -> u32 -> u32 :=
   | b record -> match starting_at b record with
     | nowhere -> 0
-    | at k    -> match import_of k with
+    | at k    -> match offered b k with
       | can _  -> put (b, room.asked + k, 1)
       | cannot -> refusal.import b k
+
+// Whether the program calls a function of the library whose failure has a reason: 7
+// reads, 8 writes and 9 closes.
+let {pub} can_fail : bytes -> bool :=
+  | b -> match on_mac b with
+    | false -> false
+    | true  -> (
+      let asked := room.asked;
+      0 < get (b, asked + 7) + get (b, asked + 8) + get (b, asked + 9)
+    )
+
+// Coda reads single bytes from a buffer that it fills ahead, and the linker of a Mac
+// asks the system for each one. So a program there that also reads slices would miss
+// what the buffer holds, and one that closes its input would still get that.
+let {pub} must_read_one_way : bytes -> u32 :=
+  | b -> match get (b, room.mac) * get (b, room.by_bytes) with
+    | 0 -> 0
+    | _ -> (
+      let _ := must_be_unused b 7;
+      must_be_unused b 9
+    )
+
+let must_be_unused : bytes -> u32 -> u32 :=
+  | b k -> match get (b, room.asked + k) with
+    | 0 -> 0
+    | _ -> refusal.import b k
 
 // The import at a place, if the program calls it.
 let {pub} used : bytes -> u32 -> answer :=

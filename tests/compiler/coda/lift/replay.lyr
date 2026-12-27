@@ -18,11 +18,12 @@
 // where a tool of this repository reads the file.
 //
 // The lines of changed.txt are `NAME | PROGRAM | EDITS | INPUT | OUTPUT | END`. The
-// lines of refused.txt have the parts `NAME | PROGRAM | EDITS | ANSWER`.
-// An edit is `record PLACE CODE OPERAND`, `byte PLACE VALUE`, `size BYTES` or
-// `table COUNT IMPORT RECORD IMPORT RECORD` for the image, with ", " before the next one.
-// The last one writes a table of imports in front, as the image of a process has it. The
-// answer is the last line of the lifter.
+// lines of refused.txt have the parts `NAME | PROGRAM | EDITS | ANSWER`. An edit is
+// `record PLACE CODE OPERAND`, `byte PLACE VALUE`, `size BYTES`, `table COUNT IMPORT
+// RECORD IMPORT RECORD` or `front VALUE` for the image, with ", " before the next one.
+// The one with a table writes the imports in front, as the image of a process has them,
+// and the last one a byte, such as the 77 that asks for a module for macOS. The answer
+// is the last line of the lifter.
 //
 // The lines of pages.txt are `NAME | PROGRAM | REQUEST | ANSWER`. The request stands in
 // front of the image, with a line feed behind it. The answer is the refusal of the
@@ -67,8 +68,9 @@ let main : u32 -> u32 :=
     let _     := every_line dir (lift_file "changed.txt")   changed_run;
     let asks  := every_line dir (lift_file "processes.txt") asked;
     let _     := report asks " runs of a process ended as stated\n";
-    let _     := in_child dir "tests/compiler/files/calls.lyr" bound;
-    let _     := in_child dir "tests/compiler/files/edges.lyr" bound;
+    let _     := in_child dir "tests/compiler/files/calls.lyr"    bound;
+    let _     := in_child dir "tests/compiler/files/edges.lyr"    bound;
+    let _     := in_child dir "tests/compiler/darwin/streams.lyr" bound_for_mac;
     let tools := every_line dir (lift_file "tools.txt") carried;
     let _     := report tools " runs of tools did the same as modules\n";
     let sized := every_line dir (lift_file "pages.txt") paged;
@@ -90,21 +92,23 @@ let task := (
   | asked
   | paged
   | bound
+  | bound_for_mac
 )
 
 let answer_line : bytes -> bytes -> task -> u32 :=
   | dir line use -> match use with
-    | built        -> build_tools dir
-    | lifted       -> lift_line dir line
-    | carried      -> carry_line dir line
-    | refused      -> refuse_line dir line
-    | counted      -> count_line dir line "module.json"
-    | counted_free -> count_line dir line "free.json"
-    | rewritten    -> write_reals dir
-    | changed_run  -> change_line dir line
-    | asked        -> ask_line dir line
-    | paged        -> page_line dir line
-    | bound        -> bind_line dir line
+    | built         -> build_tools dir
+    | lifted        -> lift_line dir line
+    | carried       -> carry_line dir line
+    | refused       -> refuse_line dir line
+    | counted       -> count_line dir line "module.json"
+    | counted_free  -> count_line dir line "free.json"
+    | rewritten     -> write_reals dir
+    | changed_run   -> change_line dir line
+    | asked         -> ask_line dir line
+    | paged         -> page_line dir line
+    | bound         -> bind_line dir ""  line
+    | bound_for_mac -> bind_line dir "M" line
 
 let build_tools : bytes -> u32 :=
   | dir -> (
@@ -243,13 +247,13 @@ let written_in_both : bytes -> bytes -> bytes -> u32 :=
     compare_files made want = 0 |> demand "convert writes another module than " made
   )
 
-// A program that calls what a module can import. Suite 71 runs it, and this only compares
-// the two formats.
-let bind_line : bytes -> bytes -> u32 :=
-  | dir path -> (
+// A program that calls what a module can import, and the letter of its system. Suite 71
+// or a Mac runs it, and this only compares the two formats.
+let bind_line : bytes -> bytes -> bytes -> u32 :=
+  | dir system path -> (
     let unit  := join_unit path (append_bytes dir "unit.lyr");
     let _     := run dir "./bind" unit (image_path dir) 0;
-    let image := image_path dir |> load_within 524288;
+    let image := image_path dir |> load_within 524288 |> append_bytes system;
     let _     := bound_module dir "module.json" image;
     append_bytes "F" image |> bound_module dir "free.json"
   )
@@ -466,6 +470,11 @@ let changed : bytes -> bytes -> bytes :=
         image
       )
       | 116 -> append_bytes (table_of edit place) image
+      | 102 -> (
+        let front := alloc 1;
+        let _     := put (front, 0, place);
+        append_bytes front image
+      )
       | _   -> slice image 0 place
   )
 

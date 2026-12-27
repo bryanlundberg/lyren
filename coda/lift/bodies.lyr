@@ -1,9 +1,11 @@
 // What stands in the module for each import. One that asks Linux does what
 // linux_process.lyr and linux_files.lyr of lyren/compiler/backends/native do in machine
-// code: it traps if a range leaves its bytes or a path does not end with a NUL, asks again
-// if a signal came first, and gives the low word of the answer.
+// code: it traps if a range leaves its bytes or a path does not end with a NUL, asks
+// again if a signal came first, and gives the low word of the answer. One that calls
+// the library of macOS does what darwin_host.lyr there does.
 //
 // The inputs are the values from 0 on, bytes as their place and their length.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.lift.imports
@@ -28,7 +30,7 @@ let {pub} write_blocks : bytes -> u32 -> imports.import -> u32 :=
       | imports.copy_argument  -> copy_argument b
       | imports.open_file      -> open_file b
       | imports.read_slice     -> read_slice b
-      | imports.close_file     -> calls.call b names.close 1 (0, 0, 0, 0) |> narrow b
+      | imports.close_file     -> close_file b
       | imports.scratch        -> keep_slice b
       | imports.make_folder    -> with_mode  b names.mkdir
       | imports.set_mode       -> with_mode  b names.chmod
@@ -57,7 +59,9 @@ let leave : bytes -> u32 :=
 let give_slice : bytes -> u32 :=
   | b -> (
     let from := inside b;
-    calls.three b codes.send 0 from 2 |> calls.gives b
+    match imports.on_mac b with
+      | false -> calls.three b codes.send 0 from 2 |> calls.gives b
+      | true  -> transfer b names.output from
   )
 
 // The start is in the bytes, and so are as many as the count says. Return their place.
@@ -69,16 +73,23 @@ let inside : bytes -> u32 :=
     calls.two b codes.add 3 1
   )
 
-// The low words of the seconds and of the nanoseconds. The system writes them to the room
-// of the frames, where nothing of a module lies but the end of its memory.
+// The low words of the seconds and of the nanoseconds. The system writes them to the
+// room of the frames, where nothing of a module lies but the end of its memory. The
+// clock that never goes back has another number on macOS, and the same record.
 let tell_time : bytes -> u32 :=
   | b -> (
-    let kind   := out.literal b 1;
+    let (number, name) := match imports.on_mac b with
+      | true  -> (6, names.clock_gettime)
+      | false -> (1, names.clock);
+    let kind   := out.literal b number;
     let at     := out.literal b 16;
-    let answer := calls.call b names.clock 2 (kind, at, 0, 0) |> calls.one b codes.wrap;
-    let _      := calls.is_zero b answer;
-    let whole  := calls.one b codes.load32 at;
-    let rest   := out.literal b 24 |> calls.one b codes.load32;
+    let given  := calls.call b name 2 (kind, at, 0, 0);
+    let answer := match imports.on_mac b with
+      | true  -> given
+      | false -> calls.one b codes.wrap given;
+    let _     := calls.is_zero b answer;
+    let whole := calls.one b codes.load32 at;
+    let rest  := out.literal b 24 |> calls.one b codes.load32;
     calls.gives_both b whole rest
   )
 
@@ -145,7 +156,63 @@ let narrow : bytes -> u32 -> u32 :=
 let read_slice : bytes -> u32 :=
   | b -> (
     let from := inside b;
-    ask b names.input 3 (0, from, 2, 0) |> narrow b
+    match imports.on_mac b with
+      | false -> ask b names.input 3 (0, from, 2, 0) |> narrow b
+      | true  -> transfer b names.input from
+  )
+
+// Read or write a slice with the library of macOS until no signal comes first. C takes
+// the count as a size_t of 64 bits and gives as many.
+let transfer : bytes -> u32 -> u32 -> u32 :=
+  | b name from -> (
+    let count  := calls.one b codes.extend_u 2;
+    let again  := calls.coming b;
+    let _      := calls.jump b again;
+    let _      := calls.block b;
+    let answer := calls.call b name 3 (0, from, count, 0);
+    let given  := calls.one b codes.wrap answer;
+    let failed := out.long_literal b 4294967295;
+    let why    := calls.two b codes.eq answer failed |> reason_of b given;
+    let early  := out.literal b 4;
+    let next   := calls.coming b;
+    let _      := calls.two b codes.eq why early |> calls.choose b next again;
+    let _      := calls.block b;
+    fail b why
+  )
+
+// Nobody closes a file twice, since a signal can come first and the file be closed.
+let close_file : bytes -> u32 :=
+  | b -> (
+    let answer := calls.call b names.close 1 (0, 0, 0, 0);
+    match imports.on_mac b with
+      | false -> narrow b answer
+      | true  -> (
+        let failed := out.literal b 4294967295;
+        calls.two b codes.eq answer failed |> reason_of b answer |> fail b
+      )
+  )
+
+// A function of the library gives -1 if it fails, and any other answer goes to the
+// caller. Go on in a block with the reason. It comes to where the time does.
+let reason_of : bytes -> u32 -> u32 -> u32 :=
+  | b answer failed -> (
+    let next   := calls.coming b;
+    let _      := calls.choose b next (next + 1) failed;
+    let _      := calls.block b;
+    let _      := calls.gives b answer;
+    let _      := calls.block b;
+    let from   := calls.call b names.error 0 (0, 0, 0, 0);
+    let at     := out.literal b 16;
+    let length := out.long_literal b 4;
+    let _      := calls.invoke b names.memcpy 3 (at, from, length, 0);
+    calls.one b codes.load32 at
+  )
+
+// Give the reason below zero, as Linux does.
+let fail : bytes -> u32 -> u32 :=
+  | b why -> (
+    let zero := out.literal b 0;
+    calls.two b codes.sub zero why |> calls.gives b
   )
 
 // Bytes that are not empty become the ones that every later call gives back. Their place
