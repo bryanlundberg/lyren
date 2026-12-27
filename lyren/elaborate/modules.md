@@ -106,6 +106,14 @@ gives as their child, which `denoted_name` in
 [arena.lyr](../syntax/arena.lyr) reads for a lookup.
 [modules.lyr](modules.lyr) describes the table of what each module gives.
 
+An import from `env.builtin` may give each word of the prelude another name, as
+`let env.builtin.(word := u32)`. Every filter then reads the word that the name stands
+for. Most words have a code, which `denoted_word` in [arena.lyr](../syntax/arena.lyr)
+gives. Some have none, since a pattern may bind their names: `div`, `mod`, `quot`, `rem`,
+`fma`, `fast`, `drop`, `linear`, `refine`, `lazy`, `stack`, `succ`, `refl`, the orders of
+memory and the integer types of any width. `spelling_name` gives the name whose spelling
+tells such a word. After `let env.builtin.(drop := log)` no use of `drop` drops a value.
+
 The effects of the [host](host.md), as `io` and `fs.read`, are read by their text, see `host_effect_of` in
 [tree.lyr](tree.lyr). So a program may import a module `fs`, or call another
 function `read`, and `/ fs.read` still names the effect. An import gives no
