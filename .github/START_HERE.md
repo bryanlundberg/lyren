@@ -126,9 +126,10 @@ components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.
 [Suite 75](../tests/compiler/coda/next/README.md) checks intersecting
 cycles, a chain of 512 functions, four live frames and shared buckets.
-The [worklist](../lyren/coda/instances.lyr) indexes specializations by
-declaration and first binding. [Eight calls](../tests/compiler/coda/next/instance_programs.txt)
-reuse four instances even when their types share buckets.
+The [worklist](../lyren/coda/instances.lyr) uses later numeric indices,
+nominal owners and known callees to narrow the search for specializations.
+The [instance cases](../tests/compiler/coda/next/instance_programs.txt)
+check reuse across declarations and colliding array lengths.
 The [lowerer](../lyren/coda/README.md#files) sums table sizes within each region.
 [`inst_layout`](../tests/compiler/coda/next/instance_programs.txt) keeps
 a wide value in a frame while a second instance captures string literals.

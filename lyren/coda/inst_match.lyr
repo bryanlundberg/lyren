@@ -112,10 +112,7 @@ let inst_finalize_frame :
               | false -> 0;
             match elaborate_failed e with
               | true  -> (0, 0)
-              | false -> (
-                let ksz := inst_frame_key_size e f fr;
-                inst_intern e f decl fr inst_ty ksz at
-              )
+              | false -> inst_intern e f decl fr inst_ty at
           )
       )
 
@@ -497,22 +494,34 @@ let inst_frame_t_ok : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         | false -> false
     )
 
-// Total structural key size across type/index bindings for growing-cycle check.
-let inst_frame_key_size : bytes -> bytes -> u32 -> u32 :=
-  | e f fr -> inst_frame_key_sum e f fr 0 (load_word f fr) 0
-
-let inst_frame_key_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f fr i n acc -> match i < n with
-    | false -> acc
+// Keep the structural size for the recursion check. In the same pass,
+// fold the ordered bindings into a word for the instance table. A change
+// to any numeric index can distinguish rows with a common first binding.
+let inst_frame_key :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f fr i n acc key -> match i < n with
+    | false -> (acc, key)
     | true  -> (
       let row   := fr + 16 + i * 8;
       let param := load_word f row;
       let val   := load_word f (row + 4);
-      let add   := match coda_param_sort e param = coda_sort_index with
-        | true  -> 1
-        | false -> coda_type_size e val;
-      inst_frame_key_sum e f fr (i + 1) n (acc + add)
+      let (add, part) := match coda_param_sort e param = coda_sort_index with
+        | true  -> (1, val)
+        | false -> (coda_type_size e val, inst_type_key e (resolve e val) i);
+      inst_frame_key e f fr (i + 1) n (acc + add) (inst_extend_key key part)
     )
+
+// A pair of digits below 32 fits in 1,031 buckets. Multiplication by 32
+// permutes those buckets, so a fixed suffix preserves distinct prefixes.
+// Cube the middle base-1,031 digit. Adding it directly would cancel
+// the low digit at stride 1,030. Even 1,030 cubed fits in one word.
+let inst_extend_key : u32 -> u32 -> u32 :=
+  | key part -> (
+    let upper  := part / inst_buckets;
+    let middle := upper % inst_buckets;
+    let value  := part % inst_buckets + middle * middle * middle + upper / inst_buckets;
+    (key * 32 + value) % inst_buckets
+  )
 
 // Specialize any parameter whose concrete domain is a fallible arrow
 // (`type_arrow` with `effect_fail`) to the call site's statically known callee.

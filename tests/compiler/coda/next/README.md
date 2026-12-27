@@ -37,6 +37,13 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [`inst_interleaved`](instance_programs.txt) calls two functions at two
    types each, then repeats all four calls with new values. The answer is 36
    and [the instance check](frames.lyr) requires exactly four specializations.
+   [`inst_buckets`](instance_programs.txt) reads the last element of each
+   array. The length triples (1, 1, 1) and (2, 1, 8) share a bucket because
+   their base-32 values differ by 1,031. The third triple (1, 1, 8)
+   changes just the last length of the first. The five calls return 3, 14,
+   11, 3 and 14. Reusing the first row on a collision fails bounds.
+   Duplicating the second row still gives 45, so the check also requires
+   exactly three specializations.
    [`nominal_slots`](union_programs.txt) calls constructors at positions 7
    and 8, on opposite sides of a byte boundary in the queue flags.
    In [`str_data_slots`](string_programs.txt), a call and a cell make the

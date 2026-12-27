@@ -367,11 +367,20 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
 6. [instances.lyr](instances.lyr) and [inst_match.lyr](inst_match.lyr) implement the
    reachable-only worklist, monomorphic instance interning (`gi_<k>`), call-site
    type/index/effect/known-callee extraction, and growing polymorphic recursion detection.
-   A lookup chooses a bucket by declaration and the first type or index
-   binding. It uses a numeric index, a nominal owner or an array length
-   when available. Equal types may have different addresses. Compare full
-   keys in insertion order so the first matching row keeps its id. A miss
-   gives the empty link to fill once the depth and pool checks pass.
+   When summing structural sizes, fold numeric indices and nominal owners
+   into the bucket key in binding order. An array in the first binding
+   contributes its length. Skip later lengths because settling another
+   index can allocate. Other types contribute zero. Equal types may have
+   different addresses. Then fold each known callee's target id.
+   For a word `a + 1031*b + 1031²*c` with `a` and `b` below 1,031, take
+   `32*key + a + b³ + c` modulo 1,031. Cubing permutes these residues
+   because 3 and 1,030 are coprime. It separates strides of 1,031 without
+   cancelling the low digit at stride 1,030. The sum fits in a word.
+   A pair of values below 32 fits without collisions, and a fixed suffix
+   preserves distinct residues. Add the declaration to 31 times the key
+   modulo 1,031. Compare full keys in insertion order so the first matching
+   row keeps its id. A miss gives the empty link to fill once the depth
+   and pool checks pass.
    The 32 constructor flags per declaration take four bytes.
    Each module gets a fresh arena. [S0 allocation](../.x/spec/s0/README.md)
    gives every link, queue flag and counter its initial zero.
