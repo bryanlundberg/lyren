@@ -38,15 +38,15 @@ The next example uses S0, the small language that runs in the browser. Start wit
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 
-let signal :=
+let signal : bool -> u32 :=
  // ^?
-  | (true  : bool) : u32 -> 43
-  | (false : bool) : u32 -> 45
+  | true  -> 43
+  | false -> 45
 ```
 
 The first two lines import the type `bool` with its values and the type `u32` from the modules that declare them.
 
-The next `let` binds the name on the left to the definition on the right. Each `|` starts a clause. Both clauses take a `bool`. Each expression to the right of an arrow produces a `u32`. Together the clauses give us a function of type `bool -> u32`.
+The next `let` binds the name on the left to the definition on the right. The type stands between them. `bool -> u32` says that `signal` takes a `bool` and produces a `u32`. Each `|` starts a clause, and the expression to the right of its arrow is the result.
 
 The first `true` is a pattern. If the input matches, the result is 43. Trace `signal false` in your head. The first pattern fails, the second succeeds, and the entire expression has the value 45.
 
@@ -66,9 +66,9 @@ Replace the inner expression by 45. What remains is `write 45`. This is the poin
 A bar begins a clause. Read across the arrow from what arrives to what the program does next. These lines come from three separate contexts.
 
 ```lyren
-| (true : bool) : u32 -> 43
-| some n              -> n
-| (rate () k)         -> k percent
+| true        -> 43
+| some n      -> n
+| (rate () k) -> k percent
 ```
 
 The first clause receives an argument. The second extracts a value from `some`, leaving another clause to cover `none`. The third belongs to an [effect handler](/learn/effects/). It receives a request for a rate and passes the answer, `percent`, to the continuation `k`.

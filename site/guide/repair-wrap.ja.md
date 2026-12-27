@@ -26,9 +26,9 @@ let main :=
 let unpack : tickets -> u32 :=
   | (tickets n) -> 0
 
-let point :=
-  | (true  : bool) : u32 -> 1
-  | (false : bool) : u32 -> 0
+let point : bool -> u32 :=
+  | true  -> 1
+  | false -> 0
 
 ```
 

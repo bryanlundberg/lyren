@@ -24,9 +24,9 @@ let main :=
 let digit : u32 -> u32 :=
   | n -> 49 + n
 
-let point :=
-  | (true  : bool) : u32 -> 1
-  | (false : bool) : u32 -> 0
+let point : bool -> u32 :=
+  | true  -> 1
+  | false -> 0
 
 ```
 

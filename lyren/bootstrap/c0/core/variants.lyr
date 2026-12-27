@@ -393,6 +393,32 @@ let tag_test : bytes -> u32 -> u32 -> u32 -> u32 :=
 // miss leaves both to the next arm, up to the last test. A hit leaves the
 // payload, which the arm takes before the body or a tail call.
 let arms : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b depth tail subject left marker result exits ->
+    match word b (position b + 12) = 136 with
+      | true  -> rest_arm b depth tail subject left result exits
+      | false -> variant_arm b depth tail subject left marker result exits
+
+// The arm _ takes the variants that no arm names. The last test took the tag.
+// A name is no such arm, since it can be a variant with a typing error.
+let rest_arm : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b depth tail subject left result exits -> (
+    let _ := expect b 124;
+    let _ := take b;
+    let _ := match left with
+      | 1 -> 0
+      | _ -> ins b 2;
+    let _ := match width (b, subject) with
+      | 1 -> 0
+      | _ -> ins b 2;
+    let _ := expect b 137;
+    let t := body_expr b depth tail;
+    let _ := link (b, exits, pc b);
+    match result with
+      | 0 -> t
+      | _ -> equal_type b result t
+  )
+
+let variant_arm : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b depth tail subject left marker result exits -> (
     let id      := arm_name b subject depth marker;
     let miss    := tag_test b subject (word b (id + 16)) left;
@@ -451,18 +477,26 @@ let guard_test : bytes -> u32 -> u32 :=
     )
     | false -> 0
 
+// A name takes any number. The arms behind a guard find it on the stack.
 let ordered_arms : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b depth tail subject prev result exits -> (
-    let bar  := position b;
-    let _    := expect b 124;
-    let k    := take b;
-    let miss := match k = 136 with
+    let bar    := position b;
+    let before := word b at_binding;
+    let slot   := word b at_slot;
+    let _      := expect b 124;
+    let k      := take b;
+    let miss   := match k = 136 with
       | true  -> guard_test b depth
       | false -> (
         let _ := equal_type b subject 1;
-        match k = 1 with
-          | true  -> numeric_test b prev bar
-          | false -> fail b 18
+        match true with
+          | _ when k = 1 -> numeric_test b prev bar
+          | _ when last_mark < k -> (
+            let _ := ins b 3;
+            let _ := store_slot b (bind b k 1);
+            guard_test b depth
+          )
+          | _                    -> fail b 18
       );
     let guard := match k with
       | 1 -> guard_test b depth
@@ -470,6 +504,7 @@ let ordered_arms : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _       := expect b 137;
     let pop     := ins b 2;
     let t       := body_expr b depth tail;
+    let _       := restore b before slot;
     let unified := match result = 0 with
       | true  -> t
       | false -> equal_type b result t;

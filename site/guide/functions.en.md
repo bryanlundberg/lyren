@@ -19,9 +19,9 @@ let main :=
     write 10
   )
 
-let signal :=
-  | (true  : bool) : u32 -> 43
-  | (false : bool) : u32 -> 45
+let signal : bool -> u32 :=
+  | true  -> 43
+  | false -> 45
 
 ```
 
@@ -37,14 +37,14 @@ Leave standard input empty. Expect `+-` followed by a line break.
 
 The first argument in `signal true` selects the first clause. It returns the byte for `+`. A second call selects the clause for `false` and returns the byte for `-`.
 
-The first colon tells you that the pattern belongs to `bool`. The second gives the result type `u32`. The function gets a name with `:=`, just like the local bindings in `main`.
+The line above the clauses is the signature. `bool -> u32` says that the function takes a `bool` and gives a `u32`, so the clauses need no types. The function gets a name with `:=`, just like the local bindings in `main`.
 
 ## Try a change {#section-3}
 
 Change both calls to pass `false`. Then replace the first argument with `1` and run Check. Is that a Boolean?
 
 :::answer Check your answer
-Two false inputs give `--`. Check reports E55. A decimal literal such as `1` has type `u32` in S0. There is no implicit conversion to `bool`. Use a comparison such as `signal (1 = 1)` instead.
+Two false inputs give `--`. Check reports E11. A decimal literal such as `1` has type `u32` in S0. There is no implicit conversion to `bool`. Use a comparison such as `signal (1 = 1)` instead.
 :::
 
 ## Substitute one call at a time {#substitute}

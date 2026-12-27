@@ -170,7 +170,8 @@ initializer or the final expression of a binding block, the outer match
 parentheses may be omitted. The current compiler consumes exactly two
 distinct boolean arms before returning to the enclosing expression.
 A nominal match consumes one arm per declared variant. Each constructor
-must occur exactly once. This also determines where an inner match ends.
+must occur exactly once, or the last arm is `_` and takes the others. This
+also determines where an inner match ends.
 Keep grouping for a match used as an operand or argument. Binding blocks admit a sequence of local
 declarations, as used in the revision 1 examples.
 
@@ -233,8 +234,9 @@ field twice, and referring to a new name from its initializer are errors.
 A numeric pattern may have a boolean guard. Only a matching literal
 evaluates its guard. A false result continues with the next arm, keeping
 the original subject. A later arm may match the same literal unless a
-previous unguarded arm has already handled it. A final unguarded wildcard
-is still mandatory.
+previous unguarded arm has already handled it. The last arm has no guard
+and takes any number: it is `_`, or a name that stands for the number. A
+name can have a guard too, and then stands for the number in it.
 
 ~~~lyren
 let env.core.bool.(bool)
@@ -242,9 +244,10 @@ let env.core.num.(u32)
 
 let classify : (u32, bool) -> u32 :=
   | (status, ready) -> match status with
-    | 0 when ready -> 1
-    | 0            -> 2
-    | _            -> 3
+    | 0 when ready  -> 1
+    | 0             -> 2
+    | n when n < 10 -> n
+    | _             -> 3
 ~~~
 
 ## Uniform definitions in revision 7
@@ -361,9 +364,9 @@ let area : shape -> u32 :=
   | small    -> 5
   | circle r -> r
 
-let total :=
-  | ([] : [shape]) : u32 -> 0
-  | [x, ..rest]          -> area x + total rest
+let total : [shape] -> u32 :=
+  | []          -> 0
+  | [x, ..rest] -> area x + total rest
 
 let main :=
   | (_ : u32) -> write (total [circle 60, small])
@@ -371,10 +374,12 @@ let main :=
 
 The program writes A. The rows of a function with a written type are the arms
 of a match on its input when the first one starts with a number, a Boolean, a
-variant or a list. They follow the rules of that match.
+variant or a list. The last row can be `_` for all that no row names, or a name
+for a number. A name in place of a variant is E24, as it can be a typing error.
 
-A definition with `:=` writes the type of its input in the rows, and its rows
-can name variants and lists as well as numbers and Booleans. A variant of a
+A name whose rows take [several types](../../../compiler/clauses/) has no single
+signature. Such a definition with `:=` writes the type of its input in the rows,
+and its rows can name variants and lists as well as numbers and Booleans. A variant of a
 type above needs no type, and a list, a name or `_` takes the type of the rows
 above. There a name or `_` can stand for all remaining variants. A type without
 a row for each variant is E53, a second row for one is E25 and a row after the
