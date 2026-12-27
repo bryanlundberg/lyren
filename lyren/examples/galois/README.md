@@ -12,23 +12,25 @@ The program does not factor f or search for missing automorphisms. An order
 equal to the degree certifies that all automorphisms have been found under
 the field precondition. A smaller group can be useful in its own right.
 
-## Run the two S0 programs
+## Build the reports and regression suite
 
 Use the [wide compiler](../../bootstrap/c0/core/README.md) on a single joined
-unit. Each library closes its own S0 module. Join these six files in order,
-then append exactly one entry point. From the repository root, use the
+unit. Each library closes its own S0 module. From the repository root, use the
 [Mac workspace tools](../../build/native_darwin.md#build-a-mac-program)
 on PATH. Stop on any failure.
 
 ```text
 src="$PWD/lyren/examples/galois"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
-work=$(mktemp -d)
+mkdir -p .work
+work=$(mktemp -d "$PWD/.work/galois.XXXXXX")
 cd "$work"
 cat "$src/rational.lyr" "$src/polynomial.lyr" "$src/group.lyr" \
     "$src/fields.lyr" "$src/input.lyr" "$src/display.lyr" >lib
-cat lib "$src/main.lyr" >unit
-cat lib "$src/tests.lyr" >suite
+cat lib "$src/session.lyr" "$src/main.lyr" >unit
+cat lib "$src/orbit.lyr" "$src/tests.lyr" >suite
+cat lib "$src/session.lyr" "$src/orbit.lyr" "$src/certificate.lyr" \
+    "$src/explore.lyr" >explore.unit
 c0_wide <unit >p.b0
 darwin_arm64 <p.b0 >p.o
 /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
@@ -37,6 +39,10 @@ c0_wide <suite >tests.b0
 darwin_arm64 <tests.b0 >tests.o
 /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
   -syslibroot "$sdk" -lSystem -o tests tests.o
+c0_wide <explore.unit >explore.b0
+darwin_arm64 <explore.b0 >explore.o
+/usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
+  -syslibroot "$sdk" -lSystem -o explore explore.o
 ./p <"$src/examples/symmetric.in"
 ```
 
@@ -115,6 +121,71 @@ complex conjugation negates x. Their two orders of composition give different
 images. The rotations fix Q(s), and conjugation fixes Q(a). The other two
 reflections fix its conjugate cubic fields.
 
+## Can the embeddings be multiplied?
+
+Run `explore` on the same request as `p`. It substitutes each map into z over Q,
+collects equal images and writes a dependent Lyren unit. Read its opening
+comments for the images in the power basis. Class c0 lists the stabilizer H.
+Two maps give the same image exactly when they belong to the same left coset
+of H. Thus each line gives one restriction to Q(z) and has |H| members.
+For a proper supplied group, only embeddings reached by that group appear.
+In particular the orbit size can be smaller than the minimal polynomial degree.
+
+Try two elements of the **same** splitting field. With the real cube root a,
+maps 0 and 2 agree on a. Apply each after map 1. The products send a to
+distinct roots, (−a + x)/2 and (−a − x)/2. With s instead, the restrictions
+are identity and sign change. Composing two sign changes fixes s.
+
+```text
+./explore <"$src/examples/symmetric.in" >cubic.lyr
+cat cubic.lyr "$src/obstruction.lyr" "$src/reflection_test.lyr" >reflection.lyr
+./explore <"$src/examples/rotation_field.in" >quadratic.lyr
+cat quadratic.lyr "$src/rotation_test.lyr" >rotations.lyr
+head -6 cubic.lyr
+head -4 quadratic.lyr
+```
+
+The two inputs differ only in the last row. Change it to `0 1 0 0 0 0` for x.
+Predict which maps fix this primitive element, then inspect `project` and the
+six rows of `compose`. Change it to `1 0 0 0 0 0` for the opposite extreme.
+On invalid input or arithmetic overflow the explorer prints a single error.
+
+The [dependent checker](../../compiler/dependent/README.md) checks ordinary
+source with `lyr check --dependent reflection.lyr` and the same command on
+`rotations.lyr`. With its packaged native `dependent/executable.lyr` filter
+built as `dependent`, check the actual generated files from the session above:
+
+```text
+printf D >accepted
+printf D | cat - reflection.lyr | dependent >reflection.verdict
+cmp reflection.verdict accepted
+printf D | cat - rotations.lyr | dependent >rotations.verdict
+cmp rotations.verdict accepted
+```
+
+To challenge the proof, edit the copy in `rotations.lyr`. In `coset_row1`,
+replace the final two alternatives `c1 c0` with `c1 c1`. This claims that
+two sign changes still change the sign. Checking the edited unit reports a
+failed equality between c0 and c1. Restore the row and check the unit again.
+
+[Orbit classification](orbit.lyr) chooses the first representative of each
+fibre. It projects the products of those representatives into a candidate
+table and compares it with all |G|² projected products. Agreement is
+equivalent to normality of H. [Certificate emission](certificate.lyr) turns
+the computed tables into finite sums and eliminators. On agreement, the unit
+contains a proof of `project (mul a b) = compose (project a) (project b)`
+for every pair. On disagreement, it identifies two pairs with equal projected
+inputs and differently coloured products. [The obstruction](obstruction.lyr)
+uses path induction to derive `true = false` from any operation satisfying
+that law. Both cases also emit the action of G on the embeddings. Row g takes
+the class of r to the class of gr. The `equivariant` theorem checks this for
+every choice of r. In the cubic example rotation cycles c0, c1, c2, while
+conjugation fixes c0 and exchanges the other roots.
+
+The checker verifies statements about the emitted tables. The
+connection to the number field uses the S0 arithmetic, substitutions and the
+irreducibility precondition above.
+
 ## How the computation works
 
 - [Rationals](rational.lyr) store sign, magnitude and positive denominator.
@@ -143,4 +214,8 @@ reflections fix its conjugate cubic fields.
 [Tests](tests.lyr) include invalid requests, arithmetic limits, division with
 remainder, duplicate generators, and both composition orders in the group of
 order six. They check all six subgroups there, their fixed dimensions, and
-the action of every subgroup member on every returned basis vector.
+the action of every subgroup member on every returned basis vector. For each
+outsider they require a basis vector that moves. They check both inverse
+orders, the conjugate values of a and s, the coset labels and the sign table.
+[Reflection](reflection_test.lyr) and [rotation](rotation_test.lyr) checks
+pin the orientation and class numbering of the emitted six-element examples.

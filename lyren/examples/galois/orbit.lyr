@@ -1,0 +1,96 @@
+// Label each restriction to Q(z) by the exact value of g(z). Labels occur
+// in discovery order. The first map in each fibre represents its left coset.
+let env.galois.group
+let env.galois.poly
+
+let {pub} fibres := new (bytes, bytes, [bytes])
+
+let {pub} result := (
+  | orbit fibres
+  | overflow
+)
+
+let {pub} classify :=
+  | (f z : bytes) (maps : [bytes]) : result -> (
+    let n := group.count maps;
+    visit f z maps (alloc n) (alloc n) [] 0
+  )
+
+let visit :=
+  | (f z : bytes) (maps : [bytes]) (labels reps : bytes) (values : [bytes])
+    (i : u32) : result -> match maps with
+      | [] -> orbit (fibres (labels, reps, values))
+      | [g, ..rest] -> (
+        let value := poly.substitute f z g;
+        match poly.valid value with
+          | false -> overflow
+          | true  -> (
+            let j := group.index values value 0;
+            let _ := put (labels, i, j);
+            match j = group.count values with
+              | false -> visit f z rest labels reps values (i + 1)
+              | true  -> (
+                let _ := put (reps, j, i);
+                visit f z rest labels reps (group.append values value) (i + 1)
+              )
+          )
+      )
+
+// Left translation acts on G/H even when H is not normal. Row g sends
+// the embedding represented by r to the embedding represented by g*r.
+let {pub} action :=
+  | (table : bytes) (fibres (labels, reps, values) : fibres) : bytes -> (
+    let m := group.count values;
+    translations table labels reps m (alloc (size labels * m)) 0
+  )
+
+let translations :=
+  | (table labels reps : bytes) (m : u32) (out : bytes) (k : u32) : bytes ->
+    match k = size out with
+      | true  -> out
+      | false -> (
+        let r := get (reps, k % m);
+        let g := get (table, (k / m) * size labels + r);
+        let _ := put (out, k, get (labels, g));
+        translations table labels reps m out (k + 1)
+      )
+
+// Compare every product to the product of its chosen representatives.
+// One disagreeing pair witnesses failure of representative independence.
+let {pub} descent := (
+  | quotient bytes
+  | conflict (u32, u32)
+)
+
+let {pub} descend :=
+  | (table : bytes) (fibres (labels, reps, values) : fibres) : descent -> (
+    let m := group.count values;
+    let q := products table labels reps m (alloc (m * m)) 0;
+    verify table labels q m 0
+  )
+
+let products :=
+  | (table labels reps : bytes) (m : u32) (q : bytes) (k : u32) : bytes ->
+    match k = size q with
+      | true  -> q
+      | false -> (
+        let a := get (reps, k / m);
+        let b := get (reps, k % m);
+        let g := get (table, a * size labels + b);
+        let _ := put (q, k, get (labels, g));
+        products table labels reps m q (k + 1)
+      )
+
+let verify :=
+  | (table labels q : bytes) (m k : u32) : descent -> match k = size table with
+    | true  -> quotient q
+    | false -> (
+      let n := size labels;
+      let a := get (labels, k / n);
+      let b := get (labels, k % n);
+      match get (labels, get (table, k)) = get (q, a * m + b) with
+        | true  -> verify table labels q m (k + 1)
+        | false -> conflict (k / n, k % n)
+    )
+
+let env.module := env.galois.orbit

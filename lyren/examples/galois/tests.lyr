@@ -3,6 +3,7 @@ let env.galois.display.(line)
 let env.galois.fields
 let env.galois.group
 let env.galois.input
+let env.galois.orbit
 let env.galois.poly
 let env.galois.q
 
@@ -154,8 +155,17 @@ let rotation :=
         check "primitive element" (poly.same (fields.minimal f z) f)
           + check "square" (poly.same (group.at images 2) expected)
           + check "cube" (get (table, 5) = 0)
+          + range f images
       )
       | _ -> check "cyclic order" false
+
+let range :=
+  | (f : bytes) (images : [bytes]) : u32 -> (
+    let large := poly.monomial 1 (q.whole 4294967295);
+    match orbit.classify f large images with
+      | orbit.overflow -> 0
+      | orbit.orbit _  -> check "orbit overflow" false
+  )
 
 // x = sqrt(-3) * cubert(2). The rotation and conjugation do not commute.
 let permutations :=
@@ -166,6 +176,9 @@ let permutations :=
         let cube := poly.monomial 0 (q.negate (q.whole 2));
         check "cube root" (poly.same m (poly.add (poly.power 3) cube))
           + composition images table
+          + inverses table [0, 3, 2, 1, 4, 5] 0
+          + cubic_orbit f z images table
+          + quadratic_orbit f images table
           + lattice f images (group.subgroups table 6)
       )
       | _ -> check "symmetric order" false
@@ -183,6 +196,69 @@ let composition :=
     check "rotation after reflection" (poly.same left (poly.add odd even))
       + check "reflection after rotation" (poly.same right other)
   )
+
+let inverses :=
+  | (table : bytes) (expected : [u32]) (i : u32) : u32 -> match expected with
+    | []          -> 0
+    | [j, ..rest] ->
+      check "right inverse" (get (table, i * 6 + j) = 0)
+        + check "left inverse" (get (table, j * 6 + i) = 0)
+        + inverses table rest (i + 1)
+
+// The images of a are a, (-a + sa)/2 and (-a - sa)/2, with sa = x.
+let cubic_orbit :=
+  | (f z : bytes) (images : [bytes]) (table : bytes) : u32 ->
+    match orbit.classify f z images with
+      | orbit.overflow -> check "cubic orbit overflow" false
+      | orbit.orbit data -> (
+        let orbit.fibres (labels, _, values) := data;
+        let half := poly.monomial 1 (q.reduced false 1 2);
+        let base := poly.scale z (q.reduced true 1 2);
+        let third := poly.plus_scaled base half (q.negate (q.whole 1));
+        let laws := match orbit.descend table data with
+          | orbit.quotient _       -> check "reflection quotient" false
+          | orbit.conflict (a, b) ->
+            check "left witness" (a = 2) + check "right witness" (b = 1);
+        laws + check "cubic fibres" (bytes_equal labels [0, 1, 0, 2, 1, 2] 0)
+          + action_table (orbit.action table data)
+          + check "three embeddings" (group.count values = 3)
+          + check "first root" (poly.same (group.at values 0) z)
+          + check "second root" (poly.same (group.at values 1) (poly.add base half))
+          + check "third root" (poly.same (group.at values 2) third)
+      )
+
+let action_table :=
+  | (action : bytes) : u32 -> (
+    let expected := [0, 1, 2, 1, 2, 0, 0, 2, 1, 2, 0, 1, 1, 0, 2, 2, 1, 0];
+    check "permutations of cubic roots" (bytes_equal action expected 0)
+  )
+
+let quadratic_orbit :=
+  | (f : bytes) (images : [bytes]) (table : bytes) : u32 -> (
+    let s := poly.monomial 3 (q.reduced true 1 6);
+    let negative := poly.monomial 3 (q.reduced false 1 6);
+    match orbit.classify f s images with
+      | orbit.overflow -> check "quadratic orbit overflow" false
+      | orbit.orbit data -> (
+        let orbit.fibres (labels, _, values) := data;
+        let laws := match orbit.descend table data with
+          | orbit.conflict _ -> check "rotation quotient" false
+          | orbit.quotient products -> check "sign table" (bytes_equal products
+            [0, 1, 1, 0] 0);
+        laws + check "quadratic fibres" (bytes_equal labels [0, 0, 1, 0, 1, 1] 0)
+          + check "two embeddings" (group.count values = 2)
+          + check "conjugation on s" (poly.same (group.at values 1) negative)
+      )
+  )
+
+let bytes_equal :=
+  | (data : bytes) (expected : [u32]) (i : u32) : bool -> match expected with
+    | [] -> i = size data
+    | [a, ..rest] -> match i < size data with
+      | false -> false
+      | true  -> match get (data, i) = a with
+        | false -> false
+        | true  -> bytes_equal data rest (i + 1)
 
 // Identity, three reflections, the rotations and the entire group.
 let lattice :=
@@ -204,6 +280,7 @@ let compare :=
             check "subgroup" (h = mask)
               + check "fixed dimension" (group.count basis = d)
               + invariant f images mask basis
+              + recover f images mask basis 0
               + compare f images rest tail more
           )
 
@@ -226,6 +303,30 @@ let fixes :=
             tail + check "fixed vector" (poly.same a value)
           )
       )
+
+// Recover H from its field: every outsider moves at least one basis vector.
+let recover :=
+  | (f : bytes) (maps : [bytes]) (h : u32) (basis : [bytes]) (i : u32) : u32 ->
+    match maps with
+      | [] -> 0
+      | [g, ..rest] -> (
+        let tail := recover f rest h basis (i + 1);
+        match group.member h i with
+          | true  -> tail
+          | false -> tail + check "outsider moves fixed field" (moves f g basis)
+      )
+
+let moves :=
+  | (f g : bytes) (basis : [bytes]) : bool -> match basis with
+    | [] -> false
+    | [v, ..rest] -> (
+      let w := poly.substitute f v g;
+      match poly.valid w with
+        | false -> false
+        | true  -> match poly.same v w with
+          | false -> true
+          | true  -> moves f g rest
+    )
 
 let check :=
   | (name : bytes) (ok : bool) : u32 -> match ok with

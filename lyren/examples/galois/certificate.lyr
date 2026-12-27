@@ -1,0 +1,222 @@
+// Emit finite types and total operations. Each table cell becomes a
+// constructor in an eliminator, so the dependent checker can reduce it.
+let env.galois.display.(text, decimal, line, newline)
+let env.galois.group
+let env.galois.orbit
+
+let {pub} emit :=
+  | (table : bytes) (data : orbit.fibres) (result : orbit.descent) : () -> (
+    let orbit.fibres (labels, reps, values) := data;
+    let n := size labels;
+    let m := group.count values;
+    datatype "element" "g" n;
+    datatype "coset" "c" m;
+    operation "mul" "element" "element" "g" "row" table n n;
+    lookup "project" "element" "coset" "c" labels 0 n;
+    operation "act" "element" "coset" "c" "action" (orbit.action table data) n m;
+    action_law n;
+    match result with
+      | orbit.quotient q -> (
+        operation "compose" "coset" "coset" "c" "coset_row" q m m;
+        theorem n
+      )
+      | orbit.conflict (a, b) -> obstruction table labels reps m a b
+  )
+
+let datatype :=
+  | (name prefix : bytes) (n : u32) : () -> (
+    text "let ";
+    text name;
+    text " : type 0 := (";
+    constructors prefix 0 n;
+    line ")";
+    newline ()
+  )
+
+let constructors :=
+  | (prefix : bytes) (i n : u32) : () -> match i = n with
+    | true  -> ()
+    | false -> (
+      text " | ";
+      named prefix i;
+      constructors prefix (i + 1) n
+    )
+
+let named :=
+  | (prefix : bytes) (i : u32) : () -> (
+    text prefix;
+    decimal i
+  )
+
+let operation :=
+  | (name domain target prefix row table : bytes) (n m : u32) : () -> (
+    text "let ";
+    text name;
+    line " :=";
+    text "  | (a : ";
+    text domain;
+    text ") (b : ";
+    text target;
+    line ") ->";
+    text "    elim (| (x : ";
+    text domain;
+    text ") -> ";
+    text target;
+    text " -> ";
+    text target;
+    line ")";
+    text "     ";
+    names row 0 n;
+    line " a b";
+    newline ();
+    rows target prefix row table n m 0
+  )
+
+let names :=
+  | (prefix : bytes) (i n : u32) : () -> match i = n with
+    | true  -> ()
+    | false -> (
+      text " ";
+      named prefix i;
+      names prefix (i + 1) n
+    )
+
+let rows :=
+  | (domain prefix row table : bytes) (n m i : u32) : () -> match i = n with
+    | true  -> ()
+    | false -> (
+      text "let ";
+      named row i;
+      selection domain domain prefix table (i * m) m;
+      rows domain prefix row table n m (i + 1)
+    )
+
+let selection :=
+  | (domain target prefix table : bytes) (start n : u32) : () -> (
+    line " :=";
+    text "  | (b : ";
+    text domain;
+    text ") -> elim (| (x : ";
+    text domain;
+    text ") -> ";
+    text target;
+    text ")";
+    cells prefix table start n;
+    line " b";
+    newline ()
+  )
+
+let cells :=
+  | (prefix table : bytes) (i n : u32) : () -> match n with
+    | 0 -> ()
+    | _ -> (
+      text " ";
+      named prefix (get (table, i));
+      cells prefix table (i + 1) (n - 1)
+    )
+
+let lookup :=
+  | (name domain target prefix table : bytes) (start n : u32) : () -> (
+    text "let ";
+    text name;
+    selection domain target prefix table start n
+  )
+
+let action_law :=
+  | (n : u32) : () -> (
+    line "let equivariant :=";
+    line "  | (a b : element) : project (mul a b) = act a (project b) ->";
+    line "    elim (| (x : element) -> translation_law x)";
+    text "     ";
+    names "move" 0 n;
+    line " a b";
+    newline ();
+    line "let translation_law :=";
+    line "  | (a : element) ->";
+    line "    forall (b : element) -> project (mul a b) = act a (project b)";
+    newline ();
+    laws "move" "act " "" 0 n
+  )
+
+let theorem :=
+  | (n : u32) : () -> (
+    line "let descends :=";
+    line "  | (a b : element) : project (mul a b) = compose (project a) (project b) ->";
+    line "    elim (| (x : element) -> row_law x)";
+    text "     ";
+    names "law" 0 n;
+    line " a b";
+    newline ();
+    line "let row_law :=";
+    line "  | (a : element) ->";
+    line "    forall (b : element) ->";
+    line "      project (mul a b) = compose (project a) (project b)";
+    newline ();
+    laws "law" "compose (project " ")" 0 n
+  )
+
+let laws :=
+  | (name op close : bytes) (i n : u32) : () -> match i = n with
+    | true  -> ()
+    | false -> (
+      text "let ";
+      named name i;
+      line " :=";
+      text "  | (b : element) -> elim (| (y : element) -> project (mul ";
+      named "g" i;
+      line " y)";
+      text "    = ";
+      text op;
+      named "g" i;
+      text close;
+      text " (project y))";
+      proofs n;
+      line " b";
+      newline ();
+      laws name op close (i + 1) n
+    )
+
+let proofs :=
+  | (n : u32) : () -> match n with
+    | 0 -> ()
+    | _ -> (
+      text " refl";
+      proofs (n - 1)
+    )
+
+let obstruction :=
+  | (table labels reps : bytes) (m a b : u32) : () -> (
+    let first := get (reps, get (labels, a));
+    let second := get (reps, get (labels, b));
+    bind "a0" a;
+    bind "b0" b;
+    bind "a1" first;
+    bind "b1" second;
+    let left := get (labels, get (table, a * size labels + b));
+    line "let colour :=";
+    text "  | (x : coset) -> elim (| (t : coset) -> bool)";
+    colours left 0 m;
+    line " x"
+  )
+
+let bind :=
+  | (name : bytes) (i : u32) : () -> (
+    text "let ";
+    text name;
+    text " : element := ";
+    named "g" i;
+    newline ();
+    newline ()
+  )
+
+let colours :=
+  | (left i m : u32) : () -> match i = m with
+    | true  -> ()
+    | false -> (
+      match i = left with
+        | true  -> text " true"
+        | false -> text " false";
+      colours left (i + 1) m
+    )
+
+let env.module := env.galois.certificate
