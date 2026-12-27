@@ -6,10 +6,10 @@
 
 let {pub} line_state := (
   | leading // before the first token of a line
-  | slash   // behind a first / in leading position
+  | slash // behind a first / in leading position
   | comment
   | body
-  | stroke  // behind a / in a line, not yet written
+  | stroke // behind a / in a line, not yet written
   | quoted
   | escaped
 )
@@ -28,8 +28,8 @@ let {pub} initial : () -> scanner :=
 // current. Callers streaming chunks with a pending byte place input from
 // start >= 1 so every write stays at or behind the read cursor. Return none on
 // an invalid source byte (NUL or non-ASCII) or an invalid span.
-let {pub} trim_chunk
-  : mut (array u8 65536) -> u32 -> u32 -> scanner -> option (u32, scanner) / state :=
+let {pub} trim_chunk :
+  mut (array u8 65536) -> u32 -> u32 -> scanner -> option (u32, scanner) / state :=
   | buf start stop current -> (
     let state  := current.state;
     let before := current.before;
@@ -69,9 +69,9 @@ let gap_byte : bool -> u32 :=
 // C0 knows the steps of a block by their columns, so lines keep their leading
 // blanks from the first one that can be a body or a value to the next one at
 // the first column outside any group. room counts open groups plus one, or 0.
-let scan
-  : mut (array u8 65536) -> u32 -> u32 -> u32 -> line_state -> u8 -> bool -> u32
-    -> option (u32, scanner) / state :=
+let scan :
+  mut (array u8 65536) -> u32 -> u32 -> u32 -> line_state -> u8 -> bool -> u32 ->
+    option (u32, scanner) / state :=
   | buf i j end state before gap room when (i < end) ∧ (end ≤ 65536) ∧ (j ≤ i) -> (
     let x    := buf[i];
     let next := i + 1;
@@ -79,7 +79,7 @@ let scan
     match (0 < x) ∧ (x < 128) with
       | false -> none
       | true  -> match state with
-        | body -> (
+        | body    -> (
           match x with
             | 10 -> (
               let waits := awaits_body before;
@@ -102,7 +102,7 @@ let scan
               buf[j] := 34;
               scan buf next out end quoted 34 false room
             )
-            | _ -> (
+            | _  -> (
               buf[j] := x;
               scan buf next out end body x false (regroup room x)
             )
@@ -113,7 +113,7 @@ let scan
               buf[j] := 10;
               scan buf next out end leading 0 gap room
             )
-            | _ -> scan buf next j end comment 0 gap room
+            | _  -> scan buf next j end comment 0 gap room
         )
         | leading -> (
           match x with
@@ -132,13 +132,13 @@ let scan
               buf[j] := 34;
               scan buf next out end quoted 34 false open
             )
-            | _ -> (
+            | _  -> (
               let open := enter_line before gap room x;
               buf[j] := x;
               scan buf next out end body x false (regroup open x)
             )
         )
-        | quoted -> (
+        | quoted  -> (
           buf[j] := x;
           scan buf next out end (quoted_state x) x false room
         )
@@ -146,14 +146,14 @@ let scan
           buf[j] := x;
           scan buf next out end (escaped_state x) x false room
         )
-        | slash -> (
+        | slash   -> (
           let (ok, written, next_state, last, waits, open) :=
             step_slash buf i j end before gap room x;
           match ok with
             | false -> none
             | true  -> scan buf next written end next_state last waits open
         )
-        | stroke -> (
+        | stroke  -> (
           let (ok, written, next_state, last, waits, open) :=
             step_stroke buf i j end before room x;
           match ok with
@@ -165,18 +165,16 @@ let scan
     some (j, scanner (state := state, before := before, gap := gap, room := room))
   | _ _ _ _ _ _ _ _ -> none
 
-let write_sep
-  : mut (array u8 65536) -> u32 -> u32 -> u32 -> u8 -> u32 / state :=
+let write_sep : mut (array u8 65536) -> u32 -> u32 -> u32 -> u8 -> u32 / state :=
   | buf i j end x -> match (j < i) ∧ (i < end) ∧ (end ≤ 65536) with
     | false -> end + 1
     | true  -> (
-      buf[j]     := 32;
+      buf[j] := 32;
       buf[j + 1] := x;
       j + 2
     )
 
-let write_if
-  : mut (array u8 65536) -> u32 -> u32 -> u32 -> bool -> u8 -> u32 / state :=
+let write_if : mut (array u8 65536) -> u32 -> u32 -> u32 -> bool -> u8 -> u32 / state :=
   | buf i j end keep b -> match keep ∧ (j ≤ i) ∧ (i < end) ∧ (end ≤ 65536) with
     | false -> j
     | true  -> (
@@ -184,24 +182,24 @@ let write_if
       j + 1
     )
 
-let step_slash
-  : mut (array u8 65536) -> u32 -> u32 -> u32 -> u8 -> bool -> u32 -> u8
-    -> (bool, u32, line_state, u8, bool, u32) / state :=
+let step_slash :
+  mut (array u8 65536) -> u32 -> u32 -> u32 -> u8 -> bool -> u32 -> u8 ->
+    (bool, u32, line_state, u8, bool, u32) / state :=
   | buf i j end blanks gap room x -> match x with
     | 47 -> (true, j, comment, 0, gap, room)
     | _  -> flush_slash buf i j end (enter_line blanks gap room 47) x
 
-let step_stroke
-  : mut (array u8 65536) -> u32 -> u32 -> u32 -> u8 -> u32 -> u8
-    -> (bool, u32, line_state, u8, bool, u32) / state :=
+let step_stroke :
+  mut (array u8 65536) -> u32 -> u32 -> u32 -> u8 -> u32 -> u8 ->
+    (bool, u32, line_state, u8, bool, u32) / state :=
   | buf i j end before room x -> match x with
     | 47 -> (true, j, comment, 0, awaits_body before, room)
     | _  -> flush_slash buf i j end room x
 
 // Emit a deferred / followed by the current non-/ byte x.
-let flush_slash
-  : mut (array u8 65536) -> u32 -> u32 -> u32 -> u32 -> u8
-    -> (bool, u32, line_state, u8, bool, u32) / state :=
+let flush_slash :
+  mut (array u8 65536) -> u32 -> u32 -> u32 -> u32 -> u8 ->
+    (bool, u32, line_state, u8, bool, u32) / state :=
   | buf i j end room x -> match x with
     | _ when blank x -> (
       let written := write_if buf i j end true 47;
@@ -211,17 +209,17 @@ let flush_slash
       let (ok, written) := write_two buf i j end 47 10;
       (ok, written, leading, 0, false, room)
     )
-    | _ -> (
+    | _  -> (
       let (ok, written) := write_two buf i j end 47 x;
       (ok, written, token_state x, x, false, token_room room x)
     )
 
-let write_two
-  : mut (array u8 65536) -> u32 -> u32 -> u32 -> u8 -> u8 -> (bool, u32) / state :=
+let write_two :
+  mut (array u8 65536) -> u32 -> u32 -> u32 -> u8 -> u8 -> (bool, u32) / state :=
   | buf i j end first second -> match (j < i) ∧ (i < end) ∧ (end ≤ 65536) with
     | false -> (false, j)
     | true  -> (
-      buf[j]     := first;
+      buf[j] := first;
       buf[j + 1] := second;
       (true, j + 2)
     )
@@ -262,9 +260,9 @@ let enter_indented : bool -> u32 -> u8 -> u32 :=
     | _ -> room
 
 let start_block : bool -> u8 -> u32 :=
-  | false _   -> 0
-  | true  124 -> 0
-  | true  _   -> 1
+  | false _  -> 0
+  | true 124 -> 0
+  | true _   -> 1
 
 // Whether a line can end in -> or :=, by its last byte.
 let awaits_body : u8 -> bool :=
