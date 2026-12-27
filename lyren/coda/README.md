@@ -78,9 +78,11 @@ printf 2 | cat - marked tree | next_coda > module.cw
 printf 2P | cat - marked tree | next_coda > program.cw
 ```
 
-The driver still passes JSON. In December 2026, a cold `lyr build` on x86-64 Linux took
-0.10 to 0.15 ms longer through `.cw` for programs that took 6 to 11 ms, and no longer from
-a hundred functions on. A vector program also ran `next_coda` twice, once for each format.
+The driver asks for Wire v2 with `2P`. A unit that gets no program that way, such as one
+with vectors, goes the same way once more in JSON. In December 2026, a cold `lyr build`
+on x86-64 Linux took up to 0.3 ms longer like this than with JSON alone for programs that
+took 5 to 11 ms, and no longer from a hundred functions on. A vector program took 0.45 ms
+longer, since it runs `next_coda` twice.
 
 The bytes are those that `//coda/graph:convert` makes of the JSON, without the optional
 names. [Suite 75](../../tests/compiler/coda/next/README.md) compares the two for each
