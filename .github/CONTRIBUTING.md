@@ -27,8 +27,8 @@ and the step in the owning guide or test with the change.
 | Project role | People | Responsibility |
 | --- | --- | --- |
 | Owner | ubugeeei | Reviews consequential Write contributions personally or delegates that review to an AI. |
-| Maintainers | mizchi, t3tra | Maintain components, guide contributors and review changes. |
-| Write contributors | wogikaze, tanahiro | Support development with focused implementation, tests, fixes and documentation. |
+| Maintainers | kazupon, mizchi, ryoppippi, t3tra-dev, wattanx, wogikaze | Maintain components, guide contributors and review changes. |
+| Write contributors | naokihaba, takymt, tanahiro2010 | Support development with focused implementation, tests, fixes and documentation. |
 
 Classify a change by its effect, including work done through an agent.
 For Write contributors, the following distinction applies before landing on
