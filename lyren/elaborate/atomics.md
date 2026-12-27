@@ -99,7 +99,8 @@ let take : ref (atomic seats) -> bool / (sync, diverge) :=
   the prover has to show the condition there. The expected number may be any `u32`.
 - `fetch_add` and the other updates take a `u32`. The prover has to show that the sum
   meets the condition for each old number that does. `fetch_and c 7` and `fetch_max c 8`
-  do so here. `fetch_add c 1` does not, also behind the guard `n < 8` on an earlier load,
+  do so here, and so does `fetch_min c 20`, which leaves the old number there.
+  `fetch_add c 1` does not, also behind the guard `n < 8` on an earlier load,
   since another thread can write in between. The message says so.
 - What an operation gives is a `seats`, so `xs[n]` needs no check for nine elements.
 - A `ref (atomic seats)` is no `ref (atomic u32)`, whose holder could store 99.
