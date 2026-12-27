@@ -1,0 +1,102 @@
+// Each switch occupies a slice of the scratch stack while lowering its arms.
+// A row is a 32-bit key and the source node of its first arm.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let coda_switch_limit  := 1024
+
+let coda_scratch_limit := 2048
+
+// Count distinct keys before the next capacity check. The check still
+// precedes the next insertion, even if that next key would be a duplicate.
+let coda_add_case : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f base count val arm -> (
+    let _    := coda_scratch_put f (base + count) val arm;
+    let next := count + 1;
+    match true with
+      | _ when next = coda_switch_limit         -> coda_order_cases f base next
+      | _ when base + next = coda_scratch_limit -> coda_order_cases f base next
+      | _                                       -> next
+  )
+
+// Sort by signed key and keep the first arm on a tie. During lowering
+// the value numbers are free. Both writers number the function afterwards.
+// Use at most 1,024 rows of eight bytes in that 64 KiB table for a merge.
+let coda_order_cases : bytes -> u32 -> u32 -> u32 :=
+  | f base count -> match count < 2 with
+    | true  -> count
+    | false -> (
+      let at := ir_scratch_base + 8 * base;
+      (coda_case_end f at count - at) / 8
+    )
+
+// Return the first byte after the distinct rows. Skip a merge only when
+// the left half reaches the right half and the boundary is strictly ordered.
+let coda_case_end : bytes -> u32 -> u32 -> u32 :=
+  | f at count -> match count with
+    | 1 -> at + 8
+    | _ -> (
+      let half   := count / 2;
+      let mid    := at + half * 8;
+      let a      := coda_case_end f at half;
+      let b      := coda_case_end f mid (count - half);
+      let sorted := match a = mid with
+        | false -> false
+        | true  -> coda_signed_lt (load_word f (a - 8)) (load_word f mid);
+      match sorted with
+        | true  -> b
+        | false -> (
+          let stop := coda_merge_cases f at a mid b ir_vnum_base;
+          let end  := at + (stop - ir_vnum_base);
+          let _    := out_copy f f ir_vnum_base at end;
+          end
+        )
+    )
+
+// Each half has distinct keys. On equality, take the earlier arm on
+// the left and advance past both copies.
+let coda_merge_cases : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f i stop j end dst -> match true with
+    | _ when i = stop -> coda_finish_merge f j end  dst
+    | _ when j = end  -> coda_finish_merge f i stop dst
+    | _ -> (
+      let x := load_word f i;
+      let y := load_word f j;
+      match coda_signed_lt y x with
+        | true  -> (
+          let _ := store_word f dst y;
+          let _ := store_word f (dst + 4) (load_word f (j + 4));
+          coda_merge_cases f i stop (j + 8) end (dst + 8)
+        )
+        | false -> (
+          let _    := store_word f dst x;
+          let _    := store_word f (dst + 4) (load_word f (i + 4));
+          let next := match x = y with
+            | true  -> j + 8
+            | false -> j;
+          coda_merge_cases f (i + 8) stop next end (dst + 8)
+        )
+    )
+
+let coda_finish_merge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f i stop dst -> (
+    let end := dst + (stop - i);
+    let _   := out_copy f f i dst end;
+    end
+  )
+
+let coda_signed_lt : u32 -> u32 -> bool :=
+  | a b -> (a + 2147483648) < (b + 2147483648)
+
+let coda_scratch_val : bytes -> u32 -> u32 :=
+  | f i -> load_word f (ir_scratch_base + i * 8)
+
+let coda_scratch_arm : bytes -> u32 -> u32 :=
+  | f i -> load_word f (ir_scratch_base + i * 8 + 4)
+
+let coda_scratch_put : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f i val arm -> (
+    let _ := store_word f (ir_scratch_base + i * 8) val;
+    store_word f (ir_scratch_base + i * 8 + 4) arm
+  )

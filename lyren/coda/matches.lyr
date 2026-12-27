@@ -123,13 +123,13 @@ let lower_match_switch :
   | b e f subj_ty svs arms join_blk tail at -> (
     let st   := coda_unloan e subj_ty;
     let base := load_word f ir_scratch_top_off;
-    let (count, def_arm) := coda_collect_cases b e f base st arms 0 at;
+    let (raw, def_arm) := coda_collect_cases b e f base st arms 0 at;
     match true with
       | _ when elaborate_failed e -> false
-      | _ when count = 0          -> false
+      | _ when raw = 0            -> false
       | _ -> (
+        let count := coda_order_cases f base raw;
         let _     := store_word f ir_scratch_top_off (base + count);
-        let _     := coda_sort_cases f base 1 count;
         let scrut := match coda_is_heap_sum e st with
           | true  -> heap_read_sum_tag e f st (ir_vlist_at f svs) at
           | false -> ir_vlist_at f svs;
@@ -172,19 +172,17 @@ let coda_collect_cases :
               let _ := unsupported e missing_pattern (node_start b head);
               (0, 0)
             )
-            | _ when 1024 < count + 1 -> (
+            | _ when coda_switch_limit < count + 1 -> (
               let _ := exhausted e limit_steps at;
               (0, 0)
             )
-            | _ when 2048 < base + count + 1 -> (
+            | _ when coda_scratch_limit < base + count + 1 -> (
               let _ := exhausted e limit_steps at;
               (0, 0)
             )
-            | _ when coda_has_case f base val 0 count ->
-              coda_collect_cases b e f base ty (next_sibling b arm) count at
             | _ -> (
-              let _ := coda_scratch_put f (base + count) val arm;
-              coda_collect_cases b e f base ty (next_sibling b arm) (count + 1) at
+              let next := coda_add_case f base count val arm;
+              coda_collect_cases b e f base ty (next_sibling b arm) next at
             )
         )
     )
@@ -213,53 +211,6 @@ let coda_case_value : bytes -> bytes -> u32 -> u32 -> (bool, u32) :=
       let (pok, lo, _) := coda_parse_numeral b head;
       (pok, lo)
     )
-
-let coda_has_case : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | f base val i count -> match i < count with
-    | false -> false
-    | true  -> match coda_scratch_val f (base + i) = val with
-      | true  -> true
-      | false -> coda_has_case f base val (i + 1) count
-
-// Sort the entries in [base, base + count) by insertion, in signed 32-bit order.
-let coda_sort_cases : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | f base i count -> match i < count with
-    | false -> 0
-    | true  -> (
-      let val := coda_scratch_val f (base + i);
-      let arm := coda_scratch_arm f (base + i);
-      let _   := coda_insert_case f base i val arm;
-      coda_sort_cases f base (i + 1) count
-    )
-
-let coda_insert_case : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | f base j val arm -> match j with
-    | 0 -> coda_scratch_put f base val arm
-    | _ -> (
-      let pv := coda_scratch_val f (base + j - 1);
-      let pa := coda_scratch_arm f (base + j - 1);
-      match coda_signed_lt val pv with
-        | false -> coda_scratch_put f (base + j) val arm
-        | true  -> (
-          let _ := coda_scratch_put f (base + j) pv pa;
-          coda_insert_case f base (j - 1) val arm
-        )
-    )
-
-let coda_signed_lt : u32 -> u32 -> bool :=
-  | a b -> (a + 2147483648) < (b + 2147483648)
-
-let coda_scratch_val : bytes -> u32 -> u32 :=
-  | f i -> load_word f (ir_scratch_base + i * 8)
-
-let coda_scratch_arm : bytes -> u32 -> u32 :=
-  | f i -> load_word f (ir_scratch_base + i * 8 + 4)
-
-let coda_scratch_put : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | f i val arm -> (
-    let _ := store_word f (ir_scratch_base + i * 8) val;
-    store_word f (ir_scratch_base + i * 8 + 4) arm
-  )
 
 let coda_push_switch_blks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f base i count at -> match i < count with

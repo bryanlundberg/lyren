@@ -448,6 +448,15 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     multi-failure rows, `with attempt` / `with (attempt E)` / `let _ := with attempt;`,
     `x?`, and tagged-return calling/propagation conventions.
 28. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
+    [match_cases.lyr](match_cases.lyr) merges the two halves of a switch
+    in signed word order. Each half keeps the first arm of each key. On a
+    tie across halves the earlier arm is on the left. Adjacent halves
+    already in strict order need no copying. Each ordering of n rows
+    takes O(n log n) work and at most ten splits along a path for
+    1,024 keys. If a switch or the stack of nested switches fills up,
+    compact duplicate keys before checking room for the next arm.
+    Merges use at most 8 KiB of the value number table. JSON and Wire v2
+    assign those numbers only after lowering the function.
 29. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
     [captures.lyr](captures.lyr) marks the sole clause and all its descendants

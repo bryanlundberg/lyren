@@ -107,6 +107,10 @@ checks the nine-digit boundary and a reservation by a later declaration.
 When changing the [output buffer](../lyren/coda/output.lyr), keep the
 [507-function cases](../tests/compiler/coda/next/formats.lyr) one byte
 below, at and one byte above its limit. Only the first fits as JSON.
+[Switch ordering](../lyren/coda/match_cases.lyr) borrows the value number
+table before either writer starts.
+[`switch_keys`](../tests/compiler/coda/next/union_programs.txt) checks
+signed order in an inner switch and the arms of both switches.
 The [frame graph](../lyren/coda/frame_graph.lyr) finds strongly connected
 components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.
