@@ -56,6 +56,21 @@ and its second one takes it from `x` to `succ x`.
   result of `main` (E46). Every other one disappears, since its inductions run
   at compile time.
 
+### Sharing a closed method
+
+Substitution can reuse a motive such as `| (k : num) -> num` and a step
+such as `| (k r : num) -> succ r` in the [bounds example](../examples/dependent/bounds.lyr).
+The [sum rules](kernel_sums.lyr) follow at most four lambdas or constructor
+applications. Every domain in this test must be a declared sum, every
+binder unrestricted and the only variable the innermost key. A reference
+to an outer `y` in `succ y` needs ordinary substitution, even if its name
+matches a binder. The rest of the methods still receive their substitutions.
+
+When the target becomes a variable and the new rule has no hypotheses,
+the result is the waiting induction itself. A constructor still selects
+its method. [Suite 35](../../../tests/compiler/evidence/rows.lyr) checks
+both cases and a method with a captured variable.
+
 ## Parameters and indices
 
 ```lyren

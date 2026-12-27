@@ -221,6 +221,10 @@ shrink to one more slot than the pair bound. Each group checks its
 own space before the result can overwrite an unread triple. With 29
 variables the same comparison still runs out of space.
 
+The [sum rules](../lyren/compiler/dependent/sums.md#sharing-a-closed-method)
+reuse small closed motives and methods. Suite 35 checks a composition
+of two folds with 80 additions each and a step that captures an input.
+
 When a long natural equality hides the right side of a goal for `refl`,
 the [diagnostic](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
 can show a differing constant, a term on only one side or a differing

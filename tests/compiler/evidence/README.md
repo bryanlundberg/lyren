@@ -169,6 +169,13 @@ The conformance cases cover the rest. PRF.POINT.027 tells the points of a path a
 dimensions apart. [The trusted base](../../../lyren/compiler/dependent/trusted.md) lists
 the shared code with a false statement for each part.
 
+[The induction rows](rows.lyr) build a function by adding its input
+80 times to itself, then apply that function twice in succession. Its
+[closed step](../../../lyren/compiler/dependent/sums.md#sharing-a-closed-method)
+can be shared. In a second fold the step returns `succ y` for an outer
+`y`. At `y = zero`, the result on `succ zero` must equal `succ zero`
+and must differ from `zero` (E38).
+
 [The same suite](shared.lyr) checks commutativity for two sums of 24 variables
 with 12 in common. Their product has 24² − 12·11/2 = 510 terms. Replacing c11
 with c12 on just one side preserves the size and gives E38 at `refl`.
