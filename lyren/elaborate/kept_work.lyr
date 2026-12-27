@@ -1,0 +1,116 @@
+// The check of defer e, chapter 21, which the parse filter wrote as
+//
+//   (let r := with attempt (rest); e; r?)
+//
+// see cleanups.lyr. The attempt stands for no handler of the source. So the rest keeps
+// the type and the row that are expected of the whole, and what leaves it in another way
+// than by its end or by one failure would leave e behind. The types of several failures
+// would become a sum, which r? would raise instead of what was raised.
+
+// The type and one more than the row that the next such scope starts with, or zero.
+let kept_goal := 83552
+
+let kept_row  := 83556
+
+let keeps_work :=
+  | (b : bytes) (scope : u32) : bool -> node_with b scope 28 scope_keeps
+
+// The three elements of the sequence. Return the type of the last one.
+let run_kept :=
+  | (b e : bytes) (binding expected : u32) : u32 -> (
+    let work  := next_sibling b binding;
+    let tried := next_sibling b work;
+    let _     := store_word e kept_goal expected;
+    let _     := store_word e kept_row (load_word e allowed_row + 1);
+    let _     := bind_local b e binding;
+    let _     := match elaborate_failed e with
+      | true  -> 0
+      | false -> check_work b e work;
+    match expected with
+      | _ when elaborate_failed e -> 0
+      | 0 -> synth b e tried use_consume
+      | _ -> checked_as b e tried expected
+  )
+
+// The scope around the rest. A local of the name defer is no such handler.
+let attempt_rest :=
+  | (b e : bytes) (scope expected : u32) : u32 -> (
+    let handler := first_child b scope;
+    let at      := node_start b handler;
+    let given   := load_word e kept_goal;
+    let row     := load_word e kept_row - 1;
+    let _       := store_word e kept_goal 0;
+    let goal    := match given with
+      | 0 -> expected
+      | _ -> new_type e type_result given (fresh_meta e at) 0 at;
+    let body   := kept_rest (next_sibling b handler, row);
+    let marker := arena_mark e;
+    let saved  := body_effects e;
+    let _      := restore_effects e marker;
+    let ty     := match prelude_head b e handler word_attempt with
+      | true  -> attempt_within b e handler body use_consume goal at
+      | false -> unsupported e missing_expression at;
+    let left := body_effects e - marker;
+    let _    := restore_effects e saved;
+    let _    := add_effect_word e left;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when may_abandon e left -> unsupported e missing_effect_set at
+      | _ when hides_raised e (type_second e (resolve e ty)) ->
+        unsupported e missing_effect_set at
+      | _                                                    -> ty
+  )
+
+// Whether a computation that handles its failures may still end without a result: an
+// operation that never comes back leaves it, and one that suspends may be cancelled.
+let may_abandon :=
+  | (e : bytes) (word : u32) : bool -> match may_have e word effect_async with
+    | true  -> true
+    | false -> holds_lost e (names_of word)
+
+// Whether r? may raise something else than the rest did: a sum of several failures or
+// one whose type nothing tells.
+let hides_raised :=
+  | (e : bytes) (error : u32) : bool -> (
+    let known := resolve e error;
+    match is_either e known with
+      | true  -> true
+      | false -> type_kind e known = type_meta
+  )
+
+// e runs in the computation around the rest, as an element whose value is discarded. Its
+// own failure would have to give way to an earlier one, see chapter 29.
+let check_work :=
+  | (b e : bytes) (work : u32) : u32 -> (
+    let at      := node_start b (unwrapped b work);
+    let base    := loan_count e;
+    let around  := open_given e;
+    let duty    := lay_aside e;
+    let marker  := arena_mark e;
+    let saved   := body_effects e;
+    let _       := restore_effects e marker;
+    let dropped := synth b e work use_discard;
+    let word    := body_effects e - marker;
+    let _       := restore_effects e saved;
+    let _       := take_up e duty;
+    let _       := close_given e around;
+    let _       := drop_value e dropped base at;
+    let row     := load_word e allowed_row;
+    match true with
+      | _ when elaborate_failed e    -> 0
+      | _ when misses_row e word row -> (
+        let _ := note_reason e reason_row 0 0;
+        reject_rule e rule_effect at
+      )
+      | _ when may_have e word effect_fail -> unsupported e missing_effect_set at
+      | _ when may_abandon e word          -> unsupported e missing_effect_set at
+      | _                                  -> add_effect_word e word
+  )
+
+// Whether the row that the signature writes leaves out an effect of e.
+let misses_row :=
+  | (e : bytes) (word row : u32) : bool -> match tells_all e row with
+    | false -> false
+    | true  -> match next_open e (names_of word) with
+      | 0 -> opposite (word_fits e word row)
+      | _ -> false

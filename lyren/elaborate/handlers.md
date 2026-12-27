@@ -32,7 +32,8 @@ unit gets wrong.
 | A clause that stores `k` or hands it on | No | No |
 | An [entry with parameters](#entries-with-parameters), `get s` | Yes | Yes |
 | An operation with `async` | No | No |
-| `let _ := with h;` for any handler but `defer e` | Yes | Yes |
+| `let _ := with h;` for any other handler | Yes | Yes |
+| `let _ := with defer e;`, see [delayed cleanup](results.md#delayed-cleanup) | Yes | Yes |
 
 *No* means a verdict `unsupported` at the place. Some more limits hold:
 

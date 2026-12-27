@@ -309,6 +309,7 @@ let synth_scope :=
     let _ := close_given e around;
     match type_kind e found with
       | _ when elaborate_failed e   -> 0
+      | _ when keeps_work b node    -> attempt_rest b e node expected
       | _ when handles              -> synth_handler b e node how expected
       | _ when named = word_attempt -> attempt_within b e handler body how expected at
       | _ when named = word_unsafe  -> unsafe_within b e body how expected at
@@ -327,10 +328,13 @@ let check_count :=
       | false -> reject_rule e rule_type (node_start b count)
 
 // What a handler protects: an expression, or the rest of a sequence from the element
-// after let _ := with h; on, with its trailing semicolon or without one.
+// after let _ := with h; on, with its trailing semicolon or without one. What defer lets
+// run first is an expression with the row of the computation around the scope, see
+// kept_work.lyr.
 let protected := (
   | one_body  u32
   | rest_from (u32, u32)
+  | kept_rest (u32, u32)
 )
 
 // The prelude word of the handler that a scope names, or zero for any other
@@ -409,6 +413,10 @@ let scope_body :=
       | _ when descend_by e 6 (node_start b first) ->
         ascend_by e 6 (rest_scope b e first trailing expected)
       | _                                          -> 0
+    | kept_rest (node, row) -> (
+      let _ := tell_row e row;
+      scope_body b e (one_body node) how expected
+    )
     | one_body node -> match expected with
       | 0 -> synth b e node how
       | _ -> match check_against b e node expected how with
@@ -425,8 +433,9 @@ let unsafe_within :=
 
 // The handler of let _ := with h; which protects the rest of its sequence as with h
 // (rest) does, chapter 28, or zero for any other element. What ran before it keeps
-// its effects. Only unsafe, attempt and attempt e may stand there. Each such scope
-// takes levels of depth, as a nested one does.
+// its effects. Only unsafe, attempt and attempt e may stand there, and the scope that
+// the parse filter writes for defer e. Each such scope takes levels of depth, as a
+// nested one does.
 let opened_handler :=
   | (b e : bytes) (element : u32) : u32 -> (
     let patterns := first_child b element;
@@ -434,9 +443,10 @@ let opened_handler :=
     let value    := next_sibling b patterns;
     match true with
       | _ when opposite (node_kind b element = tree_binding) -> 0
-      | _ when opposite (node_detail b element = 7)          -> 0
-      | _ when opposite (wildcard b name) -> 0
-      | _ when 0 < next_sibling b name    -> 0
+      | _ when keeps_work b value -> value
+      | _ when opposite (node_detail b element = 7) -> 0
+      | _ when opposite (wildcard b name)           -> 0
+      | _ when 0 < next_sibling b name              -> 0
       | _ -> match prelude_handler b e (unwrapped b value) with
         | 40 -> value
         | 50 -> value
@@ -448,9 +458,10 @@ let protect_rest :=
     let handler := opened_handler b e element;
     let rest    := rest_from (next_sibling b element, trailing);
     let at      := node_start b element;
-    match prelude_handler b e (unwrapped b handler) = word_unsafe with
-      | true  -> unsafe_within b e rest use_consume expected at
-      | false -> attempt_within b e handler rest use_consume expected at
+    match prelude_handler b e (unwrapped b handler) with
+      | _ when keeps_work b handler -> run_kept b e element expected
+      | 50 -> unsafe_within b e rest use_consume expected at
+      | _  -> attempt_within b e handler rest use_consume expected at
   )
 
 // attempt handles every failure of what it protects, so the effects of its body join

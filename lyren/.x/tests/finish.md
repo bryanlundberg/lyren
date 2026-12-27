@@ -95,7 +95,7 @@ the whole have a track of their own. No tool needs them.
 | eff.7 | The evaluator runs them on recorded answers | `EFF.HOST.001`, `EFF.HOST.003`, `EFF.HOST.016`, `EFF.HOST.025-031`, `EFF.HOST.040-042`, `EFF.HOST.060-068` |
 | eff.8 | A program declares an operation and handles it: reader, state, writer, exceptions | `EFF.HANDLE`, `EFF.HOST.010` |
 | eff.9 | `let _ := with h;` handles the rest of a sequence | `EFF.HANDLE.021`, `EFF.HANDLE.055-059`, `RUN.PROG.311-312`, `EFF.FAIL.349-352` |
-| eff.10 | `defer` and a destructor have effects and run on each way out | `RUN.PROG.313-315` |
+| eff.10 | `defer` and a destructor have effects and run on each way out | `RUN.PROG.313-315`, `EFF.FAIL.368-382` |
 | eff.11 | `scope`, `fork`, `join`, `race` and `unsafe` | `EFF.TASK`, `EFF.BATCH.251-289`, `RUN.UNIT.054-084`, `RUN.PROG.041` |
 | eff.12 | Handlers that wait, `lazy`, `retry` and `timeout` | `RUN.PROG.316-317` |
 | eff.13 | A rule says which effects may leave `main` | `EFF.HOST.011-012` |

@@ -629,7 +629,7 @@ functions, copy and drop obligations on a parameter, the group filter's
 certificates in the checker, `cell.get` and `cell.replace` of contents that may
 hold a loan or a function, the obligation `sync`, written future types, a kept `attempt` of several failure types, handler values outside
 a scope, a task in any value but a product, the regions of providers,
-`let _ := with defer e;`, randomness, usage annotations, linear values in parts, captures and awaits, [destructors](declarations.md#destructors),
+randomness, usage annotations, linear values in parts, captures and awaits, [destructors](declarations.md#destructors),
 updates of [products with labels](products.md) that no
 record declares, positional and spread record arguments, leading-dot projections
 whose input comes only from a call or pipeline, labeled or

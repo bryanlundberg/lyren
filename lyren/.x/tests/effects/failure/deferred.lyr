@@ -1,0 +1,385 @@
+// EFF.FAIL - 21, Usage and lifetime: let _ := with defer e; runs e after the rest of its
+// sequence on each way out, the newest first. See also RUN.PROG.146, RUN.PROG.147,
+// RUN.PROG.313, RUN.PROG.315 and INF.USE.012.
+
+// Each cleanup runs once on the way out of a failure, the newest first.
+let nested_failure := (
+  id := "EFF.FAIL.368",
+  source := raw """
+    let risky : u32 -> u32 / log, fail u32 :=
+      | 0 -> fail 9
+      | n -> (log "work"; n)
+
+    let use : u32 -> u32 / log, fail u32 :=
+      | n ->
+        let _ := with defer (log "first")
+        let _ := with defer (log "second")
+        let m := risky n
+        let _ := with defer (log "never")
+        m
+
+    let main :=
+      | () -> match with attempt (use 0) with
+        | ok n  -> n
+        | err n -> n + 100
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("second", "first"),
+    native := pass,
+  ),
+)
+
+// The work reads a place after the rest wrote it.
+let waits_for_rest := (
+  id := "EFF.FAIL.369",
+  source := raw """
+    let main :=
+      | () ->
+        let n := mut (u32 1)
+        let _ := with defer (match n with | 5 -> log "five" | _ -> log "other")
+        n := 5
+        u32 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("five",),
+    native := pass,
+  ),
+)
+
+// A later binding of the same name does not change what the work names.
+let names_before := (
+  id := "EFF.FAIL.370",
+  source := raw """
+    let main :=
+      | () ->
+        let n := u32 1
+        let _ := with defer (match n with | 1 -> log "one" | _ -> log "two")
+        let n := u32 2
+        n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("one",),
+    native := pass,
+  ),
+)
+
+// The rest ends with the parentheses around it, and so does the wait.
+let part_of_sequence := (
+  id := "EFF.FAIL.371",
+  source := raw """
+    let main :=
+      | () -> (
+        let n := (let _ := with defer (log "b"); log "a"; u32 4);
+        log "c";
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("a", "b", "c"),
+    native := pass,
+  ),
+)
+
+// The type of the whole reaches the last value of the rest.
+let expected_type := (
+  id := "EFF.FAIL.372",
+  source := raw """
+    let last : () -> u8 / log :=
+      | () ->
+        let _ := with defer (log "last")
+        255
+
+    let main :=
+      | () -> last ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "255",
+    native := pass,
+  ),
+)
+
+// So a number that the type does not hold is refused there.
+let expected_too_much := (
+  id := "EFF.FAIL.373",
+  source := raw """
+    let last : () -> u8 / log :=
+      | () ->
+        let _ := with defer (log "last")
+        256
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 4, text := "256"),
+    message := "A u8 holds no 256.",
+  ),
+)
+
+// The work takes an owner that the rest lends.
+let owner_dropped := (
+  id := "EFF.FAIL.374",
+  source := raw """
+    let owner := new u32
+
+    let risky : u32 -> u32 / log, fail u32 :=
+      | 0 -> fail 9
+      | n -> (log "work"; n)
+
+    let use : u32 -> u32 / log, fail u32 :=
+      | n ->
+        let x := owner n
+        let _ := with defer (drop x)
+        let _ := ref x
+        risky n
+
+    let main :=
+      | () -> match with attempt (use 0) with
+        | ok n  -> n
+        | err n -> n + 100
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "109",
+    native := pass,
+  ),
+)
+
+// One path of the rest moves the owner that the work takes.
+let owner_gone := (
+  id := "EFF.FAIL.375",
+  source := raw """
+    let owner := new u32
+
+    let use : u32 -> u32 :=
+      | n ->
+        let x := owner n
+        let _ := with defer (drop x)
+        match n with
+          | 0 -> (drop x; 1)
+          | _ -> 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 6, text := "x)"),
+    message := "The work may find x moved.",
+  ),
+)
+
+// What the rest gives may not borrow what the work drops.
+let loan_outlives := (
+  id := "EFF.FAIL.376",
+  source := raw """
+    let main :=
+      | () ->
+        let x := box (u32 3)
+        let y := (let _ := with defer (drop x); ref x)
+        0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "x);"),
+    message := "The value of the rest still borrows x.",
+  ),
+)
+
+// A declaration of the name defer is what the name says.
+let own_name := (
+  id := "EFF.FAIL.377",
+  source := raw """
+    let defer : u32 -> (() -> u32) -> u32 :=
+      | n f -> n + f ()
+
+    let main :=
+      | () ->
+        let _ := with (defer 3)
+        4
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pass,
+  ),
+)
+
+// The rest and the work may both request what a handler outside answers.
+let request_in_work := (
+  id := "EFF.FAIL.378",
+  source := raw """
+    let ask : () -> u32 / ask
+
+    let give : (() -> a / (ask, e)) -> a / e :=
+      | (ask () k) -> k 3
+      | x          -> x
+
+    let use : () -> u32 / ask, log :=
+      | () ->
+        let _ := with defer (match ask () with | 3 -> log "three" | _ -> log "other")
+        let n := ask ()
+        log "rest"
+        n
+
+    let main : () -> u32 / log :=
+      | () -> with give (use ())
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("rest", "three"),
+    native := pass,
+  ),
+)
+
+// Chapter 29 keeps the earlier failure when the cleanup fails as well.
+let first_failure := (
+  id := "EFF.FAIL.379",
+  source := raw """
+    let use : () -> u32 / fail u32 :=
+      | () ->
+        let _ := with defer (fail (u32 2))
+        fail (u32 1)
+
+    let main :=
+      | () -> match with attempt (use ()) with
+        | ok n  -> n
+        | err n -> n
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "1",
+    native := pending,
+  ),
+)
+
+// An operation that never comes back leaves the rest, too.
+let left_for_good := (
+  id := "EFF.FAIL.380",
+  source := raw """
+    let stop : u32 -> a / stop
+
+    let until : (() -> u32 / (stop, e)) -> u32 / e :=
+      | (stop n _) -> n
+      | n          -> n
+
+    let use : () -> u32 / log, stop :=
+      | () ->
+        let _ := with defer (log "last")
+        stop 3
+
+    let main : () -> u32 / log :=
+      | () -> with until (use ())
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    trace := ("last",),
+    native := pending,
+  ),
+)
+
+// The handler form says the same for a body in parentheses.
+let written_out := (
+  id := "EFF.FAIL.381",
+  source := raw """
+    let main :=
+      | () -> with (defer (log "last")) (log "first"; u32 4)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("first", "last"),
+    native := pass,
+  ),
+)
+
+// Failures of two types leave the rest as they are.
+let two_failures := (
+  id := "EFF.FAIL.382",
+  source := raw """
+    let use : u32 -> u32 / log, fail u32, fail bool :=
+      | n ->
+        let _ := with defer (log "last")
+        match n with
+          | 0 -> fail (u32 3)
+          | 1 -> fail true
+          | _ -> 4
+
+    let main :=
+      | () -> match with (attempt bool) (with (attempt u32) (use 1)) with
+        | ok _       -> 0
+        | err caught -> match caught with
+          | true  -> 1
+          | false -> 2
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    trace := ("last",),
+    native := pending,
+  ),
+)
