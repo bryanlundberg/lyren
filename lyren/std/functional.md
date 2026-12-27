@@ -50,17 +50,14 @@ type, so a function can ask for it as an input.
 **Checked**
 
 ```lyren
-let associative :=
-  | {u : level} {a : type u} (f : a -> a -> a) : type u ->
-    ∀ (x y z : a) -> f (f x y) z = f x (f y z)
+let associative : ∀ {u : level} {a : type u} -> (a -> a -> a) -> type u :=
+  | f -> ∀ (x y z : a) -> f (f x y) z = f x (f y z)
 
-let left_unit :=
-  | {u : level} {a : type u} (f : a -> a -> a) (e : a) : type u ->
-    ∀ (x : a) -> f e x = x
+let left_unit : ∀ {u : level} {a : type u} -> (a -> a -> a) -> a -> type u :=
+  | f e -> ∀ (x : a) -> f e x = x
 
-let right_unit :=
-  | {u : level} {a : type u} (f : a -> a -> a) (e : a) : type u ->
-    ∀ (x : a) -> f x e = x
+let right_unit : ∀ {u : level} {a : type u} -> (a -> a -> a) -> a -> type u :=
+  | f e -> ∀ (x : a) -> f x e = x
 ```
 
 A proof by calculation is a pipeline. `start x` begins a chain, and

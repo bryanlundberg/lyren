@@ -239,9 +239,8 @@ and they close a box with the point as its base. That gives one path after the o
 let along : ∀ {a : type 0} {x y : a} -> x = y -> x = y :=
   | p -> (| i -> p i)
 
-let join :=
-  | {a : type 0} {x y : a} (p : x = y) {z : a} (q : y = z) : x = z ->
-    elim (| (w : a) (r : y = w) -> x = w) (along p) (along q)
+let join : ∀ {a : type 0} {x y : a} -> x = y -> ∀ {z : a} -> y = z -> x = z :=
+  | p q -> elim (| (w : a) (r : y = w) -> x = w) (along p) (along q)
 ```
 
 - **Points.** An assumed path has no points that the checker knows, so its transport

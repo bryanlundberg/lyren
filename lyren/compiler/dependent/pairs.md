@@ -66,8 +66,8 @@ let sums : monoid := (
     | x -> refl,
 )
 
-let square :=
-  | {m : monoid} (x : m.carrier) : m.carrier -> m.op x x
+let square : ∀ {m : monoid} -> m.carrier -> m.carrier :=
+  | x -> m.op x x
 
 let nine : square {m := sums} 9 = 18 := refl
 ```

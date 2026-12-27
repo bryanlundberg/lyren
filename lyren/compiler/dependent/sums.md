@@ -199,9 +199,9 @@ let truncated :=
     | squash {x y : truncated a} : x = y
   )
 
-let into :=
-  | {a b : type 0} (f : a -> b) (h : ∀ (x y : b) -> x = y) : (truncated a -> b) ->
-    elim (| (x : truncated a) -> b) f (| (r s : b) -> h r s)
+let into :
+  ∀ {a b : type 0} -> (a -> b) -> (∀ (x y : b) -> x = y) -> (truncated a -> b) :=
+  | f h -> elim (| (x : truncated a) -> b) f (| (r s : b) -> h r s)
 ```
 
 - **Declaration.** The ends are elements of the sum, made of inputs and of the

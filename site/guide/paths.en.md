@@ -13,8 +13,8 @@ The [path rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler
 In [paths.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/paths.lyr), symmetry reverses a path. Read `elim` as taking a family of goals, a solution at `refl` and the path to use.
 
 ```lyren
-let symm :=
-  | {u : level} {a : type u} {x y : a} (h : x = y) : y = x -> elim (
+let symm : ∀ {u : level} {a : type u} {x y : a} -> x = y -> y = x :=
+  | h -> elim (
     // For refl this says x = x.
     | (z : a) (q : x = z) -> z = x
   ) refl h

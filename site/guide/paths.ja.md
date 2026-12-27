@@ -13,8 +13,8 @@
 [paths.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/paths.lyr) の対称律はパスの向きを逆にします．`elim` は目標の族，`refl` の場合の解，対象のパスを順に受け取ります．
 
 ```lyren
-let symm :=
-  | {u : level} {a : type u} {x y : a} (h : x = y) : y = x -> elim (
+let symm : ∀ {u : level} {a : type u} {x y : a} -> x = y -> y = x :=
+  | h -> elim (
     // For refl this says x = x.
     | (z : a) (q : x = z) -> z = x
   ) refl h
