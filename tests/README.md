@@ -81,7 +81,6 @@ its state.
 [Audit](compiler/audit/) makes mistakes in Tono and in the second replay of its proofs
 and shows that the other one notices each.
 The [Wasm](compiler/wasm/) and [partial application](compiler/curry/) suites use the same native process host.
-The [LLVM replay](compiler/llvm/) shares the native process bindings.
 
 ## Process protocol
 

@@ -72,12 +72,11 @@ name and those that they need, here the search page and the playground.
 "$BUILD/replay" "$LOWER0" "$DIR" --only "15 34" 4
 ```
 
-The number at the end says how many suites may run at once, from 1 to 64. A path
-can follow it: clang for suite 2 or a browser for [suite 61](../browser/), which
-runs only when you name it. Take a fresh DIR for each run. It leaves the files of
-suite 15 in `DIR/suite-15`, and suites with a name in the list use a directory of
-that name. It starts `./bind`, `./link` and `./lower`, so remove these three links
-from the checkout afterwards.
+The number at the end says how many suites may run at once, from 1 to 64. The path of
+a browser can follow it for [suite 61](../browser/), which runs only when you name it.
+Take a fresh DIR for each run. It leaves the files of suite 15 in `DIR/suite-15`, and
+suites with a name in the list use a directory of that name. It starts `./bind`, `./link`
+and `./lower`, so remove these three links from the checkout afterwards.
 
 ### Run one suite again
 

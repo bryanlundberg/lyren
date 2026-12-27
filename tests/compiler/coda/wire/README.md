@@ -72,7 +72,7 @@ the request for these passes.
 
 ## The text
 
-Suite 87 runs [assembled.lyr](assembled.lyr). It gives [`coda_asm`](../../../../coda/graph/asm.md)
+Suite 2 runs [assembled.lyr](assembled.lyr). It gives [`coda_asm`](../../../../coda/graph/asm.md)
 each file of [text](text/) that a line of text.txt names. The result has to be the bytes of
 the module of that line, from builder.lyr or `convert`, and `coda_dis` has to print the file
 from them again. The text of CW01 has to give the bytes of cw01.hex.

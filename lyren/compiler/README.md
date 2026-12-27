@@ -25,11 +25,15 @@ to ELF, use `lyr build //compiler:example --profile release`.
 | `//compiler:darwin_arm64` | [Lower B0][darwin] to Mach-O for the macOS linker |
 | `//compiler:wasm1` | [Lower B0](backends/wasm/) to a core module |
 | `//compiler:wasi` | [Lower B0](backends/wasm/) to a WASI Preview 1 command |
-| `//compiler:llvm` | [Emit textual LLVM IR](backends/llvm/) from B0 |
 
 [lower]: backends/native/lower_entry.lyr
 [native]: backends/native/compile_entry.lyr
 [darwin]: backends/native/darwin_arm64.md
+
+No target writes LLVM IR. [One did](https://github.com/ubugeeei-prod/lyren/issues/3094)
+until December 2026, but no build needed it. [Coda](../../coda/README.md) makes the
+programs without LLVM, and LLVM IR says less about traps and memory than a module of
+Coda does.
 
 The [native replay](backends/native/#native-bootstrap-check) compares successive
 compiler and backend generations. The [standalone build](standalone/) first

@@ -105,4 +105,4 @@ Names that want the same slot of a table count for each other, so a few hundred 
 be too much. Behind 10 MiB, after too much work, or when the code of the graph is full, the
 tool stops at once. It then has not looked at the rest for `T1` and `T2`.
 
-[Suite 87](../../tests/compiler/coda/wire/README.md#the-text) has the cases.
+[Suite 2](../../tests/compiler/coda/wire/README.md#the-text) has the cases.

@@ -303,7 +303,7 @@ in a process of its own. These processes and the steps beside them share the N o
 `--jobs`.
 
 Use wasm1 for a core module with env.read and env.write imports and a run
-export. The llvm_ir profile emits textual IR without invoking LLVM.
+export.
 
 ### Budget of the cache
 

@@ -163,7 +163,7 @@ build runs.
 ### Backends
 
 The backends are `native`, `aarch64_macos`, `x64_linux`, `b0`, `wasm1`,
-`wasip1`, `wasip2`, `wasip3` and `llvm_ir`. The second and the third are the
+`wasip1`, `wasip2` and `wasip3`. The second and the third are the
 [targets of machine code](../../../coda/targets/README.md), and `native` is the one of
 the machine that builds. A `wasip2` or `wasip3` profile
 adapts its module with the listed tasks `adapt_wasip2` or `adapt_wasip3` and
