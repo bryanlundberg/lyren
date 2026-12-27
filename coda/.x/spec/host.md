@@ -212,7 +212,7 @@ have none. `give` asks for the mode `w`, so it takes bytes with and without valu
 Wire v1 has [`spawn` and `join`](../../graph/threads.md) now, which decide against two rows
 below: a start gives a handle that has to be joined once, and a return of the export with a
 thread that nobody has joined traps. The room, the budget and the streams are as here. `wait`
-and `wake` stay proposed.
+and `wake` are approved with their [records](wire-v2-records.md), but no tool has them yet.
 
 | Rule | |
 | --- | --- |

@@ -158,7 +158,7 @@ A lowering needs these parts:
 
 ## Not yet
 
-- **Waiting for a word.** The [proposal](../.x/spec/host.md#4-threads) has `wait` and `wake`.
+- **Waiting for a word.** `wait` and `wake` are [approved](../.x/spec/host.md#4-threads).
   They are P8. A thread can turn in a loop with an atomic load.
 - **A start through a reference.** `spawn` takes a name.
 - **Volatile access and the four forms of a minimum and a maximum.** They stay

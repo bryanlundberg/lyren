@@ -72,16 +72,16 @@ invalid on another.
 Partly.
 
 Main has the base. This proposal adds types, instructions, endings and module fields to
-it, step by step. The text syntax of the old chapters is only a notation, and a
-canonical binary form waits until an artifact needs one. Upstream has a reader, a
+it, step by step. The text syntax of the old chapters is only a notation, and the
+canonical binary form is Wire v2 ([ADR-084](#adr-084)). Upstream has a reader, a
 verifier, an interpreter and passes, and the closed format refuses a new form until a
 tool knows it.
-Rejected: a second format with a converter. Every rule would exist twice.
+Rejected: two formats that stay. Each rule would exist twice, so JSON ends with ADR-084.
 
 ### ADR-084
 
 **Wire v2 replaces JSON on pipes and in artifacts with canonical `.cw` and `.coda` dumps.**
-Approved, not implemented: maintainer wogikaze [approved it](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031)
+Approved, main has it in part: maintainer wogikaze [approved it](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031)
 at `6c2b085f7`, and ubugeeei, the owner, has recorded no approval. From
 [roadmap](roadmap.md) phase 5 on it supersedes what [ADR-069](#adr-069) says about JSON as
 the exchange format and a second format. Until then ADR-069 and the

@@ -455,10 +455,11 @@ much is found.
 
 ## 9. Open points
 
+The digest of a module covers its `.cw` without `0x80 NAMES`, which is also what section 4 of
+the container holds ([ADR-046](decisions.md#adr-046), [ADR-084](decisions.md#adr-084)).
+
 | Question | State |
 | --- | --- |
-| Which bytes does the digest of a module cover? | The JSON allows free white space. Either a writer has one form, or the digest covers the cells after reading. The binary form that had one form is on hold |
-| Which codec has section 4 of the container? | The JSON is the obvious one. Lyren only says “IR” |
 | Do the sessions of upstream come back for Wire v1? | Unknown. Nothing on this page needs them |
 | When is a feature of section 2 dropped for good? | No rule. Suggestion: when the lowering is complete and its measurement shows no loss |
 

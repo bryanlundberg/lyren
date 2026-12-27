@@ -4,11 +4,12 @@
 [Records](wire-v2-records.md) · [Text notation](wire-v2-text.md) ·
 [Decisions](decisions.md#adr-084)
 
-Status: approved, not implemented. This page supplies the measurements, first user, and
+Status: approved. Phases 1 and 2 are on `main`, and phases 3, 4 and 6 have begun, see
+[section 4](#4-phased-migration-plan). This page supplies the measurements, first user, and
 Wire v1-to-v2 migration plan of [ADR-084](decisions.md#adr-084). Maintainer wogikaze
 [approved](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031)
-them at `6c2b085f7`. ubugeeei, the owner, has recorded no approval. The gates of
-[section 4](#4-phased-migration-plan) were settled after that commit.
+them at `6c2b085f7`. ubugeeei, the owner, has recorded no approval. The gates of section 4
+were settled after that commit.
 Wire v1 and its [extension contracts](extensions.md) remain in effect on `main` until the
 phases below replace them.
 
@@ -156,8 +157,8 @@ formats permanently.
 | Phase | Owner / entry point | Concrete deliverable | Exit gate |
 | --- | --- | --- | --- |
 | **0. Decision** (done) | Maintainer (`wogikaze`) | Review decision on [ADR-084](decisions.md#adr-084) | [Approval](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031) of `6c2b085f7` recorded on PR #3725; `ubugeeei` has recorded none |
-| **1. Core reader + tools** | `coda/graph` | Add `.cw` reader (format-detected on byte 0: `0x43` `"CODA\r\n\x1a\n"` vs `0x7B` `"{"`) and `.cw` writer in `coda/graph`, plus `coda_asm` and `coda_dis`, for the profiles that `coda/graph` has, with [constants in the graph](wire-v2-binary.md#constants-in-a-graph). F2, F3 owned sync, F4, F5, `wait` and `wake` answer `unsupported`. All 17 downstream tools inherit `.cw` input automatically | [CW01, CW03, CW05–CW12, CW15–CW19 and CW21](../tests/wire-v2.md) pass; `coda_asm`/`coda_dis` round-trip byte-identical; all existing Wire v1 suites stay green |
-| **2. First user (`next_coda`)** | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`), still taking JSON from `lift` | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon (`mac.yml`) over `.cw` |
+| **1. Core reader + tools** (done) | `coda/graph` | Add `.cw` reader (format-detected on byte 0: `0x43` `"CODA\r\n\x1a\n"` vs `0x7B` `"{"`) and `.cw` writer in `coda/graph`, plus `coda_asm` and `coda_dis`, for the profiles that `coda/graph` has, with [constants in the graph](wire-v2-binary.md#constants-in-a-graph). F2, F3 owned sync, F4, F5, `wait` and `wake` answer `unsupported`. All 17 downstream tools inherit `.cw` input automatically | [CW01, CW03, CW05–CW12, CW15–CW19 and CW21](../tests/wire-v2.md) pass; `coda_asm`/`coda_dis` round-trip byte-identical; all existing Wire v1 suites stay green |
+| **2. First user (`next_coda`)** (done) | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`), still taking JSON from `lift` | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon (`mac.yml`) over `.cw` |
 | **3. Bootstrap producer (`lift`)** | `coda/lift` | Emit `.cw` from `lift`, which it does [on request](../../lift/README.md#wire-v2) and JSON stays the default; run `./x boot` and `coda_tools.lyr` end-to-end over `.cw` | Bit-identical or differentially verified native/Wasm outputs across all compiler filters and drawn programs |
 | **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier, with F3 owned sync and F4; store stripped `.cw` (no `0x80 NAMES`) in LYRA Kind 4 and `.work/next/.cache/` | CW14 and CW20 pass; `coda/ownership` standalone reader retired; cache hit identity verified across stripped `.cw` |
 | **5. Retire Wire v1** | `coda/graph`, `tests/compiler/coda/`, docs | Convert the 255 test fixtures and 4 examples to `.coda`/`.cw` via `coda_dis`/`coda_asm`; update remaining 18 doc/guide files; delete Wire v1 JSON reader/printer from `coda/graph` | Zero `"version":1` producers or readers remain in-tree; full CI (`check.yml` + `mac.yml`) passes with one verifier and one exchange format |
