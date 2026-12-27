@@ -106,6 +106,7 @@ refused like the cell. Every other use of `r` in the body keeps its own answer. 
 | `arc t` | send and sync of `t` | send and sync of `t` |
 | `mutex t` | send of `t` | send of `t` |
 | `rw_lock t` | send of `t` | send and sync of `t` |
+| A record, also one with a [layout](layouts.md#explicit-layouts) of its own | send of each field | sync of each field |
 
 For example, a mutex grants exclusive access, so an `arc (mutex (cell u32))`
 can cross. An `arc (rw_lock (cell u32))` could let two readers change the
@@ -118,6 +119,11 @@ elements. Two tasks with one `slice (cell u32)` could write one cell at once, as
 EFF.TASK.043, also when an option holds the slice (EFF.TASK.044). Numbers can cross in
 one (EFF.TASK.045). A `mut (slice t)` lends its elements to one task alone, like a
 `mut` of the array (EFF.TASK.046).
+
+Each kind of type has a row in `passage_of` or in `sent_parts_of`. One without a row
+crosses nowhere and is reported as `unsupported sync`. The walk used to let such a type
+pass, and so did a slice of cells, a raw pointer and a packed record that lends a cell
+(EFF.TASK.047).
 
 A raw pointer says nothing about who else reaches its place, and it copies. Two tasks
 with one pointer could write at once, as in MEM.SHARE.257. So it stays with its worker,

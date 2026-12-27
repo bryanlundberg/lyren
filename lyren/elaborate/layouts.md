@@ -22,6 +22,16 @@ a text, a slice or a function is thin, whether an aligned C record is still
 one or whether a C record may hold an array, so these are unsupported there,
 and so is a type parameter.
 
+A field of `layout packed t` holds nothing that an arena serves and nothing that hides
+what it holds: a box, a counted handle, a vector, a cell, a lock, a function, a future
+and a sum with such a payload are `unsupported type` at the field. A value notes its arena
+in its type, and a type with a layout has no room for that note, so the box would leave
+its arena unseen. Numbers, truth values, texts, loans, slices, raw pointers, sums of
+states or of numbers and products, options, arrays and records of these are fine.
+[packed.lyr](packed.lyr) has the walk, and
+[box_leaves_in_packed](../../tests/soundness/ownership/box_leaves_in_packed.lyr) is the
+attack.
+
 The n of `layout (align n) t` is a power of two in decimal. An n below the
 alignment that `t` or a field of a plain record `t` needs is rejected at the
 number. Another n, and a type whose alignment is not known, are unsupported.

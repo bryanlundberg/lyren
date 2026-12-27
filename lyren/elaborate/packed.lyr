@@ -1,0 +1,74 @@
+// The fields that a packed record may have. A type notes the arena that serves its value,
+// see noted_arena, but an explicit layout has the code of its modifier in that place. So
+// its record holds nothing that an arena serves and nothing that hides what it holds: no
+// owner of storage, no cell, no function, no future and no sum but one of states or
+// numbers. A loan names its region itself, and the walks over loans look into the record.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let settle_packed_fields : bytes -> bytes -> u32 -> u32 :=
+  | b e field -> match field with
+    | 0 -> 0
+    | _ -> match packed_field e (field_type e field) packed_levels with
+      | true  -> settle_packed_fields b e (next_field e field)
+      | false -> (
+        let element := field_element e field;
+        let written := field_written b element;
+        let place   := match written with
+          | 0 -> element
+          | _ -> written;
+        unsupported e missing_type_form (node_start b place)
+      )
+
+// How deep the walk looks into parts and records.
+let packed_levels := 12
+
+let packed_field : bytes -> u32 -> u32 -> bool :=
+  | e ty depth -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | _ when depth = 0 -> false
+      | _ when opposite (elaborate_step e 0) -> false
+      | _ when integer_type e t              -> true
+      | _ when float_type e t                -> true
+      | _ when laned_type e t                -> true
+      | 1  -> true
+      | 3  -> true
+      | 4  -> true
+      | 6  -> packed_field e (type_second e t) (depth - 1)
+      | 7  -> packed_field e (type_first  e t) (depth - 1)
+      | 8  -> true
+      | 9  -> true
+      | 16 -> packed_fields e (type_first e t) (depth - 1)
+      | 18 -> true
+      | 27 when 0 < placing_code e t -> true
+      | 27 -> packed_field e (type_first e t) (depth - 1)
+      | 28 -> true
+      | 33 -> packed_both e t (depth - 1)
+      | 34 -> true
+      | 35 -> true
+      | 36 -> true
+      | 43 when 0 < state_count e t -> true
+      | 43 -> 0 < case_count e t
+      | 44 -> packed_both e t (depth - 1)
+      | 45 -> true
+      | 46 -> packed_field e (type_first e t) (depth - 1)
+      | 66 -> packed_field e (type_first e t) (depth - 1)
+      | _  -> false
+  )
+
+let packed_fields : bytes -> u32 -> u32 -> bool :=
+  | e field depth -> match field with
+    | 0 -> true
+    | _ -> match packed_field e (field_type e field) depth with
+      | true  -> packed_fields e (next_field e field) depth
+      | false -> false
+
+// A result, or a component of a product, whose second word is the rest or zero.
+let packed_both : bytes -> u32 -> u32 -> bool :=
+  | e t depth -> match packed_field e (type_first e t) depth with
+    | false -> false
+    | true  -> match type_second e t with
+      | 0    -> true
+      | rest -> packed_field e rest depth

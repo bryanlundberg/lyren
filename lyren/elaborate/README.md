@@ -227,6 +227,7 @@ record puts there. After masks.lyr come these.
 9. [extents.lyr](../compiler/layout/extents.lyr) does the arithmetic of
    layouts, and [layouts.lyr](layouts.lyr) walks the types that a source
    writes with it. The evaluator and the generator join both files too.
+   [packed.lyr](packed.lyr) says which fields a packed record may have.
 10. [answers.lyr](answers.lyr) writes what request `E` gives the evaluator and
     the generator.
 11. [settle.lyr](settle.lyr) is the filter. It loads both images and makes
