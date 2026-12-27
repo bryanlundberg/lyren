@@ -118,9 +118,11 @@ graph each source contributes just once per target. In suite 52
 keeps all 1,044,960 cells within the step budget. Check the
 [pass cases](../tests/compiler/coda/graph/README.md#passes) and compare
 the final modules when changing [request sizes](../coda/graph/README.md#size-of-a-request).
-The optimizer [keeps what it found](../coda/graph/README.md#files) about a
-function until that has other code. A new pass that returns 0 has to leave the tables as
-they were, and [kept.lyr](../tests/compiler/coda/graph/kept.lyr) holds the blocks to it.
+The optimizer [keeps the verifier's blocks](../coda/graph/README.md#files)
+for the first pass when it fits the budget and reads functions. A new pass
+that returns 0 must leave the tables as it found them.
+[kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks the size limit and
+restores the blocks after a function moves.
 The [Wire reader](../coda/graph/text.lyr) matches required fields as they
 arrive and selects a [scalar type](../coda/graph/types.lyr) by two bytes
 before checking the rest. [Verifier cases](../tests/compiler/coda/graph/README.md)
