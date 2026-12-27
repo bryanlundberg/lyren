@@ -297,6 +297,29 @@ candidate and leaving a stale copy when the second task should skip
 the blob request. The [inline proof](../../../tests/dependent/cache_inline.lyr)
 rejects deleting an index claim when its body fails verification.
 
+[inline.lyr](inline.lyr) runs the [native replay](cache_batch.md#compare-native-reads-with-the-proof)
+in the Linux and Darwin workflows. The packaged driver runs three cold
+workers. A private build of the helper replaces only the path to curl.
+The test compares one ordered request against three single-target directory
+writers and every installed B0 against the corresponding clean compilation.
+It exercises the binary parser, host hash provider, parent and worker pipes
+and installation. The optional loopback run uses the original helper too.
+
+For each packet the test projects claims from the fixture and reads the
+actual outcome from the driver's ordered JSON records and files. It appends
+three equalities and their proofs to a copy of the model. A hit identifies
+the exact image. A miss includes an absent or ambiguous claim. The dependent
+checker must accept each file and reject a changed hit with E38. The budget
+suite also requires E37 when a hit's proof demands a conflicting row.
+
+The 61 packets cover six row orders and eight sets of damaged bodies,
+four duplicate cases, one unrelated key and eight more cases in which
+two actions share a digest. Six malformed packets separately require
+local builds without retries. The proof assumes the projection, observed
+bytes and checked lookup. The replay tests those assumptions on this
+fixture. It leaves other inputs, schedules, the compiler, checker and
+host operations outside the proof.
+
 In `pinned_modules` two private tool wrappers change a transitive source
 after the key is captured and put it back before publication. This makes
 the [snapshot test](../shared_cache.md#one-source-capture-per-action)

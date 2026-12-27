@@ -111,9 +111,77 @@ let inline_safe := opaque
           inline_step a get p.1 ih p.0
       ) xs
 
+// What a cold worker can observe. A miss builds locally. A hit must
+// install the named image, so a Boolean alone would lose information.
+let outcome :=
+  | (a : type 0) (r : answer (frame a)) : frame a ->
+    elim (| (q : answer (frame a)) -> frame a) missing (| (f : frame a) -> f) missing r
+
+let selected :=
+  | (a : type 0) (get : nat -> frame a) (r : answer nat) : frame a ->
+    outcome a (fetch a get r)
+
+let outcome_safe := opaque
+  | (a : type 0) (get : nat -> frame a) (xs : index)
+    : outcome a (attached a get xs) = selected a get (resolve xs) ->
+      elim (
+        | (q : answer (frame a)) (e : attached a get xs = q) ->
+          outcome a (attached a get xs) = outcome a q
+      ) refl (inline_safe a get xs)
+
+// A successful observation must identify a unique blob and the exact
+// image returned by the verified lookup. A miss rules out restoration.
+let reason :=
+  | (a : type 0) (get : nat -> frame a) (r : answer nat) (f : frame a) : type 0 ->
+    elim (| (v : frame a) -> type 0) (selected a get r = missing) (
+      | (x : a) -> (b : nat, (r = unique b, get b = checked x))
+    ) f
+
+let unique_reason := opaque
+  | (a : type 0) (get : nat -> frame a) (b : nat) : reason a get (unique b) (get b) ->
+    elim (
+      | (v : frame a) -> ∀ (h : get b = v) -> reason a get (unique b) v
+    ) (| (h : get b = missing) -> h) (
+      | (x : a) (h : get b = checked x) -> (b, (refl, h))
+    ) (get b) refl
+
+let fetch_reason := opaque
+  | (a : type 0) (get : nat -> frame a) (r : answer nat)
+    : reason a get r (selected a get r) ->
+      elim (
+        | (q : answer nat) -> reason a get q (selected a get q)
+      ) refl (| (b : nat) -> unique_reason a get b) refl r
+
+let reverse_path :=
+  | {a : type 0} {x y : a} (h : x = y) : y = x ->
+    elim (| (z : a) (q : x = z) -> z = x) refl h
+
+let explain := opaque
+  | (a : type 0) (get : nat -> frame a) (xs : index) (actual : frame a)
+    (e : outcome a (attached a get xs) = actual) : reason a get (resolve xs) actual ->
+      elim (
+        | (f : frame a) (q : selected a get (resolve xs) = f) ->
+          reason a get (resolve xs) f
+      ) (fetch_reason a get (resolve xs)) (
+        chain (reverse_path (outcome_safe a get xs)) e
+      )
+
 let sample :=
   | (b : nat) : frame nat ->
     elim (| (n : nat) -> frame nat) missing (| (n : nat) (v : frame nat) -> checked n) b
+
+let group :=
+  | (x y z : claim) : index -> more (x, more (y, more (z, empty)))
+
+// The native replay appends judgments for three-row packets to a copy
+// of this file. Zero names a missing frame. Positive names select images.
+let replay :=
+  | (x y z : claim) : frame nat -> outcome nat (attached nat sample (group x y z))
+
+let certify :=
+  | (x y z : claim) {actual : frame nat} (e : replay x y z = actual)
+    : reason nat sample (resolve (group x y z)) actual ->
+      explain nat sample (group x y z) actual e
 
 let restored :
   attached nat sample (more (skip, more (points 2, empty))) = unique (checked 1) := refl

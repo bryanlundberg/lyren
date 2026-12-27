@@ -1,0 +1,352 @@
+// Cold inline reads through the packaged driver. Use a private HTTP
+// client in CI or the original package with a loopback CGI fixture.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+
+let product := new (key : u32, digest : u32, image : u32, name : bytes, id : u32)
+
+let clients := new (
+  work    : u32,
+  driver  : u32,
+  direct  : product,
+  through : product,
+  other   : product,
+)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _      := initialize_driver 0;
+    let tools  := arg 1;
+    let work   := arg 2;
+    let darwin := is (arg 3) "darwin";
+    let reader := match arg 4 with
+      | 0 -> replay_driver tools work darwin
+      | _ -> under tools "lyr";
+    let cases  := references tools work reader darwin false;
+    let _      := trials cases;
+    let _      := malformed cases;
+    let pair   := under work "equal";
+    let _      := system_call "mkdir\t" pair;
+    let shared := references tools pair reader darwin true;
+    let _      := masks shared "201" 0 0;
+    out (literal "Native inline cache replay passed.\n")
+  )
+
+// Use the boot's source list, checker pin, binder and linker. Keep the
+// original helper for linking the Mach-O object and writing the reference.
+let replay_driver : u32 -> u32 -> bool -> u32 :=
+  | tools work darwin -> (
+    let copy := under work "tools";
+    let _    := system_call "/bin/cp\t-R\t" (cat tools (literal "\t") copy);
+    let pair := cat (under tools "check") (literal "\t") (under tools "check.id");
+    let _    := system_call "/bin/cp\t" (cat pair (literal "\t") work);
+    let host := match darwin with
+      | true  -> "darwin.lyr\t"
+      | false -> "query.lyr\tlyren/build/native/tools/metadata.lyr\t";
+    let _    := save (under work "helper.lyr") (tool_source work host);
+    let _    := edit work "helper.lyr" "/usr/bin/curl" "./reply";
+    let unit := file (under work "helper.lyr");
+    let code := bind_unit tools "lyr-tools" unit;
+    let exe  := run_filter (under tools "link") code;
+    let path := under copy "lyr-tools";
+    let _    := match darwin with
+      | false -> save_mode path exe 448
+      | true  -> (
+        let _   := save (append path (literal ".o")) exe;
+        let cmd := append (under tools "lyr-tools\t45\t") path;
+        system_call "/bin/sh\t-c\texec \"$@\" 3>&2\tsh\t" cmd
+      );
+    under copy "lyr"
+  )
+
+// Each single-target directory writer supplies one action independently
+// of the batch URL. Hash the clean image with a separate command.
+let reference : u32 -> u32 -> bytes -> u32 -> bytes -> u32 -> product :=
+  | driver clean hash store name id -> (
+    let _    := system_call "mkdir\t" store;
+    let flag := literal "\t--write-shared-cache\t";
+    let cmd  := cat driver flag store;
+    let args := append (literal "\tbuild\t//app:") (literal name);
+    let _    := prints (append cmd args) clean "" "";
+    let list := must_run (literal "ls\t-A") 0 store;
+    let _    := ensure (length list = 65) "Expected one action.\n";
+    let path := image_path clean name;
+    let row  := must_run (literal hash) path 0;
+    product (
+      key    := slice list 0 64,
+      digest := slice row  0 64,
+      image  := file path,
+      name   := name,
+      id     := id,
+    )
+  )
+
+let image_path : u32 -> bytes -> u32 :=
+  | dir name -> cat (under dir ".work/dev/app/") (literal name) (literal ".b0")
+
+let references : u32 -> u32 -> u32 -> bool -> bool -> clients :=
+  | tools work reader darwin shared -> (
+    let orig := copy_fixture work "packages" "orig";
+    let _ := system_call "/bin/cp\t-R\tlyren/build/tests/writes/.\t" (under orig "app");
+    let id := match shared with
+      | true  -> 0
+      | false -> (
+        let _ := edit orig "app/direct.lyr" "answer 0" "answer 0 + 1";
+        1
+      );
+    let clean := under work "clean";
+    let _     := system_call "/bin/cp\t-R\t" (cat orig (literal "\t") clean);
+    let hash  := match darwin with
+      | true  -> "/usr/bin/shasum\t-a\t256"
+      | false -> "/usr/bin/sha256sum";
+    let path := under tools "lyr";
+    let a    := reference path clean hash (under work "a") "direct"  0;
+    let b    := reference path clean hash (under work "b") "through" id;
+    let c    := reference path clean hash (under work "c") "other"   2;
+    let _    := check_labels a b;
+    let _    := check_labels a c;
+    let _    := check_labels b c;
+    clients (work := work, driver := reader, direct := a, through := b, other := c)
+  )
+
+// Distinct actions can share one image. Check the interpretation of
+// the small labels in the proof against both bytes and digests.
+let check_labels : product -> product -> u32 :=
+  | a b -> (
+    let product (key := x, digest := d, image := f, id := i, ..) := a;
+    let product (key := y, digest := e, image := g, id := j, ..) := b;
+    let _ := match same x y with
+      | true  -> fail "Actions must differ.\n"
+      | false -> 0;
+    let _ := ensure (agrees (same f g) (i = j)) "Image labels disagree.\n";
+    ensure (agrees (same d e) (i = j)) "Digest labels disagree.\n"
+  )
+
+let agrees : bool -> bool -> bool :=
+  | x y -> match x with
+    | true  -> y
+    | false -> match y with
+      | true  -> false
+      | false -> true
+
+let item : clients -> u32 -> product :=
+  | cases i -> (
+    let clients (direct := x, through := y, other := z, ..) := cases;
+    match i with
+      | 0 -> x
+      | 1 -> y
+      | _ -> z
+  )
+
+// The two strings select actions and images independently by target
+// number. Action 3 is unrelated. Bit i damages body i without changing
+// the claim or size.
+let packet := new (bytes, bytes, u32)
+
+let intact : u32 -> u32 -> bool :=
+  | mask i -> match i with
+    | 0 -> mask % 2 = 0
+    | 1 -> mask / 2 % 2 = 0
+    | _ -> mask / 4 % 2 = 0
+
+let encode : clients -> packet -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | cases plan i rows sizes bodies -> match i with
+    | 3 -> cat (append (literal "B0I1") rows) sizes bodies
+    | _ -> (
+      let packet (keys, blobs, mask) := plan;
+      let product (key := action, ..) := item cases (get (keys, i) - 48);
+      let body := item cases (get (blobs, i) - 48);
+      let product (digest := digest, image := image, ..) := body;
+      let key := match get (keys, i) with
+        | 51 -> digest
+        | _  -> action;
+      let word := alloc 4;
+      let _    := store_word word 0 (length image);
+      let data := match intact mask i with
+        | true  -> image
+        | false -> append (literal "!") (slice image 1 (length image));
+      let next := cat rows key digest;
+      encode cases plan (i + 1) next (append sizes (literal word)) (append bodies data)
+    )
+
+let request : clients -> u32 :=
+  | cases -> (
+    let product (key := x, ..) := item cases 0;
+    let product (key := y, ..) := item cases 1;
+    let product (key := z, ..) := item cases 2;
+    let start := literal "http://127.0.0.1:18764/lyren-b0-v1/batch?actions=";
+    cat (append start x) (cat (literal ",") y (literal ",")) (append z (lf 0))
+  )
+
+let client_script : u32 -> u32 :=
+  | dir -> (
+    let head := literal "#!/bin/sh\nset -eu\ninline=0\nfor arg do\nurl=$arg\n";
+    let flag := literal "if [ \"$arg\" = 'Lyren-Inline: 1' ]; then inline=1; fi\ndone\n";
+    let check := literal "echo \"$url\" >>requests\ntest \"$inline\" = 1\n";
+    let tail  := literal "/bin/cat response\nprintf 200\n";
+    let _     := save_mode (under dir "reply") (cat head flag (append check tail)) 448;
+    dir
+  )
+
+let read_packet : clients -> u32 -> u32 -> (u32, u32) :=
+  | cases id wire -> (
+    let clients (work := work, driver := driver, ..) := cases;
+    let dir    := join work (digits id);
+    let orig   := under work "orig";
+    let _      := system_call "/bin/cp\t-R\t" (cat orig (literal "\t") dir);
+    let server := match arg 4 with
+      | 0 -> client_script dir
+      | _ -> arg 4;
+    let _ := save (under server "requests") 0;
+    let _ := save (under server "response") wire;
+    let opts := "\t--ai\t--batch-shared-cache\thttp://127.0.0.1:18764\tbuild\t--jobs\t3";
+    let (_, report) := answered driver dir opts 0;
+    let seen := file (under server "requests");
+    let _    := ensure (same seen (request cases)) "Expected one ordered request.\n";
+    (dir, report)
+  )
+
+// Project claims from the fixture, before decoding. A damaged body
+// cannot annul a claim. A good copy anywhere supplies the same digest.
+let available : clients -> packet -> u32 -> u32 -> bool :=
+  | cases plan id i -> match i with
+    | 3 -> false
+    | _ -> (
+      let packet (_, blobs, mask) := plan;
+      let product (id := found, ..) := item cases (get (blobs, i) - 48);
+      match found with
+        | _ when found = id -> match intact mask i with
+          | true  -> true
+          | false -> available cases plan id (i + 1)
+        | _                 -> available cases plan id (i + 1)
+    )
+
+let claim_for : clients -> packet -> u32 -> u32 -> u32 :=
+  | cases plan lane i -> (
+    let packet (keys, blobs, _) := plan;
+    match get (keys, i) - 48 = lane with
+      | false -> literal " skip"
+      | true  -> (
+        let product (id := id, ..) := item cases (get (blobs, i) - 48);
+        let n := match available cases plan id 0 with
+          | false -> 0
+          | true  -> id + 1;
+        cat (literal " (points ") (digits n) (literal ")")
+      )
+  )
+
+// The right side comes only from the driver report and installed bytes.
+// Require exactly three records, in target order, with no local reuse.
+let observe : product -> u32 -> u32 -> u32 :=
+  | expected dir row -> (
+    let product (image := image, name := name, id := id, ..) := expected;
+    let path       := image_path dir name;
+    let _          := ensure (same (file path) image) "Different installed B0.\n";
+    let size_field := literal ",\"bytes\":";
+    let end        := cat size_field (digits (length image)) (literal "}");
+    let hit        := literal "{\"build\":\"hit\",\"through\":\"shared\"";
+    let miss       := literal "{\"build\":\"miss\"";
+    match row with
+      | _ when same row (append hit end)  -> append (literal "checked ") (digits id)
+      | _ when same row (append miss end) -> literal "missing"
+      | _ -> (
+        let _ := log row;
+        fail "Unexpected cache status.\n"
+      )
+  )
+
+let admission := (
+  | rejected
+  | complete packet
+)
+
+let judgments : clients -> admission -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | cases plan dir report lane at -> match lane with
+    | 3 -> ensure (at = length report) "Extra records.\n"
+    | _ -> (
+      let end := line_end (buffer report) at;
+      let _   := ensure (end < length report) "Missing record.\n";
+      let row := slice report at end;
+      let rhs := observe (item cases lane) dir row;
+      let eq  := match plan with
+        | rejected -> ensure (is rhs "missing") "Restored a malformed packet.\n"
+        | complete rows -> (
+          let a    := claim_for cases rows lane 0;
+          let b    := claim_for cases rows lane 1;
+          let c    := claim_for cases rows lane 2;
+          let args := cat a b c;
+          let name := append (literal "lane_") (digits lane);
+          let key  := cat (literal "\nlet ") name (literal " : replay");
+          let lhs  := append key args;
+          let fact := cat lhs (literal " = ") (append rhs (literal " := refl\n"));
+          let use := cat (literal "\nlet proof_") (digits lane) (literal " := certify");
+          let ref := cat (literal " ") name (lf 0);
+          cat fact use (append args ref)
+        );
+      append eq (judgments cases plan dir report (lane + 1) (end + 1))
+    )
+
+let compare : clients -> packet -> u32 -> u32 :=
+  | cases plan id -> (
+    let clients (driver := driver, ..) := cases;
+    let (dir, report) := read_packet cases id (encode cases plan 0 0 0 0);
+    let model := file (literal "tests/dependent/cache_inline.lyr");
+    let proof := judgments cases (complete plan) dir report 0 0;
+    let _     := save (under dir "observed.lyr") (append model proof);
+    let args  := "\tcheck\t--dependent\tobserved.lyr";
+    let _     := prints driver dir args "";
+    match id with
+      | 0 -> (
+        let _ := edit dir "observed.lyr" " = checked 0 := refl" " = missing := refl";
+        let _ := refuses driver dir args "error[E38]";
+        save (under dir "observed.lyr") (append model proof)
+      )
+      | _ -> 0
+  )
+
+let masks : clients -> bytes -> u32 -> u32 -> u32 :=
+  | cases order base mask -> match mask with
+    | 8 -> 0
+    | _ -> (
+      let _ := compare cases (packet (order, order, mask)) (base + mask);
+      masks cases order base (mask + 1)
+    )
+
+let trials : clients -> u32 :=
+  | cases -> (
+    let _ := masks cases "012" 0  0;
+    let _ := masks cases "021" 8  0;
+    let _ := masks cases "102" 16 0;
+    let _ := masks cases "120" 24 0;
+    let _ := masks cases "201" 32 0;
+    let _ := masks cases "210" 40 0;
+    let _ := compare cases (packet ("010", "010", 0)) 48;
+    let _ := compare cases (packet ("010", "012", 4)) 49;
+    let _ := compare cases (packet ("010", "210", 1)) 50;
+    let _ := compare cases (packet ("010", "010", 4)) 51;
+    compare cases (packet ("312", "012", 0)) 52
+  )
+
+// Invalid framing lies outside the index theorem. Require three local
+// builds, including both valid prefix rows, and no follow-up requests.
+let refused_packet : clients -> u32 -> u32 -> u32 :=
+  | cases id wire -> (
+    let (dir, report) := read_packet cases id wire;
+    judgments cases rejected dir report 0 0
+  )
+
+let malformed : clients -> u32 :=
+  | cases -> (
+    let h   := encode cases (packet ("012", "012", 0)) 0 0 0 0;
+    let end := length h;
+    let _   := refused_packet cases 53 (append (literal "B0I2") (slice h 4 end));
+    let _ := refused_packet cases 54 (cat (slice h 0 68) (literal "G") (slice h 69 end));
+    let _    := refused_packet cases 55 (slice h 0 (end - 1));
+    let _    := refused_packet cases 56 (append h (literal "!"));
+    let tail := slice h 400 end;
+    let zero := literal "\x00\x00\x00\x00";
+    let huge := literal "\xff\xff\xff\xff";
+    let _    := refused_packet cases 57 (cat (slice h 0 396) zero tail);
+    refused_packet cases 58 (cat (slice h 0 396) huge tail)
+  )

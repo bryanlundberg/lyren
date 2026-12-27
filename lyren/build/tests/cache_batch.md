@@ -307,6 +307,73 @@ LYREN
 )
 ```
 
+## Compare native reads with the proof
+
+Run this block in Bash after `./x boot` on Linux x86-64 or Apple silicon.
+It runs the same offline test as CI. Use a fresh private directory for
+each run. Each client keeps its packet in `response` and its checked
+judgments in `observed.lyr` for inspection. For example, case 49 has a
+second claim whose body is damaged.
+
+```bash
+set -eo pipefail
+work=$(dirname "$(cat .work/boot-path)")
+trial=$(mktemp -d "$PWD/.work/inline.XXXXXXXX")
+unit() {
+  bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
+    .x/{native_host,build_steps,workspace}.lyr lyren/build/tests/{copies,inline}.lyr |
+    "$work/bind" | "$work/link"
+}
+if [ "$(uname)" = Darwin ]; then
+  platform=darwin
+  unit >"$trial/test.o"
+  ld -arch arm64 -platform_version macos 13.0 13.0 \
+    -syslibroot "$(xcrun --sdk macosx --show-sdk-path)" -lSystem \
+    -o "$trial/test" "$trial/test.o"
+else
+  platform=linux
+  unit >"$trial/test"
+  chmod 700 "$trial/test"
+fi
+"$trial/test" "$work/workspace-tools" "$trial" "$platform"
+tail -12 "$trial/49/observed.lyr"
+```
+
+On a private Mac with port 18764 free, continue in the same shell to
+repeat the cases with the unmodified helper and system curl. Only the
+loopback fixture sees the action keys. Check the server log as well so
+a request to a different endpoint also fails the replay.
+
+```bash
+(
+  set -eo pipefail
+  server=$(mktemp -d "$PWD/.work/http.XXXXXXXX")
+  mkdir "$server"/{objects,cgi,work}
+  cat >"$server/cgi/batch" <<'CGI'
+#!/bin/sh
+set -eu
+printf 'http://%s%s\n' "$HTTP_HOST" "$REQUEST_URI" >>requests
+test "$HTTP_LYREN_INLINE" = 1
+printf 'Content-Type: application/octet-stream\r\nVary: Lyren-Inline\r\n\r\n'
+exec /bin/cat response
+CGI
+  chmod 700 "$server/cgi/batch"
+  /usr/sbin/httpd -D CACHE_BATCH -X -d "$server" \
+    -f "$PWD/lyren/build/tests/cache_httpd.conf" &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || true' EXIT
+  for i in {1..100}; do
+    kill -0 "$pid"
+    [ ! -s "$server/httpd.pid" ] || break
+    sleep 0.05
+  done
+  test "$(cat "$server/httpd.pid")" = "$pid"
+  "$trial/test" "$work/workspace-tools" "$server/work" darwin "$server/cgi"
+  awk '$1 != "GET" || $2 != "/lyren-b0-v1/batch" || $3 != 200 {exit 1}
+       END {if (NR != 67) exit 1}' "$server/requests.log"
+)
+```
+
 ## Check the local hash provider
 
 Run this Bash block on macOS from the root of a trusted checkout. It

@@ -319,9 +319,12 @@ The driver requires a unique row for the action before looking up its
 verified image by digest. [`inline_safe`](../../../../tests/dependent/cache_inline.lyr)
 proves this gives the same result as attaching the checked image or miss
 to each row first, for any finite list projected onto one action and any
-fixed lookup of verified frames. It assumes the lookup and projection
-are correct. The [HTTP replay](../../tests/cache_batch.md) separately
-tests byte framing, malformed lengths, reordered rows and duplicate claims.
+fixed lookup of verified frames. In the same model, `explain` gives the
+unique blob and its checked image for a hit, or shows the lookup cannot
+restore an image for a miss. Both assume a correct projection and lookup.
+The [native replay](../../tests/cache_batch.md#compare-native-reads-with-the-proof)
+checks concrete worker outcomes against that model, including repeated
+claims and damaged bodies. Invalid framing has separate execution tests.
 
 ### Cold workspace replay
 
