@@ -49,8 +49,7 @@ bytes that [`convert`](../graph/wire.md#the-way-back) makes of the JSON:
 ```
 
 `./x boot` and `lyr build` ask for it. A module can be beyond a limit in this format
-alone, so an image that gets no program goes the same way once more in JSON. A boot makes
-[Coda's own programs](../arch/x64/README.md#the-tools-of-a-boot) from JSON first.
+alone, so an image that gets no program goes the same way once more in JSON.
 
 One walk through the image writes both formats, by the functions of [out.lyr](out.lyr).
 JSON goes out as it comes. Wire v2 has its tables of names, signatures and constants in

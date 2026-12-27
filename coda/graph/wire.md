@@ -64,6 +64,24 @@ small module. Whoever calls wire_reader.lyr without reader.lyr still finds them.
 The [suites of Coda](../../tests/compiler/coda/README.md#both-formats) give each tool their
 modules in both formats and list every case where the answers differ.
 
+### Places in a boot
+
+The places of the tables are literals. C0 copies a literal to each use, and makes a
+function of every other value at the top level: `tape := limit + 4` calls `limit`, and the
+last of forty tables goes through all of them each time that something reads it. A pass of
+Coda turns that into a constant. But the first `optimize` of a
+[boot](../arch/x64/README.md#the-tools-of-a-boot) comes from a lowerer without passes, and
+there this was half of the work on a `.cw` module.
+
+[places.lyr](../../tests/compiler/coda/wire/places.lyr) of suite 85 has the derivations. If
+you change or add a table, change its line there, and the suite prints the literal behind it
+that has to move, too. A name that shares its place with another one on purpose stays a
+reference, as `limit := places.other_code`, since
+[suite 72](../../tests/compiler/places/README.md#tables) asks for that.
+
+For the same reason a small function names its inputs first, in their order and once each,
+as in `n * 16 + places.blocks`. C0 copies that one, too.
+
 ## The graph of a module
 
 `places.is_second` marks a graph from Wire v2. A pass keeps the mark.

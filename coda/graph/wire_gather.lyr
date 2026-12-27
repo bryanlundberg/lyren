@@ -57,7 +57,7 @@ let {pub} module : bytes -> u32 -> u32 -> u32 :=
   )
 
 let {pub} row : u32 -> u32 :=
-  | k -> wire_space.functions + 32 * k
+  | k -> k * 32 + wire_space.functions
 
 let {pub} field : bytes -> u32 -> u32 -> u32 :=
   | b k i -> cells.load4 b (row k + 4 * i)
@@ -233,8 +233,7 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _    := match n with
         | 0 -> 0
         | _ -> parameters b (list + 2) (code.after_list b list);
-      let _ := cells.load b list |> raise b k 4;
-      let _ := instructions b k (code.after_list b list) last;
+      let _ := cells.load b list |> instructions b k (code.after_list b list) last 0;
       let _ := ending b last;
       blocks b k (n + 1) count
     )
@@ -254,21 +253,24 @@ let parameters : bytes -> u32 -> u32 -> u32 :=
       parameters b (at + 2) stop
     )
 
-let instructions : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k at stop -> match at with
-    | _ when at = stop -> 0
+// The block has so many instructions and values in front of these. A literal is neither in
+// the module.
+let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k at stop count values -> match at with
+    | _ when at = stop -> (
+      let _ := raise b k 4 values;
+      raise b k 5 count
+    )
     | _ -> (
-      let (next, given) := code.step b at 0;
-      let _ := match code.is_literal b at with
-        | true  -> 0
+      let (next, more) := code.step b at values;
+      match code.is_literal b at with
+        | true  -> instructions b k next stop count values
         | false -> (
-          let _ := raise b k 4 given;
-          let _ := raise b k 5 1;
           let _ := evidence b at;
           let (one, from, last) := code.operands b at;
-          use_all b one from last
-        );
-      instructions b k next stop
+          let _ := use_all b one from last;
+          instructions b k next stop (count + 1) more
+        )
     )
 
 let use_all : bytes -> u32 -> u32 -> u32 -> u32 :=

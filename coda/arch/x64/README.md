@@ -40,9 +40,12 @@ takes JSON for the filter:
 Coda takes JSON for next_generate: optimize unsupported size
 ```
 
-A boot on a Mac does the same. In December 2026 no filter needs JSON. The three tools
-themselves come from it, since the first compiler makes slow ones, which take three times
-as long to write Wire v2. With that, a boot took 25 seconds in the place of 18.
+A boot on a Mac does the same. In December 2026 no filter needs JSON, and neither do the
+three tools themselves.
+
+The first ones of these three come from a lowerer without passes. They are several times
+slower, so the [places of their tables](../../graph/wire.md#places-in-a-boot) have to be
+literals.
 
 If a tool does something wrong, find out first whether Coda is the reason. This makes
 all of them with `filter`:
