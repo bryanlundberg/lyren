@@ -205,59 +205,6 @@ let cl_load_caps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u
       cl_load_caps e f cs (i + 1) cc env_ptr (off + cl_cap_bytes e f ty at) at
     )
 
-// Phase 2: close dispatches and partial-application entries to a fixed point.
-let cl_close_dispatches : bytes -> bytes -> u32 :=
-  | e f -> (
-    let c0 := load_word f cl_count_off;
-    let d0 := load_word f cl_disp_count_off;
-    let _  := cl_close_scan_disps e f 0 d0;
-    let c1 := load_word f cl_count_off;
-    let d1 := load_word f cl_disp_count_off;
-    match true with
-      | _ when elaborate_failed e -> 0
-      | _ when c0 = c1 -> match d0 = d1 with
-        | true  -> 0
-        | false -> cl_close_dispatches e f
-      | _              -> cl_close_dispatches e f
-  )
-
-let cl_close_scan_disps : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f d d_end -> match true with
-    | _ when elaborate_failed e   -> 0
-    | _ when opposite (d < d_end) -> 0
-    | _ -> (
-      let row     := cl_disp_row d;
-      let call_ty := load_word f row;
-      let k       := load_half f (row + 4);
-      let at      := load_word f (row + 8);
-      let key     := load_half f (row + 6);
-      let _ := cl_close_one_disp e f call_ty key k at 0 (load_word f cl_count_off);
-      cl_close_scan_disps e f (d + 1) d_end
-    )
-
-let cl_close_one_disp :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f call_ty key k at c c_end -> match true with
-    | _ when elaborate_failed e   -> 0
-    | _ when opposite (c < c_end) -> 0
-    | _ -> (
-      let crow := cl_entry_row c;
-      let c_ty := load_word f (crow + 8);
-      let m    := load_word f (crow + 12);
-      let _    := match true with
-        | _ when opposite (p2_dispatch_match e f c c_ty call_ty key) -> 0
-        | _ when m = k -> 0
-        | _ when m < k -> (
-          let rem_ty := cl_arrow_after e c_ty m;
-          cl_register_dispatch e f rem_ty (k - m) at
-        )
-        | _ -> (
-          let rem_ty := cl_arrow_after e c_ty k;
-          cl_register_partial e f c false rem_ty (m - k) k at
-        );
-      cl_close_one_disp e f call_ty key k at (c + 1) c_end
-    )
-
 // Phase 3: emit every partial-application wrapper `cl_<tag>`.
 let cl_emit_partials : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f i -> match true with
@@ -408,9 +355,11 @@ let cl_emit_one_dispatch : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
 let cl_emit_disp_body :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f call_ty key k fn_v arg0 pcount at -> (
-    let base := load_word f ir_scratch_top_off;
+    let base  := load_word f ir_scratch_top_off;
+    let first := cl_first_candidate f key;
+    let n     := load_word f cl_count_off;
     let (cnt, env_c, imm_c) :=
-      cl_collect_matches e f call_ty key base 0 (load_word f cl_count_off) 0 0 0 at;
+      cl_collect_matches e f call_ty key base first n 0 0 0 at;
     match true with
       | _ when elaborate_failed e -> 0
       | _ when cnt = 0            -> ir_end_trap f
@@ -429,36 +378,6 @@ let cl_emit_disp_body :
         store_word f ir_scratch_top_off base
       )
   )
-
-let cl_collect_matches :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    (u32, u32, u32) :=
-  | e f call_ty key base i n cnt env_c imm_c at -> match i < n with
-      | false -> (cnt, env_c, imm_c)
-      | true  -> (
-        let crow := cl_entry_row i;
-        let c_ty := load_word f (crow + 8);
-        let ok   := p2_dispatch_match e f i c_ty call_ty key;
-        match ok with
-          | false ->
-            cl_collect_matches e f call_ty key base (i + 1) n cnt env_c imm_c at
-          | true  -> cl_record_match e f call_ty key base i n cnt env_c imm_c at
-      )
-
-let cl_record_match :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    (u32, u32, u32) :=
-  | e f call_ty key base i n cnt env_c imm_c at -> match base + cnt < 2048 with
-      | false -> (exhausted e limit_steps at, 0, 0)
-      | true  -> (
-        let _ := store_word f (ir_scratch_base + (base + cnt) * 8) i;
-        let _ := store_word f (ir_scratch_base + (base + cnt) * 8 + 4) 0;
-        match load_word f (cl_entry_row i + 24) with
-          | 0 -> cl_collect_matches e f call_ty key base (i + 1) n (cnt + 1)
-            env_c (imm_c + 1) at
-          | _ -> cl_collect_matches e f call_ty key base (i + 1) n (cnt + 1)
-            (env_c + 1) imm_c at
-      )
 
 // Decode `fn_tag` without touching flat memory if no capturing candidate exists.
 let cl_read_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

@@ -128,6 +128,10 @@ The [closure table](../lyren/coda/closures.lyr) indexes entries in chains
 without changing tag order.
 [`fn_targets`](../tests/compiler/coda/next/closure_programs.txt) distinguishes
 three partial applications in one chain.
+After lambda lowering, [dispatchers](../lyren/coda/dispatch.lyr) reuse the
+capture table to group candidates by first argument.
+[`fn_candidates`](../tests/compiler/coda/next/closure_programs.txt) exercises
+collisions and partial applications added during the first pass.
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`

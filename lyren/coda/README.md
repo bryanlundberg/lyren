@@ -385,6 +385,15 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     and matching keys still require a full comparison. The
     [collision test](../../tests/compiler/coda/next/ref_programs.txt)
     pairs closures with different result widths under one key.
+    Once all lambdas have been lowered, [dispatch.lyr](dispatch.lyr)
+    reuses 6 KiB of the capture table for chains in ascending tag order.
+    With at least eight entries and eight dispatchers, the first dispatcher
+    in each round can index the tags present when its walk began. A missing
+    entry key disables the index. A dispatcher without a key scans all tags.
+    For a known key, visit its chain and then every tag added since that
+    snapshot up to the start of this walk. Rebuild after the prefix grows.
+    Up to 512 keys fit in 1,024 slots. Triangular offsets visit every slot
+    modulo 1,024, even when several keys start at the same slot.
 31. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
     `ref` / `call_ref` / `tail_ref` indirect calls, declaration trampolines,
     and `cl_trap_<k>` placeholder functions.

@@ -41,6 +41,12 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    All three partial applications share bucket 2. The last calls give
    4, 8 and 7. Ignoring the target flag gives 477. Looking only at the
    newest entry exhausts the table while closing the dispatchers.
+   [`fn_candidates`](closure_programs.txt) starts with eight lambdas and
+   eight dispatchers. Taking the first argument adds eight partial
+   applications. The bounds 2 and 1026 share an initial slot, as do 3
+   and 1027. Both tags in each pair must remain reachable. Selecting
+   the second, first, second and first elements gives 2367. Losing the
+   second tag in each chain gives 1357.
 2. Every row in [cases.txt](cases.txt) is checked in `//coda/graph:evaluate`, after
    `//coda/graph:optimize` (re-verified with `//coda/graph:verify`), after
    `//coda/graph:halves`, which writes it without an `i64` for processors of 32 bits,

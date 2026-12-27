@@ -1,0 +1,181 @@
+// The two walks over closure candidates. Closing the set discovers
+// partial applications and dispatchers. Emission needs the resulting
+// matches in tag order, including those with the same first argument.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Phase 2: close dispatches and partial-application entries to a fixed point.
+let cl_close_dispatches : bytes -> bytes -> u32 :=
+  | e f -> (
+    let c0 := load_word f cl_count_off;
+    let d0 := load_word f cl_disp_count_off;
+    let _  := cl_close_scan_disps e f 0 d0;
+    let c1 := load_word f cl_count_off;
+    let d1 := load_word f cl_disp_count_off;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when c0 = c1 -> match d0 = d1 with
+        | true  -> 0
+        | false -> cl_close_dispatches e f
+      | _              -> cl_close_dispatches e f
+  )
+
+let cl_close_scan_disps : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f d d_end -> match true with
+    | _ when elaborate_failed e   -> 0
+    | _ when opposite (d < d_end) -> 0
+    | _ -> (
+      let row     := cl_disp_row d;
+      let call_ty := load_word f row;
+      let k       := load_half f (row + 4);
+      let at      := load_word f (row + 8);
+      let key     := load_half f (row + 6);
+      let n       := load_word f cl_count_off;
+      let first   := cl_first_candidate f key;
+      let _       := cl_close_one_disp e f call_ty key k at first n;
+      let _       := cl_index_candidates e f d d_end n;
+      cl_close_scan_disps e f (d + 1) d_end
+    )
+
+// After lowering the last lambda we can reuse the capture table.
+// Its first 6 KiB hold 1,024 bucket heads and one link per tag. A
+// head packs the domain key above a link. Links store the tag plus
+// one. Zero leads to the first entry outside the indexed prefix.
+let cl_candidate_links := cl_cap_base + 4096
+
+// The first dispatcher has had a chance to cache each new key.
+// Build chains only for large enough tables. A zero key may need
+// checker steps or new types on every visit. In that case leave
+// all dispatchers on the full scan.
+let cl_index_candidates : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f d count n -> match true with
+    | _ when 0 < d     -> 0
+    | _ when count < 8 -> 0
+    | _ when n < 8     -> 0
+    | _ when n = load_word f cl_indexed_off -> 0
+    | _ when elaborate_failed e             -> 0
+    | _ -> (
+      let _   := clear_words f cl_cap_base cl_candidate_links;
+      let end := match cl_link_candidates f n with
+        | true  -> n
+        | false -> 0;
+      store_word f cl_indexed_off end
+    )
+
+// Prepend from the last tag to the first, keeping each chain in tag
+// order. Matching keys still go through the full type comparison.
+let cl_link_candidates : bytes -> u32 -> bool :=
+  | f count -> match count with
+    | 0 -> true
+    | _ -> (
+      let tag := count - 1;
+      let key := load_half f (inst_cl_key_addr tag);
+      match key with
+        | 0 -> false
+        | _ -> (
+          let head := cl_candidate_head f key;
+          let link := load_word f head % 65536;
+          let _    := store_word f (cl_candidate_links + 4 * tag) link;
+          let _    := store_word f head (key * 65536 + count);
+          cl_link_candidates f tag
+        )
+    )
+
+// At most 512 keys occupy 1,024 slots. Adding 1, 2, ... visits every
+// slot once modulo a power of two, even for a stride of 1,024.
+let cl_candidate_head : bytes -> u32 -> u32 :=
+  | f key -> cl_probe_candidate f key (key % 1024) 1
+
+let cl_probe_candidate : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f key i step -> (
+    let addr  := cl_cap_base + 4 * i;
+    let found := load_word f addr / 65536;
+    match true with
+      | _ when found = 0   -> addr
+      | _ when found = key -> addr
+      | _                  -> cl_probe_candidate f key ((i + step) % 1024) (step + 1)
+  )
+
+let cl_first_candidate : bytes -> u32 -> u32 :=
+  | f key -> (
+    let end := load_word f cl_indexed_off;
+    match true with
+      | _ when end = 0 -> 0
+      | _ when key = 0 -> 0
+      | _ -> cl_candidate (load_word f (cl_candidate_head f key) % 65536) end
+  )
+
+let cl_candidate : u32 -> u32 -> u32 :=
+  | link end -> match link with
+    | 0 -> end
+    | _ -> link - 1
+
+let cl_close_one_disp :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f call_ty key k at c c_end -> match true with
+    | _ when elaborate_failed e   -> 0
+    | _ when opposite (c < c_end) -> 0
+    | _ -> (
+      let crow := cl_entry_row c;
+      let c_ty := load_word f (crow + 8);
+      let m    := load_word f (crow + 12);
+      let _    := match true with
+        | _ when opposite (p2_dispatch_match e f c c_ty call_ty key) -> 0
+        | _ when m = k -> 0
+        | _ when m < k -> (
+          let rem_ty := cl_arrow_after e c_ty m;
+          cl_register_dispatch e f rem_ty (k - m) at
+        )
+        | _ -> (
+          let rem_ty := cl_arrow_after e c_ty k;
+          cl_register_partial e f c false rem_ty (m - k) k at
+        );
+      let next := cl_next_candidate f key c;
+      cl_close_one_disp e f call_ty key k at next c_end
+    )
+
+// A dispatcher can add partial applications. Continue through those
+// new tags one at a time. A dispatcher with an open domain sees all tags.
+let cl_next_candidate : bytes -> u32 -> u32 -> u32 :=
+  | f key tag -> (
+    let end := load_word f cl_indexed_off;
+    match true with
+      | _ when opposite (tag < end) -> tag + 1
+      | _ when key = 0              -> tag + 1
+      | _ -> cl_candidate (load_word f (cl_candidate_links + 4 * tag)) end
+  )
+
+// Phase 4 collects candidates for each dispatcher before emitting its arms.
+let cl_collect_matches :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32) :=
+  | e f call_ty key base i n cnt env_c imm_c at -> match i < n with
+      | false -> (cnt, env_c, imm_c)
+      | true  -> (
+        let crow := cl_entry_row i;
+        let c_ty := load_word f (crow + 8);
+        let ok   := p2_dispatch_match e f i c_ty call_ty key;
+        match ok with
+          | false -> (
+            let next := cl_next_candidate f key i;
+            cl_collect_matches e f call_ty key base next n cnt env_c imm_c at
+          )
+          | true  -> cl_record_match e f call_ty key base i n cnt env_c imm_c at
+      )
+
+let cl_record_match :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32) :=
+  | e f call_ty key base i n cnt env_c imm_c at -> match base + cnt < 2048 with
+      | false -> (exhausted e limit_steps at, 0, 0)
+      | true  -> (
+        let _    := store_word f (ir_scratch_base + (base + cnt) * 8) i;
+        let _    := store_word f (ir_scratch_base + (base + cnt) * 8 + 4) 0;
+        let next := cl_next_candidate f key i;
+        match load_word f (cl_entry_row i + 24) with
+          | 0 -> cl_collect_matches e f call_ty key base next n (cnt + 1)
+            env_c (imm_c + 1) at
+          | _ -> cl_collect_matches e f call_ty key base next n (cnt + 1)
+            (env_c + 1) imm_c at
+      )
