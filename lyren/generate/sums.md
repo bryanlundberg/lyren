@@ -57,6 +57,21 @@ let assoc  := | k v -> (| empty | entry ((k, v), assoc k v))
 - A type parameter that no field names takes no room, but two instances that differ in
   it are two types.
 
+## Constructors as values
+
+`round` in `ap round 7` is the function `| (x : u32) -> round x`, whose input has the
+type that the declaration writes for the payload. `node` with two fields is
+`| (x, y) -> node (x, y)`, since each field may own something, and `some` is
+`| x -> some x`. The function is a declaration that the first use makes, see
+[built.lyr](built.lyr). So a constructor holds nothing, and one that requests a slot does
+so in the call, under the provider that serves there.
+
+One of a sum with type parameters is a [generic function](lowering.md), so a binding
+without an arrow, as `let f := full;`, is unsupported `instance`. A parameter that the
+payload does not name, as `b` for `left`, is a guess as above. If what surrounds the call
+asks for another type, that is unsupported `instance` too. A record or `ok` as a value is
+unsupported in the checker.
+
 ## Records with type parameters
 
 ```lyren

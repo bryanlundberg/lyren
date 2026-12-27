@@ -59,6 +59,7 @@ output and a verdict. These files follow.
 | | [records.lyr](records.lyr) constructs a record and reads its fields, and [field_moves.lyr](field_moves.lyr) moves one out of a local. |
 | | [room.lyr](room.lyr) writes the places in the [machine](program.md) that the size of its memory decides. |
 | | [sealed.lyr](sealed.lyr) makes the constructor clauses of `new t with` a function and calls it. |
+| | [built.lyr](built.lyr) makes a function of a constructor that is a value, as `round` in `ap round 7`. |
 | | [options.lyr](options.lyr) lowers `some e` and `none`, finds the type of a `none` and prints an option or a result. |
 | | [results.lyr](results.lyr) lowers `ok e` and `err e` of a [result](results.md). [holders.lyr](holders.lyr) drops and takes apart [options and results with owners](holders.md). |
 | | [variants.lyr](variants.lyr) lowers and prints a constructor of a sum that copies. |

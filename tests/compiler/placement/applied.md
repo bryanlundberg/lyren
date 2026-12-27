@@ -23,6 +23,10 @@ what the checker and the evaluator say of them.
 | applied_cover | No arm for `left`. | rejected coverage at the arms |
 | applied_later | Only the second argument tells `b`. | unsupported instance at the argument |
 | applied_guessed | Only a later use tells `b`. | unsupported expression at that use |
+| closure_constructor_many | Constructors with a word, a pair and a letter as values, `some`, one in a binding and one in a chain. | `value (10, 18, 5, true, some 6)` |
+| closure_constructor_slots | Constructors that ask for a slot. The second `node` fails and drops both of its trees. | `r+1 r+2 r+N r-1 r-2`, `s+1 s+2 s!N s-2 s-1`, heap 0, `fail oom` |
+| closure_constructor_open | A binding names one with a letter without an arrow. | unsupported instance at `f` |
+| closure_constructor_guessed | The payload does not tell a letter of the sum, only the binding does. | unsupported instance at `apply` |
 | generic_chain | Twelve generic functions, each typed within the one that calls it, at two types. | `value (30, 30)` |
 | template_entry | One record at four pairs of types, which a generic function takes apart. | `value (entry (key true, value 4), entry (key 5000000001, value "one"))` |
 | template_nested | A record of records, and initializers of fields that no value gives. | `value (2, 3, both (left 1, right 2), 10, 2)` |
@@ -36,6 +40,7 @@ The checker rejects applied_argument, applied_other, applied_cover, template_arg
 and template_other at the same offsets. It accepts the others but applied_guessed, which
 it rejects for ownership at the second `v`: the written type makes that value an
 `either bool string`, and a string moves. The evaluator gives the same values for all
-that pass, 5 for applied_later and 1 for applied_guessed. The events come from the rules
-of [lowering](../../../lyren/generate/lowering.md): a node whose fields an arm took
+that pass, 5 for applied_later, closure_constructor_open and closure_constructor_guessed
+and 1 for applied_guessed, and fails with `oom` for closure_constructor_slots, as its
+program does. The events come from the rules of [lowering](../../../lyren/generate/lowering.md): a node whose fields an arm took
 prints nothing when it goes.

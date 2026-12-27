@@ -366,7 +366,7 @@ run prints, then what the [checker](../../../lyren/elaborate/) and the
 | closure_attempt | `attempt` around a function value. | unsupported handler at `with` |
 | closure_growth | A function that passes itself a new clause around the last. | unsupported recursion at `grow` |
 | closure_lent | A literal for a `b` that is a `str` in the function beside it. | `value "hey!"` |
-| closure_constructor | A constructor as a value. | unsupported expression at `leaf` |
+| closure_constructor | A constructor as a value. | `value 3` |
 | closure_prelude | `log` as a value. | `value 3` |
 | closure_word | `inc + 1`. | rejected type at `inc` |
 | closure_input | A word for a function of a bool. | unsupported instance at `3` |
@@ -614,7 +614,7 @@ closure_growth unsupported, whose recursion nothing certifies, closure_failure a
 closure_attempt for their handlers and closure_word at the same offset, and it rejects
 closure_input for type at its `3`. The evaluator gives
 the same value and logs for the others that pass. It also gives values for
-closure_choice, constructor, unread, provider, inner, swapped, instance and
+closure_choice, unread, provider, inner, swapped, instance and
 literal,
 whose verdicts are the generator's own.
 
