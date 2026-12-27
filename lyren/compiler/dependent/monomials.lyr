@@ -230,23 +230,6 @@ let pair_link :=
       arena.store32 b (other + 8) 0
     )
 
-// Last variable of a strictly increasing list, or zero on failure.
-// A plain list has only unit coefficients and no trailing numeral.
-let {super} linear_sum :=
-  | (b : bytes) (x previous : u32) (plain : bool) : (u32, bool) ->
-    match tag_of b x with
-      | 0 -> (previous, plain)
-      | 2 -> (previous, false)
-      | _ -> (
-        let (term, count, rest) := parts b x;
-        match tag_of b term with
-          | 1 when previous < term -> match count with
-            | 0 -> (0, false)
-            | 1 -> linear_sum b rest term plain
-            | _ -> linear_sum b rest term false
-          | _                      -> (0, false)
-      )
-
 // A disjoint pair can use direct expansion. With shared variables,
 // group the pairs by product before computing any coefficients.
 // Return zero for ordinary insertion if neither path applies.
@@ -312,28 +295,86 @@ let visit_key :=
   )
 
 // Allow for a constant on either side. Divide before multiplying so
-// even an oversized pair count cannot wrap. Budget a link and five
-// output records per pair. The table shares the output space.
+// even an oversized pair count cannot wrap.
 let grouped :=
   | (b : bytes) (x y zero rows cols : u32) : u32 -> (
-    let base := arena.load32 b 20;
-    let room := (arena.blocks b - base) / 20;
+    let base   := arena.load32 b 20;
+    let room   := (arena.blocks b - base) / 20;
+    let square := match rows = cols with
+      | true  -> same_terms b x y
+      | false -> false;
     match true with
-      | _ when room / rows < 6 * cols -> 0
-      | _ when rows * cols < 16       -> 0
+      | _ when too_large b x rows cols (room / rows) square -> 0
+      | _ when rows * cols < 16 -> 0
       | _ -> (
-        let _     := pair_links b x y y;
+        let _ := match square with
+          | true  -> pair_links b x 0 x
+          | false -> pair_links b x y y;
         let width := 2 * ((arena.load32 b 20 - base) / 20) + 1;
         let table := arena.scratch_words b width;
         match table with
           | 0 -> 0
-          | _ -> build_sum b (index_pairs b base table width 0) zero
+          | _ -> build_sum b (index_pairs b base table width 0) zero square
       )
   )
 
-// One contiguous link (53) per pair, in row order. Keep both source
-// terms intact so neither their product nor its coefficient is needed
-// while the borrowed table is live.
+// A square may share the first list for both inputs when every term
+// agrees, including its coefficient and the order of its factors.
+// Even equal sums need not share the same records.
+let same_terms :=
+  | (b : bytes) (x y : u32) : bool -> match x = y with
+    | true  -> true
+    | false -> (
+      let (p, a, xs) := parts b x;
+      let (q, c, ys) := parts b y;
+      match compare_nat b a c 0 with
+        | 0 when p = 0            -> q = 0
+        | 0 when same_order b p q -> same_terms b xs ys
+        | _                       -> false
+    )
+
+let same_order :=
+  | (b : bytes) (p q : u32) : bool -> match tag_of b p with
+    | _ when p = q -> true
+    | 69 when tag_of b q = 69 -> match first b p = first b q with
+      | true  -> same_order b (second b p) (second b q)
+      | false -> false
+    | _                       -> false
+
+// Budget a link and five output records per pair. A square has at most
+// rows*(rows+1)/2 pairs. If six records per pair would not fit, check
+// for a linear left operand. Then merged copies at most one factor
+// instead of the two allowed for here.
+let too_large :=
+  | (b : bytes) (x rows cols per_row : u32) (square : bool) : bool -> match true with
+    | _ when square             -> per_row < 3 * (rows + 1)
+    | _ when per_row < 5 * cols -> true
+    | _ when per_row < 6 * cols -> (
+      let (last, _) := linear_sum b x 0 true;
+      last = 0
+    )
+    | _                         -> false
+
+// Last variable of a strictly increasing list, or zero on failure.
+// A plain list has only unit coefficients and no trailing numeral.
+let {super} linear_sum :=
+  | (b : bytes) (x previous : u32) (plain : bool) : (u32, bool) ->
+    match tag_of b x with
+      | 0 -> (previous, plain)
+      | 2 -> (previous, false)
+      | _ -> (
+        let (term, count, rest) := parts b x;
+        match tag_of b term with
+          | 1 when previous < term -> match count with
+            | 0 -> (0, false)
+            | 1 -> linear_sum b rest term plain
+            | _ -> linear_sum b rest term false
+          | _                      -> (0, false)
+      )
+
+// One contiguous link (53) per pair in row order. With no separate
+// right list (y = 0), start each row at its diagonal. The omitted pair
+// (j,i) always follows (i,j), so the first occurrence never changes.
 let pair_links :=
   | (b : bytes) (x y inner : u32) : u32 -> match x with
     | _ when arena.failed b -> 0
@@ -346,8 +387,9 @@ let pair_links :=
         | _ when c = 0 -> 0
         | _            -> node b 53 0 x inner 0;
       match ys with
-        | 0 -> pair_links b xs y y
-        | _ -> pair_links b x  y ys
+        | 0 when y = 0 -> pair_links b xs 0 xs
+        | 0            -> pair_links b xs y y
+        | _            -> pair_links b x  y ys
     )
 
 let index_pairs :=
@@ -393,7 +435,7 @@ let same_pair :=
 // the factor order of its first pair. The constant comes last in row
 // order, so it can only be the first group visited here.
 let build_sum :=
-  | (b : bytes) (heads sum : u32) : u32 -> match heads with
+  | (b : bytes) (heads sum : u32) (square : bool) : u32 -> match heads with
     | _ when arena.failed b -> 0
     | 0 -> sum
     | _ -> (
@@ -401,21 +443,33 @@ let build_sum :=
       let (q, c, _) := parts b (second b heads);
       let more    := arena.at_pos b heads;
       let _       := arena.store32 b (heads + 4) 0;
-      let count   := contributions b more (times_nat b a c);
+      let count   := contributions b more (weight b heads a c square) square;
       let product := merged b p q;
       let next    := match product with
         | 0 -> numeral b count
         | _ -> counted b product count sum;
-      build_sum b (third b heads) next
+      build_sum b (third b heads) next square
     )
 
 let contributions :=
-  | (b : bytes) (link acc : u32) : u32 -> match link with
+  | (b : bytes) (link acc : u32) (square : bool) : u32 -> match link with
     | _ when arena.failed b -> 0
     | 0 -> acc
     | _ -> (
       let (_, a, _) := parts b (first b link);
       let (_, c, _) := parts b (second b link);
-      let next := add_nat b acc (times_nat b a c) 0 0;
-      contributions b (third b link) next
+      let next := add_nat b acc (weight b link a c square) 0 0;
+      contributions b (third b link) next square
     )
+
+// In a square the two term pointers are equal exactly on the diagonal.
+// Every other pair also accounts for its mirror, even in a larger group.
+let weight :=
+  | (b : bytes) (link a c : u32) (square : bool) : u32 -> (
+    let n := times_nat b a c;
+    match square with
+      | false -> n
+      | true  -> match first b link = second b link with
+        | true  -> n
+        | false -> add_nat b n n 0 0
+  )

@@ -81,6 +81,14 @@ For each product r, its coefficient is the sum of `a[p]*b[q]` over
 all pairs with `p*q = r`. For example, in `(N*a*a + 2*a*b + b*b)^2`
 the three contributions to `a*a*b*b` are N, 4 and N.
 
+For a square, take just the pairs `i <= j`. Count each pair on the
+diagonal once and double every other contribution, including those
+in a group with more than two pairs. In row order `(i,j)` precedes
+`(j,i)` for `i < j`, so the first occurrence of a product stays put.
+Use the same list for both factors only if the terms, coefficients and
+order of factors agree, including the constant. Then equal term pointers
+identify the diagonal even if two terms happen to have equal values.
+
 Make a contiguous list of private links (53) in row order. Each link
 points to its two source terms. Index the links by the symmetric hash of
 the combined factors. Check each candidate by degree and multiplicities,
@@ -97,14 +105,17 @@ and add the contributions. Construct each product just once, in the
 factor order of the first pair. The constant pair comes last in row
 order, so the reversed walk starts with it when present.
 
-For m and n nonconstant terms the upper estimate is `(m+1)*(n+1)`
-pairs. Check by division before forming this product. Allow six records
-per estimated pair for the link, up to two copied factors, the sum cell,
-its numeral and the type of the numeral. Higher degrees and extra limbs
-use the ordinary arena checks. The temporary table of two words per
-actual pair plus one word fits in the space for the result.
+For m and n nonconstant terms, allow one extra term per side for the
+constant. The estimate is `(m+1)*(n+1)` pairs, or `(m+1)*(m+2)/2` for
+a square. Check by division before forming these products. Allow six
+records per pair for the link, up to two copied factors, the sum cell,
+its numeral and the type of the numeral. For a rectangular product
+with an ordered linear sum on the left, five suffice in this estimate.
+Only the left factors are copied, at most one here. Higher degrees and
+extra limbs use the ordinary arena checks. The temporary table of two
+words per actual pair plus one word fits in the space for the result.
 
-Below 16 estimated pairs, or if the space check fails, use insertion.
+When `(m+1)*(n+1) < 16` or the space check fails, use insertion.
 Factors requiring conversion also use insertion. That path and long
 probe chains can still take quadratic time in the number of pairs.
 

@@ -199,11 +199,22 @@ Reject 13 in place of 12. The control `(c*a+c*b)*(d*b+d*a)` shares
 variables only in the second factors. The term `a*b*c*d` must count
 twice, even though the factors occur in different orders.
 
-For the sum S of 12 distinct variables, compare `(S*S)*(S*S)` with
-`S*(S*(S*S))` and reject an extra unit. S squared has 78 terms. The
-6,084 pairs on the left reduce to the 1,365 multisets of size four.
+For sums S of 12 and 19 distinct variables, compare `(S*S)*(S*S)` with
+`S*(S*(S*S))` and reject an extra unit. With 19 variables, S squared
+has 190 terms. Its square needs 18,145 pairs with repetition in place
+of 36,100 ordered pairs. Both sides have 7,315 multisets of size four.
+For 19 variables, both checks used to run out of space. They need both
+the triangular traversal on the left and the tighter space estimate for
+the linear multiplier on the right.
 For 32 variables, `(x0*S+3)^2` must have the cross term `6*x0*S`,
 with `5*x0*S` rejected.
+
+Let P be `a*a + 2*a*b + b*b`. Changing the last coefficient from 1
+to 3 in the second operand adds `2*b*b*P` to the product. Replacing
+`2*a*b` by `2*a*c` exchanges `2*a*b*P` for `2*a*c*P`. Adding 1 adds
+P. In each case, treating the two operands as identical must fail.
+Ignoring the coefficient or checking just the first factor of a product
+made a temporary checker accept one of the false equations.
 
 Independently expand `(N*a*a + 2*a*b + b*b)^2` in descending powers
 of a. The coefficients are N squared, 4N, 2N+4, 4 and 1. For N equal
