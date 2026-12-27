@@ -16,9 +16,12 @@ let env.std.list.(cons, list, nil)
 
 let main :=
   | () -> (
-    show (cons ("--seed", cons ("4", cons ("a.lyr", cons ("--dry-run", nil)))));
-    show (cons ("-seed=5", cons ("--", cons ("--seed", nil))));
-    show (cons ("--seeds", cons ("4", nil)))
+    let files := cons ("a.lyr", cons ("--dry-run", nil));
+    show (cons ("--seed", cons ("4", files)));
+    let after := cons ("--", cons ("--seed", nil));
+    show (cons ("-seed=5", after));
+    let value := cons ("4", nil);
+    show (cons ("--seeds", value))
   )
 
 let show : list str -> () / alloc, fail oom, log :=
@@ -77,9 +80,16 @@ is wrong with it:
   of a value that may be missing.
 
 ```text
-value_of n (parse options (a + ["--n=v"])) = some v, if n is a setting of options
+value_of n (parse options (a + ["--n=v"])) = some v
 operands (parse options (a + ["--"] + b)) = operands (parse options a) + b
+operands (parse options a) = a, if no item of a starts with a dash
 ```
+
+The first two hold if `n` is a setting of `options`, `a` has no `--` and `a` does not
+end with a setting that waits for its value. With `a = ["--seed"]` the next argument
+is the value of `seed`, whatever it looks like. A
+[program](../../../tests/next/flags/flags_laws.lyr) tries these laws and one for an
+option that is not in the list, on 6 lists of arguments.
 
 The module has the functions of [the bootstrap library](../flags/README.md), which
 gives the four answers of `parse` as one sum. The

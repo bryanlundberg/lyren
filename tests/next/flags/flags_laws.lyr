@@ -1,0 +1,166 @@
+// The laws of env.std.flags for each list of arguments below. main writes each law
+// that held and fails at one that did not. The options are the switch dry-run and the
+// settings seed and o. Two lists of texts are compared item by item.
+let env.demo.laws.(broken, held, law, outcome)
+let env.std.flags
+let env.std.flags.(setting, switch)
+let env.std.list
+let env.std.list.(cons, list, nil)
+
+let main :=
+  | () -> (
+    every last_wins
+      |> law "value_of n (parse (a + [--n=v])) = some v, if a has no -- and ends whole"
+      |> log;
+    every rest_stays
+      |> law "operands (parse (a + [--] + b)) = operands (parse a) + b, for such an a"
+      |> log;
+    every words_stay
+      |> law "operands (parse a) = a, if no item of a starts with a dash"
+      |> log;
+    every stops
+      |> law "parse (a + [--none] + b) fails with the name none, for such an a"
+      |> log
+  )
+
+let last_wins : u32 -> bool / alloc :=
+  | n -> match with (attempt oom) (won n) with
+    | ok answer -> answer
+    | err _     -> false
+
+let won : u32 -> bool / alloc, fail oom :=
+  | n -> (
+    let end := cons ("--seed=v", nil);
+    valued (list.append end (whole n))
+  )
+
+let valued : list str -> bool / alloc, fail oom :=
+  | all -> (
+    let options := known ();
+    match with (attempt flags.problem) (flags.parse options all) with
+      | err _    -> false
+      | ok found -> is "v" (flags.value_of "seed" found)
+  )
+
+let is : str -> option str -> bool :=
+  | wanted (some value) -> decide_bool (value = wanted)
+  | _ none              -> false
+
+let rest_stays : u32 -> bool / alloc :=
+  | n -> match with (attempt oom) (stayed n) with
+    | ok answer -> answer
+    | err _     -> false
+
+// For each of the three lists that may stand behind the two dashes.
+let stayed : u32 -> bool / alloc, fail oom :=
+  | n -> behind n 0 ∧ behind n 1 ∧ behind n 2
+
+let behind : u32 -> u32 -> bool / alloc, fail oom :=
+  | n m -> (
+    let all := list.append (cons ("--", later m)) (whole n);
+    gives (list.append (later m) (plain n)) all ∧ gives (plain n) (whole n)
+  )
+
+// Whether parse reads a list and gives these operands.
+let gives : list str -> list str -> bool / alloc, fail oom :=
+  | wanted all -> (
+    let options := known ();
+    match with (attempt flags.problem) (flags.parse options all) with
+      | err _    -> false
+      | ok found -> same (flags.operands found) wanted
+  )
+
+let words_stay : u32 -> bool / alloc :=
+  | n -> match with (attempt oom) (words_kept n) with
+    | ok answer -> answer
+    | err _     -> false
+
+let words_kept : u32 -> bool / alloc, fail oom :=
+  | n -> gives (words n) (words n)
+
+let stops : u32 -> bool / alloc :=
+  | n -> match with (attempt oom) (stopped n) with
+    | ok answer -> answer
+    | err _     -> false
+
+let stopped : u32 -> bool / alloc, fail oom :=
+  | n -> (
+    let end := cons ("--none", later n);
+    refused (list.append end (whole n))
+  )
+
+let refused : list str -> bool / alloc, fail oom :=
+  | all -> (
+    let options := known ();
+    match with (attempt flags.problem) (flags.parse options all) with
+      | ok _    -> false
+      | err why -> named why
+  )
+
+let named : flags.problem -> bool :=
+  | why -> decide_bool (string.view why.name = "none") ∧ unknown why.what
+
+let unknown : flags.flaw -> bool :=
+  | flags.unknown -> true
+  | _             -> false
+
+let same : list str -> list str -> bool :=
+  | nil nil -> true
+  | (cons (x, xs)) (cons (y, ys)) -> (
+    match decide_bool (x = y) with
+      | true  -> same xs ys
+      | false -> false
+  )
+  | _ _ -> false
+
+let known : () -> list flags.flag / alloc, fail oom :=
+  | () -> cons (switch "dry-run", cons (setting "seed", cons (setting "o", nil)))
+
+let every : (u32 -> bool / alloc) -> outcome / alloc :=
+  | holds -> every_from 0 holds
+
+let every_from : u32 -> (u32 -> bool / alloc) -> outcome / alloc :=
+  | n holds -> match (n < 6, holds n) with
+    | (false, _)    -> held
+    | (true, true)  -> every_from (n + 1) holds
+    | (true, false) -> broken
+
+// Lists without the two dashes that end with no setting that waits for its value. In
+// the last one the setting o has the value --seed.
+let whole : u32 -> list str / alloc, fail oom :=
+  | 0 -> nil
+  | 1 -> cons ("x", nil)
+  | 2 -> cons ("--dry-run", nil)
+  | 3 -> cons ("--seed", cons ("4", nil))
+  | 4 -> cons ("a", cons ("--seed=5", cons ("b", nil)))
+  | _ -> cons ("-", cons ("-o", two "--seed" ""))
+
+let two : str -> str -> list str / alloc, fail oom :=
+  | a b -> cons (a, cons (b, nil))
+
+// The operands of each of those lists.
+let plain : u32 -> list str / alloc, fail oom :=
+  | 0 -> nil
+  | 1 -> cons ("x", nil)
+  | 2 -> nil
+  | 3 -> nil
+  | 4 -> cons ("a", cons ("b", nil))
+  | _ -> cons ("-", cons ("",  nil))
+
+// What may stand behind the two dashes or behind an option that parse refuses.
+let later : u32 -> list str / alloc, fail oom :=
+  | 0 -> nil
+  | 1 -> cons ("--seed", nil)
+  | 2 -> cons ("--", cons ("x", nil))
+  | 3 -> cons ("--seed=", nil)
+  | 4 -> cons ("a=b", cons ("-", nil))
+  | _ -> cons ("--dry-run=yes", nil)
+
+// Lists where no item starts with a dash.
+let words : u32 -> list str / alloc, fail oom :=
+  | 0 -> nil
+  | 1 -> cons ("x", nil)
+  | 2 -> cons ("",     cons ("a=b", nil))
+  | 3 -> cons ("seed", cons ("4",   nil))
+  | 4 -> cons ("a-b", cons ("c--", cons ("=", nil)))
+  | _ -> cons ("dry-run", nil)
