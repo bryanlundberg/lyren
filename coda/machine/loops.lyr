@@ -1,0 +1,112 @@
+// The loops of a function. An edge that goes back leads to the head of a loop, and the loop
+// has the blocks from which that edge can be reached without its head. The order of flow.lyr
+// does not tell them apart: a block behind a loop can come before the last one inside.
+//
+// The blocks are visited from the end of the order, so what follows a block is known before
+// it. A block is in the loops of each block that it leads to, and in the one that it goes
+// back to. See Wei, Mao, Zou and Chen, "A New Algorithm for Identifying Loops in
+// Decompilation", 2007.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.tables
+
+// Two bytes for each block, by its number in the order from 1 on: the number of the head of
+// the innermost loop around it or 0, and `head` more if it is a head itself. A head has the loop
+// around its own one there. needs.lyr had its ways in these cells, and jumps.lyr takes them
+// later.
+let {pub} row : u32 -> u32 :=
+  | number -> tables.block (number - 1) + 2
+
+let head := 32768
+
+let {pub} find : bytes -> u32 -> u32 :=
+  | b reached -> (
+    let _ := forget b reached;
+    visit b reached 1
+  )
+
+let forget : bytes -> u32 -> u32 :=
+  | b number -> match number with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store b (row number) 0;
+      forget b (number - 1)
+    )
+
+let visit : bytes -> u32 -> u32 -> u32 :=
+  | b reached number -> match reached < number with
+    | true  -> 0
+    | false -> (
+      let n := reached - number |> flow.nth b reached;
+      let (way, left) := flow.ending b n |> code.first_edge b;
+      let _ := edges b number way left;
+      visit b reached (number + 1)
+    )
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b number way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let to := cells.load b way |> flow.order b;
+      let _  := match to < number with
+        | true  -> around_of b to |> enclose b number
+        | false -> (
+          let _ := cells.store b (row to) (around_of b to + head);
+          enclose b number to
+        );
+      let (following, rest) := code.next_edge b way left;
+      edges b number following rest
+    )
+
+// The head of the loop around a block, or around the loop of a head.
+let {pub} around : u32 -> u32 :=
+  | cell -> cell % head
+
+let around_of : bytes -> u32 -> u32 :=
+  | b number -> row number |> cells.load b |> around
+
+let set_around : bytes -> u32 -> u32 -> u32 :=
+  | b number to -> (
+    let is_head := cells.load b (row number) / head;
+    cells.store b (row number) (to + head * is_head)
+  )
+
+// A block is in the loop of this head, too. The heads around it stay in their order, and the
+// innermost one has the lowest number. A loop that this block enters past the head does not
+// count, since its head can come later.
+let enclose : bytes -> u32 -> u32 -> u32 :=
+  | b number loop -> match loop with
+    | _ when loop < number + 1 -> 0
+    | _ -> (
+      let next := around_of b number;
+      match next with
+        | 0 -> set_around b number loop
+        | _ when next = loop -> 0
+        | _ when next < loop -> enclose b next loop
+        | _ -> (
+          let _ := set_around b number loop;
+          enclose b loop next
+        )
+    )
+
+// The head of the innermost loop that a block is in, which can be its own number, or 0.
+let {pub} innermost : u32 -> u32 -> u32 :=
+  | number cell -> match cell / head with
+    | 0 -> cell
+    | _ -> number
+
+let {pub} depth : bytes -> u32 -> u32 :=
+  | b number ->
+    deeper b (row number |> cells.load b |> innermost number) 0
+
+let deeper : bytes -> u32 -> u32 -> u32 :=
+  | b loop found -> match loop with
+    | 0 -> found
+    | _ -> deeper b (around_of b loop) (found + 1)

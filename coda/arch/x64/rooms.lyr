@@ -329,14 +329,87 @@ let take : bytes -> u32 -> u32 -> question :=
     match cells.load4 b there < e with
       | false -> none
       | true  -> (
-        let _ := cells.store4 b there e;
-        match code.after b at |> comes_to_call b with
-          | false -> compares
+        let next := code.after b at;
+        let _    := cells.store4 b there e;
+        match comes_to_call b next with
+          | false -> (
+            let _ := e + ahead b next (most - e) |> cells.store4 b there;
+            compares
+          )
           | true  -> (
             let _ := cells.store4 b lost e;
             subtracts
           )
       )
+  )
+
+// What the next `enter` takes, if every way leads to it and only values are computed
+// before. One question is enough for both then, and it stands in front of the loop if the
+// second one is at the head of a loop.
+let ahead : bytes -> u32 -> u32 -> u32 :=
+  | b at room -> match code.form b at with
+    | words.literal  -> ahead b (code.after b at) room
+    | words.pair     -> match divides b at with
+      | true  -> 0
+      | false -> ahead b (code.after b at) room
+    | words.single   -> ahead b (code.after b at) room
+    | words.testing  -> ahead b (code.after b at) room
+    | words.charging -> entered b at room
+    | words.formless -> match code.finish b at with
+      | words.jump     -> (
+        let (way, _) := code.first_edge b at;
+        cells.load b way |> flow.start b |> code.after_list b |> first_entered b room
+      )
+      | words.return   -> 0
+      | words.switch   -> 0
+      | words.tail     -> 0
+      | words.trap     -> 0
+      | words.tail_ref -> 0
+      | words.endless  -> 0
+    | words.acting   -> 0
+    | words.calling  -> 0
+    | words.on_vectors  -> 0
+    | words.on_floats   -> 0
+    | words.referring   -> 0
+    | words.calling_ref -> 0
+    | words.atomic      -> 0
+    | words.spawning    -> 0
+    | words.joining     -> 0
+
+// The same in the block behind a jump, where the search ends.
+let first_entered : bytes -> u32 -> u32 -> u32 :=
+  | b room at -> match code.form b at with
+    | words.literal  -> code.after b at |> first_entered b room
+    | words.pair     -> match divides b at with
+      | true  -> 0
+      | false -> code.after b at |> first_entered b room
+    | words.single   -> code.after b at |> first_entered b room
+    | words.testing  -> code.after b at |> first_entered b room
+    | words.charging -> entered b at room
+    | words.formless -> 0
+    | words.acting   -> 0
+    | words.calling  -> 0
+    | words.on_vectors  -> 0
+    | words.on_floats   -> 0
+    | words.referring   -> 0
+    | words.calling_ref -> 0
+    | words.atomic      -> 0
+    | words.spawning    -> 0
+    | words.joining     -> 0
+
+// A division can end the program before it asks for more.
+let divides : bytes -> u32 -> bool :=
+  | b at -> code.operation b at - 4 < 4
+
+let entered : bytes -> u32 -> u32 -> u32 :=
+  | b at room -> (
+    let way := code.operation b at |> words.charge_of;
+    match way with
+      | words.enter -> match room < cells.load4 b (at + 2) with
+        | true  -> 0
+        | false -> cells.load4 b (at + 2)
+      | words.leave -> 0
+      | words.spend -> 0
   )
 
 let at_end : bytes -> u32 -> bool :=
@@ -384,14 +457,16 @@ let {pub} enter : bytes -> u32 -> u32 -> u32 :=
     match cells.load4 b is_lazy with
       | 0 -> subtract b n to
       | _ -> (
-        let e    := cells.load4 b taken + n;
-        let more := e - cells.load4 b lost;
+        let e   := cells.load4 b taken + n;
+        let had := cells.load4 b lost;
         match take b at e with
           | none      -> to
-          | subtracts -> subtract b more to
-          | compares ->
+          | subtracts -> subtract b (e - had) to
+          | compares -> (
+            let more := cells.load4 b there - had;
             encoder.change_number b words.eq 0 (encoder.register bank.room) more to
               |> debts.trap b (branches.jump_if encoder.below)
+          )
       )
   )
 
@@ -430,6 +505,20 @@ let {pub} after_charge : bytes -> u32 -> u32 -> (u32, u32) :=
           | true  -> (0, e)
           | false -> (1, e + n)
   )
+
+// Whether the first charge of block n needs no code, wherever the block is written.
+let {pub} is_free : bytes -> u32 -> u32 -> bool :=
+  | b n at -> match cells.load4 b is_lazy with
+    | 0 -> false
+    | _ -> match code.operation b at |> words.charge_of with
+      | words.leave -> true
+      | words.spend -> false
+      | words.enter -> (
+        let known := cells.load b (row (flow.parent b n) + 4);
+        match known < cells.load b (row n) + cells.load4 b (at + 2) with
+          | true  -> false
+          | false -> true
+      )
 
 // Someone else reads r14 next.
 let {pub} settle : bytes -> u32 -> u32 :=

@@ -384,6 +384,9 @@ is called or returned to. So r14 [follows](rooms.lyr) `enter` and `leave` no ear
 than that. An `enter` compares, and only if the function has not yet asked for as many
 bytes on the same path. A function that calls nothing never changes r14.
 
+The charge in front of a loop is the exception. If the loop asks for room in each turn, the
+question comes [ahead](rooms.lyr) of it, so that the turns ask nothing.
+
 This takes for granted that every function gives back what it took. The programs of C0
 do. For a module with another function r14 follows each `enter` and `leave`.
 

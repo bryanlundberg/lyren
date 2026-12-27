@@ -78,7 +78,7 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
    the two can change sides. If they cannot, any other free register is better than the second
    one, since that has to wait until the first operand is in its place.
 5. If all of these are taken, [weights.lyr](weights.lyr) says how many instructions use
-   each value, where one in a loop counts three times. Each value has a weight for each
+   each value, where one in a [loop](loops.lyr) counts three times. Each value has a weight for each
    instruction of its life then. The value takes the register of the one that has the least,
    if that is less than its own. That one gets a slot instead, for its whole life: a slot
    that nothing has had before, so it is free in all earlier places as well. If there is no
@@ -459,6 +459,7 @@ of the program. The last two also import its
 | [lasts.lyr](lasts.lyr) | The last use of each value in a block |
 | [carried.lyr](carried.lyr) | [Words that are the bits of a float](#words-that-are-bits-of-floats) |
 | [wishes.lyr](wishes.lyr) | Which values need a spot, live across a call or save a move |
+| [loops.lyr](loops.lyr) | The loops of a function |
 | [weights.lyr](weights.lyr) | How much a register saves for each value |
 | [pairs.lyr](pairs.lyr) | Which two vectors share a wide register or two slots |
 | [spots.lyr](spots.lyr) | The choice |
