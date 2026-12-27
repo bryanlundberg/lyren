@@ -258,6 +258,15 @@ name. The filter says whether its group is total or diverges.
   A loop may still shrink a later input of a wider member, which no
   graph shows, so a group with such a member that fails is unsupported
   `recursion`, not rejected.
+- **Composition.** Each row of a graph names at most one caller input.
+  The argument has one source of size, if any. Settling a bound can
+  relabel or erase that relation. To compose two calls, follow a row of
+  the second back to its input in the middle, then follow that row of
+  the first. Every other path has an unknown step. The result therefore
+  has at most one relation per row too. [The filter](components.lyr)
+  reads at most two rows per output row and still charges one step per
+  entry, including every unknown. If a future argument can give several
+  relations, the composition must consider every path again.
 - **Escapes.** A member used other than in a full call, as an argument
   or by partial application, may be called from anywhere, so its group
   is not certified. Application takes one argument after another, so

@@ -51,7 +51,20 @@ Each function calls the next with its one input unchanged. Each ten-member
 ring fits the [closure budget](../../../lyren/elaborate/recursion.md)
 with 100 graphs and 57,471 steps including the first idempotent loop check.
 Only the last ring exceeds the budget, at `f320`. The filter must print
-`limit calls@18984`. In a separate function of four inputs one call
+`limit calls@18984`.
+
+Two further units check graph composition.
+
+- With three inputs passed unchanged a ring of nine fits. A ring of ten
+  starting at `f9` must reach `limit calls@850` since each composition
+  costs nine entries, even with just three known relations.
+- Forty rings of eight pass `y z w x` for `x y z w`. Eight rotations
+  restore the inputs, so each pair of functions has one graph. A last
+  ring of nine keeps a rotation after one lap and its powers give several
+  graphs for each pair. The filter must reach `limit calls@37224` at
+  `f320`.
+
+In a separate function of four inputs one call
 shrinks the fourth and the other loops forever on zero. Their graphs
 differ only in the last entry. Rejection must point at the second call.
 
@@ -180,6 +193,10 @@ Each of these changes made the replay fail.
   `limit calls@4`. Charging no comparisons let all 33 rings pass.
 - Comparing only the first three rows of each graph accepts the loop on
   zero as total.
+- Computing every path through the middle ran out of native fuel before
+  the last ring of rotations on Apple silicon. Charging only the rows
+  accepts both rings of three-input functions. Following the output row
+  directly in the first graph rejects swapped_descent.
 
 ## Run one program
 

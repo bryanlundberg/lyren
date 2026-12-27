@@ -404,41 +404,56 @@ let locals_verdict :=
     case_require "many locals" line (same_bytes start expected) "another verdict"
   )
 
-// Each function calls the next on the same input. The last closes the ring.
+// Each function calls the next. The last closes the ring.
 let write_ring :=
-  | (fd first i stop : u32) : u32 -> (
+  | (fd first i stop : u32) (head tail : bytes) : u32 -> (
     let next := match i + 1 = stop with
       | true  -> first
       | false -> i + 1;
     let name := append_bytes "let f" (digits i);
-    let head := " : u32 -> u32 / diverge :=\n  | (x : u32) -> f";
-    let call := append_bytes (digits next) " x\n\n";
+    let call := append_bytes (digits next) tail;
     let line := append_bytes name (append_bytes head call);
     let _    := write_part fd line 0 (size line);
     match i + 1 = stop with
       | true  -> 0
-      | false -> write_ring fd first (i + 1) stop
+      | false -> write_ring fd first (i + 1) stop head tail
   )
 
-// Each ring of ten fits the closure budget. Only the last group, of
-// eleven, may exhaust it. Its root f320 starts at byte 18,984.
+// Each ring fits the closure budget until the last, with one more member.
 let write_rings :=
-  | (fd first : u32) : u32 -> match first with
-    | 320 -> write_ring fd first first (first + 11)
-    | _   -> (
-      let _ := write_ring fd first first (first + 10);
-      write_rings fd (first + 10)
+  | (fd first last count : u32) (head tail : bytes) : u32 -> match first < last with
+    | false -> write_ring fd first first (first + count + 1) head tail
+    | true  -> (
+      let _ := write_ring fd first first (first + count) head tail;
+      write_rings fd (first + count) last count head tail
     )
+
+let check_rings :=
+  | (dir buffer said : bytes) (last count : u32) (head tail expected : bytes) : u32 -> (
+    let program := append_bytes dir "recursion-rings.lyr";
+    let fd      := checked (open_file program 577 384) program;
+    let _       := write_rings fd 0 last count head tail;
+    let _       := checked (host_close fd) program;
+    let line    := program_verdict dir buffer said program;
+    case_require "rings" line (same_bytes line expected) expected
+  )
 
 let rings_verdict :=
   | (dir buffer said : bytes) : u32 -> (
-    let program := append_bytes dir "recursion-rings.lyr";
-    let fd      := checked (open_file program 577 384) program;
-    let _       := write_rings fd 0;
-    let _       := checked (host_close fd) program;
-    let line    := program_verdict dir buffer said program;
-    let right   := same_bytes line "limit calls@18984";
-    case_require "rings" line right "expected the limit at f320"
+    let one := " : u32 -> u32 / diverge :=\n  | (x : u32) -> f";
+    let _   := check_rings dir buffer said 320 10 one " x\n\n" "limit calls@18984";
+    // A ring of ten with three inputs exceeds the budget only when the
+    // unknown entries count too.
+    let triple := " : u32 -> u32 -> u32 -> u32 / diverge :=\n";
+    let bind   := "  | (x : u32) (y : u32) (z : u32) -> f";
+    let three  := append_bytes triple bind;
+    let _      := check_rings dir buffer said 9 9 three " x y z\n\n" "limit calls@850";
+    // Eight rotations restore all four inputs. A ninth leaves a permutation
+    // whose powers add distinct graphs for the same endpoints.
+    let signature := " : u32 -> u32 -> u32 -> u32 -> u32 / diverge :=\n";
+    let inputs    := "  | (x : u32) (y : u32) (z : u32) (w : u32) -> f";
+    let four      := append_bytes signature inputs;
+    check_rings dir buffer said 320 8 four " y z w x\n\n" "limit calls@37224"
   )
 
 // Only the last of the sixteen entries distinguishes the shrinking call

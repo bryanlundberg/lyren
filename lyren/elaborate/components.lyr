@@ -220,43 +220,51 @@ let step_relation :=
     | _ when first = second      -> first
     | _                          -> 0
 
-let better :=
-  | (left right : u32) : u32 -> match left < right with
-    | true  -> right
-    | false -> left
-
-// Entry k, i of the call of a followed by the call of c: the best relation
-// through any input j of the function in between.
-let composed_entry :=
-  | (g : bytes) (a c k i j stop best : u32) : u32 -> match j = stop with
-    | true  -> best
-    | false -> (
-      let through := step_relation (entry g a j i) (entry g c k j);
-      composed_entry g a c k i (j + 1) stop (better best through)
-    )
-
-// Fill only the entries of inputs that both ends have, a step each, so
-// the work follows the functions' widths.
-let fill_composition :=
-  | (e g : bytes) (a c graph k i : u32) : u32 -> (
-    let rows    := width_of g (graph_callee g c);
-    let columns := width_of g (graph_caller g a);
-    let middle  := width_of g (graph_callee g a);
-    match true with
-      | _ when opposite (k < rows)         -> graph
-      | _ when opposite (i < columns)      -> fill_composition e g a c graph (k + 1) 0
-      | _ when opposite (closure_step e g) -> graph
-      | _ -> (
-        let _ := set_entry g graph k i (composed_entry g a c k i 0 middle 0);
-        fill_composition e g a c graph k (i + 1)
-      )
+// A callee input relates to at most one caller input. Return its
+// position and relation, or a position outside every row.
+let row_relation :=
+  | (g : bytes) (graph k : u32) : (u32, u32) -> (
+    let row := load_word g (entry_at graph k 0);
+    match row with
+      | 0                -> (4, 0)
+      | _ when row < 256 -> (0, row)
+      | _ when row < 65536    -> (1, row / 256)
+      | _ when row < 16777216 -> (2, row / 65536)
+      | _                     -> (3, row / 16777216)
   )
 
-// Open the composition of a and c in the next free record.
+// relate_arguments records at most one input per row and settling bounds
+// can only remove or relabel it. Follow that input through both calls.
+// All other paths have an unknown step, so the result has the same property.
+let fill_composition :=
+  | (g : bytes) (a c graph rows middle columns k : u32) : u32 ->
+    match k < rows with
+      | false -> graph
+      | true  -> (
+        let (j, second) := row_relation g c k;
+        let _ := match j < middle with
+          | false -> 0
+          | true  -> (
+            let (i, first) := row_relation g a j;
+            match i < columns with
+              | false -> 0
+              | true  -> set_entry g graph k i (step_relation first second)
+          );
+        fill_composition g a c graph rows middle columns (k + 1)
+      )
+
+// Charge every entry of the rectangle, including the unknown ones.
 let compose :=
   | (e g : bytes) (a c : u32) : u32 -> (
-    let graph := open_graph g (graph_caller g a) (graph_callee g c) (graph_origin g a);
-    fill_composition e g a c graph 0 0
+    let caller  := graph_caller g a;
+    let callee  := graph_callee g c;
+    let graph   := open_graph g caller callee (graph_origin g a);
+    let rows    := width_of g callee;
+    let columns := width_of g caller;
+    let middle  := width_of g (graph_callee g a);
+    match closure_cost e g (rows * columns) with
+      | false -> graph
+      | true  -> fill_composition g a c graph rows middle columns 0
   )
 
 let compose_into_group :=

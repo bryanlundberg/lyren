@@ -65,9 +65,11 @@ covered at that time. Look for new ones first, for example with
 
 The [recursive group filter](../lyren/elaborate/recursion.md) indexes
 size-change graphs by caller and callee after the component search.
-[Suite 43](../tests/compiler/recursion/) now reaches the last of 33 rings
-and reports `limit calls@18984`. When changing composition, check the
-four-input cases and keep the cost of every entry.
+Composition follows the single possible source of each argument.
+[Suite 43](../tests/compiler/recursion/) reaches `limit calls@18984`
+with one input, `limit calls@850` with three and `limit calls@37224`
+with four rotated inputs. Check the order and cost of graph meetings
+when skipping pairs whose endpoints do not meet.
 
 The [C0 module linker](../lyren/bootstrap/c0/core/modules.lyr) resumes
 allocation at the last alias of a name. [Suite 65](../tests/compiler/native/)
