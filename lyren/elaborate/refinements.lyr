@@ -15,7 +15,24 @@ let makes_refinement :=
         | true  -> find_local b e head + find_declaration b e head = 0
   )
 
-// The type of a declaration that refines an integer type.
+// Whether a refinement may select values of this type: an integer, or a product without
+// labels whose components are integers.
+let refinable :=
+  | (e : bytes) (ty : u32) : bool -> match integer_type e ty with
+    | true  -> true
+    | false -> match type_kind e ty = type_product with
+      | true  -> refines_components e ty
+      | false -> false
+
+let refines_components :=
+  | (e : bytes) (component : u32) : bool -> match component with
+    | 0 -> true
+    | _ when 0 < type_effects e component -> false
+    | _ -> match integer_type e (resolve e (type_first e component)) with
+      | true  -> refines_components e (type_second e component)
+      | false -> false
+
+// The type of a declaration that refines an integer type or a product of them.
 let refined_type :=
   | (b e : bytes) (node : u32) : u32 -> (
     let carrier   := next_sibling b (first_child b node);
@@ -30,7 +47,7 @@ let refined_type :=
         let ty := resolve e (type_of_tree b e carrier);
         match true with
           | _ when elaborate_failed e -> 0
-          | _ when integer_type e ty  -> (
+          | _ when refinable e ty     -> (
             let clauses := unwrapped b predicate;
             let _       := check_predicate b e clauses ty;
             new_type e type_refined ty clauses 0 at
@@ -57,7 +74,7 @@ let check_predicate :=
       | _ when 0 < next_sibling b pattern -> unsupported e missing_type_form  at
       | _ when node_kind b body = tree_guard  -> unsupported e missing_type_form  at
       | _ when node_kind b body = tree_result -> unsupported e missing_type_form  at
-      | _ when opposite (node_kind b (written_name b pattern) = tree_name) ->
+      | _ when opposite (names_value b pattern carrier e) ->
         unsupported e missing_pattern (node_start b pattern)
       | _ -> (
         let mark   := binding_count e;
@@ -83,6 +100,24 @@ let check_claim :=
       )
       | _ -> unsupported e missing_expression (node_start b unread)
   )
+
+// The predicate names a number, or each component of a product.
+let names_value :=
+  | (b : bytes) (pattern carrier : u32) (e : bytes) : bool -> (
+    let inner := unwrapped b pattern;
+    match integer_type e carrier with
+      | true  -> node_kind b (written_name b pattern) = tree_name
+      | false -> match node_kind b inner = tree_tuple with
+        | true  -> names_components b (first_child b inner)
+        | false -> false
+  )
+
+let names_components :=
+  | (b : bytes) (part : u32) : bool -> match part with
+    | 0 -> true
+    | _ when node_kind b (unwrapped b part) = tree_name ->
+      names_components b (next_sibling b part)
+    | _                                                 -> false
 
 // The first part of a predicate that this fragment does not read, or zero.
 let unread_term :=

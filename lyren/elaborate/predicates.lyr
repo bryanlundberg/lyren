@@ -20,10 +20,40 @@ let refined_row :=
 
 let state_predicate :=
   | (b e p : bytes) (refined step : u32) : u32 -> (
-    let inputs := first_child b (first_child b (type_second e refined));
-    let _      := note e (first_child b inputs |> written_name b) step;
+    let inputs  := first_child b (first_child b (type_second e refined));
+    let pattern := first_child b inputs;
+    let inner   := unwrapped b pattern;
+    let _       := match node_kind b inner = tree_tuple with
+      | true  -> note_components b e p (first_child b inner) (steps.known step)
+      | false -> note e (written_name b pattern) step;
     read_value b e p (next_sibling b inputs)
   )
+
+let note_components :=
+  | (b e p : bytes) (part : u32) (value : steps.part) : u32 -> match part with
+    | 0 -> 0
+    | _ -> (
+      let (first, rest) := steps.components p value;
+      let _ := note e (unwrapped b part) (steps.step_of p first);
+      note_components b e p (next_sibling b part) rest
+    )
+
+// Some value of a product of integers, with a step for each component, so that what
+// its refinement says speaks of the numbers that a pattern takes out of it.
+let some_product :=
+  | (e p : bytes) (component : u32) : u32 -> match component with
+    | 0 -> 0
+    | _ -> (
+      let form  := resolve e (type_first e component) |> integer_form e;
+      let first := steps.add_free p form;
+      steps.add_pair p first (some_product e p (type_second e component))
+    )
+
+let refines_product :=
+  | (b e : bytes) (written : u32) : bool -> match stated_type b e written with
+    | 0 -> false
+    | _ when opposite (states_refined b e written) -> false
+    | _ -> type_kind e (marked_type b e written) = type_product
 
 // The type of a value may say what holds for it. While its own proof is still asked
 // for, that would prove itself.
@@ -66,16 +96,22 @@ let know_inputs :=
     )
 
 let know_input :=
-  | (b e p : bytes) (name : u32) : u32 -> match steady b e name with
-    | true  -> input_value b e p name |> note e name
-    | false -> 0
+  | (b e p : bytes) (input : u32) : u32 -> match node_kind b input = tree_tuple with
+    | true  -> input_value b e p input |> steps.known |> read_pattern b e p input
+    | false -> match steady b e input with
+      | true  -> input_value b e p input |> note e input
+      | false -> 0
 
 let binds_refined :=
-  | (b e : bytes) (node : u32) : bool -> match node_kind b node = tree_name with
-    | false -> false
-    | true  -> match stated_type b e node with
-      | 0 -> false
-      | _ -> type_kind e (stated_type b e node) = type_refined
+  | (b e : bytes) (node : u32) : bool -> match node_kind b node with
+    | 1 -> states_refined b e node
+    | 9 -> states_refined b e node
+    | _ -> false
+
+let states_refined :=
+  | (b e : bytes) (node : u32) : bool -> match stated_type b e node with
+    | 0 -> false
+    | _ -> type_kind e (stated_type b e node) = type_refined
 
 // An update of an atomic cell of a refinement, with its row at the head. Other threads
 // may have written the cell since anyone read it, so of the number there only the
