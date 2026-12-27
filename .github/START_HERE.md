@@ -105,6 +105,10 @@ check which arguments have to stay. Keep the shortcut separate from
 the links between edges. [Case 1](../tests/compiler/coda/graph/modules/paired_prefix.json)
 gives [both halves](../coda/graph/shorter.md#halves-that-a-block-gets)
 where the default gives only the lower half.
+When the chain settles backwards, `inputs` visits the replacements
+in reverse order to shorten them before rewriting. The `r4094` case
+in [suite 52](../tests/compiler/coda/graph/passes.txt) uses every
+block the verifier allows and adds a single literal.
 The [dominator order](../coda/graph/flow.lyr)
 uses subtree sizes to place blocks in two walks. The
 [graph tests](../tests/compiler/coda/graph/paths.lyr) check the order when a

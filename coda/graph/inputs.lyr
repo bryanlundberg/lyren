@@ -48,7 +48,7 @@ let {pub} function :=
     | _ -> (
       let _     := cells.clear b places.notes (arguments values);
       let top   := gather b reached 0 bottom;
-      let found := work b top 0;
+      let found := work b top bottom;
       halves b reached values 0 found
     )
 
@@ -117,13 +117,13 @@ let listen :=
 // a literal in a later round, v must still use w, not emit a second literal.
 // The selected inputs no longer need their argument lists.
 let work :=
-  | (b : bytes) (top found : u32) : u32 -> (
+  | (b : bytes) (top done : u32) : u32 -> (
     let batch := select b top bottom;
     match batch with
-      | 65535 -> found
+      | 65535 -> shorten b done 0
       | _     -> (
         let _ := replace b batch;
-        notify b batch bottom found
+        notify b batch bottom done
       )
   )
 
@@ -156,16 +156,34 @@ let replace :=
     )
 
 // Follow replacements made together to the same final value. Only the
-// users of a changed input need another look in the next round.
+// users of a changed input need another look in the next round. Reuse
+// each link to keep the replaced inputs in reverse order of their rounds.
 let notify :=
-  | (b : bytes) (batch top found : u32) : u32 -> match batch with
-    | 65535 -> work b top found
+  | (b : bytes) (batch top done : u32) : u32 -> match batch with
+    | 65535 -> work b top done
     | _     -> (
       let v    := batch - 1;
       let x    := stand.resolve b v;
       let _    := stand.set b v x;
       let next := wake b (cells.load b (users v)) x top;
-      notify b (cells.load b (link v)) next (found + 1)
+      let rest := cells.load b (link v);
+      let _    := cells.store b (link v) done;
+      notify b rest next batch
+    )
+
+// A replacement can itself change only in a later round. In this order
+// its chain is already short, so no search has to follow a long chain
+// for each use during rewriting. Stop at the value that emits a literal.
+let shorten :=
+  | (b : bytes) (done found : u32) : u32 -> match done with
+    | 65535 -> found
+    | _     -> (
+      let v := done - 1;
+      let x := stand.carrier b v;
+      let _ := match x with
+        | _ when x = v -> 0
+        | _            -> stand.set b v x;
+      shorten b (cells.load b (link v)) (found + 1)
     )
 
 let argument :=
@@ -201,7 +219,8 @@ let agree :=
     )
 
 // A nonzero link belongs to an input already on the stack or already
-// replaced. A literal will never change, so it needs no list.
+// replaced. Only the former still needs to hear of later changes.
+// A literal will never change, so it needs no list.
 let wake :=
   | (b : bytes) (i x top : u32) : u32 -> match i with
     | 0 -> top
@@ -215,8 +234,10 @@ let wake :=
         )
         | _ -> top;
       let _ := match stand.meaning_of x with
-        | stand.known       -> 0
-        | stand.other_value -> listen b x i;
+        | stand.known -> 0
+        | stand.other_value -> match stand.is_original b v with
+          | true  -> listen b x i
+          | false -> 0;
       wake b next x more
     )
 

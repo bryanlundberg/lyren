@@ -475,6 +475,10 @@ runs](../../tests/compiler/coda/graph/README.md#passes) finds that.
   At a disagreement the pass remembers where to resume after the first
   argument. Later comparisons skip the others that agreed. Their edges
   still matter when looking for [halves of a word](shorter.md#halves-that-a-block-gets).
+  Once an input has a replacement it needs no more notifications. At
+  the end the pass follows replacements in reverse order of their rounds.
+  Each then points straight to the value whose definition stays, even
+  if that definition becomes a literal.
 
 No pass runs another one. `line` and `inputs` show more to `fold` and
 `share`. A test that is one value for all its uses tells `ranges` more, and

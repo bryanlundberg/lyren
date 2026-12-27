@@ -50,6 +50,12 @@ also feed a final block. Its list starts with 1,024 copies of the original
 value. Checking those copies on every visit runs out of steps at `j8`.
 Keeping one copy lets [the pass](../../../../coda/graph/inputs.lyr) drop
 all 3,001 inputs in each function.
+With an `r` the last input changes first. Each preceding input then
+gets itself back on one edge and its predecessor on the other. At
+`r4094` the entry and exit bring the function to the limit of 4,096
+blocks. Moving the uses of inputs that already have replacements or
+following the chain again on every edge spends the budget. Only the
+first block after the entry should gain a literal.
 
 | Module | Shows |
 | --- | --- |
@@ -323,6 +329,7 @@ NAME | MODULE | EDIT | REQUEST | ANSWER
 | [carried](modules/carried.json), [carried_dropped](modules/carried_dropped.json) | Inputs of a loop that never change go. Two that swap stay |
 | [forwarded_inputs](modules/forwarded_inputs.json) | Input 2 waits for 7, then for its replacement 3. An unreachable edge has no say. Changing the last argument to block 2 keeps both inputs of the loop |
 | [join_inputs](modules/join_inputs.json) | Each list starts with two copies of value 0. The first three results need the first value, the first disagreement and the rest of the list respectively. Only the fourth input of the join can go |
+| [queued_inputs](modules/queued_inputs.json) | When 3 becomes 0, input 4 goes on the stack. When 2 then becomes 1, input 4 still needs to hear when 1 becomes 0 in the next round |
 | [paired_prefix](modules/paired_prefix.json) | Case 1 alone gives both halves of the same word. Its lower half also comes from the default edge. Giving value 2 for the upper half in case 1 leaves no pair |
 | [later_literal](modules/later_literal.json) | Block 3 uses the value of block 2. When that value becomes a literal in the next round, only block 2 gains a literal |
 | [chain](modules/chain.json), [chain_straight](modules/chain_straight.json) | Blocks join, two empty ones go, and an endless empty loop stays |
