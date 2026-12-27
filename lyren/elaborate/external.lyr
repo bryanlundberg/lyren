@@ -5,62 +5,73 @@
 // comes first.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(bytes, get, size)
 
-// Whether the source from i up to end holds letters, digits and
-// underscores only. No byte below 128 is part of a longer scalar.
-let identifier_bytes : bytes -> u32 -> u32 -> bool :=
-  | b i end -> match i = end with
-    | true  -> true
-    | false -> (
-      let c    := source_byte b i;
-      let word := match true with
-        | _ when c = 95      -> true
-        | _ when c - 48 < 10 -> true
-        | _ when c - 65 < 26 -> true
-        | _                  -> c - 97 < 26;
-      match word with
-        | true  -> identifier_bytes b (i + 1) end
-        | false -> false
-    )
+let binding_quote : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 32 -> binding_quote b (i + 1)
+    | 9  -> binding_quote b (i + 1)
+    | _  -> i
 
-// The first byte of a backslash from i up to end, or end.
-let backslash_from : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match true with
-    | _ when i = end              -> end
-    | _ when source_byte b i = 92 -> i
-    | _                           -> backslash_from b (i + 1) end
+let binding_start : bytes -> u32 -> u32 :=
+  | b node -> (
+    let start := node_start b node;
+    match source_byte b start with
+      | 114 -> binding_quote b (start + 3) + 1
+      | _   -> start + 1
+  )
 
-// Whether a field's value is a quoted literal, whose bytes are its text.
-// The raw and multiline forms, an escape, a hole and a name of a text may
-// spell a known word too, so they are unsupported instead of wrong. A
-// value of any other type is rejected.
 let quoted : bytes -> bytes -> u32 -> bool :=
   | b e node -> (
     let start := node_start b node;
-    let first := start + 1;
-    let last  := node_end b node - 1;
-    let plain := match true with
-      | _ when 0 < first_child b node              -> false
-      | _ when opposite (source_byte b start = 34) -> false
-      | _ when first = last             -> true
-      | _ when source_byte b first = 34 -> false
-      | _                               -> backslash_from b first last = last;
-    let kind := node_kind b node;
+    let kind  := node_kind b node;
     match true with
       | _ when kind = tree_name            -> 0 < unsupported e missing_expression start
       | _ when opposite (kind = tree_text) -> 0 < reject_rule e rule_type start
-      | _ when plain -> true
-      | _            -> 0 < unsupported e missing_expression start
+      | _ when 0 < first_child b node -> 0 < unsupported e missing_expression start
+      | _ -> (
+        let first := binding_start b node;
+        let last  := node_end b node - 1;
+        match true with
+          | _ when first = last -> true
+          | _ when source_byte b first = 34 ->
+            0 < unsupported e missing_expression start
+          | _ when source_byte b start = 114 -> true
+          | _ -> text_body b e first last scalars
+      )
   )
 
-let denotes : bytes -> u32 -> bytes -> bool :=
-  | b node text -> (
-    let start := node_start b node;
-    match node_end b node - start = size text + 2 with
-      | true  -> spells b text (start + 1) 0
-      | false -> false
+// Every binding word is ASCII. No simple escape denotes an allowed character,
+// so only a Unicode escape needs its value decoded.
+let binding_character : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b node i -> (
+    let c := source_byte b i;
+    match true with
+      | _ when opposite (c = 92) -> (c, i + 1)
+      | _ when source_byte b (node_start b node) = 114 -> (c, i + 1)
+      | _ -> (
+        let next := text_escape b i scalars;
+        match i + 2 < next with
+          | true  -> (hex_digits_value b (i + 3) (next - 1) 0, next)
+          | false -> (c, i + 1)
+      )
   )
+
+let binding_word : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | b node text i j -> match true with
+    | _ when j = size text -> i + 1 = node_end b node
+    | _ when opposite (i + 1 < node_end b node) -> false
+    | _ -> (
+      let (c, next) := binding_character b node i;
+      match c = get (text, j) with
+        | true  -> binding_word b node text next (j + 1)
+        | false -> false
+    )
+
+let denotes : bytes -> u32 -> bytes -> bool :=
+  | b node text -> match node_kind b node = tree_text with
+    | true  -> binding_word b node text (binding_start b node) 0
+    | false -> false
 
 // The value of an element of a binding, without the groups around it.
 let bound_value : bytes -> u32 -> u32 :=
@@ -74,19 +85,26 @@ let one_of : bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
     | _ when denotes b node other       -> 0
     | _                                 -> reject_rule e rule_type (node_start b node)
 
-// The symbol names a C function, so it spells an ASCII C identifier.
+let symbol_letters : bytes -> u32 -> u32 -> bool -> bool :=
+  | b node i first -> match i + 1 < node_end b node with
+    | false -> opposite first
+    | true  -> (
+      let (c, next) := binding_character b node i;
+      let word := match true with
+        | _ when c = 95      -> true
+        | _ when c - 48 < 10 -> opposite first
+        | _ when c - 65 < 26 -> true
+        | _                  -> c - 97 < 26;
+      match word with
+        | true  -> symbol_letters b node next false
+        | false -> false
+    )
+
 let check_symbol : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> (
-    let start := node_start b node;
-    let first := start + 1;
-    let last  := node_end b node - 1;
-    match true with
-      | _ when opposite (quoted b e node) -> 0
-      | _ when first = last               -> reject_rule e rule_type start
-      | _ when source_byte b first - 48 < 10 -> reject_rule e rule_type start
-      | _ when identifier_bytes b first last -> 0
-      | _                                    -> reject_rule e rule_type start
-  )
+  | b e node -> match true with
+    | _ when opposite (quoted b e node) -> 0
+    | _ when symbol_letters b node (binding_start b node) true -> 0
+    | _ -> reject_rule e rule_type (node_start b node)
 
 // What a C signature says of a type: it has a place there, it has none, or
 // this checker cannot tell. Chapter 35 permits integers of 8 to 64 bits,
@@ -380,8 +398,27 @@ let bound_way : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                                    -> binds_out
   )
 
+let same_binding_text : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b left right i j -> match true with
+    | _ when opposite (i + 1 < node_end b left) -> j + 1 = node_end b right
+    | _ when opposite (j + 1 < node_end b right) -> false
+    | _ -> (
+      let (x, after_x) := binding_character b left i;
+      let (y, after_y) := binding_character b right j;
+      match x = y with
+        | true  -> same_binding_text b left right after_x after_y
+        | false -> false
+    )
+
 let same_value : bytes -> u32 -> u32 -> bool :=
-  | b left right -> same_name b (bound_value b left) (bound_value b right)
+  | b left right -> (
+    let x := bound_value b left;
+    let y := bound_value b right;
+    match true with
+      | _ when opposite (node_kind b x = tree_text) -> false
+      | _ when opposite (node_kind b y = tree_text) -> false
+      | _ -> same_binding_text b x y (binding_start b x) (binding_start b y)
+  )
 
 // Chapter 35 resolves one binding per target, direction and symbol, so a
 // second one is rejected at its symbol, whatever its subject. An import and

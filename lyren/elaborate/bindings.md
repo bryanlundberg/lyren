@@ -8,9 +8,10 @@ must follow, in that order and with nothing after them, or the binding is
 unsupported. Any other record stays ordinary, and so does one that only
 states the types of these fields.
 
-The checker reads each word from a quoted literal. A raw or multiline
-literal, an escape, a hole and a name may spell the same word, so they are
-unsupported. Any other value is a type error, as is a word that the field
+The checker reads each word from a single-line text literal. It compares
+decoded values, so an escape can spell the same symbol as a plain letter.
+A raw literal keeps its backslashes. Multiline literals, holes and names
+remain unsupported. Any other value is a type error, as is a word that the field
 does not admit: a direction other than `export`, a symbol that
 is no nonempty ASCII C identifier, a target other than `x86_64-linux-none`
 or `thumbv7m-none-eabi`, a convention other than the one of its target,
