@@ -21,6 +21,8 @@ let env.package.ownership.bounds
 
 let env.package.ownership.grants
 
+let env.package.ownership.lists
+
 let env.package.ownership.loans
 
 // Per-block record (256 bytes at places.block_env + blk * 256):
@@ -239,7 +241,7 @@ let assume_block_args_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let t := cells.load b (list + 2 + 2 * k);
       let _ := match types.tag_of b t = types.tag_state with
         | true  -> (
-          let gs := loans.eval_state_type b t 0 fv 0 true;
+          let gs := lists.eval_state_type b t 0 fv 0 true;
           grants.set_state b (fv + k) gs
         )
         | false -> 0;
@@ -298,7 +300,7 @@ let init_one_unreach : bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> match types.is_own b t with
       | true  -> grants.set_own b v 0 types.by_alloc 0 0 0 0
       | false -> match types.is_state b t with
-        | true  -> grants.set_state b v (loans.eval_state_type b t 0 fv 0 true)
+        | true  -> grants.set_state b v (lists.eval_state_type b t 0 fv 0 true)
         | false -> cells.store4 b (places.val_expr + v * 4) (bounds.make_var b v)
 
 // Propagate current environment along an edge into target block `dst`.
@@ -338,7 +340,7 @@ let transfer_one_arg : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b t arg_v dst_v edge_vals visited -> match types.is_ptr b t with
       | true  -> transfer_ptr_arg b t arg_v dst_v visited
       | false -> match types.is_own b t with
-        | true  -> transfer_own_arg b t arg_v dst_v visited
+        | true  -> transfer_own_arg b t arg_v dst_v edge_vals visited
         | false -> match types.is_state b t with
           | true  -> transfer_state_arg b t arg_v dst_v edge_vals visited
           | false -> transfer_scalar_arg b arg_v dst_v visited
@@ -352,16 +354,28 @@ let transfer_ptr_arg : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     match visited with
       | false -> grants.set_ptr b dst_v (grants.ptr_obj b arg_v)
         (grants.ptr_align b arg_v) (grants.ptr_off b arg_v)
-      | true  -> 0
+      | true  -> check_same_pointer b arg_v dst_v
   )
 
-let transfer_own_arg : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b t arg_v dst_v visited -> match visited with
-    | false -> (
-      let r := places.val_own + arg_v * 16;
-      cells.copy b r (r + 16) (places.val_own + dst_v * 16)
-    )
-    | true  -> check_own_join b arg_v dst_v
+// An input of a block has one object here. Edges that bring different ones are beyond this.
+let check_same_pointer : bytes -> u32 -> u32 -> u32 :=
+  | b arg_v dst_v -> match grants.ptr_obj b arg_v = grants.ptr_obj b dst_v with
+    | false -> check.refuse_unknown b
+    | true  -> match bounds.prove_eq b (grants.ptr_off b arg_v)
+        (grants.ptr_off b dst_v) with
+      | true  -> 0
+      | false -> check.refuse_unknown b
+
+let transfer_own_arg : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b t arg_v dst_v edge_vals visited -> (
+    let _ := lists.check_owner b t arg_v edge_vals 0 0;
+    match visited with
+      | false -> (
+        let r := places.val_own + arg_v * 16;
+        cells.copy b r (r + 16) (places.val_own + dst_v * 16)
+      )
+      | true  -> check_own_join b arg_v dst_v
+  )
 
 let check_own_join : bytes -> u32 -> u32 -> u32 :=
   | b arg_v dst_v -> (
@@ -373,16 +387,22 @@ let check_own_join : bytes -> u32 -> u32 -> u32 :=
       | true  -> match same_b with
         | false -> check.refuse_f b 6
         | true  -> match same_s with
-          | true  -> 0
           | false -> check.refuse_f b 6
+          | true  -> check_same_object b arg_v dst_v
   )
+
+let check_same_object : bytes -> u32 -> u32 -> u32 :=
+  | b arg_v dst_v -> match grants.own_obj b arg_v = grants.own_obj b dst_v with
+    | true  -> 0
+    | false -> check.refuse_unknown b
 
 let transfer_state_arg : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b t arg_v dst_v edge_vals visited -> (
     let incoming := grants.state_of b arg_v;
     match types.tag_of b t = types.tag_state with
       | true  -> (
-        let expected := loans.eval_state_type b t edge_vals 0 0 false;
+        let _        := lists.check_pairs b t edge_vals 0 0;
+        let expected := lists.eval_state_type b t edge_vals 0 0 false;
         match grants.equal_exact b incoming expected with
           | true  -> 0
           | false -> check.refuse_f b 6
@@ -393,6 +413,42 @@ let transfer_state_arg : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
           | true  -> 0
           | false -> check.refuse_f b 6
   )
+
+// Hold what an ending brings, from input k of a block on, to the types of the inputs.
+let {pub} check_brought : bytes -> u32 -> u32 -> u32 :=
+  | b dst k -> (
+    let tlist := flow.start b dst;
+    match k < cells.load b tlist with
+      | false -> 0
+      | true  -> (
+        let _ := check_one_brought b (cells.load b (tlist + 2 + 2 * k))
+          (flow.first_val b dst) k;
+        check_brought b dst (k + 1)
+      )
+  )
+
+let check_one_brought : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b t fv k -> match types.is_ptr b t with
+    | true  -> match grants.ptr_align b (fv + k) < types.ptr_align b t with
+      | true  -> check.refuse_f b 8
+      | false -> 0
+    | false -> match types.is_own b t with
+      | true  -> lists.check_owner b t (fv + k) 0 fv 0
+      | false -> match types.tag_of b t = types.tag_state with
+        | false -> 0
+        | true  -> lists.eval_state_type b t 0 fv 0 false
+          |> check_same_state b (grants.state_of b (fv + k))
+
+let check_same_state : bytes -> u32 -> u32 -> u32 :=
+  | b set expected -> match grants.equal_exact b set expected with
+    | true  -> 0
+    | false -> check.refuse_f b 6
+
+// A state that an ending brings to a block. Each edge has to bring the same one.
+let {pub} bring_state : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b dst v gs -> match is_visited b dst with
+    | false -> grants.set_state b v gs
+    | true  -> grants.state_of b v |> check_same_state b gs
 
 let transfer_scalar_arg : bytes -> u32 -> u32 -> bool -> u32 :=
   | b arg_v dst_v visited -> match visited with

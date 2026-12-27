@@ -34,15 +34,24 @@ module prints one diagnostic line on stdout and exits with status `1`:
 | `F1` | Deterministic work or table limit exceeded (inconclusive; blocks emission) |
 | `F3` | Linear `state` or `own` used twice on a path (stale state, duplicate edge arg, double free, outer linear value consumed in loop) |
 | `F4` | Linear `state` or `own` never consumed on a path |
-| `F6` | Grant mismatch: overlapping `merge`, overlapping writable call args, invalid range order (`from > to` or `> 2^63-1`), or join/return losing a grant or initialization fact |
+| `F6` | Grant mismatch: overlapping `merge`, [two names](../.x/spec/memory.md#two-names-for-the-same-bytes) for the same bytes where a list may not have them, invalid range order (`from > to` or `> 2^63-1`), or join/return losing a grant or initialization fact |
 | `F8` | Alignment literal is not a power of two, or pointer alignment is weaker than required |
 | `F10` | Read of uninitialized or moved-out (`w`) bytes |
 | `F11` | Access or split range not proved inside the object bounds (or offset arithmetic may wrap) |
 | `F12` | Access, split or call range not granted by the current `state` (wrong object, missing bytes, suspended parent grant, or writing through `r`) |
 | `F13` | Object not proved live (use after `free` or stale generation pointer) |
-| `F15` | Invalid `free` (partial grants, surviving split grant, wrong/non-zero pointer, cross-object bytes, or foreign/import object) |
+| `F15` | Invalid `free` (no grants to write for the whole object, surviving split grant, wrong/non-zero pointer, cross-object bytes, or foreign/import object), an `own` that is not what a type says about it, or an import that gets an `own` without the whole object |
 | `F16` | Local `slot` escapes its function, crosses `tail` frame destruction, or is re-entered while live |
 | `F17` | Externally visible event order (`write`, `read`, calls, `alloc`, `free`, `check`/`trap`) not preserved across a `before`/`after` transformation pair |
+
+Some correct modules are beyond these rules. They get `unsupported profile` and exit status
+`1`, also from `evaluate` and `lower`, since nobody has shown that they are safe:
+
+- an input of a block that gets another object or another offset from another edge,
+- a second edge into a block from an `alloc` or an `invoke` that brings a pointer,
+- a `split`, a write or a call that cuts a range when the order of two ends is not known,
+- a tail call whose callee does not list its results as the function does, entry by entry,
+  or that passes two names for the same bytes.
 
 ## Transformation pair mode (`F2.15`)
 
@@ -77,6 +86,7 @@ FUEL[/UNITS][@ALLOCS] EXPORT [ARG...]
 - Linear/pointer entry parameters (`state`, `own`, `ptr`) take 0 scalar words on
   the request line; entry `ptr` objects and initial `r`/`rw` bytes are
   synthesized from the export's declared `state`/`own` signature.
+- An access to 0 bytes touches nothing. So it is no violation behind the end of its object.
 - Reports `return <words...>`, `return_as <k> <words...>`, `trap`, `exhausted`,
   `inconclusive fuel`, `inconclusive room`, or `inconclusive import`, plus
   `spent <n>` when `spend` units were consumed.

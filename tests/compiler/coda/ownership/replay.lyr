@@ -26,9 +26,11 @@ let main : u32 -> u32 :=
     let _     := show "lowered F2 modules passed promotion, Wasm and x64_linux\n";
     let _     := in_child dir "eval_refuse"    eval_refuses;
     let _     := in_child dir "eval_unchecked" runtime_traps;
-    let _     := in_child dir "mutant_linear"  bad_linear;
-    let _     := in_child dir "mutant_alias"   bad_alias;
-    let _     := in_child dir "mutant_events"  bad_events;
+    let _     := in_child dir "draw" drawer;
+    let _     := every_drawn dir first_drawn last_drawn 0;
+    let _     := in_child dir "mutant_linear" bad_linear;
+    let _     := in_child dir "mutant_alias"  bad_alias;
+    let _     := in_child dir "mutant_events" bad_events;
     show "verifier mutants and bypassed-verifier runtime safety traps were caught\n"
   )
 
@@ -43,6 +45,7 @@ let task := (
   | native_checks
   | eval_refuses
   | runtime_traps
+  | drawer
   | bad_linear
   | bad_alias
   | bad_events
@@ -60,9 +63,10 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | native_checks  -> check_native_lowered dir
     | eval_refuses   -> check_eval_refuses   dir
     | runtime_traps  -> check_runtime_traps  dir
-    | bad_linear     -> check_mutant_linear  dir
-    | bad_alias      -> check_mutant_alias   dir
-    | bad_events     -> check_mutant_events  dir
+    | drawer         -> build_drawer dir
+    | bad_linear     -> check_mutant_linear dir
+    | bad_alias      -> check_mutant_alias  dir
+    | bad_events     -> check_mutant_events dir
 
 let own_file : bytes -> bytes :=
   | leaf -> append_bytes "tests/compiler/coda/ownership/" leaf
@@ -151,13 +155,22 @@ let check_case_lower : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32
       | true  -> observe_file dir low path 1 "unsupported pair\n"
       | false -> match same expected "valid" with
         | false -> expect_verdict dir low path expected
-        | true  -> (
-          let wire := append_bytes dir "lowered.json";
-          let _    := run dir low path wire 0;
-          let _    := observe_file dir graph wire 0 (alloc 0);
-          let opt  := through_passes dir wire;
-          observe_file dir graph opt 0 (alloc 0)
-        )
+        | true  -> match is_import_case name with
+          | true  -> observe_file dir low path 1 "unsupported imports\n"
+          | false -> check_lowered dir path low graph
+
+let check_lowered : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir path low graph -> (
+    let wire := append_bytes dir "lowered.json";
+    let _    := run dir low path wire 0;
+    let _    := observe_file dir graph wire 0 (alloc 0);
+    let opt  := through_passes dir wire;
+    observe_file dir graph opt 0 (alloc 0)
+  )
+
+// `lower` has no imports, so a module with one ends there with its own answer.
+let is_import_case : bytes -> bool :=
+  | name -> same name "import_end_accept"
 
 let is_pair_case : bytes -> bool :=
   | name -> match same name "f2_15_accept" with
@@ -414,6 +427,80 @@ let expect_trap : bytes -> bytes -> bytes -> bytes -> u32 :=
     observe_file dir exe input 0 "trap\n"
   )
 
+// Modules that draw.lyr writes. The verifier may refuse each of them. But one that it accepts
+// has to run in the evaluator without a verifier, which looks at every access itself. Among
+// these numbers is a module for each rule of a call, a join and a tail call that shows if
+// the verifier leaves that rule out.
+let first_drawn := 2800
+
+let last_drawn  := 3899
+
+let build_drawer : bytes -> u32 :=
+  | dir -> (
+    let shared := source_paths (graph_file "") "output dice";
+    let own    := source_paths (own_file   "") "draw_state draw_types draw_steps draw";
+    let paths  := append_bytes shared own;
+    build_tool dir paths "draw"
+  )
+
+let every_drawn : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | dir seed last accepted -> match last < seed with
+    | true  -> (
+      let _ := report accepted " drawn modules were accepted, and none trapped\n";
+      require (last - first_drawn < 6 * accepted) "too few drawn modules were accepted\n"
+    )
+    | false -> (
+      let pid  := checked (host_fork 0) "drawn module fork";
+      let code := match pid with
+        | 0 -> judge_drawn dir seed |> process_exit
+        | _ -> exit_code pid (digits seed);
+      match code with
+        | 10 -> every_drawn dir (seed + 1) last accepted
+        | 11 -> every_drawn dir (seed + 1) last (accepted + 1)
+        | _  -> unexpected (digits seed) " drawn module " code
+    )
+
+// The code is 10 if the module is refused, and 11 if it is accepted and runs until its fuel
+// is gone. No drawn module has a trap of its own that it can reach.
+let judge_drawn : bytes -> u32 -> u32 :=
+  | dir seed -> (
+    let module  := drawn dir seed;
+    let verdict := append_bytes dir "drawn.verdict";
+    match status_of dir "own_verify" module verdict with
+      | 0 -> (
+        let request := with_request dir "2000 main 12" module;
+        let exe     := append_bytes dir "eval_unchecked";
+        let _       := observe_file dir exe request 0 "inconclusive fuel\n";
+        11
+      )
+      | _ -> (
+        let _ := require (0 < size (load verdict)) "a drawn module got no verdict\n";
+        10
+      )
+  )
+
+let drawn : bytes -> u32 -> bytes :=
+  | dir seed -> (
+    let input  := append_bytes dir "seed";
+    let _      := append_bytes (digits seed) "\n" |> save input;
+    let module := append_bytes dir "drawn.json";
+    let _      := run dir (append_bytes dir "draw") input module 0;
+    module
+  )
+
+let status_of : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir tool input output -> (
+    let command := arg (append_bytes dir tool, no_args);
+    let pid     := spawn command input output (append_bytes dir "stderr") false;
+    exit_code pid tool
+  )
+
+let exit_code : u32 -> bytes -> u32 :=
+  | pid name -> match wait_process pid with
+    | failed n   -> unexpected name " errno "  n
+    | signaled n -> unexpected name " signal " n
+    | exited n   -> n
+
 // Mutant 1: disabling linear double-use refusal lets f2_01_refuse slip past F3
 // into load_at's uninitialized check (F10@f2_01.0.2 instead of F3@f2_01.0.2).
 let check_mutant_linear : bytes -> u32 :=
@@ -428,11 +515,15 @@ let check_mutant_linear : bytes -> u32 :=
 // Mutant 2: disabling writable call-arg alias check causes f2_07_refuse to pass.
 let check_mutant_alias : bytes -> u32 :=
   | dir -> (
-    let old  := "| false -> check.refuse_f b 6\n      )\n  )";
-    let neu  := "| false -> 0\n      )\n  )";
+    let old  := "| false -> are_apart b gi gj vals in_base;";
+    let neu  := "| false -> true;";
     let unit := write_edited dir "own_verify.lyr" old neu "bad_alias";
     let exe  := compile_wide dir unit "bad_alias";
-    observe_file dir exe (own_module "f2_07_refuse") 0 (alloc 0)
+    let _    := observe_file dir exe (own_module "f2_07_refuse") 0 (alloc 0);
+    let bad  := drawn dir 2820;
+    let _    := observe_file dir exe bad 0 (alloc 0);
+    let eval := append_bytes dir "eval_unchecked";
+    observe_file dir eval (with_request dir "2000 main 12" bad) 0 "trap\n"
   )
 
 // Mutant 3: disabling observable event-order check causes f2_15_refuse to pass.

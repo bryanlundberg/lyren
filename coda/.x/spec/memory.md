@@ -102,8 +102,11 @@ tail call. An `own` ends with
 `free`, or it is passed on, also to a foreign function that releases the object.
 
 A second `free` uses an `own` twice, and a forgotten one never uses it. So both are
-refused, and a leak is an error too. `free` also needs the grants for all bytes of the
-object. Therefore no part can still be in the hands of someone else.
+refused, and a leak is an error too. `free` also needs grants to write, `w` or `rw`, for
+all bytes of the object. Two such grants never share a byte, so no part can still be in
+the hands of someone else, under any name. Grants to read are not enough, since two names
+may read [the same bytes](#two-names-for-the-same-bytes). A call of an import that takes an
+`own` can end the object too, so its list needs the same grants.
 
 `free` takes the pointer besides, since an `own` is nothing at run time. In a list of
 types an `own` names its pointer, its size and [what ends it](types.md#31-grants-in-a-type).
@@ -139,9 +142,12 @@ the module is refused.
 | The bytes have values, for a read | The mode says so after the writes on every path |
 | The address is aligned | The alignment of the object and that of the offset. An access that may be unaligned says 1 |
 
-- A range of 0 bytes may begin at the end of an object. The object still has to live
-  (and `0 <= offset <= size` when the size is known); an `alloc(0)` or `slot(0)` keeps
-  a live-object marker in `state` until `free`.
+- A range of 0 bytes may begin at the end of an object, so `0 <= offset <= size`. For the
+  verifier the object still has to live, and an `alloc(0)` or `slot(0)` keeps a marker for
+  that in `state` until `free`.
+- An access to 0 bytes touches nothing. So it is correct at run time also if the object has
+  ended. The verifier cannot always see that: a caller that keeps the bytes from m to 8
+  does not know that m is 8, and that who got the rest could end the object.
 - `copy_at` needs values in all bytes that it reads, also in the padding between fields.
   A producer writes the padding first or copies the fields.
 - Every pattern of bits is a value of each scalar word or float access type. A tag or a
@@ -240,8 +246,8 @@ may be left.
 | `r` that comes back whole | `r` or `rw` | What it had before, so `rw` stays `rw` |
 | `r` that does not come back, or only in part | `r` or `rw` | What the results list, as `r` |
 
-- Two `r` ranges in one list may overlap. So one text can be both inputs of a
-  comparison. Then both have to come back. An `rw` or `w` range overlaps no other one.
+- What all states of a call are asked for is shown before anything counts that the results
+  say. The callee reads and writes first and only then returns, if it returns at all.
 - A tail call is checked like a call with a return behind it. So it cannot lose the grants
   of a `slot`, and what is left over goes to the caller of the function.
 - A function returns exactly the grants of its results. It cannot keep one for itself.
@@ -271,6 +277,24 @@ This program puts an `i64` into a box, reads it through a loan and ends the box.
 `box` has two [outcomes](instructions.md#outcomes), and only the first one has an object.
 `get` asks for `r`, and `use` still has `rw` afterwards. So `free` finds the whole
 object.
+
+### Two names for the same bytes
+
+Whoever gets a list takes two pointers in it for two objects. So a second name for the same
+bytes is only safe where nobody can rely on that.
+
+| List | May two of its ranges share a byte |
+| --- | --- |
+| Inputs of a function | If both read. So one text can be both inputs of a comparison. Each of them has to come back whole and under its own name, `["in",k]` |
+| Results of a function, inputs of a block | Never, even if both read |
+
+- If one of two names did not come back, the callee could have ended the object by it or
+  kept it, and the other name would still count.
+- A result that names an input a second time would outlive it. The caller could end the
+  object by the old name and read it by the new one.
+- A range that is empty shares no byte. An access to it touches nothing, also after the
+  object has ended under another name.
+- An object of 0 bytes goes with its `own`, and nothing of it stays with the caller.
 
 ### A loan as a result
 

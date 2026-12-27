@@ -1,0 +1,535 @@
+// Write a random module with owned memory. The input is a number and the end of the line.
+//
+// `main` has two objects of 8 bytes. It calls `g`, and `h`, which ends with a tail call of
+// `g`. Each input and result of `g` is drawn: what may be read or written, whose owner goes
+// along, and whether two states or two names share an object. The body of `g` frees, joins
+// two edges with other pointers and compares a length after it was used.
+//
+// A drawn module follows a simple model of who may do what, so many of them are accepted.
+// The model is not careful, and that is the point: it believes that two names are two
+// objects. The number also says what is drawn more often than chance has it. In the end
+// `main` reads all that it believes to have, and goes on forever. So a run that traps shows
+// a module that no verifier may accept.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b    := alloc 4096;
+    let seed := number (read 0) 0;
+    let _    := store b random (seed * 7919 + 17);
+    let _    := store b subject (seed % 7);
+    let _    := draw_inputs b;
+    let _    := say b "{\"version\":1,\"exports\":[\"main\"],\"functions\":[\n";
+    let _    := say b "{\"name\":\"stay\",\"results\":[],\"blocks\":[\n";
+    let _    := say b "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]},\n";
+    let _    := say b "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]}\n]},\n";
+    let _    := write_callee  b;
+    let _    := write_wrapper b;
+    let _    := write_main    b;
+    say b "]}\n"
+  )
+
+let number : u32 -> u32 -> u32 :=
+  | x n -> match x with
+    | _ when x - 48 < 10 -> number (read 0) (n * 10 + x - 48)
+    | _                  -> n
+
+let draw_inputs : bytes -> u32 :=
+  | b -> (
+    let shape := match load b subject with
+      | 2 -> pick b 2
+      | 5 -> 2
+      | 6 -> pick b 2 * 7
+      | _ -> pick b 8;
+    let _ := match shape with
+      | 0 -> modes b (callee + first) reads   reads
+      | 1 -> modes b (callee + first) reads   reads
+      | 2 -> modes b (callee + first) changes 0
+      | 3 -> modes b (callee + first) changes reads
+      | 4 -> modes b (callee + first) writes  writes
+      | _ -> modes b (callee + first) changes changes;
+    let other := match load b subject with
+      | 1 -> 4
+      | 6 -> 2 + pick b 2 * 6
+      | _ -> pick b 9;
+    let _ := match other with
+      | 0 -> modes b (callee + second) changes changes
+      | 1 -> modes b (callee + second) 0       reads
+      | 2 -> modes b (callee + second) nothing 0
+      | 3 -> modes b (callee + second) hollow  0
+      | 4 -> modes b (callee + second) counted 0
+      | 5 -> modes b (callee + second) 0       0
+      | _ -> modes b (callee + second) reads   reads;
+    let _ := match load b subject with
+      | 5 -> store b (callee + first + owner) 1
+      | 6 -> store b (callee + first + owner) 1
+      | _ -> store b (callee + first + owner) (pick b 2);
+    let _ := match is_about b tails with
+      | true  -> store b (callee + second + owner) (pick b 2)
+      | false -> store b (callee + second + owner) (pick b 4 / 3);
+    let _ := store b (callee + second + extent) 8;
+    let _ := match load b (callee + first + 4) with
+      | 0 -> store b (callee + first + extent) 4
+      | _ -> store b (callee + first + extent) 8;
+    match load b (callee + second) = counted with
+      | true  -> store b (callee + apart) 1
+      | false -> store b (callee + apart) (pick b 4 / 3)
+  )
+
+// The callee. Its results stand in front of its body and are only known behind it. So it is
+// drawn twice from the same number, the first time without a word.
+let write_callee : bytes -> u32 :=
+  | b -> (
+    let start := load b random;
+    let _     := store b muted 1;
+    let _     := write_body b;
+    let _     := store b random start;
+    let _     := store b muted  0;
+    let _     := write_results b callee "g";
+    let _     := write_body b;
+    say b "]},\n"
+  )
+
+let write_body : bytes -> u32 :=
+  | b -> (
+    let _ := store b names  0;
+    let _ := store b things 0;
+    let _ := store b small  0;
+    let _ := store b length 2;
+    let _ := store b value  3;
+    let _ := add_thing b (callee + first) 0 |> add_name b 0;
+    let _ := add_thing b (callee + second) (load b (callee + apart)) |> add_name b 1;
+    let _ := store b states (fresh b);
+    let _ := match load b (callee + apart) with
+      | 0 -> 0
+      | _ -> store b (states + 4) (fresh b);
+    let _ := store b block 2;
+    let _ := write_inputs b callee;
+    let _ := open_body b;
+    let _ := constants b;
+    let _ := say b "],\"end\":[\"jump\",[2]]},\n";
+    let _ := say b "{\"args\":[],\"body\":[[\"call\",\"stay\"]],\"end\":[\"trap\"]},\n";
+    let _ := say b "{\"args\":[]";
+    let _ := open_body b;
+    let _ := match load b (callee + second) = counted with
+      | false -> 0
+      | true  -> match one_in b 2 with
+        | false -> 0
+        | true  -> (
+          let _ := fill b;
+          compare b
+        );
+    let _ := match load b subject with
+      | 3 -> join b
+      | 4 -> name_at 0 |> free b
+      | 5 -> name_at 0 |> free b
+      | 6 -> name_at 0 |> free b
+      | _ -> 0;
+    let _ := pick b 5 |> steps b;
+    finish b
+  )
+
+// Return what is left, and note it for the types and for the callers.
+let finish : bytes -> u32 :=
+  | b -> (
+    let one   := thing_at 0;
+    let two   := thing_at 1;
+    let _     := note_back b (callee + back + first)  one;
+    let _     := note_back b (callee + back + second) two;
+    let name  := last_name b;
+    let thing := thing_of b name;
+    let own   := 1 < load b (name + 4);
+    let given := match own with
+      | true  -> true
+      | false -> match is_about b results with
+        | true  -> true
+        | false -> one_in b 2;
+    let _ := match given with
+      | false -> modes b (callee + extra) 0 0
+      | true  -> match own with
+        | true  -> modes b (callee + extra) 1 (load b thing)
+        | false -> match load b thing = reads with
+          | true  -> modes b (callee + extra) 1 (load b (thing + 4) % 2)
+          | false -> modes b (callee + extra) 1 0;
+    let _ := draw_cut b;
+    let _ := match load b (callee + cut) with
+      | 2 -> split_first b
+      | _ -> 0;
+    let _ := say b "],\"end\":[\"return\"";
+    let _ := match given with
+      | true  -> load b name |> then b
+      | false -> 0;
+    let _ := then_owner b one;
+    let _ := then_owner b two;
+    let _ := then b (load b states);
+    let _ := match load b (callee + apart) with
+      | 0 -> 0
+      | _ -> then b (load b (states + 4));
+    let _ := match load b (callee + cut) with
+      | 2 -> then b (load b zero)
+      | _ -> 0;
+    say b "]}\n"
+  )
+
+// The newest name if a block made one with grants of its own, else any.
+let last_name : bytes -> u32 :=
+  | b -> (
+    let last := load b names - 1 |> name_at;
+    match 1 < load b (last + 4) with
+      | true  -> last
+      | false -> draw_name b
+  )
+
+let note_back : bytes -> u32 -> u32 -> u32 :=
+  | b at thing -> (
+    let _ := modes b at (load b thing) (load b (thing + 4));
+    match load b (thing + 8) with
+      | 0 -> store b (at + owner) 0
+      | _ -> store b (at + owner) 1
+  )
+
+let then_owner : bytes -> u32 -> u32 :=
+  | b thing -> match load b (thing + 8) with
+    | 0 -> 0
+    | v -> then b v
+
+// A whole object can come back in two parts, whose border is the length.
+let draw_cut : bytes -> u32 :=
+  | b -> (
+    let kind  := 1 + pick b 2;
+    let both  := load b (thing_at 0) + load b (thing_at 0 + 4);
+    let whole := both = 2 * changes;
+    match load b small with
+      | 0 -> store b (callee + cut) 0
+      | _ -> match whole with
+        | true  -> store b (callee + cut) kind
+        | false -> store b (callee + cut) 0
+  )
+
+// The part in front goes into a state of its own, whose number takes the place of the 0.
+let split_first : bytes -> u32 :=
+  | b -> (
+    let _    := step b "[\"split\"";
+    let _    := then b (load b states);
+    let _    := say b ",0";
+    let _    := then b (load b length);
+    let _    := say b "]";
+    let _    := fresh b |> store b zero;
+    let rest := fresh b;
+    store b states rest
+  )
+
+// The function in between takes the same inputs or none of the second object, and hands on
+// what it draws.
+let write_wrapper : bytes -> u32 :=
+  | b -> (
+    let _    := copy_inputs b 0;
+    let owns := load b (callee + second + owner);
+    let odds := match is_about b tails with
+      | true  -> 2
+      | false -> 8;
+    let _ := match pick b odds + owns with
+      | 0 -> modes b (wrapper + second) 0 0
+      | _ -> 0;
+    let _ := match is_about b tails with
+      | true  -> claim_more b
+      | false -> 0;
+    let _ := write_results b wrapper "h";
+    let _ := write_inputs b wrapper;
+    let _ := say b ",\"body\":[],\"end\":[\"tail\",\"g\"";
+    let _ := match pick b (3 * odds) with
+      | 0 -> say b ",0,0,2"
+      | 1 -> say b ",1,0,2"
+      | 2 -> say b ",1,1,2"
+      | _ -> say b ",0,1,2";
+    let count := load b (callee + first + owner) + owns;
+    let _     := match count with
+      | 0 -> 0
+      | 1 -> say b ",3"
+      | _ -> match one_in b odds with
+        | true  -> say b ",4,3"
+        | false -> say b ",3,4";
+    let _ := then b (3 + count);
+    let _ := match load b (callee + apart) with
+      | 0 -> 0
+      | _ -> then b (4 + count);
+    say b "]}\n]},\n"
+  )
+
+// Say that all of the first object comes back.
+let claim_more : bytes -> u32 :=
+  | b -> match pick b 4 with
+    | 0 -> modes b (wrapper + back + first) changes changes
+    | _ -> 0
+
+let copy_inputs : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 128 -> 0
+    | _   -> (
+      let _ := load b (callee + k) |> store b (wrapper + k);
+      copy_inputs b (k + 4)
+    )
+
+// The caller. Block 0 asks for the first object, block 2 for the second one, and block 4
+// calls. Blocks 1 and 3 have no room, and block 5 never ends.
+let write_main : bytes -> u32 :=
+  | b -> (
+    let _ := store b names  0;
+    let _ := store b things 0;
+    let _ := say b "{\"name\":\"main\",\"results\":[\"state\"],\"blocks\":[\n";
+    let _ := say b "{\"args\":[\"i32\",\"state\"],\"body\":[[\"const\",\"i64\",8,0]],";
+    let _ := say b "\"end\":[\"alloc\",2,8,1,[2],[1]]},\n";
+    let _ := say b "{\"args\":[\"state\"],\"body\":[],\"end\":[\"trap\"]},\n";
+    let _ := store b value 4;
+    let _ := write_object b;
+    let _ := say b "],\"end\":[\"alloc\",2,8";
+    let _ := then b (load b states);
+    let _ := say b ",[4],[3]]},\n";
+    let _ := say b "{\"args\":[\"state\"],\"body\":[],\"end\":[\"trap\"]},\n";
+    let _ := fresh b;
+    let _ := write_object b;
+    let _ := constants b;
+    let _ := step b "[\"extend_u\",0]";
+    let _ := fresh b |> store b length;
+    let _ := store b block 4;
+    let _ := match is_about b blocks with
+      | true  -> exchange b
+      | false -> 0;
+    let _ := 1 + pick b 3 |> calls b;
+    let _ := load b names |> read_all b 0;
+    let _ := say b "],\"end\":[\"jump\",[";
+    let _ := next_block b |> say_number b;
+    let _ := say b "]]},\n{\"args\":[],\"body\":[],\"end\":[\"jump\",[";
+    let _ := load b block |> say_number b;
+    say b "]]}\n]}\n"
+  )
+
+// Hand both objects to a new block, in this order on one edge and in the other one on the
+// second. In the block nobody knows which of them has which name. Now and then the caller
+// goes on with an old name all the same.
+let exchange : bytes -> u32 :=
+  | b -> (
+    let one  := name_at 0;
+    let two  := name_at 1;
+    let next := next_block b;
+    let _    := choose b;
+    let _    := exchanged b next one two;
+    let _    := say b "],[";
+    let _    := exchanged b next two one;
+    let _ := say b "]},\n{\"args\":[[\"ptr\",8],[\"ptr\",8],[\"own\",0,8,\"alloc\"],";
+    let _ := say b "[\"own\",1,8,\"alloc\"],[\"state\",[0,0,8,\"rw\"],[1,0,8,\"rw\"]]]";
+    let v := fresh b;
+    let _ := match one_in b 3 with
+      | true  -> 0
+      | false -> store b one v;
+    let _ := fresh b |> store b two;
+    let _ := fresh b |> store b (thing_at 0 + 8);
+    let _ := fresh b |> store b (thing_at 1 + 8);
+    let _ := fresh b |> store b states;
+    open_body b
+  )
+
+let exchanged : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b next left right -> (
+    let _ := say_number b next;
+    let _ := then_two b (load b left) (load b right);
+    let _ := then b (thing_of b left  + 8 |> load b);
+    let _ := then b (thing_of b right + 8 |> load b);
+    let _ := then b (load b states);
+    say b "]"
+  )
+
+// A block that gets an object from `alloc` and writes to it. Now and then it only says that
+// somebody has.
+let write_object : bytes -> u32 :=
+  | b -> (
+    let v     := fresh b;
+    let owns  := fresh b;
+    let _     := fresh b |> store b states;
+    let claim := one_in b 32;
+    let _     := match claim with
+      | true  -> say b "{\"args\":[[\"ptr\",8],\"own\",[\"state\",[0,0,8,\"rw\"]]]"
+      | false -> say b "{\"args\":[[\"ptr\",8],\"own\",\"state\"]";
+    let _ := open_body b;
+    let _ := new_thing b changes changes owns 0 |> add_name b v;
+    match claim with
+      | true  -> 0
+      | false -> (
+        let _ := step b "[\"const\",\"i64\",7,0]";
+        let x := fresh b;
+        let _ := step b "[\"store_at\",\"i64\",8";
+        let _ := then b v;
+        let _ := then b x;
+        through b (thing_at 0)
+      )
+  )
+
+let read_all : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k = count with
+    | true  -> 0
+    | false -> (
+      let _ := name_at k |> read_both b;
+      read_all b (k + 1) count
+    )
+
+let calls : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match pick b 6 with
+        | 0 -> draw_name b |> free   b
+        | 1 -> draw_name b |> free   b
+        | 2 -> draw_name b |> change b
+        | _ -> draw_call b 8;
+      calls b (left - 1)
+    )
+
+// Look for two names that have what the callee asks for.
+let draw_call : bytes -> u32 -> u32 :=
+  | b tries -> (
+    let odds := match is_about b tails with
+      | true  -> 1
+      | false -> 3;
+    let sig := match one_in b odds with
+      | true  -> wrapper
+      | false -> callee;
+    let left  := draw_name b;
+    let right := match one_in b 3 with
+      | true  -> left
+      | false -> draw_name b;
+    let fits := match has b left (sig + first) with
+      | false -> false
+      | true  -> match has b right (sig + second) with
+        | false -> false
+        | true  -> are_two b left right sig;
+    match fits with
+      | true  -> call b left right sig
+      | false -> match tries with
+        | 0 -> 0
+        | _ -> draw_call b (tries - 1)
+  )
+
+// Two owners or two states cannot come from one object.
+let are_two : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b left right sig -> match load b (left + 4) = load b (right + 4) with
+    | false -> true
+    | true  -> match load b (sig + apart) with
+      | 0 -> load b (sig + second + owner) = 0
+      | _ -> false
+
+let has : bytes -> u32 -> u32 -> bool :=
+  | b name sig -> (
+    let thing := thing_of b name;
+    match load b (sig + owner) with
+      | 0 -> has_grants b thing sig
+      | _ -> match load b (thing + 8) with
+        | 0 -> false
+        | _ -> has_grants b thing sig
+  )
+
+let has_grants : bytes -> u32 -> u32 -> bool :=
+  | b thing sig -> match permits (load b thing) (load b sig) with
+    | false -> false
+    | true  -> permits (load b (thing + 4)) (load b (sig + 4))
+
+let permits : u32 -> u32 -> bool :=
+  | mode asked -> match asked with
+    | 0 -> true
+    | 1 -> can_read  mode
+    | 2 -> can_write mode
+    | 5 -> can_read  mode
+    | _ -> mode = changes
+
+let call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b left right sig -> (
+    let one         := thing_of b left;
+    let two         := thing_of b right;
+    let apart_state := match load b (sig + apart) with
+      | 0 -> 0
+      | _ -> split_off b right;
+    let size_at := match pick b 4 with
+      | 0 -> zero
+      | 1 -> eight
+      | _ -> length;
+    let _ := match sig = callee with
+      | true  -> step b "[\"call\",\"g\""
+      | false -> step b "[\"call\",\"h\"";
+    let _ := then b (load b left);
+    let _ := then b (load b right);
+    let _ := then b (load b size_at);
+    let _ := give_owner b one (sig + first);
+    let _ := give_owner b two (sig + second);
+    let _ := then b (load b states);
+    let _ := match apart_state with
+      | 0 -> 0
+      | v -> then b v;
+    let _    := say b "]";
+    let made := match load b (sig + extra) with
+      | 0 -> 0
+      | _ -> fresh b;
+    let _ := take_back b one (sig + first)  (sig + back + first);
+    let _ := take_back b two (sig + second) (sig + back + second);
+    let _ := fresh b |> store b states;
+    let _ := match load b (sig + apart) with
+      | 0 -> 0
+      | _ -> fresh b |> merge b;
+    let _ := match load b (sig + cut) with
+      | 2 -> fresh b |> merge b
+      | _ -> 0;
+    match made with
+      | 0 -> 0
+      | v -> (
+        let mode := load b (sig + extra + 4);
+        new_thing b mode mode 0 0 |> add_name b v
+      )
+  )
+
+let split_off : bytes -> u32 -> u32 :=
+  | b name -> (
+    let _      := step b "[\"split\"";
+    let _      := then b (load b states);
+    let _      := then b (load b name);
+    let _      := then b (load b eight);
+    let _      := say b "]";
+    let inside := fresh b;
+    let _      := fresh b |> store b states;
+    inside
+  )
+
+let merge : bytes -> u32 -> u32 :=
+  | b other -> (
+    let _ := step b "[\"merge\"";
+    let _ := then b (load b states);
+    let _ := then b other;
+    let _ := say b "]";
+    fresh b |> store b states
+  )
+
+let give_owner : bytes -> u32 -> u32 -> u32 :=
+  | b thing sig -> match load b (sig + owner) with
+    | 0 -> 0
+    | _ -> (
+      let _ := then b (load b (thing + 8));
+      store b (thing + 8) 0
+    )
+
+// What the caller believes behind the call. A range that was only lent to read is as before
+// if it came back.
+let take_back : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b thing sig got -> (
+    let _ := match load b (got + owner) with
+      | 0 -> 0
+      | _ -> fresh b |> store b (thing + 8);
+    let _ := take_half b thing sig got;
+    take_half b (thing + 4) (sig + 4) (got + 4)
+  )
+
+let take_half : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at sig got -> match load b sig with
+    | 0 -> 0
+    | 1 when load b got = reads   -> 0
+    | _ when load b sig < nothing -> load b got |> store b at
+    | _                           -> 0

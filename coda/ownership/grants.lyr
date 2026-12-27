@@ -369,18 +369,35 @@ let split_interval : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let split_overlap : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b obj mode ef et sf st -> (
+    let _    := push_rest b places.tmp_grants2 obj mode ef et sf st;
     let in_f := max_expr b ef sf;
     let in_t := min_expr b et st;
-    let _    := match bounds.prove_le b in_f ef with
-      | false -> objects.buf_push b places.tmp_grants2 obj mode ef in_f
-      | true  -> 0;
-    let _ := match bounds.prove_le b in_t in_f with
+    match bounds.prove_le b in_t in_f with
       | false -> objects.buf_push b places.tmp_grants obj mode in_f in_t
-      | true  -> 0;
-    match bounds.prove_le b et in_t with
-      | false -> objects.buf_push b places.tmp_grants2 obj mode in_t et
       | true  -> 0
   )
+
+// The bytes of a range in front of and behind those that are taken out. If the order of two
+// ends is not known, the rest has no name. It must not get one that reaches too far.
+let {pub} push_rest :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b buf obj mode ef et sf st -> (
+    let _ := match bounds.prove_le b sf ef with
+      | true  -> 0
+      | false -> match is_between b ef sf et with
+        | true  -> objects.buf_push b buf obj mode ef sf
+        | false -> check.refuse_unknown b;
+    match bounds.prove_le b et st with
+      | true  -> 0
+      | false -> match is_between b ef st et with
+        | true  -> objects.buf_push b buf obj mode st et
+        | false -> check.refuse_unknown b
+  )
+
+let is_between : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b low x high -> match bounds.prove_le b low x with
+    | true  -> bounds.prove_le b x high
+    | false -> false
 
 let subtract_into : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b buf gs obj sf st i n -> match i = n with
@@ -407,16 +424,7 @@ let subtract_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let subtract_interval : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b buf obj mode ef et sf st -> match ranges_disjoint b ef et sf st with
       | true  -> objects.buf_push b buf obj mode ef et
-      | false -> (
-        let in_f := max_expr b ef sf;
-        let in_t := min_expr b et st;
-        let _    := match bounds.prove_le b in_f ef with
-          | false -> objects.buf_push b buf obj mode ef in_f
-          | true  -> 0;
-        match bounds.prove_le b et in_t with
-          | false -> objects.buf_push b buf obj mode in_t et
-          | true  -> 0
-      )
+      | false -> push_rest b buf obj mode ef et sf st
 
 let max_expr : bytes -> u32 -> u32 -> u32 :=
   | b a c -> match bounds.prove_le b a c with
@@ -461,10 +469,7 @@ let free_check_identity : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
 
 let free_check_grants : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b gs obj size_e -> (
-    let ok := match bounds.prove_eq b size_e 0 with
-      | true  -> has_zero_or_any b gs obj 0 (objects.gs_count b gs)
-      | false -> check_coverage b gs obj 0 size_e 0 = 0;
-    match ok with
+    match has_whole b gs obj size_e with
       | false -> (
         let _ := check.refuse_f b 15;
         gs
@@ -475,6 +480,27 @@ let free_check_grants : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
+// Whether a set may write each byte of an object. Two ranges that may write never have a
+// byte in common, so then nobody else has a grant for the object, under any name.
+let {pub} has_whole : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b gs obj size_e -> match bounds.prove_eq b size_e 0 with
+    | true  -> has_changeable b gs obj 0 (objects.gs_count b gs)
+    | false -> check_coverage b gs obj 0 size_e mode_w = 0
+
+let has_changeable : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b gs obj i n -> match i = n with
+    | true  -> false
+    | false -> match objects.gs_entry gs i |> is_changeable b obj with
+      | true  -> true
+      | false -> has_changeable b gs obj (i + 1) n
+
+let is_changeable : bytes -> u32 -> u32 -> bool :=
+  | b obj e -> match objects.gs_obj b e = obj with
+    | false -> false
+    | true  -> match objects.gs_mode b e = mode_r with
+      | true  -> false
+      | false -> true
+
 let has_zero_or_any : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b gs obj i n -> match i = n with
     | true  -> false
@@ -482,7 +508,7 @@ let has_zero_or_any : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | true  -> true
       | false -> has_zero_or_any b gs obj (i + 1) n
 
-let remove_obj : bytes -> u32 -> u32 -> u32 :=
+let {pub} remove_obj : bytes -> u32 -> u32 -> u32 :=
   | b gs obj -> (
     let _ := objects.buf_clear b places.tmp_grants;
     let _ := copy_without_obj b places.tmp_grants gs obj 0 (objects.gs_count b gs);

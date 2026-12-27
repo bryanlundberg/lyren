@@ -233,12 +233,13 @@ same place, as in `F12@get.0.1`. The last column is the number of the old regist
 | Two states at a `merge` overlap, or an edge or a return brings other grants than the list says | F6 | V606 |
 | A range in a list is not proved to have `from` ≤ `to` ≤ 2^63 − 1 | F6 | V606 |
 | Two ranges that a call lists overlap, and one of them is `rw`, `w` or shared | F6 | V606 |
+| [Two names](memory.md#two-names-for-the-same-bytes) share a byte in a result or in the inputs of a block, or one of two names that a call reads does not come back | F6 | V606 |
 | The access is not proved to be: aligned, | F8 | V608 |
 | on bytes with values, | F10 | V610 |
 | inside its object, | F11 | V611 |
 | granted by the state, also for a range that a call lists and with the mode that the access needs, | F12 | V612 |
 | to a living object | F13 | V613 |
-| `free` without the whole object, with a pointer that is not the one of its `own`, or for an object of an import | F15 | V615 |
+| `free`, or a call of an import with an `own`, without grants to write the whole object. `free` with a pointer that is not the one of its `own`, or for an object of an import | F15 | V615 |
 | The `own` of a `slot` leaves its function | F16 | |
 | Volatile access outside of a declared mapping, or of another width | | V618 |
 | An order, type or operation that section 7 does not list | | V619, V620, V621 |

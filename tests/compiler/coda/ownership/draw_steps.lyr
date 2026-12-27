@@ -1,0 +1,308 @@
+// The body of a function that draw.lyr writes: what it does with its names, and the blocks
+// that give an object one more.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let steps : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match pick b 9 with
+        | 0 -> draw_name b |> free b
+        | 1 -> draw_name b |> free b
+        | 2 -> join b
+        | 3 -> join b
+        | 4 -> fill b
+        | 5 -> compare b
+        | 6 -> draw_name b |> touch_nothing b
+        | 7 -> draw_name b |> change        b
+        | _ -> draw_name b |> read_both     b;
+      steps b (left - 1)
+    )
+
+let draw_name : bytes -> u32 :=
+  | b -> load b names |> pick b |> name_at
+
+let read_both : bytes -> u32 -> u32 :=
+  | b name -> (
+    let _ := read_half b name 0;
+    read_half b name 4
+  )
+
+let read_half : bytes -> u32 -> u32 -> u32 :=
+  | b name half -> (
+    let thing := thing_of b name;
+    match load b (thing + half) |> can_read with
+      | false -> 0
+      | true  -> (
+        let at := address b name half;
+        let _  := step b "[\"load_at\",\"i32\",4";
+        let _  := then b at;
+        let _  := fresh b;
+        through b thing
+      )
+  )
+
+let can_read : u32 -> bool :=
+  | mode -> match mode with
+    | 1 -> true
+    | 3 -> true
+    | _ -> false
+
+// The state of an object goes into an instruction and comes out of it as a new value.
+let through : bytes -> u32 -> u32 :=
+  | b thing -> (
+    let at := state_of b thing;
+    let _  := then b (load b at);
+    let _  := say b "]";
+    fresh b |> store b at
+  )
+
+let state_of : bytes -> u32 -> u32 :=
+  | b thing -> states + 4 * load b (thing + 12)
+
+let thing_of : bytes -> u32 -> u32 :=
+  | b name -> load b (name + 4) |> thing_at
+
+let address : bytes -> u32 -> u32 -> u32 :=
+  | b name half -> match half with
+    | 0 -> load b name
+    | _ -> (
+      let _ := step b "[\"offset\"";
+      let _ := then b (load b name);
+      let _ := then b (load b four);
+      let _ := say b "]";
+      fresh b
+    )
+
+let change : bytes -> u32 -> u32 :=
+  | b name -> (
+    let half  := 4 * pick b 2;
+    let thing := thing_of b name;
+    match load b (thing + half) |> can_write with
+      | false -> 0
+      | true  -> (
+        let at := address b name half;
+        let _  := step b "[\"store_at\",\"i32\",4";
+        let _  := then b at;
+        let _  := then b (load b five);
+        let _  := through b thing;
+        store b (thing + half) changes
+      )
+  )
+
+let can_write : u32 -> bool :=
+  | mode -> match mode with
+    | 2 -> true
+    | 3 -> true
+    | _ -> false
+
+// An access to no bytes. The object has to be there for that too.
+let touch_nothing : bytes -> u32 -> u32 :=
+  | b name -> (
+    let thing := thing_of b name;
+    match load b thing with
+      | 0    -> 0
+      | 6    -> 0
+      | mode -> (
+        let _ := match mode with
+          | 1 -> copy_text b name
+          | 5 -> copy_text b name
+          | _ -> (
+            let _ := step b "[\"fill_at\"";
+            let _ := then b (load b name);
+            then b (load b five)
+          );
+        let _ := then b (load b zero);
+        through b thing
+      )
+  )
+
+let copy_text : bytes -> u32 -> u32 :=
+  | b name -> (
+    let _ := step b "[\"copy_at\"";
+    let _ := then b (load b name);
+    then b (load b name)
+  )
+
+let free : bytes -> u32 -> u32 :=
+  | b name -> (
+    let thing := thing_of b name;
+    match load b (thing + 8) with
+      | 0 -> 0
+      | owning -> match load b thing with
+        | 0 -> 0
+        | _ -> (
+          let _ := step b "[\"free\"";
+          let _ := then b (load b name);
+          let _ := then b owning;
+          let _ := through b thing;
+          let _ := store b (thing + 8) 0;
+          modes b thing 0 0
+        )
+  )
+
+// Write as many bytes as the length says, which nobody has compared with the object.
+let fill : bytes -> u32 :=
+  | b -> match load b (thing_at 1) = counted with
+    | false -> 0
+    | true  -> (
+      let _ := step b "[\"fill_at\",1";
+      let _ := then b (load b five);
+      let _ := then b (load b length);
+      thing_at 1 |> through b
+    )
+
+// Go on only if the length is at most 8, and else forever. A trap of the module itself would
+// look like one of the memory.
+let compare : bytes -> u32 :=
+  | b -> (
+    let _ := step b "[\"lt_u\"";
+    let _ := then b (load b eight);
+    let _ := then b (load b length);
+    let _ := say b "]";
+    let _ := say b "],\"end\":[\"switch\"";
+    let _ := fresh b |> then b;
+    let _ := say b ",[[0";
+    let _ := next_block b |> then b;
+    let _ := say b "]],[1]]},\n{\"args\":[]";
+    let _ := store b small 1;
+    open_body b
+  )
+
+// Give an object one more name in a new block, by one edge or by two that may bring other
+// pointers. The new name reads beside the old one, has its grants alone, or is not listed.
+let join : bytes -> u32 :=
+  | b -> match load b (callee + apart) with
+    | 1 -> 0
+    | _ -> (
+      let left  := draw_name b;
+      let right := match pick b 2 with
+        | 0 -> left
+        | _ -> draw_name b;
+      let thing := thing_of b left;
+      let other := thing_of b right;
+      let low   := load b thing;
+      let whole := low = load b (thing + 4);
+      match pick b 4 with
+        | 0 -> join_as b left right (load b (left + 4)) false
+        | 1 -> move_name b left right low whole
+        | _ when low * load b other = reads ->
+          new_thing b reads reads 0 0 |> join_listed b left right
+        | _                                 -> move_name b left right low whole
+    )
+
+// The new name gets all that the old one had, on each edge.
+let move_name : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b left right low whole -> match whole with
+    | false -> 0
+    | true  -> match left = right with
+      | false -> 0
+      | true  -> match low with
+        | 0 -> 0
+        | _ -> (
+          let _ := modes b (thing_of b left) 0 0;
+          new_thing b low low 0 0 |> join_listed b left right
+        )
+
+let join_listed : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b left right thing -> join_as b left right thing true
+
+let join_as : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b left right thing listed -> (
+    let state := load b states;
+    let next  := next_block b;
+    let _     := match left = right with
+      | true  -> say b "],\"end\":[\"jump\",["
+      | false -> (
+        let _ := choose b;
+        let _ := edge b next left state;
+        say b "],["
+      );
+    let _ := edge b next right state;
+    let _ := say b "]},\n{\"args\":[[\"ptr\",8],";
+    let v := fresh b;
+    let _ := match listed with
+      | false -> say b "\"state\"]"
+      | true  -> (
+        let _ := say b "[\"state\"";
+        let _ := load b names |> write_visible b 0;
+        let _ := write_grants b "0" "[\"val\",2]" (load b (thing_at thing))
+          (load b (thing_at thing + 4));
+        say b "]]"
+      );
+    let _ := add_name b v thing;
+    let _ := fresh b |> store b states;
+    open_body b
+  )
+
+// End a block with two edges. The length says which one is taken, and that is drawn.
+let choose : bytes -> u32 :=
+  | b -> (
+    let _ := step b "[\"lt_u\"";
+    let _ := match one_in b 2 with
+      | true  -> then_two b (load b length) (load b four)
+      | false -> then_two b (load b four)   (load b length);
+    let _ := say b "]],\"end\":[\"switch\"";
+    let _ := fresh b |> then b;
+    say b ",[[0,"
+  )
+
+let edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b next name state -> (
+    let _ := say_number b next;
+    let _ := then b (load b name);
+    let _ := then b state;
+    say b "]"
+  )
+
+// The ranges of the names that are there already. One that shares its object with an earlier
+// name has none of its own.
+let write_visible : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k = count with
+    | true  -> 0
+    | false -> (
+      let name  := name_at k;
+      let thing := thing_of b name;
+      let _     := match is_first b k (load b (name + 4)) 0 with
+        | false -> 0
+        | true  -> write_value_grants b (load b name) thing;
+      write_visible b (k + 1) count
+    )
+
+let is_first : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b k thing i -> match i = k with
+    | true  -> true
+    | false -> match load b (name_at i + 4) = thing with
+      | true  -> false
+      | false -> is_first b k thing (i + 1)
+
+let write_value_grants : bytes -> u32 -> u32 -> u32 :=
+  | b v thing -> (
+    let low  := load b thing;
+    let high := load b (thing + 4);
+    match low + high with
+      | 0 -> 0
+      | _ -> match v with
+        | 0 -> write_grants b "[\"val\",0]" "[\"val\",2]" low high
+        | 1 -> write_grants b "[\"val\",1]" "[\"val\",2]" low high
+        | _ -> write_later b v low high
+  )
+
+// The place of a later value has a number that no text here has.
+let write_later : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v low high -> match low with
+    | 0 -> 0
+    | _ -> (
+      let _ := say b ",[[\"val\"";
+      let _ := then b v;
+      let _ := say b "],0,";
+      let _ := match high with
+        | 0 -> say b "4,"
+        | _ -> say b "8,";
+      match low with
+        | 1 -> say b "\"r\"]"
+        | 2 -> say b "\"w\"]"
+        | _ -> say b "\"rw\"]"
+    )
