@@ -85,7 +85,9 @@ value ()
   `mem.swap`, so no item is copied, and one that a function throws out is dropped at once.
   A vector keeps its capacity. Where the provider refuses, `grow` fails with `oom`, and
   the [vector has what it had](../../../tests/next/vectors/rows.lyr). If `make` fails, the
-  items that it gave before stay.
+  items that it gave before stay. In [grow.lyr](../../../tests/next/vectors/grow.lyr)
+  both failures give `oom` on the fifth item. The provider leaves the vector empty
+  and a failing `make` leaves four items.
 - Nothing stops the program. A place behind the last item gives `none` or changes
   nothing, and `truncate 9` of five items leaves all five. Slices of no items would never
   end, so `look_chunks 0` gives `start`.
