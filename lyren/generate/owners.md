@@ -72,6 +72,12 @@ field of a local that owns `p`. A clause holds the value in the same way.
 
 A value made for the loan waits with that mark on its action. The caller drops it after
 the call, and if a later argument fails, before the failure goes on.
+For a shared loan of a field such as `read (made ()).right x`, the argument
+starts at the field and the unwind action records its offset in the whole record.
+[RUN.UNIT.360](../.x/tests/evaluation/units/lent_parts.lyr) returns `2`. Check
+the native trace for `heap+1 heap+2 heap+3 heap-3 heap-2 heap-1 heap+4 heap-4`.
+The later input ends first, then both fields in reverse declaration order,
+before the next allocation.
 
 A `mut` loan of a tuple or a record is the same copy where the unit writes no local.
 Elsewhere it is a place. A pattern reads what lies there. A name `(x : mut t)` in it

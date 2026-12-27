@@ -266,3 +266,59 @@ let lent_path : bytes -> bytes -> u32 -> (u32, u32) :=
           | _                                -> (0, 0)
       )
   )
+
+// A projected loan passes the field's words, but its first unwind entry must
+// release the entire record. Each step skips both marks of one product table.
+// row_words (40) must fit in (type_stored_base - type_product_base) / field_step (96).
+let field_step := 2097152
+
+let lent_offset : u32 -> u32 :=
+  | action -> match is_product action with
+    | true  -> match shows_product action with
+      | true  -> (action - type_product_base) / field_step
+      | false -> 0
+    | false -> 0
+
+let lent_owner : u32 -> u32 :=
+  | action -> action - lent_mark - lent_offset action * field_step
+
+let borrows_call_field : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b argument expected early -> match true with
+    | _ when opposite (takes_loan expected) -> false
+    | _ when is_exclusive expected          -> false
+    | _ when opposite (node_kind b (unwrapped b argument) = tree_select) -> false
+    | _ when opposite (node_kind b (rooted b argument) = tree_apply) -> false
+    | _ when 0 < next_sibling b argument -> true
+    | _                                  -> early = 0
+
+let pass_call_field :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b row pattern argument expected count at -> (
+    let (ty, first) := lower_holder g b (rooted b argument);
+    match generation_failed g with
+      | true  -> 0
+      | false -> (
+        let (part, offset) := part_of_element g b argument ty;
+        match generation_failed g with
+          | true  -> 0
+          | false -> (
+            let taken := fit_argument g b row pattern argument (loan_of part) expected;
+            let start := node_start b argument;
+            push_call_field g ty first offset taken expected count start at
+          )
+      )
+  )
+
+let push_call_field :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g ty first offset taken expected count start at -> match true with
+    | _ when generation_failed g -> 0
+    | _ when opposite (owned ty) -> push_words g taken (first + offset) 0 0 at
+    | _ when words_of taken = 0 -> lacking g lacking_expression at
+    | _ -> (
+      let action := waiting_action g ty expected count start;
+      match true with
+        | _ when generation_failed g -> 0
+        | _ when opposite (shows_product action) -> lacking g lacking_expression at
+        | _ -> push_words g taken (first + offset) (action + offset * field_step) 0 at
+    )
