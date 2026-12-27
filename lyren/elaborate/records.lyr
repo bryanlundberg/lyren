@@ -105,13 +105,29 @@ let record_field : bytes -> bytes -> u32 -> u32 -> u32 :=
     field
   )
 
+// A default's failure type survives in the field after check_initializer
+// restores the surrounding effects.
+let defaults_hold : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e field aim walk -> match field with
+    | 0 -> false
+    | _ -> (
+      let names := next_typed e (names_of (initializer_effects e field));
+      match names_hold e names aim walk with
+        | true  -> true
+        | false -> defaults_hold e (next_field e field) aim walk
+    )
+
 // No initializer may move an earlier field out of the record.
-let fields_kept : bytes -> bytes -> u32 -> u32 :=
-  | b e i -> match i = binding_count e with
+let fields_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e i first -> match i = binding_count e with
     | true  -> 0
     | false -> match binding_moved e i with
       | true  -> reject_rule e rule_ownership (node_start b (binding_name e i))
-      | false -> fields_kept b e (i + 1)
+      | false -> (
+        let at := node_start b (binding_name e i);
+        let _  := leave_with_fields e i (binding_count e) 0 first at;
+        fields_kept b e (i + 1) first
+      )
 
 // A record declaration is a nominal type over its fields. The settling
 // filter checks one that declares an external binding, see external.lyr.
@@ -120,7 +136,7 @@ let record_type : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _      := store_word e 80 0;
     let mark   := binding_count e;
     let first  := record_fields b e (record_elements b value) mark 0 0;
-    let _      := fields_kept b e mark;
+    let _      := fields_kept b e mark first;
     let _      := pop_bindings b e mark;
     let _      := defer b e (declares_record index) first;
     let at     := node_start b value;

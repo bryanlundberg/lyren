@@ -5,7 +5,7 @@ A function that needs an instruction which not every processor has takes evidenc
 
 ```lyren
 let env.std.cpu
-let env.std.cpu.(avx2, has)
+let env.std.cpu.(avx2, feature, has)
 
 let wide : has avx2 -> u32 -> u32 :=
   | _ n -> n * 2
@@ -22,6 +22,21 @@ let main :=
 - Nothing else makes a `has f`, so a call of `wide` stands behind a test. A number in its
   place is a type error. The evidence copies, and a record, a cell or a function may keep
   it.
+- `avx2` has type `feature`. The [evaluator](../interpret/README.md) prints the
+  constructor as `avx2` even when the test gives `none`. Both tests also take an
+  immutable local of this type. A feature copies, including through a type
+  parameter. Writing `has f` in an annotation does not count as a use of `f`.
+  Evidence for that local belongs to its binder. Two tests of the same binder agree
+  on the evidence type, even when one asks the target. Evidence for another binder
+  or for `avx2` has a different type.
+- A call does not substitute a feature argument into a type yet. The checker
+  reports `unsupported type` if a type that mentions `has f` leaves the scope of
+  the binder `f`, even inside an option, a function or a record. For example,
+  [returning the test](../../tests/next/feature_escape.lyr) would give the
+  same evidence type to every call. The rule includes
+  [a default that fails with evidence](../../tests/next/feature_failure.lyr),
+  since constructing the record later can raise that failure. A match inside
+  the scope can still return a Boolean.
 - `avx2` is the one feature with a name, since a name arrives with the first function that
   needs it. Any other name is a scope error, in the import too.
 - No proof reads the answer. A match needs both cases, and an index that depends on the
@@ -40,8 +55,11 @@ AVX2.
 [features.lyr](features.lyr) checks the calls and the type, and
 [ABI.CPU](../.x/tests/abi/cpu/features.lyr) shows each rule.
 
-Not yet, and unsupported: the type `feature` and a local that holds a feature,
-`cpu.find` as a value, evidence in a binder of braces, the size of a `has f` and the
-generator. No operation of the language needs a feature yet, so nothing checks that a
-function names the evidence for an instruction in its body. No chapter lists the features
-that another one includes, so evidence of one opens no other.
+The [generator](../generate/README.md) can pass and return `avx2` as a feature.
+It has no target profile for lowering the two tests.
+
+Not yet, and unsupported: testing a mutable place or an arbitrary expression,
+`cpu.find` as a value, evidence in a binder of braces, the size of a `has f` and
+native feature tests. No operation of the language needs a feature yet, so nothing
+checks that a function names the evidence for an instruction in its body. No chapter
+lists the features that another one includes, so evidence of one opens no other.

@@ -378,8 +378,289 @@ let variable := (
       | () -> known avx2
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "false from the reference evaluator",
+  ),
+  execute := (status := pass, value := "false", native := pending),
+)
+
+let local_evidence := (
+  id := "ABI.CPU.017",
+  source := raw """
+    let env.std.cpu
+    let env.std.cpu.(feature, avx2, has)
+
+    let wide : has avx2 -> u32 :=
+      | _ -> 1
+
+    let test : feature -> u32 :=
+      | f -> match cpu.find f with
+        | some p -> wide (p)
+        | none   -> 2
+
+    let main :=
+      | () -> test avx2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 9, text := "(p)"),
+    message := "Evidence for f cannot establish avx2.",
+  ),
+)
+
+let distinct_features := (
+  id := "ABI.CPU.018",
+  source := raw """
+    let env.std.cpu
+    let env.std.cpu.(feature, avx2)
+
+    let test : feature -> feature -> bool -> bool :=
+      | f g pick -> match (match pick with
+        | true  -> cpu.find f
+        | false -> env.target.find g) with
+        | some _ -> true
+        | none   -> false
+
+    let main :=
+      | () -> test avx2 avx2 true
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 7, text := "env.target.find g"),
+    message := "The two branches give evidence for different features.",
+  ),
+)
+
+let same_feature := (
+  id := "ABI.CPU.019",
+  source := raw """
+    let env.std.cpu
+    let env.std.cpu.(feature, avx2)
+
+    let test : feature -> feature -> bool -> bool :=
+      | f g pick -> match (match pick with
+        | true  -> cpu.find f
+        | false -> env.target.find f) with
+        | some _ -> true
+        | none   -> false
+
+    let main :=
+      | () -> test avx2 avx2 true
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "false", native := pending),
+)
+
+let build_variable := (
+  id := "ABI.CPU.020",
+  source := raw """
+    let env.std.cpu
+    let env.std.cpu.(feature, avx2)
+
+    let known : feature -> bool :=
+      | f -> match comptime (cpu.find f) with
+        | some _ -> true
+        | none   -> false
+
+    let main :=
+      | () -> known avx2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := runtime_value,
+    at := (line := 5, text := "cpu.find"),
+    message := "comptime cannot ask the processor that runs the program.",
+  ),
+)
+
+let feature_as_evidence := (
+  id := "ABI.CPU.021",
+  source := raw """
+    let env.std.cpu.(feature, avx2, has)
+
+    let wide : has avx2 -> u32 :=
+      | _ -> 1
+
+    let test : feature -> u32 :=
+      | f -> wide (f)
+
+    let main :=
+      | () -> test avx2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 7, text := "(f)"),
+    message := "A feature alone gives no evidence that the processor has it.",
+  ),
+)
+
+// A feature names the instruction set even on a processor without it.
+let feature_value := (
+  id := "ABI.CPU.022",
+  source := raw """
+    let env.std.cpu.(avx2, feature)
+
+    let main : () -> feature :=
+      | () -> avx2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "avx2", native := pass),
+)
+
+let feature_overload := (
+  id := "ABI.CPU.023",
+  source := raw """
+    let env.std.cpu.(avx2, feature)
+
+    let classify :=
+      | (_ : feature) : u32 -> 1
+      | (_ : bool)    : u32 -> 2
+
+    let main :=
+      | () -> (classify avx2, classify true)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(1, 2)", native := pending),
+)
+
+let passed_feature := (
+  id := "ABI.CPU.024",
+  source := raw """
+    let env.std.cpu.(avx2, feature)
+
+    let keep : feature -> feature :=
+      | f -> f
+
+    let main :=
+      | () -> keep avx2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "avx2", native := pass),
+)
+
+let copied_feature := (
+  id := "ABI.CPU.025",
+  source := raw """
+    let env.std.cpu.(avx2, feature)
+
+    let twice : a -> (a, a) :=
+      | x -> (x, x)
+
+    let main :=
+      | () -> twice avx2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(avx2, avx2)", native := pass),
+)
+
+let local_copy := (
+  id := "ABI.CPU.026",
+  source := raw """
+    let env.std.cpu.(avx2)
+
+    let main :=
+      | () -> (
+        let f := avx2;
+        (f, f)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(avx2, avx2)", native := pass),
+)
+
+let both_tests := (
+  id := "ABI.CPU.027",
+  source := raw """
+    let env.std.cpu
+    let env.std.cpu.(avx2, has)
+
+    let known : option a -> bool :=
+      | some _ -> true
+      | none   -> false
+
+    let main :=
+      | () -> (
+        let f := avx2;
+        let a : option (has f) := cpu.find f;
+        let b : option (has f) := env.target.find f;
+        (known a, known b)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(false, false)", native := pending),
+)
+
+// The annotation names f without using the one run-time occurrence.
+let counted_query := (
+  id := "ABI.CPU.028",
+  source := raw """
+    let env.std.cpu
+    let env.std.cpu.(avx2, feature, has)
+
+    let known :=
+      | (f @ 1 : feature) -> (
+        let result : option (has f) := cpu.find f;
+        match result with
+          | some _ -> true
+          | none   -> false
+      )
+
+    let main := | () -> known avx2
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "false", native := pending),
+)
+
+let shadowed := (
+  id := "ABI.CPU.029",
+  source := raw """
+    let env.std.cpu
+    let env.std.cpu.(avx2)
+
+    let main :=
+      | () -> (
+        let avx2 := 1;
+        cpu.find avx2
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 7, text := "avx2"),
+    message := "The local avx2 is a number.",
   ),
 )
