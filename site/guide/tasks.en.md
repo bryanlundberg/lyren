@@ -51,7 +51,7 @@ Run `lyr check lyren/compiler/examples/next/reject/tasks.lyr`. The [rejected pro
     job.await
 ```
 
-The scope would return the task itself. N30 points to `with` on line 4 and the check exits with status 1. Move the binding and `job.await` inside the same scope, following the shape of `main` above. The value crossing the boundary is now the number 1. Waiting immediately after the boundary was already too late.
+The scope would return the task itself. N30 points to `with` on line 7 and the check exits with status 1. Move the binding and `job.await` inside the same scope, following the shape of `main` above. The value crossing the boundary is now the number 1. Waiting immediately after the boundary was already too late.
 
 ## Exercise — catch a failed task {#failure}
 

@@ -68,7 +68,7 @@ For matching function inputs, [joins.lyr](https://github.com/ubugeeei-prod/lyren
 
 ## Read the diagnostic at the operation {#diagnostics}
 
-The [rejected calendar](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr) calls `in_month 1`. The [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) nevertheless shows N30 at `m` in `days[m]` on line 8. The function accepts every `u32`, while the array ends at index 11. The message identifies the missing fact `m < 12`.
+The [rejected calendar](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr) calls `in_month 1`. The [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) nevertheless shows N30 at `m` in `days[m]` on line 11. The function accepts every `u32`, while the array ends at index 11. The message identifies the missing fact `m < 12`.
 
 The [working calendar](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) guards the read and returns `none` otherwise. Declaring `/ fail bounds` would give callers a different contract. Read the message as well as N30, which also appears for missing cases. The [checker verdicts](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/README.md#verdicts) distinguish a violated rule from an unsupported feature or exhausted limit.
 

@@ -47,7 +47,7 @@ Run `lyr check lyren/compiler/examples/next/reject/arenas.lyr`. The [rejected ex
     u32 1
 ```
 
-The older cell `kept` survives the younger arena. The write would leave that cell holding a box whose storage has ended. Discarding the result of `cell.set` with `_` still performs the write. Even the final `u32 1` cannot undo it. The checker points at `with` on line 6 with N30 and exits with status 1. Compare the [region rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/regions.md) with the original program, where only the number leaves. To keep a count, finish consuming the boxes inside and save the number.
+The older cell `kept` survives the younger arena. The write would leave that cell holding a box whose storage has ended. Discarding the result of `cell.set` with `_` still performs the write. Even the final `u32 1` cannot undo it. The checker points at `with` on line 9 with N30 and exits with status 1. Compare the [region rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/regions.md) with the original program, where only the number leaves. To keep a count, finish consuming the boxes inside and save the number.
 
 ## Exercise — predict the last log {#exercise}
 

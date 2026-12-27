@@ -68,7 +68,7 @@ let main : () -> u32 :=
 
 ## 操作の位置で診断を読む {#diagnostics}
 
-[拒否される暦](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr) は `in_month 1` を呼びます．それでも [診断記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) の N30 は 8 行目の `days[m]` の `m` を指します．任意の `u32` を取る関数に `m < 12` の根拠が欠けています．
+[拒否される暦](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr) は `in_month 1` を呼びます．それでも [診断記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) の N30 は 11 行目の `days[m]` の `m` を指します．任意の `u32` を取る関数に `m < 12` の根拠が欠けています．
 
 [正常例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) はガードを置き，範囲外なら `none` を返します．`/ fail bounds` を宣言すると別の契約になります．N30 は網羅性にも出るため本文を読みましょう．[検査結果](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/README.md#verdicts) では規則違反，未対応，上限到達を区別します．
 
