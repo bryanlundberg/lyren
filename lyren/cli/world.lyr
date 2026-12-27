@@ -35,40 +35,48 @@ let build_world : dialect_choice -> memory_choice -> u32 -> u32 :=
     let accepted (image, _, _, marks) := unit;
     let marked := for_world files "lsp_check" (end_of marks);
     let texts  := [marked, image, world];
-    let wasm   := match ask "next_coda" "2W" texts |> wasm_for world with
-      | 0    -> stated_wasm files path world texts
-      | done -> done;
-    let _ := match is place "/dev/null" with
+    let wasm   := world_component files path world texts;
+    let _      := match is place "/dev/null" with
       | true  -> 0
       | false -> publish_file place wasm 420;
     report_build place (length wasm) made_through_coda
   )
 
-// The request 2W asks next_coda for Wire v2, and W for JSON, see ../coda/README.md. A
-// module can be beyond a limit of Wire v2 alone. So a unit that gets no component from it
-// goes the same way once more in JSON, which also tells what is wrong with the source or
-// the world.
-let wasm_for : u32 -> filter_end -> u32 :=
-  | world end -> match end with
-    | stopped _ -> 0
+// The request 2W asks next_coda for Wire v2, and W for JSON, see ../coda/README.md. A unit
+// that is beyond a limit of Wire v2 alone, for next_coda or behind it, goes the same way
+// once more in JSON. What is wrong with the source or the world is so in both formats.
+let world_component : bytes -> u32 -> u32 -> [u32] -> u32 :=
+  | files path world texts -> match ask "next_coda" "2W" texts with
     | finished answer -> match component_from world answer with
-      | stopped _     -> 0
-      | finished wasm -> wasm
+      | finished wasm   -> wasm
+      | stopped verdict -> (
+        let _ := check_offer path world answer verdict;
+        stated_component files path world texts
+      )
+    | stopped verdict -> match can_be_json verdict with
+      | true  -> stated_component files path world texts
+      | false -> stopped verdict |> for_world files "next_coda"
 
-let stated_wasm : bytes -> u32 -> u32 -> [u32] -> u32 :=
+let stated_component : bytes -> u32 -> u32 -> [u32] -> u32 :=
   | files path world texts -> (
     let answer := ask "next_coda" "W" texts |> for_world files "next_coda";
     match component_from world answer with
       | finished wasm   -> wasm
       | stopped verdict -> (
-        let behind := module_start answer;
-        match true with
-          | _ when starts verdict "W"     ->
-            refused_world path world (slice answer 0 behind) verdict
-          | _ when length answer = behind ->
-            append path (literal no_export) |> fatal 0 0
-          | _                             -> broken_compiler "compile_component" verdict
+        let _ := check_offer path world answer verdict;
+        broken_compiler "compile_component" verdict
       )
+  )
+
+// Say what is wrong if the world and what the source offers do not fit.
+let check_offer : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path world answer verdict -> (
+    let behind := module_start answer;
+    match true with
+      | _ when starts verdict "W"     ->
+        refused_world path world (slice answer 0 behind) verdict
+      | _ when length answer = behind -> append path (literal no_export) |> fatal 0 0
+      | _                             -> 0
   )
 
 // The answer has the world of the source and then the module.

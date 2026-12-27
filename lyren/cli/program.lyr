@@ -393,20 +393,32 @@ let coda_target : bytes -> accepted -> u32 -> u32 :=
     let marked := coda_answer "lsp_check" (end_of marks);
     match marked with
       | 0 -> 0
-      | _ -> (
-        let program := checked_target target "2P" [marked, image];
-        match program with
-          | 0 -> checked_target target "P" [marked, image]
-          | _ -> program
-      )
+      | _ -> checked_target target [marked, image]
   )
 
 // The request 2P asks next_coda for Wire v2, and P for JSON, see ../coda/README.md.
-// A module can be beyond a limit of Wire v2 alone, so a unit that gets no program from it
-// goes the same way once more in JSON.
-let checked_target : bytes -> bytes -> [u32] -> u32 :=
-  | target request texts -> (
-    let module := coda_ask "next_coda" request texts;
+// A module can be beyond a limit of Wire v2 alone, and only then the unit goes the same way
+// once more in JSON. Any other refusal of next_coda is one for both formats.
+let checked_target : bytes -> [u32] -> u32 :=
+  | target texts -> match ask "next_coda" "2P" texts with
+    | finished module -> (
+      let program := lowered_coda target module;
+      match program with
+        | 0 -> json_target target texts
+        | _ -> program
+    )
+    | stopped verdict -> match can_be_json verdict with
+      | true  -> json_target target texts
+      | false -> coda_refusal "next_coda" verdict
+
+// Whether next_coda could still write JSON where it wrote no Wire v2. A full table of
+// Wire v2 has this verdict, too.
+let can_be_json : u32 -> bool :=
+  | verdict -> starts verdict "limit steps"
+
+let json_target : bytes -> [u32] -> u32 :=
+  | target texts -> (
+    let module := coda_ask "next_coda" "P" texts;
     match module with
       | 0 -> 0
       | _ -> lowered_coda target module
