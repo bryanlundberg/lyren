@@ -117,9 +117,11 @@ The [P2 scan](../lyren/coda/ref_plan.lyr) tracks two visits per declaration.
 [`ref_visits`](../tests/compiler/coda/next/ref_programs.txt) checks a function
 that reaches flat memory through both a sum and a record.
 The [table of arrows that need tags](../lyren/coda/refs.lyr) looks past
-plain arguments for a bound or a declaration. [`ref_domains` and
-`ref_prefix`](../tests/compiler/coda/next/ref_programs.txt) check that a
-collision on the first or second argument still leaves one `tail_ref`.
+plain arguments for a bound or a declaration. A second bucket spreads
+bounds spaced 254 apart. The [planner](../lyren/coda/ref_plan.lyr)
+links rows with the same key in order. [`ref_domains`, `ref_prefix` and
+`ref_alternate`](../tests/compiler/coda/next/ref_programs.txt) check that
+even a collision on both choices leaves one `tail_ref`.
 The [closure dispatchers](../lyren/coda/closure_emit.lyr) reuse that
 classification when it spends no checker steps and allocates no types.
 [`ref_dispatch`](../tests/compiler/coda/next/ref_programs.txt) puts

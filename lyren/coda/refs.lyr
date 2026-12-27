@@ -49,10 +49,9 @@ let p2_visit_count_off   := p2_base + 16
 
 let p2_off_off           := p2_base + 20
 
-// Slot zero holds a prefix length. Each other slot heads a chain of
-// one-based row numbers. Ten bits hold a row (1..512) or zero.
-// Use the other six for the quotient after choosing the bucket.
-// The prefix length always has zero in those six bits.
+// Slot zero holds a prefix length. Each other slot heads a chain.
+// Pack a seven-bit hint above a nine-bit row, then add one to
+// reserve zero. The largest hint is 126, so row 511 still fits.
 let p2_buckets       := 256
 
 let p2_defunc_pos    := 24
@@ -223,16 +222,17 @@ let p2_is_p2_arrow : bytes -> bytes -> u32 -> bool :=
 // An open index can settle during cl_same_type and spend steps. Scan all
 // rows for an unclassified arrow. Otherwise scan through the last such
 // row, then just the matching bucket, always in insertion order.
+// ref_plan.lyr keeps the index together with its reset.
 let p2_check_defunc : bytes -> bytes -> u32 -> bool -> bool :=
   | e f t remember -> (
     let n     := load_word f p2_defunc_count_off;
     let width := p2_buckets - 2;
     let key   := p2_arrow_key e t (64 * width);
-    let (bucket, hint) := match key < 2 with
+    let stop  := load_half f p2_first_base;
+    let (bucket, hint) := match key < p2_buckets with
       | true  -> (key, 0)
-      | false -> (2 + (key - 2) % width, (key - 2) / width);
+      | false -> p2_bucket f (key - 2) width stop;
     let slot := p2_first_base + 2 * bucket;
-    let stop := load_half f p2_first_base;
     let (seen, link) := match true with
       | _ when slot = p2_first_base       -> (p2_defunc_has e f t 0 n, slot)
       | _ when p2_defunc_has e f t 0 stop -> (true, 0)
@@ -241,32 +241,8 @@ let p2_check_defunc : bytes -> bytes -> u32 -> bool -> bool :=
       | _ when seen                -> 0
       | _ when opposite remember   -> 0
       | _ when n = p2_defunc_limit -> 0
-      | _ -> (
-        let _ := store_word f (p2_defunc_base + n * 4) t;
-        let _ := store_half f (p2_next_base   + 2 * n) 0;
-        let _ := store_half f link (hint * 1024 + n + 1);
-        store_word f p2_defunc_count_off (n + 1)
-      );
+      | _                          -> p2_append f t n link hint;
     seen
-  )
-
-// Return the link to fill on a miss. When the prefix grows, every chain
-// built so far lies inside it. Treat its old head as an empty link.
-let p2_in_bucket : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
-  | e f t link stop hint -> (
-    let entry := load_half f link;
-    let row   := entry % 1024;
-    match stop < row with
-      | false -> (false, link)
-      | true  -> (
-        let i     := row - 1;
-        let found := match entry / 1024 = hint with
-          | false -> false
-          | true  -> cl_same_type e (load_word f (p2_defunc_base + i * 4)) t;
-        match found with
-          | true  -> (true, 0)
-          | false -> p2_in_bucket e f t (p2_next_base + i * 2) stop hint
-      )
   )
 
 // cl_same_pair compares inputs in order. Look past a plain input
@@ -321,13 +297,6 @@ let p2_bound_key : u32 -> u32 -> u32 :=
     | true  -> 2 + index % span
     | false -> 0
 
-let p2_defunc_has : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | e f t i n -> match i < n with
-    | false -> false
-    | true  -> match cl_same_type e (load_word f (p2_defunc_base + i * 4)) t with
-      | true  -> true
-      | false -> p2_defunc_has e f t (i + 1) n
-
 let p2_skip_entry := 65535
 
 // Both closing and emitting dispatchers visit the same entries in tag
@@ -366,8 +335,8 @@ let p2_entry_key : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     code
   )
 
-// Dispatchers can use a whole halfword. A stride of 254 falls in one
-// planner bucket but visits every residue modulo 65521. Keys 1..65522
+// Dispatchers can use a whole halfword. A stride of 254 visits every
+// residue modulo 65521 but starts in one planner bucket. Keys 1..65522
 // filter candidates. Zero leaves every comparison open.
 let p2_dispatch_key : bytes -> u32 -> u32 :=
   | e ty -> (

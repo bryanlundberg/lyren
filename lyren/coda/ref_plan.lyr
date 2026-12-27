@@ -37,6 +37,86 @@ let p2_reset : bytes -> u32 :=
     store_word f p2_visit_count_off 0
   )
 
+// Each row keeps a type address in the low 20 bits. All addresses
+// in marked_arena_size fit. The high bits hold the next row with
+// the same key, plus one. A zero there ends the list.
+let p2_type_span := 1048576
+
+// A new key fills a halfword link. A new candidate for an existing
+// key fills the empty high bits of the last row, below the heads.
+let p2_append : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f t n link hint -> (
+    let _ := store_word f (p2_defunc_base + n * 4) t;
+    let _ := store_half f (p2_next_base   + n * 2) 0;
+    let _ := match link < p2_first_base with
+      | true  -> store_word f link (load_word f link + (n + 1) * p2_type_span)
+      | false -> store_half f link (hint * p2_defunc_limit + n + 1);
+    store_word f p2_defunc_count_off (n + 1)
+  )
+
+// Quotient zero stays home. Each q in 1..63 gives another bucket
+// and a distinct hint in 64..126. Once filled, each head stays put
+// until the prefix covers every chain. Repeated keys take the same path.
+let p2_bucket : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | f index width stop -> (
+    let home  := 2 + index % width;
+    let q     := index / width;
+    let other := 2 + (index + q) % width;
+    match true with
+      | _ when p2_accepts f home stop q         -> (home, q)
+      | _ when p2_accepts f other stop (q + 63) -> (other, q + 63)
+      | _                                       -> (home, q)
+  )
+
+let p2_accepts : bytes -> u32 -> u32 -> u32 -> bool :=
+  | f bucket stop hint -> (
+    let (row, stored) := p2_link f (p2_first_base + 2 * bucket);
+    match stop < row with
+      | false -> true
+      | true  -> stored = hint
+  )
+
+let p2_link : bytes -> u32 -> (u32, u32) :=
+  | f link -> match load_half f link with
+    | 0 -> (0, 0)
+    | n -> (1 + (n - 1) % p2_defunc_limit, (n - 1) / p2_defunc_limit)
+
+// Visit just the first row per key. When the prefix grows, every chain
+// built so far lies inside it. Treat its old head as an empty link.
+let p2_in_bucket : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | e f t link stop hint -> (
+    let (row, stored) := p2_link f link;
+    match stop < row with
+      | false -> (false, link)
+      | true  -> (
+        let i := row - 1;
+        match stored = hint with
+          | true  -> p2_candidates e f t (p2_defunc_base + i * 4)
+          | false -> p2_in_bucket e f t (p2_next_base + i * 2) stop hint
+      )
+  )
+
+// Compare every candidate of this key in insertion order.
+let p2_candidates : bytes -> bytes -> u32 -> u32 -> (bool, u32) :=
+  | e f t addr -> (
+    let entry := load_word f addr;
+    match cl_same_type e (entry % p2_type_span) t with
+      | true  -> (true, 0)
+      | false -> match entry / p2_type_span with
+        | 0 -> (false, addr)
+        | n -> p2_candidates e f t (p2_defunc_base + (n - 1) * 4)
+  )
+
+let p2_defunc_has : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f t i n -> match i < n with
+    | false -> false
+    | true  -> (
+      let entry := load_word f (p2_defunc_base + i * 4);
+      match cl_same_type e (entry % p2_type_span) t with
+        | true  -> true
+        | false -> p2_defunc_has e f t (i + 1) n
+    )
+
 let p2_scan_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f node -> match node with
     | 0 -> 0

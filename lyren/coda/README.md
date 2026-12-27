@@ -472,9 +472,24 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     arrays and finite integers by closed bound. For other fixed results
     use the number of inputs. The depth cap bounds the work of computing
     a key. Every possible match still needs a full type comparison.
-    In the table, each link uses ten bits for the one-based row number.
-    For keys above one, subtract two and divide by 254. The remainder
-    selects a bucket. The quotient fits in the six high bits of the link.
+    In the table, slot zero holds the prefix length and slot one holds
+    the chain for key one. For other keys, subtract two and divide by 254.
+    The remainder selects one of the other 254 buckets. The quotient
+    `q` is its hint. For `q` from 1 to 63, adding `q` to the remainder
+    modulo 254 gives a second choice with hint `q + 63`. For a fixed
+    remainder the 63 nonzero quotients have distinct second choices.
+    Take the first bucket whose chain is empty or starts with the
+    corresponding hint. If both heads belong to other keys, search
+    the first bucket and append there on a miss.
+    A live head stays put until the prefix covers every chain, so a repeat
+    finds the same bucket. A bucket and hint recover the key in either
+    position. Pack the hint above the nine-bit row, then add one to
+    reserve zero. The largest link is `126 * 512 + 511 + 1 = 65024`.
+    Each bucket lists the first row of each key. Rows with the same
+    key form their own list in insertion order. A type address in
+    [the marked image](../elaborate/marks.lyr) fits in 20 bits. The
+    remaining bits of each word hold the next row plus one, or zero.
+    The [planner](ref_plan.lyr) masks off those bits even on a full scan.
     Settling an open bound can spend checker steps, so search every row
     for an unclassified arrow and always check the prefix through the last
     such row first. The remaining chains keep insertion order.

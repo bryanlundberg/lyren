@@ -32,18 +32,24 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [P2 scan](../../../../lyren/coda/ref_plan.lyr) has already visited both
    declarations outside memory. Revisiting them for the array lets the
    first handler add 7 to 5.
-   In [`ref_domains`](ref_programs.txt), the bounds 2, 256 and 510 share
-   a bucket. The functions stored in arrays return 7 and 19. The third
+   In [`ref_domains`](ref_programs.txt), the bounds 2, 256 and 510 start
+   in bucket 4. The functions stored in arrays return 7 and 19. The third
    returns 5. The result 71905 encodes each value in a separate pair
    of digits so a swap changes the answer. [The reference checks](replay.lyr)
    also require `tail_ref` for the third function even if all three
    would give the right answer with tags.
    [`ref_prefix`](ref_programs.txt) moves the distinguishing bound behind
-   a `u32`. Bounds 2, 16004, 16258 and 32514 share a bucket. Their
-   six-bit hints are 0, 63, 0 and 0. The first three functions
+   a `u32`. Bounds 2, 16004, 16258 and 32514 start in bucket 4. Bound
+   16004 takes bucket 67 with the largest hint, 126. The first three functions
    live in arrays. Only the fourth can use `tail_ref`. Taking a matching
    link as proof of equality loses that instruction even though the
    four calls still give 5, 7, 9 and 3.
+   In [`ref_alternate`](ref_programs.txt), bound 256 takes bucket 4,
+   510 takes 6 and 258 takes 7. Bound 4 stays in 6. Both choices for
+   764 are occupied, so it joins the chain in 4. Bounds 510 and 16766
+   share a key with 33022. The first two functions need tags. Treating
+   a shared key as equality loses the `tail_ref` that [the replay](replay.lyr)
+   requires for the third even though the result stays 1234567.
    [`ref_registry`](ref_programs.txt) uses bounds 2, 235 and 65523. Their
    dispatcher keys 4, 237 and 4 share bucket 272 for one argument.
    The first three calls give 357 and the reverse order gives 753.
