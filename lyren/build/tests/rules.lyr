@@ -93,7 +93,7 @@ let unread_library :=
 // A stamp has the rule program, so an edited rule checks every unchanged
 // file again. A failed run keeps the stamp, and restoring the rule
 // restores the same keys. The built-in lint task keeps its own stamp. The
-// lock file has tabs and stays untracked.
+// lock file has tabs, and Git ignores it.
 let rule_cache :=
   | (driver work : u32) : u32 -> (
     let dir  := fixture_copy work "rule cache";
@@ -101,7 +101,8 @@ let rule_cache :=
     let _    := install_rule dir rule;
     let _    := declare_rule dir ".x/lint/tabs.lyr";
     let _    := git dir "init\t-q";
-    let _    := git dir "add\t.\t:!lyr.lock";
+    let _    := save (under dir ".git/info/exclude") (literal "lyr.lock\n");
+    let _    := git dir "add\t.";
     let _    := run_tabs driver dir 0;
     let keys := rule_stamp dir;
     let _    := expect_entries dir "." keys;
@@ -111,10 +112,29 @@ let rule_cache :=
     let _    := install_rule dir rule;
     let _    := run_tabs driver dir 0;
     let _ := ensure (same (rule_stamp dir) keys) "Restoring the rule changed keys.\n";
+    let _ := new_file driver dir keys;
     let _ := changed_loader work dir keys;
     let _ := checked_status (dir, lyr_request driver dir "\tlint", 0);
     let builtin := host_open (0, 0, buffer (under dir ".work/lint.key"));
     ensure (builtin = 4294967294) "A direct lint wrote a stamp.\n"
+  )
+
+// A new file counts before git add, but it has no row in the stamp. A link is no
+// file.
+let new_file :=
+  | (driver dir keys : u32) : u32 -> (
+    let path := under dir "app/new file.txt";
+    let _    := save path (literal "a\tb\n");
+    let link := append (literal "/bin/ln\t-s\tnew file.txt\t") (under dir "app/link");
+    let _    := must_run link 0 dir;
+    let said := run_tabs driver dir 1;
+    let _    := expect_text said "app/new file.txt:1:2  warning[L20]";
+    let _    := expect_count said "warning[L20]" 1;
+    let _    := save path (literal "a b\n");
+    let _    := run_tabs driver dir 0;
+    let _    := system_call "/bin/rm\t" (under dir "app/link");
+    let _    := system_call "/bin/rm\t" path;
+    ensure (same (rule_stamp dir) keys) "A new file has a key.\n"
   )
 
 let git :=
