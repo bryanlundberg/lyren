@@ -7,20 +7,20 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let clause_coverage :=
-  | (b e : bytes) (guard ty : u32) : u32 -> match guard with
+let clause_coverage : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e guard ty -> match guard with
     | 0 -> ty
     | _ -> reject_because e reason_guarded 0 rule_coverage (node_start b guard)
 
 // A candidate holds its arrow, the next candidate and, while every clause
 // of its group so far has a guard, the last of those guards.
-let group_guard :=
-  | (e : bytes) (candidate : u32) : u32 -> load_word e (candidate + 12)
+let group_guard : bytes -> u32 -> u32 :=
+  | e candidate -> load_word e (candidate + 12)
 
 // The guard of the first candidate that only guarded clauses reach, or
 // zero.
-let open_guard :=
-  | (e : bytes) (candidate : u32) : u32 -> match candidate with
+let open_guard : bytes -> u32 -> u32 :=
+  | e candidate -> match candidate with
     | 0 -> 0
     | _ -> match group_guard e candidate with
       | 0 -> open_guard e (type_second e candidate)
@@ -34,8 +34,8 @@ let open_guard :=
 // widening it in place changes no written type. Arrows in the result
 // still compare with their effects, and effects that differ there are not
 // in this fragment. An unguarded clause closes the group.
-let join_group :=
-  | (b e : bytes) (candidate arrow guard at : u32) : u32 -> (
+let join_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e candidate arrow guard at -> (
     let group  := type_first e candidate;
     let shaped := same_shape e group arrow;
     let _      := join_runs e group arrow;
@@ -64,15 +64,15 @@ let clause_goal := (
 
 // What a function type accepts and gives. A type still unknown accepts and
 // gives zero, and one that is no function accepts zero and gives itself.
-let arrow_parts :=
-  | (e : bytes) (ty : u32) : (u32, u32) -> match type_kind e ty with
+let arrow_parts : bytes -> u32 -> (u32, u32) :=
+  | e ty -> match type_kind e ty with
     | 10 -> (type_first e ty, type_second e ty)
     | 11 -> (0, 0)
     | _  -> (0, ty)
 
 // A goal that is no function takes no more inputs.
-let expect_input :=
-  | (e : bytes) (accepted given at : u32) : u32 -> match true with
+let expect_input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e accepted given at -> match true with
     | _ when given = 0    -> 0
     | _ when 0 < accepted -> 0
     | _                   -> reject_rule e rule_type at
@@ -80,16 +80,16 @@ let expect_input :=
 // A written type has to be what the goal accepts there. One that differs
 // only in effects is left to the comparison with the signature, which
 // reports them.
-let meet_input :=
-  | (e : bytes) (domain accepted at : u32) : u32 -> match true with
+let meet_input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e domain accepted at -> match true with
     | _ when accepted = 0                 -> 0
     | _ when unify e domain accepted      -> 0
     | _ when same_shape e domain accepted -> 0
     | _                                   -> reject_rule e rule_type at
 
 // What a goal accepts and gives next.
-let goal_parts :=
-  | (e : bytes) (goal : clause_goal) : (u32, u32) -> match goal with
+let goal_parts : bytes -> clause_goal -> (u32, u32) :=
+  | e goal -> match goal with
     | goal_open        -> (0, 0)
     | goal_result _    -> (0, 0)
     | goal_function ty -> arrow_parts e (resolve e ty)
@@ -98,9 +98,8 @@ let goal_parts :=
 // The goal after an input of this domain. One that chooses among clauses
 // says nothing more about a clause whose first input has another head than
 // it accepts, as constructor_for compares them.
-let goal_after :=
-  | (e : bytes) (goal : clause_goal) (domain accepted given at : u32) : clause_goal ->
-    match goal with
+let goal_after : bytes -> clause_goal -> u32 -> u32 -> u32 -> u32 -> clause_goal :=
+  | e goal domain accepted given at -> match goal with
       | goal_open       -> goal_open
       | goal_result _   -> goal_open
       | goal_function _ -> goal_rest e domain accepted given at
@@ -108,15 +107,15 @@ let goal_after :=
         | true  -> goal_rest e domain accepted given at
         | false -> goal_open
 
-let goal_rest :=
-  | (e : bytes) (domain accepted given at : u32) : clause_goal -> (
+let goal_rest : bytes -> u32 -> u32 -> u32 -> u32 -> clause_goal :=
+  | e domain accepted given at -> (
     let _ := meet_input e domain accepted at;
     goal_function given
   )
 
 // What a goal gives a body, or zero.
-let goal_body :=
-  | (goal : clause_goal) : u32 -> match goal with
+let goal_body : clause_goal -> u32 :=
+  | goal -> match goal with
     | goal_open        -> 0
     | goal_result _    -> 0
     | goal_function ty -> ty
@@ -124,8 +123,8 @@ let goal_body :=
 
 // Several clauses may be an overload set, of which a function type chooses
 // a candidate by its first input.
-let goal_among :=
-  | (goal : clause_goal) : clause_goal -> match goal with
+let goal_among : clause_goal -> clause_goal :=
+  | goal -> match goal with
     | goal_open        -> goal_open
     | goal_result made -> goal_result made
     | goal_function ty -> goal_choice ty
@@ -150,9 +149,8 @@ let goal_among :=
 // candidate: unsupported generic. A clause is reached only after the guards
 // before it failed, which may speak of its inputs, so it finds them closed,
 // see division.lyr.
-let candidates :=
-  | (b e : bytes) (clause : u32) (goal : clause_goal) (list count : u32) : u32 ->
-    match true with
+let candidates : bytes -> bytes -> u32 -> clause_goal -> u32 -> u32 -> u32 :=
+  | b e clause goal list count -> match true with
     | _ when clause = 0         -> clause_coverage b e (open_guard e list) list
     | _ when elaborate_failed e -> 0
     | _ when names_type e (load_word e 120)    ->
@@ -188,16 +186,16 @@ let candidates :=
     )
 
 // Whether a parameter in scope, from this one on, stands for a type.
-let names_type :=
-  | (e : bytes) (parameter : u32) : bool -> match type_kind e parameter with
+let names_type : bytes -> u32 -> bool :=
+  | e parameter -> match type_kind e parameter with
     | _ when parameter = 0 -> false
     | 42 -> true
     | _  -> names_type e (type_second e parameter)
 
 // The candidates whose input a numeral may stand for, an integer or
 // floating type or a fin: the last such one and how many there are.
-let numeric_candidates :=
-  | (e : bytes) (candidate chosen count : u32) : (u32, u32) -> match candidate with
+let numeric_candidates : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e candidate chosen count -> match candidate with
     | 0 -> (chosen, count)
     | _ -> (
       let input := resolve e (type_first e (type_first e candidate));
@@ -210,8 +208,8 @@ let numeric_candidates :=
 // The candidate for an input of a type and how many there are. An open type
 // is that of a numeral. One still unknown and an overload set, kinds 11 and
 // 12, leave every candidate.
-let candidates_for :=
-  | (e : bytes) (list found : u32) : (u32, u32) -> match true with
+let candidates_for : bytes -> u32 -> u32 -> (u32, u32) :=
+  | e list found -> match true with
     | _ when is_open e found      -> numeric_candidates e list 0 0
     | _ when is_open_text e found -> text_candidate e list found
     | _ when type_kind e found - type_meta < 2 -> (0, 2)
@@ -219,8 +217,8 @@ let candidates_for :=
 
 // The candidate for a text literal: the one for a str or, without one, that for a
 // string.
-let text_candidate :=
-  | (e : bytes) (list found : u32) : (u32, u32) -> (
+let text_candidate : bytes -> u32 -> u32 -> (u32, u32) :=
+  | e list found -> (
     let lent := constructor_for e list found;
     match lent with
       | 0 -> (constructor_for e list (prim type_string), 1)
@@ -230,8 +228,8 @@ let text_candidate :=
 // The type that a head names, see named_type, if a call of it constructs through
 // its clauses, or zero. A type whose clauses are being checked does not, see
 // declaration_value_type.
-let constructing_type :=
-  | (e : bytes) (named : u32) : u32 -> match named with
+let constructing_type : bytes -> u32 -> u32 :=
+  | e named -> match named with
     | 0 -> 0
     | _ -> match constructors_of e named with
       | 0 -> 0
@@ -241,8 +239,8 @@ let constructing_type :=
 // An argument selects a constructor as it selects a candidate of an
 // overload set, so retry_count 256 fails at u8 and never reaches the unit
 // constructor. The value has the nominal type.
-let construct :=
-  | (b e : bytes) (nominal argument : u32) : u32 ->
+let construct : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e nominal argument ->
     match apply_candidate b e (constructors_of e nominal) argument with
       | 0 -> 0
       | _ -> nominal
@@ -258,8 +256,8 @@ let construct :=
 // ambiguous too. So is an overload set passed as the argument: it has
 // no head of its own, and no input type is known yet to choose one of
 // its candidates. The annotation of a result never chooses.
-let apply_candidate :=
-  | (b e : bytes) (list argument : u32) : u32 -> (
+let apply_candidate : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e list argument -> (
     let at      := node_start b argument;
     let numeral := numeral_node b (unwrapped b argument);
     let base    := loan_count e;
@@ -300,16 +298,16 @@ let apply_candidate :=
 
 // The head of a call has the type of the candidate that takes its argument, so mark
 // it once apply_candidate has given the result.
-let mark_chosen :=
-  | (e : bytes) (head result : u32) : u32 -> (
+let mark_chosen : bytes -> u32 -> u32 -> u32 :=
+  | e head result -> (
     let _ := mark_type e head (load_word e region_callee);
     result
   )
 
 // Two types share a head when their kinds agree, and nominal types, kind
 // 6, also their declaration. An unknown type, 11, shares none.
-let same_head :=
-  | (e : bytes) (left right : u32) : bool -> (
+let same_head : bytes -> u32 -> u32 -> bool :=
+  | e left right -> (
     let l    := resolve e left;
     let r    := resolve e right;
     let kind := type_kind e l;
@@ -329,8 +327,8 @@ let same_head :=
 
 // The constructor whose input has the head of this type, or zero. Inputs
 // compare by kind, and nominal inputs by their declaration.
-let constructor_for :=
-  | (e : bytes) (constructor ty : u32) : u32 -> match constructor with
+let constructor_for : bytes -> u32 -> u32 -> u32 :=
+  | e constructor ty -> match constructor with
     | 0 -> 0
     | _ when same_head e (type_first e (type_first e constructor)) ty -> constructor
     | _ -> constructor_for e (type_second e constructor) ty

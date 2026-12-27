@@ -27,8 +27,8 @@ let env.package.machine.widths.(memory_size)
 
 let env.package.arch.layout
 
-let {pub} routines :=
-  | (b : bytes) (to : u32) : u32 -> match cells.load4 b places.memory with
+let {pub} routines : bytes -> u32 -> u32 :=
+  | b to -> match cells.load4 b places.memory with
     | 0 -> to
     | _ -> stray b to |> copy b to |> fill b to
 
@@ -42,15 +42,15 @@ let rdi := encoder.rdi
 
 // A range that is not in the memory ends the program as a trap. That one has no place yet,
 // so the output goes out here.
-let stray :=
-  | (b : bytes) (to : u32) : u32 ->
+let stray : bytes -> u32 -> u32 :=
+  | b to ->
     jumps.to_known b branches.call tables.flush to
       |> jumps.to_known b branches.jump tables.broken
 
 // The result is as if all bytes were read before the first one is written. If the target
 // starts inside of the source, the last bytes go first, and otherwise the first ones.
-let copy :=
-  | (b : bytes) (outside to : u32) : u32 -> (
+let copy : bytes -> u32 -> u32 -> u32 :=
+  | b outside to -> (
     let one_down := finish b to;
     // One byte, and then the question whether there is another one.
     let rest := down b 1 one_down
@@ -100,8 +100,8 @@ let few_words := 129
 // The parts for short ranges, which are most of them: one for less than 8 bytes, the
 // one that goes forward in words, and the place behind them. Each reads its last bytes
 // before it writes anything. These can overlap with those in front of them.
-let short :=
-  | (b : bytes) (to : u32) : (u32, u32, u32) -> (
+let short : bytes -> u32 -> (u32, u32, u32) :=
+  | b to -> (
     let single := finish b to;
     let couple := encoder.compare_zero b 1 rcx single
       |> branches.back b (branches.jump_if encoder.equal) to
@@ -140,11 +140,11 @@ let short :=
   )
 
 // So many bytes in front of an address.
-let last :=
-  | (x n : u32) : encoder.place -> encoder.at (x, 0 - n)
+let last : u32 -> u32 -> encoder.place :=
+  | x n -> encoder.at (x, 0 - n)
 
-let fill :=
-  | (b : bytes) (outside to : u32) : u32 -> (
+let fill : bytes -> u32 -> u32 -> u32 :=
+  | b outside to -> (
     let _ := cells.store4 b tables.fill to;
     save b to
       |> operand b rdi 0
@@ -156,48 +156,45 @@ let fill :=
       |> finish b
   )
 
-let save :=
-  | (b : bytes) (to : u32) : u32 ->
+let save : bytes -> u32 -> u32 :=
+  | b to ->
     encoder.push b rax to
       |> encoder.push b rcx
       |> encoder.push b rsi
       |> encoder.push b rdi
 
-let finish :=
-  | (b : bytes) (to : u32) : u32 ->
+let finish : bytes -> u32 -> u32 :=
+  | b to ->
     encoder.pop b rdi to
       |> encoder.pop b rsi
       |> encoder.pop b rcx
       |> encoder.pop b rax
       |> encoder.return b
 
-let operand :=
-  | (b : bytes) (d far to : u32) : u32 ->
-    encoder.load b 0 d (encoder.fixed (layout.asked + far)) to
+let operand : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b d far to -> encoder.load b 0 d (encoder.fixed (layout.asked + far)) to
 
-let number :=
-  | (b : bytes) (op : words.arithmetic) (x n to : u32) : u32 ->
-    encoder.operation_number b op 1 x n to
+let number : bytes -> words.arithmetic -> u32 -> u32 -> u32 -> u32 :=
+  | b op x n to -> encoder.operation_number b op 1 x n to
 
-let add :=
-  | (b : bytes) (x y to : u32) : u32 -> encoder.operation b words.add 1 x y to
+let add : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x y to -> encoder.operation b words.add 1 x y to
 
 // Both addresses go down by so many bytes.
-let down :=
-  | (b : bytes) (n to : u32) : u32 ->
-    number b words.sub rsi n to |> number b words.sub rdi n
+let down : bytes -> u32 -> u32 -> u32 :=
+  | b n to -> number b words.sub rsi n to |> number b words.sub rdi n
 
 // Leave if the rcx bytes from this address on are not all in the memory.
-let inside :=
-  | (b : bytes) (outside x to : u32) : u32 ->
+let inside : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b outside x to ->
     encoder.sum b 1 rax x rcx to
       |> against_end b
       |> branches.back b (branches.jump_if encoder.above) outside
 
 // Compare rax with the size of the memory. An instruction holds a number of 32 bits with a
 // sign, so a size of 2^31 or more goes to the register of the lowerer.
-let {pub} against_end :=
-  | (b : bytes) (to : u32) : u32 -> (
+let {pub} against_end : bytes -> u32 -> u32 :=
+  | b to -> (
     let (low, high) := memory_size b;
     match high with
       | 0 when low < 2147483648 -> number b words.eq rax low to

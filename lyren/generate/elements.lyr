@@ -9,8 +9,8 @@ let env.s0.mem.(bytes)
 
 // The bytes of an element that takes less than a word, or zero. For an inner array it is
 // that of its elements.
-let packed_bytes :=
-  | (g : bytes) (ty : u32) : u32 -> match true with
+let packed_bytes : bytes -> u32 -> u32 :=
+  | g ty -> match true with
     | _ when is_array ty    -> packed_bytes g (array_element g ty)
     | _ when ty = type_bool -> 1
     | _ when ty = type_u8   -> 1
@@ -25,14 +25,14 @@ let packed_bytes :=
     | _                      -> 0
 
 // The bytes of count elements.
-let elements_size :=
-  | (g : bytes) (ty count : u32) : u32 -> match packed_bytes g ty with
+let elements_size : bytes -> u32 -> u32 -> u32 :=
+  | g ty count -> match packed_bytes g ty with
     | 0 -> count * element_items g ty * 4
     | _ -> count * element_items g ty * packed_bytes g ty
 
 // The call that reads word i of an element, up to the block and the place.
-let emit_reading :=
-  | (g : bytes) (ty : u32) : u32 -> match packed_bytes g ty with
+let emit_reading : bytes -> u32 -> u32 :=
+  | g ty -> match packed_bytes g ty with
     | 0 -> emit_text g "block_word m "
     | 1 -> match signed_element ty with
       | true  -> emit_text g "octet_signed m "
@@ -41,13 +41,13 @@ let emit_reading :=
       | true  -> emit_text g "half_signed m "
       | false -> emit_text g "half_word m "
 
-let signed_element :=
-  | (ty : u32) : bool -> match integer_type ty with
+let signed_element : u32 -> bool :=
+  | ty -> match integer_type ty with
     | true  -> signed_integer ty
     | false -> false
 
-let emit_writing :=
-  | (g : bytes) (ty : u32) : u32 -> match packed_bytes g ty with
+let emit_writing : bytes -> u32 -> u32 :=
+  | g ty -> match packed_bytes g ty with
     | 0 -> emit_text g "block_put m "
     | 1 -> emit_text g "octet_put m "
     | _ -> emit_text g "half_put m "
@@ -58,8 +58,8 @@ let holder := (
   | of_vector u32
 )
 
-let emit_holder :=
-  | (g b : bytes) (whole : holder) : u32 -> match whole with
+let emit_holder : bytes -> bytes -> holder -> u32 :=
+  | g b whole -> match whole with
     | of_block block   -> emit_operand g b block
     | of_vector vector -> (
       let _ := emit_text g "(vector_buffer m ";
@@ -71,16 +71,15 @@ let emit_holder :=
 // a user does. That of a test calls the functions that look for broken rules. A load in
 // place nests up to two levels deeper than its call, so the last levels of a function
 // have calls, too.
-let reads_in_place :=
-  | (g : bytes) : bool -> match load_word g generate_call_rooms with
+let reads_in_place : bytes -> bool :=
+  | g -> match load_word g generate_call_rooms with
     | 0 -> false
     | _ -> levels_taken g + 3 < generate_level_limit
 
 // Read word i of an element of width words, whose place emit_spot writes. The upper
 // bits of a word repeat the sign of a signed number.
-let emit_loaded :=
-  | (g b : bytes) (ty : u32) (whole : holder) (start place width i : u32) : u32 ->
-    match reads_in_place g with
+let emit_loaded : bytes -> bytes -> u32 -> holder -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty whole start place width i -> match reads_in_place g with
       | false -> (
         let _ := emit_reading g ty;
         let _ := emit_holder g b whole;
@@ -95,20 +94,20 @@ let emit_loaded :=
       )
 
 // Whether one access reads or writes a whole element of the type, a number of 64 bits.
-let is_whole :=
-  | (g : bytes) (ty : u32) : bool -> match words_of ty with
+let is_whole : bytes -> u32 -> bool :=
+  | g ty -> match words_of ty with
     | 2 when number_type ty -> reads_in_place g
     | _                     -> false
 
-let emit_whole_load :=
-  | (g b : bytes) (ty : u32) (whole : holder) (start place : u32) : u32 -> (
+let emit_whole_load : bytes -> bytes -> u32 -> holder -> u32 -> u32 -> u32 :=
+  | g b ty whole start place -> (
     let _ := emit_text g "wide_at m (word_spot ";
     let _ := emit_word_spot g b ty whole start place 2 0;
     emit_text g ");"
   )
 
-let emit_whole_store :=
-  | (g b : bytes) (ty : u32) (whole : holder) (start place value : u32) : u32 -> (
+let emit_whole_store : bytes -> bytes -> u32 -> holder -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty whole start place value -> (
     let _ := emit_text g "wide_put m (word_spot ";
     let _ := emit_word_spot g b ty whole start place 2 0;
     let _ := emit_byte g 41;
@@ -118,8 +117,9 @@ let emit_whole_store :=
 
 // The words of an element lie behind the place of its first one. Written like that,
 // Coda sees that they are neighbors, and one check of the last address does for all.
-let emit_word_spot :=
-  | (g b : bytes) (ty : u32) (whole : holder) (start place width i : u32) : u32 -> (
+let emit_word_spot :
+  bytes -> bytes -> u32 -> holder -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty whole start place width i -> (
     let behind := match packed_bytes g ty with
       | 0 -> i
       | _ -> 0;
@@ -130,8 +130,8 @@ let emit_word_spot :=
   )
 
 // What stands before the place in a load, and what stands behind the block.
-let loading :=
-  | (g : bytes) (ty : u32) : (bytes, bytes) -> match packed_bytes g ty with
+let loading : bytes -> u32 -> (bytes, bytes) :=
+  | g ty -> match packed_bytes g ty with
     | 0 -> ("get4 (m, word_spot ", ")")
     | 1 -> match signed_element ty with
       | true  -> ("(get (m, octet_spot ", ") + 128) % 256 - 128")
@@ -144,9 +144,9 @@ let loading :=
 let low_byte := " % 256)"
 
 // Store an operand as word i of an element.
-let emit_stored :=
-  | (g b : bytes) (ty : u32) (whole : holder) (start place width i value : u32) : u32 ->
-    match reads_in_place g with
+let emit_stored :
+  bytes -> bytes -> u32 -> holder -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty whole start place width i value -> match reads_in_place g with
       | false -> (
         let _ := emit_writing g ty;
         let _ := emit_holder g b whole;
@@ -169,9 +169,10 @@ let emit_stored :=
           put_at g b ty high whole start place width i value upper
         )
 
-let put_at :=
-  | (g b : bytes) (ty : u32) (before : bytes) (whole : holder)
-    (start place width i value : u32) (after : bytes) : u32 -> (
+let put_at :
+  bytes -> bytes -> u32 -> bytes -> holder -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    bytes -> u32 :=
+  | g b ty before whole start place width i value after -> (
     let _ := emit_text g before;
     let _ := emit_word_spot g b ty whole start place width i;
     let _ := emit_text g ", ";
@@ -183,8 +184,8 @@ let put_at :=
 // proved, see index_proved, needs no step. A test has one all the same, as it looks for
 // broken rules, and so do the last levels of a function. It gives the element of one word
 // there or, if element is zero, the index.
-let element_place :=
-  | (g b : bytes) (operand element vector word at : u32) : u32 -> match true with
+let element_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b operand element vector word at -> match true with
     | _ when opposite (reads_in_place g) -> check_place g b element vector word at
     | _ when node_height b (next_sibling b operand) < 128 ->
       check_place g b element vector word at
@@ -198,8 +199,8 @@ let element_place :=
     )
 
 // The step that checks an index and fails with bounds.
-let check_place :=
-  | (g b : bytes) (element vector word at : u32) : u32 -> (
+let check_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b element vector word at -> (
     let _ := note_effect g;
     let _ := note_reason g reason_bounds;
     let (status, value) := begin_step g at;
@@ -215,8 +216,8 @@ let check_place :=
     value
   )
 
-let emit_checked :=
-  | (g b : bytes) (element vector word : u32) : u32 -> (
+let emit_checked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b element vector word -> (
     let _ := emit_text g "match ";
     let _ := emit_operand g b word;
     let _ := emit_text     g " < vector_length m ";
@@ -230,8 +231,8 @@ let emit_checked :=
     emit_byte g 41
   )
 
-let vector_reader :=
-  | (g : bytes) (element : u32) : bytes -> (
+let vector_reader : bytes -> u32 -> bytes :=
+  | g element -> (
     let signed := signed_element element;
     match packed_bytes g element with
       | _ when element = 0 -> "vector_index m "
@@ -244,8 +245,8 @@ let vector_reader :=
         | false -> "vector_half m "
   )
 
-let read_vector :=
-  | (g b : bytes) (vector place width i : u32) : u32 -> match i = width with
+let read_vector : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b vector place width i -> match i = width with
     | true  -> (
       let _ := end_list g width;
       emit_byte g 59
@@ -262,8 +263,8 @@ let read_vector :=
     )
 
 // The call that makes a block for elements of so many words.
-let emit_block :=
-  | (g : bytes) (ty words : u32) : u32 -> (
+let emit_block : bytes -> u32 -> u32 -> u32 :=
+  | g ty words -> (
     let extent := match packed_bytes g ty with
       | 0 -> words * 4
       | _ -> words * packed_bytes g ty;
@@ -275,15 +276,14 @@ let emit_block :=
 
 // The power of two words that a block of count words has room for, as block_size of the
 // runtime says.
-let size_power_of :=
-  | (count power room : u32) : u32 -> match room < count with
+let size_power_of : u32 -> u32 -> u32 -> u32 :=
+  | count power room -> match room < count with
     | true  -> size_power_of count (power + 1) (room * 2)
     | false -> power
 
 // Put a value in the place of an element of a vector and end the old one.
-let store_element :=
-  | (g b : bytes) (element vector place width value : u32) : u32 ->
-    match owned element with
+let store_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b element vector place width value -> match owned element with
       | false -> match packed_bytes g element with
         | 0 when is_whole g element ->
           emit_whole_store g b element (of_vector vector) 0 place value
@@ -304,8 +304,8 @@ let store_element :=
         )
 
 // Word i of an element and the one that lies there trade places.
-let emit_swap :=
-  | (g b : bytes) (vector place width value i : u32) : u32 -> (
+let emit_swap : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b vector place width value i -> (
     let _ := emit_text g "(vector_swap m ";
     let _ := emit_place g b vector 0 place width i;
     let _ := emit_byte g 32;
@@ -314,8 +314,8 @@ let emit_swap :=
   )
 
 // The bits tell which of the old words are texts that end here.
-let store_words :=
-  | (g b : bytes) (vector place width bits value i : u32) : u32 -> match i = width with
+let store_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b vector place width bits value i -> match i = width with
     | true  -> emit_byte g 59
     | false -> (
       let _ := match i with

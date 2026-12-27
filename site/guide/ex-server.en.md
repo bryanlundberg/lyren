@@ -35,8 +35,8 @@ let absent := 4294967295
 let main :=
   | () -> serve (alloc 512) 0 0
 
-let serve :=
-  | (buf : bytes) (red blue : u32) : u32 -> match read_line buf 0 with
+let serve : bytes -> u32 -> u32 -> u32 :=
+  | buf red blue -> match read_line buf 0 with
     | ended    -> 0
     | broken   -> fail buf false 400
     | too_long -> fail buf false 414
@@ -52,8 +52,8 @@ let serve :=
         | cast_vote -> next a
     )
 
-let read_line :=
-  | (buf : bytes) (i : u32) : line -> (
+let read_line : bytes -> u32 -> line :=
+  | buf i -> (
     let b := read 0;
     match b with
       | 4294967295 when i = 0 -> ended
@@ -70,18 +70,17 @@ let read_line :=
       | _                   -> broken
   )
 
-let printable :=
-  | (c : u32) : bool -> match c with
+let printable : u32 -> bool :=
+  | c -> match c with
     | 9 -> true
     | _ -> c - 32 < 95
 
-let fail :=
-  | (buf : bytes) (head : bool) (code : u32) : u32 ->
-    reply buf code 0 0 head true (reject code)
+let fail : bytes -> bool -> u32 -> u32 :=
+  | buf head code -> reply buf code 0 0 head true (reject code)
 
 // The final cursor is Content-Length, even when HEAD omits the body.
-let reply :=
-  | (buf : bytes) (code red blue : u32) (head close : bool) (a : action) : u32 -> (
+let reply : bytes -> u32 -> u32 -> u32 -> bool -> bool -> action -> u32 :=
+  | buf code red blue head close a -> (
     let label := status code;
     let end   := match code with
       | 200 -> (
@@ -115,8 +114,8 @@ let reply :=
       | false -> send_bytes buf 0 (end + 1)
   )
 
-let status :=
-  | (code : u32) : bytes -> match code with
+let status : u32 -> bytes :=
+  | code -> match code with
     | 200 -> bytes "200 OK"
     | 404 -> bytes "404 Not Found"
     | 405 -> bytes "405 Method Not Allowed"
@@ -128,8 +127,8 @@ let status :=
     | 431 -> bytes "431 Request Header Fields Too Large"
     | _   -> bytes "400 Bad Request"
 
-let digits :=
-  | (buf : bytes) (i x : u32) : u32 -> (
+let digits : bytes -> u32 -> u32 -> u32 :=
+  | buf i x -> (
     let j := match x / 10 with
       | 0 -> i
       | _ -> digits buf i (x / 10);
@@ -137,28 +136,27 @@ let digits :=
     j + 1
   )
 
-let append :=
-  | (buf : bytes) (i : u32) (s : bytes) (j : u32) : u32 ->
-    match j = size s with
+let append : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | buf i s j -> match j = size s with
       | true  -> i
       | false -> (
         let _ := put (buf, i, get (s, j));
         append buf (i + 1) s (j + 1)
       )
 
-let send_text :=
-  | (s : bytes) : u32 -> send_bytes s 0 (size s)
+let send_text : bytes -> u32 :=
+  | s -> send_bytes s 0 (size s)
 
-let send_bytes :=
-  | (buf : bytes) (i n : u32) : u32 -> match i = n with
+let send_bytes : bytes -> u32 -> u32 -> u32 :=
+  | buf i n -> match i = n with
     | true  -> 0
     | false -> (
       let _ := write (get (buf, i));
       send_bytes buf (i + 1) n
     )
 
-let request :=
-  | (buf : bytes) (n : u32) : (bool, action) -> (
+let request : bytes -> u32 -> (bool, action) :=
+  | buf n -> (
     let m    := find buf 0 n 32;
     let head := same buf 0 m bytes "HEAD";
     let bad  := (head, reject 400);
@@ -183,29 +181,27 @@ let request :=
       | _                -> bad
   )
 
-let find :=
-  | (buf : bytes) (i n sep : u32) : u32 -> match i with
+let find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | buf i n sep -> match i with
     | _ when i = n              -> n
     | _ when get (buf, i) = sep -> i
     | _                         -> find buf (i + 1) n sep
 
-let same :=
-  | (buf : bytes) (lo hi : u32) (word : bytes) : bool ->
-    match hi - lo = size word with
+let same : bytes -> u32 -> u32 -> bytes -> bool :=
+  | buf lo hi word -> match hi - lo = size word with
       | true  -> equal_at buf lo word 0
       | false -> false
 
 // All spans are half open. Never compare bytes left over from a longer line.
-let equal_at :=
-  | (buf : bytes) (start : u32) (word : bytes) (i : u32) : bool ->
-    match i with
+let equal_at : bytes -> u32 -> bytes -> u32 -> bool :=
+  | buf start word i -> match i with
       | _ when i = size word -> true
       | _ when get (buf, start + i) = get (word, i) ->
         equal_at buf start word (i + 1)
       | _                                           -> false
 
-let token :=
-  | (buf : bytes) (i n : u32) : bool -> match i = n with
+let token : bytes -> u32 -> u32 -> bool :=
+  | buf i n -> match i = n with
     | true  -> true
     | false -> (
       let c := get (buf, i);
@@ -217,15 +213,15 @@ let token :=
         | _                  -> false
     )
 
-let target :=
-  | (buf : bytes) (i n : u32) : bool -> match i with
+let target : bytes -> u32 -> u32 -> bool :=
+  | buf i n -> match i with
     | _ when i = n             -> true
     | _ when get (buf, i) < 33 -> false
     | _ when get (buf, i) = 35 -> false
     | _                        -> target buf (i + 1) n
 
-let route :=
-  | (buf : bytes) (m path_end : u32) (head : bool) : action -> (
+let route : bytes -> u32 -> u32 -> bool -> action :=
+  | buf m path_end head -> (
     let path := same buf (m + 1) path_end;
     match m with
       | _ when path bytes "/score" -> (match head with
@@ -240,8 +236,8 @@ let route :=
   )
 
 // Consume the entire body even for 404 and 405 before looking for another line.
-let handle :=
-  | (buf : bytes) (red blue : u32) (head : bool) (a : action) : u32 -> (
+let handle : bytes -> u32 -> u32 -> bool -> action -> u32 :=
+  | buf red blue head a -> (
     let (error, len, close) := fields buf 0 absent false false;
     let n := match len = absent with
       | true  -> 0
@@ -266,8 +262,8 @@ let handle :=
   )
 
 // Return an error code, the declared length and whether to close.
-let fields :=
-  | (buf : bytes) (count len : u32) (host close : bool) : (u32, u32, bool) -> (
+let fields : bytes -> u32 -> u32 -> bool -> bool -> (u32, u32, bool) :=
+  | buf count len host close -> (
     let bad := (400, 0, true);
     match read_line buf 0 with
       | ended    -> bad
@@ -319,8 +315,8 @@ let fields :=
   )
 
 // Only header names and Connection options need case folding.
-let fold :=
-  | (buf : bytes) (i n : u32) : u32 -> match i = n with
+let fold : bytes -> u32 -> u32 -> u32 :=
+  | buf i n -> match i = n with
     | true  -> 0
     | false -> (
       let c := get (buf, i);
@@ -330,27 +326,27 @@ let fold :=
       fold buf (i + 1) n
     )
 
-let left :=
-  | (buf : bytes) (i n : u32) : u32 -> match i with
+let left : bytes -> u32 -> u32 -> u32 :=
+  | buf i n -> match i with
     | _ when i = n                -> n
     | _ when space (get (buf, i)) -> left buf (i + 1) n
     | _                           -> i
 
-let space :=
-  | (c : u32) : bool -> match c with
+let space : u32 -> bool :=
+  | c -> match c with
     | 9  -> true
     | 32 -> true
     | _  -> false
 
-let right :=
-  | (buf : bytes) (i n : u32) : u32 -> match n with
+let right : bytes -> u32 -> u32 -> u32 :=
+  | buf i n -> match n with
     | _ when n = i -> i
     | _ when space (get (buf, n - 1)) -> right buf i (n - 1)
     | _                               -> n
 
 // Cap the accumulator before another multiplication can overflow.
-let length :=
-  | (buf : bytes) (i n acc : u32) : u32 -> match i with
+let length : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | buf i n acc -> match i with
     | _ when i = n -> acc
     | _ -> (
       let digit := get (buf, i) - 48;
@@ -360,8 +356,8 @@ let length :=
         | _                -> length buf (i + 1) n (acc * 10 + digit)
     )
 
-let body :=
-  | (buf : bytes) (i n : u32) : bool -> match i = n with
+let body : bytes -> u32 -> u32 -> bool :=
+  | buf i n -> match i = n with
     | true  -> true
     | false -> (
       let b := read 0;
@@ -373,8 +369,8 @@ let body :=
         )
     )
 
-let apply :=
-  | (a : action) (buf : bytes) (n red blue : u32) : (u32, u32, u32) -> match a with
+let apply : action -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | a buf n red blue -> match a with
     | reject code    -> (code, red, blue)
     | wrong_method _ -> (405,  red, blue)
     | show_score     -> (200,  red, blue)

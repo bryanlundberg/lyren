@@ -6,8 +6,8 @@ let env.s0.mem.(bytes)
 
 // Write the decided layout into out. Return false for text that outgrows
 // the buffer.
-let syntax_write :=
-  | (b out : bytes) : bool -> (
+let syntax_write : bytes -> bytes -> bool :=
+  | b out -> (
     let _    := layout_note_crlf b 0 0;
     let _    := reset_output out;
     let mark := lex_bom_end b 0;
@@ -18,16 +18,16 @@ let syntax_write :=
     opposite (output_overflowed out)
   )
 
-let layout_break :=
-  | (b out : bytes) : u32 -> (
+let layout_break : bytes -> bytes -> u32 :=
+  | b out -> (
     let _ := match load_word b layout_crlf with
       | 1 -> emit out 13
       | _ -> 0;
     emit out 10
   )
 
-let layout_spaces :=
-  | (out : bytes) (count : u32) : u32 -> match count with
+let layout_spaces : bytes -> u32 -> u32 :=
+  | out count -> match count with
     | 0 -> 0
     | _ -> (
       let _ := emit out 32;
@@ -35,8 +35,8 @@ let layout_spaces :=
     )
 
 // Start a line in mode layout_line, or after a blank line in layout_blank.
-let layout_newline :=
-  | (b out : bytes) (mode indent : u32) : u32 -> (
+let layout_newline : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out mode indent -> (
     let _ := layout_break b out;
     let _ := match mode with
       | _ when mode = layout_blank -> layout_break b out
@@ -46,8 +46,8 @@ let layout_newline :=
 
 // Align comments with the next line, one step inside a closing delimiter. The
 // sign that ends a block has the level of its steps.
-let layout_target :=
-  | (b : bytes) (token : u32) : u32 -> match token_kind b token with
+let layout_target : bytes -> u32 -> u32 :=
+  | b token -> match token_kind b token with
     | _ when hidden b token -> token_indent b token
     | _ when opposite (starts_line (token_layout b token)) ->
       load_word b layout_indent + 1
@@ -59,21 +59,21 @@ let layout_target :=
 // The mode in which the line of a token starts: the blank line due before
 // the token, or else the given mode. A doc block takes the blank line due
 // before its declaration, so the two stay together.
-let due_line :=
-  | (b : bytes) (token mode : u32) : u32 -> match token_layout b token with
+let due_line : bytes -> u32 -> u32 -> u32 :=
+  | b token mode -> match token_layout b token with
     | 3 when load_word b layout_blank_written = 0 -> layout_blank
     | _                                           -> mode
 
 // Nothing but a leading byte order mark is written yet. The layout keeps
 // the mark, which is trivia to the lexer, as the first bytes of its text.
-let layout_fresh :=
-  | (b out : bytes) : bool -> output_length out = lex_bom_end b 0
+let layout_fresh : bytes -> bytes -> bool :=
+  | b out -> output_length out = lex_bom_end b 0
 
 // A comment that starts a line does so at the target of the token after it
 // and takes the blank line due before that token. In mode layout_space it
 // follows the previous token after one space.
-let layout_comment_start :=
-  | (b out : bytes) (token mode : u32) : u32 -> match mode with
+let layout_comment_start : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out token mode -> match mode with
     | _ when layout_fresh b out  -> 0
     | _ when mode = layout_space -> emit out 32
     | _ -> (
@@ -93,8 +93,8 @@ let trivia_left := (
 )
 
 // What trivia leaves with this many line breaks after what it left before.
-let layout_trivia :=
-  | (left : trivia_left) (breaks : u32) : trivia_left -> match left with
+let layout_trivia : trivia_left -> u32 -> trivia_left :=
+  | left breaks -> match left with
     | trivia_bare    -> trivia_bare
     | trivia_comment -> match breaks with
       | _ when 1 < breaks -> trivia_blank
@@ -102,8 +102,8 @@ let layout_trivia :=
     | trivia_blank   -> trivia_blank
 
 // The mode of a line after trivia. A blank line after a comment stays.
-let trivia_line :=
-  | (left : trivia_left) : u32 -> match left with
+let trivia_line : trivia_left -> u32 :=
+  | left -> match left with
     | trivia_bare    -> layout_line
     | trivia_comment -> layout_line
     | trivia_blank   -> layout_blank
@@ -113,9 +113,9 @@ let trivia_line :=
 // comment or token, so a blank line after a comment stays, and return what
 // the trivia leaves. After a comment the next token starts a fresh line.
 // A comment drops the CR a CRLF source leaves in it: a break brings its own.
-let layout_comments :=
-  | (b out : bytes) (i end token breaks : u32) (left : trivia_left) : trivia_left ->
-    match i with
+let layout_comments :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> trivia_left -> trivia_left :=
+  | b out i end token breaks left -> match i with
       | _ when i < end -> match source_byte b i with
         | 10 -> layout_comments b out (i + 1) end token (breaks + 1) left
         | 47 -> (
@@ -133,8 +133,8 @@ let layout_comments :=
 // A token that starts a line goes to its own indentation. A string after
 // the name raw, like a token after a comment, continues one level past the
 // current line. Any other token takes its space or none.
-let layout_separator :=
-  | (b out : bytes) (token : u32) (trivia : trivia_left) : u32 -> (
+let layout_separator : bytes -> bytes -> u32 -> trivia_left -> u32 :=
+  | b out token trivia -> (
     let mode := token_layout b token;
     let line := trivia_line trivia;
     match mode with
@@ -149,16 +149,16 @@ let layout_separator :=
   )
 
 // Whether a token that starts no line of its own goes on a new one.
-let continues_below :=
-  | (b : bytes) (token : u32) (trivia : trivia_left) : bool -> match trivia with
+let continues_below : bytes -> u32 -> trivia_left -> bool :=
+  | b token trivia -> match trivia with
     | trivia_bare    -> after_raw b token
     | trivia_comment -> true
     | trivia_blank   -> true
 
 // What the comments in front of the signs before token i leave. Such signs end
 // a block, and its comments stand between them and the last token of the source.
-let layout_behind :=
-  | (b : bytes) (i : u32) : trivia_left -> match i with
+let layout_behind : bytes -> u32 -> trivia_left :=
+  | b i -> match i with
     | _ when i < 2 -> trivia_bare
     | _ when opposite (hidden b (i - 1)) -> trivia_bare
     | _ when after_comment b (i - 1)     -> trivia_comment
@@ -167,8 +167,8 @@ let layout_behind :=
 // Write the comments in the trivia before a token, its separator and its
 // bytes. The end token only flushes the comments before it and ends the
 // text with a line break. A sign that the source leaves out flushes them too.
-let layout_token :=
-  | (b out : bytes) (i previous : u32) : u32 -> (
+let layout_token : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out i previous -> (
     let start  := token_start b i;
     let _      := layout_apart b out i previous;
     let trivia := layout_comments b out previous start i 0 (layout_behind b i);
@@ -186,8 +186,8 @@ let layout_token :=
   )
 
 // A kept token takes the trivia before it as it is.
-let layout_tokens :=
-  | (b out : bytes) (i previous : u32) : u32 -> (
+let layout_tokens : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out i previous -> (
     let end  := token_end    b i;
     let mode := token_layout b i;
     let _    := match mode with
@@ -199,8 +199,8 @@ let layout_tokens :=
   )
 
 // Only CRLF in trivia sets the output mode. Ignore literal contents.
-let layout_note_crlf :=
-  | (b : bytes) (i at : u32) : u32 -> match true with
+let layout_note_crlf : bytes -> u32 -> u32 -> u32 :=
+  | b i at -> match true with
     | _ when token_start b i < at + 2 -> match token_kind b i with
       | 0 -> store_word b layout_crlf 0
       | _ -> layout_note_crlf b (i + 1) (token_end b i)

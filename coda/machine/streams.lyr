@@ -60,8 +60,8 @@ let output_end  := 0 - 8
 
 // The start of a buffer in a register. An instruction may not hold all of the distance, so
 // the upper part comes first.
-let start_of :=
-  | (b : bytes) (d distance to : u32) : u32 -> (
+let start_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b d distance to -> (
     let upper := encoder.upper_of distance;
     let next  := encoder.upper b d upper to |> encoder.add b 1 d d bank.memory;
     let rest  := distance - encoder.upper_size * upper;
@@ -70,15 +70,15 @@ let start_of :=
       | _ -> encoder.add_number b 1 d d rest next
   )
 
-let get_word :=
-  | (b : bytes) (d place to : u32) : u32 -> encoder.load b d bank.memory place to
+let get_word : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b d place to -> encoder.load b d bank.memory place to
 
-let put_word :=
-  | (b : bytes) (x place to : u32) : u32 -> encoder.store b x bank.memory place to
+let put_word : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x place to -> encoder.store b x bank.memory place to
 
 // Both buffers are empty when a program starts.
-let {pub} begin :=
-  | (b : bytes) (to : u32) : u32 ->
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b to ->
     start_of b bank.spare input_start to
       |> put_word b bank.spare input_next
       |> put_word b bank.spare input_end
@@ -86,16 +86,15 @@ let {pub} begin :=
       |> start_of b bank.spare output_start
       |> put_word b bank.spare output_next
 
-let {pub} routines :=
-  | (b : bytes) (to : u32) : u32 ->
-    flush b to |> input b |> output b |> send b |> stop b
+let {pub} routines : bytes -> u32 -> u32 :=
+  | b to -> flush b to |> input b |> output b |> send b |> stop b
 
 // Write all bytes that wait. It may change all registers in bank.lost. If the system does
 // not take the bytes, the program ends at once. A system can take a part of them, and it can
 // change every register but the stack and those that a function restores. So the place where
 // the rest begins is kept in memory.
-let flush :=
-  | (b : bytes) (done : u32) : u32 -> (
+let flush : bytes -> u32 -> u32 :=
+  | b done -> (
     let start := start_of b bank.spare output_start done
       |> put_word b bank.spare output_next
       |> encoder.return b;
@@ -114,30 +113,30 @@ let flush :=
       |> branches.back b branches.jump again
   )
 
-let back_if_zero :=
-  | (b : bytes) (x target to : u32) : u32 -> (
+let back_if_zero : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x target to -> (
     let (w, next) := decide.zero b 1 x to;
     branches.back b w target next
   )
 
 // Both free registers have the same number.
-let back_if_equal :=
-  | (b : bytes) (target to : u32) : u32 -> (
+let back_if_equal : bytes -> u32 -> u32 -> u32 :=
+  | b target to -> (
     let (w, next) := decide.equal b bank.spare bank.other to;
     branches.back b w target next
   )
 
 // An answer of zero or less ends the program.
-let refused :=
-  | (b : bytes) (x to : u32) : u32 -> (
+let refused : bytes -> u32 -> u32 -> u32 :=
+  | b x to -> (
     let (w, next) := decide.not_positive b x to;
     jumps.to_known b w tables.broken next
   )
 
 // Bring the next byte, or -1 once the input has ended. Whoever reads may have asked for
 // it, so the output goes out before the system is asked for more.
-let input :=
-  | (b : bytes) (ended : u32) : u32 -> (
+let input : bytes -> u32 -> u32 :=
+  | b ended -> (
     let last := encoder.literal b byte 4294967295 4294967295 ended |> encoder.return b;
     let more := steps.clear b bank.memory input_next last
       |> steps.clear b bank.memory input_end
@@ -170,8 +169,8 @@ let input :=
 
 let room := 16384
 
-let output :=
-  | (b : bytes) (full : u32) : u32 -> (
+let output : bytes -> u32 -> u32 :=
+  | b full -> (
     let start := aside b frame.saving full
       |> jumps.to_known b branches.call tables.flush
       |> aside b frame.restoring
@@ -188,8 +187,8 @@ let output :=
 
 // Give bytes from the memory to a stream, behind all that wait: stream in bank.spare,
 // address in bank.other and count in byte. Leave the answer in byte.
-let send :=
-  | (b : bytes) (to : u32) : u32 -> (
+let send : bytes -> u32 -> u32 :=
+  | b to -> (
     let _     := cells.store4 b tables.send to;
     let saved := aside_words 0;
     let (low, high) := memory_size b;
@@ -221,8 +220,8 @@ let send :=
   )
 
 // End with the low byte of the status in bank.spare.
-let stop :=
-  | (b : bytes) (to : u32) : u32 -> (
+let stop : bytes -> u32 -> u32 :=
+  | b to -> (
     let _ := cells.store4 b tables.stop to;
     encoder.add_number b 1 bank.stack bank.stack (0 - 2 * bank.word) to
       |> frame.one b frame.saving bank.spare 0
@@ -234,8 +233,8 @@ let stop :=
   )
 
 // Put the registers in bank.lost on the stack, or take them back.
-let aside :=
-  | (b : bytes) (way : frame.direction) (to : u32) : u32 -> (
+let aside : bytes -> frame.direction -> u32 -> u32 :=
+  | b way to -> (
     let height := aside_words 0 * bank.word;
     match way with
       | frame.saving    ->
@@ -248,16 +247,15 @@ let aside :=
           |> encoder.add_number b 1 bank.stack bank.stack height
   )
 
-let aside_words :=
-  | (_ : u32) : u32 -> (count bank.lost + 1) / 2 * 2
+let aside_words : u32 -> u32 :=
+  | _ -> (count bank.lost + 1) / 2 * 2
 
-let count :=
-  | (registers : [u32]) : u32 -> match registers with
+let count : [u32] -> u32 :=
+  | registers -> match registers with
     | []          -> 0
     | [_, ..rest] -> 1 + count rest
 
-let each :=
-  | (b : bytes) (way : frame.direction) (registers : [u32]) (k to : u32) : u32 ->
-    match registers with
+let each : bytes -> frame.direction -> [u32] -> u32 -> u32 -> u32 :=
+  | b way registers k to -> match registers with
       | []          -> to
       | [x, ..rest] -> frame.one b way x k to |> each b way rest (k + 1)

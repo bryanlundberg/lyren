@@ -16,8 +16,8 @@ let env.std.io.print
 let env.std.net.address
 let env.std.net.block
 
-let admit :=
-  | (local : block.block) (text : bytes) : u32 -> match address.parse text with
+let admit : block.block -> bytes -> u32 :=
+  | local text -> match address.parse text with
     | address.wrong (at := at, flaw := flaw) ->
       let _ := print.text    text
       let _ := print.text    " is wrong at "
@@ -30,8 +30,8 @@ let admit :=
         | true  -> print.line " comes in"
         | false -> print.line " stays out"
 
-let main :=
-  | (_ : u32) -> match block.parse "192.168.0.0/16" with
+let main : u32 -> u32 :=
+  | _ -> match block.parse "192.168.0.0/16" with
     | block.wrong  _     -> 1
     | block.parsed local ->
       let _ := admit local "::ffff:192.168.7.1"
@@ -76,8 +76,8 @@ let env.std.net.query
 let env.std.net.url
 
 // Print where the links on a page lead to.
-let follow :=
-  | (page : url.parts) (links : [bytes]) : u32 -> match links with
+let follow : url.parts -> [bytes] -> u32 :=
+  | page links -> match links with
     | [] -> 0
     | [first, ..rest] ->
       let _ := match url.parse first with
@@ -85,8 +85,8 @@ let follow :=
         | url.wrong (flaw := flaw, ..) -> url.explain flaw |> print.line
       follow page rest
 
-let main :=
-  | (_ : u32) -> match url.parse "https://shop.example/books/list?page=2" with
+let main : u32 -> u32 :=
+  | _ -> match url.parse "https://shop.example/books/list?page=2" with
     | url.wrong  _    -> 1
     | url.parsed page ->
       let words := query.encode [("q", "salt & sea"), ("page", "3")]

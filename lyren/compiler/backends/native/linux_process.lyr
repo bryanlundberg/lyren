@@ -6,8 +6,8 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-let linux_argc :=
-  | (b : bytes) : u32 -> (
+let linux_argc : bytes -> u32 :=
+  | b -> (
     let check := elf_require 1;
     let count := elf_three 139 4 36;
     check + count + linux_replace b
@@ -15,14 +15,14 @@ let linux_argc :=
 
 // An instruction with an operand d - 256 bytes above ebx, which holds the end
 // of the operand stack. So 252 stands for the last word.
-let linux_access :=
-  | (b : bytes) (op reg d : u32) : u32 -> code_prefix b + elf_three op reg d
+let linux_access : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op reg d -> code_prefix b + elf_three op reg d
 
-let linux_replace :=
-  | (b : bytes) : u32 -> linux_access b 137 67 252
+let linux_replace : bytes -> u32 :=
+  | b -> linux_access b 137 67 252
 
-let linux_arg :=
-  | (b : bytes) (words reg : u32) : u32 -> (
+let linux_arg : bytes -> u32 -> u32 -> u32 :=
+  | b words reg -> (
     let check := elf_require words;
     let index := linux_access b 139 67 (256 - 4 * words);
     let cmp   := elf_three 59 4 36;
@@ -34,8 +34,8 @@ let linux_arg :=
 
 // The caller supplies an arena offset and length. Check the subtraction
 // before comparing length so a wrapped end cannot escape the arena.
-let linux_literal :=
-  | (b : bytes) : u32 -> (
+let linux_literal : bytes -> u32 :=
+  | b -> (
     let base      := linux_access b 139 123 248;
     let len       := linux_access b 139 75  252;
     let limit     := elf_immediate 184 (code_limit b);
@@ -45,8 +45,8 @@ let linux_literal :=
     base + len + limit + (remaining + fits + ptr) + linux_distance b
   )
 
-let linux_arg_is :=
-  | (b : bytes) : u32 -> (
+let linux_arg_is : bytes -> u32 :=
+  | b -> (
     let arg     := linux_arg b 3 116;
     let literal := linux_literal b;
     // Stop before advancing past the argv terminator, even for a literal
@@ -70,8 +70,8 @@ let linux_arg_is :=
   )
 
 // Linux returns negative errno in rax.
-let linux_kernel :=
-  | (number : u32) : u32 -> elf_immediate 184 number + elf_two 15 5
+let linux_kernel : u32 -> u32 :=
+  | number -> elf_immediate 184 number + elf_two 15 5
 
 // Retry only EINTR.
 let linux_syscall : u32 -> u32 :=
@@ -82,8 +82,8 @@ let linux_syscall : u32 -> u32 :=
     call + (interrupted + retry)
   )
 
-let linux_open_arg :=
-  | (b : bytes) (buffered : bool) : u32 -> (
+let linux_open_arg : bytes -> bool -> u32 :=
+  | b buffered -> (
     let path  := linux_arg b 1 124;
     let flags := elf_two 49 246;
     let mode  := elf_two 49 210;
@@ -104,8 +104,8 @@ let linux_open_arg :=
     open + status + (errno + linux_replace b)
   )
 
-let linux_select_output :=
-  | (b : bytes) : u32 -> (
+let linux_select_output : bytes -> u32 :=
+  | b -> (
     let check  := elf_require 1;
     let fd     := linux_access b 139 67 252;
     let lower  := elf_three 131 248 1 + elf_guard 115;
@@ -114,23 +114,23 @@ let linux_select_output :=
     check + fd + (lower + upper) + select
   )
 
-let linux_exit :=
-  | (b : bytes) : u32 -> (
+let linux_exit : bytes -> u32 :=
+  | b -> (
     let check  := elf_require 1;
     let status := linux_access b 139 123 252;
     check + status + code_stop b
   )
 
-let linux_transfer :=
-  | (fd op : u32) : u32 -> (
+let linux_transfer : u32 -> u32 -> u32 :=
+  | fd op -> (
     let select := elf_three 68 137 fd;
     let buffer := elf_two 137 222;
     let length := elf_immediate 186 1;
     select + buffer + (length + linux_syscall op)
   )
 
-let linux_read :=
-  | (b : bytes) (failure : u32) : u32 -> (
+let linux_read : bytes -> u32 -> u32 :=
+  | b failure -> (
     let room    := elf_room 0;
     let zero    := elf_two 49 192 + code_prefix b + elf_two 137 3;
     let call    := linux_transfer 231 0;
@@ -185,8 +185,8 @@ let linux_file_read : u32 -> u32 :=
       | _  -> write 256
   )
 
-let linux_write :=
-  | (b : bytes) (failure : u32) : u32 -> (
+let linux_write : bytes -> u32 -> u32 :=
+  | b failure -> (
     let check := elf_require 1;
     let drop  := elf_pop 0;
     // Keep C0's byte trap (including reject's write 256) on status 1.
@@ -197,8 +197,8 @@ let linux_write :=
     check + drop + (byte + call) + (test + ok)
   )
 
-let linux_io_error :=
-  | (b : bytes) (addr : u32) : u32 -> (
+let linux_io_error : bytes -> u32 -> u32 :=
+  | b addr -> (
     let message := bytes "lyr: IO error\n";
     let fd      := elf_immediate 191 2;
     let ptr     := elf_immediate 190 (addr + 64);
@@ -213,16 +213,16 @@ let linux_io_error :=
 
 // LRP2. Keep Linux's negative errno in the low word. Consume the
 // flattened input and leave eax as the single result.
-let linux_result :=
-  | (b : bytes) (words : u32) : u32 -> (
+let linux_result : bytes -> u32 -> u32 :=
+  | b words -> (
     let pop := elf_three 131 235 (4 * (words - 1));
     pop + linux_replace b
   )
 
 // Return the full length. A zero capacity queries the length without
 // copying. Keep RSI on argv[index], EDI on the checked destination.
-let linux_copy_arg :=
-  | (b : bytes) : u32 -> (
+let linux_copy_arg : bytes -> u32 :=
+  | b -> (
     let check   := elf_require 3;
     let buffer  := linux_literal b;
     let invalid := elf_immediate 184 (0 - 22);
@@ -243,8 +243,8 @@ let linux_copy_arg :=
 
 // Both path and packed argv must end in NUL within their own region.
 // Leave ECX at the terminator. Bound exec's temporary pointer stack.
-let linux_string :=
-  | (b : bytes) (words : u32) : u32 -> (
+let linux_string : bytes -> u32 -> u32 :=
+  | b words -> (
     let check  := elf_require words;
     let buffer := linux_literal b;
     let last   := elf_two 255 201;
@@ -253,8 +253,8 @@ let linux_string :=
     check + buffer + (last + limit) + (nul + elf_guard 116)
   )
 
-let linux_open :=
-  | (b : bytes) : u32 -> (
+let linux_open : bytes -> u32 :=
+  | b -> (
     let path    := linux_string b 4;
     let flags   := linux_access b 139 115 240;
     let cloexec := elf_two 129 206 + elf_word 524288;
@@ -265,19 +265,19 @@ let linux_open :=
 
 // fd, offset, count, bytes. Check offset <= length, then count <=
 // length - offset before passing the slice to read or write.
-let linux_slice :=
-  | (b : bytes) (op : u32) : u32 -> (
+let linux_slice : bytes -> u32 -> u32 :=
+  | b op -> (
     let call := linux_slice_call b op;
     call + linux_result b 5
   )
 
 // Without the way back. The place of the slice stays in rsi.
-let linux_slice_call :=
-  | (b : bytes) (op : u32) : u32 -> linux_slice_place b + linux_syscall op
+let linux_slice_call : bytes -> u32 -> u32 :=
+  | b op -> linux_slice_place b + linux_syscall op
 
 // The descriptor in edi, the place of the slice in rsi and its length in edx.
-let linux_slice_place :=
-  | (b : bytes) : u32 -> (
+let linux_slice_place : bytes -> u32 :=
+  | b -> (
     let check  := elf_require 5;
     let buffer := linux_literal b;
     let offset := linux_access b 139 115 240;
@@ -290,8 +290,8 @@ let linux_slice_place :=
   )
 
 // Never retry close. The descriptor may already have been released.
-let linux_close :=
-  | (b : bytes) : u32 -> (
+let linux_close : bytes -> u32 :=
+  | b -> (
     let check := elf_require 1;
     let fd    := linux_access b 139 123 252;
     let op    := elf_immediate 184 3;
@@ -300,8 +300,8 @@ let linux_close :=
   )
 
 // pipe2 writes its two descriptors directly into the result slots.
-let linux_pipe :=
-  | (b : bytes) : u32 -> (
+let linux_pipe : bytes -> u32 :=
+  | b -> (
     let check   := elf_require 1;
     let room    := elf_room 0;
     let pair    := elf_three 141 123 252;
@@ -316,8 +316,8 @@ let linux_pipe :=
   )
 
 // dup2 and flock take a descriptor and a second word.
-let linux_descriptor :=
-  | (b : bytes) (op : u32) : u32 -> (
+let linux_descriptor : bytes -> u32 -> u32 :=
+  | b op -> (
     let check  := elf_require 2;
     let fd     := linux_access b 139 123 248;
     let second := linux_access b 139 115 252;
@@ -329,8 +329,8 @@ let linux_descriptor :=
 // string start, including empty arguments. execve(argv[0], argv, NULL), or with
 // the environment of this program. An error comes back to the caller. Every routine
 // restores rsp at its end, so the strings leave the stack then.
-let linux_exec :=
-  | (b : bytes) (inherit : bool) : u32 -> (
+let linux_exec : bytes -> bool -> u32 :=
+  | b inherit -> (
     let strings := linux_string b 2;
     let save    := elf_three 72 137 229;
     let end     := elf_two 106 0;
@@ -359,8 +359,8 @@ let linux_exec :=
 
 // wait4(pid, &status, 0, NULL). Preserve the trap register across the
 // fourth syscall argument. On success the result slot holds raw status.
-let linux_wait :=
-  | (b : bytes) : u32 -> (
+let linux_wait : bytes -> u32 :=
+  | b -> (
     let check   := elf_require 1;
     let pid     := linux_access b 139 123 252;
     let status  := elf_three 141 115 252;
@@ -377,8 +377,8 @@ let linux_wait :=
 
 // LRP3 only. clock_gettime(CLOCK_MONOTONIC, rsp) fills a Linux timespec.
 // Return low seconds and nanoseconds as two words. Reject a failed read.
-let linux_monotonic :=
-  | (b : bytes) : u32 -> (
+let linux_monotonic : bytes -> u32 :=
+  | b -> (
     let check   := elf_require 1;
     let room    := elf_room 0;
     let reserve := elf_three 72 131 236 + elf_one 16;
@@ -397,16 +397,16 @@ let linux_monotonic :=
 
 // LRP4 scratch files close across exec. Keep the seek domain below 2 GiB
 // so the signed result and every byte offset fit in one S0 word.
-let linux_memfd :=
-  | (b : bytes) : u32 -> (
+let linux_memfd : bytes -> u32 :=
+  | b -> (
     let path  := linux_string b 2;
     let flags := elf_immediate 190 1;
     let call  := linux_syscall 319;
     path + flags + (call + linux_result b 2)
   )
 
-let linux_seek :=
-  | (b : bytes) : u32 -> (
+let linux_seek : bytes -> u32 :=
+  | b -> (
     let check    := elf_require 3;
     let fd       := linux_access b 139 123 244;
     let position := linux_access b 139 115 248;
@@ -420,8 +420,8 @@ let linux_seek :=
 
 // Reserve one checked arena slice in r14d/r15d. A zero-length argument
 // retrieves it. These registers are otherwise used only by LRP1 file I/O.
-let linux_scratch :=
-  | (b : bytes) : u32 -> (
+let linux_scratch : bytes -> u32 :=
+  | b -> (
     let check    := elf_require 2;
     let valid    := linux_literal b;
     let test     := elf_two 133 201;
@@ -434,22 +434,22 @@ let linux_scratch :=
     input + (base + length + (out + size_out))
   )
 
-let linux_fork :=
-  | (b : bytes) : u32 -> (
+let linux_fork : bytes -> u32 :=
+  | b -> (
     let call := elf_require 1 + linux_syscall 57;
     call + linux_forget b + linux_replace b
   )
 
 // The bytes of a slot. With workers a guard stands before the routine.
-let linux_slot :=
-  | (b : bytes) : u32 -> match get (b, code_threads) with
+let linux_slot : bytes -> u32 :=
+  | b -> match get (b, code_threads) with
     | 0 -> 128
     | _ -> 256
 
 // mov r9,rsp / mov rsp,[saved] and the guard. No import enters the last two
 // slots. The first half of a spawn goes on in slot 28, which is past that.
-let linux_enter :=
-  | (b : bytes) (slot : u32) : u32 -> match slot with
+let linux_enter : bytes -> u32 -> u32 :=
+  | b slot -> match slot with
     | 28 -> 0
     | 29 -> 0
     | _  -> (
@@ -457,8 +457,8 @@ let linux_enter :=
       stack + linux_import_guard b slot
     )
 
-let linux_import_guard :=
-  | (b : bytes) (slot : u32) : u32 -> match get (b, code_threads) with
+let linux_import_guard : bytes -> u32 -> u32 :=
+  | b slot -> match get (b, code_threads) with
     | 0 -> 0
     | _ -> match slot with
       | _ when slot < 5  -> linux_guard b (import_rule slot)
@@ -471,8 +471,8 @@ let linux_import_guard :=
 // The way back from every routine, behind the 96 bytes of the I/O error. It is a
 // Return: a branch can enter an import too, and then no address may be left. The
 // routine at the first block finds the frame of the caller and returns to it.
-let linux_leave :=
-  | (b : bytes) (at : u32) : u32 -> (
+let linux_leave : bytes -> u32 -> u32 :=
+  | b at -> (
     // cmp rsp, end or cmp rsp, fs:[edge]
     let compare := match get (b, code_threads) with
       | 0 -> elf_three 72 129 252 + elf_word (code_edge 0)
@@ -490,8 +490,8 @@ let linux_leave :=
 // with workers. Files and what came after them have other numbers than slots, see
 // linux_routine_number. The report of exhausted fuel takes the slot after the last
 // routine.
-let linux_routines :=
-  | (b : bytes) (slot base end : u32) : u32 -> match slot with
+let linux_routines : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b slot base end -> match slot with
     | _ when slot = end -> (
       let report := base + end * linux_slot b;
       let _      := elf_pad (code_report b report) (linux_slot b);
@@ -553,8 +553,8 @@ let linux_routines :=
 // function entry with its arguments intact. Read and Write have no return
 // address of their own and take no entry of the return stack. So they get the
 // operation 27, a call that does not count.
-let linux_redirect :=
-  | (image : bytes) (p op target : u32) : u32 -> (
+let linux_redirect : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | image p op target -> (
     let tag   := put (image, p, op);
     let low   := put (image, p + 1, target % 256);
     let high  := put (image, p + 2, target / 256 % 256);
@@ -562,8 +562,8 @@ let linux_redirect :=
     put (image, p + 4, 0)
   )
 
-let linux_bind :=
-  | (image table : bytes) (count slot : u32) : u32 -> match slot * 4 = size table with
+let linux_bind : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | image table count slot -> match slot * 4 = size table with
     | true  -> 0
     | false -> (
       let index   := elf_read_word table (slot * 4);
@@ -584,8 +584,8 @@ let linux_bind :=
         | _                         -> write 256
     )
 
-let linux_streams :=
-  | (image : bytes) (count i : u32) : u32 -> match i = count with
+let linux_streams : bytes -> u32 -> u32 -> u32 :=
+  | image count i -> match i = count with
     | true  -> 0
     | false -> (
       let p     := elf_record i;
@@ -599,16 +599,16 @@ let linux_streams :=
 
 // After validation only the redirects above can target a host routine. They
 // name the slots as if these were the records behind the end of the image.
-let linux_places :=
-  | (b : bytes) (p at left : u32) : u32 -> match left with
+let linux_places : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p at left -> match left with
     | 0 -> 0
     | _ -> (
       let _ := code_save b p at;
       linux_places b (p + 4) (at + linux_slot b) (left - 1)
     )
 
-let linux_program :=
-  | (b : bytes) (count routines : u32) : u32 -> (
+let linux_program : bytes -> u32 -> u32 -> u32 :=
+  | b count routines -> (
     let end    := code_plan b count;
     let blocks := elf_read_word b code_blocks;
     let base   := elf_block blocks;
@@ -625,8 +625,8 @@ let linux_program :=
 
 // An image with more than 15 MiB differs from any other one in its fourth byte only. A
 // program with workers has no budget of its own.
-let linux_valid :=
-  | (image : bytes) (len threads budget : u32) : bool -> (
+let linux_valid : bytes -> u32 -> u32 -> u32 -> bool :=
+  | image len threads budget -> (
     let power := get (image, 3);
     match threads with
       | 1 when 0 < budget     -> false

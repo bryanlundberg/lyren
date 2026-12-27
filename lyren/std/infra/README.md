@@ -6,8 +6,8 @@ types, even if they hold the same text. The order of declarations does not
 affect reference resolution.
 
 ```lyren
-let desired :=
-  | () : [resource] -> (
+let desired : () -> [resource] :=
+  | () -> (
     let app     := service "lyren-cc";
     let version := binding "VERSION";
     let files   := binding "ASSETS";

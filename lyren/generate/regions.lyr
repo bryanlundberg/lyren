@@ -15,18 +15,18 @@ let local_region_limit := 16
 
 let input_region_limit := 14
 
-let region_bit :=
-  | (index : u32) : u32 -> match index with
+let region_bit : u32 -> u32 :=
+  | index -> match index with
     | 0 -> 1
     | _ -> 2 * region_bit (index - 1)
 
-let mask_has :=
-  | (mask bit : u32) : bool -> mask / bit % 2 = 1
+let mask_has : u32 -> u32 -> bool :=
+  | mask bit -> mask / bit % 2 = 1
 
 // C0 has no bitwise operators, so a union walks the bits that second has, up to 31. The
 // bits below the given one are done: those of second are in first by then.
-let mask_union :=
-  | (first second bit : u32) : u32 -> match true with
+let mask_union : u32 -> u32 -> u32 -> u32 :=
+  | first second bit -> match true with
     | _ when first = 0           -> second
     | _ when second < bit        -> first
     | _ when first = second      -> first
@@ -34,8 +34,8 @@ let mask_union :=
     | _ when mask_has second bit -> mask_union (first + bit) second (bit * 2)
     | _                          -> mask_union first second (bit * 2)
 
-let union_of :=
-  | (first second : u32) : u32 -> (
+let union_of : u32 -> u32 -> u32 :=
+  | first second -> (
     let whole := mask_union (first % region_shared) (second % region_shared) 1;
     match true with
       | _ when shares_region first  -> whole + region_shared
@@ -47,12 +47,12 @@ let union_of :=
 // reach less than the mask says, so nobody can say that it breaks a rule.
 let region_shared := 2147483648
 
-let shares_region :=
-  | (mask : u32) : bool -> mask / region_shared = 1
+let shares_region : u32 -> bool :=
+  | mask -> mask / region_shared = 1
 
 // What a part of a value reaches for which nobody kept that, given what the whole does.
-let doubted_region :=
-  | (mask : u32) : u32 -> match true with
+let doubted_region : u32 -> u32 :=
+  | mask -> match true with
     | _ when mask = 0           -> 0
     | _ when shares_region mask -> mask
     | _                         -> mask + region_shared
@@ -60,17 +60,15 @@ let doubted_region :=
 // The regions of the current function's variables start at its own entry
 // of the region table, so a callee typed in the middle of its caller uses
 // fresh entries.
-let region_record :=
-  | (g : bytes) (variable : u32) : u32 ->
-    generate_region_base + (load_word g 80 + variable) * 4
+let region_record : bytes -> u32 -> u32 :=
+  | g variable -> generate_region_base + (load_word g 80 + variable) * 4
 
-let set_region :=
-  | (g : bytes) (variable region : u32) : u32 ->
-    store_word g (region_record g variable) region
+let set_region : bytes -> u32 -> u32 -> u32 :=
+  | g variable region -> store_word g (region_record g variable) region
 
 // A literal and the absent operand reach no provider.
-let region_of :=
-  | (g : bytes) (operand : u32) : u32 -> match true with
+let region_of : bytes -> u32 -> u32 :=
+  | g operand -> match true with
     | _ when operand = 0 -> 0
     | _ when syntax_node_base < operand + 1 -> 0
     | _                                     -> load_word g (region_record g operand)
@@ -78,25 +76,25 @@ let region_of :=
 // Each word of a product with owners has a region of its own, so a part that a pattern
 // takes brings along what it reaches. Together they are what the value reaches. A step
 // that gives its pair on as it is has no variables for the words after the first one.
-let value_region :=
-  | (g : bytes) (ty operand : u32) : u32 -> match holds_owner ty with
+let value_region : bytes -> u32 -> u32 -> u32 :=
+  | g ty operand -> match holds_owner ty with
     | true  -> joined_regions g operand (words_of ty)
     | false -> region_of g operand
 
-let joined_regions :=
-  | (g : bytes) (word count : u32) : u32 -> match true with
+let joined_regions : bytes -> u32 -> u32 -> u32 :=
+  | g word count -> match true with
     | _ when count = 0         -> 0
     | _ when past_names g word -> 0
     | _ -> union_of (region_of g word) (joined_regions g (word + 1) (count - 1))
 
-let past_names :=
-  | (g : bytes) (word : u32) : bool -> match is_alias word with
+let past_names : bytes -> u32 -> bool :=
+  | g word -> match is_alias word with
     | true  -> false
     | false -> load_word g 36 < word
 
 // What a call or a match gives has one mask for all of its owners.
-let spread_result :=
-  | (g : bytes) (ty first region : u32) : u32 -> (
+let spread_result : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty first region -> (
     let several := match true with
       | _ when region = 0           -> false
       | _ when shares_region region -> false
@@ -107,29 +105,29 @@ let spread_result :=
   )
 
 // How many places of a value of type ty can hold an owner.
-let places_of :=
-  | (g : bytes) (ty : u32) : u32 -> match is_holder ty with
+let places_of : bytes -> u32 -> u32 :=
+  | g ty -> match is_holder ty with
     | true  -> places_carried g ty (case_count g ty)
     | false -> match holds_owner ty with
       | true  -> places_among g ty 0
       | false -> owned_count ty
 
 // The same for what each of the first count cases carries.
-let places_carried :=
-  | (g : bytes) (ty count : u32) : u32 -> match count with
+let places_carried : bytes -> u32 -> u32 -> u32 :=
+  | g ty count -> match count with
     | 0 -> 0
     | _ -> (
       let own := carried_type g ty (count - 1);
       places_of g own + places_carried g ty (count - 1)
     )
 
-let places_among :=
-  | (g : bytes) (ty index : u32) : u32 -> match index = part_count g ty with
+let places_among : bytes -> u32 -> u32 -> u32 :=
+  | g ty index -> match index = part_count g ty with
     | true  -> 0
     | false -> places_of g (part_type g ty index) + places_among g ty (index + 1)
 
-let spread_region :=
-  | (g : bytes) (ty index word region : u32) : u32 -> match true with
+let spread_region : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g ty index word region -> match true with
     | _ when is_holder ty ->
       reached_by g ty region |> reach_words g word (words_of ty)
     | _ when index = part_count g ty -> 0
@@ -144,15 +142,15 @@ let spread_region :=
     )
 
 // What an owner of type ty reaches that comes out of a value which reaches region.
-let reached_by :=
-  | (g : bytes) (ty region : u32) : u32 -> match served_type g ty with
+let reached_by : bytes -> u32 -> u32 -> u32 :=
+  | g ty region -> match served_type g ty with
     | true  -> region
     | false -> 0
 
 // Whether a provider may serve a part of a value of type ty. An array and a cell are
 // storage of the computation and no request, so only what they hold may be a slot.
-let served_type :=
-  | (g : bytes) (ty : u32) : bool -> match true with
+let served_type : bytes -> u32 -> bool :=
+  | g ty -> match true with
     | _ when opposite (owned ty) -> false
     | _ when ty = type_string    -> false
     | _ when is_array ty         -> array_element g ty |> served_type g
@@ -161,15 +159,15 @@ let served_type :=
     | _ when holds_owner ty      -> served_part g ty 0
     | _                          -> true
 
-let served_case :=
-  | (g : bytes) (ty count : u32) : bool -> match count with
+let served_case : bytes -> u32 -> u32 -> bool :=
+  | g ty count -> match count with
     | 0 -> false
     | _ -> match carried_type g ty (count - 1) |> served_type g with
       | true  -> true
       | false -> served_case g ty (count - 1)
 
-let served_part :=
-  | (g : bytes) (ty index : u32) : bool -> match index = part_count g ty with
+let served_part : bytes -> u32 -> u32 -> bool :=
+  | g ty index -> match index = part_count g ty with
     | true  -> false
     | false -> match part_type g ty index |> served_type g with
       | true  -> true
@@ -182,39 +180,38 @@ let generate_reach_words := 64
 // case, so all words of such a value have one bit together. A word that copies and
 // reaches nothing takes none, and so there may be more words than bits. The byte of a
 // word is the number of its bit counted from one, or zero.
-let input_mark :=
-  | (g : bytes) (index word : u32) : u32 -> match word < generate_reach_words with
+let input_mark : bytes -> u32 -> u32 -> u32 :=
+  | g index word -> match word < generate_reach_words with
     | false -> 0
     | true  ->
       get (g, generate_reach_base + index * generate_reach_words + word)
 
 // The region that a summary names for the word of an input, or zero.
-let input_region :=
-  | (g : bytes) (index word : u32) : u32 -> match input_mark g index word with
+let input_region : bytes -> u32 -> u32 -> u32 :=
+  | g index word -> match input_mark g index word with
     | 0 -> 0
     | _ -> region_bit (15 + input_mark g index word)
 
 // The marks of the function that is being lowered start at this byte.
-let marks_base :=
-  | (g : bytes) : u32 ->
-    generate_reach_base + (load_word g 92 - 1) * generate_reach_words
+let marks_base : bytes -> u32 :=
+  | g -> generate_reach_base + (load_word g 92 - 1) * generate_reach_words
 
-let clear_marks :=
-  | (g : bytes) : u32 -> (
+let clear_marks : bytes -> u32 :=
+  | g -> (
     let base := marks_base g;
     clear_registers g base (base + generate_reach_words)
   )
 
-let last_mark :=
-  | (g : bytes) (word : u32) : u32 -> match word with
+let last_mark : bytes -> u32 -> u32 :=
+  | g word -> match word with
     | 0 -> 0
     | _ -> match get (g, marks_base g + word - 1) with
       | 0 -> last_mark g (word - 1)
       | _ -> get (g, marks_base g + word - 1)
 
 // Give the next bit to the input's words from variable number on.
-let admit_region :=
-  | (g : bytes) (number count at : u32) : u32 -> (
+let admit_region : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g number count at -> (
     let mark := last_mark g (number - 1) + 1;
     match true with
       | _ when generation_failed g       -> 0
@@ -224,8 +221,8 @@ let admit_region :=
       | _                                            -> admit_marks g number count mark
   )
 
-let admit_marks :=
-  | (g : bytes) (number count mark : u32) : u32 -> match count with
+let admit_marks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g number count mark -> match count with
     | 0 -> 0
     | _ -> (
       let _ := put (g, marks_base g + number - 1, mark);
@@ -234,8 +231,8 @@ let admit_marks :=
     )
 
 // The bits of an input from variable number on.
-let admit_type :=
-  | (g : bytes) (ty number at : u32) : u32 -> match true with
+let admit_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty number at -> match true with
     | _ when places_owner ty    -> admit_region g number (words_of ty) at
     | _ when owns_texts g ty    -> 0
     | _ when holds_owner ty     -> admit_regions g ty     number at
@@ -244,13 +241,13 @@ let admit_type :=
     | _                         -> 0
 
 // The owners of a tuple, a record or a function value, part by part.
-let admit_regions :=
-  | (g : bytes) (ty number at : u32) : u32 -> match is_holder ty with
+let admit_regions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty number at -> match is_holder ty with
     | true  -> admit_region g number (words_of ty) at
     | false -> admit_parts g ty 0 number at
 
-let admit_parts :=
-  | (g : bytes) (ty index number at : u32) : u32 -> match index = part_count g ty with
+let admit_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g ty index number at -> match index = part_count g ty with
     | true  -> 0
     | false -> (
       let part := part_type g ty index;
@@ -264,9 +261,8 @@ let admit_parts :=
 
 // Whether the result of a function, or the word of it with the mask summary, may reach
 // what this word of its inputs does.
-let reaches_input :=
-  | (g : bytes) (index summary word : u32) : bool ->
-    match input_region g index word with
+let reaches_input : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g index summary word -> match input_region g index word with
     | 0 -> false
       | _ -> mask_has summary (input_region g index word)
 
@@ -274,8 +270,8 @@ let reaches_input :=
 // and its caller's provider, which the arguments and the selected
 // provider replace. index is the callee, summary what all of its result reaches or one
 // word of it, and entry the unwind entry of the first argument.
-let call_regions :=
-  | (g : bytes) (index summary entry count k : u32) : u32 -> match k < count with
+let call_regions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g index summary entry count k -> match k < count with
     | false -> (
       let shared := summary / region_shared * region_shared;
       match mask_has summary region_ambient with
@@ -292,8 +288,8 @@ let call_regions :=
 // let a := arena n; opens a local provider for the rest of its sequence
 // and closes it when the rest is done, on every exit. The rest's value
 // must not reach it. let h := alloc (arena n); does the same and binds the handler.
-let open_local :=
-  | (g b : bytes) (pattern value kind rest : u32) (trailing : bool) : (u32, u32) -> (
+let open_local : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
+  | g b pattern value kind rest trailing -> (
     let at := node_start b pattern;
     let (capacity, bit) := arena_room g b value pattern;
     match generation_failed g with
@@ -310,8 +306,8 @@ let open_local :=
   )
 
 // with (alloc (arena n)) (e) opens a provider without a name for e alone.
-let open_unnamed :=
-  | (g b : bytes) (value body at : u32) : (u32, u32) -> (
+let open_unnamed : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b value body at -> (
     let (capacity, bit) := arena_room g b value value;
     match generation_failed g with
       | true  -> (0, 0)
@@ -324,8 +320,8 @@ let open_unnamed :=
   )
 
 // The arena n in a handler alloc (arena n), or zero.
-let unnamed_arena :=
-  | (g b : bytes) (handler : u32) : u32 -> (
+let unnamed_arena : bytes -> bytes -> u32 -> u32 :=
+  | g b handler -> (
     let whole := unwrapped b handler;
     let head  := match node_kind b whole = tree_apply with
       | true  -> first_child b whole
@@ -345,15 +341,15 @@ let unnamed_arena :=
   )
 
 // Whether a local or a declaration takes the place of a prelude word.
-let renamed_word :=
-  | (g b : bytes) (name : u32) : bool -> match find_local g b name with
+let renamed_word : bytes -> bytes -> u32 -> bool :=
+  | g b name -> match find_local g b name with
     | 0 -> 0 < find_declared g b name
     | _ -> true
 
 // The capacity of an arena, which a numeral gives, and the region of the next local
 // provider. named is where a numeral that is no u32 is a type error.
-let arena_room :=
-  | (g b : bytes) (value named : u32) : (u32, u32) -> (
+let arena_room : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b value named -> (
     let count    := load_word g 88;
     let capacity := next_sibling b (first_child b value);
     let start    := node_start b capacity;
@@ -371,8 +367,8 @@ let arena_room :=
 
 // A test prints the name of the provider in its events. A program prints none, and S0
 // takes new memory for a literal each time that it runs, so there the name is empty.
-let open_provider :=
-  | (g b : bytes) (pattern capacity bit at : u32) : u32 -> (
+let open_provider : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b pattern capacity bit at -> (
     let opened := fresh_variable g at;
     let _      := store_word g 88 (load_word g 88 + 1);
     let _      := note_effect g;
@@ -390,8 +386,8 @@ let open_provider :=
     opened
   )
 
-let close_provider :=
-  | (g : bytes) (opened reached bit at : u32) : u32 -> (
+let close_provider : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g opened reached bit at -> (
     let _ := match mask_has reached bit with
       | true  -> match shares_region reached with
         | true  -> lacking g lacking_expression at

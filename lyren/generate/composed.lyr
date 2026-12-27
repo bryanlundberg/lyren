@@ -9,29 +9,27 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let is_array :=
-  | (ty : u32) : bool -> ty - type_array_base < type_place_limit
+let is_array : u32 -> bool :=
+  | ty -> ty - type_array_base < type_place_limit
 
 // vector t, whose entry holds the type of its elements, or zero while no use has told
 // it. The codes lie above those of nested boxes, see box_contents.
 let type_vector_base := 262144
 
-let is_vector :=
-  | (ty : u32) : bool -> ty - type_vector_base < type_place_limit
+let is_vector : u32 -> bool :=
+  | ty -> ty - type_vector_base < type_place_limit
 
-let vector_element :=
-  | (g : bytes) (ty : u32) : u32 ->
-    load_word g (product_word (ty - type_vector_base + 2))
+let vector_element : bytes -> u32 -> u32 :=
+  | g ty -> load_word g (product_word (ty - type_vector_base + 2))
 
-let vector_type :=
-  | (g : bytes) (element at : u32) : u32 ->
-    type_vector_base + pair_place g 1 element 0 at
+let vector_type : bytes -> u32 -> u32 -> u32 :=
+  | g element at -> type_vector_base + pair_place g 1 element 0 at
 
 // What a vector holds here: a value that copies in up to 39 words, one in a slot, a
 // cell or a value with owners, see in_block. The words of a push that is refused go
 // into a result, which has 15.
-let vector_contents :=
-  | (ty : u32) : bool -> match true with
+let vector_contents : u32 -> bool :=
+  | ty -> match true with
     | _ when is_cell ty       -> true
     | _ when is_vector ty     -> true
     | _ when ty = type_string -> true
@@ -42,13 +40,13 @@ let vector_contents :=
 // A tuple, a record, an option or a result with owners. In a buffer it is one word, the
 // block that a field of a sum has for it, see stage_owner, or its own words if it owns
 // texts alone, see has_block.
-let in_block :=
-  | (ty : u32) : bool -> match in_line ty with
+let in_block : u32 -> bool :=
+  | ty -> match in_line ty with
     | true  -> holds_owner ty
     | false -> false
 
-let written_vector :=
-  | (g b : bytes) (argument feature at : u32) : u32 -> (
+let written_vector : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b argument feature at -> (
     let element := element_type g b argument feature;
     match true with
       | _ when generation_failed g     -> 0
@@ -58,8 +56,8 @@ let written_vector :=
 
 // Whether a value of type ty is the vector that is expected, as an empty one is whose
 // elements nothing told, or one that holds such vectors.
-let takes_vector :=
-  | (g : bytes) (ty expected : u32) : bool -> match true with
+let takes_vector : bytes -> u32 -> u32 -> bool :=
+  | g ty expected -> match true with
     | _ when opposite (is_vector ty)       -> false
     | _ when opposite (is_vector expected) -> false
     | _ -> match vector_element g ty with
@@ -68,54 +66,54 @@ let takes_vector :=
 
 // The values that a write changes where they are. A local of any other type that
 // changes takes a new value, so its entry needs no mark.
-let changes_in_place :=
-  | (ty : u32) : bool -> match is_array ty with
+let changes_in_place : u32 -> bool :=
+  | ty -> match is_array ty with
     | true  -> true
     | false -> is_vector ty
 
-let is_fin :=
-  | (ty : u32) : bool -> ty - type_fin_base < type_place_limit
+let is_fin : u32 -> bool :=
+  | ty -> ty - type_fin_base < type_place_limit
 
-let is_slice :=
-  | (ty : u32) : bool -> match ty - type_slice_base < 2 * type_exclusive_slice with
+let is_slice : u32 -> bool :=
+  | ty -> match ty - type_slice_base < 2 * type_exclusive_slice with
     | true  -> slice_place ty < type_place_limit
     | false -> false
 
-let slice_place :=
-  | (ty : u32) : u32 -> (ty - type_slice_base) % type_exclusive_slice
+let slice_place : u32 -> u32 :=
+  | ty -> (ty - type_slice_base) % type_exclusive_slice
 
 // A loan of an array or a slice is shared or exclusive, by its code alone.
-let is_exclusive :=
-  | (ty : u32) : bool -> match is_loan ty with
+let is_exclusive : u32 -> bool :=
+  | ty -> match is_loan ty with
     | true  -> ty - type_loan_base - type_exclusive_loan < type_exclusive_loan
     | false -> match is_slice ty with
       | true  -> type_slice_base + type_exclusive_slice < ty + 1
       | false -> false
 
 // The exclusive loan of an array, or that a shared loan or slice would be.
-let exclusive_type :=
-  | (ty : u32) : u32 -> match true with
+let exclusive_type : u32 -> u32 :=
+  | ty -> match true with
     | _ when is_exclusive ty -> ty
     | _ when is_slice ty     -> ty + type_exclusive_slice
     | _ when is_loan ty      -> ty + type_exclusive_loan
     | _                      -> loan_type ty + type_exclusive_loan
 
-let shared_type :=
-  | (ty : u32) : u32 -> match is_exclusive ty with
+let shared_type : u32 -> u32 :=
+  | ty -> match is_exclusive ty with
     | false -> ty
     | true  -> match is_loan ty with
       | true  -> ty - type_exclusive_loan
       | false -> ty - type_exclusive_slice
 
 // What a loan of a cell or an array lends.
-let lent_inside :=
-  | (ty : u32) : u32 -> shared_type ty - type_loan_base
+let lent_inside : u32 -> u32 :=
+  | ty -> shared_type ty - type_loan_base
 
 // Whether a type is a shared loan of an owner: the handle of a slot, the word of a
 // vector, or the words of a product with owners. Nothing drops these, so an option may
 // hold one.
-let shows_owner :=
-  | (ty : u32) : bool -> match true with
+let shows_owner : u32 -> bool :=
+  | ty -> match true with
     | _ when shows_product ty         -> true
     | _ when opposite (is_loan ty)    -> false
     | _ when is_exclusive ty          -> false
@@ -124,46 +122,40 @@ let shows_owner :=
 
 // Whether a type is a shared loan of a text, a box or a vector, which copies and nobody
 // drops, so a type parameter may stand for it.
-let letter_loan :=
-  | (ty : u32) : bool -> match true with
+let letter_loan : u32 -> bool :=
+  | ty -> match true with
     | _ when opposite (is_loan ty)      -> false
     | _ when is_exclusive ty            -> false
     | _ when ty = loan_type type_string -> true
     | _ when is_box (lent_inside ty)    -> true
     | _                                 -> is_vector (lent_inside ty)
 
-let array_element :=
-  | (g : bytes) (ty : u32) : u32 ->
-    load_word g (product_word (ty - type_array_base + 2))
+let array_element : bytes -> u32 -> u32 :=
+  | g ty -> load_word g (product_word (ty - type_array_base + 2))
 
-let array_length :=
-  | (g : bytes) (ty : u32) : u32 ->
-    load_word g (product_word (ty - type_array_base + 3))
+let array_length : bytes -> u32 -> u32 :=
+  | g ty -> load_word g (product_word (ty - type_array_base + 3))
 
-let fin_bound :=
-  | (g : bytes) (ty : u32) : u32 -> load_word g (product_word (ty - type_fin_base + 2))
+let fin_bound : bytes -> u32 -> u32 :=
+  | g ty -> load_word g (product_word (ty - type_fin_base + 2))
 
-let slice_element :=
-  | (g : bytes) (ty : u32) : u32 ->
-    load_word g (product_word (slice_place ty + 2))
+let slice_element : bytes -> u32 -> u32 :=
+  | g ty -> load_word g (product_word (slice_place ty + 2))
 
-let slice_extent :=
-  | (g : bytes) (ty : u32) : u32 ->
-    load_word g (product_word (slice_place ty + 3))
+let slice_extent : bytes -> u32 -> u32 :=
+  | g ty -> load_word g (product_word (slice_place ty + 3))
 
-let slice_type :=
-  | (g : bytes) (element extent at : u32) : u32 ->
-    type_slice_base + pair_place g 2 element extent at
+let slice_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g element extent at -> type_slice_base + pair_place g 2 element extent at
 
-let array_type :=
-  | (g : bytes) (element length at : u32) : u32 ->
-    type_array_base + pair_place g 2 element length at
+let array_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g element length at -> type_array_base + pair_place g 2 element length at
 
-let fin_type :=
-  | (g : bytes) (bound at : u32) : u32 -> type_fin_base + pair_place g 1 bound 0 at
+let fin_type : bytes -> u32 -> u32 -> u32 :=
+  | g bound at -> type_fin_base + pair_place g 1 bound 0 at
 
-let pair_place :=
-  | (g : bytes) (count first second at : u32) : u32 -> (
+let pair_place : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g count first second at -> (
     let used    := load_word g generate_product_base;
     let waiting := load_word g (generate_product_base + 4);
     match true with
@@ -180,8 +172,8 @@ let pair_place :=
   )
 
 // A value that a slot, a box or a cell may own: a sum or a box.
-let in_slot :=
-  | (ty : u32) : bool -> match true with
+let in_slot : u32 -> bool :=
+  | ty -> match true with
     | _ when ty = type_string -> false
     | _ when is_cell ty       -> false
     | _ when is_array ty      -> false
@@ -192,8 +184,8 @@ let in_slot :=
 
 // array t n for a type t that copies, or such an array, and an index n, see
 // indices.lyr.
-let written_array :=
-  | (g b : bytes) (argument feature at : u32) : u32 -> (
+let written_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b argument feature at -> (
     let length  := written_length g b (sibling_of b argument) feature at;
     let element := match generation_failed g with
       | true  -> 0
@@ -205,30 +197,30 @@ let written_array :=
   )
 
 // What an array and a slice hold: a value that copies and prints, or an array of such.
-let holds_items :=
-  | (g : bytes) (ty : u32) : bool -> match is_array ty with
+let holds_items : bytes -> u32 -> bool :=
+  | g ty -> match is_array ty with
     | false -> match owns_texts g ty with
       | true  -> true
       | false -> lies_flat g ty
     | true  -> holds_items g (array_element g ty)
 
 // A record or a tuple with arrays in it, whose elements lie flat, see flat_elements.lyr.
-let lies_flat :=
-  | (g : bytes) (ty : u32) : bool -> match true with
+let lies_flat : bytes -> u32 -> bool :=
+  | g ty -> match true with
     | _ when opposite (is_product ty)  -> false
     | _ when shows_product ty          -> false
     | _ when opposite (holds_owner ty) -> false
     | _                                -> parts_lie_flat g ty 0
 
-let parts_lie_flat :=
-  | (g : bytes) (ty index : u32) : bool -> match true with
+let parts_lie_flat : bytes -> u32 -> u32 -> bool :=
+  | g ty index -> match true with
     | _ when index = part_count g ty              -> true
     | _ when holds_items g (part_type g ty index) -> parts_lie_flat g ty (index + 1)
     | _                                           -> false
 
 // slice t or slice t n for such a t and n.
-let written_slice :=
-  | (g b : bytes) (argument feature at : u32) : u32 -> (
+let written_slice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b argument feature at -> (
     let number := sibling_of b argument;
     let extent := match number with
       | 0 -> 0
@@ -245,17 +237,17 @@ let written_slice :=
   )
 
 // slice u8 is bytes.
-let hides_octets :=
-  | (element extent : u32) : bool -> match extent with
+let hides_octets : u32 -> u32 -> bool :=
+  | element extent -> match extent with
     | 0 -> element = type_u8
     | _ -> false
 
 // The type that an array or an option has for what it holds.
-let element_type :=
-  | (g b : bytes) (written feature : u32) : u32 -> kept_written g b written feature
+let element_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b written feature -> kept_written g b written feature
 
-let written_fin :=
-  | (g b : bytes) (argument feature at : u32) : u32 -> (
+let written_fin : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b argument feature at -> (
     let bound := written_length g b argument feature at;
     match generation_failed g with
       | true  -> 0
@@ -266,14 +258,14 @@ let written_fin :=
 // that of a vector does. The codes lie above those of the vectors.
 let type_crate_base := 264192
 
-let in_cell :=
-  | (g : bytes) (ty at : u32) : u32 -> match in_line ty with
+let in_cell : bytes -> u32 -> u32 -> u32 :=
+  | g ty at -> match in_line ty with
     | true  -> type_crate_base + pair_place g 1 ty 0 at
     | false -> ty
 
 // What the cell of this type holds.
-let cell_held :=
-  | (g : bytes) (cell : u32) : u32 -> (
+let cell_held : bytes -> u32 -> u32 :=
+  | g cell -> (
     let code := cell_inside cell;
     match true with
       | _ when cell - type_mutex_base < 2 * type_place_limit -> lock_contents g cell
@@ -282,8 +274,8 @@ let cell_held :=
       | _                                                    -> code
   )
 
-let cell_in_block :=
-  | (ty : u32) : bool -> match true with
+let cell_in_block : u32 -> bool :=
+  | ty -> match true with
     | _ when in_block ty  -> true
     | _ when is_stored ty -> true
     | _ when two_words ty -> true
@@ -291,13 +283,13 @@ let cell_in_block :=
     | _                   -> false
 
 // A number of 64 bits. Its code is small, so that of its cell names no entry.
-let two_words :=
-  | (ty : u32) : bool -> match ty < type_primitive_end with
+let two_words : u32 -> bool :=
+  | ty -> match ty < type_primitive_end with
     | true  -> wide_type ty
     | false -> false
 
-let holds_in_cell :=
-  | (g : bytes) (ty : u32) : bool -> match true with
+let holds_in_cell : bytes -> u32 -> bool :=
+  | g ty -> match true with
     | _ when two_words ty -> true
     | _ when is_array ty  -> opposite (owned (array_element g ty))
     | _ when in_block ty  -> true
@@ -307,11 +299,11 @@ let holds_in_cell :=
       | false -> false
     | _                   -> cell_contents ty
 
-let cell_word :=
-  | (b : bytes) (node : u32) : bool -> prelude_code b node = word_cell
+let cell_word : bytes -> u32 -> bool :=
+  | b node -> prelude_code b node = word_cell
 
-let written_cell :=
-  | (g b : bytes) (argument feature : u32) : u32 -> (
+let written_cell : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b argument feature -> (
     let inner := kept_written g b argument feature;
     let at    := node_start b argument;
     match true with
@@ -325,20 +317,18 @@ let written_cell :=
 // values.
 let type_crated_box_base := 266240
 
-let box_type :=
-  | (g : bytes) (inner at : u32) : u32 ->
-    match inner < type_vector_base - type_box_base with
+let box_type : bytes -> u32 -> u32 -> u32 :=
+  | g inner at -> match inner < type_vector_base - type_box_base with
       | true  -> type_box_base + inner
       | false -> type_crated_box_base + pair_place g 1 inner 0 at
 
-let is_box :=
-  | (ty : u32) : bool -> match ty - type_crated_box_base < type_place_limit with
+let is_box : u32 -> bool :=
+  | ty -> match ty - type_crated_box_base < type_place_limit with
     | true  -> true
     | false -> ty - type_box_base < type_vector_base - type_box_base
 
-let box_held :=
-  | (g : bytes) (ty : u32) : u32 ->
-    match ty - type_crated_box_base < type_place_limit with
+let box_held : bytes -> u32 -> u32 :=
+  | g ty -> match ty - type_crated_box_base < type_place_limit with
       | true  -> load_word g (product_word (ty - type_crated_box_base + 2))
       | false -> ty - type_box_base
 
@@ -346,8 +336,8 @@ let box_held :=
 // the type that the rest of the number tells, see typed_head.
 let box_head := 65536
 
-let declared_field :=
-  | (g : bytes) (index field : u32) : u32 -> match index < box_head with
+let declared_field : bytes -> u32 -> u32 -> u32 :=
+  | g index field -> match index < box_head with
     | true  -> load_word g (declaration_record index + 12 + field * 4)
     | false -> match field with
       | 1 -> index - box_head
@@ -355,23 +345,23 @@ let declared_field :=
 
 // Whether a value lies in a slot whose constructor a pattern may name: a sum or a box,
 // whose slot has the tag zero.
-let opens_slot :=
-  | (ty : u32) : bool -> match sum_kind ty with
+let opens_slot : u32 -> bool :=
+  | ty -> match sum_kind ty with
     | true  -> true
     | false -> is_box ty
 
-let box_word :=
-  | (b : bytes) (node : u32) : bool -> prelude_code b node = 45
+let box_word : bytes -> u32 -> bool :=
+  | b node -> prelude_code b node = 45
 
 // What a box may hold: what a field of a sum does, but unit. Two words of a value that
 // copies lie in the slot and more of them in a block.
-let box_contents :=
-  | (ty : u32) : bool -> match holdable ty with
+let box_contents : u32 -> bool :=
+  | ty -> match holdable ty with
     | true  -> 0 < words_of ty
     | false -> false
 
-let written_box :=
-  | (g b : bytes) (argument feature : u32) : u32 -> (
+let written_box : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b argument feature -> (
     let inner := value_type g b argument feature;
     match true with
       | _ when generation_failed g -> 0
@@ -381,8 +371,8 @@ let written_box :=
 
 // ptr t or ptr_mut t, whose argument is written. The second names the record of one
 // word, as mut t does, see changed_type.
-let written_pointer :=
-  | (g b : bytes) (base argument feature at : u32) : u32 -> (
+let written_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b base argument feature at -> (
     let ty := match argument with
       | 0 -> lacking g feature at
       | _ -> value_type g b argument feature;

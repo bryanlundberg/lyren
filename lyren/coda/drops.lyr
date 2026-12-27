@@ -67,42 +67,42 @@ let own_seen_base  := own_known_base + own_groups
 let dr_arena_total := own_seen_base + 2 * own_groups
 
 // Reset module-level drop helper table at module start.
-let dr_fn_base_id :=
-  | (_ : u32) : u32 -> dr_fn_base
+let dr_fn_base_id : u32 -> u32 :=
+  | _ -> dr_fn_base
 
-let dr_reset_module :=
-  | (f : bytes) : u32 -> (
+let dr_reset_module : bytes -> u32 :=
+  | f -> (
     let _ := store_word f dr_fn_count_off 0;
     store_word f dr_fn_emit_off 0
   )
 
 // Reset per-function drop stack (called from `ir_reset`).
-let dr_reset_fn :=
-  | (f : bytes) : u32 -> (
+let dr_reset_fn : bytes -> u32 :=
+  | f -> (
     let _ := store_word f dr_count_off   0;
     let _ := store_word f dr_snap_sp_off 0;
     let _ := store_word f dr_taking_off  1;
     store_word f dr_bind_owns_off 0
   )
 
-let dr_taking :=
-  | (f : bytes) : bool -> load_word f dr_taking_off = 1
+let dr_taking : bytes -> bool :=
+  | f -> load_word f dr_taking_off = 1
 
-let dr_set_taking :=
-  | (f : bytes) (taking : bool) : u32 -> match taking with
+let dr_set_taking : bytes -> bool -> u32 :=
+  | f taking -> match taking with
     | true  -> store_word f dr_taking_off 1
     | false -> store_word f dr_taking_off 0
 
-let dr_bind_owned_node :=
-  | (e f : bytes) (binder ty vstart cnt at : u32) : u32 -> match dr_bind_owns f with
+let dr_bind_owned_node : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f binder ty vstart cnt at -> match dr_bind_owns f with
     | false -> 0
     | true  -> dr_push_val e f ty binder vstart cnt at
 
-let dr_bind_owns :=
-  | (f : bytes) : bool -> load_word f dr_bind_owns_off = 1
+let dr_bind_owns : bytes -> bool :=
+  | f -> load_word f dr_bind_owns_off = 1
 
-let dr_match_begin :=
-  | (b e f : bytes) (arms subj_ty at : u32) : (u32, u32, u32) -> (
+let dr_match_begin : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b e f arms subj_ty at -> (
     let _    := dr_prepare_branch b e f arms at;
     let mark := dr_mark f;
     let snap := dr_save_snap e f mark at;
@@ -120,19 +120,18 @@ let dr_match_begin :=
     prev
   )
 
-let dr_match_enter_arm :=
-  | (f : bytes) : bool -> (
+let dr_match_enter_arm : bytes -> bool :=
+  | f -> (
     let _ := dr_restore_snap f (load_word f dr_m_snap_off)
       (load_word f dr_m_mark_off);
     load_word f dr_m_owns_off = 1
   )
 
-let dr_match_exit_arm :=
-  | (e f : bytes) (at : u32) : u32 ->
-    dr_emit_drops_to e f (load_word f dr_m_mark_off) at
+let dr_match_exit_arm : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> dr_emit_drops_to e f (load_word f dr_m_mark_off) at
 
-let dr_match_end :=
-  | (f : bytes) (prev : (u32, u32, u32)) : u32 -> (
+let dr_match_end : bytes -> (u32, u32, u32) -> u32 :=
+  | f prev -> (
     let (pm, ps, po) := prev;
     let snap := load_word f dr_m_snap_off;
     let mark := load_word f dr_m_mark_off;
@@ -145,8 +144,8 @@ let dr_match_end :=
 
 // Whether a node takes a part that owns heap requests out of a value. The value would
 // drop that part once more, since its entry stands for the whole.
-let dr_takes_part :=
-  | (b e f : bytes) (node at : u32) : bool -> (
+let dr_takes_part : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node at -> (
     let ty := resolve e (coda_node_type b e node);
     match node_kind b node with
       | 26 -> dr_type_owns e f ty at
@@ -155,8 +154,9 @@ let dr_takes_part :=
   )
 
 // Bind `pat` with ownership tracking enabled when `owns` is true.
-let dr_bind_pattern_with :=
-  | (b e f : bytes) (pat ty vstart : u32) (owns : bool) (at : u32) : u32 -> (
+let dr_bind_pattern_with :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e f pat ty vstart owns at -> (
     let prev := load_word f dr_bind_owns_off;
     let _    := match owns with
       | true  -> store_word f dr_bind_owns_off 1
@@ -168,9 +168,9 @@ let dr_bind_pattern_with :=
 
 // Reassign a place `target` at `addr` of type `lhs_ty` to `vs`, dropping the
 // previous value if `lhs_ty` owns heap requests and the place was live.
-let dr_assign_place :=
-  | (b e f : bytes) (target addr lhs_ty vs at : u32) : u32 ->
-    match dr_type_owns e f lhs_ty at with
+let dr_assign_place :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f target addr lhs_ty vs at -> match dr_type_owns e f lhs_ty at with
       | false -> coda_layout_store e f lhs_ty addr 0 vs at
       | true  -> (
         let slot := dr_place_slot b e f target;
@@ -179,8 +179,8 @@ let dr_assign_place :=
           | _ -> dr_overwrite_slot e f (slot - 1) addr lhs_ty vs at
       )
 
-let dr_place_slot :=
-  | (b e f : bytes) (target : u32) : u32 -> match node_kind b target = tree_name with
+let dr_place_slot : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f target -> match node_kind b target = tree_name with
     | false -> 0
     | true  -> match marked_meaning e target with
       | means_local binder -> dr_place_slot_of f binder
@@ -190,12 +190,11 @@ let dr_place_slot :=
 
 // The entry of a local that is assigned. The value of a `mut` array or cell is the
 // address of its place, so an entry of values stands for a place there.
-let dr_place_slot_of :=
-  | (f : bytes) (binder : u32) : u32 ->
-    dr_find_binder f binder (load_word f dr_count_off)
+let dr_place_slot_of : bytes -> u32 -> u32 :=
+  | f binder -> dr_find_binder f binder (load_word f dr_count_off)
 
-let dr_overwrite_slot :=
-  | (e f : bytes) (idx addr lhs_ty vs at : u32) : u32 -> (
+let dr_overwrite_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f idx addr lhs_ty vs at -> (
     let row   := dr_entry_row idx;
     let state := load_word f (row + 20);
     match state with
@@ -224,8 +223,8 @@ let dr_overwrite_slot :=
       )
   )
 
-let dr_overwrite_live :=
-  | (e f : bytes) (addr lhs_ty vs at : u32) : u32 -> (
+let dr_overwrite_live : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr lhs_ty vs at -> (
     let (old_vs, old_vc) := coda_layout_load e f lhs_ty addr 0 true at;
     let _ := coda_layout_store e f lhs_ty addr 0 vs at;
     dr_drop_value e f lhs_ty old_vs old_vc at
@@ -234,36 +233,34 @@ let dr_overwrite_live :=
 // Whether a node under `lower_lent` makes an owned value, which somebody has to drop. A
 // name, a field and an element are places that keep theirs. The checker moves what a
 // block or a match gives, also out of a name.
-let dr_is_fresh_lent :=
-  | (b : bytes) (node : u32) : bool -> match node_kind b (unwrapped b node) with
+let dr_is_fresh_lent : bytes -> u32 -> bool :=
+  | b node -> match node_kind b (unwrapped b node) with
     | 1  -> false
     | 26 -> false
     | 30 -> false
     | _  -> true
 
-let dr_mark :=
-  | (f : bytes) : u32 -> load_word f dr_count_off
+let dr_mark : bytes -> u32 :=
+  | f -> load_word f dr_count_off
 
-let dr_set_count :=
-  | (f : bytes) (count : u32) : u32 -> store_word f dr_count_off count
+let dr_set_count : bytes -> u32 -> u32 :=
+  | f count -> store_word f dr_count_off count
 
-let dr_set_eff_mark :=
-  | (f : bytes) (depth mark : u32) : u32 ->
-    store_word f (dr_eff_mark_base + depth * 4) mark
+let dr_set_eff_mark : bytes -> u32 -> u32 -> u32 :=
+  | f depth mark -> store_word f (dr_eff_mark_base + depth * 4) mark
 
-let dr_get_eff_mark :=
-  | (f : bytes) (depth : u32) : u32 ->
-    load_word f (dr_eff_mark_base + depth * 4)
+let dr_get_eff_mark : bytes -> u32 -> u32 :=
+  | f depth -> load_word f (dr_eff_mark_base + depth * 4)
 
 // Whether the end of a value of type `ty` gives blocks of `box` or `vector` back.
 // Loans (`ref`/`mut`), slices, providers, arrows, `sum_handle`, and scalars do not,
 // and neither does a type that holds itself, see `owner_cycles.lyr`.
-let dr_type_owns :=
-  | (e f : bytes) (ty at : u32) : bool -> dr_type_has e f ty at false
+let dr_type_owns : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> dr_type_has e f ty at false
 
 // Whether `ty` has a part with such blocks, or, if `cyclic`, one that holds itself.
-let dr_type_has :=
-  | (e f : bytes) (ty at : u32) (cyclic : bool) : bool -> (
+let dr_type_has : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f ty at cyclic -> (
     let t := resolve e ty;
     match true with
       | _ when t = 0              -> false
@@ -276,8 +273,8 @@ let dr_type_has :=
       )
   )
 
-let dr_type_has_in :=
-  | (e f : bytes) (t at : u32) (cyclic : bool) : bool -> match type_kind e t with
+let dr_type_has_in : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f t at cyclic -> match type_kind e t with
     | 6 when 0 < fields_of e t -> dr_fields_have e f (fields_of   e t) at cyclic
     | 6  -> dr_type_has    e f (type_second e t) at cyclic
     | 7  -> dr_type_has    e f (type_first  e t) at cyclic
@@ -308,15 +305,15 @@ let dr_type_has_in :=
       | _ -> dr_type_has e f (type_first e t) at cyclic
     | _                                   -> false
 
-let dr_fields_have :=
-  | (e f : bytes) (field at : u32) (cyclic : bool) : bool -> match field with
+let dr_fields_have : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f field at cyclic -> match field with
     | 0 -> false
     | _ -> match dr_type_has e f (field_type e field) at cyclic with
       | true  -> true
       | false -> dr_fields_have e f (next_field e field) at cyclic
 
-let dr_sum_has :=
-  | (e f : bytes) (t at : u32) (cyclic : bool) : bool -> (
+let dr_sum_has : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f t at cyclic -> (
     let index := type_second e t;
     match true with
       | _ when coda_is_heap_sum e t  -> false
@@ -326,8 +323,8 @@ let dr_sum_has :=
       | _ -> dr_ctors_have e f t (first_constructor e index) at cyclic
   )
 
-let dr_ctors_have :=
-  | (e f : bytes) (t ctor at : u32) (cyclic : bool) : bool -> match ctor with
+let dr_ctors_have : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | e f t ctor at cyclic -> match ctor with
     | 0 -> false
     | _ -> (
       let pty := coda_ctor_payload e ctor t at;
@@ -343,31 +340,27 @@ let dr_ctors_have :=
     )
 
 // Push an owned SSA value slice onto the drop stack. Returns `entry_idx + 1`.
-let dr_push_val :=
-  | (e f : bytes) (ty binder vs vc at : u32) : u32 ->
-    match dr_type_owns e f ty at with
+let dr_push_val : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty binder vs vc at -> match dr_type_owns e f ty at with
       | false -> 0
       | true  -> dr_push_raw e f dr_kind_val (resolve e ty) binder vs vc at
 
 // Push an in-flight argument/element temporary onto the drop stack.
-let dr_push_inflight :=
-  | (e f : bytes) (ty vs vc at : u32) : u32 ->
-    dr_push_val e f ty dr_inflight_tag vs vc at
+let dr_push_inflight : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty vs vc at -> dr_push_val e f ty dr_inflight_tag vs vc at
 
 // Push an owned frame place (`mut` local) onto the drop stack.
-let dr_push_place :=
-  | (e f : bytes) (ty binder addr at : u32) : u32 ->
-    match dr_type_owns e f ty at with
+let dr_push_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty binder addr at -> match dr_type_owns e f ty at with
       | false -> 0
       | true  -> dr_push_raw e f dr_kind_place (resolve e ty) binder addr 0 at
 
 // Push an uninitialized `box.init` block guard onto the drop stack.
-let dr_push_raw_box :=
-  | (e f : bytes) (inner addr at : u32) : u32 ->
-    dr_push_raw e f dr_kind_raw_box (resolve e inner) 0 addr 0 at
+let dr_push_raw_box : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f inner addr at -> dr_push_raw e f dr_kind_raw_box (resolve e inner) 0 addr 0 at
 
-let dr_push_raw :=
-  | (e f : bytes) (kind ty binder vs vc at : u32) : u32 -> (
+let dr_push_raw : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f kind ty binder vs vc at -> (
     let n := load_word f dr_count_off;
     match n < dr_entry_limit with
       | false -> exhausted e limit_bindings at
@@ -385,20 +378,19 @@ let dr_push_raw :=
       )
   )
 
-let dr_disarm_entry :=
-  | (f : bytes) (slot : u32) : u32 -> match slot with
+let dr_disarm_entry : bytes -> u32 -> u32 :=
+  | f slot -> match slot with
     | 0 -> 0
     | _ -> store_word f (dr_entry_row (slot - 1) + 20) 0
 
 // Disarm only in-flight argument/element temporaries (`binder == 1`) pushed
 // at or above `mark`, leaving `ref` temporaries (`binder == 0`) live until
 // scope exit.
-let dr_disarm_inflight :=
-  | (f : bytes) (mark : u32) : u32 ->
-    dr_disarm_inflight_from f mark (load_word f dr_count_off)
+let dr_disarm_inflight : bytes -> u32 -> u32 :=
+  | f mark -> dr_disarm_inflight_from f mark (load_word f dr_count_off)
 
-let dr_disarm_inflight_from :=
-  | (f : bytes) (i n : u32) : u32 -> match i < n with
+let dr_disarm_inflight_from : bytes -> u32 -> u32 -> u32 :=
+  | f i n -> match i < n with
     | false -> 0
     | true  -> (
       let row := dr_entry_row i;
@@ -409,8 +401,8 @@ let dr_disarm_inflight_from :=
     )
 
 // Mark the innermost live drop entry for `binder` as moved.
-let dr_mark_moved :=
-  | (e f : bytes) (binder at : u32) : u32 -> (
+let dr_mark_moved : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f binder at -> (
     let found := dr_find_binder f binder (load_word f dr_count_off);
     match found with
       | 0 -> 0
@@ -426,19 +418,19 @@ let dr_mark_moved :=
   )
 
 // Find innermost entry index + 1 matching `binder`, or 0.
-let dr_find_binder :=
-  | (f : bytes) (binder n : u32) : u32 -> match n with
+let dr_find_binder : bytes -> u32 -> u32 -> u32 :=
+  | f binder n -> match n with
     | 0 -> 0
     | _ -> match load_word f (dr_entry_row (n - 1) + 8) = binder with
       | true  -> n
       | false -> dr_find_binder f binder (n - 1)
 
 // Whether any entry in `[0..dr_count)` is currently live (`state > 0`).
-let dr_has_live :=
-  | (f : bytes) : bool -> dr_any_live f 0 (load_word f dr_count_off)
+let dr_has_live : bytes -> bool :=
+  | f -> dr_any_live f 0 (load_word f dr_count_off)
 
-let dr_any_live :=
-  | (f : bytes) (i n : u32) : bool -> match i < n with
+let dr_any_live : bytes -> u32 -> u32 -> bool :=
+  | f i n -> match i < n with
     | false -> false
     | true  -> match 0 < load_word f (dr_entry_row i + 20) with
       | true  -> true
@@ -448,12 +440,11 @@ let dr_any_live :=
 // that says whether it is live (`state == 2`). It begins with the state before the
 // branch: one arm may move what is live, or fill a moved place again. The siblings
 // count: callers pass the first arm of a match or the first step after an attempt.
-let dr_prepare_branch :=
-  | (b e f : bytes) (node at : u32) : u32 ->
-    dr_promote_walk b e f node 0 (load_word f dr_count_off) at
+let dr_prepare_branch : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node at -> dr_promote_walk b e f node 0 (load_word f dr_count_off) at
 
-let dr_promote_walk :=
-  | (b e f : bytes) (node i n at : u32) : u32 -> match i < n with
+let dr_promote_walk : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node i n at -> match i < n with
     | false -> 0
     | true  -> (
       let row    := dr_entry_row i;
@@ -472,8 +463,8 @@ let dr_promote_walk :=
       dr_promote_walk b e f node (i + 1) n at
     )
 
-let dr_ast_mentions :=
-  | (b e : bytes) (node binder depth : u32) : bool -> match true with
+let dr_ast_mentions : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node binder depth -> match true with
     | _ when node = 0   -> false
     | _ when 96 < depth -> true
     | _ when node_kind b node = tree_name -> match marked_meaning e node with
@@ -483,16 +474,16 @@ let dr_ast_mentions :=
       | means_nothing    -> false
     | _ -> dr_ast_mentions_kids b e (first_child b node) binder (depth + 1)
 
-let dr_ast_mentions_kids :=
-  | (b e : bytes) (child binder depth : u32) : bool -> match child with
+let dr_ast_mentions_kids : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e child binder depth -> match child with
     | 0 -> false
     | _ -> match dr_ast_mentions b e child binder depth with
       | true  -> true
       | false -> dr_ast_mentions_kids b e (next_sibling b child) binder depth
 
 // Snapshot/restore static `state` bytes of entries `[0..count)` across arms.
-let dr_save_snap :=
-  | (e f : bytes) (count at : u32) : u32 -> (
+let dr_save_snap : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f count at -> (
     let sp := load_word f dr_snap_sp_off;
     match sp < dr_snap_limit with
       | false -> exhausted e limit_steps at
@@ -504,26 +495,26 @@ let dr_save_snap :=
       )
   )
 
-let dr_restore_snap :=
-  | (f : bytes) (sp count : u32) : u32 -> (
+let dr_restore_snap : bytes -> u32 -> u32 -> u32 :=
+  | f sp count -> (
     let base := dr_snap_base + sp * dr_entry_limit;
     let _    := dr_copy_states_in f base 0 count;
     store_word f dr_count_off count
   )
 
-let dr_pop_snap :=
-  | (f : bytes) (sp : u32) : u32 -> store_word f dr_snap_sp_off sp
+let dr_pop_snap : bytes -> u32 -> u32 :=
+  | f sp -> store_word f dr_snap_sp_off sp
 
-let dr_copy_states_out :=
-  | (f : bytes) (base i count : u32) : u32 -> match i < count with
+let dr_copy_states_out : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f base i count -> match i < count with
     | false -> 0
     | true  -> (
       let _ := put (f, base + i, load_word f (dr_entry_row i + 20));
       dr_copy_states_out f base (i + 1) count
     )
 
-let dr_copy_states_in :=
-  | (f : bytes) (base i count : u32) : u32 -> match i < count with
+let dr_copy_states_in : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f base i count -> match i < count with
     | false -> 0
     | true  -> (
       let _ := store_word f (dr_entry_row i + 20) (get (f, base + i));
@@ -531,19 +522,18 @@ let dr_copy_states_in :=
     )
 
 // Emit drops for live entries from `dr_count - 1` down to `mark`, then pop.
-let dr_emit_drops_to :=
-  | (e f : bytes) (mark at : u32) : u32 -> (
+let dr_emit_drops_to : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f mark at -> (
     let _ := dr_emit_drops_keep e f mark at;
     store_word f dr_count_off mark
   )
 
 // Emit drops for live entries from `dr_count - 1` down to `mark` without popping.
-let dr_emit_drops_keep :=
-  | (e f : bytes) (mark at : u32) : u32 ->
-    dr_emit_range e f (load_word f dr_count_off) mark at
+let dr_emit_drops_keep : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f mark at -> dr_emit_range e f (load_word f dr_count_off) mark at
 
-let dr_emit_range :=
-  | (e f : bytes) (top mark at : u32) : u32 -> match true with
+let dr_emit_range : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f top mark at -> match true with
     | _ when elaborate_failed e            -> 0
     | _ when ir_blk_ended f (ir_cur_blk f) -> 0
     | _ when opposite (mark < top)         -> 0
@@ -552,8 +542,8 @@ let dr_emit_range :=
       dr_emit_range e f (top - 1) mark at
     )
 
-let dr_emit_one :=
-  | (e f : bytes) (idx at : u32) : u32 -> (
+let dr_emit_one : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f idx at -> (
     let row   := dr_entry_row idx;
     let kind  := load_word f row;
     let ty    := load_word f (row + 4);
@@ -578,8 +568,8 @@ let dr_emit_one :=
       )
   )
 
-let dr_emit_entry_body :=
-  | (e f : bytes) (kind ty vs vc at : u32) : u32 -> match kind with
+let dr_emit_entry_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f kind ty vs vc at -> match kind with
     | 1 -> dr_drop_value e f ty vs vc at
     | 2 -> (
       let (lvs, lvc) := coda_layout_load e f ty vs 0 false at;
@@ -591,8 +581,8 @@ let dr_emit_entry_body :=
     )
 
 // Emit a call to `rt_drop_<id>` for an owning value `(vs, vc)` of type `ty`.
-let dr_drop_value :=
-  | (e f : bytes) (ty vs vc at : u32) : u32 -> match dr_type_owns e f ty at with
+let dr_drop_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty vs vc at -> match dr_type_owns e f ty at with
     | false -> 0
     | true  -> (
       let fn_id := dr_intern_fn e f ty at;
@@ -605,8 +595,8 @@ let dr_drop_value :=
     )
 
 // Find or register a drop helper `rt_drop_<id>` for concrete owning type `ty`.
-let dr_intern_fn :=
-  | (e f : bytes) (ty at : u32) : u32 -> (
+let dr_intern_fn : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> (
     let t     := resolve e ty;
     let cnt   := load_word f dr_fn_count_off;
     let found := dr_find_fn e f t 0 cnt;
@@ -623,15 +613,15 @@ let dr_intern_fn :=
         )
   )
 
-let dr_find_fn :=
-  | (e f : bytes) (t i cnt : u32) : u32 -> match i < cnt with
+let dr_find_fn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t i cnt -> match i < cnt with
     | false -> 0
     | true  -> match inst_same_type e (load_word f (dr_fn_row i)) t with
       | true  -> i + 1
       | false -> dr_find_fn e f t (i + 1) cnt
 
-let dr_entry_row :=
-  | (i : u32) : u32 -> dr_entry_base + i * 28
+let dr_entry_row : u32 -> u32 :=
+  | i -> dr_entry_base + i * 28
 
-let dr_fn_row :=
-  | (i : u32) : u32 -> dr_fn_table_base + i * 8
+let dr_fn_row : u32 -> u32 :=
+  | i -> dr_fn_table_base + i * 8

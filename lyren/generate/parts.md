@@ -6,16 +6,16 @@ function that is being written, that one ends with a call and the rest of the se
 follows in the next:
 
 ```lyren
-let lr_main :=
-  | (m : bytes) : (u32, u32) -> (
+let lr_main : bytes -> (u32, u32) :=
+  | m -> (
     let v1 := 1;
     let v2 := v1 + 1;
     ...
     part_7_1 m v32
   )
 // The rest of main.
-let part_7_1 :=
-  | (m : bytes) (v1 : u32) : (u32, u32) -> (
+let part_7_1 : bytes -> u32 -> (u32, u32) :=
+  | m v1 -> (
     let v2 := v1 + 1;
     ...
 ```

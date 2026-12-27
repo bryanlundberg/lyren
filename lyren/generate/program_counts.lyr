@@ -15,21 +15,21 @@ let env.s0.mem.(bytes, put)
 let counts_start := 8355840
 
 // A scalar may have the bits of a handle. Only layout 1 owns a slot.
-let nested_count :=
-  | (m : bytes) (slot kind : u32) : u32 -> match kind with
+let nested_count : bytes -> u32 -> u32 -> u32 :=
+  | m slot kind -> match kind with
     | 1 when counted_handle (slot_first m slot) -> slot_first m slot
     | _                                         -> 0
 
-let free_counts :=
-  | (m : bytes) (record : u32) : u32 -> match record with
+let free_counts : bytes -> u32 -> u32 :=
+  | m record -> match record with
     | 8388608 -> machine_full m "shared counts"
     | _ when shared_word (record + 12) = 0 -> record
     | _                                    -> free_counts m (record + 16)
 
 // Publish before host_spawn copies the slot. A second worker may
 // already be using this record, in which case leave both counts alone.
-let pin_count :=
-  | (m : bytes) (slot : u32) : u32 -> (
+let pin_count : bytes -> u32 -> u32 :=
+  | m slot -> (
     let kind  := slot_tag m slot;
     let place := slot_record slot;
     match kind with
@@ -54,8 +54,8 @@ let pin_count :=
 
 // The last join leaves no other thread that can touch these counts.
 // Only then may the parent recycle its slot or the shared record.
-let unpin_count :=
-  | (m : bytes) (slot : u32) : u32 -> (
+let unpin_count : bytes -> u32 -> u32 :=
+  | m slot -> (
     let record := slot_second m slot;
     let pins   := shared_word (record + 12);
     match pins with
@@ -80,8 +80,8 @@ let unpin_count :=
 // Free a box or a block only in its original machine. A nested handle
 // already lost its count at final release. Clear it before slot_drop
 // sees the slot, even if the last weak handle will end much later.
-let restore_payload :=
-  | (m : bytes) (slot kind strong : u32) : u32 -> (
+let restore_payload : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m slot kind strong -> (
     let inner := nested_count m slot kind;
     let _     := match inner with
       | 0 -> 0
@@ -96,14 +96,14 @@ let restore_payload :=
       | _                 -> retire_payload m slot
   )
 
-let clear_payload :=
-  | (m : bytes) (slot : u32) : u32 -> (
+let clear_payload : bytes -> u32 -> u32 :=
+  | m slot -> (
     let _ := set_word m (slot_record slot + 4) immediate_base;
     put (m, slot_record slot + 2, 0)
   )
 
-let pin_captures :=
-  | (m : bytes) (frame mask i : u32) : u32 -> match mask with
+let pin_captures : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m frame mask i -> match mask with
     | 0 -> 0
     | _ -> (
       let _ := match mask % 2 with
@@ -114,8 +114,8 @@ let pin_captures :=
 
 // On a failed spawn the frame still owns its captures. On a join the
 // worker already released its handles. Leave no second duty for resume.
-let unpin_captures :=
-  | (m : bytes) (frame mask i : u32) (joined : bool) : u32 -> match mask with
+let unpin_captures : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | m frame mask i joined -> match mask with
     | 0 -> 0
     | _ -> (
       let _ := match mask % 2 with
@@ -133,15 +133,15 @@ let unpin_captures :=
 // failure reporting while holding it. The zero test and increment of
 // an upgrade cannot straddle the last strong release. Bound the wait
 // in case the holder spent its last instruction before unlocking.
-let lock_counts :=
-  | (m : bytes) (record left : u32) : u32 -> match shared_put record 1 with
+let lock_counts : bytes -> u32 -> u32 -> u32 :=
+  | m record left -> match shared_put record 1 with
     | 0 -> 0
     | _ when left = 0 ->
       machine_stop m "Not completed: shared count lock stalled" "" "" 3
     | _               -> lock_counts m record (left - 1)
 
-let worker_count :=
-  | (m : bytes) (handle op : u32) : (u32, u32) -> (
+let worker_count : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m handle op -> (
     let slot   := handle % strong_bit;
     let record := slot_second m slot;
     let at     := match handle < weak_bit with
@@ -169,8 +169,8 @@ let worker_count :=
       | _                     -> (op, handle)
   )
 
-let retire_shared :=
-  | (m : bytes) (handle slot : u32) : u32 -> match handle < weak_bit with
+let retire_shared : bytes -> u32 -> u32 -> u32 :=
+  | m handle slot -> match handle < weak_bit with
     | false -> 0
     | true  -> (
       let kind  := slot_tag m slot - shared_layout;

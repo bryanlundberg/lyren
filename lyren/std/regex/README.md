@@ -13,15 +13,15 @@ let env.std.text.maybe
 
 let log := "2026-12-24 start\n2026-12-25 late: 7 tests\n"
 
-let print_days :=
-  | (date : regex.regex) (hits : [regex.hit]) : u32 -> match hits with
+let print_days : regex.regex -> [regex.hit] -> u32 :=
+  | date hits -> match hits with
     | [] -> 0
     | [hit, ..rest] ->
       let _ := regex.named "day" date hit log |> maybe.or_value "?" |> print.line
       print_days date rest
 
-let show :=
-  | (words : bytes) : u32 -> match regex.parse words with
+let show : bytes -> u32 :=
+  | words -> match regex.parse words with
     | regex.wrong (at := at, flaw := what) ->
       let _ := print.text    words
       let _ := print.text    " is wrong at "
@@ -34,8 +34,8 @@ let show :=
       let _         := regex.all date log |> print_days date
       regex.replace date day_first log |> print.text
 
-let main :=
-  | (_ : u32) ->
+let main : u32 -> u32 :=
+  | _ ->
     let _ := show "(\\d{4})-(\\d\\d)-(?<day>\\d\\d)"
     show "(\\d{4}"
 ```
@@ -124,8 +124,8 @@ let env.std.regex.backtrack
 
 let text := "it was the the best of of times"
 
-let show :=
-  | (words : bytes) : u32 -> match backtrack.parse words with
+let show : bytes -> u32 :=
+  | words -> match backtrack.parse words with
     | backtrack.wrong (at := at, flaw := what) ->
       let _ := print.decimal at
       let _ := print.text    ": "
@@ -135,8 +135,8 @@ let show :=
       | backtrack.hits found    ->
         regex.put_in [regex.copied 1] found text |> print.line
 
-let main :=
-  | (_ : u32) ->
+let main : u32 -> u32 :=
+  | _ ->
     let _ := show "\\b(\\w+) \\1\\b"
     show "\\b(\\w+) \\2\\b"
 ```

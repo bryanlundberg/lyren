@@ -78,8 +78,8 @@ let ended := (
 
 // Mark each group that can become a block in a text of n bytes. The answer tells
 // whether there is one. It is false if a bracket has no partner.
-let {package} mark :=
-  | (b edits : bytes) (source : steps.reading) (n : u32) : bool ->
+let {package} mark : bytes -> bytes -> steps.reading -> u32 -> bool :=
+  | b edits source n ->
     match find b edits source 0 most_tokens rows unread steps.expects_any nothing with
       | false -> false
       | true  -> scan.past 0 edits 0 < n
@@ -87,9 +87,10 @@ let {package} mark :=
 // Read the tokens from pos on. row belongs to the innermost open group, phase
 // tells what came in it, and last is the group that ended right before pos. The
 // tokens of a block that is open inside of the group do not change its phase.
-let find :=
-  | (b edits : bytes) (source : steps.reading) (pos left row phase : u32)
-    (state : steps.state) (last : ended) : bool -> (
+let find :
+  bytes -> bytes -> steps.reading -> u32 -> u32 -> u32 -> u32 -> steps.state -> ended ->
+    bool :=
+  | b edits source pos left row phase state last -> (
     let i     := gaps.next_code b pos;
     let x     := get (b, i);
     let drawn := steps.advance source b i state;
@@ -118,8 +119,8 @@ let find :=
   )
 
 // Whether there is room for one more row, or a closing bracket has its partner.
-let fits :=
-  | (x row phase : u32) : bool -> match x with
+let fits : u32 -> u32 -> u32 -> bool :=
+  | x row phase -> match x with
     | 40                 -> row < last_row
     | 91                 -> row < last_row
     | 41 when row = rows -> false
@@ -135,8 +136,8 @@ let follower := (
   | elsewhere
 )
 
-let follower_at :=
-  | (b : bytes) (i drawn : u32) : follower -> match get (b, i) with
+let follower_at : bytes -> u32 -> u32 -> follower :=
+  | b i drawn -> match get (b, i) with
     | 0  -> elsewhere
     | 41 -> elsewhere
     | 44 -> elsewhere
@@ -150,8 +151,8 @@ let follower_at :=
 
 // Arms do not follow the columns, so an arm behind a match without parentheses
 // would go on with that match.
-let mark_ended :=
-  | (b edits : bytes) (i drawn : u32) (last : ended) : u32 -> match last with
+let mark_ended : bytes -> bytes -> u32 -> u32 -> ended -> u32 :=
+  | b edits i drawn last -> match last with
     | nothing    -> 0
     | a_step at  -> match follower_at b i drawn with
       | expression -> 0
@@ -164,8 +165,8 @@ let mark_ended :=
 
 // Open the row of the group at i, whose sign ends at pos. The answer is the phase
 // of its first step.
-let open_group :=
-  | (b edits : bytes) (pos i row phase : u32) (state : steps.state) : u32 -> (
+let open_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> steps.state -> u32 :=
+  | b edits pos i row phase state -> (
     let inner := row + row_size;
     let _     := little.store edits i inner;
     let _     := put (edits, inner + 4, phase);
@@ -176,23 +177,23 @@ let open_group :=
       | steps.expects_any  -> other
   )
 
-let open_bracket :=
-  | (edits : bytes) (row phase : u32) : u32 -> (
+let open_bracket : bytes -> u32 -> u32 -> u32 :=
+  | edits row phase -> (
     let _ := put (edits, row + row_size + 4, phase);
     bracket
   )
 
 // Behind a semicolon a group has two steps, and may hold anything.
-let end_step :=
-  | (edits : bytes) (row phase : u32) : u32 -> (
+let end_step : bytes -> u32 -> u32 -> u32 :=
+  | edits row phase -> (
     let _ := put (edits, row + 5, anything);
     phase
   )
 
 // The group of a row ends with the parenthesis at i, and pos is the end of the
 // token before it.
-let end_group :=
-  | (b edits : bytes) (pos i row phase : u32) : ended -> (
+let end_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> ended :=
+  | b edits pos i row phase -> (
     let at    := little.load edits row;
     let never := get (edits, row + 5);
     match gaps.newline_between b at i with
@@ -210,8 +211,8 @@ let end_group :=
 
 // Whether all that a group holds is another group of several lines, which ends at
 // pos. A second run would take that one.
-let doubled :=
-  | (b edits : bytes) (pos row at : u32) : bool -> match get (b, pos - 1) with
+let doubled : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b edits pos row at -> match get (b, pos - 1) with
     | 41 -> (
       let inner := little.load edits (row + row_size);
       match gaps.next_code b (at + 1) = inner with
@@ -221,8 +222,8 @@ let doubled :=
     | _  -> false
 
 // Whether all that stands between pos and end is a numeral, true or false.
-let literal_alone :=
-  | (b : bytes) (pos end : u32) : bool -> (
+let literal_alone : bytes -> u32 -> u32 -> bool :=
+  | b pos end -> (
     let i    := gaps.next_code b pos;
     let stop := scan.past_snake b i;
     match true with
@@ -237,8 +238,8 @@ let literal_alone :=
 // groups C0 takes a literal alone for a constant and calls any other value, and it
 // wants parentheses around a match in a clause that is one of several. A field
 // cannot end in a match.
-let forbidden :=
-  | (b : bytes) (pos row phase : u32) : u32 -> match get (b, pos - 1) with
+let forbidden : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pos row phase -> match get (b, pos - 1) with
     | 61 when row   = rows  -> no_literal
     | 61 when phase = bound -> anything
     | 61                -> no_match
@@ -246,8 +247,8 @@ let forbidden :=
     | _ when phase = choosing -> no_match
     | _                       -> anything
 
-let phase_after :=
-  | (b : bytes) (i phase : u32) : u32 -> match get (b, i) with
+let phase_after : bytes -> u32 -> u32 -> u32 :=
+  | b i phase -> match get (b, i) with
     | _ when phase = other   -> other
     | _ when phase = bracket -> bracket
     | 44 -> other
@@ -262,8 +263,8 @@ let phase_after :=
     | _ when tokens.starts_with b i -> matching
     | _                             -> phase
 
-let behind_colon :=
-  | (next phase : u32) : u32 -> match next with
+let behind_colon : u32 -> u32 -> u32 :=
+  | next phase -> match next with
     | 61 when phase = binding -> bound
     | 61 -> other
     | _ when phase = binding  -> binding
@@ -273,8 +274,8 @@ let behind_colon :=
 // Outside of the groups the first clause of a declaration tells what kind of
 // function it is, and so does a match, which only a function with one clause can
 // have there. The let of a step in a block starts no declaration.
-let phase_outside :=
-  | (b : bytes) (source : steps.reading) (i phase : u32) : u32 -> match get (b, i) with
+let phase_outside : bytes -> steps.reading -> u32 -> u32 -> u32 :=
+  | b source i phase -> match get (b, i) with
     | 124 when phase = unread -> match takes_any b (i + 1) with
       | true  -> plain
       | false -> choosing
@@ -285,8 +286,8 @@ let phase_outside :=
 
 // Whether the clause whose head follows pos takes any value: _ alone, or several
 // inputs. The one name of another head can be a constructor.
-let takes_any :=
-  | (b : bytes) (pos : u32) : bool -> (
+let takes_any : bytes -> u32 -> bool :=
+  | b pos -> (
     let i := gaps.next_code b pos;
     match get (b, i) with
       | 95 -> match snake (get (b, i + 1)) with
@@ -298,8 +299,8 @@ let takes_any :=
 
 // Whether the inputs from pos on, behind a parenthesis, are more than one: a
 // comma parts them, or the next group follows the first.
-let several :=
-  | (b : bytes) (pos : u32) : bool -> (
+let several : bytes -> u32 -> bool :=
+  | b pos -> (
     let i := gaps.next_code b pos;
     match get (b, i) with
       | 0  -> false
@@ -309,8 +310,8 @@ let several :=
       | _  -> several b (tokens.past b i)
   )
 
-let past_group :=
-  | (b : bytes) (pos depth : u32) : u32 -> (
+let past_group : bytes -> u32 -> u32 -> u32 :=
+  | b pos depth -> (
     let i := gaps.next_code b pos;
     match get (b, i) with
       | _ when depth = 0 -> pos

@@ -5,13 +5,13 @@ A failure may carry a value. [Chapter 21](../.x/spec/21-resources.md) gives
 gives:
 
 ```lyren
-let checked :=
-  | (n : u32) : result u32 string -> match n with
+let checked : u32 -> result u32 string :=
+  | n -> match n with
     | 0 -> err "zero"
     | _ -> ok (n * 2)
 
-let twice :=
-  | (n : u32) : u32 / fail string -> (checked n)? + 1
+let twice : u32 -> u32 / fail string :=
+  | n -> (checked n)? + 1
 
 let main :=
   | () -> (with attempt (twice 4), with attempt (twice 0))

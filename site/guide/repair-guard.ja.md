@@ -21,8 +21,8 @@ let main :=
       | _ -> write 70
   )
 
-let fits :=
-  | (n : u32) : u32 -> match n with
+let fits : u32 -> u32 :=
+  | n -> match n with
     | _ when n < 8 -> 1
     | _            -> 0
 

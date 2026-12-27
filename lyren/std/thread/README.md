@@ -10,8 +10,8 @@ let env.std.encoding.little
 let env.std.io.print
 let env.std.thread
 
-let main :=
-  | () : () -> (
+let main : () -> () :=
+  | () -> (
     let region := alloc 4;
     let team   := thread.team_of 4 region 20;
     let _      := summed team region 0 |> print.decimal;

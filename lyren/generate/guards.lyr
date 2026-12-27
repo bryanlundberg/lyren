@@ -8,22 +8,22 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-let arm_guard :=
-  | (b : bytes) (clause : u32) : u32 -> (
+let arm_guard : bytes -> u32 -> u32 :=
+  | b clause -> (
     let slot := sibling_of b (child_of b clause);
     match node_kind b slot = tree_guard with
       | true  -> slot
       | false -> 0
   )
 
-let arm_body :=
-  | (b : bytes) (clause : u32) : u32 -> match arm_guard b clause with
+let arm_body : bytes -> u32 -> u32 :=
+  | b clause -> match arm_guard b clause with
     | 0 -> sibling_of b (child_of  b clause)
     | _ -> sibling_of b (arm_guard b clause)
 
 // Whether an arm from clause on has a guard.
-let some_guard :=
-  | (b : bytes) (clause : u32) : bool -> match true with
+let some_guard : bytes -> u32 -> bool :=
+  | b clause -> match true with
     | _ when clause = 0             -> false
     | _ when 0 < arm_guard b clause -> true
     | _                             -> some_guard b (sibling_of b clause)
@@ -31,14 +31,14 @@ let some_guard :=
 // S0 selects an arm by one word. The arms of a match with a guard and those on a wide
 // integer are tried here in their order, and the number of the first one that matches is
 // that word. The last arm matches what is left.
-let number_arms :=
-  | (g b : bytes) (ty operand first : u32) : u32 -> (
+let number_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand first -> (
     let _ := emit_text g "match true with";
     number_arm g b ty operand first 0
   )
 
-let number_arm :=
-  | (g b : bytes) (ty operand clause number : u32) : u32 -> (
+let number_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand clause number -> (
     let next := sibling_of b clause;
     let _    := match next with
       | 0 -> emit_on_line g 2 "| _"
@@ -54,8 +54,8 @@ let number_arm :=
       | _                          -> number_arm g b ty operand next (number + 1)
   )
 
-let try_arm :=
-  | (g b : bytes) (ty operand clause : u32) : u32 -> match arm_guard b clause with
+let try_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand clause -> match arm_guard b clause with
     | 0 when number_type ty -> (
       let (head, _) := pattern_parts b (child_of b clause);
       emit_same g b ty operand head
@@ -77,8 +77,8 @@ let try_arm :=
 // holds. It ends as any other group, with a status, which says nothing about a guard.
 // C0 reads the inside of the group two levels deeper, one for the parenthesis around it
 // and one for its own, which are those of the binding and the group here.
-let lower_guard :=
-  | (g b : bytes) (ty operand clause : u32) : u32 -> (
+let lower_guard : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand clause -> (
     let at        := node_start b (first_child b (arm_guard b clause));
     let floor     := unwind_floor g;
     let groups    := load_word g 40;
@@ -104,8 +104,8 @@ let lower_guard :=
 // The group of a guard, which runs only for a value of the shape of its pattern: the
 // number itself beside a numeral, and the constructors that the pattern names, since no
 // other value has what the names stand for.
-let open_shape :=
-  | (g b : bytes) (ty operand clause at : u32) : u32 -> (
+let open_shape : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand clause at -> (
     let (head, _) := pattern_parts b (child_of b clause);
     match true with
       | _ when numeral_node b head -> (
@@ -136,8 +136,8 @@ let guard_binds          := 1
 
 let guard_lent           := 2
 
-let hold_guard :=
-  | (g : bytes) (lent : bool) : u32 -> (
+let hold_guard : bytes -> bool -> u32 :=
+  | g lent -> (
     let outer := load_word g generate_guard_names;
     let _     := match lent with
       | true  -> store_word g generate_guard_names guard_lent
@@ -145,9 +145,8 @@ let hold_guard :=
     outer
   )
 
-let names_copy :=
-  | (g b : bytes) (ty : u32) : bool ->
-    match load_word g generate_guard_names = guard_binds with
+let names_copy : bytes -> bytes -> u32 -> bool :=
+  | g b ty -> match load_word g generate_guard_names = guard_binds with
       | true  -> arrays_own g b ty 0 0 32
       | false -> false
 
@@ -155,26 +154,25 @@ let names_copy :=
 // is none on the unwind stack: local_storage and 65,535.
 let local_shown := 327679
 
-let copies_shown :=
-  | (g : bytes) (index : u32) : bool ->
-    load_word g (local_record index + 12) = local_shown
+let copies_shown : bytes -> u32 -> bool :=
+  | g index -> load_word g (local_record index + 12) = local_shown
 
-let push_shown :=
-  | (g b : bytes) (name ty operand at : u32) : u32 -> match names_copy g b ty with
+let push_shown : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b name ty operand at -> match names_copy g b ty with
     | true  -> push_local g b name ty operand local_shown at
     | false -> push_local g b name (loan_type ty) operand 0 at
 
 // The same for the word at a place of the value in handle.
-let show_word :=
-  | (g b : bytes) (name ty handle place at : u32) : u32 -> (
+let show_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b name ty handle place at -> (
     let value := read_word g b handle place at;
     let _     := set_region g value (region_of g handle);
     push_shown g b name ty value at
   )
 
 // The guard with the names of its arm, as its type and its word.
-let lower_named :=
-  | (g b : bytes) (ty operand clause : u32) : (u32, u32) -> (
+let lower_named : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b ty operand clause -> (
     let mark  := local_count g;
     let reads := load_word g generate_guard_names;
     let _     := match reads with
@@ -196,31 +194,31 @@ let lower_named :=
 // provider, a cell that is made or written and a call of a function that does one of
 // them are not, so each leaves its mark. The code decides, never its row, from which
 // with unsafe takes an entry. So foreign code has to leave one.
-let note_effect :=
-  | (g : bytes) : u32 -> put (g, 126, 2)
+let note_effect : bytes -> u32 :=
+  | g -> put (g, 126, 2)
 
 // A function that calls itself may run on without an end, which nothing here checks. A
 // guard and a decision run where the evaluator runs them, so there it may.
-let note_cycle :=
-  | (g : bytes) : u32 -> match get (g, 126) with
+let note_cycle : bytes -> u32 :=
+  | g -> match get (g, 126) with
     | 0 -> put (g, 126, 1)
     | _ -> 0
 
 // The states of a function that is lowered, see declared_state. An effect that a pass
 // found stays known in the next one.
-let begin_state :=
-  | (g : bytes) (index : u32) : u32 -> match declared_state g index with
+let begin_state : bytes -> u32 -> u32 :=
+  | g index -> match declared_state g index with
     | 4 -> declare_state g index 5
     | 5 -> 0
     | _ -> declare_state g index 1
 
-let end_state :=
-  | (g : bytes) (index : u32) : u32 -> match declared_state g index with
+let end_state : bytes -> u32 -> u32 :=
+  | g index -> match declared_state g index with
     | 5 -> declare_state g index 4
     | _ -> declare_state g index (2 + get (g, 126))
 
-let being_lowered :=
-  | (g : bytes) (index : u32) : bool -> match declared_state g index with
+let being_lowered : bytes -> u32 -> bool :=
+  | g index -> match declared_state g index with
     | 1 -> true
     | 5 -> true
     | _ -> false

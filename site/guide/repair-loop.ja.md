@@ -21,8 +21,8 @@ let main :=
       | _ -> write 70
   )
 
-let sum :=
-  | (n total : u32) : u32 -> match n with
+let sum : u32 -> u32 -> u32 :=
+  | n total -> match n with
     | 0 -> total
     | _ -> sum (n - 1) (total + 1)
 

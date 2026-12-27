@@ -25,8 +25,8 @@ let main :=
     write 10
   )
 
-let first_two :=
-  | () : result -> (
+let first_two : () -> result :=
+  | () -> (
     let a := read 0;
     match a with
       | 4294967295 -> missing
@@ -38,8 +38,8 @@ let first_two :=
       )
   )
 
-let larger :=
-  | (a b : u32) : u32 -> match a < b with
+let larger : u32 -> u32 -> u32 :=
+  | a b -> match a < b with
     | true  -> b
     | false -> a
 

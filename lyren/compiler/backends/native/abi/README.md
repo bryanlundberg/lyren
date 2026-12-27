@@ -20,8 +20,8 @@ No front end produces records or contracts yet. Callers build them with
 the constructors.
 
 ```lyren
-let header :=
-  | (_ : u32) : abi.members ->
+let header : u32 -> abi.members :=
+  | _ ->
     abi.member ("tag", abi.unsigned 8,
       abi.member ("count", abi.unsigned 32, abi.no_members))
 ```

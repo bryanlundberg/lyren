@@ -14,13 +14,13 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get)
 
 // Lower a string literal (plain or interpolated) to a flat-memory string pointer.
-let lower_text_lit :=
-  | (b e f : bytes) (node at : u32) : (u32, u32) -> match first_child b node with
+let lower_text_lit : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> match first_child b node with
     | 0 -> lower_plain_text  b e f node at
     | _ -> lower_interp_text b e f node at
 
-let lower_plain_text :=
-  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+let lower_plain_text : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
     let start := node_start b node;
     let stop  := node_end   b node;
     let out   := alloc (stop - start + 16);
@@ -35,8 +35,8 @@ let lower_plain_text :=
       )
   )
 
-let lower_interp_text :=
-  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+let lower_interp_text : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
     let start := node_start b node;
     let stop  := node_end   b node;
     let first := first_child b node;
@@ -61,8 +61,9 @@ let lower_interp_text :=
   )
 
 // Evaluate all interpolation holes left-to-right, converting each to a string ptr.
-let lower_interp_holes :=
-  | (b e f : bytes) (hole acc_s acc_c at : u32) : (u32, u32) -> match true with
+let lower_interp_holes :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f hole acc_s acc_c at -> match true with
     | _ when hole = 0           -> (acc_s, acc_c)
     | _ when elaborate_failed e -> (0, 0)
     | _ -> (
@@ -73,8 +74,8 @@ let lower_interp_holes :=
       lower_interp_holes b e f (next_sibling b hole) ms (acc_c + 1) at
     )
 
-let lower_one_hole :=
-  | (b e f : bytes) (hole at : u32) : u32 -> (
+let lower_one_hole : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f hole at -> (
     let expr := first_child b hole;
     let hat  := node_start b expr;
     let ty   := coda_unloan e (coda_node_type b e expr);
@@ -106,8 +107,8 @@ let lower_one_hole :=
 
 // The text of a numeral without a width is the number as written. Print one from zero
 // as u64 and one below zero as i64, and refuse what 64 bits do not hold.
-let lower_numeral_hole :=
-  | (b e f : bytes) (numeral at : u32) : u32 -> (
+let lower_numeral_hole : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f numeral at -> (
     let (ok, low, high) := coda_parse_numeral b numeral;
     let id := match ok with
       | false -> 0
@@ -124,8 +125,9 @@ let lower_numeral_hole :=
       )
   )
 
-let coda_interp_static_len :=
-  | (b e out : bytes) (start stop from hole acc at : u32) : u32 -> (
+let coda_interp_static_len :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e out start stop from hole acc at -> (
     let until := match hole with
       | 0 -> stop
       | _ -> node_start b hole;
@@ -139,8 +141,8 @@ let coda_interp_static_len :=
 
 // The sum needs no check of its own: the list of values ends at about 250 holes, and a
 // string holds less than heap_bytes. rt_str_alloc checks the room.
-let coda_interp_total_len :=
-  | (e f : bytes) (hs i hc acc at : u32) : u32 -> match i < hc with
+let coda_interp_total_len : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f hs i hc acc at -> match i < hc with
     | false -> acc
     | true  -> (
       let len := emit_load32 e f (ir_vlist_at f (hs + i)) at;
@@ -148,8 +150,10 @@ let coda_interp_total_len :=
       coda_interp_total_len e f hs (i + 1) hc sum at
     )
 
-let coda_interp_fill :=
-  | (b e f out : bytes) (start stop from hole hs i cur at : u32) : u32 -> (
+let coda_interp_fill :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> u32 :=
+  | b e f out start stop from hole hs i cur at -> (
     let until := match hole with
       | 0 -> stop
       | _ -> node_start b hole;
@@ -179,8 +183,9 @@ let coda_interp_fill :=
   )
 
 // Decode fragment [from, until) of literal [start, stop) into `out` (bytes at 8..).
-let coda_decode_frag :=
-  | (b e out : bytes) (start stop from until at : u32) : u32 -> (
+let coda_decode_frag :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e out start stop from until at -> (
     let _ := store_word out 0 8;
     let _ := store_word out 4 0;
     let (reason, _) := syntax_fragment b out start stop from until;
@@ -191,8 +196,8 @@ let coda_decode_frag :=
 
 // Store `len` bytes from `out[8..8+len)` into flat memory starting at `base`.
 // Packs 8 bytes per store64, then 4 in a store32, and the last 0..3 bytes in store8.
-let coda_store_lit_bytes :=
-  | (e f out : bytes) (base i len at : u32) : u32 -> match len - i with
+let coda_store_lit_bytes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f out base i len at -> match len - i with
     | 0 -> 0
     | _ -> (
       let p     := heap_addr_at e f base i at;
@@ -215,14 +220,14 @@ let coda_store_lit_bytes :=
       coda_store_lit_bytes e f out base (i + width) len at
     )
 
-let coda_pack_u32 :=
-  | (out : bytes) (at : u32) : u32 ->
+let coda_pack_u32 : bytes -> u32 -> u32 :=
+  | out at ->
     get (out, at) + get (out, at + 1) * 256 + get (out, at + 2) * 65536 +
       get (out, at + 3) * 16777216
 
 // Dynamic `log s` where `arg` is not a plain literal.
-let lower_log_dynamic :=
-  | (b e f : bytes) (arg at : u32) : (u32, u32) -> (
+let lower_log_dynamic : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
     let s := lower_scalar b e f arg at;
     match elaborate_failed e with
       | true  -> (0, 0)
@@ -234,15 +239,16 @@ let lower_log_dynamic :=
   )
 
 // String equality `a = b` (and `decide_bool (a = b)`).
-let lower_str_equal :=
-  | (b e f : bytes) (left right at : u32) : (u32, u32) -> (
+let lower_str_equal : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right at -> (
     let cmp := emit_str_cmp b e f left right at;
     ir_vlist_one e f (emit_binary e f op_eq cmp (emit_const32 e f 1 at) at) at
   )
 
 // String ordering: mode 0 (<), 1 (>), 2 (<=), 3 (>=).
-let lower_str_order :=
-  | (b e f : bytes) (left right mode at : u32) : (u32, u32) -> (
+let lower_str_order :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right mode at -> (
     let cmp := emit_str_cmp b e f left right at;
     let res := match mode with
       | 0 -> emit_binary e f op_eq cmp (emit_const32 e f 0 at) at
@@ -252,8 +258,8 @@ let lower_str_order :=
     ir_vlist_one e f res at
   )
 
-let emit_str_cmp :=
-  | (b e f : bytes) (left right at : u32) : u32 -> (
+let emit_str_cmp : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f left right at -> (
     let vl  := lower_scalar b e f left  at;
     let vr  := lower_scalar b e f right at;
     let as_ := ir_vlist_start f;
@@ -263,9 +269,8 @@ let emit_str_cmp :=
   )
 
 // Prelude text operations: `string.view`, `str.len`, and `str.get`.
-let lower_text_op :=
-  | (b e f : bytes) (node head arg at : u32) : (u32, u32) ->
-    match text_member_of b (first_child b head) with
+let lower_text_op : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node head arg at -> match text_member_of b (first_child b head) with
       | lends_text    -> match true with
         | _ when arg = 0                -> (unsupported e missing_expression at, 0)
         | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
@@ -283,8 +288,8 @@ let lower_text_op :=
       | checks_octets -> (unsupported e missing_expression at, 0)
       | no_operation  -> (unsupported e missing_expression at, 0)
 
-let lower_str_get :=
-  | (b e f : bytes) (node arg at : u32) : (u32, u32) -> (
+let lower_str_get : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node arg at -> (
     let second := match arg with
       | 0 -> 0
       | _ -> next_sibling b arg;

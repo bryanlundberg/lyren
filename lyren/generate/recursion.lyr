@@ -18,15 +18,14 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-let group_joined :=
-  | (index : u32) : u32 -> generate_group_base + index * 4
+let group_joined : u32 -> u32 :=
+  | index -> generate_group_base + index * 4
 
-let group_caller :=
-  | (index : u32) : u32 ->
-    generate_group_base + (generate_declaration_limit + index) * 4
+let group_caller : u32 -> u32 :=
+  | index -> generate_group_base + (generate_declaration_limit + index) * 4
 
-let group_leader :=
-  | (g : bytes) (index : u32) : u32 -> (
+let group_leader : bytes -> u32 -> u32 :=
+  | g index -> (
     let joined := load_word g (group_joined index);
     match joined with
       | 0 -> index
@@ -37,8 +36,8 @@ let group_leader :=
 // The function being lowered calls index. When the leader of index is still
 // being typed, it is in the chain, and the chain from there on is one
 // group.
-let join_group :=
-  | (g : bytes) (index : u32) : u32 -> (
+let join_group : bytes -> u32 -> u32 :=
+  | g index -> (
     let leader := group_leader g index;
     let caller := load_word g 92 - 1;
     match true with
@@ -50,17 +49,16 @@ let join_group :=
       )
   )
 
-let join_chain :=
-  | (g : bytes) (index leader : u32) : u32 -> match index = leader with
+let join_chain : bytes -> u32 -> u32 -> u32 :=
+  | g index leader -> match index = leader with
     | true  -> 0
     | false -> (
       let _ := join_to g index leader;
       join_chain g (load_word g (group_caller index) - 1) leader
     )
 
-let join_to :=
-  | (g : bytes) (index leader : u32) : u32 ->
-    match load_word g (group_joined index) = leader + 1 with
+let join_to : bytes -> u32 -> u32 -> u32 :=
+  | g index leader -> match load_word g (group_joined index) = leader + 1 with
       | true  -> 0
       | false -> (
         let _ := set_draft g 16 (draft_word g 16 + 1);
@@ -73,8 +71,8 @@ let join_to :=
 // Which function an arrow stands for is what an earlier pass found.
 // Register 96 tells a call of the function itself, which settle repeats,
 // from one of another function, which settle_unit repeats, see passes.lyr.
-let recursive_type :=
-  | (g b : bytes) (index at : u32) : u32 -> (
+let recursive_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b index at -> (
     let written := stated_result g b index;
     let _       := match load_word g 92 = index + 1 with
       | true  -> store_word g 96 1
@@ -91,8 +89,8 @@ let recursive_type :=
       | _                  -> written
   )
 
-let stated_result :=
-  | (g b : bytes) (index : u32) : u32 -> (
+let stated_result : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
     let (_, slot, _) := code_parts b (declared_value g index);
     let outer   := enter_row g (instance_row g index);
     let written := written_result g b slot;
@@ -101,8 +99,8 @@ let stated_result :=
   )
 
 // The members of a leader's group from a declaration on, up to stop.
-let group_members :=
-  | (g : bytes) (leader index stop count : u32) : u32 -> match index < stop with
+let group_members : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g leader index stop count -> match index < stop with
     | false -> count
     | true  -> (
       let ours := match declared_kind g index = kind_function with
@@ -113,33 +111,31 @@ let group_members :=
         | false -> group_members g leader (index + 1) stop count
     )
 
-let group_size :=
-  | (g : bytes) (index : u32) : u32 ->
-    group_members g (group_leader g index) 0 (declared_count g) 0
+let group_size : bytes -> u32 -> u32 :=
+  | g index -> group_members g (group_leader g index) 0 (declared_count g) 0
 
 // A member's number: how many members the unit declares before it.
-let group_number :=
-  | (g : bytes) (index : u32) : u32 ->
-    group_members g (group_leader g index) 0 index 0
+let group_number : bytes -> u32 -> u32 :=
+  | g index -> group_members g (group_leader g index) 0 index 0
 
 // The member of a leader's group that the unit declares first, whose name
 // the group's S0 function takes.
-let group_first :=
-  | (g : bytes) (leader index : u32) : u32 -> match group_leader g index = leader with
+let group_first : bytes -> u32 -> u32 -> u32 :=
+  | g leader index -> match group_leader g index = leader with
     | true  -> index
     | false -> group_first g leader (index + 1)
 
 // The words that a function's inputs take, after those that a clause holds.
-let input_words :=
-  | (g b : bytes) (pattern count : u32) : u32 -> match pattern with
+let input_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b pattern count -> match pattern with
     | 0 -> count
     | _ -> (
       let (_, ty) := typed_input g b pattern;
       input_words g b (next_sibling b pattern) (count + words_of ty)
     )
 
-let function_words :=
-  | (g b : bytes) (index : u32) : u32 -> (
+let function_words : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
     let value := clause_type g b index;
     let held  := match value with
       | 0 -> 0
@@ -152,15 +148,15 @@ let function_words :=
 
 // The words that the widest member's inputs take. Each call of a member asks, so the
 // answer for the last group is kept until another function joins one.
-let group_width :=
-  | (g b : bytes) (leader : u32) : u32 -> match draft_word g 20 = leader + 1 with
+let group_width : bytes -> bytes -> u32 -> u32 :=
+  | g b leader -> match draft_word g 20 = leader + 1 with
     | false -> note_width g b leader
     | true  -> match draft_word g 24 = draft_word g 16 with
       | true  -> draft_word g 28
       | false -> note_width g b leader
 
-let note_width :=
-  | (g b : bytes) (leader : u32) : u32 -> (
+let note_width : bytes -> bytes -> u32 -> u32 :=
+  | g b leader -> (
     let width := widest_member g b leader 0 0;
     let _     := set_draft g 20 (leader + 1);
     let _     := set_draft g 24 (draft_word g 16);
@@ -168,9 +164,8 @@ let note_width :=
     width
   )
 
-let widest_member :=
-  | (g b : bytes) (leader index width : u32) : u32 ->
-    match index < declared_count g with
+let widest_member : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b leader index width -> match index < declared_count g with
       | false -> width
       | true  -> (
         let ours := match declared_kind g index = kind_function with
@@ -187,14 +182,14 @@ let widest_member :=
 
 // Whether a function shares its S0 function with others. While functions are
 // typed the groups still grow and nothing is written, so none does.
-let grouped :=
-  | (g : bytes) (index : u32) : bool -> match generation_quiet g with
+let grouped : bytes -> u32 -> bool :=
+  | g index -> match generation_quiet g with
     | true  -> false
     | false -> 0 < load_word g (group_joined index)
 
 // lr_f m, or lr_first m 1 with the number of a group's member.
-let emit_callee :=
-  | (g b : bytes) (index : u32) : u32 -> (
+let emit_callee : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
     let _      := mark_callee g index;
     let member := grouped g index;
     let named  := match member with
@@ -210,8 +205,8 @@ let emit_callee :=
       )
   )
 
-let mark_callee :=
-  | (g : bytes) (index : u32) : u32 -> match load_word g 92 with
+let mark_callee : bytes -> u32 -> u32 :=
+  | g index -> match load_word g 92 with
     | 0 -> 0
     | _ when load_word g 92 = index + 1 -> 0
     | _ -> (
@@ -222,18 +217,17 @@ let mark_callee :=
         | false -> put (g, mark, get (g, mark) + way)
     )
 
-let call_mark :=
-  | (caller index : u32) : u32 ->
-    generate_call_base + caller * generate_declaration_limit + index
+let call_mark : u32 -> u32 -> u32 :=
+  | caller index -> generate_call_base + caller * generate_declaration_limit + index
 
 // Zeros for the inputs that a member lacks, after count words.
-let emit_padding :=
-  | (g b : bytes) (index count : u32) : u32 -> match grouped g index with
+let emit_padding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b index count -> match grouped g index with
     | false -> 0
     | true  -> emit_zeros g (group_width g b (group_leader g index) - count)
 
-let emit_zeros :=
-  | (g : bytes) (count : u32) : u32 -> match count with
+let emit_zeros : bytes -> u32 -> u32 :=
+  | g count -> match count with
     | 0 -> 0
     | _ -> (
       let _ := emit_text g " 0";
@@ -242,15 +236,15 @@ let emit_zeros :=
 
 // Write a function, or its whole group where the unit declares its first
 // member.
-let lower_member :=
-  | (g b : bytes) (index : u32) : u32 -> match grouped g index with
+let lower_member : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> match grouped g index with
     | false -> write_function g b index
     | true  -> match group_number g index with
       | 0 -> lower_cycle g b index
       | _ -> 0
 
-let lower_cycle :=
-  | (g b : bytes) (index : u32) : u32 -> (
+let lower_cycle : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
     let leader := group_leader g index;
     let width  := group_width g b leader;
     let _      := emit_text g "\nlet ";
@@ -263,8 +257,8 @@ let lower_cycle :=
     write_laid g
   )
 
-let emit_members :=
-  | (g : bytes) (number stop : u32) : u32 -> match number < stop with
+let emit_members : bytes -> u32 -> u32 -> u32 :=
+  | g number stop -> match number < stop with
     | false -> 0
     | true  -> (
       let _ := emit_byte     g 32;
@@ -272,8 +266,8 @@ let emit_members :=
       emit_members g (number + 1) stop
     )
 
-let lower_members :=
-  | (g b : bytes) (leader index : u32) : u32 -> match index < declared_count g with
+let lower_members : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b leader index -> match index < declared_count g with
     | false -> 0
     | true  -> (
       let ours := match declared_kind g index = kind_function with
@@ -287,8 +281,8 @@ let lower_members :=
 
 // The start of a member's arm under a note of its name. Return the variables
 // that the group's inputs take.
-let open_member :=
-  | (g b : bytes) (index : u32) : u32 -> (
+let open_member : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
     let leader := group_leader g index;
     let number := group_number g index;
     let _      := emit_text g "\n    // ";
@@ -306,8 +300,8 @@ let open_member :=
 // functions from the last callee up instead, which nests none of them. The rank of
 // a function is one more than the greatest among those that it names, and 0 in a
 // cycle or above one. It stands where the caller will once the function is typed.
-let type_ranked :=
-  | (g b : bytes) : u32 -> (
+let type_ranked : bytes -> bytes -> u32 :=
+  | g b -> (
     let deepest := match generation_failed g with
       | true  -> 0
       | false -> rank_functions g b;
@@ -318,13 +312,13 @@ let type_ranked :=
 
 // The greatest rank. Each round ranks the functions whose callees have ranks, the
 // last one first, since a file mostly names a function above it.
-let rank_functions :=
-  | (g b : bytes) : u32 -> match rank_round g b (declared_count g) 0 with
+let rank_functions : bytes -> bytes -> u32 :=
+  | g b -> match rank_round g b (declared_count g) 0 with
     | 0 -> greatest_rank g (declared_count g) 0
     | _ -> rank_functions g b
 
-let rank_round :=
-  | (g b : bytes) (index found : u32) : u32 -> match index with
+let rank_round : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b index found -> match index with
     | 0 -> found
     | _ -> (
       let last := index - 1;
@@ -340,23 +334,23 @@ let rank_round :=
       rank_round g b last more
     )
 
-let unranked :=
-  | (g : bytes) (index : u32) : bool -> match ranked_kind g index with
+let unranked : bytes -> u32 -> bool :=
+  | g index -> match ranked_kind g index with
     | true  -> load_word g (group_caller index) = 0
     | false -> false
 
 // A template is typed only for the types of a call, within its caller. It has a rank
 // all the same, so that the caller waits for the functions that the template calls.
-let ranked_kind :=
-  | (g : bytes) (index : u32) : bool -> match declared_kind g index with
+let ranked_kind : bytes -> u32 -> bool :=
+  | g index -> match declared_kind g index with
     | 3 -> true
     | 6 -> true
     | _ -> false
 
 // The rank so far, after the functions that a node, what it holds and its later
 // siblings name, or 0 once one of them has none.
-let ranks_below :=
-  | (g b : bytes) (index node rank : u32) : u32 -> match node with
+let ranks_below : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b index node rank -> match node with
     | 0               -> rank
     | _ when rank = 0 -> 0
     | _ -> (
@@ -365,8 +359,8 @@ let ranks_below :=
       ranks_below g b index (next_sibling b node) inner
     )
 
-let rank_over :=
-  | (g b : bytes) (index node rank : u32) : u32 -> (
+let rank_over : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b index node rank -> (
     let named := match node_kind b node = tree_name with
       | true  -> find_declared g b node
       | false -> 0;
@@ -383,8 +377,8 @@ let rank_over :=
       )
   )
 
-let greatest_rank :=
-  | (g : bytes) (index rank : u32) : u32 -> match index with
+let greatest_rank : bytes -> u32 -> u32 -> u32 :=
+  | g index rank -> match index with
     | 0 -> rank
     | _ -> (
       let own := match ranked_kind g (index - 1) with
@@ -395,16 +389,16 @@ let greatest_rank :=
         | false -> greatest_rank g (index - 1) rank
     )
 
-let type_ranks :=
-  | (g b : bytes) (rank deepest : u32) : u32 -> match deepest < rank with
+let type_ranks : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b rank deepest -> match deepest < rank with
     | true  -> 0
     | false -> (
       let _ := type_rank g b rank 0;
       type_ranks g b (rank + 1) deepest
     )
 
-let type_rank :=
-  | (g b : bytes) (rank index : u32) : u32 -> match index < declared_count g with
+let type_rank : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b rank index -> match index < declared_count g with
     | false -> 0
     | true  -> (
       let _ := match true with
@@ -419,24 +413,24 @@ let type_rank :=
 // The functions that main never reaches are typed like any other, but the program
 // leaves them out. So a library costs a program what it calls of it. A unit without
 // main has no program, and its functions still get their verdicts.
-let reach_functions :=
-  | (g : bytes) (found : u32) : u32 -> match found with
+let reach_functions : bytes -> u32 -> u32 :=
+  | g found -> match found with
     | 0 -> reach_all g 0
     | _ -> (
       let _ := put (g, call_mark (found - 1) (found - 1), 1);
       reach_callees g (found - 1) 0
     )
 
-let reach_all :=
-  | (g : bytes) (index : u32) : u32 -> match index < declared_count g with
+let reach_all : bytes -> u32 -> u32 :=
+  | g index -> match index < declared_count g with
     | false -> 0
     | true  -> (
       let _ := put (g, call_mark index index, 1);
       reach_all g (index + 1)
     )
 
-let reach_callees :=
-  | (g : bytes) (caller index : u32) : u32 -> match index < declared_count g with
+let reach_callees : bytes -> u32 -> u32 -> u32 :=
+  | g caller index -> match index < declared_count g with
     | false -> 0
     | true  -> (
       let called := get (g, call_mark caller index) % called_read;
@@ -451,7 +445,7 @@ let reach_callees :=
       reach_callees g caller (index + 1)
     )
 
-let main_reaches :=
-  | (g : bytes) (index : u32) : bool -> match declared_kind g index = kind_function with
+let main_reaches : bytes -> u32 -> bool :=
+  | g index -> match declared_kind g index = kind_function with
     | true  -> get (g, call_mark index index) = 1
     | false -> false

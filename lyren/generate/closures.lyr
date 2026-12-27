@@ -25,20 +25,20 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let shape_code :=
-  | (g : bytes) (ty : u32) : u32 -> load_word g (shape_of ty)
+let shape_code : bytes -> u32 -> u32 :=
+  | g ty -> load_word g (shape_of ty)
 
 // The clauses that code runs.
-let code_value :=
-  | (g : bytes) (code : u32) : u32 -> match code < syntax_node_base with
+let code_value : bytes -> u32 -> u32 :=
+  | g code -> match code < syntax_node_base with
     | true  -> declared_value g (code - 1)
     | false -> code
 
 // The first input of the clause that a value runs, or zero for | -> body, the
 // result that it writes, or zero, and its body. A future, the call future e, is a
 // body alone.
-let code_parts :=
-  | (b : bytes) (value : u32) : (u32, u32, u32) -> (
+let code_parts : bytes -> u32 -> (u32, u32, u32) :=
+  | b value -> (
     let head     := first_child b value;
     let patterns := child_of b head;
     let slot     := sibling_of b patterns;
@@ -49,35 +49,35 @@ let code_parts :=
       | _                                     -> (first_child b patterns, 0, slot)
   )
 
-let first_input :=
-  | (g b : bytes) (code : u32) : u32 -> (
+let first_input : bytes -> bytes -> u32 -> u32 :=
+  | g b code -> (
     let (first, _, _) := code_parts b (code_value g code);
     first
   )
 
 // How many inputs a function value holds. Its type is zero for a function
 // that a call names.
-let supplied_count :=
-  | (g : bytes) (ty : u32) : u32 -> match ty with
+let supplied_count : bytes -> u32 -> u32 :=
+  | g ty -> match ty with
     | 0 -> 0
     | _ -> load_word g (shape_of ty + 16) - load_word g (shape_of ty + 12)
 
-let input_after :=
-  | (b : bytes) (pattern count : u32) : u32 -> match count with
+let input_after : bytes -> u32 -> u32 -> u32 :=
+  | b pattern count -> match count with
     | 0 -> pattern
     | _ -> input_after b (next_sibling b pattern) (count - 1)
 
 // Whether a function value is a function of the unit or an instance.
-let chosen :=
-  | (g : bytes) (ty : u32) : bool -> match is_function ty with
+let chosen : bytes -> u32 -> bool :=
+  | g ty -> match is_function ty with
     | false -> false
     | true  -> match shape_code g ty < syntax_node_base with
       | false -> false
       | true  -> declared_kind g (shape_code g ty - 1) = kind_function
 
 // A shape is written after the others, then found among them or kept.
-let new_shape :=
-  | (g : bytes) (code row : u32) : u32 -> (
+let new_shape : bytes -> u32 -> u32 -> u32 :=
+  | g code row -> (
     let draft := shape_record (load_word g generate_shape_base);
     let _     := clear_registers g draft (draft + generate_shape_size);
     let _     := store_word g draft code;
@@ -85,8 +85,8 @@ let new_shape :=
     draft
   )
 
-let copied_shape :=
-  | (g : bytes) (ty : u32) : u32 -> (
+let copied_shape : bytes -> u32 -> u32 :=
+  | g ty -> (
     let draft := shape_record (load_word g generate_shape_base);
     let _     := copy_words g (shape_of ty) draft 0 generate_shape_size;
     draft
@@ -96,8 +96,8 @@ let generate_held_limit := 8
 
 // A function value may hold owners and values that copy and reach no provider, a loan,
 // a shared slice and a pointer among them. Its owners go like the parts of a tuple.
-let hold_type :=
-  | (g : bytes) (draft name ty at : u32) : u32 -> (
+let hold_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g draft name ty at -> (
     let count := load_word g (draft + 16);
     let held  := match true with
       | _ when owned ty         -> true
@@ -119,28 +119,28 @@ let hold_type :=
       )
   )
 
-let shape_words :=
-  | (g : bytes) (record i : u32) : u32 -> match i = load_word g (record + 16) with
+let shape_words : bytes -> u32 -> u32 -> u32 :=
+  | g record i -> match i = load_word g (record + 16) with
     | true  -> 0
     | false ->
       words_of (load_word g (record + 24 + i * 8)) + shape_words g record (i + 1)
 
-let shape_owns :=
-  | (g : bytes) (record i : u32) : bool -> match true with
+let shape_owns : bytes -> u32 -> u32 -> bool :=
+  | g record i -> match true with
     | _ when i = load_word g (record + 16)             -> false
     | _ when owned (load_word g (record + 24 + i * 8)) -> true
     | _                                                -> shape_owns g record (i + 1)
 
 // The draft equals itself, so the search ends there.
-let find_shape :=
-  | (g : bytes) (draft number : u32) : u32 ->
+let find_shape : bytes -> u32 -> u32 -> u32 :=
+  | g draft number ->
     match same_words g (shape_record number) draft 0 generate_shape_size with
       | true  -> number
       | false -> find_shape g draft (number + 1)
 
 // The type of the function values that the draft describes.
-let close_shape :=
-  | (g : bytes) (draft at : u32) : u32 -> (
+let close_shape : bytes -> u32 -> u32 -> u32 :=
+  | g draft at -> (
     let count  := load_word g generate_shape_base;
     let number := find_shape g draft 0;
     let words  := shape_words g draft 0;
@@ -160,13 +160,13 @@ let close_shape :=
   )
 
 // A declared function as a value.
-let named_function :=
-  | (g : bytes) (code at : u32) : u32 -> close_shape g (new_shape g code 0) at
+let named_function : bytes -> u32 -> u32 -> u32 :=
+  | g code at -> close_shape g (new_shape g code 0) at
 
 // Each word of a value waits on the unwind stack. The k-th one lies in the
 // k-th variable from its operand on. Of an owned value the first one is the owner.
-let push_words :=
-  | (g : bytes) (ty operand action k at : u32) : u32 -> match k = words_of ty with
+let push_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g ty operand action k at -> match k = words_of ty with
     | true  -> k
     | false -> (
       let _ := push_unwind g action (operand + k) at;
@@ -174,8 +174,8 @@ let push_words :=
     )
 
 // A clause as a value.
-let clause_value :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let clause_value : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let at    := node_start b node;
     let draft := new_shape g node (environment g);
     let _     := hold_names g b draft node syntax_node_base;
@@ -187,8 +187,8 @@ let clause_value :=
   )
 
 // Every name inside the clause that is a local around it, held once.
-let hold_names :=
-  | (g b : bytes) (draft clause node : u32) : u32 -> match true with
+let hold_names : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b draft clause node -> match true with
     | _ when opposite (node < load_word b 20)  -> 0
     | _ when opposite (may_hold b clause node) ->
       hold_names g b draft clause (node + 20)
@@ -218,8 +218,8 @@ let hold_names :=
     )
 
 // Whether a node within a clause is a name or a path to a part.
-let may_hold :=
-  | (b : bytes) (clause node : u32) : bool -> match true with
+let may_hold : bytes -> u32 -> u32 -> bool :=
+  | b clause node -> match true with
     | _ when node_start b node < node_start b clause -> false
     | _ when node_end b clause < node_end b node     -> false
     | _ when node_kind b node = tree_name            -> true
@@ -228,8 +228,8 @@ let may_hold :=
 // The local around a clause that a node in it names, as its index plus one,
 // or zero. The clause's own inputs hide the names that they bind, and what its body
 // binds does so from there on, see rebound_in.
-let outer_local :=
-  | (g b : bytes) (clause node : u32) : u32 -> match true with
+let outer_local : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clause node -> match true with
     | _ when opposite (node_kind b node = tree_name) -> 0
     | _ when node_start b node < node_start b clause -> 0
     | _ when node_end b clause < node_end b node     -> 0
@@ -241,8 +241,8 @@ let outer_local :=
 
 // Whether a name is the field y of x.y or of y := e in the call of a constructor. The
 // node that holds a name follows it in the arena, after what starts behind the name.
-let spells_field :=
-  | (b : bytes) (name node : u32) : bool -> match true with
+let spells_field : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match true with
     | _ when opposite (node < load_word b 20)      -> false
     | _ when node_start b name < node_start b node -> spells_field b name (node + 20)
     | _ when node_kind b node = tree_select ->
@@ -253,20 +253,20 @@ let spells_field :=
 
 // The parse filter gives a name that it makes the source it stands for, so only the
 // tree tells that such a name does not belong to the clause.
-let strays :=
-  | (b : bytes) (clause name : u32) : bool -> match node_detail b name with
+let strays : bytes -> u32 -> u32 -> bool :=
+  | b clause name -> match node_detail b name with
     | 1 -> opposite (stands_among b (first_child b clause) name)
     | _ -> false
 
-let stands_among :=
-  | (b : bytes) (node name : u32) : bool -> match true with
+let stands_among : bytes -> u32 -> u32 -> bool :=
+  | b node name -> match true with
     | _ when node = 0    -> false
     | _ when node = name -> true
     | _ when stands_among b (first_child b node) name -> true
     | _ -> stands_among b (next_sibling b node) name
 
-let binds_name :=
-  | (g b : bytes) (pattern name : u32) : bool -> match true with
+let binds_name : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b pattern name -> match true with
     | _ when pattern = 0 -> false
     | _ when bound_inside b (input_bound b pattern) name -> true
     | _ -> binds_name g b (next_sibling b pattern) name
@@ -279,17 +279,16 @@ let sighting := (
   | from_within
 )
 
-let rebound_in :=
-  | (b : bytes) (clause name : u32) : bool ->
-    match sight b (first_child b clause) name false with
+let rebound_in : bytes -> u32 -> u32 -> bool :=
+  | b clause name -> match sight b (first_child b clause) name false with
       | elsewhere   -> false
       | from_around -> false
       | from_within -> true
 
 // Look at the elements from node on and at what is below them. A let hides its names
 // from the elements behind it and not from its own value.
-let sight :=
-  | (b : bytes) (node name : u32) (hidden : bool) : sighting -> match true with
+let sight : bytes -> u32 -> u32 -> bool -> sighting :=
+  | b node name hidden -> match true with
     | _ when node = 0    -> elsewhere
     | _ when node = name -> match hidden with
       | true  -> from_within
@@ -314,14 +313,13 @@ let sight :=
         | from_within -> from_within
     )
 
-let patterns_bind :=
-  | (b : bytes) (patterns name : u32) : bool ->
-    bound_among b (first_child b patterns) name
+let patterns_bind : bytes -> u32 -> u32 -> bool :=
+  | b patterns name -> bound_among b (first_child b patterns) name
 
 // Whether a name or a pattern of names is one with this spelling. The head of a pattern
 // is a constructor, which has the spelling of no local around it.
-let bound_inside :=
-  | (b : bytes) (bound name : u32) : bool -> match bound with
+let bound_inside : bytes -> u32 -> u32 -> bool :=
+  | b bound name -> match bound with
     | 0 -> false
     | _ -> (
       let inner := bare_pattern b bound;
@@ -332,21 +330,20 @@ let bound_inside :=
         | _  -> bound_among b (first_part  b inner) name
     )
 
-let bound_among :=
-  | (b : bytes) (part name : u32) : bool -> match true with
+let bound_among : bytes -> u32 -> u32 -> bool :=
+  | b part name -> match true with
     | _ when part = 0                 -> false
     | _ when bound_inside b part name -> true
     | _                               -> bound_among b (next_sibling b part) name
 
-let holds_name :=
-  | (g b : bytes) (draft name i : u32) : bool -> match true with
+let holds_name : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b draft name i -> match true with
     | _ when i = load_word g (draft + 16) -> false
     | _ when same_spelling b (load_word g (draft + 20 + i * 8)) name -> true
     | _ -> holds_name g b draft name (i + 1)
 
-let push_held :=
-  | (g b : bytes) (record i count at : u32) : u32 ->
-    match i = load_word g (record + 12) with
+let push_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b record i count at -> match i = load_word g (record + 12) with
       | true  -> count
       | false -> (
         let name   := load_word g (record + 20 + i * 8);
@@ -364,8 +361,8 @@ let push_held :=
       )
 
 // The copy of a part. A field may have a mark that asks for a loan elsewhere.
-let capture_part :=
-  | (g b : bytes) (path held at : u32) : (u32, u32) -> (
+let capture_part : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b path held at -> (
     let (ty, operand) := lower g b path;
     match true with
       | _ when generation_failed g -> (0, 0)
@@ -375,14 +372,14 @@ let capture_part :=
   )
 
 // The type of what a clause takes from a local.
-let taken_type :=
-  | (ty : u32) : u32 -> match is_storage ty with
+let taken_type : u32 -> u32 :=
+  | ty -> match is_storage ty with
     | true  -> owned_in ty
     | false -> ty
 
 // A local that a clause holds. An owner is lent, and so is what a place has of one.
-let hold_local :=
-  | (g b : bytes) (index name at : u32) : (u32, u32) -> (
+let hold_local : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b index name at -> (
     let ty   := used_type g index;
     let lent := opposite (borrowed_type ty = ty);
     match true with
@@ -396,27 +393,26 @@ let hold_local :=
 
 // The type of the value of the clause that an instance runs, or zero for any
 // other function.
-let clause_type :=
-  | (g b : bytes) (index : u32) : u32 -> match held_code g b index with
+let clause_type : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> match held_code g b index with
     | 0 -> 0
     | _ -> load_word g (row_record (instance_row g index) + 4)
 
 // The clause that an instance runs, or zero.
-let held_code :=
-  | (g b : bytes) (index : u32) : u32 -> match instance_row g index with
+let held_code : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> match instance_row g index with
     | 0 -> 0
     | _ -> clause_key g b (row_record (instance_row g index))
 
 // What a clause holds are the first parameters of its instance, bound under
 // their names. Return how many words they take.
-let bind_held :=
-  | (g b : bytes) (index : u32) : u32 -> match clause_type g b index with
+let bind_held : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> match clause_type g b index with
     | 0 -> 0
     | _ -> bind_held_from g b (shape_of (clause_type g b index)) 0 0
 
-let bind_held_from :=
-  | (g b : bytes) (record i count : u32) : u32 ->
-    match i = load_word g (record + 12) with
+let bind_held_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b record i count -> match i = load_word g (record + 12) with
       | true  -> count
       | false -> (
         let name  := load_word g (record + 20 + i * 8);
@@ -437,8 +433,8 @@ let bind_held_from :=
 
 // A head that is a local or in parentheses is a value to apply. What a
 // pipeline sends into a head that runs something runs before it.
-let apply_value :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let apply_value : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let head  := first_child b node;
     let at    := node_start b node;
     let whole := load_word g 100;
@@ -462,8 +458,8 @@ let apply_value :=
   )
 
 // Arguments left over apply to the function that a call gives, after it.
-let apply_rest :=
-  | (g b : bytes) (ty operand rest early node : u32) : (u32, u32) -> (
+let apply_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b ty operand rest early node -> (
     let at := node_start b node;
     match true with
       | _ when generation_failed g -> (0, 0)
@@ -477,8 +473,8 @@ let apply_rest :=
 // Walk inputs and arguments together. What is left is the first input that
 // misses an argument or the first argument that the result takes. A function
 // without inputs takes ().
-let left_over :=
-  | (g b : bytes) (first pattern argument at : u32) : (u32, u32) -> match true with
+let left_over : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b first pattern argument at -> match true with
     | _ when first = 0    -> match unit_group b argument with
       | true  -> (0, next_sibling b argument)
       | false -> failed_pair (lacking g lacking_input at)
@@ -490,8 +486,10 @@ let left_over :=
 // A call with too few arguments does not start. Its value is the function
 // that also holds them, whose words wait on the unwind stack. first is the
 // input of its first argument and last the first input without one.
-let partial_function :=
-  | (g b : bytes) (ty code row types first last count early at : u32) : (u32, u32) -> (
+let partial_function :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32) :=
+  | g b ty code row types first last count early at -> (
     let draft := match ty with
       | 0 -> new_shape g code 0
       | _ -> copied_shape g ty;
@@ -510,8 +508,8 @@ let partial_function :=
     (whole, operand)
   )
 
-let hold_inputs :=
-  | (g b : bytes) (draft types pattern stop at : u32) : u32 -> match true with
+let hold_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b draft types pattern stop at -> match true with
     | _ when pattern = stop      -> 0
     | _ when generation_failed g -> 0
     | _ -> (

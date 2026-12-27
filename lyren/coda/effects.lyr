@@ -23,8 +23,8 @@ let env.s0.mem.(bytes)
 
 let tree_scope := 28
 
-let eff_reset :=
-  | (f : bytes) : u32 -> (
+let eff_reset : bytes -> u32 :=
+  | f -> (
     let _ := store_word f eff_depth_off    0;
     let _ := store_word f eff_fn_meta_base 0;
     let _ := store_word f (eff_fn_meta_base + 4) 0;
@@ -32,13 +32,13 @@ let eff_reset :=
     store_word f (eff_fn_meta_base + 12) 0
   )
 
-let eff_fn_has_fail :=
-  | (f : bytes) : bool -> 0 < load_word f eff_fn_meta_base
+let eff_fn_has_fail : bytes -> bool :=
+  | f -> 0 < load_word f eff_fn_meta_base
 
 // Set up the enclosing function's return signature and failure handler slot 0.
 // Pushes result atypes into `f` and returns the total result word count.
-let eff_setup_fn :=
-  | (b e f : bytes) (res_ty eff_word at : u32) : u32 -> (
+let eff_setup_fn : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f res_ty eff_word at -> (
     let fc := eff_collect_row b e f eff_word eff_fn_row_base at;
     match true with
       | _ when elaborate_failed e -> 0
@@ -57,8 +57,8 @@ let eff_setup_fn :=
 
 // Walk the saturated arrows of a declared function call and return the callee's
 // final-arrow effect word, or 0.
-let coda_call_effects :=
-  | (b e : bytes) (arg ty at : u32) : u32 -> (
+let coda_call_effects : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e arg ty at -> (
     let arrow := resolve e ty;
     match true with
       | _ when elaborate_failed e -> 0
@@ -74,9 +74,8 @@ let coda_call_effects :=
 
 // Guard a precondition `cond` (i32 0/1) for prelude failure `fail_ty`:
 // raises `fail_ty` when an active handler catches it, else emits `check`.
-let eff_guard_failure :=
-  | (e f : bytes) (cond fail_ty at : u32) : u32 ->
-    match eff_has_handler e f fail_ty with
+let eff_guard_failure : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f cond fail_ty at -> match eff_has_handler e f fail_ty with
       | false -> emit_check e f cond at
       | true  -> (
         let fail_blk := ir_new_block e f 0 0 at;
@@ -90,23 +89,25 @@ let eff_guard_failure :=
       )
 
 // Raise prelude failure `fail_ty` when an active handler catches it, else trap.
-let eff_raise_or_trap :=
-  | (e f : bytes) (fail_ty at : u32) : u32 -> match eff_has_handler e f fail_ty with
+let eff_raise_or_trap : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f fail_ty at -> match eff_has_handler e f fail_ty with
     | true  -> eff_raise_error e f fail_ty 0 0 at
     | false -> ir_end_trap f
 
 // Whether any active failure handler on the stack catches `err_ty`.
-let eff_has_handler :=
-  | (e f : bytes) (err_ty : u32) : bool ->
+let eff_has_handler : bytes -> bytes -> u32 -> bool :=
+  | e f err_ty ->
     0 < eff_find_handler e f (resolve e err_ty) (load_word f eff_depth_off)
 
 // Lower a direct call to a declared function or constant, preserving Wire v1
 // tail calls when caller and callee share failure rows and no local frame place
 // is borrowed by the callee, copying owned in-memory inputs, and passing a
 // destination pointer when the return type holds frame storage.
-let eff_call_direct :=
-  | (b e f : bytes) (index arg_node callee_ty arg_n args_s args_c ty callee_eff : u32)
-    (has_env : bool) (env_vid : u32) (tail : bool) (at : u32) : (u32, u32) -> (
+let eff_call_direct :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    bool -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f index arg_node callee_ty arg_n args_s args_c ty callee_eff has_env
+    env_vid tail at -> (
     let mc := match callee_eff with
       | 0 -> 0
       | _ -> eff_collect_row b e f callee_eff eff_call_row_base at;
@@ -137,9 +138,9 @@ let eff_call_direct :=
       )
   )
 
-let eff_attach_out_ptr :=
-  | (e f : bytes) (args_s args_c ty : u32) (actual_tail : bool) (at : u32)
-    : (u32, u32) -> (
+let eff_attach_out_ptr :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f args_s args_c ty actual_tail at -> (
     let (out_b, out_a) := fr_out_bytes_align e ty at;
     match out_b with
       | 0 -> (args_s, args_c)
@@ -154,9 +155,10 @@ let eff_attach_out_ptr :=
       )
   )
 
-let eff_emit_direct_call :=
-  | (e f : bytes) (index args_s args_c ty mc : u32) (actual_tail tail : bool)
-    (at : u32) : (u32, u32) -> match true with
+let eff_emit_direct_call :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> u32 ->
+    (u32, u32) :=
+  | e f index args_s args_c ty mc actual_tail tail at -> match true with
     | _ when actual_tail -> (
       let _ := ir_end_tail f index args_s args_c;
       (0, 0)
@@ -175,8 +177,8 @@ let eff_emit_direct_call :=
 
 // Lower `fail expr`: evaluate payload and branch/return to the innermost
 // matching failure handler on the stack.
-let lower_fail :=
-  | (b e f : bytes) (arg at : u32) : (u32, u32) -> match true with
+let lower_fail : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match true with
     | _ when arg = 0                -> (unsupported e missing_expression at, 0)
     | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
     | _ -> (
@@ -192,8 +194,8 @@ let lower_fail :=
     )
 
 // Lower `x?` (`tree_try`): unwrap `ok v` or raise `err e` to the active handler.
-let lower_try :=
-  | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) -> (
+let lower_try : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node tail at -> (
     let operand := first_child b node;
     let op_ty   := resolve e (coda_expr_type b e operand);
     match true with
@@ -210,8 +212,8 @@ let lower_try :=
   )
 
 // Whether a sequence step is `let _ := with attempt;` or `let _ := with (attempt E);`.
-let coda_is_attempt_binding :=
-  | (b e : bytes) (step : u32) : bool -> (
+let coda_is_attempt_binding : bytes -> bytes -> u32 -> bool :=
+  | b e step -> (
     let patterns := first_child b step;
     let name     := first_child b patterns;
     let value    := next_sibling b patterns;
@@ -224,8 +226,9 @@ let coda_is_attempt_binding :=
   )
 
 // Lower `with attempt (body)` or `with (attempt E) (body)`.
-let lower_attempt :=
-  | (b e f : bytes) (node : u32) (discard tail : bool) (at : u32) : (u32, u32) -> (
+let lower_attempt :
+  bytes -> bytes -> bytes -> u32 -> bool -> bool -> u32 -> (u32, u32) :=
+  | b e f node discard tail at -> (
     let handler := first_child b node;
     match coda_is_attempt_handler b e handler with
       | false -> (unsupported e missing_expression at, 0)
@@ -237,9 +240,9 @@ let lower_attempt :=
   )
 
 // Lower `let _ := with attempt; rest...` protecting the remainder of a sequence.
-let lower_attempt_rest :=
-  | (b e f : bytes) (step trailing seq_ty : u32) (tail : bool) (at : u32)
-    : (u32, u32) -> (
+let lower_attempt_rest :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f step trailing seq_ty tail at -> (
     let handler := next_sibling b (first_child b step);
     let unsel   := attempted_type b (unwrapped b handler) = 0;
     lower_attempt_core b e f seq_ty 0 (next_sibling b step) trailing false unsel
@@ -247,8 +250,8 @@ let lower_attempt_rest :=
   )
 
 // Whether `handler` in `with handler (body)` is prelude `attempt` or `attempt E`.
-let coda_is_attempt_handler :=
-  | (b e : bytes) (handler : u32) : bool -> (
+let coda_is_attempt_handler : bytes -> bytes -> u32 -> bool :=
+  | b e handler -> (
     let inner  := unwrapped b handler;
     let chosen := attempted_type b inner;
     let named  := match 0 < chosen with
@@ -265,8 +268,8 @@ let coda_is_attempt_handler :=
 
 // Wrap a normal return value `(vs, vc)` in a fallible function as
 // `(0, <packed ok columns>)` and emit `return`.
-let eff_wrap_return :=
-  | (e f : bytes) (vs vc at : u32) : u32 -> (
+let eff_wrap_return : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f vs vc at -> (
     let ok_ty := load_word f (eff_fn_meta_base + 4);
     let cs    := load_word f (eff_fn_meta_base + 8);
     let cn    := load_word f (eff_fn_meta_base + 12);
@@ -284,8 +287,8 @@ let eff_wrap_return :=
 // True when callee and caller have identical failure rows (same count and
 // canonical types in order) and identical column counts, so a Wire v1 tail call
 // preserves every tag and payload layout.
-let eff_tail_compatible :=
-  | (e f : bytes) (ty mc fc at : u32) : bool -> match mc = fc with
+let eff_tail_compatible : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | e f ty mc fc at -> match mc = fc with
     | false -> false
     | true  -> match eff_rows_equal e f 0 mc with
       | false -> false
@@ -297,8 +300,8 @@ let eff_tail_compatible :=
           | false -> false
       )
 
-let eff_rows_equal :=
-  | (e f : bytes) (i count : u32) : bool -> match i < count with
+let eff_rows_equal : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f i count -> match i < count with
     | false -> true
     | true  -> (
       let ft := load_word f (eff_fn_row_base   + i * 4);
@@ -308,8 +311,9 @@ let eff_rows_equal :=
         | false -> false
     )
 
-let eff_call_nontail_fail :=
-  | (e f : bytes) (index args_s args_c ty mc at : u32) : (u32, u32) -> (
+let eff_call_nontail_fail :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f index args_s args_c ty mc at -> (
     let (cs, cn) := eff_row_cols e f ty eff_call_row_base mc at;
     let vs     := emit_call e f index args_s args_c (1 + cn) at;
     let ok_blk := ir_new_block e f 0 0 at;
@@ -330,8 +334,8 @@ let eff_call_nontail_fail :=
       )
   )
 
-let eff_alloc_fail_blks :=
-  | (e f : bytes) (base i mc at : u32) : u32 -> match i < mc with
+let eff_alloc_fail_blks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f base i mc at -> match i < mc with
     | false -> 0
     | true  -> (
       let blk := ir_new_block e f 0 0 at;
@@ -340,8 +344,9 @@ let eff_alloc_fail_blks :=
       eff_alloc_fail_blks e f base (i + 1) mc at
     )
 
-let eff_emit_fail_blks :=
-  | (e f : bytes) (base i mc col_v cs cn at : u32) : u32 -> match i < mc with
+let eff_emit_fail_blks :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f base i mc col_v cs cn at -> match i < mc with
     | false -> 0
     | true  -> (
       let blk := load_word f (ir_scratch_base + (base + i) * 8);
@@ -352,8 +357,8 @@ let eff_emit_fail_blks :=
       eff_emit_fail_blks e f base (i + 1) mc col_v cs cn at
     )
 
-let lower_try_dispatch :=
-  | (e f : bytes) (op_ty vs : u32) (tail : bool) (at : u32) : (u32, u32) -> (
+let lower_try_dispatch : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f op_ty vs tail at -> (
     let ok_ty  := resolve e (type_first  e op_ty);
     let err_ty := resolve e (type_second e op_ty);
     let ok_c   := coda_flat_count e f ok_ty  at;
@@ -376,16 +381,16 @@ let lower_try_dispatch :=
       )
   )
 
-let coda_expr_type :=
-  | (b e : bytes) (node : u32) : u32 -> (
+let coda_expr_type : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
     let ty := coda_node_type b e node;
     match ty with
       | 0 -> coda_node_type b e (unwrapped b node)
       | _ -> ty
   )
 
-let eff_raise_error :=
-  | (e f : bytes) (err_ty evs evc at : u32) : u32 -> (
+let eff_raise_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f err_ty evs evc at -> (
     let et    := resolve e err_ty;
     let depth := load_word f eff_depth_off;
     let slot  := eff_find_handler e f et depth;
@@ -395,15 +400,15 @@ let eff_raise_error :=
       | _                                    -> unsupported e missing_effect_set at
   )
 
-let eff_find_handler :=
-  | (e f : bytes) (err_ty count : u32) : u32 -> match count with
+let eff_find_handler : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f err_ty count -> match count with
     | 0 -> 0
     | _ -> match eff_slot_catches e f (count - 1) err_ty with
       | true  -> count
       | false -> eff_find_handler e f err_ty (count - 1)
 
-let eff_slot_catches :=
-  | (e f : bytes) (idx err_ty : u32) : bool -> (
+let eff_slot_catches : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f idx err_ty -> (
     let row    := eff_slot_row idx;
     let target := load_word f (row + 8);
     let flags  := load_word f (row + 12);
@@ -415,8 +420,8 @@ let eff_slot_catches :=
       | _                        -> coda_same_type e (load_word f (row + 4)) err_ty
   )
 
-let eff_find_fn_tag :=
-  | (e f : bytes) (err_ty i count : u32) : u32 -> match i < count with
+let eff_find_fn_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f err_ty i count -> match i < count with
     | false -> 0
     | true  -> (
       let ft := load_word f (eff_fn_row_base + i * 4);
@@ -425,8 +430,8 @@ let eff_find_fn_tag :=
         | false -> eff_find_fn_tag e f err_ty (i + 1) count
     )
 
-let eff_matches_caught :=
-  | (e : bytes) (caught_ty err_ty : u32) : bool -> (
+let eff_matches_caught : bytes -> u32 -> u32 -> bool :=
+  | e caught_ty err_ty -> (
     let ct := resolve e caught_ty;
     match true with
       | _ when coda_same_type e ct err_ty -> true
@@ -436,8 +441,8 @@ let eff_matches_caught :=
       | _                     -> false
   )
 
-let eff_deliver_error :=
-  | (e f : bytes) (idx err_ty evs evc at : u32) : u32 -> (
+let eff_deliver_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f idx err_ty evs evc at -> (
     let row    := eff_slot_row idx;
     let ok_ty  := load_word f row;
     let err_to := load_word f (row + 4);
@@ -459,8 +464,8 @@ let eff_deliver_error :=
       )
   )
 
-let eff_return_fail :=
-  | (e f : bytes) (err_ty evs at : u32) : u32 -> (
+let eff_return_fail : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f err_ty evs at -> (
     let tag_n := eff_find_fn_tag e f err_ty 0 (load_word f eff_fn_meta_base);
     let cs    := load_word f (eff_fn_meta_base + 8);
     let cn    := load_word f (eff_fn_meta_base + 12);
@@ -471,8 +476,9 @@ let eff_return_fail :=
     ir_end_return f out_s (1 + pc)
   )
 
-let eff_inject_caught :=
-  | (e f : bytes) (caught_ty err_ty evs evc at : u32) : (u32, u32) -> (
+let eff_inject_caught :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f caught_ty err_ty evs evc at -> (
     let ct := resolve e caught_ty;
     match true with
       | _ when coda_same_type e ct err_ty -> (evs, evc)
@@ -499,8 +505,8 @@ let eff_inject_caught :=
       | _                     -> (evs, evc)
   )
 
-let eff_build_err_val :=
-  | (e f : bytes) (ok_ty evs evc at : u32) : (u32, u32) -> (
+let eff_build_err_val : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f ok_ty evs evc at -> (
     let tag   := emit_const32 e f 0 at;
     let out_s := ir_vlist_start f;
     let _     := ir_vlist_push e f tag at;
@@ -509,9 +515,10 @@ let eff_build_err_val :=
     (out_s, 1 + oc + evc)
   )
 
-let lower_attempt_core :=
-  | (b e f : bytes) (res_ty body rest trailing : u32) (discard unsel tail : bool)
-    (at : u32) : (u32, u32) -> (
+let lower_attempt_core :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> bool -> u32 ->
+    (u32, u32) :=
+  | b e f res_ty body rest trailing discard unsel tail at -> (
     let rt := resolve e res_ty;
     match true with
       | _ when opposite (type_kind e rt = type_result) ->
@@ -527,17 +534,16 @@ let lower_attempt_core :=
       )
   )
 
-let eff_valid_caught :=
-  | (e f : bytes) (err_ty : u32) (discard unsel : bool) (at : u32) : bool ->
-    match true with
+let eff_valid_caught : bytes -> bytes -> u32 -> bool -> bool -> u32 -> bool :=
+  | e f err_ty discard unsel at -> match true with
       | _ when elaborate_failed e -> false
       | _ when discard -> match unsel with
         | true  -> true
         | false -> eff_valid_kept_err e f err_ty at
       | _              -> eff_valid_kept_err e f err_ty at
 
-let eff_valid_kept_err :=
-  | (e f : bytes) (err_ty at : u32) : bool -> match true with
+let eff_valid_kept_err : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f err_ty at -> match true with
     | _ when type_kind e err_ty = type_never -> true
     | _ when type_kind e err_ty = type_meta  ->
       0 < unsupported e missing_effect_set at
@@ -546,9 +552,10 @@ let eff_valid_kept_err :=
       opposite (elaborate_failed e)
     )
 
-let lower_attempt_run :=
-  | (b e f : bytes) (ok_ty err_ty body rest trailing : u32)
-    (discard unsel tail : bool) (at : u32) : (u32, u32) -> (
+let lower_attempt_run :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> bool ->
+    u32 -> (u32, u32) :=
+  | b e f ok_ty err_ty body rest trailing discard unsel tail at -> (
     let (join_blk, res_cnt) := match discard with
       | true  -> (ir_new_block e f 0 0 at, 0)
       | false -> (
@@ -588,9 +595,10 @@ let lower_attempt_run :=
       )
   )
 
-let lower_attempt_finish :=
-  | (e f : bytes) (err_ty join_blk res_cnt bvs bvc : u32)
-    (caught discard tail : bool) (at : u32) : (u32, u32) ->
+let lower_attempt_finish :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> bool -> u32 ->
+    (u32, u32) :=
+  | e f err_ty join_blk res_cnt bvs bvc caught discard tail at ->
     match elaborate_failed e with
       | true  -> (0, 0)
       | false -> (
@@ -618,9 +626,9 @@ let lower_attempt_finish :=
           )
       )
 
-let eff_jump_attempt_ok :=
-  | (e f : bytes) (err_ty join_blk bvs bvc mark : u32) (discard : bool) (at : u32)
-    : u32 -> (
+let eff_jump_attempt_ok :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f err_ty join_blk bvs bvc mark discard at -> (
     let _ := dr_emit_drops_to e f mark at;
     match discard with
       | true  -> ir_end_jump f join_blk 0 0

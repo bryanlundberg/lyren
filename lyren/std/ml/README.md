@@ -15,8 +15,8 @@ intercept. The two training calls update the same weight matrix.
 let env.std.ml.tensor.(ml_get, ml_tensor)
 let env.std.ml.train.(ml_predict, ml_train)
 
-let predict :=
-  | (x y query : bytes) : u32 -> (
+let predict : bytes -> bytes -> bytes -> u32 :=
+  | x y query -> (
     let weights := ml_tensor 2 1;
     let _       := ml_train x y weights 250 10;
     ml_get (ml_predict query weights, 0, 0)

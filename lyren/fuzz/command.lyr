@@ -13,8 +13,8 @@ let fuzz_subject := (
   | formatting
 )
 
-let fuzz_command :=
-  | (target : u32) : u32 -> (
+let fuzz_command : u32 -> u32 :=
+  | target -> (
     let subject := fuzz_target target;
     let _       := fuzz_flag (option 3);
     let _       := fuzz_flag (option 5);
@@ -30,8 +30,8 @@ let fuzz_command :=
     out (cat head count (cat from pass rest))
   )
 
-let fuzz_target :=
-  | (target : u32) : fuzz_subject -> match target with
+let fuzz_target : u32 -> fuzz_subject :=
+  | target -> match target with
     | _ when matches target "lsp_parse" -> parsing
     | _ when matches target "lsp_check" -> checking
     | _ -> (
@@ -42,30 +42,30 @@ let fuzz_target :=
     )
 
 // Each option slot holds nothing or a known flag, and nothing follows.
-let fuzz_flag :=
-  | (h : u32) : u32 -> match h with
+let fuzz_flag : u32 -> u32 :=
+  | h -> match h with
     | 0 -> 0
     | _ when matches h "--seed" -> 0
     | _ when matches h "--runs" -> 0
     | _                         -> unexpected h
 
 // The value after flag among the two option pairs after TARGET.
-let fuzz_option :=
-  | (flag : bytes) (fallback : u32) : u32 -> match true with
+let fuzz_option : bytes -> u32 -> u32 :=
+  | flag fallback -> match true with
     | _ when matches (option 3) flag -> fuzz_value (option 4)
     | _ when matches (option 5) flag -> fuzz_value (option 6)
     | _                              -> fallback
 
 // A flag without a value leaves its slot empty.
-let fuzz_value :=
-  | (h : u32) : u32 -> match h with
+let fuzz_value : u32 -> u32 :=
+  | h -> match h with
     | 0 -> wants "a number after --seed and --runs"
     | _ when length h = 0 -> unexpected h
     | _                   -> fuzz_decimal h 0 0
 
 // At most nine digits, so every seed and count fits u32 with room.
-let fuzz_decimal :=
-  | (h i n : u32) : u32 -> (
+let fuzz_decimal : u32 -> u32 -> u32 -> u32 :=
+  | h i n -> (
     let x := record_byte h i;
     match true with
       | _ when x = 256    -> n
@@ -79,8 +79,8 @@ let fuzz_decimal :=
 // keeps nothing of it but its status. Any other status, a signal
 // included, means that the run stopped without a verdict. Every pending
 // run is a tail call, so a long run takes no stack.
-let fuzz_loop :=
-  | (subject : fuzz_subject) (target seed left good : u32) : u32 -> match left with
+let fuzz_loop : fuzz_subject -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | subject target seed left good -> match left with
     | 0 -> good
     | _ -> (
       let pid := host_fork 0;
@@ -104,8 +104,8 @@ let fuzz_end := (
 // One run in a child, which exits with 2 when it passed and 3 when it
 // stopped at a limit. A failed run saves and names its source and exits
 // with 255.
-let fuzz_once :=
-  | (subject : fuzz_subject) (target seed : u32) : u32 -> (
+let fuzz_once : fuzz_subject -> u32 -> u32 -> u32 :=
+  | subject target seed -> (
     let source := fuzz_source seed;
     match fuzz_run subject source with
       | passed  -> process_exit 2
@@ -114,20 +114,19 @@ let fuzz_once :=
   )
 
 // The drawn expression becomes the body of one declaration.
-let fuzz_source :=
-  | (seed : u32) : u32 ->
-    append (literal "let x :=\n  ") (execute ("fuzz_source", digits seed))
+let fuzz_source : u32 -> u32 :=
+  | seed -> append (literal "let x :=\n  ") (execute ("fuzz_source", digits seed))
 
-let fuzz_run :=
-  | (subject : fuzz_subject) (source : u32) : fuzz_end -> match subject with
+let fuzz_run : fuzz_subject -> u32 -> fuzz_end :=
+  | subject source -> match subject with
     | parsing    -> fuzz_parsed  (ask "lsp_parse" "I" [source])
     | checking   -> fuzz_checked (ask "lsp_parse" "I" [source])
     | formatting -> fuzz_layout source
 
 // The parse filter writes a tree image or one L<reason>@<offset> line before
 // it traps.
-let fuzz_parsed :=
-  | (parsed : filter_end) : fuzz_end -> match parsed with
+let fuzz_parsed : filter_end -> fuzz_end :=
+  | parsed -> match parsed with
     | stopped text   -> fuzz_limit text "L"
     | finished image -> match image with
       | _ when starts image "LTI4" -> passed
@@ -135,20 +134,20 @@ let fuzz_parsed :=
 
 // A filter that stops at a documented limit writes one line, which starts
 // with the prefix of the limit.
-let fuzz_limit :=
-  | (text : u32) (prefix : bytes) : fuzz_end -> match text with
+let fuzz_limit : u32 -> bytes -> fuzz_end :=
+  | text prefix -> match text with
     | _ when starts text prefix -> fuzz_answer text limited
     | _                         -> failed
 
 // What an answer of exactly one line means. Any other one is a failure.
-let fuzz_answer :=
-  | (text : u32) (meaning : fuzz_end) : fuzz_end -> match text with
+let fuzz_answer : u32 -> fuzz_end -> fuzz_end :=
+  | text meaning -> match text with
     | _ when fuzz_line text 0 -> meaning
     | _                       -> failed
 
 // Exactly one line: nonempty, with its only LF at the end.
-let fuzz_line :=
-  | (h i : u32) : bool -> (
+let fuzz_line : u32 -> u32 -> bool :=
+  | h i -> (
     let x := record_byte h i;
     match true with
       | _ when x = 10  -> i + 1 = length h
@@ -158,15 +157,15 @@ let fuzz_line :=
 
 // The checker and its settling filter print one verdict line for every
 // image the parser writes.
-let fuzz_checked :=
-  | (parsed : filter_end) : fuzz_end -> match parsed with
+let fuzz_checked : filter_end -> fuzz_end :=
+  | parsed -> match parsed with
     | stopped _ -> fuzz_parsed parsed
     | finished image -> match image with
       | _ when starts image "LTI4" -> fuzz_verdict image
       | _                          -> failed
 
-let fuzz_verdict :=
-  | (image : u32) : fuzz_end -> match ask "lsp_check" "C" [image] with
+let fuzz_verdict : u32 -> fuzz_end :=
+  | image -> match ask "lsp_check" "C" [image] with
     | stopped _ -> failed
     | finished known -> match ask "lsp_settle" "C" [known, image] with
       | stopped _ -> failed
@@ -175,8 +174,8 @@ let fuzz_verdict :=
         | _                                 -> fuzz_answer verdict passed
 
 // A layout lays out to itself. A limit writes one line that names it.
-let fuzz_layout :=
-  | (source : u32) : fuzz_end -> match end_of (run_image (tool "fmt_next") source) with
+let fuzz_layout : u32 -> fuzz_end :=
+  | source -> match end_of (run_image (tool "fmt_next") source) with
     | stopped text  -> fuzz_unlaid text
     | finished laid -> match end_of (run_image (tool "fmt_next") laid) with
       | stopped _ -> failed
@@ -185,8 +184,8 @@ let fuzz_layout :=
         | _                      -> failed
 
 // The formatter names the limit at which it stops: seven of the parser and its own.
-let fuzz_unlaid :=
-  | (text : u32) : fuzz_end -> match text with
+let fuzz_unlaid : u32 -> fuzz_end :=
+  | text -> match text with
     | _ when starts text "Source limit " -> fuzz_answer text limited
     | _ when starts text "Token limit "  -> fuzz_answer text limited
     | _ when starts text "Node limit "   -> fuzz_answer text limited
@@ -196,8 +195,8 @@ let fuzz_unlaid :=
     | _ when starts text "Height limit " -> fuzz_answer text limited
     | _                                  -> fuzz_limit  text "The layout exceeds "
 
-let fuzz_stop :=
-  | (target seed source : u32) : u32 -> (
+let fuzz_stop : u32 -> u32 -> u32 -> u32 :=
+  | target seed source -> (
     let number := digits seed;
     let leaf   := cat (literal "/") number (literal ".lyr");
     let path   := cat (literal ".work/fuzz/") target leaf;

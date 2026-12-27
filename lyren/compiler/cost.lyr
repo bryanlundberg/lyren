@@ -17,8 +17,8 @@ let cost_unknown := 4294967295
 // C0's checks must pass for the whole unit before any row appears. Its
 // buffer leaves the rest of the arena to the table, the target bits and
 // the label pool.
-let main :=
-  | (_ : u32) -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let b     := alloc 962000;
     let count := analyze b false;
     let table := alloc (cost_limit * 24);
@@ -33,8 +33,8 @@ let main :=
 
 // Token rows hold the token, a cache word and its source offset. As in
 // C0's skip_body, a let outside every parenthesis starts a declaration.
-let cost_walk :=
-  | (b table : bytes) (p depth n : u32) : u32 -> match word b p with
+let cost_walk : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b table p depth n -> match word b p with
     | 0  -> n
     | 40 -> cost_walk b table (p + 12) (depth + 1) n
     | 41 -> cost_walk b table (p + 12) (depth - 1) n
@@ -44,8 +44,8 @@ let cost_walk :=
 // A declaration's name follows its let. Clause names own their groups.
 // Other names are functions only when C0 cached a parameter cursor in
 // their let token, as its definition loop requires.
-let cost_declared :=
-  | (b table : bytes) (p n : u32) : u32 -> (
+let cost_declared : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b table p n -> (
     let row := p + 12;
     let id  := word b row;
     match word b (id + 8) with
@@ -55,16 +55,16 @@ let cost_declared :=
   )
 
 // C0 emits a clause name's groups in list order, one function each.
-let cost_groups :=
-  | (b table : bytes) (g row n : u32) : u32 -> match g with
+let cost_groups : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b table g row n -> match g with
     | 0 -> n
     | _ -> (
       let next := cost_entry b table (word b (g + 16)) row n;
       cost_groups b table (word b g) row next
     )
 
-let cost_entry :=
-  | (b table : bytes) (start row n : u32) : u32 -> match n with
+let cost_entry : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b table start row n -> match n with
     | _ when n < cost_limit -> (
       let _ := cost_store table n 0 start;
       let _ := cost_store table n 1 (word b row);
@@ -76,12 +76,12 @@ let cost_entry :=
       write 256
     )
 
-let cost_text :=
-  | (text : bytes) : u32 -> flush (text, 0, size text)
+let cost_text : bytes -> u32 :=
+  | text -> flush (text, 0, size text)
 
 // Every function must end in a Return right before the next one starts.
-let cost_check :=
-  | (b table : bytes) (n k expected count : u32) : u32 -> match k with
+let cost_check : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b table n k expected count -> match k with
     | _ when k = n -> 0
     | _ -> (
       let s := cost_field table k 0;
@@ -93,25 +93,25 @@ let cost_check :=
         | _            -> cost_broken 0
     )
 
-let cost_field :=
-  | (table : bytes) (k i : u32) : u32 -> word table (k * 24 + i * 4)
+let cost_field : bytes -> u32 -> u32 -> u32 :=
+  | table k i -> word table (k * 24 + i * 4)
 
-let cost_store :=
-  | (table : bytes) (k i x : u32) : u32 -> save table (k * 24 + i * 4) x
+let cost_store : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | table k i x -> save table (k * 24 + i * 4) x
 
-let cost_end :=
-  | (table : bytes) (n k count : u32) : u32 -> match n - k with
+let cost_end : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | table n k count -> match n - k with
     | 1 -> count
     | _ -> cost_field table (k + 1) 0
 
-let cost_broken :=
-  | (_ : u32) : u32 -> (
+let cost_broken : u32 -> u32 :=
+  | _ -> (
     let _ := cost_text (bytes "cost: unexpected function layout\n");
     write 256
   )
 
-let cost_targets :=
-  | (b bits : bytes) (at count : u32) : u32 -> match at with
+let cost_targets : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b bits at count -> match at with
     | _ when at = count -> 0
     | _ when cost_opcode b at - 12 < 3 -> (
       let _ := cost_mark bits (cost_operand b at);
@@ -119,27 +119,27 @@ let cost_targets :=
     )
     | _                                -> cost_targets b bits (at + 1) count
 
-let cost_opcode :=
-  | (b : bytes) (at : u32) : u32 -> get (b, instruction_rows + at * 5)
+let cost_opcode : bytes -> u32 -> u32 :=
+  | b at -> get (b, instruction_rows + at * 5)
 
-let cost_operand :=
-  | (b : bytes) (at : u32) : u32 -> word b (operand_rows + at * 5)
+let cost_operand : bytes -> u32 -> u32 :=
+  | b at -> word b (operand_rows + at * 5)
 
-let cost_mark :=
-  | (bits : bytes) (at : u32) : u32 -> match at with
+let cost_mark : bytes -> u32 -> u32 :=
+  | bits at -> match at with
     | _ when cost_bit bits at -> 0
     | _ -> put (bits, at / 8, get (bits, at / 8) + cost_mask (at % 8))
 
-let cost_bit :=
-  | (bits : bytes) (at : u32) : bool -> (
+let cost_bit : bytes -> u32 -> bool :=
+  | bits at -> (
     let marks := get (bits, at / 8);
     let mask  := cost_mask (at % 8);
     marks / mask % 2 = 1
   )
 
 // One bit per instruction marks every branch and call target.
-let cost_mask :=
-  | (k : u32) : u32 -> match k with
+let cost_mask : u32 -> u32 :=
+  | k -> match k with
     | 0 -> 1
     | _ -> 2 * cost_mask (k - 1)
 
@@ -158,8 +158,8 @@ let cost_change := (
 // Summaries only grow. Without recursion they settle within n rounds, so
 // one still growing after that sits on a recursive call that allocates.
 // Later rounds widen such a bound to unknown, which then settles.
-let cost_solve :=
-  | (b table bits : bytes) (n count rounds : u32) : u32 -> (
+let cost_solve : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b table bits n count rounds -> (
     let bounds := match rounds with
       | _ when n < rounds -> widened
       | _                 -> precise;
@@ -187,9 +187,10 @@ let cost_price := (
 
 // Recompute every function in declaration order from the current
 // summaries of its callees.
-let cost_round :=
-  | (b table bits : bytes) (n k count : u32) (bounds : cost_bounds)
-    (change : cost_change) : cost_change -> match k with
+let cost_round :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> cost_bounds -> cost_change ->
+    cost_change :=
+  | b table bits n k count bounds change -> match k with
     | _ when k = n -> change
     | _ -> (
       let s       := cost_field table k 0;
@@ -203,8 +204,8 @@ let cost_round :=
       cost_round b table bits n (k + 1) count bounds sized
     )
 
-let cost_effects :=
-  | (b table : bytes) (n at e found : u32) : u32 -> match at with
+let cost_effects : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b table n at e found -> match at with
     | _ when e < at -> found
     | _ -> (
       let own := match cost_opcode b at with
@@ -216,8 +217,8 @@ let cost_effects :=
       cost_effects b table n (at + 1) e (cost_union found own)
     )
 
-let cost_called :=
-  | (b table : bytes) (n at : u32) : u32 -> match cost_callee_of b table n at with
+let cost_called : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b table n at -> match cost_callee_of b table n at with
     | allocation  -> 1
     | helper      -> 0
     | function k  -> cost_field table k 3
@@ -232,8 +233,8 @@ let cost_callee := (
   | no_function
 )
 
-let cost_callee_of :=
-  | (b table : bytes) (n at : u32) : cost_callee -> (
+let cost_callee_of : bytes -> bytes -> u32 -> u32 -> cost_callee :=
+  | b table n at -> (
     let target := cost_operand b at;
     match target with
       | _ when target = word b at_allocate    -> allocation
@@ -242,16 +243,16 @@ let cost_callee_of :=
   )
 
 // A jump to a function is a call in tail position. Its own frame is gone by then.
-let cost_hands_over :=
-  | (b table : bytes) (n at : u32) : bool -> match cost_callee_of b table n at with
+let cost_hands_over : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b table n at -> match cost_callee_of b table n at with
     | function _  -> true
     | allocation  -> false
     | helper      -> false
     | no_function -> false
 
 // Calls reach functions only at their first instruction.
-let cost_find :=
-  | (table : bytes) (low high target : u32) : cost_callee -> match low with
+let cost_find : bytes -> u32 -> u32 -> u32 -> cost_callee :=
+  | table low high target -> match low with
     | _ when low < high -> (
       let middle := (low + high) / 2;
       let start  := cost_field table middle 0;
@@ -262,28 +263,29 @@ let cost_find :=
     )
     | _                 -> no_function
 
-let cost_union :=
-  | (x y : u32) : u32 -> match y with
+let cost_union : u32 -> u32 -> u32 :=
+  | x y -> match y with
     | 0 -> x
     | _ -> (
       let io := cost_either x y 2 + cost_either x y 4;
       cost_either x y 1 + io
     )
 
-let cost_either :=
-  | (x y k : u32) : u32 -> match k with
+let cost_either : u32 -> u32 -> u32 -> u32 :=
+  | x y k -> match k with
     | _ when cost_has x k -> k
     | _ when cost_has y k -> k
     | _                   -> 0
 
-let cost_has :=
-  | (effects k : u32) : bool -> effects / k % 2 = 1
+let cost_has : u32 -> u32 -> bool :=
+  | effects k -> effects / k % 2 = 1
 
 // Walk back from the Return, taking the larger successor at each branch.
 // A loop leaves the bound alone only when nothing in the function costs.
-let cost_path :=
-  | (b table bits : bytes) (n s e : u32) (quantity : cost_quantity) (at : u32)
-    (way : cost_way) (price : cost_price) : u32 -> (
+let cost_path :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> cost_quantity -> u32 -> cost_way ->
+    cost_price -> u32 :=
+  | b table bits n s e quantity at way price -> (
     let op     := cost_opcode  b at;
     let target := cost_operand b at;
     let after  := match at with
@@ -321,12 +323,11 @@ let cost_path :=
   )
 
 // The dead token table holds the best value from each PC to the Return.
-let cost_best :=
-  | (b : bytes) (at : u32) : u32 -> word b (token_rows + at * 4)
+let cost_best : bytes -> u32 -> u32 :=
+  | b at -> word b (token_rows + at * 4)
 
-let cost_call :=
-  | (b table bits : bytes) (n at : u32) (quantity : cost_quantity) : u32 ->
-    match cost_callee_of b table n at with
+let cost_call : bytes -> bytes -> bytes -> u32 -> u32 -> cost_quantity -> u32 :=
+  | b table bits n at quantity -> match cost_callee_of b table n at with
       | allocation -> match quantity with
         | requests    -> 1
         | arena_bytes -> cost_size b bits at
@@ -338,37 +339,37 @@ let cost_call :=
 
 // The allocator takes its count from the top of the stack. Only a Const
 // right before the call fixes it, and only if no branch lands on the call.
-let cost_size :=
-  | (b bits : bytes) (at : u32) : u32 -> match cost_opcode b (at - 1) with
+let cost_size : bytes -> bytes -> u32 -> u32 :=
+  | b bits at -> match cost_opcode b (at - 1) with
     | _ when cost_bit bits at -> cost_unknown
     | 1 -> cost_operand b (at - 1)
     | _ -> cost_unknown
 
 // Trap paths leave for the runtime and end the run. A backward branch
 // adds nothing here; the walk tracks the loop separately.
-let cost_branch :=
-  | (b : bytes) (s e at target : u32) : u32 -> match target with
+let cost_branch : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b s e at target -> match target with
     | _ when target < word b at_runtime_end -> 0
     | _ when target < s      -> cost_unknown
     | _ when e < target      -> cost_unknown
     | _ when target < at + 1 -> 0
     | _                      -> cost_best b target
 
-let cost_max :=
-  | (x y : u32) : u32 -> match x with
+let cost_max : u32 -> u32 -> u32 :=
+  | x y -> match x with
     | _ when x < y -> y
     | _            -> x
 
 // Exact natural arithmetic. A bound that would wrap becomes unknown.
-let cost_add :=
-  | (x y : u32) : u32 -> match x with
+let cost_add : u32 -> u32 -> u32 :=
+  | x y -> match x with
     | _ when x = cost_unknown         -> cost_unknown
     | _ when y = cost_unknown         -> cost_unknown
     | _ when cost_unknown - x < y + 1 -> cost_unknown
     | _                               -> x + y
 
-let cost_total :=
-  | (value : u32) (way : cost_way) (price : cost_price) : u32 -> match way with
+let cost_total : u32 -> cost_way -> cost_price -> u32 :=
+  | value way price -> match way with
     | straight -> value
     | looped   -> match price with
       | costless -> value
@@ -376,9 +377,9 @@ let cost_total :=
 
 // Keep an unknown bound once widening has started, so every later round
 // can only turn a summary unknown or add an effect.
-let cost_update :=
-  | (table : bytes) (k i x : u32) (bounds : cost_bounds) (change : cost_change)
-    : cost_change -> (
+let cost_update :
+  bytes -> u32 -> u32 -> u32 -> cost_bounds -> cost_change -> cost_change :=
+  | table k i x bounds change -> (
     let old  := cost_field table k i;
     let next := match bounds with
       | precise -> x
@@ -392,8 +393,8 @@ let cost_update :=
       )
   )
 
-let cost_rows :=
-  | (b table pool : bytes) (n k : u32) : u32 -> match k with
+let cost_rows : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b table pool n k -> match k with
     | _ when k = n -> 0
     | _ -> (
       let id      := cost_field table k 1;
@@ -411,8 +412,8 @@ let cost_rows :=
       cost_rows b table pool n (k + 1)
     )
 
-let cost_row_effects :=
-  | (pool : bytes) (effects : u32) : u32 -> (
+let cost_row_effects : bytes -> u32 -> u32 :=
+  | pool effects -> (
     let _      := write 123;
     let first  := cost_label pool effects 1 0  5  first_label;
     let second := cost_label pool effects 2 7  11 first;
@@ -427,9 +428,8 @@ let cost_place := (
 )
 
 // The pool spells alloc, the separator, read, write and unknown.
-let cost_label :=
-  | (pool : bytes) (effects k from end : u32) (place : cost_place) : cost_place ->
-    match k with
+let cost_label : bytes -> u32 -> u32 -> u32 -> u32 -> cost_place -> cost_place :=
+  | pool effects k from end place -> match k with
       | _ when cost_has effects k -> (
         let _ := match place with
           | first_label -> 0
@@ -439,7 +439,7 @@ let cost_label :=
       )
       | _                         -> place
 
-let cost_bound :=
-  | (pool : bytes) (x : u32) : u32 -> match x with
+let cost_bound : bytes -> u32 -> u32 :=
+  | pool x -> match x with
     | 4294967295 -> flush (pool, 19, 26)
     | _          -> print_num x

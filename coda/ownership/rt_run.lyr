@@ -25,17 +25,17 @@ let env.package.ownership.rt_objs
 
 let env.package.ownership.rt_req
 
-let val_at :=
-  | (frame n : u32) : u32 -> frame + 32 + 16 * n
+let val_at : u32 -> u32 -> u32 :=
+  | frame n -> frame + 32 + 16 * n
 
-let fn_meta_row :=
-  | (fn_id : u32) : u32 -> rt_state.fn_meta + 8 * fn_id
+let fn_meta_row : u32 -> u32 :=
+  | fn_id -> rt_state.fn_meta + 8 * fn_id
 
-let block_row :=
-  | (row_idx : u32) : u32 -> rt_state.rows + 8 * row_idx
+let block_row : u32 -> u32 :=
+  | row_idx -> rt_state.rows + 8 * row_idx
 
-let store_val :=
-  | (b : bytes) (to w0 w1 w2 w3 : u32) : u32 -> (
+let store_val : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b to w0 w1 w2 w3 -> (
     let _ := cells.store4 b to w0;
     let _ := cells.store4 b (to + 4) w1;
     let _ := cells.store4 b (to + 8) w2;
@@ -44,15 +44,13 @@ let store_val :=
 
 // Link every function into rt_state.fn_meta and rt_state.rows.
 // Runs structural check.function to populate block tables, first_val and pair widths.
-let {pub} link :=
-  | (b : bytes) : bool ->
-    match rt_state.flat_pages < cells.load4 b places.memory with
+let {pub} link : bytes -> bool :=
+  | b -> match rt_state.flat_pages < cells.load4 b places.memory with
       | true  -> false
       | false -> link_from b (cells.load4 b places.functions) 0
 
-let link_from :=
-  | (b : bytes) (fn_at first_row : u32) : bool ->
-    match fn_at = cells.load4 b places.code_end with
+let link_from : bytes -> u32 -> u32 -> bool :=
+  | b fn_at first_row -> match fn_at = cells.load4 b places.code_end with
       | true  -> true
       | false -> (
         let next := check.function b fn_at;
@@ -71,8 +69,8 @@ let link_from :=
           )
       )
 
-let copy_rows :=
-  | (b : bytes) (k bc first_row : u32) : u32 -> match k = bc with
+let copy_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k bc first_row -> match k = bc with
     | true  -> 0
     | false -> (
       let start := flow.start b k;
@@ -84,8 +82,8 @@ let copy_rows :=
     )
 
 // Run exported function fn_id with the fuel budget from the request line.
-let {pub} function :=
-  | (b : bytes) (fn_id : u32) : rt_state.outcome -> (
+let {pub} function : bytes -> u32 -> rt_state.outcome :=
+  | b fn_id -> (
     let _ := rt_state.init b;
     match init_frame b fn_id rt_state.stack 0 0 0 with
       | false -> rt_state.out_of_room
@@ -99,15 +97,15 @@ let {pub} function :=
         )
   )
 
-let next_frame_id :=
-  | (b : bytes) : u32 -> (
+let next_frame_id : bytes -> u32 :=
+  | b -> (
     let id := cells.load4 b rt_state.req_frame_next;
     let _  := cells.store4 b rt_state.req_frame_next (id + 1);
     id
   )
 
-let init_frame :=
-  | (b : bytes) (fn_id frame caller resume ret_info : u32) : bool -> (
+let init_frame : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b fn_id frame caller resume ret_info -> (
     let mr  := fn_meta_row fn_id;
     let vc  := cells.load b (mr + 4);
     let end := val_at frame vc;
@@ -126,8 +124,8 @@ let init_frame :=
       )
   )
 
-let step :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> match fuel with
+let step : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> match fuel with
     | 0 -> rt_state.out_of_fuel
     | _ -> (
       let op := code.op_of b at;
@@ -142,8 +140,8 @@ let step :=
         | _                              -> step_ending b fuel frame op at
     )
 
-let step_const :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_const : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let ty := code.extra_of b at;
     let lo := cells.load4 b (at + 2);
     let hi := match ty = 1 with
@@ -155,8 +153,8 @@ let step_const :=
     step b (fuel - 1) frame (code.after_inst b at) (next + 1)
   )
 
-let step_pair :=
-  | (b : bytes) (fuel frame op at next : u32) : rt_state.outcome -> (
+let step_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame op at next -> (
     let ty := code.extra_of b at;
     let la := cells.load b (at + 2) |> val_at frame;
     let ra := cells.load b (at + 4) |> val_at frame;
@@ -171,16 +169,16 @@ let step_pair :=
       )
   )
 
-let step_single :=
-  | (b : bytes) (fuel frame op at next : u32) : rt_state.outcome -> (
+let step_single : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame op at next -> (
     let fa := cells.load b (at + 2) |> val_at frame;
     let (lo, hi) := cells.load4 b fa |> rt_num.single op;
     let _ := store_val b (val_at frame next) lo hi 0 0;
     step b (fuel - 1) frame (at + 4) (next + 1)
   )
 
-let step_flat :=
-  | (b : bytes) (fuel frame op at next : u32) : rt_state.outcome -> (
+let step_flat : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame op at next -> (
     let cnt  := code.flat_taken op;
     let x    := flat_arg b frame at 0 cnt;
     let y    := flat_arg b frame at 1 cnt;
@@ -202,26 +200,26 @@ let step_flat :=
       )
   )
 
-let flat_arg :=
-  | (b : bytes) (frame at k cnt : u32) : u32 -> match k < cnt with
+let flat_arg : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at k cnt -> match k < cnt with
     | true  -> cells.load b (at + 2 + 2 * k) |> val_at frame |> cells.load4 b
     | false -> 0
 
-let flat_arg_hi :=
-  | (b : bytes) (frame at k : u32) : u32 -> (
+let flat_arg_hi : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at k -> (
     let va := cells.load b (at + 2 + 2 * k) |> val_at frame;
     cells.load4 b (va + 4)
   )
 
-let step_charge :=
-  | (b : bytes) (fuel frame op at next : u32) : rt_state.outcome ->
+let step_charge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame op at next ->
     match rt_state.pay_charge b op (cells.load4 b (at + 2)) with
       | rt_state.paid             -> step b (fuel - 1) frame (at + 6) next
       | rt_state.charge_exhausted -> rt_state.exhausted
       | rt_state.charge_crowded   -> rt_state.trapped
 
-let step_call :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_call : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let fn_id := cells.load b (at + 2);
     let list  := at + 4;
     let new_f := cells.load4 b (frame + 12);
@@ -237,8 +235,8 @@ let step_call :=
       )
   )
 
-let step_owned :=
-  | (b : bytes) (fuel frame op at next : u32) : rt_state.outcome -> match op with
+let step_owned : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame op at next -> match op with
     | 44 -> step_slot     b fuel frame at next
     | 45 -> step_free     b fuel frame at next
     | 46 -> step_offset   b fuel frame at next
@@ -252,8 +250,8 @@ let step_owned :=
     | 54 -> step_split    b fuel frame at next
     | _  -> step_merge    b fuel frame at next
 
-let step_slot :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_slot : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let sz   := cells.load4 b (at    + 2);
     let al   := cells.load4 b (at    + 6);
     let fid  := cells.load4 b (frame + 20);
@@ -270,8 +268,8 @@ let step_slot :=
       )
   )
 
-let step_free :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_free : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let pa  := cells.load b (at + 2) |> val_at frame;
     let oa  := cells.load b (at + 4) |> val_at frame;
     let fid := cells.load4 b (frame + 20);
@@ -287,8 +285,8 @@ let step_free :=
       )
   )
 
-let step_offset :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_offset : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let pa := cells.load b (at + 2) |> val_at frame;
     let na := cells.load b (at + 4) |> val_at frame;
     let (lo, hi) := rt_num.plus (cells.load4 b (pa + 8)) (cells.load4 b (pa + 12))
@@ -298,8 +296,8 @@ let step_offset :=
     step b (fuel - 1) frame (at + 6) (next + 1)
   )
 
-let step_address :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_address : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let pa := cells.load b (at + 2) |> val_at frame;
     let (lo, hi) := rt_objs.addr_of b (cells.load4 b pa)
       (cells.load4 b (pa + 8)) (cells.load4 b (pa + 12));
@@ -307,8 +305,8 @@ let step_address :=
     step b (fuel - 1) frame (at + 4) (next + 1)
   )
 
-let step_load_at :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_load_at : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let w  := code.extra_of b at;
     let al := cells.load4 b (at + 2);
     let pa := cells.load b (at + 6) |> val_at frame;
@@ -324,8 +322,8 @@ let step_load_at :=
       )
   )
 
-let step_store_at :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_store_at : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let w  := code.extra_of b at;
     let al := cells.load4 b (at + 2);
     let pa := cells.load b (at + 6) |> val_at frame;
@@ -342,8 +340,8 @@ let step_store_at :=
       )
   )
 
-let step_copy_at :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_copy_at : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let ta := cells.load b (at + 2) |> val_at frame;
     let fa := cells.load b (at + 4) |> val_at frame;
     let na := cells.load b (at + 6) |> val_at frame;
@@ -361,8 +359,8 @@ let step_copy_at :=
       )
   )
 
-let step_fill_at :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_fill_at : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let pa := cells.load b (at + 2) |> val_at frame;
     let ba := cells.load b (at + 4) |> val_at frame;
     let na := cells.load b (at + 6) |> val_at frame;
@@ -378,8 +376,8 @@ let step_fill_at :=
       )
   )
 
-let step_copy_in :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_copy_in : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let fa := cells.load b (at + 2) |> val_at frame;
     let pa := cells.load b (at + 4) |> val_at frame;
     let na := cells.load b (at + 6) |> val_at frame;
@@ -395,8 +393,8 @@ let step_copy_in :=
       )
   )
 
-let step_copy_out :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_copy_out : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let pa := cells.load b (at + 2) |> val_at frame;
     let fa := cells.load b (at + 4) |> val_at frame;
     let na := cells.load b (at + 6) |> val_at frame;
@@ -412,8 +410,8 @@ let step_copy_out :=
       )
   )
 
-let step_split :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_split : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let pa := cells.load b (at + 4) |> val_at frame;
     let na := cells.load b (at + 6) |> val_at frame;
     let ok := rt_objs.check_split b
@@ -429,14 +427,14 @@ let step_split :=
       )
   )
 
-let step_merge :=
-  | (b : bytes) (fuel frame at next : u32) : rt_state.outcome -> (
+let step_merge : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at next -> (
     let _ := store_val b (val_at frame next) 1 0 0 0;
     step b (fuel - 1) frame (at + 6) (next + 1)
   )
 
-let step_ending :=
-  | (b : bytes) (fuel frame op at : u32) : rt_state.outcome -> match op with
+let step_ending : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame op at -> match op with
     | 22 -> step_return b fuel frame (at + 2)
     | 57 -> step_return_as b fuel frame (cells.load b (at + 2)) (at + 4)
     | 23 -> follow_edge b fuel frame (at + 2)
@@ -446,8 +444,8 @@ let step_ending :=
     | 56 -> step_alloc  b fuel frame at
     | _  -> step_invoke b fuel frame at
 
-let step_return :=
-  | (b : bytes) (fuel frame list : u32) : rt_state.outcome -> (
+let step_return : bytes -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame list -> (
     let _      := cells.load4 b (frame + 24) |> rt_objs.invalidate_slots b;
     let caller := cells.load4 b frame;
     match caller with
@@ -464,8 +462,8 @@ let step_return :=
       )
   )
 
-let step_return_as :=
-  | (b : bytes) (fuel frame out_k list : u32) : rt_state.outcome -> (
+let step_return_as : bytes -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame out_k list -> (
     let _      := cells.load4 b (frame + 24) |> rt_objs.invalidate_slots b;
     let caller := cells.load4 b frame;
     match caller with
@@ -491,27 +489,27 @@ let step_return_as :=
       )
   )
 
-let nth_edge :=
-  | (b : bytes) (edge k : u32) : u32 -> match k with
+let nth_edge : bytes -> u32 -> u32 -> u32 :=
+  | b edge k -> match k with
     | 0 -> edge
     | _ -> nth_edge b (code.after_edge b edge) (k - 1)
 
-let step_switch :=
-  | (b : bytes) (fuel frame at : u32) : rt_state.outcome -> (
+let step_switch : bytes -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at -> (
     let key   := cells.load b (at + 2) |> val_at frame |> cells.load4 b;
     let cases := cells.load b (at + 4);
     let edge  := choose_case b key (at + 6) cases;
     follow_edge b fuel frame edge
   )
 
-let choose_case :=
-  | (b : bytes) (key at left : u32) : u32 -> match left with
+let choose_case : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b key at left -> match left with
     | 0 -> at
     | _ when cells.load4 b at = key -> at + 4
     | _ -> choose_case b key (code.after_edge b (at + 4)) (left - 1)
 
-let step_tail :=
-  | (b : bytes) (fuel frame at : u32) : rt_state.outcome -> (
+let step_tail : bytes -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at -> (
     let _      := cells.load4 b (frame + 24) |> rt_objs.invalidate_slots b;
     let fn_id  := cells.load b (at + 2);
     let list   := at + 4;
@@ -531,8 +529,8 @@ let step_tail :=
       )
   )
 
-let step_alloc :=
-  | (b : bytes) (fuel frame at : u32) : rt_state.outcome -> (
+let step_alloc : bytes -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at -> (
     let na   := cells.load b (at + 2) |> val_at frame;
     let al   := cells.load4 b (at + 4);
     let ok_e := at + 10;
@@ -544,8 +542,8 @@ let step_alloc :=
       | false -> follow_alloc_fail b fuel frame fl_e
   )
 
-let follow_alloc_ok :=
-  | (b : bytes) (fuel frame edge id gen : u32) : rt_state.outcome -> (
+let follow_alloc_ok : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame edge id gen -> (
     let target := code.edge_target b edge;
     let eargs  := code.edge_args edge;
     let ec     := cells.load b eargs;
@@ -561,8 +559,8 @@ let follow_alloc_ok :=
     step b (fuel - 1) frame (cells.load4 b row) (first + ec + 3)
   )
 
-let follow_alloc_fail :=
-  | (b : bytes) (fuel frame edge : u32) : rt_state.outcome -> (
+let follow_alloc_fail : bytes -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame edge -> (
     let target := code.edge_target b edge;
     let eargs  := code.edge_args edge;
     let ec     := cells.load b eargs;
@@ -575,8 +573,8 @@ let follow_alloc_fail :=
     step b (fuel - 1) frame (cells.load4 b row) (first + ec + 1)
   )
 
-let step_invoke :=
-  | (b : bytes) (fuel frame at : u32) : rt_state.outcome -> (
+let step_invoke : bytes -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame at -> (
     let fn_id := cells.load b (at + 2);
     let list  := at + 4;
     let new_f := cells.load4 b (frame + 12);
@@ -591,8 +589,8 @@ let step_invoke :=
       )
   )
 
-let follow_edge :=
-  | (b : bytes) (fuel frame edge : u32) : rt_state.outcome -> (
+let follow_edge : bytes -> u32 -> u32 -> u32 -> rt_state.outcome :=
+  | b fuel frame edge -> (
     let target := code.edge_target b edge;
     let eargs  := code.edge_args edge;
     let cnt    := cells.load b eargs;
@@ -604,12 +602,11 @@ let follow_edge :=
     step b (fuel - 1) frame (cells.load4 b row) (first + cnt)
   )
 
-let copy_list_vals :=
-  | (b : bytes) (frame list to : u32) : u32 ->
-    copy_vals_from b frame (list + 2) (code.after_list b list) to
+let copy_list_vals : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b frame list to -> copy_vals_from b frame (list + 2) (code.after_list b list) to
 
-let copy_vals_from :=
-  | (b : bytes) (frame at stop to : u32) : u32 -> match at = stop with
+let copy_vals_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at stop to -> match at = stop with
     | true  -> 0
     | false -> (
       let src := cells.load b at |> val_at frame;

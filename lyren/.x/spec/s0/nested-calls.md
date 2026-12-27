@@ -38,8 +38,8 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
 
-let sum :=
-  | (data : bytes) (at total : u32) : u32 -> match at = size data with
+let sum : bytes -> u32 -> u32 -> u32 :=
+  | data at total -> match at = size data with
     | true  -> total
     | false -> sum data (at + 1) (total + get (data, at))
 ~~~
@@ -55,15 +55,15 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
 
-let blank :=
-  | (text : bytes) (at words : u32) : u32 -> match at = size text with
+let blank : bytes -> u32 -> u32 -> u32 :=
+  | text at words -> match at = size text with
     | true  -> words
     | false -> match 32 < get (text, at) with
       | true  -> word text (at + 1) (words + 1)
       | false -> blank text (at + 1) words
 
-let word :=
-  | (text : bytes) (at words : u32) : u32 -> match at = size text with
+let word : bytes -> u32 -> u32 -> u32 :=
+  | text at words -> match at = size text with
     | true  -> words
     | false -> match 32 < get (text, at) with
       | true  -> word text (at + 1) words
@@ -90,8 +90,8 @@ of small functions can still go on there. A walk over nested data asks before it
 goes deeper, so that it can still name the place that is too deep.
 
 ~~~lyren
-let visit :=
-  | (tree : bytes) (node : u32) : u32 -> match true with
+let visit : bytes -> u32 -> u32 :=
+  | tree node -> match true with
     | _ when slack () < 20 -> too_deep node
     | _                    -> visit_parts tree node
 ~~~

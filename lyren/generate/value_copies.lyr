@@ -6,8 +6,8 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let takes_copy :=
-  | (g b : bytes) (ty name : u32) : bool -> (
+let takes_copy : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ty name -> (
     let own := match is_storage ty with
       | true  -> owned_in ty
       | false -> ty;
@@ -22,8 +22,8 @@ let takes_copy :=
 // Whether every owner in a value of this type, from the part at an index on, is an
 // array. A sum that holds itself owns more than arrays. The walk knows it by the sum
 // around, and sums that hold each other by the depth.
-let arrays_own :=
-  | (g b : bytes) (ty index around left : u32) : bool -> match true with
+let arrays_own : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g b ty index around left -> match true with
     | _ when opposite (owned ty) -> true
     | _ when is_array ty         -> true
     | _ when left = 0            -> false
@@ -40,8 +40,8 @@ let arrays_own :=
 // The same for the payloads of a sum from one constructor on. The constructors of a sum
 // stand in a row, somewhere behind it. To pass over all declarations for each of them
 // costs too much, as each use of an owner asks.
-let payloads_own :=
-  | (g b : bytes) (ty index left : u32) : bool -> (
+let payloads_own : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b ty index left -> (
     let own := constructs g index (sum_index g ty);
     match true with
       | _ when opposite own -> true
@@ -52,16 +52,16 @@ let payloads_own :=
       | _ -> payloads_own g b ty (index + 1) left
   )
 
-let constructor_after :=
-  | (g : bytes) (sum index : u32) : u32 -> match true with
+let constructor_after : bytes -> u32 -> u32 -> u32 :=
+  | g sum index -> match true with
     | _ when declared_count g < index + 1 -> index
     | _ when constructs g index sum       -> index
     | _                                   -> constructor_after g sum (index + 1)
 
 // Whether a value is a row of words, from the part at an index on, that copied_word
 // copies. A sum that holds itself is not, which the depth tells.
-let words_copy :=
-  | (g : bytes) (ty index left : u32) : bool -> match true with
+let words_copy : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g ty index left -> match true with
     | _ when opposite (owned ty) -> true
     | _ when is_array ty         -> true
     | _ when left = 0            -> false
@@ -73,8 +73,8 @@ let words_copy :=
       words_copy g ty (index + 1) left
     | _                                                       -> false
 
-let slots_copy :=
-  | (g : bytes) (ty index left : u32) : bool -> match true with
+let slots_copy : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g ty index left -> match true with
     | _ when opposite (constructs g index (sum_index g ty)) -> true
     | _ when opposite (words_copy g (declared_field g index 1) 0 (left - 1)) -> false
     | _ when opposite (words_copy g (declared_field g index 2) 0 (left - 1)) -> false
@@ -83,8 +83,8 @@ let slots_copy :=
 // Whether nothing reads the value after this use. A statement before the one with the
 // use has ended. What it found may still lead into the value only through a local, so
 // each local in scope has to hold all that it says.
-let used_last :=
-  | (g b : bytes) (name : u32) : bool -> (
+let used_last : bytes -> bytes -> u32 -> bool :=
+  | g b name -> (
     let given := is_input g (find_local g b name - 1);
     let whole := declared_value g (load_word g 92 - 1);
     let body  := match node_kind b whole = tree_clauses with
@@ -100,8 +100,8 @@ let used_last :=
 
 // Whether a local other than the one of this name may lead into its value. No input
 // leads into another one before the body starts.
-let leads_from :=
-  | (g b : bytes) (name : u32) (given : bool) (index : u32) : bool -> match true with
+let leads_from : bytes -> bytes -> u32 -> bool -> u32 -> bool :=
+  | g b name given index -> match true with
     | _ when index = local_count g -> false
     | _ when same_spelling b (local_name g index) name ->
       leads_from g b name given (index + 1)
@@ -122,14 +122,14 @@ let leads_from :=
         | false -> true
     )
 
-let both_given :=
-  | (g : bytes) (given : bool) (index : u32) : bool -> match given with
+let both_given : bytes -> bool -> u32 -> bool :=
+  | g given index -> match given with
     | true  -> is_input g index
     | false -> false
 
 // Whether each payload of a sum holds all that it says, from one constructor on.
-let sum_leads_nowhere :=
-  | (g : bytes) (sum index : u32) : bool -> match constructs g index sum with
+let sum_leads_nowhere : bytes -> u32 -> u32 -> bool :=
+  | g sum index -> match constructs g index sum with
     | false -> true
     | true  -> match field_leads_nowhere g (declared_field g index 1) with
       | false -> false
@@ -137,14 +137,14 @@ let sum_leads_nowhere :=
         | false -> false
         | true  -> sum_leads_nowhere g sum (index + 1)
 
-let field_leads_nowhere :=
-  | (g : bytes) (ty : u32) : bool -> match ty with
+let field_leads_nowhere : bytes -> u32 -> bool :=
+  | g ty -> match ty with
     | 0 -> true
     | _ -> leads_nowhere g ty
 
 // Whether the statement with the use, or one behind it, names the value once more.
-let named_after :=
-  | (b : bytes) (node name : u32) : bool -> (
+let named_after : bytes -> u32 -> u32 -> bool :=
+  | b node name -> (
     let first := child_of b node;
     let own   := clause_around b first name;
     let last  := last_sibling b (child_of b own);
@@ -163,26 +163,26 @@ let named_after :=
       | _                                     -> named_within b node name true
   )
 
-let binds_step :=
-  | (b : bytes) (node : u32) : bool -> match node_kind b node = tree_assignment with
+let binds_step : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_assignment with
     | false -> false
     | true  -> opposite (node_detail b node = role_update)
 
 // Whether a value that is gone would have copied by the rule of the checker, also the
 // inputs that a function value holds.
-let moved_copy :=
-  | (g b : bytes) (ty : u32) : bool -> match is_function ty with
+let moved_copy : bytes -> bytes -> u32 -> bool :=
+  | g b ty -> match is_function ty with
     | true  -> parts_copied g b ty 0
     | false -> arrays_own g b ty 0 0 32
 
-let parts_copied :=
-  | (g b : bytes) (ty index : u32) : bool -> match true with
+let parts_copied : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ty index -> match true with
     | _ when index = part_count g ty               -> true
     | _ when moved_copy g b (part_type g ty index) -> parts_copied g b ty (index + 1)
     | _                                            -> false
 
-let copy_local :=
-  | (g b : bytes) (index at : u32) : (u32, u32) -> (
+let copy_local : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b index at -> (
     let ty    := local_type    g index;
     let place := local_operand g index;
     let last  := load_word g (local_record index + 12);
@@ -197,8 +197,8 @@ let copy_local :=
 
 // A field that is read by value, whose words stay with the value that has it. One that
 // does not copy may not leave its record.
-let copy_part :=
-  | (g b : bytes) (ty operand at : u32) : (u32, u32) -> match true with
+let copy_part : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b ty operand at -> match true with
     | _ when opposite (owned ty)                 -> (ty, operand)
     | _ when opposite (arrays_own g b ty 0 0 32) -> not_lowered g at
     | _ when opposite (words_copy g ty 0 32)     -> not_lowered g at
@@ -210,15 +210,15 @@ let generate_element := 60684
 
 // Whether a match or a let reads an element, or a part of one, where it lies, though
 // a value is asked. A loan that the program asks for has a mark, see expect_lent.
-let reads_element :=
-  | (g b : bytes) (node ty : u32) : bool -> match is_shown ty with
+let reads_element : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node ty -> match is_shown ty with
     | false -> false
     | true  -> match is_shown (noted_mark g b (unwrapped b node)) with
       | true  -> false
       | false -> passes_element b node
 
-let passes_element :=
-  | (b : bytes) (node : u32) : bool -> (
+let passes_element : bytes -> u32 -> bool :=
+  | b node -> (
     let place := unwrapped b node;
     match true with
       | _ when node_kind b place = tree_index  -> true
@@ -230,8 +230,8 @@ let passes_element :=
 // it gets a copy with blocks of its own and drops it. An element holds no loans, so the
 // loan of an array here is always a part of the element. A name for a part with other
 // owners stays a loan of it.
-let copy_names :=
-  | (g b : bytes) (index : u32) : u32 -> match index < local_count g with
+let copy_names : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> match index < local_count g with
     | false -> 0
     | true  -> (
       let ty  := local_type g index;
@@ -254,14 +254,14 @@ let copy_names :=
 
 // The words of the copy wait and then stand as one value, see values.lyr. A word that
 // owns nothing is that of the value itself.
-let copy_value :=
-  | (g b : bytes) (ty operand at : u32) : (u32, u32) -> (
+let copy_value : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b ty operand at -> (
     let _ := push_copy g b ty operand 0 at;
     (ty, gather_words g b (words_of ty) at)
   )
 
-let push_copy :=
-  | (g b : bytes) (ty operand i at : u32) : u32 -> match i = words_of ty with
+let push_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand i at -> match i = words_of ty with
     | true  -> 0
     | false -> (
       let word := match reaches_owner g ty 0 i with
@@ -271,8 +271,8 @@ let push_copy :=
       push_copy g b ty operand (i + 1) at
     )
 
-let copied_word :=
-  | (g b : bytes) (ty operand i at : u32) : u32 -> (
+let copied_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand i at -> (
     let made := fresh_variable g at;
     let _    := set_region g made (region_of g (operand + i));
     let _    := emit_binding g made;
@@ -282,8 +282,8 @@ let copied_word :=
   )
 
 // Word i of a copy, counted from the part index on. operand is the first word there.
-let emit_copied :=
-  | (g b : bytes) (ty index operand i at : u32) : u32 -> match true with
+let emit_copied : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty index operand i at -> match true with
     | _ when opposite (owned ty) -> emit_operand g b (operand + i)
     | _ when is_array ty   -> (
       let extent := elements_size g (array_element g ty) (array_length g ty);
@@ -318,8 +318,8 @@ let emit_copied :=
       emit_byte g 41
     )
 
-let emit_carried :=
-  | (g b : bytes) (ty tag operand i at : u32) : u32 -> (
+let emit_carried : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty tag operand i at -> (
     let own := carried_type g ty tag;
     match i < words_of own + 1 with
       | true  -> emit_copied g b own 0 (operand + 1) (i - 1) at
@@ -329,15 +329,15 @@ let emit_carried :=
 // The body of the helper that copies a sum. Its input v0 is the slot. A constructor
 // without a payload is a number and copies as it is. Any other one gets a slot of its
 // own. Its fields are v1 and v2, and the numbers from v3 on are those of its blocks.
-let emit_copier :=
-  | (g b : bytes) (sum : u32) : u32 -> (
+let emit_copier : bytes -> bytes -> u32 -> u32 :=
+  | g b sum -> (
     let _ := emit_text g "m : bytes) (v0 : u32) : u32 -> match slot_tag m v0 with\n";
     let _ := emit_slot_copies g b sum (constructor_after g sum sum);
     emit_text g "    | _ -> v0\n"
   )
 
-let emit_slot_copies :=
-  | (g b : bytes) (sum index : u32) : u32 -> match constructs g index sum with
+let emit_slot_copies : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b sum index -> match constructs g index sum with
     | false -> 0
     | true  -> (
       let _ := match nullary g index with
@@ -346,8 +346,8 @@ let emit_slot_copies :=
       emit_slot_copies g b sum (index + 1)
     )
 
-let emit_slot_copy :=
-  | (g b : bytes) (index : u32) : u32 -> (
+let emit_slot_copy : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
     let meaning := declared_meaning g index;
     let first   := declared_field g index 1;
     let second  := declared_field g index 2;
@@ -377,8 +377,8 @@ let emit_slot_copy :=
 
 // The block of a field with owners of its own, see stage_owner: a copy of it, in which
 // copies of what the owners name take their places. The number of the type stays.
-let emit_owner_copy :=
-  | (g b : bytes) (ty field block : u32) : u32 -> match own_block ty with
+let emit_owner_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty field block -> match own_block ty with
     | false -> 0
     | true  -> (
       let _ := emit_text     g "\n      let ";
@@ -390,8 +390,8 @@ let emit_owner_copy :=
       emit_owner_puts g b ty block 0
     )
 
-let emit_owner_words :=
-  | (g : bytes) (ty block i : u32) : u32 -> match i = words_of ty with
+let emit_owner_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty block i -> match i = words_of ty with
     | true  -> 0
     | false -> (
       let _ := match reaches_owner g ty 0 i with
@@ -408,8 +408,8 @@ let emit_owner_words :=
       emit_owner_words g ty block (i + 1)
     )
 
-let emit_owner_puts :=
-  | (g b : bytes) (ty block i : u32) : u32 -> match i = words_of ty with
+let emit_owner_puts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty block i -> match i = words_of ty with
     | true  -> 0
     | false -> (
       let _ := match reaches_owner g ty 0 i with
@@ -426,8 +426,8 @@ let emit_owner_puts :=
       emit_owner_puts g b ty block (i + 1)
     )
 
-let emit_block_copy :=
-  | (g : bytes) (block words : u32) : u32 -> (
+let emit_block_copy : bytes -> u32 -> u32 -> u32 :=
+  | g block words -> (
     let _ := emit_text     g "(block_copy m ";
     let _ := emit_variable g block;
     let _ := emit_byte     g 32;
@@ -437,8 +437,8 @@ let emit_block_copy :=
 
 // What the new slot holds for a field, whose words in the old one start at word. Where
 // the fields do not fit, each of them has one word of the slot.
-let emit_field_copy :=
-  | (g b : bytes) (ty : u32) (fits : bool) (word block i : u32) : u32 -> match true with
+let emit_field_copy : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty fits word block i -> match true with
     | _ when own_block ty -> (
       let _ := emit_byte g 32;
       emit_variable g block

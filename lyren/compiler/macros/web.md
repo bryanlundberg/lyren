@@ -6,8 +6,8 @@ stylesheet usually have separate entry points, as in the
 [component gallery](../../std/web/ui/README.md).
 
 ~~~lyren
-let menu :=
-  | (title : bytes) (links : [(bytes, bytes)]) : u32 -> template """
+let menu : bytes -> [(bytes, bytes)] -> u32 :=
+  | title links -> template """
     <nav>
       <h2>{{title}}</h2>
       {{each links with
@@ -18,8 +18,8 @@ let menu :=
     </nav>
   """
 
-let menu_css :=
-  | () : u32 -> style ("nav", """
+let menu_css : () -> u32 :=
+  | () -> style ("nav", """
     :scope {
       display: grid;
       gap: 1rem;
@@ -77,15 +77,15 @@ for a final newline. Single-line strings and blocks without a shared margin
 retain their whitespace.
 
 ~~~lyren
-let item :=
-  | (title : bytes) : u32 -> template (indent := 2, """
+let item : bytes -> u32 :=
+  | title -> template (indent := 2, """
     <li>
       {{title}}
     </li>
   """)
 
-let source :=
-  | () : bytes -> dedent (indent := keep, """
+let source : () -> bytes :=
+  | () -> dedent (indent := keep, """
     verbatim
   """)
 ~~~
@@ -103,8 +103,8 @@ expression or a nested template. The filter locates the clauses and C0
 checks the residual patterns, expressions and types.
 
 ~~~lyren
-let status :=
-  | (ready : bool) (message : bytes) : u32 -> template """
+let status : bool -> bytes -> u32 :=
+  | ready message -> template """
     {{match true with
       | _ when ready -> template """<b>{{message}}</b>"""
       | _ -> "Waiting"
@@ -140,8 +140,8 @@ current numeric item may interpolate into a stylesheet. It writes unsigned
 decimal digits.
 
 ~~~lyren
-let delays :=
-  | () : u32 -> style (card, """
+let delays : () -> u32 :=
+  | () -> style (card, """
     {{each [1, 2, 3] with
       | i -> style """
         :scope > span:nth-child({{i}}) {

@@ -2,14 +2,14 @@ let env.core.bool.(bool, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
 
-let ensure :=
-  | (ok : bool) (message : bytes) : u32 -> io_ensure ok message
+let ensure : bool -> bytes -> u32 :=
+  | ok message -> io_ensure ok message
 
-let save :=
-  | (path h : u32) : u32 -> write_file path h
+let save : u32 -> u32 -> u32 :=
+  | path h -> write_file path h
 
-let capture_in :=
-  | (argv input dir : u32) : u32 -> (
+let capture_in : u32 -> u32 -> u32 -> u32 :=
+  | argv input dir -> (
     let path := match input with
       | 0 -> "/dev/null\x00"
       | _ -> buffer input;
@@ -22,8 +22,8 @@ let capture_in :=
 // The child builds its arguments, so they take no space in this process. It
 // reads them from the record file, whose position both share, and this process
 // leaves that file alone until the child has ended.
-let capture_fd :=
-  | (argv src dir : u32) : u32 -> (
+let capture_fd : u32 -> u32 -> u32 -> u32 :=
+  | argv src dir -> (
     let (pid, dst, err) := fork_child 0;
     let _ := match pid with
       | 0 -> spawn src dst err (arguments argv dir)
@@ -34,8 +34,8 @@ let capture_fd :=
 // Start a program and go on. Its streams stay apart from those of the others
 // until end_child waits for it. This process goes on using the record file, so
 // the arguments have left that file before.
-let begin_child :=
-  | (args : bytes) (src : u32) : (u32, u32, u32) -> (
+let begin_child : bytes -> u32 -> (u32, u32, u32) :=
+  | args src -> (
     let (pid, dst, err) := fork_child 0;
     let _ := match pid with
       | 0 -> spawn src dst err args
@@ -44,15 +44,15 @@ let begin_child :=
   )
 
 // The process number, which is zero in the child, and files for both streams.
-let fork_child :=
-  | (_ : u32) : (u32, u32, u32) -> (
+let fork_child : u32 -> (u32, u32, u32) :=
+  | _ -> (
     let dst := io_result (host_memfd "out\x00");
     let err := io_result (host_memfd "err\x00");
     (io_result (host_fork 0), dst, err)
   )
 
-let end_child :=
-  | (pid : u32, dst : u32, err : u32) : u32 -> (
+let end_child : (u32, u32, u32) -> u32 :=
+  | (pid, dst, err) -> (
     let _      := replace_fd 4 dst;
     let _      := replace_fd 8 err;
     let status := io_result (host_wait pid);
@@ -61,8 +61,8 @@ let end_child :=
       | _ -> 255
   )
 
-let replace_fd :=
-  | (i fd : u32) : u32 -> (
+let replace_fd : u32 -> u32 -> u32 :=
+  | i fd -> (
     let b   := scratch 0;
     let old := load_word b i;
     let _   := match old with
@@ -71,8 +71,8 @@ let replace_fd :=
     store_word b i fd
   )
 
-let spawn :=
-  | (src dst err : u32) (args : bytes) : u32 -> (
+let spawn : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | src dst err args -> (
     let _ := redirect src 0;
     let _ := redirect dst 1;
     let _ := redirect err 2;
@@ -80,11 +80,11 @@ let spawn :=
     process_exit 127
   )
 
-let redirect :=
-  | (fd target : u32) : u32 -> io_result (host_dup (fd, target))
+let redirect : u32 -> u32 -> u32 :=
+  | fd target -> io_result (host_dup (fd, target))
 
-let arguments :=
-  | (argv dir : u32) : bytes -> (
+let arguments : u32 -> u32 -> bytes :=
+  | argv dir -> (
     let args := delimit (buffer argv) 0;
     match dir with
       | 0 when starts_directly args -> args
@@ -100,8 +100,8 @@ let arguments :=
 // Use argv directly, including empty fields. No command text goes through a
 // shell. A program with an absolute path starts at once. env looks up any
 // other program on PATH, changes the directory and says what is missing.
-let delimit :=
-  | (b : bytes) (i : u32) : bytes -> match size b - 1 - i with
+let delimit : bytes -> u32 -> bytes :=
+  | b i -> match size b - 1 - i with
     | 0 -> b
     | _ -> (
       let _ := match get (b, i) with
@@ -114,8 +114,8 @@ let delimit :=
 let fail : bytes -> u32 :=
   | message -> io_fail message
 
-let starts_directly :=
-  | (args : bytes) : bool -> match get (args, 0) with
+let starts_directly : bytes -> bool :=
+  | args -> match get (args, 0) with
     | 47 -> (
       let fd := host_open (0, 0, args);
       match fd with
@@ -135,13 +135,13 @@ let stream : u32 -> u32 :=
       | _ -> read_fd fd
   )
 
-let core_inputs :=
-  | (_ : u32) -> core_laid "layout.lyr\t"
+let core_inputs : u32 -> u32 :=
+  | _ -> core_laid "layout.lyr\t"
 
 // Keep the order of //bootstrap:core. The seed compiles one closed unit.
 // The layout named first sets the unit limits of the compiler it builds.
-let core_laid :=
-  | (layout : bytes) : u32 -> (
+let core_laid : bytes -> u32 :=
+  | layout -> (
     let state := core_pair layout "lexer.lyr\t";
     let units := core_pair "modules.lyr\t"    "image.lyr\t";
     let types := core_pair "signatures.lyr\t" "expressions.lyr\t";
@@ -149,16 +149,16 @@ let core_laid :=
     append (cat state units types) (append body (core_file "clauses.lyr"))
   )
 
-let core_pair :=
-  | (first second : bytes) : u32 -> append (core_file first) (core_file second)
+let core_pair : bytes -> bytes -> u32 :=
+  | first second -> append (core_file first) (core_file second)
 
 // Spell the core directory once. Each byte of a literal costs instructions
 // in every program that links this host.
-let core_file :=
-  | (leaf : bytes) : u32 -> append (literal "lyren/bootstrap/c0/core/") (literal leaf)
+let core_file : bytes -> u32 :=
+  | leaf -> append (literal "lyren/bootstrap/c0/core/") (literal leaf)
 
-let dependent_inputs :=
-  | (_ : u32) -> (
+let dependent_inputs : u32 -> u32 :=
+  | _ -> (
     let arena         := dependent_path "arena.lyr\t";
     let parser        := dependent_path "syntax.lyr\t";
     let terms         := dependent_path "terms.lyr\t";
@@ -198,17 +198,16 @@ let dependent_inputs :=
   )
 
 // The editor and the standalone specializer both build //compiler:dependent_core.
-let dependent_path :=
-  | (leaf : bytes) : u32 -> join (literal "lyren/compiler/dependent") (literal leaf)
+let dependent_path : bytes -> u32 :=
+  | leaf -> join (literal "lyren/compiler/dependent") (literal leaf)
 
-let join :=
-  | (dir path : u32) : u32 -> cat dir (literal "/") path
+let join : u32 -> u32 -> u32 :=
+  | dir path -> cat dir (literal "/") path
 
 // A source behind the imports of the types that C0 knows. They take three lines and 62
 // bytes.
-let with_types :=
-  | (source : u32) : u32 -> append (type_words 0) source
+let with_types : u32 -> u32 :=
+  | source -> append (type_words 0) source
 
-let type_words :=
-  | (_ : u32) : u32 ->
-    literal "let env.core.bool.(bool, false, true)\nlet env.core.num.(u32)\n\n"
+let type_words : u32 -> u32 :=
+  | _ -> literal "let env.core.bool.(bool, false, true)\nlet env.core.num.(u32)\n\n"

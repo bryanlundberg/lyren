@@ -82,16 +82,16 @@ let slot_claimed  := 3
 let slot_reserved := 4
 
 // A broken ownership invariant stops the program with its reason.
-let machine_fault :=
-  | (m reason : bytes) : u32 -> (
+let machine_fault : bytes -> bytes -> u32 :=
+  | m reason -> (
     let _ := machine_text m "fault: " 0;
     let _ := machine_text m reason    0;
     let _ := write 10;
     write 256
   )
 
-let machine_full :=
-  | (m what : bytes) : u32 -> (
+let machine_full : bytes -> bytes -> u32 :=
+  | m what -> (
     let _ := machine_text m "fault: " 0;
     let _ := machine_text m what      0;
     let _ := machine_text m " full"   0;
@@ -99,8 +99,8 @@ let machine_full :=
     write 256
   )
 
-let machine_write :=
-  | (_ : bytes) (c : u32) : u32 -> write c
+let machine_write : bytes -> u32 -> u32 :=
+  | _ c -> write c
 
 // A block holds the words of an array behind two of its own: its state, which is
 // odd while it is live and grows whenever the block changes hands, and how many
@@ -110,12 +110,12 @@ let machine_write :=
 // and word 60 how many are live.
 let block_places := 16384
 
-let built_capacity :=
-  | (_ : bytes) : u32 -> 16384
+let built_capacity : bytes -> u32 :=
+  | _ -> 16384
 
 // The place of a new block of room words and the two of its own, behind all others.
-let fresh_block :=
-  | (m : bytes) (room : u32) : u32 -> (
+let fresh_block : bytes -> u32 -> u32 :=
+  | m room -> (
     let first := word_at m 56 + 32;
     let end   := first + room + 2;
     match machine_block_room / 4 < end with
@@ -126,8 +126,8 @@ let fresh_block :=
       )
   )
 
-let bytes_new :=
-  | (m : bytes) (extent : u32) : u32 -> (
+let bytes_new : bytes -> u32 -> u32 :=
+  | m extent -> (
     let power  := block_size (extent / 4 + (extent % 4 + 3) / 4) 0 1;
     let head   := machine_block_base + power * 4;
     let block  := free_block m head power;
@@ -140,55 +140,53 @@ let bytes_new :=
     block + state / 2 * block_places
   )
 
-let bytes_sized :=
-  | (m : bytes) (extent _ : u32) : u32 -> bytes_new m extent
+let bytes_sized : bytes -> u32 -> u32 -> u32 :=
+  | m extent _ -> bytes_new m extent
 
-let block_record :=
-  | (handle : u32) : u32 -> machine_block_base + handle % block_places * 4
+let block_record : u32 -> u32 :=
+  | handle -> machine_block_base + handle % block_places * 4
 
-let block_live :=
-  | (m : bytes) (handle : u32) : bool ->
-    word_at m (block_record handle) = handle / block_places * 2 + 1
+let block_live : bytes -> u32 -> bool :=
+  | m handle -> word_at m (block_record handle) = handle / block_places * 2 + 1
 
 // Where the words of a block start.
-let block_start :=
-  | (m : bytes) (handle : u32) : u32 -> match block_live m handle with
+let block_start : bytes -> u32 -> u32 :=
+  | m handle -> match block_live m handle with
     | false -> machine_fault m "use of an array that is not live"
     | true  -> block_record handle + 8
 
 // Where the byte at an offset lies. One past the end of the block would mean that the
 // proof of an index was wrong.
-let block_spot :=
-  | (m : bytes) (handle offset : u32) : u32 -> (
+let block_spot : bytes -> u32 -> u32 -> u32 :=
+  | m handle offset -> (
     let start := block_start m handle;
     match offset < word_at m (block_record handle + 4) with
       | true  -> start + offset
       | false -> machine_fault m "index past the end of an array"
   )
 
-let block_place :=
-  | (m : bytes) (handle index : u32) : u32 -> match index < block_places with
+let block_place : bytes -> u32 -> u32 -> u32 :=
+  | m handle index -> match index < block_places with
     | true  -> block_spot m handle (index * 4)
     | false -> machine_fault m "index past the end of an array"
 
-let block_word :=
-  | (m : bytes) (handle index : u32) : u32 -> word_at m (block_place m handle index)
+let block_word : bytes -> u32 -> u32 -> u32 :=
+  | m handle index -> word_at m (block_place m handle index)
 
-let block_put :=
-  | (m : bytes) (handle index word : u32) : u32 ->
-    set_word m (block_place m handle index) word
+let block_put : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m handle index word -> set_word m (block_place m handle index) word
 
 // What the generator adds to the handle of a table, see tables.lyr.
 let block_zero := 0
 
-let table_place :=
-  | (handle : u32) : u32 -> machine_block_base + 8 + handle * 4
+let table_place : u32 -> u32 :=
+  | handle -> machine_block_base + 8 + handle * 4
 
 // Take the room of a constant table of so many bytes, whose last line may write seven
 // words behind it. A table is live from the start and stays so. It is no block that main
 // has to give back, so nothing counts it.
-let table_open :=
-  | (m : bytes) (handle extent : u32) : u32 -> (
+let table_open : bytes -> u32 -> u32 -> u32 :=
+  | m handle extent -> (
     let end := handle + (extent + 3) / 4 + 2;
     let _   := match machine_block_room / 4 < end + 7 with
       | true  -> machine_full m "array space"
@@ -198,8 +196,8 @@ let table_open :=
     set_word m (record + 4) extent
   )
 
-let block_drop :=
-  | (m : bytes) (handle : u32) : u32 -> match block_live m handle with
+let block_drop : bytes -> u32 -> u32 :=
+  | m handle -> match block_live m handle with
     | false -> machine_fault m "drop of an array that is not live"
     | true  -> (
       let record := block_record handle;
@@ -214,8 +212,8 @@ let block_drop :=
 
 // The result owns as many blocks as held says, and no other one may be live. For 2 it is
 // a block, from 3 on a value with arrays, whose print reads each. A failure has none.
-let check_blocks :=
-  | (m : bytes) (outcome result held : u32) : u32 -> (
+let check_blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m outcome result held -> (
     let owned := match held with
       | _ when held < 2    -> 0
       | _ when outcome = 1 -> 0
@@ -233,32 +231,31 @@ let check_blocks :=
 
 // The key of a built text is its record counted from one, up to the built limit. Any
 // other key is that of a literal.
-let built_key :=
-  | (index : u32) : u32 -> index + 1
+let built_key : u32 -> u32 :=
+  | index -> index + 1
 
 // The record of a text has its offset and its length.
-let text_record :=
-  | (m : bytes) (key : u32) : u32 -> match key < machine_built_limit + 1 with
+let text_record : bytes -> u32 -> u32 :=
+  | m key -> match key < machine_built_limit + 1 with
     | true  -> text_there m (machine_built_base + (key - 1) * 8)
     | false -> text_entry (key - literal_base)
 
 // A log entry is an event of its own: log, a space and the text, spelled as a value's.
-let log_start :=
-  | (m : bytes) : u32 -> machine_text m "log " 0
+let log_start : bytes -> u32 :=
+  | m -> machine_text m "log " 0
 
-let log_end :=
-  | (_ : bytes) : u32 -> write 10
+let log_end : bytes -> u32 :=
+  | _ -> write 10
 
 // A slot is held while it is live or reserved.
-let held_slot :=
-  | (m : bytes) (index : u32) : bool ->
-    match get (m, machine_slot_base + index * 16 + 3) with
+let held_slot : bytes -> u32 -> bool :=
+  | m index -> match get (m, machine_slot_base + index * 16 + 3) with
       | 1 -> true
       | 4 -> true
       | _ -> false
 
-let live_in :=
-  | (m : bytes) (provider index : u32) : bool -> match index < word_at m 4 with
+let live_in : bytes -> u32 -> u32 -> bool :=
+  | m provider index -> match index < word_at m 4 with
     | false -> false
     | true  -> (
       let slot := machine_slot_base + index * 16;
@@ -271,33 +268,33 @@ let live_in :=
     )
 
 // No slot that a provider granted may still be live when it closes.
-let check_closing :=
-  | (m : bytes) (provider : u32) : u32 -> match live_in m provider 0 with
+let check_closing : bytes -> u32 -> u32 :=
+  | m provider -> match live_in m provider 0 with
     | true  -> machine_fault m "a closed provider still holds a live slot"
     | false -> match word_at m (vector_record provider) with
       | 0 -> 0
       | _ -> machine_fault m "a closed provider still serves a vector"
 
 // A provider serves a vector from its construction on, before it grants any slot.
-let vector_record :=
-  | (provider : u32) : u32 -> machine_vector_base + provider * 4
+let vector_record : u32 -> u32 :=
+  | provider -> machine_vector_base + provider * 4
 
-let vector_opened :=
-  | (m : bytes) (handle : u32) : u32 -> (
+let vector_opened : bytes -> u32 -> u32 :=
+  | m handle -> (
     let record := vector_record (provider_number m handle);
     set_word m record (word_at m record + 1)
   )
 
-let vector_closed :=
-  | (m : bytes) (handle : u32) : u32 -> (
+let vector_closed : bytes -> u32 -> u32 :=
+  | m handle -> (
     let record := vector_record (provider_number m handle);
     set_word m record (word_at m record - 1)
   )
 
 // Whether a provider grants count slots at once, for the buffer of a vector. An
 // event says so with the count in brackets, as r+[4], r![8] and r-[4].
-let grant_room :=
-  | (m : bytes) (handle count : u32) : bool -> (
+let grant_room : bytes -> u32 -> u32 -> bool :=
+  | m handle count -> (
     let provider := provider_number m handle;
     let record   := provider_record provider;
     let capacity := word_at m record;
@@ -313,23 +310,23 @@ let grant_room :=
       )
   )
 
-let give_room :=
-  | (m : bytes) (handle count : u32) : u32 -> match word_at m 48 with
+let give_room : bytes -> u32 -> u32 -> u32 :=
+  | m handle count -> match word_at m 48 with
     | 0 -> print_room m (provider_number m handle) 45 count
     | _ -> 0
 
 // Each capacity of a vector has a block of its own in a test, as in the evaluator.
-let buffer_new :=
-  | (m : bytes) (_ extent : u32) : u32 -> bytes_new m extent
+let buffer_new : bytes -> u32 -> u32 -> u32 :=
+  | m _ extent -> bytes_new m extent
 
-let buffer_fits :=
-  | (_ _ _ : u32) : bool -> false
+let buffer_fits : u32 -> u32 -> u32 -> bool :=
+  | _ _ _ -> false
 
-let buffer_drop :=
-  | (m : bytes) (_ block : u32) : u32 -> block_drop m block
+let buffer_drop : bytes -> u32 -> u32 -> u32 :=
+  | m _ block -> block_drop m block
 
-let print_room :=
-  | (m : bytes) (provider sign count : u32) : u32 -> (
+let print_room : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m provider sign count -> (
     let _ := print_label m (provider_record provider) 0;
     let _ := write sign;
     let _ := write 91;
@@ -339,16 +336,16 @@ let print_room :=
   )
 
 // An event names the provider by its label.
-let name_provider :=
-  | (m : bytes) (record : u32) (label : bytes) : u32 -> match 23 < size label with
+let name_provider : bytes -> u32 -> bytes -> u32 :=
+  | m record label -> match 23 < size label with
     | true  -> machine_fault m "provider label too long"
     | false -> (
       let _ := set_word m (record + 4) (size label);
       copy_label m label (record + 8) 0
     )
 
-let print_label :=
-  | (m : bytes) (record i : u32) : u32 -> match i < word_at m (record + 4) with
+let print_label : bytes -> u32 -> u32 -> u32 :=
+  | m record i -> match i < word_at m (record + 4) with
     | false -> 0
     | true  -> (
       let _ := write (get (m, record + 8 + i));
@@ -358,9 +355,8 @@ let print_label :=
 // An event names the provider, then + for a grant, ! for a failed
 // request or - for a cleanup, then the payload: N when it holds a handle or a block,
 // otherwise its first word.
-let print_event :=
-  | (m : bytes) (provider sign layout first : u32) : u32 ->
-    match provider = hidden_provider with
+let print_event : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m provider sign layout first -> match provider = hidden_provider with
       | true  -> 0
       | false -> (
       let _ := print_label m (provider_record provider) 0;
@@ -373,22 +369,22 @@ let print_event :=
       write 10
     )
 
-let slots_ready :=
-  | (_ : bytes) : u32 -> 0
+let slots_ready : bytes -> u32 :=
+  | _ -> 0
 
-let slot_record :=
-  | (handle : u32) : u32 -> machine_slot_base + (handle - 1) * 16
+let slot_record : u32 -> u32 :=
+  | handle -> machine_slot_base + (handle - 1) * 16
 
-let slot_first :=
-  | (m : bytes) (handle : u32) : u32 -> word_at m (slot_record handle + 4)
+let slot_first : bytes -> u32 -> u32 :=
+  | m handle -> word_at m (slot_record handle + 4)
 
-let slot_second :=
-  | (m : bytes) (handle : u32) : u32 -> word_at m (slot_record handle + 8)
+let slot_second : bytes -> u32 -> u32 :=
+  | m handle -> word_at m (slot_record handle + 8)
 
 // A destination starts uninitialized and is written once: live with its
 // payload, or reserved for a direct initializer that fills it later.
-let fill_slot :=
-  | (m : bytes) (slot provider layout tag first second state : u32) : u32 -> (
+let fill_slot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m slot provider layout tag first second state -> (
     let _ := match get (m, slot + 3) with
       | 0 -> 0
       | _ -> machine_fault m "a slot was initialized twice";
@@ -403,8 +399,8 @@ let fill_slot :=
 // For a slot nobody asked for, see hold_slot in applications.lyr. It prints nothing.
 let hidden_provider := 255
 
-let slot_hold :=
-  | (m : bytes) (layout tag first second : u32) : u32 -> (
+let slot_hold : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m layout tag first second -> (
     let granted := word_at m 4;
     let slot    := machine_slot_base + granted * 16;
     match granted = machine_slot_limit with
@@ -418,22 +414,21 @@ let slot_hold :=
 
 // Request one slot from the selected provider and initialize it with the payload. A
 // provider without capacity reports the failure. Nothing falls back to the heap.
-let slot_place :=
-  | (m : bytes) (layout tag first second : u32) : (u32, u32) ->
-    grant_slot m layout tag first second slot_live
+let slot_place : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m layout tag first second -> grant_slot m layout tag first second slot_live
 
 // Reserve an empty slot for slot_fill. The event names the payload of the layout.
-let slot_reserve :=
-  | (m : bytes) (layout : u32) : (u32, u32) -> grant_slot m layout 0 0 0 slot_reserved
+let slot_reserve : bytes -> u32 -> (u32, u32) :=
+  | m layout -> grant_slot m layout 0 0 0 slot_reserved
 
-let reserved :=
-  | (m : bytes) (handle : u32) : bool -> match granted_handle m handle with
+let reserved : bytes -> u32 -> bool :=
+  | m handle -> match granted_handle m handle with
     | false -> false
     | true  -> get (m, slot_record handle + 3) = slot_reserved
 
 // Initialize a reserved slot, once.
-let slot_fill :=
-  | (m : bytes) (handle first : u32) : u32 -> match reserved m handle with
+let slot_fill : bytes -> u32 -> u32 -> u32 :=
+  | m handle first -> match reserved m handle with
     | false -> machine_fault m "fill of a slot that is not reserved"
     | true  -> (
       let slot := slot_record handle;
@@ -442,14 +437,14 @@ let slot_fill :=
     )
 
 // Return a reserved slot that never held a payload. Nothing is cleaned up or printed.
-let slot_release :=
-  | (m : bytes) (handle : u32) : u32 -> match reserved m handle with
+let slot_release : bytes -> u32 -> u32 :=
+  | m handle -> match reserved m handle with
     | false -> machine_fault m "release of a slot that is not reserved"
     | true  -> put (m, slot_record handle + 3, slot_dropped)
 
 // Free a live slot whose fields a match took. Nothing is left to clean up or print.
-let slot_free :=
-  | (m : bytes) (handle : u32) : u32 -> match opposite_live m handle with
+let slot_free : bytes -> u32 -> u32 :=
+  | m handle -> match opposite_live m handle with
     | true  -> machine_fault m "free of a slot that is not live"
     | false -> (
       let slot := slot_record handle;
@@ -457,8 +452,8 @@ let slot_free :=
       put (m, slot + 3, slot_dropped)
     )
 
-let grant_slot :=
-  | (m : bytes) (layout tag first second state : u32) : (u32, u32) -> (
+let grant_slot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m layout tag first second state -> (
     let provider := provider_number m (word_at m 0);
     let record   := provider_record provider;
     let capacity := word_at m record;
@@ -489,23 +484,22 @@ let grant_slot :=
       )
   )
 
-let granted_handle :=
-  | (m : bytes) (handle : u32) : bool -> match handle = 0 with
+let granted_handle : bytes -> u32 -> bool :=
+  | m handle -> match handle = 0 with
     | true  -> false
     | false -> handle < word_at m 4 + 1
 
 // Clean up a slot's payload, then its fields, last first. A bump provider keeps it.
-let slot_drop :=
-  | (m : bytes) (handle : u32) : u32 -> drop_from m handle 0
+let slot_drop : bytes -> u32 -> u32 :=
+  | m handle -> drop_from m handle 0
 
-let worker_count :=
-  | (m : bytes) (_ _ : u32) : (u32, u32) ->
-    (machine_fault m "shared count in a local run", 0)
+let worker_count : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m _ _ -> (machine_fault m "shared count in a local run", 0)
 
 // A slot with two owned fields links the waiting slots through its last
 // word. The walk visits the last field first. A zero ends the list.
-let drop_from :=
-  | (m : bytes) (handle waiting : u32) : u32 -> match waiting with
+let drop_from : bytes -> u32 -> u32 -> u32 :=
+  | m handle waiting -> match waiting with
     | _ when counted_handle handle -> (
       let _ := count_release m handle;
       drop_from m immediate_base waiting
@@ -548,21 +542,21 @@ let drop_from :=
     )
 
 // Whether a slot owns nothing before its second field.
-let drops_last :=
-  | (first layout : u32) : bool -> match immediate first with
+let drops_last : u32 -> u32 -> bool :=
+  | first layout -> match immediate first with
     | true  -> layout / 32 % 2 = 0
     | false -> false
 
-let waiting_at :=
-  | (handle : u32) : u32 -> slot_record handle + 12
+let waiting_at : u32 -> u32 :=
+  | handle -> slot_record handle + 12
 
-let owned_field :=
-  | (m : bytes) (slot layout bit at : u32) : u32 -> match layout / bit % 2 with
+let owned_field : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m slot layout bit at -> match layout / bit % 2 with
     | 1 -> word_at m (slot + at)
     | _ -> immediate_base
 
-let opposite_live :=
-  | (m : bytes) (handle : u32) : bool -> match granted_handle m handle with
+let opposite_live : bytes -> u32 -> bool :=
+  | m handle -> match granted_handle m handle with
     | false -> true
     | true  -> match get (m, slot_record handle + 3) with
       | 1 -> false
@@ -570,8 +564,8 @@ let opposite_live :=
 
 // A match reads the tag of a value without taking it: an immediate tag carries it, and
 // a live slot keeps it. Reading a slot that is not live is a fault.
-let slot_tag :=
-  | (m : bytes) (handle : u32) : u32 -> match true with
+let slot_tag : bytes -> u32 -> u32 :=
+  | m handle -> match true with
     | _ when immediate handle       -> handle - immediate_base
     | _ when opposite_live m handle -> machine_fault m "read of a slot that is not live"
     | _                             -> get (m, slot_record handle + 2)
@@ -580,15 +574,15 @@ let slot_tag :=
 // structural walk so a row or a vector also accounts for its fields. The
 // last strong handle reaches the payload once. Any count left over keeps
 // its slot live for no_live_slot. Claims produce no release events.
-let claim :=
-  | (m : bytes) (handle : u32) : u32 -> (
+let claim : bytes -> u32 -> u32 :=
+  | m handle -> (
     let _ := set_word m 48 1;
     let _ := drop_from m handle 0;
     set_word m 48 0
   )
 
-let no_live_slot :=
-  | (m : bytes) (index : u32) : u32 -> match index < word_at m 4 with
+let no_live_slot : bytes -> u32 -> u32 :=
+  | m index -> match index < word_at m 4 with
     | false -> 0
     | true  -> match get (m, machine_slot_base + index * 16 + 3) with
       | 1 -> machine_fault m "a live slot has no owner"
@@ -598,8 +592,8 @@ let no_live_slot :=
 // After a success the result owns every live slot. After a failure no slot is live.
 // Final teardown is not run, so it prints no events. A status of 1 is a failure, and
 // any other a success: an option gives its tag as the status.
-let machine_finish :=
-  | (m : bytes) (outcome result held : u32) : u32 -> (
+let machine_finish : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m outcome result held -> (
     let _ := match outcome with
       | 1 -> 0
       | _ -> match held with
@@ -624,33 +618,31 @@ let machine_finish :=
   )
 
 // The program itself prints the value that main failed with.
-let failure_starts :=
-  | (_ : bytes) : u32 -> 0
+let failure_starts : bytes -> u32 :=
+  | _ -> 0
 
-let failure_ends :=
-  | (_ : bytes) : u32 -> write 10
+let failure_ends : bytes -> u32 :=
+  | _ -> write 10
 
 // The driver of the event loop, see loops.lyr of the generator. The words of the loop
 // follow the texts: the first request, the last reading of the clock, the round and
 // whether it moved anything on. The clock is a number from zero, so a test never waits. It
 // stands still while a task can go on and then moves to the next deadline.
-let driver_submit :=
-  | (m : bytes) (_ : u32) : (u32, u32) ->
-    (word_at m (machine_loop_base + 4), word_at m (machine_loop_base + 8))
+let driver_submit : bytes -> u32 -> (u32, u32) :=
+  | m _ -> (word_at m (machine_loop_base + 4), word_at m (machine_loop_base + 8))
 
-let driver_cancel :=
-  | (_ : bytes) (_ : u32) : u32 -> 0
+let driver_cancel : bytes -> u32 -> u32 :=
+  | _ _ -> 0
 
 // driver_command of test_host.lyr has kept the answer in the request.
-let driver_finish :=
-  | (m : bytes) (request : u32) : (u32, u32, u32) ->
-    match block_word m request 5 with
+let driver_finish : bytes -> u32 -> (u32, u32, u32) :=
+  | m request -> match block_word m request 5 with
       | 0 -> (0, 0, 0)
       | 2 -> vector_finish m request
       | _ -> (block_word m request 7, block_word m request 8, block_word m request 9)
 
-let driver_wait :=
-  | (m : bytes) (seconds nanos idle : u32) : u32 -> match idle with
+let driver_wait : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m seconds nanos idle -> match idle with
     | 0 -> 0
     | 2 -> 0
     | _ -> (

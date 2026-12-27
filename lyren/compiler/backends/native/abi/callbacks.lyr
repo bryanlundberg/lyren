@@ -63,14 +63,14 @@ let state := (
   | is_draining
 )
 
-let state_at :=
-  | (registry : bytes) (at : u32) : state -> match abi.word registry (at + 16) with
+let state_at : bytes -> u32 -> state :=
+  | registry at -> match abi.word registry (at + 16) with
     | 0 -> is_free
     | 1 -> is_live
     | _ -> is_draining
 
-let become :=
-  | (registry : bytes) (at : u32) (next : state) : u32 -> (
+let become : bytes -> u32 -> state -> u32 :=
+  | registry at next -> (
     let code := match next with
       | is_free     -> 0
       | is_live     -> 1
@@ -84,17 +84,16 @@ let slot_limit := 153391690
 // A registry of slots, all free, since alloc gives zero bytes. A count whose
 // bytes would wrap gets an empty table, which refuses every registration as
 // full, rather than a smaller table.
-let {pub} create :=
-  | (slots : u32) : bytes -> match true with
+let {pub} create : u32 -> bytes :=
+  | slots -> match true with
     | _ when slots < slot_limit -> alloc (slots * slot_bytes)
     | _                         -> alloc 0
 
-let slot_count :=
-  | (registry : bytes) : u32 -> size registry / slot_bytes
+let slot_count : bytes -> u32 :=
+  | registry -> size registry / slot_bytes
 
-let state_lookup :=
-  | (registry : bytes) (at : u32) : lookup ->
-    match state_at registry at with
+let state_lookup : bytes -> u32 -> lookup :=
+  | registry at -> match state_at registry at with
       | is_live     -> live_at at
       | is_draining -> revoked_at at
       | is_free     -> revoked_at at
@@ -105,8 +104,8 @@ let state_lookup :=
 // none, and neither does one whose generation differs from its slot's,
 // which was taken again since. A free slot of the handle's generation held
 // its registration until it ended, which only a revocation begins.
-let look_up :=
-  | (registry : bytes) (handle : (u32, u32)) : lookup -> (
+let look_up : bytes -> (u32, u32) -> lookup :=
+  | registry handle -> (
     let (index, generation) := handle;
     match true with
       | _ when index < slot_count registry -> (
@@ -121,9 +120,8 @@ let look_up :=
   )
 
 // A live registration of that generation with no call in flight.
-let store :=
-  | (registry : bytes) (at : u32) (code context : (u32, u32)) (generation : u32)
-    : u32 -> (
+let store : bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
+  | registry at code context generation -> (
     let (code_low, code_high) := code;
     let (context_low, context_high) := context;
     let _ := abi.put_word registry at code_low;
@@ -144,8 +142,8 @@ let vacancy := (
   | occupied
 )
 
-let vacancy_at :=
-  | (registry : bytes) (at : u32) : vacancy -> match state_at registry at with
+let vacancy_at : bytes -> u32 -> vacancy :=
+  | registry at -> match state_at registry at with
     | is_live     -> occupied
     | is_draining -> occupied
     | is_free     -> (
@@ -157,9 +155,8 @@ let vacancy_at :=
 
 // Register a callback in the first vacant slot from i on, whose generation
 // grows by one.
-let register_from :=
-  | (registry : bytes) (code context : (u32, u32)) (i : u32) : registration ->
-    match slot_count registry - i with
+let register_from : bytes -> (u32, u32) -> (u32, u32) -> u32 -> registration :=
+  | registry code context i -> match slot_count registry - i with
     | 0 -> unregistered full
     | _ -> (
       let at := slot_bytes * i;
@@ -171,15 +168,14 @@ let register_from :=
         )
     )
 
-let {pub} register :=
-  | (registry : bytes) (code context : (u32, u32)) : registration ->
-    register_from registry code context 0
+let {pub} register : bytes -> (u32, u32) -> (u32, u32) -> registration :=
+  | registry code context -> register_from registry code context 0
 
 // Admit a call of the live registration at at: one more in flight. Lyren
 // code reports each return, so the count is that of the calls running,
 // each of which holds a frame of its caller, and it cannot wrap.
-let admit :=
-  | (registry : bytes) (at : u32) : admission -> (
+let admit : bytes -> u32 -> admission :=
+  | registry at -> (
     let _       := abi.put_word registry (at + 20) (abi.word registry (at + 20) + 1);
     let code    := (abi.word registry at, abi.word registry (at + 4));
     let context := (abi.word registry (at + 8), abi.word registry (at + 12));
@@ -189,24 +185,23 @@ let admit :=
 // Before a call: a live registration admits it with its code pointer and
 // context. One that was revoked, whether draining or ended, rejects it, and
 // so does a handle that names no registration.
-let {pub} enter :=
-  | (registry : bytes) (handle : (u32, u32)) : admission ->
-    match look_up registry handle with
+let {pub} enter : bytes -> (u32, u32) -> admission :=
+  | registry handle -> match look_up registry handle with
       | live_at at      -> admit registry at
       | revoked_at _    -> rejected revoked
       | no_registration -> rejected unknown
 
 // Free a slot whose registration ended and hand back its context.
-let ended :=
-  | (registry : bytes) (at : u32) : lifetime -> (
+let ended : bytes -> u32 -> lifetime :=
+  | registry at -> (
     let _ := become registry at is_free;
     quiescent (abi.word registry (at + 8), abi.word registry (at + 12))
   )
 
 // A registration with flight calls in flight: live, or revoked and still
 // draining, or revoked with none left, which ends it.
-let settled :=
-  | (registry : bytes) (at flight : u32) : lifetime -> (
+let settled : bytes -> u32 -> u32 -> lifetime :=
+  | registry at flight -> (
     let _ := abi.put_word registry (at + 20) flight;
     match state_at registry at with
       | is_live     -> live
@@ -214,14 +209,14 @@ let settled :=
       | is_free     -> drain registry at flight
   )
 
-let drain :=
-  | (registry : bytes) (at flight : u32) : lifetime -> match flight with
+let drain : bytes -> u32 -> u32 -> lifetime :=
+  | registry at flight -> match flight with
     | 0 -> ended registry at
     | _ -> draining flight
 
 // The return of a call of the registration at at, which must be in flight.
-let return_at :=
-  | (registry : bytes) (at : u32) : lifetime -> (
+let return_at : bytes -> u32 -> lifetime :=
+  | registry at -> (
     let flight := abi.word registry (at + 20);
     match flight with
       | 0 -> refused not_in_flight
@@ -230,18 +225,16 @@ let return_at :=
 
 // After a call returns: one fewer in flight. The last return after a
 // revocation ends the registration and frees its slot.
-let {pub} leave :=
-  | (registry : bytes) (handle : (u32, u32)) : lifetime ->
-    match look_up registry handle with
+let {pub} leave : bytes -> (u32, u32) -> lifetime :=
+  | registry handle -> match look_up registry handle with
       | live_at at      -> return_at registry at
       | revoked_at at   -> return_at registry at
       | no_registration -> refused unknown
 
 // Revoke a registration: no call begins after this. With no call in
 // flight it ends at once, and otherwise at the last return.
-let {pub} revoke :=
-  | (registry : bytes) (handle : (u32, u32)) : lifetime ->
-    match look_up registry handle with
+let {pub} revoke : bytes -> (u32, u32) -> lifetime :=
+  | registry handle -> match look_up registry handle with
       | live_at at   -> (
         let _ := become registry at is_draining;
         settled registry at (abi.word registry (at + 20))

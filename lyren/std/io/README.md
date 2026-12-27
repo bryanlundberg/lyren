@@ -77,8 +77,8 @@ result and answers with 0, so a sum of calls prints one after the other.
 ```lyren
 let env.std.io.print
 
-let main :=
-  | (_ : u32) -> print.text "line " + print.decimal 42 + print.line ""
+let main : u32 -> u32 :=
+  | _ -> print.text "line " + print.decimal 42 + print.line ""
 ```
 
 | Function | Writes |

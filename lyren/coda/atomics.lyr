@@ -18,8 +18,9 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Lower a call whose head selects a member of the prelude `atomic` family.
-let lower_atomic_op :=
-  | (b e f : bytes) (head arg ty at : u32) : (u32, u32) -> (
+let lower_atomic_op :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f head arg ty at -> (
     let member := next_sibling b (first_child b head);
     match atomic_member b member with
       | makes_atomic            -> lower_atomic_new b e f arg ty at
@@ -33,8 +34,8 @@ let lower_atomic_op :=
 
 // Lower `atomic.new e`: evaluate `e`, allocate naturally aligned flat memory,
 // and initialize it with a relaxed atomic store of the exact width.
-let lower_atomic_new :=
-  | (b e f : bytes) (arg ty at : u32) : (u32, u32) -> (
+let lower_atomic_new : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg ty at -> (
     let inner := match type_kind e ty = type_atomic with
       | true  -> resolve e (type_first e ty)
       | false -> 0;
@@ -50,8 +51,9 @@ let lower_atomic_new :=
       | _                             -> lower_atomic_new_eval b e f arg inner at
   )
 
-let lower_atomic_new_eval :=
-  | (b e f : bytes) (arg inner at : u32) : (u32, u32) -> (
+let lower_atomic_new_eval :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg inner at -> (
     let val := lower_atomic_val b e f arg inner at;
     match true with
       | _ when elaborate_failed e            -> (0, 0)
@@ -67,8 +69,8 @@ let lower_atomic_new_eval :=
   )
 
 // Lower `atomic.load cell order`.
-let lower_atomic_load :=
-  | (b e f : bytes) (arg at : u32) : (u32, u32) -> (
+let lower_atomic_load : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
     let ord_nd := match arg with
       | 0 -> 0
       | _ -> next_sibling b arg;
@@ -99,8 +101,8 @@ let lower_atomic_load :=
   )
 
 // Lower `atomic.store cell val order`.
-let lower_atomic_store :=
-  | (b e f : bytes) (arg at : u32) : (u32, u32) -> (
+let lower_atomic_store : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
     let val_nd := match arg with
       | 0 -> 0
       | _ -> next_sibling b arg;
@@ -124,8 +126,9 @@ let lower_atomic_store :=
       | _ -> lower_atomic_store_eval b e f arg val_nd inner ord at
   )
 
-let lower_atomic_store_eval :=
-  | (b e f : bytes) (arg val_nd inner ord at : u32) : (u32, u32) -> (
+let lower_atomic_store_eval :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg val_nd inner ord at -> (
     let addr := lower_atomic_cell b e f arg at;
     match true with
       | _ when elaborate_failed e            -> (0, 0)
@@ -143,8 +146,8 @@ let lower_atomic_store_eval :=
   )
 
 // Lower `atomic.swap` and `atomic.fetch_{add,sub,and,or,xor,min,max}`.
-let lower_atomic_rmw :=
-  | (b e f : bytes) (operator arg at : u32) : (u32, u32) -> (
+let lower_atomic_rmw : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f operator arg at -> (
     let val_nd := match arg with
       | 0 -> 0
       | _ -> next_sibling b arg;
@@ -167,8 +170,9 @@ let lower_atomic_rmw :=
       | _ -> lower_atomic_rmw_eval b e f operator arg val_nd inner ord at
   )
 
-let lower_atomic_rmw_eval :=
-  | (b e f : bytes) (operator arg val_nd inner ord at : u32) : (u32, u32) -> (
+let lower_atomic_rmw_eval :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f operator arg val_nd inner ord at -> (
     let addr := lower_atomic_cell b e f arg at;
     match true with
       | _ when elaborate_failed e            -> (0, 0)
@@ -182,15 +186,16 @@ let lower_atomic_rmw_eval :=
       )
   )
 
-let lower_atomic_rmw_emit :=
-  | (e f : bytes) (operator inner ord addr val at : u32) : (u32, u32) ->
-    match operator with
+let lower_atomic_rmw_emit :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f operator inner ord addr val at -> match operator with
       | 60 -> lower_atomic_minmax     e f inner    ord   addr val  true  at
       | 62 -> lower_atomic_minmax     e f inner    ord   addr val  false at
       | _  -> lower_atomic_rmw_direct e f operator inner ord  addr val   at
 
-let lower_atomic_rmw_direct :=
-  | (e f : bytes) (operator inner ord addr val at : u32) : (u32, u32) -> (
+let lower_atomic_rmw_direct :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f operator inner ord addr val at -> (
     let rmw := match operator with
       | 61  -> 0
       | 43  -> 1
@@ -211,9 +216,9 @@ let lower_atomic_rmw_direct :=
 // to an `atomic_cas` loop using failure order `relaxed` (valid for all five success
 // orders). Always executes the CAS so the requested RMW ordering is preserved even
 // when the stored value is unchanged.
-let lower_atomic_minmax :=
-  | (e f : bytes) (inner ord addr val : u32) (is_min : bool) (at : u32)
-    : (u32, u32) -> (
+let lower_atomic_minmax :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f inner ord addr val is_min at -> (
     let w        := coda_atomic_w e inner;
     let wk       := coda_word_of_scalar e inner;
     let init_old := emit_atomic_load e f w order_relaxed addr at;
@@ -251,8 +256,8 @@ let lower_atomic_minmax :=
   )
 
 // Lower `atomic.fence order` without requesting flat memory.
-let lower_atomic_fence :=
-  | (b e f : bytes) (arg at : u32) : (u32, u32) -> (
+let lower_atomic_fence : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
     let ord := match arg with
       | 0 -> 0
       | _ -> memory_order b (unwrapped b arg);
@@ -267,8 +272,8 @@ let lower_atomic_fence :=
   )
 
 // Lower the borrowed cell argument via `lower_lent` to obtain its flat-memory handle.
-let lower_atomic_cell :=
-  | (b e f : bytes) (node at : u32) : u32 -> (
+let lower_atomic_cell : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node at -> (
     let (vs, vc) := lower_lent b e f (unwrapped b node) false;
     match true with
       | _ when elaborate_failed e            -> 0
@@ -278,8 +283,8 @@ let lower_atomic_cell :=
   )
 
 // Lower a value operand of an atomic operation at concrete element type `inner`.
-let lower_atomic_val :=
-  | (b e f : bytes) (node inner at : u32) : u32 -> (
+let lower_atomic_val : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node inner at -> (
     let whole := unwrapped b node;
     match numeral_node b whole with
       | true  -> lower_numeral b e f whole inner at
@@ -295,54 +300,55 @@ let lower_atomic_val :=
 
 // Wire v1 atomic loads, RMWs, and CAS return zero-extended `i32` for `i8`/`i16`.
 // Sign-extend narrow signed integer results to preserve next_coda's invariant.
-let emit_atomic_norm :=
-  | (e f : bytes) (vid inner at : u32) : u32 -> match coda_int_signed e inner with
+let emit_atomic_norm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f vid inner at -> match coda_int_signed e inner with
     | false -> vid
     | true  -> match coda_int_width e inner < 32 with
       | true  -> emit_normalize e f vid inner at
       | false -> vid
 
-let coda_atomic_w :=
-  | (e : bytes) (inner : u32) : u32 -> match coda_int_width e inner with
+let coda_atomic_w : bytes -> u32 -> u32 :=
+  | e inner -> match coda_int_width e inner with
     | 8  -> 0
     | 16 -> 1
     | 32 -> 2
     | _  -> 3
 
-let coda_atomic_load_order :=
-  | (ord : u32) : bool -> match ord with
+let coda_atomic_load_order : u32 -> bool :=
+  | ord -> match ord with
     | 1 -> true
     | 2 -> true
     | 5 -> true
     | _ -> false
 
-let coda_atomic_store_order :=
-  | (ord : u32) : bool -> match ord with
+let coda_atomic_store_order : u32 -> bool :=
+  | ord -> match ord with
     | 1 -> true
     | 3 -> true
     | 5 -> true
     | _ -> false
 
-let emit_atomic_load :=
-  | (e f : bytes) (w ord addr at : u32) : u32 -> (
+let emit_atomic_load : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f w ord addr at -> (
     let _ := ir_use_memory f at;
     ir_emit e f op_atomic_load (coda_atomic_terms w ord 0) addr 0 1 at
   )
 
-let emit_atomic_store :=
-  | (e f : bytes) (w ord addr val at : u32) : u32 -> (
+let emit_atomic_store : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f w ord addr val at -> (
     let _ := ir_use_memory f at;
     ir_emit e f op_atomic_store (coda_atomic_terms w ord 0) addr val 0 at
   )
 
-let emit_atomic_rmw :=
-  | (e f : bytes) (rmw w ord addr val at : u32) : u32 -> (
+let emit_atomic_rmw : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f rmw w ord addr val at -> (
     let _ := ir_use_memory f at;
     ir_emit e f op_atomic_rmw (coda_atomic_terms w ord rmw) addr val 1 at
   )
 
-let emit_atomic_cas :=
-  | (e f : bytes) (w yes no addr exp des at : u32) : u32 -> (
+let emit_atomic_cas :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f w yes no addr exp des at -> (
     let _  := ir_use_memory f at;
     let vl := ir_vlist_start f;
     let _  := ir_vlist_push e f addr at;
@@ -351,8 +357,8 @@ let emit_atomic_cas :=
     ir_emit e f op_atomic_cas (coda_atomic_terms w yes no) vl 3 2 at
   )
 
-let emit_fence :=
-  | (e f : bytes) (ord at : u32) : u32 -> ir_emit e f op_fence ord 0 0 0 at
+let emit_fence : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ord at -> ir_emit e f op_fence ord 0 0 0 at
 
-let coda_atomic_terms :=
-  | (w ord extra : u32) : u32 -> w + ord * 4 + extra * 32
+let coda_atomic_terms : u32 -> u32 -> u32 -> u32 :=
+  | w ord extra -> w + ord * 4 + extra * 32

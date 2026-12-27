@@ -248,8 +248,8 @@ A function that writes its result type may call itself, and functions may
 call each other:
 
 ```lyren
-let build :=
-  | (n : u32) : tree u32 -> match n with
+let build : u32 -> tree u32 :=
+  | n -> match n with
     | 3 -> leaf 3
     | _ -> node (leaf n, build (n + 1))
 ```
@@ -266,8 +266,8 @@ The [next-dialect checker](../elaborate/) and the
 unit. The same image runs natively:
 
 ```lyren
-let add :=
-  | (a : u32) (b : u32) : u32 -> a + b
+let add : u32 -> u32 -> u32 :=
+  | a b -> a + b
 
 let main :=
   | () -> add 2 3
@@ -287,8 +287,8 @@ A unit input binds nothing and takes no parameter, so `lr_main` takes
 the machine alone. Request `V` ends the entry with a report:
 
 ```lyren
-let main :=
-  | (_ : u32) -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let m := alloc machine_size;
     let _ := machine_begin m;
     let (outcome, result) := lr_main m;
@@ -498,8 +498,8 @@ name takes the field, or the whole sum for a final name, so the match
 consumes its subject, as `mirror` does:
 
 ```lyren
-let mirror :=
-  | (t : tree u32) : tree u32 -> match t with
+let mirror : tree u32 -> tree u32 :=
+  | t -> match t with
     | leaf x      -> leaf x
     | node (l, r) -> node (mirror r, mirror l)
 ```
@@ -522,8 +522,8 @@ constructor of another type is a type error in any of them and in a match on a
 word. Arms are tried in order, so several may name one constructor:
 
 ```lyren
-let last :=
-  | (l : list u32) : u32 -> match l with
+let last : list u32 -> u32 :=
+  | l -> match l with
     | cons (x, nil)  -> x
     | cons (_, rest) -> last rest
     | nil            -> 0

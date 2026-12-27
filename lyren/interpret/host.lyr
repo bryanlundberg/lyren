@@ -18,13 +18,13 @@ let env.s0.mem.(bytes, get, put, size)
 //   e   a number and a text, as (0, "a")
 //   o   none or some, before the letter of its payload
 //   r   ok, before the letters of its payload, or err with a number
-let recorded_form :=
-  | (asked : host_operation) : (bytes, bytes, bytes) -> match asked with
+let recorded_form : host_operation -> (bytes, bytes, bytes) :=
+  | asked -> match asked with
     | op_argument     -> ("argument",   "n", "os")
     | op_pour_input   -> ("pour_input", "n", "rb")
     | op_pour_file    -> ("pour_file",  "s", "rb")
-    | op_open_file    -> ("open_file",  "s",  "rn")
-    | op_pour_open    -> ("pour_open",  "nn", "rb")
+    | op_open_file    -> ("open_file",  "s", "rn")
+    | op_pour_open    -> ("pour_open", "nn", "rb")
     | op_close_file   -> ("close_file", "n",  "ru")
     | op_give_bytes   -> ("give_bytes", "nb", "ru")
     | op_give_text    -> ("give_text",  "ns", "ru")
@@ -65,16 +65,14 @@ let recorded_form :=
     | op_pour_peer    -> ("pour_peer", "nn", "rb")
     | op_none         -> ("", "", "")
 
-let calls_operation :=
-  | (b : bytes) (head : u32) : bool ->
-    word_code b head - operation_first < operation_count
+let calls_operation : bytes -> u32 -> bool :=
+  | b head -> word_code b head - operation_first < operation_count
 
 // The scheduler of the run answers give_turn and pass_time itself, see tasks.lyr and
 // loops.lyr. An operation with async in its row pauses with the answer of the
 // record.
-let run_operation :=
-  | (b v : bytes) (head argument open at : u32) : u32 ->
-    match word_code b head with
+let run_operation : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v head argument open at -> match word_code b head with
       | 227 -> (
         let given := give_turn b v open at;
         let _     := note_start v given;
@@ -90,8 +88,8 @@ let run_operation :=
       )
 
 // The answer to an operation that waits for nothing.
-let ask_now :=
-  | (b v : bytes) (head argument at : u32) : u32 -> match word_code b head with
+let ask_now : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v head argument at -> match word_code b head with
     | 197 -> end_pour b v (pour_part  b v head argument at) at
     | 201 -> end_pour b v (pour_whole b v head argument at) at
     | 202 -> end_pour b v (pour_whole b v head argument at) at
@@ -106,8 +104,8 @@ let value_poured := 58
 // The third input is the vector. It gets room for all that the second input wants before
 // the task waits, as in a native program. One read takes 65,536 bytes at most. The first
 // input is the number of a connection or of a file that is open.
-let pour_part :=
-  | (b v : bytes) (head argument at : u32) : u32 -> (
+let pour_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v head argument at -> (
     let second := next_sibling b argument;
     let (name, _, _) := recorded_form (asked_operation (word_code b head));
     let _      := expect v name;
@@ -118,8 +116,8 @@ let pour_part :=
 
 // The second input is the vector. That of pour_file gets no room before, since nobody
 // says how much the file will take.
-let pour_whole :=
-  | (b v : bytes) (head argument at : u32) : u32 -> (
+let pour_whole : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v head argument at -> (
     let code := word_code b head;
     let (name, inputs, _) := recorded_form (asked_operation code);
     let _     := expect v name;
@@ -131,8 +129,8 @@ let pour_whole :=
     pour_behind b v head (next_sibling b argument) room at
   )
 
-let wanted_room :=
-  | (v : bytes) (wanted most : u32) : u32 -> match run_halted v with
+let wanted_room : bytes -> u32 -> u32 -> u32 :=
+  | v wanted most -> match run_halted v with
     | true  -> 0
     | false -> match value_first v wanted < most with
       | true  -> value_first v wanted
@@ -140,8 +138,8 @@ let wanted_room :=
 
 // Take the answer of the record and keep it for the vector, which first gets that much
 // room. 12 says that none was granted.
-let pour_behind :=
-  | (b v : bytes) (head argument room at : u32) : u32 -> (
+let pour_behind : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v head argument room at -> (
     let given := answered_request b v "rb" head at;
     let (vector, from) := match run_halted v with
       | true  -> (0, place_lends)
@@ -169,8 +167,8 @@ let pour_behind :=
       )
   )
 
-let find_room :=
-  | (v : bytes) (vector room at : u32) : grant -> (
+let find_room : bytes -> u32 -> u32 -> u32 -> grant :=
+  | v vector room at -> (
     let slots    := value_first v vector;
     let capacity := slots_capacity v slots;
     let length   := value_second v slots;
@@ -184,14 +182,14 @@ let find_room :=
 // The answer of the request is how many bytes came. A record may have more than the task
 // wanted, so the vector may still get no room for them. An error of the record is the
 // answer already.
-let end_pour :=
-  | (b v : bytes) (given at : u32) : u32 -> match true with
+let end_pour : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v given at -> match true with
     | _ when run_halted v -> 0
     | _ when value_kind v given = value_poured -> pour_kept b v given at
     | _                                        -> given
 
-let pour_kept :=
-  | (b v : bytes) (poured at : u32) : u32 -> (
+let pour_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v poured at -> (
     let vector := value_first  v poured;
     let part   := value_second v poured;
     let count  := element_count b v part at;
@@ -212,16 +210,16 @@ let pour_kept :=
         | slot_refused -> made_result b v word_err (number_of v 12    word_u32 at) at
   )
 
-let ask_host :=
-  | (b v : bytes) (head argument at : u32) : u32 -> (
+let ask_host : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v head argument at -> (
     let (name, inputs, answer) := recorded_form (asked_operation (word_code b head));
     let _ := expect v name;
     let _ := expect_inputs b v inputs 0 argument;
     answered_request b v answer head at
   )
 
-let answered_request :=
-  | (b v answer : bytes) (head at : u32) : u32 -> (
+let answered_request : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v answer head at -> (
     let _     := expect v " = ";
     let given := recorded_answer b v answer 0 head;
     let _     := end_request v;
@@ -232,8 +230,8 @@ let answered_request :=
   )
 
 // Compare the inputs with those of the record, from left to right.
-let expect_inputs :=
-  | (b v letters : bytes) (i argument : u32) : u32 -> match argument with
+let expect_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v letters i argument -> match argument with
     | _ when i = size letters -> 0
     | 0 -> mismatch v
     | _ -> (
@@ -242,8 +240,8 @@ let expect_inputs :=
     )
 
 // Return the value of the input.
-let expect_next :=
-  | (b v : bytes) (letter argument : u32) : u32 -> (
+let expect_next : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v letter argument -> (
     let at    := node_start b argument;
     let given := evaluate b v argument take_consume;
     let value := match run_halted v with
@@ -254,8 +252,8 @@ let expect_next :=
     value
   )
 
-let expect_input :=
-  | (b v : bytes) (letter value at : u32) : u32 -> match letter with
+let expect_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v letter value at -> match letter with
     | _ when run_halted v -> 0
     | 110 -> match recorded_number v = value_first v value with
       | true  -> 0
@@ -277,8 +275,8 @@ let expect_input :=
 
 // The octets of a byte literal go to the bytes of texts, as those of a text do when
 // the program reads it.
-let read_octets :=
-  | (b v : bytes) (value at : u32) : (u32, u32) -> match value_third v value with
+let read_octets : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v value at -> match value_third v value with
     | 0 -> (
       let node  := value_first v value;
       let start := text_used v;
@@ -294,8 +292,8 @@ let read_octets :=
     | _ -> known_span v value
 
 // The decoder keeps where it writes in two registers, as for write_fragment.
-let write_octets :=
-  | (b v : bytes) (start end at : u32) : u32 -> (
+let write_octets : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v start end at -> (
     let first   := load_word v 0;
     let second  := load_word v 4;
     let _       := take_steps v ((end - start) / 16);
@@ -318,8 +316,8 @@ let write_octets :=
 
 // The value that the record gives, by the letters of the answer from i on. head is
 // the name of the operation, where a text of the answer comes from.
-let recorded_answer :=
-  | (b v letters : bytes) (i head : u32) : u32 -> (
+let recorded_answer : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v letters i head -> (
     let at   := node_start b head;
     let next := upcoming v;
     match get (letters, i) with
@@ -363,8 +361,8 @@ let recorded_answer :=
   )
 
 // A payload that is an application stands in parentheses.
-let recorded_payload :=
-  | (b v letters : bytes) (i head : u32) : u32 -> (
+let recorded_payload : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v letters i head -> (
     let applied := match get (letters, i) with
       | 98  -> true
       | 111 -> upcoming v = 40
@@ -379,15 +377,15 @@ let recorded_payload :=
       )
   )
 
-let settled_result :=
-  | (b v : bytes) (word payload at : u32) : u32 -> match true with
+let settled_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v word payload at -> match true with
     | _ when run_halted v     -> 0
     | _ when record_differs v -> 0
     | _                       -> made_result b v word payload at
 
 // The status of a program and what it wrote.
-let recorded_ending :=
-  | (b v : bytes) (head : u32) : u32 -> (
+let recorded_ending : bytes -> bytes -> u32 -> u32 :=
+  | b v head -> (
     let at     := node_start b head;
     let _      := expect v "(";
     let status := number_of v (recorded_number v) word_u32 at;
@@ -399,16 +397,16 @@ let recorded_ending :=
   )
 
 // So many numbers in parentheses.
-let recorded_numbers :=
-  | (v : bytes) (count at : u32) : u32 -> (
+let recorded_numbers : bytes -> u32 -> u32 -> u32 :=
+  | v count at -> (
     let _     := expect v "(";
     let given := further_numbers v count at;
     let _     := expect v ")";
     given
   )
 
-let further_numbers :=
-  | (v : bytes) (count at : u32) : u32 -> (
+let further_numbers : bytes -> u32 -> u32 -> u32 :=
+  | v count at -> (
     let first := number_of v (recorded_number v) word_u32 at;
     let later := match count with
       | 1 -> 0
@@ -419,8 +417,8 @@ let further_numbers :=
     new_value v value_product first later 0 at
   )
 
-let recorded_text :=
-  | (b v : bytes) (kind : spelling) (head : u32) : u32 -> (
+let recorded_text : bytes -> bytes -> spelling -> u32 -> u32 :=
+  | b v kind head -> (
     let at     := node_start b head;
     let start  := text_used v;
     let length := keep_octets v kind at 0;
@@ -430,8 +428,8 @@ let recorded_text :=
     new_value v (form + start * 256) head 0 (length + 1) at
   )
 
-let keep_octets :=
-  | (v : bytes) (kind : spelling) (at count : u32) : u32 -> (
+let keep_octets : bytes -> spelling -> u32 -> u32 -> u32 :=
+  | v kind at count -> (
     let next := recorded_octet v kind;
     match true with
       | _ when next = 256 -> count

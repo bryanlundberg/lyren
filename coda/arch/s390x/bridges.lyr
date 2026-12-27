@@ -39,22 +39,22 @@ let {pub} can_call := true
 
 // How many words of the stack it takes: one for each input that the system gets and one
 // for the place to return to. The stack pointer stays a multiple of two words.
-let {pub} words_of :=
-  | (seen : u32) : u32 -> (seen + 2) / 2 * 2
+let {pub} words_of : u32 -> u32 :=
+  | seen -> (seen + 2) / 2 * 2
 
 // Do what the import says. Each way tests all ranges first.
-let {pub} bridge :=
-  | (b : bytes) (at count to : u32) : u32 -> match foreign.origin_of b at with
+let {pub} bridge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at count to -> match foreign.origin_of b at with
     | foreign.system     -> ask b at count to
     | foreign.process it -> must_fit b at 0 count to |> services.serve b it
 
 // Test all ranges, put what C gets on the stack, and write the output that waits.
-let {pub} open_c :=
-  | (b : bytes) (at count to : u32) : u32 -> open b at count true to
+let {pub} open_c : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at count to -> open b at count true to
 
 // Give the stack back, and return to the function that called.
-let {pub} close :=
-  | (b : bytes) (seen to : u32) : u32 -> (
+let {pub} close : bytes -> u32 -> u32 -> u32 :=
+  | b seen to -> (
     let height := bank.word * words_of seen;
     encoder.load b bank.link bank.stack (bank.word * seen) to
       |> encoder.add_number b 1 bank.stack bank.stack height
@@ -62,8 +62,8 @@ let {pub} close :=
   )
 
 // The inputs wait on the stack while the output goes out.
-let ask :=
-  | (b : bytes) (at count to : u32) : u32 -> (
+let ask : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at count to -> (
     let seen := foreign.seen b at;
     open b at count false to
       |> restore b seen
@@ -72,8 +72,8 @@ let ask :=
       |> close b seen
   )
 
-let open :=
-  | (b : bytes) (at count : u32) (for_c : bool) (to : u32) : u32 -> (
+let open : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b at count for_c to -> (
     let seen   := foreign.seen b at;
     let height := bank.word * words_of seen;
     must_fit b at 0 count to
@@ -84,8 +84,8 @@ let open :=
   )
 
 // Trap if a range is not in the memory. Only r0 and r1 change here.
-let must_fit :=
-  | (b : bytes) (at k count to : u32) : u32 -> match k with
+let must_fit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k count to -> match k with
     | _ when k = count -> to
     | _ -> (
       let next := match foreign.form_of b at k with
@@ -99,8 +99,8 @@ let must_fit :=
     )
 
 // An i32 can have anything in its upper half, so it gets zeros there before a 64-bit test.
-let inside :=
-  | (b : bytes) (at : u32) (it : foreign.limit) (k to : u32) : u32 -> match it with
+let inside : bytes -> u32 -> foreign.limit -> u32 -> u32 -> u32 :=
+  | b at it k to -> match it with
     | foreign.never -> jumps.to_known b branches.jump tables.trap to
     | foreign.start last ->
       narrow_into b k bank.spare to
@@ -118,20 +118,20 @@ let inside :=
         |> at_most b bank.spare low high
     )
 
-let length_into :=
-  | (b : bytes) (at k d to : u32) : u32 -> match is_narrow b at k with
+let length_into : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k d to -> match is_narrow b at k with
     | true  -> narrow_into b k d to
     | false -> match k < bank.passing with
       | true  -> encoder.move b d (bank.register_of (k + 1)) to
       | false -> steps.take_over b k d to
 
-let narrow_into :=
-  | (b : bytes) (k d to : u32) : u32 -> match k < bank.passing with
+let narrow_into : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k d to -> match k < bank.passing with
     | true  -> encoder.lower_half b d (bank.register_of (k + 1)) to
     | false -> steps.take_over b k d to |> encoder.lower_half b d d
 
-let at_most :=
-  | (b : bytes) (x low high to : u32) : u32 -> match high with
+let at_most : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x low high to -> match high with
     | 0 ->
       encoder.compare_number_unsigned b 1 x low to
         |> jumps.to_known b (branches.jump_if encoder.more) tables.trap
@@ -141,8 +141,8 @@ let at_most :=
         |> jumps.to_known b (branches.jump_if encoder.more) tables.trap
 
 // Put what foreign code gets for the inputs from k on into the words from j on.
-let save :=
-  | (b : bytes) (at k count j : u32) (for_c : bool) (to : u32) : u32 -> match k with
+let save : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b at k count j for_c to -> match k with
     | _ when k = count -> to
     | _ when foreign.is_seen b at k -> (
       let (x, there) := input b k bank.spare to;
@@ -152,9 +152,9 @@ let save :=
     )
     | _                             -> save b at (k + 1) count j for_c to
 
-let prepared :=
-  | (b : bytes) (at k x : u32) (for_c : bool) (to : u32) (it : foreign.form)
-    : (u32, u32) -> match it with
+let prepared :
+  bytes -> u32 -> u32 -> u32 -> bool -> u32 -> foreign.form -> (u32, u32) :=
+  | b at k x for_c to it -> match it with
       | foreign.hidden     -> (x, to)
       | foreign.floating _ -> (x, to)
       | foreign.whole      -> whole_word b at k x for_c to
@@ -173,26 +173,25 @@ let prepared :=
 
 // A Linux system call gets zeros above an i32; s390x ELF64 C expects a sign-extended
 // 32-bit signed integer.
-let whole_word :=
-  | (b : bytes) (at k x : u32) (for_c : bool) (to : u32) : (u32, u32) ->
-    match is_narrow b at k with
+let whole_word : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b at k x for_c to -> match is_narrow b at k with
       | false -> (x, to)
       | true  -> match for_c with
         | true  -> (bank.spare, encoder.with_sign  b bank.spare x to)
         | false -> (bank.spare, encoder.lower_half b bank.spare x to)
 
 // Find input k in a register, which is its own or the given one.
-let input :=
-  | (b : bytes) (k given to : u32) : (u32, u32) -> match k < bank.passing with
+let input : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b k given to -> match k < bank.passing with
     | true  -> (bank.register_of (k + 1), to)
     | false -> (given, steps.take_over b k given to)
 
 // Whether input k has the type i32 in Coda.
-let is_narrow :=
-  | (b : bytes) (at k : u32) : bool -> cells.load b (code.inputs b at + 2 + 2 * k) = 0
+let is_narrow : bytes -> u32 -> u32 -> bool :=
+  | b at k -> cells.load b (code.inputs b at + 2 + 2 * k) = 0
 
-let restore :=
-  | (b : bytes) (left to : u32) : u32 -> match left with
+let restore : bytes -> u32 -> u32 -> u32 :=
+  | b left to -> match left with
     | 0 -> to
     | _ ->
       encoder.load b (linux.input_of (left - 1)) bank.stack (bank.word * (left - 1)) to

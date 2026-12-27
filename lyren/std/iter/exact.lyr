@@ -23,11 +23,11 @@ let {pub} exact_zip := (
 )
 
 // The items the traversal will emit before its end, without pulling it.
-let {pub} exact_remaining :=
-  | (traversal (stages, cursor) : traversal) : exactness -> remaining_from stages cursor
+let {pub} exact_remaining : traversal -> exactness :=
+  | (traversal (stages, cursor)) -> remaining_from stages cursor
 
-let remaining_from :=
-  | (stages : pipeline) (cursor : u32) : exactness -> match stages with
+let remaining_from : pipeline -> u32 -> exactness :=
+  | stages cursor -> match stages with
     | span_until high        -> exact_extent cursor high
     | span_down low          -> exact_extent low    cursor
     | listed (_, count)      -> exact_extent cursor count
@@ -51,28 +51,27 @@ let remaining_from :=
     | flattening (expansion, state, inner) ->
       flat_remaining expansion state (remaining_from inner cursor)
 
-let exact_extent :=
-  | (low high : u32) : exactness -> match low with
+let exact_extent : u32 -> u32 -> exactness :=
+  | low high -> match low with
     | _ when low < high -> exactly (high - low)
     | _                 -> exactly 0
 
 // cycle: an input that is empty from its start stays empty, so its cycle
 // is exactly 0. Any other cycle never ends and has no exact length.
-let cycled_remaining :=
-  | (from_start : exactness) : exactness -> match from_start with
+let cycled_remaining : exactness -> exactness :=
+  | from_start -> match from_start with
     | not_exact     -> not_exact
     | exactly count -> match count with
       | 0 -> exactly 0
       | _ -> not_exact
 
-let taken_remaining :=
-  | (budget : bytes) (inner : pipeline) (cursor : u32) : exactness ->
-    at_most (read_word budget 0) (remaining_from inner cursor)
+let taken_remaining : bytes -> pipeline -> u32 -> exactness :=
+  | budget inner cursor -> at_most (read_word budget 0) (remaining_from inner cursor)
 
 // take: a spent budget emits nothing whatever its input; otherwise the
 // smaller of the budget and an exact input.
-let at_most :=
-  | (budget : u32) (inner : exactness) : exactness -> match budget with
+let at_most : u32 -> exactness -> exactness :=
+  | budget inner -> match budget with
     | 0 -> exactly 0
     | _ -> match inner with
       | not_exact     -> not_exact
@@ -81,9 +80,8 @@ let at_most :=
         | _                     -> exactly budget
 
 // skip: what an exact input has left after the items still to drop.
-let skipped_remaining :=
-  | (budget : bytes) (inner : pipeline) (cursor : u32) : exactness ->
-    match remaining_from inner cursor with
+let skipped_remaining : bytes -> pipeline -> u32 -> exactness :=
+  | budget inner cursor -> match remaining_from inner cursor with
       | not_exact     -> not_exact
       | exactly count -> match checked_sub count (read_word budget 0) with
         | exact rest -> exactly rest
@@ -91,24 +89,23 @@ let skipped_remaining :=
 
 // take_while and skip_while depend on their test until it fails once.
 // Then take_while emits nothing more, and skip_while the rest of its input.
-let tested_remaining :=
-  | (state : bytes) (after : exactness) : exactness -> match read_word state 0 with
+let tested_remaining : bytes -> exactness -> exactness :=
+  | state after -> match read_word state 0 with
     | 0 -> not_exact
     | _ -> after
 
 // map_while and scan can end at any item, so they are exact only once
 // they have ended: then they emit nothing more.
-let ended_remaining :=
-  | (state : bytes) : exactness -> match read_word state 0 with
+let ended_remaining : bytes -> exactness :=
+  | state -> match read_word state 0 with
     | 0 -> not_exact
     | _ -> exactly 0
 
 // step_by: of an exact input of count items, with drop items to pass
 // before the next emission and a step of n, it emits the item after the
 // drop and then every nth one.
-let strided_remaining :=
-  | (state : bytes) (inner : pipeline) (cursor : u32) : exactness ->
-    match remaining_from inner cursor with
+let strided_remaining : bytes -> pipeline -> u32 -> exactness :=
+  | state inner cursor -> match remaining_from inner cursor with
       | not_exact     -> not_exact
       | exactly count -> (
         let to_drop := read_word state 1;
@@ -122,8 +119,8 @@ let strided_remaining :=
 
 // flat_map: the words left of the current expansion, then every word of
 // the expansions to come.
-let flat_remaining :=
-  | (expansion : word_expansion) (state : bytes) (inner : exactness) : exactness -> (
+let flat_remaining : word_expansion -> bytes -> exactness -> exactness :=
+  | expansion state inner -> (
     let left := read_word state 0;
     match inner with
       | not_exact     -> not_exact
@@ -136,27 +133,27 @@ let flat_remaining :=
 // up_to and down_from expand each item into as many words as the item,
 // so they are exact only once no item is left: then the words left of
 // the current expansion are all.
-let left_once_spent :=
-  | (count left : u32) : exactness -> match count with
+let left_once_spent : u32 -> u32 -> exactness :=
+  | count left -> match count with
     | 0 -> exactly left
     | _ -> not_exact
 
 // The left words of the current repetition, then times words for each of
 // count items to come, unless that total leaves u32.
-let repeated_remaining :=
-  | (count times left : u32) : exactness -> match checked_mul count times with
+let repeated_remaining : u32 -> u32 -> u32 -> exactness :=
+  | count times left -> match checked_mul count times with
     | overflow   -> not_exact
     | exact more -> match checked_add more left with
       | exact total -> exactly total
       | overflow    -> not_exact
 
-let {pub} zip_exact :=
-  | (right left : traversal) : exact_zip -> match exact_remaining left with
+let {pub} zip_exact : traversal -> traversal -> exact_zip :=
+  | right left -> match exact_remaining left with
     | not_exact     -> length_unknown
     | exactly count -> matched_lengths count (exact_remaining right) (zip right left)
 
-let matched_lengths :=
-  | (count : u32) (other : exactness) (pairs : zipped) : exact_zip -> match other with
+let matched_lengths : u32 -> exactness -> zipped -> exact_zip :=
+  | count other pairs -> match other with
     | not_exact -> length_unknown
     | exactly other_count -> match other_count with
       | _ when other_count = count -> zipped_exactly (pairs, count)
@@ -164,8 +161,8 @@ let matched_lengths :=
 
 // Before the input ends, its rest and all of other from where other
 // starts; after, the rest of other at the shared cursor.
-let chained_remaining :=
-  | (state : bytes) (input other : pipeline) (cursor : u32) : exactness -> (
+let chained_remaining : bytes -> pipeline -> pipeline -> u32 -> exactness :=
+  | state input other cursor -> (
     match read_word state 0 with
       | 0 -> (
         let rest := remaining_from input cursor;
@@ -175,8 +172,8 @@ let chained_remaining :=
   )
 
 // Both parts in turn, unless either is uncertain or their sum leaves u32.
-let exact_sum :=
-  | (first : exactness) (second : exactness) : exactness -> match first with
+let exact_sum : exactness -> exactness -> exactness :=
+  | first second -> match first with
     | not_exact     -> not_exact
     | exactly count -> match second with
       | not_exact    -> not_exact

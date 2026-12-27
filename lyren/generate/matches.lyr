@@ -14,8 +14,8 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let lower_match :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let lower_match : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let subject := unwrapped b (first_child b node);
     let local   := match node_kind b subject = tree_name with
       | true  -> find_local g b subject
@@ -36,8 +36,8 @@ let lower_match :=
 
 // The subject is evaluated once: a number, a text, a bool, an option or a sum that
 // no local holds.
-let match_value :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let match_value : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let subject := first_child b node;
     let first   := child_of b (sibling_of b subject);
     let (given, operand) := match node_detail b node = 1 with
@@ -50,14 +50,14 @@ let match_value :=
 
 // The prefix has already run. When it cannot fail, only the receiving
 // call remains. No code can bind or re-raise a payload of type never.
-let infallible_transfer :=
-  | (g b : bytes) (node ty : u32) : bool -> match true with
+let infallible_transfer : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node ty -> match true with
     | _ when opposite (node_fact b node = cleanup_prefix) -> false
     | _ when opposite (is_outcome ty) -> false
     | _                               -> part_type g ty 1 = type_never
 
-let choose_value :=
-  | (g b : bytes) (node subject first given operand : u32) : (u32, u32) -> (
+let choose_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node subject first given operand -> (
     let lent := shows_sum g b given first;
     let ty   := match lent with
       | true  -> lent_inside given
@@ -108,8 +108,8 @@ let choose_value :=
 // Whether some arm looks through a loan at the sum that it lends. The match then reads
 // the sum where it is and leaves it to its owner, and a handle that an arm names is
 // lent in turn, see bind_lent.
-let shows_sum :=
-  | (g b : bytes) (ty clause : u32) : bool -> match clause with
+let shows_sum : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ty clause -> match clause with
     | 0 -> false
     | _ when opposite (is_loan ty) -> false
     | _ when opposite (opens_slot (lent_inside ty)) -> false
@@ -123,8 +123,8 @@ let shows_sum :=
 // Whether only names match a value of this type, which copies: a text, bytes, a
 // provider, a loan, a slice, a function and the place of a mut input. Guards tell the
 // arms apart then, as in a set of clauses whose first input is a loan.
-let named_only :=
-  | (ty : u32) : bool -> match true with
+let named_only : u32 -> bool :=
+  | ty -> match true with
     | _ when is_text ty         -> true
     | _ when ty = type_bytes    -> true
     | _ when ty = type_provider -> true
@@ -135,28 +135,27 @@ let named_only :=
     | _                         -> is_function ty
 
 // Whether the only arm of a match on a product or on () takes every value.
-let takes_product :=
-  | (g b : bytes) (ty clause : u32) : bool -> match true with
+let takes_product : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ty clause -> match true with
     | _ when opposite (has_parts ty)   -> false
     | _ when 0 < next_sibling b clause -> false
     | _ when 0 < arm_guard b clause    -> false
     | _                                -> open_place g b (child_of b clause) ty 0 0 = 0
 
 // Whether a pattern may take a value apart into parts, of which () has none.
-let has_parts :=
-  | (ty : u32) : bool -> match ty = type_unit with
+let has_parts : u32 -> bool :=
+  | ty -> match ty = type_unit with
     | true  -> true
     | false -> is_product ty
 
-let unread_match :=
-  | (g : bytes) (at : u32) : bool -> 0 < lacking g lacking_expression at
+let unread_match : bytes -> u32 -> bool :=
+  | g at -> 0 < lacking g lacking_expression at
 
 // The match owns a sum that no local holds. Unless its arms consume the
 // value, it drops the value once the selected arm has its own, or with
 // the rest when the match fails.
-let match_held :=
-  | (g b : bytes) (ty handle first at number : u32) : (u32, u32) ->
-    match consumes g b ty first with
+let match_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b ty handle first at number -> match consumes g b ty first with
       | true  -> select_tag g b ty handle first at number true
       | false -> (
         let _ := push_unwind g unwind_drop handle at;
@@ -169,8 +168,9 @@ let match_held :=
 // A sum's tag, read from its slot in place, selects the arm, or the number of the arm
 // where chosen_arm gave one. Register 108 tells the arms whether they consume the
 // subject.
-let select_tag :=
-  | (g b : bytes) (ty handle first at number : u32) (takes : bool) : (u32, u32) -> (
+let select_tag :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
+  | g b ty handle first at number takes -> (
     let outer    := load_word g 108;
     let consumed := match takes with
       | true  -> handle
@@ -194,9 +194,8 @@ let select_tag :=
 // selects it. Guards run in the order of the arms, so number_arms tries them in turn,
 // as it does where no pattern looks inside the subject. A decision finds the arm of
 // any other match.
-let chosen_arm :=
-  | (g b : bytes) (ty operand first at : u32) (lent : bool) : u32 ->
-    match generation_failed g with
+let chosen_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b ty operand first at lent -> match generation_failed g with
       | true  -> 0
       | false -> (
         let outer  := hold_guard g lent;
@@ -217,8 +216,8 @@ let chosen_arm :=
 
 // The subject that a decision reads. A match inside a guard decides on one of
 // its own, so the match around it names its subject again after its guards.
-let decide_on :=
-  | (g : bytes) (ty operand at : u32) : u32 -> (
+let decide_on : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty operand at -> (
     let _ := set_decision g 4 ty;
     let _ := set_decision g 8 operand;
     let _ := store_word g generate_place_base 0;
@@ -228,8 +227,8 @@ let decide_on :=
 // A local subject must still hold its value, which moves into the match. The scope of
 // the local no longer drops it. A sum that copies and is named later on stays with its
 // local: arms that name no owner in it read it where it is, and any others get a copy.
-let match_sum :=
-  | (g b : bytes) (node index : u32) : (u32, u32) -> (
+let match_sum : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b node index -> (
     let subject := first_child b node;
     let first   := child_of b (sibling_of b subject);
     let ty      := local_type    g index;
@@ -272,16 +271,16 @@ let match_sum :=
 // numeral as a pattern here, as in the checker, and a text takes none either, so its
 // arms are names with guards. Whether the arms need the numbers that number_arms
 // gives them.
-let check_numerals :=
-  | (g b : bytes) (ty first : u32) : bool -> (
+let check_numerals : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ty first -> (
     let _ := check_arms g b ty first first;
     match wide_type ty with
       | true  -> true
       | false -> some_guard b first
   )
 
-let check_arms :=
-  | (g b : bytes) (ty first clause : u32) : u32 -> (
+let check_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty first clause -> (
     let next := match generation_step g (node_start b clause) with
       | false -> 0
       | true  -> check_arm g b ty first clause;
@@ -291,8 +290,8 @@ let check_arms :=
   )
 
 // The arm to check after this one, or zero.
-let check_arm :=
-  | (g b : bytes) (ty first clause : u32) : u32 -> (
+let check_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty first clause -> (
     let written := child_of b (child_of b clause);
     let pattern := bare_pattern b written;
     let next    := sibling_of b clause;
@@ -327,22 +326,22 @@ let check_arm :=
   )
 
 // An arm that leaves values over needs one after it.
-let later_arm :=
-  | (g : bytes) (next at : u32) : u32 -> match next with
+let later_arm : bytes -> u32 -> u32 -> u32 :=
+  | g next at -> match next with
     | 0 -> refuse g violated_coverage at
     | _ -> next
 
 // A catch-all must be the last arm: C0 refuses the arms after it.
-let last_arm :=
-  | (g b : bytes) (next : u32) : u32 -> match next with
+let last_arm : bytes -> bytes -> u32 -> u32 :=
+  | g b next -> match next with
     | 0 -> 0
     | _ -> lacking g lacking_expression (node_start b next)
 
 // Whether an arm before stop without a guard already names the numeral. Each
 // comparison counts as eight steps, so a long list of arms ends in the step
 // limit.
-let repeated :=
-  | (g b : bytes) (pattern clause stop : u32) : bool -> match clause = stop with
+let repeated : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b pattern clause stop -> match clause = stop with
     | true  -> false
     | false -> match generation_step g (node_start b clause) with
       | false -> false
@@ -358,8 +357,8 @@ let repeated :=
           | false -> repeated g b pattern (sibling_of b clause) stop
       )
 
-let same_numeral :=
-  | (b : bytes) (left right : u32) : bool -> (
+let same_numeral : bytes -> u32 -> u32 -> bool :=
+  | b left right -> (
     let first  := unwrapped b left;
     let second := unwrapped b right;
     match numeral_node b second with
@@ -377,29 +376,29 @@ let same_numeral :=
   )
 
 // The digits of a numeral without its leading zeros, so none for zero.
-let counting_digits :=
-  | (b : bytes) (numeral : u32) : (u32, u32) -> (
+let counting_digits : bytes -> u32 -> (u32, u32) :=
+  | b numeral -> (
     let number := unsigned_number b numeral;
     let stop   := node_end b number;
     (past_zeros b (node_start b number) stop, stop)
   )
 
-let past_zeros :=
-  | (b : bytes) (i stop : u32) : u32 -> match true with
+let past_zeros : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match true with
     | _ when i = stop             -> i
     | _ when source_byte b i = 48 -> past_zeros b (i + 1) stop
     | _                           -> i
 
-let same_digits :=
-  | (b : bytes) (i other stop : u32) : bool -> match true with
+let same_digits : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b i other stop -> match true with
     | _ when i = stop -> true
     | _ when source_byte b i = source_byte b other ->
       same_digits b (i + 1) (other + 1) stop
     | _                                            -> false
 
 // The number of a sum's constructors from a declaration on, added to count.
-let variants :=
-  | (g : bytes) (sum index count : u32) : u32 -> match index < declared_count g with
+let variants : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g sum index count -> match index < declared_count g with
     | false -> count
     | true  -> (
       let more := match constructs g index sum with
@@ -409,8 +408,8 @@ let variants :=
     )
 
 // Whether a declaration is a constructor of the sum.
-let constructs :=
-  | (g : bytes) (index sum : u32) : bool -> match true with
+let constructs : bytes -> u32 -> u32 -> bool :=
+  | g index sum -> match true with
     | _ when declared_count g < index + 1 -> false
     | _ when opposite (declared_kind g index = kind_constructor) -> false
     | _ -> constructor_sum (declared_meaning g index) = sum
@@ -427,8 +426,9 @@ let constructs :=
 //
 // The first pass over the arms finds what they move from outside the match. If they
 // move something, the second one starts where the first did, see given.lyr.
-let select_arm :=
-  | (g b : bytes) (subject scrutinee operand first at number : u32) : (u32, u32) -> (
+let select_arm :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b subject scrutinee operand first at number -> (
     let last := match load_word g 100 = first with
       | true  -> given_word g 16
       | false -> 0;
@@ -467,8 +467,9 @@ let select_arm :=
     (ty, value)
   )
 
-let lower_choice :=
-  | (g b : bytes) (subject scrutinee operand first at number : u32) : (u32, u32) -> (
+let lower_choice :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b subject scrutinee operand first at number -> (
     let marked  := load_word g 100;
     let written := load_word g 112;
     let whole   := marked = first;
@@ -507,10 +508,9 @@ let lower_choice :=
 // Where an arrow is written each arm gives a function to it. If they are not the same one,
 // the match gives a value of a place, see one_of.lyr. first is the first arm. The value
 // reaches what any arm's value reaches.
-let lower_arms :=
-  | (g b : bytes) (first subject operand clause value checked agreed number : u32)
-    : u32 ->
-    match clause with
+let lower_arms :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b first subject operand clause value checked agreed number -> match clause with
       | 0 -> match agreed with
         | 0 -> type_never
         | _ -> agreed
@@ -559,8 +559,8 @@ let lower_arms :=
 // given.lyr. It gives no task, whose words end with it. C0 takes the frame
 // words of an arm's bindings back at its end, so the next arm reuses their
 // variables, and only the widest arm counts against limit 6.
-let lower_arm :=
-  | (g b : bytes) (subject operand clause value number : u32) : u32 -> (
+let lower_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b subject operand clause value number -> (
     let body      := arm_body b clause;
     let floor     := unwind_floor g;
     let groups    := load_word g 40;
@@ -623,8 +623,8 @@ let lower_arm :=
 // by its word. The last arm, a catch-all or the last constructor that the
 // arms cover, is _ in S0, which needs no more: a name in a word match reads
 // the subject's operand instead of an S0 binding.
-let emit_pattern :=
-  | (g b : bytes) (clause : u32) : u32 -> (
+let emit_pattern : bytes -> bytes -> u32 -> u32 :=
+  | g b clause -> (
     let (head, _) := pattern_parts b (child_of b clause);
     let (ty, value) := pattern_head g b (child_of b clause);
     match true with
@@ -637,8 +637,8 @@ let emit_pattern :=
 
 // The names of an arm bind the subject of type ty, or what the pattern finds
 // in it: a name in a match on a number or a text the subject itself.
-let bind_names :=
-  | (g b : bytes) (clause ty operand : u32) (consuming : bool) : u32 -> (
+let bind_names : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b clause ty operand consuming -> (
     let patterns := child_of b clause;
     let (head, _) := pattern_parts b patterns;
     match true with
@@ -649,15 +649,14 @@ let bind_names :=
   )
 
 // A numeral names nothing.
-let bind_word :=
-  | (g b : bytes) (head ty operand : u32) : u32 ->
-    match node_kind b head = tree_name with
+let bind_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b head ty operand -> match node_kind b head = tree_name with
       | true  -> bind_copy g b head ty operand
       | false -> 0
 
 // A guard has a loan of the text, and the arm that runs owns it.
-let bind_text :=
-  | (g b : bytes) (head operand : u32) (consuming : bool) : u32 -> match consuming with
+let bind_text : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | g b head operand consuming -> match consuming with
     | false -> bind_word g b head (loan_type type_string) operand
     | true  -> (
       let mark := local_count g;

@@ -49,20 +49,19 @@ let env.package.arch.wides
 
 // An entry for C brings no memory, no streams and no budget, so its module
 // can have none of these instructions.
-let {pub} ready :=
-  | (b : bytes) : u32 -> match cells.load4 b tables.exhausted with
+let {pub} ready : bytes -> u32 :=
+  | b -> match cells.load4 b tables.exhausted with
     | 0 -> text.stop "unsupported instruction"
     | _ -> 0
 
 // A program without a system has no routine for the streams.
-let provided :=
-  | (b : bytes) (routine : u32) (reason : bytes) : u32 ->
-    match cells.load4 b routine with
+let provided : bytes -> u32 -> bytes -> u32 :=
+  | b routine reason -> match cells.load4 b routine with
       | 0 -> text.stop reason
       | _ -> 0
 
-let {pub} instruction :=
-  | (b : bytes) (at v to : u32) : u32 -> (
+let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
     let _ := ready b;
     match code.operation b at |> words.action_of with
       | words.load8     -> load b at v widths.one  to
@@ -92,8 +91,8 @@ let {pub} instruction :=
   )
 
 // A load whose result nobody reads can still trap.
-let load :=
-  | (b : bytes) (at v : u32) (many : widths.width) (to : u32) : u32 -> (
+let load : bytes -> u32 -> u32 -> widths.width -> u32 -> u32 :=
+  | b at v many to -> (
     let (from, next) := access.reach b (cells.load b (at + 2)) many to;
     match tables.spot b v with
       | 0 -> next
@@ -103,15 +102,15 @@ let load :=
       )
   )
 
-let store :=
-  | (b : bytes) (at : u32) (many : widths.width) (to : u32) : u32 -> (
+let store : bytes -> u32 -> widths.width -> u32 -> u32 :=
+  | b at many to -> (
     let (target, then) := access.reach  b (cells.load b (at + 2)) many to;
     let (x, next)      := access.stored b (cells.load b (at + 4)) then;
     access.store b x many target next
   )
 
-let load_wide :=
-  | (b : bytes) (at v to : u32) : u32 -> (
+let load_wide : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
     let (from, next) := access.reach b (cells.load b (at + 2)) widths.sixteen to;
     match tables.spot b v with
       | 0 -> next
@@ -121,8 +120,8 @@ let load_wide :=
       )
   )
 
-let store_wide :=
-  | (b : bytes) (at to : u32) : u32 -> (
+let store_wide : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
     let (target, then) := access.reach b (cells.load b (at + 2)) widths.sixteen to;
     let (x, next) := wides.in_register b (cells.load b (at + 4)) wides.second then;
     access.store b x widths.sixteen target next
@@ -131,16 +130,16 @@ let store_wide :=
 // A routine copies or fills. It takes its operands in registers of the lowerer, where no
 // value lives, so they may come in any order. The count is first, since a processor with
 // only two such registers puts it somewhere else before the others come.
-let ask :=
-  | (b : bytes) (at routine to : u32) : u32 ->
+let ask : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at routine to ->
     hand b (at + 6) ranges.count to
       |> ranges.keep_count b
       |> hand b (at + 2) ranges.target
       |> hand b (at + 4) ranges.source
       |> jumps.to_known b branches.call routine
 
-let hand :=
-  | (b : bytes) (operand d to : u32) : u32 -> (
+let hand : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b operand d to -> (
     let (x, next) := bring.operand b operand d to;
     match x with
       | _ when x = d -> next
@@ -148,24 +147,23 @@ let hand :=
   )
 
 // A result that a register already has.
-let given :=
-  | (b : bytes) (v from to : u32) : u32 ->
-    match tables.spot b v |> seats.of_word with
+let given : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v from to -> match tables.spot b v |> seats.of_word with
       | seats.nowhere    -> to
       | seats.register d -> steps.move b (bank.register_of d) from to
       | seats.slot     n -> steps.keep b from n to
 
 // A check right behind its comparison is a branch of that.
-let check :=
-  | (b : bytes) (at to : u32) : u32 -> match witness.subject_of b at with
+let check : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match witness.subject_of b at with
     | forms.flags -> (
       let (w, next) := compute.goes b (at - 6) to;
       jumps.to_known b (branches.unless w) tables.trap next
     )
     | forms.value -> cells.load b (at + 2) |> not_zero b to
 
-let not_zero :=
-  | (b : bytes) (to v : u32) : u32 -> match v with
+let not_zero : bytes -> u32 -> u32 -> u32 :=
+  | b to v -> match v with
     | _ when constants.is_known b v -> match constants.low b v with
       | 0 -> jumps.to_known b branches.jump tables.trap to
       | _ -> to
@@ -175,29 +173,29 @@ let not_zero :=
       jumps.to_known b w tables.trap next
     )
 
-let output :=
-  | (b : bytes) (at to : u32) : u32 -> (
+let output : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
     let _ := provided b tables.output "unsupported write without a system";
     hand b (at + 2) streams.byte to
       |> jumps.to_known b branches.call tables.output
   )
 
-let send :=
-  | (b : bytes) (at v to : u32) : u32 -> (
+let send : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
     let _ := provided b tables.send "unsupported instruction";
     let _ := cells.store4 b tables.sends 1;
     ask b at tables.send to |> given b v streams.byte
   )
 
-let stop :=
-  | (b : bytes) (at to : u32) : u32 -> (
+let stop : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
     let _ := provided b tables.stop "unsupported instruction";
     hand b (at + 2) ranges.target to
       |> jumps.to_known b branches.jump tables.stop
   )
 
-let {pub} charge :=
-  | (b : bytes) (at to : u32) : u32 -> (
+let {pub} charge : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
     let _ := ready b;
     let n := cells.load4 b (at + 2);
     match code.operation b at |> words.charge_of with

@@ -13,8 +13,8 @@ let rule_stage := 14
 
 // Each name costs these rules a lookup. So only the pass that reads each
 // declaration once asks, and only in a unit that uses comptime.
-let stages_read :=
-  | (e g : bytes) : bool -> match load_word g 28 with
+let stages_read : bytes -> bytes -> bool :=
+  | e g -> match load_word g 28 with
     | 0 -> 0 < load_word e 28
     | _ -> false
 
@@ -27,19 +27,18 @@ let bound_at_build := 2
 
 let bound_as_type  := 3
 
-let bound_as :=
-  | (e : bytes) (index : u32) : u32 -> load_word e (binding_row index + 8)
+let bound_as : bytes -> u32 -> u32 :=
+  | e index -> load_word e (binding_row index + 8)
 
 // Mark the bindings that an input brought in, the ones from from on.
-let mark_input :=
-  | (b e : bytes) (pattern from : u32) : u32 ->
-    match stage_mark b (input_type b pattern) with
+let mark_input : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e pattern from -> match stage_mark b (input_type b pattern) with
       | 0 when braced b pattern -> mark_bound e from bound_as_type
       | 0 -> mark_bound e from bound_at_run
       | _ -> mark_bound e from bound_at_build
 
-let mark_bound :=
-  | (e : bytes) (index how : u32) : u32 -> match index = binding_count e with
+let mark_bound : bytes -> u32 -> u32 -> u32 :=
+  | e index how -> match index = binding_count e with
     | true  -> 0
     | false -> (
       let _ := store_word e (binding_row index + 8) how;
@@ -48,8 +47,8 @@ let mark_bound :=
 
 // comptime e, the braces of a call or parentheses. Braces hold types, whose
 // names are no values, and the checker reports a comptime in them.
-let walk_group :=
-  | (b e g : bytes) (node returned : u32) : u32 -> (
+let walk_group : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g node returned -> (
     let inner := first_child b node;
     let uses  := load_word e 28;
     match true with
@@ -65,16 +64,16 @@ let walk_group :=
       )
   )
 
-let walk_stage :=
-  | (b e g : bytes) (expression : u32) : u32 -> (
+let walk_stage : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g expression -> (
     let outer := load_word e 24;
     let _     := store_word e 24 (binding_count e + 1);
     let _     := walk b e g expression;
     store_word e 24 outer
   )
 
-let staged_name :=
-  | (b e g : bytes) (node : u32) : u32 -> (
+let staged_name : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g node -> (
     let _ := stage_name b e node;
     refer b e g node
   )
@@ -84,8 +83,8 @@ let staged_name :=
 // comptime input is at each call, but no filter follows either yet. A
 // function with a comptime input that is not called, as in let g := f, would
 // lose what it asks of a call.
-let stage_name :=
-  | (b e : bytes) (node : u32) : u32 -> (
+let stage_name : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
     let at    := node_start b node;
     let found := find_local b e node;
     match found with
@@ -100,35 +99,34 @@ let stage_name :=
   )
 
 // cpu.find asks the processor that runs the program, which is no input of a build.
-let asks_processor :=
-  | (b e : bytes) (node : u32) : bool -> match word_code b node = word_cpu_find with
+let asks_processor : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match word_code b node = word_cpu_find with
     | true  -> 0 < load_word e 24
     | false -> false
 
 // The first input from pattern on whose argument is known at build time, or
 // zero.
-let staged_from :=
-  | (b : bytes) (pattern : u32) : u32 -> match pattern with
+let staged_from : bytes -> u32 -> u32 :=
+  | b pattern -> match pattern with
     | 0 -> 0
     | _ when 0 < stage_mark b (input_type b pattern) -> pattern
     | _ -> staged_from b (next_sibling b pattern)
 
 // A part of a product takes no argument of its own, so none can be known at
 // build time alone.
-let staged_part :=
-  | (b e : bytes) (part : u32) : u32 ->
-    unsupported e missing_binder_type (node_start b (staged_from b part))
+let staged_part : bytes -> bytes -> u32 -> u32 :=
+  | b e part -> unsupported e missing_binder_type (node_start b (staged_from b part))
 
 // The first input of the function that a call names, when some input of it is
 // a comptime one, or zero.
-let staged_call :=
-  | (b e g : bytes) (name : u32) : u32 -> match name with
+let staged_call : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g name -> match name with
     | _ when stages_read e g -> staged_inputs b e (referent b e name)
     | _                      -> 0
 
 // The same of the declaration found, which is counted from one.
-let staged_inputs :=
-  | (b e : bytes) (found : u32) : u32 -> (
+let staged_inputs : bytes -> bytes -> u32 -> u32 :=
+  | b e found -> (
     let clause := match found with
       | 0 -> 0
       | _ -> only_clause b (declaration_value e (found - 1));
@@ -142,8 +140,8 @@ let staged_inputs :=
 // A comptime input belongs to the one clause of a declared function without
 // a signature, so that a name of the function tells its calls what they
 // need. The other places wait for function types that say so.
-let place_stage :=
-  | (b e g : bytes) (list clause : u32) : u32 -> (
+let place_stage : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g list clause -> (
     let staged   := staged_from b (first_child b (first_child b clause));
     let index    := load_word g 16;
     let declared := match true with
@@ -158,8 +156,8 @@ let place_stage :=
 
 // A call gives every comptime input its argument. The inputs after the last
 // of them may wait, as x does in let double := scale 2.
-let walk_staged :=
-  | (b e g : bytes) (node name pattern : u32) : u32 -> (
+let walk_staged : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e g node name pattern -> (
     let _    := refer b e g name;
     let rest := walk_supplied b e g node pattern;
     match staged_from b rest with
@@ -171,8 +169,8 @@ let walk_staged :=
 // holds, the innermost first, as f takes m and then n in (f m) n. Each level
 // takes a level of depth, see walk_levels. Give the first input that is left,
 // or zero.
-let walk_supplied :=
-  | (b e g : bytes) (node pattern : u32) : u32 -> (
+let walk_supplied : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g node pattern -> (
     let inner := inner_call b node;
     let left  := match inner with
       | 0 -> pattern
@@ -183,8 +181,8 @@ let walk_supplied :=
   )
 
 // Braces with type arguments fill no input.
-let walk_arguments :=
-  | (b e g : bytes) (pattern argument : u32) : u32 -> match argument with
+let walk_arguments : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g pattern argument -> match argument with
     | 0 -> pattern
     | _ when pattern = 0 -> walk_beyond b e g argument
     | _ when braced b argument -> (
@@ -201,8 +199,8 @@ let walk_arguments :=
     )
 
 // The arguments of what the function gives.
-let walk_beyond :=
-  | (b e g : bytes) (argument : u32) : u32 -> (
+let walk_beyond : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g argument -> (
     let _ := walk_children b e g argument;
     0
   )
@@ -213,8 +211,8 @@ let walk_beyond :=
 // without a run-time input may be known, but nothing asks for its value, so
 // it is unsupported until its source says comptime. A name that nothing binds
 // passes, since the checker rejects it.
-let walk_known :=
-  | (b e g : bytes) (argument : u32) : u32 -> (
+let walk_known : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g argument -> (
     let known := known_value b e argument;
     let _     := match known with
       | true  -> walk b e g argument
@@ -225,8 +223,8 @@ let walk_known :=
       | _ -> unsupported e missing_expression (node_start b argument)
   )
 
-let known_value :=
-  | (b e : bytes) (node : u32) : bool -> (
+let known_value : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
     let inner := first_child b node;
     let word  := word_code b node;
     match node_kind b node with
@@ -242,8 +240,8 @@ let known_value :=
   )
 
 // A number, comptime e, true or false.
-let written_value :=
-  | (b : bytes) (node : u32) : bool -> (
+let written_value : bytes -> u32 -> bool :=
+  | b node -> (
     let inner := first_child b node;
     match node_kind b node with
       | 1  -> word_code b node - 3 < 2
@@ -261,13 +259,13 @@ let written_value :=
 // Keep in register 28 whether the unit has a comptime expression or input,
 // which request K of the evaluator takes out of the tree that the generator
 // reads.
-let note_stages :=
-  | (b e : bytes) : u32 -> match has_stage b syntax_node_base with
+let note_stages : bytes -> bytes -> u32 :=
+  | b e -> match has_stage b syntax_node_base with
     | true  -> store_word e 28 1
     | false -> 0
 
-let has_stage :=
-  | (b : bytes) (node : u32) : bool -> match true with
+let has_stage : bytes -> u32 -> bool :=
+  | b node -> match true with
     | _ when opposite (node < load_word b 20) -> false
     | _ when 0 < stage_mark b node            -> true
     | _                                       -> has_stage b (node + 20)

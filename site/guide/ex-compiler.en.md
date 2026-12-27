@@ -34,8 +34,8 @@ let verdict := (
 let main :=
   | () -> sessions (alloc 63) 6
 
-let sessions :=
-  | (buf : bytes) (remaining : u32) : u32 -> match remaining with
+let sessions : bytes -> u32 -> u32 :=
+  | buf remaining -> match remaining with
     | 0 -> 0
     | _ -> (
       let (n, done) := collect buf 0;
@@ -51,8 +51,8 @@ let sessions :=
     )
 
 // Consume the entire line even on overflow. One extra count records the error.
-let collect :=
-  | (buf : bytes) (n : u32) : (u32, bool) -> (
+let collect : bytes -> u32 -> (u32, bool) :=
+  | buf n -> (
     let b := read 0;
     match b with
       | 4294967295 -> (n, true)
@@ -67,25 +67,25 @@ let collect :=
       | _                   -> collect buf (size buf + 1)
   )
 
-let line :=
-  | (s : bytes) : u32 -> (
+let line : bytes -> u32 :=
+  | s -> (
     let _ := print s;
     write 10
   )
 
-let print :=
-  | (s : bytes) : u32 -> show s 0 (size s)
+let print : bytes -> u32 :=
+  | s -> show s 0 (size s)
 
-let show :=
-  | (s : bytes) (i end : u32) : u32 -> match i < end with
+let show : bytes -> u32 -> u32 -> u32 :=
+  | s i end -> match i < end with
     | false -> 0
     | true  -> (
       let _ := write (get (s, i));
       show s (i + 1) end
     )
 
-let session :=
-  | (src : bytes) (n : u32) : u32 -> match digit (get (src, 0)) with
+let session : bytes -> u32 -> u32 :=
+  | src n -> match digit (get (src, 0)) with
     | false -> line (bytes "expected digit for x")
     | true  -> (
       let x    := get (src, 0) - 48;
@@ -120,8 +120,8 @@ let session :=
     )
 
 // Choose the cheapest order for every subtree. Keep ties stable.
-let schedule :=
-  | (e : tree) : (tree, u32) -> match e with
+let schedule : tree -> (tree, u32) :=
+  | e -> match e with
     | atom _ -> (e, 1)
     | branch (op, l, r) -> (
       let (a, p) := schedule l;
@@ -133,19 +133,19 @@ let schedule :=
         | _              -> (branch (op, b, a), q)
     )
 
-let digit :=
-  | (b : u32) : bool -> (b - 48) < 10
+let digit : u32 -> bool :=
+  | b -> (b - 48) < 10
 
-let separator :=
-  | (src : bytes) (i n : u32) : u32 -> match i = n with
+let separator : bytes -> u32 -> u32 -> u32 :=
+  | src i n -> match i = n with
     | true  -> n
     | false -> match get (src, i) with
       | 124 -> i
       | _   -> separator src (i + 1) n
 
 // Return the first unread position along with each subtree.
-let parse :=
-  | (src : bytes) (i end : u32) : parse_result -> match i < end with
+let parse : bytes -> u32 -> u32 -> parse_result :=
+  | src i end -> match i < end with
     | false -> malformed
     | true  -> (
       let b := get (src, i);
@@ -160,21 +160,21 @@ let parse :=
               | parsed (right, next) -> parsed (branch (b, left, right), next)
     )
 
-let operand :=
-  | (b : u32) : bool -> match b with
+let operand : u32 -> bool :=
+  | b -> match b with
     | 120 -> true
     | _   -> digit b
 
-let operator :=
-  | (b : u32) : bool -> match b with
+let operator : u32 -> bool :=
+  | b -> match b with
     | 43 -> true
     | 45 -> true
     | 42 -> true
     | _  -> false
 
 // One byte per node. Return the next free slot.
-let compile :=
-  | (e : tree) (code : bytes) (i : u32) : u32 -> match e with
+let compile : tree -> bytes -> u32 -> u32 :=
+  | e code i -> match e with
     | atom b -> (
       let _ := put (code, i, b);
       i + 1
@@ -186,10 +186,8 @@ let compile :=
       last + 1
     )
 
-let check :=
-  | (e : tree) (x : u32) (code : bytes) (start end : u32)
-    (opt : bool) (cost : u32) : u32 ->
-    match replay code start end [] 0 0 with
+let check : tree -> u32 -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e x code start end opt cost -> match replay code start end [] 0 0 with
       | rejected reason -> (
         let _ := print (bytes "reject ");
         line reason
@@ -201,8 +199,8 @@ let check :=
           | _ when cost = peak -> run e x code start end peak
           | _                  -> line (bytes "cost mismatch")
 
-let run :=
-  | (e : tree) (x : u32) (code : bytes) (start end peak : u32) : u32 -> (
+let run : tree -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e x code start end peak -> (
     let mem    := alloc (4 * peak);
     let result := execute code start end x mem 0;
     match result = evaluate e x with
@@ -217,9 +215,8 @@ let run :=
   )
 
 // Run bytecode symbolically, without consulting the source or the value of x.
-let replay :=
-  | (code : bytes) (pc end : u32) (stack : [tree])
-    (depth peak : u32) : verdict -> match pc = end with
+let replay : bytes -> u32 -> u32 -> [tree] -> u32 -> u32 -> verdict :=
+  | code pc end stack depth peak -> match pc = end with
     | true  -> (match stack with
       | [] -> rejected (bytes "empty")
       | [root, ..rest] -> match rest with
@@ -247,8 +244,8 @@ let replay :=
     )
 
 // Replay never calls the scheduler. It checks the original source tree.
-let agrees :=
-  | (a b : tree) (opt : bool) : bool -> match a with
+let agrees : tree -> tree -> bool -> bool :=
+  | a b opt -> match a with
     | atom x -> (match b with
       | atom y   -> x = y
       | branch _ -> false)
@@ -265,15 +262,14 @@ let agrees :=
               | 42 -> ordered l r v u opt
               | _  -> false
 
-let ordered :=
-  | (l r u v : tree) (opt : bool) : bool -> match agrees l u opt with
+let ordered : tree -> tree -> tree -> tree -> bool -> bool :=
+  | l r u v opt -> match agrees l u opt with
     | false -> false
     | true  -> agrees r v opt
 
 // Only checked code reaches this machine. sp counts bytes, not words.
-let execute :=
-  | (code : bytes) (pc end x : u32) (mem : bytes) (sp : u32) : u32 ->
-    match pc = end with
+let execute : bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | code pc end x mem sp -> match pc = end with
       | true  -> get4 (mem, 0)
       | false -> (
         let b := get (code, pc);
@@ -290,24 +286,24 @@ let execute :=
           )
       )
 
-let value :=
-  | (b x : u32) : u32 -> match b with
+let value : u32 -> u32 -> u32 :=
+  | b x -> match b with
     | 120 -> x
     | _   -> b - 48
 
-let combine :=
-  | (op left right : u32) : u32 -> match op with
+let combine : u32 -> u32 -> u32 -> u32 :=
+  | op left right -> match op with
     | 43 -> left + right
     | 45 -> left - right
     | _  -> left * right
 
-let evaluate :=
-  | (e : tree) (x : u32) : u32 -> match e with
+let evaluate : tree -> u32 -> u32 :=
+  | e x -> match e with
     | atom b            -> value b x
     | branch (op, l, r) -> combine op (evaluate l x) (evaluate r x)
 
-let decimal :=
-  | (n : u32) : u32 -> (
+let decimal : u32 -> u32 :=
+  | n -> (
     let _ := match n / 10 with
       | 0 -> 0
       | _ -> decimal (n / 10);

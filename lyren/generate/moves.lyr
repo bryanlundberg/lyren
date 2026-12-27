@@ -9,8 +9,8 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let array_moves :=
-  | (g b : bytes) (name : u32) : bool -> (
+let array_moves : bytes -> bytes -> u32 -> bool :=
+  | g b name -> (
     let whole   := declared_value g (load_word g 92 - 1);
     let clauses := child_of b whole;
     let several := node_kind b whole = tree_clauses;
@@ -25,29 +25,29 @@ let array_moves :=
   )
 
 // The body of the clause that a name lies in, or zero.
-let body_around :=
-  | (b : bytes) (first name : u32) : u32 -> (
+let body_around : bytes -> u32 -> u32 -> u32 :=
+  | b first name -> (
     let clause := clause_around b first name;
     match clause with
       | 0 -> 0
       | _ -> last_sibling b (child_of b clause)
   )
 
-let copies_array :=
-  | (g b : bytes) (ty name : u32) : bool -> match is_array ty with
+let copies_array : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ty name -> match is_array ty with
     | false -> false
     | true  -> opposite (array_moves g b name)
 
 // One clause of a function, see syntax/kinds.lyr.
 let tree_clause := 13
 
-let lies_in :=
-  | (b : bytes) (whole node : u32) : bool ->
+let lies_in : bytes -> u32 -> u32 -> bool :=
+  | b whole node ->
     node_start b node - node_start b whole < node_end b whole - node_start b whole
 
 // Whether the value of whole is that of the name.
-let gives_result :=
-  | (b : bytes) (whole name : u32) : bool -> match true with
+let gives_result : bytes -> u32 -> u32 -> bool :=
+  | b whole name -> match true with
     | _ when whole = name -> true
     | _ when whole = 0    -> false
     | _ when opposite (lies_in b whole name) -> false
@@ -64,22 +64,22 @@ let gives_result :=
     )
 
 // The clause among those from clause on that the name lies in, or zero.
-let clause_around :=
-  | (b : bytes) (clause name : u32) : u32 -> match clause with
+let clause_around : bytes -> u32 -> u32 -> u32 :=
+  | b clause name -> match clause with
     | 0 -> 0
     | _ when lies_in b clause name -> clause
     | _                            -> clause_around b (next_sibling b clause) name
 
 // Whether node or a sibling after it names the array beside the use at name. kept says
 // that an element may be read later than it stands there.
-let named_beside :=
-  | (b : bytes) (node name : u32) (kept : bool) : bool -> match true with
+let named_beside : bytes -> u32 -> u32 -> bool -> bool :=
+  | b node name kept -> match true with
     | _ when node = 0 -> false
     | _ when named_within b node name kept -> true
     | _ -> named_beside b (next_sibling b node) name kept
 
-let named_within :=
-  | (b : bytes) (node name : u32) (kept : bool) : bool -> (
+let named_within : bytes -> u32 -> u32 -> bool -> bool :=
+  | b node name kept -> (
     let kind  := node_kind b node;
     let first := child_of b node;
     let holds := lies_in b node name;
@@ -111,8 +111,8 @@ let named_within :=
 
 // Only one arm runs, so the others say nothing about a use in the body of one. After a
 // guard another arm may run.
-let named_in_arms :=
-  | (b : bytes) (first name : u32) (kept : bool) : bool -> (
+let named_in_arms : bytes -> u32 -> u32 -> bool -> bool :=
+  | b first name kept -> (
     let clause := clause_around b first name;
     let parts  := child_of b clause;
     match clause with
@@ -124,8 +124,8 @@ let named_in_arms :=
 // Whether a node is xs[i] for the array xs, in front of the use. What a call wrote to
 // an element that it borrowed goes back to the block after it, see lent_elements.lyr.
 // So named_within does not ask this inside the call that takes the use.
-let reads_before :=
-  | (b : bytes) (node name : u32) : bool -> (
+let reads_before : bytes -> u32 -> u32 -> bool :=
+  | b node name -> (
     let operand := unwrapped b (child_of b node);
     let index   := child_of b (sibling_of b (child_of b node));
     match true with
@@ -136,8 +136,8 @@ let reads_before :=
   )
 
 // future e and a fork run e later.
-let delays :=
-  | (b : bytes) (node : u32) : bool -> match node_kind b node = tree_apply with
+let delays : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_apply with
     | false -> false
     | true  -> (
       let code := prelude_code b (first_child b node);
@@ -147,8 +147,8 @@ let delays :=
     )
 
 // A block of its own with the elements of an array.
-let copy_array :=
-  | (g : bytes) (ty operand at : u32) : (u32, u32) -> (
+let copy_array : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g ty operand at -> (
     let block  := fresh_variable g at;
     let extent := elements_size g (array_element g ty) (array_length g ty);
     let _      := emit_binding  g block;
@@ -162,13 +162,13 @@ let copy_array :=
 
 // Whether a function value owns nothing but arrays, also those in a row of words. Each
 // use by value copies it, a call too, so every call has arrays of its own.
-let copies_function :=
-  | (g : bytes) (ty : u32) : bool -> match is_function ty with
+let copies_function : bytes -> u32 -> bool :=
+  | g ty -> match is_function ty with
     | false -> false
     | true  -> copies_held g (shape_of ty) 0
 
-let copies_held :=
-  | (g : bytes) (record i : u32) : bool -> (
+let copies_held : bytes -> u32 -> u32 -> bool :=
+  | g record i -> (
     let ty := load_word g (record + 24 + i * 8);
     match true with
       | _ when i = load_word g (record + 16) -> true
@@ -178,15 +178,14 @@ let copies_held :=
   )
 
 // The words of the copy wait and then stand as one value. The arrays are new blocks.
-let copy_function :=
-  | (g b : bytes) (ty operand at : u32) : (u32, u32) -> (
+let copy_function : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b ty operand at -> (
     let _ := copy_held g b (shape_of ty) 0 operand at;
     (ty, gather_words g b (words_of ty) at)
   )
 
-let copy_held :=
-  | (g b : bytes) (record i operand at : u32) : u32 ->
-    match i = load_word g (record + 16) with
+let copy_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b record i operand at -> match i = load_word g (record + 16) with
       | true  -> 0
       | false -> (
         let ty := load_word g (record + 24 + i * 8);

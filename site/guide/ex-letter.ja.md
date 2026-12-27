@@ -13,8 +13,8 @@ let env.s0.io.(read, write)
 let main :=
   | () -> scan (read 0)
 
-let scan :=
-  | (b : u32) : u32 -> match b with
+let scan : u32 -> u32 :=
+  | b -> match b with
     | 4294967295 -> write 10
     | 10         -> write 10
     | _ -> (
@@ -22,8 +22,8 @@ let scan :=
       scan (read 0)
     )
 
-let label :=
-  | (b : u32) : u32 -> match b with
+let label : u32 -> u32 :=
+  | b -> match b with
     | _ when b < 65  -> 46
     | _ when b < 91  -> 85
     | _ when b < 97  -> 46

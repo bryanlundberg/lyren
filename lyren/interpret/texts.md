@@ -61,8 +61,8 @@ the word, and so does a part of one, over the same octets: a printable ASCII oct
 `bytes "a\xc3\xa9"`.
 
 ```lyren
-let title :=
-  | (rule : str) (line : u32) -> """
+let title : str -> u32 -> bytes :=
+  | rule line -> """
     rule ${rule}
       at line ${line}
     """

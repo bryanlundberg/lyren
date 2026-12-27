@@ -6,8 +6,8 @@ is an error even if the total pixel count happens to be the same. Each image
 is tightly packed in row order, with straight alpha and no padding.
 
 ```lyren
-let changes :=
-  | (before after : bytes) : (u32, bytes) -> (
+let changes : bytes -> bytes -> (u32, bytes) :=
+  | before after -> (
     let mask := alloc (size before / 4);
     let n    := difference before after mask 8;
     (n, mask)

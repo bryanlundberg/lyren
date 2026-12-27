@@ -21,8 +21,8 @@ let main :=
       | _ -> write 70
   )
 
-let boxes :=
-  | (n : u32) : u32 -> match n with
+let boxes : u32 -> u32 :=
+  | n -> match n with
     | _ when n < 5 -> 1
     | 0            -> 0
     | _            -> 2

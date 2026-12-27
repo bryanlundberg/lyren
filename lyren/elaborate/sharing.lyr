@@ -3,8 +3,8 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // read_guard has two more bytes than reads_word compares.
-let reads_shared_guard :=
-  | (b : bytes) (head : u32) : bool -> (
+let reads_shared_guard : bytes -> u32 -> bool :=
+  | b head -> (
     let name := uncoded_name b head;
     let at   := syntax_source_base + node_start b name;
     match true with
@@ -20,8 +20,8 @@ let reads_shared_guard :=
 // owner is a reader-writer lock, so mutex.write cannot take it.
 let type_rw_lock := 77
 
-let written_kind :=
-  | (b : bytes) (head : u32) : u32 -> match word_code b head with
+let written_kind : bytes -> u32 -> u32 :=
+  | b head -> match word_code b head with
     | 0 -> match true with
       | _ when reads_word b head 7 (packed 114 119 95 108) (packed 111 99 107 0) ->
         type_rw_lock
@@ -31,16 +31,16 @@ let written_kind :=
 // Both ownership and shared access to the payload must be safe for
 // an arc or a shared reader-writer lock. A mutex needs only ownership
 // transfer, because all access to its payload is exclusive.
-let shared_passage :=
-  | (e : bytes) (first inside depth : u32) : passage ->
+let shared_passage : bytes -> u32 -> u32 -> u32 -> passage :=
+  | e first inside depth ->
     worse (passage_of e first for_itself inside depth)
       (passage_of e first with_others inside depth)
 
 // Creating a future that holds a local handle is legal. Only the fork
 // moves it between workers. A zero offset asks check_crossing to point
 // at that operation. Keep the original capture site for loan conflicts.
-let record_stay :=
-  | (e : bytes) (index at : u32) : u32 -> (
+let record_stay : bytes -> u32 -> u32 -> u32 :=
+  | e index at -> (
     let ty   := resolve e (binding_type e index);
     let kind := type_kind e ty;
     match true with
@@ -52,8 +52,8 @@ let record_stay :=
 // Whether a type has a function or a future that waits, in any of its parts, or one
 // was found before: start may give an option of a function that forks. The letters of
 // each such row are asked about on the way. A part that this walk met has told.
-let holds_wait :=
-  | (e : bytes) (ty at : u32) (before : bool) : bool -> (
+let holds_wait : bytes -> u32 -> u32 -> bool -> bool :=
+  | e ty at before -> (
     let t     := resolve e ty;
     let kind  := type_kind e t;
     let found := match kind with
@@ -74,8 +74,8 @@ let holds_wait :=
       )
   )
 
-let row_waits :=
-  | (e : bytes) (t at : u32) : bool -> (
+let row_waits : bytes -> u32 -> u32 -> bool :=
+  | e t at -> (
     let word := type_effects e t;
     match row_has word effect_async with
       | false -> false
@@ -86,20 +86,20 @@ let row_waits :=
   )
 
 // A weak handle can upgrade, so it has the same crossing rule as its owner.
-let transfer_kind :=
-  | (kind : u32) : u32 -> match kind - type_rc - weak_offset < 2 with
+let transfer_kind : u32 -> u32 :=
+  | kind -> match kind - type_rc - weak_offset < 2 with
     | true  -> kind - weak_offset
     | false -> kind
 
 // Like a box, the control block belongs to one storage region. Every
 // handle keeps that region alive, even after the payload has gone.
-let single_slot :=
-  | (kind : u32) : bool -> match kind = type_box with
+let single_slot : u32 -> bool :=
+  | kind -> match kind = type_box with
     | true  -> true
     | false -> transfer_kind kind - type_rc < 2
 
-let counts_owners :=
-  | (b e : bytes) (head : u32) : bool -> match node_kind b head = tree_select with
+let counts_owners : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match node_kind b head = tree_select with
     | false -> false
     | true  -> (
       let atom := first_child b head;
@@ -109,8 +109,8 @@ let counts_owners :=
     )
 
 // A view gives a loan of a place. The call itself checks the owner.
-let views_owner :=
-  | (b e : bytes) (node : u32) : bool -> (
+let views_owner : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
     let head := first_child b node;
     match true with
       | _ when opposite (node_kind b node = tree_apply) -> false
@@ -120,9 +120,8 @@ let views_owner :=
 
 // new consumes the payload. Clone returns the same kind as its input.
 // Solve that type once, then check which family it belongs to.
-let handle_operation :=
-  | (e : bytes) (family at : u32) (member : counted_member) : u32 ->
-    match member with
+let handle_operation : bytes -> u32 -> u32 -> counted_member -> u32 :=
+  | e family at member -> match member with
       | makes_strong  -> wrapping e family (storage_row e) at
       | clones_handle -> (
         let handle := fresh_meta e at;
@@ -135,8 +134,8 @@ let handle_operation :=
 
 // Both references name the same region. A view borrows this particular
 // strong handle and leaves the count unchanged.
-let payload_view :=
-  | (e : bytes) (family at : u32) : u32 -> (
+let payload_view : bytes -> u32 -> u32 -> u32 :=
+  | e family at -> (
     let part   := fresh_meta e at;
     let strong := new_type e family part 0 0 at;
     let region := fresh_region e;
@@ -145,8 +144,8 @@ let payload_view :=
     new_type e type_arrow input result 0 at
   )
 
-let changes_count :=
-  | (e : bytes) (family at : u32) (upgrade : bool) : u32 -> (
+let changes_count : bytes -> u32 -> u32 -> bool -> u32 :=
+  | e family at upgrade -> (
     let part   := fresh_meta e at;
     let strong := new_type e family part 0 0 at;
     let weak   := new_type e (family + weak_offset) part 0 0 at;
@@ -155,16 +154,16 @@ let changes_count :=
       | true  -> counted_loan e weak (new_type e type_option strong 0 0 at) at
   )
 
-let counted_loan :=
-  | (e : bytes) (handle result at : u32) : u32 -> (
+let counted_loan : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e handle result at -> (
     let region := fresh_region e;
     let row    := merge_words e (state_of region) (raised_failure failure_out_of_range);
     let loan   := new_type e type_ref handle region 0 at;
     new_type e type_arrow loan result row at
   )
 
-let counted_call :=
-  | (b e : bytes) (node argument expected : u32) : u32 -> (
+let counted_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node argument expected -> (
     let head   := first_child b node;
     let atom   := first_child b head;
     let at     := node_start b head;

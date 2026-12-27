@@ -112,8 +112,8 @@ turning it into a promise about a whole function, which is what `noalias` is.
 let pick :=
   | (a : type 0) (n @ 0 : nat) (x : a) : a -> x
 
-let main :=
-  | (x : u32) : u32 -> pick u32 3 x
+let main : u32 -> u32 :=
+  | x -> pick u32 3 x
 ```
 
 The specializer prints `| (x0 : u32) : u32 -> x0` for `main`. A length index,
@@ -153,8 +153,8 @@ effect `fail bounds`.
 | Prior work | [ABCD][abcd] |
 
 ```lyren
-let next_page :=
-  | (n : u32) : option u32 -> match n with
+let next_page : u32 -> option u32 :=
+  | n -> match n with
     | _ when n < 1000 -> checked.add n 1
     | _               -> none
 ```
@@ -176,11 +176,11 @@ intervals choose 32-bit registers for indices and 8-bit lanes for vectors.
 | Prior work | [Effect-dependent optimisations][effects] |
 
 ```lyren
-let square :=
-  | (n : u32) : u32 -> n * n
+let square : u32 -> u32 :=
+  | n -> n * n
 
-let report :=
-  | (n : u32) : u32 / log -> (
+let report : u32 -> u32 / log :=
+  | n -> (
     let before := square n;
     log "squared";
     before + square n
@@ -209,11 +209,11 @@ Each use needs its own part of the row:
 | Prior work | [Effect-dependent optimisations][effects] for the reordering |
 
 ```lyren
-let square :=
-  | (n : u32) : u32 -> n * n
+let square : u32 -> u32 :=
+  | n -> n * n
 
-let distance :=
-  | (x : u32) (y : u32) : u32 -> square x + square y
+let distance : u32 -> u32 -> u32 :=
+  | x y -> square x + square y
 ```
 
 The facts would allow two tasks, or a table of earlier results. The text of
@@ -238,8 +238,8 @@ stays inside one thread: scheduling (G6) and vector lanes (V1, V2).
 ```lyren
 let index := new (fin 200)
 
-let find :=
-  | (wanted : bool) : option index -> match wanted with
+let find : bool -> option index :=
+  | wanted -> match wanted with
     | true  -> some (index 7)
     | false -> none
 ```
@@ -264,11 +264,11 @@ on a profile or on the time that the compiler had.
 let twice :=
   | (f : a -> a) (x : a) : a -> f (f x)
 
-let next :=
-  | (n : u32) : u32 -> n + 1
+let next : u32 -> u32 :=
+  | n -> n + 1
 
-let main :=
-  | () : u32 -> twice next 40
+let main : () -> u32 :=
+  | () -> twice next 40
 ```
 
 `twice` at `u32` with `next` is `n + 1 + 1`, and `main` is 42. The next checker
@@ -366,8 +366,8 @@ the example. Whether a request may disappear is [Q9](order.md#questions).
 | Prior work | [Compile-time evaluation in Zig][zig] |
 
 ```lyren
-let area :=
-  | (width : u32) (height : u32) : u32 -> width * height
+let area : u32 -> u32 -> u32 :=
+  | width height -> width * height
 
 let page := area 64 64
 ```
@@ -389,13 +389,13 @@ checker accepts the example.
 | Prior work | [Generalized evidence passing][evidence] |
 
 ```lyren
-let positive :=
-  | (n : u32) : u32 / fail -> match n with
+let positive : u32 -> u32 / fail :=
+  | n -> match n with
     | 0 -> fail "zero"
     | _ -> n
 
-let main :=
-  | () : u32 -> (
+let main : () -> u32 :=
+  | () -> (
     with attempt (positive 0);
     7
   )
@@ -424,8 +424,8 @@ let state := (
   | open port
 )
 
-let is_open :=
-  | (s : state) : bool -> match s with
+let is_open : state -> bool :=
+  | s -> match s with
     | closed -> false
     | open _ -> true
 ```

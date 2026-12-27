@@ -5,8 +5,8 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-let declaration_signature :=
-  | (b : bytes) (name : u32) : u32 -> (
+let declaration_signature : bytes -> u32 -> u32 :=
+  | b name -> (
     let after := next_sibling b name;
     match node_kind b after = tree_signature with
       | true  -> after
@@ -16,8 +16,8 @@ let declaration_signature :=
 // Whether a declaration is a labeled product, as in let p := (x := u8 1,), as chapter 07
 // says of values at module scope. A component that states a type, as x : u8 := 1, is a
 // field of a record.
-let labeled_constant :=
-  | (b : bytes) (value : u32) : bool -> (
+let labeled_constant : bytes -> u32 -> bool :=
+  | b value -> (
     let inner := first_child b value;
     let first := match node_kind b value = tree_group with
       | true  -> match node_kind b inner = tree_tuple with
@@ -28,8 +28,8 @@ let labeled_constant :=
   )
 
 // Whether there is a component and each one is x := e.
-let all_assigned :=
-  | (b : bytes) (element : u32) : bool -> match true with
+let all_assigned : bytes -> u32 -> bool :=
+  | b element -> match true with
     | _ when element = 0 -> false
     | _ when opposite (node_kind b element = tree_assignment)           -> false
     | _ when opposite (node_kind b (first_child b element) = tree_name) -> false
@@ -38,8 +38,8 @@ let all_assigned :=
 
 // The row that a declaration names, as in let web : effect := (io, fail u16), or
 // zero for any other declaration.
-let named_entries :=
-  | (b : bytes) (name : u32) : u32 -> (
+let named_entries : bytes -> u32 -> u32 :=
+  | b name -> (
     let signature := declaration_signature b name;
     match signature with
       | 0 -> 0
@@ -48,8 +48,8 @@ let named_entries :=
       | _                                                          -> 0
   )
 
-let declaration_body :=
-  | (b : bytes) (name : u32) : u32 -> (
+let declaration_body : bytes -> u32 -> u32 :=
+  | b name -> (
     let after := next_sibling b name;
     match node_kind b after = tree_signature with
       | true  -> next_sibling b after
@@ -58,12 +58,12 @@ let declaration_body :=
 
 // Declaration names hash into buckets, so a lookup compares spellings
 // only within one chain.
-let name_bucket :=
-  | (b : bytes) (name : u32) : u32 ->
+let name_bucket : bytes -> u32 -> u32 :=
+  | b name ->
     source_sum b (node_start b name) (node_end b name) 0 % elaborate_bucket_count
 
-let find_in_bucket :=
-  | (b e : bytes) (name link : u32) : u32 -> match link with
+let find_in_bucket : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name link -> match link with
     | 0 -> 0
     | _ -> match same_global b name (declaration_name e (link - 1)) with
       | true  -> link
@@ -71,8 +71,8 @@ let find_in_bucket :=
 
 // The declaration index plus one, or zero. No name is looked up before the last one is
 // declared, so what the first lookup of a spelling and its module finds stays true.
-let find_declaration :=
-  | (b e : bytes) (name : u32) : u32 -> (
+let find_declaration : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> (
     let denoted := denoted_name b name;
     let at      := spelling b e denoted + 4;
     let word    := load_word b at;
@@ -91,8 +91,8 @@ let find_declaration :=
 // A repeated name is rejected at its second declaration, and so is one
 // that its module also imports, which has no module, see link.lyr. An operation,
 // which has no value, is missing.
-let declare_name :=
-  | (b e : bytes) (name value : u32) : u32 -> (
+let declare_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name value -> (
     let at     := node_start b name;
     let bucket := name_bucket b name;
     match true with
@@ -103,19 +103,19 @@ let declare_name :=
       | _                -> add_declaration e name value bucket at
   )
 
-let unresolved :=
-  | (b : bytes) (name : u32) : bool -> name_module b name = module_unresolved
+let unresolved : bytes -> u32 -> bool :=
+  | b name -> name_module b name = module_unresolved
 
 // Whether a node is a name that no module gives.
-let ungiven :=
-  | (b : bytes) (node : u32) : bool -> match node_kind b node = tree_name with
+let ungiven : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_name with
     | true  -> unresolved b node
     | false -> false
 
 // The first name of an import list that no module gives or that the module
 // already has, or zero. An element local := exported writes two names.
-let first_unresolved :=
-  | (b : bytes) (element : u32) : u32 -> (
+let first_unresolved : bytes -> u32 -> u32 :=
+  | b element -> (
     let name     := first_child b element;
     let exported := next_sibling b name;
     match node_kind b element with
@@ -126,22 +126,22 @@ let first_unresolved :=
       | _                             -> first_unresolved b (next_sibling b element)
   )
 
-let selects :=
-  | (b : bytes) (node : u32) : bool -> node_kind b node = tree_select
+let selects : bytes -> u32 -> bool :=
+  | b node -> node_kind b node = tree_select
 
 // Whether a node reads a part in the place of a value, as p.name and p[i] do.
 // What an await gives, as f.await with member word 21, is a new value and no
 // part of f.
-let projects :=
-  | (b : bytes) (node : u32) : bool -> match selects b node with
+let projects : bytes -> u32 -> bool :=
+  | b node -> match selects b node with
     | false -> node_kind b node = tree_index
     | true  -> match word_code b (next_sibling b (first_child b node)) with
       | 21 -> false
       | _  -> true
 
 // The path env.std.default, as the nested selections the parser builds.
-let default_path :=
-  | (b : bytes) (path : u32) : bool -> match selects b path with
+let default_path : bytes -> u32 -> bool :=
+  | b path -> match selects b path with
     | false -> false
     | true  -> (
       let parent := first_child b path;
@@ -153,8 +153,8 @@ let default_path :=
         | _ -> word_code b (next_sibling b parent) = word_default
     )
 
-let import_names :=
-  | (b e : bytes) (select name : u32) : u32 -> match name with
+let import_names : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e select name -> match name with
     | 0 -> 0
     | _ when word_code b name = word_default -> (
       let _ := declare_name b e name select;
@@ -168,8 +168,8 @@ let import_names :=
 // unit is env.std.default, as in let env.std.default.(default), and such an
 // import declares the name, with the selection as its value. A rename of it
 // and other paths are missing.
-let collect_import :=
-  | (b e : bytes) (select : u32) : u32 -> (
+let collect_import : bytes -> bytes -> u32 -> u32 :=
+  | b e select -> (
     let path          := first_child b select;
     let group         := next_sibling b path;
     let parenthesized := node_with b group tree_group 40;
@@ -195,8 +195,8 @@ let collect_import :=
 // An import declares a name inside its own selection, as default in
 // env.std.default.(default), while a value such as f.await follows the
 // name it binds.
-let imported :=
-  | (b e : bytes) (index : u32) : bool -> (
+let imported : bytes -> bytes -> u32 -> bool :=
+  | b e index -> (
     let value := declaration_value e index;
     let start := node_start b (declaration_name e index);
     match selects b value with
@@ -208,12 +208,12 @@ let imported :=
 
 // A brace group: an implicit input such as {e : effect}, or a binding
 // scope such as {pub} before a declaration's name.
-let braced :=
-  | (b : bytes) (node : u32) : bool -> node_with b node tree_group 123
+let braced : bytes -> u32 -> bool :=
+  | b node -> node_with b node tree_group 123
 
 // The node after a clause's patterns, result type and guard.
-let clause_body :=
-  | (b : bytes) (clause : u32) : u32 -> (
+let clause_body : bytes -> u32 -> u32 :=
+  | b clause -> (
     let slot  := next_sibling b (first_child b clause);
     let after := match node_kind b slot = tree_result with
       | true  -> next_sibling b slot
@@ -225,8 +225,8 @@ let clause_body :=
 
 // The sum of a group that holds only one, as in ( | none | some a ), or
 // zero.
-let sum_inside :=
-  | (b : bytes) (group : u32) : u32 -> (
+let sum_inside : bytes -> u32 -> u32 :=
+  | b group -> (
     let inner := first_child b group;
     match true with
       | _ when opposite (node_kind b group = tree_group) -> 0
@@ -238,8 +238,8 @@ let sum_inside :=
 
 // A sum declaration is such a group, or one clause from its type
 // parameters to one, as in | a -> ( | leaf a | node (tree a, tree a) ).
-let declared_sum :=
-  | (b : bytes) (value : u32) : u32 -> (
+let declared_sum : bytes -> u32 -> u32 :=
+  | b value -> (
     let clause := only_clause b value;
     match clause with
       | 0 -> sum_inside b value
@@ -247,14 +247,13 @@ let declared_sum :=
   )
 
 // Whether a declaration makes a sum or a record with type parameters.
-let declares_family :=
-  | (b : bytes) (value : u32) : bool ->
-    0 < declared_sum b value + family_elements b value
+let declares_family : bytes -> u32 -> bool :=
+  | b value -> 0 < declared_sum b value + family_elements b value
 
 // Whether a group before the name of a binding is the scope {pub}. A scope word is
 // read by its spelling, so a declaration of that name changes nothing.
-let names_public :=
-  | (b : bytes) (scope : u32) : bool -> (
+let names_public : bytes -> u32 -> bool :=
+  | b scope -> (
     let word := first_child b scope;
     let tail := next_sibling b word;
     match true with
@@ -269,33 +268,32 @@ let names_public :=
 // How far a scope lets a name go: 0 for its module, 1 for {pub}, and more the fewer
 // modules it reaches, up to scope_wrong for one that names none around its module. The
 // parse filter leaves the last ones, see mark_scope in audience.lyr.
-let scope_mark :=
-  | (b : bytes) (scope : u32) : u32 -> match true with
+let scope_mark : bytes -> u32 -> u32 :=
+  | b scope -> match true with
     | _ when names_public b scope      -> 1
     | _ when opposite (braced b scope) -> 0
     | _                                -> node_fact b scope
 
-let audience_mark :=
-  | (e : bytes) (index : u32) : u32 -> get (e, elaborate_public + index)
+let audience_mark : bytes -> u32 -> u32 :=
+  | e index -> get (e, elaborate_public + index)
 
-let set_audience :=
-  | (e : bytes) (index mark : u32) : u32 -> put (e, elaborate_public + index, mark)
+let set_audience : bytes -> u32 -> u32 -> u32 :=
+  | e index mark -> put (e, elaborate_public + index, mark)
 
 // The mark of the binding whose interface is being read, in the free part of arena.lyr.
 let audience_shown := 83548
 
 // Whether all who see that binding can see a declaration too.
-let sees_too :=
-  | (e : bytes) (index : u32) : bool ->
-    audience_mark e index - 1 < load_word e audience_shown
+let sees_too : bytes -> u32 -> bool :=
+  | e index -> audience_mark e index - 1 < load_word e audience_shown
 
 // Collect the declarations of a unit in source order. A name follows its
 // binding scope, as chapter 18 writes let {pub} parse := ... Every name
 // of one unit is visible to the whole unit, so the scope changes no lookup
 // here. The group filter checks what it asks of the binding's interface,
 // see recursion.lyr.
-let collect_declarations :=
-  | (b e : bytes) (node : u32) : u32 -> match node with
+let collect_declarations : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node with
     | 0 -> 0
     | _ -> match elaborate_step e (node_start b node) with
       | false -> 0
@@ -304,8 +302,8 @@ let collect_declarations :=
         collect_declarations b e (next_sibling b node)
       )
 
-let collect_one :=
-  | (b e : bytes) (node : u32) : u32 -> (
+let collect_one : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
     let head := first_child b node;
     let name := match braced b head with
       | true  -> next_sibling b head
@@ -316,8 +314,8 @@ let collect_one :=
   )
 
 // The innermost visible binding index plus one, or zero.
-let find_local :=
-  | (b e : bytes) (name : u32) : u32 -> match node_kind b name = tree_name with
+let find_local : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> match node_kind b name = tree_name with
     | false -> 0
     | true  -> (
       let i := load_word b (spelling b e name + 4) % 1024;
@@ -327,8 +325,8 @@ let find_local :=
     )
 
 // Whether a call or a pattern uses the prelude's linear.
-let linear_head :=
-  | (b e : bytes) (head : u32) : bool -> match linear_word b head with
+let linear_head : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match linear_word b head with
     | false -> false
     | true  -> match find_local b e head with
       | 0 -> find_declaration b e head = 0
@@ -336,23 +334,23 @@ let linear_head :=
 
 // Whether a head is the prelude's own word, not a local or a declaration
 // of the same name.
-let prelude_head :=
-  | (b e : bytes) (head word : u32) : bool -> match true with
+let prelude_head : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head word -> match true with
     | _ when opposite (word_code b head = word) -> false
     | _ when 0 < find_local b e head            -> false
     | _                                         -> find_declaration b e head = 0
 
 // Whether the body of a declaration is foreign of the prelude. Its name is hidden by a
 // declaration of the unit as any other one.
-let foreign_body :=
-  | (b e : bytes) (value : u32) : bool -> match foreign_argument b value with
+let foreign_body : bytes -> bytes -> u32 -> bool :=
+  | b e value -> match foreign_argument b value with
     | 0 -> false
     | _ -> prelude_head b e (first_child b value) word_foreign
 
 // The query that a call's head makes, see layout_query. The prelude's mem
 // is hidden by a local or a declaration of its name.
-let query_of :=
-  | (b e : bytes) (head : u32) : u32 -> (
+let query_of : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> (
     let family := first_child b head;
     let query  := layout_query b head;
     match query with
@@ -365,8 +363,8 @@ let query_of :=
 // The type t of an application layout m t, or zero for any other one. The
 // modifier m refers to no declaration. A local or a declaration named layout
 // hides the prelude's word, so its call is walked as any other.
-let laid_type :=
-  | (b e : bytes) (node : u32) : u32 -> (
+let laid_type : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
     let head := first_child b node;
     match prelude_head b e head word_layout with
       | true  -> next_sibling b (next_sibling b head)
@@ -379,29 +377,29 @@ let laid_type :=
 // first row of the loans that the value keeps, at 12 the next binding of a
 // call's loans and at 14 the newest binding whose loan a run of the value
 // may raise.
-let binding_row :=
-  | (index : u32) : u32 -> elaborate_binding_base + index * 16
+let binding_row : u32 -> u32 :=
+  | index -> elaborate_binding_base + index * 16
 
-let binding_count :=
-  | (e : bytes) : u32 -> load_word e 16
+let binding_count : bytes -> u32 :=
+  | e -> load_word e 16
 
-let binding_name :=
-  | (e : bytes) (index : u32) : u32 -> load_word e (binding_row index)
+let binding_name : bytes -> u32 -> u32 :=
+  | e index -> load_word e (binding_row index)
 
-let binding_type :=
-  | (e : bytes) (index : u32) : u32 -> load_word e (binding_row index + 4)
+let binding_type : bytes -> u32 -> u32 :=
+  | e index -> load_word e (binding_row index + 4)
 
-let load_half :=
-  | (e : bytes) (address : u32) : u32 -> get (e, address) + 256 * get (e, address + 1)
+let load_half : bytes -> u32 -> u32 :=
+  | e address -> get (e, address) + 256 * get (e, address + 1)
 
-let store_half :=
-  | (e : bytes) (address value : u32) : u32 -> (
+let store_half : bytes -> u32 -> u32 -> u32 :=
+  | e address value -> (
     let _ := put (e, address, value % 256);
     put (e, address + 1, value / 256)
   )
 
-let push_binding :=
-  | (b e : bytes) (name ty : u32) : u32 -> (
+let push_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name ty -> (
     let index := binding_count e;
     match index < elaborate_binding_limit with
       | false -> exhausted e limit_bindings (node_start b name)
@@ -421,13 +419,13 @@ let push_binding :=
 
 // What a binding keeps of the one that it hides: the row of their spelling, whose
 // addresses have 21 bits, and above it that binding, counted from one, or zero.
-let hidden_row :=
-  | (index : u32) : u32 -> elaborate_hidden_base + index * 4
+let hidden_row : u32 -> u32 :=
+  | index -> elaborate_hidden_base + index * 4
 
 // The low ten bits of the second word of a spelling's row hold its newest binding,
 // counted from one, or zero. The rest is what find_declaration knows.
-let link_binding :=
-  | (b e : bytes) (index row : u32) : u32 -> (
+let link_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index row -> (
     let word  := load_word b (row + 4);
     let older := word % 1024;
     let _     := store_word e (hidden_row index) (row + older * 2097152);
@@ -435,8 +433,8 @@ let link_binding :=
   )
 
 // Undo in reverse order.
-let pop_bindings :=
-  | (b e : bytes) (count : u32) : u32 -> match count < binding_count e with
+let pop_bindings : bytes -> bytes -> u32 -> u32 :=
+  | b e count -> match count < binding_count e with
     | false -> 0
     | true  -> (
       let newest := binding_count e - 1;
@@ -448,27 +446,27 @@ let pop_bindings :=
       pop_bindings b e count
     )
 
-let scope_floor :=
-  | (e : bytes) : u32 -> load_word e 20
+let scope_floor : bytes -> u32 :=
+  | e -> load_word e 20
 
-let capture_floor :=
-  | (e : bytes) : u32 -> load_half e 88
+let capture_floor : bytes -> u32 :=
+  | e -> load_half e 88
 
 // Whether a clause value or a future around the place that is checked has bindings to
 // capture. The check of a declaration may start within that of another one, whose
 // bindings are none of these.
-let may_capture :=
-  | (e : bytes) : bool -> scope_floor e < capture_floor e
+let may_capture : bytes -> bool :=
+  | e -> scope_floor e < capture_floor e
 
 // Start the body of a clause value or a future, which captures every
 // binding made so far and is in no scope of tasks yet, and return what to
 // restore.
-let enter_capture :=
-  | (e : bytes) : u32 -> (
+let enter_capture : bytes -> u32 :=
+  | e -> (
     let saved := load_word e 88;
     let _     := store_word e 88 (binding_count e);
     saved
   )
 
-let guard_floor :=
-  | (e : bytes) : u32 -> load_word e 24
+let guard_floor : bytes -> u32 :=
+  | e -> load_word e 24

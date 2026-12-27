@@ -42,8 +42,8 @@ S0 has no generic callback entry here.
 let env.std.ptr.origin.(address, with_address, derived, derive_refused)
 let env.std.ptr.pool
 
-let main :=
-  | (_ : u32) -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let heap := pool.create 1 4096 4 8;
     match pool.reserve heap 8 with
       | pool.reserved p -> match with_address p (address p + 8) with

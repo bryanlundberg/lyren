@@ -23,8 +23,8 @@ let main :=
       | _ -> write 70
   )
 
-let unpack :=
-  | (tickets n : tickets) : u32 -> 0
+let unpack : tickets -> u32 :=
+  | (tickets n) -> 0
 
 let point :=
   | (true  : bool) : u32 -> 1

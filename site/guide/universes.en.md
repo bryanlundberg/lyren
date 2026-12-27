@@ -29,8 +29,8 @@ The [inference rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/com
 The first application of `pair` produces `(u32, u32)`. Applying it again produces `((u32, u32), (u32, u32))`. The example names this type `square`. Although `twice` used level 1, the resulting type still belongs to `type 0`.
 
 ```lyren
-let swap :=
-  | (x : square) : square -> (x.1, x.0)
+let swap : square -> square :=
+  | x -> (x.1, x.0)
 
 let grid : square := ((1, 2), (3, 4))
 ```
@@ -50,8 +50,8 @@ In [ranks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/e
 ```lyren
 let choice : type 1 := ∀ (a : type 0) -> a -> a -> a
 
-let pick :=
-  | (choose : choice) (x y : (u32, bool)) : (u32, bool) -> (
+let pick : choice -> (u32, bool) -> (u32, bool) -> (u32, bool) :=
+  | choose x y -> (
     choose u32 x.0 y.0,
     choose bool x.1 y.1
   )

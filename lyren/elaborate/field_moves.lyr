@@ -26,13 +26,13 @@ let parted_late := 88000
 // another one has another name.
 let parted_names := 59688
 
-let parted_row :=
-  | (index slot : u32) : u32 -> match slot < 4 with
+let parted_row : u32 -> u32 -> u32 :=
+  | index slot -> match slot < 4 with
     | true  -> parted_base + index * 32 + slot * 8
     | false -> parted_late + index * 16 + (slot - 4) * 8
 
-let parted_fields :=
-  | (e : bytes) (index : u32) : u32 -> (
+let parted_fields : bytes -> u32 -> u32 :=
+  | e index -> (
     let mask := get (e, parted_marks + index);
     match mask with
       | 0 -> parted_whole
@@ -40,11 +40,11 @@ let parted_fields :=
   )
 
 // Whether a name that moved still has some of its fields.
-let is_parted :=
-  | (e : bytes) (index : u32) : bool -> parted_fields e index < parted_whole
+let is_parted : bytes -> u32 -> bool :=
+  | e index -> parted_fields e index < parted_whole
 
-let own_rows :=
-  | (e : bytes) (index : u32) : u32 -> (
+let own_rows : bytes -> u32 -> u32 :=
+  | e index -> (
     let name := binding_name e index + 1;
     match load_word e (parted_names + index * 4) = name with
       | true  -> 0
@@ -56,8 +56,8 @@ let own_rows :=
   )
 
 // The bit of a field in the row that it has or gets.
-let parted_bit :=
-  | (e : bytes) (index : u32) (part : elements) (slot bit : u32) : u32 -> (
+let parted_bit : bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
+  | e index part slot bit -> (
     let elements (first, last, _) := part;
     let row := parted_row index slot;
     match true with
@@ -75,8 +75,8 @@ let parted_bit :=
 
 // The field goes, beside those in the mask before. told says that its numbers are those of
 // no other field.
-let note_parted :=
-  | (e : bytes) (index before : u32) (part : elements) (told : bool) : u32 -> (
+let note_parted : bytes -> u32 -> u32 -> elements -> bool -> u32 :=
+  | e index before part told -> (
     let _   := own_rows e index;
     let bit := match told with
       | true  -> parted_bit e index part 0 1
@@ -84,8 +84,8 @@ let note_parted :=
     put (e, parted_marks + index, with_flag before bit)
   )
 
-let row_part :=
-  | (e : bytes) (index slot : u32) : elements -> (
+let row_part : bytes -> u32 -> u32 -> elements :=
+  | e index slot -> (
     let row := parted_row index slot;
     elements (load_word e row, load_word e (row + 4), whole_fields)
   )
@@ -98,8 +98,8 @@ let part_state := (
 )
 
 // What a body captured may have moved before the body runs, so nothing is told there.
-let find_part :=
-  | (e : bytes) (index : u32) (part : elements) : part_state -> (
+let find_part : bytes -> u32 -> elements -> part_state :=
+  | e index part -> (
     let mask := parted_fields e index;
     match true with
       | _ when parted_whole < mask + 1       -> part_gone
@@ -109,17 +109,15 @@ let find_part :=
       | _                                    -> part_there
   )
 
-let meets_row :=
-  | (e : bytes) (index : u32) (part : elements) (mask slot : u32) : bool ->
-    match true with
+let meets_row : bytes -> u32 -> elements -> u32 -> u32 -> bool :=
+  | e index part mask slot -> match true with
       | _ when slot = parted_limit -> false
       | _ when mask % 2 = 0        -> meets_row e index part (mask / 2) (slot + 1)
       | _ when overlap part (row_part e index slot) -> true
       | _ -> meets_row e index part (mask / 2) (slot + 1)
 
-let lost_part :=
-  | (e : bytes) (index : u32) (part : elements) : bool ->
-    match binding_moved e index with
+let lost_part : bytes -> u32 -> elements -> bool :=
+  | e index part -> match binding_moved e index with
       | false -> false
       | true  -> match find_part e index part with
         | part_there   -> false
@@ -129,8 +127,8 @@ let lost_part :=
 // A write to a field gives that back, and what was left of it before is dropped. If all
 // of a name is there again, it did not move. A part of a field that went, and a field of
 // a name that went as a whole, would leave more to follow, so they are unsupported.
-let fill_part :=
-  | (b e : bytes) (index place at : u32) : u32 -> match binding_moved e index with
+let fill_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index place at -> match binding_moved e index with
     | false -> 0
     | true  -> (
       let part := span_of b e place;
@@ -153,8 +151,8 @@ let fill_part :=
 
 // Which type a write to a field asks for does not depend on what is there. So the name
 // counts as whole until that is known, see write_place.
-let hide_parted :=
-  | (e : bytes) (index : u32) : bool -> (
+let hide_parted : bytes -> u32 -> bool :=
+  | e index -> (
     let state  := name_state e index;
     let hidden := match mask_has state state_moved with
       | true  -> is_parted e index
@@ -165,8 +163,8 @@ let hide_parted :=
     hidden
   )
 
-let show_parted :=
-  | (e : bytes) (index : u32) (hidden : bool) : u32 -> match hidden with
+let show_parted : bytes -> u32 -> bool -> u32 :=
+  | e index hidden -> match hidden with
     | true  -> (
       let state := with_flag (name_state e index) state_moved;
       put (e, binding_row index + 8, state)
@@ -174,9 +172,8 @@ let show_parted :=
     | false -> 0
 
 // The mask without the fields that lie in a part.
-let rows_outside :=
-  | (e : bytes) (index : u32) (part : elements) (mask slot bit : u32) : u32 ->
-    match true with
+let rows_outside : bytes -> u32 -> elements -> u32 -> u32 -> u32 -> u32 :=
+  | e index part mask slot bit -> match true with
       | _ when slot = parted_limit -> mask
       | _ when opposite (mask_has mask bit) ->
         rows_outside e index part mask (slot + 1) (bit * 2)
@@ -184,8 +181,8 @@ let rows_outside :=
         rows_outside e index part (mask - bit) (slot + 1) (bit * 2)
       | _ -> rows_outside e index part mask (slot + 1) (bit * 2)
 
-let lies_inside :=
-  | (inner outer : elements) : bool -> (
+let lies_inside : elements -> elements -> bool :=
+  | inner outer -> (
     let elements (first, last, _)    := inner;
     let elements (low, high, fields) := outer;
     match true with
@@ -195,8 +192,8 @@ let lies_inside :=
   )
 
 // The name has all that it had before it moved.
-let hold_again :=
-  | (e : bytes) (index : u32) : u32 -> (
+let hold_again : bytes -> u32 -> u32 :=
+  | e index -> (
     let there := without_flag (name_state e index) state_moved;
     put (e, binding_row index + 8, without_flag there state_kept)
   )
@@ -204,8 +201,8 @@ let hold_again :=
 // Whether a use by value of p.x or p.x.y moves the field out of a local that has it, and
 // not out of what a loan lends. A guard only looks, an input whose uses are counted moves
 // whole, and what a body captured may be moved again when the body runs again.
-let leaves_local :=
-  | (b e : bytes) (node how : u32) : bool -> match how = use_consume with
+let leaves_local : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node how -> match how = use_consume with
     | false -> false
     | true  -> (
       let found := local_behind b e node;
@@ -220,8 +217,8 @@ let leaves_local :=
 
 // The local, counted from one, that a path of fields starts with, or zero for any other
 // place. A loan that lies on the path holds no field itself.
-let local_behind :=
-  | (b e : bytes) (node : u32) : u32 -> (
+let local_behind : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
     let place := unwrapped b node;
     match node_kind b place with
       | 1 -> find_local b e place
@@ -234,8 +231,8 @@ let local_behind :=
 // another field stays, as that field does, and a second row tells the generator that the
 // owner may not end here. In a path that is too deep to tell its fields apart, no loan
 // of the owner may be used any more.
-let move_field :=
-  | (b e : bytes) (node base ty : u32) : u32 -> (
+let move_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node base ty -> (
     let at    := node_start b node;
     let index := local_behind b e node - 1;
     let _     := drop_temporaries e base place_unused;
@@ -268,8 +265,8 @@ let move_field :=
 
 // Whether a value or a name has a loan of the rest of a local. It may have lost that
 // already or never be used again.
-let lends_beside :=
-  | (e : bytes) (index : u32) (part : elements) (i : u32) : bool -> match i with
+let lends_beside : bytes -> u32 -> elements -> u32 -> bool :=
+  | e index part i -> match i with
     | 0 -> false
     | _ when opposite (elaborate_step e 0) -> true
     | _ when opposite (lent_name (loan_place e (i - 1)) = index + 1) ->
@@ -279,9 +276,8 @@ let lends_beside :=
     | _                                             -> true
 
 // A use of a name or a part of it that is gone, or perhaps is.
-let used_after_move :=
-  | (e : bytes) (index : u32) (part : elements) (at : u32) : u32 ->
-    match find_part e index part with
+let used_after_move : bytes -> u32 -> elements -> u32 -> u32 :=
+  | e index part at -> match find_part e index part with
       | part_there   -> 0
       | part_gone    -> moved_again e index at
       | part_unknown -> unsupported e missing_expression at

@@ -7,8 +7,8 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
 
 // The two bounds of the range in xs[a..b], or two zeros for any other node.
-let range_bounds :=
-  | (b : bytes) (node : u32) : (u32, u32) -> (
+let range_bounds : bytes -> u32 -> (u32, u32) :=
+  | b node -> (
     let index := inside_parentheses b node;
     let range := first_child b (next_sibling b (first_child b index));
     let from  := first_child b range;
@@ -19,8 +19,8 @@ let range_bounds :=
   )
 
 // Whether a call is mut xs[a..b], which only says that the loan is exclusive.
-let lends_slice :=
-  | (b v : bytes) (head argument : u32) : bool -> (
+let lends_slice : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v head argument -> (
     let (from, _) := range_bounds b argument;
     match true with
       | _ when from = 0 -> false
@@ -32,8 +32,8 @@ let lends_slice :=
 // The array or the slots of the vector are selected first, then the bounds run from
 // left to right. One check for both stands before the loan. Where the checker has
 // proven them it never fails.
-let evaluate_range :=
-  | (b v : bytes) (node from to : u32) : u32 -> (
+let evaluate_range : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v node from to -> (
     let at    := node_start b node;
     let _     := refuse_pointed b v (first_child b node);
     let held  := lent_value v (evaluate b v (first_child b node) take_loan);
@@ -52,8 +52,8 @@ let evaluate_range :=
       | _                                       -> array_part v array first last at
   )
 
-let array_part :=
-  | (v : bytes) (array first last at : u32) : u32 -> (
+let array_part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v array first last at -> (
     let (kind, row) := match stored_array v array with
       | true  -> (stored_kind, value_first v array + first)
       | false -> (value_array, element_row v array first);
@@ -65,8 +65,8 @@ let array_part :=
 // In ok xs[a..b] or err xs[a..b], keep the view that a local name for the
 // slice would give. The part mark keeps its elements out of copies and drops.
 // Leave other loans for call_prelude to refuse.
-let result_payload :=
-  | (v : bytes) (given : u32) : u32 -> (
+let result_payload : bytes -> u32 -> u32 :=
+  | v given -> (
     let part := viewed_value v given;
     match true with
       | _ when opposite (value_kind v part = value_array) -> given
@@ -75,16 +75,16 @@ let result_payload :=
   )
 
 // A part of bytes is a value of its own over the same octets.
-let octets_part :=
-  | (b v : bytes) (whole first last at : u32) : u32 -> (
+let octets_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v whole first last at -> (
     let (start, _) := read_octets b v whole at;
     let kind := value_bytes + (start + first) * 256;
     new_value v kind (value_first v whole) 0 (last - first + 1) at
   )
 
 // How many elements an array, a slice or bytes have.
-let element_count :=
-  | (b v : bytes) (held at : u32) : u32 -> match true with
+let element_count : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v held at -> match true with
     | _ when run_halted v -> 0
     | _ when value_kind v held = value_array -> value_second v held
     | _ when value_kind v held = value_bytes -> (
@@ -94,8 +94,8 @@ let element_count :=
     | _                                      -> lacking v lacking_expression at
 
 // The record of an element that is there. An octet of bytes gets one of its own.
-let element_at :=
-  | (b v : bytes) (held i at : u32) : u32 -> match value_kind v held = value_bytes with
+let element_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v held i at -> match value_kind v held = value_bytes with
     | false -> element_place v held i at
     | true  -> (
       let (start, _) := read_octets b v held at;
@@ -104,8 +104,8 @@ let element_at :=
     )
 
 // A bound that no word holds is past every length.
-let bound_value :=
-  | (b v : bytes) (bound : u32) : u32 -> (
+let bound_value : bytes -> bytes -> u32 -> u32 :=
+  | b v bound -> (
     let value := match run_halted v with
       | true  -> 0
       | false -> evaluate b v bound take_consume;
@@ -118,8 +118,8 @@ let bound_value :=
 
 // Whether the head of a call names an operation of the prelude's slice. A local or a
 // declaration takes the name slice.
-let names_slice :=
-  | (b v : bytes) (head : u32) : bool -> match node_kind b head = tree_select with
+let names_slice : bytes -> bytes -> u32 -> bool :=
+  | b v head -> match node_kind b head = tree_select with
     | false -> false
     | true  -> match slice_member_of b (first_child b head) with
       | counts_elements    -> hides_nothing b v (first_child b head)
@@ -127,16 +127,15 @@ let names_slice :=
       | lends_element      -> hides_nothing b v (first_child b head)
       | no_slice_operation -> false
 
-let apply_slice :=
-  | (b v : bytes) (call : slice_member) (argument at : u32) : u32 -> match call with
+let apply_slice : bytes -> bytes -> slice_member -> u32 -> u32 -> u32 :=
+  | b v call argument at -> match call with
     | counts_elements    -> count_elements b v argument at
     | finds_element      -> get_element b v argument at
     | lends_element      -> lent_element b v argument at
     | no_slice_operation -> lacking v lacking_expression at
 
-let count_elements :=
-  | (b v : bytes) (argument at : u32) : u32 ->
-    match argument_last b v argument at with
+let count_elements : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v argument at -> match argument_last b v argument at with
       | false -> 0
       | true  -> (
         let held  := lent_value v (evaluate b v argument take_loan);
@@ -148,8 +147,8 @@ let count_elements :=
 // gives none. The option holds the element itself, not a loan of it. The two do
 // not differ where the element owns nothing, since nobody writes to it while the
 // loan that the checker sees lives. For an owner see lent_owner.
-let get_element :=
-  | (b v : bytes) (index at : u32) : u32 -> (
+let get_element : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v index at -> (
     let row := given_row b v index at;
     match true with
       | _ when run_halted v          -> 0
@@ -160,15 +159,15 @@ let get_element :=
 
 // An element that owns something stays with its owner and drops there, so what comes
 // out is a loan of it.
-let lent_owner :=
-  | (v : bytes) (element at : u32) : u32 -> match bears_resource v element with
+let lent_owner : bytes -> u32 -> u32 -> u32 :=
+  | v element at -> match bears_resource v element with
     | true  -> plain_value v value_loan element at
     | false -> element
 
 // slice.at i xs runs the two as slice.get does and gives the element as xs[i] does,
 // or a loan of one that owns something. The type of i says that it is there.
-let lent_element :=
-  | (b v : bytes) (index at : u32) : u32 -> (
+let lent_element : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v index at -> (
     let row := given_row b v index at;
     match true with
       | _ when run_halted v          -> 0
@@ -178,8 +177,8 @@ let lent_element :=
   )
 
 // The record of the element that the two arguments select, or zero past the length.
-let given_row :=
-  | (b v : bytes) (index at : u32) : u32 -> (
+let given_row : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v index at -> (
     let given := next_sibling b index;
     let two   := match given with
       | 0 -> false

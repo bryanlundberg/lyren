@@ -18,8 +18,8 @@ let task_action := (
   | unknown_action
 )
 
-let action_at :=
-  | (text : u32) (b : bytes) (row : u32) : task_action -> (
+let action_at : u32 -> bytes -> u32 -> task_action :=
+  | text b row -> (
     let verb := stop b row + 1;
     let gap  := stop b verb;
     let end  := line_end b row;
@@ -36,18 +36,18 @@ let action_at :=
       | _                               -> unknown_action
   )
 
-let action_is :=
-  | (b : bytes) (row : u32) (op : bytes) : bool -> column_is b (stop b row + 1) op
+let action_is : bytes -> u32 -> bytes -> bool :=
+  | b row op -> column_is b (stop b row + 1) op
 
-let step_count :=
-  | (b : bytes) (i n : u32) : u32 -> match get (b, i) with
+let step_count : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match get (b, i) with
     | 0 -> n
     | 9 -> step_count b (line_end b i + 1) n
     | _ -> step_count b (line_end b i + 1) (n + 1)
 
 // The offset of the row of each step, a word each.
-let step_rows :=
-  | (b rows : bytes) (i at : u32) : bytes -> match get (b, i) with
+let step_rows : bytes -> bytes -> u32 -> u32 -> bytes :=
+  | b rows i at -> match get (b, i) with
     | 0 -> rows
     | 9 -> step_rows b rows (line_end b i + 1) at
     | _ -> (
@@ -57,16 +57,15 @@ let step_rows :=
 
 // Plan every step before the first one runs, so a bad target fails before any
 // step has an effect. Sources and products are read only when a step runs.
-let plan_steps :=
-  | (list : step_list) (rows : bytes) : bytes -> (
+let plan_steps : step_list -> bytes -> bytes :=
+  | list rows -> (
     let step_list (_, _, inputs, _, _) := list;
     let requests := step_requests list rows (alloc (size rows)) 0;
     step_plans list rows requests (plans_ahead inputs requests) 0
   )
 
-let step_requests :=
-  | (list : step_list) (rows requests : bytes) (at : u32) : bytes ->
-    match size rows - at with
+let step_requests : step_list -> bytes -> bytes -> u32 -> bytes :=
+  | list rows requests at -> match size rows - at with
       | 0 -> requests
       | _ -> (
         let step_list (_, _, _, text, b) := list;
@@ -83,9 +82,8 @@ let step_requests :=
         step_requests list rows requests (at + 4)
       )
 
-let step_plans :=
-  | (list : step_list) (rows requests plans : bytes) (at : u32) : bytes ->
-    match size rows - at with
+let step_plans : step_list -> bytes -> bytes -> bytes -> u32 -> bytes :=
+  | list rows requests plans at -> match size rows - at with
       | 0 -> plans
       | _ -> (
         let step_list (dir, _, inputs, text, b) := list;
@@ -105,15 +103,14 @@ let step_plans :=
       )
 
 // Read the file, so that one that is missing fails here.
-let file_suite_plan :=
-  | (inputs : planning) (path : u32) : u32 -> (
+let file_suite_plan : planning -> u32 -> u32 :=
+  | inputs path -> (
     let _ := source_file path;
     suite_plan by_place inputs path
   )
 
-let run_step :=
-  | (step_list (dir, source, inputs, text, b) : step_list) (row plan : u32)
-    (shared : turns) : u32 -> (
+let run_step : step_list -> u32 -> u32 -> turns -> u32 :=
+  | (step_list (dir, source, inputs, text, b)) row plan shared -> (
     let planning (graph := graph, ..) := inputs;
     match action_at text b row with
       | building (target, profile) -> build inputs source plan target profile
@@ -127,9 +124,8 @@ let run_step :=
   )
 
 // Run the steps from the one at byte `at` of rows on.
-let run_steps :=
-  | (list : step_list) (rows plans : bytes) (choice : lane_choice) (at : u32) : u32 ->
-    match size rows - at with
+let run_steps : step_list -> bytes -> bytes -> lane_choice -> u32 -> u32 :=
+  | list rows plans choice at -> match size rows - at with
       | 0 -> 0
       | _ -> (
         let step_list (_, _, _, _, b) := list;
@@ -147,42 +143,41 @@ let run_steps :=
       )
 
 // The end of the steps from at on that run together.
-let stretch_end :=
-  | (b rows : bytes) (at : u32) : u32 -> match at with
+let stretch_end : bytes -> bytes -> u32 -> u32 :=
+  | b rows at -> match at with
     | _ when action_is b (load_word rows at) "exec" -> at + 4
     | _                                             -> next_exec b rows at
 
-let next_exec :=
-  | (b rows : bytes) (at : u32) : u32 -> match size rows - at with
+let next_exec : bytes -> bytes -> u32 -> u32 :=
+  | b rows at -> match size rows - at with
     | 0 -> at
     | _ when action_is b (load_word rows at) "exec" -> at
     | _                                             -> next_exec b rows (at + 4)
 
 // How many of the steps have work. A group only has its name.
-let busy_steps :=
-  | (b rows : bytes) (at end : u32) : u32 -> match end - at with
+let busy_steps : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b rows at end -> match end - at with
     | 0 -> 0
     | _ when action_is b (load_word rows at) "group" -> busy_steps b rows (at + 4) end
     | _ -> 1 + busy_steps b rows (at + 4) end
 
-let words_of :=
-  | (words : bytes) (from end : u32) : bytes -> (
+let words_of : bytes -> u32 -> u32 -> bytes :=
+  | words from end -> (
     let part := alloc (end - from);
     let _    := copy_words words from part 0;
     part
   )
 
-let copy_words :=
-  | (from : bytes) (at : u32) (part : bytes) (i : u32) : u32 -> match size part - i with
+let copy_words : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | from at part i -> match size part - i with
     | 0 -> 0
     | _ -> (
       let _ := store_word part i (load_word from (at + i));
       copy_words from at part (i + 4)
     )
 
-let run_in_turn :=
-  | (list : step_list) (rows plans : bytes) (at end : u32) (own : turns) : u32 ->
-    match end - at with
+let run_in_turn : step_list -> bytes -> bytes -> u32 -> u32 -> turns -> u32 :=
+  | list rows plans at end own -> match end - at with
       | 0 -> 0
       | _ -> (
         let row := load_word rows at;
@@ -191,8 +186,8 @@ let run_in_turn :=
         run_in_turn list rows plans (at + 4) end own
       )
 
-let step_note :=
-  | (step_list (_, _, _, _, b) : step_list) (row : u32) : u32 -> (
+let step_note : step_list -> u32 -> u32 :=
+  | (step_list (_, _, _, _, b)) row -> (
     let id := column b row;
     match read_by 0 with
       | person -> log (cat (literal "     Run  ") id (lf 0))
@@ -201,9 +196,8 @@ let step_note :=
 
 // The first step in the plan that fails ends the run. Steps after it may have
 // run by then, but they are not shown.
-let run_together :=
-  | (list : step_list) (pool : worker_pool) (rows plans : bytes) (busy : u32)
-    : u32 -> (
+let run_together : step_list -> worker_pool -> bytes -> bytes -> u32 -> u32 :=
+  | list pool rows plans busy -> (
     let count := size rows / 4;
     let worker_pool (most, _, _) := pool;
     let step_list (_, _, _, _, b) := list;
@@ -224,17 +218,16 @@ let run_together :=
       )
   )
 
-let tests_something :=
-  | (b rows : bytes) (at : u32) : bool -> match size rows - at with
+let tests_something : bytes -> bytes -> u32 -> bool :=
+  | b rows at -> match size rows - at with
     | 0 -> false
     | _ when action_is b (load_word rows at) "test" -> true
     | _                                             -> tests_something b rows (at + 4)
 
 // Show step i and those after it up to the first that has not ended. The name
 // of that one is written at once, so a reader sees what the report waits for.
-let show_steps :=
-  | (list : step_list) (rows results : bytes) (count i : u32) : u32 ->
-    match count - i with
+let show_steps : step_list -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | list rows results count i -> match count - i with
       | 0 -> i
       | _ -> (
         let step_list (_, _, _, _, b) := list;
@@ -250,8 +243,8 @@ let show_steps :=
           | _ -> i
       )
 
-let show_after :=
-  | (list : step_list) (rows results : bytes) (count i : u32) : u32 -> (
+let show_after : step_list -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | list rows results count i -> (
     let next := i + 1;
     let _    := match count - next with
       | 0 -> 0
@@ -261,9 +254,8 @@ let show_after :=
 
 // Whether step i cannot start now, where every step before the first one has
 // ended. A group never starts.
-let held :=
-  | (step_list (_, _, _, _, b) : step_list) (rows results : bytes) (first i : u32)
-    : bool -> (
+let held : step_list -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | (step_list (_, _, _, _, b)) rows results first i -> (
     let row := load_word rows (i * 4);
     match row with
       | _ when action_is b row "group" -> true
@@ -271,16 +263,16 @@ let held :=
   )
 
 // Whether the step of a row waits for step j or for one between j and i.
-let waits :=
-  | (b rows results : bytes) (row j i : u32) : bool -> match i - j with
+let waits : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b rows results row j i -> match i - j with
     | 0 -> false
     | _ when holds_back b rows results row j -> true
     | _                                      -> waits b rows results row (j + 1) i
 
 // Whether the step of a row waits for step j. It waits for a group that it names
 // as long as the group waits for a step.
-let holds_back :=
-  | (b rows results : bytes) (row j : u32) : bool -> (
+let holds_back : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b rows results row j -> (
     let before := load_word rows (j * 4);
     match load_word results (j * result_size) with
       | 0 when keeps_waiting b before row -> true
@@ -291,17 +283,17 @@ let holds_back :=
   )
 
 // Whether the rows below the first step name the other one.
-let needs :=
-  | (b : bytes) (row other : u32) : bool -> needed_from b (line_end b row + 1) other
+let needs : bytes -> u32 -> u32 -> bool :=
+  | b row other -> needed_from b (line_end b row + 1) other
 
-let needed_from :=
-  | (b : bytes) (at other : u32) : bool -> match get (b, at) with
+let needed_from : bytes -> u32 -> u32 -> bool :=
+  | b at other -> match get (b, at) with
     | 9 when equal_names b (at + 1) other -> true
     | 9 -> needed_from b (line_end b at + 1) other
     | _ -> false
 
-let equal_names :=
-  | (b : bytes) (x y : u32) : bool -> (
+let equal_names : bytes -> u32 -> u32 -> bool :=
+  | b x y -> (
     let n := stop b x - x;
     match stop b y - y - n with
       | 0 -> equal_chunk b x b y n
@@ -313,8 +305,8 @@ let equal_names :=
 // read what a build has written, and a build may replace what a test still
 // reads. Two builds or two tests are independent, unless both have the same
 // product.
-let keeps_waiting :=
-  | (b : bytes) (before row : u32) : bool -> match before with
+let keeps_waiting : bytes -> u32 -> u32 -> bool :=
+  | b before row -> match before with
     | _ when action_is b before "group" -> false
     | _ when same_action b before row   -> true
     | _ when action_is b before "lint"  -> false
@@ -322,8 +314,8 @@ let keeps_waiting :=
     | _ when action_is b before "build" -> action_is b row "test"
     | _                                 -> action_is b row "build"
 
-let same_action :=
-  | (b : bytes) (x y : u32) : bool -> (
+let same_action : bytes -> u32 -> u32 -> bool :=
+  | b x y -> (
     let p := stop b x;
     let q := stop b y;
     let n := line_end b p - p;

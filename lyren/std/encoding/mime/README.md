@@ -30,8 +30,8 @@ let letter := [
 ]
 
 // The data of each part again.
-let show :=
-  | (parts : [multipart.part]) : u32 -> match parts with
+let show : [multipart.part] -> u32 :=
+  | parts -> match parts with
     | [] -> 0
     | [first, ..rest] ->
       let _ := match multipart.content first with
@@ -40,8 +40,8 @@ let show :=
         | multipart.unknown name -> print.line name
       show rest
 
-let main :=
-  | (_ : u32) -> match multipart.encode "=_7c1f" letter with
+let main : u32 -> u32 :=
+  | _ -> match multipart.encode "=_7c1f" letter with
     | multipart.written text ->
       let _ := print.text text
       match multipart.parse "=_7c1f" text with

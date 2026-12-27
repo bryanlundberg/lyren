@@ -19,9 +19,9 @@ let product_found := (
 
 // The product of a plan if its key has this very input. Another build may replace it, so
 // look at both under the lock.
-let unchanged_product :=
-  | (path : u32) (planned : planning) (plan : u32) (b : bytes) (mode : u32)
-    (use : product_use) : product_found -> match mode with
+let unchanged_product :
+  u32 -> planning -> u32 -> bytes -> u32 -> product_use -> product_found :=
+  | path planned plan b mode use -> match mode with
       | 68 -> no_product
       | _ when is_component mode -> no_product
       | _ -> (
@@ -53,8 +53,8 @@ let unchanged_product :=
 
 // What the sources of a unit start with, the linker if it has modules or 0, and the tool
 // that compares consumers or 0.
-let unit_tools :=
-  | (plan : u32) (b : bytes) (mode : u32) (kind : unit_kind) : (u32, u32, u32) -> (
+let unit_tools : u32 -> bytes -> u32 -> unit_kind -> (u32, u32, u32) :=
+  | plan b mode kind -> (
     let selector := match kind with
       | native_suite -> literal "T"
       | plain_unit   -> slice plan 0 1;
@@ -65,8 +65,8 @@ let unit_tools :=
   )
 
 // The complete plan and the tools of a product, whose key has them behind the sources.
-let fixed_fields :=
-  | (plan linker mode : u32) (kind : unit_kind) (has_full : bool) : [u32] -> (
+let fixed_fields : u32 -> u32 -> u32 -> unit_kind -> bool -> [u32] :=
+  | plan linker mode kind has_full -> (
     let tools := product_tools mode kind has_full;
     own_tools [plan, linker, tool "c0_wide", executable_filter mode kind, ..tools]
   )
@@ -74,9 +74,8 @@ let fixed_fields :=
 // Only a linked S0 consumer separates its own source from its libraries.
 // Keep full-dialect modules in the fixed part. On a miss their checked
 // translations can stand for the same modules in both S0 inputs.
-let product_inputs :=
-  | (keys data last : u32) (full : [(u32, u32)]) (fixed : [u32]) : [u32] ->
-    match keys with
+let product_inputs : u32 -> u32 -> u32 -> [(u32, u32)] -> [u32] -> [u32] :=
+  | keys data last full fixed -> match keys with
       | 0 -> [data, ..fixed]
       | _ -> (
         let n         := length data;
@@ -101,9 +100,8 @@ let key_walk := new (u32, bytes, u32, u32, row_kind, bytes, u32)
 // Whether a key has this very input of an S0 product, as product_inputs would write it.
 // The key has the sources in the order of the plan, so this process compares each with
 // its file while it reads both, and nothing changed costs no copy of them.
-let key_has_plan :=
-  | ((key, b, dir, graph) : (u32, bytes, u32, u32)) (selector keys : u32)
-    (split : bool) (fixed : [u32]) : bool -> (
+let key_has_plan : (u32, bytes, u32, u32) -> u32 -> u32 -> bool -> [u32] -> bool :=
+  | (key, b, dir, graph) selector keys split fixed -> (
     let first  := line_end b 0 + 1;
     let window := alloc (chunk (length_only dir + size b, 4096));
     let _      := position_fd key 16;
@@ -130,8 +128,8 @@ let key_has_plan :=
 
 // The rows from i on. seen bytes of the part of the libraries in front of them agree,
 // and left bytes follow that part. full has the modules so far, the last one first.
-let key_rows :=
-  | (walk : key_walk) (i seen part left : u32) (full fixed : [u32]) : bool -> (
+let key_rows : key_walk -> u32 -> u32 -> u32 -> u32 -> [u32] -> [u32] -> bool :=
+  | walk i seen part left full fixed -> (
     let key_walk (key, b, dir, graph, kind, window, keys) := walk;
     match get (b, i) with
       | 0 when keys = 0 -> match part - seen with
@@ -171,9 +169,8 @@ let key_rows :=
 // Whether the head of a file is next in a key. If last is not 0, it is the head of the
 // consumer, which stands behind it in a field of its own. Then nothing of the libraries
 // may be left.
-let has_head :=
-  | (key head n last left : u32) : bool ->
-    match key_has key 0 (head + 4) (length_only head) with
+let has_head : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | key head n last left -> match key_has key 0 (head + 4) (length_only head) with
       | false -> false
       | true  -> match last with
         | 0               -> true
@@ -182,9 +179,8 @@ let has_head :=
 
 // Go on behind a module of the full dialect. Its row stands between the other sources,
 // or in the fixed part if there is a consumer, and then it ends a part of the libraries.
-let key_module :=
-  | (walk : key_walk) (i row : u32) ((seen, part, left) : (u32, u32, u32))
-    (full fixed : [u32]) : bool -> (
+let key_module : key_walk -> u32 -> u32 -> (u32, u32, u32) -> [u32] -> [u32] -> bool :=
+  | walk i row (seen, part, left) full fixed -> (
     let key_walk (key, _, _, _, _, _, keys) := walk;
     match keys with
       | 0 -> match key_has key 0 (row + 4) (length_only row) with
@@ -197,28 +193,28 @@ let key_module :=
       | _                  -> false
   )
 
-let in_order :=
-  | (full rest : [u32]) : [u32] -> match full with
+let in_order : [u32] -> [u32] -> [u32] :=
+  | full rest -> match full with
     | []            -> rest
     | [row, ..more] -> in_order more [row, ..rest]
 
 // Whether a row from i on is a module of the full dialect.
-let has_module :=
-  | (dir : u32) (b : bytes) (i : u32) (window : bytes) : bool -> match get (b, i) with
+let has_module : u32 -> bytes -> u32 -> bytes -> bool :=
+  | dir b i window -> match get (b, i) with
     | 0 -> false
     | _ -> match dialect_there (workspace_path dir (column b i) window) with
       | in_full -> true
       | in_s0   -> has_module dir b (line_end b i + 1) window
 
 // The next word of a key, or one that no length has.
-let key_word :=
-  | (key : u32) : u32 -> match key_read key 0 4 with
+let key_word : u32 -> u32 :=
+  | key -> match key_read key 0 4 with
     | 4 -> load_word (scratch 0) 16400
     | _ -> 4294967295
 
 // Read n bytes of a key to byte 16400 on, less only at its end. i of them are there.
-let key_read :=
-  | (key i n : u32) : u32 -> (
+let key_read : u32 -> u32 -> u32 -> u32 :=
+  | key i n -> (
     let k := io_result (host_read (key, 16400 + i, n - i, scratch 0));
     match i + k with
       | _ when k = 0     -> i
@@ -228,8 +224,8 @@ let key_read :=
 
 // Whether the next n bytes of a key are those of an open file from where it is, or of
 // the store at an address if fd is 0.
-let key_has :=
-  | (key fd at n : u32) : bool -> match n with
+let key_has : u32 -> u32 -> u32 -> u32 -> bool :=
+  | key fd at n -> match n with
     | 0 -> true
     | _ -> (
       let b := scratch 0;
@@ -245,8 +241,8 @@ let key_has :=
         | _                                -> false
     )
 
-let key_ends :=
-  | (key : u32) (fields : [u32]) : bool -> match fields with
+let key_ends : u32 -> [u32] -> bool :=
+  | key fields -> match fields with
     | [] -> key_read key 0 1 = 0
     | [one, ..rest] -> (
       let field := written_record one;
@@ -256,8 +252,8 @@ let key_ends :=
     )
 
 // The product if the digest at the start of its key is right.
-let whole_product :=
-  | (path key : u32) (use : product_use) : product_found -> (
+let whole_product : u32 -> u32 -> product_use -> product_found :=
+  | path key use -> (
     let fd := host_open (0, 0, buffer path);
     match fd with
       | _ when 2147483647 < fd -> no_product
@@ -277,23 +273,21 @@ let whole_product :=
 
 // Ranges were collected in reverse order. The parts before, between and
 // after the modules include all framing and may be empty.
-let s0_parts :=
-  | (data end : u32) (full : [(u32, u32)]) (rest : [u32]) : [u32] ->
-    match full with
+let s0_parts : u32 -> u32 -> [(u32, u32)] -> [u32] -> [u32] :=
+  | data end full rest -> match full with
       | []               -> [slice data 0 end, ..rest]
       | [(i, j), ..more] -> s0_parts data i more [slice data j end, ..rest]
 
-let module_rows :=
-  | (data : u32) (full : [(u32, u32)]) (rest : [u32]) : [u32] ->
-    match full with
+let module_rows : u32 -> [(u32, u32)] -> [u32] -> [u32] :=
+  | data full rest -> match full with
       | []               -> rest
       | [(i, j), ..more] -> module_rows data more [slice data i j, ..rest]
 
 // The library field follows the 16-byte image digest. Its length word
 // is at offset 20 in the record, including the stamp's own length word.
 // The consumer, plan and every tool identity must still agree exactly.
-let previous_sources :=
-  | (key : u32) (input : [u32]) : u32 -> match input with
+let previous_sources : u32 -> [u32] -> u32 :=
+  | key input -> match input with
     | [] -> 0
     | [_, ..fixed] -> match length key with
       | _ when length key < 20 -> 0
@@ -309,9 +303,8 @@ let previous_sources :=
 // A damaged entry must miss without reporting a diagnostic on an old
 // source. A dependent program or a library with a different interface
 // always takes the ordinary build path.
-let consumer_hit :=
-  | (path : u32) (input : [u32]) (before keys unit : u32) (rows : [u32]) : u32 ->
-    match input with
+let consumer_hit : u32 -> [u32] -> u32 -> u32 -> u32 -> [u32] -> u32 :=
+  | path input before keys unit rows -> match input with
       | [] -> 0
       | [_, ..fixed] -> match fixed with
         | [] -> 0
@@ -325,8 +318,8 @@ let consumer_hit :=
             )
         )
 
-let previous_input :=
-  | (before root : u32) (rows : [u32]) : u32 -> match rows with
+let previous_input : u32 -> u32 -> [u32] -> u32 :=
+  | before root rows -> match rows with
     | [] -> append before root
     | [_, .._] -> (
       let fd := io_result (host_memfd "previous\x00");
@@ -339,8 +332,8 @@ let previous_input :=
     )
 
 // A stamp can be truncated even in the middle of a length word.
-let insert_modules :=
-  | (fd data i : u32) (rows : [u32]) : bool -> (
+let insert_modules : u32 -> u32 -> u32 -> [u32] -> bool :=
+  | fd data i rows -> (
     let left := length data - i;
     match left with
       | _ when left < 4 -> false
@@ -361,15 +354,15 @@ let insert_modules :=
       )
   )
 
-let previous_matches :=
-  | (keys prior unit : u32) : bool -> match prior with
+let previous_matches : u32 -> u32 -> u32 -> bool :=
+  | keys prior unit -> match prior with
     | 0 -> false
     | _ -> match end_of (run_image (tool "interfaces") prior) with
       | stopped _       -> false
       | finished linked -> same_program keys (record_byte prior 0) linked unit
 
-let same_program :=
-  | (keys mode old now : u32) : bool -> match mode with
+let same_program : u32 -> u32 -> u32 -> u32 -> bool :=
+  | keys mode old now -> match mode with
     | 84 -> match end_of (run_image (tool "suite") old) with
       | stopped _  -> false
       | finished a -> match end_of (run_image (tool "suite") now) with
@@ -389,24 +382,23 @@ let same_program :=
 // Compare each retained region in the original input, including string
 // literals that C0 decodes in place. The third word of each row keeps
 // the scalar result type even when the declaration infers it.
-let equal_consumer :=
-  | (keys old now : u32) : bool -> match end_of (run_image keys now) with
+let equal_consumer : u32 -> u32 -> u32 -> bool :=
+  | keys old now -> match end_of (run_image keys now) with
     | stopped _ -> false
     | finished spans -> match length spans with
       | 0 -> false
       | _ when 0 < length spans % 12 -> false
       | _                            -> compare_bodies keys old now spans
 
-let compare_bodies :=
-  | (keys old now spans : u32) : bool -> match end_of (run_image keys old) with
+let compare_bodies : u32 -> u32 -> u32 -> u32 -> bool :=
+  | keys old now spans -> match end_of (run_image keys old) with
     | stopped _ -> false
     | finished prior -> match length prior = length spans with
       | false -> false
       | true  -> equal_parts old now (buffer prior) (buffer spans) 0 0 0
 
-let equal_parts :=
-  | (old now : u32) (a b : bytes) (i x y : u32) : bool ->
-    match size a - 1 - i with
+let equal_parts : u32 -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | old now a b i x y -> match size a - 1 - i with
       | 0 -> match length old - x = length now - y with
         | false -> false
         | true  -> equal_data (old + 4 + x) (now + 4 + y) (length old - x)

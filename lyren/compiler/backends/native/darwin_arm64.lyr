@@ -7,8 +7,8 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 // branch displacements are appended at emission time.
 let template_stride := 72
 
-let append :=
-  | (table : bytes) (op : u32) (code : bytes) : u32 -> (
+let append : bytes -> u32 -> bytes -> u32 :=
+  | table op code -> (
     let base := template_stride * op;
     let used := get (table, base);
     let end  := used + size code;
@@ -23,16 +23,15 @@ let append :=
 // SUBS leaves C set if the fuel charge succeeded. CCMP folds that
 // condition into the first stack check. On failure NZCV=2 defeats LO
 // and NZCV=0 defeats HI or HS. Only Halt and Jump test fuel alone.
-let require_carry :=
-  | (t : bytes) (op : u32) -> append t op "\x42\x00\x00\x54\x40\x03\x1f\xd6"
+let require_carry : bytes -> u32 -> u32 :=
+  | t op -> append t op "\x42\x00\x00\x54\x40\x03\x1f\xd6"
 
 // ccmp x20,x24,#2,hs. Check available space before Read.
-let room :=
-  | (t : bytes) (op : u32) : u32 ->
-    append t op "\x82\x22\x58\xfa\x43\x00\x00\x54\x40\x03\x1f\xd6"
+let room : bytes -> u32 -> u32 :=
+  | t op -> append t op "\x82\x22\x58\xfa\x43\x00\x00\x54\x40\x03\x1f\xd6"
 
-let pop :=
-  | (t : bytes) (op : u32) : u32 -> (
+let pop : bytes -> u32 -> u32 :=
+  | t op -> (
     let _ := append t op "\x80\x22\x57\xfa\x48\x00\x00\x54\x40\x03\x1f\xd6";
     // ldr w9,[x20,#-4]!
     append t op "\x89\xce\x5f\xb8"
@@ -40,8 +39,8 @@ let pop :=
 
 // Segments generate Const, Drop, Dup, Swap, arithmetic, Load and Store,
 // so their checked templates stay empty.
-let template :=
-  | (t : bytes) (op : u32) : u32 -> match op with
+let template : bytes -> u32 -> u32 :=
+  | t op -> match op with
     | 0  -> require_carry t op
     | 12 -> require_carry t op
     | 13 -> (
@@ -65,8 +64,8 @@ let template :=
 
 // A fused Const also needs room on the operand stack. Chain the two
 // comparisons so either overflow traps before the first push.
-let call_room :=
-  | (t : bytes) (op : u32) -> (
+let call_room : bytes -> u32 -> u32 :=
+  | t op -> (
     let _ := match op with
       | 25 -> append t op "\x82\x22\x58\xfa\xa2\x32\x59\xfa"
       | _  -> append t op "\xa2\x22\x59\xfa";
@@ -74,8 +73,8 @@ let call_room :=
   )
 
 // Save the address after B, including the two extra words for Const.
-let call_template :=
-  | (t : bytes) (op : u32) : u32 -> (
+let call_template : bytes -> u32 -> u32 :=
+  | t op -> (
     let _ := call_room t op;
     match op with
       | 14 -> append t op "\x69\x00\x00\x10\xa9\x86\x00\xf8"
@@ -92,14 +91,14 @@ let span :=
   | _  -> 1
 
 // SUBS x22,x22,#records. The following stack check consumes the carry flag.
-let charge :=
-  | (t : bytes) (op records : u32) -> (
+let charge : bytes -> u32 -> u32 -> u32 :=
+  | t op records -> (
     let _ := append t op "\xd6\x06\x00\xf1";
     put (t, template_stride * op + 2, 2 + 4 * records)
   )
 
-let prepare :=
-  | (t : bytes) (op : u32) : u32 -> match op = 26 with
+let prepare : bytes -> u32 -> u32 :=
+  | t op -> match op = 26 with
     | true  -> 0
     | false -> (
       let _ := charge t op (span op);
@@ -109,11 +108,11 @@ let prepare :=
 
 // Read the image and its length. The first buffer holds 65,536 instructions,
 // for which one MiB has room. A longer image moves into the second one.
-let read_image :=
-  | (_ : u32) : (bytes, u32) -> ingest (alloc 327684) 0
+let read_image : u32 -> (bytes, u32) :=
+  | _ -> ingest (alloc 327684) 0
 
-let ingest :=
-  | (b : bytes) (i : u32) : (bytes, u32) -> (
+let ingest : bytes -> u32 -> (bytes, u32) :=
+  | b i -> (
     let x := read 0;
     match x with
       | 4294967295 -> (b, i)
@@ -128,24 +127,23 @@ let ingest :=
 
 // 458,752 instructions fit. A program with one MiB of memory traps here, and
 // behind memory.lyr one byte more does.
-let longest_image :=
-  | (b : bytes) : bytes -> (
+let longest_image : bytes -> bytes :=
+  | b -> (
     let image := alloc 2293764;
     let _     := copy image 0 b 0;
     image
   )
 
 // An image starts with LB0 and the memory of its program in MiB, 1 to 15.
-let count :=
-  | (image : bytes) (length : u32) : u32 ->
-    match load_word image 0 % 16777216 with
+let count : bytes -> u32 -> u32 :=
+  | image length -> match load_word image 0 % 16777216 with
       | 3162700 when get (image, 3) - 1 < 15 -> match (length - 4) % 5 with
         | 0 when 8 < length -> (length - 4) / 5
         | _                 -> write 256
       | _                                    -> write 256
 
-let valid :=
-  | (op arg n : u32) : bool -> match op with
+let valid : u32 -> u32 -> u32 -> bool :=
+  | op arg n -> match op with
     | 1 -> true
     | _ when op - 12 < 3 -> arg < n
     | _ when op < 20     -> arg = 0
@@ -153,8 +151,8 @@ let valid :=
 
 // Validate even unreachable records before rewriting any opcode. Borrow
 // the still unused offset entries to mark all Jump, Zero and Call targets.
-let validate :=
-  | (image offsets codes texts : bytes) (pc n : u32) : u32 -> match pc = n with
+let validate : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | image offsets codes texts pc n -> match pc = n with
     | true  -> n
     | false -> (
       let p   := 4 + pc * 5;
@@ -173,8 +171,8 @@ let validate :=
 
 // A small constant goes with the call behind it, and a store of a slot need not
 // leave the word at 12 if a later one does. The image has left records from pc on.
-let select :=
-  | (image offsets : bytes) (pc p left : u32) : u32 -> match get (image, p) with
+let select : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | image offsets pc p left -> match get (image, p) with
     | 1 when pairs image offsets pc -> match load_word image (p + 1) < 65536 with
       | true  -> 25
       | false -> 41
@@ -191,8 +189,8 @@ let extra : u32 -> u32 :=
     | _                  -> 0
 
 // Record the selected template in place so emission walks the same spans.
-let layout :=
-  | (image t offsets codes : bytes) (pc pos : u32) : u32 -> match pc = size codes with
+let layout : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | image t offsets codes pc pos -> match pc = size codes with
     | true  -> (
       let _ := close_segment t offsets;
       pos + 4
@@ -212,14 +210,14 @@ let layout :=
 
 // The wrapping difference in bytes, divided by four and reduced to
 // imm26, encodes both directions. The longest image fits easily.
-let branch :=
-  | (opcode from to : u32) : u32 -> (
+let branch : u32 -> u32 -> u32 -> u32 :=
+  | opcode from to -> (
     let distance := (to - from) / 4;
     word (opcode + distance % 67108864)
   )
 
-let suffix :=
-  | (image offsets : bytes) (op p pos : u32) : u32 -> match op with
+let suffix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | image offsets op p pos -> match op with
     | 0 -> branch 335544320 pos 116
     | _ when op - 12 < 3 -> (
       let target := load_word image (p + 1);
@@ -237,24 +235,24 @@ let suffix :=
     )
     | _  -> 0
 
-let emit_template :=
-  | (t : bytes) (op : u32) : u32 -> (
+let emit_template : bytes -> u32 -> u32 :=
+  | t op -> (
     let base   := template_stride * op;
     let length := get (t, base);
     let _      := emit t (base + 1) (base + 1 + length);
     length
   )
 
-let lower :=
-  | (image t offsets : bytes) (pc n pos : u32) : u32 -> match pc = n with
+let lower : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | image t offsets pc n pos -> match pc = n with
     | _ when pc = 0 -> (
       let _ := cache_start t 0;
       lower_from image t offsets pc n pos
     )
     | _             -> lower_from image t offsets pc n pos
 
-let lower_from :=
-  | (image t offsets : bytes) (pc n pos : u32) : u32 -> match pc = n with
+let lower_from : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | image t offsets pc n pos -> match pc = n with
     | true  -> word 3592356672
     | false -> (
       let p    := 4 + pc * 5;
@@ -274,15 +272,15 @@ let lower_from :=
       lower_from image t offsets (pc + span op) n next
     )
 
-let prepare_image :=
-  | (image t offsets codes : bytes) : u32 -> (
+let prepare_image : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | image t offsets codes -> (
     let _ := put (t, 2563, get (image, 3));
     let _ := prepare t 0;
     validate image offsets codes (helper_texts 0) 0 (size codes)
   )
 
-let plan_image :=
-  | (image t offsets codes : bytes) (start : u32) : u32 -> (
+let plan_image : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | image t offsets codes start -> (
     let _ := find_groups image offsets codes (helper_texts 0) 0;
     let _ := cache_start t 1;
     layout image t offsets codes 0 start

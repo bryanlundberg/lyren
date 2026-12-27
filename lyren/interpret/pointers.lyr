@@ -25,35 +25,35 @@ let broken_pointer := 8
 
 let broken_origin  := 9
 
-let reached_kind :=
-  | (v : bytes) (value : u32) : bool -> match value_kind v value with
+let reached_kind : bytes -> u32 -> bool :=
+  | v value -> match value_kind v value with
     | 1  -> true
     | 2  -> true
     | 24 -> true
     | _  -> false
 
 // Whether the run has pointers and the value is one that they reach.
-let reachable :=
-  | (v : bytes) (value : u32) : bool -> match run_marked v mark_pointers with
+let reachable : bytes -> u32 -> bool :=
+  | v value -> match run_marked v mark_pointers with
     | true  -> reached_kind v value
     | false -> false
 
-let node_permission :=
-  | (v : bytes) (value : u32) : u32 -> get (v, value + 1)
+let node_permission : bytes -> u32 -> u32 :=
+  | v value -> get (v, value + 1)
 
 // Whether a value is a loan that is a node. A loan of a resource is none.
-let loan_node :=
-  | (v : bytes) (value : u32) : bool -> match value_kind v value with
+let loan_node : bytes -> u32 -> bool :=
+  | v value -> match value_kind v value with
     | 19 -> 0 < node_permission v value
     | _  -> false
 
 // The newest node, in the first word of a shared record.
-let newest_node :=
-  | (v : bytes) : u32 -> value_first v (shared_value shared_nodes)
+let newest_node : bytes -> u32 :=
+  | v -> value_first v (shared_value shared_nodes)
 
 // The same value in a record of its own.
-let fresh_copy :=
-  | (v : bytes) (value at : u32) : u32 -> (
+let fresh_copy : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> (
     let copy := new_value v 0 (value_first v value) (value_second v value)
       (value_third v value) at;
     let _ := match copy with
@@ -62,15 +62,15 @@ let fresh_copy :=
     copy
   )
 
-let own_copy :=
-  | (v : bytes) (value at : u32) : u32 -> match reachable v value with
+let own_copy : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match reachable v value with
     | true  -> fresh_copy v value at
     | false -> value
 
 // Bind a value as a place that pointers may reach. Byte 9 of its row marks it,
 // and byte 10 holds the permission of the loan that a lent temporary is.
-let bind_place :=
-  | (v : bytes) (name value state permission at : u32) : u32 -> (
+let bind_place : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v name value state permission at -> (
     let marks := reachable v value;
     let index := bind_value v name (own_copy v value at) state at;
     let row   := run_binding_row index;
@@ -86,8 +86,8 @@ let bind_place :=
 
 // The marked place below i that still owns the storage, plus one, or zero.
 // Every eighth place that the search passes takes a step.
-let owner_of :=
-  | (v : bytes) (storage i : u32) : u32 -> match i with
+let owner_of : bytes -> u32 -> u32 -> u32 :=
+  | v storage i -> match i with
     | 0 -> 0
     | _ -> (
       let index := i - 1;
@@ -105,14 +105,13 @@ let owner_of :=
         | _                         -> owner_of v storage index
     )
 
-let owned_storage :=
-  | (v : bytes) (storage : u32) : bool ->
-    0 < owner_of v (root_of v storage) (run_binding_count v)
+let owned_storage : bytes -> u32 -> bool :=
+  | v storage -> 0 < owner_of v (root_of v storage) (run_binding_count v)
 
 // Whether the node, or the owner for zero, may write. A temporary lent to a ref
 // input may not.
-let may_write :=
-  | (v : bytes) (node storage : u32) : bool -> match node with
+let may_write : bytes -> u32 -> u32 -> bool :=
+  | v node storage -> match node with
     | 0 -> (
       let owner := owner_of v (root_of v storage) (run_binding_count v);
       opposite (get (v, run_binding_row (owner - 1) + 10) = reads_only)
@@ -120,15 +119,15 @@ let may_write :=
     | _ -> node_permission v node = reads_writes
 
 // Whether the node and every node above it still hold their loans.
-let node_lives :=
-  | (v : bytes) (node : u32) : bool -> match node with
+let node_lives : bytes -> u32 -> bool :=
+  | v node -> match node with
     | 0 -> true
     | _ -> match get (v, node + 2) with
       | 0 -> node_lives v (value_second v node)
       | _ -> false
 
-let ancestor :=
-  | (v : bytes) (upper node : u32) : bool -> match node with
+let ancestor : bytes -> u32 -> u32 -> bool :=
+  | v upper node -> match node with
     | 0 -> false
     | _ -> match upper = node with
       | true  -> true
@@ -137,8 +136,8 @@ let ancestor :=
 // An access through node, or through the owner for zero, ends every loan and
 // pointer of the storage that it conflicts with, from the node at on: a write
 // all but node and those above it, a read the exclusive ones among them.
-let end_conflicts :=
-  | (v : bytes) (at storage node : u32) (writes : bool) : u32 -> match at with
+let end_conflicts : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | v at storage node writes -> match at with
     | 0 -> 0
     | _ -> (
       let _     := take_steps v 1;
@@ -156,8 +155,8 @@ let end_conflicts :=
 // Whether the access is valid: the storage lives, the node may write if the
 // access does, and no other access ended it. A valid one ends the nodes that
 // it conflicts with, and any other one ends the run.
-let admits_access :=
-  | (v : bytes) (node storage : u32) (writes : bool) (at : u32) : bool -> (
+let admits_access : bytes -> u32 -> u32 -> bool -> u32 -> bool :=
+  | v node storage writes at -> (
     let lives     := owned_storage v storage;
     let permitted := match true with
       | _ when opposite writes -> true
@@ -180,8 +179,8 @@ let admits_access :=
 
 // A new loan or pointer from the place or the loan that value is. Making one
 // that writes is an access that writes.
-let derive_node :=
-  | (v : bytes) (value kind permission at : u32) : u32 -> (
+let derive_node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v value kind permission at -> (
     let (node, storage) := match loan_node v value with
       | true  -> (value, value_first v value)
       | false -> (0, value);
@@ -200,8 +199,8 @@ let derive_node :=
 // What an argument lent from a place gives to a ref or mut input. A letter
 // that stands for a loan does not show its permission, and no pointer could
 // follow a loan of a value in no marked place, as of one that a pattern bound.
-let lent_argument :=
-  | (b v : bytes) (pattern argument value : u32) : u32 -> (
+let lent_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v pattern argument value -> (
     let at         := node_start b argument;
     let node       := loan_node v value;
     let permission := input_permission b pattern;
@@ -224,23 +223,23 @@ let lent_argument :=
       | _                            -> lacking v lacking_loan at
   )
 
-let input_permission :=
-  | (b : bytes) (pattern : u32) : u32 -> match input_word b pattern with
+let input_permission : bytes -> u32 -> u32 :=
+  | b pattern -> match input_word b pattern with
     | 9  -> reads_only
     | 10 -> reads_writes
     | _  -> 0
 
 // What the binding of a loan views: the value that it lends, or the loan
 // itself when it is a node, whose uses ask it.
-let viewed_value :=
-  | (v : bytes) (value : u32) : u32 -> match loan_node v value with
+let viewed_value : bytes -> u32 -> u32 :=
+  | v value -> match loan_node v value with
     | true  -> value
     | false -> lent_value v value
 
 // An argument that a call takes is a place of that call, and one lent from a
 // place stays the caller's.
-let bind_passed :=
-  | (b v : bytes) (pattern value state at : u32) : u32 -> match true with
+let bind_passed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v pattern value state at -> match true with
     | _ when state = held_pending -> bind_argument v value state at
     | _ when lends_new_array b v pattern value state ->
       bind_argument v (new_place v value at) state at
@@ -249,8 +248,8 @@ let bind_passed :=
     | _ when run_marked v mark_pointers -> bind_followed b v pattern value state at
     | _                                 -> bind_argument v value state at
 
-let bind_followed :=
-  | (b v : bytes) (pattern value state at : u32) : u32 -> match true with
+let bind_followed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v pattern value state at -> match true with
     | _ when reachable v value ->
       bind_place v 0 value state (input_permission b pattern) at
     | _ when opposite (state = held_owner) -> bind_argument v value state at
@@ -260,9 +259,8 @@ let bind_followed :=
 // Whether a place holds a number or a truth value in a unit with pointers. The use of
 // any other value there may end pointers to its parts, see note_use. This is asked at
 // each use of a name, so in any other unit it costs one test.
-let reads_place :=
-  | (v : bytes) (index : u32) (moves : bool) : bool ->
-    match run_marked v mark_pointers with
+let reads_place : bytes -> u32 -> bool -> bool :=
+  | v index moves -> match run_marked v mark_pointers with
       | false -> false
       | true  -> match reached_kind v (run_binding_value v index) with
         | true  -> true
@@ -274,8 +272,8 @@ let reads_place :=
 // A use of a place that holds a reachable value reads it, and a consuming one
 // gives a copy. A lent temporary has the type of its loan, so a consuming use
 // of it gives that loan.
-let use_place :=
-  | (v : bytes) (index how at : u32) : u32 -> (
+let use_place : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v index how at -> (
     let value      := run_binding_value v index;
     let lent       := run_binding_state v index = held_lent;
     let permission := get (v, run_binding_row index + 10);
@@ -289,8 +287,8 @@ let use_place :=
 
 // A captured place is read where the clause value or the future runs. While
 // it has a loan or a pointer, the run cannot tell when the capture lent it.
-let use_captured :=
-  | (v : bytes) (value how at : u32) : u32 -> match true with
+let use_captured : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v value how at -> match true with
     | _ when run_marked v mark_updates        -> use_changing v value how at
     | _ when loan_node v value                -> lacking v lacking_capture at
     | _ when names_part v value               -> lacking v lacking_capture at
@@ -299,8 +297,8 @@ let use_captured :=
     | _ when how = take_consume               -> fresh_copy v value at
     | _                                       -> value
 
-let has_node :=
-  | (v : bytes) (node storage : u32) : bool -> match true with
+let has_node : bytes -> u32 -> u32 -> bool :=
+  | v node storage -> match true with
     | _ when node = 0 -> false
     | _ when overlaps v (value_first v node) storage -> true
     | _ -> has_node v (value_third v node) storage
@@ -308,8 +306,8 @@ let has_node :=
 // The value in a place that a loan lends, for a use that keeps it, as the hole
 // of a text does. A later write of the place replaces what its record says, so the use
 // gets a record of its own.
-let read_loan :=
-  | (v : bytes) (value at : u32) : u32 -> match loan_node v value with
+let read_loan : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match loan_node v value with
     | true  -> read_node v value at
     | false -> match run_marked v mark_updates with
       | true  -> use_changing v (lent_value v value) take_consume at
@@ -318,14 +316,14 @@ let read_loan :=
 // An operand of an operator on numbers, which reads the one that a loan lends, by
 // chapter 26. A call such as arc.view can return an ordinary loan
 // directly, without a local binding that would read its value.
-let read_operand :=
-  | (v : bytes) (value at : u32) : u32 -> match true with
+let read_operand : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match true with
     | _ when run_halted v -> 0
     | _ when value_kind v value = value_loan -> read_loan v value at
     | _                                      -> value
 
-let read_node :=
-  | (v : bytes) (node at : u32) : u32 -> (
+let read_node : bytes -> u32 -> u32 -> u32 :=
+  | v node at -> (
     let storage := value_first v node;
     match admits_access v node storage false at with
       | false -> 0
@@ -335,20 +333,20 @@ let read_node :=
   )
 
 // Whether atom.label is a member of the prelude's ptr.
-let names_member :=
-  | (b v : bytes) (atom label : u32) : bool -> match true with
+let names_member : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v atom label -> match true with
     | _ when opposite (word_code b atom = word_ptr) -> false
     | _ when local_place b v atom            -> false
     | _ when 0 < lookup_declaration b v atom -> false
     | _                                      -> member_word (word_code b label)
 
 // read, write, from_ref and from_mut.
-let member_word :=
-  | (word : u32) : bool -> word - word_read < 4
+let member_word : u32 -> bool :=
+  | word -> word - word_read < 4
 
 // The members of ptr take their arguments at once.
-let apply_member :=
-  | (b v : bytes) (word argument at : u32) : u32 -> (
+let apply_member : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v word argument at -> (
     let second := match argument with
       | 0 -> 0
       | _ -> next_sibling b argument;
@@ -368,8 +366,8 @@ let apply_member :=
 // ptr.from_ref x and ptr.from_mut x. x is a local or an input, or a field or an
 // element of one, see part_places.lyr, or a call, whose value is a temporary that ends
 // with this call unless it is a loan. A capture is not reached yet.
-let make_pointer :=
-  | (b v : bytes) (argument permission at : u32) : u32 -> (
+let make_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v argument permission at -> (
     let source := read_place b v argument;
     let base   := run_binding_count v;
     let parts  := traced_path b v source;
@@ -390,13 +388,13 @@ let make_pointer :=
     made
   )
 
-let temporary :=
-  | (v : bytes) (value at : u32) : u32 -> match reachable v value with
+let temporary : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match reachable v value with
     | true  -> run_binding_value v (bind_place v 0 value held_lent 0 at)
     | false -> value
 
-let read_pointer :=
-  | (b v : bytes) (argument at : u32) : u32 -> (
+let read_pointer : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v argument at -> (
     let pointer := evaluate b v argument take_consume;
     match true with
       | _ when run_halted v -> 0
@@ -405,8 +403,8 @@ let read_pointer :=
   )
 
 // ptr.write p x runs p and then x. The new value has the scalar of the place.
-let write_pointer :=
-  | (b v : bytes) (argument contents at : u32) : u32 -> (
+let write_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v argument contents at -> (
     let pointer := evaluate b v argument take_consume;
     let given   := evaluate b v contents take_consume;
     let storage := match true with
@@ -440,8 +438,8 @@ let write_pointer :=
   )
 
 // Whether the unit names ptr or ptr_mut, from node on.
-let names_pointers :=
-  | (b v : bytes) (node : u32) : bool -> (
+let names_pointers : bytes -> bytes -> u32 -> bool :=
+  | b v node -> (
     let word := match node_kind b node with
       | 1 -> word_code b node
       | _ -> 0;

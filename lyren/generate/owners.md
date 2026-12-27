@@ -49,8 +49,8 @@ A function value is a product of what it holds, see [lowering.md](lowering.md), 
 holds any number of owners, also tuples and records with owners and other functions:
 
 ```lyren
-let later :=
-  | (a b : box u32) -> (| () -> eat a + eat b)
+let later : box u32 -> box u32 -> u32 :=
+  | a b -> (| () -> eat a + eat b)
 ```
 
 - `later (box 1) (box 2)` is two words. The value moves, and its call takes the owners

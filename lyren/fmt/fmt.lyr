@@ -41,8 +41,8 @@ let block_state := 196623
 let env_word := 779513445
 
 // Only `:= (|` opens a sum. The parentheses in `:= | (x : u32)` bind a pattern.
-let starts_sum :=
-  | (b : bytes) (pos : u32) : bool -> (
+let starts_sum : bytes -> u32 -> bool :=
+  | b pos -> (
     let i := next_code b pos;
     match get (b, i) with
       | 40 -> get (b, next_code b (i + 1)) = 124
@@ -51,15 +51,15 @@ let starts_sum :=
 
 // Whether a bar at i starts a clause, an arm or a variant. The bar of the
 // pipe |> does not.
-let opens_arm :=
-  | (b : bytes) (i : u32) : bool -> match get (b, i) with
+let opens_arm : bytes -> u32 -> bool :=
+  | b i -> match get (b, i) with
     | 124 -> match get (b, i + 1) with
       | 62 -> false
       | _  -> true
     | _   -> false
 
-let scope_end :=
-  | (b : bytes) (i : u32) : u32 -> match get (b, i) with
+let scope_end : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
     | 125 -> scan.past_layout b (i + 1)
     | 46  -> scope_end b (i + 1)
     | _ when snake (get (b, i))  -> scope_end b (i + 1)
@@ -68,28 +68,28 @@ let scope_end :=
 
 // Where the name or the path of the let at i starts. A scope in braces can
 // stand before it.
-let declared_at :=
-  | (b : bytes) (i : u32) : u32 -> (
+let declared_at : bytes -> u32 -> u32 :=
+  | b i -> (
     let first := scan.past_layout b (i + 3);
     match get (b, first) with
       | 123 -> scope_end b (first + 1)
       | _   -> first
   )
 
-let starts_import :=
-  | (b : bytes) (i : u32) : bool -> match starts_let b i with
+let starts_import : bytes -> u32 -> bool :=
+  | b i -> match starts_let b i with
     | false -> false
     | true  -> little.load b (declared_at b i) = env_word
 
 // The bytes before i on its line.
-let margin_of :=
-  | (b : bytes) (i : u32) : u32 -> i - scan.back_until 10 b i
+let margin_of : bytes -> u32 -> u32 :=
+  | b i -> i - scan.back_until 10 b i
 
 // Behind -> and := the first token of a line can open a block, whose steps
 // have no signs. A bar opens none. Keep the margin of the leftmost block of the
 // declaration.
-let open_block :=
-  | (b edits : bytes) (at : u32) : u32 -> (
+let open_block : bytes -> bytes -> u32 -> u32 :=
+  | b edits at -> (
     let first  := next_code b at;
     let margin := margin_of b first;
     let left   := little.load edits block_state;
@@ -105,8 +105,8 @@ let open_block :=
 
 // A let outside of every group declares a name, unless it is a step of a
 // block. A step stands on a line of its own, as far right as a block.
-let declares :=
-  | (b edits : bytes) (i : u32) : bool -> match starts_let b i with
+let declares : bytes -> bytes -> u32 -> bool :=
+  | b edits i -> match starts_let b i with
     | false -> false
     | true  -> (
       let margin := margin_of b i;
@@ -119,8 +119,8 @@ let declares :=
 
 // The line of a step that starts further left than the arms above it ends their
 // match, as a semicolon does in a group.
-let end_match :=
-  | (b edits : bytes) (end i : u32) : u32 -> (
+let end_match : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b edits end i -> (
     let arms := get (edits, 65540);
     match arms with
       | 0 -> 0
@@ -134,17 +134,16 @@ let end_match :=
 
 // Whether a blank line, or one that holds only a comment, comes between end
 // and next.
-let parted :=
-  | (b : bytes) (end next : u32) : bool ->
-    match newline_between b end next with
+let parted : bytes -> u32 -> u32 -> bool :=
+  | b end next -> match newline_between b end next with
       | true  -> newline_between b (line_end b end + 1) next
       | false -> false
 
 // An import after another stays on the line below it unless a line parts
 // them, so related imports form a group. Everywhere else a declaration has a
 // blank line before it.
-let join_import :=
-  | (b edits : bytes) (path : u32) : u32 -> (
+let join_import : bytes -> bytes -> u32 -> u32 :=
+  | b edits path -> (
     let end  := imports.past b path;
     let next := scan.past_layout b end;
     match starts_import b next with
@@ -156,13 +155,13 @@ let join_import :=
 
 // Every byte of a character that text shows: ASCII from the space to the
 // tilde, and all bytes of the other characters.
-let printed :=
-  | (x : u32) : bool -> match x < 128 with
+let printed : u32 -> bool :=
+  | x -> match x < 128 with
     | true  -> x - 32 < 95
     | false -> true
 
-let quoted_end :=
-  | (b : bytes) (i : u32) : u32 -> (
+let quoted_end : bytes -> u32 -> u32 :=
+  | b i -> (
     let x := get (b, i);
     match x with
       | 34 -> i + 1
@@ -175,14 +174,14 @@ let quoted_end :=
 
 // Whether the gap at i starts a clause line, as the first clause of a
 // declaration and each constructor of a sum do.
-let starts_clause :=
-  | (edits : bytes) (i : u32) : bool -> get (edits, i) = gap_code clause_line
+let starts_clause : bytes -> u32 -> bool :=
+  | edits i -> get (edits, i) = gap_code clause_line
 
 // Each parenthesis level tracks its most recent match. The high region
 // of edits holds the gap code of an arm at each level, or zero while no
 // match is open there. A bar inside a line takes the code of its level.
-let mark_arm :=
-  | (b edits : bytes) (i depth : u32) : u32 -> (
+let mark_arm : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b edits i depth -> (
     let slot := 65540 + depth;
     let x    := get (b, i);
     match starts_with b i with
@@ -216,8 +215,8 @@ let mark_arm :=
           | false -> 0
   )
 
-let indent_by :=
-  | (text : bytes) (n : u32) : u32 -> match n with
+let indent_by : bytes -> u32 -> u32 :=
+  | text n -> match n with
     | 0 -> 0
     | _ -> (
       let _ := align.push text 32;
@@ -226,8 +225,8 @@ let indent_by :=
 
 // 1 when the bar at bar follows i on the same line, so the clause it
 // starts leaves that line, else 0.
-let leaves_line :=
-  | (b : bytes) (i bar : u32) : u32 -> match newline_between b i bar with
+let leaves_line : bytes -> u32 -> u32 -> u32 :=
+  | b i bar -> match newline_between b i bar with
     | true  -> 0
     | false -> 1
 
@@ -235,8 +234,8 @@ let leaves_line :=
 // later line of the declaration moves two spaces in with it, until a line
 // starts a sibling clause: a bar at depth 0 while no match is open there,
 // or the next declaration, whose leading comments mark puts back.
-let follow :=
-  | (b edits : bytes) (end i depth : u32) : u32 -> (
+let follow : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b edits end i depth -> (
     let x      := get (b, i);
     let starts := match end with
       | 0 -> false
@@ -274,8 +273,8 @@ let leader := (
 
 // What a comment at i leads. One on the line of the code above it leads nothing,
 // and neither does one that stands as far right as the steps of a block above it.
-let leads :=
-  | (b edits : bytes) (end i : u32) : leader -> match newline_between b end i with
+let leads : bytes -> bytes -> u32 -> u32 -> leader :=
+  | b edits end i -> match newline_between b end i with
     | false -> after_code
     | true  -> match little.load edits block_state with
       | 0 -> comments_from i
@@ -284,18 +283,15 @@ let leads :=
 
 // A declaration has a blank line before it, unless it is an import that
 // joined the one above.
-let declaration_gap :=
-  | (edits : bytes) (i : u32) : u32 -> match get (edits, i) with
+let declaration_gap : bytes -> u32 -> u32 :=
+  | edits i -> match get (edits, i) with
     | 0 -> put (edits, i, gap_code blank_line)
     | _ -> 0
 
 // State tracks the end of the last token, nesting depth, whether the
 // outer group is a sum, and what leads the next declaration.
-let mark :=
-  | (
-    b     : bytes, edits : bytes, end : u32,
-    depth : u32, sum : bool, leading : leader
-  ) : bool -> (
+let mark : (bytes, bytes, u32, u32, bool, leader) -> bool :=
+  | (b, edits, end, depth, sum, leading) -> (
     let i     := scan.past_layout b end;
     let _     := follow b edits end i depth;
     let x     := get (b, i);
@@ -421,8 +417,8 @@ let mark :=
       )
   )
 
-let push_part :=
-  | (text b : bytes) (i end : u32) : u32 -> match i = end with
+let push_part : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | text b i end -> match i = end with
     | true  -> 0
     | false -> (
       let _ := align.push text (get (b, i));
@@ -430,8 +426,8 @@ let push_part :=
     )
 
 // A line break in the input's convention, then the next line's indentation.
-let new_line :=
-  | (text : bytes) (indent : u32) (crlf : bool) : u32 -> (
+let new_line : bytes -> u32 -> bool -> u32 :=
+  | text indent crlf -> (
     let _ := match crlf with
       | true  -> align.push text 13
       | false -> 0;
@@ -441,8 +437,8 @@ let new_line :=
 
 // A source line that moves with its first clause takes two more spaces, and so
 // does each arm that the layout breaks out of it.
-let shift_at :=
-  | (b edits : bytes) (pos i : u32) : u32 -> (
+let shift_at : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b edits pos i -> (
     let _ := match newline_between b pos i with
       | true  -> put (edits, line_state, get (edits, shift_base + i))
       | false -> 0;
@@ -450,8 +446,8 @@ let shift_at :=
   )
 
 // The whitespace before the token at i, which the source spells from pos.
-let gap_text :=
-  | (text b edits : bytes) (pos i : u32) (spacing : gap) (crlf : bool) : u32 -> (
+let gap_text : bytes -> bytes -> bytes -> u32 -> u32 -> gap -> bool -> u32 :=
+  | text b edits pos i spacing crlf -> (
     let starts := newline_between b pos i;
     let shift  := shift_at b edits pos i;
     match spacing with
@@ -469,8 +465,8 @@ let gap_text :=
       | arm_line indent -> new_line text (indent + shift) crlf
   )
 
-let render :=
-  | (text b edits : bytes) (pos : u32) (crlf : bool) : u32 -> (
+let render : bytes -> bytes -> bytes -> u32 -> bool -> u32 :=
+  | text b edits pos crlf -> (
     let i := scan.past_layout b pos;
     let _ := gap_text text b edits pos i (gap_of (get (edits, i))) crlf;
     let x := get (b, i);
@@ -483,8 +479,8 @@ let render :=
   )
 
 // The column of the token at i in the layout, or zero inside a line.
-let laid_column :=
-  | (b edits : bytes) (pos i : u32) : u32 -> (
+let laid_column : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b edits pos i -> (
     let shift := shift_at b edits pos i;
     match gap_of (get (edits, i)) with
       | source_gap  -> (
@@ -502,9 +498,9 @@ let laid_column :=
   )
 
 // Whether C0 reads the same steps in the layout as in the source.
-let keeps_steps :=
-  | (b edits : bytes) (source laid : steps.reading) (pos : u32)
-      (state : steps.state) : bool -> (
+let keeps_steps :
+  bytes -> bytes -> steps.reading -> steps.reading -> u32 -> steps.state -> bool :=
+  | b edits source laid pos state -> (
     let i     := scan.past_layout b pos;
     let x     := get (b, i);
     let place := laid_column b edits pos i;
@@ -525,8 +521,8 @@ let keeps_steps :=
       )
   )
 
-let unchanged :=
-  | (x window i : u32) : u32 -> match x with
+let unchanged : u32 -> u32 -> u32 -> u32 :=
+  | x window i -> match x with
     | 4294967295 -> 0
     | _ -> (
       let next := refuse_reordering window x i;
@@ -535,8 +531,8 @@ let unchanged :=
     )
 
 // The window behind the byte x at i, unless it ends a character that reorders text.
-let refuse_reordering :=
-  | (window x i : u32) : u32 -> (
+let refuse_reordering : u32 -> u32 -> u32 -> u32 :=
+  | window x i -> (
     let next := reordering.seen window x;
     let c    := reordering.reordering next;
     match c with
@@ -547,9 +543,8 @@ let refuse_reordering :=
 // Lay out only text that is UTF-8 throughout. In another encoding, the byte
 // of a quote or a bar can be a part of some character. And leave a text alone
 // when the layout would make other steps of its lines.
-let laid_out :=
-  | (b edits : bytes) (source laid : steps.reading) (ok : bool) : bool ->
-    match true with
+let laid_out : bytes -> bytes -> steps.reading -> steps.reading -> bool -> bool :=
+  | b edits source laid ok -> match true with
       | _ when utf8_valid_prefix b < size b -> false
       | _ when ok -> match mark (b, edits, 0, 0, false, file_start) with
         | true  -> (
@@ -568,8 +563,8 @@ let spelling := (
 )
 
 // Write the layout of a source of n bytes, or the source if it has none.
-let finish :=
-  | (b edits : bytes) (n : u32) (ok crlf : bool) (form : spelling) : u32 -> (
+let finish : bytes -> bytes -> u32 -> bool -> bool -> spelling -> u32 :=
+  | b edits n ok crlf form -> (
     let source := steps.fresh blocks.depth;
     let laid   := steps.fresh blocks.depth;
     match laid_out b edits source laid ok with
@@ -584,9 +579,8 @@ let finish :=
       )
   )
 
-let ingest :=
-  | (b edits : bytes) (i x window : u32) (ok crlf : bool) (form : spelling) : u32 ->
-    match x = 4294967295 with
+let ingest : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool -> spelling -> u32 :=
+  | b edits i x window ok crlf form -> match x = 4294967295 with
       | true  -> finish b edits i ok crlf form
       | false -> match i = 65535 with
         | true  -> (let prefix := print.part b 0 i; unchanged x window i)
@@ -608,8 +602,8 @@ let ingest :=
 
 // A source stands alone, or behind a byte with which lyr fmt says how to write
 // its sequences. UTF-8 holds neither of the two.
-let main :=
-  | (_ : u32) -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let b     := alloc 65540;
     let edits := alloc (block_state + 4);
     let x     := read 0;

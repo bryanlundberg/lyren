@@ -21,8 +21,8 @@ let main :=
       | _ -> write 70
   )
 
-let digit :=
-  | (n : u32) : u32 -> 49 + n
+let digit : u32 -> u32 :=
+  | n -> 49 + n
 
 let point :=
   | (true  : bool) : u32 -> 1

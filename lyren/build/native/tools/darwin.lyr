@@ -2,18 +2,18 @@ let env.core.bool.(bool, false)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-let checker_hash :=
-  | (_ : u32) -> ("/usr/bin/openssl\x00dgst\x00-sha256\x00", 65)
+let checker_hash : u32 -> (bytes, u32) :=
+  | _ -> ("/usr/bin/openssl\x00dgst\x00-sha256\x00", 65)
 
-let query_kind :=
-  | (path : u32) -> (
+let query_kind : u32 -> u32 :=
+  | path -> (
     let b := alloc 1;
     let _ := put (b, 0, path_kind path);
     write_all 1 b 0 1
   )
 
-let path_kind :=
-  | (path : u32) : u32 -> (
+let path_kind : u32 -> u32 :=
+  | path -> (
     let n      := without_trailing_slash (buffer path) (length path);
     let target := slice path 0 n;
     let probe  := host_open (133120, 0, buffer target);
@@ -30,8 +30,8 @@ let path_kind :=
       )
   )
 
-let without_trailing_slash :=
-  | (b : bytes) (n : u32) : u32 -> match n with
+let without_trailing_slash : bytes -> u32 -> u32 :=
+  | b n -> match n with
     | _ when n < 2               -> n
     | _ when get (b, n - 1) = 47 -> without_trailing_slash b (n - 1)
     | _                          -> n
@@ -44,8 +44,8 @@ let child_env := (
 
 // The driver reserves fd 3 for helper diagnostics. Keep it out of every
 // external command.
-let inspect :=
-  | (request : u32) (given : child_env) : (u32, u32) -> (
+let inspect : u32 -> child_env -> (u32, u32) :=
+  | request given -> (
     let dst := io_result (host_memfd "query\x00");
     let pid := io_result (host_fork  0);
     match pid with
@@ -66,8 +66,8 @@ let inspect :=
 
 // BSD stat reports the full mode in octal. Inspect the file type before
 // accepting a pin. A symbolic link must never inherit its target's mode.
-let classify :=
-  | (row : u32) : u32 -> (
+let classify : u32 -> u32 :=
+  | row -> (
     let (status, user) := inspect (literal "/usr/bin/id\x00-u") empty_env;
     let _ := io_ensure (status = 0) "Cannot identify current user.\n";
     let (uid, _) := number (buffer user) 0 10 0;
@@ -77,16 +77,16 @@ let classify :=
     file_kind owner uid mode (get (b, end) = 48)
   )
 
-let number :=
-  | (b : bytes) (i radix value : u32) : (u32, u32) -> (
+let number : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i radix value -> (
     let digit := get (b, i) - 48;
     match digit with
       | _ when digit < radix -> number b (i + 1) radix (value * radix + digit)
       | _                    -> (value, i + 1)
   )
 
-let query_realpath :=
-  | (path : u32) -> (
+let query_realpath : u32 -> u32 :=
+  | path -> (
     let cmd := separate (literal "/usr/bin/readlink\x00-fn") path;
     let (status, data) := inspect cmd empty_env;
     match status with
@@ -98,8 +98,8 @@ let query_realpath :=
 // environment. Check the object before linking and the executable after,
 // then replace PROGRAM. A failed link or check leaves any earlier PROGRAM
 // in place.
-let link_object :=
-  | (program : u32) : u32 -> (
+let link_object : u32 -> u32 :=
+  | program -> (
     let object := append program (literal ".o");
     let staged := append program (literal ".link");
     let _      := macho_path object 1;
@@ -119,8 +119,8 @@ let link_object :=
 
 // Require more than 32 bytes, the arm64 Mach-O magic and CPU type, and
 // the file type kind (1 for an object, 2 for an executable).
-let macho_path :=
-  | (path kind : u32) : u32 -> (
+let macho_path : u32 -> u32 -> u32 :=
+  | path kind -> (
     let fd     := host_open (133120, 0, buffer path);
     let header := alloc 33;
     let n      := match fd with
@@ -135,8 +135,8 @@ let macho_path :=
       | _ -> invalid path "Expected an arm64 Mach-O file of the requested type."
   )
 
-let is_macho :=
-  | (header : bytes) (kind : u32) : bool -> match kind with
+let is_macho : bytes -> u32 -> bool :=
+  | header kind -> match kind with
     | _ when load_word header 12 = kind ->
       equal_chunk header 0 "\xcf\xfa\xed\xfe\x0c\x00\x00\x01" 0 8
     | _                                 -> false
@@ -144,8 +144,8 @@ let is_macho :=
 // LYREN_LD replaces Apple's linker with one that takes the same arguments.
 // Unset and empty mean the default. Any other value must be absolute and
 // free of control bytes, because it enters argv and a cache key.
-let linker_path :=
-  | (_ : u32) : u32 -> (
+let linker_path : u32 -> u32 :=
+  | _ -> (
     let path   := inherited "LYREN_LD=";
     let chosen := match path with
       | 0 -> 0
@@ -160,8 +160,8 @@ let linker_path :=
       )
   )
 
-let inherited :=
-  | (key : bytes) : u32 -> (
+let inherited : bytes -> u32 :=
+  | key -> (
     let name := slice (literal key) 0 (size key - 1);
     let cmd  := separate (literal "/usr/bin/printenv") name;
     let (status, data) := inspect cmd same_env;
@@ -173,8 +173,8 @@ let inherited :=
 
 // xcrun prints one absolute path. Reject control bytes and allow one
 // trailing LF before the path enters the linker's argv.
-let sdk_dir :=
-  | (_ : u32) : u32 -> (
+let sdk_dir : u32 -> u32 :=
+  | _ -> (
     let query := literal "/usr/bin/xcrun\x00--sdk\x00macosx\x00--show-sdk-path";
     let (status, reply) := inspect query same_env;
     let b     := buffer reply;
@@ -191,12 +191,12 @@ let sdk_dir :=
   )
 
 // What operation 47 reports for the key of a linked program.
-let linker_identity :=
-  | (_ : u32) : u32 -> separate (sdk_dir 0) (linker_path 0)
+let linker_identity : u32 -> u32 :=
+  | _ -> separate (sdk_dir 0) (linker_path 0)
 
 // Return one LF-terminated row per entry name.
-let entry_names :=
-  | (path : u32) : u32 -> (
+let entry_names : u32 -> u32 :=
+  | path -> (
     let cmd     := separate (literal "/usr/bin/find\x00-s") path;
     let options := literal "-mindepth\x001\x00-maxdepth\x001\x00-print0";
     let (status, data) := inspect (separate cmd options) empty_env;
@@ -218,9 +218,8 @@ let listed_name := (
 
 // Consume whole NUL-delimited names. A newline in a name invalidates
 // the entire entry, including any valid-looking version on its last line.
-let inventory :=
-  | (b : bytes) (start i : u32) (name : listed_name) (fd : u32) : u32 ->
-    match i with
+let inventory : bytes -> u32 -> u32 -> listed_name -> u32 -> u32 :=
+  | b start i name fd -> match i with
       | _ when i = size b -> 0
       | _ -> match get (b, i) with
         | 47 -> inventory b (i + 1) (i + 1) one_line fd

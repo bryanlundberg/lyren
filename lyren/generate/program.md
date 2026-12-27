@@ -9,8 +9,8 @@ value's text is, and then `value` with main's value.
 Request `P` asks for it. The entry ends with that value and then the program:
 
 ```lyren
-let main :=
-  | (_ : u32) -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let m := alloc machine_size;
     let _ := machine_begin m;
     let (outcome, result) := lr_main m;

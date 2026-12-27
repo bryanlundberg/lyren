@@ -53,8 +53,8 @@ let {pub} register_derivation := (
 )
 
 // Room for count registers, 1 to 64. Any other count traps.
-let {pub} create_contract :=
-  | (count : u32) : contract -> (
+let {pub} create_contract : u32 -> contract :=
+  | count -> (
     let length := match count with
       | _ when count - 1 < 64 -> count * 12
       | _                     -> trap 0;
@@ -62,8 +62,8 @@ let {pub} create_contract :=
   )
 
 // Declare the register at index. Returns the same contract.
-let {pub} declare_register :=
-  | (device : contract) (index pos width : u32) (allowed : direction) : contract -> (
+let {pub} declare_register : contract -> u32 -> u32 -> u32 -> direction -> contract :=
+  | device index pos width allowed -> (
     let contract records := device;
     let record := index * 12;
     let _      := store_word records record pos;
@@ -72,8 +72,8 @@ let {pub} declare_register :=
     device
   )
 
-let direction_code :=
-  | (allowed : direction) : u32 -> match allowed with
+let direction_code : direction -> u32 :=
+  | allowed -> match allowed with
     | read_register       -> 1
     | write_register      -> 2
     | read_write_register -> 3
@@ -81,8 +81,8 @@ let direction_code :=
 // Map a device at base from a verified contract. The mapping covers every
 // declared register, starts at an eight-byte boundary and ends before the
 // last 32-bit address. The register file starts at zero.
-let {pub} map :=
-  | (identity base : u32) (contract records : contract) : mapping_result -> (
+let {pub} map : u32 -> u32 -> contract -> mapping_result :=
+  | identity base (contract records) -> (
     let extent := contract_extent records 0 0;
     match true with
       | _ when opposite (contract_valid records 0) -> contract_refused
@@ -96,23 +96,22 @@ let {pub} map :=
   )
 
 // The size a mapping needs: the end of the register that ends last.
-let contract_extent :=
-  | (records : bytes) (i extent : u32) : u32 -> match i with
+let contract_extent : bytes -> u32 -> u32 -> u32 :=
+  | records i extent -> match i with
     | _ when i = register_total records -> extent
     | _ when extent < register_end records i ->
       register_end records i |> contract_extent records (i + 1)
     | _                                      -> contract_extent records (i + 1) extent
 
-let register_total :=
-  | (records : bytes) : u32 -> size records / 12
+let register_total : bytes -> u32 :=
+  | records -> size records / 12
 
-let register_end :=
-  | (records : bytes) (i : u32) : u32 ->
-    load_word records (i * 12) + load_word records (i * 12 + 4)
+let register_end : bytes -> u32 -> u32 :=
+  | records i -> load_word records (i * 12) + load_word records (i * 12 + 4)
 
 // A verified contract: every register is shaped and no two share a byte.
-let contract_valid :=
-  | (records : bytes) (i : u32) : bool -> match i with
+let contract_valid : bytes -> u32 -> bool :=
+  | records i -> match i with
     | _ when i = register_total records              -> true
     | _ when opposite (register_shaped records i)    -> false
     | _ when opposite (apart_from records i (i + 1)) -> false
@@ -120,8 +119,8 @@ let contract_valid :=
 
 // A scalar register of 1, 2 or 4 bytes at an offset that is a multiple of
 // its width, with a direction.
-let register_shaped :=
-  | (records : bytes) (i : u32) : bool -> (
+let register_shaped : bytes -> u32 -> bool :=
+  | records i -> (
     let pos  := load_word records (i * 12);
     let code := load_word records (i * 12 + 8);
     match load_word records (i * 12 + 4) with
@@ -133,14 +132,14 @@ let register_shaped :=
   )
 
 // Whether register i shares no byte with any later register.
-let apart_from :=
-  | (records : bytes) (i j : u32) : bool -> match j with
+let apart_from : bytes -> u32 -> u32 -> bool :=
+  | records i j -> match j with
     | _ when j = register_total records -> true
     | _ when overlapping records i j    -> false
     | _                                 -> apart_from records i (j + 1)
 
-let overlapping :=
-  | (records : bytes) (i j : u32) : bool -> (
+let overlapping : bytes -> u32 -> u32 -> bool :=
+  | records i j -> (
     let first  := load_word records (i * 12);
     let second := load_word records (j * 12);
     match first with
@@ -150,9 +149,8 @@ let overlapping :=
 
 // Derive the pointer to the register declared at offset of a live mapping.
 // Any other offset names no register, even inside the mapping.
-let {pub} register_at :=
-  | (mapping (records, _, state, identity, base, _) : mapping) (pos : u32)
-    : register_derivation -> (
+let {pub} register_at : mapping -> u32 -> register_derivation :=
+  | (mapping (records, _, state, identity, base, _)) pos -> (
     let declared := register_index records pos 0 < register_total records;
     let located  := register_pointer (identity, load_word state 0, base + pos);
     match true with
@@ -162,18 +160,17 @@ let {pub} register_at :=
   )
 
 // The index of the register declared at offset, or the register total.
-let register_index :=
-  | (records : bytes) (pos i : u32) : u32 -> match i with
+let register_index : bytes -> u32 -> u32 -> u32 :=
+  | records pos i -> match i with
     | _ when i = register_total records       -> i
     | _ when load_word records (i * 12) = pos -> i
     | _                                       -> register_index records pos (i + 1)
 
-let {pub} volatile_load_u8 :=
-  | (device : mapping) (target : register_pointer) : load ->
-    volatile_load device target 1
+let {pub} volatile_load_u8 : mapping -> register_pointer -> load :=
+  | device target -> volatile_load device target 1
 
-let volatile_load :=
-  | (device : mapping) (target : register_pointer) (width : u32) : load -> (
+let volatile_load : mapping -> register_pointer -> u32 -> load :=
+  | device target width -> (
     let mapping (_, registers, state, _, base, _) := device;
     let register_pointer (_, _, location) := target;
     match volatile_check device target width to_read with
@@ -187,10 +184,9 @@ let volatile_load :=
 // The first rule a volatile access breaks: the mapping, its generation, a
 // declared register at the address, then that register's width and
 // direction.
-let volatile_check :=
-  | (mapping (records, _, state, identity, base, _) : mapping)
-    (register_pointer (owner, generation, location) : register_pointer)
-    (width : u32) (purpose : access_purpose) : access -> (
+let volatile_check : mapping -> register_pointer -> u32 -> access_purpose -> access :=
+  | (mapping (records, _, state, identity, base, _))
+    (register_pointer (owner, generation, location)) width purpose -> (
     let index := register_index records (location - base) 0;
     match true with
       | _ when differs owner identity                 -> denied other_device
@@ -201,8 +197,8 @@ let volatile_check :=
   )
 
 // Whether the declared register at index takes an access of width bytes.
-let register_fits :=
-  | (records : bytes) (index width : u32) (purpose : access_purpose) : access -> (
+let register_fits : bytes -> u32 -> u32 -> access_purpose -> access :=
+  | records index width purpose -> (
     let record   := index * 12;
     let declared := load_word records (record + 4);
     let allowed  := load_word records (record + 8);
@@ -213,22 +209,21 @@ let register_fits :=
   )
 
 // Whether a register's direction code allows what an access is for.
-let allows :=
-  | (allowed : u32) (purpose : access_purpose) : bool -> match allowed with
+let allows : u32 -> access_purpose -> bool :=
+  | allowed purpose -> match allowed with
     | 3 -> true
     | _ -> match purpose with
       | to_read  -> allowed = 1
       | to_write -> allowed = 2
 
-let count_device :=
-  | (state : bytes) : u32 -> store_word state 8 (load_word state 8 + 1)
+let count_device : bytes -> u32 :=
+  | state -> store_word state 8 (load_word state 8 + 1)
 
-let {pub} volatile_load_u32 :=
-  | (device : mapping) (target : register_pointer) : load ->
-    volatile_load device target 4
+let {pub} volatile_load_u32 : mapping -> register_pointer -> load :=
+  | device target -> volatile_load device target 4
 
-let {pub} volatile_store_u32 :=
-  | (device : mapping) (target : register_pointer) (word : u32) : store -> (
+let {pub} volatile_store_u32 : mapping -> register_pointer -> u32 -> store :=
+  | device target word -> (
     let mapping (_, registers, state, _, base, _) := device;
     let register_pointer (_, _, location) := target;
     match volatile_check device target 4 to_write with
@@ -240,8 +235,8 @@ let {pub} volatile_store_u32 :=
       )
   )
 
-let register_write :=
-  | (registers : bytes) (pos width word : u32) : u32 -> match width with
+let register_write : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | registers pos width word -> match width with
     | 0 -> 0
     | _ -> (
       let _ := put (registers, pos, word % 256);
@@ -251,24 +246,23 @@ let register_write :=
 // The device's own side of a register, outside any pointer: what the
 // hardware puts there, such as a status word. Programs use it to stand in
 // for the device.
-let {pub} answer :=
-  | (mapping (_, registers, _, _, _, _) : mapping) (pos word : u32) : u32 ->
-    register_write registers pos 4 word
+let {pub} answer : mapping -> u32 -> u32 -> u32 :=
+  | (mapping (_, registers, _, _, _, _)) pos word -> register_write registers pos 4 word
 
 // Volatile accesses the device has received. A refused one adds nothing.
-let {pub} accesses :=
-  | (mapping (_, _, state, _, _, _) : mapping) : u32 -> load_word state 8
+let {pub} accesses : mapping -> u32 :=
+  | (mapping (_, _, state, _, _, _)) -> load_word state 8
 
 // End the mapping. Every register pointer derived from it is dead, and
 // stays dead if the platform maps the device again. At the largest
 // generation the mapping retires and never maps again.
-let {pub} unmap :=
-  | (mapping (_, _, state, _, _, _) : mapping) : u32 -> end_record state 0
+let {pub} unmap : mapping -> u32 :=
+  | (mapping (_, _, state, _, _, _)) -> end_record state 0
 
 // Map an unmapped device again at the same address under its new
 // generation. A device that is mapped stays as it is.
-let {pub} remap :=
-  | (mapping (_, _, state, _, _, _) : mapping) : remap_result -> match true with
+let {pub} remap : mapping -> remap_result :=
+  | (mapping (_, _, state, _, _, _)) -> match true with
     | _ when record_live state 0 -> remapped
     | _ when load_word state 4 = free -> (
       let _ := store_word state 4 live;

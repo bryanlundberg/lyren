@@ -6,14 +6,13 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let calls_host :=
-  | (b : bytes) (head : u32) : bool ->
-    prelude_code b head - operation_first < operation_count
+let calls_host : bytes -> u32 -> bool :=
+  | b head -> prelude_code b head - operation_first < operation_count
 
 // The inputs wait on the unwind stack, a word for each word of theirs, and the answer
 // lands in new variables. An operation cannot fail: its answer says what went wrong.
-let lower_operation :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let lower_operation : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let head  := first_child b node;
     let at    := node_start b node;
     let asked := asked_operation (prelude_code b head);
@@ -24,8 +23,8 @@ let lower_operation :=
   )
 
 // Whether the task that calls the operation pauses there, and for what.
-let turn_of :=
-  | (code : u32) : (bool, turn_kind) -> match code with
+let turn_of : u32 -> (bool, turn_kind) :=
+  | code -> match code with
     | 227 -> (true, waits_turn)
     | 228 -> (true, waits_time)
     | 232 -> (true, waits_take)
@@ -37,8 +36,8 @@ let turn_of :=
     | 238 -> (true, waits_text)
     | _   -> (false, waits_turn)
 
-let lower_asked :=
-  | (g b : bytes) (head : u32) (asked : host_operation) (at : u32) : (u32, u32) -> (
+let lower_asked : bytes -> bytes -> u32 -> host_operation -> u32 -> (u32, u32) :=
+  | g b head asked at -> (
     let count := lower_inputs g b (next_sibling b head) 0;
     let ty    := answer_type g asked at;
     let _     := store_word g generate_asks 1;
@@ -58,8 +57,8 @@ let lower_asked :=
 
 // The inputs of an operation wait for the handlers. known tells whether it is one of the
 // host.
-let wait_copies :=
-  | (g b : bytes) (node : u32) (known : bool) (count : u32) : u32 -> match true with
+let wait_copies : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | g b node known count -> match true with
     | _ when node = 0            -> count
     | _ when generation_failed g -> count
     | _ -> (
@@ -71,8 +70,8 @@ let wait_copies :=
 
 // An operation of the host has a vector only on loan, see pouring_type of the checker. So
 // that goes along as its word, and nothing here drops it.
-let wait_lent :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let wait_lent : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let at := node_start b node;
     let (ty, operand) := lower g b node;
     match true with
@@ -84,8 +83,8 @@ let wait_lent :=
 
 // A request that no handler answers goes to the host. The answer lands where that of a
 // clause does. If main cannot ask the host, the handlers have answered everything.
-let emit_unanswered :=
-  | (g b : bytes) (operation code words : u32) : u32 -> match asks_beyond g b with
+let emit_unanswered : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b operation code words -> match asks_beyond g b with
     | false -> 0
     | true  -> (
       let ty    := declared_meaning g operation;
@@ -105,8 +104,8 @@ let emit_unanswered :=
     )
 
 // The texts that the operation took, whose words start at a variable, end with it.
-let emit_given :=
-  | (g b : bytes) (pattern number : u32) : u32 -> match pattern with
+let emit_given : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b pattern number -> match pattern with
     | 0 -> 0
     | _ -> (
       let (_, ty) := typed_input g b pattern;
@@ -119,8 +118,8 @@ let emit_given :=
       emit_given g b (next_sibling b pattern) (number + words_of ty)
     )
 
-let emit_answer_names :=
-  | (g : bytes) (count i : u32) : u32 -> match i = count with
+let emit_answer_names : bytes -> u32 -> u32 -> u32 :=
+  | g count i -> match i = count with
     | true  -> end_list g count
     | false -> (
       let _ := emit_comma g count i;
@@ -129,8 +128,8 @@ let emit_answer_names :=
       emit_answer_names g count (i + 1)
     )
 
-let emit_answer_kept :=
-  | (g : bytes) (count i : u32) : u32 -> match i = count with
+let emit_answer_kept : bytes -> u32 -> u32 -> u32 :=
+  | g count i -> match i = count with
     | true  -> 0
     | false -> (
       let _ := emit_text    g " + keep m ";
@@ -142,8 +141,8 @@ let emit_answer_kept :=
 
 // Whether main may ask the host. Its row says so, unless the signature is missing or
 // puts the row in another place.
-let asks_beyond :=
-  | (g b : bytes) : bool -> (
+let asks_beyond : bytes -> bytes -> bool :=
+  | g b -> (
     let found := find_main g b 0;
     let after := match found with
       | 0 -> 0
@@ -165,8 +164,8 @@ let asks_beyond :=
   )
 
 // Whether parentheses hold a type with a row.
-let groups_infix :=
-  | (b : bytes) (ty : u32) : bool -> match node_with b ty tree_group 40 with
+let groups_infix : bytes -> u32 -> bool :=
+  | b ty -> match node_with b ty tree_group 40 with
     | false -> false
     | true  -> (
       let inner := first_child b ty;
@@ -176,8 +175,8 @@ let groups_infix :=
         | _                                      -> groups_infix b inner
     )
 
-let names_beyond :=
-  | (g b : bytes) (entry : u32) : bool -> match entry with
+let names_beyond : bytes -> bytes -> u32 -> bool :=
+  | g b entry -> match entry with
     | 0 -> false
     | _ when 0 < inner_row g b entry -> true
     | _ -> match host_effect_of b entry with
@@ -191,8 +190,8 @@ let names_beyond :=
       | host_net      -> true
 
 // The operation reads a text that it takes, which ends after it.
-let lower_inputs :=
-  | (g b : bytes) (input count : u32) : u32 -> match true with
+let lower_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b input count -> match true with
     | _ when input = 0           -> count
     | _ when generation_failed g -> count
     | _ -> (
@@ -204,8 +203,8 @@ let lower_inputs :=
       lower_inputs g b (next_sibling b input) (count + words)
     )
 
-let operation_function :=
-  | (asked : host_operation) : bytes -> match asked with
+let operation_function : host_operation -> bytes :=
+  | asked -> match asked with
     | op_argument     -> "host_argument m"
     | op_pour_input   -> "host_pour_input m"
     | op_pour_file    -> "host_pour_file m"
@@ -251,8 +250,8 @@ let operation_function :=
     | op_pour_peer    -> ""
     | op_none         -> ""
 
-let answer_type :=
-  | (g : bytes) (asked : host_operation) (at : u32) : u32 -> match asked with
+let answer_type : bytes -> host_operation -> u32 -> u32 :=
+  | g asked at -> match asked with
     | op_argument     -> option_type g type_string lacking_instance at
     | op_pour_input   -> outcome_type g type_word type_word lacking_instance at
     | op_pour_file    -> outcome_type g type_word type_word lacking_instance at
@@ -311,8 +310,8 @@ let answer_type :=
     | op_none -> 0
 
 // The type of so many numbers in a row.
-let words_product :=
-  | (g : bytes) (count i at : u32) : u32 -> match i = count with
+let words_product : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g count i at -> match i = count with
     | true  -> close_product g 0 count lacking_instance at
     | false -> (
       let _ := keep_part g type_word lacking_instance at;
@@ -321,8 +320,8 @@ let words_product :=
 
 // Whether a type is let exit := ( | success | failure u8 ), with which main says how
 // the program ends. It lies in line, a tag and the number.
-let tells_exit :=
-  | (g b : bytes) (ty : u32) : bool -> match is_variant ty with
+let tells_exit : bytes -> bytes -> u32 -> bool :=
+  | g b ty -> match is_variant ty with
     | false -> false
     | true  -> (
       let sum   := variant_sum g ty;
@@ -336,18 +335,17 @@ let tells_exit :=
         | _                                            -> names_failure g b (first + 1)
     )
 
-let names_exit :=
-  | (g b : bytes) (sum : u32) : bool ->
-    spelled b (declared_name g sum) 4 (packed 101 120 105 116) 0
+let names_exit : bytes -> bytes -> u32 -> bool :=
+  | g b sum -> spelled b (declared_name g sum) 4 (packed 101 120 105 116) 0
 
-let names_success :=
-  | (g b : bytes) (index : u32) : bool -> (
+let names_success : bytes -> bytes -> u32 -> bool :=
+  | g b index -> (
     let name := declared_name g index;
     spelled b name 7 (packed 115 117 99 99) (packed 101 115 115 0)
   )
 
-let names_failure :=
-  | (g b : bytes) (index : u32) : bool -> (
+let names_failure : bytes -> bytes -> u32 -> bool :=
+  | g b index -> (
     let name := declared_name g index;
     spelled b name 7 (packed 102 97 105 108) (packed 117 114 101 0)
   )

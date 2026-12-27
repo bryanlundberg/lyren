@@ -24,23 +24,22 @@ let state_spent := 32
 // A body that runs later has captured the name, see judge_captures.
 let state_captured := 64
 
-let name_state :=
-  | (e : bytes) (index : u32) : u32 -> get (e, binding_row index + 8)
+let name_state : bytes -> u32 -> u32 :=
+  | e index -> get (e, binding_row index + 8)
 
 // An input that the clause says how often it uses, see usages.lyr.
 let state_counted := 128
 
 // Whether a use of a name leaves its value there.
-let stays_usable :=
-  | (e : bytes) (index : u32) : bool -> match name_state e index < state_counted with
+let stays_usable : bytes -> u32 -> bool :=
+  | e index -> match name_state e index < state_counted with
     | true  -> copies_noted e (binding_type e index)
     | false -> false
 
 // Whether a name lost its value. A use marks one whose type is not solved
 // yet, and it moved nothing if the solved type copies.
-let binding_moved :=
-  | (e : bytes) (index : u32) : bool ->
-    match mask_has (name_state e index) state_moved with
+let binding_moved : bytes -> u32 -> bool :=
+  | e index -> match mask_has (name_state e index) state_moved with
       | true  -> opposite (stays_usable e index)
       | false -> false
 
@@ -50,8 +49,8 @@ let parted_marks := 96192
 
 let parted_shift := 32936
 
-let mark_moved :=
-  | (e : bytes) (index : u32) : u32 -> (
+let mark_moved : bytes -> u32 -> u32 :=
+  | e index -> (
     let _     := put (e, parted_marks + index, 0);
     let noted := name_state e index / state_counted * state_counted;
     let _     := match noted with
@@ -60,19 +59,19 @@ let mark_moved :=
     put (e, binding_row index + 8, noted + state_moved)
   )
 
-let with_flag :=
-  | (flags bit : u32) : u32 -> match mask_has flags bit with
+let with_flag : u32 -> u32 -> u32 :=
+  | flags bit -> match mask_has flags bit with
     | true  -> flags
     | false -> flags + bit
 
-let without_flag :=
-  | (flags bit : u32) : u32 -> match mask_has flags bit with
+let without_flag : u32 -> u32 -> u32 :=
+  | flags bit -> match mask_has flags bit with
     | true  -> flags - bit
     | false -> flags
 
 // The left set with every member of the right one from a bit on.
-let unite :=
-  | (left right bit : u32) : u32 -> match right < bit with
+let unite : u32 -> u32 -> u32 -> u32 :=
+  | left right bit -> match right < bit with
     | true  -> left
     | false -> match mask_has right bit with
       | true  -> unite (with_flag left bit) right (bit * 2)
@@ -80,14 +79,14 @@ let unite :=
 
 // What a path adds where it meets others: a name that did not move on it is
 // still there.
-let path_state :=
-  | (state : u32) : u32 -> match mask_has state state_moved with
+let path_state : u32 -> u32 :=
+  | state -> match mask_has state state_moved with
     | true  -> state
     | false -> with_flag state state_kept
 
 // A name that no path moved is there, which is no fact of its own.
-let joined_state :=
-  | (state : u32) : u32 -> match mask_has state state_moved with
+let joined_state : u32 -> u32 :=
+  | state -> match mask_has state state_moved with
     | true  -> state
     | false -> without_flag state state_kept
 
@@ -105,8 +104,8 @@ let states_merge   := 2
 
 let states_unknown := 3
 
-let copy_states :=
-  | (e : bytes) (row from i end how : u32) : u32 -> match i < end with
+let copy_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e row from i end how -> match i < end with
     | false -> 0
     | true  -> (
       let state := binding_row i + 8;
@@ -123,8 +122,8 @@ let copy_states :=
     )
 
 // The fields that a name lost go the way of its state. One that did not move lost none.
-let copy_parted :=
-  | (e : bytes) (index saved state how : u32) : u32 -> (
+let copy_parted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e index saved state how -> (
     let mask := match mask_has state state_moved with
       | true  -> parted_fields e index
       | false -> 0;
@@ -137,8 +136,8 @@ let copy_parted :=
 
 // Reserve both rows. Return the address of the first, or zero after a
 // limit verdict.
-let open_snapshot :=
-  | (b e : bytes) (at : u32) : u32 -> (
+let open_snapshot : bytes -> bytes -> u32 -> u32 :=
+  | b e at -> (
     let from  := scope_floor e;
     let end   := binding_count e;
     let width := end - from;
@@ -160,39 +159,39 @@ let open_snapshot :=
 
 // The first name up to end that a write may fill again. What a clause value or a
 // future captured comes before it.
-let fillable_from :=
-  | (e : bytes) (end : u32) : u32 -> (
+let fillable_from : bytes -> u32 -> u32 :=
+  | e end -> (
     let first := newer (scope_floor e) (capture_floor e);
     match first < end with
       | true  -> first
       | false -> end
   )
 
-let close_snapshot :=
-  | (e : bytes) (start : u32) : u32 -> store_word e 44 (start - elaborate_snapshot_base)
+let close_snapshot : bytes -> u32 -> u32 :=
+  | e start -> store_word e 44 (start - elaborate_snapshot_base)
 
 // The flow of the computation being checked is a word: twice the row that
 // unites the states of the failures that the innermost attempt scope in it
 // handles, or zero without one, and one more once a failure left the
 // computation, so that no run reaches what follows. A clause's body and a
 // future start a flow of their own.
-let own_flow :=
-  | (e : bytes) : u32 -> (
+let own_flow : bytes -> u32 :=
+  | e -> (
     let saved := load_word e elaborate_flow;
     let _     := store_word e elaborate_flow 0;
     saved
   )
 
-let flow_ended :=
-  | (e : bytes) : bool -> load_word e elaborate_flow % 2 = 1
+let flow_ended : bytes -> bool :=
+  | e -> load_word e elaborate_flow % 2 = 1
 
 // End a path of the alternatives that share a snapshot. One that goes on
 // joins their union. One that a failure ended does not, except for the names
 // that a clause value or a future around it captures, which are taken where
 // that is made, whichever path runs later. The next path starts from the
 // states before the alternatives. Return how many paths of the two go on.
-let end_path :=
-  | (e : bytes) (snapshot end paths : u32) : u32 -> (
+let end_path : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e snapshot end paths -> (
     let from  := scope_floor e;
     let ended := flow_ended e;
     let taken := capture_floor e;
@@ -213,8 +212,8 @@ let end_path :=
 // The names up to end go on with the union of the paths, and before is the
 // flow that the alternatives started from. If no path goes on, nothing after
 // them is reached either, and the names stay as they were.
-let join_paths :=
-  | (e : bytes) (snapshot end before paths : u32) : u32 -> (
+let join_paths : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e snapshot end before paths -> (
     let from  := scope_floor e;
     let union := snapshot + end - from;
     let taken := fillable_from e end;
@@ -233,8 +232,8 @@ let join_paths :=
 
 // A failure may leave the attempt scope here, so what follows the scope
 // may start from the states of the names around it as they are now.
-let leave_early :=
-  | (e : bytes) : u32 -> (
+let leave_early : bytes -> u32 :=
+  | e -> (
     let row  := load_word e elaborate_flow / 2;
     let from := scope_floor e;
     let _    := leave_counted e (newer from (attempt_floor e));
@@ -249,8 +248,8 @@ let leave_early :=
 
 // fail always leaves. The names bound since its handler's scope or function
 // began end there, and nothing that follows is reached.
-let end_flow :=
-  | (e : bytes) : u32 -> (
+let end_flow : bytes -> u32 :=
+  | e -> (
     let bound := newer (scope_floor e) (attempt_floor e);
     let _     := leave_counted e bound;
     let _     := drop_stale e (newer bound (capture_floor e)) (binding_count e);
@@ -260,8 +259,8 @@ let end_flow :=
 // The type of what an attempt scope protects. The attempt floor rises to the
 // bindings of the body, the only ones that a failure in it drops. What follows
 // the scope is reached from its end and from each such failure.
-let attempted_body :=
-  | (b e : bytes) (caught : u32) (body : protected) (value at keep_at : u32) : u32 -> (
+let attempted_body : bytes -> bytes -> u32 -> protected -> u32 -> u32 -> u32 -> u32 :=
+  | b e caught body value at keep_at -> (
     let floor    := attempt_floor e;
     let end      := binding_count e;
     let flow     := load_word e elaborate_flow;

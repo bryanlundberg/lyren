@@ -4,8 +4,8 @@ let env.s0.mem.(bytes)
 
 // An arrow owns its entire expression. A boolean match consumes exactly
 // two arms, so the following bar belongs to the enclosing match.
-let body_expr :=
-  | (b : bytes) (depth : u32) (tail : bool) : u32 -> match depth < 48 with
+let body_expr : bytes -> u32 -> bool -> u32 :=
+  | b depth tail -> match depth < 48 with
     | false -> fail b 20
     | true  -> match peek b = 129 with
       | true  -> branch b (depth + 1) tail
@@ -23,14 +23,14 @@ let {pub} wrapped : u32 -> bool :=
   | t -> t - 1073741824 < 1073741824
 
 // The low three little-endian bytes spell "new". Keep local names legal.
-let new_marker :=
-  | (b : bytes) (k : u32) : bool -> match true with
+let new_marker : bytes -> u32 -> bool :=
+  | b k -> match true with
     | _ when k < symbol_rows    -> false
     | _ when word b (k + 4) = 3 -> word b (word b k) % 16777216 = 7824750
     | _                         -> false
 
-let type_def :=
-  | (b : bytes) (id : u32) (fresh : bool) : u32 -> (
+let type_def : bytes -> u32 -> bool -> u32 :=
+  | b id fresh -> (
     let marker := match fresh with
       | true  -> take b
       | false -> 0;
@@ -125,8 +125,8 @@ let is_sum_decl : bytes -> bool :=
     )
     | false -> false
 
-let construct :=
-  | (b : bytes) (id depth : u32) : u32 -> (
+let construct : bytes -> u32 -> u32 -> u32 :=
+  | b id depth -> (
     let _      := lit b (word b (id + 16));
     let t      := word b (id + 20);
     let result := word b (id + 12);
@@ -144,8 +144,8 @@ let construct :=
 
 // The type of a payload. Its own fields can have defaults, but not those
 // of a type inside it.
-let payload_type :=
-  | (b : bytes) (id : u32) : u32 -> (
+let payload_type : bytes -> u32 -> u32 :=
+  | b id -> (
     let _ := match peek b with
       | 40 -> save b at_owner id
       | _  -> 0;
@@ -154,8 +154,8 @@ let payload_type :=
     t
   )
 
-let field_type :=
-  | (b : bytes) (name : u32) : u32 -> (
+let field_type : bytes -> u32 -> u32 :=
+  | b name -> (
     let id := word b at_owner;
     let _  := save b at_owner 0;
     let t  := ty b;
@@ -169,8 +169,8 @@ let field_type :=
 // A default is a computed value without a name, so its row has the columns
 // of one: the last default, the owner, kind, type, start and pending calls.
 // Then come its label and its first token.
-let field_default :=
-  | (b : bytes) (id name t : u32) : u32 -> (
+let field_default : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id name t -> (
     let _ := match true with
       | _ when id = 0   -> fail b 10
       | _ when name = 0 -> fail b 10
@@ -186,8 +186,8 @@ let field_default :=
     skip_value b 0
   )
 
-let skip_value :=
-  | (b : bytes) (depth : u32) : u32 -> match peek b with
+let skip_value : bytes -> u32 -> u32 :=
+  | b depth -> match peek b with
     | 0                 -> fail b 10
     | 44 when depth = 0 -> 0
     | 41 when depth = 0 -> 0
@@ -201,8 +201,8 @@ let skip_value :=
       skip_value b level
     )
 
-let default_of :=
-  | (b : bytes) (row id name : u32) : u32 -> match row with
+let default_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b row id name -> match row with
     | 0 -> 0
     | _ when word b (row + 24) = name -> match word b (row + 4) = id with
       | true  -> row
@@ -211,8 +211,8 @@ let default_of :=
 
 // The payload t of a wrapper or a constructor. Where the source writes out
 // labeled fields, the type says which one comes next.
-let build_payload :=
-  | (b : bytes) (id t depth : u32) : u32 -> match true with
+let build_payload : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id t depth -> match true with
     | _ when opens_fields b t -> (
       let _ := take b;
       let _ := build_fields b id t (depth + 1);
@@ -222,22 +222,22 @@ let build_payload :=
     )
     | _                       -> equal_type b t (atom b depth false)
 
-let opens_fields :=
-  | (b : bytes) (t : u32) : bool -> match true with
+let opens_fields : bytes -> u32 -> bool :=
+  | b t -> match true with
     | _ when simple_type t             -> false
     | _ when 0 < label_of b t          -> field_list b
     | _ when 0 < label_of b (word b t) -> field_list b
     | _                                -> false
 
-let field_list :=
-  | (b : bytes) : bool -> match peek b with
+let field_list : bytes -> bool :=
+  | b -> match peek b with
     | 40 -> match word b (position b + 12) with
       | 41 -> true
       | _  -> label_at b (position b + 12) 139
     | _  -> false
 
-let build_fields :=
-  | (b : bytes) (id t depth : u32) : u32 -> match true with
+let build_fields : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id t depth -> match true with
     | _ when simple_type t -> build_field b id t depth
     | _ when is_field b t  -> build_field b id t depth
     | _ -> (
@@ -247,8 +247,8 @@ let build_fields :=
 
 // The next field when it has the label of t. Otherwise the default stands
 // in for it, and a field without one is E12 at the token in its place.
-let build_field :=
-  | (b : bytes) (id t depth : u32) : u32 -> (
+let build_field : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id t depth -> (
     let name := label_of b t;
     match true with
       | _ when next_label b 139 = name -> (
@@ -266,8 +266,8 @@ let build_field :=
   )
 
 // The value of a field. One of another type is E11 at its first token.
-let given_field :=
-  | (b : bytes) (t depth : u32) : u32 -> (
+let given_field : bytes -> u32 -> u32 -> u32 :=
+  | b t depth -> (
     let place := position b;
     let _     := match joined b t (expr b depth false) with
       | 0 -> at_token b place 11
@@ -279,8 +279,8 @@ let given_field :=
 
 // Compile each default to a function without inputs, which a construction
 // that leaves out the field calls.
-let default_values :=
-  | (b : bytes) (row : u32) : u32 -> match row with
+let default_values : bytes -> u32 -> u32 :=
+  | b row -> match row with
     | 0 -> 0
     | _ -> (
       let place := word b (row + 28);
@@ -298,8 +298,8 @@ let default_values :=
 
 // Call a computed value. Its use by another value leaves a row with the
 // last use, both values and the place, and the user keeps its last row.
-let use_value :=
-  | (b : bytes) (id place : u32) : u32 -> (
+let use_value : bytes -> u32 -> u32 -> u32 :=
+  | b id place -> (
     let user := word b at_function;
     let _    := match word b (user + 8) with
       | 4294967291 -> (
@@ -317,16 +317,16 @@ let use_value :=
 
 // No value can need itself. This visits the uses of each value once: its
 // last row is 1 while they are open and zero when they are done.
-let settle_all :=
-  | (b : bytes) (row : u32) : u32 -> match row with
+let settle_all : bytes -> u32 -> u32 :=
+  | b row -> match row with
     | 0 -> 0
     | _ -> (
       let _ := settle b (word b (row + 4)) (word b (row + 12));
       settle_all b (word b row)
     )
 
-let settle :=
-  | (b : bytes) (id place : u32) : u32 -> (
+let settle : bytes -> u32 -> u32 -> u32 :=
+  | b id place -> (
     let last := word b (id + 20);
     match last with
       | 0 -> 0
@@ -338,8 +338,8 @@ let settle :=
       )
   )
 
-let settle_uses :=
-  | (b : bytes) (id row : u32) : u32 -> match row with
+let settle_uses : bytes -> u32 -> u32 -> u32 :=
+  | b id row -> match row with
     | 0 -> 0
     | _ when word b (row + 4) = id -> (
       let _ := settle b (word b (row + 8)) (word b (row + 12));
@@ -347,8 +347,8 @@ let settle_uses :=
     )
     | _                            -> 0
 
-let arm_name :=
-  | (b : bytes) (subject depth marker : u32) : u32 -> (
+let arm_name : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b subject depth marker -> (
     let _    := expect b 124;
     let id   := take b;
     let name := match id < symbol_rows with
@@ -366,14 +366,14 @@ let arm_name :=
     name
   )
 
-let variants_of :=
-  | (b : bytes) (subject : u32) : u32 -> word b (subject - 2147483648 + 12)
+let variants_of : bytes -> u32 -> u32 :=
+  | b subject -> word b (subject - 2147483648 + 12)
 
 // Leave the arm for a value with another tag. Arms name different tags, so
 // the last one needs no test, and the one before it takes the tag. Of two
 // variants the second one has the tag 1, the truth value of its own test.
-let tag_test :=
-  | (b : bytes) (subject tag left : u32) : u32 -> match left with
+let tag_test : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b subject tag left -> match left with
     | 1 -> 0
     | 2 -> (
       let _ := match variants_of b subject with
@@ -392,9 +392,8 @@ let tag_test :=
 // The tag stands on the stack, over the payload in a sum of two words. A
 // miss leaves both to the next arm, up to the last test. A hit leaves the
 // payload, which the arm takes before the body or a tail call.
-let arms :=
-  | (b : bytes) (depth : u32) (tail : bool) (subject left marker result exits : u32)
-    : u32 -> (
+let arms : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b depth tail subject left marker result exits -> (
     let id      := arm_name b subject depth marker;
     let miss    := tag_test b subject (word b (id + 16)) left;
     let before  := word b at_binding;
@@ -424,15 +423,15 @@ let arms :=
   )
 
 // Literal bars link to earlier literal bars through their unused token data.
-let unique_number :=
-  | (b : bytes) (prev n : u32) : u32 -> match prev = 0 with
+let unique_number : bytes -> u32 -> u32 -> u32 :=
+  | b prev n -> match prev = 0 with
     | true  -> 0
     | false -> match word b (prev + 16) = n with
       | true  -> fail b 25
       | false -> unique_number b (word b (prev + 4)) n
 
-let numeric_test :=
-  | (b : bytes) (prev bar : u32) : u32 -> (
+let numeric_test : bytes -> u32 -> u32 -> u32 :=
+  | b prev bar -> (
     let n     := word b (bar + 16);
     let _     := unique_number b prev n;
     let _     := save b (bar + 4) prev;
@@ -442,8 +441,8 @@ let numeric_test :=
     zero_jump b
   )
 
-let guard_test :=
-  | (b : bytes) (depth : u32) : u32 -> match peek b = 147 with
+let guard_test : bytes -> u32 -> u32 :=
+  | b depth -> match peek b = 147 with
     | true  -> (
       let _         := take b;
       let condition := expr b depth false;
@@ -452,8 +451,8 @@ let guard_test :=
     )
     | false -> 0
 
-let ordered_arms :=
-  | (b : bytes) (depth : u32) (tail : bool) (subject prev result exits : u32) : u32 -> (
+let ordered_arms : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b depth tail subject prev result exits -> (
     let bar  := position b;
     let _    := expect b 124;
     let k    := take b;
@@ -491,8 +490,8 @@ let ordered_arms :=
       )
   )
 
-let scalar_arms :=
-  | (b : bytes) (depth : u32) (tail : bool) (subject : u32) : u32 -> (
+let scalar_arms : bytes -> u32 -> bool -> u32 -> u32 :=
+  | b depth tail subject -> (
     let next := position b + 12;
     let flat := match subject = 1 with
       | true  -> true
@@ -511,20 +510,20 @@ let list_form := (
   | some_items
 )
 
-let form_ahead :=
-  | (b : bytes) : list_form -> match word b (position b + 24) with
+let form_ahead : bytes -> list_form :=
+  | b -> match word b (position b + 24) with
     | 93 -> no_items
     | _  -> some_items
 
-let other_form :=
-  | (form : list_form) : list_form -> match form with
+let other_form : list_form -> list_form :=
+  | form -> match form with
     | no_items   -> some_items
     | some_items -> no_items
 
 // The tag on the stack is zero for no items, and the jump leaves the first
 // arm out on zero.
-let list_arms :=
-  | (b : bytes) (depth : u32) (tail : bool) (subject : u32) : u32 -> (
+let list_arms : bytes -> u32 -> bool -> u32 -> u32 :=
+  | b depth tail subject -> (
     let _    := ins b 4;
     let form := form_ahead b;
     let _    := match form with
@@ -541,9 +540,8 @@ let list_arms :=
 
 // The address of the record is on the stack. Its words go to the names of
 // the first item and the rest.
-let list_arm :=
-  | (b : bytes) (depth : u32) (tail : bool) (subject : u32)
-    (form : list_form) : u32 -> (
+let list_arm : bytes -> u32 -> bool -> u32 -> list_form -> u32 :=
+  | b depth tail subject form -> (
     let _      := expect b 124;
     let place  := position b;
     let before := word b at_binding;
@@ -558,8 +556,8 @@ let list_arm :=
     t
   )
 
-let list_pattern :=
-  | (b : bytes) (subject next : u32) (form : list_form) : u32 -> match form with
+let list_pattern : bytes -> u32 -> u32 -> list_form -> u32 :=
+  | b subject next form -> match form with
     | no_items   -> match next with
       | 93 -> ins b 2
       | _  -> at_token b (position b - 12) 25
@@ -575,8 +573,8 @@ let list_pattern :=
         store_range b slot (word b at_slot)
       )
 
-let branch :=
-  | (b : bytes) (depth : u32) (tail : bool) : u32 -> (
+let branch : bytes -> u32 -> bool -> u32 :=
+  | b depth tail -> (
     let _       := take b;
     let subject := expr b depth false;
     let _       := expect b 130;
@@ -584,8 +582,8 @@ let branch :=
   )
 
 // The arms that follow, for a value of the subject's type on the stack.
-let match_arms :=
-  | (b : bytes) (depth : u32) (tail : bool) (subject : u32) : u32 -> match true with
+let match_arms : bytes -> u32 -> bool -> u32 -> u32 :=
+  | b depth tail subject -> match true with
     | _ when is_list subject -> list_arms b depth tail subject
     | _ when nominal subject -> (
       let marker := pc b;
@@ -603,8 +601,8 @@ let match_arms :=
 // The width of the sum whose bars start at p. Each bar of an enumeration has
 // a name alone. This stands before all types, so a type can hold a sum that
 // is declared after it.
-let sum_width :=
-  | (b : bytes) (p : u32) : u32 -> match word b (p + 24) with
+let sum_width : bytes -> u32 -> u32 :=
+  | b p -> match word b (p + 24) with
     | 41  -> 1
     | 124 -> sum_width b (p + 24)
     | _   -> 2

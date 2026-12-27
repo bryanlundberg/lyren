@@ -482,13 +482,13 @@ the unit and a call of `suite_arm N` in front of the body of arm N, and request 
 table that has a line for each function and each arm. Take this unit:
 
 ~~~lyren
-let clamp :=
-  | (n : u32) : u32 -> match n < 9 with
+let clamp : u32 -> u32 :=
+  | n -> match n < 9 with
     | true  -> n
     | false -> 9
 
-let main :=
-  | (_ : u32) -> write (clamp 74)
+let main : u32 -> u32 :=
+  | _ -> write (clamp 74)
 ~~~
 
 ```text

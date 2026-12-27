@@ -16,8 +16,8 @@ let describe :=
   | true      -> "yes"
   | false     -> "no"
 
-let main :=
-  | (_ : u32) -> write (get (describe (read 0), 0))
+let main : u32 -> u32 :=
+  | _ -> write (get (describe (read 0), 0))
 ~~~
 A row can also name a variant of a sum, with or without a pattern of its
 payload, or one of the two forms of a list.

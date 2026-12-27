@@ -47,9 +47,8 @@ let env.package.arch.wides
 
 let env.package.arch.compute
 
-let {pub} instruction :=
-  | (b : bytes) (at v to : u32) : u32 ->
-    match code.operation b at |> words.action_of with
+let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> match code.operation b at |> words.action_of with
       | words.load8     -> load b at v one  (distances.of b at) to
       | words.load32    -> load b at v four (distances.of b at) to
       | words.input     ->
@@ -75,8 +74,8 @@ let {pub} instruction :=
 
 // The next byte comes from the buffer right here. The routine takes over at the end of
 // what is there.
-let take :=
-  | (b : bytes) (to : u32) : u32 -> (
+let take : bytes -> u32 -> u32 :=
+  | b to -> (
     let next := encoder.fixed layout.input_next;
     let full := encoder.load b 1 bank.spare next to
       |> encoder.operation_with b words.eq 1 bank.spare
@@ -91,8 +90,8 @@ let take :=
 
 // A byte in a register goes to the buffer right here. Any other one needs the register
 // of the lowerer, so the routine takes it.
-let give :=
-  | (b : bytes) (v to : u32) : u32 -> match is_in_register b v with
+let give : bytes -> u32 -> u32 -> u32 :=
+  | b v to -> match is_in_register b v with
     | false ->
       values.bring b v bank.spare to |> jumps.to_known b branches.call tables.output
     | true  -> (
@@ -109,8 +108,8 @@ let give :=
       done
     )
 
-let send :=
-  | (b : bytes) (at to : u32) : u32 -> (
+let send : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
     let _ := cells.store4 b tables.sends 1;
     ask b at tables.send to
   )
@@ -118,8 +117,8 @@ let send :=
 // A routine that sends, copies or fills has many bytes to go through, so it takes the three
 // operands from fixed places. No value has to move for that. A range outside of the
 // memory is a trap in there, so everything is paid before.
-let ask :=
-  | (b : bytes) (at routine to : u32) : u32 -> (
+let ask : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at routine to -> (
     let paid := debts.settle b 0 to;
     set_out b (cells.load b (at + 2)) layout.asked paid
       |> set_out b (cells.load b (at + 4)) (layout.asked + 4)
@@ -127,53 +126,52 @@ let ask :=
       |> jumps.to_known b branches.call routine
   )
 
-let set_out :=
-  | (b : bytes) (v address to : u32) : u32 -> match constants.is_known b v with
+let set_out : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v address to -> match constants.is_known b v with
     | true  -> encoder.store_number b 0 (constants.low b v) (encoder.fixed address) to
     | false -> (
       let (x, next) := values.in_register b v bank.spare to;
       encoder.store b 0 x (encoder.fixed address) next
     )
 
-let is_in_register :=
-  | (b : bytes) (v : u32) : bool -> match constants.is_known b v with
+let is_in_register : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
     | true  -> false
     | false -> values.register b v < 16
 
 // The access has to happen even if nobody reads the result, since it can trap.
-let {pub} load :=
-  | (b : bytes) (at v : u32) (many : width) (more to : u32) : u32 -> (
+let {pub} load : bytes -> u32 -> u32 -> width -> u32 -> u32 -> u32 :=
+  | b at v many more to -> (
     let d := values.target b v;
     let (from, next) := reach b (cells.load b (at + 2)) many more to;
     fetch b d many from next |> values.keep b v d
   )
 
-let {pub} fetch :=
-  | (b : bytes) (d : u32) (many : width) (from : encoder.place) (to : u32) : u32 ->
-    match many with
+let {pub} fetch : bytes -> u32 -> width -> encoder.place -> u32 -> u32 :=
+  | b d many from to -> match many with
       | one     -> encoder.load_byte b d from to
       | two     -> encoder.load_two_bytes b d from to
       | four    -> encoder.load b 0 d from to
       | eight   -> encoder.load b 1 d from to
       | sixteen -> text.stop "unsupported instruction"
 
-let load_wide :=
-  | (b : bytes) (at v more to : u32) : u32 -> (
+let load_wide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v more to -> (
     let d := wides.target b v;
     let (from, next) := reach b (cells.load b (at + 2)) sixteen more to;
     wides.load b marks.vector d from next |> wides.keep b v d
   )
 
-let store_wide :=
-  | (b : bytes) (at v more to : u32) : u32 -> (
+let store_wide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v more to -> (
     let (target, then) :=
       wides.before b at v to |> reach b (cells.load b (at + 2)) sixteen more;
     let (x, next) := wides.in_register b (cells.load b (at + 4)) wides.second then;
     wides.store b marks.vector x target next
   )
 
-let {pub} store :=
-  | (b : bytes) (at : u32) (many : width) (more to : u32) : u32 -> (
+let {pub} store : bytes -> u32 -> width -> u32 -> u32 -> u32 :=
+  | b at many more to -> (
     let v := cells.load b (at + 4);
     match is_held b v many with
       | true  -> (
@@ -190,8 +188,8 @@ let {pub} store :=
 
 // Whether the instruction can hold the value. Two instructions for the halves of a long one
 // would leave the first half in the memory if the second one traps.
-let is_held :=
-  | (b : bytes) (v : u32) (many : width) : bool -> match constants.is_known b v with
+let is_held : bytes -> u32 -> width -> bool :=
+  | b v many -> match constants.is_known b v with
     | false -> false
     | true  -> match many with
       | one     -> true
@@ -200,18 +198,16 @@ let is_held :=
       | eight   -> values.is_short b 1 v
       | sixteen -> false
 
-let store_literal :=
-  | (b : bytes) (n : u32) (many : width) (target : encoder.place) (to : u32) : u32 ->
-    match many with
+let store_literal : bytes -> u32 -> width -> encoder.place -> u32 -> u32 :=
+  | b n many target to -> match many with
       | one     -> encoder.store_byte_number b (n % 256) target to
       | two     -> encoder.store_two_bytes_number b (n % 65536) target to
       | four    -> encoder.store_number b 0 n target to
       | eight   -> encoder.store_number b 1 n target to
       | sixteen -> text.stop "unsupported instruction"
 
-let store_register :=
-  | (b : bytes) (x : u32) (many : width) (target : encoder.place) (to : u32) : u32 ->
-    match many with
+let store_register : bytes -> u32 -> width -> encoder.place -> u32 -> u32 :=
+  | b x many target to -> match many with
       | one     -> encoder.store_byte b x target to
       | two     -> encoder.store_two_bytes b x target to
       | four    -> encoder.store b 0 x target to
@@ -220,8 +216,8 @@ let store_register :=
 
 // The value is in the frame or a long literal, so it needs the register of the lowerer. If
 // the address needs it as well, rax helps out.
-let store_brought :=
-  | (b : bytes) (at v : u32) (many : width) (more to : u32) : u32 -> (
+let store_brought : bytes -> u32 -> u32 -> width -> u32 -> u32 -> u32 :=
+  | b at v many more to -> (
     let place := cells.load b (at + 2);
     match place with
       | _ when takes_spare b place -> (
@@ -239,26 +235,24 @@ let store_brought :=
   )
 
 // Whether the address needs the register of the lowerer.
-let takes_spare :=
-  | (b : bytes) (v : u32) : bool -> match constants.is_known b v with
+let takes_spare : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
     | true  -> constants.low b v |> is_far
     | false -> values.register b v = 16
 
 // Find the address of an access. The system stops one that is outside of the memory
 // and calls the handler in linux.lyr. A literal could lead somewhere else, so it traps
 // here. Nothing is known about its sums, so such an operand has no distance.
-let {pub} reach :=
-  | (b : bytes) (v : u32) (many : width) (more to : u32) : (encoder.place, u32) ->
-    match constants.is_known b v with
+let {pub} reach : bytes -> u32 -> width -> u32 -> u32 -> (encoder.place, u32) :=
+  | b v many more to -> match constants.is_known b v with
       | true  -> fixed b (constants.low b v) many to
       | false -> (
         let (x, next) := debts.mark b to |> values.in_register b v bank.spare;
         (encoder.at (x, layout.memory + more), next)
       )
 
-let fixed :=
-  | (b : bytes) (n : u32) (many : width) (to : u32) : (encoder.place, u32) ->
-    match is_inside b n many with
+let fixed : bytes -> u32 -> width -> u32 -> (encoder.place, u32) :=
+  | b n many to -> match is_inside b n many with
       | false -> (encoder.fixed layout.memory, debts.trap b branches.jump to)
       | true  -> match is_far n with
         | false -> (encoder.fixed (layout.memory + n), to)
@@ -269,12 +263,12 @@ let fixed :=
 
 // An instruction holds an address of 32 bits with a sign. One of 2^31 or more needs a
 // register, which has zeros above the number.
-let is_far :=
-  | (n : u32) : bool -> 2147483647 - layout.memory < n
+let is_far : u32 -> bool :=
+  | n -> 2147483647 - layout.memory < n
 
 // A check right behind its comparison only needs the flags.
-let check :=
-  | (b : bytes) (at to : u32) : u32 -> match witness.subject_of b at with
+let check : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match witness.subject_of b at with
     | forms.flags -> (
       let (condition, next) := compute.compare b (at - 6) to;
       let no := encoder.opposite condition |> branches.jump_if;
@@ -282,16 +276,16 @@ let check :=
     )
     | forms.value -> cells.load b (at + 2) |> not_zero b to
 
-let not_zero :=
-  | (b : bytes) (to v : u32) : u32 -> match constants.is_known b v with
+let not_zero : bytes -> u32 -> u32 -> u32 :=
+  | b to v -> match constants.is_known b v with
     | true  -> match constants.low b v with
       | 0 -> debts.trap b branches.jump to
       | _ -> to
     | false ->
       compute.zero b 0 v to |> debts.trap b (branches.jump_if encoder.equal)
 
-let {pub} charge :=
-  | (b : bytes) (at to : u32) : u32 -> (
+let {pub} charge : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
     let n := cells.load4 b (at + 2);
     match code.operation b at |> words.charge_of with
       | words.spend -> debts.spend b n to

@@ -1,14 +1,17 @@
 // The first selection keeps its short name. On a clash, include one
 // more parent at a time, even if the resulting name is itself a member
 // selected earlier. Dots in the chosen suffix become underscores.
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // A path in the directory has at most 63 bytes, plus an optional
 // "env." prefix. Allow four decimal digits after the full path.
 // Each of 1,024 slots holds a length and up to 71 bytes of spelling.
 let import_names := new (bytes, bytes)
 
-let empty_names :=
-  | (_ : u32) -> import_names (alloc (1024 * 72), alloc 71)
+let empty_names : u32 -> import_names :=
+  | _ -> import_names (alloc (1024 * 72), alloc 71)
 
 let import_root := (
   | standard
@@ -23,8 +26,8 @@ let name_form := (
   | numbered
 )
 
-let bind_import :=
-  | (names : import_names) (root : import_root) (key : bytes) -> (
+let bind_import : import_names -> import_root -> bytes -> import_binding :=
+  | names root key -> (
     let _ := match size key with
       | 0 -> write 256
       | _ when 63 < size key -> write 256
@@ -38,8 +41,8 @@ let bind_import :=
     import_binding (name, path)
   )
 
-let qualified_path :=
-  | (root : import_root) (path : bytes) : bytes -> match root with
+let qualified_path : import_root -> bytes -> bytes :=
+  | root path -> match root with
     | standard    -> path
     | environment -> (
       let out   := alloc (4 + (size path));
@@ -48,8 +51,8 @@ let qualified_path :=
       out
     )
 
-let previous_segment :=
-  | (path : bytes) (end : u32) : u32 -> match end with
+let previous_segment : bytes -> u32 -> u32 :=
+  | path end -> match end with
     | 0 -> 0
     | _ when (get (path, end - 1)) = 46 -> end
     | _                                 -> previous_segment path (end - 1)
@@ -62,9 +65,8 @@ let name_claim := (
 
 // After exhausting the parents, the picker appends the attempt number.
 // The first numeric suffix is the number of segments in the full path.
-let choose_name :=
-  | (names : import_names) (path : bytes) (start attempt : u32) (form : name_form)
-    : bytes -> (
+let choose_name : import_names -> bytes -> u32 -> u32 -> name_form -> bytes :=
+  | names path start attempt form -> (
     let import_names (table, buf) := names;
     let end := spell_name path buf start 0;
     let n   := match form with
@@ -81,9 +83,8 @@ let choose_name :=
         )
   )
 
-let spell_name :=
-  | (path out : bytes) (start i : u32) : u32 ->
-    match size path - start - i with
+let spell_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | path out start i -> match size path - start - i with
       | 0 -> i
       | _ -> (
         let x      := get (path, start + i);
@@ -97,15 +98,15 @@ let spell_name :=
 // Numbered siblings often end with consecutive bytes. Multiply the
 // accumulated hash by the golden ratio multiplier modulo 2^32 and
 // use the high ten bits so adjacent spellings do not cluster.
-let name_hash :=
-  | (buf : bytes) (i n h : u32) : u32 -> match i with
+let name_hash : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | buf i n h -> match i with
     | _ when i = n -> h * 2654435761 / 4194304
     | _            -> name_hash buf (i + 1) n (h * 31 + get (buf, i))
 
 // Hash collisions advance the probe. Only equal spellings need a
 // longer name. An empty slot has length zero.
-let reserve_name :=
-  | (table buf : bytes) (n slot left : u32) : name_claim -> (
+let reserve_name : bytes -> bytes -> u32 -> u32 -> u32 -> name_claim :=
+  | table buf n slot left -> (
     let _ := match left with
       | 0 -> write 256
       | _ -> 0;

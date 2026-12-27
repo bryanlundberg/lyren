@@ -11,11 +11,11 @@ let strong_bit := 536870912
 
 let weak_bit   := 1073741824
 
-let counted_handle :=
-  | (handle : u32) : bool -> handle - strong_bit < weak_bit
+let counted_handle : u32 -> bool :=
+  | handle -> handle - strong_bit < weak_bit
 
-let count_new :=
-  | (m : bytes) (kind value : u32) : (u32, u32) -> (
+let count_new : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m kind value -> (
     let layout := match kind with
       | 0 -> 1
       | _ -> 3;
@@ -34,8 +34,8 @@ let count_new :=
 
 // Layouts 4 and 5 hold a declared destructor and the receiver words.
 // A single word is lent directly. A larger value opens its row as usual.
-let count_view :=
-  | (m : bytes) (handle : u32) : u32 -> (
+let count_view : bytes -> u32 -> u32 :=
+  | m handle -> (
     let slot    := handle - strong_bit;
     let payload := slot_first m slot;
     match slot_tag m slot with
@@ -46,14 +46,14 @@ let count_view :=
 
 // A destructor is an ordinary call. Preserve a pending failure and
 // any further words of the surrounding result while the body runs.
-let destroy_row :=
-  | (m : bytes) (block : u32) : u32 -> (
+let destroy_row : bytes -> u32 -> u32 :=
+  | m block -> (
     let _ := call_drop_row m block;
     block_drop m block
   )
 
-let call_drop_row :=
-  | (m : bytes) (block : u32) : u32 -> (
+let call_drop_row : bytes -> u32 -> u32 :=
+  | m block -> (
     let reason := word_at m 52;
     let saved  := block_new   m 39;
     let start  := block_start m saved;
@@ -68,8 +68,8 @@ let call_drop_row :=
 // Reuse its block for the ordinary drop row, followed by the first result
 // word and the further words. Save the header before copying over it.
 // copy_words walks forward, so even overlapping rows are safe here.
-let drop_child_result :=
-  | (m : bytes) (child : u32) : u32 -> match block_word m child 2 with
+let drop_child_result : bytes -> u32 -> u32 :=
+  | m child -> match block_word m child 2 with
     | 0 -> 0
     | _ -> (
       let start := block_start m child;
@@ -84,16 +84,16 @@ let drop_child_result :=
 // the current exit is a failure. The error at 52 may have been caught.
 let machine_unwinding := text_rooms + text_sizes * 4
 
-let begin_unwind :=
-  | (m : bytes) : u32 -> set_word m machine_unwinding (word_at m machine_unwinding + 1)
+let begin_unwind : bytes -> u32 :=
+  | m -> set_word m machine_unwinding (word_at m machine_unwinding + 1)
 
-let end_unwind :=
-  | (m : bytes) : u32 -> set_word m machine_unwinding (word_at m machine_unwinding - 1)
+let end_unwind : bytes -> u32 :=
+  | m -> set_word m machine_unwinding (word_at m machine_unwinding - 1)
 
 // The low bits of the mutex header are open, held, dirty or poisoned.
 // The remaining bits are zero or one plus the drop row for the payload.
-let mutex_try :=
-  | (m : bytes) (block : u32) : (u32, u32) -> (
+let mutex_try : bytes -> u32 -> (u32, u32) :=
+  | m block -> (
     let header := block_word m block 0;
     match header % 4 with
       | 0 -> (
@@ -103,12 +103,11 @@ let mutex_try :=
       | _ -> (1, 0)
   )
 
-let mutex_dirty :=
-  | (m : bytes) (block : u32) : u32 ->
-    block_put m block 0 (block_word m block 0 / 4 * 4 + 2)
+let mutex_dirty : bytes -> u32 -> u32 :=
+  | m block -> block_put m block 0 (block_word m block 0 / 4 * 4 + 2)
 
-let guard_drop :=
-  | (m : bytes) (block : u32) : u32 -> (
+let guard_drop : bytes -> u32 -> u32 :=
+  | m block -> (
     let header := block_word m block 0;
     let state  := match header % 4 with
       | 2 when 0 < word_at m machine_unwinding -> 3
@@ -116,8 +115,8 @@ let guard_drop :=
     block_put m block 0 (header / 4 * 4 + state)
   )
 
-let mutex_drop :=
-  | (m : bytes) (block : u32) : u32 -> (
+let mutex_drop : bytes -> u32 -> u32 :=
+  | m block -> (
     let row := block_word m block 0 / 4;
     let _   := match row with
       | 0 -> 0
@@ -128,36 +127,32 @@ let mutex_drop :=
     block_drop m block
   )
 
-let count_clone :=
-  | (m : bytes) (handle : u32) : (u32, u32) -> count_retain m handle 0
+let count_clone : bytes -> u32 -> (u32, u32) :=
+  | m handle -> count_retain m handle 0
 
-let count_downgrade :=
-  | (m : bytes) (handle : u32) : (u32, u32) ->
-    count_retain m (handle - strong_bit + weak_bit) 0
+let count_downgrade : bytes -> u32 -> (u32, u32) :=
+  | m handle -> count_retain m (handle - strong_bit + weak_bit) 0
 
 // An upgrade returns none at zero. A shared count holds its lock over
 // the test and the increment. A local count cannot suspend between them.
-let count_upgrade :=
-  | (m : bytes) (handle : u32) : (u32, u32) ->
-    count_retain m (handle - weak_bit + strong_bit) 2
+let count_upgrade : bytes -> u32 -> (u32, u32) :=
+  | m handle -> count_retain m (handle - weak_bit + strong_bit) 2
 
 // Add this to the local payload layout while the counts are shared.
 // The six tags keep the original layout available until the join.
 // Operation 0 retains, 1 releases and 2 upgrades a weak handle.
 let shared_layout := 249
 
-let shared_count :=
-  | (m : bytes) (handle : u32) : bool ->
-    slot_tag m (handle % strong_bit) - shared_layout < 6
+let shared_count : bytes -> u32 -> bool :=
+  | m handle -> slot_tag m (handle % strong_bit) - shared_layout < 6
 
-let count_retain :=
-  | (m : bytes) (handle success : u32) : (u32, u32) ->
-    match shared_count m handle with
+let count_retain : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m handle success -> match shared_count m handle with
       | true  -> worker_count m handle success
       | false -> local_retain m handle success
 
-let local_retain :=
-  | (m : bytes) (handle success : u32) : (u32, u32) -> (
+let local_retain : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m handle success -> (
     let at := counter_address handle;
     let n  := word_at m at;
     match n with
@@ -169,8 +164,8 @@ let local_retain :=
       )
   )
 
-let counter_address :=
-  | (handle : u32) : u32 -> match handle < weak_bit with
+let counter_address : u32 -> u32 :=
+  | handle -> match handle < weak_bit with
     | true  -> slot_record (handle - strong_bit) + 8
     | false -> slot_record (handle - weak_bit)   + 12
 
@@ -178,17 +173,16 @@ let counter_address :=
 // reserved until the outer release finishes, without consuming a count.
 let retiring := 255
 
-let count_release :=
-  | (m : bytes) (handle : u32) : u32 ->
-    match shared_count m handle with
+let count_release : bytes -> u32 -> u32 :=
+  | m handle -> match shared_count m handle with
       | false -> local_release m handle
       | true  -> (
         let (status, _) := worker_count m handle 1;
         status
       )
 
-let local_release :=
-  | (m : bytes) (handle : u32) : u32 -> (
+let local_release : bytes -> u32 -> u32 :=
+  | m handle -> (
     let at   := counter_address handle;
     let slot := handle % strong_bit;
     let n    := word_at m at;
@@ -212,8 +206,8 @@ let local_release :=
 
 // The tag is counted_layout in counts.lyr. Clear an owned field before
 // dropping it so the final ordinary slot drop cannot reach it again.
-let retire_payload :=
-  | (m : bytes) (slot : u32) : u32 -> (
+let retire_payload : bytes -> u32 -> u32 :=
+  | m slot -> (
     let kind := slot_tag m slot;
     match kind with
     | 0 -> 0

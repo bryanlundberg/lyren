@@ -66,13 +66,13 @@ let {pub} buffer_hold := (
 )
 
 // io.read_exact: fill the whole region.
-let {pub} read_exact :=
-  | (region : bytes) : transfer_state -> exact_over reading region
+let {pub} read_exact : bytes -> transfer_state :=
+  | region -> exact_over reading region
 
 // A transfer of the whole region. An empty region is complete at once,
 // so it never calls its provider.
-let exact_over :=
-  | (side : transfer_side) (region : bytes) : transfer_state -> (
+let exact_over : transfer_side -> bytes -> transfer_state :=
+  | side region -> (
     let end := size region;
     match end with
       | 0 -> transfer_complete
@@ -80,20 +80,19 @@ let exact_over :=
   )
 
 // io.writer.write_all: write the whole region.
-let {pub} write_all :=
-  | (region : bytes) : transfer_state -> exact_over writing region
+let {pub} write_all : bytes -> transfer_state :=
+  | region -> exact_over writing region
 
 // What the next call must be offered. It starts where the moved prefix
 // ends, never at offset zero again.
-let {pub} next_range :=
-  | (exact_transfer (_, region, offset, end) : exact_transfer) : byte_range ->
+let {pub} next_range : exact_transfer -> byte_range :=
+  | (exact_transfer (_, region, offset, end)) ->
     byte_range (region, offset, end - offset)
 
 // Account for one call that reported moving count bytes of next_range. A
 // count above the offered bytes is rejected without being trusted.
-let {pub} progressed :=
-  | (count : u32) (exact_transfer (side, region, offset, end) : exact_transfer)
-    : transfer_state -> (
+let {pub} progressed : u32 -> exact_transfer -> transfer_state :=
+  | count (exact_transfer (side, region, offset, end)) -> (
     let left := end - offset;
     match true with
       | _ when left < count -> transfer_stopped (count_rejected (offset, count))
@@ -107,35 +106,34 @@ let {pub} progressed :=
 
 // Zero progress after offset bytes: the end of a read's input, or a
 // write that cannot continue.
-let stalled :=
-  | (side : transfer_side) (offset : u32) : progress_error -> match side with
+let stalled : transfer_side -> u32 -> progress_error :=
+  | side offset -> match side with
     | reading -> premature_end offset
     | writing -> write_stalled offset
 
 // Account for one call that failed with the provider's code.
-let {pub} provider_error :=
-  | (code : u32) (exact_transfer (_, _, offset, _) : exact_transfer) : transfer_state ->
+let {pub} provider_error : u32 -> exact_transfer -> transfer_state :=
+  | code (exact_transfer (_, _, offset, _)) ->
     transfer_stopped (provider_failed (offset, code))
 
 // io.read: what the one call must be offered.
-let {pub} read_offer :=
-  | (region : bytes) : byte_range -> byte_range (region, 0, size region)
+let {pub} read_offer : bytes -> byte_range :=
+  | region -> byte_range (region, 0, size region)
 
 // Account for the count the call reported for offer. 0 for a nonempty
 // offer means the end of input; for an empty one it means nothing.
-let {pub} read_reported :=
-  | (count : u32) (byte_range (_, first, offered) : byte_range) : read_result ->
-    match count with
+let {pub} read_reported : u32 -> byte_range -> read_result :=
+  | count (byte_range (_, first, offered)) -> match count with
       | _ when offered < count -> read_error (overreported count)
       | _                      -> read_up_to (first + count)
 
-let {pub} read_failed :=
-  | (code : u32) : read_result -> read_error (reader_failed code)
+let {pub} read_failed : u32 -> read_result :=
+  | code -> read_error (reader_failed code)
 
 // Finish a transfer with standard input for a read and standard output
 // for a write. A read that finds the input ended ends as premature_end.
-let {pub} stdio_transfer :=
-  | (state : transfer_state) : transfer_state -> match state with
+let {pub} stdio_transfer : transfer_state -> transfer_state :=
+  | state -> match state with
     | transfer_complete        -> transfer_complete
     | transfer_stopped failure -> transfer_stopped failure
     | transfer_pending transfer -> (
@@ -148,8 +146,8 @@ let {pub} stdio_transfer :=
 // it moves the whole range, except that a read stops at the end of the
 // input. S0's `read` and `write` move one byte each and trap on a host
 // failure, so this provider never reports a failure code.
-let stdio_call :=
-  | (side : transfer_side) (byte_range (region, first, count) : byte_range) : u32 -> (
+let stdio_call : transfer_side -> byte_range -> u32 :=
+  | side (byte_range (region, first, count)) -> (
     let stop := match side with
       | reading -> stdin_into region first (first + count)
       | writing -> stdout_from region first (first + count);
@@ -158,8 +156,8 @@ let stdio_call :=
 
 // Copy input bytes into region[index, stop) until it is full or the
 // input ends, and return where the copy stopped.
-let stdin_into :=
-  | (region : bytes) (index stop : u32) : u32 -> match index with
+let stdin_into : bytes -> u32 -> u32 -> u32 :=
+  | region index stop -> match index with
     | _ when index < stop -> (
       let byte := read 0;
       match byte with
@@ -171,8 +169,8 @@ let stdin_into :=
     )
     | _                   -> index
 
-let stdout_from :=
-  | (region : bytes) (index stop : u32) : u32 -> match index with
+let stdout_from : bytes -> u32 -> u32 -> u32 :=
+  | region index stop -> match index with
     | _ when index < stop -> (
       let _ := write (get (region, index));
       stdout_from region (index + 1) stop
@@ -181,29 +179,29 @@ let stdout_from :=
 
 // io.read with standard input as the reader. It reads until the region
 // is full or the input ends, since S0 reads one byte at a time.
-let {pub} stdio_read :=
-  | (region : bytes) : read_result -> (
+let {pub} stdio_read : bytes -> read_result :=
+  | region -> (
     let offer := read_offer region;
     read_reported (stdio_call reading offer) offer
   )
 
 // An empty writer over the whole region.
-let {pub} buffered_in :=
-  | (region : bytes) : buffered -> buffered (region, 0, 0)
+let {pub} buffered_in : bytes -> buffered :=
+  | region -> buffered (region, 0, 0)
 
 // Hold all of data after the bytes held, or nothing when it does not fit
 // in the room after them, so that the caller flushes first. Data larger
 // than the region never fits.
-let {pub} buffer_bytes :=
-  | (data : bytes) (writer : buffered) : buffer_hold -> (
+let {pub} buffer_bytes : bytes -> buffered -> buffer_hold :=
+  | data writer -> (
     let buffered (region, first, end) := writer;
     match size data with
       | _ when size region - end < size data -> buffer_full writer
       | _ -> buffer_holds (buffered (region, first, copy_held data region 0 end))
   )
 
-let copy_held :=
-  | (data region : bytes) (index at : u32) : u32 -> match index with
+let copy_held : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | data region index at -> match index with
     | _ when index = size data -> at
     | _ -> (
       let _ := put (region, at, get (data, index));
@@ -212,9 +210,8 @@ let copy_held :=
 
 // io.flush: a write_all of the bytes held from the first unwritten one,
 // for the caller's writer to finish. Holding nothing completes at once.
-let {pub} flush :=
-  | (buffered (region, first, end) : buffered) : transfer_state ->
-    match first with
+let {pub} flush : buffered -> transfer_state :=
+  | (buffered (region, first, end)) -> match first with
       | _ when first < end ->
         transfer_pending (exact_transfer (writing, region, first, end))
       | _                  -> transfer_complete
@@ -222,9 +219,8 @@ let {pub} flush :=
 // The writer once its flush reached state: empty after it completed, and
 // otherwise holding the bytes from the first one that did not move, so a
 // later flush offers them again and never the bytes already written.
-let {pub} flushed :=
-  | (state : transfer_state) (buffered (region, _, end) : buffered) : buffered ->
-    match state with
+let {pub} flushed : transfer_state -> buffered -> buffered :=
+  | state (buffered (region, _, end)) -> match state with
       | transfer_complete        -> buffered (region, 0, 0)
       | transfer_stopped failure -> buffered (region, stopped_at failure, end)
       | transfer_pending transfer -> (
@@ -233,8 +229,8 @@ let {pub} flushed :=
       )
 
 // Where a stopped transfer's moved prefix ends, as an offset in its region.
-let stopped_at :=
-  | (failure : progress_error) : u32 -> match failure with
+let stopped_at : progress_error -> u32 :=
+  | failure -> match failure with
     | premature_end offset        -> offset
     | write_stalled offset        -> offset
     | count_rejected (offset, _)  -> offset

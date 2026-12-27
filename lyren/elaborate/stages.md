@@ -14,11 +14,11 @@ left, so `g comptime x` gives `g` two arguments. The rule is one for types
 too, so `(o : comptime option u32)` needs none.
 
 ```lyren
-let scale :=
-  | (n : comptime u32) (x : u32) : u32 -> x * n
+let scale : comptime u32 -> u32 -> u32 :=
+  | n x -> x * n
 
-let main :=
-  | () : u32 -> scale (comptime (u32 2 + 3)) 6
+let main : () -> u32 :=
+  | () -> scale (comptime (u32 2 + 3)) 6
 ```
 
 **The checker holds no evaluator.** The [reference evaluator](../interpret/)

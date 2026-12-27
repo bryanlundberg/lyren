@@ -1,6 +1,9 @@
 // A cache on a disk with a budget, by the rules of lyren/.x/spec/34-artifacts.md
 // for storage pressure. It takes one event at a time, and its acts are all that
 // an observer can see of it.
+let env.core.bool.(bool, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.package.cmp
 
 let env.package.num.digits.(decimal)
@@ -38,17 +41,16 @@ let build := new (u32, u32)
 let {pub} store := new
   (u32, [entry], [object.object], [mark], [build], [bytes])
 
-let {pub} opened :=
-  | (entries : [entry]) : store ->
-    store (latest entries 0, entries, needed (products entries), [], [], [])
+let {pub} opened : [entry] -> store :=
+  | entries -> store (latest entries 0, entries, needed (products entries), [], [], [])
 
-let latest :=
-  | (entries : [entry]) (generation : u32) : u32 -> match entries with
+let latest : [entry] -> u32 -> u32 :=
+  | entries generation -> match entries with
     | []              -> generation
     | [first, ..rest] -> last_use first |> cmp.larger generation |> latest rest
 
-let {pub} step :=
-  | (budget : u32) (news : event.event) (s : store) : store -> match news with
+let {pub} step : u32 -> event.event -> store -> store :=
+  | budget news s -> match news with
     | event.opens number           -> open number s
     | event.asks    (number, what) -> ask number what s
     | event.writes  (number, what) -> insert budget number what s
@@ -57,15 +59,15 @@ let {pub} step :=
     | event.ends    number         -> close number s
     | event.crash -> crash s
 
-let open :=
-  | (number : u32) (s : store) : store -> (
+let open : u32 -> store -> store :=
+  | number s -> (
     let store (now, entries, disk, marks, builds, acts) := s;
     store (now, entries, disk, marks, [build (number, now), ..builds], acts)
   )
 
 // A build gets the entry and its lease in one step.
-let ask :=
-  | (number : u32) (what : product) (s : store) : store -> (
+let ask : u32 -> product -> store -> store :=
+  | number what s -> (
     let there := products (entries_of s);
     match number with
       | _ when is_in what there -> note (act.lease what) s |> add number leased what
@@ -74,8 +76,8 @@ let ask :=
 
 // Room is reserved before a byte is written. When nothing more can go, the
 // build does without the insertion.
-let insert :=
-  | (budget number : u32) (what : product) (s : store) : store -> (
+let insert : u32 -> u32 -> product -> store -> store :=
+  | budget number what s -> (
     let missing := objects_of what |> object.without (disk_of s);
     let filled  := stored s + object.total missing + 1;
     match filled with
@@ -89,24 +91,24 @@ let insert :=
 
 // Every byte on the disk counts once, also in a private file. The index has one
 // more for each entry that is there or will be.
-let stored :=
-  | (s : store) : u32 -> (
+let stored : store -> u32 :=
+  | s -> (
     let index := products (entries_of s) |> length;
     object.total (disk_of s) + index + length (all written (marks_of s))
   )
 
-let length :=
-  | (whats : [product]) : u32 -> match whats with
+let length : [product] -> u32 :=
+  | whats -> match whats with
     | []          -> 0
     | [_, ..rest] -> 1 + length rest
 
 // An entry can go when nobody has a lease on it and a query can compute it
 // again.
-let evictable :=
-  | (s : store) : [entry] -> entries_of s |> free (all leased (marks_of s))
+let evictable : store -> [entry] :=
+  | s -> entries_of s |> free (all leased (marks_of s))
 
-let free :=
-  | (leases : [product]) (entries : [entry]) : [entry] -> match entries with
+let free : [product] -> [entry] -> [entry] :=
+  | leases entries -> match entries with
     | [] -> []
     | [first, ..rest] -> (
       let what := product_of first;
@@ -117,8 +119,8 @@ let free :=
           | _                        -> [first, ..free leases rest]
     )
 
-let first_to_go :=
-  | (s : store) (entries : [entry]) : [entry] -> match entries with
+let first_to_go : store -> [entry] -> [entry] :=
+  | s entries -> match entries with
     | [] -> []
     | [one, ..rest] -> match first_to_go s rest with
       | []           -> [one]
@@ -126,9 +128,8 @@ let first_to_go :=
 
 // The entry with the oldest last use goes first, then the one that leaves the
 // most bytes, and then the one with the smallest digest.
-let sooner :=
-  | (s : store) (one other : entry) : entry ->
-    match cmp.words (last_use one) (last_use other) with
+let sooner : store -> entry -> entry -> entry :=
+  | s one other -> match cmp.words (last_use one) (last_use other) with
       | cmp.less    -> one
       | cmp.greater -> other
       | cmp.equal   -> match cmp.words (freed s one) (freed s other) with
@@ -139,32 +140,32 @@ let sooner :=
           | cmp.greater -> other
           | cmp.equal   -> other
 
-let digest_of :=
-  | (from : entry) : u32 -> match product_of from |> objects_of with
+let digest_of : entry -> u32 :=
+  | from -> match product_of from |> objects_of with
     | []           -> 0
     | [first, .._] -> object.digest_of first
 
 // The bytes that nothing needs without an entry. What it shares with another
 // one stays until that one goes too.
-let freed :=
-  | (s : store) (gone : entry) : u32 ->
+let freed : store -> entry -> u32 :=
+  | s gone ->
     product_of gone
       |> objects_of
       |> object.without (forget gone s |> held)
       |> object.total
 
-let evict :=
-  | (gone : entry) (s : store) : store ->
+let evict : entry -> store -> store :=
+  | gone s ->
     note (act.evict (product_of gone) (freed s gone)) s |> forget gone |> sweep
 
-let forget :=
-  | (gone : entry) (s : store) : store -> (
+let forget : entry -> store -> store :=
+  | gone s -> (
     let store (now, entries, disk, marks, builds, acts) := s;
     store (now, all_but gone entries, disk, marks, builds, acts)
   )
 
-let all_but :=
-  | (gone : entry) (entries : [entry]) : [entry] -> match entries with
+let all_but : entry -> [entry] -> [entry] :=
+  | gone entries -> match entries with
     | [] -> []
     | [first, ..rest] -> (
       let what := product_of first;
@@ -175,34 +176,34 @@ let all_but :=
 
 // An object goes when no entry and no insertion needs it. Entries with a lease
 // stay, so their objects do.
-let sweep :=
-  | (s : store) : store -> (
+let sweep : store -> store :=
+  | s -> (
     let gone := disk_of s |> object.without (held s);
     let store (now, entries, disk, marks, builds, acts) := s;
     let kept := object.without gone disk;
     store (now, entries, kept, marks, builds, reclaimed gone acts)
   )
 
-let held :=
-  | (s : store) : [object.object] -> (
+let held : store -> [object.object] :=
+  | s -> (
     let store (_, entries, _, marks, _, _) := s;
     products entries |> needed |> object.joined (all written marks |> needed)
   )
 
-let needed :=
-  | (whats : [product]) : [object.object] -> match whats with
+let needed : [product] -> [object.object] :=
+  | whats -> match whats with
     | []              -> []
     | [first, ..rest] -> objects_of first |> object.joined (needed rest)
 
-let reclaimed :=
-  | (gone : [object.object]) (acts : [bytes]) : [bytes] -> match gone with
+let reclaimed : [object.object] -> [bytes] -> [bytes] :=
+  | gone acts -> match gone with
     | [] -> acts
     | [first, ..rest] ->
       [object.digest_of first |> act.reclaim, ..acts] |> reclaimed rest
 
 // A build cannot install a product that it did not write.
-let install :=
-  | (number : u32) (what : product) (s : store) : store -> (
+let install : u32 -> product -> store -> store :=
+  | number what s -> (
     let mine := marks_of s |> own number |> all written;
     match number with
       | _ when is_in what mine -> note (act.install what) s |> add number flushed what
@@ -217,29 +218,29 @@ let writer := (
 
 // Without a budget nothing is written, and no manifest either. A stale writer
 // cannot replace the manifest.
-let commit :=
-  | (budget number : u32) (s : store) : store -> match budget with
+let commit : u32 -> u32 -> store -> store :=
+  | budget number s -> match budget with
     | 0 -> s
     | _ -> match builds_of s |> writer_of number (generation_of s) with
       | current -> publish number s
       | stale   -> note (act.stale number) s
 
-let writer_of :=
-  | (number now : u32) (builds : [build]) : writer -> match builds with
+let writer_of : u32 -> u32 -> [build] -> writer :=
+  | number now builds -> match builds with
     | [] -> stale
     | [build (owner, base), ..rest] -> match owner with
       | _ when owner = number -> started_from base now
       | _                     -> writer_of number now rest
 
-let started_from :=
-  | (base now : u32) : writer -> match base with
+let started_from : u32 -> u32 -> writer :=
+  | base now -> match base with
     | _ when base = now -> current
     | _                 -> stale
 
 // A manifest replaces the whole one before it. Its generation is the last use
 // of every product that the build got from the cache or gives to it.
-let publish :=
-  | (number : u32) (s : store) : store -> (
+let publish : u32 -> store -> store :=
+  | number s -> (
     let store (now, entries, disk, marks, builds, acts) := s;
     let next  := now + 1;
     let used  := own number marks |> all leased;
@@ -248,9 +249,8 @@ let publish :=
     store (next, whole, disk, marks, builds, [act.publish next, ..acts])
   )
 
-let renewed :=
-  | (next : u32) (used : [product]) (entries : [entry]) : [entry] ->
-    match entries with
+let renewed : u32 -> [product] -> [entry] -> [entry] :=
+  | next used entries -> match entries with
       | [] -> []
       | [first, ..rest] -> (
         let what := product_of first;
@@ -259,39 +259,39 @@ let renewed :=
           | _                      -> [first, ..renewed next used rest]
       )
 
-let entered :=
-  | (next : u32) (added : [product]) : [entry] -> match added with
+let entered : u32 -> [product] -> [entry] :=
+  | next added -> match added with
     | []              -> []
     | [first, ..rest] -> [entry (first, next), ..entered next rest]
 
-let followed :=
-  | (more entries : [entry]) : [entry] -> match entries with
+let followed : [entry] -> [entry] -> [entry] :=
+  | more entries -> match entries with
     | []              -> more
     | [first, ..rest] -> [first, ..followed more rest]
 
 // The build has its results. Its leases end, and so does what it did not
 // publish.
-let close :=
-  | (number : u32) (s : store) : store -> (
+let close : u32 -> store -> store :=
+  | number s -> (
     let results := marks_of s |> own number |> each_result (disk_of s);
     note (act.finish number results) s |> leave number |> sweep
   )
 
-let leave :=
-  | (number : u32) (s : store) : store -> (
+let leave : u32 -> store -> store :=
+  | number s -> (
     let store (now, entries, disk, marks, builds, acts) := s;
     let left := others number marks;
     store (now, entries, disk, left, without_build number builds, acts)
   )
 
 // The memory is gone, with every lease and every build.
-let crash :=
-  | (store (now, entries, disk, _, _, acts) : store) : store ->
+let crash : store -> store :=
+  | (store (now, entries, disk, _, _, acts)) ->
     store (now, entries, disk, [], [], acts) |> sweep
 
 // A build has what it made, and it reads the rest from the disk.
-let each_result :=
-  | (disk : [object.object]) (marks : [mark]) : [bytes] -> match marks with
+let each_result : [object.object] -> [mark] -> [bytes] :=
+  | disk marks -> match marks with
     | [] -> []
     | [mark (_, how, what), ..rest] -> match how with
       | made    -> [result (objects_of what) what, ..each_result disk rest]
@@ -299,12 +299,11 @@ let each_result :=
       | written -> each_result disk rest
       | flushed -> each_result disk rest
 
-let result :=
-  | (from : [object.object]) (what : product) : bytes ->
-    objects_of what |> contents from |> act.result what
+let result : [object.object] -> product -> bytes :=
+  | from what -> objects_of what |> contents from |> act.result what
 
-let contents :=
-  | (from objects : [object.object]) : [bytes] -> match objects with
+let contents : [object.object] -> [object.object] -> [bytes] :=
+  | from objects -> match objects with
     | [] -> []
     | [first, ..rest] -> (
       let digest := object.digest_of first;
@@ -314,15 +313,15 @@ let contents :=
     )
 
 // The products that some marks are about, by the deed.
-let all :=
-  | (wanted : deed) (marks : [mark]) : [product] -> match marks with
+let all : deed -> [mark] -> [product] :=
+  | wanted marks -> match marks with
     | [] -> []
     | [mark (_, how, what), ..rest] -> match true with
       | _ when same wanted how -> [what, ..all wanted rest]
       | _                      -> all wanted rest
 
-let same :=
-  | (one other : deed) : bool -> number_of one = number_of other
+let same : deed -> deed -> bool :=
+  | one other -> number_of one = number_of other
 
 let number_of :=
   | (made : deed) : u32 -> 0
@@ -330,71 +329,71 @@ let number_of :=
   | written             -> 2
   | flushed             -> 3
 
-let own :=
-  | (number : u32) (marks : [mark]) : [mark] -> match marks with
+let own : u32 -> [mark] -> [mark] :=
+  | number marks -> match marks with
     | [] -> []
     | [mark (owner, how, what), ..rest] -> match owner with
       | _ when owner = number -> [mark (owner, how, what), ..own number rest]
       | _                     -> own number rest
 
-let others :=
-  | (number : u32) (marks : [mark]) : [mark] -> match marks with
+let others : u32 -> [mark] -> [mark] :=
+  | number marks -> match marks with
     | [] -> []
     | [mark (owner, how, what), ..rest] -> match owner with
       | _ when owner = number -> others number rest
       | _                     -> [mark (owner, how, what), ..others number rest]
 
-let without_build :=
-  | (number : u32) (builds : [build]) : [build] -> match builds with
+let without_build : u32 -> [build] -> [build] :=
+  | number builds -> match builds with
     | [] -> []
     | [build (owner, base), ..rest] -> match owner with
       | _ when owner = number -> without_build number rest
       | _                     -> [build (owner, base), ..without_build number rest]
 
 // The marks stay in the order of the queries.
-let add :=
-  | (number : u32) (how : deed) (what : product) (s : store) : store -> (
+let add : u32 -> deed -> product -> store -> store :=
+  | number how what s -> (
     let store (now, entries, disk, marks, builds, acts) := s;
     let more := last (mark (number, how, what)) marks;
     store (now, entries, disk, more, builds, acts)
   )
 
-let last :=
-  | (latest_one : mark) (marks : [mark]) : [mark] -> match marks with
+let last : mark -> [mark] -> [mark] :=
+  | latest_one marks -> match marks with
     | []              -> [latest_one]
     | [first, ..rest] -> [first, ..last latest_one rest]
 
-let hold :=
-  | (missing : [object.object]) (s : store) : store -> (
+let hold : [object.object] -> store -> store :=
+  | missing s -> (
     let store (now, entries, disk, marks, builds, acts) := s;
     store (now, entries, object.joined missing disk, marks, builds, acts)
   )
 
-let note :=
-  | (text : bytes) (s : store) : store -> (
+let note : bytes -> store -> store :=
+  | text s -> (
     let store (now, entries, disk, marks, builds, acts) := s;
     store (now, entries, disk, marks, builds, [text, ..acts])
   )
 
-let {pub} generation_of :=
-  | (store (now, _, _, _, _, _) : store) : u32 -> now
+let {pub} generation_of : store -> u32 :=
+  | (store (now, _, _, _, _, _)) -> now
 
-let {pub} entries_of :=
-  | (store (_, entries, _, _, _, _) : store) : [entry] -> entries
+let {pub} entries_of : store -> [entry] :=
+  | (store (_, entries, _, _, _, _)) -> entries
 
-let disk_of :=
-  | (store (_, _, disk, _, _, _) : store) : [object.object] -> disk
+let disk_of : store -> [object.object] :=
+  | (store (_, _, disk, _, _, _)) -> disk
 
-let marks_of :=
-  | (store (_, _, _, marks, _, _) : store) : [mark] -> marks
+let marks_of : store -> [mark] :=
+  | (store (_, _, _, marks, _, _)) -> marks
 
-let builds_of :=
-  | (store (_, _, _, _, builds, _) : store) : [build] -> builds
+let builds_of : store -> [build] :=
+  | (store (_, _, _, _, builds, _)) -> builds
 
-let {pub} acts_of :=
-  | (store (_, _, _, _, _, acts) : store) : [bytes] -> acts
+let {pub} acts_of : store -> [bytes] :=
+  | (store (_, _, _, _, _, acts)) -> acts
 
 // The store without the acts that somebody has seen.
-let {pub} seen :=
-  | (store (now, entries, disk, marks, builds, _) : store) : store ->
+let {pub} seen : store -> store :=
+  | (store (now, entries, disk, marks, builds, _)) ->
     store (now, entries, disk, marks, builds, [])

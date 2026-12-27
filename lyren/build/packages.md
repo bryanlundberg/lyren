@@ -193,11 +193,11 @@ and its documentation above the binding. The
 ```lyren
 let env.core.num.(u32)
 
-let {pub} double :=
-  | (x : u32) -> x + x
+let {pub} double : u32 -> u32 :=
+  | x -> x + x
 
-let {super} quadruple :=
-  | (x : u32) -> double (double x)
+let {super} quadruple : u32 -> u32 :=
+  | x -> double (double x)
 
 let {pub} limit := 64
 ```

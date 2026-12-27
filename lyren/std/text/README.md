@@ -57,8 +57,8 @@ pipe goes over the parts of a line. A run that nothing stops ends with the text.
 let env.std.text.scan
 
 // The end of the value in a line such as key = 12.
-let value_end :=
-  | (text : bytes) (line : u32) : u32 -> scan.until 61 text line + 1
+let value_end : bytes -> u32 -> u32 :=
+  | text line -> scan.until 61 text line + 1
     |> scan.past_blanks text
     |> scan.past_digits text
 ```
@@ -84,8 +84,8 @@ let env.std.num.digits
 
 let env.std.text.copy
 
-let assignment :=
-  | (region : bytes) (value : u32) : u32 -> copy.into region "x = " 0
+let assignment : bytes -> u32 -> u32 :=
+  | region value -> copy.into region "x = " 0
     |> digits.put_decimal region value
     |> copy.into region ";"
 ```
@@ -107,8 +107,8 @@ let env.std.net.query
 
 let env.std.text.maybe
 
-let main :=
-  | (_ : u32) ->
+let main : u32 -> u32 :=
+  | _ ->
     let asked := query.parse "tea=green&cups=2"
     let _     := query.value_of "cups" asked |> maybe.or_value "1" |> print.line
     match query.value_of "milk" asked with
@@ -144,8 +144,8 @@ let env.std.text.pattern
 
 let sources := ["fmt.lyr", "README.md", "tests/a.lyr", "tests/old/b.lyr"]
 
-let show :=
-  | (words : bytes) : u32 -> match pattern.for_path words with
+let show : bytes -> u32 :=
+  | words -> match pattern.for_path words with
     | pattern.parsed glob -> pattern.chosen glob sources |> print_all
     | pattern.wrong (at := at, flaw := what) ->
       let _ := print.text    words
@@ -154,15 +154,15 @@ let show :=
       let _ := print.text    ": "
       pattern.explain what |> print.line
 
-let print_all :=
-  | (names : [bytes]) : u32 -> match names with
+let print_all : [bytes] -> u32 :=
+  | names -> match names with
     | [] -> 0
     | [name, ..rest] ->
       let _ := print.line name
       print_all rest
 
-let main :=
-  | (_ : u32) ->
+let main : u32 -> u32 :=
+  | _ ->
     let _ := show "tests/**/*.lyr"
     show "[a-z.lyr"
 ```
@@ -215,8 +215,8 @@ let stock := [
   ["caf\xc3\xa9", "250", "a|b"],
 ]
 
-let main :=
-  | (_ : u32) ->
+let main : u32 -> u32 :=
+  | _ ->
     let sides := [table.left, table.right]
     let _     := table.aligned "  " sides stock |> print.text
     let _     := print.line ""
@@ -267,8 +267,8 @@ let before := "name = demo\nport = 80\nlog = no\n"
 let after  := "name = demo\nport = 8080\nlog = no\nuser = web\n"
 
 // One short line for each change.
-let summary :=
-  | (changes : [diff.change]) : u32 -> match changes with
+let summary : [diff.change] -> u32 :=
+  | changes -> match changes with
     | [] -> 0
     | [next, ..rest] ->
       let diff.change (before := old, after := new_one) := next
@@ -280,8 +280,8 @@ let summary :=
       let _ := digits.decimal come |> print.line
       summary rest
 
-let main :=
-  | (_ : u32) ->
+let main : u32 -> u32 :=
+  | _ ->
     let _ := diff.changes before after |> summary
     diff.unified 1 ("old.conf", before) ("new.conf", after) |> print.text
 ```
@@ -330,9 +330,8 @@ let bill := copy.concat [
   "In all {total:number} yen.",
 ]
 
-let item :=
-  | (what : bytes) (price : u32) : [(bytes, template.value)] ->
-    [("what", template.words what), ("price", template.number price)]
+let item : bytes -> u32 -> [(bytes, template.value)] :=
+  | what price -> [("what", template.words what), ("price", template.number price)]
 
 let values := [
   ("name", template.words "Mio"),
@@ -340,8 +339,8 @@ let values := [
   ("total", template.number 770),
 ]
 
-let main :=
-  | (_ : u32) -> match template.parse bill with
+let main : u32 -> u32 :=
+  | _ -> match template.parse bill with
     | template.wrong (flaw := why, ..) -> template.explain why |> print.line
     | template.parsed it -> match template.fill values it with
       | template.filled text -> print.line text

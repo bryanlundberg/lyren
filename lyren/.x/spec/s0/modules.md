@@ -5,8 +5,8 @@
 ~~~lyren
 let env.core.num.(u32)
 
-let {pub} double :=
-  | (x : u32) -> x + x
+let {pub} double : u32 -> u32 :=
+  | x -> x + x
 
 let hidden := 1
 
@@ -18,8 +18,8 @@ let env.lib.arith
 
 let hidden := 5
 
-let main :=
-  | (_ : u32) -> write (arith.double 30 + hidden)
+let main : u32 -> u32 :=
+  | _ -> write (arith.double 30 + hidden)
 ~~~
 
 The program writes A. C0 reads one unit, so files are joined before it
@@ -81,8 +81,8 @@ that are no keywords:
 let env.core.num.(u32)
 let env.s0.io.(write)
 
-let main :=
-  | (_ : u32) : u32 -> write 65
+let main : u32 -> u32 :=
+  | _ -> write 65
 ~~~
 
 The first two also serve the full dialect. The words of `env.s0` exist in S0 alone.

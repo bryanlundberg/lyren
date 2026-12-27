@@ -122,12 +122,11 @@ let env.std.reactive.signal
 let env.std.text.validate
 let env.std.text.validate.(required, minimum, maximum, slug)
 
-let {pub} project_name :=
-  | (value : bytes) : u32 ->
-    validate.all value [required, minimum 3, maximum 32, slug]
+let {pub} project_name : bytes -> u32 :=
+  | value -> validate.all value [required, minimum 3, maximum 32, slug]
 
-let {pub} form :=
-  | () : bytes -> (
+let {pub} form : () -> bytes :=
+  | () -> (
     let graph := alloc signal.graph_size;
     let _     := signal.watch graph 0 0;
     let _     := signal.watch graph 0 1;

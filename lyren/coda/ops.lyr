@@ -6,8 +6,8 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Lower prefix operators: ! (33), ~ (126), and negative numerals (45).
-let lower_prefix :=
-  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+let lower_prefix : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
     let detail := node_detail b node;
     match detail with
       | 33  -> (
@@ -30,8 +30,8 @@ let lower_prefix :=
       )
   )
 
-let lower_infix :=
-  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+let lower_infix : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
     let left  := first_child b node;
     let right := next_sibling b left;
     let op    := node_detail b node;
@@ -58,8 +58,9 @@ let lower_infix :=
       )
   )
 
-let lower_arith :=
-  | (b e f : bytes) (node left right op at : u32) : (u32, u32) -> (
+let lower_arith :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node left right op at -> (
     let ty := coda_node_type b e node;
     match true with
       | _ when is_lanes e ty      -> lower_lanes_arith b e f left right op at
@@ -76,8 +77,9 @@ let lower_arith :=
       )
   )
 
-let lower_bitwise :=
-  | (b e f : bytes) (node left right op at : u32) : (u32, u32) -> (
+let lower_bitwise :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node left right op at -> (
     let ty := coda_node_type b e node;
     match coda_is_int e ty with
       | false -> (
@@ -98,9 +100,9 @@ let lower_bitwise :=
 // 0 <= count < width. For every dynamic (non-literal) shift count we emit an
 // explicit unsigned comparison `lt_u count width` and `switch` to a trap block
 // when out of range.
-let lower_shift :=
-  | (b e f : bytes) (node left right : u32) (is_left : bool) (at : u32)
-    : (u32, u32) -> (
+let lower_shift :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node left right is_left at -> (
     let ty     := coda_node_type b e node;
     let width  := coda_int_width  e ty;
     let signed := coda_int_signed e ty;
@@ -133,8 +135,9 @@ let lower_shift :=
       )
   )
 
-let lower_const_shift_count :=
-  | (b e f : bytes) (cnt_node width : u32) (wide : bool) (at : u32) : u32 -> (
+let lower_const_shift_count :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e f cnt_node width wide at -> (
     let (ok, low, high) := coda_parse_numeral b cnt_node;
     match true with
       | _ when opposite ok            -> unsupported e missing_expression at
@@ -146,8 +149,9 @@ let lower_const_shift_count :=
 
 // Emit the mandatory range guard `lt_u count width` -> `switch` -> failure/trap,
 // then adjust the shift count to match the left operand's Coda word size.
-let lower_dynamic_shift_count :=
-  | (b e f : bytes) (right width : u32) (target_wide : bool) (at : u32) : u32 -> (
+let lower_dynamic_shift_count :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e f right width target_wide at -> (
     let cnt_ty   := coda_node_type b e right;
     let cnt_wide := coda_is_wide e cnt_ty;
     let vc       := lower_scalar b e f right at;
@@ -174,8 +178,8 @@ let lower_dynamic_shift_count :=
 
 // Ordering comparisons: mode 0 (<), 1 (>), 2 (<=), 3 (>=).
 // Always evaluate left before right.
-let lower_order :=
-  | (b e f : bytes) (left right mode at : u32) : (u32, u32) -> (
+let lower_order : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right mode at -> (
     let lt := coda_unloan e (coda_node_type b e left);
     let ty := match lt with
       | 0 -> coda_unloan e (coda_node_type b e right)
@@ -202,8 +206,8 @@ let lower_order :=
       )
   )
 
-let lower_equal :=
-  | (b e f : bytes) (left right at : u32) : (u32, u32) -> (
+let lower_equal : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right at -> (
     let lt := coda_unloan e (coda_node_type b e left);
     let ty := match lt with
       | 0 -> coda_unloan e (coda_node_type b e right)
@@ -225,8 +229,9 @@ let lower_equal :=
   )
 
 // Short-circuit && (is_and = true) and || (is_and = false).
-let lower_logical :=
-  | (b e f : bytes) (left right : u32) (is_and : bool) (at : u32) : (u32, u32) -> (
+let lower_logical :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f left right is_and at -> (
     let vl      := lower_scalar b e f left at;
     let _       := dr_prepare_branch b e f right at;
     let short_v := match is_and with
@@ -258,8 +263,9 @@ let lower_logical :=
 
 // Division: divides = 1 div, 2 mod, 3 quot, 4 rem.
 // Evaluates the piped divisor first when node_detail = call_piped.
-let lower_division :=
-  | (b e f : bytes) (node divides left at : u32) : (u32, u32) -> (
+let lower_division :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node divides left at -> (
     let ty    := coda_node_type b e node;
     let right := next_sibling b left;
     match true with
@@ -304,8 +310,8 @@ let lower_division :=
 //   rem:  rem_s
 //   div:  floor = q - ((r != 0) & ((x ^ y) < 0)) + normalize
 //   mod:  floor = r + ((r != 0) & ((x ^ y) < 0)) * y + normalize
-let lower_signed_div :=
-  | (e f : bytes) (divides vx vy ty at : u32) : u32 -> (
+let lower_signed_div : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f divides vx vy ty at -> (
     let wide := coda_is_wide e ty;
     match divides with
       | 3 -> emit_normalize e f (emit_binary e f op_div_s vx vy at) ty at
@@ -324,8 +330,8 @@ let lower_signed_div :=
       )
   )
 
-let emit_floor_adjust :=
-  | (e f : bytes) (vx vy vr : u32) (wide : bool) (at : u32) : u32 -> (
+let emit_floor_adjust : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f vx vy vr wide at -> (
     let zero  := emit_zero e f wide at;
     let r_nz  := emit_binary e f op_ne   vr   zero at;
     let xory  := emit_binary e f op_xor  vx   vy   at;
@@ -336,16 +342,16 @@ let emit_floor_adjust :=
       | false -> adj32
   )
 
-let emit_zero :=
-  | (e f : bytes) (wide : bool) (at : u32) : u32 -> match wide with
+let emit_zero : bytes -> bytes -> bool -> u32 -> u32 :=
+  | e f wide at -> match wide with
     | true  -> emit_const64 e f 0 0 at
     | false -> emit_const32 e f 0 at
 
 // Explicit integer conversion (e.g. u8 250, u32 x, i64 y, u8 z).
 // When the source type does not statically fit in the target and a `fail
 // out_of_range` handler is active, checks the range and raises `out_of_range`.
-let lower_convert :=
-  | (b e f : bytes) (dst_ty argument at : u32) : (u32, u32) -> (
+let lower_convert : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f dst_ty argument at -> (
     let whole := unwrapped b argument;
     match true with
       | _ when coda_is_float e dst_ty -> lower_float_convert b e f dst_ty argument at
@@ -376,8 +382,8 @@ let lower_convert :=
       )
   )
 
-let lower_convert_check :=
-  | (e f : bytes) (v src_ty dst_ty at : u32) : u32 -> match true with
+let lower_convert_check : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f v src_ty dst_ty at -> match true with
     | _ when coda_int_fits_static e src_ty dst_ty -> 0
     | _ when opposite (eff_has_handler e f (fixed_failure failure_out_of_range)) -> 0
     | _ -> (
@@ -385,8 +391,8 @@ let lower_convert_check :=
       eff_guard_failure e f ok (fixed_failure failure_out_of_range) at
     )
 
-let coda_int_fits_static :=
-  | (e : bytes) (src_ty dst_ty : u32) : bool -> (
+let coda_int_fits_static : bytes -> u32 -> u32 -> bool :=
+  | e src_ty dst_ty -> (
     let sw := coda_int_width  e src_ty;
     let ss := coda_int_signed e src_ty;
     let dw := coda_int_width  e dst_ty;
@@ -400,8 +406,8 @@ let coda_int_fits_static :=
         | true  -> sw < dw + 1
   )
 
-let emit_convert_in_range :=
-  | (e f : bytes) (v src_ty dst_ty at : u32) : u32 -> (
+let emit_convert_in_range : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f v src_ty dst_ty at -> (
     let ss        := coda_int_signed e src_ty;
     let ds        := coda_int_signed e dst_ty;
     let dw        := coda_int_width  e dst_ty;
@@ -442,8 +448,8 @@ let emit_convert_in_range :=
   )
 
 // Emit unsigned `(2^bits - 1)` in 32-bit or 64-bit Coda word (`1 <= bits < wbits`).
-let emit_u_limit :=
-  | (e f : bytes) (bits : u32) (wide : bool) (at : u32) : u32 -> match wide with
+let emit_u_limit : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | e f bits wide at -> match wide with
     | false -> emit_const32 e f (coda_pow2 bits - 1) at
     | true  -> match true with
       | _ when bits < 32 -> emit_const64 e f (coda_pow2 bits - 1) 0 at
@@ -451,16 +457,16 @@ let emit_u_limit :=
       | _                -> emit_const64 e f 4294967295 (coda_pow2 (bits - 32) - 1) at
 
 // Emit signed `-2^(dw - 1)` in 32-bit or 64-bit Coda word (`dw < wbits`).
-let emit_s_min_val :=
-  | (e f : bytes) (dw : u32) (wide : bool) (at : u32) : u32 -> match wide with
+let emit_s_min_val : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | e f dw wide at -> match wide with
     | false -> emit_const32 e f (0 - coda_pow2 (dw - 1)) at
     | true  -> match true with
       | _ when dw < 32 -> emit_const64 e f (0 - coda_pow2 (dw - 1)) 4294967295 at
       | _ when dw = 32 -> emit_const64 e f 2147483648 4294967295 at
       | _              -> emit_const64 e f 0 (0 - coda_pow2 (dw - 33)) at
 
-let lower_convert_width :=
-  | (e f : bytes) (v src_ty dst_ty at : u32) : u32 -> (
+let lower_convert_width : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f v src_ty dst_ty at -> (
     let src_wide := coda_is_wide e src_ty;
     let dst_wide := coda_is_wide e dst_ty;
     match src_wide with
@@ -475,8 +481,8 @@ let lower_convert_width :=
 
 // Lower an operand of one word and return its virtual value ID. An operation reads it
 // and keeps nothing, and a cell has to be the one that the operation writes.
-let lower_scalar :=
-  | (b e f : bytes) (node at : u32) : u32 -> (
+let lower_scalar : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node at -> (
     let (vs, vc) := lower_lent b e f node false;
     match true with
       | _ when elaborate_failed e -> 0
@@ -484,13 +490,13 @@ let lower_scalar :=
       | _                         -> unsupported e missing_expression at
   )
 
-let emit_all_ones :=
-  | (e f : bytes) (wide : bool) (at : u32) : u32 -> match wide with
+let emit_all_ones : bytes -> bytes -> bool -> u32 -> u32 :=
+  | e f wide at -> match wide with
     | true  -> emit_const64 e f 4294967295 4294967295 at
     | false -> emit_const32 e f 4294967295 at
 
-let emit_bool_not :=
-  | (e f : bytes) (vid at : u32) : u32 -> (
+let emit_bool_not : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f vid at -> (
     let one := emit_const32 e f 1 at;
     emit_binary e f op_xor vid one at
   )
@@ -500,8 +506,8 @@ let emit_bool_not :=
 //   - signed   w < 32: high (32 - w) bits sign-extended
 //   - unsigned 32 < w < 64: high (64 - w) bits zero
 //   - signed   32 < w < 64: high (64 - w) bits sign-extended
-let emit_normalize :=
-  | (e f : bytes) (vid ty at : u32) : u32 -> (
+let emit_normalize : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f vid ty at -> (
     let t      := resolve e ty;
     let width  := coda_int_width  e t;
     let signed := coda_int_signed e t;
@@ -528,7 +534,7 @@ let emit_normalize :=
       )
   )
 
-let coda_pow2 :=
-  | (n : u32) : u32 -> match n with
+let coda_pow2 : u32 -> u32 :=
+  | n -> match n with
     | 0 -> 1
     | _ -> 2 * coda_pow2 (n - 1)

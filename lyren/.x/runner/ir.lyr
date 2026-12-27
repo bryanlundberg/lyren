@@ -5,21 +5,25 @@
 // Reading needs only the lexer's tokens, so a unit that parses no source
 // takes this file after lyren/syntax/arena.lyr, tokens.lyr, lexer.lyr and
 // names.lyr alone.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 let case_reader := new (bytes, bytes, bytes)
 
-let either :=
-  | (a b : bool) : bool -> match a with
+let either : bool -> bool -> bool :=
+  | a b -> match a with
     | true  -> true
     | false -> b
 
-let both :=
-  | (a b : bool) : bool -> match a with
+let both : bool -> bool -> bool :=
+  | a b -> match a with
     | true  -> b
     | false -> false
 
-let name_field :=
-  | (r : case_reader) (key : bytes) : bytes -> (
+let name_field : case_reader -> bytes -> bytes :=
+  | r key -> (
     let _     := field_start r key;
     let value := take_token r token_name;
     let _     := field_end r;
@@ -28,21 +32,21 @@ let name_field :=
 
 // A field is a name, := and a value. A comma follows every field except
 // that the last one of a product may end at its closing parenthesis.
-let field_start :=
-  | (r : case_reader) (key : bytes) : u32 -> (
+let field_start : case_reader -> bytes -> u32 :=
+  | r key -> (
     let _ := reader_require r (peek_is r key) key;
     let _ := take_token r token_name;
     expect_text r ":="
   )
 
-let reader_require :=
-  | (r : case_reader) (ok : bool) (what : bytes) : u32 -> match ok with
+let reader_require : case_reader -> bool -> bytes -> u32 :=
+  | r ok what -> match ok with
     | true  -> 0
     | false -> reader_fail r what
 
 // Name the token at the cursor and what it lacks, then trap.
-let reader_fail :=
-  | (case_reader (b, pos, out) : case_reader) (what : bytes) : u32 -> (
+let reader_fail : case_reader -> bytes -> u32 :=
+  | (case_reader (b, pos, out)) what -> (
     let _ := check_put "case FAIL at byte ";
     let _ := put_decimal (token_start b (load_word pos 0));
     let _ := write 32;
@@ -51,47 +55,47 @@ let reader_fail :=
     write 256
   )
 
-let put_decimal :=
-  | (n : u32) : u32 -> (
+let put_decimal : u32 -> u32 :=
+  | n -> (
     let _ := match n with
       | _ when n < 10 -> 0
       | _             -> put_decimal (n / 10);
     write (48 + n % 10)
   )
 
-let peek_is :=
-  | (case_reader (b, pos, out) : case_reader) (text : bytes) : bool -> (
+let peek_is : case_reader -> bytes -> bool :=
+  | (case_reader (b, pos, out)) text -> (
     let i := load_word pos 0;
     spells b text (token_start b i) (token_end b i)
   )
 
 // Whether the source from start to end spells text, compared in place.
-let spells :=
-  | (b text : bytes) (start end : u32) : bool -> match end - start with
+let spells : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b text start end -> match end - start with
     | _ when end - start = size text -> spelled_from b text start 0
     | _                              -> false
 
-let spelled_from :=
-  | (b text : bytes) (start j : u32) : bool -> match j with
+let spelled_from : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b text start j -> match j with
     | _ when j = size text -> true
     | _ when source_byte b (start + j) = get (text, j) ->
       spelled_from b text start (j + 1)
     | _                                                -> false
 
-let take_token :=
-  | (case_reader (b, pos, out) : case_reader) (kind : u32) : bytes ->
+let take_token : case_reader -> u32 -> bytes :=
+  | (case_reader (b, pos, out)) kind ->
     token_text b (token_index (case_reader (b, pos, out)) kind)
 
-let token_text :=
-  | (b : bytes) (i : u32) : bytes -> (
+let token_text : bytes -> u32 -> bytes :=
+  | b i -> (
     let start := token_start b i;
     let text  := alloc (token_end b i - start);
     let _     := case_span b text start 0;
     text
   )
 
-let case_span :=
-  | (b text : bytes) (start i : u32) : u32 -> match i with
+let case_span : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b text start i -> match i with
     | _ when i = size text -> i
     | _ -> (
       let _ := put (text, i, source_byte b (start + i));
@@ -100,8 +104,8 @@ let case_span :=
 
 // Validate the token before advancing. Only case claims decode strings.
 // Model replay needs just the spelling of names and numbers.
-let token_index :=
-  | (case_reader (b, pos, out) : case_reader) (kind : u32) : u32 -> (
+let token_index : case_reader -> u32 -> u32 :=
+  | (case_reader (b, pos, out)) kind -> (
     let r := case_reader (b, pos, out);
     let i := load_word pos 0;
     let _ := reader_require r ((token_kind b i) = kind) "unexpected token";
@@ -109,22 +113,22 @@ let token_index :=
     i
   )
 
-let advance :=
-  | (case_reader (b, pos, out) : case_reader) : u32 -> (
+let advance : case_reader -> u32 :=
+  | (case_reader (b, pos, out)) -> (
     let i := load_word pos 0;
     let _ := case_require "case" (0 < (token_kind b i)) "unexpected end";
     store_word pos 0 (i + 1)
   )
 
-let case_require :=
-  | (id : bytes) (ok : bool) (what : bytes) : u32 -> match ok with
+let case_require : bytes -> bool -> bytes -> u32 :=
+  | id ok what -> match ok with
     | true  -> 0
     | false -> case_fail id what
 
 // A failed check names the case, or the byte offset of the token that
 // broke the schema, then traps, so the program exits nonzero.
-let case_fail :=
-  | (id what : bytes) : u32 -> (
+let case_fail : bytes -> bytes -> u32 :=
+  | id what -> (
     let _ := check_put "case FAIL ";
     let _ := check_put id;
     let _ := write 32;
@@ -133,8 +137,8 @@ let case_fail :=
     write 256
   )
 
-let expect_text :=
-  | (r : case_reader) (text : bytes) : u32 -> (
+let expect_text : case_reader -> bytes -> u32 :=
+  | r text -> (
     let _ := reader_require r (peek_is r text) text;
     advance r
   )
@@ -145,19 +149,19 @@ let presence := (
   | omitted
 )
 
-let field_end :=
-  | (r : case_reader) : u32 -> match ahead r "," with
+let field_end : case_reader -> u32 :=
+  | r -> match ahead r "," with
     | follows -> advance r
     | omitted -> reader_require r (peek_is r ")") "expected , or )"
 
-let ahead :=
-  | (r : case_reader) (text : bytes) : presence -> match size text with
+let ahead : case_reader -> bytes -> presence :=
+  | r text -> match size text with
     | _ when peek_is r text -> follows
     | _                     -> omitted
 
 // A small decimal, such as a line number. Four digits bound it.
-let number_field :=
-  | (r : case_reader) (key : bytes) : u32 -> (
+let number_field : case_reader -> bytes -> u32 :=
+  | r key -> (
     let _      := field_start r key;
     let digits := take_token r token_number;
     let _      := reader_require r (size digits < 5) "number too long";
@@ -165,8 +169,8 @@ let number_field :=
     digits_value r digits 0 0
   )
 
-let digits_value :=
-  | (r : case_reader) (digits : bytes) (i n : u32) : u32 -> match i with
+let digits_value : case_reader -> bytes -> u32 -> u32 -> u32 :=
+  | r digits i n -> match i with
     | _ when i = size digits -> n
     | _ -> (
       let d := get (digits, i) - 48;
@@ -174,18 +178,17 @@ let digits_value :=
       digits_value r digits (i + 1) (10 * n + d)
     )
 
-let product_open :=
-  | (r : case_reader) (key : bytes) : u32 -> (
+let product_open : case_reader -> bytes -> u32 :=
+  | r key -> (
     let _ := field_start r key;
     expect_text r "("
   )
 
-let product_close :=
-  | (r : case_reader) : u32 -> (
+let product_close : case_reader -> u32 :=
+  | r -> (
     let _ := expect_text r ")";
     field_end r
   )
 
-let at_end :=
-  | (case_reader (b, pos, out) : case_reader) : bool ->
-    (token_kind b (load_word pos 0)) = token_eof
+let at_end : case_reader -> bool :=
+  | (case_reader (b, pos, out)) -> (token_kind b (load_word pos 0)) = token_eof

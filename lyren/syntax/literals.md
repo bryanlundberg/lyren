@@ -54,8 +54,8 @@ stop` in [fragments.lyr](fragments.lyr) appends the text of the fragment
 from `from` to `stop` of the string token from `start` to `end` to `out`.
 
 ```lyren
-let title :=
-  | (id : str) (name : str) (law : str) -> """
+let title : str -> str -> str -> bytes :=
+  | id name law -> """
     ${id}: ${name}
       law ${law}
     """

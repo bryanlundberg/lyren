@@ -8,8 +8,8 @@ What the [checker](README.md) asks of `atomic t` and its operations, after
 let publish : ref (atomic u16) -> u16 -> () / sync :=
   | a n -> atomic.store a n release
 
-let main :=
-  | () : u16 / sync -> (
+let main : () -> u16 / sync :=
+  | () -> (
     let c := atomic.new 1;
     publish c 65535;
     atomic.load c acquire
@@ -95,7 +95,7 @@ let take : ref (atomic seats) -> bool / (sync, diverge) :=
         | ok _  -> true
         | err _ -> take c
     )
-    | _ -> false
+    | _            -> false
 ```
 
 - `atomic.new`, a store, a swap and the desired number of a comparison take a `seats`, so

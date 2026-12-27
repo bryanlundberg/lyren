@@ -32,8 +32,8 @@ let {pub} progress := (
 // The room for the codes of a block. All streams of a program can share one.
 let {pub} tables := new bytes
 
-let {pub} prepare :=
-  | (_ : u32) : tables -> (
+let {pub} prepare : u32 -> tables :=
+  | _ -> (
     let room  := alloc (at_lengths + 320) |> low.prepare;
     let order := "\x10\x11\x12\x00\x08\x07\x09\x06\x0a\x05\x0b\x04\x0c\x03\x0d\x02";
     let _     := copy.into room order at_order |> copy.into room "\x0e\x01\x0f";
@@ -61,9 +61,9 @@ let code_room : u32 := at_short + 2048
 
 // Unpack the stream that starts at an index of the data. Its bytes go to the
 // target from the index first on.
-let {pub} stream :=
-  | (tables room : tables) (goal : target) (first : u32) (data : bytes) (start : u32)
-    : progress -> match blocks room goal first data (start * 8) first with
+let {pub} stream : tables -> target -> u32 -> bytes -> u32 -> progress :=
+  | (tables room) goal first data start ->
+    match blocks room goal first data (start * 8) first with
       | reached (bit, at) -> ended (packed := (bit + 7) / 8, unpacked := at)
       | lost reason       -> failed reason
 
@@ -73,9 +73,8 @@ let step := (
   | lost    flaw
 )
 
-let blocks :=
-  | (room : bytes) (goal : target) (first : u32) (data : bytes) (bit at : u32)
-    : step -> (
+let blocks : bytes -> target -> u32 -> bytes -> u32 -> u32 -> step :=
+  | room goal first data bit at -> (
     let head := low.load room data bit;
     let next := bit + 3;
     let end  := match head / 2 % 4 with
@@ -93,8 +92,8 @@ let blocks :=
 
 // A block that holds its bytes as they are, behind their number and the same
 // number with every bit turned.
-let stored :=
-  | (goal : target) (data : bytes) (from at : u32) : step -> match from with
+let stored : target -> bytes -> u32 -> u32 -> step :=
+  | goal data from at -> match from with
     | _ when size data < from + 4 -> lost cut
     | _ -> (
       let count := little.load_half data from;
@@ -110,22 +109,20 @@ let stored :=
         | _     -> lost (damaged from)
     )
 
-let limit :=
-  | (goal : target) : u32 -> match goal with
+let limit : target -> u32 :=
+  | goal -> match goal with
     | count_to most   -> most
     | write_to region -> size region
 
-let paste :=
-  | (goal : target) (at : u32) (source : bytes) (from count : u32) : u32 ->
-    match goal with
+let paste : target -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | goal at source from count -> match goal with
       | count_to _      -> 0
       | write_to region -> moved region at source from count
 
 // Copy bytes from the lowest index on. Within one region the copy can reach
 // bytes that it wrote itself, which repeats them.
-let moved :=
-  | (region : bytes) (at : u32) (source : bytes) (from count : u32) : u32 ->
-    match count with
+let moved : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | region at source from count -> match count with
       | 0 -> 0
       | _ -> (
         let _ := put (region, at, get (source, from));
@@ -151,9 +148,8 @@ let shape := (
 let crossed := 32768
 
 // The block with the codes that the format fixes.
-let fixed :=
-  | (room : bytes) (goal : target) (first : u32) (data : bytes) (bit at : u32)
-    : step -> (
+let fixed : bytes -> target -> u32 -> bytes -> u32 -> u32 -> step :=
+  | room goal first data bit at -> (
     let _ := copy.fill room 8 144 at_lengths
       |> copy.fill room 9 112
       |> copy.fill room 7 24
@@ -165,8 +161,8 @@ let fixed :=
   )
 
 // Make a code from the lengths of so many symbols, where 0 means none.
-let build :=
-  | (room : bytes) (code from count : u32) : shape -> (
+let build : bytes -> u32 -> u32 -> u32 -> shape :=
+  | room code from count -> (
     let _    := copy.fill room 0 64 code;
     let used := counted room code (from + count) from 0;
     let left := unused room code 1 0 1;
@@ -180,8 +176,8 @@ let build :=
   )
 
 // Put the symbols in the order of their codes, then fill in what nine bits mean.
-let listed :=
-  | (room : bytes) (code from count at : u32) (result : shape) : shape -> match at with
+let listed : bytes -> u32 -> u32 -> u32 -> u32 -> shape -> shape :=
+  | room code from count at result -> match at with
     | _ when at = count -> (
       let _ := shortened room code 0;
       result
@@ -198,8 +194,8 @@ let listed :=
       listed room code from count (at + 1) result
     )
 
-let shortened :=
-  | (room : bytes) (code bits : u32) : u32 -> match bits with
+let shortened : bytes -> u32 -> u32 -> u32 :=
+  | room code bits -> match bits with
     | 512 -> 0
     | _   -> (
       let entry := walk room code bits 9 1 0 0;
@@ -210,8 +206,8 @@ let shortened :=
 // The codes of one length are a row of numbers, and those of the next length
 // go on behind it. So follow the bits, highest first, by their distance from
 // the first number of each length. The index counts the symbols passed.
-let walk :=
-  | (room : bytes) (code bits most length before index : u32) : u32 -> (
+let walk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | room code bits most length before index -> (
     let place := before * 2 + bits % 2;
     let count := little.load room (code + length * 4);
     match place with
@@ -223,8 +219,8 @@ let walk :=
 
 // How many of the 32768 patterns of 15 bits start with no code, or a larger
 // number if two codes share one. Also note where the symbols of each length start.
-let unused :=
-  | (room : bytes) (code length place left : u32) : u32 -> match length with
+let unused : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | room code length place left -> match length with
     | 16 -> left
     | _  -> (
       let count := little.load room (code + length * 4);
@@ -235,8 +231,8 @@ let unused :=
     )
 
 // Count the symbols of each length, and those that have one.
-let counted :=
-  | (room : bytes) (code stop at used : u32) : u32 -> match at with
+let counted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | room code stop at used -> match at with
     | _ when at = stop -> used
     | _ -> match get (room, at) with
       | 0 -> counted room code stop (at + 1) used
@@ -248,9 +244,8 @@ let counted :=
 
 // Unpack the symbols of a block up to its end. A symbol is a byte, or the
 // length of a copy whose distance follows.
-let symbols :=
-  | (room : bytes) (goal : target) (first : u32) (data : bytes) (bit at : u32)
-    : step -> (
+let symbols : bytes -> target -> u32 -> bytes -> u32 -> u32 -> step :=
+  | room goal first data bit at -> (
     let bits   := low.load room data bit;
     let entry  := meaning room at_literals bits;
     let symbol := entry / 16;
@@ -281,8 +276,8 @@ let symbols :=
 
 // What the next bits mean in a code: a symbol times 16 and how many bits it
 // takes, or 0.
-let meaning :=
-  | (room : bytes) (code bits : u32) : u32 -> (
+let meaning : bytes -> u32 -> u32 -> u32 :=
+  | room code bits -> (
     let entry := little.load room (code + at_short + bits % 512 * 4);
     match entry with
       | 0 -> walk room code bits 15 1 0 0
@@ -290,15 +285,15 @@ let meaning :=
   )
 
 // No code starts with the bit at an index. That happens only in a sparse code.
-let no_code :=
-  | (data : bytes) (bit : u32) : flaw -> match bit with
+let no_code : bytes -> u32 -> flaw :=
+  | data bit -> match bit with
     | _ when bit = size data * 8 -> cut
     | _                          -> damaged (bit / 8)
 
 // Read the rest of a length and a distance. Both are written as a symbol for
 // a range and the place in the range, whose size is a power of two.
-let copy_at :=
-  | (room data : bytes) (bit symbol written : u32) : reference -> (
+let copy_at : bytes -> bytes -> u32 -> u32 -> u32 -> reference :=
+  | room data bit symbol written -> (
     let (longer, least) := match symbol with
       | 28 -> (0, 255)
       | _  -> range room 4 symbol;
@@ -322,8 +317,8 @@ let copy_at :=
 
 // How many bits the place in a range takes, and where the range starts. The
 // ranges double in size after every few symbols, which steps counts.
-let range :=
-  | (room : bytes) (steps symbol : u32) : (u32, u32) -> match symbol with
+let range : bytes -> u32 -> u32 -> (u32, u32) :=
+  | room steps symbol -> match symbol with
     | _ when symbol < steps -> (0, symbol)
     | _ -> (
       let more := symbol / steps - 1;
@@ -331,15 +326,14 @@ let range :=
     )
 
 // Write the bytes again that stand so far back.
-let repeated :=
-  | (goal : target) (at back count : u32) : u32 -> match goal with
+let repeated : target -> u32 -> u32 -> u32 -> u32 :=
+  | goal at back count -> match goal with
     | count_to _      -> 0
     | write_to region -> moved region at region (at - back) count
 
 // The block that starts with its own codes.
-let dynamic :=
-  | (room : bytes) (goal : target) (first : u32) (data : bytes) (bit at : u32)
-    : step -> (
+let dynamic : bytes -> target -> u32 -> bytes -> u32 -> u32 -> step :=
+  | room goal first data bit at -> (
     let head      := low.load room data bit;
     let literals  := head % 32 + 257;
     let distances := head / 32   % 32 + 1;
@@ -359,8 +353,8 @@ let dynamic :=
 
 // The lengths of the codes are symbols too. Read the lengths for the code of
 // these, which take three bits each and stand in an order of their own.
-let outer :=
-  | (room data : bytes) (bit at stop : u32) : u32 -> match at with
+let outer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | room data bit at stop -> match at with
     | _ when at = stop -> 0
     | _ -> (
       let length := low.load room data bit % 8;
@@ -369,9 +363,8 @@ let outer :=
     )
 
 // Read the lengths and make both codes from them. The answer is the next bit.
-let codes :=
-  | (room data : bytes) (bit literals distances : u32) : step ->
-    match build room at_literals at_lengths 19 with
+let codes : bytes -> bytes -> u32 -> u32 -> u32 -> step :=
+  | room data bit literals distances -> match build room at_literals at_lengths 19 with
       | sparse  -> lost (damaged (bit / 8))
       | crooked -> lost (damaged (bit / 8))
       | whole   -> match lengths room data (literals + distances) bit 0 with
@@ -379,8 +372,8 @@ let codes :=
         | reached (now, _) -> both room literals distances now
 
 // The symbol 256 ends the block, so it has a code.
-let both :=
-  | (room : bytes) (literals distances bit : u32) : step -> (
+let both : bytes -> u32 -> u32 -> u32 -> step :=
+  | room literals distances bit -> (
     let first  := build room at_literals at_lengths literals;
     let second := build room at_distances (at_lengths + literals) distances;
     match get (room, at_lengths + 256) with
@@ -389,15 +382,15 @@ let both :=
       | _ -> reached (bit, 0)
   )
 
-let is_code :=
-  | (made : shape) : u32 -> match made with
+let is_code : shape -> u32 :=
+  | made -> match made with
     | whole   -> 1
     | sparse  -> 1
     | crooked -> 0
 
 // Read so many lengths. The symbols from 16 on repeat the last one or zero.
-let lengths :=
-  | (room data : bytes) (count bit at : u32) : step -> (
+let lengths : bytes -> bytes -> u32 -> u32 -> u32 -> step :=
+  | room data count bit at -> (
     let bits  := low.load room data bit;
     let entry := meaning room at_literals bits;
     let next  := bit + entry % 16;

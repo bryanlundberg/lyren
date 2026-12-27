@@ -23,8 +23,8 @@ let env.package.graph.shorter
 let env.package.graph.summary
 
 // Return how many values and dead pure calls go.
-let {pub} function :=
-  | (b : bytes) (reached count : u32) : u32 -> (
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b reached count -> (
     let _       := forget b 0 count;
     let waiting := roots b reached 0 0;
     let _       := spread b waiting;
@@ -33,8 +33,8 @@ let {pub} function :=
     unused b 0 count dropped
   )
 
-let forget :=
-  | (b : bytes) (v count : u32) : u32 -> match v with
+let forget : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> match v with
     | _ when v = count -> 0
     | _ -> (
       let _ := stand.mark_dead b v;
@@ -42,8 +42,8 @@ let forget :=
     )
 
 // Mark a value and keep it, so that its own operands follow.
-let need :=
-  | (b : bytes) (operand waiting : u32) : u32 -> (
+let need : bytes -> u32 -> u32 -> u32 :=
+  | b operand waiting -> (
     let v := cells.load b operand |> stand.carrier b;
     match v with
       | _ when stand.is_live b v -> waiting
@@ -54,18 +54,17 @@ let need :=
       )
   )
 
-let need_all :=
-  | (b : bytes) (at last waiting : u32) : u32 -> match at with
+let need_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last waiting -> match at with
     | _ when at = last -> waiting
     | _                -> need b at waiting |> need_all b (at + 2) last
 
-let need_list :=
-  | (b : bytes) (list waiting : u32) : u32 ->
-    need_all b (list + 2) (code.after_list b list) waiting
+let need_list : bytes -> u32 -> u32 -> u32 :=
+  | b list waiting -> need_all b (list + 2) (code.after_list b list) waiting
 
 // What each block needs in any case.
-let roots :=
-  | (b : bytes) (reached k waiting : u32) : u32 -> match k with
+let roots : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k waiting -> match k with
     | _ when k = reached -> waiting
     | _ -> (
       let n    := flow.nth b reached k;
@@ -76,8 +75,8 @@ let roots :=
       roots b reached (k + 1) more
     )
 
-let effects :=
-  | (b : bytes) (at last v waiting : u32) : u32 -> match at with
+let effects : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v waiting -> match at with
     | _ when at = last -> waiting
     | _ -> (
       let op   := code.operation b at;
@@ -96,8 +95,8 @@ let effects :=
 
 // Whether the instruction that defines v stays because it may trap. It does not if an earlier
 // pass found what stands for v, or a shift in its place.
-let has_to_stay :=
-  | (b : bytes) (at v : u32) : bool -> match may_trap b at with
+let has_to_stay : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match may_trap b at with
     | false -> false
     | true  -> match stand.is_original b v with
       | false -> false
@@ -105,16 +104,16 @@ let has_to_stay :=
         | false -> true
         | true  -> is_wide b at
 
-let is_wide :=
-  | (b : bytes) (at : u32) : bool -> match shorter.order_of b at with
+let is_wide : bytes -> u32 -> bool :=
+  | b at -> match shorter.order_of b at with
     | shorter.wide      -> true
     | shorter.under   _ -> false
     | shorter.joined  _ -> false
     | shorter.spread  _ -> false
     | shorter.shifted _ -> false
 
-let effect :=
-  | (b : bytes) (at v waiting : u32) : u32 -> match code.form b at with
+let effect : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v waiting -> match code.form b at with
     | words.literal  -> waiting
     | words.single   -> waiting
     | words.pair     -> waiting
@@ -150,8 +149,8 @@ let effect :=
     | words.formless -> waiting
 
 // The results of an instruction that stays in any case.
-let keep :=
-  | (b : bytes) (v count : u32) : u32 -> match count with
+let keep : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> match count with
     | 0 -> 0
     | _ -> (
       let _ := stand.mark_live b v;
@@ -160,8 +159,8 @@ let keep :=
 
 // A division whose divisor is not known to be another number than zero, or a float that a
 // word may not hold.
-let {pub} may_trap :=
-  | (b : bytes) (at : u32) : bool -> match at with
+let {pub} may_trap : bytes -> u32 -> bool :=
+  | b at -> match at with
     | _ when code.operation b at - 4 < 4 -> (
       let divisor := cells.load b (at + 4) |> stand.resolve b;
       match stand.meaning_of divisor with
@@ -173,9 +172,8 @@ let {pub} may_trap :=
     | _ when code.operation b at |> words.can_miss -> true
     | _                                            -> false
 
-let ending :=
-  | (b : bytes) (at waiting : u32) : u32 ->
-    match code.finish b at with
+let ending : bytes -> u32 -> u32 -> u32 :=
+  | b at waiting -> match code.finish b at with
       | words.return   -> need_list b (at + 2) waiting
       | words.jump     -> waiting
       | words.switch   -> need b (looked_at b at) waiting
@@ -185,16 +183,16 @@ let ending :=
       | words.endless  -> waiting
 
 // The place of what the new code of a switch looks at.
-let looked_at :=
-  | (b : bytes) (at : u32) : u32 -> match stand.is_waiting b with
+let looked_at : bytes -> u32 -> u32 :=
+  | b at -> match stand.is_waiting b with
     | false -> at + 2
     | true  -> match shorter.subject_of b at with
       | shorter.itself     -> at + 2
       | shorter.compared x -> x
       | shorter.opposite x -> x
 
-let spread :=
-  | (b : bytes) (waiting : u32) : u32 -> match waiting with
+let spread : bytes -> u32 -> u32 :=
+  | b waiting -> match waiting with
     | 0 -> 0
     | _ -> (
       let v  := cells.load b (stand.spare + 2 * (waiting - 1));
@@ -225,8 +223,8 @@ let spread :=
     )
 
 // What an earlier pass found can give an operation a shorter form, which needs less.
-let need_pair :=
-  | (b : bytes) (at waiting : u32) : u32 -> match stand.is_waiting b with
+let need_pair : bytes -> u32 -> u32 -> u32 :=
+  | b at waiting -> match stand.is_waiting b with
     | false -> need_all b (at + 2) (at + 6) waiting
     | true  -> match shorter.order_of b at with
       | shorter.wide             -> need_all b (at + 2) (at + 6) waiting
@@ -238,13 +236,13 @@ let need_pair :=
 // An edge needs what a needed input of its target takes, but nothing for one that an earlier
 // pass made a literal. A sweep goes from the last block to the first, so only loops need
 // more than one.
-let settle :=
-  | (b : bytes) (reached : u32) : u32 -> match sweep b reached 0 0 with
+let settle : bytes -> u32 -> u32 :=
+  | b reached -> match sweep b reached 0 0 with
     | 0 -> 0
     | _ -> settle b reached
 
-let sweep :=
-  | (b : bytes) (reached k found : u32) : u32 -> match k with
+let sweep : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
     | _ when k = reached -> found
     | _ -> (
       let n := flow.nth b reached (reached - 1 - k);
@@ -254,8 +252,8 @@ let sweep :=
       sweep b reached (k + 1) (found + waiting)
     )
 
-let edges :=
-  | (b : bytes) (way left waiting : u32) : u32 -> match left with
+let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b way left waiting -> match left with
     | 0 -> waiting
     | _ -> (
       let (following, rest) := code.next_edge b way left;
@@ -264,8 +262,8 @@ let edges :=
       edges b following rest more
     )
 
-let inputs :=
-  | (b : bytes) (at last v waiting : u32) : u32 -> match at with
+let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v waiting -> match at with
     | _ when at = last -> waiting
     | _ -> (
       let more := match v with
@@ -278,8 +276,8 @@ let inputs :=
 
 // Drop pure, total calls whose results are all dead, and each `room` that nobody reads.
 // Return how many calls go.
-let drop_calls :=
-  | (b : bytes) (reached k found : u32) : u32 -> match k with
+let drop_calls : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
     | _ when k = reached -> found
     | _ -> (
       let n    := flow.nth b reached k;
@@ -290,8 +288,8 @@ let drop_calls :=
       drop_calls b reached (k + 1) more
     )
 
-let drop_in :=
-  | (b : bytes) (at last v found : u32) : u32 -> (
+let drop_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v found -> (
     let (here, w) := code.past_plain b at v;
     match here with
       | _ when here = last -> found
@@ -305,9 +303,8 @@ let drop_in :=
       )
   )
 
-let drop_call :=
-  | (b : bytes) (at v count : u32) : u32 ->
-    match cells.load b (at + 2) |> summary.is_pure_total b with
+let drop_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v count -> match cells.load b (at + 2) |> summary.is_pure_total b with
       | false -> 0
       | true  -> match any_live b v count with
         | true  -> 0
@@ -317,8 +314,8 @@ let drop_call :=
         )
 
 // To read what room is left does nothing. That counts with the values that go.
-let drop_room :=
-  | (b : bytes) (at v : u32) : u32 -> match code.operation b at with
+let drop_room : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match code.operation b at with
     | 30 when stand.is_live b v -> 0
     | 30 -> (
       let _ := stand.settle b at;
@@ -326,16 +323,16 @@ let drop_room :=
     )
     | _  -> 0
 
-let any_live :=
-  | (b : bytes) (v left : u32) : bool -> match left with
+let any_live : bytes -> u32 -> u32 -> bool :=
+  | b v left -> match left with
     | 0 -> false
     | _ when stand.is_live b v -> true
     | _                        -> any_live b (v + 1) (left - 1)
 
 // Count the values that go: neither the results of calls (counted once per
 // dropped call above) nor the inputs of the function.
-let unused :=
-  | (b : bytes) (v count found : u32) : u32 -> match v with
+let unused : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v count found -> match v with
     | _ when v = count -> found
     | _ -> (
       let more := match v with
@@ -344,8 +341,8 @@ let unused :=
       unused b (v + 1) count (found + more)
     )
 
-let goes :=
-  | (b : bytes) (v : u32) : u32 -> (
+let goes : bytes -> u32 -> u32 :=
+  | b v -> (
     let at := stand.definition b v;
     match at with
       | 0 -> match homes.block b v with

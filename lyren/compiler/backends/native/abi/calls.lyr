@@ -117,20 +117,20 @@ let {pub} param_limit := 127
 
 // A scalar crosses as a record of one member: both have the same layout
 // and the same classification on these targets.
-let {pub} members_of :=
-  | (value : shape) : abi.members -> match value with
+let {pub} members_of : shape -> abi.members :=
+  | value -> match value with
     | scalar ty     -> abi.member ("", ty, abi.no_members)
     | record fields -> fields
 
-let narrower :=
-  | (x y : u32) : u32 -> match x < y with
+let narrower : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
     | true  -> x
     | false -> y
 
 // C parameters, counting a C string as one, a span or a callback as two
 // and an owned span as four, up to the first count above the limit.
-let {pub} count_params :=
-  | (inputs : params) (n : u32) : u32 -> match true with
+let {pub} count_params : params -> u32 -> u32 :=
+  | inputs n -> match true with
     | _ when param_limit < n -> n
     | _ -> match inputs with
       | no_params        -> n
@@ -140,19 +140,19 @@ let {pub} count_params :=
       | callback_param (_, _, _, later) -> count_params later (n + 2)
       | owned_param later               -> count_params later (n + 4)
 
-let prepend :=
-  | (parts : pieces) (later : attempt) : attempt -> match later with
+let prepend : pieces -> attempt -> attempt :=
+  | parts later -> match later with
     | passes passed -> passes (argument (parts, passed))
     | refused fault -> refused fault
 
-let finish :=
-  | (returned : result_home) (passing : attempt) : lowering -> match passing with
+let finish : result_home -> attempt -> lowering :=
+  | returned passing -> match passing with
     | passes passed -> lowered (returned, passed)
     | refused fault -> unlowered fault
 
 // A span's address and length as the two parameters before later.
-let span_pair :=
-  | (t : abi.target) (later : params) : params -> (
+let span_pair : abi.target -> params -> params :=
+  | t later -> (
     let length := match t with
       | abi.linux -> abi.unsigned 64
       | abi.board -> abi.unsigned 32;
@@ -162,21 +162,20 @@ let span_pair :=
 // Two addresses as the two parameters before later: a callback's code
 // pointer and context, or an owned span's context and release function. A
 // code pointer is lowered as a data address of the same width would be.
-let address_pair :=
-  | (later : params) : params ->
-    param (scalar abi.address, param (scalar abi.address, later))
+let address_pair : params -> params :=
+  | later -> param (scalar abi.address, param (scalar abi.address, later))
 
 // A C string's address as the parameter before later.
-let string_address :=
-  | (later : params) : params -> param (scalar abi.address, later)
+let string_address : params -> params :=
+  | later -> param (scalar abi.address, later)
 
 // A C string result, lowered as the address that the callee returns.
-let string_result :=
-  | (_ : u32) : result -> returning (scalar abi.address)
+let string_result : u32 -> result :=
+  | _ -> returning (scalar abi.address)
 
 // The pieces of first, then those of second moved shift bytes up.
-let join_pieces :=
-  | (first second : pieces) (shift : u32) : pieces -> match first with
+let join_pieces : pieces -> pieces -> u32 -> pieces :=
+  | first second shift -> match first with
     | piece (from, count, place, later) ->
       piece (from, count, place, join_pieces later second shift)
     | no_pieces -> match second with
@@ -186,8 +185,8 @@ let join_pieces :=
 
 // The first two arguments, lowered as consecutive parameters, joined into
 // the pieces of one, those of the second shift bytes up.
-let joined :=
-  | (passing : attempt) (shift : u32) : attempt -> match passing with
+let joined : attempt -> u32 -> attempt :=
+  | passing shift -> match passing with
     | refused fault -> refused fault
     | passes passed -> match passed with
       | no_arguments -> passing
@@ -198,14 +197,13 @@ let joined :=
 
 // A span's address and length, or a callback's code pointer and context,
 // joined into one argument whose second part starts at the address's width.
-let paired :=
-  | (passing : attempt) (t : abi.target) : attempt ->
-    joined passing (abi.scalar_size t abi.address)
+let paired : attempt -> abi.target -> attempt :=
+  | passing t -> joined passing (abi.scalar_size t abi.address)
 
 // An owned span's address, length, context and release function joined
 // into one argument, each part an address's width after the one before.
-let owned_joined :=
-  | (passing : attempt) (t : abi.target) : attempt -> (
+let owned_joined : attempt -> abi.target -> attempt :=
+  | passing t -> (
     let width := abi.scalar_size t abi.address;
     joined (joined (paired passing t) (2 * width)) (3 * width)
   )
@@ -219,9 +217,8 @@ let class := (
 // The class of eightbyte e from the members from i on: floating when each
 // member inside it is. Natural alignment keeps every member inside one
 // eightbyte and leaves none empty.
-let sysv_class :=
-  | (fields : abi.members) (laid : abi.layout) (e i : u32) : class ->
-    match fields with
+let sysv_class : abi.members -> abi.layout -> u32 -> u32 -> class :=
+  | fields laid e i -> match fields with
       | abi.no_members -> floating
       | abi.member (_, ty, later) -> match abi.offset laid i / 8 - e with
         | 0 -> match ty with
@@ -237,8 +234,8 @@ let sysv_class :=
 let sysv_used := new (u32, u32, u32)
 
 // The registers a value of at most 16 bytes needs, counted from e.
-let sysv_needs :=
-  | (fields : abi.members) (laid : abi.layout) (e ints floats : u32) : (u32, u32) -> (
+let sysv_needs : abi.members -> abi.layout -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | fields laid e ints floats -> (
     let abi.layout (extent, _, _) := laid;
     match true with
       | _ when 8 * e < extent -> match sysv_class fields laid e 0 with
@@ -255,8 +252,8 @@ let role := (
 
 // Integer argument registers in order: rdi, rsi, rdx, rcx, r8, r9. Integer
 // result registers: rax, rdx.
-let sysv_core :=
-  | (use : role) (k : u32) : u32 -> match use with
+let sysv_core : role -> u32 -> u32 :=
+  | use k -> match use with
     | as_result   -> match k with
       | 0 -> 0
       | _ -> 2
@@ -269,9 +266,8 @@ let sysv_core :=
       | _ -> 9
 
 // One piece per eightbyte from e, each in the next register of its class.
-let sysv_pieces :=
-  | (fields : abi.members) (laid : abi.layout) (e : u32) (used : sysv_used)
-    (use : role) : pieces -> (
+let sysv_pieces : abi.members -> abi.layout -> u32 -> sysv_used -> role -> pieces :=
+  | fields laid e used use -> (
     let abi.layout (extent, _, _) := laid;
     let sysv_used (ints, floats, stack) := used;
     let from := 8 * e;
@@ -302,9 +298,8 @@ let residence := (
 // An argument larger than 16 bytes, or one whose eightbytes do not all fit
 // in the remaining registers, is copied whole to the next eightbyte of the
 // stack. Later arguments can still take the remaining registers.
-let sysv_params :=
-  | (inputs : params) (position : u32) (used : sysv_used) : attempt ->
-    match inputs with
+let sysv_params : params -> u32 -> sysv_used -> attempt :=
+  | inputs position used -> match inputs with
       | no_params -> passes no_arguments
       | bytes_param later -> (
         let pair := span_pair abi.linux later;
@@ -352,8 +347,8 @@ let sysv_params :=
 // A result larger than 16 bytes lives in memory at the address the caller
 // passes in rdi, which then serves no argument. The callee returns the
 // address in rax.
-let sysv_lower :=
-  | (output : result) (inputs : params) : lowering -> (
+let sysv_lower : result -> params -> lowering :=
+  | output inputs -> (
     let unused := sysv_used (0, 0, 0);
     match output with
       | void -> (
@@ -383,9 +378,8 @@ let sysv_lower :=
 
 // Words of a value from word k in consecutive core registers from core,
 // n of them, then tail.
-let arm_words :=
-  | (extent k register n : u32) (tail : pieces) : pieces ->
-    match n with
+let arm_words : u32 -> u32 -> u32 -> u32 -> pieces -> pieces :=
+  | extent k register n tail -> match n with
       | 0 -> tail
       | _ -> (
         let from  := 4 * k;
@@ -400,9 +394,8 @@ let arm_words :=
 // is still empty then, because only C.5 to C.8 place arguments there and
 // each leaves no register. Any other argument goes whole to the stack
 // (C.6 to C.8). A value smaller than a word still takes a word.
-let arm_params :=
-  | (inputs : params) (position ncrn nsaa : u32) : attempt ->
-    match inputs with
+let arm_params : params -> u32 -> u32 -> u32 -> attempt :=
+  | inputs position ncrn nsaa -> match inputs with
       | no_params -> passes no_arguments
       | bytes_param later -> (
         let pair := span_pair abi.board later;
@@ -448,8 +441,8 @@ let arm_params :=
 
 // A result of at most four bytes lives in r0. A larger one lives in memory
 // at the address the caller passes in r0, and arguments start at r1 (A.4).
-let arm_lower :=
-  | (output : result) (inputs : params) : lowering -> match output with
+let arm_lower : result -> params -> lowering :=
+  | output inputs -> match output with
     | void -> finish returns_nothing (arm_params inputs 1 0 0)
     | returning value    -> (
       let fields := members_of value;
@@ -471,9 +464,8 @@ let arm_lower :=
     | returning_string _ -> arm_lower (string_result 0) inputs
 
 // Lower a C signature of at most param_limit parameters on a target.
-let {pub} lower :=
-  | (t : abi.target) (output : result) (inputs : params) : lowering ->
-    match true with
+let {pub} lower : abi.target -> result -> params -> lowering :=
+  | t output inputs -> match true with
       | _ when param_limit < count_params inputs 0 -> too_many_params
       | _ -> match t with
         | abi.linux -> sysv_lower output inputs
@@ -483,17 +475,17 @@ let {pub} lower :=
 // params: its context first, then those. Lowering a signature that takes a
 // callback does not lower the callback's own signature; lowering an
 // invocation does.
-let {pub} invocation_params :=
-  | (inputs : params) : params -> param (scalar abi.address, inputs)
+let {pub} invocation_params : params -> params :=
+  | inputs -> param (scalar abi.address, inputs)
 
 // An owned span's release function is a callback that returns void. Its
 // own parameters, after the context, are the original address and length.
-let {pub} release_params :=
-  | (t : abi.target) : params -> span_pair t no_params
+let {pub} release_params : abi.target -> params :=
+  | t -> span_pair t no_params
 
 // The parameters with an output pointer after the last one.
-let with_slot :=
-  | (inputs : params) : params -> match inputs with
+let with_slot : params -> params :=
+  | inputs -> match inputs with
     | no_params            -> param (scalar abi.address, no_params)
     | param (value, later) -> param (value, with_slot later)
     | bytes_param later    -> bytes_param (with_slot later)
@@ -508,8 +500,8 @@ let with_slot :=
 // A C string is not a payload: the slot would hold only its address, and
 // the status protocol reads no string, so the result position refuses it
 // as outside the profile.
-let {pub} lower_status :=
-  | (t : abi.target) (payload : result) (inputs : params) : lowering -> (
+let {pub} lower_status : abi.target -> result -> params -> lowering :=
+  | t payload inputs -> (
     let status  := returning (scalar (abi.signed 32));
     let slotted := count_params inputs 0 + 1;
     match payload with

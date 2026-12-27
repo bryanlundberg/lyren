@@ -25,8 +25,8 @@ let sort_usage := 5
 
 // The binders at the start of a signature. Their names hold in the rest of
 // it, which this returns, and in the clause of the declaration.
-let signature_binders :=
-  | (b e : bytes) (ty : u32) : u32 -> (
+let signature_binders : bytes -> bytes -> u32 -> u32 :=
+  | b e ty -> (
     let group := first_child b ty;
     match true with
       | _ when elaborate_failed e -> ty
@@ -41,8 +41,8 @@ let signature_binders :=
 // The binders before the inputs of a clause, among which {e : effect} binds
 // an effect variable. Return the first input, or zero where the clause binds
 // effects alone.
-let clause_binders :=
-  | (b e : bytes) (pattern : u32) : u32 -> match true with
+let clause_binders : bytes -> bytes -> u32 -> u32 :=
+  | b e pattern -> match true with
     | _ when pattern = 0                 -> 0
     | _ when opposite (braced b pattern) -> pattern
     | _ -> (
@@ -60,8 +60,8 @@ let clause_binders :=
     )
 
 // The sort that a binder in braces writes after its names, or zero.
-let binder_sort :=
-  | (b : bytes) (group : u32) : u32 -> (
+let binder_sort : bytes -> u32 -> u32 :=
+  | b group -> (
     let inner := first_child b group;
     match node_kind b inner with
       | 11 -> next_sibling b (first_child b inner)
@@ -70,8 +70,8 @@ let binder_sort :=
 
 // {a b : type} binds two parameters. Their sort is read once, before any
 // of the names is in scope.
-let bind_group :=
-  | (b e : bytes) (group : u32) : u32 -> (
+let bind_group : bytes -> bytes -> u32 -> u32 :=
+  | b e group -> (
     let written := binder_sort b group;
     let names   := first_child b (first_child b group);
     let sort    := match written with
@@ -83,8 +83,8 @@ let bind_group :=
       | _                         -> bind_sorted b e names sort
   )
 
-let bind_names :=
-  | (b e : bytes) (name sort : u32) : u32 -> match name with
+let bind_names : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name sort -> match name with
     | 0 -> 0
     | _ -> (
       let _ := bind_sorted b e name sort;
@@ -94,8 +94,8 @@ let bind_names :=
 // A binder makes a parameter and a local whose type is that parameter. A
 // name that the signature has already used or that has a meaning in types is
 // left to a later rule.
-let bind_sorted :=
-  | (b e : bytes) (name sort : u32) : u32 -> (
+let bind_sorted : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name sort -> (
     let at     := node_start b name;
     let newest := load_word e 120;
     match true with
@@ -112,8 +112,8 @@ let bind_sorted :=
 // Whether a declaration or the prelude gives the name a meaning in a type. The
 // stages after this one read it there without asking what a binder hides. A
 // word that is no type alone, such as result, may name one.
-let means_type :=
-  | (b e : bytes) (name sort : u32) : bool -> (
+let means_type : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name sort -> (
     let code := word_code b name;
     match true with
       | _ when 0 < find_declaration b e name -> true
@@ -123,27 +123,26 @@ let means_type :=
   )
 
 // Make a parameter, the newest one in scope.
-let introduce :=
-  | (e : bytes) (name sort at : u32) : u32 -> (
+let introduce : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e name sort at -> (
     let kind := type_parameter + sort * 256;
     store_word e 120 (new_type e kind name (load_word e 120) 0 at)
   )
 
 // The parameters of a declaration, which its uses instantiate, the newest
 // first.
-let keep_parameters :=
-  | (e : bytes) (index : u32) : u32 ->
-    store_word e (elaborate_scheme_base + index * 4) (load_word e 120)
+let keep_parameters : bytes -> u32 -> u32 :=
+  | e index -> store_word e (elaborate_scheme_base + index * 4) (load_word e 120)
 
 // Each use of a function with type parameters instantiates those that its
 // declaration keeps.
-let function_kind :=
-  | (e : bytes) (index : u32) : u32 -> match keep_parameters e index with
+let function_kind : bytes -> u32 -> u32 :=
+  | e index -> match keep_parameters e index with
     | 0 -> kind_function
     | _ -> kind_generic
 
-let parameters_of :=
-  | (e : bytes) (index : u32) : u32 -> load_word e (elaborate_scheme_base + index * 4)
+let parameters_of : bytes -> u32 -> u32 :=
+  | e index -> load_word e (elaborate_scheme_base + index * 4)
 
 // What the third word of a level holds once a universe names it. In that
 // place instantiate leaves any other parameter an unknown.
@@ -151,8 +150,8 @@ let level_named := 4294967295
 
 // The parameter that a binder gives this name, or zero. Its local has the
 // record as its type whose name is the local's own.
-let bound_parameter :=
-  | (b e : bytes) (node : u32) : u32 -> (
+let bound_parameter : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
     let found := find_local b e node;
     match found with
       | 0 -> 0
@@ -160,8 +159,8 @@ let bound_parameter :=
       | _                                    -> 0
   )
 
-let binds_parameter :=
-  | (e : bytes) (index : u32) : bool -> (
+let binds_parameter : bytes -> u32 -> bool :=
+  | e index -> (
     let ty := binding_type e index;
     match type_kind e ty with
       | 42 -> type_first e ty = binding_name e index
@@ -169,28 +168,27 @@ let binds_parameter :=
   )
 
 // Whether a local names a type or an effect, which a program does not keep.
-let erased :=
-  | (e : bytes) (index : u32) : bool ->
-    match type_kind e (binding_type e index) = type_effect_variable with
+let erased : bytes -> u32 -> bool :=
+  | e index -> match type_kind e (binding_type e index) = type_effect_variable with
       | true  -> true
       | false -> binds_parameter e index
 
 // A parameter stands alone for a type unless it is a level or a constructor.
-let parameter_alone :=
-  | (e : bytes) (parameter at : u32) : u32 -> match parameter_sort e parameter with
+let parameter_alone : bytes -> u32 -> u32 -> u32 :=
+  | e parameter at -> match parameter_sort e parameter with
     | 2 -> reject_rule e rule_type at
     | 3 -> reject_rule e rule_type at
     | 4 -> reject_rule e rule_type at
     | 5 -> reject_rule e rule_type at
     | _ -> parameter
 
-let parameter_sort :=
-  | (e : bytes) (parameter : u32) : u32 -> get (e, parameter + 1)
+let parameter_sort : bytes -> u32 -> u32 :=
+  | e parameter -> get (e, parameter + 1)
 
 // The sort that a binder writes: type, whose level is open, type 0, type u,
 // level or type -> type.
-let sort_of_tree :=
-  | (b e : bytes) (written : u32) : u32 -> (
+let sort_of_tree : bytes -> bytes -> u32 -> u32 :=
+  | b e written -> (
     let node := unwrapped b written;
     let head := first_child b node;
     match node_kind b node with
@@ -205,8 +203,8 @@ let sort_of_tree :=
 
 // type -> type, from a sort on, where each level is open or zero. A named
 // level could differ from the one of an argument, which nothing compares yet.
-let constructor_sort :=
-  | (b e : bytes) (domain : u32) : u32 -> (
+let constructor_sort : bytes -> bytes -> u32 -> u32 :=
+  | b e domain -> (
     let result := next_sibling b domain;
     match true with
       | _ when opposite (small_universe b domain) ->
@@ -219,8 +217,8 @@ let constructor_sort :=
   )
 
 // type or type 0.
-let small_universe :=
-  | (b : bytes) (written : u32) : bool -> (
+let small_universe : bytes -> u32 -> bool :=
+  | b written -> (
     let node  := unwrapped b written;
     let head  := first_child b node;
     let level := next_sibling b head;
@@ -232,14 +230,14 @@ let small_universe :=
       | _                                   -> false
   )
 
-let level_zero :=
-  | (b : bytes) (level : u32) : bool -> match node_kind b level with
+let level_zero : bytes -> u32 -> bool :=
+  | b level -> match node_kind b level with
     | 2 when plain_word b level -> digits_of b level = 0
     | _                         -> false
 
 // The level of a universe: zero, or a name for any level.
-let universe :=
-  | (b e : bytes) (level : u32) : u32 -> (
+let universe : bytes -> bytes -> u32 -> u32 :=
+  | b e level -> (
     let at    := node_start b level;
     let digit := source_byte b at - 48;
     match node_kind b level with
@@ -253,8 +251,8 @@ let universe :=
 
 // A letter in a level is a parameter of the signature, as chapter 10 says,
 // and shares its name with no type. A longer name needs a binder.
-let level_name :=
-  | (b e : bytes) (name at : u32) : u32 -> (
+let level_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name at -> (
     let found := find_parameter b e name (load_word e 120);
     let known := find_local b e name + find_declaration b e name;
     match true with
@@ -270,15 +268,15 @@ let level_name :=
       | _ -> name_level e (introduce e name sort_level at)
   )
 
-let name_level :=
-  | (e : bytes) (level : u32) : u32 -> (
+let name_level : bytes -> u32 -> u32 :=
+  | e level -> (
     let _ := store_word e (level + 12) level_named;
     sort_type
   )
 
 // Whether the parameters in scope hold one of this sort.
-let sort_in_scope :=
-  | (e : bytes) (sort parameter : u32) : bool -> match parameter with
+let sort_in_scope : bytes -> u32 -> u32 -> bool :=
+  | e sort parameter -> match parameter with
     | 0 -> false
     | _ when parameter_sort e parameter = sort -> true
     | _ -> sort_in_scope e sort (type_second e parameter)
@@ -287,8 +285,8 @@ let sort_in_scope :=
 // possible, as chapter 10 asks, so the signature says what a is before: b in
 // (a -> b) -> f a -> f b is a type, and in f a -> f a the letter a could
 // stand for anything that f takes. A sum takes no constructor yet.
-let applied_letter :=
-  | (b e : bytes) (node : u32) : u32 -> (
+let applied_letter : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
     let head  := first_child b node;
     let at    := node_start b node;
     let known := find_parameter b e head (load_word e 120);
@@ -305,8 +303,8 @@ let applied_letter :=
 // The type list u32 where the file did not import list. The name is as unknown as it is
 // alone, see unknown_name. Chapters give lazy and refine a meaning that this fragment
 // does not have yet, and any other head has no reading as a type.
-let refuse_applied :=
-  | (b e : bytes) (head at : u32) : u32 -> (
+let refuse_applied : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head at -> (
     let given := node_fact b head + find_local b e head + word_code b head;
     let named := match true with
       | _ when opposite (node_kind b head = tree_name) -> true
@@ -319,8 +317,8 @@ let refuse_applied :=
   )
 
 // f a in a type: a parameter that stands for a constructor, applied to a type.
-let applied_parameter :=
-  | (b e : bytes) (node parameter : u32) : u32 -> (
+let applied_parameter : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node parameter -> (
     let argument := next_sibling b (first_child b node);
     let further  := next_sibling b argument;
     let at       := node_start b node;
@@ -332,8 +330,8 @@ let applied_parameter :=
   )
 
 // Whether a type is no letter that the signature has yet to give a sort.
-let settled_name :=
-  | (b e : bytes) (written : u32) : bool -> (
+let settled_name : bytes -> bytes -> u32 -> bool :=
+  | b e written -> (
     let node := unwrapped b written;
     match true with
       | _ when opposite (parameter_letter b node) -> true
@@ -345,8 +343,8 @@ let settled_name :=
 // Chapter 42, Recovering omitted constructors: ?f ?a against option u8 makes
 // ?f the constructor without its last argument, which then meets ?a. The
 // two types may stand in either order. Give whether they may still agree.
-let recover :=
-  | (e : bytes) (left right : u32) : bool -> match waits e left with
+let recover : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match waits e left with
     | true  -> match waits e right with
       | true  -> recover_neither e (type_second e left) (type_second e right)
       | false -> recover_from e (type_second e left) right
@@ -355,8 +353,8 @@ let recover :=
       | false -> true
 
 // Whether an unknown waits for the constructor that it applies.
-let waits :=
-  | (e : bytes) (t : u32) : bool -> match type_kind e t = type_meta with
+let waits : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t = type_meta with
     | true  -> 0 < type_second e t
     | false -> false
 
@@ -364,8 +362,8 @@ let waits :=
 // to be keeps its argument apart, so ?f a and ?f b need a and b to agree. Two
 // unknowns propose nothing to each other. Where the result of a call meets
 // the type expected of it, its arguments come later and may tell.
-let recover_neither :=
-  | (e : bytes) (left right : u32) : bool -> (
+let recover_neither : bytes -> u32 -> u32 -> bool :=
+  | e left right -> (
     let same := resolve e (type_second e left) = resolve e (type_second e right);
     match true with
       | _ when same -> match raised_apart e left right with
@@ -377,35 +375,35 @@ let recover_neither :=
 
 // No chapter gives the variance of a constructor that is not known, so the
 // arguments must agree both ways, see unify_sums.
-let arguments_agree :=
-  | (e : bytes) (left right : u32) : bool ->
+let arguments_agree : bytes -> u32 -> u32 -> bool :=
+  | e left right ->
     agree_both e (compare_both e (type_first e left) (type_first e right))
 
 // An application of a constructor that nobody knows proposes nothing. The arguments of
 // a call may still tell, see recover_neither.
-let recover_from :=
-  | (e : bytes) (applied ty : u32) : bool -> match true with
+let recover_from : bytes -> u32 -> u32 -> bool :=
+  | e applied ty -> match true with
     | _ when scoped_pattern e applied ty -> recover_scoped e applied ty
     | _ when opposite (type_kind e ty = type_applied) ->
       propose e applied (constructor_from e applied ty)
     | _ when 0 < load_word e elaborate_meeting -> true
     | _ -> 0 < unsupported e missing_generic (type_effects e applied)
 
-let propose :=
-  | (e : bytes) (applied function : u32) : bool -> match function with
+let propose : bytes -> u32 -> u32 -> bool :=
+  | e applied function -> match function with
     | 0 -> false
     | _ -> solve_constructor e (resolve e (type_second e applied)) function
 
-let constructor_from :=
-  | (e : bytes) (applied ty : u32) : u32 -> match descend e 0 with
+let constructor_from : bytes -> u32 -> u32 -> u32 :=
+  | e applied ty -> match descend e 0 with
     | true  -> ascend e (constructor_of e ty (type_effects e applied))
     | false -> 0
 
 // A type as a constructor of its last argument, as option for option u8 or
 // result t for result t e, or zero for a type without one. The chapters do
 // not say it for a loan, a future, a layout or an applied parameter.
-let constructor_of :=
-  | (e : bytes) (ty at : u32) : u32 -> (
+let constructor_of : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> (
     let kind   := type_kind e ty;
     let word   := noted_word e ty;
     let first  := type_first   e ty;
@@ -426,8 +424,8 @@ let constructor_of :=
 // The type function that takes the place of the last argument of a type
 // with these words: the error of a result, the last argument of a sum or else the
 // first word. It keeps the region of a box and what the type notes of an arena.
-let constructor_around :=
-  | (e : bytes) (word first second third at : u32) : u32 -> (
+let constructor_around : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e word first second third at -> (
     let own  := new_type e type_parameter 0 0 0 at;
     let body := match word % 256 with
       | 33 -> new_type e word first own third at
@@ -438,8 +436,8 @@ let constructor_around :=
 
 // An option, a cell, a box, a vector, a raw pointer or a sum, whose one
 // argument is the first word. A slice is a loan.
-let wraps_one :=
-  | (kind : u32) : bool -> match kind with
+let wraps_one : u32 -> bool :=
+  | kind -> match kind with
     | 7  -> true
     | 15 -> true
     | 29 -> true
@@ -456,11 +454,11 @@ let elaborate_walks := 143636
 // Whether a type holds an unknown, itself or in a part, the type of a
 // failure included, or in what an unknown applies. Types share parts, so
 // the walk has a number and looks into each record once.
-let holds :=
-  | (e : bytes) (ty unknown : u32) : bool -> holds_unseen e ty unknown (number_walk e)
+let holds : bytes -> u32 -> u32 -> bool :=
+  | e ty unknown -> holds_unseen e ty unknown (number_walk e)
 
-let number_walk :=
-  | (e : bytes) : u32 -> (
+let number_walk : bytes -> u32 :=
+  | e -> (
     let walk := load_word e elaborate_walks % 255 + 1;
     let _    := store_word e elaborate_walks walk;
     let _    := match walk with
@@ -469,8 +467,8 @@ let number_walk :=
     walk
   )
 
-let holds_unseen :=
-  | (e : bytes) (ty unknown walk : u32) : bool -> (
+let holds_unseen : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e ty unknown walk -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     let part := match true with
@@ -491,26 +489,26 @@ let holds_unseen :=
 
 // Mark a type for this walk and tell whether the walk has seen it. Before the
 // numbers come round every mark goes.
-let seen :=
-  | (e : bytes) (t walk : u32) : bool -> (
+let seen : bytes -> u32 -> u32 -> bool :=
+  | e t walk -> (
     let place := elaborate_walk_base + (t - elaborate_type_base) / 16;
     let mark  := get (e, place);
     let _     := put (e, place, walk);
     mark = walk
   )
 
-let fails_with :=
-  | (e : bytes) (t unknown walk : u32) : bool ->
+let fails_with : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e t unknown walk ->
     names_hold e (next_typed e (names_of (latent_effects e t))) unknown walk
 
-let names_hold :=
-  | (e : bytes) (names unknown walk : u32) : bool -> match names with
+let names_hold : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e names unknown walk -> match names with
     | 0 -> false
     | _ when holds_beside e (type_of_name e (first_name e names)) unknown walk -> true
     | _ -> names_hold e (next_typed e (later_names e names)) unknown walk
 
-let holds_beside :=
-  | (e : bytes) (ty unknown walk : u32) : bool -> match branch e 0 with
+let holds_beside : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e ty unknown walk -> match branch e 0 with
     | false -> false
     | true  -> (
       let held := holds_unseen e ty unknown walk;
@@ -520,8 +518,8 @@ let holds_beside :=
 
 // The type that a constructor took to make this one, or zero if it does not
 // tell, as constructor_around puts it.
-let last_part :=
-  | (e : bytes) (t : u32) : u32 -> (
+let last_part : bytes -> u32 -> u32 :=
+  | e t -> (
     let kind := match t with
       | 0 -> 0
       | _ -> type_kind e t;
@@ -535,9 +533,8 @@ let last_part :=
 
 // Give an unknown constructor its solution, and with it their types to the
 // applications that wait for it.
-let solve_constructor :=
-  | (e : bytes) (unknown function : u32) : bool ->
-    match holds e (type_second e function) unknown with
+let solve_constructor : bytes -> u32 -> u32 -> bool :=
+  | e unknown function -> match holds e (type_second e function) unknown with
       | true  -> false
       | false -> (
         let _ := store_word e (unknown + 4) function;
@@ -545,8 +542,8 @@ let solve_constructor :=
         true
       )
 
-let wake :=
-  | (e : bytes) (function unknown : u32) : u32 -> match unknown with
+let wake : bytes -> u32 -> u32 -> u32 :=
+  | e function unknown -> match unknown with
     | 0 -> 0
     | _ -> (
       let next    := load_word e (unknown + 12);
@@ -561,8 +558,8 @@ let wake :=
 // once. A parameter in scope stays applied. An unknown constructor gives an
 // unknown, which keeps the application as its second word and waits in the
 // list that starts at the third word of the constructor.
-let apply_type :=
-  | (e : bytes) (constructor argument at : u32) : u32 -> (
+let apply_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e constructor argument at -> (
     let head := resolve e constructor;
     match type_kind e head with
       | 49 when holds e (type_second e head) any_waiting ->
@@ -578,8 +575,8 @@ let apply_type :=
 
 // An applied parameter with another head or argument. What its value may keep of
 // an arena stays noted there. A type that the head makes has no place for it.
-let reapply :=
-  | (e : bytes) (t constructor argument at : u32) : u32 -> (
+let reapply : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t constructor argument at -> (
     let made := apply_type e constructor argument at;
     match true with
       | _ when noted_arena e t = 0 -> made
@@ -589,14 +586,13 @@ let reapply :=
   )
 
 // Whether an unknown stands for any type.
-let stands_free :=
-  | (e : bytes) (t : u32) : bool -> match type_kind e t = type_meta with
+let stands_free : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t = type_meta with
     | true  -> type_second e t = 0
     | false -> false
 
-let unify_applied :=
-  | (e : bytes) (left right : u32) : bool ->
-    match type_second e left = type_second e right with
+let unify_applied : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match type_second e left = type_second e right with
       | true  -> arguments_agree e left right
       | false -> false
 
@@ -605,15 +601,15 @@ let unify_applied :=
 // itself, and any other result meets its carrier. What the call gives may have other
 // regions after its arguments, see region_calls.lyr. So no unknown stands for a
 // function or a whole result that names one here.
-let meet_early :=
-  | (e : bytes) (expected found : u32) : bool -> match true with
+let meet_early : bytes -> u32 -> u32 -> bool :=
+  | e expected found -> match true with
     | _ when opposite (leaves_region e found)           -> meets_early e expected found
     | _ when type_kind e (resolve e found) = type_arrow -> false
     | _ when resolve e expected |> stands_free e        -> false
     | _                                                 -> meets_early e expected found
 
-let meets_early :=
-  | (e : bytes) (expected found : u32) : bool -> (
+let meets_early : bytes -> u32 -> u32 -> bool :=
+  | e expected found -> (
     let wanted := match resolve e found |> stands_free e with
       | true  -> expected
       | false -> carrier_of e expected;
@@ -625,8 +621,8 @@ let meets_early :=
 
 // A constructor that nothing has given at the end of the unit has to be
 // written, which its use should ask for.
-let check_waiting :=
-  | (e : bytes) (t : u32) : u32 -> match t < load_word e 12 with
+let check_waiting : bytes -> u32 -> u32 :=
+  | e t -> match t < load_word e 12 with
     | false -> 0
     | true  -> match true with
       | _ when 0 < type_first e t   -> check_waiting e (t + 16)

@@ -1,4 +1,7 @@
 // A lock whose data changes in transactions, and the children that want it.
+let env.core.bool.(bool, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.runner.concurrency.act
 
 let env.runner.concurrency.slots.(without)
@@ -18,49 +21,46 @@ let {pub} lock := new (state, [u32])
 // A lock and what its scope has done so far, the last act in front.
 let {pub} change := new (lock, [bytes])
 
-let {pub} take :=
-  | (child : u32) (change (lock (now, line), acts) : change) : change ->
-    match line with
+let {pub} take : u32 -> change -> change :=
+  | child (change (lock (now, line), acts)) -> match line with
       | []       -> change (lock (now, [child]), acts) |> grant
       | [_, .._] -> change (lock (now, last child line), acts)
 
-let last :=
-  | (child : u32) (line : [u32]) : [u32] -> match line with
+let last : u32 -> [u32] -> [u32] :=
+  | child line -> match line with
     | []              -> [child]
     | [first, ..rest] -> [first, ..last child rest]
 
 // Poisoned data is only for a handle that can repair it.
-let grant :=
-  | (change (lock (now, line), acts) : change) : change -> match line with
+let grant : change -> change :=
+  | (change (lock (now, line), acts)) -> match line with
     | []           -> change (lock (now, line), acts)
     | [owner, .._] -> change (lock (now, line), [access now owner, ..acts])
 
-let access :=
-  | (now : state) (owner : u32) : bytes -> match now with
+let access : state -> u32 -> bytes :=
+  | now owner -> match now with
     | poisoned -> act.recovery owner
     | whole    -> act.guard    owner
     | dirty    -> act.guard    owner
 
 // The first write starts a transaction. Poisoned data stays poisoned.
-let {pub} touch :=
-  | (change (lock (now, line), acts) : change) : change ->
-    change (lock (written now, line), acts)
+let {pub} touch : change -> change :=
+  | (change (lock (now, line), acts)) -> change (lock (written now, line), acts)
 
 let written :=
   | (whole : state) : state -> dirty
   | other -> other
 
-let {pub} commit :=
-  | (change (lock (now, line), acts) : change) : change ->
-    change (lock (settled now, line), acts)
+let {pub} commit : change -> change :=
+  | (change (lock (now, line), acts)) -> change (lock (settled now, line), acts)
 
 let settled :=
   | (dirty : state) : state -> whole
   | other -> other
 
 // Roll the transaction of a child back, if it has one.
-let {pub} undo :=
-  | (child : u32) (before : change) : change -> match child with
+let {pub} undo : u32 -> change -> change :=
+  | child before -> match child with
     | _ when writing child before -> (
       let change (now, acts) := commit before;
       change (now, [act.undo child, ..acts])
@@ -69,34 +69,33 @@ let {pub} undo :=
 
 // Whether a child has the lock and a write that is neither committed nor
 // undone.
-let {pub} writing :=
-  | (child : u32) (change (lock (now, line), _) : change) : bool -> match now with
+let {pub} writing : u32 -> change -> bool :=
+  | child (change (lock (now, line), _)) -> match now with
     | dirty    -> first_is child line
     | whole    -> false
     | poisoned -> false
 
-let first_is :=
-  | (child : u32) (line : [u32]) : bool -> match line with
+let first_is : u32 -> [u32] -> bool :=
+  | child line -> match line with
     | []           -> false
     | [first, .._] -> first = child
 
 // The check held, and the data is repaired. Nothing else clears the poison.
-let {pub} repair :=
-  | (change (lock (_, line), acts) : change) : change ->
-    change (lock (whole, line), [act.clear, ..acts])
+let {pub} repair : change -> change :=
+  | (change (lock (_, line), acts)) -> change (lock (whole, line), [act.clear, ..acts])
 
 // A child leaves the lock or the line. What it left dirty is poisoned while
 // it still has the lock, so that the next child gets no guard for it.
-let {pub} leave :=
-  | (child : u32) (before : change) : change -> (
+let {pub} leave : u32 -> change -> change :=
+  | child before -> (
     let change (lock (now, line), acts) := before;
     match child with
       | _ when first_is child line -> poison before |> unlock
       | _                          -> change (lock (now, without [child] line), acts)
   )
 
-let poison :=
-  | (before : change) : change -> (
+let poison : change -> change :=
+  | before -> (
     let change (lock (now, line), acts) := before;
     match now with
       | dirty    -> change (lock (poisoned, line), [act.poison, ..acts])
@@ -104,8 +103,8 @@ let poison :=
       | poisoned -> before
   )
 
-let unlock :=
-  | (change (lock (now, line), acts) : change) : change -> match line with
+let unlock : change -> change :=
+  | (change (lock (now, line), acts)) -> match line with
     | [] -> change (lock (now, line), acts)
     | [owner, ..rest] ->
       change (lock (now, rest), [act.unlock owner, ..acts]) |> grant

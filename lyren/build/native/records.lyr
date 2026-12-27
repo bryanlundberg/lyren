@@ -16,38 +16,38 @@ let env.deps.compiler.backends.native.report_process.(host_memfd, host_seek)
 let env.deps.compiler.backends.native.report_process.(host_monotonic, host_scratch)
 
 // Words are little-endian.
-let {pub} load_word :=
-  | (b : bytes) (i : u32) : u32 -> get4 (b, i)
+let {pub} load_word : bytes -> u32 -> u32 :=
+  | b i -> get4 (b, i)
 
-let {pub} store_word :=
-  | (b : bytes) (i n : u32) : u32 -> put4 (b, i, n)
+let {pub} store_word : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> put4 (b, i, n)
 
 // The offset of the LF or NUL that ends the line at i.
-let {pub} line_end :=
-  | (b : bytes) (i : u32) : u32 -> match get (b, i) with
+let {pub} line_end : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
     | 0  -> i
     | 10 -> i
     | _  -> line_end b (i + 1)
 
-let {pub} io_fail :=
-  | (message : bytes) : u32 -> (
+let {pub} io_fail : bytes -> u32 :=
+  | message -> (
     let _ := host_write (2, 0, size message, message);
     process_exit 1
   )
 
-let {pub} io_ensure :=
-  | (ok : bool) (message : bytes) : u32 -> match ok with
+let {pub} io_ensure : bool -> bytes -> u32 :=
+  | ok message -> match ok with
     | true  -> 0
     | false -> io_fail message
 
 // Host calls return a word with the top bit set on failure.
-let {pub} io_result :=
-  | (n : u32) : u32 -> match n with
+let {pub} io_result : u32 -> u32 :=
+  | n -> match n with
     | _ when n < 2147483648 -> n
     | _                     -> io_fail "Report driver I/O failed.\n"
 
-let {pub} read_all :=
-  | (fd : u32) (b : bytes) (i n : u32) : u32 -> match n with
+let {pub} read_all : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | fd b i n -> match n with
     | 0 -> 0
     | _ -> (
       let k := io_result (host_read (fd, i, n, b));
@@ -56,8 +56,8 @@ let {pub} read_all :=
         | _ -> read_all fd b (i + k) (n - k)
     )
 
-let {pub} write_all :=
-  | (fd : u32) (b : bytes) (i n : u32) : u32 -> match n with
+let {pub} write_all : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | fd b i n -> match n with
     | 0 -> 0
     | _ -> (
       let k := io_result (host_write (fd, i, n, b));
@@ -68,15 +68,15 @@ let {pub} write_all :=
 
 // The first four words hold the data fd, the two captured fds and a
 // temporary record header. The remaining 32 KiB are shared by transfers.
-let {pub} scratch :=
-  | (_ : u32) : bytes -> host_scratch (alloc 0)
+let {pub} scratch : u32 -> bytes :=
+  | _ -> host_scratch (alloc 0)
 
-let {pub} data_fd :=
-  | (_ : u32) : u32 -> load_word (scratch 0) 0
+let {pub} data_fd : u32 -> u32 :=
+  | _ -> load_word (scratch 0) 0
 
 // The record file starts with one empty record, so no handle is zero.
-let {pub} initialize_driver :=
-  | (extra : u32) : u32 -> initialize_store extra 0
+let {pub} initialize_driver : u32 -> u32 :=
+  | extra -> initialize_store extra 0
 
 // A driver with room keeps records of up to small_record bytes there, at the end of the
 // scratch, as long as it lasts. Then such a record costs no call of the system, and a
@@ -84,8 +84,8 @@ let {pub} initialize_driver :=
 // The addresses of the others go on behind it, so the record file is empty up to there.
 // Such a driver reads and writes records only by read_store and the functions behind it,
 // or by those that take handles. Without room all handles are offsets in the file.
-let {pub} initialize_store :=
-  | (extra room : u32) : u32 -> (
+let {pub} initialize_store : u32 -> u32 -> u32 :=
+  | extra room -> (
     let _     := select_output 2;
     let used  := 32784 + extra;
     let first := used + lengths_size;
@@ -110,42 +110,42 @@ let store_words := 12
 // that this process has seen stand behind it: 256 rows with a handle and its length,
 // each at the last byte of its handle. A record never changes, so a row holds as long
 // as the file.
-let {pub} scratch_end :=
-  | (b : bytes) : u32 -> load_word b (size b - 12)
+let {pub} scratch_end : bytes -> u32 :=
+  | b -> load_word b (size b - 12)
 
 let lengths_size := 2048
 
 // The first address in the record file.
-let {pub} file_start :=
-  | (b : bytes) : u32 -> load_word b (size b - 4)
+let {pub} file_start : bytes -> u32 :=
+  | b -> load_word b (size b - 4)
 
 // Go on with another record file, where the handles behind file_start have other
 // records.
-let {pub} use_records :=
-  | (fd : u32) : u32 -> (
+let {pub} use_records : u32 -> u32 :=
+  | fd -> (
     let b := scratch 0;
     let _ := forget_lengths b (scratch_end b) (scratch_end b + lengths_size);
     store_word b 0 fd
   )
 
-let forget_lengths :=
-  | (b : bytes) (row end : u32) : u32 -> match end - row with
+let forget_lengths : bytes -> u32 -> u32 -> u32 :=
+  | b row end -> match end - row with
     | 0 -> 0
     | _ -> (
       let _ := store_word b row 0;
       forget_lengths b (row + 8) end
     )
 
-let {pub} position_fd :=
-  | (fd pos : u32) : u32 -> io_result (host_seek (fd, pos, 0))
+let {pub} position_fd : u32 -> u32 -> u32 :=
+  | fd pos -> io_result (host_seek (fd, pos, 0))
 
-let {pub} extent :=
-  | (fd : u32) : u32 -> io_result (host_seek (fd, 0, 2))
+let {pub} extent : u32 -> u32 :=
+  | fd -> io_result (host_seek (fd, 0, 2))
 
 // Where bytes i to i + n of the scratch have those of the store at an address. n is at
 // most the size of a window there. A small record already stands in the scratch.
-let {pub} window_at :=
-  | (at i n : u32) : u32 -> (
+let {pub} window_at : u32 -> u32 -> u32 -> u32 :=
+  | at i n -> (
     let b := scratch 0;
     match at < file_start b with
       | true  -> at
@@ -158,8 +158,8 @@ let {pub} window_at :=
   )
 
 // Read n bytes of the store at an address into b from byte i on.
-let {pub} read_store :=
-  | (at : u32) (b : bytes) (i n : u32) : u32 -> (
+let {pub} read_store : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | at b i n -> (
     let store := scratch 0;
     match at < file_start store with
       | true  -> copy_run store at b i n
@@ -172,8 +172,8 @@ let {pub} read_store :=
 
 // Write n bytes of b from byte i on to an address in a record that was reserved. Return
 // the address behind them.
-let {pub} write_store :=
-  | (at : u32) (b : bytes) (i n : u32) : u32 -> (
+let {pub} write_store : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | at b i n -> (
     let store := scratch 0;
     let _     := match at < file_start store with
       | true  -> copy_run b i store at n
@@ -185,8 +185,8 @@ let {pub} write_store :=
     at + n
   )
 
-let copy_run :=
-  | (a : bytes) (i : u32) (b : bytes) (j n : u32) : u32 -> match n with
+let copy_run : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | a i b j n -> match n with
     | 0 -> 0
     | _ when n < 4  -> (
       let _ := put (b, j, get (a, i));
@@ -205,8 +205,8 @@ let copy_run :=
     )
 
 // Copy n bytes from one address to another. Return the address behind them.
-let {pub} move_store :=
-  | (from to n : u32) : u32 -> match n with
+let {pub} move_store : u32 -> u32 -> u32 -> u32 :=
+  | from to n -> match n with
     | 0 -> to
     | _ -> (
       let k    := chunk (n, 32768);
@@ -215,8 +215,8 @@ let {pub} move_store :=
     )
 
 // Write n bytes at an address to a file or a pipe, from where it is.
-let {pub} send_store :=
-  | (at fd n : u32) : u32 -> match n with
+let {pub} send_store : u32 -> u32 -> u32 -> u32 :=
+  | at fd n -> match n with
     | 0 -> 0
     | _ -> (
       let k := chunk (n, 32768);
@@ -225,8 +225,8 @@ let {pub} send_store :=
     )
 
 // Read n bytes of a file, from where it is, to an address in a record that was reserved.
-let {pub} receive_store :=
-  | (at fd n : u32) : u32 -> (
+let {pub} receive_store : u32 -> u32 -> u32 -> u32 :=
+  | at fd n -> (
     let b := scratch 0;
     match at < file_start b with
       | true  -> read_all fd b at n
@@ -238,8 +238,8 @@ let {pub} receive_store :=
 
 // The length of a record. If it stands in the file, that is at its first byte then, so
 // a driver without room can go on reading from there.
-let {pub} length :=
-  | (h : u32) : u32 -> (
+let {pub} length : u32 -> u32 :=
+  | h -> (
     let n := length_only h;
     let b := scratch 0;
     let _ := match h < file_start b with
@@ -250,8 +250,8 @@ let {pub} length :=
 
 // The length alone, for who does not read the record next. The position of the file is
 // any one afterwards.
-let {pub} length_only :=
-  | (h : u32) : u32 -> (
+let {pub} length_only : u32 -> u32 :=
+  | h -> (
     let b := scratch 0;
     match h with
       | 0 -> 0
@@ -264,8 +264,8 @@ let {pub} length_only :=
       )
   )
 
-let stored_length :=
-  | (b : bytes) (h : u32) : u32 -> (
+let stored_length : bytes -> u32 -> u32 :=
+  | b h -> (
     let fd := load_word b 0;
     let _  := position_fd fd h;
     let _  := read_all fd b 12 4;
@@ -274,8 +274,8 @@ let stored_length :=
     n
   )
 
-let keep_length :=
-  | (b : bytes) (h n : u32) : u32 -> (
+let keep_length : bytes -> u32 -> u32 -> u32 :=
+  | b h n -> (
     let row := scratch_end b + h % 256 * 8;
     let _   := store_word b row h;
     store_word b (row + 4) n
@@ -285,8 +285,8 @@ let keep_length :=
 let small_record := 1024
 
 // Append a record header for n bytes, which the caller writes next.
-let {pub} reserve :=
-  | (n : u32) : u32 -> (
+let {pub} reserve : u32 -> u32 :=
+  | n -> (
     let b    := scratch 0;
     let top  := load_word b (size b - 8);
     let left := size b - store_words - top;
@@ -300,8 +300,8 @@ let {pub} reserve :=
       )
   )
 
-let reserve_in_file :=
-  | (b : bytes) (n : u32) : u32 -> (
+let reserve_in_file : bytes -> u32 -> u32 :=
+  | b n -> (
     let fd := load_word b 0;
     let h  := extent fd;
     let _  := io_result (io_result (h + 4) + n);
@@ -311,27 +311,27 @@ let reserve_in_file :=
     h
   )
 
-let {pub} literal :=
-  | (s : bytes) : u32 -> record_bytes s 0 (size s)
+let {pub} literal : bytes -> u32 :=
+  | s -> record_bytes s 0 (size s)
 
 // A record with the bytes of b from i to end.
-let {pub} record_bytes :=
-  | (b : bytes) (i end : u32) : u32 -> (
+let {pub} record_bytes : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> (
     let h := reserve (end - i);
     let _ := write_store (h + 4) b i (end - i);
     h
   )
 
-let {pub} digits :=
-  | (n : u32) -> (
+let {pub} digits : u32 -> u32 :=
+  | n -> (
     let b := scratch 0;
     record_bytes b 16 (decimal_end b n)
   )
 
 // Format at most ten digits in the transfer window. Reserving the
 // record only touches the header at bytes 12 through 15.
-let decimal_end :=
-  | (b : bytes) (n : u32) : u32 -> (
+let decimal_end : bytes -> u32 -> u32 :=
+  | b n -> (
     let at := match n with
       | _ when n < 10 -> 16
       | _             -> decimal_end b (n / 10);
@@ -340,16 +340,16 @@ let decimal_end :=
   )
 
 // A fresh copy of the record in the arena, with one trailing NUL.
-let {pub} buffer :=
-  | (h : u32) : bytes -> (
+let {pub} buffer : u32 -> bytes :=
+  | h -> (
     let n := length_only h;
     let b := alloc (n + 1);
     let _ := read_store (h + 4) b 0 n;
     b
   )
 
-let {pub} arg :=
-  | (i : u32) : u32 -> match i with
+let {pub} arg : u32 -> u32 :=
+  | i -> match i with
     | _ when i < argc 0 -> (
       let b := alloc (io_result (host_arg (i, alloc 0)));
       let _ := io_result (host_arg (i, b));
@@ -357,14 +357,14 @@ let {pub} arg :=
     )
     | _                 -> 0
 
-let {pub} chunk :=
-  | (n : u32, cap : u32) : u32 -> match n with
+let {pub} chunk : (u32, u32) -> u32 :=
+  | (n, cap) -> match n with
     | _ when n < cap -> n
     | _              -> cap
 
 // Copy between two files. Sequential destinations include pipes, which cannot seek.
-let {pub} transfer :=
-  | (src i dst j n : u32) : u32 -> (
+let {pub} transfer : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | src i dst j n -> (
     let _ := match n with
       | 0 -> 0
       | _ -> position_fd src i;
@@ -372,8 +372,8 @@ let {pub} transfer :=
     j + n
   )
 
-let pass_bytes :=
-  | (src dst n : u32) : u32 -> match n with
+let pass_bytes : u32 -> u32 -> u32 -> u32 :=
+  | src dst n -> match n with
     | 0 -> 0
     | _ -> (
       let b := scratch 0;
@@ -383,8 +383,8 @@ let pass_bytes :=
       pass_bytes src dst (n - k)
     )
 
-let {pub} cat :=
-  | (a b c : u32) : u32 -> (
+let {pub} cat : u32 -> u32 -> u32 -> u32 :=
+  | a b c -> (
     let x := length_only a;
     let y := length_only b;
     let z := length_only c;
@@ -395,13 +395,13 @@ let {pub} cat :=
     h
   )
 
-let {pub} append :=
-  | (a b : u32) : u32 -> cat a b 0
+let {pub} append : u32 -> u32 -> u32 :=
+  | a b -> cat a b 0
 
 // Keep error literals off the hot path. In C0 a byte literal allocates
 // space in the invocation arena each time its expression is evaluated.
-let {pub} slice :=
-  | (h i end : u32) -> match i with
+let {pub} slice : u32 -> u32 -> u32 -> u32 :=
+  | h i end -> match i with
     | _ when end < i             -> io_fail "Reversed slice.\n"
     | _ when length_only h < end -> io_fail "Invalid slice.\n"
     | _ -> (
@@ -410,14 +410,14 @@ let {pub} slice :=
       result
     )
 
-let {pub} equal_chunk :=
-  | (a : bytes) (i : u32) (b : bytes) (j n : u32) : bool -> match n with
+let {pub} equal_chunk : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | a i b j n -> match n with
     | 0 -> true
     | _ when get (a, i) = get (b, j) -> equal_chunk a (i + 1) b (j + 1) (n - 1)
     | _                              -> false
 
-let {pub} same :=
-  | (a b : u32) -> (
+let {pub} same : u32 -> u32 -> bool :=
+  | a b -> (
     let n := length_only a;
     match n with
       | _ when n = length_only b -> equal_data (a + 4) (b + 4) n
@@ -425,8 +425,8 @@ let {pub} same :=
   )
 
 // Compare n bytes at two addresses, 16 KiB at a time.
-let {pub} equal_data :=
-  | (a b n : u32) : bool -> match n with
+let {pub} equal_data : u32 -> u32 -> u32 -> bool :=
+  | a b n -> match n with
     | 0 -> true
     | _ -> (
       let buf := scratch 0;
@@ -439,8 +439,8 @@ let {pub} equal_data :=
     )
 
 // Sixteen bytes in one step, since a product can depend on megabytes of sources.
-let {pub} equal_words :=
-  | (a : bytes) (i : u32) (b : bytes) (j n : u32) : bool -> match n with
+let {pub} equal_words : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | a i b j n -> match n with
     | _ when n < 16 -> equal_chunk a i b j n
     | _ when 0 < load_word a i - load_word b j               -> false
     | _ when 0 < load_word a (i + 4) - load_word b (j + 4)   -> false
@@ -449,8 +449,8 @@ let {pub} equal_words :=
     | _ -> equal_words a (i + 16) b (j + 16) (n - 16)
 
 // Match a literal with the bytes at an address without appending a temporary record.
-let {pub} equal_literal :=
-  | (at : u32) (text : bytes) (i : u32) : bool -> match size text - i with
+let {pub} equal_literal : u32 -> bytes -> u32 -> bool :=
+  | at text i -> match size text - i with
     | 0 -> true
     | _ -> (
       let n := chunk (size text - i, 32768);
@@ -459,37 +459,37 @@ let {pub} equal_literal :=
         | false -> false
     )
 
-let {pub} is :=
-  | (h : u32) (text : bytes) -> match length_only h = size text with
+let {pub} is : u32 -> bytes -> bool :=
+  | h text -> match length_only h = size text with
     | true  -> equal_literal (h + 4) text 0
     | false -> false
 
-let {pub} lf :=
-  | (_ : u32) : u32 -> literal "\n"
+let {pub} lf : u32 -> u32 :=
+  | _ -> literal "\n"
 
 // The offset after the last slash before i, or 0 without one.
-let {pub} leaf_start :=
-  | (b : bytes) (i : u32) : u32 -> match i with
+let {pub} leaf_start : bytes -> u32 -> u32 :=
+  | b i -> match i with
     | 0 -> 0
     | _ -> match get (b, i - 1) with
       | 47 -> i
       | _  -> leaf_start b (i - 1)
 
-let {pub} basename :=
-  | (h : u32) : u32 -> slice h (leaf_start (buffer h) (length h)) (length h)
+let {pub} basename : u32 -> u32 :=
+  | h -> slice h (leaf_start (buffer h) (length h)) (length h)
 
-let {pub} emit_data :=
-  | (fd h : u32) : u32 -> send_store (h + 4) fd (length_only h)
+let {pub} emit_data : u32 -> u32 -> u32 :=
+  | fd h -> send_store (h + 4) fd (length_only h)
 
-let {pub} out :=
-  | (h : u32) : u32 -> emit_data 1 h
+let {pub} out : u32 -> u32 :=
+  | h -> emit_data 1 h
 
-let {pub} log :=
-  | (h : u32) : u32 -> emit_data 2 h
+let {pub} log : u32 -> u32 :=
+  | h -> emit_data 2 h
 
 // Copy all of fd into a new record.
-let {pub} copy_fd :=
-  | (fd : u32) : u32 -> (
+let {pub} copy_fd : u32 -> u32 :=
+  | fd -> (
     let n := extent fd;
     let h := reserve n;
     let _ := position_fd fd 0;
@@ -497,15 +497,15 @@ let {pub} copy_fd :=
     h
   )
 
-let {pub} read_fd :=
-  | (fd : u32) : u32 -> (
+let {pub} read_fd : u32 -> u32 :=
+  | fd -> (
     let h := copy_fd fd;
     let _ := io_result (host_close fd);
     h
   )
 
-let {pub} file :=
-  | (path : u32) : u32 -> read_fd (io_result (host_open (0, 0, buffer path)))
+let {pub} file : u32 -> u32 :=
+  | path -> read_fd (io_result (host_open (0, 0, buffer path)))
 
 let {pub} optional :=
   | (path : u32)   : u32 -> optional (buffer path)
@@ -517,8 +517,8 @@ let {pub} optional :=
   )
 
 // Reading a directory fails, so no caller takes one for a file.
-let {pub} file_exists :=
-  | (path : u32) : bool -> (
+let {pub} file_exists : u32 -> bool :=
+  | path -> (
     let fd := host_open (0, 0, buffer path);
     match fd with
       | 4294967294 -> false
@@ -533,8 +533,8 @@ let {pub} file_exists :=
 // to write into a program that runs. macOS keeps the signature of a file
 // that has run, and it often kills whatever starts from that file after
 // another program was written into it.
-let {pub} save_mode :=
-  | (path h mode : u32) : u32 -> match mode with
+let {pub} save_mode : u32 -> u32 -> u32 -> u32 :=
+  | path h mode -> match mode with
     | 448 when file_exists path -> (
       let (_, ns) := host_monotonic 0;
       let beside := cat path (literal ".") (digits ns);
@@ -544,8 +544,8 @@ let {pub} save_mode :=
     | _                         -> write_over path h mode
 
 // The user may have chosen the path, so say which one takes no file.
-let write_over :=
-  | (path h mode : u32) : u32 -> (
+let write_over : u32 -> u32 -> u32 -> u32 :=
+  | path h mode -> (
     let fd := host_open (577, mode, buffer path);
     let _  := match fd with
       | _ when fd < 2147483648 -> emit_data fd h
@@ -556,34 +556,33 @@ let write_over :=
     io_result (host_close fd)
   )
 
-let move_file :=
-  | (from to : u32) : u32 ->
-    io_ensure (replace_file from to = 0) "Cannot replace a program.\n"
+let move_file : u32 -> u32 -> u32 :=
+  | from to -> io_ensure (replace_file from to = 0) "Cannot replace a program.\n"
 
-let {pub} write_file :=
-  | (path h : u32) : u32 -> save_mode path h 384
+let {pub} write_file : u32 -> u32 -> u32 :=
+  | path h -> save_mode path h 384
 
 // The functions below answer with zero or with a negative error of the system.
 
 // Give a file another path on the same disk, in place of a file that stands there.
-let {pub} replace_file :=
-  | (from to : u32) : u32 -> (
+let {pub} replace_file : u32 -> u32 -> u32 :=
+  | from to -> (
     let names := buffer (cat from (literal "\x00") to);
     host_rename (length from + 1, names)
   )
 
-let {pub} remove_file :=
-  | (path : u32) : u32 -> host_remove_file (buffer path)
+let {pub} remove_file : u32 -> u32 :=
+  | path -> host_remove_file (buffer path)
 
 // Only an empty directory goes.
-let {pub} remove_directory :=
-  | (path : u32) : u32 -> host_remove_folder (buffer path)
+let {pub} remove_directory : u32 -> u32 :=
+  | path -> host_remove_folder (buffer path)
 
 // What stands at a path or where a link there leads: 4 for a directory, 8 for a file,
 // another number for anything else and 0 for nothing. A path that this process may not
 // look at counts as nothing.
-let {pub} standing_kind :=
-  | (path : u32) : u32 -> (
+let {pub} standing_kind : u32 -> u32 :=
+  | path -> (
     let n    := length_only path;
     let at   := n + 1;
     let room := alloc (at + 144);
@@ -596,13 +595,13 @@ let {pub} standing_kind :=
       | _ -> 0
   )
 
-let {pub} add_directory :=
-  | (path : u32) : u32 -> host_make_folder (511, buffer path)
+let {pub} add_directory : u32 -> u32 :=
+  | path -> host_make_folder (511, buffer path)
 
 // Make a directory and those above it that are missing. One that is there is fine, and
 // another process may make it at the same time.
-let {pub} make_directories :=
-  | (path : u32) : u32 -> (
+let {pub} make_directories : u32 -> u32 :=
+  | path -> (
     let folder_result := make_directory_once path;
     match 0 - folder_result with
       | 2 -> (
@@ -620,8 +619,8 @@ let {pub} make_directories :=
       | _ -> folder_result
   )
 
-let make_directory_once :=
-  | (path : u32) : u32 -> (
+let make_directory_once : u32 -> u32 :=
+  | path -> (
     let folder_result := add_directory path;
     match folder_result with
       | 0 -> 0

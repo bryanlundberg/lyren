@@ -4,8 +4,8 @@ let env.s0.mem.(bytes, get, get4, put4)
 
 // Match and each share the ordinary Lyren clause spelling. The web filter
 // locates clause boundaries. C0 binds the patterns and checks the expressions.
-let control :=
-  | (s : bytes) (at : u32) : bool -> (
+let control : bytes -> u32 -> bool :=
+  | s at -> (
     let end := identifier s at;
     match keyword s at end "match" with
       | true  -> true
@@ -16,8 +16,8 @@ let control :=
 
 // During the margin pass, ignore lines inside a clause, including the
 // delimiters of nested template and style expressions.
-let skip_form :=
-  | (s : bytes) (i depth : u32) : u32 -> match get (s, i + 1) with
+let skip_form : bytes -> u32 -> u32 -> u32 :=
+  | s i depth -> match get (s, i + 1) with
     | 123 -> (
       let at := space s (i + 2);
       match true with
@@ -27,8 +27,8 @@ let skip_form :=
     )
     | _   -> i + 1
 
-let skip_clause :=
-  | (s : bytes) (i depth : u32) : u32 -> match get (s, i) with
+let skip_clause : bytes -> u32 -> u32 -> u32 :=
+  | s i depth -> match get (s, i) with
     | 0 -> reject "expected }}" i
     | 125 when get (s, i + 1) = 125 -> i + 2
     | 34 when triple s i -> skip_clause s (skip_fragment s (i + 3) (depth + 1)) depth
@@ -36,8 +36,8 @@ let skip_clause :=
     | 47 when get (s, i + 1) = 47 -> skip_clause s (skip s (i + 2) false) depth
     | _                           -> skip_clause s (i + 1) depth
 
-let skip_fragment :=
-  | (s : bytes) (i depth : u32) : u32 -> match get (s, i) with
+let skip_fragment : bytes -> u32 -> u32 -> u32 :=
+  | s i depth -> match get (s, i) with
     | _ when 32 < depth -> reject "fragment nesting exceeds 32" i
     | 0                 -> reject "unterminated fragment" i
     | 34 when six     s i -> skip_fragment s (i + 6) depth
@@ -45,13 +45,13 @@ let skip_fragment :=
     | 123                 -> skip_fragment s (skip_form s i depth) depth
     | _                   -> skip_fragment s (i + 1) depth
 
-let close_form :=
-  | (s : bytes) (i : u32) : u32 -> match prefix s i "}}" 2 with
+let close_form : bytes -> u32 -> u32 :=
+  | s i -> match prefix s i "}}" 2 with
     | true  -> i + 2
     | false -> reject "expected }}" i
 
-let insert_form :=
-  | (s out : bytes) (start : u32) (css : bool) : u32 -> (
+let insert_form : bytes -> bytes -> u32 -> bool -> u32 :=
+  | s out start css -> (
     let _    := append out "\"; let _ := ";
     let stop := match get (s, start) with
       | 109 -> (
@@ -73,9 +73,8 @@ let boundary := (
   | result
 )
 
-let until :=
-  | (s : bytes) (i depth : u32) (target : boundary) : u32 ->
-    match get (s, i) with
+let until : bytes -> u32 -> u32 -> boundary -> u32 :=
+  | s i depth target -> match get (s, i) with
       | 0  -> reject "incomplete clause" i
       | 34 -> until s (skip s (i + 1) true)  depth target
       | 47 when get (s, i + 1) = 47 -> until s (skip s (i + 2) false) depth target
@@ -104,15 +103,15 @@ let until :=
           | _              -> until s next 0 target
       )
 
-let selection :=
-  | (s out : bytes) (start : u32) (css : bool) : u32 -> (
+let selection : bytes -> bytes -> u32 -> bool -> u32 :=
+  | s out start css -> (
     let end := until s (start + 5) 0 clauses + 4;
     let _   := copy s out start end;
     arms s out (space s end) css
   )
 
-let arms :=
-  | (s out : bytes) (bar : u32) (css : bool) : u32 -> match get (s, bar) with
+let arms : bytes -> bytes -> u32 -> bool -> u32 :=
+  | s out bar css -> match get (s, bar) with
     | 124 -> (
       let at  := until s (bar + 1) 0 arrow + 2;
       let _   := byte out 32;
@@ -127,8 +126,8 @@ let arms :=
 
 // Text results have the same escaping contract as ordinary holes. A CSS
 // arm may select a literal but cannot turn runtime bytes into a rule.
-let branch :=
-  | (s out : bytes) (i : u32) (css : bool) : u32 -> (
+let branch : bytes -> bytes -> u32 -> bool -> u32 :=
+  | s out i css -> (
     let end    := identifier s i;
     let nested := match css with
       | true  -> keyword s i end "style"
@@ -174,8 +173,8 @@ let fragment_indent := 122892
 
 let output_size     := 245776
 
-let iteration :=
-  | (s out : bytes) (at : u32) (css : bool) : u32 -> (
+let iteration : bytes -> bytes -> u32 -> bool -> u32 :=
+  | s out at css -> (
     let src := space s (at + 4);
     let end := until s src 0 clauses;
     let _   := function_name out at;
@@ -200,22 +199,22 @@ let iteration :=
     skip_clause s (end + 4) 0
   )
 
-let function_name :=
-  | (out : bytes) (at : u32) : u32 -> (
+let function_name : bytes -> u32 -> u32 :=
+  | out at -> (
     let _ := append out "__web_each_";
     digits out at
   )
 
-let digits :=
-  | (out : bytes) (n : u32) : u32 -> (
+let digits : bytes -> u32 -> u32 :=
+  | out n -> (
     let _ := match n < 10 with
       | true  -> 0
       | false -> digits out (n / 10);
     byte out (48 + n % 10)
   )
 
-let finish_unit :=
-  | (s out : bytes) (i : u32) : u32 -> match queue_slot i (get4 (out, queue_size)) with
+let finish_unit : bytes -> bytes -> u32 -> u32 :=
+  | s out i -> match queue_slot i (get4 (out, queue_size)) with
     | invalid_queue -> reject "invalid queue" i
     | queue_end     -> put4 (out, queue_size, 0)
     | queue_entry (key_at := key_at, indent_at := indent_at, next := next) -> (
@@ -230,8 +229,8 @@ let finish_unit :=
 
 // A plain binding iterates bytes for HTML or u32 for CSS. An annotated
 // clause can destructure products using the normal Lyren pattern syntax.
-let iterator :=
-  | (s out : bytes) (at : u32) (css : bool) : u32 -> (
+let iterator : bytes -> bytes -> u32 -> bool -> u32 :=
+  | s out at css -> (
     let bar := space s (until s (at + 4) 0 clauses + 4);
     let _   := match get (s, bar) with
       | 124 -> 0
@@ -275,17 +274,16 @@ let iterator :=
       | false -> append out " __web_more)\n"
   )
 
-let separator :=
-  | (out : bytes) (width : u32) : u32 -> (
+let separator : bytes -> u32 -> u32 :=
+  | out width -> (
     let _ := append out "let _ := match __web_more with | [] -> 0 ";
     let _ := append out "| [_, .._] -> web_raw \"\\n";
     let _ := spaces out width;
     append out "\"; "
   )
 
-let binding :=
-  | (s out : bytes) (i : u32) (css : bool) : (u32, u32, u32) ->
-    match get (s, i) with
+let binding : bytes -> bytes -> u32 -> bool -> (u32, u32, u32) :=
+  | s out i css -> match get (s, i) with
       | 40 -> (
         let first := space s (i + 1);
         let end   := colon_at s first;
@@ -306,8 +304,8 @@ let binding :=
       )
       | _                           -> (0, 0, reject "expected each binding" i)
 
-let colon_at :=
-  | (s : bytes) (i : u32) : u32 -> match get (s, i) with
+let colon_at : bytes -> u32 -> u32 :=
+  | s i -> match get (s, i) with
     | 0 -> reject "expected item type" i
     | 58 when get (s, i + 1) = 61 -> colon_at s (i + 2)
     | 58  -> i
@@ -315,8 +313,8 @@ let colon_at :=
     | 45  -> reject "expected item type" i
     | _   -> colon_at s (i + 1)
 
-let type_end :=
-  | (s : bytes) (i depth : u32) : u32 -> match get (s, i) with
+let type_end : bytes -> u32 -> u32 -> u32 :=
+  | s i depth -> match get (s, i) with
     | 0                 -> reject "expected )" i
     | 125               -> reject "expected )" i
     | 41 when depth = 0 -> i
@@ -324,8 +322,8 @@ let type_end :=
     | 40                -> type_end s (i + 1) (depth + 1)
     | _                 -> type_end s (i + 1) depth
 
-let css_value :=
-  | (s out : bytes) (i start : u32) : u32 -> (
+let css_value : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | s out i start -> (
     let bound := get4 (out, number_name);
     let end   := identifier s start;
     let n     := end - start;
@@ -340,8 +338,8 @@ let css_value :=
     close_form s (space s end)
   )
 
-let same_name :=
-  | (s : bytes) (a b n : u32) : u32 -> match n with
+let same_name : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s a b n -> match n with
     | 0 -> 0
     | _ when get (s, a) = get (s, b) -> same_name s (a + 1) (b + 1) (n - 1)
     | _                              -> reject "expected numeric item" b

@@ -22,11 +22,11 @@ let {pub} process_result := (
   | failed   u32
 )
 
-let {pub} host_error :=
-  | (n : u32) : bool -> 4294963200 < n
+let {pub} host_error : u32 -> bool :=
+  | n -> 4294963200 < n
 
-let {pub} argument :=
-  | (index : u32) : (u32, bytes) -> (
+let {pub} argument : u32 -> (u32, bytes) :=
+  | index -> (
     let empty := alloc 0;
     let n     := host_arg (index, empty);
     match n with
@@ -38,39 +38,38 @@ let {pub} argument :=
       )
   )
 
-let {pub} copy_into :=
-  | (dst : bytes) (at : u32) (src : bytes) (i : u32) : u32 -> match i with
+let {pub} copy_into : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | dst at src i -> match i with
     | _ when i = size src -> at
     | _ -> (
       let _ := put (dst, at, get (src, i));
       copy_into dst (at + 1) src (i + 1)
     )
 
-let {pub} append_bytes :=
-  | (a b : bytes) : bytes -> (
+let {pub} append_bytes : bytes -> bytes -> bytes :=
+  | a b -> (
     let result := alloc (size a + size b);
     let next   := copy_into result 0    a 0;
     let _      := copy_into result next b 0;
     result
   )
 
-let {pub} open_file :=
-  | (path : bytes) (flags mode : u32) : u32 -> match size path with
+let {pub} open_file : bytes -> u32 -> u32 -> u32 :=
+  | path flags mode -> match size path with
     | _ when 4095 < size path    -> 0 - 36
     | _ when contains_nul path 0 -> 0 - 22
     | _                          -> host_open (flags, mode, append_bytes path (alloc 1))
 
-let contains_nul :=
-  | (s : bytes) (i : u32) : bool -> match i with
+let contains_nul : bytes -> u32 -> bool :=
+  | s i -> match i with
     | _ when i = size s     -> false
     | _ when get (s, i) = 0 -> true
     | _                     -> contains_nul s (i + 1)
 
 // Fill a buffer up to EOF or drain it completely. A zero-length write
 // with data outstanding is an I/O error, not a reason to spin.
-let {pub} transfer :=
-  | (input : bool) (fd : u32) (buf : bytes) (at : u32) : u32 ->
-    match at with
+let {pub} transfer : bool -> u32 -> bytes -> u32 -> u32 :=
+  | input fd buf at -> match at with
       | _ when at = size buf -> at
       | _ -> (
         let left := size buf - at;
@@ -85,8 +84,8 @@ let {pub} transfer :=
       )
 
 // Return EFBIG on truncation, including a nonempty file with no space.
-let {pub} read_file :=
-  | (path buf : bytes) : u32 -> (
+let {pub} read_file : bytes -> bytes -> u32 :=
+  | path buf -> (
     let fd := open_file path 0 0;
     match fd with
       | _ when host_error fd -> fd
@@ -105,8 +104,8 @@ let {pub} read_file :=
       )
   )
 
-let close_file :=
-  | (fd result : u32) : u32 -> (
+let close_file : u32 -> u32 -> u32 :=
+  | fd result -> (
     let closed := host_close fd;
     match result with
       | _ when host_error result -> result
@@ -115,22 +114,22 @@ let close_file :=
   )
 
 // O_WRONLY | O_CREAT | O_TRUNC. New data files are private (0600).
-let {pub} write_file :=
-  | (path buf : bytes) : u32 -> (
+let {pub} write_file : bytes -> bytes -> u32 :=
+  | path buf -> (
     let fd := open_file path 577 384;
     match fd with
       | _ when host_error fd -> fd
       | _                    -> close_file fd (transfer false fd buf 0)
   )
 
-let {pub} equal_prefix :=
-  | (a b : bytes) (n : u32) : bool -> match n with
+let {pub} equal_prefix : bytes -> bytes -> u32 -> bool :=
+  | a b n -> match n with
     | 0 -> true
     | _ when get (a, n - 1) = get (b, n - 1) -> equal_prefix a b (n - 1)
     | _                                      -> false
 
-let {pub} compare_chunks :=
-  | (left right : u32) (a b : bytes) : u32 -> (
+let {pub} compare_chunks : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | left right a b -> (
     let n := transfer true left  a 0;
     let m := transfer true right b 0;
     match n with
@@ -146,8 +145,8 @@ let {pub} compare_chunks :=
 
 // Compare even executables larger than the arena. Return 0 for identical,
 // 1 for different, or a negative errno for an incomplete comparison.
-let {pub} compare_files :=
-  | (a b : bytes) : u32 -> (
+let {pub} compare_files : bytes -> bytes -> u32 :=
+  | a b -> (
     let left := open_file a 0 0;
     match left with
       | _ when host_error left -> left
@@ -163,16 +162,16 @@ let {pub} compare_files :=
       )
   )
 
-let {pub} argv_size :=
-  | (args : argv) (n : u32) : u32 -> match args with
+let {pub} argv_size : argv -> u32 -> u32 :=
+  | args n -> match args with
     | no_args -> n
     | arg (s, rest) -> match n with
       | _ when 32768 < n + size s + 1 -> 0 - 7
       | _ when contains_nul s 0       -> 0 - 22
       | _                             -> argv_size rest (n + size s + 1)
 
-let {pub} pack_argv :=
-  | (args : argv) (buf : bytes) (at : u32) : bytes -> match args with
+let {pub} pack_argv : argv -> bytes -> u32 -> bytes :=
+  | args buf at -> match args with
     | no_args -> buf
     | arg (s, rest) -> (
       let end := copy_into buf at s 0;
@@ -181,8 +180,8 @@ let {pub} pack_argv :=
 
 // All internal descriptors are close-on-exec and above stderr.
 // dup2 installs a surviving descriptor at the requested standard number.
-let {pub} redirect :=
-  | (path : bytes) (to mode : u32) : u32 -> (
+let {pub} redirect : bytes -> u32 -> u32 -> u32 :=
+  | path to mode -> (
     let flags := match to with
       | 0 -> 0
       | _ -> 577;
@@ -194,8 +193,8 @@ let {pub} redirect :=
 
 // Set executable for compiler stdout (0700 on creation). Supply distinct
 // paths in a private directory. Every successful spawn needs one wait.
-let {pub} spawn :=
-  | (args : argv) (input output error : bytes) (executable : bool) : u32 -> (
+let {pub} spawn : argv -> bytes -> bytes -> bytes -> bool -> u32 :=
+  | args input output error executable -> (
     let n := argv_size args 0;
     match n with
       | 0 -> 0 - 22
@@ -209,8 +208,8 @@ let {pub} spawn :=
       )
   )
 
-let start_child :=
-  | (args input output error : bytes) (mode : u32) : u32 -> (
+let start_child : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | args input output error mode -> (
     let (reader, writer) := host_pipe 0;
     match reader with
       | _ when host_error reader -> reader
@@ -230,8 +229,8 @@ let start_child :=
       )
   )
 
-let launch :=
-  | (args : bytes, input : bytes, output : bytes, error : bytes, mode : u32) : u32 -> (
+let launch : (bytes, bytes, bytes, bytes, u32) -> u32 :=
+  | (args, input, output, error, mode) -> (
     let stdin  := redirect input 0 0;
     let stdout := match stdin with
       | 0 -> redirect output 1 mode
@@ -246,8 +245,8 @@ let launch :=
 
 // Successful exec closes the pipe. Only a child that failed before exec
 // sends errno, so even an intentional exit 127 is unambiguous.
-let child_failure :=
-  | (fd errno : u32) : u32 -> (
+let child_failure : u32 -> u32 -> u32 :=
+  | fd errno -> (
     let buf := alloc 2;
     let lo  := put (buf, 0, errno % 256);
     let hi  := put (buf, 1, errno / 256);
@@ -255,8 +254,8 @@ let child_failure :=
     process_exit 127
   )
 
-let child_started :=
-  | (fd pid : u32) : u32 -> (
+let child_started : u32 -> u32 -> u32 :=
+  | fd pid -> (
     let buf := alloc 2;
     let n   := close_file fd (transfer true fd buf 0);
     match n with
@@ -274,8 +273,8 @@ let child_started :=
       )
   )
 
-let {pub} wait_process :=
-  | (pid : u32) : process_result -> match pid with
+let {pub} wait_process : u32 -> process_result :=
+  | pid -> match pid with
     | _ when host_error pid -> failed (0 - pid)
     | _ when pid = 0        -> failed 22
     | _ -> (

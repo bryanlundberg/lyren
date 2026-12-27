@@ -23,8 +23,8 @@ let main :=
     write 10
   )
 
-let walk :=
-  | (t : tree) : u32 -> match t with
+let walk : tree -> u32 :=
+  | t -> match t with
     | leaf b -> write b
     | fork (a, b) -> (
       let _ := walk a;

@@ -8,8 +8,8 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let socket_calls :=
-  | (b : bytes) (index : u32) : u32 -> (
+let socket_calls : bytes -> u32 -> u32 :=
+  | b index -> (
     let _ := region (b, 6);
     let _ := socket_open  b index;
     let _ := socket_state b index;
@@ -26,16 +26,16 @@ let socket_calls :=
 
 // Go on behind this arm unless the call has the number. The place stays in x11 and its
 // size in w12 until the first call of the library.
-let when_call :=
-  | (b : bytes) (number : u32) : u32 -> (
+let when_call : bytes -> u32 -> u32 :=
+  | b number -> (
     // ldur w9,[x20,#-24] / cmp w9,#number
     let _ := arm b "\x89\x82\x5e\xb8";
     let _ := instruction b (1895825727 + 1024 * number);
     pending b unequal
   )
 
-let end_call :=
-  | (b : bytes) (index other : u32) : u32 -> (
+let end_call : bytes -> u32 -> u32 -> u32 :=
+  | b index other -> (
     let _ := library_call b index;
     let _ := checked_result b 6 0;
     resolve b other
@@ -43,8 +43,8 @@ let end_call :=
 
 // A stream that closes at exec and does not block, which takes two more calls here:
 // fcntl (socket, F_SETFD, FD_CLOEXEC) and fcntl (socket, F_SETFL, O_NONBLOCK).
-let socket_open :=
-  | (b : bytes) (index : u32) : u32 -> (
+let socket_open : bytes -> u32 -> u32 :=
+  | b index -> (
     let other := when_call b 82;
     // ldur w0,[x20,#-20] / mov w1,#1 / mov w2,#0
     let _ := arm b "\x80\xc2\x5e\xb8\x21\x00\x80\x52\x02\x00\x80\x52";
@@ -68,16 +68,16 @@ let socket_open :=
 
 // The argument of fcntl that varies goes on the stack:
 // str x9,[sp,#-16]! / call / add sp,sp,#16
-let pushed_call :=
-  | (b : bytes) (index : u32) : u32 -> (
+let pushed_call : bytes -> u32 -> u32 :=
+  | b index -> (
     let _ := arm b "\xe9\x0f\x1f\xf8";
     let _ := library_call b index;
     arm b "\xff\x43\x00\x91"
   )
 
 // accept without the address of the caller, shutdown and listen.
-let socket_state :=
-  | (b : bytes) (index : u32) : u32 -> (
+let socket_state : bytes -> u32 -> u32 :=
+  | b index -> (
     let accepts := when_call b 86;
     // ldur w0,[x20,#-20] / mov x1,#0 / mov x2,#0
     let _    := arm b "\x80\xc2\x5e\xb8\x01\x00\x80\xd2\x02\x00\x80\xd2";
@@ -93,8 +93,8 @@ let socket_state :=
 
 // getsockname writes to the start of the place, whose size lies at 32. setsockopt
 // sets SO_REUSEADDR, the only option that a program asks for.
-let socket_names :=
-  | (b : bytes) (index : u32) : u32 -> (
+let socket_names : bytes -> u32 -> u32 :=
+  | b index -> (
     let names := when_call b 102;
     // cmp w12,#36
     let _ := arm b "\x9f\x91\x00\x71";
@@ -113,8 +113,8 @@ let socket_names :=
   )
 
 // F_DUPFD_CLOEXEC is 67 and not 1030, and O_NONBLOCK 4 and not 2048.
-let socket_flags :=
-  | (b : bytes) : u32 -> (
+let socket_flags : bytes -> u32 :=
+  | b -> (
     let other := when_call b 144;
     // ldp w0,w1,[x20,#-20] / ldur w9,[x20,#-12]
     let _ := arm b "\x80\x86\x7d\x29\x89\x42\x5f\xb8";
@@ -130,8 +130,8 @@ let socket_flags :=
 // A second connect does not tell here why the first one failed, so ask for that before:
 // getsockopt (socket, SOL_SOCKET, SO_ERROR, place, size). index is that of getsockopt,
 // which connect follows.
-let socket_connect :=
-  | (b : bytes) (index : u32) : u32 -> (
+let socket_connect : bytes -> u32 -> u32 :=
+  | b index -> (
     let other := when_call b 85;
     // mov w9,#4 / stp wzr,w9,[sp,#128] / ldur w0,[x20,#-20] / mov w1,#0xffff
     let _ := arm b "\x89\x00\x80\x52\xff\x27\x10\x29\x80\xc2\x5e\xb8\xe1\xff\x9f\x52";
@@ -151,8 +151,8 @@ let socket_connect :=
     end_call b (index + 1) other
   )
 
-let socket_places :=
-  | (b : bytes) (index : u32) : u32 -> (
+let socket_places : bytes -> u32 -> u32 :=
+  | b index -> (
     let sends := when_call b 89;
     let _     := socket_place b;
     let _     := end_call b index sends;
@@ -166,8 +166,8 @@ let socket_places :=
   )
 
 // socketpair writes the numbers of the two ends to the start of the place.
-let socket_pair :=
-  | (b : bytes) (index : u32) : u32 -> (
+let socket_pair : bytes -> u32 -> u32 :=
+  | b index -> (
     let other := when_call b 106;
     // cmp w12,#8
     let _ := arm b "\x9f\x21\x00\x71";
@@ -179,8 +179,8 @@ let socket_pair :=
 
 // The four calls on the memory that all threads share. A program without workers has none
 // and goes on to the error.
-let shared_calls :=
-  | (b : bytes) : u32 -> match 0 < load_word b 12 with
+let shared_calls : bytes -> u32 :=
+  | b -> match 0 < load_word b 12 with
     | false -> 0
     | true  -> (
       // ldur w9,[x20,#-24] / cmp w9,#2048
@@ -216,8 +216,8 @@ let shared_calls :=
     )
 
 // The address of the word in x9.
-let shared_word :=
-  | (b : bytes) : u32 -> (
+let shared_word : bytes -> u32 :=
+  | b -> (
     // ldur w10,[x20,#-20] / tst w10,#3
     let _ := arm b "\x8a\xc2\x5e\xb8\x5f\x05\x00\x72";
     let _ := condition b unequal trap;
@@ -229,8 +229,8 @@ let shared_word :=
   )
 
 // The address there in x0, that in the place in x1 and the size in x2.
-let shared_place :=
-  | (b : bytes) : u32 -> (
+let shared_place : bytes -> u32 :=
+  | b -> (
     let _ := socket_place b;
     // add x10,x0,x2 / cmp x10,#2048,lsl #12
     let _ := arm b "\x0a\x00\x02\x8b\x5f\x01\x60\xf1";
@@ -239,16 +239,16 @@ let shared_place :=
     arm b "\x29\x0b\x40\xf9\x20\x01\x00\x8b"
   )
 
-let shared_done :=
-  | (b : bytes) : u32 -> (
+let shared_done : bytes -> u32 :=
+  | b -> (
     // mov w0,#0
     let _ := arm b "\x00\x00\x80\x52";
     scalar (b, 6)
   )
 
 // The socket, the part of the place and its size in x0, x1 and x2, and no flags in x3.
-let socket_place :=
-  | (b : bytes) : u32 -> (
+let socket_place : bytes -> u32 :=
+  | b -> (
     // ldp w1,w2,[x20,#-16] / subs w10,w12,w1
     let _ := arm b "\x81\x0a\x7e\x29\x8a\x01\x01\x6b";
     let _ := condition b below trap;
@@ -261,8 +261,8 @@ let socket_place :=
 
 // An address starts with its size and the family here, an octet each, where Linux has
 // the family in two.
-let socket_address :=
-  | (b : bytes) : u32 -> (
+let socket_address : bytes -> u32 :=
+  | b -> (
     // cmp w2,#16
     let _ := arm b "\x5f\x40\x00\x71";
     let _ := condition b unequal trap;

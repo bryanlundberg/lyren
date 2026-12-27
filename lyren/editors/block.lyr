@@ -21,8 +21,8 @@ let {package} comments := (
 
 // Start a block in a private anonymous file. close adds the end marker and
 // copies the block into the record store.
-let {package} open :=
-  | (style : comments) : u32 -> (
+let {package} open : comments -> u32 :=
+  | style -> (
     let fd      := io_result (host_memfd "block\x00");
     let _       := text.part fd (begin_marker style);
     let comment := match style with
@@ -38,8 +38,8 @@ let begin_marker : comments -> bytes :=
   | toml -> "# >>> lyren editor setup >>>\n"
   | lisp -> ";; >>> lyren editor setup >>>\n"
 
-let {package} close :=
-  | (fd : u32) (style : comments) : u32 -> (
+let {package} close : u32 -> comments -> u32 :=
+  | fd style -> (
     let _ := text.part fd (end_marker style);
     read_fd fd
   )
@@ -49,8 +49,8 @@ let end_marker : comments -> bytes :=
   | lisp -> ";; <<< lyren editor setup <<<\n"
 
 // Setup does not edit a file over 256 KiB.
-let {package} setup :=
-  | (current block : u32) (style : comments) : verdict -> (
+let {package} setup : u32 -> u32 -> comments -> verdict :=
+  | current block style -> (
     let n := length current;
     match n with
       | _ when 262144 < n -> refuse oversized_file
@@ -65,9 +65,8 @@ let place := (
   | broken
 )
 
-let merge_lines :=
-  | (current : u32) (b : bytes) (n block : u32) (style : comments) : verdict ->
-    match find_block b n style with
+let merge_lines : u32 -> bytes -> u32 -> u32 -> comments -> verdict :=
+  | current b n block style -> match find_block b n style with
       | broken             -> refuse ambiguous_block
       | one (begin, after) -> replaced current b n block begin after style
       | none -> match current with
@@ -76,8 +75,8 @@ let merge_lines :=
 
 // The first end marker must follow the first begin marker. Either marker
 // alone leaves the extent unknown, so setup stops instead of guessing.
-let find_block :=
-  | (b : bytes) (n : u32) (style : comments) : place -> (
+let find_block : bytes -> u32 -> comments -> place :=
+  | b n style -> (
     let begin := marker_line b 0 n (begin_marker style);
     let stop  := marker_line b 0 n (end_marker   style);
     match n - stop with
@@ -88,15 +87,15 @@ let find_block :=
   )
 
 // Return the first line at or after line start i that equals mark, or n.
-let marker_line :=
-  | (b : bytes) (i n : u32) (mark : bytes) : u32 -> match true with
+let marker_line : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | b i n mark -> match true with
     | _ when i = n                -> n
     | _ when marker_at b i n mark -> i
     | _                           -> marker_line b (next_line b i n) n mark
 
 // A marker matches a whole line. The last line may lack its LF.
-let marker_at :=
-  | (b : bytes) (i n : u32) (mark : bytes) : bool -> (
+let marker_at : bytes -> u32 -> u32 -> bytes -> bool :=
+  | b i n mark -> (
     let k := size mark;
     match true with
       | _ when k < n - i + 1 -> equal_chunk b i mark 0 k
@@ -104,15 +103,15 @@ let marker_at :=
       | _                    -> false
   )
 
-let next_line :=
-  | (b : bytes) (i n : u32) : u32 -> match true with
+let next_line : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match true with
     | _ when i = n           -> n
     | _ when get (b, i) = 10 -> i + 1
     | _                      -> next_line b (i + 1) n
 
 // Another marker inside or after the block makes it ambiguous too.
-let only_block :=
-  | (b : bytes) (n begin stop : u32) (style : comments) : place -> (
+let only_block : bytes -> u32 -> u32 -> u32 -> comments -> place :=
+  | b n begin stop style -> (
     let after := next_line b stop n;
     let inner := marker_line b (next_line b begin n) stop (begin_marker style);
     let again := marker_line b after n (begin_marker style);
@@ -125,9 +124,8 @@ let only_block :=
   )
 
 // Replace the only block in place.
-let replaced :=
-  | (current : u32) (b : bytes) (n block begin after : u32) (style : comments) :
-    verdict -> (
+let replaced : u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> comments -> verdict :=
+  | current b n block begin after style -> (
       let edited := cat (slice current 0 begin) block (slice current after n);
       match current with
         | _ when claimed_between b 0 begin style -> refuse claimed_elsewhere
@@ -139,8 +137,8 @@ let replaced :=
 // Helix rejects a second lyren language or server table, and TOML cannot
 // extend a language array or server table written inline. Look outside
 // the block only. Emacs Lisp claims nothing.
-let claimed_between :=
-  | (b : bytes) (i end : u32) (style : comments) : bool -> match style with
+let claimed_between : bytes -> u32 -> u32 -> comments -> bool :=
+  | b i end style -> match style with
     | lisp -> false
     | toml -> match true with
       | _ when has_text b i end "\"lyren\""             -> true
@@ -150,44 +148,43 @@ let claimed_between :=
       | _ when line_starts b i end "language-server ="  -> true
       | _ -> line_starts b i end "language-server="
 
-let {package} has_text :=
-  | (b : bytes) (i end : u32) (wanted : bytes) : bool -> match true with
+let {package} has_text : bytes -> u32 -> u32 -> bytes -> bool :=
+  | b i end wanted -> match true with
     | _ when end - i < size wanted -> false
     | _ when equal_chunk b i wanted 0 (size wanted) -> true
     | _                                             -> has_text b (i + 1) end wanted
 
-let line_starts :=
-  | (b : bytes) (i end : u32) (wanted : bytes) : bool -> match true with
+let line_starts : bytes -> u32 -> u32 -> bytes -> bool :=
+  | b i end wanted -> match true with
     | _ when end < i + 1           -> false
     | _ when end - i < size wanted -> false
     | _ when equal_chunk b i wanted 0 (size wanted) -> true
     | _ -> line_starts b (next_line b i end) end wanted
 
 // Append after a blank line, completing a last line that lacks its LF.
-let appended :=
-  | (current : u32) (b : bytes) (n block : u32) : u32 -> match true with
+let appended : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | current b n block -> match true with
     | _ when n = 0               -> block
     | _ when get (b, n - 1) = 10 -> cat current (literal "\n")   block
     | _                          -> cat current (literal "\n\n") block
 
-let {package} removal :=
-  | (current : u32) (style : comments) : verdict -> (
+let {package} removal : u32 -> comments -> verdict :=
+  | current style -> (
     let n := length current;
     match n with
       | _ when 262144 < n -> refuse oversized_file
       | _                 -> unmerged current (buffer current) n style
   )
 
-let unmerged :=
-  | (current : u32) (b : bytes) (n : u32) (style : comments) : verdict ->
-    match find_block b n style with
+let unmerged : u32 -> bytes -> u32 -> comments -> verdict :=
+  | current b n style -> match find_block b n style with
       | none               -> nothing
       | broken             -> refuse ambiguous_block
       | one (begin, after) -> unblocked current b n begin after
 
 // A file that held only the block was setup's, so it goes too.
-let unblocked :=
-  | (current : u32) (b : bytes) (n begin after : u32) : verdict -> (
+let unblocked : u32 -> bytes -> u32 -> u32 -> u32 -> verdict :=
+  | current b n begin after -> (
     let start := block_start b begin after n;
     let rest  := append (slice current 0 start) (slice current after n);
     match length rest with
@@ -196,8 +193,8 @@ let unblocked :=
   )
 
 // A block that ends the file also takes the blank line setup put before it.
-let block_start :=
-  | (b : bytes) (begin after n : u32) : u32 -> match true with
+let block_start : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b begin after n -> match true with
     | _ when after < n               -> begin
     | _ when begin < 2               -> begin
     | _ when get (b, begin - 2) = 10 -> begin - 1

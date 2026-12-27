@@ -3,13 +3,17 @@
 // input. Each ID must be well formed and come once, and the claims of each
 // phase are counted, pending ones included. cases.lyr comes first and
 // pairs.lyr after it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // One line at a time of the lists of every shard, behind the IDs of the lines before
 // it, each with the space or LF after it. So the lists may be longer than this.
 let list_limit := 262144
 
-let unique_ids :=
-  | (_ : u32) : u32 -> (
+let unique_ids : u32 -> u32 :=
+  | _ -> (
     let b     := alloc list_limit;
     let slots := alloc 131072;
     let _     := clear_words slots 0;
@@ -23,8 +27,8 @@ let id_use := (
   | repeated
 )
 
-let check_lists :=
-  | (slots tally b : bytes) (s count : u32) : u32 -> (
+let check_lists : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | slots tally b s count -> (
     let n := read_line b s;
     match n with
       | _ when n = s -> count
@@ -44,8 +48,8 @@ let check_lists :=
   )
 
 // Read a line to i and give the end of it, behind its LF, or i after the last one.
-let read_line :=
-  | (b : bytes) (i : u32) : u32 -> (
+let read_line : bytes -> u32 -> u32 :=
+  | b i -> (
     let c := read 0;
     match c with
       | 4294967295        -> i
@@ -59,8 +63,8 @@ let read_line :=
   )
 
 // The end of the first word of the line at i, at its first space or LF.
-let word_end :=
-  | (b : bytes) (i n : u32) : u32 -> match i with
+let word_end : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match i with
     | _ when i = n -> i
     | _ -> match get (b, i) with
       | 32 -> i
@@ -68,39 +72,39 @@ let word_end :=
       | _  -> word_end b (i + 1) n
 
 // Give the ID at s the first free slot, unless an earlier line has it.
-let enter_id :=
-  | (slots b : bytes) (slot s length : u32) : id_use -> match load_word slots slot with
+let enter_id : bytes -> bytes -> u32 -> u32 -> u32 -> id_use :=
+  | slots b slot s length -> match load_word slots slot with
     | 0 -> (let _ := store_word slots slot (s + 1); first_use)
     | _ when same_id b (load_word slots slot - 1) s length -> repeated
     | _ -> enter_id slots b ((slot + 4) % size slots) s length
 
-let same_id :=
-  | (b : bytes) (i s length : u32) : bool -> (
+let same_id : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b i s length -> (
     let found := word_end b i s - i;
     match found with
       | _ when found = length -> same_word b i s length
       | _                     -> false
   )
 
-let same_word :=
-  | (b : bytes) (i j length : u32) : bool -> match length with
+let same_word : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b i j length -> match length with
     | 0 -> true
     | _ when get (b, i) = get (b, j) -> same_word b (i + 1) (j + 1) (length - 1)
     | _                              -> false
 
-let id_slot :=
-  | (b : bytes) (i end h : u32) : u32 -> match i with
+let id_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end h -> match i with
     | _ when i = end -> h * 4
     | _              -> id_slot b (i + 1) end (id_step h (get (b, i)))
 
 // At least eight ID bytes and one separator per line, except the last.
 // Even a full buffer holds fewer than 32768 distinct well-formed IDs.
 // Store start + 1 so zero marks a free slot. Always compare the full ID.
-let id_step :=
-  | (h x : u32) : u32 -> (h * 131 + x) % 32768
+let id_step : u32 -> u32 -> u32 :=
+  | h x -> (h * 131 + x) % 32768
 
-let count_phases :=
-  | (tally b : bytes) (s e phase : u32) : u32 -> match phase with
+let count_phases : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | tally b s e phase -> match phase with
     | _ when phase = phase_count -> 0
     | _ -> (
       let _ := add_claim tally phase (claim_behind b (listed_words phase) s e);
@@ -117,17 +121,16 @@ let listed_words : u32 -> bytes :=
   | 4 -> "; editor "
   | _ -> " model "
 
-let scope_request :=
-  | (id scope_name source : bytes) (parsed : syntax_claim) (checked : check_claim)
-    : u32 -> match size scope_name with
+let scope_request : bytes -> bytes -> bytes -> syntax_claim -> check_claim -> u32 :=
+  | id scope_name source parsed checked -> match size scope_name with
       | 12 when occurs_at scope_name "syntax_scope" 0 0 ->
         scoped_request id source parsed checked
       | _ -> put_request id source parsed checked
 
 // Probe the current parser on a source requiring scoped declarations.
 // No adapter supplies this environment. Only a pending check may name it.
-let scoped_request :=
-  | (id source : bytes) (parsed : syntax_claim) (checked : check_claim) : u32 -> (
+let scoped_request : bytes -> bytes -> syntax_claim -> check_claim -> u32 :=
+  | id source parsed checked -> (
     let why := "syntax_scope needs a pending unit";
     let _   := match parsed with
       | no_tree          -> 0

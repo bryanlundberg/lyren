@@ -5,8 +5,8 @@ let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, put4, size)
 
-let main :=
-  | (_ : u32) -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let b       := alloc 327684;
     let n       := ingest b 0;
     let targets := alloc (image_count b n);
@@ -14,8 +14,8 @@ let main :=
     fold b targets (alloc (4 * pushes)) 0 (0, 0, 0)
   )
 
-let ingest :=
-  | (b : bytes) (i : u32) : u32 -> (
+let ingest : bytes -> u32 -> u32 :=
+  | b i -> (
     let x := read 0;
     match x with
       | 4294967295        -> i
@@ -27,14 +27,14 @@ let ingest :=
   )
 
 // The inspection tools end with the same line.
-let refuse_long :=
-  | (_ : u32) : u32 -> (
+let refuse_long : u32 -> u32 :=
+  | _ -> (
     let _ := emit "image limit\n" 0 12;
     write 256
   )
 
-let emit :=
-  | (b : bytes) (i end : u32) : u32 -> match i = end with
+let emit : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i = end with
     | true  -> 0
     | false -> (
       let _ := write (get (b, i));
@@ -42,24 +42,24 @@ let emit :=
     )
 
 // An image starts with LB0 and the memory of its program in MiB, 1 to 15.
-let image_count :=
-  | (b : bytes) (n : u32) : u32 -> match word b 0 % 16777216 with
+let image_count : bytes -> u32 -> u32 :=
+  | b n -> match word b 0 % 16777216 with
     | 3162700 when get (b, 3) - 1 < 15 -> match (n - 4) % 5 with
       | 0 when 8 < n -> (n - 4) / 5
       | _            -> write 256
     | _                                -> write 256
 
-let word :=
-  | (b : bytes) (i : u32) : u32 -> half b i + half b (i + 2) * 65536
+let word : bytes -> u32 -> u32 :=
+  | b i -> half b i + half b (i + 2) * 65536
 
-let half :=
-  | (b : bytes) (i : u32) : u32 -> get (b, i) + get (b, i + 1) * 256
+let half : bytes -> u32 -> u32 :=
+  | b i -> get (b, i) + get (b, i + 1) * 256
 
 // Validate unreachable records too. The target bitmap has exactly one byte
 // per PC, so marking a bad target traps before any output. Only Const and
 // Dup can grow the suffix of known words.
-let inspect :=
-  | (b targets : bytes) (pc pushes : u32) : u32 -> match pc = size targets with
+let inspect : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b targets pc pushes -> match pc = size targets with
     | true  -> pushes
     | false -> (
       let p    := record pc;
@@ -78,15 +78,14 @@ let inspect :=
       inspect b targets (pc + 1) next
     )
 
-let record :=
-  | (pc : u32) : u32 -> 4 + pc * 5
+let record : u32 -> u32 :=
+  | pc -> 4 + pc * 5
 
 // Track the constant stack cursor and, below those constants, the first
 // opcode and literal offset of a chain on an unknown operand. Call clears
 // all three before its return PC, even without a branch to that PC.
-let fold :=
-  | (b targets stack : bytes) (pc : u32) (prior : (u32, u32, u32)) : u32 ->
-    match pc = size targets with
+let fold : bytes -> bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 :=
+  | b targets stack pc prior -> match pc = size targets with
       | true  -> emit b 0 (record pc)
       | false -> (
         let p  := record pc;
@@ -111,17 +110,17 @@ let fold :=
 // The second is the Const that supplies its value. A Dup inherits the latter
 // until a fold gives it its own literal. No live copy can outlast its source
 // because Swap and all other untracked operations clear the entire suffix.
-let push :=
-  | (stack : bytes) (top pc source : u32) : u32 -> (
+let push : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | stack top pc source -> (
     let _ := save stack top (pc + source * 65536);
     top + 4
   )
 
-let save :=
-  | (b : bytes) (i x : u32) : u32 -> put4 (b, i, x)
+let save : bytes -> u32 -> u32 -> u32 :=
+  | b i x -> put4 (b, i, x)
 
-let binary :=
-  | (b stack : bytes) (top first root p op : u32) : (u32, u32, u32) -> (
+let binary : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b stack top first root p op -> (
     let y := value b stack top;
     match true with
       | _ when zero_divisor op y -> (0, 0, 0)
@@ -134,22 +133,22 @@ let binary :=
       | _                 -> (0, 0, 0)
   )
 
-let value :=
-  | (b stack : bytes) (top : u32) : u32 -> (
+let value : bytes -> bytes -> u32 -> u32 :=
+  | b stack top -> (
     let source := half stack (top - 2);
     word b (record source + 1)
   )
 
-let zero_divisor :=
-  | (op y : u32) : bool -> match op with
+let zero_divisor : u32 -> u32 -> bool :=
+  | op y -> match op with
     | 8 -> y = 0
     | 9 -> y = 0
     | _ -> false
 
 // Keep the lower producer, then replace the upper push and operator with
 // a balanced Dup/Drop. A later fold may use this result as either operand.
-let combine :=
-  | (b stack : bytes) (top p op y : u32) : u32 -> (
+let combine : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stack top p op y -> (
     let pc     := half stack (top - 8);
     let left   := record pc;
     let right  := record (half stack (top - 4));
@@ -163,8 +162,8 @@ let combine :=
     push stack (top - 8) pc pc
   )
 
-let evaluate :=
-  | (op x y : u32) : u32 -> match op with
+let evaluate : u32 -> u32 -> u32 -> u32 :=
+  | op x y -> match op with
     | 5  -> x + y
     | 6  -> x - y
     | 7  -> x * y
@@ -180,8 +179,8 @@ let bit : bool -> u32 :=
 
 // Only addition and subtraction share an accumulator. Multiplication
 // combines with itself. All three wrap modulo 2^32.
-let compatible :=
-  | (first op : u32) : bool -> match first with
+let compatible : u32 -> u32 -> bool :=
+  | first op -> match first with
     | 5 -> op - 5 < 2
     | 6 -> op - 5 < 2
     | 7 -> op = 7
@@ -189,8 +188,8 @@ let compatible :=
 
 // Keep the first operation even if the unknown operand is absent. It can
 // underflow. The later Const and Drop still reach the same stack peak.
-let reassociate :=
-  | (b : bytes) (p first root op y : u32) : u32 -> (
+let reassociate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p first root op y -> (
     let a := word b (root + 1);
     // Keeping the first sign turns (x - a) + y into x - (a - y).
     let result := match true with

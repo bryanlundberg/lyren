@@ -37,8 +37,8 @@ let env.package.arch.compute
 
 let env.package.arch.actions
 
-let {pub} instruction :=
-  | (b : bytes) (at v to : u32) : u32 -> (
+let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
     let terms := code.terms b at;
     match code.operation b at with
       | 65 -> aligned b at to |> actions.load b (at + 2) v (many terms) 0
@@ -56,19 +56,19 @@ let {pub} instruction :=
         | false -> to
   )
 
-let many :=
-  | (terms : u32) : width -> match orders.width terms with
+let many : u32 -> width :=
+  | terms -> match orders.width terms with
     | 0 -> one
     | 1 -> two
     | 2 -> four
     | _ -> eight
 
-let address :=
-  | (b : bytes) (at : u32) : u32 -> cells.load b (at + 4)
+let address : bytes -> u32 -> u32 :=
+  | b at -> cells.load b (at + 4)
 
 // Trap if the lowest bits of the address are not zero.
-let aligned :=
-  | (b : bytes) (at to : u32) : u32 -> (
+let aligned : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
     let a      := address b at;
     let extent := code.terms b at |> orders.extent;
     match extent with
@@ -82,33 +82,33 @@ let aligned :=
   )
 
 // The word that the form is about. Its address may take the register of the lowerer.
-let place :=
-  | (b : bytes) (at to : u32) : (encoder.place, u32) ->
+let place : bytes -> u32 -> u32 -> (encoder.place, u32) :=
+  | b at to ->
     aligned b at to |> actions.reach b (address b at) (code.terms b at |> many) 0
 
-let takes_spare :=
-  | (it : encoder.place) : bool -> match it with
+let takes_spare : encoder.place -> bool :=
+  | it -> match it with
     | encoder.register _ -> false
     | encoder.at (x, _)  -> x = bank.spare
     | encoder.fixed _    -> false
 
 // A register that can change while the address is in use. If the address has the one of the
 // lowerer, the register d of the result serves, and rdx if there is none.
-let work_beside :=
-  | (it : encoder.place) (d : u32) : u32 -> match takes_spare it with
+let work_beside : encoder.place -> u32 -> u32 :=
+  | it d -> match takes_spare it with
     | false -> bank.spare
     | true  -> match d with
       | 16 -> encoder.rdx
       | _  -> d
 
 // Keep what rdx has for the function, unless the result d comes into it.
-let borrow :=
-  | (b : bytes) (w d to : u32) : u32 -> match w with
+let borrow : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b w d to -> match w with
     | 2 -> compute.aside b w d to
     | _ -> to
 
-let give_back :=
-  | (b : bytes) (w d to : u32) : u32 -> match w with
+let give_back : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b w d to -> match w with
     | 2 -> compute.back b w d to
     | _ -> to
 
@@ -120,13 +120,8 @@ let step := (
   | subtracts
 )
 
-let trade :=
-  | (b : bytes)
-    (at : u32)
-    (what : step)
-    (w : u32)
-    (it : encoder.place)
-    (to : u32) : u32 -> (
+let trade : bytes -> u32 -> step -> u32 -> encoder.place -> u32 -> u32 :=
+  | b at what w it to -> (
     let terms := code.terms b at;
     let next  := values.bring b (cells.load b (at + 6)) w to;
     match what with
@@ -137,8 +132,8 @@ let trade :=
           |> encoder.exchange_and_add b (orders.width terms) w it
   )
 
-let change :=
-  | (b : bytes) (at v to : u32) : u32 -> (
+let change : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
     let op := code.terms b at |> orders.operation;
     let d  := values.register b v;
     match op with
@@ -149,8 +144,8 @@ let change :=
       | _ -> in_circle b at v (words.arithmetic_of op) to
   )
 
-let old_from :=
-  | (b : bytes) (at v : u32) (what : step) (d to : u32) : u32 -> (
+let old_from : bytes -> u32 -> u32 -> step -> u32 -> u32 -> u32 :=
+  | b at v what d to -> (
     let (it, next) := place b at to;
     let w := work_beside it d;
     borrow b w d next
@@ -160,8 +155,8 @@ let old_from :=
   )
 
 // Take the old word from register w. A narrow one gets zeros above it.
-let old_word :=
-  | (b : bytes) (at v w to : u32) : u32 -> (
+let old_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v w to -> (
     let next := match values.is_unread b v with
       | true  -> to
       | false -> match code.terms b at |> orders.width with
@@ -172,8 +167,8 @@ let old_word :=
   )
 
 // Without a reader one instruction does each of the operations.
-let unread :=
-  | (b : bytes) (at : u32) (op : words.arithmetic) (to : u32) : u32 -> (
+let unread : bytes -> u32 -> words.arithmetic -> u32 -> u32 :=
+  | b at op to -> (
     let (it, next) := place b at to;
     let y    := cells.load b (at + 6);
     let wide := code.terms b at |> orders.width;
@@ -188,16 +183,16 @@ let unread :=
       )
   )
 
-let is_in_register :=
-  | (b : bytes) (v : u32) : bool -> match constants.is_known b v with
+let is_in_register : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
     | true  -> false
     | false -> values.register b v < 16
 
 // No instruction gives the old word of `and`, `or` and `xor`. So compute the new one from
 // what is there, and write it if that is still the same. Otherwise rax has the word that is
 // there now. The first look at the word may see any one, since the exchange decides.
-let in_circle :=
-  | (b : bytes) (at v : u32) (op : words.arithmetic) (to : u32) : u32 -> (
+let in_circle : bytes -> u32 -> u32 -> words.arithmetic -> u32 -> u32 :=
+  | b at v op to -> (
     let terms := code.terms b at;
     let type  := orders.type  terms;
     let wide  := orders.width terms;
@@ -216,8 +211,8 @@ let in_circle :=
   )
 
 // The address may not stay in rax, which gets the word.
-let beside_rax :=
-  | (b : bytes) (it : encoder.place) (to : u32) : (encoder.place, u32) -> match it with
+let beside_rax : bytes -> encoder.place -> u32 -> (encoder.place, u32) :=
+  | b it to -> match it with
     | encoder.at (x, n)  -> match x with
       | 0 -> (
         encoder.at (bank.spare, n),
@@ -227,29 +222,29 @@ let beside_rax :=
     | encoder.register x -> (encoder.register x, to)
     | encoder.fixed    n -> (encoder.fixed    n, to)
 
-let save :=
-  | (b : bytes) (x to : u32) : u32 -> compute.aside b x 16 to
+let save : bytes -> u32 -> u32 -> u32 :=
+  | b x to -> compute.aside b x 16 to
 
-let restore :=
-  | (b : bytes) (x d to : u32) : u32 -> compute.back b x d to
+let restore : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x d to -> compute.back b x d to
 
 // A literal that no instruction holds waits in a fixed place, where no copy is under way.
 let long_literal := encoder.fixed layout.asked
 
-let write_long :=
-  | (b : bytes) (y to : u32) : u32 -> match is_long b y with
+let write_long : bytes -> u32 -> u32 -> u32 :=
+  | b y to -> match is_long b y with
     | true  -> values.write_literal b y long_literal to
     | false -> to
 
-let is_long :=
-  | (b : bytes) (y : u32) : bool -> match constants.is_known b y with
+let is_long : bytes -> u32 -> bool :=
+  | b y -> match constants.is_known b y with
     | false -> false
     | true  -> match values.is_short b (constants.type b y) y with
       | true  -> false
       | false -> true
 
-let operate :=
-  | (b : bytes) (op : words.arithmetic) (type w y to : u32) : u32 -> match y with
+let operate : bytes -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op type w y to -> match y with
     | _ when is_long b y -> encoder.operation_with b op type w long_literal to
     | _ when constants.is_known b y ->
       encoder.operation_number b op type w (constants.low b y) to
@@ -257,15 +252,15 @@ let operate :=
       encoder.operation_with b op type w (saved_place b y w) to
 
 // Where a value is while rax and w are in use.
-let saved_place :=
-  | (b : bytes) (v w : u32) : encoder.place -> match values.register b v with
+let saved_place : bytes -> u32 -> u32 -> encoder.place :=
+  | b v w -> match values.register b v with
     | 0            -> compute.aside_of encoder.rax
     | 2 when w = 2 -> compute.aside_of encoder.rdx
     | _            -> values.place b v
 
 // `cmpxchg` compares rax with the word in the memory, and leaves the old word there.
-let compare_and_swap :=
-  | (b : bytes) (at v to : u32) : u32 -> (
+let compare_and_swap : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
     let c := cells.load b (at + 8);
     let (found, there) := place b at to;
     let (it, next) := beside_rax b found there;
@@ -287,25 +282,25 @@ let compare_and_swap :=
     give_back_beside b (borrowed own w) v done |> give_back_beside b encoder.rax v
   )
 
-let borrowed :=
-  | (own : bool) (w : u32) : u32 -> match own with
+let borrowed : bool -> u32 -> u32 :=
+  | own w -> match own with
     | true  -> bank.spare
     | false -> w
 
-let expect :=
-  | (b : bytes) (y w to : u32) : u32 -> match y with
+let expect : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b y w to -> match y with
     | _ when constants.is_known b y  -> values.literal b y encoder.rax to
     | _ when values.register b y = 0 -> to
     | _ -> encoder.load b 1 encoder.rax (saved_place b y w) to
 
-let success :=
-  | (b : bytes) (v to : u32) : u32 -> match values.is_unread b v with
+let success : bytes -> u32 -> u32 -> u32 :=
+  | b v to -> match values.is_unread b v with
     | true  -> to
     | false -> encoder.set_if b bank.spare encoder.equal to
 
 // Two results can come into the register.
-let give_back_beside :=
-  | (b : bytes) (w v to : u32) : u32 -> match w with
+let give_back_beside : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b w v to -> match w with
     | _ when w = bank.spare                -> to
     | _ when values.register b v = w       -> to
     | _ when values.register b (v + 1) = w -> to

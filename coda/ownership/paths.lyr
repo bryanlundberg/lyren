@@ -33,20 +33,20 @@ let env.package.ownership.loans
 //   +16  avail[0..47] (96B, 2B each)
 //   +112 dead[0..47]  (96B, 2B each)
 //   +208 pad (48B)
-let env_row :=
-  | (blk : u32) : u32 -> places.block_env + blk * places.env_stride
+let env_row : u32 -> u32 :=
+  | blk -> places.block_env + blk * places.env_stride
 
 let max_tokens := 48
 
-let {pub} reset_blocks :=
-  | (b : bytes) (count : u32) : u32 -> (
+let {pub} reset_blocks : bytes -> u32 -> u32 :=
+  | b count -> (
     let _ := cells.clear b places.block_env
       (places.block_env + count * places.env_stride);
     count_preds b 0 count
   )
 
-let count_preds :=
-  | (b : bytes) (blk count : u32) : u32 -> match blk = count with
+let count_preds : bytes -> u32 -> u32 -> u32 :=
+  | b blk count -> match blk = count with
     | true  -> 0
     | false -> (
       let end_a := flow.ending b blk;
@@ -55,8 +55,8 @@ let count_preds :=
       count_preds b (blk + 1) count
     )
 
-let bump_preds :=
-  | (b : bytes) (end_a edge left : u32) : u32 -> match left with
+let bump_preds : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b end_a edge left -> match left with
     | 0 -> 0
     | _ -> (
       let dst := code.edge_target b edge;
@@ -66,27 +66,27 @@ let bump_preds :=
       bump_preds b end_a nxt rem
     )
 
-let {pub} is_visited :=
-  | (b : bytes) (blk : u32) : bool -> 0 < cells.load b (env_row blk)
+let {pub} is_visited : bytes -> u32 -> bool :=
+  | b blk -> 0 < cells.load b (env_row blk)
 
-let {pub} pred_count :=
-  | (b : bytes) (blk : u32) : u32 -> cells.load b (env_row blk + 2)
+let {pub} pred_count : bytes -> u32 -> u32 :=
+  | b blk -> cells.load b (env_row blk + 2)
 
-let {pub} save_exit_facts :=
-  | (b : bytes) (blk : u32) : u32 -> (
+let {pub} save_exit_facts : bytes -> u32 -> u32 :=
+  | b blk -> (
     let p := bounds.facts_save b;
     cells.store4 b (env_row blk + 12) p
   )
 
-let {pub} exit_facts :=
-  | (b : bytes) (blk : u32) : u32 -> cells.load4 b (env_row blk + 12)
+let {pub} exit_facts : bytes -> u32 -> u32 :=
+  | b blk -> cells.load4 b (env_row blk + 12)
 
 // Working linear token set at places.cur_avail: count (2B) + tokens[0..47] (2B each).
-let {pub} avail_clear :=
-  | (b : bytes) : u32 -> cells.store b places.cur_avail 0
+let {pub} avail_clear : bytes -> u32 :=
+  | b -> cells.store b places.cur_avail 0
 
-let {pub} avail_add :=
-  | (b : bytes) (v : u32) : u32 -> (
+let {pub} avail_add : bytes -> u32 -> u32 :=
+  | b v -> (
     let n := cells.load b places.cur_avail;
     match n < max_tokens with
       | false -> check.refuse_f b 1
@@ -97,14 +97,14 @@ let {pub} avail_add :=
   )
 
 // Consume linear value v from places.cur_avail; refuses with F3 if not currently available!
-let {pub} avail_consume :=
-  | (b : bytes) (v : u32) : u32 -> (
+let {pub} avail_consume : bytes -> u32 -> u32 :=
+  | b v -> (
     let n := cells.load b places.cur_avail;
     consume_at b places.cur_avail v 0 n
   )
 
-let consume_at :=
-  | (b : bytes) (base v i n : u32) : u32 -> match i = n with
+let consume_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b base v i n -> match i = n with
     | true  -> check.refuse_f b 3
     | false -> match cells.load b (base + 2 + i * 2) = v with
       | false -> consume_at b base v (i + 1) n
@@ -118,16 +118,16 @@ let consume_at :=
       )
 
 // Consume v if its type is linear (state or own); no-op for copyable types.
-let {pub} use_val :=
-  | (b : bytes) (v : u32) : u32 -> match types.is_linear b (check.val_type b v) with
+let {pub} use_val : bytes -> u32 -> u32 :=
+  | b v -> match types.is_linear b (check.val_type b v) with
     | true  -> avail_consume b v
     | false -> 0
 
-let {pub} use_list :=
-  | (b : bytes) (list : u32) : u32 -> use_range b (list + 2) (code.after_list b list)
+let {pub} use_list : bytes -> u32 -> u32 :=
+  | b list -> use_range b (list + 2) (code.after_list b list)
 
-let use_range :=
-  | (b : bytes) (at stop : u32) : u32 -> match at = stop with
+let use_range : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at = stop with
     | true  -> 0
     | false -> (
       let _ := use_val b (cells.load b at);
@@ -135,25 +135,24 @@ let use_range :=
     )
 
 // Snapshot/restore cur_avail for mutually exclusive outgoing edges (switch/alloc/invoke).
-let {pub} snapshot_avail :=
-  | (b : bytes) : u32 -> (
+let {pub} snapshot_avail : bytes -> u32 :=
+  | b -> (
     let n := cells.load b places.cur_avail;
     cells.copy b places.cur_avail (places.cur_avail + 2 + n * 2) places.tmp_avail
   )
 
-let {pub} restore_avail :=
-  | (b : bytes) : u32 -> (
+let {pub} restore_avail : bytes -> u32 :=
+  | b -> (
     let n := cells.load b places.tmp_avail;
     cells.copy b places.tmp_avail (places.tmp_avail + 2 + n * 2) places.cur_avail
   )
 
 // Check that no live slot with origin (blk, idx) is currently in cur_avail (slot loop re-entry).
-let {pub} check_slot_reentry :=
-  | (b : bytes) (oblk oidx : u32) : u32 ->
-    scan_slot_origin b oblk oidx 0 (cells.load b places.cur_avail)
+let {pub} check_slot_reentry : bytes -> u32 -> u32 -> u32 :=
+  | b oblk oidx -> scan_slot_origin b oblk oidx 0 (cells.load b places.cur_avail)
 
-let scan_slot_origin :=
-  | (b : bytes) (oblk oidx i n : u32) : u32 -> match i = n with
+let scan_slot_origin : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b oblk oidx i n -> match i = n with
     | true  -> 0
     | false -> (
       let v := cells.load b (places.cur_avail + 2 + i * 2);
@@ -163,9 +162,8 @@ let scan_slot_origin :=
       scan_slot_origin b oblk oidx (i + 1) n
     )
 
-let check_own_origin :=
-  | (b : bytes) (v oblk oidx : u32) : u32 ->
-    match grants.own_kind b v = types.by_slot with
+let check_own_origin : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v oblk oidx -> match grants.own_kind b v = types.by_slot with
       | false -> 0
       | true  -> (
         let r := places.val_own + v * 16;
@@ -178,16 +176,16 @@ let check_own_origin :=
 
 // Check that cur_avail is completely empty at return / return_as / tail.
 // An unfreed slot own is F16; any other leaked own or state is F4.
-let {pub} check_all_consumed :=
-  | (b : bytes) : u32 -> (
+let {pub} check_all_consumed : bytes -> u32 :=
+  | b -> (
     let n := cells.load b places.cur_avail;
     match n with
       | 0 -> 0
       | _ -> check_leak_kind b 0 n
   )
 
-let check_leak_kind :=
-  | (b : bytes) (i n : u32) : u32 -> match i = n with
+let check_leak_kind : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match i = n with
     | true  -> check.refuse_f b 4
     | false -> (
       let v := cells.load b (places.cur_avail + 2 + i * 2);
@@ -199,8 +197,8 @@ let check_leak_kind :=
     )
 
 // Load block blk's saved entry environment (avail + block's own linear args, dead, facts).
-let {pub} enter_block :=
-  | (b : bytes) (blk : u32) : u32 -> (
+let {pub} enter_block : bytes -> u32 -> u32 :=
+  | b blk -> (
     let r  := env_row blk;
     let na := cells.load b (r + 4);
     let _  := cells.store b places.cur_avail na;
@@ -212,8 +210,8 @@ let {pub} enter_block :=
     add_block_linear_args b blk
   )
 
-let load_block_facts :=
-  | (b : bytes) (blk r : u32) : u32 -> (
+let load_block_facts : bytes -> u32 -> u32 -> u32 :=
+  | b blk r -> (
     let _ := match 1 < pred_count b blk with
       | true  -> (
         let dom := flow.idom b blk;
@@ -226,16 +224,16 @@ let load_block_facts :=
   )
 
 // Re-materialize declared state grant facts on block entry (memory.md section 4 & 5).
-let assume_block_declared_grants :=
-  | (b : bytes) (blk : u32) : u32 -> (
+let assume_block_declared_grants : bytes -> u32 -> u32 :=
+  | b blk -> (
     let list  := flow.start b blk;
     let count := cells.load b list;
     let fv    := flow.first_val b blk;
     assume_block_args_loop b list fv 0 count
   )
 
-let assume_block_args_loop :=
-  | (b : bytes) (list fv k count : u32) : u32 -> match k = count with
+let assume_block_args_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b list fv k count -> match k = count with
     | true  -> 0
     | false -> (
       let t := cells.load b (list + 2 + 2 * k);
@@ -248,16 +246,16 @@ let assume_block_args_loop :=
       assume_block_args_loop b list fv (k + 1) count
     )
 
-let add_block_linear_args :=
-  | (b : bytes) (blk : u32) : u32 -> (
+let add_block_linear_args : bytes -> u32 -> u32 :=
+  | b blk -> (
     let list  := flow.start b blk;
     let count := cells.load b list;
     let fv    := flow.first_val b blk;
     add_lin_loop b list fv 0 count
   )
 
-let add_lin_loop :=
-  | (b : bytes) (list fv k count : u32) : u32 -> match k = count with
+let add_lin_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b list fv k count -> match k = count with
     | true  -> 0
     | false -> (
       let t := cells.load b (list + 2 + 2 * k);
@@ -268,8 +266,8 @@ let add_lin_loop :=
     )
 
 // Initialize an unreachable block cleanly (sees only its own args).
-let {pub} init_unreachable :=
-  | (b : bytes) (blk : u32) : u32 -> (
+let {pub} init_unreachable : bytes -> u32 -> u32 :=
+  | b blk -> (
     let _     := avail_clear b;
     let _     := cells.store b places.cur_dead 0;
     let _     := bounds.facts_clear b;
@@ -280,8 +278,8 @@ let {pub} init_unreachable :=
     add_block_linear_args b blk
   )
 
-let init_unreach_args :=
-  | (b : bytes) (list fv k count : u32) : u32 -> match k = count with
+let init_unreach_args : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b list fv k count -> match k = count with
     | true  -> 0
     | false -> (
       let t := cells.load b (list + 2 + 2 * k);
@@ -290,8 +288,8 @@ let init_unreach_args :=
       init_unreach_args b list fv (k + 1) count
     )
 
-let init_one_unreach :=
-  | (b : bytes) (t v fv : u32) : u32 -> match types.is_ptr b t with
+let init_one_unreach : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b t v fv -> match types.is_ptr b t with
     | true  -> (
       let al  := types.ptr_align b t;
       let obj := grants.new_object b grants.obj_param 0 al 0;
@@ -308,8 +306,8 @@ let init_one_unreach :=
 // `extra_kind`: 0 = normal edge, 1 = alloc ok (appends ptr/own/state), 2 = alloc fail (state),
 //               3 = invoke outcome (appends outcome results).
 // When extra_kind != 0, caller has already initialized the suffix values at `fv + n_explicit`.
-let {pub} check_edge_transfer :=
-  | (b : bytes) (src dst edge_vals n_explicit extra_kind : u32) : u32 -> (
+let {pub} check_edge_transfer : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b src dst edge_vals n_explicit extra_kind -> (
     let r       := env_row dst;
     let tlist   := flow.start     b dst;
     let fv      := flow.first_val b dst;
@@ -324,9 +322,9 @@ let {pub} check_edge_transfer :=
   )
 
 // Check and propagate each explicit edge operand against target block parameter k.
-let check_edge_explicit_args :=
-  | (b : bytes) (tlist fv edge_vals k n : u32) (visited : bool) : u32 ->
-    match k = n with
+let check_edge_explicit_args :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b tlist fv edge_vals k n visited -> match k = n with
       | true  -> 0
       | false -> (
         let t     := cells.load b (tlist + 2 + 2 * k);
@@ -336,9 +334,8 @@ let check_edge_explicit_args :=
         check_edge_explicit_args b tlist fv edge_vals (k + 1) n visited
       )
 
-let transfer_one_arg :=
-  | (b : bytes) (t arg_v dst_v edge_vals : u32) (visited : bool) : u32 ->
-    match types.is_ptr b t with
+let transfer_one_arg : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b t arg_v dst_v edge_vals visited -> match types.is_ptr b t with
       | true  -> transfer_ptr_arg b t arg_v dst_v visited
       | false -> match types.is_own b t with
         | true  -> transfer_own_arg b t arg_v dst_v visited
@@ -346,8 +343,8 @@ let transfer_one_arg :=
           | true  -> transfer_state_arg b t arg_v dst_v edge_vals visited
           | false -> transfer_scalar_arg b arg_v dst_v visited
 
-let transfer_ptr_arg :=
-  | (b : bytes) (t arg_v dst_v : u32) (visited : bool) : u32 -> (
+let transfer_ptr_arg : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b t arg_v dst_v visited -> (
     let req_al := types.ptr_align b t;
     let _      := match grants.ptr_align b arg_v < req_al with
       | true  -> check.refuse_f b 8
@@ -358,16 +355,16 @@ let transfer_ptr_arg :=
       | true  -> 0
   )
 
-let transfer_own_arg :=
-  | (b : bytes) (t arg_v dst_v : u32) (visited : bool) : u32 -> match visited with
+let transfer_own_arg : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b t arg_v dst_v visited -> match visited with
     | false -> (
       let r := places.val_own + arg_v * 16;
       cells.copy b r (r + 16) (places.val_own + dst_v * 16)
     )
     | true  -> check_own_join b arg_v dst_v
 
-let check_own_join :=
-  | (b : bytes) (arg_v dst_v : u32) : u32 -> (
+let check_own_join : bytes -> u32 -> u32 -> u32 :=
+  | b arg_v dst_v -> (
     let same_k := grants.own_kind    b arg_v = grants.own_kind    b dst_v;
     let same_b := grants.own_by_name b arg_v = grants.own_by_name b dst_v;
     let same_s := bounds.prove_eq b (grants.own_size b arg_v) (grants.own_size b dst_v);
@@ -380,8 +377,8 @@ let check_own_join :=
           | false -> check.refuse_f b 6
   )
 
-let transfer_state_arg :=
-  | (b : bytes) (t arg_v dst_v edge_vals : u32) (visited : bool) : u32 -> (
+let transfer_state_arg : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b t arg_v dst_v edge_vals visited -> (
     let incoming := grants.state_of b arg_v;
     match types.tag_of b t = types.tag_state with
       | true  -> (
@@ -397,8 +394,8 @@ let transfer_state_arg :=
           | false -> check.refuse_f b 6
   )
 
-let transfer_scalar_arg :=
-  | (b : bytes) (arg_v dst_v : u32) (visited : bool) : u32 -> match visited with
+let transfer_scalar_arg : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b arg_v dst_v visited -> match visited with
     | false -> (
       let e := match 1 < pred_count b (check.val_block b dst_v) with
         | true  -> bounds.make_var b dst_v
@@ -407,8 +404,8 @@ let transfer_scalar_arg :=
     )
     | true  -> 0
 
-let record_first_entry :=
-  | (b : bytes) (dst r : u32) : u32 -> (
+let record_first_entry : bytes -> u32 -> u32 -> u32 :=
+  | b dst r -> (
     let na := cells.load b places.cur_avail;
     let nd := cells.load b places.cur_dead;
     let _  := cells.store b r 1;
@@ -423,8 +420,8 @@ let record_first_entry :=
   )
 
 // On second+ arrival at dst (join or loop back-edge), outer linear tokens & dead objects must match!
-let verify_join_entry :=
-  | (b : bytes) (dst r : u32) (is_back : bool) : u32 -> (
+let verify_join_entry : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b dst r is_back -> (
     let na1    := cells.load b (r + 4);
     let na2    := cells.load b places.cur_avail;
     let same_a := match na1 = na2 with
@@ -445,18 +442,18 @@ let verify_join_entry :=
       | false -> check.refuse_f b 6
   )
 
-let sets_equal_u16 :=
-  | (b : bytes) (a c n : u32) : bool -> subset_u16 b a c 0 n
+let sets_equal_u16 : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b a c n -> subset_u16 b a c 0 n
 
-let subset_u16 :=
-  | (b : bytes) (a c i n : u32) : bool -> match i = n with
+let subset_u16 : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b a c i n -> match i = n with
     | true  -> true
     | false -> match contains_u16 b c (cells.load b (a + i * 2)) 0 n with
       | false -> false
       | true  -> subset_u16 b a c (i + 1) n
 
-let contains_u16 :=
-  | (b : bytes) (arr x i n : u32) : bool -> match i = n with
+let contains_u16 : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b arr x i n -> match i = n with
     | true  -> false
     | false -> match cells.load b (arr + i * 2) = x with
       | true  -> true
@@ -465,8 +462,8 @@ let contains_u16 :=
 // Extract branch facts on a switch edge when cond was defined by lt_u, eq, or ne.
 // `cond_inst`: offset of the instruction defining cond (0 if not a comparison).
 // `is_zero_case`: true if this edge means cond == 0 (false); false if cond != 0 (true).
-let {pub} assume_branch_fact :=
-  | (b : bytes) (cond_inst : u32) (is_zero_case : bool) : u32 -> match cond_inst with
+let {pub} assume_branch_fact : bytes -> u32 -> bool -> u32 :=
+  | b cond_inst is_zero_case -> match cond_inst with
     | 0 -> 0
     | _ -> (
       let op := code.op_of b cond_inst;
@@ -477,8 +474,8 @@ let {pub} assume_branch_fact :=
       apply_cmp_fact b op ea ec is_zero_case
     )
 
-let apply_cmp_fact :=
-  | (b : bytes) (op ea ec : u32) (is_zero : bool) : u32 -> match op with
+let apply_cmp_fact : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b op ea ec is_zero -> match op with
     | 16 -> match is_zero with
       | true  -> bounds.assume_le b ec ea
       | false -> (

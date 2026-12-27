@@ -1,5 +1,9 @@
 // Lab A shows a tagged tree. Objects become arrays of key-value pairs.
 // Keep the source untouched and render only after complete validation.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 let json_display := (
   | formatted     bytes
@@ -8,8 +12,8 @@ let json_display := (
   | display_limit
 )
 
-let display_json :=
-  | (source : bytes) -> match size source with
+let display_json : bytes -> json_display :=
+  | source -> match size source with
     | _ when 65536 < size source -> input_limit
     | _ -> match parse_json source with
       | invalid_json (at, reason) -> invalid_value (at, reason)
@@ -21,16 +25,17 @@ let display_capacity := 131072
 // Reserve room for the last step before checking the output limit. One
 // step emits at most one source token plus four lines with up to 768
 // spaces each and fixed punctuation. Never publish a partial result.
-let display_checked :=
-  | (source : bytes) : json_display -> (
+let display_checked : bytes -> json_display :=
+  | source -> (
     let room := (display_capacity + (size source)) + 4096;
     display_walk source (alloc room) (alloc 128) 0 0 0 0
   )
 
 // Depth counts open source collections. Level counts displayed nesting,
 // including the tag objects and the additional arrays around each pair.
-let display_walk :=
-  | (source out stack : bytes) (pos n depth level : u32) : json_display -> (
+let display_walk :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> json_display :=
+  | source out stack pos n depth level -> (
     let i     := json_spaces source pos;
     let byte  := json_byte   source i;
     let close := closing_byte byte;
@@ -60,8 +65,8 @@ let display_walk :=
       )
   )
 
-let next_child :=
-  | (source out : bytes) (i n level close : u32) : (u32, u32) -> match close with
+let next_child : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | source out i n level close -> match close with
     | 93 -> (i + 1, new_line out (add_byte out n 44) level)
     | _  -> (
       let comma := add_byte out (end_pair out n level) 44;
@@ -69,23 +74,21 @@ let next_child :=
       begin_pair source out (json_spaces source (i + 1)) line level
     )
 
-let new_line :=
-  | (out : bytes) (n level : u32) : u32 ->
-    indent out (add_byte out n 10) (level * 2)
+let new_line : bytes -> u32 -> u32 -> u32 :=
+  | out n level -> indent out (add_byte out n 10) (level * 2)
 
-let indent :=
-  | (out : bytes) (n left : u32) : u32 -> match left with
+let indent : bytes -> u32 -> u32 -> u32 :=
+  | out n left -> match left with
     | 0 -> n
     | _ -> indent out (add_byte out n 32) (left - 1)
 
-let end_pair :=
-  | (out : bytes) (n level : u32) : u32 ->
-    add_byte out (new_line out n (level - 1)) 93
+let end_pair : bytes -> u32 -> u32 -> u32 :=
+  | out n level -> add_byte out (new_line out n (level - 1)) 93
 
 // An object entry adds one level for the pair. Its key is a plain
 // string. Its value goes through the same path as an array element.
-let begin_pair :=
-  | (source out : bytes) (i n level : u32) : (u32, u32) -> (
+let begin_pair : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | source out i n level -> (
     let open  := add_byte out n 91;
     let start := new_line out open level;
     let (next, end) := quoted_string source out i start;
@@ -94,8 +97,8 @@ let begin_pair :=
     (colon + 1, new_line out comma level)
   )
 
-let open_group :=
-  | (source out : bytes) (i n level close : u32) : (u32, u32, u32) -> (
+let open_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | source out i n level close -> (
     let tag := match close with
       | 93 -> "\"array\": ["
       | _  -> "\"object\": [";
@@ -114,23 +117,22 @@ let open_group :=
       )
   )
 
-let begin_tag :=
-  | (out : bytes) (n level : u32) (tag : bytes) : u32 -> (
+let begin_tag : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | out n level tag -> (
     let line := new_line out (add_byte out n 123) (level + 1);
     add_text out line tag
   )
 
-let end_tag :=
-  | (out : bytes) (n level : u32) : u32 ->
-    add_byte out (new_line out n level) 125
+let end_tag : bytes -> u32 -> u32 -> u32 :=
+  | out n level -> add_byte out (new_line out n level) 125
 
 let closes_group : u32 -> bool :=
   | 93  -> true
   | 125 -> true
   | _   -> false
 
-let close_group :=
-  | (out : bytes) (n level close : u32) : (u32, u32) -> (
+let close_group : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | out n level close -> (
     let (end, parent) := match close with
       | 93 -> (n, level - 2)
       | _  -> (end_pair out n level, level - 3);
@@ -138,8 +140,8 @@ let close_group :=
     (end_tag out array_end parent, parent)
   )
 
-let render_scalar :=
-  | (source out : bytes) (i n level : u32) : (u32, u32) -> match get (source, i) with
+let render_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | source out i n level -> match get (source, i) with
     | 34  -> (
       let start := begin_tag out n level "\"text\": ";
       let (next, end) := quoted_string source out i start;
@@ -150,8 +152,8 @@ let render_scalar :=
     | 116 -> (i + 4, add_range out n source i (i + 4))
     | _   -> render_number source out i n level
 
-let render_number :=
-  | (source out : bytes) (i n level : u32) : (u32, u32) -> (
+let render_number : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | source out i n level -> (
     let start := begin_tag out n level "\"number\": \"";
     match json_number source i with
       | json_error _   -> (write 256, 0)

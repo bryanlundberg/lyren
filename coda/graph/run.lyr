@@ -54,13 +54,13 @@ let {pub} outcome := (
 //   8  the value of the caller that takes the first result
 //   10 the row of the function's first block
 //   12 the end of the frame
-let value :=
-  | (frame n : u32) : u32 -> frame + 16 + 8 * n
+let value : u32 -> u32 -> u32 :=
+  | frame n -> frame + 16 + 8 * n
 
 // Check every function and give each of its blocks a row, if there is room
 // for them and for the memory of the module.
-let {pub} link :=
-  | (b : bytes) : places.space -> match cells.load4 b places.memory with
+let {pub} link : bytes -> places.space :=
+  | b -> match cells.load4 b places.memory with
     | _ when state.page_room b < cells.load4 b places.memory -> places.overflows
     | _ -> (
       let _ := check.data    b;
@@ -69,8 +69,8 @@ let {pub} link :=
       link_from b (imports.stop b) 0
     )
 
-let link_from :=
-  | (b : bytes) (at first : u32) : places.space -> match at with
+let link_from : bytes -> u32 -> u32 -> places.space :=
+  | b at first -> match at with
     | _ when at = cells.load4 b places.code_end -> places.fits
     | _ -> (
       let next  := check.loaded b at;
@@ -86,8 +86,8 @@ let link_from :=
         )
     )
 
-let note :=
-  | (b : bytes) (n count first : u32) : u32 -> match n with
+let note : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count first -> match n with
     | _ when n = count -> 0
     | _ -> (
       let row := state.rows + 6 * (first + n);
@@ -98,8 +98,8 @@ let note :=
 
 // Give function n its frame at a place. The caller's parts are set apart. The first frame
 // may start right at the end of the room that `near`, a frame of the same thread, has.
-let enter :=
-  | (b : bytes) (n frame near : u32) : places.space -> (
+let enter : bytes -> u32 -> u32 -> u32 -> places.space :=
+  | b n frame near -> (
     let end := names.values b n |> value frame;
     match end with
       | _ when state.room_end b near < end -> places.overflows
@@ -119,9 +119,8 @@ let reserve := places.reserve
 
 // Run function n, whose inputs stand in the first frame. The tool can do
 // `most` cheap transitions.
-let {pub} function :=
-  | (b : bytes) (n most request : u32) : outcome ->
-    match enter b n state.stack state.stack with
+let {pub} function : bytes -> u32 -> u32 -> u32 -> outcome :=
+  | b n most request -> match enter b n state.stack state.stack with
       | places.fits -> (
         let count := names.code b n |> code.inputs b |> cells.load b;
         let start := state.rows + 6 * names.mark b n |> cells.load4 b;
@@ -145,8 +144,8 @@ let {pub} function :=
 // thread takes as long as a few transitions.
 let turn_cost := 4
 
-let turns :=
-  | (b : bytes) (fuel : u32) : outcome -> (
+let turns : bytes -> u32 -> outcome :=
+  | b fuel -> (
     let _    := threads.pass_turn b;
     let left := cells.load4 b reserve;
     match least fuel (left / turn_cost) with
@@ -167,8 +166,8 @@ let turns :=
   )
 
 // The run ends with thread 0, and no other one may be left then.
-let leave :=
-  | (b : bytes) (fuel : u32) : outcome -> match threads.current b with
+let leave : bytes -> u32 -> outcome :=
+  | b fuel -> match threads.current b with
     | 0 -> match threads.is_alone b with
       | true  -> returned
       | false -> trapped
@@ -177,15 +176,15 @@ let leave :=
       turns b fuel
     )
 
-let least :=
-  | (a c : u32) : u32 -> match a with
+let least : u32 -> u32 -> u32 :=
+  | a c -> match a with
     | _ when a < c -> a
     | _            -> c
 
 // Take one unit of fuel for a transition that counts for so many more. They
 // come out of the reserve, and out of the fuel when nothing is left there.
-let pay :=
-  | (b : bytes) (fuel more : u32) : u32 -> match more with
+let pay : bytes -> u32 -> u32 -> u32 :=
+  | b fuel more -> match more with
     | 0 -> fuel - 1
     | _ -> (
       let left := cells.load4 b reserve;
@@ -195,20 +194,20 @@ let pay :=
 
 // A literal takes a unit of fuel in Wire v1. Wire v2 has none, so one there only takes a
 // transition out of what the tool can do.
-let after_literal :=
-  | (b : bytes) (fuel : u32) : u32 -> match get (b, places.is_second) with
+let after_literal : bytes -> u32 -> u32 :=
+  | b fuel -> match get (b, places.is_second) with
     | 0 -> fuel - 1
     | _ -> pay b (fuel + 1) 1
 
-let without :=
-  | (debt fuel : u32) : u32 -> match fuel with
+let without : u32 -> u32 -> u32 :=
+  | debt fuel -> match fuel with
     | _ when fuel < debt -> 0
     | _                  -> fuel - debt
 
 // How many more transitions an operation counts for. Those that go through the
 // bits of their operands take long.
-let extra :=
-  | (op type : u32) : u32 -> match words.arithmetic_of op with
+let extra : u32 -> u32 -> u32 :=
+  | op type -> match words.arithmetic_of op with
     | words.add   -> 0
     | words.sub   -> 0
     | words.mul   -> 0
@@ -228,8 +227,8 @@ let extra :=
     | words.lt_s  -> 0
 
 // The same for an operation on floats. A quotient and a root get one bit after the other.
-let on_floats_more :=
-  | (op : u32) : u32 -> match words.floating_of op with
+let on_floats_more : u32 -> u32 :=
+  | op -> match words.floating_of op with
     | words.fadd      -> 2
     | words.fsub      -> 2
     | words.fmul      -> 2
@@ -249,8 +248,8 @@ let on_floats_more :=
 
 // One transition. at is the instruction and next the value that it defines. A thread
 // without fuel is only at the end of its turn and keeps where it goes on.
-let step :=
-  | (b : bytes) (fuel frame at next : u32) : outcome -> match fuel with
+let step : bytes -> u32 -> u32 -> u32 -> u32 -> outcome :=
+  | b fuel frame at next -> match fuel with
     | 0 -> (
       let _ := match state.has_threads b with
         | true  -> threads.park b frame at next
@@ -349,14 +348,14 @@ let step :=
     )
 
 // The place of input k of an operation on vectors, or 0 if it takes fewer.
-let nth_value :=
-  | (b : bytes) (frame first k last : u32) : u32 -> match first + 2 * k with
+let nth_value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame first k last -> match first + 2 * k with
     | _ when first + 2 * k < last -> cells.load b (first + 2 * k) |> value frame
     | _                           -> 0
 
 // An action, unless an access of it would race.
-let act :=
-  | (b : bytes) (fuel frame next at : u32) : outcome -> (
+let act : bytes -> u32 -> u32 -> u32 -> u32 -> outcome :=
+  | b fuel frame next at -> (
     let op    := code.operation b at;
     let count := words.taken op;
     let x     := operand b frame at 0 count;
@@ -381,8 +380,8 @@ let act :=
   )
 
 // Take the last eight bytes of a vector from its place in the memory, or write them there.
-let upper_half :=
-  | (b : bytes) (frame next at op place : u32) : u32 -> match op with
+let upper_half : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame next at op place -> match op with
     | 98 -> (
       let to := value frame next + state.above;
       cells.copy b place (place + 8) to
@@ -395,8 +394,8 @@ let upper_half :=
 
 // The same for an atomic form. Only when it is done it is known whether it has written, and
 // after a race nobody sees the memory.
-let atomic :=
-  | (b : bytes) (fuel frame next at : u32) : outcome -> (
+let atomic : bytes -> u32 -> u32 -> u32 -> u32 -> outcome :=
+  | b fuel frame next at -> (
     let op    := code.operation b at;
     let count := words.atomic_taken op;
     let terms := code.terms b at;
@@ -421,15 +420,15 @@ let atomic :=
   )
 
 // A read-modify-write counts for as many more as the operation that it does.
-let atomic_more :=
-  | (op terms : u32) : u32 -> match op with
+let atomic_more : u32 -> u32 -> u32 :=
+  | op terms -> match op with
     | 67 -> match orders.operation terms with
       | 0 -> 0
       | _ -> extra (orders.operation terms) (orders.type terms)
     | _  -> 0
 
-let define_atomic :=
-  | (b : bytes) (op frame next low high wrote : u32) : u32 -> (
+let define_atomic : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op frame next low high wrote -> (
     let to    := value frame next;
     let count := words.atomic_given op;
     let _     := match count with
@@ -449,8 +448,8 @@ let define_atomic :=
 
 // Start a thread with the inputs of the list, or define 0 if there is no number for it. Its
 // first frame has no caller, so its return ends it.
-let spawn :=
-  | (b : bytes) (fuel frame next at : u32) : outcome -> (
+let spawn : bytes -> u32 -> u32 -> u32 -> u32 -> outcome :=
+  | b fuel frame next at -> (
     let n     := cells.load b (at + 2);
     let list  := at + 4;
     let count := cells.load b list;
@@ -477,8 +476,8 @@ let spawn :=
 
 // Call function n with the inputs of a list, behind which the caller goes on. next is
 // the value that takes the first result.
-let call :=
-  | (b : bytes) (fuel frame next n list : u32) : outcome -> (
+let call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> outcome :=
+  | b fuel frame next n list -> (
     let new := cells.load4 b (frame + 12);
     match enter b n new frame with
       | places.fits -> (
@@ -495,14 +494,13 @@ let call :=
 
 // A reference is the number of its function while the module runs here. No instruction
 // shows that number to the program.
-let referred :=
-  | (b : bytes) (frame at : u32) : u32 ->
-    cells.load b (at + 2) |> value frame |> cells.load4 b
+let referred : bytes -> u32 -> u32 -> u32 :=
+  | b frame at -> cells.load b (at + 2) |> value frame |> cells.load4 b
 
 // How many more transitions an action counts for that goes over n bytes. To send them
 // takes as long as a transition for each. In the time of one, 32 are copied or filled.
-let moved :=
-  | (op n : u32) : u32 -> match words.action_of op with
+let moved : u32 -> u32 -> u32 :=
+  | op n -> match words.action_of op with
     | words.sending   -> n
     | words.copying   -> (n + 31) / 32
     | words.filling   -> (n + 31) / 32
@@ -523,14 +521,14 @@ let moved :=
     | words.stopping  -> 0
 
 // The word of operand k of an action that takes so many, or 0.
-let operand :=
-  | (b : bytes) (frame at k count : u32) : u32 -> match k with
+let operand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at k count -> match k with
     | _ when k < count ->
       cells.load b (at + 2 + 2 * k) |> value frame |> cells.load4 b
     | _                -> 0
 
-let high_half :=
-  | (b : bytes) (frame at k count : u32) : u32 -> match k with
+let high_half : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at k count -> match k with
     | _ when k < count -> (
       let place := cells.load b (at + 2 + 2 * k) |> value frame;
       cells.load4 b (place + 4)
@@ -538,8 +536,8 @@ let high_half :=
     | _                -> 0
 
 // The high half of the second operand if the action takes an i64 there, or 0.
-let high_operand :=
-  | (b : bytes) (frame at op : u32) : u32 -> match words.taken_type op 1 with
+let high_operand : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at op -> match words.taken_type op 1 with
     | 0 -> 0
     | _ -> (
       let place := cells.load b (at + 4) |> value frame;
@@ -548,8 +546,8 @@ let high_operand :=
 
 // Give an action its result if it has one. Return the value that the next
 // instruction defines.
-let define :=
-  | (b : bytes) (op frame next low high : u32) : u32 -> match words.given op with
+let define : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op frame next low high -> match words.given op with
     | 0 -> next
     | _ -> (
       let to := value frame next;
@@ -560,16 +558,15 @@ let define :=
 
 // A call copies each value once and an edge twice. Two copies count for a
 // transition.
-let half :=
-  | (count : u32) : u32 -> (count + 1) / 2
+let half : u32 -> u32 :=
+  | count -> (count + 1) / 2
 
 // Take the ending of a block. Return the frame in which the run goes on, with
 // its next instruction, the value that this one defines, and how many more
 // transitions the ending counts for. A frame of 0 means that the run is over,
 // and only then the outcome counts.
-let ending :=
-  | (b : bytes) (frame op at : u32) : (outcome, u32, u32, u32, u32) ->
-    match words.ending_of op with
+let ending : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
+  | b frame op at -> match words.ending_of op with
       | words.return   -> (
         let caller := cells.load4 b frame;
         match caller with
@@ -602,8 +599,8 @@ let ending :=
       | words.endless  -> (trapped, 0, 0, 0, 0)
 
 // Function n goes on in the frame, with the inputs of a list.
-let replace :=
-  | (b : bytes) (frame n list : u32) : (outcome, u32, u32, u32, u32) -> (
+let replace : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
+  | b frame n list -> (
     let _ := operands b frame list state.spare;
     match enter b n frame frame with
       | places.fits -> (
@@ -616,8 +613,8 @@ let replace :=
   )
 
 // Copy the values that a list names to a place outside of the frame.
-let operands :=
-  | (b : bytes) (frame list to : u32) : u32 -> (
+let operands : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b frame list to -> (
     let stop := code.after_list b list;
     let _    := match state.has_vectors b with
       | true  ->
@@ -626,8 +623,8 @@ let operands :=
     operands_from b frame (list + 2) stop to
   )
 
-let operands_from :=
-  | (b : bytes) (frame at stop to : u32) : u32 -> match at with
+let operands_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at stop to -> match at with
     | _ when at = stop -> 0
     | _ -> (
       let from := cells.load b at |> value frame;
@@ -637,8 +634,8 @@ let operands_from :=
     )
 
 // Copy so many values from outside of a frame.
-let move :=
-  | (b : bytes) (from count to : u32) : u32 -> (
+let move : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from count to -> (
     let _ := vectors.lift b from count to;
     cells.copy b from (from + 8 * count) to
   )
@@ -646,8 +643,8 @@ let move :=
 // Take an edge. All its operands are read before an input of the target is
 // written, since the target may be the block itself. Return its first
 // instruction, the value that this one defines and the number of operands.
-let follow :=
-  | (b : bytes) (frame edge : u32) : (u32, u32, u32) -> (
+let follow : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b frame edge -> (
     let row   := state.rows + 6 * (cells.load b (frame + 10) + cells.load b edge);
     let first := cells.load b (row  + 4);
     let count := cells.load b (edge + 2);
@@ -657,8 +654,8 @@ let follow :=
   )
 
 // Return the edge for a key and the number of cases that nobody looked at.
-let choose :=
-  | (b : bytes) (key at left : u32) : (u32, u32) -> match left with
+let choose : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b key at left -> match left with
     | 0 -> (at, 0)
     | _ when cells.load4 b at = key -> (at + 4, left)
     | _ -> choose b key (code.after_edge b (at + 4)) (left - 1)

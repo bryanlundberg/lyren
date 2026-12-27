@@ -20,8 +20,8 @@ Compile `model.lyr` followed by this entry with the
 [native compiler](../../../bootstrap/c0/core/).
 
 ~~~lyren
-let main :=
-  | (_ : u32) -> match simulate "abcdefghijk" 10 with
+let main : u32 -> u32 :=
+  | _ -> match simulate "abcdefghijk" 10 with
     | invalid_input -> write 256
     | completed (output, idle, end, _) -> match end with
       | 22 when idle = 2 -> write (get (output, 10))

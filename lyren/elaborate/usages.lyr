@@ -19,15 +19,14 @@ let lent_erased := 3
 // Report a move or an unused value even after a local takes the payload over.
 let lent_linear := 4
 
-let linear_payload :=
-  | (e : bytes) (index : u32) : bool ->
-    mask_has (get (e, elaborate_lent + index)) lent_linear
+let linear_payload : bytes -> u32 -> bool :=
+  | e index -> mask_has (get (e, elaborate_lent + index)) lent_linear
 
-let loan_state :=
-  | (e : bytes) (index : u32) : u32 -> get (e, elaborate_lent + index) % lent_linear
+let loan_state : bytes -> u32 -> u32 :=
+  | e index -> get (e, elaborate_lent + index) % lent_linear
 
-let set_lent :=
-  | (e : bytes) (index state : u32) : u32 -> match linear_payload e index with
+let set_lent : bytes -> u32 -> u32 -> u32 :=
+  | e index state -> match linear_payload e index with
     | true  -> put (e, elaborate_lent + index, lent_linear + state)
     | false -> put (e, elaborate_lent + index, state)
 
@@ -51,40 +50,40 @@ let duty_open    := 4
 // Added to one of these if the payload of a linear pattern is among the inputs.
 let duty_linear := 8
 
-let both_duties :=
-  | (a b : u32) : u32 -> (
+let both_duties : u32 -> u32 -> u32 :=
+  | a b -> (
     let flag := newer (a / duty_linear) (b / duty_linear) * duty_linear;
     flag + newer (a % duty_linear) (b % duty_linear)
   )
 
-let carries_linear :=
-  | (e : bytes) : bool -> duty_linear < get (e, carried_duty)
+let carries_linear : bytes -> bool :=
+  | e -> duty_linear < get (e, carried_duty)
 
-let carry_duty :=
-  | (e : bytes) (index : u32) : u32 -> (
+let carry_duty : bytes -> u32 -> u32 :=
+  | e index -> (
     let duty := match linear_payload e index with
       | true  -> duty_held + duty_linear
       | false -> duty_held;
     put (e, carried_duty, both_duties duty (get (e, carried_duty)))
   )
 
-let lay_aside :=
-  | (e : bytes) : u32 -> (
+let lay_aside : bytes -> u32 :=
+  | e -> (
     let held := get (e, carried_duty);
     let _    := put (e, carried_duty, 0);
     held
   )
 
-let take_up :=
-  | (e : bytes) (held : u32) : u32 -> (
+let take_up : bytes -> u32 -> u32 :=
+  | e held -> (
     let owing := get (e, carried_duty);
     let _     := put (e, carried_duty, held);
     owing
   )
 
 // The names from index on stand for a value that carries a duty or for its parts.
-let inherit_duty :=
-  | (e : bytes) (index owing : u32) : u32 -> match true with
+let inherit_duty : bytes -> u32 -> u32 -> u32 :=
+  | e index owing -> match true with
     | _ when owing = 0               -> 0
     | _ when index = binding_count e -> 0
     | _ -> (
@@ -100,8 +99,8 @@ let inherit_duty :=
 
 // The argument went into an input of the callee. One without a usage may use a value
 // that copies twice. An owner moves to it, which by chapter 10 is one use.
-let give_duty :=
-  | (e : bytes) (callee held : u32) : u32 -> (
+let give_duty : bytes -> u32 -> u32 -> u32 :=
+  | e callee held -> (
     let owing := take_up e held;
     let given := match owing with
       | 0 -> 0
@@ -114,16 +113,16 @@ let give_duty :=
   )
 
 // A box, a vector and what new makes never copy, whatever they hold.
-let owns_alone :=
-  | (e : bytes) (ty : u32) : bool -> match type_kind e (resolve e ty) with
+let owns_alone : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e (resolve e ty) with
     | 6  -> true
     | 29 -> true
     | 30 -> true
     | _  -> false
 
 // What a place keeps past the expression, as xs[i] := x does, is not counted here.
-let refuse_duty :=
-  | (e : bytes) (held at : u32) : u32 -> match take_up e held with
+let refuse_duty : bytes -> u32 -> u32 -> u32 :=
+  | e held at -> match take_up e held with
     | 0 -> 0
     | _ -> unsupported e missing_expression at
 
@@ -132,8 +131,8 @@ let refuse_duty :=
 // often as anyone calls it. Neither an input without a usage nor storage, as that of a
 // vector, says what becomes of a value that copies. An owner that moved may lie in the
 // result, unless that copies.
-let hand_over :=
-  | (b e : bytes) (node named callee result held : u32) (stores : bool) : u32 -> (
+let hand_over : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e node named callee result held stores -> (
     let head  := first_child b node;
     let taken := take_up e held;
     let given := taken % duty_linear;
@@ -156,22 +155,22 @@ let hand_over :=
       | false -> put (e, carried_duty, both_duties held after)
   )
 
-let erased_input :=
-  | (e : bytes) (index : u32) : bool -> loan_state e index = lent_erased
+let erased_input : bytes -> u32 -> bool :=
+  | e index -> loan_state e index = lent_erased
 
 // Say in an arrow how often it uses its input. By chapter 10 an erased argument may
 // skip no destruction and end no loan, so its type copies and holds none. A loan has no
 // owner to count. A type parameter is counted whatever it stands for.
-let note_usage :=
-  | (e : bytes) (arrow usage at : u32) : u32 -> match usage with
+let note_usage : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e arrow usage at -> match usage with
     | 0 -> 0
     | _ when elaborate_failed e -> 0
     | _ -> match counts_type e usage (resolve e (type_first e arrow)) with
       | true  -> put (e, arrow + 3, get (e, arrow + 3) + usage)
       | false -> unsupported e missing_binder_type at
 
-let counts_type :=
-  | (e : bytes) (usage domain : u32) : bool -> match usage with
+let counts_type : bytes -> u32 -> u32 -> bool :=
+  | e usage domain -> match usage with
     | 16 -> match loan_free e domain with
       | true  -> match copyable e domain with
         | true  -> true
@@ -185,8 +184,8 @@ let counts_type :=
 
 // The same for a clause, whose input bound the names from index to stop. No name is a
 // use of x @ 0 and none of x @ 1. A product that takes one apart is unsupported.
-let count_uses :=
-  | (e : bytes) (arrow usage index stop at : u32) : u32 -> (
+let count_uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e arrow usage index stop at -> (
     let _ := note_usage e arrow usage at;
     match true with
       | _ when usage = used_freely -> 0
@@ -197,8 +196,8 @@ let count_uses :=
       | _                          -> put (e, binding_row index + 8, state_counted)
   )
 
-let erase_names :=
-  | (e : bytes) (index stop : u32) : u32 -> match index < stop with
+let erase_names : bytes -> u32 -> u32 -> u32 :=
+  | e index stop -> match index < stop with
     | false -> 0
     | true  -> (
       let _ := put (e, binding_row index + 8, state_counted + state_moved);
@@ -209,8 +208,8 @@ let erase_names :=
 
 // What a clause says of an input and what the function type of its goal says. Both may
 // say it, and an input without a word takes that of the type.
-let agreed_usage :=
-  | (b e : bytes) (pattern : u32) (goal : clause_goal) : u32 -> (
+let agreed_usage : bytes -> bytes -> u32 -> clause_goal -> u32 :=
+  | b e pattern goal -> (
     let written := input_usage b pattern;
     let ty      := goal_body goal;
     let stated  := match ty with
@@ -230,8 +229,8 @@ let agreed_usage :=
 // A use of a counted input that this fragment does not count: of a part of it, in a
 // guard, which may run and still not choose its clause, or in a function that runs
 // later.
-let uncounted :=
-  | (e : bytes) (index : u32) (part : elements) (how : u32) : bool -> match true with
+let uncounted : bytes -> u32 -> elements -> u32 -> bool :=
+  | e index part how -> match true with
     | _ when opposite (mask_has (name_state e index) state_counted) -> false
     | _ when index < guard_floor e   -> true
     | _ when index < capture_floor e -> true
@@ -240,8 +239,8 @@ let uncounted :=
     | _                              -> opposite (overlap part whole_place)
 
 // Where the clause ends, each counted input has moved on every path that comes here.
-let leave_inputs :=
-  | (b e : bytes) (index word : u32) : u32 -> match index < binding_count e with
+let leave_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index word -> match index < binding_count e with
     | false -> 0
     | true  -> (
       let state := name_state e index;
@@ -260,13 +259,13 @@ let leave_inputs :=
 
 // A failure leaves the clause here, and chapter 10 counts the uses of that path too.
 // It is unsupported while a counted input may still be there.
-let leave_counted :=
-  | (e : bytes) (index : u32) : u32 -> match keeps_counted e index with
+let leave_counted : bytes -> u32 -> u32 :=
+  | e index -> match keeps_counted e index with
     | true  -> unsupported e missing_binder_type nowhere
     | false -> 0
 
-let keeps_counted :=
-  | (e : bytes) (index : u32) : bool -> match index < binding_count e with
+let keeps_counted : bytes -> u32 -> bool :=
+  | e index -> match index < binding_count e with
     | false -> false
     | true  -> (
       let state := name_state e index;
@@ -280,13 +279,12 @@ let keeps_counted :=
 // An argument for an erased input is evaluated, as chapter 10 asks, and its value goes
 // nowhere. A name that is erased itself has no value to compute. Another function may
 // use its input, although it does not say so.
-let take_used :=
-  | (b e : bytes) (callee argument : u32) : bool ->
-    take_used_ext b e callee argument
+let take_used : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e callee argument -> take_used_ext b e callee argument
 
 // Whether a node from this one back to the offset first names an erased input.
-let names_erased :=
-  | (b e : bytes) (node first : u32) : bool -> match true with
+let names_erased : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node first -> match true with
     | _ when node < syntax_node_base           -> false
     | _ when node_start b node < first         -> false
     | _ when opposite (elaborate_step e first) -> false
@@ -300,8 +298,8 @@ let names_erased :=
 // A second use of a moved value whose type parameters all get a note that they copy,
 // see copied.lyr, is a copy, and so the first one was. A place that may be written
 // needs the rules of a type that is known, and so does an exclusive loan.
-let asks_again :=
-  | (e : bytes) (index how : u32) : bool -> match true with
+let asks_again : bytes -> u32 -> u32 -> bool :=
+  | e index how -> match true with
     | _ when mask_has (name_state e index) state_counted -> false
     | _ when how = use_exclusive      -> false
     | _ when is_mutable e (index + 1) -> false
@@ -309,8 +307,8 @@ let asks_again :=
 
 // Whether a use leaves the place as it is: a loan, a copy, or a use of what must stay,
 // as what a guard reads, whose type parameters get a note.
-let leaves_value :=
-  | (e : bytes) (index how : u32) (read_only : bool) : bool -> match how with
+let leaves_value : bytes -> u32 -> u32 -> bool -> bool :=
+  | e index how read_only -> match how with
     | 1 -> true
     | 2 -> false
     | _ when stays_usable e index -> true
@@ -319,8 +317,8 @@ let leaves_value :=
 
 // A second use of a moved value is an ownership error. If the value has the type of a
 // parameter that gets no note, as one of a local function, it is unsupported.
-let moved_again :=
-  | (e : bytes) (index at : u32) : u32 -> (
+let moved_again : bytes -> u32 -> u32 -> u32 :=
+  | e index at -> (
     let ty := binding_type e index;
     match true with
       | _ when linear_payload e index ->
@@ -337,8 +335,8 @@ let moved_again :=
 // A use of a function has the parameters from the given one on, each with its unknown.
 // What a parameter owes goes to the unknown. Where the check of the function may still
 // find more, a link stays, see copied.lyr.
-let note_uses :=
-  | (e : bytes) (parameter at : u32) : u32 -> match parameter with
+let note_uses : bytes -> u32 -> u32 -> u32 :=
+  | e parameter at -> match parameter with
     | 0 -> 0
     | _ -> (
       let own := type_effects e parameter;
@@ -348,24 +346,24 @@ let note_uses :=
       note_uses e (type_second e parameter) at
     )
 
-let use_parameter :=
-  | (e : bytes) (parameter own at : u32) : u32 -> (
+let use_parameter : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e parameter own at -> (
     let _ := hand_notes e parameter own at;
     match load_word e 76 with
       | 0 -> 0
       | _ -> link_notes e parameter own at
   )
 
-let link_notes :=
-  | (e : bytes) (parameter follower at : u32) : u32 ->
+let link_notes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e parameter follower at ->
     store_word e copy_links
       (new_type e 0 parameter (load_word e copy_links) follower at)
 
 // A use inside of a function without a signature had other parameters, those of the
 // types that the clause writes, see interfaces.lyr. So it saw no note of these, which
 // begin with the given one.
-let owe_nothing :=
-  | (e : bytes) (parameter at : u32) : u32 -> match parameter with
+let owe_nothing : bytes -> u32 -> u32 -> u32 :=
+  | e parameter at -> match parameter with
     | 0 -> 0
     | _ when has_notes e parameter -> unsupported e missing_recursion at
     | _ -> (
@@ -374,17 +372,16 @@ let owe_nothing :=
     )
 
 // Whether a use has to keep to a note of this parameter.
-let has_notes :=
-  | (e : bytes) (parameter : u32) : bool ->
-    match true with
+let has_notes : bytes -> u32 -> bool :=
+  | e parameter -> match true with
       | _ when has_note e parameter note_copies  -> true
       | _ when has_note e parameter note_free    -> true
       | _ when has_note e parameter note_unbound -> true
       | _                                        -> has_note e parameter note_sent
 
 // No use sees a note of the parameters from the newest one to the end.
-let hide_notes :=
-  | (e : bytes) (newest end : u32) : u32 -> match newest = end with
+let hide_notes : bytes -> u32 -> u32 -> u32 :=
+  | e newest end -> match newest = end with
     | true  -> 0
     | false -> (
       let _ := add_note e newest note_hidden;

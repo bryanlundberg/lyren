@@ -40,8 +40,8 @@ let uses_poll := 1
 // The second word of a mark that is the number of a connection.
 let by_number := 1
 
-let driver_submit :=
-  | (_ : bytes) (_ : u32) : (u32, u32) -> host_monotonic 0
+let driver_submit : bytes -> u32 -> (u32, u32) :=
+  | _ _ -> host_monotonic 0
 
 // The bits of how that only a program beside the tasks has, see program_host.lyr for the
 // others:
@@ -56,8 +56,8 @@ let runs_later := 256
 // Word 7 is the number of the program that runs and word 8 the file for its output, or
 // zero. Without a program word 8 is the error. Word 9 is twice the end of a pipe that the
 // next command reads, and one more if the program ends with its request.
-let driver_command :=
-  | (m : bytes) (request how count text : u32) : u32 -> (
+let driver_command : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m request how count text -> (
     let _     := block_put m request 9 0;
     let given := output_before how (take_output m (block_word m request 4));
     let (tag, child, file) := match true with
@@ -89,8 +89,8 @@ let driver_command :=
 
 // What the command before writes, from now on for this one alone. If there is none, or
 // it did not start, that is nothing.
-let output_before :=
-  | (how taken : u32) : u32 -> match how / 128 % 2 with
+let output_before : u32 -> u32 -> u32 :=
+  | how taken -> match how / 128 % 2 with
     | 0 -> (
       let _ := close_file taken;
       0
@@ -100,8 +100,8 @@ let output_before :=
 
 // At most one request keeps such an end, since the next command that starts takes it or
 // has it closed. So no later one can get it.
-let take_output :=
-  | (m : bytes) (request : u32) : u32 -> match request with
+let take_output : bytes -> u32 -> u32 :=
+  | m request -> match request with
     | 0 -> 0
     | _ -> match block_word m request 5 with
       | 1 when 1 < block_word m request 9 -> (
@@ -115,9 +115,8 @@ let take_output :=
 // that it started have ended. Its output goes to a file without a name, which takes
 // any length while nobody reads, or through another pipe to the next command. Return two
 // more than the reading end, the number of the program and where to read its output.
-let run_beside :=
-  | (m : bytes) (how : u32) (words : bytes) (streams : (u32, u32))
-    : (u32, u32, u32) -> (
+let run_beside : bytes -> u32 -> bytes -> (u32, u32) -> (u32, u32, u32) :=
+  | m how words streams -> (
     let (input, target)  := streams;
     let (reader, writer) := host_pipe 0;
     let (source, given)  := match true with
@@ -153,16 +152,16 @@ let run_beside :=
   )
 
 // The end that the program writes to is one of this driver only if there is a pipe.
-let close_sent :=
-  | (how source given : u32) : u32 -> (
+let close_sent : u32 -> u32 -> u32 -> u32 :=
+  | how source given -> (
     let _ := close_file source;
     match how / 64 % 2 with
       | 0 -> 0
       | _ -> close_file given
   )
 
-let driver_finish :=
-  | (m : bytes) (request : u32) : (u32, u32, u32) -> (
+let driver_finish : bytes -> u32 -> (u32, u32, u32) :=
+  | m request -> (
     let child := block_word m request 7;
     let file  := block_word m request 8;
     match block_word m request 5 with
@@ -185,8 +184,8 @@ let driver_finish :=
 
 // A program that nobody waits for any more runs on, unless its command says that it ends
 // then. One that runs on is never taken from the system.
-let driver_cancel :=
-  | (m : bytes) (request : u32) : u32 -> (
+let driver_cancel : bytes -> u32 -> u32 :=
+  | m request -> (
     let waits := block_word m request 6;
     let child := block_word m request 7;
     match block_word m request 5 with
@@ -211,8 +210,8 @@ let driver_cancel :=
 // There is no call for it, so a shell sends the signal, which no program can hold up. If
 // the system can start no shell, the program runs on, as one without the bit does.
 // Until the wait the number belongs to this program and to no later one.
-let end_program :=
-  | (m : bytes) (child : u32) : u32 -> (
+let end_program : bytes -> u32 -> u32 :=
+  | m child -> (
     let words := "/bin/sh\x00-c\x00kill -s KILL           \x00";
     let _     := put_digits words (size words - 2) child;
     let (tag, one) := begin_child m 0 words (0, 0, 0);
@@ -221,8 +220,8 @@ let end_program :=
       | _                        -> 0
   )
 
-let put_digits :=
-  | (words : bytes) (at n : u32) : u32 -> (
+let put_digits : bytes -> u32 -> u32 -> u32 :=
+  | words at n -> (
     let _ := put (words, at, 48 + n % 10);
     match n < 10 with
       | true  -> 0
@@ -231,8 +230,8 @@ let put_digits :=
 
 // The request waits until file can be read or, for a call and for octets to send,
 // written.
-let begin_wait :=
-  | (m : bytes) (request file : u32) : u32 -> (
+let begin_wait : bytes -> u32 -> u32 -> u32 :=
+  | m request file -> (
     let _     := block_put m request 6 (file + 1);
     let _     := set_word m loop_waits (word_at m loop_waits + 1);
     let queue := queue_of m;
@@ -244,15 +243,15 @@ let begin_wait :=
   )
 
 // From now on the driver uses poll.
-let end_queue :=
-  | (m : bytes) (queue : u32) : u32 -> (
+let end_queue : bytes -> u32 -> u32 :=
+  | m queue -> (
     let _ := host_close (queue - 2);
     set_word m loop_queue uses_poll
   )
 
 // The word of the queue. The first request makes it.
-let queue_of :=
-  | (m : bytes) : u32 -> (
+let queue_of : bytes -> u32 :=
+  | m -> (
     let _ := match word_at m loop_queue with
       | 0 -> set_word m loop_queue (made_queue (host_queue (0, 0, 0, "")))
       | _ -> 0;
@@ -260,31 +259,31 @@ let queue_of :=
   )
 
 // What epoll and poll call the two directions.
-let wanted_mode :=
-  | (m : bytes) (request : u32) : u32 -> match block_word m request 5 with
+let wanted_mode : bytes -> u32 -> u32 :=
+  | m request -> match block_word m request 5 with
     | 5 -> 4
     | 7 when hears m request -> 1
     | 7 -> 4
     | _ -> 1
 
 // The mark is the request, or zero for the rings.
-let watch :=
-  | (queue file mode mark : u32) : u32 -> watch_as queue file mode mark 0
+let watch : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | queue file mode mark -> watch_as queue file mode mark 0
 
 // A connection stays in the queue from the first wait for its octets on, with its number
 // as the mark. The queue tells once for what comes, 2147483648, and not again until more
 // does. So nothing is lost, since a task waits only after it found none. 17 says that the
 // connection is there already.
-let watch_long :=
-  | (queue file : u32) : u32 -> (
+let watch_long : u32 -> u32 -> u32 :=
+  | queue file -> (
     let answer := watch_as queue file 2147483649 file by_number;
     match 0 - answer with
       | 17 -> 0
       | _  -> answer
   )
 
-let watch_as :=
-  | (queue file mode mark how : u32) : u32 -> (
+let watch_as : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | queue file mode mark how -> (
     let record := waiting_records 2;
     let _      := set_word record 0 mode;
     let _      := set_word record 4 mark;
@@ -292,16 +291,16 @@ let watch_as :=
     host_queue (1, queue - 2, file, record)
   )
 
-let made_queue :=
-  | (queue : u32) : u32 -> match host_failed queue with
+let made_queue : u32 -> u32 :=
+  | queue -> match host_failed queue with
     | true  -> uses_poll
     | false -> queue + 2
 
 // The descriptor is ready or the request is given up. A program that starts at this
 // moment can hold the descriptor for a while, so closing alone would not take it from
 // the queue.
-let end_wait :=
-  | (m : bytes) (request : u32) : u32 -> (
+let end_wait : bytes -> u32 -> u32 :=
+  | m request -> (
     let file  := block_word m request 6 - 1;
     let queue := word_at m loop_queue;
     let _     := match queue with
@@ -315,8 +314,8 @@ let end_wait :=
 // Look what the system has for the requests, and block first if nothing else can go on.
 // While something can, one round in four asks the system, since that costs more than
 // many a turn.
-let driver_wait :=
-  | (m : bytes) (seconds nanos idle : u32) : u32 -> match idle with
+let driver_wait : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m seconds nanos idle -> match idle with
     | 0 when 0 < word_at m loop_round % 4 -> line_listen m
     | 0 -> (
       let _ := line_listen m;
@@ -331,8 +330,8 @@ let driver_wait :=
 
 // A signal can end the wait early, and a long one is cut, so the clock and the
 // answers decide.
-let look_around :=
-  | (m : bytes) (seconds nanos idle : u32) : u32 -> (
+let look_around : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m seconds nanos idle -> (
     let (now, part) := host_monotonic 0;
     let count := word_at m loop_waits;
     let _     := match count with
@@ -355,8 +354,8 @@ let look_around :=
   )
 
 // How many descriptors have an answer, or zero. Without a request it is a sleep.
-let ask_system :=
-  | (m : bytes) (count left : u32) : u32 -> (
+let ask_system : bytes -> u32 -> u32 -> u32 :=
+  | m count left -> (
     let queue := word_at m loop_queue;
     match queue with
       | _ when count = 0 -> (
@@ -368,8 +367,8 @@ let ask_system :=
   )
 
 // What does not fit into the records comes with the next wait.
-let ask_queue :=
-  | (m : bytes) (queue left : u32) : u32 -> (
+let ask_queue : bytes -> u32 -> u32 -> u32 :=
+  | m queue left -> (
     let records := waiting_records 64;
     let count   := host_queue (3, queue, left, records);
     match host_failed count with
@@ -380,8 +379,8 @@ let ask_queue :=
       )
   )
 
-let end_marked :=
-  | (m records : bytes) (count : u32) : u32 -> match count with
+let end_marked : bytes -> bytes -> u32 -> u32 :=
+  | m records count -> match count with
     | 0 -> 0
     | _ -> (
       let request := word_at records (count * 12 - 8);
@@ -394,14 +393,14 @@ let end_marked :=
     )
 
 // The descriptor that wakes this worker stands for its lines.
-let look_again :=
-  | (m : bytes) (file : u32) : u32 -> match file + 1 = word_at m loop_wakes with
+let look_again : bytes -> u32 -> u32 :=
+  | m file -> match file + 1 = word_at m loop_wakes with
     | true  -> line_rang m
     | false -> wake_hearers m (word_at m machine_loop_base) file
 
 // The rings have the last record.
-let ask_poll :=
-  | (m : bytes) (count left : u32) : u32 -> (
+let ask_poll : bytes -> u32 -> u32 -> u32 :=
+  | m count left -> (
     let records := waiting_records (count + 1);
     let last    := size records - 8;
     let _       := enter_waiting m records (word_at m machine_loop_base) 0;
@@ -420,15 +419,15 @@ let ask_poll :=
       )
   )
 
-let note_time :=
-  | (m : bytes) (now part : u32) : u32 -> (
+let note_time : bytes -> u32 -> u32 -> u32 :=
+  | m now part -> (
     let _ := set_word m (machine_loop_base + 4) now;
     set_word m (machine_loop_base + 8) part
   )
 
 // The milliseconds until the deadline, or zero if it is over.
-let time_left :=
-  | (now part seconds nanos : u32) : u32 -> match true with
+let time_left : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | now part seconds nanos -> match true with
     | _ when now < seconds -> milliseconds (seconds - now) (nanos + 1000000000 - part)
     | _ when seconds < now -> 0
     | _ when part < nanos  -> milliseconds 0 (nanos + 1000000000 - part)
@@ -436,31 +435,31 @@ let time_left :=
 
 // The time in whole milliseconds, rounded up. The nanoseconds have one second more
 // than the time, and no sleep takes more than a million seconds.
-let milliseconds :=
-  | (seconds nanos : u32) : u32 -> match seconds < 1000000 with
+let milliseconds : u32 -> u32 -> u32 :=
+  | seconds nanos -> match seconds < 1000000 with
     | true  -> seconds * 1000 + (nanos + 999999) / 1000000 - 1000
     | false -> 1000000000
 
 // Room for the records of a wait, at least count of eight octets. The room only grows,
 // and each time to twice its size, so all of it takes less than twice as much as the
 // last.
-let waiting_records :=
-  | (count : u32) : bytes -> (
+let waiting_records : u32 -> bytes :=
+  | count -> (
     let held := host_scratch "";
     match size held < count * 8 with
       | false -> held
       | true  -> host_scratch (alloc (record_room count 128))
   )
 
-let record_room :=
-  | (count room : u32) : u32 -> match room < count * 8 with
+let record_room : u32 -> u32 -> u32 :=
+  | count room -> match room < count * 8 with
     | true  -> record_room count (room * 2)
     | false -> room
 
 // One record for each request that waits, in the order of the list. The system passes
 // over a descriptor below zero, as the records behind them have.
-let enter_waiting :=
-  | (m records : bytes) (request at : u32) : u32 -> match at = size records with
+let enter_waiting : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | m records request at -> match at = size records with
     | true  -> 0
     | false -> (
       let waits := match request with
@@ -480,8 +479,8 @@ let enter_waiting :=
     )
 
 // The answer is in the upper half of the second word. The descriptor has no use then.
-let note_ready :=
-  | (m records : bytes) (request at : u32) : u32 -> match request with
+let note_ready : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | m records request at -> match request with
     | 0 -> 0
     | _ -> (
       let waits := block_word m request 6;

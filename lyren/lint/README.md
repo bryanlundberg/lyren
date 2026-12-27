@@ -215,12 +215,8 @@ arguments, give the group a type or extract a helper with a clear purpose.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 
-let choose :=
-  | (
-    enabled       : bool,
-    when_enabled  : u32,
-    when_disabled : u32
-  ) : u32 -> match enabled with
+let choose : (bool, u32, u32) -> u32 :=
+  | (enabled, when_enabled, when_disabled) -> match enabled with
     | true  -> when_enabled
     | false -> when_disabled
 ```

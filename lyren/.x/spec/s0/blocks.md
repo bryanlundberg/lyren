@@ -7,14 +7,14 @@ their own, without parentheses and semicolons.
 let env.core.num.(u32)
 let env.s0.io.(write)
 
-let line :=
-  | (a b : u32) ->
+let line : u32 -> u32 -> () :=
+  | a b ->
     let _ := write a
     let _ := write b
     ()
 
-let main :=
-  | (_ : u32) ->
+let main : u32 -> u32 :=
+  | _ ->
     line 72 73
     let total :=
       40
@@ -34,15 +34,15 @@ the same image.
 let env.core.num.(u32)
 let env.s0.io.(write)
 
-let line :=
-  | (a b : u32) -> (
+let line : u32 -> u32 -> () :=
+  | a b -> (
     let _ := write a;
     let _ := write b;
     ()
   )
 
-let main :=
-  | (_ : u32) -> (
+let main : u32 -> u32 :=
+  | _ -> (
     line 72 73;
     let total := 40 + 9;
     match total with

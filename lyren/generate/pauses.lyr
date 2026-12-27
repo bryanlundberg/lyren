@@ -90,50 +90,48 @@ let called_within     := 4
 
 let pause_point_limit := 63
 
-let pause_register :=
-  | (g : bytes) (register : u32) : u32 -> load_word g (generate_arena_size + register)
+let pause_register : bytes -> u32 -> u32 :=
+  | g register -> load_word g (generate_arena_size + register)
 
-let set_pause_register :=
-  | (g : bytes) (register value : u32) : u32 ->
-    store_word g (generate_arena_size + register) value
+let set_pause_register : bytes -> u32 -> u32 -> u32 :=
+  | g register value -> store_word g (generate_arena_size + register) value
 
-let pause_flags :=
-  | (g : bytes) (index : u32) : u32 -> get (g, generate_arena_size + 36 + index)
+let pause_flags : bytes -> u32 -> u32 :=
+  | g index -> get (g, generate_arena_size + 36 + index)
 
-let add_flag :=
-  | (g : bytes) (index flag : u32) : u32 ->
-    match mask_has (pause_flags g index) flag with
+let add_flag : bytes -> u32 -> u32 -> u32 :=
+  | g index flag -> match mask_has (pause_flags g index) flag with
       | true  -> 0
       | false -> (
         let _ := put (g, generate_arena_size + 36 + index, pause_flags g index + flag);
         1
       )
 
-let point_count :=
-  | (index : u32) : u32 -> generate_arena_size + 1060 + index
+let point_count : u32 -> u32 :=
+  | index -> generate_arena_size + 1060 + index
 
-let bound_mark :=
-  | (number : u32) : u32 -> generate_arena_size + 2084 + number
+let bound_mark : u32 -> u32 :=
+  | number -> generate_arena_size + 2084 + number
 
-let absent_mark :=
-  | (group : u32) : u32 -> generate_arena_size + 2148 + group
+let absent_mark : u32 -> u32 :=
+  | group -> generate_arena_size + 2148 + group
 
-let wrapper_record :=
-  | (i : u32) : u32 -> generate_arena_size + 2212 + i * 8
+let wrapper_record : u32 -> u32 :=
+  | i -> generate_arena_size + 2212 + i * 8
 
 // Whether a call of a function may give the status 3, known once all have a type.
-let may_pause :=
-  | (g : bytes) (index : u32) : bool -> match generation_typing g with
+let may_pause : bytes -> u32 -> bool :=
+  | g index -> match generation_typing g with
     | true  -> false
     | false -> mask_has (pause_flags g index) pause_gives
 
 // Whether the function being lowered may give that status itself.
-let pauses_itself :=
-  | (g : bytes) : bool -> may_pause g (load_word g 92 - 1)
+let pauses_itself : bytes -> bool :=
+  | g -> may_pause g (load_word g 92 - 1)
 
 // Whether the function being lowered keeps its tasks in the machine.
-let keeps_tasks :=
-  | (g : bytes) : bool -> match generation_typing g with
+let keeps_tasks : bytes -> bool :=
+  | g -> match generation_typing g with
     | true  -> false
     | false -> (
       let flags := pause_flags g (load_word g 92 - 1);
@@ -143,26 +141,26 @@ let keeps_tasks :=
     )
 
 // How the function being lowered calls another one.
-let call_place :=
-  | (g : bytes) : u32 -> match task_register g 4 with
+let call_place : bytes -> u32 :=
+  | g -> match task_register g 4 with
     | 0 -> called_outside
     | _ -> called_within
 
 // Spread what is known of the callees to the callers until nothing changes.
-let settle_pauses :=
-  | (g : bytes) : u32 -> match pause_register g 32 with
+let settle_pauses : bytes -> u32 :=
+  | g -> match pause_register g 32 with
     | 0 -> 0
     | _ -> match pause_callers g 0 0 with
       | 0 -> 0
       | _ -> settle_pauses g
 
-let pause_callers :=
-  | (g : bytes) (caller found : u32) : u32 -> match caller < declared_count g with
+let pause_callers : bytes -> u32 -> u32 -> u32 :=
+  | g caller found -> match caller < declared_count g with
     | false -> found
     | true  -> pause_callers g (caller + 1) (pause_callees g caller 0 found)
 
-let pause_callees :=
-  | (g : bytes) (caller index found : u32) : u32 -> match index < declared_count g with
+let pause_callees : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g caller index found -> match index < declared_count g with
     | false -> found
     | true  -> (
       let called := get (g, call_mark caller index) % called_read;
@@ -172,8 +170,8 @@ let pause_callees :=
       pause_callees g caller (index + 1) (found + more)
     )
 
-let spread_pause :=
-  | (g : bytes) (caller called flags : u32) : u32 -> (
+let spread_pause : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g caller called flags -> (
     let gives   := mask_has flags pause_gives;
     let outside := match gives with
       | false -> 0
@@ -218,8 +216,8 @@ let submitted_by : turn_kind -> bytes :=
   | waits_tell    -> "(3, loop_net m 7"
   | waits_pour    -> "(3, loop_net m 10"
 
-let register_wait :=
-  | (g : bytes) (kind : turn_kind) : u32 -> match kind with
+let register_wait : bytes -> turn_kind -> u32 :=
+  | g kind -> match kind with
     | waits_turn    -> 0
     | waits_time    -> note_loop  g loops_register
     | waits_command -> note_asked g commands_register
@@ -230,18 +228,18 @@ let register_wait :=
     | waits_tell    -> note_asked g net_register
     | waits_pour    -> note_asked g net_register
 
-let note_asked :=
-  | (g : bytes) (register : u32) : u32 -> (
+let note_asked : bytes -> u32 -> u32 :=
+  | g register -> (
     let _ := store_word g generate_asks 1;
     let _ := note_loop g loops_register;
     note_loop g register
   )
 
-let note_loop :=
-  | (g : bytes) (register : u32) : u32 -> set_pause_register g register 1
+let note_loop : bytes -> u32 -> u32 :=
+  | g register -> set_pause_register g register 1
 
-let answer_after :=
-  | (g : bytes) (kind : turn_kind) (at : u32) : u32 -> match kind with
+let answer_after : bytes -> turn_kind -> u32 -> u32 :=
+  | g kind at -> match kind with
     | waits_turn    -> type_unit
     | waits_time    -> type_unit
     | waits_command -> answer_type g op_run_command at
@@ -252,8 +250,8 @@ let answer_after :=
     | waits_tell    -> answer_type g op_tell_peer   at
     | waits_pour    -> answer_type g op_pour_peer   at
 
-let lower_turn :=
-  | (g b : bytes) (argument : u32) (kind : turn_kind) (at : u32) : (u32, u32) -> (
+let lower_turn : bytes -> bytes -> u32 -> turn_kind -> u32 -> (u32, u32) :=
+  | g b argument kind at -> (
     let ty    := answer_after g kind at;
     let asks  := 0 < size (submitted_by kind);
     let _     := register_wait g kind;
@@ -291,30 +289,29 @@ let lower_turn :=
 
 // A call that may pause gives its pair on as it is only where that pair is the
 // function's too.
-let passes_pause :=
-  | (g : bytes) (direct paused : bool) : bool -> match true with
+let passes_pause : bytes -> bool -> bool -> bool :=
+  | g direct paused -> match true with
     | _ when opposite direct -> false
     | _ when paused          -> passing_wrappers g (pause_register g 12)
     | _                      -> true
 
-let passing_wrappers :=
-  | (g : bytes) (count : u32) : bool -> match count with
+let passing_wrappers : bytes -> u32 -> bool :=
+  | g count -> match count with
     | 0 -> true
     | _ when load_word g (wrapper_record (count - 1)) = 0 ->
       passing_wrappers g (count - 1)
     | _                                                   -> false
 
 // In the body of a scope the tasks have their turn at once, and the call goes on.
-let open_turns :=
-  | (g : bytes) (paused : bool) : u32 -> match task_register g 4 with
+let open_turns : bytes -> bool -> u32 :=
+  | g paused -> match task_register g 4 with
     | 0             -> 0
     | _ when paused -> emit_text g "(let (s, v) := "
     | _             -> 0
 
 // The call that may pause is written. Its pair is not checked yet.
-let meet_pause :=
-  | (g b : bytes) (paused direct : bool) (status value at : u32) : u32 ->
-    match paused with
+let meet_pause : bytes -> bytes -> bool -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | g b paused direct status value at -> match paused with
       | false -> 0
       | true  -> match task_register g 4 with
         | 0 -> match direct with
@@ -331,8 +328,8 @@ let meet_pause :=
 // What a frame cannot hold is a handler, whose place in the machine follows those of the
 // code around. A local provider has a number of its own, so its handle is kept like any
 // other variable.
-let meet_point :=
-  | (g b : bytes) (status value at : u32) : u32 -> (
+let meet_point : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b status value at -> (
     let point := pause_register g 4 + 1;
     let _     := set_pause_register g 4 point;
     let _     := unbind g status;
@@ -348,8 +345,8 @@ let meet_point :=
     set_pause_register g 24 1
   )
 
-let holds_place :=
-  | (g : bytes) (place : u32) : bool -> match place with
+let holds_place : bytes -> u32 -> bool :=
+  | g place -> match place with
     | 0 -> false
     | _ -> match unwind_action g place with
       | 13 -> true
@@ -359,12 +356,12 @@ let holds_place :=
       | _ when holds_part (unwind_action g place)    -> true
       | _                                            -> holds_place g (place - 1)
 
-let unbind :=
-  | (g : bytes) (number : u32) : u32 -> put (g, bound_mark number, 0)
+let unbind : bytes -> u32 -> u32 :=
+  | g number -> put (g, bound_mark number, 0)
 
 // The function goes on from here, so its program starts here.
-let go_on :=
-  | (g b : bytes) (status value : u32) : u32 -> (
+let go_on : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b status value -> (
     let _     := store_word g 12 (pause_register g 16);
     let _     := set_pause_register g 8 1;
     let index := load_word g 92 - 1;
@@ -380,8 +377,8 @@ let go_on :=
 
 // The head of a function that goes on from a point, or starts from the frame of a
 // fork at point zero.
-let open_resumed :=
-  | (g b : bytes) (index point : u32) : u32 -> (
+let open_resumed : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b index point -> (
     let _ := emit_text g "\n// ";
     let _ := emit_name g b (declared_name g index);
     let _ := emit_text g "\nlet ";
@@ -389,23 +386,23 @@ let open_resumed :=
     emit_text g " :=\n  | (m : bytes) (f w : u32) : (u32, u32) -> ("
   )
 
-let emit_resumed_name :=
-  | (g : bytes) (index point : u32) : u32 -> (
+let emit_resumed_name : bytes -> u32 -> u32 -> u32 :=
+  | g index point -> (
     let _ := emit_text    g "resume_";
     let _ := emit_decimal g index;
     let _ := emit_byte    g 95;
     emit_decimal g point
   )
 
-let count_bound :=
-  | (g : bytes) (number last count : u32) : u32 -> match last < number with
+let count_bound : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g number last count -> match last < number with
     | true  -> count
     | false -> count_bound g (number + 1) last (count + get (g, bound_mark number))
 
 // Load the variables from first to last, which a frame holds from word i on. Return
 // the word that follows them.
-let load_kept :=
-  | (g : bytes) (first last i : u32) : u32 -> (
+let load_kept : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g first last i -> (
     let count := count_bound g first last 0;
     let _     := match count with
       | 0 -> 0
@@ -419,8 +416,8 @@ let load_kept :=
     i + count
   )
 
-let emit_kept_names :=
-  | (g : bytes) (count last number i : u32) : u32 -> match true with
+let emit_kept_names : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g count last number i -> match true with
     | _ when last < number -> end_list g count
     | _ when get (g, bound_mark number) = 0 ->
       emit_kept_names g count last (number + 1) i
@@ -430,8 +427,8 @@ let emit_kept_names :=
       emit_kept_names g count last (number + 1) (i + 1)
     )
 
-let emit_kept_words :=
-  | (g : bytes) (count from i : u32) : u32 -> match i = count with
+let emit_kept_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g count from i -> match i = count with
     | true  -> end_list g count
     | false -> (
       let _ := emit_comma g count i;
@@ -440,8 +437,8 @@ let emit_kept_words :=
       emit_kept_words g count from (i + 1)
     )
 
-let absent_groups :=
-  | (g : bytes) (group : u32) : u32 -> match load_word g 40 < group with
+let absent_groups : bytes -> u32 -> u32 :=
+  | g group -> match load_word g 40 < group with
     | true  -> 0
     | false -> (
       let _ := put (g, absent_mark group, 1);
@@ -450,8 +447,8 @@ let absent_groups :=
 
 // A match or an attempt gives back the numbers of the variables inside, so those load
 // inside too. first is the next variable to load and word its place in the frame.
-let open_wrappers :=
-  | (g : bytes) (i first word : u32) : u32 -> match i = pause_register g 12 with
+let open_wrappers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g i first word -> match i = pause_register g 12 with
     | true  -> load_kept g first (load_word g 36) word
     | false -> (
       let status := load_word g (wrapper_record i);
@@ -474,16 +471,16 @@ let open_wrappers :=
 // A match or an attempt opens around the steps that follow. Its pair is not bound yet.
 // Return what leave_wrapper takes: the points so far and whether the lowering was past
 // the one it goes on from.
-let enter_wrapper :=
-  | (g : bytes) (direct : bool) (status value : u32) : (u32, u32) -> (
+let enter_wrapper : bytes -> bool -> u32 -> u32 -> (u32, u32) :=
+  | g direct status value -> (
     let _ := match pauses_itself g with
       | true  -> note_wrapper g direct status value
       | false -> 0;
     (pause_register g 4, pause_register g 8)
   )
 
-let note_wrapper :=
-  | (g : bytes) (direct : bool) (status value : u32) : u32 -> (
+let note_wrapper : bytes -> bool -> u32 -> u32 -> u32 :=
+  | g direct status value -> (
     let count  := pause_register g 12;
     let record := wrapper_record count;
     let _      := match direct with
@@ -499,9 +496,8 @@ let note_wrapper :=
 
 // The next check passes the frame of a point inside on. An attempt around the point
 // from which the function goes on may not catch the failure that ends the task.
-let leave_wrapper :=
-  | (g : bytes) (direct attempt : bool) (status value reached past : u32) : u32 ->
-    match pauses_itself g with
+let leave_wrapper : bytes -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g direct attempt status value reached past -> match pauses_itself g with
       | false -> 0
       | true  -> (
         let _    := set_pause_register g 12 (pause_register g 12 - 1);
@@ -515,8 +511,8 @@ let leave_wrapper :=
           | _                                   -> set_pause_register g 24 kind
       )
 
-let bind_pair :=
-  | (g : bytes) (direct : bool) (status value : u32) : u32 -> match direct with
+let bind_pair : bytes -> bool -> u32 -> u32 -> u32 :=
+  | g direct status value -> match direct with
     | true  -> 0
     | false -> (
       let _ := put (g, bound_mark status, 1);
@@ -524,8 +520,8 @@ let bind_pair :=
     )
 
 // The arm of a status 3, if the step may give one.
-let emit_pause_arm :=
-  | (g : bytes) (status : u32) : u32 -> (
+let emit_pause_arm : bytes -> u32 -> u32 :=
+  | g status -> (
     let kind := pause_register g 24;
     let _    := set_pause_register g 24 0;
     match kind with
@@ -539,8 +535,8 @@ let emit_pause_arm :=
       )
   )
 
-let save_frame :=
-  | (g : bytes) (status : u32) : u32 -> (
+let save_frame : bytes -> u32 -> u32 :=
+  | g status -> (
     let last  := status - 1;
     let count := count_bound g 1 last 0;
     let index := load_word g 92 - 1;
@@ -564,8 +560,8 @@ let save_frame :=
     bind_pair g false status (status + 1)
   )
 
-let emit_saved :=
-  | (g : bytes) (last number i : u32) : u32 -> match true with
+let emit_saved : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g last number i -> match true with
     | _ when last < number -> 0
     | _ when get (g, bound_mark number) = 0 -> emit_saved g last (number + 1) i
     | _ -> (
@@ -580,8 +576,8 @@ let emit_saved :=
     )
 
 // An attempt has no failure arm of its own, so it only checks where a point is inside.
-let check_attempt :=
-  | (g : bytes) (status at : u32) : u32 -> match pause_register g 24 with
+let check_attempt : bytes -> u32 -> u32 -> u32 :=
+  | g status at -> match pause_register g 24 with
     | 0 -> 0
     | 3 -> (
       let _ := emit_on_line g 0 "match pause_status ";
@@ -598,20 +594,20 @@ let check_attempt :=
     )
 
 // Take the arms behind the one with the point out.
-let keep_arm :=
-  | (g : bytes) (past : u32) : u32 -> match past < pause_register g 8 with
+let keep_arm : bytes -> u32 -> u32 :=
+  | g past -> match past < pause_register g 8 with
     | true  -> set_pause_register g 20 (output_size g)
     | false -> 0
 
-let cut_arms :=
-  | (g : bytes) (past : u32) : u32 -> match past < pause_register g 8 with
+let cut_arms : bytes -> u32 -> u32 :=
+  | g past -> match past < pause_register g 8 with
     | true  -> store_word g 12 (pause_register g 20)
     | false -> 0
 
 // A match lowers its arms twice, see given.lyr. Take the first time back, whose output
 // may start at the point.
-let restart_arms :=
-  | (g : bytes) (start reached past : u32) : u32 -> (
+let restart_arms : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g start reached past -> (
     let from := match past < pause_register g 8 with
       | true  -> pause_register g 16
       | false -> start;
@@ -621,8 +617,8 @@ let restart_arms :=
   )
 
 // A function starts with its inputs and without a group.
-let begin_pauses :=
-  | (g : bytes) (inputs : u32) : u32 -> match generation_typing g with
+let begin_pauses : bytes -> u32 -> u32 :=
+  | g inputs -> match generation_typing g with
     | true  -> 0
     | false -> (
       let _ := clear_registers g (generate_arena_size + 4) (generate_arena_size + 16);
@@ -631,36 +627,36 @@ let begin_pauses :=
       bind_first g 1 inputs
     )
 
-let bind_first :=
-  | (g : bytes) (number last : u32) : u32 -> match last < number with
+let bind_first : bytes -> u32 -> u32 -> u32 :=
+  | g number last -> match last < number with
     | true  -> 0
     | false -> (
       let _ := put (g, bound_mark number, 1);
       bind_first g (number + 1) last
     )
 
-let refuse_kept :=
-  | (g : bytes) (index at : u32) : u32 -> (
+let refuse_kept : bytes -> u32 -> u32 -> u32 :=
+  | g index at -> (
     let _ := refuse_pause g index pause_gives at;
     refuse_pause g index pause_scopes at
   )
 
 // Whether the program of a function that goes on is being written.
-let goes_on :=
-  | (g : bytes) : bool -> match generation_typing g with
+let goes_on : bytes -> bool :=
+  | g -> match generation_typing g with
     | true  -> false
     | false -> 0 < pause_register g 0
 
-let end_pauses :=
-  | (g : bytes) (index : u32) : u32 -> match true with
+let end_pauses : bytes -> u32 -> u32 :=
+  | g index -> match true with
     | _ when generation_typing g -> 0
     | _ when goes_on g           -> 0
     | _                          -> put (g, point_count index, pause_register g 4)
 
 // The code that a handler runs for a request, and a future that no scope serves, may
 // not pause.
-let refuse_pause :=
-  | (g : bytes) (index flag at : u32) : u32 -> match true with
+let refuse_pause : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g index flag at -> match true with
     | _ when generation_typing g                 -> 0
     | _ when mask_has (pause_flags g index) flag -> lacking g lacking_expression at
     | _                                          -> 0

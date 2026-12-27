@@ -14,8 +14,8 @@ let env.std.net.http
 let text := "GET /tea HTTP/1.1\r\nHost: example.org\r\nAccept-Language: en\r\n\r\n"
 
 // The answer of a small server to one request.
-let respond :=
-  | (it : http.request) : http.response ->
+let respond : http.request -> http.response :=
+  | it ->
     let http.request (target := target, fields := own, ..) := it
     let greeting := match fields.value_of "accept-language" own with
       | fields.found _ -> "Hello\n"
@@ -32,8 +32,8 @@ let respond :=
       trailers := [],
     )
 
-let main :=
-  | (_ : u32) -> match http.read_request text 0 with
+let main : u32 -> u32 :=
+  | _ -> match http.read_request text 0 with
     | http.bad_request (flaw := why, ..) -> http.explain why |> print.line
     | http.asks (it := it, ..) ->
       let http.request (method := method, ..) := it
@@ -106,8 +106,8 @@ let env.std.io.print
 let env.std.net.http.cookie
 
 // A session that lasts for a day, which no script of the page can read.
-let session :=
-  | (number : bytes) : cookie.writing -> cookie.text_of (cookie.cookie (
+let session : bytes -> cookie.writing :=
+  | number -> cookie.text_of (cookie.cookie (
     name    := "session",
     value   := number,
     life    := cookie.seconds 86400,
@@ -117,8 +117,8 @@ let session :=
     site    := cookie.lax,
   ))
 
-let show_pairs :=
-  | (pairs : [(bytes, bytes)]) : u32 -> match pairs with
+let show_pairs : [(bytes, bytes)] -> u32 :=
+  | pairs -> match pairs with
     | [] -> 0
     | [(name, text), ..rest] ->
       let _ := print.text name
@@ -126,8 +126,8 @@ let show_pairs :=
       let _ := print.line text
       show_pairs rest
 
-let main :=
-  | (_ : u32) ->
+let main : u32 -> u32 :=
+  | _ ->
     let _ := match session "8f2a" with
       | cookie.written text -> print.line text
       | cookie.unfit   why  -> cookie.explain why |> print.line

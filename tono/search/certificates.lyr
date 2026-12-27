@@ -14,25 +14,25 @@ let {package} key_limit  := work_base + 1536
 
 let {package} goal_start := work_base + 2
 
-let {package} goal_finish :=
-  | (arena : bytes) -> goal_start + word_at arena (work_base + 1)
+let {package} goal_finish : bytes -> u32 :=
+  | arena -> goal_start + word_at arena (work_base + 1)
 
-let {package} facts_start :=
-  | (arena : bytes) -> goal_finish arena + 1
+let {package} facts_start : bytes -> u32 :=
+  | arena -> goal_finish arena + 1
 
-let {package} next_fact :=
-  | (arena : bytes) (at : u32) -> at + 2 + word_at arena (at + 1)
+let {package} next_fact : bytes -> u32 -> u32 :=
+  | arena at -> at + 2 + word_at arena (at + 1)
 
 // Whether the request permits every rule of the mask. A path proof may use
 // rules 1 and 4 to 7, mask 242, and a natural one rules 1 and 2, mask 6.
-let {package} permits :=
-  | (arena : bytes) (mask : u32) : bool -> bits.within (word_at arena work_base) mask
+let {package} permits : bytes -> u32 -> bool :=
+  | arena mask -> bits.within (word_at arena work_base) mask
 
 // The key holds the rules, the goal, the number of facts and constructors
 // and every fact in scope with its stable identity, in scope order. Return
 // its end, or zero when full.
-let {package} write_key :=
-  | (arena : bytes) (goal rules : u32) : u32 -> (
+let {package} write_key : bytes -> u32 -> u32 -> u32 :=
+  | arena goal rules -> (
     let at       := work_base;
     let _        := set_word arena at rules;
     let goal_end := forms.serialize arena goal goal_start key_limit;
@@ -46,8 +46,8 @@ let {package} write_key :=
       )
   )
 
-let write_facts :=
-  | (arena : bytes) (i at : u32) : u32 -> match true with
+let write_facts : bytes -> u32 -> u32 -> u32 :=
+  | arena i at -> match true with
     | _ when i = words.assumption_count arena -> at
     | _ when key_limit < at + 2               -> 0
     | _ -> (
@@ -63,21 +63,21 @@ let write_facts :=
         )
     )
 
-let {package} fact_entry :=
-  | (arena : bytes) (j at : u32) : u32 -> match j with
+let {package} fact_entry : bytes -> u32 -> u32 -> u32 :=
+  | arena j at -> match j with
     | 0 -> at
     | _ -> fact_entry arena (j - 1) (next_fact arena at)
 
 // Where the form of fact j stands. At first this is the form in the key. A proof
 // by cases moves it to one side of a disjunction while it assumes that side. The
 // table takes the region of the law instances, which only a path search uses.
-let {package} fact_form :=
-  | (arena : bytes) (j : u32) -> word_at arena (words.instance_base + j)
+let {package} fact_form : bytes -> u32 -> u32 :=
+  | arena j -> word_at arena (words.instance_base + j)
 
 // Write four words and return the position behind them. Where a node needs fewer,
 // what comes next replaces the rest.
-let {package} write_four :=
-  | (arena : bytes) (at a b c d : u32) : u32 -> (
+let {package} write_four : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | arena at a b c d -> (
     let _ := set_word arena at a;
     let _ := set_word arena (at + 1) b;
     let _ := set_word arena (at + 2) c;
@@ -85,25 +85,24 @@ let {package} write_four :=
     at + 4
   )
 
-let append_form :=
-  | (arena : bytes) (at from length : u32) : u32 -> (
+let append_form : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | arena at from length -> (
     let _ := set_word arena at length;
     words.copy arena (at + 1) from length
   )
 
-let {package} append_goal :=
-  | (arena : bytes) (at : u32) : u32 ->
-    append_form arena at goal_start (goal_finish arena - goal_start)
+let {package} append_goal : bytes -> u32 -> u32 :=
+  | arena at -> append_form arena at goal_start (goal_finish arena - goal_start)
 
-let {package} assumption_node :=
-  | (arena : bytes) (at entry : u32) : u32 -> (
+let {package} assumption_node : bytes -> u32 -> u32 -> u32 :=
+  | arena at entry -> (
     let body := write_four arena at 1 0 1 (word_at arena entry);
     append_form arena body (entry + 2) (word_at arena (entry + 1))
   )
 
 // Never report a proof that fails the independent replay.
-let {package} checked_proof :=
-  | (arena : bytes) (stop cost : u32) : (u32, u32, u32) -> (
+let {package} checked_proof : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | arena stop cost -> (
     let start    := words.certificate_base;
     let goal_end := goal_finish arena;
     let verdict  := replay.certificate arena goal_start goal_end start stop;
@@ -115,14 +114,14 @@ let {package} checked_proof :=
 // The proof is written at a cursor in header word 12 and header word 13
 // counts its nodes. A node beyond the certificate's room sets the cursor to
 // zero, and every later node then stays unwritten.
-let {package} proof_cursor :=
-  | (arena : bytes) -> word_at arena 12
+let {package} proof_cursor : bytes -> u32 :=
+  | arena -> word_at arena 12
 
 let {package} proof_room := words.certificate_base + words.certificate_limit
 
 // Start a certificate without nodes in which no fact is cited yet.
-let {package} open_proof :=
-  | (arena : bytes) : u32 -> (
+let {package} open_proof : bytes -> u32 :=
+  | arena -> (
     let id      := word_at arena 2;
     let version := word_at arena 3;
     let _ := set_word arena 12 (write_four arena words.certificate_base 1 id version 0);
@@ -131,8 +130,8 @@ let {package} open_proof :=
   )
 
 // The answer when the last node has been written.
-let {package} close_proof :=
-  | (arena : bytes) (cost : u32) : (u32, u32, u32) -> match proof_cursor arena with
+let {package} close_proof : bytes -> u32 -> (u32, u32, u32) :=
+  | arena cost -> match proof_cursor arena with
     | 0 -> (3, 4, cost)
     | _ -> (
       let _ := set_word arena (words.certificate_base + 3) (word_at arena 13);
@@ -140,8 +139,8 @@ let {package} close_proof :=
     )
 
 // The cursor when another node may start there, otherwise zero.
-let {package} node_start :=
-  | (arena : bytes) : u32 -> (
+let {package} node_start : bytes -> u32 :=
+  | arena -> (
     let at := proof_cursor arena;
     match true with
       | _ when at = 0 -> 0
@@ -152,8 +151,8 @@ let {package} node_start :=
 
 // Close node n and return it. If its conclusion is a path between two points,
 // the node table, which replay fills later, keeps the pair.
-let {package} finish_node :=
-  | (arena : bytes) (x y stop : u32) : u32 -> (
+let {package} finish_node : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | arena x y stop -> (
     let n := word_at arena 13;
     let _ := set_word arena 12 stop;
     match stop with
@@ -166,8 +165,8 @@ let {package} finish_node :=
   )
 
 // The cursor when a node of this many words may start there.
-let {package} room_for :=
-  | (arena : bytes) (need : u32) : u32 -> (
+let {package} room_for : bytes -> u32 -> u32 :=
+  | arena need -> (
     let at := node_start arena;
     match proof_room < at + need with
       | true  -> 0
@@ -178,8 +177,8 @@ let {package} room_for :=
 // form is one side of a disjunction. The table of the nodes, each one above its
 // number, takes the region that marks terms for a path search. It marks the fact
 // as cited even if the certificate has no room for the node.
-let {package} cite_form :=
-  | (arena : bytes) (j : u32) : u32 -> match word_at arena (words.seen_base + j) with
+let {package} cite_form : bytes -> u32 -> u32 :=
+  | arena j -> match word_at arena (words.seen_base + j) with
     | 0 -> (
       let entry  := fact_entry arena j (facts_start arena);
       let form   := fact_form arena j;
@@ -196,16 +195,16 @@ let {package} cite_form :=
     | _ -> word_at arena (words.seen_base + j) - 1
 
 // Cite the facts from fact j on. Their nodes have the same numbers.
-let {package} cite_facts :=
-  | (arena : bytes) (j count : u32) : u32 -> match j = count with
+let {package} cite_facts : bytes -> u32 -> u32 -> u32 :=
+  | arena j count -> match j = count with
     | true  -> j
     | false -> (
       let _ := cite_form arena j;
       cite_facts arena (j + 1) count
     )
 
-let {package} count_up :=
-  | (arena : bytes) (at n count : u32) : u32 -> match count with
+let {package} count_up : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | arena at n count -> match count with
     | 0 -> at
     | _ -> (
       let _ := set_word arena at n;
@@ -214,8 +213,8 @@ let {package} count_up :=
 
 // Combine the first count of the nodes p and q with their multipliers into the
 // form at from. A later word replaces what a smaller count leaves out.
-let {package} linear_node :=
-  | (arena : bytes) (count p q first second from : u32) : u32 -> (
+let {package} linear_node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | arena count p q first second from -> (
     let length := forms.end arena from - from;
     let at     := room_for arena (length + 8);
     let params := at + 2 + count;

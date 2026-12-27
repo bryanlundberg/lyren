@@ -77,8 +77,8 @@ This program computes the middle of a search by halves. The proof says that it i
 greater than `hi`, although `lo + hi` could be too large for 32 bits:
 
 ```lyren
-let half :=
-  | (lo hi : nat) : nat -> shift_right (sub 32 hi lo) 1
+let half : nat -> nat -> nat :=
+  | lo hi -> shift_right (sub 32 hi lo) 1
 
 let gap := opaque
   | (lo hi : nat) (h : lo ≤ hi) (small : hi < two 32) : sub 32 hi lo + lo = hi ->

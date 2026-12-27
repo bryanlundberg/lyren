@@ -10,14 +10,14 @@ let env.s0.mem.(bytes, get, put)
 // The byte after the next one of the kind says that a value is a part of an array.
 let part_mark := 65536
 
-let whole_array :=
-  | (v : bytes) (value : u32) : bool -> match value_kind v value = value_array with
+let whole_array : bytes -> u32 -> bool :=
+  | v value -> match value_kind v value = value_array with
     | true  -> get (v, value + 2) = 0
     | false -> false
 
 // Bind what mut e gives. Byte 9 of the row is 2 for an array.
-let name_local_array :=
-  | (v : bytes) (name value at : u32) : u32 -> match true with
+let name_local_array : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v name value at -> match true with
     | _ when opposite (whole_array v value) -> name_local v name value at
     | _ when traced_value v value           -> name_local v name value at
     | _ -> (
@@ -31,33 +31,33 @@ let name_local_array :=
       shared_value shared_unit
     )
 
-let changes_array :=
-  | (v : bytes) (index : u32) : bool -> get (v, run_binding_row index + 9) = 2
+let changes_array : bytes -> u32 -> bool :=
+  | v index -> get (v, run_binding_row index + 9) = 2
 
 // A capture, 16, of such a place has 1 in the same byte.
 let changing_capture := 65552
 
-let capture_kind :=
-  | (v : bytes) (index : u32) : u32 -> match true with
+let capture_kind : bytes -> u32 -> u32 :=
+  | v index -> match true with
     | _ when changes_array v index        -> changing_capture
     | _ when opposite (traced_at v index) -> value_capture
     | _ when opposite (whole_array v (run_binding_value v index)) -> value_capture
     | _                                                           -> changing_capture
 
-let captures_array :=
-  | (v : bytes) (capture : u32) : bool -> get (v, capture + 2) = 1
+let captures_array : bytes -> u32 -> bool :=
+  | v capture -> get (v, capture + 2) = 1
 
 // Whether a mut input takes a value with an array in it that no place holds.
-let lends_new_array :=
-  | (b v : bytes) (pattern value state : u32) : bool -> match true with
+let lends_new_array : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v pattern value state -> match true with
     | _ when opposite (state = held_lent)   -> false
     | _ when opposite (holds_array v value) -> false
     | _                                     -> input_permission b pattern = reads_writes
 
 // A loan of an element names what its record holds, so a copy may not share that. Nor
 // may it share an array, whose own elements a write replaces.
-let copied_element :=
-  | (v : bytes) (row at : u32) : u32 -> (
+let copied_element : bytes -> u32 -> u32 -> u32 :=
+  | v row at -> (
     let value := value_first v row;
     match true with
       | _ when run_marked v mark_lent -> copied_whole v value at
@@ -65,8 +65,8 @@ let copied_element :=
       | _                             -> own_arrays v value at
   )
 
-let copied_array :=
-  | (v : bytes) (array at : u32) : u32 -> (
+let copied_array : bytes -> u32 -> u32 -> u32 :=
+  | v array at -> (
     let count := value_second v array;
     let _     := take_steps v count;
     match true with
@@ -87,8 +87,8 @@ let copied_array :=
       )
   )
 
-let copied_elements :=
-  | (v : bytes) (row count at : u32) : u32 -> match count with
+let copied_elements : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v row count at -> match count with
     | 0 -> 0
     | _ when run_halted v -> 0
     | _ -> (
@@ -98,8 +98,8 @@ let copied_elements :=
 
 // The record of an element names its array, see store_element. The records stand one
 // after another, so what they hold is copied once all of them are made.
-let claim_elements :=
-  | (v : bytes) (array row count at : u32) : u32 -> match count with
+let claim_elements : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v array row count at -> match count with
     | 0 -> 0
     | _ when run_halted v -> 0
     | _ -> (
@@ -113,8 +113,8 @@ let claim_elements :=
 let mark_writes := 128
 
 // Whether the unit names mut, from node on.
-let names_mut :=
-  | (b : bytes) (node : u32) : bool -> match true with
+let names_mut : bytes -> u32 -> bool :=
+  | b node -> match true with
     | _ when node = load_word b 20 -> false
     | _ when opposite (node_kind b node = tree_name) -> names_mut b (node + 20)
     | _ when word_code b node = word_mut             -> true
@@ -128,8 +128,8 @@ let names_mut :=
 // A write replaces the elements of an array in place. So a use of a value that holds an
 // array copies it in any unit that writes, however the value got its array. Numbers,
 // texts and truth values, the kinds below 5, hold none.
-let taken_apart :=
-  | (b v : bytes) (node how value : u32) : u32 -> match true with
+let taken_apart : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v node how value -> match true with
     | _ when run_halted v -> 0
     | _ when opposite (how = take_consume)       -> value
     | _ when opposite (run_marked v mark_writes) -> value
@@ -143,8 +143,8 @@ let taken_apart :=
 
 // The hidden owner of a match or a let whose patterns read an element where it is has 3
 // in byte 9 of its row, see shown_element.
-let bind_subject :=
-  | (v : bytes) (value at : u32) : u32 -> (
+let bind_subject : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> (
     let index := bind_argument v value held_owner at;
     let shown := match value_kind v value = value_loan with
       | true  -> value_second v value = 1
@@ -158,22 +158,20 @@ let bind_subject :=
 
 // The names of an arm for the fields of a subject take what they own, or copy what a
 // lent element shows.
-let take_named :=
-  | (v : bytes) (mark hidden at : u32) : u32 ->
-    match run_binding_state v hidden = held_view with
+let take_named : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v mark hidden at -> match run_binding_state v hidden = held_view with
       | true  -> copy_shown v mark hidden at
       | false -> take_parts v mark hidden at
 
-let copy_shown :=
-  | (v : bytes) (mark hidden at : u32) : u32 ->
-    match get (v, run_binding_row hidden + 9) = 3 with
+let copy_shown : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v mark hidden at -> match get (v, run_binding_row hidden + 9) = 3 with
       | true  -> copy_names v mark at
       | false -> 0
 
 // What the names from index on stand for was read by value, so a later write to the
 // element does not show in it, see taken_apart.
-let copy_names :=
-  | (v : bytes) (index at : u32) : u32 -> match true with
+let copy_names : bytes -> u32 -> u32 -> u32 :=
+  | v index at -> match true with
     | _ when run_halted v                -> 0
     | _ when index = run_binding_count v -> 0
     | _ when opposite (run_marked v mark_writes) -> 0
@@ -191,8 +189,8 @@ let copy_names :=
 // p.xs[i] := e; writes the rows of the array that the place p holds. So a value that
 // goes into a place gets arrays that nothing else holds. An owner has one holder, and the
 // arrays go into the records that it is made of.
-let own_arrays :=
-  | (v : bytes) (value at : u32) : u32 -> match true with
+let own_arrays : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match true with
     | _ when run_halted v -> 0
     | _ when opposite (holds_array v value) -> value
     | _ when has_one_holder v value -> (
@@ -204,15 +202,15 @@ let own_arrays :=
     | _                             -> copied_whole v value at
 
 // The fields of a record come here only as those of an owner.
-let has_one_holder :=
-  | (v : bytes) (value : u32) : bool -> match value_kind v value = value_record with
+let has_one_holder : bytes -> u32 -> bool :=
+  | v value -> match value_kind v value = value_record with
     | true  -> true
     | false -> bears_resource v value
 
 // Whether a value has an array that it does not only lend. A copy of the value has its
 // own array, wherever the array stands in it.
-let holds_array :=
-  | (v : bytes) (value : u32) : bool -> match value_kind v value with
+let holds_array : bytes -> u32 -> bool :=
+  | v value -> match value_kind v value with
     | _ when run_halted v -> false
     | 0  -> false
     | 5  -> holds_array v (value_second v value)
@@ -223,8 +221,8 @@ let holds_array :=
     | _ when whole_array v value -> opposite (array_loan v value)
     | _                          -> false
 
-let links_arrays :=
-  | (v : bytes) (link : u32) : bool -> match link with
+let links_arrays : bytes -> u32 -> bool :=
+  | v link -> match link with
     | 0 -> false
     | _ -> (
       let _ := take_steps v 1;
@@ -233,8 +231,8 @@ let links_arrays :=
         | false -> links_arrays v (value_second v link)
     )
 
-let own_parts :=
-  | (v : bytes) (value at : u32) : u32 -> match value_kind v value with
+let own_parts : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match value_kind v value with
     | 5  -> own_part v (value + 8) at
     | 7  -> own_part v (value + 4) at
     | 14 -> own_links_of v (value_first v value) at
@@ -242,16 +240,16 @@ let own_parts :=
     | 23 -> own_links_of v value at
     | _  -> 0
 
-let own_part :=
-  | (v : bytes) (word at : u32) : u32 -> (
+let own_part : bytes -> u32 -> u32 -> u32 :=
+  | v word at -> (
     let own := own_arrays v (load_word v word) at;
     match run_halted v with
       | true  -> 0
       | false -> store_word v word own
   )
 
-let own_links_of :=
-  | (v : bytes) (link at : u32) : u32 -> match true with
+let own_links_of : bytes -> u32 -> u32 -> u32 :=
+  | v link at -> match true with
     | _ when run_halted v -> 0
     | _ when link = 0     -> 0
     | _ -> (
@@ -260,16 +258,16 @@ let own_links_of :=
     )
 
 // The array that the name of a local or of a mut input holds, or zero.
-let named_array :=
-  | (b v : bytes) (place held : u32) : u32 -> match true with
+let named_array : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v place held -> match true with
     | _ when run_halted v -> 0
     | _ when opposite (node_kind b place = tree_name) -> 0
     | _ when opposite (whole_array v held)            -> 0
     | _                                               -> held
 
 // An array with owners takes the new elements, and what it had drops last.
-let swap_rows :=
-  | (v : bytes) (array given i : u32) : u32 -> match i = value_second v array with
+let swap_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v array given i -> match i = value_second v array with
     | true  -> 0
     | false -> (
       let _    := take_steps v 1;
@@ -281,8 +279,8 @@ let swap_rows :=
       swap_rows v array given (i + 1)
     )
 
-let refill_owning :=
-  | (b v : bytes) (array given at : u32) : u32 -> (
+let refill_owning : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v array given at -> (
     let own := put_owning v array given at;
     let _   := match run_halted v with
       | true  -> 0
@@ -293,8 +291,8 @@ let refill_owning :=
   )
 
 // Give the array that has the old elements then.
-let put_owning :=
-  | (v : bytes) (array given at : u32) : u32 -> (
+let put_owning : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v array given at -> (
     let own := match owning_array v given with
       | true  -> given
       | false -> copied_array v given at;
@@ -311,8 +309,8 @@ let put_owning :=
 // a := e; and the like for a whole array. Its record and its rows stay, so every loan of
 // it reads the new elements. They are copies, as a write to one array never shows in
 // another.
-let fill_array :=
-  | (b v : bytes) (array given at : u32) : u32 -> match true with
+let fill_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v array given at -> match true with
     | _ when run_halted v -> 0
     | _ when opposite (whole_array v given) -> lacking v lacking_expression at
     | _ when owns_elements v array          -> refill_owning b v array given at
@@ -334,8 +332,8 @@ let fill_array :=
         )
     )
 
-let fill_rows :=
-  | (b v : bytes) (array own i at : u32) : u32 -> match true with
+let fill_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v array own i at -> match true with
     | _ when run_halted v             -> 0
     | _ when i = value_second v array -> shared_value shared_unit
     | _ -> (
@@ -348,8 +346,8 @@ let fill_rows :=
 
 // A place whose value moved away has nothing to drop, chapter 26. The record of that
 // value may be part of another one now, so the place gets a new one.
-let fill_again :=
-  | (v : bytes) (index given at : u32) : u32 -> (
+let fill_again : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v index given at -> (
     let array := changes_array v index;
     let fits  := match array with
       | true  -> whole_array v given
@@ -370,8 +368,8 @@ let fill_again :=
 
 // What an array holds when mem.replace or mem.swap takes it. The elements that own
 // something stand in two arrays until exchange_array fills the place.
-let exchanged_array :=
-  | (v : bytes) (array at : u32) : u32 -> match owns_elements v array with
+let exchanged_array : bytes -> u32 -> u32 -> u32 :=
+  | v array at -> match owns_elements v array with
     | false -> copied_array v array at
     | true  -> (
       let count := value_second v array;
@@ -385,8 +383,8 @@ let exchanged_array :=
       taken
     )
 
-let name_array :=
-  | (v : bytes) (array i : u32) : u32 -> match i = value_second v array with
+let name_array : bytes -> u32 -> u32 -> u32 :=
+  | v array i -> match i = value_second v array with
     | true  -> 0
     | false -> (
       let _ := store_word v (element_row v array i + 8) array;
@@ -394,8 +392,8 @@ let name_array :=
     )
 
 // The old elements drop nowhere here, since what exchanged_array gave has them.
-let exchange_array :=
-  | (b v : bytes) (array given at : u32) : u32 -> (
+let exchange_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v array given at -> (
     let owns := match run_halted v with
       | true  -> false
       | false -> match owns_elements v array with

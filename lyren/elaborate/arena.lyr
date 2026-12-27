@@ -404,8 +404,8 @@ let unsettled_base  := 131136
 
 let unsettled_limit := 16384
 
-let unsettled_words :=
-  | (check : unsettled) : (u32, u32) -> match check with
+let unsettled_words : unsettled -> (u32, u32) :=
+  | check -> match check with
     | names_constructor name -> (1, name)
     | reads_numeral numeral  -> (2, numeral)
     | escapes_text start     -> (3, start)
@@ -445,15 +445,15 @@ let standing_step  := 256
 
 let standing_count := 4
 
-let unsettled_row :=
-  | (index : u32) : u32 -> unsettled_base + index * 12
+let unsettled_row : u32 -> u32 :=
+  | index -> unsettled_base + index * 12
 
 // Which check a row holds, as unsettled_words has it.
-let row_code :=
-  | (b : bytes) (row : u32) : u32 -> load_word b row % standing_step
+let row_code : bytes -> u32 -> u32 :=
+  | b row -> load_word b row % standing_step
 
-let set_standing :=
-  | (b : bytes) (index : u32) (how : standing) : u32 -> (
+let set_standing : bytes -> u32 -> standing -> u32 :=
+  | b index how -> (
     let row  := unsettled_row index;
     let code := match how with
       | unruled   -> 0
@@ -463,8 +463,8 @@ let set_standing :=
     store_word b row (row_code b row + code * standing_step)
   )
 
-let standing_at :=
-  | (b : bytes) (index : u32) : standing -> (
+let standing_at : bytes -> u32 -> standing :=
+  | b index -> (
     let code := load_word b (unsettled_row index) / standing_step % standing_count;
     match code with
       | 0 -> unruled
@@ -474,19 +474,18 @@ let standing_at :=
   )
 
 // What a check there would fail with stands above that, for the message.
-let set_failure :=
-  | (b : bytes) (index failure : u32) : u32 -> (
+let set_failure : bytes -> u32 -> u32 -> u32 :=
+  | b index failure -> (
     let row := unsettled_row index;
     store_word b row
       (load_word b row + failure * (standing_step * standing_count))
   )
 
-let failure_at :=
-  | (b : bytes) (index : u32) : u32 ->
-    load_word b (unsettled_row index) / (standing_step * standing_count)
+let failure_at : bytes -> u32 -> u32 :=
+  | b index -> load_word b (unsettled_row index) / (standing_step * standing_count)
 
-let defer :=
-  | (b e : bytes) (check : unsettled) (about : u32) : u32 -> (
+let defer : bytes -> bytes -> unsettled -> u32 -> u32 :=
+  | b e check about -> (
     let index := load_word e elaborate_checks;
     let row   := unsettled_row index;
     match index with
@@ -501,8 +500,8 @@ let defer :=
       )
   )
 
-let clear_words :=
-  | (e : bytes) (i stop : u32) : u32 -> match i < stop with
+let clear_words : bytes -> u32 -> u32 -> u32 :=
+  | e i stop -> match i < stop with
     | false -> 0
     | true  -> (
       let _ := store_word e i 0;
@@ -511,13 +510,13 @@ let clear_words :=
 
 // Every loop and recursive descent takes a step first, so a defect turns
 // into a limit verdict instead of a hang.
-let elaborate_step :=
-  | (e : bytes) (at : u32) : bool -> elaborate_steps e 1 at
+let elaborate_step : bytes -> u32 -> bool :=
+  | e at -> elaborate_steps e 1 at
 
 // The fuel of a native program covers every step if each reads or writes
 // eight words at most. Work on more words takes several steps.
-let elaborate_steps :=
-  | (e : bytes) (count at : u32) : bool -> (
+let elaborate_steps : bytes -> u32 -> u32 -> bool :=
+  | e count at -> (
     let taken := load_word e 32 + count;
     let _     := store_word e 32 taken;
     match true with
@@ -530,8 +529,8 @@ let elaborate_steps :=
   )
 
 // Whether the calls that a walk makes before it asks again still fit.
-let has_room :=
-  | (e : bytes) (at : u32) : bool -> match slack () < walk_reserve with
+let has_room : bytes -> u32 -> bool :=
+  | e at -> match slack () < walk_reserve with
     | false -> true
     | true  -> (
       let _ := exhausted e limit_depth at;
@@ -539,11 +538,11 @@ let has_room :=
     )
 
 // Each level of a recursive walk descends first, see walk_reserve.
-let descend :=
-  | (e : bytes) (at : u32) : bool -> descend_by e level_frames at
+let descend : bytes -> u32 -> bool :=
+  | e at -> descend_by e level_frames at
 
-let descend_by :=
-  | (e : bytes) (frames at : u32) : bool -> (
+let descend_by : bytes -> u32 -> u32 -> bool :=
+  | e frames at -> (
     let depth := load_word e 40;
     match true with
       | _ when elaborate_failed e -> false
@@ -557,75 +556,75 @@ let descend_by :=
       )
   )
 
-let ascend :=
-  | (e : bytes) (result : u32) : u32 -> ascend_by e level_frames result
+let ascend : bytes -> u32 -> u32 :=
+  | e result -> ascend_by e level_frames result
 
-let ascend_by :=
-  | (e : bytes) (frames result : u32) : u32 -> (
+let ascend_by : bytes -> u32 -> u32 -> u32 :=
+  | e frames result -> (
     let _ := store_word e 40 (load_word e 40 - frames);
     result
   )
 
-let ascended :=
-  | (e : bytes) (answer : bool) : bool -> (
+let ascended : bytes -> bool -> bool :=
+  | e answer -> (
     let _ := ascend e 0;
     answer
   )
 
 // Descend into one of several parts. The depth alone does not bound such a
 // walk, since a type may name the same part more than once in each level.
-let branch :=
-  | (e : bytes) (at : u32) : bool -> match elaborate_steps e 3 at with
+let branch : bytes -> u32 -> bool :=
+  | e at -> match elaborate_steps e 3 at with
     | true  -> descend e at
     | false -> false
 
 // Declarations are 16-byte records: the name node, the value node, the
 // type, then the state, the kind and the next declaration in the same name
 // bucket as two bytes. Bucket links count from one, so zero ends a chain.
-let declaration_row :=
-  | (index : u32) : u32 -> elaborate_declaration_base + index * 16
+let declaration_row : u32 -> u32 :=
+  | index -> elaborate_declaration_base + index * 16
 
-let declaration_count :=
-  | (e : bytes) : u32 -> load_word e 36
+let declaration_count : bytes -> u32 :=
+  | e -> load_word e 36
 
-let declaration_name :=
-  | (e : bytes) (index : u32) : u32 -> load_word e (declaration_row index)
+let declaration_name : bytes -> u32 -> u32 :=
+  | e index -> load_word e (declaration_row index)
 
-let declaration_value :=
-  | (e : bytes) (index : u32) : u32 -> load_word e (declaration_row index + 4)
+let declaration_value : bytes -> u32 -> u32 :=
+  | e index -> load_word e (declaration_row index + 4)
 
-let declaration_type :=
-  | (e : bytes) (index : u32) : u32 -> load_word e (declaration_row index + 8)
+let declaration_type : bytes -> u32 -> u32 :=
+  | e index -> load_word e (declaration_row index + 8)
 
-let declaration_state :=
-  | (e : bytes) (index : u32) : u32 -> get (e, declaration_row index + 12)
+let declaration_state : bytes -> u32 -> u32 :=
+  | e index -> get (e, declaration_row index + 12)
 
-let declaration_kind :=
-  | (e : bytes) (index : u32) : u32 -> get (e, declaration_row index + 13)
+let declaration_kind : bytes -> u32 -> u32 :=
+  | e index -> get (e, declaration_row index + 13)
 
-let set_declaration :=
-  | (e : bytes) (index state kind ty : u32) : u32 -> (
+let set_declaration : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e index state kind ty -> (
     let row := declaration_row index;
     let _   := store_word e (row + 8) ty;
     let _   := put (e, row + 12, state);
     put (e, row + 13, kind)
   )
 
-let bucket_row :=
-  | (bucket : u32) : u32 -> elaborate_bucket_base + bucket * 4
+let bucket_row : u32 -> u32 :=
+  | bucket -> elaborate_bucket_base + bucket * 4
 
-let bucket_first :=
-  | (e : bytes) (bucket : u32) : u32 -> load_word e (bucket_row bucket)
+let bucket_first : bytes -> u32 -> u32 :=
+  | e bucket -> load_word e (bucket_row bucket)
 
-let declaration_next :=
-  | (e : bytes) (index : u32) : u32 -> (
+let declaration_next : bytes -> u32 -> u32 :=
+  | e index -> (
     let row := declaration_row index;
     get (e, row + 14) + get (e, row + 15) * 256
   )
 
 // Link the new declaration at the head of its bucket.
-let add_declaration :=
-  | (e : bytes) (name value bucket at : u32) : u32 -> (
+let add_declaration : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e name value bucket at -> (
     let index := declaration_count e;
     match index < elaborate_declaration_limit with
       | false -> exhausted e limit_declarations at
@@ -644,11 +643,11 @@ let add_declaration :=
   )
 
 // Whether a mask has a bit set. C0 has no bitwise operators.
-let mask_has :=
-  | (mask bit : u32) : bool -> mask / bit % 2 = 1
+let mask_has : u32 -> u32 -> bool :=
+  | mask bit -> mask / bit % 2 = 1
 
-let elaborate_reset :=
-  | (e : bytes) : u32 -> (
+let elaborate_reset : bytes -> u32 :=
+  | e -> (
     let _ := clear_words e 0 128;
     let _ := clear_words e verdict_kind (verdict_kind + 12);
     let _ := clear_words e elaborate_bucket_base elaborate_binding_base;

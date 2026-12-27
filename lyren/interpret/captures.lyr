@@ -5,35 +5,34 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
 // Whether a place is a part of the name p, as p.x, p[i] and p.x[i].y are.
-let starts_part :=
-  | (b : bytes) (name place : u32) : bool -> match node_kind b place with
+let starts_part : bytes -> u32 -> u32 -> bool :=
+  | b name place -> match node_kind b place with
     | 26 -> starts_place b name (inside_parentheses b (first_child b place))
     | 30 -> starts_place b name (inside_parentheses b (first_child b place))
     | _  -> false
 
-let starts_place :=
-  | (b : bytes) (name place : u32) : bool -> match node_kind b place = tree_name with
+let starts_place : bytes -> u32 -> u32 -> bool :=
+  | b name place -> match node_kind b place = tree_name with
     | true  -> same_name b name place
     | false -> starts_part b name place
 
 // Whether a node writes the name or a part of it, which lends the place. The place keeps
 // its record at such a write, so the capture sees the new value.
-let writes_name :=
-  | (b : bytes) (name node : u32) : bool ->
-    match node_with b node tree_assignment role_update with
+let writes_name : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match node_with b node tree_assignment role_update with
       | true  -> starts_place b name (inside_parentheses b (first_child b node))
       | false -> false
 
 // Whether a node is x := e in the call of a constructor, where x names a field.
-let gives_field :=
-  | (b : bytes) (node : u32) : bool -> match true with
+let gives_field : bytes -> u32 -> bool :=
+  | b node -> match true with
     | _ when node = 0 -> false
     | _ when opposite (node_kind b node = tree_assignment) -> false
     | _ -> opposite (node_detail b node = role_update)
 
 // Whether a statement is let p := e for the name p.
-let hides_name :=
-  | (b : bytes) (name node : u32) : bool -> match node_with b node tree_binding 0 with
+let hides_name : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match node_with b node tree_binding 0 with
     | false -> false
     | true  -> (
       let local := first_child b (first_child b node);
@@ -44,8 +43,8 @@ let hides_name :=
     )
 
 // Whether a plain binding let x := name consumes the owner name.
-let binds_owner :=
-  | (b : bytes) (name node : u32) : bool -> match node_with b node tree_binding 0 with
+let binds_owner : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match node_with b node tree_binding 0 with
     | false -> false
     | true  -> (
       let patterns := first_child b node;
@@ -62,16 +61,16 @@ let binds_owner :=
     )
 
 // Whether a node is the label y of a select x.y, which names no local.
-let labels_part :=
-  | (b : bytes) (select node : u32) : bool -> match select with
+let labels_part : bytes -> u32 -> u32 -> bool :=
+  | b select node -> match select with
     | 0 -> false
     | _ -> match node_kind b select = tree_select with
       | true  -> next_sibling b (first_child b select) = node
       | false -> false
 
 // The use of the name in the indices of such a place, which run each time.
-let use_indices :=
-  | (b v : bytes) (place name node depth : u32) : u32 -> (
+let use_indices : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v place name node depth -> (
     let inner := inside_parentheses b place;
     let atom  := first_child b inner;
     match node_kind b inner with
@@ -87,15 +86,15 @@ let use_lent   := 3
 
 let use_copied := 4
 
-let lent_use :=
-  | (use : u32) : u32 -> match use with
+let lent_use : u32 -> u32 :=
+  | use -> match use with
     | 1 -> use_lent
     | _ -> use
 
 // The result of a future moves out of its captures. Follow the returned
 // expression through products, but leave arguments and loans to use_walk.
-let tail_use :=
-  | (b : bytes) (node name : u32) : u32 -> match true with
+let tail_use : bytes -> u32 -> u32 -> u32 :=
+  | b node name -> match true with
     | _ when node = name -> 2
     | _ when node_with b node tree_group 40   -> tail_use b (first_child b node) name
     | _ when node_with b node tree_sequence 0 ->
@@ -104,16 +103,16 @@ let tail_use :=
       returned_component b (first_child b node) name
     | _                                       -> 0
 
-let returned_component :=
-  | (b : bytes) (part name : u32) : u32 -> match true with
+let returned_component : bytes -> u32 -> u32 -> u32 :=
+  | b part name -> match true with
     | _ when part = 0 -> 0
     | _ when encloses_node b part name -> tail_use b (given_component b part) name
     | _ -> returned_component b (next_sibling b part) name
 
 // A nested future has its own result expression. Keep the enclosing node
 // for resolving names so a local that shadows the prelude still wins.
-let call_use :=
-  | (b v : bytes) (head name node depth : u32) : u32 -> (
+let call_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v head name node depth -> (
     let future := match true with
       | _ when opposite (node_kind b head = tree_name)   -> false
       | _ when opposite (word_code b head = word_future) -> false
@@ -130,8 +129,8 @@ let call_use :=
   )
 
 // How a use of the name takes it. Where only a letter lends it, the checker tells.
-let name_use :=
-  | (b v : bytes) (name head k node body : u32) : u32 -> match lends_shared v name with
+let name_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v name head k node body -> match lends_shared v name with
     | true  -> use_lent
     | false -> match head with
       | 0 -> tail_use b body name
@@ -147,8 +146,8 @@ let name_use :=
 // whatever the place holds later, so its use copies it, unless it goes to an input that
 // may write it. Any other part must be lent to an input. All elements have one type, so
 // the first one tells for any index. A range xs[a..b] is a loan by itself.
-let part_use :=
-  | (b v : bytes) (place head k node : u32) : u32 -> (
+let part_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v place head k node -> (
     let part  := captured_part b v place;
     let lent  := use_here b v head k node = 1;
     let taken := match copies_path b v place with
@@ -168,16 +167,16 @@ let part_use :=
       | _                                        -> use_lent
   )
 
-let selects_part :=
-  | (b : bytes) (place : u32) : bool -> (
+let selects_part : bytes -> u32 -> bool :=
+  | b place -> (
     let (from, _) := range_bounds b place;
     0 < from
   )
 
 // The element of the name that a match or a let takes apart, or zero. The patterns leave
 // it where it is, see shown_element.
-let element_read :=
-  | (b : bytes) (name node : u32) : u32 -> (
+let element_read : bytes -> u32 -> u32 -> u32 :=
+  | b name node -> (
     let first  := first_child b node;
     let source := match node_kind b node with
       | 17 -> first
@@ -193,8 +192,8 @@ let element_read :=
       | _                                          -> 0
   )
 
-let selects_element :=
-  | (b : bytes) (place : u32) : bool -> (
+let selects_element : bytes -> u32 -> bool :=
+  | b place -> (
     let inner := inside_parentheses b place;
     let (from, _) := range_bounds b inner;
     match node_kind b inner with
@@ -206,8 +205,8 @@ let selects_element :=
 // Such patterns lend the place. The checker has the clause hold a copy of an element that
 // owns nothing where the path to it is made of numerals. The indices, the arms and a
 // written type are walked like any other expression.
-let element_use :=
-  | (b v : bytes) (node name body depth : u32) : u32 -> (
+let element_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v node name body depth -> (
     let place := element_read b name node;
     let part  := captured_part b v place;
     let first := first_child b node;
@@ -223,8 +222,8 @@ let element_use :=
   )
 
 // A pattern that spells the name may bind it for what follows, so nothing is told.
-let spelled_pattern :=
-  | (b : bytes) (name pattern : u32) : u32 ->
+let spelled_pattern : bytes -> u32 -> u32 -> u32 :=
+  | b name pattern ->
     match spelled_in b name (node_start b pattern) (node_end b pattern) with
       | true  -> 0
       | false -> 1
@@ -232,8 +231,8 @@ let spelled_pattern :=
 // Whether a part is made of numbers, truth values and texts alone. An option, a sum and
 // a tuple may be, as may a record whose fields are all plain. A constructor without
 // a payload owns nothing now, whatever else its type has.
-let plain_part :=
-  | (v : bytes) (part : u32) : bool -> match value_kind v part with
+let plain_part : bytes -> u32 -> bool :=
+  | v part -> match value_kind v part with
     | 3  -> true
     | 4  -> true
     | 5  -> plain_record v part
@@ -250,8 +249,8 @@ let plain_part :=
     | _  -> reached_kind v part
 
 // A new type owns its representation even when every field is plain.
-let plain_record :=
-  | (v : bytes) (part : u32) : bool -> (
+let plain_record : bytes -> u32 -> bool :=
+  | v part -> (
     let record := value_second v part;
     match true with
       | _ when opposite (value_third v part = no_resource)   -> false
@@ -259,8 +258,8 @@ let plain_record :=
       | _ -> plain_fields v (value_first v record)
   )
 
-let plain_fields :=
-  | (v : bytes) (field : u32) : bool -> match field with
+let plain_fields : bytes -> u32 -> bool :=
+  | v field -> match field with
     | 0 -> true
     | _ -> (
       let _ := take_steps v 1;
@@ -272,8 +271,8 @@ let plain_fields :=
     )
 
 // Whether the input at position k of the function that head names is a ref.
-let reads_input :=
-  | (b v : bytes) (head k node : u32) : bool -> match node_kind b head = tree_name with
+let reads_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v head k node -> match node_kind b head = tree_name with
     | false -> false
     | true  -> match named_input b v head k node with
       | 0 -> false
@@ -282,14 +281,14 @@ let reads_input :=
 // A clause that only copies parts of an owner out holds these parts and no loan, as the
 // checker has it, so it may run after the owner has gone. Byte 11 of the owner's row
 // says so until the capture is made.
-let mark_copied :=
-  | (v : bytes) (index : u32) : u32 -> (
+let mark_copied : bytes -> u32 -> u32 :=
+  | v index -> (
     let _ := put (v, run_binding_row index + 11, 1);
     0
   )
 
-let marked_copied :=
-  | (v : bytes) (index : u32) : bool -> (
+let marked_copied : bytes -> u32 -> bool :=
+  | v index -> (
     let marked := 0 < get (v, run_binding_row index + 11);
     let _      := match marked with
       | true  -> put (v, run_binding_row index + 11, 0)
@@ -299,8 +298,8 @@ let marked_copied :=
 
 // A copy of a record or a product. Unit stands for each part that owns something and is
 // no such value itself, as no use reads it.
-let unowned_copy :=
-  | (v : bytes) (value at : u32) : u32 -> match value_kind v value with
+let unowned_copy : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match value_kind v value with
     | _ when run_halted v -> 0
     | 14 -> with_word v value 4 (unowned_links v (value_first v value) at) at
     | _ when opposite (bears_resource v value) -> value
@@ -317,8 +316,8 @@ let unowned_copy :=
     | 23 -> unowned_links v value at
     | _  -> shared_value shared_unit
 
-let unowned_links :=
-  | (v : bytes) (link at : u32) : u32 -> match true with
+let unowned_links : bytes -> u32 -> u32 -> u32 :=
+  | v link at -> match true with
     | _ when run_halted v -> 0
     | _ when link = 0     -> 0
     | _ -> (
@@ -336,8 +335,8 @@ let unowned_links :=
 
 // Whether a clause holds a copy of such a part, as the checker has it: every index is a
 // numeral and names an element of an array. With any other index it holds a loan.
-let copies_path :=
-  | (b v : bytes) (place : u32) : bool -> (
+let copies_path : bytes -> bytes -> u32 -> bool :=
+  | b v place -> (
     let inner := inside_parentheses b place;
     let atom  := first_child b inner;
     match node_kind b inner with
@@ -355,8 +354,8 @@ let copies_path :=
   )
 
 // The value of a part where the clause is made, or zero.
-let captured_part :=
-  | (b v : bytes) (place : u32) : u32 -> (
+let captured_part : bytes -> bytes -> u32 -> u32 :=
+  | b v place -> (
     let inner := inside_parentheses b place;
     let atom  := first_child b inner;
     match node_kind b inner with
@@ -372,8 +371,8 @@ let captured_part :=
   )
 
 // The first element of an array or a vector that has a record for each, or zero.
-let first_held :=
-  | (v : bytes) (held : u32) : u32 -> (
+let first_held : bytes -> u32 -> u32 :=
+  | v held -> (
     let array := match held with
       | 0 -> 0
       | _ -> match value_kind v held = value_vector with
@@ -390,14 +389,13 @@ let first_held :=
 // The use of the name inside the clause value or future at node. A
 // clause's inputs bind nothing of its surroundings, so the walk starts
 // after them.
-let use_inside :=
-  | (b v : bytes) (node name : u32) : u32 ->
-    match node_kind b node = tree_clauses with
+let use_inside : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v node name -> match node_kind b node = tree_clauses with
       | true  -> use_clauses b v (first_child b node) name node 1
       | false -> use_walk b v node name node node 0 0 0 1
 
-let use_clauses :=
-  | (b v : bytes) (clause name node seen : u32) : u32 -> match clause with
+let use_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v clause name node seen -> match clause with
     | 0 -> seen
     | _ -> (
       let after  := next_sibling b (first_child b clause);
@@ -410,8 +408,8 @@ let use_clauses :=
 // How a named callee takes its k-th argument inside node: a local let inside node, a
 // function or partial held by the maker, a declared function or constructor, or a
 // consuming prelude constructor.
-let callee_input_use :=
-  | (b v : bytes) (head k node : u32) : u32 -> match binds_name b node head with
+let callee_input_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v head k node -> match binds_name b node head with
     | true  -> 0
     | false -> (
       let inner := inner_binding b node head 0 0;
@@ -423,8 +421,8 @@ let callee_input_use :=
 
 // Walk from at to head inside node. Return 0 if no pattern in scope binds head, 1 if an
 // unreadable pattern binds it, or the right-hand side of the latest let head := e.
-let inner_binding :=
-  | (b : bytes) (at head bound depth : u32) : u32 -> match true with
+let inner_binding : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at head bound depth -> match true with
     | _ when at = 0     -> bound
     | _ when at = head  -> bound
     | _ when depth = 32 -> bound
@@ -437,14 +435,13 @@ let inner_binding :=
       inner_binding b (next_sibling b at) head next depth
     )
 
-let encloses_node :=
-  | (b : bytes) (outer inner : u32) : bool ->
-    match node_start b outer < node_start b inner + 1 with
+let encloses_node : bytes -> u32 -> u32 -> bool :=
+  | b outer inner -> match node_start b outer < node_start b inner + 1 with
       | false -> false
       | true  -> node_end b inner < node_end b outer + 1
 
-let bound_step :=
-  | (b : bytes) (at head bound : u32) : u32 -> match true with
+let bound_step : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at head bound -> match true with
     | _ when hides_name b head at -> next_sibling b (first_child b at)
     | _ when node_kind b at = tree_binding -> (
       let pat := first_child b at;
@@ -458,8 +455,8 @@ let bound_step :=
         | false -> bound
     | _                          -> bound
 
-let outer_callee_use :=
-  | (b v : bytes) (head k node : u32) : u32 -> (
+let outer_callee_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v head k node -> (
     let held := held_value b v head;
     match 0 < held with
       | true  -> held_callee_use b v held head k node
@@ -478,8 +475,8 @@ let outer_callee_use :=
       )
   )
 
-let held_callee_use :=
-  | (b v : bytes) (held head k node : u32) : u32 -> match value_kind v held with
+let held_callee_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v held head k node -> match value_kind v held with
     | 8  -> clause_input_use b v (callee_clause b v held) head k node
     | 11 -> clause_input_use b v (callee_clause b v held) head k node
     | 10 -> match k with
@@ -493,8 +490,8 @@ let held_callee_use :=
     | 17 -> partial_callee_use b v held head k
     | _  -> 0
 
-let partial_callee_use :=
-  | (b v : bytes) (held head k : u32) : u32 -> (
+let partial_callee_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v held head k -> (
     let clause := callee_clause b v held;
     let given  := supplied_len v (callee_supplied v held) 0;
     let input  := input_at b (first_input b clause) (given + k);
@@ -510,13 +507,13 @@ let partial_callee_use :=
       | _                                                  -> 2
   )
 
-let supplied_len :=
-  | (v : bytes) (node count : u32) : u32 -> match node with
+let supplied_len : bytes -> u32 -> u32 -> u32 :=
+  | v node count -> match node with
     | 0 -> count
     | _ -> supplied_len v (value_second v node) (count + 1)
 
-let rhs_callee_use :=
-  | (b v : bytes) (rhs head k node : u32) : u32 -> (
+let rhs_callee_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v rhs head k node -> (
     let expr := inside_parentheses b rhs;
     match node_kind b expr with
       | 12 -> clause_input_use b v (first_child b expr) head k node
@@ -538,8 +535,8 @@ let rhs_callee_use :=
       | _  -> 0
   )
 
-let clause_input_use :=
-  | (b v : bytes) (clause head k node : u32) : u32 -> (
+let clause_input_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v clause head k node -> (
     let input  := input_at b (first_input b clause) k;
     let use    := use_of b input;
     let letter := match use with
@@ -556,15 +553,15 @@ let clause_input_use :=
       )
   )
 
-let prelude_callee_use :=
-  | (b : bytes) (head k : u32) : u32 -> match k with
+let prelude_callee_use : bytes -> u32 -> u32 -> u32 :=
+  | b head k -> match k with
     | 0 -> match consumes_prelude (word_code b head) with
       | true  -> 2
       | false -> 0
     | _ -> 0
 
-let consumes_prelude :=
-  | (code : u32) : bool -> match true with
+let consumes_prelude : u32 -> bool :=
+  | code -> match true with
     | _ when code = word_some -> true
     | _ when code = word_box  -> true
     | _ when code = word_cell -> true

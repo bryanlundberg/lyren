@@ -17,8 +17,8 @@ of this name. A module imports it and writes `bits.count`.
 ```lyren
 let env.std.num.bits
 
-let main :=
-  | (_ : u32) -> write (bits.rotate_left 1 32 + bits.count 7)
+let main : u32 -> u32 :=
+  | _ -> write (bits.rotate_left 1 32 + bits.count 7)
 ```
 
 This writes C. The word comes last, so `word |> bits.shift_left 3` works
@@ -86,8 +86,8 @@ held in a word. `int w` and `uint w` make a format for widths 1 through
 above them. Bind a format once, since making it doubles a weight per bit.
 
 ```lyren
-let main :=
-  | (_ : u32) -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let byte := int 8;
     match check_divisor 3 with
       | nonzero divisor3 -> write (div byte 249 divisor3)

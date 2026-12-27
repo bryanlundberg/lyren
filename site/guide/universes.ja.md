@@ -29,8 +29,8 @@ let pair :=
 一度目の `pair` で `(u32, u32)` ができ，もう一度適用すると `((u32, u32), (u32, u32))` になります．例ではこの型を `square` と呼びます．`twice` のレベル引数は 1 でしたが，できた型は引き続き `type 0` に属します．
 
 ```lyren
-let swap :=
-  | (x : square) : square -> (x.1, x.0)
+let swap : square -> square :=
+  | x -> (x.1, x.0)
 
 let grid : square := ((1, 2), (3, 4))
 ```
@@ -50,8 +50,8 @@ let grid : square := ((1, 2), (3, 4))
 ```lyren
 let choice : type 1 := ∀ (a : type 0) -> a -> a -> a
 
-let pick :=
-  | (choose : choice) (x y : (u32, bool)) : (u32, bool) -> (
+let pick : choice -> (u32, bool) -> (u32, bool) -> (u32, bool) :=
+  | choose x y -> (
     choose u32 x.0 y.0,
     choose bool x.1 y.1
   )

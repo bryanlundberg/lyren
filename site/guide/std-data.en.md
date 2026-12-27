@@ -43,8 +43,8 @@ The [CSV tests](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encod
 The entry point separates malformed input, an empty file and a table with a first row. Only the program assigns that first row the role of column names.
 
 ```lyren
-let main :=
-  | (_ : u32) -> match csv.parse csv.comma spent with
+let main : u32 -> u32 :=
+  | _ -> match csv.parse csv.comma spent with
     | csv.wrong (flaw := why, ..) -> csv.explain why |> print.line
     | csv.rows all -> match all with
       | [] -> 0
@@ -62,9 +62,8 @@ If varying widths are intentional, start with `csv.next csv.comma text 0`. For e
 The example asks for a column by name. Follow the pipe in this helper from left to right.
 
 ```lyren
-let cell :=
-  | (name : bytes) (names cells : [bytes]) : bytes ->
-    csv.under name names cells |> maybe.or_value ""
+let cell : bytes -> [bytes] -> [bytes] -> bytes :=
+  | name names cells -> csv.under name names cells |> maybe.or_value ""
 ```
 
 For the middle purchase, `cell "yen" names cells` gives the text `340`. The [decimal reader](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/num/README.md) checks the entire field. On `digits.spells`, the program adds the word to the category found under `for`. The first tea purchase opens a total of 1200, the trip opens a second total of 340 and the last purchase changes the first total to 1280.

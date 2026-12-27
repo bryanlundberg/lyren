@@ -15,29 +15,29 @@ let env.package.backends.native.abi.x64
 let env.package.backends.native.abi.x64.exports
 
 // xor of a register with itself clears all of its 64 bits.
-let clear :=
-  | (out : bytes) (at core : u32) : u32 -> match x64.register core with
+let clear : bytes -> u32 -> u32 -> u32 :=
+  | out at core -> match x64.register core with
     | x64.low  n -> x64.two out at 49 (192 + 9 * n)
     | x64.high n -> x64.three out at 69 49 (192 + 9 * n)
 
 // rdi, rsi, rdx, rcx, r8 and r9.
-let {pub} clear_arguments :=
-  | (out : bytes) (at : u32) : u32 -> (
+let {pub} clear_arguments : bytes -> u32 -> u32 :=
+  | out at -> (
     let low := clear out (clear out (clear out at 7) 6) 2;
     clear out (clear out (clear out low 1) 8) 9
   )
 
 // or the core register, r11.
-let or_r11 :=
-  | (out : bytes) (at core : u32) : u32 -> match x64.register core with
+let or_r11 : bytes -> u32 -> u32 -> u32 :=
+  | out at core -> match x64.register core with
     | x64.low  n -> x64.three out at 76 9 (216 + n)
     | x64.high n -> x64.three out at 77 9 (216 + n)
 
 // Store the low width bytes of r11 at rsp + displacement, with REX.R for
 // r11, the operand size prefix for a half, REX.W for eight bytes, and SIB
 // and a 32-bit displacement for rsp.
-let store_stack :=
-  | (out : bytes) (at displacement width : u32) : u32 -> (
+let store_stack : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out at displacement width -> (
     let opcode := match width with
       | 1 -> x64.three out at 68 136 156
       | 2 -> x64.byte out (x64.three out at 102 68 137) 156
@@ -52,9 +52,8 @@ let store_stack :=
 // rax, r11 after shl r11, then movq xmmN, rax after each member. Only an
 // eight-byte argument member uses rax otherwise, and it fills its
 // eightbyte.
-let xmm_from_r11 :=
-  | (out : bytes) (at xmm inside width : u32) : u32 ->
-    match width with
+let xmm_from_r11 : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | out at xmm inside width -> match width with
     | 8 -> (
       let prefixed := x64.two out at 102 73;
       x64.byte out (x64.two out prefixed 15 110) (195 + 8 * xmm)
@@ -71,9 +70,8 @@ let xmm_from_r11 :=
 // Place r11, a checked member, in its home: merged into the bits of a core
 // register, stored in the outgoing stack area at rsp, or moved into a
 // floating register.
-let place_word :=
-  | (out : bytes) (at : u32) (home : calls.home) (inside width : u32) : u32 ->
-    match home with
+let place_word : bytes -> u32 -> calls.home -> u32 -> u32 -> u32 :=
+  | out at home inside width -> match home with
     | calls.core core     -> (
       let shifted := match inside with
         | 0 -> at
@@ -88,9 +86,8 @@ let place_word :=
 // the two of an eight-byte member, low then high: mov eax, the low word,
 // mov r11d, the high word, shl r11, 32, then or r11, rax. No SysV
 // argument uses rax.
-let {pub} argument_r11 :=
-  | (out : bytes) (at : u32) (ty : abi.scalar) (width displacement : u32) : u32 ->
-    match width with
+let {pub} argument_r11 : bytes -> u32 -> abi.scalar -> u32 -> u32 -> u32 :=
+  | out at ty width displacement -> match width with
     | 8 -> (
       let low     := x64.byte out (x64.two out at 139 67) displacement;
       let high    := x64.byte out (x64.three out low 68 139 91) (displacement + 4);
@@ -104,9 +101,10 @@ let {pub} argument_r11 :=
 
 // Place each member of one argument. The words of member i start at word k
 // of all words, words - k below the operand stack's top.
-let place_members :=
-  | (out : bytes) (at : u32) (fields : abi.members) (laid : abi.layout)
-    (pieces : calls.pieces) (k words i : u32) : u32 -> match fields with
+let place_members :
+  bytes -> u32 -> abi.members -> abi.layout -> calls.pieces -> u32 -> u32 -> u32 ->
+    u32 :=
+  | out at fields laid pieces k words i -> match fields with
     | abi.no_members -> at
     | abi.member (_, ty, later) -> (
       let offset := abi.offset laid i;
@@ -119,9 +117,9 @@ let place_members :=
     )
 
 // One argument's words, and the word after them.
-let place_argument :=
-  | (out : bytes) (at : u32) (value : calls.shape) (pieces : calls.pieces)
-    (first words : u32) : (x64.emitted, u32) -> (
+let place_argument :
+  bytes -> u32 -> calls.shape -> calls.pieces -> u32 -> u32 -> (x64.emitted, u32) :=
+  | out at value pieces first words -> (
     let fields := calls.members_of value;
     let next   := x64.member_words fields first;
     match abi.lay_out abi.linux fields with
@@ -137,8 +135,8 @@ let place_argument :=
 // base plus its offset, then its length, zero above. Every bytes value of
 // C0 code, a literal included, is a region of its arena, which the data
 // holds, so neither word is checked.
-let place_span :=
-  | (out : bytes) (at : u32) (pieces : calls.pieces) (k words : u32) : u32 -> (
+let place_span : bytes -> u32 -> calls.pieces -> u32 -> u32 -> u32 :=
+  | out at pieces k words -> (
     let displacement := 256 - 4 * (words - k);
     let (_, address_home) := x64.piece pieces 0;
     let (length_from, length_home) := x64.piece pieces 8;
@@ -157,8 +155,8 @@ let place_span :=
 // that an empty value traps, and repne scasb with al 0, which leaves ZF set
 // only at a zero byte. rdi and rcx can hold placed arguments, so they are
 // saved around the scan, and so is rax, whose al the scan compares.
-let scan_string :=
-  | (out : bytes) (at length displacement : u32) : u32 -> (
+let scan_string : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out at length displacement -> (
     let saved   := x64.three out at 87 81 80;
     let offset  := x64.byte out (x64.two out saved 139 123) displacement;
     let based   := x64.word out (x64.three out offset 72 129 199) x64.data_base;
@@ -174,8 +172,8 @@ let scan_string :=
 // address of its first byte, as for a span, once scan_string has found its
 // terminator. The callee reads up to that zero byte, so it never reads past
 // the bytes value or the declared length.
-let place_string :=
-  | (out : bytes) (at length : u32) (pieces : calls.pieces) (k words : u32) : u32 -> (
+let place_string : bytes -> u32 -> u32 -> calls.pieces -> u32 -> u32 -> u32 :=
+  | out at length pieces k words -> (
     let displacement := 256 - 4 * (words - k);
     let (_, home) := x64.piece pieces 0;
     let scanned := scan_string out at length displacement;
@@ -189,8 +187,8 @@ let place_string :=
 // mov r11d, its size, test r11d, r11d and jnz past the empty path, which
 // places r11, still 0, and jmps past the other. Both jumps are written once
 // their targets are known; neither path is longer than 127 bytes.
-let place_optional :=
-  | (out : bytes) (at length : u32) (pieces : calls.pieces) (k words : u32) : u32 -> (
+let place_optional : bytes -> u32 -> u32 -> calls.pieces -> u32 -> u32 -> u32 :=
+  | out at length pieces k words -> (
     let displacement := 256 - 4 * (words - k);
     let (_, home) := x64.piece pieces 0;
     let sized    := x64.byte out (x64.three out at 68 139 91) (displacement + 4);
@@ -214,9 +212,10 @@ let place_optional :=
 // own to give. A C string goes to C as the address of a bytes value that
 // holds its terminator, or, where its declaration allows it, the empty
 // value as a null address.
-let place_parameter :=
-  | (out : bytes) (at : u32) (params : calls.params) (pieces : calls.pieces)
-    (first words : u32) : (x64.emitted, u32, calls.params) -> match params with
+let place_parameter :
+  bytes -> u32 -> calls.params -> calls.pieces -> u32 -> u32 ->
+    (x64.emitted, u32, calls.params) :=
+  | out at params pieces first words -> match params with
     | calls.no_params -> (x64.refused, first, params)
     | calls.param (value, rest) -> (
       let (placed, next) := place_argument out at value pieces first words;
@@ -241,9 +240,9 @@ let place_parameter :=
       (x64.upto placed, first + 2, rest)
     )
 
-let {pub} place_arguments :=
-  | (out : bytes) (at : u32) (params : calls.params) (passed : calls.arguments)
-    (first words : u32) : x64.emitted -> match passed with
+let {pub} place_arguments :
+  bytes -> u32 -> calls.params -> calls.arguments -> u32 -> u32 -> x64.emitted :=
+  | out at params passed first words -> match passed with
     | calls.no_arguments -> x64.upto at
     | calls.argument (pieces, later) -> (
       let (placed, next, rest) := place_parameter out at params pieces first words;

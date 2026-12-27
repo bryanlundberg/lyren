@@ -116,8 +116,8 @@ so its structural walk does not destroy that value a second time.
 [vector](vectors.md) that a local or an input holds, or of another slice:
 
 ```lyren
-let last :=
-  | (s : slice u32 2) : u32 -> s[1]
+let last : slice u32 2 -> u32 :=
+  | s -> s[1]
 
 let main :=
   | () -> (

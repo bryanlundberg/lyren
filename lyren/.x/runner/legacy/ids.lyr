@@ -2,14 +2,17 @@
 // case ID and of the legacy IDs in each role, and the register that keeps
 // every case ID once and every case of a shard in the shard's family.
 // Link after cases.lyr, whose helpers and reader these use.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // The IDs of the cases read so far, each followed by a line break, and a
 // cursor at their end. 32 KiB holds more IDs than the corpus has.
 let legacy_taken := new (bytes, bytes)
 
 // DOMAIN.FAMILY.NNN, as lyren/.x/tests/README.md gives new IDs.
-let legacy_case_id :=
-  | (value : bytes) : bool -> (
+let legacy_case_id : bytes -> bool :=
+  | value -> (
     let domain := legacy_capitals value 0;
     let family := legacy_capitals value (domain + 1);
     let serial := family + 1;
@@ -21,43 +24,43 @@ let legacy_case_id :=
       | _                                      -> false
   )
 
-let legacy_capitals :=
-  | (value : bytes) (i : u32) : u32 -> match i with
+let legacy_capitals : bytes -> u32 -> u32 :=
+  | value i -> match i with
     | _ when legacy_at_in value i 65 90 -> legacy_capitals value (i + 1)
     | _                                 -> i
 
-let legacy_dots :=
-  | (value : bytes) (first second : u32) : bool -> match first with
+let legacy_dots : bytes -> u32 -> u32 -> bool :=
+  | value first second -> match first with
     | _ when legacy_at_in value first 46 46 -> legacy_at_in value second 46 46
     | _                                     -> false
 
-let legacy_role_id :=
-  | (role : legacy_role) (value : bytes) : bool -> match role with
+let legacy_role_id : legacy_role -> bytes -> bool :=
+  | role value -> match role with
     | law_example    -> legacy_law_id      value
     | pair_half      -> legacy_pair_id     value
     | boundary_input -> legacy_boundary_id value
 
 // R and three digits, as the rule index numbers its laws.
-let legacy_law_id :=
-  | (value : bytes) : bool -> match size value with
+let legacy_law_id : bytes -> bool :=
+  | value -> match size value with
     | 4 -> legacy_numbered value 82 4
     | _ -> false
 
 // A capital letter and digits to stop.
-let legacy_numbered :=
-  | (value : bytes) (letter stop : u32) : bool -> match letter with
+let legacy_numbered : bytes -> u32 -> u32 -> bool :=
+  | value letter stop -> match letter with
     | _ when legacy_at_in value 0 letter letter -> legacy_digits value 1 stop
     | _                                         -> false
 
 // P, two digits, then a for the accepted half or b for the rejected one.
-let legacy_pair_id :=
-  | (value : bytes) : bool -> match size value with
+let legacy_pair_id : bytes -> bool :=
+  | value -> match size value with
     | 4 when legacy_numbered value 80 3 -> legacy_at_in value 3 97 98
     | _                                 -> false
 
 // An ID of a boundary family, such as U255, I1037, C00d800 or F64_1.
-let legacy_boundary_id :=
-  | (value : bytes) : bool -> match size value with
+let legacy_boundary_id : bytes -> bool :=
+  | value -> match size value with
     | _ when legacy_in (size value) 4 7 -> match size value with
       | _ when legacy_boundary_family (get (value, 0)) -> legacy_id_bytes value 1
       | _                                              -> false
@@ -75,21 +78,21 @@ let legacy_boundary_family :=
   | (70 : u32) : bool -> true
   | (_  : u32) : bool -> false
 
-let legacy_id_bytes :=
-  | (value : bytes) (i : u32) : bool -> match i with
+let legacy_id_bytes : bytes -> u32 -> bool :=
+  | value i -> match i with
     | _ when i = size value -> true
     | _ when legacy_id_byte (get (value, i)) -> legacy_id_bytes value (i + 1)
     | _                                      -> false
 
-let legacy_id_byte :=
-  | (c : u32) : bool -> match c with
+let legacy_id_byte : u32 -> bool :=
+  | c -> match c with
     | 95 -> true
     | _ when legacy_in c 48 57 -> true
     | _ when legacy_in c 65 90 -> true
     | _                        -> legacy_in c 97 122
 
-let legacy_none_taken :=
-  | (_ : u32) : legacy_taken -> (
+let legacy_none_taken : u32 -> legacy_taken :=
+  | _ -> (
     let cursor := alloc 4;
     let _      := save cursor 0 0;
     legacy_taken (alloc 32768, cursor)
@@ -97,8 +100,8 @@ let legacy_none_taken :=
 
 // Read the next case of a shard, whose first case gave family, and take
 // its ID. family is empty for the first case.
-let legacy_next_case :=
-  | (r : legacy_reader) (taken : legacy_taken) (family : bytes) : legacy_case -> (
+let legacy_next_case : legacy_reader -> legacy_taken -> bytes -> legacy_case :=
+  | r taken family -> (
     let c := legacy_read r;
     let legacy_case (id, ids, form, context, digest, source, expected) := c;
     let shared := match size family with
@@ -110,8 +113,8 @@ let legacy_next_case :=
   )
 
 // DOMAIN.FAMILY. of an ID, which every case of a shard shares.
-let legacy_family :=
-  | (id : bytes) : bytes -> (
+let legacy_family : bytes -> bytes :=
+  | id -> (
     let domain := legacy_capitals id 0;
     legacy_slice id 0 ((legacy_capitals id (domain + 1)) + 1)
   )
@@ -121,8 +124,8 @@ let id_use := (
   | repeated
 )
 
-let legacy_claim :=
-  | (r : legacy_reader) (taken : legacy_taken) (id : bytes) : u32 -> (
+let legacy_claim : legacy_reader -> legacy_taken -> bytes -> u32 :=
+  | r taken id -> (
     let legacy_taken (names, cursor) := taken;
     let stop := word cursor 0;
     let _    := match legacy_use names id 0 stop with
@@ -136,8 +139,8 @@ let legacy_claim :=
   )
 
 // Whether one of the IDs in names before stop is id.
-let legacy_use :=
-  | (names id : bytes) (i stop : u32) : id_use -> match i with
+let legacy_use : bytes -> bytes -> u32 -> u32 -> id_use :=
+  | names id i stop -> match i with
     | _ when i = stop -> first_use
     | _ -> (
       let next := legacy_after_line names i stop;
@@ -146,14 +149,14 @@ let legacy_use :=
         | _                                       -> legacy_use names id next stop
     )
 
-let legacy_after_line :=
-  | (text : bytes) (i stop : u32) : u32 -> match i with
+let legacy_after_line : bytes -> u32 -> u32 -> u32 :=
+  | text i stop -> match i with
     | _ when i = stop -> stop
     | _ -> match get (text, i) with
       | 10 -> i + 1
       | _  -> legacy_after_line text (i + 1) stop
 
-let legacy_same_line :=
-  | (names id : bytes) (i next : u32) : bool -> match next - i - size id with
+let legacy_same_line : bytes -> bytes -> u32 -> u32 -> bool :=
+  | names id i next -> match next - i - size id with
     | 1 -> equal names i id 0 (size id)
     | _ -> false

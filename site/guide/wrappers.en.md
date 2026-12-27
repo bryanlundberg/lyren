@@ -24,11 +24,11 @@ let main :=
     write 10
   )
 
-let play :=
-  | (pitch n : pitch) : u32 -> write n
+let play : pitch -> u32 :=
+  | (pitch n) -> write n
 
-let level :=
-  | (volume n : volume) : u32 -> match n with
+let level : volume -> u32 :=
+  | (volume n) -> match n with
     | _ when n < 64 -> write 45
     | _             -> write 43
 

@@ -19,13 +19,13 @@ let env.package.text.copy
 let env.package.text.find
 let env.package.text.scan
 
-let is :=
-  | (wanted seen : bytes) : u32 -> match same wanted seen with
+let is : bytes -> bytes -> u32 :=
+  | wanted seen -> match same wanted seen with
     | true  -> 1
     | false -> 0
 
-let asked :=
-  | (text : bytes) : bytes -> match http.read_request text 0 with
+let asked : bytes -> bytes :=
+  | text -> match http.read_request text 0 with
     | http.bad_request (at := place, flaw := why) -> failure place why
     | http.asks (it := it, after := next) ->
       let http.request (method := method, target := target, ..) := it
@@ -33,18 +33,17 @@ let asked :=
       let words := [digits.decimal next, " ", method, " ", target, " [", data, "]"]
       pairs_shown late (copy.concat words)
 
-let failure :=
-  | (at : u32) (why : http.flaw) : bytes ->
-    copy.concat [digits.decimal at, " ", http.explain why]
+let failure : u32 -> http.flaw -> bytes :=
+  | at why -> copy.concat [digits.decimal at, " ", http.explain why]
 
-let pairs_shown :=
-  | (pairs : [(bytes, bytes)]) (done : bytes) : bytes -> match pairs with
+let pairs_shown : [(bytes, bytes)] -> bytes -> bytes :=
+  | pairs done -> match pairs with
     | [] -> done
     | [(name, text), ..rest] ->
       copy.concat [done, " ", name, "=", text] |> pairs_shown rest
 
-let answered :=
-  | (method text : bytes) : bytes -> match http.read_response method text 0 with
+let answered : bytes -> bytes -> bytes :=
+  | method text -> match http.read_response method text 0 with
     | http.bad_response (at := place, flaw := why) -> failure place why
     | http.answers (it := it, after := next) ->
       let http.response (status := status, reason := reason, ..) := it
@@ -54,25 +53,24 @@ let answered :=
       pairs_shown late (copy.concat words)
 
 // A request with some lines of fields behind Host, and what follows them.
-let post :=
-  | (lines data : bytes) : bytes ->
+let post : bytes -> bytes -> bytes :=
+  | lines data ->
     let start := "POST / HTTP/1.1\r\nHost: a\r\n"
     asked (copy.concat [start, lines, "\r\n", data]) |> without_start
 
 // The words behind the index, and behind the method and the target if they follow.
-let without_start :=
-  | (seen : bytes) : bytes ->
+let without_start : bytes -> bytes :=
+  | seen ->
     let start := scan.until 32 seen 0 + 1
     match find.is_at "POST / " seen start with
       | true  -> copy.drop (start + 7) seen
       | false -> copy.drop start seen
 
-let in_chunks :=
-  | (data : bytes) : bytes -> post "Transfer-Encoding: chunked\r\n" data
+let in_chunks : bytes -> bytes :=
+  | data -> post "Transfer-Encoding: chunked\r\n" data
 
-let sized :=
-  | (count : bytes) : bytes ->
-    post (copy.concat ["Content-Length: ", count, "\r\n"]) "hello"
+let sized : bytes -> bytes :=
+  | count -> post (copy.concat ["Content-Length: ", count, "\r\n"]) "hello"
 
 let unclear    := "the length of the body is not clear"
 
@@ -118,34 +116,33 @@ let chunked_text := copy.concat [
 let chunked_read := "[MozillaDeveloper Network] Expires=never"
 
 // How many starts of a request say something else than that it is not complete.
-let hasty_starts :=
-  | (text : bytes) (stop sum : u32) : u32 -> match stop with
+let hasty_starts : bytes -> u32 -> u32 -> u32 :=
+  | text stop sum -> match stop with
     | 0 -> sum
     | _ -> match http.read_request (copy.take (stop - 1) text) 0 with
       | http.asks _ -> hasty_starts text (stop - 1) (sum + 1)
       | http.bad_request (flaw := why, ..) ->
         hasty_starts text (stop - 1) (sum + 1 - is unfinished (http.explain why))
 
-let request_again :=
-  | (text : bytes) : bytes -> match http.read_request text 0 with
+let request_again : bytes -> bytes :=
+  | text -> match http.read_request text 0 with
     | http.bad_request _       -> "bad"
     | http.asks (it := it, ..) -> http.write_request it |> shown
 
-let response_again :=
-  | (method text : bytes) : bytes -> match http.read_response method text 0 with
+let response_again : bytes -> bytes -> bytes :=
+  | method text -> match http.read_response method text 0 with
     | http.bad_response _         -> "bad"
     | http.answers (it := it, ..) -> http.write_response method it |> shown
 
-let shown :=
-  | (it : http.writing) : bytes -> match it with
+let shown : http.writing -> bytes :=
+  | it -> match it with
     | http.written       text   -> text
     | http.unfit         why    -> http.explain why
     | http.unfit_field   number -> copy.append "field "   (digits.decimal number)
     | http.unfit_trailer number -> copy.append "trailer " (digits.decimal number)
 
-let sent :=
-  | (method target : bytes) (own : [(bytes, bytes)]) (data : bytes)
-      (late : [(bytes, bytes)]) : bytes ->
+let sent : bytes -> bytes -> [(bytes, bytes)] -> bytes -> [(bytes, bytes)] -> bytes :=
+  | method target own data late ->
     let it := http.request (
       method   := method,
       target   := target,
@@ -156,9 +153,8 @@ let sent :=
     )
     http.write_request it |> shown
 
-let given :=
-  | (method : bytes) (status : u32) (reason : bytes) (own : [(bytes, bytes)])
-      (data : bytes) : bytes ->
+let given : bytes -> u32 -> bytes -> [(bytes, bytes)] -> bytes -> bytes :=
+  | method status reason own data ->
     let it := http.response (
       version  := http.http_1_1,
       status   := status,
@@ -194,18 +190,18 @@ let with_trailer := copy.concat [
   "a\r\n0123456789\r\n0\r\nX: y\r\n\r\n",
 ]
 
-let old_answer :=
-  | (method : bytes) : bytes -> answered method "HTTP/1.0 200\nX: y\n\nrest"
+let old_answer : bytes -> bytes :=
+  | method -> answered method "HTTP/1.0 200\nX: y\n\nrest"
 
-let empty_answer :=
-  | (status : bytes) : bytes ->
+let empty_answer : bytes -> bytes :=
+  | status ->
     let line := copy.concat ["HTTP/1.1 ", status, " \r\nContent-Length: 2\r\n\r\nno"]
     answered "GET" line
 
 let bad_status := "the status is no number of three digits"
 
-let bad_status_at :=
-  | (place : bytes) : bytes -> copy.concat [place, " ", bad_status]
+let bad_status_at : bytes -> bytes :=
+  | place -> copy.concat [place, " ", bad_status]
 
 let bad_reason     := "the reason has a control character"
 

@@ -2,43 +2,43 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes)
 
 // A request field naming this host as env.std.build does.
-let request_arch :=
-  | (_ : u32) -> literal "\tarm64"
+let request_arch : u32 -> u32 :=
+  | _ -> literal "\tarm64"
 
 // Native profiles with optimize build arm64 Mach-O through Coda on this host.
-let optimized_selector :=
-  | (_ : u32) : u32 -> literal "A"
+let optimized_selector : u32 -> u32 :=
+  | _ -> literal "A"
 
 // Native profiles build arm64 Mach-O on this host.
-let native_selector :=
-  | (_ : u32) : u32 -> literal "M"
+let native_selector : u32 -> u32 :=
+  | _ -> literal "M"
 
-let darwin_plan :=
-  | (plan : u32) : u32 -> plan
+let darwin_plan : u32 -> u32 :=
+  | plan -> plan
 
-let executable_path :=
-  | (_ : u32) -> (
+let executable_path : u32 -> u32 :=
+  | _ -> (
     let path := alloc 4096;
     let n    := io_result (host_arg (4294967295, path));
     let _    := io_ensure (n - 1 < 4095) "Missing Darwin executable path.\n";
     slice (literal path) 0 n
   )
 
-let lower_image :=
-  | (image : u32) : u32 -> (
+let lower_image : u32 -> u32 :=
+  | image -> (
     let lower := sibling_path (literal "darwin_arm64");
     require_filter (buffer lower) image
   )
 
 // The loader of generated programs takes what darwin_arm64 writes, so nothing goes
 // through Coda here.
-let quick_code :=
-  | (_ : u32) : u32 -> 0
+let quick_code : u32 -> u32 :=
+  | _ -> 0
 
 // A file without a name for several processes that write at the same time. It is
 // a file on the disk here, whose position macOS locks for each call that writes.
-let shared_file :=
-  | (title : bytes) : u32 -> io_result (host_memfd title)
+let shared_file : bytes -> u32 :=
+  | title -> io_result (host_memfd title)
 
 // macOS scans a new program file before its first start, which takes longer
 // than most of these programs run. lyr-run loads the object into its own
@@ -49,38 +49,38 @@ let shared_file :=
 // can run any number of times. Nothing frees the arguments, so make them once.
 let ready_program := new (bytes, u32)
 
-let prepared :=
-  | (object : u32) : ready_program -> loaded_object object 1
+let prepared : u32 -> ready_program :=
+  | object -> loaded_object object 1
 
 // The object of link, which has buffers of its own and calls write for a whole one.
-let prepared_process :=
-  | (object : u32) : ready_program -> loaded_object object 0
+let prepared_process : u32 -> ready_program :=
+  | object -> loaded_object object 0
 
-let loaded_object :=
-  | (object buffers : u32) : ready_program -> (
+let loaded_object : u32 -> u32 -> ready_program :=
+  | object buffers -> (
     let head   := loader_words (length object) (hash_start object) buffers;
     let loader := sibling_path (literal "lyr-run\x00program");
     ready_program (buffer loader, append head object)
   )
 
-let close_prepared :=
-  | (_ : ready_program) : u32 -> 0
+let close_prepared : ready_program -> u32 :=
+  | _ -> 0
 
 // Several processes may run one program at once. They would share the position of
 // a descriptor that they all have, so each run gets a file of its own.
-let run_prepared :=
-  | (program : ready_program) (src : u32) : u32 -> run_streams program src 2
+let run_prepared : ready_program -> u32 -> u32 :=
+  | program src -> run_streams program src 2
 
-let run_streams :=
-  | (program : ready_program) (src err : u32) : u32 -> (
+let run_streams : ready_program -> u32 -> u32 -> u32 :=
+  | program src err -> (
     let dst := io_result (host_memfd "output\x00");
     let pid := start_onto program src dst err;
     filter_reply pid dst
   )
 
 // Start a program whose streams are all given, and return its process.
-let start_onto :=
-  | (ready_program (loader, text) : ready_program) (src dst err : u32) : u32 -> (
+let start_onto : ready_program -> u32 -> u32 -> u32 -> u32 :=
+  | (ready_program (loader, text)) src dst err -> (
     let code := input_fd text;
     let pid  := io_result (host_fork 0);
     match pid with
@@ -98,8 +98,8 @@ let start_onto :=
 // puts buffers behind each read and write of a byte. That needs a program that has its
 // streams to itself: it reads a file that only this process holds, and nobody reads its
 // output before it has ended.
-let loader_words :=
-  | (n : u32) ((x, y) : (u32, u32)) (buffers : u32) : u32 -> (
+let loader_words : u32 -> (u32, u32) -> u32 -> u32 :=
+  | n (x, y) buffers -> (
     let b := alloc 16;
     let _ := store_word b 0  n;
     let _ := store_word b 4  x;
@@ -110,23 +110,23 @@ let loader_words :=
 
 // What a program does depends on its object, the loader and the symbol that
 // the loader calls.
-let code_input :=
-  | (object : u32) : [u32] -> [object, tool "lyr-run", literal "_main"]
+let code_input : u32 -> [u32] :=
+  | object -> [object, tool "lyr-run", literal "_main"]
 
 // What becomes of an image that is not lowered yet depends on the lowerer and the
 // loader.
-let runner_tools :=
-  | (_ : u32) : [u32] -> [tool "darwin_arm64", tool "lyr-run"]
+let runner_tools : u32 -> [u32] :=
+  | _ -> [tool "darwin_arm64", tool "lyr-run"]
 
-let publish_code :=
-  | (path object : u32) : u32 -> link_darwin path object
+let publish_code : u32 -> u32 -> u32 :=
+  | path object -> link_darwin path object
 
 // Write the object beside path, then let the tool helper link it for the
 // active SDK. It checks both Mach-O files before it replaces path, so a
 // failed link keeps the earlier program. The object path is resolved like
 // the program's, so a symlink cannot redirect the write.
-let link_darwin :=
-  | (path object : u32) : u32 -> (
+let link_darwin : u32 -> u32 -> u32 :=
+  | path object -> (
     let input := join (parent_dir path) (append (basename path) (literal ".o"));
     let _     := save input object;
     let _     := call_tools 45 path 0 0;
@@ -134,5 +134,5 @@ let link_darwin :=
   )
 
 // The object of S0 source for this host.
-let native_code :=
-  | (source target : u32) : u32 -> compile 77 source target
+let native_code : u32 -> u32 -> u32 :=
+  | source target -> compile 77 source target

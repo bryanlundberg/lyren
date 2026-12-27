@@ -38,8 +38,8 @@ let outcome := (
 
 // argv[0] comes from the trusted workspace launcher. Require a canonical
 // absolute spelling and append only fixed leaf names, never client bytes.
-let tool_directory :=
-  | (_ : u32) -> (
+let tool_directory : u32 -> u32 :=
+  | _ -> (
     let n    := io_result (host_arg (0, alloc 0));
     let _    := io_ensure (n < 4084) "LSP path too long.\n";
     let path := arg 0;
@@ -50,16 +50,16 @@ let tool_directory :=
     slice path 0 (leaf_start b n)
   )
 
-let valid_path :=
-  | (b : bytes) (start i : u32) : bool -> match get (b, i) with
+let valid_path : bytes -> u32 -> u32 -> bool :=
+  | b start i -> match get (b, i) with
     | 0 -> valid_component b start i
     | 47 when valid_component b start i -> valid_path b (i + 1) (i + 1)
     | 47 -> false
     | _ when get (b, i) < 32 -> false
     | _                      -> valid_path b start (i + 1)
 
-let valid_component :=
-  | (b : bytes) (start end : u32) : bool -> match end - start with
+let valid_component : bytes -> u32 -> u32 -> bool :=
+  | b start end -> match end - start with
     | 0 -> false
     | 1 when get (b, start) = 46 -> false
     | 2 when get (b, start) = 46 -> match get (b, start + 1) with
@@ -73,8 +73,8 @@ let analyzers := new (bytes, bytes, bytes, bytes, bytes, bytes, bytes)
 
 let service   := new (bytes, bytes, bytes, analyzers)
 
-let staged_tools :=
-  | (dir : u32) -> (
+let staged_tools : u32 -> service :=
+  | dir -> (
     let server   := sibling dir "lsp_server";
     let render   := sibling dir "lsp_render";
     let check    := sibling dir (checker_name 0);
@@ -93,11 +93,11 @@ let staged_tools :=
     service (server, render, "lsp\x00", tools)
   )
 
-let sibling :=
-  | (dir : u32) (name : bytes) : bytes -> buffer (append dir (literal name))
+let sibling : u32 -> bytes -> bytes :=
+  | dir name -> buffer (append dir (literal name))
 
-let checker_name :=
-  | (_ : u32) : bytes -> match argc 0 with
+let checker_name : u32 -> bytes :=
+  | _ -> match argc 0 with
     | 1 -> "check"
     | 2 when arg_is (1, "--template-diagnostics") -> "macro-check"
     | _ -> (
@@ -106,8 +106,8 @@ let checker_name :=
     )
 
 // Run a next-dialect filter. Only the child builds its path.
-let invoke_next :=
-  | (server label : bytes) (tool src : u32) : outcome -> (
+let invoke_next : bytes -> bytes -> u32 -> u32 -> outcome :=
+  | server label tool src -> (
     let _   := position_fd src 0;
     let dst := io_result (host_memfd label);
     let pid := io_result (host_fork  0);
@@ -116,22 +116,22 @@ let invoke_next :=
       | _ -> collect pid src dst
   )
 
-let exec_tool :=
-  | (path : bytes) (src dst : u32) : u32 -> (
+let exec_tool : bytes -> u32 -> u32 -> u32 :=
+  | path src dst -> (
     let _ := redirect src 0;
     let _ := redirect dst 1;
     let _ := host_exec path;
     process_exit 127
   )
 
-let redirect :=
-  | (fd target : u32) : u32 -> match target with
+let redirect : u32 -> u32 -> u32 :=
+  | fd target -> match target with
     | _ when host_dup (fd, target) = target -> 0
     | _                                     -> process_exit 126
 
 // The directory of lsp_server, the tool's name and the NUL that ends it.
-let next_tool_path :=
-  | (server : bytes) (tool : u32) : bytes -> (
+let next_tool_path : bytes -> u32 -> bytes :=
+  | server tool -> (
     let name  := next_tool_name tool;
     let dir   := leaf_end server (size server);
     let path  := alloc (dir + size name + 1);
@@ -140,8 +140,8 @@ let next_tool_path :=
     path
   )
 
-let next_tool_name :=
-  | (tool : u32) : bytes -> match tool with
+let next_tool_name : u32 -> bytes :=
+  | tool -> match tool with
     | 0  -> "lsp_parse"
     | 1  -> "lsp_syntax"
     | 2  -> "fmt_next"
@@ -154,23 +154,23 @@ let next_tool_name :=
     | 10 -> "lsp_names"
     | _  -> "lsp_hover"
 
-let leaf_end :=
-  | (path : bytes) (i : u32) : u32 -> match i with
+let leaf_end : bytes -> u32 -> u32 :=
+  | path i -> match i with
     | 0 -> 0
     | _ -> match get (path, i - 1) with
       | 47 -> i
       | _  -> leaf_end path (i - 1)
 
-let copy_into :=
-  | (target text : bytes) (at i end : u32) : u32 -> match i with
+let copy_into : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | target text at i end -> match i with
     | _ when i = end -> at
     | _ -> (
       let _ := put (target, at, get (text, i));
       copy_into target text (at + 1) (i + 1) end
     )
 
-let collect :=
-  | (pid src dst : u32) : outcome -> (
+let collect : u32 -> u32 -> u32 -> outcome :=
+  | pid src dst -> (
     let _      := io_result (host_close src);
     let status := io_result (host_wait  pid);
     match status with
@@ -181,8 +181,8 @@ let collect :=
 
 // Discard excessive output before copying it into the document store.
 // A native checker trap exits 1 and may have emitted a located diagnostic.
-let captured :=
-  | (status dst : u32) : outcome -> match status with
+let captured : u32 -> u32 -> outcome :=
+  | status dst -> match status with
     | _ when 16777216 < extent dst -> (
       let _ := io_result (host_close dst);
       rejected 0
@@ -193,8 +193,8 @@ let captured :=
 // Oversized JSON never reaches the router. Check successive windows in
 // forked children. Exit codes 8..11 carry continuation counts so status 1
 // remains distinguishable from a scan that ended inside a scalar.
-let validate_chunk :=
-  | (b : bytes) (n pending : u32) : u32 -> match pending with
+let validate_chunk : bytes -> u32 -> u32 -> u32 :=
+  | b n pending -> match pending with
     | 255 -> 255
     | _   -> (
       let pid := io_result (host_fork 0);
@@ -208,8 +208,8 @@ let validate_chunk :=
         | _ -> scan_result (io_result (host_wait pid))
     )
 
-let scan_result :=
-  | (status : u32) : u32 -> (
+let scan_result : u32 -> u32 :=
+  | status -> (
     let code := status / 256;
     match code with
       | _ when 0 < status % 256 -> io_fail "Interrupted UTF-8 scan.\n"
@@ -218,34 +218,33 @@ let scan_result :=
       | _                       -> io_fail "UTF-8 scan failed.\n"
   )
 
-let required :=
-  | (ran : outcome) : u32 -> match ran with
+let required : outcome -> u32 :=
+  | ran -> match ran with
     | accepted h -> h
     | rejected _ -> io_fail "LSP filter rejected its input.\n"
 
 // What a stage wrote, or the empty handle if it rejected its input.
-let output_of :=
-  | (ran : outcome) : u32 -> match ran with
+let output_of : outcome -> u32 :=
+  | ran -> match ran with
     | accepted h -> h
     | rejected _ -> 0
 
-let analyze_source :=
-  | (path label : bytes) (snapshot : u32) : outcome -> (
+let analyze_source : bytes -> bytes -> u32 -> outcome :=
+  | path label snapshot -> (
     let src := io_result (host_memfd label);
     let n   := length snapshot;
     let _   := transfer (data_fd 0) (snapshot + 8) src 0 (n - 4);
     invoke (path, label, src)
   )
 
-let invoke :=
-  | (path : bytes, label : bytes, src : u32) : outcome ->
-    invoke_checked path label src (alloc 0) 0
+let invoke : (bytes, bytes, u32) -> outcome :=
+  | (path, label, src) -> invoke_checked path label src (alloc 0) 0
 
 // Check an ordinary JSON body in the child about to run the router.
 // Its scan spends the child's instruction budget, leaving the long-lived
 // parent to move whole buffers. Other inputs pass an empty range.
-let invoke_checked :=
-  | (path label : bytes) (src : u32) (b : bytes) (n : u32) : outcome -> (
+let invoke_checked : bytes -> bytes -> u32 -> bytes -> u32 -> outcome :=
+  | path label src b n -> (
     let _   := position_fd src 0;
     let dst := io_result (host_memfd label);
     let pid := io_result (host_fork  0);
@@ -257,8 +256,8 @@ let invoke_checked :=
   )
 
 // A record is already a router packet. Offset zero is the empty handle.
-let packet :=
-  | (fd h : u32) -> match h with
+let packet : u32 -> u32 -> u32 :=
+  | fd h -> match h with
     | 0 -> (
       let b := scratch 0;
       let _ := store_word b 12 0;
@@ -266,15 +265,15 @@ let packet :=
     )
     | _ -> transfer (data_fd 0) h fd 0 (record_size h)
 
-let send_byte :=
-  | (fd x : u32) -> (
+let send_byte : u32 -> u32 -> u32 :=
+  | fd x -> (
     let b := scratch 0;
     let _ := put (b, 12, x);
     write_all fd b 12 1
   )
 
-let first_byte :=
-  | (h : u32) -> (
+let first_byte : u32 -> u32 :=
+  | h -> (
     let b  := scratch 0;
     let fd := data_fd 0;
     let _  := position_fd fd (h + 4);
@@ -284,8 +283,8 @@ let first_byte :=
 
 // Consume a prefix of a fresh action exactly once. Reuse its last four
 // header and payload bytes for the suffix length without copying the body.
-let consume :=
-  | (h n : u32) -> (
+let consume : u32 -> u32 -> u32 :=
+  | h n -> (
     let count := length h;
     match count with
       | _ when count < n -> io_fail "Short router action.\n"

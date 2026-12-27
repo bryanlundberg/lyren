@@ -7,42 +7,42 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 
-let not_lowered :=
-  | (g : bytes) (at : u32) : (u32, u32) -> failed_pair (lacking g lacking_expression at)
+let not_lowered : bytes -> u32 -> (u32, u32) :=
+  | g at -> failed_pair (lacking g lacking_expression at)
 
-let emit_variable :=
-  | (g : bytes) (number : u32) : u32 -> (
+let emit_variable : bytes -> u32 -> u32 :=
+  | g number -> (
     let (word, literal) := variable_word g number;
     emit_named g word literal
   )
 
 // A comment line names the constructor that the next binding builds, as
 // in // leaf, so a reader of the program needs no layout or tag codes.
-let emit_note :=
-  | (g b : bytes) (name : u32) : u32 -> (
+let emit_note : bytes -> bytes -> u32 -> u32 :=
+  | g b name -> (
     let _ := emit_on_line g 0 "// ";
     emit_name g b name
   )
 
 // A binding starts a line with let v1 := and so on, and the caller writes
 // its value.
-let emit_binding :=
-  | (g : bytes) (number : u32) : u32 -> (
+let emit_binding : bytes -> u32 -> u32 :=
+  | g number -> (
     let _ := emit_on_line g 0 "let ";
     let _ := emit_variable g number;
     emit_text g " := "
   )
 
-let emit_action :=
-  | (g : bytes) (action operand : u32) : u32 -> (
+let emit_action : bytes -> u32 -> u32 -> u32 :=
+  | g action operand -> (
     let _ := emit_text g "let _ := ";
     let _ := emit_undoing g action operand;
     emit_byte g 59
   )
 
 // The call that drops or undoes something, which gives a word.
-let emit_undoing :=
-  | (g : bytes) (action operand : u32) : u32 -> match true with
+let emit_undoing : bytes -> u32 -> u32 -> u32 :=
+  | g action operand -> match true with
     | _ when may_be_gone action   -> emit_perhaps g action operand
     | _ when shows_product action -> emit_undoing g (action - lent_mark) operand
     | _ when holds_owner action   -> emit_product_drop   g action operand
@@ -77,8 +77,8 @@ let emit_undoing :=
     )
 
 // The text of a literal stays for the whole program.
-let names_literal :=
-  | (g : bytes) (action operand : u32) : bool -> (
+let names_literal : bytes -> u32 -> u32 -> bool :=
+  | g action operand -> (
     let (word, _) := variable_word g operand;
     match unwind_text_lent - action < 2 with
       | true  -> syntax_node_base < word + 1
@@ -87,17 +87,15 @@ let names_literal :=
 
 // Count the live entries from entry down to the floor. A moved handle
 // left a dead one behind.
-let live_entries :=
-  | (g : bytes) (entry count : u32) : u32 ->
-    count_entries g (unwind_floor g) entry count
+let live_entries : bytes -> u32 -> u32 -> u32 :=
+  | g entry count -> count_entries g (unwind_floor g) entry count
 
 // Every live entry of the function, those below the floor of what attempt protects too.
-let held_entries :=
-  | (g : bytes) : u32 ->
-    count_entries g (load_word g generate_entry_floor) (unwind_count g) 0
+let held_entries : bytes -> u32 :=
+  | g -> count_entries g (load_word g generate_entry_floor) (unwind_count g) 0
 
-let count_entries :=
-  | (g : bytes) (floor entry count : u32) : u32 -> match floor < entry with
+let count_entries : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g floor entry count -> match floor < entry with
     | false -> count
     | true  -> match unwind_action g entry with
       | 0 -> count_entries g floor (entry - 1) count
@@ -105,8 +103,8 @@ let count_entries :=
 
 // Emit the live actions from entry down to the floor, newest first. C0 gives a function
 // few names, so more than one stand in one sum, which calls them in the same order.
-let emit_undo :=
-  | (g : bytes) (entry : u32) : u32 -> match few_undone < live_entries g entry 0 with
+let emit_undo : bytes -> u32 -> u32 :=
+  | g entry -> match few_undone < live_entries g entry 0 with
     | true  -> (
       let _ := emit_on_line g 4 "let _ := ";
       let _ := emit_undoings g entry (unwind_floor g) 6;
@@ -114,8 +112,8 @@ let emit_undo :=
     )
     | false -> undo_each g entry
 
-let undo_each :=
-  | (g : bytes) (entry : u32) : u32 -> match unwind_floor g < entry with
+let undo_each : bytes -> u32 -> u32 :=
+  | g entry -> match unwind_floor g < entry with
     | false -> 0
     | true  -> match unwind_action g entry with
       | 0 -> undo_each g (entry - 1)
@@ -128,13 +126,13 @@ let undo_each :=
 let few_undone := 8
 
 // The names that the undoing of so many values takes.
-let undo_words :=
-  | (live : u32) : u32 -> match few_undone < live with
+let undo_words : u32 -> u32 :=
+  | live -> match few_undone < live with
     | true  -> 1
     | false -> live
 
-let emit_undoings :=
-  | (g : bytes) (entry floor extra : u32) : u32 -> match floor < entry with
+let emit_undoings : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g entry floor extra -> match floor < entry with
     | false -> 0
     | true  -> match unwind_action g entry with
       | 0 -> emit_undoings g (entry - 1) floor extra
@@ -152,8 +150,8 @@ let emit_undoings :=
 // On failure the machine keeps the error payload. The unused value word
 // tells the enclosing attempt how many outer entries of this function
 // were still live. A caller on the generator stack must not affect it.
-let emit_failed_step :=
-  | (g : bytes) : u32 -> (
+let emit_failed_step : bytes -> u32 :=
+  | g -> (
     let noted := load_word g generate_attempt;
     let floor := noted % 65536;
     let held  := count_entries g (load_word g generate_entry_floor) floor 0;
@@ -163,8 +161,8 @@ let emit_failed_step :=
     emit_byte g 41
   )
 
-let emit_failure_arm :=
-  | (g : bytes) (at : u32) : u32 -> (
+let emit_failure_arm : bytes -> u32 -> u32 :=
+  | g at -> (
     let live  := live_entries g (unwind_count g) 0;
     let extra := guard_words g (unwind_count g);
     let _     := emit_on_line g 2 "| 1 -> ";
@@ -188,15 +186,15 @@ let emit_failure_arm :=
   )
 
 // Bind the status and the value of a step. The caller writes the call.
-let begin_step :=
-  | (g : bytes) (at : u32) : (u32, u32) -> (
+let begin_step : bytes -> u32 -> (u32, u32) :=
+  | g at -> (
     let _ := note_status g;
     begin_pair g at
   )
 
 // Bind two words, of which the first is no status or one that the caller noted.
-let begin_pair :=
-  | (g : bytes) (at : u32) : (u32, u32) -> (
+let begin_pair : bytes -> u32 -> (u32, u32) :=
+  | g at -> (
     let status := fresh_variable g at;
     let _      := note_flat g 1;
     let value  := fresh_variable g at;
@@ -208,8 +206,8 @@ let begin_pair :=
     (status, value)
   )
 
-let end_step :=
-  | (g : bytes) (status at : u32) : u32 -> (
+let end_step : bytes -> u32 -> u32 -> u32 :=
+  | g status at -> (
     let _ := emit_byte g 59;
     let _ := emit_on_line g 0 "match ";
     let _ := emit_variable    g status;
@@ -219,8 +217,8 @@ let end_step :=
   )
 
 // The last arm of a check, in whose group the steps after it stand.
-let open_rest :=
-  | (g : bytes) (status at : u32) : u32 -> (
+let open_rest : bytes -> u32 -> u32 -> u32 :=
+  | g status at -> (
     let _     := emit_pause_arm g status;
     let _     := emit_on_line g 2 "| _ -> (";
     let group := load_word g 40 + 1;
@@ -236,16 +234,16 @@ let open_rest :=
 // and nothing checks them after it. Its value's number only carries the
 // regions. Register 100 names the one node that may do this, and 104
 // records that it did, for the group that ends with it.
-let open_step :=
-  | (g : bytes) (direct : bool) (at : u32) : (u32, u32) -> (
+let open_step : bytes -> bool -> u32 -> (u32, u32) :=
+  | g direct at -> (
     let _ := note_status g;
     open_group g direct at
   )
 
 // The same for a match, a part and a call, which note what may fail on their own, see
 // calls.lyr.
-let open_group :=
-  | (g : bytes) (direct : bool) (at : u32) : (u32, u32) -> match direct with
+let open_group : bytes -> bool -> u32 -> (u32, u32) :=
+  | g direct at -> match direct with
     | false -> (
       let _ := note_waiting g;
       begin_pair g at
@@ -259,14 +257,14 @@ let open_group :=
 
 // A call that gives no more than its value on takes no frame. Any other one
 // needs room, also in an arm of a match that a step waits for.
-let note_waiting :=
-  | (g : bytes) : u32 -> match load_word g generate_call_rooms with
+let note_waiting : bytes -> u32 :=
+  | g -> match load_word g generate_call_rooms with
     | 0 -> 0
     | _ when generation_quiet g -> 0
     | _                         -> store_word g generate_call_rooms 2
 
-let close_step :=
-  | (g : bytes) (direct : bool) (status at : u32) : u32 -> match direct with
+let close_step : bytes -> bool -> u32 -> u32 -> u32 :=
+  | g direct status at -> match direct with
     | false -> end_step g status at
     | true  -> store_word g 104 1
 
@@ -274,8 +272,8 @@ let close_step :=
 // argument of the call, the first arm of the match or the tuple that gives the body
 // its value, also in parentheses or behind the other steps of a sequence. A body
 // that still holds something there checks the step and undoes that after it.
-let last_step :=
-  | (b : bytes) (body : u32) : u32 -> (
+let last_step : bytes -> u32 -> u32 :=
+  | b body -> (
     let first := child_of b body;
     match true with
       | _ when first = 0 -> 0
@@ -291,8 +289,8 @@ let last_step :=
 // A group succeeds with status 0 and its value, or an option's tag and
 // payload, unless the value already left with its own status. Then the
 // groups above base close.
-let finish_group :=
-  | (g b : bytes) (ty operand base : u32) : u32 -> (
+let finish_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand base -> (
     let direct := load_word g 104 = 1;
     let (status, value) := match ty = type_option with
       | true  -> (operand, operand + 1)
@@ -311,8 +309,8 @@ let finish_group :=
   )
 
 // A statement that cannot fail, such as a drop when a scope ends.
-let emit_statement :=
-  | (g : bytes) (action operand at : u32) : u32 -> match action with
+let emit_statement : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g action operand at -> match action with
     | _ when names_literal g action operand -> 0
     | _ -> (
       let _ := reserve_wildcard g at;
@@ -322,15 +320,14 @@ let emit_statement :=
 
 // A value nobody keeps. An owned one is dropped at once, and one inside a
 // handler's result only when the handled computation succeeded.
-let discard :=
-  | (g : bytes) (ty operand at : u32) : u32 -> match true with
+let discard : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty operand at -> match true with
     | _ when owned ty     -> emit_statement g (drop_action ty) operand at
     | _ when is_result ty -> discard_result g (ty - type_result_base) operand at
     | _                   -> 0
 
-let lower :=
-  | (g b : bytes) (node : u32) : (u32, u32) ->
-    match generation_descend g (node_start b node) with
+let lower : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> match generation_descend g (node_start b node) with
       | false -> (0, 0)
       | true  -> (
         let around := enter_place g b node;
@@ -341,8 +338,8 @@ let lower :=
         (ty, operand)
       )
 
-let lower_node :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let lower_node : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let kind := node_kind b node;
     let kept := match part_path b node with
       | true  -> copied_local g b node
@@ -370,8 +367,8 @@ let lower_node :=
 
 // A numeral that nothing types is a u32 and its own operand. One that a u32
 // does not hold has a wider type in full Lyren, so it is no type error.
-let literal_operand :=
-  | (g b : bytes) (node : u32) : u32 -> (
+let literal_operand : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> (
     let at := node_start b node;
     let (status, _) := literal_value b at (node_end b node) 0;
     match status with
@@ -380,8 +377,8 @@ let literal_operand :=
   )
 
 // Add a local, whose name has its sum beside the record, see find_local.
-let push_local :=
-  | (g b : bytes) (name ty operand entry at : u32) : u32 -> (
+let push_local : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b name ty operand entry at -> (
     let index := local_count g;
     match index < generate_local_limit with
       | false -> exceeded g exceeded_locals at
@@ -400,8 +397,8 @@ let push_local :=
 
 // A mark at or below the floor names no local in this scope. A collision
 // can lengthen the search, so compare the full sum and then the spelling.
-let find_local_from :=
-  | (g b : bytes) (name sum floor i : u32) : u32 -> match floor < i with
+let find_local_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b name sum floor i -> match floor < i with
     | false -> 0
     | true  -> match load_word g (generate_local_sums - 4 + i * 4) = sum with
       | false -> find_local_from g b name sum floor (i - 1)
@@ -410,8 +407,8 @@ let find_local_from :=
         | false -> find_local_from g b name sum floor (i - 1)
 
 // The local index plus one, or zero. Its words must still be in this part.
-let find_local :=
-  | (g b : bytes) (name : u32) : u32 -> (
+let find_local : bytes -> bytes -> u32 -> u32 :=
+  | g b name -> (
     let sum   := name_sum g b name;
     let last  := load_word g (local_mark sum);
     let count := local_count g;
@@ -435,8 +432,8 @@ let find_local :=
 // stays borrowed, and each use of its value is a copy. A name that passes on an
 // exclusive loan gives the place that the loan is of, so what writes through a later
 // name writes there.
-let use_local :=
-  | (g b : bytes) (index name : u32) : (u32, u32) -> (
+let use_local : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b index name -> (
     let ty := local_type g index;
     match true with
       | _ when hands_block g b ty name    -> (exclusive_type ty, local_operand g index)
@@ -446,8 +443,8 @@ let use_local :=
 
 // The value of a local for a use that lends no place of it. What a clause takes comes
 // from here too, see push_held.
-let move_local :=
-  | (g b : bytes) (index name : u32) : (u32, u32) -> (
+let move_local : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b index name -> (
     let at     := node_start b name;
     let ty     := local_type  g index;
     let entry  := local_entry g index;
@@ -482,8 +479,8 @@ let move_local :=
 // A place with something that owns: what an input lends stays where it is, and what a
 // local has moves away with its entry, as any owned local does. If a later write may fill
 // the place again, its records and the entry stay, see vacate_place.
-let use_place :=
-  | (g b : bytes) (index at : u32) : (u32, u32) -> (
+let use_place : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b index at -> (
     let ty     := local_type    g index;
     let place  := local_operand g index;
     let entry  := local_entry   g index;
@@ -502,16 +499,16 @@ let use_place :=
   )
 
 // An owner that a name shows where another value holds it.
-let shown_owner :=
-  | (g : bytes) (ty index : u32) : bool -> match is_array ty with
+let shown_owner : bytes -> u32 -> u32 -> bool :=
+  | g ty index -> match is_array ty with
     | true  -> false
     | false -> local_stored g index
 
 // A use of a local whose value moved away. An array copies, and so does a value with
 // nothing but arrays to own, so only an arm or a clause that this file does not follow
 // may have moved one.
-let moved_away :=
-  | (g b : bytes) (ty at : u32) : u32 -> match moved_copy g b ty with
+let moved_away : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b ty at -> match moved_copy g b ty with
     | true  -> lacking g lacking_expression at
     | false -> refuse g violated_ownership at
 
@@ -519,8 +516,8 @@ let moved_away :=
 // payload, the prelude's none, true and false, the handler attempt and a
 // function. A constructor that takes a payload is one, see built.lyr. alloc is not a
 // value here yet.
-let lower_name :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let lower_name : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let local    := find_local    g b node;
     let declared := find_declared g b node;
     let at       := node_start b node;
@@ -553,8 +550,8 @@ let lower_name :=
 
 // The value of a declaration of the unit. No local and no type parameter around the
 // name is in scope there. Without a written type the marks of tell_stages stay.
-let unit_value :=
-  | (g b : bytes) (index : u32) : (u32, u32) -> (
+let unit_value : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b index -> (
     let value  := declared_value g index;
     let after  := next_sibling b (declared_name g index);
     let floor  := local_floor g;
@@ -576,8 +573,8 @@ let unit_value :=
   )
 
 // The head that a name stands for where it is used. A local of that name is itself.
-let meant_head :=
-  | (g b : bytes) (head : u32) : u32 -> match node_kind b head = tree_name with
+let meant_head : bytes -> bytes -> u32 -> u32 :=
+  | g b head -> match node_kind b head = tree_name with
     | false -> head
     | true  -> match find_local g b head with
       | 0 -> meant_name g b head
@@ -585,8 +582,8 @@ let meant_head :=
 
 // () is unit, which holds nothing, so its operand is zero. (e) is e. Elements separated
 // by semicolons form a sequence that ends with its last expression.
-let lower_group :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let lower_group : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let inner    := first_child b node;
     let at       := node_start b node;
     let sequence := match inner with
@@ -615,8 +612,8 @@ let lower_group :=
 // unsupported, and so is a call of a generic function, which the checker instantiates
 // for expected before it reads the arguments. Any other value is a type error at node.
 // An arrow or a function takes only a function, see function_at.
-let checked_type :=
-  | (g b : bytes) (node ty expected : u32) : u32 -> (
+let checked_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b node ty expected -> (
     let inner := unwrapped b node;
     let kind  := node_kind b inner;
     let holes := child_of b inner;

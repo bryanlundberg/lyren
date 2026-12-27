@@ -21,11 +21,11 @@ let main :=
       | _ -> write 70
   )
 
-let minutes :=
-  | (hours extra : u32) : u32 -> convert extra + extra
+let minutes : u32 -> u32 -> u32 :=
+  | hours extra -> convert extra + extra
 
-let convert :=
-  | (hours : u32) : u32 -> hours * 60
+let convert : u32 -> u32 :=
+  | hours -> hours * 60
 
 let point :=
   | (true  : bool) : u32 -> 1

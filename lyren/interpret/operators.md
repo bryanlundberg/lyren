@@ -235,8 +235,8 @@ width. Its operands run before that is known.
 let bump :=
   | (f : u8 -> u8) : u8 -> f (u8 255) + 1
 
-let same :=
-  | (x : u8) : u8 -> x
+let same : u8 -> u8 :=
+  | x -> x
 
 let main :=
   | () -> bump same

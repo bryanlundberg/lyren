@@ -1,6 +1,9 @@
 // One scope with its children and a lock, by the rules of
 // lyren/.x/spec/29-concurrency.md. It takes one batch at a time, and its acts
 // are all that an observer can see of it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.runner.concurrency.act
 
 let env.runner.concurrency.event
@@ -59,8 +62,8 @@ let phase := (
 let {pub} scope := new
   (limit, phase, [slots.mark], lock.lock, [history.event], [bytes])
 
-let {pub} opened :=
-  | (from : setup) : scope -> (
+let {pub} opened : setup -> scope :=
+  | from -> (
     let setup (
       plan     := aim,
       children := count,
@@ -75,30 +78,28 @@ let {pub} opened :=
       | retry _ -> begin aim 0 1 ready
   )
 
-let run_all :=
-  | (child count : u32) (s : scope) : scope -> match child with
+let run_all : u32 -> u32 -> scope -> scope :=
+  | child count s -> match child with
     | _ when child < count -> mark slots.running child s |> run_all (child + 1) count
     | _                    -> s
 
 // The scope knows all events of a batch before it decides. A request comes
 // before every report.
-let {pub} step :=
-  | (aim : plan) (turn : event.batch) (s : scope) : scope -> (
+let {pub} step : plan -> event.batch -> scope -> scope :=
+  | aim turn s -> (
     let event.batch (at := at, events := events) := turn;
     let ends := expired at s |> requests events;
     learn events s |> disarm at |> react aim at ends |> finish
   )
 
-let react :=
-  | (aim : plan) (at : u32) (ends : [act.outcome]) (s : scope) : scope ->
-    match ends with
+let react : plan -> u32 -> [act.outcome] -> scope -> scope :=
+  | aim at ends s -> match ends with
       | []         -> judge aim at s
       | [end, .._] -> obey end s
 
 // The parent comes before the clock.
-let requests :=
-  | (events : [event.event]) (overdue : [act.outcome]) : [act.outcome] ->
-    match events with
+let requests : [event.event] -> [act.outcome] -> [act.outcome] :=
+  | events overdue -> match events with
       | [] -> overdue
       | [first, ..rest] -> match request_of first with
         | []         -> requests rest overdue
@@ -108,21 +109,20 @@ let request_of :=
   | (event.cancel : event.event) : [act.outcome] -> [act.cancellation]
   | _                                            -> []
 
-let expired :=
-  | (at : u32) (scope (until, _, _, _, _, _) : scope) : [act.outcome] ->
-    match at with
+let expired : u32 -> scope -> [act.outcome] :=
+  | at (scope (until, _, _, _, _, _)) -> match at with
       | _ when past at until -> [act.deadline]
       | _                    -> []
 
 // The clock shows this instant or a later one.
-let past :=
-  | (at : u32) (until : limit) : bool -> match until with
+let past : u32 -> limit -> bool :=
+  | at until -> match until with
     | unlimited       -> false
     | limited instant -> instant < at + 1
 
 // A deadline asks once.
-let disarm :=
-  | (at : u32) (s : scope) : scope -> (
+let disarm : u32 -> scope -> scope :=
+  | at s -> (
     let scope (until, now, marks, key, events, acts) := s;
     match at with
       | _ when past at until -> scope (unlimited, now, marks, key, events, acts)
@@ -131,16 +131,16 @@ let disarm :=
 
 // The first request ends a scope that has not decided. A mask holds back the
 // ones that come while it closes.
-let obey :=
-  | (end : act.outcome) (s : scope) : scope -> match phase_of s with
+let obey : act.outcome -> scope -> scope :=
+  | end s -> match phase_of s with
     | open      -> decide end s
     | trying _  -> decide end s
     | pausing _ -> decide end s
     | closing _ -> note (act.remember end) s
     | closed    -> s
 
-let judge :=
-  | (aim : plan) (at : u32) (s : scope) : scope -> match phase_of s with
+let judge : plan -> u32 -> scope -> scope :=
+  | aim at s -> match phase_of s with
     | open -> settle aim s
     | trying (number, until)  -> attempt aim at number until s
     | pausing (number, until) -> match at with
@@ -149,8 +149,8 @@ let judge :=
     | closing _ -> s
     | closed    -> s
 
-let settle :=
-  | (aim : plan) (s : scope) : scope -> (
+let settle : plan -> scope -> scope :=
+  | aim s -> (
     let held   := all slots.held   s;
     let failed := all slots.failed s;
     let ends   := match aim with
@@ -163,8 +163,8 @@ let settle :=
   )
 
 // The lowest position wins a race, also with a failure.
-let first_report :=
-  | (held failed : [u32]) : [act.outcome] -> match held with
+let first_report : [u32] -> [u32] -> [act.outcome] :=
+  | held failed -> match held with
     | [] -> first_failure failed
     | [winner, .._] -> match failed with
       | [] -> [act.success [winner]]
@@ -172,14 +172,14 @@ let first_report :=
         | _ when other < winner -> [act.failure other]
         | _                     -> [act.success [winner]]
 
-let first_failure :=
-  | (failed : [u32]) : [act.outcome] -> match failed with
+let first_failure : [u32] -> [act.outcome] :=
+  | failed -> match failed with
     | []           -> []
     | [first, .._] -> [act.failure first]
 
 // A join ends with its lowest failure, or with every value.
-let last_report :=
-  | (held failed running : [u32]) : [act.outcome] -> match failed with
+let last_report : [u32] -> [u32] -> [u32] -> [act.outcome] :=
+  | held failed running -> match failed with
     | [_, .._] -> first_failure failed
     | [] -> match running with
       | []       -> [act.success held]
@@ -187,9 +187,8 @@ let last_report :=
 
 // The time of an attempt is a deadline too, so it comes before the report. An
 // attempt that is over in this way has failed.
-let attempt :=
-  | (aim : plan) (at number : u32) (until : limit) (s : scope) : scope ->
-    match true with
+let attempt : plan -> u32 -> u32 -> limit -> scope -> scope :=
+  | aim at number until s -> match true with
       | _ when all slots.failed s |> slots.has number -> again aim at number s
       | _ when past at until -> stop_all (all slots.running s) s
         |> release_all (all slots.held s)
@@ -200,8 +199,8 @@ let attempt :=
 
 // The next attempt waits for the cleanup of the one that failed. There is none
 // after a rollback that failed, because the lock is poisoned then.
-let again :=
-  | (aim : plan) (at number : u32) (s : scope) : scope -> (
+let again : plan -> u32 -> u32 -> scope -> scope :=
+  | aim at number s -> (
     let terms (attempts := attempts, pause := pause, ..) := terms_of aim;
     match true with
       | _ when busy s |> slots.has number -> s
@@ -215,16 +214,16 @@ let again :=
   )
 
 // The time of an attempt starts with it. The deadline of the scope does not.
-let begin :=
-  | (aim : plan) (at number : u32) (s : scope) : scope -> (
+let begin : plan -> u32 -> u32 -> scope -> scope :=
+  | aim at number s -> (
     let terms (each := each, ..) := terms_of aim;
     note (act.start number) s
       |> mark slots.running number
       |> enter (trying (number, later at each))
   )
 
-let later :=
-  | (at : u32) (span : limit) : limit -> match span with
+let later : u32 -> limit -> limit :=
+  | at span -> match span with
     | unlimited    -> unlimited
     | limited time -> limited (at + time)
 
@@ -233,8 +232,8 @@ let terms_of :=
   | _                          -> terms (attempts := 1)
 
 // No success gets out after a cleanup that failed.
-let decide :=
-  | (end : act.outcome) (s : scope) : scope -> match act.delivered end with
+let decide : act.outcome -> scope -> scope :=
+  | end s -> match act.delivered end with
     | [] -> end_with end s
     | [_, .._] -> match all slots.unclean s with
       | []           -> end_with end s
@@ -242,20 +241,20 @@ let decide :=
 
 // The other failures are kept, every child that runs is told to stop, and the
 // values that nobody gets are released.
-let end_with :=
-  | (end : act.outcome) (s : scope) : scope -> note (act.decide end) s
+let end_with : act.outcome -> scope -> scope :=
+  | end s -> note (act.decide end) s
     |> keep_all (all slots.failed s |> slots.without (act.primary end))
     |> stop_all (all slots.running s)
     |> release_all (all slots.held s |> slots.without (act.delivered end))
     |> enter (closing end)
 
-let keep_all :=
-  | (children : [u32]) (s : scope) : scope -> match children with
+let keep_all : [u32] -> scope -> scope :=
+  | children s -> match children with
     | []              -> s
     | [first, ..rest] -> record history.sibling first s |> keep_all rest
 
-let stop_all :=
-  | (children : [u32]) (s : scope) : scope -> match children with
+let stop_all : [u32] -> scope -> scope :=
+  | children s -> match children with
     | [] -> s
     | [first, ..rest] -> unmark slots.running first s
       |> mark slots.stopping first
@@ -263,16 +262,16 @@ let stop_all :=
       |> note (act.stop first)
       |> stop_all rest
 
-let release_all :=
-  | (children : [u32]) (s : scope) : scope -> match children with
+let release_all : [u32] -> scope -> scope :=
+  | children s -> match children with
     | [] -> s
     | [first, ..rest] -> unmark slots.held first s
       |> note (act.release first)
       |> release_all rest
 
 // The outcome goes out once, when no child has anything left to do.
-let finish :=
-  | (s : scope) : scope -> match phase_of s with
+let finish : scope -> scope :=
+  | s -> match phase_of s with
     | closing end -> match busy s with
       | []       -> note (act.publish end) s |> enter closed
       | [_, .._] -> s
@@ -283,23 +282,23 @@ let finish :=
 
 // The children that have not stopped, that owe a cleanup or that are at the
 // lock.
-let busy :=
-  | (s : scope) : [u32] -> (
+let busy : scope -> [u32] :=
+  | s -> (
     let lock.change (lock.lock (_, line), _) := lock_of s;
     all slots.owing s
       |> slots.followed line
       |> slots.followed (all slots.stopping s)
   )
 
-let learn :=
-  | (events : [event.event]) (s : scope) : scope -> match events with
+let learn : [event.event] -> scope -> scope :=
+  | events s -> match events with
     | []              -> s
     | [first, ..rest] -> learn_one first s |> learn rest
 
 // Who asks for a resource owes nothing. The cleanup is registered when the
 // acquisition commits.
-let learn_one :=
-  | (news : event.event) (s : scope) : scope -> match news with
+let learn_one : event.event -> scope -> scope :=
+  | news s -> match news with
     | event.cancel         -> s
     | event.ready    child -> value child s
     | event.fails    child -> failure child s
@@ -325,26 +324,26 @@ let report := (
 )
 
 // A value is held until the scope decides. After that nobody waits for it.
-let value :=
-  | (child : u32) (s : scope) : scope -> match report_of child s with
+let value : u32 -> scope -> scope :=
+  | child s -> match report_of child s with
     | awaited -> unmark slots.running child s |> mark slots.held child
     | late    -> unmark slots.stopping child s |> note (act.release child)
 
 // A failure that comes after the decision does not change it.
-let failure :=
-  | (child : u32) (s : scope) : scope -> match report_of child s with
+let failure : u32 -> scope -> scope :=
+  | child s -> match report_of child s with
     | awaited -> unmark slots.running  child s |> mark   slots.failed    child
     | late    -> unmark slots.stopping child s |> record history.sibling child
 
-let report_of :=
-  | (child : u32) (s : scope) : report -> match child with
+let report_of : u32 -> scope -> report :=
+  | child s -> match child with
     | _ when all slots.stopping s |> slots.has child -> late
     | _                                              -> awaited
 
 // The cleanup of a child releases what it acquired and undoes a write that it
 // did not commit.
-let close :=
-  | (child : u32) (s : scope) : scope ->
+let close : u32 -> scope -> scope :=
+  | child s ->
     lock_of s
       |> lock.undo child
       |> lock.leave child
@@ -352,15 +351,15 @@ let close :=
       |> pay child
       |> unmark slots.stopping child
 
-let pay :=
-  | (child : u32) (s : scope) : scope -> match child with
+let pay : u32 -> scope -> scope :=
+  | child s -> match child with
     | _ when all slots.owing s |> slots.has child ->
       unmark slots.owing child s |> note (act.release child) |> pay child
     | _                                           -> s
 
 // One cleanup of a child failed. What else it owes is still to do.
-let break :=
-  | (child : u32) (s : scope) : scope -> (
+let break : u32 -> scope -> scope :=
+  | child s -> (
     let after := lock_of s
       |> lock.leave child
       |> locked s
@@ -373,15 +372,14 @@ let break :=
 // A failed cleanup takes the place of a success that nobody has yet. Another
 // outcome stays, and the failure goes to the history. If there is no outcome
 // yet, the first one waits for it.
-let spoil :=
-  | (what : history.kind) (child : u32) (s : scope) : scope ->
-    match promised (phase_of s) with
+let spoil : history.kind -> u32 -> scope -> scope :=
+  | what child s -> match promised (phase_of s) with
       | [] -> record what child s |> suspect child
       | [_, .._] -> release_all (all slots.held s) s
         |> enter (closing (act.unclean child))
 
-let suspect :=
-  | (child : u32) (s : scope) : scope -> match all slots.unclean s with
+let suspect : u32 -> scope -> scope :=
+  | child s -> match all slots.unclean s with
     | []       -> mark slots.unclean child s
     | [_, .._] -> s
 
@@ -389,89 +387,86 @@ let promised :=
   | (closing end : phase) : [u32] -> act.delivered end
   | _                             -> []
 
-let die :=
-  | (child : u32) (s : scope) : scope -> (
+let die : u32 -> scope -> scope :=
+  | child s -> (
     let after := failure child s;
     lock_of after |> lock.leave child |> locked after
   )
 
 // A continuation runs once.
-let resume :=
-  | (child : u32) (s : scope) : scope -> match child with
+let resume : u32 -> scope -> scope :=
+  | child s -> match child with
     | _ when all slots.asleep s |> slots.has child ->
       unmark slots.asleep child s |> note (act.resume child)
     | _                                            -> note (act.reject child) s
 
 // What a continuation captures makes no difference.
-let copy :=
-  | (child : u32) (_ : event.capture) (s : scope) : scope ->
-    note (act.reject child) s
+let copy : u32 -> event.capture -> scope -> scope :=
+  | child _ s -> note (act.reject child) s
 
-let poisoned :=
-  | (s : scope) : bool -> match data_of s with
+let poisoned : scope -> bool :=
+  | s -> match data_of s with
     | lock.poisoned -> true
     | lock.whole    -> false
     | lock.dirty    -> false
 
-let phase_of :=
-  | (scope (_, now, _, _, _, _) : scope) : phase -> now
+let phase_of : scope -> phase :=
+  | (scope (_, now, _, _, _, _)) -> now
 
-let all :=
-  | (where : slots.slot) (scope (_, _, marks, _, _, _) : scope) : [u32] ->
-    slots.all where marks
+let all : slots.slot -> scope -> [u32] :=
+  | where (scope (_, _, marks, _, _, _)) -> slots.all where marks
 
-let {pub} data_of :=
-  | (scope (_, _, _, key, _, _) : scope) : lock.state -> (
+let {pub} data_of : scope -> lock.state :=
+  | (scope (_, _, _, key, _, _)) -> (
     let lock.lock (data, _) := key;
     data
   )
 
-let {pub} history_of :=
-  | (scope (_, _, _, _, events, _) : scope) : [history.event] -> events
+let {pub} history_of : scope -> [history.event] :=
+  | (scope (_, _, _, _, events, _)) -> events
 
-let {pub} acts_of :=
-  | (scope (_, _, _, _, _, acts) : scope) : [bytes] -> acts
+let {pub} acts_of : scope -> [bytes] :=
+  | (scope (_, _, _, _, _, acts)) -> acts
 
 // The scope without the acts that somebody has seen.
-let {pub} seen :=
-  | (scope (until, now, marks, key, events, _) : scope) : scope ->
+let {pub} seen : scope -> scope :=
+  | (scope (until, now, marks, key, events, _)) ->
     scope (until, now, marks, key, events, [])
 
-let enter :=
-  | (next : phase) (scope (until, _, marks, key, events, acts) : scope) : scope ->
+let enter : phase -> scope -> scope :=
+  | next (scope (until, _, marks, key, events, acts)) ->
     scope (until, next, marks, key, events, acts)
 
-let mark :=
-  | (where : slots.slot) (child : u32) (s : scope) : scope -> (
+let mark : slots.slot -> u32 -> scope -> scope :=
+  | where child s -> (
     let scope (until, now, marks, key, events, acts) := s;
     scope (until, now, slots.add where child marks, key, events, acts)
   )
 
-let unmark :=
-  | (where : slots.slot) (child : u32) (s : scope) : scope -> (
+let unmark : slots.slot -> u32 -> scope -> scope :=
+  | where child s -> (
     let scope (until, now, marks, key, events, acts) := s;
     scope (until, now, slots.drop where child marks, key, events, acts)
   )
 
-let lock_of :=
-  | (scope (_, _, _, key, _, acts) : scope) : lock.change ->
-    lock.change (key, acts)
+let lock_of : scope -> lock.change :=
+  | (scope (_, _, _, key, _, acts)) -> lock.change (key, acts)
 
-let locked :=
-  | (s : scope) (after : lock.change) : scope -> (
+let locked : scope -> lock.change -> scope :=
+  | s after -> (
     let scope (until, now, marks, _, events, _) := s;
     let lock.change (key, acts) := after;
     scope (until, now, marks, key, events, acts)
   )
 
-let record :=
-  | (what : history.kind) (child : u32) (s : scope) : scope -> (
+let record : history.kind -> u32 -> scope -> scope :=
+  | what child s -> (
     let scope (until, now, marks, key, events, acts) := s;
     scope (until, now, marks, key, history.add what child events, acts)
   )
 
-let note :=
-  | (text : bytes) (s : scope) : scope -> (
+let note : bytes -> scope -> scope :=
+  | text s -> (
     let scope (until, now, marks, key, events, acts) := s;
     scope (until, now, marks, key, events, [text, ..acts])
   )

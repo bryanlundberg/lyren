@@ -24,8 +24,8 @@ let heap_bytes := 1048576
 let heap_base  := 4
 
 // Lower `cell e`: allocate frame storage for e's Chapter 24 layout and store it.
-let lower_cell_new :=
-  | (b e f : bytes) (arg ty at : u32) : (u32, u32) -> match true with
+let lower_cell_new : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg ty at -> match true with
     | _ when opposite (type_kind e ty = type_cell) -> (
       let _ := unsupported e missing_type_form at;
       (0, 0)
@@ -54,8 +54,8 @@ let lower_cell_new :=
 
 // Lower `box e`: evaluate e, then request a power-of-two block and store e's
 // Chapter 24 layout. On OOM, drops e before raising `fail oom` (storage.md).
-let lower_box_new :=
-  | (b e f : bytes) (arg ty at : u32) : (u32, u32) -> match true with
+let lower_box_new : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg ty at -> match true with
     | _ when opposite (type_kind e ty = type_box) -> (
       let _ := unsupported e missing_type_form at;
       (0, 0)
@@ -94,8 +94,9 @@ let lower_box_new :=
 
 // Lower `box.init e`: reserve the block BEFORE evaluating e, freeing the raw
 // block on unwind if e fails, then store e's Chapter 24 layout.
-let lower_box_select :=
-  | (b e f : bytes) (head arg ty at : u32) : (u32, u32) -> (
+let lower_box_select :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f head arg ty at -> (
     let family := first_child b head;
     match true with
       | _ when opposite (label_is b family 4 (packed 105 110 105 116) 0) -> (
@@ -141,8 +142,9 @@ let lower_box_select :=
   )
 
 // Lower `cell.get`, `cell.set`, and `cell.replace`.
-let lower_cell_op :=
-  | (b e f : bytes) (node head arg ty at : u32) : (u32, u32) -> (
+let lower_cell_op :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node head arg ty at -> (
     let family := first_child b head;
     match cell_member_of b family with
       | copies_contents   -> lower_cell_get b e f arg ty at
@@ -154,8 +156,8 @@ let lower_cell_op :=
       )
   )
 
-let lower_cell_get :=
-  | (b e f : bytes) (arg ty at : u32) : (u32, u32) -> match true with
+let lower_cell_get : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg ty at -> match true with
     | _ when arg = 0 -> (
       let _ := unsupported e missing_expression at;
       (0, 0)
@@ -175,8 +177,9 @@ let lower_cell_get :=
         | false -> heap_load_value e f elem addr 0 at
     )
 
-let lower_cell_write :=
-  | (b e f : bytes) (node target : u32) (swaps : bool) (at : u32) : (u32, u32) -> (
+let lower_cell_write :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node target swaps at -> (
     let val_node := match target with
       | 0 -> 0
       | _ -> next_sibling b target;
@@ -221,16 +224,16 @@ let lower_cell_write :=
   )
 
 // Lower a nullary constructor of a recursive sum as immediate `tag * 2 + 1`.
-let lower_heap_nullary :=
-  | (e f : bytes) (ty index at : u32) : (u32, u32) -> (
+let lower_heap_nullary : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f ty index at -> (
     let tag := coda_ctor_tag e ty index;
     ir_vlist_one e f (emit_const32 e f (tag * 2 + 1) at) at
   )
 
 // Lower a payload constructor of a recursive sum as `[tag, payload...]` in heap.
-let lower_heap_ctor :=
-  | (b e f : bytes) (index ty arg at : u32) : (u32, u32) ->
-    match 0 < next_sibling b arg with
+let lower_heap_ctor :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f index ty arg at -> match 0 < next_sibling b arg with
     | true  -> (unsupported e missing_expression at, 0)
     | false -> (
       let pty := coda_ctor_payload e index ty at;
@@ -249,8 +252,9 @@ let lower_heap_ctor :=
 
 // Test whether a recursive sum value `v` matches constructor `ctor` and `held`.
 // Short-circuits on the tag check before loading any payload from memory.
-let heap_test_ctor :=
-  | (b e f : bytes) (ctor held t v at : u32) : (u32, u32) -> (
+let heap_test_ctor :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f ctor held t v at -> (
     let tag := coda_ctor_tag e t ctor;
     match held with
       | 0 -> (
@@ -286,8 +290,8 @@ let heap_test_ctor :=
 // Extract the constructor tag of a recursive sum value `v`.
 // If the sum has any nullary constructor, odd `v` decodes as `v >> 1`, while
 // even `v` loads `load32(v)`. Otherwise `v` is always a heap pointer.
-let heap_read_sum_tag :=
-  | (e f : bytes) (t v at : u32) : u32 -> match coda_sum_has_nullary e t with
+let heap_read_sum_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t v at -> match coda_sum_has_nullary e t with
     | false -> emit_load32 e f v at
     | true  -> (
       let is_imm   := emit_binary e f op_and v (emit_const32 e f 1 at) at;
@@ -312,8 +316,9 @@ let heap_read_sum_tag :=
     )
 
 // Bind `held` against the heap payload of recursive sum value `v`.
-let heap_bind_ctor :=
-  | (b e f : bytes) (ctor held t v at : u32) : u32 -> (
+let heap_bind_ctor :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f ctor held t v at -> (
     let pty := coda_ctor_payload e ctor t at;
     let (pvs, _) := heap_load_value e f pty v 4 at;
     let _ := coda_bind_pattern b e f held pty pvs at;
@@ -321,8 +326,8 @@ let heap_bind_ctor :=
   )
 
 // Test whether a boxed value `v` matches `held`.
-let heap_test_box :=
-  | (b e f : bytes) (held t v at : u32) : (u32, u32) -> (
+let heap_test_box : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f held t v at -> (
     let inner := resolve e (type_first e t);
     let (ivs, _) := heap_load_value e f inner v 0 at;
     let (ok, _)  := coda_test_pattern b e f held inner ivs at;
@@ -330,8 +335,8 @@ let heap_test_box :=
   )
 
 // Bind `held` against the contents of boxed value `v`.
-let heap_bind_box :=
-  | (b e f : bytes) (held t v at : u32) : u32 -> (
+let heap_bind_box : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f held t v at -> (
     let _ := match wildcard b (unwrapped b held) with
       | true  -> 0
       | false -> (
@@ -345,9 +350,9 @@ let heap_bind_box :=
 // Short-circuit `t_ok && test(held)` so a payload (which may hold a zeroed
 // recursive-sum pointer in `none` / wrong variant) is never dereferenced when
 // `t_ok` is 0.
-let coda_short_and_test :=
-  | (b e f : bytes) (t_ok held pty vstart at : u32) : u32 ->
-    match coda_plain_pattern b e held with
+let coda_short_and_test :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f t_ok held pty vstart at -> match coda_plain_pattern b e held with
       | true  -> t_ok
       | false -> (
         let j_atype  := load_word f ir_atype_count_off;
@@ -366,37 +371,35 @@ let coda_short_and_test :=
         ir_blk_args_vstart f join_blk
       )
 
-let heap_alloc_and_store :=
-  | (e f : bytes) (ty vs at : u32) : u32 -> (
+let heap_alloc_and_store : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty vs at -> (
     let nbytes := heap_min_bytes (heap_type_bytes e f ty at);
     let addr   := heap_alloc e f nbytes at;
     let _      := heap_store_value e f ty addr 0 vs at;
     addr
   )
 
-let heap_min_bytes :=
-  | (n : u32) : u32 -> match n with
+let heap_min_bytes : u32 -> u32 :=
+  | n -> match n with
     | 0 -> 4
     | _ -> round_up n 4
 
 // Load all flattened words of `ty` from `base + byte_off` using Chapter 24 layout.
-let heap_load_value :=
-  | (e f : bytes) (ty base byte_off at : u32) : (u32, u32) ->
-    coda_layout_load e f ty base byte_off false at
+let heap_load_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f ty base byte_off at -> coda_layout_load e f ty base byte_off false at
 
 // Store all flattened words of `ty` from vlist `vs` at `base + byte_off`.
-let heap_store_value :=
-  | (e f : bytes) (ty base byte_off vs at : u32) : u32 ->
-    coda_layout_store e f ty base byte_off vs at
+let heap_store_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty base byte_off vs at -> coda_layout_store e f ty base byte_off vs at
 
 // Byte footprint of `ty` under Chapter 24 layout.
-let heap_type_bytes :=
-  | (e f : bytes) (ty at : u32) : u32 -> coda_layout_size e ty at
+let heap_type_bytes : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> coda_layout_size e ty at
 
 // Bump-allocate `nbytes` (rounded to multiple of 4, >= 4) from flat memory
 // with an overflow-free bounds check (`cur < heap_bytes - heap_base - n + 1`).
-let heap_alloc :=
-  | (e f : bytes) (nbytes at : u32) : u32 -> (
+let heap_alloc : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f nbytes at -> (
     let rounded := heap_min_bytes nbytes;
     let _       := fr_use_bump f at;
     match heap_bytes - heap_base < rounded with
@@ -406,15 +409,15 @@ let heap_alloc :=
 
 // The bytes of `count` elements. A length that the memory cannot hold is refused before
 // the product, which could wrap to a small number: the array would then lie on others.
-let heap_array_bytes :=
-  | (e : bytes) (count stride at : u32) : u32 -> match stride with
+let heap_array_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e count stride at -> match stride with
     | 0 -> 0
     | _ when (heap_bytes - heap_base) / stride < count ->
       unsupported e missing_memory at
     | _                                                -> count * stride
 
-let heap_alloc_fitting :=
-  | (e f : bytes) (nbytes at : u32) : u32 -> (
+let heap_alloc_fitting : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f nbytes at -> (
     let c0    := emit_const32 e f 0  at;
     let cur   := emit_load32  e f c0 at;
     let bound := emit_const32 e f (heap_bytes - heap_base - nbytes + 1) at;
@@ -427,8 +430,8 @@ let heap_alloc_fitting :=
 
 // Bump-allocate 8 bytes at an 8-byte-aligned flat-memory address, checking
 // bounds before advancing the cursor so OOM traps cleanly.
-let heap_alloc8 :=
-  | (e f : bytes) (at : u32) : u32 -> (
+let heap_alloc8 : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
     let c0   := emit_const32 e f 0  at;
     let cur  := emit_load32  e f c0 at;
     let raw  := emit_binary e f op_add cur (emit_const32 e f (heap_base + 7) at) at;
@@ -440,43 +443,43 @@ let heap_alloc8 :=
     addr
   )
 
-let heap_addr_at :=
-  | (e f : bytes) (base off at : u32) : u32 -> match off with
+let heap_addr_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f base off at -> match off with
     | 0 -> base
     | _ -> emit_binary e f op_add base (emit_const32 e f off at) at
 
-let emit_load32 :=
-  | (e f : bytes) (addr at : u32) : u32 -> (
+let emit_load32 : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr at -> (
     let _ := ir_use_memory f at;
     ir_emit e f op_load32 addr 0 0 1 at
   )
 
-let emit_load64 :=
-  | (e f : bytes) (addr at : u32) : u32 -> (
+let emit_load64 : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr at -> (
     let _ := ir_use_memory f at;
     ir_emit e f op_load64 addr 0 0 1 at
   )
 
-let emit_load8 :=
-  | (e f : bytes) (addr at : u32) : u32 -> (
+let emit_load8 : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr at -> (
     let _ := ir_use_memory f at;
     ir_emit e f op_load8 addr 0 0 1 at
   )
 
-let emit_store32 :=
-  | (e f : bytes) (addr val at : u32) : u32 -> (
+let emit_store32 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr val at -> (
     let _ := ir_use_memory f at;
     ir_emit e f op_store32 addr val 0 0 at
   )
 
-let emit_store64 :=
-  | (e f : bytes) (addr val at : u32) : u32 -> (
+let emit_store64 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr val at -> (
     let _ := ir_use_memory f at;
     ir_emit e f op_store64 addr val 0 0 at
   )
 
-let emit_store8 :=
-  | (e f : bytes) (addr val at : u32) : u32 -> (
+let emit_store8 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr val at -> (
     let _ := ir_use_memory f at;
     ir_emit e f op_store8 addr val 0 0 at
   )
@@ -486,29 +489,28 @@ let emit_store8 :=
 let few_bytes := 32
 
 // Copy `total` bytes from `from` to `onto`.
-let heap_copy_words :=
-  | (e f : bytes) (onto from total at : u32) : u32 ->
-    coda_copy_bytes e f onto from total false at
+let heap_copy_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f onto from total at -> coda_copy_bytes e f onto from total false at
 
 // Copy `count` bytes from `from` on to `onto` and behind it.
-let emit_copy :=
-  | (e f : bytes) (onto from count at : u32) : u32 -> (
+let emit_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f onto from count at -> (
     let _ := ir_use_memory f at;
     ir_emit e f op_copy onto from count 0 at
   )
 
 // Send `count` bytes from `addr` to `stream` (flushing `write` first); returns i32.
-let emit_send :=
-  | (e f : bytes) (stream addr count at : u32) : u32 -> (
+let emit_send : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f stream addr count at -> (
     let _ := ir_use_memory f at;
     ir_emit e f op_send stream addr count 1 at
   )
 
 // Keep 1 + the source offset of the first load or store of a function.
-let ir_use_memory :=
-  | (f : bytes) (at : u32) : u32 -> match load_word f ir_uses_mem_off with
+let ir_use_memory : bytes -> u32 -> u32 :=
+  | f at -> match load_word f ir_uses_mem_off with
     | 0 -> store_word f ir_uses_mem_off (at + 1)
     | _ -> 0
 
-let emit_check :=
-  | (e f : bytes) (cond at : u32) : u32 -> ir_emit e f op_check cond 0 0 0 at
+let emit_check : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f cond at -> ir_emit e f op_check cond 0 0 0 at

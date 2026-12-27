@@ -8,8 +8,8 @@ let env.s0.mem.(bytes)
 // is read. The type of the function tells which one the end of its body is, and an
 // argument has the type of the input. Anywhere else a loan that becomes a part of a new
 // value would turn into what stands in the place.
-let lower_loses_loan :=
-  | (b e : bytes) (node : u32) (tail : bool) : bool -> (
+let lower_loses_loan : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e node tail -> (
     let ty := resolve e (coda_node_type b e node);
     match node_kind b node with
       | 1  -> false
@@ -26,22 +26,22 @@ let lower_loses_loan :=
 
 // Whether a node is a field or an element that the function lends at its end. A name is
 // a place as well, see lower_name.
-let lower_lends_place :=
-  | (b e f : bytes) (node : u32) (tail : bool) : bool -> match node_kind b node with
+let lower_lends_place : bytes -> bytes -> bytes -> u32 -> bool -> bool :=
+  | b e f node tail -> match node_kind b node with
     | 26 -> lower_lends_result e f tail
     | 30 -> lower_lends_result e f tail
     | _  -> false
 
 // Whether the function ends here and gives an exclusive loan.
 // Nothing is copied there, since a copy would take the writes.
-let lower_lends_result :=
-  | (e f : bytes) (tail : bool) : bool -> match tail with
+let lower_lends_result : bytes -> bytes -> bool -> bool :=
+  | e f tail -> match tail with
     | false -> false
     | true  -> type_kind e (resolve e (fr_fn_res_ty f)) = type_mut
 
 // The place of a name, or the words of a slice, which are the loan themselves.
-let lower_lent_name :=
-  | (b e f : bytes) (node binder at : u32) : (u32, u32) ->
+let lower_lent_name : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node binder at ->
     match coda_is_heap_mut_target e (coda_unloan e (coda_node_type b e node)) with
       | true  -> ir_lookup_node f binder
       | false -> (
@@ -53,9 +53,8 @@ let lower_lent_name :=
 
 // The place that an exclusive loan is made of. `made` keeps its parentheses, since the
 // type of a block stands there, and it tells a loan from a value that is made here.
-let lower_mut_loan :=
-  | (b e f : bytes) (made inner_ty at : u32) : (u32, u32) ->
-    match true with
+let lower_mut_loan : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f made inner_ty at -> match true with
       | _ when type_kind e inner_ty = type_slice  -> lower_lent b e f made false
       | _ when coda_is_heap_mut_target e inner_ty -> lower_lent b e f made false
       | _ -> (
@@ -67,9 +66,8 @@ let lower_mut_loan :=
 
 // Whether a call that gives an exclusive loan stands where the value in the place is
 // wanted, such as before a `ref` input. What takes the loan asks for the place itself.
-let lower_reads_call :=
-  | (b e f : bytes) (node : u32) (tail : bool) : bool ->
-    match node_kind b node = tree_apply with
+let lower_reads_call : bytes -> bytes -> bytes -> u32 -> bool -> bool :=
+  | b e f node tail -> match node_kind b node = tree_apply with
       | false -> false
       | true  -> (
         let ty := resolve e (coda_node_type b e node);
@@ -79,8 +77,8 @@ let lower_reads_call :=
           | _ -> opposite (coda_is_heap_mut_target e (type_first e ty))
       )
 
-let lower_called_place :=
-  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+let lower_called_place : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
     let (addr, ty) := lower_place_apply b e f node at;
     match elaborate_failed e with
       | true  -> (0, 0)
@@ -90,8 +88,8 @@ let lower_called_place :=
 // Whether a node moves an array or a cell out of a place that can get a new value. That
 // is written over the old one, so what moved needs memory of its own. A copy takes the
 // other way, see lower_copied_value.
-let lower_moves_array :=
-  | (b e f : bytes) (node at : u32) : bool -> (
+let lower_moves_array : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node at -> (
     let ty := coda_node_type b e node;
     match true with
       | _ when ty = 0 -> false
@@ -102,15 +100,15 @@ let lower_moves_array :=
   )
 
 // Whether a node is a place, or a part of one, that an assignment can reach.
-let lower_of_changing :=
-  | (b e f : bytes) (node : u32) : bool -> match node_kind b node with
+let lower_of_changing : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> match node_kind b node with
     | 1  -> lower_name_changes b e f node
     | 26 -> lower_part_changes b e f node
     | 30 -> lower_part_changes b e f node
     | _  -> false
 
-let lower_part_changes :=
-  | (b e f : bytes) (node : u32) : bool -> (
+let lower_part_changes : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> (
     let base := unwrapped b (first_child b node);
     match node_kind b base with
       | 1  -> lower_name_changes b e f base
@@ -119,8 +117,8 @@ let lower_part_changes :=
       | _  -> true
   )
 
-let lower_name_changes :=
-  | (b e f : bytes) (node : u32) : bool -> match marked_meaning e node with
+let lower_name_changes : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> match marked_meaning e node with
     | means_local binder -> (
       let held := coda_unloan e (coda_node_type b e node);
       match fr_get_bflag f binder with
@@ -133,8 +131,8 @@ let lower_name_changes :=
     | means_nothing -> false
 
 // Give the arrays of a moved value memory of their own.
-let lower_moved :=
-  | (b e f : bytes) (node : u32) (tail : bool) (at : u32) : (u32, u32) -> (
+let lower_moved : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node tail at -> (
     let ty := coda_node_type b e node;
     let (vs, vc) := lower_node_wrap b e f node false at;
     match true with
@@ -149,8 +147,8 @@ let lower_moved :=
   )
 
 // Read a local binder: for `mut` frame-place binders, load from the place address.
-let lower_local_read :=
-  | (e f : bytes) (binder ty at : u32) : (u32, u32) -> (
+let lower_local_read : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f binder ty at -> (
     let fl       := fr_get_bflag f binder;
     let is_place := match fl = fr_flag_mut_local with
       | true  -> true
@@ -165,8 +163,8 @@ let lower_local_read :=
 
 // The type of what a closure holds of a place: the value where a loan is the address of
 // one, and the loan itself where it is what the value is, as for an array.
-let lower_held_type :=
-  | (e : bytes) (ty : u32) : u32 -> (
+let lower_held_type : bytes -> u32 -> u32 :=
+  | e ty -> (
     let t := resolve e ty;
     match type_kind e t = type_mut with
       | false -> ty
@@ -176,8 +174,8 @@ let lower_held_type :=
   )
 
 // Whether a type is or holds an exclusive loan.
-let coda_type_lends_mut :=
-  | (e : bytes) (ty : u32) : bool -> (
+let coda_type_lends_mut : bytes -> u32 -> bool :=
+  | e ty -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     match true with

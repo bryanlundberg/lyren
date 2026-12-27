@@ -73,8 +73,8 @@ let env.std.text.lines
 
 let orders := "item,count,note\r\ntea,3,\"green, 100 g\"\r\ncups,12,\r\n"
 
-let report :=
-  | (text : bytes) : u32 -> match csv.parse csv.comma text with
+let report : bytes -> u32 :=
+  | text -> match csv.parse csv.comma text with
     | csv.wrong (at := at, flaw := flaw) ->
       let lines.place (line := line, ..) := lines.place_of text at
       let _ := print.text "line "
@@ -85,8 +85,8 @@ let report :=
       | []               -> print.line "no rows"
       | [names, ..items] -> print_notes names items
 
-let print_notes :=
-  | (names : [bytes]) (items : [[bytes]]) : u32 -> match items with
+let print_notes : [bytes] -> [[bytes]] -> u32 :=
+  | names items -> match items with
     | [] -> 0
     | [cells, ..rest] ->
       let _ := match csv.under "note" names cells with
@@ -94,8 +94,8 @@ let print_notes :=
         | csv.missing    -> 0
       print_notes names rest
 
-let main :=
-  | (_ : u32) ->
+let main : u32 -> u32 :=
+  | _ ->
     let _ := report orders
     let _ := report "item,count\ntea,3\"\n"
     csv.encode csv.semicolon [["a;b", "3 \""], ["c", ""]] |> print.text
@@ -145,8 +145,8 @@ let env.std.io.print
 
 let menu := "<menu><tea price='3'>Assam &amp; milk</tea><tea>Sencha</tea></menu>"
 
-let show_teas :=
-  | (teas : [xml.node]) : u32 -> match teas with
+let show_teas : [xml.node] -> u32 :=
+  | teas -> match teas with
     | [] -> 0
     | [first, ..rest] ->
       let price := match xml.attribute "price" first with
@@ -157,8 +157,8 @@ let show_teas :=
       let _ := print.line price
       show_teas rest
 
-let main :=
-  | (_ : u32) -> match xml.parse menu with
+let main : u32 -> u32 :=
+  | _ -> match xml.parse menu with
     | xml.wrong (at := at, flaw := why) ->
       let _ := print.decimal at
       let _ := print.text    ": "
@@ -204,8 +204,8 @@ row of this table, and `json.root` is the whole text.
 let env.std.encoding.json
 
 // The line of a position in a request, or 0.
-let line_of :=
-  | (request : bytes) : u32 -> match json.parse request with
+let line_of : bytes -> u32 :=
+  | request -> match json.parse request with
     | json.wrong  _   -> 0
     | json.parsed doc -> match json.find "/params/line" doc json.root with
       | json.missing    -> 0
@@ -248,8 +248,8 @@ let env.std.encoding.json
 let env.std.io.print
 
 // Print the name of each line.
-let names :=
-  | (doc : json.document) (end line : u32) : u32 -> match line with
+let names : json.document -> u32 -> u32 -> u32 :=
+  | doc end line -> match line with
     | _ when line = end -> 0
     | _ -> (
       let _ := match json.member "name" doc line with

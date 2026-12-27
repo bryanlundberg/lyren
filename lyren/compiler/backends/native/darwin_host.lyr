@@ -12,18 +12,18 @@ let host_start := 860
 
 let text_base  := 1168
 
-let host_position :=
-  | (b : bytes) -> host_start + load_word b 0
+let host_position : bytes -> u32 :=
+  | b -> host_start + load_word b 0
 
-let arm :=
-  | (b code : bytes) -> (
+let arm : bytes -> bytes -> u32 :=
+  | b code -> (
     let used := load_word b 0;
     let n    := copy b (text_base + used) code 0;
     save_word b 0 (used + n)
   )
 
-let instruction :=
-  | (b : bytes) (op : u32) -> (
+let instruction : bytes -> u32 -> u32 :=
+  | b op -> (
     let used := load_word b 0;
     let _    := save_word b (text_base + used) op;
     save_word b 0 (used + 4)
@@ -31,8 +31,8 @@ let instruction :=
 
 // Record a BL relocation against the libSystem index in darwin_process.lyr.
 // The entry points there precede this module's additional symbols.
-let library_call :=
-  | (b : bytes) (index : u32) -> (
+let library_call : bytes -> u32 -> u32 :=
+  | b index -> (
     let calls := load_word b 4;
     let p     := 16 + calls * 8;
     let _     := match p < text_base with
@@ -45,8 +45,8 @@ let library_call :=
 
 // Emit the recorded relocations, the last call first. The text section
 // begins at position start, which is zero for a process.
-let host_relocations :=
-  | (b : bytes) (start calls : u32) : u32 -> match calls with
+let host_relocations : bytes -> u32 -> u32 -> u32 :=
+  | b start calls -> match calls with
     | 0 -> 0
     | _ -> (
       let p := 8 + calls * 8;
@@ -54,29 +54,29 @@ let host_relocations :=
       host_relocations b start (calls - 1)
     )
 
-let jump_to :=
-  | (b : bytes) (target : u32) -> (
+let jump_to : bytes -> u32 -> u32 :=
+  | b target -> (
     let words := (target - host_position b) / 4;
     instruction b (335544320 + words % 67108864)
   )
 
 // Emit a known branch immediately. For a forward target, reserve its
 // instruction with pending and fill the imm19 field at resolve.
-let condition :=
-  | (b : bytes) (op target : u32) -> (
+let condition : bytes -> u32 -> u32 -> u32 :=
+  | b op target -> (
     let words := (target - host_position b) / 4;
     instruction b (op + 32 * (words % 524288))
   )
 
-let pending :=
-  | (b : bytes) (op : u32) -> (
+let pending : bytes -> u32 -> u32 :=
+  | b op -> (
     let at := host_position b;
     let _  := instruction b op;
     at
   )
 
-let resolve :=
-  | (b : bytes) (at : u32) -> (
+let resolve : bytes -> u32 -> u32 :=
+  | b at -> (
     let p     := text_base + (at - host_start);
     let words := (host_position b - at) / 4;
     save_word b p (load_word b p + words * 32)
@@ -100,23 +100,23 @@ let trap            := 108
 
 // Require flattened operands before decoding any fields. A pair result
 // replaces one word and needs one more slot below the return stack.
-let require_words :=
-  | (b : bytes) (n : u32) -> (
+let require_words : bytes -> u32 -> u32 :=
+  | b n -> (
     // sub x11,x20,x23 / cmp x11,#(4*n)
     let _ := arm b "\x8b\x02\x17\xcb";
     let _ := instruction b (4043309439 + 4096 * n);
     condition b below trap
   )
 
-let pair_room :=
-  | (b : bytes) -> (
+let pair_room : bytes -> u32 :=
+  | b -> (
     let _ := require_words b 1;
     arm b "\x9f\x02\x18\xeb\x43\x00\x00\x54\x40\x03\x1f\xd6"
   )
 
 // Reuse the process runtime's replace-top (w9) and checked B0 Return.
-let scalar :=
-  | (b : bytes, n : u32) -> (
+let scalar : (bytes, u32) -> u32 :=
+  | (b, n) -> (
     // sub x20,x20,#(4*(n-1))
     let _ := match n with
       | 1 -> 0
@@ -127,8 +127,8 @@ let scalar :=
 
 // libSystem returns -1 and sets errno. Retry EINTR only where safe.
 // Preserve negative Darwin errno in the low word for the host library.
-let checked_result :=
-  | (b : bytes) (n retry : u32) -> (
+let checked_result : bytes -> u32 -> u32 -> u32 :=
+  | b n retry -> (
     // cmn w0,#1 detects -1. Load *__error() before any other call.
     let _       := arm b "\x1f\x04\x00\x31";
     let success := pending b unequal;
@@ -147,8 +147,8 @@ let checked_result :=
 
 // w11 = arena offset, w12 = length. Compare with the memory in w13 minus
 // offset before forming the full address x11, even on a length query.
-let region :=
-  | (b : bytes, n : u32) -> (
+let region : (bytes, u32) -> u32 :=
+  | (b, n) -> (
     let _ := require_words b n;
     let _ := arm b "\x8b\x32\x7f\x29";
     let _ := instruction b (size_in 13 (load_word b 8) - 2147483648);
@@ -161,8 +161,8 @@ let region :=
 
 // Zero length underflows the last index and fails the same unsigned
 // bound as a string larger than 32768. Require its last byte to be NUL.
-let terminated :=
-  | (b : bytes) (n : u32) -> (
+let terminated : bytes -> u32 -> u32 :=
+  | b n -> (
     let _ := region (b, n);
     let _ := arm b "\x8c\x05\x00\x51\x9f\x21\x40\x71";
     let _ := condition b at_least trap;
@@ -173,8 +173,8 @@ let terminated :=
 // Darwin LRP4 reserves index UINT32_MAX with a 4096-byte destination
 // for the running executable. No path or PID comes from the caller.
 // All other requests fall through to the normal argv bounds check.
-let executable_query :=
-  | (b : bytes) -> (
+let executable_query : bytes -> u32 :=
+  | b -> (
     let _ := region (b, 3);
 
     // ldur w9,[x20,#-12] / cmn w9,#1 / b.ne ordinary
@@ -194,8 +194,8 @@ let executable_query :=
     resolve b wrong_size
   )
 
-let copy_argument :=
-  | (b : bytes) -> (
+let copy_argument : bytes -> u32 :=
+  | b -> (
     let _ := region (b, 3);
 
     // Start with -EINVAL. Read argv[index] only for index < argc.
@@ -218,8 +218,8 @@ let copy_argument :=
 
 // Map the shared driver's open requests explicitly. Unknown bits must
 // never become different filesystem operations on Darwin.
-let open_flags :=
-  | (b : bytes) -> (
+let open_flags : bytes -> u32 :=
+  | b -> (
     // Preserve RDONLY, WRONLY and RDWR. Translate 193 (exclusive create),
     // 577 (truncate or create) and 1089 (append or create) to 0xa01, 0x601
     // and 0x209 respectively.
@@ -254,8 +254,8 @@ let open_flags :=
     arm b "\x01\x20\xa0\x72"
   )
 
-let open_path :=
-  | (b : bytes) -> (
+let open_path : bytes -> u32 :=
+  | b -> (
     let retry := host_position b;
     let _     := terminated b 4;
     let _     := arm b "\x89\x02\x5f\xb8";
@@ -269,8 +269,8 @@ let open_path :=
   )
 
 // The descriptor, the place and the length of a slice in x0, x1 and x2.
-let slice_place :=
-  | (b : bytes) -> (
+let slice_place : bytes -> u32 :=
+  | b -> (
     let _ := region (b, 5);
 
     // ldp offset,count. Check offset <= size and count <= size - offset.
@@ -281,8 +281,8 @@ let slice_place :=
     arm b "\x61\x01\x01\x8b\x80\xc2\x5e\xb8"
   )
 
-let file_slice :=
-  | (b : bytes) (index : u32) -> (
+let file_slice : bytes -> u32 -> u32 :=
+  | b index -> (
     let retry := host_position b;
     let _     := slice_place b;
     let _     := library_call b index;
@@ -290,15 +290,15 @@ let file_slice :=
   )
 
 // fcntl(fd, F_SETFD, FD_CLOEXEC) on each end before exposing the pair.
-let pipe_flags :=
-  | (b : bytes) -> (
+let pipe_flags : bytes -> u32 :=
+  | b -> (
     let _ := arm b "\x41\x00\x80\x52\x29\x00\x80\x52\xe9\x0f\x1f\xf8";
     let _ := library_call b 10;
     arm b "\xff\x43\x00\x91\x1f\x00\x00\x71"
   )
 
-let pipe_pair :=
-  | (b : bytes) -> (
+let pipe_pair : bytes -> u32 :=
+  | b -> (
     let _ := pair_room b;
 
     // pipe(x20 - 4) writes directly into the two result words.
@@ -334,8 +334,8 @@ let pipe_pair :=
   )
 
 // dup2 and flock take a descriptor and a second word.
-let descriptor_call :=
-  | (b : bytes) (index : u32) -> (
+let descriptor_call : bytes -> u32 -> u32 :=
+  | b index -> (
     let _     := require_words b 2;
     let retry := host_position b;
     let _     := arm b "\x80\x06\x7f\x29";
@@ -343,8 +343,8 @@ let descriptor_call :=
     checked_result b 2 retry
   )
 
-let wait_child :=
-  | (b : bytes) -> (
+let wait_child : bytes -> u32 :=
+  | b -> (
     let _     := require_words b 1;
     let retry := host_position b;
 
@@ -358,8 +358,8 @@ let wait_child :=
 // Reserve a 16-byte aligned vector below the frame. Even 32768 empty
 // strings need at most 262160 bytes. x9 walks backwards from the sentinel.
 // Empty envp points at the sentinel too. Reports inherit main's saved x2.
-let execute :=
-  | (b : bytes, inherit : bool) -> (
+let execute : (bytes, bool) -> u32 :=
+  | (b, inherit) -> (
     let _ := terminated b 2;
 
     // x10 = (last + 3) / 2. Reserve x10 pairs of pointers.
@@ -385,8 +385,8 @@ let execute :=
     checked_result b 2 0
   )
 
-let monotonic :=
-  | (b : bytes) -> (
+let monotonic : bytes -> u32 :=
+  | b -> (
     let _ := pair_room b;
 
     // clock_gettime(CLOCK_MONOTONIC, sp). Restore sp even on failure.
@@ -400,8 +400,8 @@ let monotonic :=
 
 // tmpfile owns an unlinked file. Transfer ownership to one close-on-exec
 // descriptor with fcntl, then release the FILE even on duplication failure.
-let anonymous_file :=
-  | (b : bytes) -> (
+let anonymous_file : bytes -> u32 :=
+  | b -> (
     let _      := terminated b 2;
     let _      := library_call b 16;
     let _      := arm b "\x1f\x00\x00\xf1";
@@ -430,8 +430,8 @@ let anonymous_file :=
     scalar (b, 2)
   )
 
-let file_position :=
-  | (b : bytes) -> (
+let file_position : bytes -> u32 :=
+  | b -> (
     let _ := require_words b 3;
     let _ := arm b "\x80\x86\x7e\x29\x82\xc2\x5f\xb8";
     let _ := library_call b 19;
@@ -442,8 +442,8 @@ let file_position :=
     checked_result b 3 0
   )
 
-let scratch_region :=
-  | (b : bytes) -> (
+let scratch_region : bytes -> u32 :=
+  | b -> (
     let _ := region (b, 2);
 
     // Save the original offset and length at x25 + 8. Host streams
@@ -453,8 +453,8 @@ let scratch_region :=
     jump_to b 500
   )
 
-let host_routine :=
-  | (b : bytes) (slot : u32) -> match slot with
+let host_routine : bytes -> u32 -> u32 :=
+  | b slot -> match slot with
     | 5  -> copy_argument b
     | 6  -> open_path b
     | 7  -> file_slice b 3

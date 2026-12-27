@@ -29,19 +29,19 @@ let main :=
       | _ -> say (bytes "Expected four digits followed by LF or EOF.\n")
   )
 
-let digit :=
-  | (n : u32) : u32 -> match n - 48 < 10 with
+let digit : u32 -> u32 :=
+  | n -> match n - 48 < 10 with
     | true  -> 1
     | false -> 0
 
-let ending :=
-  | (n : u32) : u32 -> match n with
+let ending : u32 -> u32 :=
+  | n -> match n with
     | 10         -> 1
     | 4294967295 -> 1
     | _          -> 0
 
-let analyze :=
-  | (x : q) : u32 -> (
+let analyze : q -> u32 :=
+  | x -> (
     let _      := say (bytes "map   image in basis [1,r2,r3,r6]\n");
     let degree := orbit x 0;
     let _      := say (bytes "degree ");
@@ -52,8 +52,8 @@ let analyze :=
     coefficients x degree 0
   )
 
-let orbit :=
-  | (x : q) (i : u32) : u32 -> match i with
+let orbit : q -> u32 -> u32 :=
+  | x i -> match i with
     | 4 -> 0
     | _ -> (
       let y := image x i;
@@ -69,13 +69,13 @@ let orbit :=
       count + orbit x (i + 1)
     )
 
-let sign :=
-  | (bit : u32) : u32 -> match bit with
+let sign : u32 -> u32 :=
+  | bit -> match bit with
     | 0 -> write 43
     | _ -> write 45
 
-let show :=
-  | (q (a,b,c,d) : q) : u32 -> (
+let show : q -> u32 :=
+  | (q (a,b,c,d)) -> (
     let _ := number a;
     let _ := write 32;
     let _ := number b;
@@ -86,8 +86,8 @@ let show :=
   )
 
 // Select k distinct images to supply the constant terms of k factors.
-let coefficients :=
-  | (x : q) (degree k : u32) : u32 -> match degree < k with
+let coefficients : q -> u32 -> u32 -> u32 :=
+  | x degree k -> match degree < k with
     | true  -> write 10
     | false -> (
       let _ := write 32;
@@ -95,13 +95,13 @@ let coefficients :=
       coefficients x degree (k + 1)
     )
 
-let rational :=
-  | (q (a,b,c,d) : q) : u32 -> (match same (q (a,b,c,d)) (q (a,0,0,0)) with
+let rational : q -> u32 :=
+  | (q (a,b,c,d)) -> (match same (q (a,b,c,d)) (q (a,0,0,0)) with
     | true  -> number a
     | false -> say (bytes "NONRATIONAL"))
 
-let coefficient :=
-  | (x : q) (i k : u32) : q -> match k with
+let coefficient : q -> u32 -> u32 -> q :=
+  | x i k -> match k with
     | 0            -> q (1,0,0,0)
     | _ when i = 4 -> q (0,0,0,0)
     | _ -> (
@@ -114,15 +114,15 @@ let coefficient :=
         )
     )
 
-let subtract :=
-  | (left right : q) : q -> (
+let subtract : q -> q -> q :=
+  | left right -> (
     let q (a,b,c,d) := left;
     let q (e,f,g,h) := right;
     q (a - e, b - f, c - g, d - h)
   )
 
-let multiply :=
-  | (left right : q) : q -> (
+let multiply : q -> q -> q :=
+  | left right -> (
     let q (a,b,c,d) := left;
     let q (e,f,g,h) := right;
     let r := a * e + 2 * b * f + 3 * c * g + 6 * d * h;
@@ -132,15 +132,15 @@ let multiply :=
     q (r,s,t,u)
   )
 
-let fresh :=
-  | (x : q) (i j : u32) : u32 -> match i = j with
+let fresh : q -> u32 -> u32 -> u32 :=
+  | x i j -> match i = j with
     | true  -> 1
     | false -> match same (image x i) (image x j) with
       | true  -> 0
       | false -> fresh x i (j + 1)
 
-let same :=
-  | (left right : q) : bool -> (
+let same : q -> q -> bool :=
+  | left right -> (
     let q (a,b,c,d) := left;
     let q (e,f,g,h) := right;
     (match true with
@@ -152,8 +152,8 @@ let same :=
       | _            -> false)
   )
 
-let image :=
-  | (x : q) (i : u32) : q -> (
+let image : q -> u32 -> q :=
+  | x i -> (
     let q (a,b,c,d) := x;
     match i with
     | 0 -> q (a,b,c,d)
@@ -161,27 +161,27 @@ let image :=
     | 2 -> q (a,b,0 - c,0 - d)
     | _ -> q (a,0 - b,0 - c,d))
 
-let number :=
-  | (n : u32) : u32 -> match n < 2147483648 with
+let number : u32 -> u32 :=
+  | n -> match n < 2147483648 with
     | true  -> decimal n
     | false -> (
       let _ := write 45;
       decimal (0 - n)
     )
 
-let decimal :=
-  | (n : u32) : u32 -> (
+let decimal : u32 -> u32 :=
+  | n -> (
     let _ := match n / 10 with
       | 0 -> 0
       | _ -> decimal (n / 10);
     write (48 + n % 10)
   )
 
-let say :=
-  | (s : bytes) : u32 -> send s 0
+let say : bytes -> u32 :=
+  | s -> send s 0
 
-let send :=
-  | (s : bytes) (i : u32) : u32 -> match i = size s with
+let send : bytes -> u32 -> u32 :=
+  | s i -> match i = size s with
     | true  -> 0
     | false -> (
       let _ := write (get (s,i));

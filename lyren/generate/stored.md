@@ -132,8 +132,8 @@ tuple and a record hold no other owner here either.
 ### From the build
 
 ```lyren
-let add :=
-  | (a : u32) : (u32 -> u32) -> (| (b : u32) : u32 -> a + b)
+let add : u32 -> (u32 :=
+  | a -> u32) -> (| (b : u32) : u32 -> a + b)
 
 let three := comptime (add 3)
 

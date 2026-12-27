@@ -73,9 +73,9 @@ let p2_visit_base     := p2_trap_base + 2048
 let p2_arena_total := p2_visit_base + (elaborate_declaration_limit + 15) / 16 * 4
 
 // Emit a P2 indirect call (`call_ref`) or tail call (`tail_ref`).
-let p2_emit_call_ref :=
-  | (e f : bytes) (fn_ref env_v args_s args_c res_ty : u32) (tail : bool)
-    (at : u32) : (u32, u32) -> (
+let p2_emit_call_ref :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f fn_ref env_v args_s args_c res_ty tail at -> (
     let vl := ir_vlist_start f;
     let _  := ir_vlist_push e f env_v at;
     let _  := ir_vlist_push_range e f args_s args_c at;
@@ -105,14 +105,14 @@ let p2_emit_call_ref :=
 
 // Whether a call in tail position has to come back here: to say that nothing failed, or
 // because the environment or an input may lie in this frame.
-let p2_must_return :=
-  | (f : bytes) : bool -> match eff_fn_has_fail f with
+let p2_must_return : bytes -> bool :=
+  | f -> match eff_fn_has_fail f with
     | true  -> true
     | false -> fr_has_local_frame f
 
 // Construct a P2 closure value `(ref cl_<tag>, env)` in `f`'s vlist.
-let p2_make_pair :=
-  | (e f : bytes) (fn_id env_v at : u32) : (u32, u32) -> (
+let p2_make_pair : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f fn_id env_v at -> (
     let rv := emit_ref e f fn_id at;
     let s  := ir_vlist_start f;
     let _  := ir_vlist_push e f rv    at;
@@ -122,8 +122,8 @@ let p2_make_pair :=
 
 // Construct a P2 partial-application environment (0 when empty, flat memory
 // without tag word when non-empty).
-let p2_emit_partial_env :=
-  | (e f : bytes) (pa_tag orig_ty supplied_k args_vs at : u32) : u32 ->
+let p2_emit_partial_env : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f pa_tag orig_ty supplied_k args_vs at ->
     match load_word f (cl_entry_row pa_tag + 24) with
       | 0 -> emit_const32 e f 0 at
       | _ -> (
@@ -136,8 +136,8 @@ let p2_emit_partial_env :=
 // Emit trampoline `cl_<tag>` functions for top-level declarations referenced
 // as first-class P2 function values: ignores arg 0 (`env : i32`) and tail-calls
 // the declaration directly.
-let p2_emit_decl_trampolines :=
-  | (b e o f : bytes) (i : u32) : u32 -> match true with
+let p2_emit_decl_trampolines : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f i -> match true with
     | _ when elaborate_failed e -> 0
     | _ when opposite (i < load_word f cl_count_off) -> 0
     | _ -> (
@@ -150,8 +150,8 @@ let p2_emit_decl_trampolines :=
       p2_emit_decl_trampolines b e o f (i + 1)
     )
 
-let p2_emit_one_decl_trampoline :=
-  | (b e o f : bytes) (tag : u32) : u32 -> (
+let p2_emit_one_decl_trampoline : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f tag -> (
     let _      := ir_reset f;
     let _      := eff_reset f;
     let row    := cl_entry_row tag;
@@ -191,8 +191,8 @@ let p2_emit_one_decl_trampoline :=
   )
 
 // Whether arrow type `ty` lowers via P2 (`["fn", ...]`, `ref`, `call_ref`).
-let p2_is_p2_arrow :=
-  | (e f : bytes) (ty : u32) : bool -> (
+let p2_is_p2_arrow : bytes -> bytes -> u32 -> bool :=
+  | e f ty -> (
     let t := resolve e ty;
     match true with
       | _ when opposite (type_kind e t = type_arrow) -> false
@@ -208,8 +208,8 @@ let p2_is_p2_arrow :=
 // An open index can settle during cl_same_type and spend steps. Scan all
 // rows for an unclassified domain. Otherwise scan through the last such
 // row, then just the matching bucket, always in insertion order.
-let p2_check_defunc :=
-  | (e f : bytes) (t : u32) (remember : bool) : bool -> (
+let p2_check_defunc : bytes -> bytes -> u32 -> bool -> bool :=
+  | e f t remember -> (
     let n    := load_word f p2_defunc_count_off;
     let slot := p2_first_base + 2 * p2_domain_key e t (p2_buckets - 2);
     let stop := load_half f p2_first_base;
@@ -232,8 +232,8 @@ let p2_check_defunc :=
 
 // Return the link to fill on a miss. When the prefix grows, every chain
 // built so far lies inside it. Treat its old head as an empty link.
-let p2_in_bucket :=
-  | (e f : bytes) (t link stop : u32) : (bool, u32) -> (
+let p2_in_bucket : bytes -> bytes -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | e f t link stop -> (
     let row := load_half f link;
     match stop < row with
       | false -> (false, link)
@@ -249,8 +249,8 @@ let p2_in_bucket :=
 // cl_same_pair compares the domain first. Different nominal owners or
 // closed bounds rule out a match before any recursive comparison. Keep
 // other fixed forms together, including equal integers of different kinds.
-let p2_domain_key :=
-  | (e : bytes) (t span : u32) : u32 -> (
+let p2_domain_key : bytes -> u32 -> u32 -> u32 :=
+  | e t span -> (
     let a := resolve e (type_first e t);
     match a with
       | 0 -> 1
@@ -264,13 +264,13 @@ let p2_domain_key :=
         | _  -> 1
   )
 
-let p2_bound_key :=
-  | (index span : u32) : u32 -> match closed_index index with
+let p2_bound_key : u32 -> u32 -> u32 :=
+  | index span -> match closed_index index with
     | true  -> 2 + index % span
     | false -> 0
 
-let p2_defunc_has :=
-  | (e f : bytes) (t i n : u32) : bool -> match i < n with
+let p2_defunc_has : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f t i n -> match i < n with
     | false -> false
     | true  -> match cl_same_type e (load_word f (p2_defunc_base + i * 4)) t with
       | true  -> true
@@ -282,8 +282,8 @@ let p2_skip_entry := 65535
 // order. The P2 plan and each entry's type are fixed during these walks.
 // Only the candidate key is shared. Always compare the actual types on
 // a possible match, including collisions and unknown domains.
-let p2_dispatch_match :=
-  | (e f : bytes) (tag ty call_ty key : u32) : bool -> (
+let p2_dispatch_match : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | e f tag ty call_ty key -> (
     let addr      := inst_cl_key_addr tag;
     let saved     := load_half f addr;
     let candidate := match saved with
@@ -298,8 +298,8 @@ let p2_dispatch_match :=
 // Settling a bound can take steps (e + 32). Measuring signature depth
 // can instantiate record fields and advance the type cursor (e + 12).
 // Repeat such checks on every visit to preserve the original limits.
-let p2_entry_key :=
-  | (e f : bytes) (tag ty addr : u32) : u32 -> (
+let p2_entry_key : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f tag ty addr -> (
     let steps  := load_word e 32;
     let cursor := load_word e 12;
     let code   := match true with
@@ -317,8 +317,8 @@ let p2_entry_key :=
 // Dispatchers can use a whole halfword. A stride of 254 falls in one
 // planner bucket but visits every residue modulo 65521. Keys 1..65522
 // filter candidates. Zero leaves the domain open to every comparison.
-let p2_dispatch_key :=
-  | (e : bytes) (ty : u32) : u32 -> (
+let p2_dispatch_key : bytes -> u32 -> u32 :=
+  | e ty -> (
     let t := resolve e ty;
     match true with
       | _ when t = 0 -> 0
@@ -326,15 +326,15 @@ let p2_dispatch_key :=
       | _                                 -> 0
   )
 
-let p2_may_match :=
-  | (a b : u32) : bool -> match true with
+let p2_may_match : u32 -> u32 -> bool :=
+  | a b -> match true with
     | _ when a = b -> true
     | _ when a = 0 -> true
     | _            -> b = 0
 
 // Maximum nesting depth of `["fn", ...]` signatures inside type `ty`.
-let p2_arrow_depth :=
-  | (e : bytes) (ty fuel : u32) : u32 -> (
+let p2_arrow_depth : bytes -> u32 -> u32 -> u32 :=
+  | e ty fuel -> (
     let t := resolve e ty;
     match true with
       | _ when t = 0    -> 0
@@ -360,8 +360,8 @@ let p2_arrow_depth :=
         | _  -> 0
   )
 
-let p2_sum_depth :=
-  | (e : bytes) (t fuel : u32) : u32 -> (
+let p2_sum_depth : bytes -> u32 -> u32 -> u32 :=
+  | e t fuel -> (
     let index := type_second e t;
     match true with
       | _ when family_record e index ->
@@ -374,8 +374,8 @@ let p2_sum_depth :=
       | _                                     -> 0
   )
 
-let p2_domains_depth :=
-  | (e : bytes) (ty k fuel acc : u32) : u32 -> match k with
+let p2_domains_depth : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e ty k fuel acc -> match k with
     | 0 -> acc
     | _ -> (
       let t := resolve e ty;
@@ -383,16 +383,16 @@ let p2_domains_depth :=
       p2_domains_depth e (type_second e t) (k - 1) fuel (p2_max acc d)
     )
 
-let p2_fields_depth :=
-  | (e : bytes) (field fuel acc : u32) : u32 -> match field with
+let p2_fields_depth : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e field fuel acc -> match field with
     | 0 -> acc
     | _ -> (
       let d := p2_arrow_depth e (field_type e field) fuel;
       p2_fields_depth e (next_field e field) fuel (p2_max acc d)
     )
 
-let p2_ctors_depth :=
-  | (e : bytes) (index ctor fuel acc : u32) : u32 -> match ctor with
+let p2_ctors_depth : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e index ctor fuel acc -> match ctor with
     | 0 -> acc
     | _ -> (
       let cty := resolve e (declaration_type e ctor);
@@ -403,15 +403,15 @@ let p2_ctors_depth :=
         fuel (p2_max acc d)
     )
 
-let p2_max :=
-  | (a b : u32) : u32 -> match a < b with
+let p2_max : u32 -> u32 -> u32 :=
+  | a b -> match a < b with
     | true  -> b
     | false -> a
 
 // Intern the Wire v1 P2 signature for arrow type `ty` into `p2_sig_base`,
 // returning its 0-based `sig_id`. Uses `ir_atype_base` as a temporary stack.
-let p2_intern_arrow_sig :=
-  | (e f : bytes) (ty at : u32) : u32 -> (
+let p2_intern_arrow_sig : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> (
     let saved := load_word f ir_atype_count_off;
     let k     := p2_arrow_arity e ty;
     let _     := ir_push_atype e f coda_i32 at;
@@ -429,16 +429,17 @@ let p2_intern_arrow_sig :=
   )
 
 // Curried arrow arity: count leading `type_arrow` layers until a non-arrow.
-let p2_arrow_arity :=
-  | (e : bytes) (ty : u32) : u32 -> (
+let p2_arrow_arity : bytes -> u32 -> u32 :=
+  | e ty -> (
     let t := resolve e ty;
     match type_kind e t = type_arrow with
       | false -> 0
       | true  -> 1 + p2_arrow_arity e (type_second e t)
   )
 
-let p2_intern_sig_from_atype :=
-  | (e f : bytes) (in_at in_c res_at res_c at : u32) : u32 -> (
+let p2_intern_sig_from_atype :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f in_at in_c res_at res_c at -> (
     let found := p2_find_sig f in_at in_c res_at res_c 0
       (load_word f p2_sig_count_off);
     match 0 < found with
@@ -465,8 +466,8 @@ let p2_intern_sig_from_atype :=
       )
   )
 
-let p2_find_sig :=
-  | (f : bytes) (in_at in_c res_at res_c i n : u32) : u32 -> match i < n with
+let p2_find_sig : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f in_at in_c res_at res_c i n -> match i < n with
     | false -> 0
     | true  -> (
       let row := p2_sig_row i;
@@ -483,16 +484,16 @@ let p2_find_sig :=
         | _ -> i + 1
     )
 
-let p2_same_sig_list :=
-  | (f : bytes) (sig_off at_off i count : u32) : bool -> match i < count with
+let p2_same_sig_list : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | f sig_off at_off i count -> match i < count with
     | false -> true
     | true  -> match p2_sig_type_get f (sig_off + i) = ir_atype_get f (at_off + i)
       with
       | false -> false
       | true  -> p2_same_sig_list f sig_off at_off (i + 1) count
 
-let p2_copy_atypes_to_sig :=
-  | (f : bytes) (at_off sig_off i count : u32) : u32 -> match i < count with
+let p2_copy_atypes_to_sig : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f at_off sig_off i count -> match i < count with
     | false -> 0
     | true  -> (
       let v := ir_atype_get f (at_off + i);
@@ -503,8 +504,8 @@ let p2_copy_atypes_to_sig :=
 
 // Register a dummy `cl_trap_<k>` function with signature `sig_id` for
 // zero-word placeholder values (`none`, `err`, inactive sum variants).
-let p2_register_trap :=
-  | (e f : bytes) (sig_id at : u32) : u32 -> (
+let p2_register_trap : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f sig_id at -> (
     let found := p2_find_trap f sig_id 0 (load_word f p2_trap_count_off);
     match 0 < found with
       | true  -> found - 1
@@ -520,16 +521,16 @@ let p2_register_trap :=
       )
   )
 
-let p2_find_trap :=
-  | (f : bytes) (sig_id i n : u32) : u32 -> match i < n with
+let p2_find_trap : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f sig_id i n -> match i < n with
     | false -> 0
     | true  -> match load_word f (p2_trap_base + i * 4) = sig_id with
       | true  -> i + 1
       | false -> p2_find_trap f sig_id (i + 1) n
 
 // Emit all registered dummy `cl_trap_<k>` functions for P2 zero placeholders.
-let p2_emit_traps :=
-  | (o f : bytes) (i : u32) : u32 -> match i < load_word f p2_trap_count_off with
+let p2_emit_traps : bytes -> bytes -> u32 -> u32 :=
+  | o f i -> match i < load_word f p2_trap_count_off with
     | false -> 0
     | true  -> (
       let sig_id := load_word f (p2_trap_base + i * 4);
@@ -547,8 +548,8 @@ let p2_emit_traps :=
     )
 
 // Print Wire v1 `["fn",[inputs],[results]]` for interned `sig_id`.
-let p2_print_sig_type :=
-  | (o f : bytes) (sig_id : u32) : u32 -> (
+let p2_print_sig_type : bytes -> bytes -> u32 -> u32 :=
+  | o f sig_id -> (
     let row := p2_sig_row sig_id;
     let _   := out_say o "[\"fn\",[";
     let _   := p2_print_sig_list o f (load_word f row) (load_word f (row + 4)) 0;
@@ -558,8 +559,8 @@ let p2_print_sig_type :=
     out_say o "]]"
   )
 
-let p2_print_sig_list :=
-  | (o f : bytes) (start count i : u32) : u32 -> match i < count with
+let p2_print_sig_list : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o f start count i -> match i < count with
     | false -> 0
     | true  -> (
       let _ := match i with
@@ -569,10 +570,10 @@ let p2_print_sig_list :=
       p2_print_sig_list o f start count (i + 1)
     )
 
-let p2_sig_type_get :=
-  | (f : bytes) (idx : u32) : u32 ->
+let p2_sig_type_get : bytes -> u32 -> u32 :=
+  | f idx ->
     get (f, p2_sig_types_base + idx * 2) +
       get (f, p2_sig_types_base + idx * 2 + 1) * 256
 
-let p2_sig_row :=
-  | (sig_id : u32) : u32 -> p2_sig_base + sig_id * 16
+let p2_sig_row : u32 -> u32 :=
+  | sig_id -> p2_sig_base + sig_id * 16

@@ -19,19 +19,17 @@ let env.package.arch.encoder
 
 let env.package.arch.branches
 
-let {pub} convert :=
-  | (b : bytes) (at d x to : u32) : u32 ->
-    match code.operation b at |> words.conversion_of with
+let {pub} convert : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at d x to -> match code.operation b at |> words.conversion_of with
       | words.wrap     -> encoder.move b d x to
       | words.extend_u -> encoder.lowest b d x 32 to
       | words.extend_s -> encoder.with_sign b d x to
 
-let operation :=
-  | (b : bytes) (at : u32) : words.arithmetic ->
-    code.operation b at |> words.arithmetic_of
+let operation : bytes -> u32 -> words.arithmetic :=
+  | b at -> code.operation b at |> words.arithmetic_of
 
-let {pub} on_registers :=
-  | (b : bytes) (at d x y to : u32) : u32 -> (
+let {pub} on_registers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at d x y to -> (
     let op   := operation b at;
     let type := code.type b at;
     match op with
@@ -60,30 +58,29 @@ let {pub} on_registers :=
   )
 
 // The processor takes one bit more of the count than the width has.
-let shift :=
-  | (b : bytes) (op : words.arithmetic) (type d x y to : u32) : u32 ->
+let shift : bytes -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op type d x y to ->
     encoder.lowest b bank.third y (5 + type) to
       |> encoder.operation b op type d x bank.third
 
 // What a division leaves, whose quotient is in the third register.
-let rest_of :=
-  | (b : bytes) (type d x y to : u32) : u32 ->
+let rest_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type d x y to ->
     encoder.operation b words.mul type bank.third bank.third y to
       |> encoder.operation b words.sub type d x bank.third
 
 // An i32 gets 64 bits for a division with a sign, so every quotient fits. The operands are
 // in the two free registers from here on.
-let divide_half :=
-  | (b : bytes) (d x y to : u32) : u32 ->
+let divide_half : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d x y to ->
     encoder.with_sign b bank.spare x to
       |> encoder.with_sign b bank.other y
       |> encoder.operation b words.div_s 1 d bank.spare bank.other
 
 // The processor promises nothing about the smallest number divided by -1. So a dividend
 // changes its sign instead.
-let divide :=
-  | (b : bytes) (at d x y to : u32) : u32 ->
-    match cells.load b (at + 4) |> is_minus_one b with
+let divide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at d x y to -> match cells.load b (at + 4) |> is_minus_one b with
       | false -> encoder.operation b words.div_s 1 d x y to
       | true  -> (
         let special := branches.jump_if encoder.equal |> branches.short_form;
@@ -98,24 +95,24 @@ let divide :=
       )
 
 // Whether a divisor can be -1.
-let is_minus_one :=
-  | (b : bytes) (v : u32) : bool -> match v with
+let is_minus_one : bytes -> u32 -> bool :=
+  | b v -> match v with
     | _ when constants.is_known b v -> match constants.low b v with
       | 4294967295 -> constants.high b v = 4294967295
       | _          -> false
     | _                             -> true
 
 // The literal at the place `held` is in the instruction, and x is the other operand.
-let {pub} on_number :=
-  | (b : bytes) (at held d x to : u32) : u32 -> (
+let {pub} on_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at held d x to -> (
     let next := with_number b at held d x to;
     match code.operation b at - words.first_comparison < 4 with
       | true  -> encoder.set_if b d (turned b at held) next
       | false -> next
   )
 
-let with_number :=
-  | (b : bytes) (at held d x to : u32) : u32 -> (
+let with_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at held d x to -> (
     let type := code.type b at;
     match forms.of b at held with
       | forms.absent         -> to
@@ -132,24 +129,22 @@ let with_number :=
       | forms.above_zero   n -> encoder.compare_number_unsigned b type x n to
   )
 
-let compare :=
-  | (b : bytes) (at x y to : u32) : u32 ->
-    match code.operation b at - words.first_comparison with
+let compare : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at x y to -> match code.operation b at - words.first_comparison with
       | 3 -> encoder.compare b (code.type b at) x y to
       | _ -> encoder.compare_unsigned b (code.type b at) x y to
 
 // The condition that says yes after a comparison. Whether it has a sign is up to the
 // comparison itself.
-let condition :=
-  | (b : bytes) (at : u32) : u32 ->
-    match code.operation b at - words.first_comparison with
+let condition : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at - words.first_comparison with
       | 0 -> encoder.equal
       | 1 -> encoder.different
       | _ -> encoder.less
 
 // If the instruction holds the first operand, the other one is on the left.
-let turned :=
-  | (b : bytes) (at held : u32) : u32 -> (
+let turned : bytes -> u32 -> u32 -> u32 :=
+  | b at held -> (
     let says := condition b at;
     match held - at with
       | 2 when says = encoder.less -> encoder.more
@@ -157,17 +152,16 @@ let turned :=
   )
 
 // The branch that goes if a comparison says yes, behind the comparison.
-let {pub} branch :=
-  | (b : bytes) (at x y to : u32) : (u32, u32) ->
-    (condition b at |> branches.jump_if, compare b at x y to)
+let {pub} branch : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at x y to -> (condition b at |> branches.jump_if, compare b at x y to)
 
-let {pub} branch_number :=
-  | (b : bytes) (at held x to : u32) : (u32, u32) ->
+let {pub} branch_number : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at held x to ->
     (turned b at held |> branches.jump_if, with_number b at held bank.spare x to)
 
 // The branch that goes if a register has a number.
-let {pub} is_number :=
-  | (b : bytes) (x n to : u32) : (u32, u32) -> (
+let {pub} is_number : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b x n to -> (
     let next := match n / 65536 with
       | 0 -> encoder.compare_number_unsigned b 0 x n to
       | _ -> match encoder.is_short n with

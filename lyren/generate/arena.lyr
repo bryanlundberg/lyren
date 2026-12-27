@@ -379,21 +379,21 @@ let restriction_no_heap  := 1
 
 let restriction_no_alloc := 2
 
-let note_first :=
-  | (g : bytes) (register at : u32) : u32 -> match load_word g register with
+let note_first : bytes -> u32 -> u32 -> u32 :=
+  | g register at -> match load_word g register with
     | 0 -> store_word g register (at + 1)
     | _ -> 0
 
-let generation_verdict :=
-  | (g : bytes) : u32 -> load_word g 0
+let generation_verdict : bytes -> u32 :=
+  | g -> load_word g 0
 
-let generation_failed :=
-  | (g : bytes) : bool -> 0 < generation_verdict g
+let generation_failed : bytes -> bool :=
+  | g -> 0 < generation_verdict g
 
 // Keep the first verdict. Later code only unwinds, so a rejection is never
 // replaced by a consequence of the same error.
-let generation_fail :=
-  | (g : bytes) (kind detail at : u32) : u32 -> match generation_failed g with
+let generation_fail : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g kind detail at -> match generation_failed g with
     | true  -> 0
     | false -> (
       let _ := store_word g 4 detail;
@@ -405,8 +405,8 @@ let generation_fail :=
 // An expression that gives no value has every type and a none that of every option.
 // The checker solves them and this generator does not, so a type error after one is
 // only what is not read yet.
-let refuse :=
-  | (g : bytes) (rule at : u32) : u32 -> (
+let refuse : bytes -> u32 -> u32 -> u32 :=
+  | g rule at -> (
     let guessed_none := get (g, 125) / 4 % 2;
     match load_word g generate_never_seen + guessed_none with
       | 0 -> generation_fail g generation_rejected rule at
@@ -414,21 +414,20 @@ let refuse :=
       | _                           -> generation_fail g generation_rejected rule at
   )
 
-let lacking :=
-  | (g : bytes) (feature at : u32) : u32 ->
-    generation_fail g generation_unsupported feature at
+let lacking : bytes -> u32 -> u32 -> u32 :=
+  | g feature at -> generation_fail g generation_unsupported feature at
 
 // Take back that something is unsupported, once nothing needs it.
-let forget_lack :=
-  | (g : bytes) : u32 -> match generation_verdict g = generation_unsupported with
+let forget_lack : bytes -> u32 :=
+  | g -> match generation_verdict g = generation_unsupported with
     | true  -> clear_registers g 0 12
     | false -> 0
 
-let exceeded :=
-  | (g : bytes) (limit at : u32) : u32 -> generation_fail g generation_limit limit at
+let exceeded : bytes -> u32 -> u32 -> u32 :=
+  | g limit at -> generation_fail g generation_limit limit at
 
-let clear_registers :=
-  | (g : bytes) (i stop : u32) : u32 -> match i < stop with
+let clear_registers : bytes -> u32 -> u32 -> u32 :=
+  | g i stop -> match i < stop with
     | false -> 0
     | true  -> (
       let _ := store_word g i 0;
@@ -437,8 +436,8 @@ let clear_registers :=
 
 // Every loop and recursive descent takes a step first, so a defect turns
 // into a limit verdict instead of a hang.
-let generation_step :=
-  | (g : bytes) (at : u32) : bool -> (
+let generation_step : bytes -> u32 -> bool :=
+  | g at -> (
     let taken := load_word g 48 + 1;
     let _     := store_word g 48 taken;
     match true with
@@ -452,12 +451,12 @@ let generation_step :=
 
 // Work that costs as much as steps more than it takes counts as those, so it
 // ends in the step limit before it uses up the native fuel.
-let spend_steps :=
-  | (g : bytes) (steps : u32) : u32 -> store_word g 48 (load_word g 48 + steps)
+let spend_steps : bytes -> u32 -> u32 :=
+  | g steps -> store_word g 48 (load_word g 48 + steps)
 
 // The depth bounds the native call depth of every recursive walk.
-let generation_descend :=
-  | (g : bytes) (at : u32) : bool -> (
+let generation_descend : bytes -> u32 -> bool :=
+  | g at -> (
     let depth := load_word g 52;
     match true with
       | _ when generation_failed g -> false
@@ -471,8 +470,8 @@ let generation_descend :=
       )
   )
 
-let generation_ascend :=
-  | (g : bytes) (result : u32) : u32 -> (
+let generation_ascend : bytes -> u32 -> u32 :=
+  | g result -> (
     let _ := store_word g 52 (load_word g 52 - 1);
     result
   )
@@ -482,60 +481,58 @@ let generation_ascend :=
 // bucket as two bytes counting from one, then three words: the field
 // types of a constructor, or the first request, the first request its
 // caller's provider serves and the result's regions of a function.
-let declaration_record :=
-  | (index : u32) : u32 -> generate_declaration_base + index * 28
+let declaration_record : u32 -> u32 :=
+  | index -> generate_declaration_base + index * 28
 
-let declared_count :=
-  | (g : bytes) : u32 -> load_word g 16
+let declared_count : bytes -> u32 :=
+  | g -> load_word g 16
 
-let declared_name :=
-  | (g : bytes) (index : u32) : u32 -> load_word g (declaration_record index)
+let declared_name : bytes -> u32 -> u32 :=
+  | g index -> load_word g (declaration_record index)
 
-let declared_value :=
-  | (g : bytes) (index : u32) : u32 -> load_word g (declaration_record index + 4)
+let declared_value : bytes -> u32 -> u32 :=
+  | g index -> load_word g (declaration_record index + 4)
 
-let declared_meaning :=
-  | (g : bytes) (index : u32) : u32 -> load_word g (declaration_record index + 8)
+let declared_meaning : bytes -> u32 -> u32 :=
+  | g index -> load_word g (declaration_record index + 8)
 
-let declared_kind :=
-  | (g : bytes) (index : u32) : u32 -> get (g, declaration_record index + 12)
+let declared_kind : bytes -> u32 -> u32 :=
+  | g index -> get (g, declaration_record index + 12)
 
 // The state of a function: 0 before it is typed, 1 while it is lowered, and
 // then 2, 3 if it may call itself or 4 if a guard may not call it. It is 5 while
 // one of state 4 is lowered again.
-let declared_state :=
-  | (g : bytes) (index : u32) : u32 -> get (g, declaration_record index + 13)
+let declared_state : bytes -> u32 -> u32 :=
+  | g index -> get (g, declaration_record index + 13)
 
-let declare_meaning :=
-  | (g : bytes) (index kind meaning : u32) : u32 -> (
+let declare_meaning : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g index kind meaning -> (
     let record := declaration_record index;
     let _      := store_word g (record + 8) meaning;
     put (g, record + 12, kind)
   )
 
-let declare_state :=
-  | (g : bytes) (index state : u32) : u32 ->
-    put (g, declaration_record index + 13, state)
+let declare_state : bytes -> u32 -> u32 -> u32 :=
+  | g index state -> put (g, declaration_record index + 13, state)
 
-let declare_fields :=
-  | (g : bytes) (index first second : u32) : u32 -> (
+let declare_fields : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g index first second -> (
     let record := declaration_record index;
     let _      := store_word g (record + 16) first;
     store_word g (record + 20) second
   )
 
-let declare_regions :=
-  | (g : bytes) (index regions : u32) : u32 ->
-    store_word g (declaration_record index + 24) regions
+let declare_regions : bytes -> u32 -> u32 -> u32 :=
+  | g index regions -> store_word g (declaration_record index + 24) regions
 
-let bucket_record :=
-  | (bucket : u32) : u32 -> generate_bucket_base + bucket * 4
+let bucket_record : u32 -> u32 :=
+  | bucket -> generate_bucket_base + bucket * 4
 
-let bucket_head :=
-  | (g : bytes) (bucket : u32) : u32 -> load_word g (bucket_record bucket)
+let bucket_head : bytes -> u32 -> u32 :=
+  | g bucket -> load_word g (bucket_record bucket)
 
-let declared_next :=
-  | (g : bytes) (index : u32) : u32 -> (
+let declared_next : bytes -> u32 -> u32 :=
+  | g index -> (
     let record := declaration_record index;
     get (g, record + 14) + get (g, record + 15) * 256
   )
@@ -545,49 +542,45 @@ let declared_next :=
 // local_changes for one that let x := mut e; bound, or local_borrows for a loan that
 // a clause holds of a local around it. A
 // moved local keeps its record with its entry cleared. push_local adds one.
-let local_record :=
-  | (index : u32) : u32 -> generate_local_base + index * 16
+let local_record : u32 -> u32 :=
+  | index -> generate_local_base + index * 16
 
-let local_count :=
-  | (g : bytes) : u32 -> load_word g 20
+let local_count : bytes -> u32 :=
+  | g -> load_word g 20
 
-let local_floor :=
-  | (g : bytes) : u32 -> load_word g 24
+let local_floor : bytes -> u32 :=
+  | g -> load_word g 24
 
-let local_mark :=
-  | (sum : u32) : u32 -> generate_local_marks + sum * 2654435769 / 4194304 * 4
+let local_mark : u32 -> u32 :=
+  | sum -> generate_local_marks + sum * 2654435769 / 4194304 * 4
 
-let local_name :=
-  | (g : bytes) (index : u32) : u32 -> load_word g (local_record index)
+let local_name : bytes -> u32 -> u32 :=
+  | g index -> load_word g (local_record index)
 
-let local_type :=
-  | (g : bytes) (index : u32) : u32 -> load_word g (local_record index + 4)
+let local_type : bytes -> u32 -> u32 :=
+  | g index -> load_word g (local_record index + 4)
 
-let local_operand :=
-  | (g : bytes) (index : u32) : u32 -> load_word g (local_record index + 8)
+let local_operand : bytes -> u32 -> u32 :=
+  | g index -> load_word g (local_record index + 8)
 
 let local_changes := 65536
 
 let local_borrows := 131072
 
-let local_entry :=
-  | (g : bytes) (index : u32) : u32 ->
-    load_word g (local_record index + 12) % local_changes
+let local_entry : bytes -> u32 -> u32 :=
+  | g index -> load_word g (local_record index + 12) % local_changes
 
 // What it adds for one that stack.array gave.
 let local_storage := 262144
 
-let local_mutable :=
-  | (g : bytes) (index : u32) : bool ->
-    local_changes < load_word g (local_record index + 12) % local_borrows
+let local_mutable : bytes -> u32 -> bool :=
+  | g index -> local_changes < load_word g (local_record index + 12) % local_borrows
 
-let local_borrowed :=
-  | (g : bytes) (index : u32) : bool ->
-    load_word g (local_record index + 12) / local_borrows % 2 = 1
+let local_borrowed : bytes -> u32 -> bool :=
+  | g index -> load_word g (local_record index + 12) / local_borrows % 2 = 1
 
-let local_stored :=
-  | (g : bytes) (index : u32) : bool ->
-    local_storage < load_word g (local_record index + 12)
+let local_stored : bytes -> u32 -> bool :=
+  | g index -> local_storage < load_word g (local_record index + 12)
 
 // The unwind stack lists what a failure must undo, in acquisition order: an owned
 // handle to drop, a provider binding to restore, a local provider to close or a
@@ -627,24 +620,24 @@ let unwind_link := 13
 // The link of work that waits for the value of a handler, see settled.lyr.
 let unwind_settled := 14
 
-let unwind_record :=
-  | (entry : u32) : u32 -> generate_unwind_base + (entry - 1) * 8
+let unwind_record : u32 -> u32 :=
+  | entry -> generate_unwind_base + (entry - 1) * 8
 
-let unwind_count :=
-  | (g : bytes) : u32 -> load_word g 28
+let unwind_count : bytes -> u32 :=
+  | g -> load_word g 28
 
-let unwind_floor :=
-  | (g : bytes) : u32 -> load_word g 32
+let unwind_floor : bytes -> u32 :=
+  | g -> load_word g 32
 
-let unwind_action :=
-  | (g : bytes) (entry : u32) : u32 -> load_word g (unwind_record entry)
+let unwind_action : bytes -> u32 -> u32 :=
+  | g entry -> load_word g (unwind_record entry)
 
-let unwind_operand :=
-  | (g : bytes) (entry : u32) : u32 -> load_word g (unwind_record entry + 4)
+let unwind_operand : bytes -> u32 -> u32 :=
+  | g entry -> load_word g (unwind_record entry + 4)
 
 // Push an action and return its entry, or zero after a verdict.
-let push_unwind :=
-  | (g : bytes) (action operand at : u32) : u32 -> (
+let push_unwind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g action operand at -> (
     let entry := unwind_count g + 1;
     match generate_unwind_limit < entry with
       | true  -> exceeded g exceeded_unwinding at
@@ -657,10 +650,10 @@ let push_unwind :=
       )
   )
 
-let forget_entry :=
-  | (g : bytes) (entry : u32) : u32 -> match entry with
+let forget_entry : bytes -> u32 -> u32 :=
+  | g entry -> match entry with
     | 0 -> 0
     | _ -> store_word g (unwind_record entry) 0
 
-let pop_unwind :=
-  | (g : bytes) (count : u32) : u32 -> store_word g 28 (unwind_count g - count)
+let pop_unwind : bytes -> u32 -> u32 :=
+  | g count -> store_word g 28 (unwind_count g - count)

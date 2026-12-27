@@ -29,35 +29,34 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-let graph_row :=
-  | (graph : u32) : u32 -> group_graph_base + graph * 28
+let graph_row : u32 -> u32 :=
+  | graph -> group_graph_base + graph * 28
 
-let graph_caller :=
-  | (g : bytes) (graph : u32) : u32 -> load_word g (graph_row graph)
+let graph_caller : bytes -> u32 -> u32 :=
+  | g graph -> load_word g (graph_row graph)
 
-let graph_callee :=
-  | (g : bytes) (graph : u32) : u32 -> load_word g (graph_row graph + 4)
+let graph_callee : bytes -> u32 -> u32 :=
+  | g graph -> load_word g (graph_row graph + 4)
 
-let graph_origin :=
-  | (g : bytes) (graph : u32) : u32 -> load_word g (graph_row graph + 8)
+let graph_origin : bytes -> u32 -> u32 :=
+  | g graph -> load_word g (graph_row graph + 8)
 
 // How the callee's input j relates to the caller's input i.
-let entry_at :=
-  | (graph j i : u32) : u32 -> graph_row graph + (12 + (j * 4 + i))
+let entry_at : u32 -> u32 -> u32 -> u32 :=
+  | graph j i -> graph_row graph + (12 + (j * 4 + i))
 
-let entry :=
-  | (g : bytes) (graph j i : u32) : u32 -> get (g, entry_at graph j i)
+let entry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g graph j i -> get (g, entry_at graph j i)
 
-let set_entry :=
-  | (g : bytes) (graph j i relation : u32) : u32 ->
-    put (g, entry_at graph j i, relation)
+let set_entry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g graph j i relation -> put (g, entry_at graph j i, relation)
 
-let graph_count :=
-  | (g : bytes) : u32 -> load_word g 44
+let graph_count : bytes -> u32 :=
+  | g -> load_word g 44
 
 // Start a graph in the next free record without adding it yet.
-let open_graph :=
-  | (g : bytes) (caller callee origin : u32) : u32 -> (
+let open_graph : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g caller callee origin -> (
     let graph := graph_count g;
     let _     := store_word g (graph_row graph) caller;
     let _     := store_word g (graph_row graph + 4) callee;
@@ -67,8 +66,8 @@ let open_graph :=
   )
 
 // Compare the sixteen relation bytes four at a time, skipping the origin.
-let same_entries :=
-  | (g : bytes) (left right k : u32) : bool -> match k = 16 with
+let same_entries : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g left right k -> match k = 16 with
     | true  -> true
     | false -> (
       let at := 12 + k;
@@ -77,44 +76,44 @@ let same_entries :=
         | false -> false
     )
 
-let same_graph :=
-  | (g : bytes) (left right : u32) : bool -> match true with
+let same_graph : bytes -> u32 -> u32 -> bool :=
+  | g left right -> match true with
     | _ when opposite (graph_caller g left = graph_caller g right) -> false
     | _ when opposite (graph_callee g left = graph_callee g right) -> false
     | _ -> same_entries g left right 0
 
 // The arguments from node on. One in braces, as {a := u8}, names an
 // implicit input and takes no position.
-let argument_count :=
-  | (b : bytes) (node n : u32) : u32 -> match node with
+let argument_count : bytes -> u32 -> u32 -> u32 :=
+  | b node n -> match node with
     | 0 -> n
     | _ when braced b node -> argument_count b (next_sibling b node) n
     | _                    -> argument_count b (next_sibling b node) (n + 1)
 
 // The explicit inputs of a function's first clause. An implicit input such
 // as {e : effect} takes no argument.
-let explicit_inputs :=
-  | (b : bytes) (pattern n : u32) : u32 -> match pattern with
+let explicit_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b pattern n -> match pattern with
     | 0 -> n
     | _ -> match node_with b pattern tree_group 123 with
       | true  -> explicit_inputs b (next_sibling b pattern) n
       | false -> explicit_inputs b (next_sibling b pattern) (n + 1)
 
-let inputs_of :=
-  | (b e : bytes) (index : u32) : u32 -> (
+let inputs_of : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> (
     let clause := first_child b (declaration_value e index);
     explicit_inputs b (first_child b (first_child b clause)) 0
   )
 
 // The inputs of a function member that its graphs keep, at most four. Byte
 // 3 of the member's row holds them while its group's calls are read.
-let width_of :=
-  | (g : bytes) (index : u32) : u32 -> get (g, group_row index + 3)
+let width_of : bytes -> u32 -> u32 :=
+  | g index -> get (g, group_row index + 3)
 
 // Whether some member has more inputs than its graphs keep comes back: a
 // loop that no kept input shrinks may still shrink a later one.
-let set_widths :=
-  | (b e g : bytes) (i stop : u32) (wide : bool) : bool -> match i < stop with
+let set_widths : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | b e g i stop wide -> match i < stop with
     | false -> wide
     | true  -> (
       let member := group_member g i;
@@ -133,8 +132,8 @@ let set_widths :=
 
 // One argument's size against the caller's inputs, for the callee's kept
 // inputs. Further arguments go to the function the call returns.
-let relate_arguments :=
-  | (b e g : bytes) (graph argument j : u32) : u32 -> match true with
+let relate_arguments : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e g graph argument j -> match true with
     | _ when argument = 0 -> 0
     | _ when braced b argument ->
       relate_arguments b e g graph (next_sibling b argument) j
@@ -157,8 +156,8 @@ let relate_arguments :=
 // the place returned consumes what the callee yields. name names the
 // callee, and node is the application that supplies the arguments, the
 // innermost level first.
-let record_call :=
-  | (b e g : bytes) (node name callee returned : u32) : u32 -> (
+let record_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e g node name callee returned -> (
     let given := supplied b node 0;
     match true with
       | _ when given < inputs_of b e callee -> refer b e g name
@@ -177,8 +176,8 @@ let record_call :=
 // does in (f m) n and in ((f m)) n, or zero. It stands lower than the
 // call, so a chain of them ends within the byte that holds a node's
 // height, even in an image that the parser did not write.
-let inner_call :=
-  | (b : bytes) (node : u32) : u32 -> (
+let inner_call : bytes -> u32 -> u32 :=
+  | b node -> (
     let inner := alone b (first_child b node);
     match true with
       | _ when opposite (node_kind b inner = tree_apply)           -> 0
@@ -188,8 +187,8 @@ let inner_call :=
 
 // What a group holds alone, through any number of parentheses, as f m in
 // ((f m)). Any other node stands for itself.
-let alone :=
-  | (b : bytes) (node : u32) : u32 -> (
+let alone : bytes -> u32 -> u32 :=
+  | b node -> (
     let inner := first_child b node;
     match true with
       | _ when opposite (node_kind b node = tree_group) -> node
@@ -201,8 +200,8 @@ let alone :=
 
 // The application whose head names the callee: the call itself, or the
 // innermost one that its head holds, as f m in (f m) n and ((f m) n) k.
-let held_call :=
-  | (b : bytes) (node : u32) : u32 -> (
+let held_call : bytes -> u32 -> u32 :=
+  | b node -> (
     let inner := inner_call b node;
     match inner with
       | 0 -> node
@@ -210,8 +209,8 @@ let held_call :=
   )
 
 // n plus the arguments that a call and the applications it holds supply.
-let supplied :=
-  | (b : bytes) (node n : u32) : u32 -> match node with
+let supplied : bytes -> u32 -> u32 -> u32 :=
+  | b node n -> match node with
     | 0 -> n
     | _ -> (
       let given := argument_count b (next_sibling b (first_child b node)) n;
@@ -221,8 +220,8 @@ let supplied :=
 // Relate the arguments of a call and of each application it holds as one
 // list, whose innermost level comes first: a level's arguments stop where
 // those of the level around it start.
-let relate_levels :=
-  | (b e g : bytes) (graph node stop : u32) : u32 -> match node with
+let relate_levels : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e g graph node stop -> match node with
     | 0 -> 0
     | _ -> (
       let arguments := next_sibling b (first_child b node);
@@ -238,24 +237,24 @@ let relate_levels :=
 // reads 0 outside the place, 1 in it and place_delayed when delayed.
 let place_delayed := 2
 
-let place_of :=
-  | (g : bytes) (node : u32) : u32 -> (
+let place_of : bytes -> u32 -> u32 :=
+  | g node -> (
     let place := load_word g 56;
     match place / 4 = node with
       | true  -> place / 2 % 2 + 1
       | false -> 0
   )
 
-let carry_place :=
-  | (g : bytes) (node returned : u32) : u32 -> match true with
+let carry_place : bytes -> u32 -> u32 -> u32 :=
+  | g node returned -> match true with
     | _ when returned = 0       -> 0
     | _ when load_word g 56 = 0 -> 0
     | _                         -> store_word g 56 (node * 4 + (returned * 2 - 1))
 
 // Whether a use of a member outside the place returned consumes what it
 // yields, which only a corecursive group has to keep.
-let consumed :=
-  | (g : bytes) (returned : u32) : bool -> match returned with
+let consumed : bytes -> u32 -> bool :=
+  | g returned -> match returned with
     | 0 -> 0 < load_word g 56
     | _ -> false
 
@@ -264,8 +263,8 @@ let consumed :=
 // with no inputs. Named anywhere else but a delayed place, it is consumed.
 // refer reads a function of the group before it comes here, so any member
 // found here is a value.
-let refer_value :=
-  | (b e g : bytes) (node found : u32) : u32 -> (
+let refer_value : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g node found -> (
     let returned := place_of g node;
     match true with
       | _ when found = 0          -> 0
@@ -282,8 +281,8 @@ let refer_value :=
 // The constructor, record or nominal type that a name refers to, plus
 // one, when the values it builds belong to a coinductive group, or zero.
 // The name of a record or a nominal type is its constructor.
-let delaying_constructor :=
-  | (b e g : bytes) (head : u32) : u32 -> (
+let delaying_constructor : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g head -> (
     let found := referent b e head;
     let built := match found with
       | 0 -> 0
@@ -297,8 +296,8 @@ let delaying_constructor :=
 // The type whose values a declaration builds, plus one: the sum that
 // declares a constructor, or a record or a nominal type itself. Zero for
 // any other.
-let built_by :=
-  | (g : bytes) (index : u32) : u32 -> match form_of g index with
+let built_by : bytes -> u32 -> u32 :=
+  | g index -> match form_of g index with
     | 3 -> declaring_sum g index + 1
     | 5 -> index + 1
     | 6 -> index + 1
@@ -306,8 +305,8 @@ let built_by :=
 
 // A product's parts start at its first element, as (u32, lazy stream) and
 // (1, ones ()) have two. A group of one part is that part.
-let first_part :=
-  | (b : bytes) (node : u32) : u32 -> (
+let first_part : bytes -> u32 -> u32 :=
+  | b node -> (
     let inner := first_child b node;
     match true with
       | _ when opposite (node_kind b node = tree_group) -> node
@@ -318,8 +317,8 @@ let first_part :=
 
 // The fields that the alternative of a constructor, a record or a plain
 // nominal type's representation declares, none for constructor clauses.
-let declared_fields :=
-  | (b e g : bytes) (index : u32) : u32 -> (
+let declared_fields : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g index -> (
     let value          := declaration_value e index;
     let header         := first_child b value;
     let representation := next_sibling b header;
@@ -333,8 +332,8 @@ let declared_fields :=
 
 // Whether a field delays its value: its type, after any label, applies
 // lazy, as lazy stream and tail : lazy stream do.
-let delays :=
-  | (b : bytes) (field : u32) : bool -> (
+let delays : bytes -> u32 -> bool :=
+  | b field -> (
     let typed := part_type b field;
     match node_kind b typed = tree_apply with
       | true  -> names_lazy b (first_child b typed)
@@ -344,8 +343,8 @@ let delays :=
 // The field among fields whose label an argument names, as tail does in
 // tail := ones (), or zero. Each field takes a step, as arena.lyr asks of
 // every loop.
-let field_labeled :=
-  | (b e : bytes) (field label : u32) : u32 -> match true with
+let field_labeled : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e field label -> match true with
     | _ when field = 0 -> 0
     | _ when opposite (elaborate_step e (node_start b field)) -> 0
     | _ when same_name b (part_label b field) label           -> field
@@ -359,9 +358,8 @@ let field_labeled :=
 // that the constructor has. An argument that fills no field has no place.
 // Address zero is no node, whose kind and sibling are zero, so the fields
 // may run out first.
-let walk_filled :=
-  | (b e g : bytes) (fields field argument returned : u32) : u32 ->
-    match argument with
+let walk_filled : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e g fields field argument returned -> match argument with
       | 0 -> 0
       | _ -> (
         let labeled := node_kind b argument = tree_assignment;
@@ -383,8 +381,8 @@ let walk_filled :=
 
 // The arguments of a constructor or a record of a coinductive group in the
 // place returned, beside the fields that it declares.
-let walk_constructed :=
-  | (b e g : bytes) (constructor head returned : u32) : u32 -> (
+let walk_constructed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e g constructor head returned -> (
     let fields := declared_fields b e g constructor;
     let first  := next_sibling b head;
     let parts  := first_part b first;
@@ -394,8 +392,8 @@ let walk_constructed :=
       | false -> walk_children b e g (next_sibling b first)
   )
 
-let shrinks_diagonal :=
-  | (g : bytes) (graph i : u32) : bool -> match i = 4 with
+let shrinks_diagonal : bytes -> u32 -> u32 -> bool :=
+  | g graph i -> match i = 4 with
     | true  -> false
     | false -> match size_equal < entry g graph i i with
       | true  -> true
@@ -406,9 +404,8 @@ let shrinks_diagonal :=
 // except in a corecursive group, where any loop of calls that no lazy
 // field guards could run forever without yielding a constructor. The
 // scratch record holds each loop composed with itself.
-let failing_loop :=
-  | (e g : bytes) (graph : u32) (endless : bool) : u32 ->
-    match graph < graph_count g with
+let failing_loop : bytes -> bytes -> u32 -> bool -> u32 :=
+  | e g graph endless -> match graph < graph_count g with
       | false -> 0
       | true  -> (
         let looping    := graph_caller g graph = graph_callee g graph;
@@ -424,8 +421,8 @@ let failing_loop :=
 
 // The result type that a function's signature gives its first clause,
 // after the arrows that the clause's inputs take, or zero.
-let written_result :=
-  | (b e : bytes) (index : u32) : u32 -> (
+let written_result : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> (
     let signature := declaration_signature b (declaration_name e index);
     match signature with
       | 0 -> 0
@@ -435,8 +432,8 @@ let written_result :=
       )
   )
 
-let codomain_after :=
-  | (b : bytes) (arrow inputs : u32) : u32 -> (
+let codomain_after : bytes -> u32 -> u32 -> u32 :=
+  | b arrow inputs -> (
     let result := next_sibling b (first_child b arrow);
     match true with
       | _ when opposite (node_with b arrow tree_infix 10) -> 0
@@ -451,8 +448,8 @@ let word_diverge := 16
 // diverge on the arrow its clause saturates. A function without a
 // signature asks for nothing. A value is initialized before the program
 // runs, which no effect may do, so it can never retain diverge.
-let requests_total :=
-  | (b e g : bytes) (index : u32) : bool -> (
+let requests_total : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e g index -> (
     let signature := declaration_signature b (declaration_name e index);
     let result    := written_result b e index;
     let effect    := next_sibling b (first_child b result);
@@ -465,8 +462,8 @@ let requests_total :=
   )
 
 // Whether an effect from this one on in its row is diverge.
-let names_diverge :=
-  | (b e : bytes) (effect : u32) : bool -> match effect with
+let names_diverge : bytes -> bytes -> u32 -> bool :=
+  | b e effect -> match effect with
     | 0 -> false
     | _ when word_code b effect = word_diverge       -> true
     | _ when row_diverges b e (inner_row b e effect) -> true
@@ -474,8 +471,8 @@ let names_diverge :=
 
 // The row that an entry stands for, in brackets or by the name of a declaration, or
 // zero.
-let inner_row :=
-  | (b e : bytes) (effect : u32) : u32 -> (
+let inner_row : bytes -> bytes -> u32 -> u32 :=
+  | b e effect -> (
     let found := referent b e effect;
     match found with
       | _ when groups_row b effect -> effect
@@ -483,8 +480,8 @@ let inner_row :=
       | _ -> named_entries b (declaration_name e (found - 1))
   )
 
-let row_diverges :=
-  | (b e : bytes) (row : u32) : bool -> match row with
+let row_diverges : bytes -> bytes -> u32 -> bool :=
+  | b e row -> match row with
     | 0 -> false
     | _ when branch e (node_start b row) ->
       ascended e (names_diverge b e (row_entries b row))
@@ -492,8 +489,8 @@ let row_diverges :=
 
 // Whether a type, its effects aside, is a sum of a coinductive group or
 // one applied, as stream or stream a.
-let endless_type :=
-  | (b e g : bytes) (written : u32) : bool -> (
+let endless_type : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e g written -> (
     let typed := match node_with b written tree_infix 47 with
       | true  -> first_child b written
       | false -> written;
@@ -505,8 +502,8 @@ let endless_type :=
 
 // Whether a function's written result, or a value's written type, is such
 // a sum.
-let endless_member :=
-  | (b e g : bytes) (index : u32) : bool -> (
+let endless_member : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e g index -> (
     let signature := declaration_signature b (declaration_name e index);
     match form_of g index with
       | 0 -> endless_type b e g (first_child b signature)
@@ -516,8 +513,8 @@ let endless_member :=
 
 // A group whose functions all return such a sum and whose values all have
 // one as their type is corecursive: it must be productive, not total.
-let corecursive :=
-  | (b e g : bytes) (i stop : u32) : bool -> match i < stop with
+let corecursive : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e g i stop -> match i < stop with
     | false -> true
     | true  -> match endless_member b e g (group_member g i) with
       | true  -> corecursive b e g (i + 1) stop
@@ -525,8 +522,8 @@ let corecursive :=
 
 // Read the calls of each function member, its inputs sized by position,
 // and in a corecursive group each value's initializer as its place.
-let read_calls :=
-  | (b e g : bytes) (i stop : u32) : u32 -> match i < stop with
+let read_calls : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g i stop -> match i < stop with
     | false -> 0
     | true  -> (
       let member := group_member g i;
@@ -550,8 +547,8 @@ let read_calls :=
       read_calls b e g (i + 1) stop
     )
 
-let total_requested :=
-  | (b e g : bytes) (i stop : u32) : bool -> match i < stop with
+let total_requested : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e g i stop -> match i < stop with
     | false -> false
     | true  -> match requests_total b e g (group_member g i) with
       | true  -> true
@@ -559,8 +556,8 @@ let total_requested :=
 
 // The name of a member that is no function, such as a value whose
 // initializer calls back into the group, or zero. No graph follows it.
-let value_member :=
-  | (e g : bytes) (i stop : u32) : u32 -> match i < stop with
+let value_member : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e g i stop -> match i < stop with
     | false -> 0
     | true  -> match form_of g (group_member g i) = form_function with
       | true  -> value_member e g (i + 1) stop
@@ -572,8 +569,8 @@ let value_member :=
 // member that asks for a total signature, or any value, cannot. Graphs keep
 // four inputs, so a failing loop in a group with a wider member may shrink
 // an input they do not show: such a group is unsupported, not rejected.
-let check_calls :=
-  | (b e g : bytes) (root : u32) : u32 -> (
+let check_calls : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g root -> (
     let start   := member_start g root;
     let stop    := start + member_count g root;
     let _       := store_word g 28 pass_calls;
@@ -617,8 +614,8 @@ let check_calls :=
 // Check every recursive group of functions and values, which holds no
 // type. A value runs before the program and cannot retain diverge, so
 // values alone that need each other are checked as well.
-let check_terminations :=
-  | (b e g : bytes) (root stop : u32) : u32 -> match root < stop with
+let check_terminations : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g root stop -> match root < stop with
     | false -> 0
     | true  -> (
       let rooted := component_of g root = root + 1;

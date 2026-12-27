@@ -48,8 +48,8 @@ The prelude defines `other` by a split. `decide y x` is a program by induction o
 numbers, and the refutation of `1 ≤ 0` closes the arm of the negated goal:
 
 ```lyren
-let either :=
-  | (x y : nat) : type 0 -> (
+let either : nat -> nat -> type 0 :=
+  | x y -> (
     | low  (x ≤ y)
     | high (y < x)
   )

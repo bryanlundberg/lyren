@@ -65,8 +65,8 @@ scratch slot for the next revision. This example keeps the broken text in
 let env.deps.document
 let env.deps.document.(accepted)
 
-let main :=
-  | (_ : u32) -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let old    := document.slot 128 8;
     let next   := document.slot 128 8;
     let opened := document.open (old, "let x=(1+\r\nlet y=2", 0);

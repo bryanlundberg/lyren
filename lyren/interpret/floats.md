@@ -77,8 +77,8 @@ The evaluator never fuses, which is always permitted. It gives the same bits at
 `fast f32` as at `f32`:
 
 ```lyren
-let rest :=
-  | (x : fast f32) (y : fast f32) -> x * x - y
+let rest : fast f32 -> fast f32 -> u32 :=
+  | x y -> x * x - y
 
 let main :=
   | () -> rest 4097 16785408

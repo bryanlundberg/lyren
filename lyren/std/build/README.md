@@ -86,13 +86,13 @@ function of `arch`, which is `x86_64` or `arm64`.
 let env.s0.mem.(bytes)
 let env.std.build.(arch, arm64, binary, package, x86_64)
 
-let start_source :=
-  | (product : arch) : bytes -> match product with
+let start_source : arch -> bytes :=
+  | product -> match product with
     | arm64  -> "start_arm64.lyr"
     | x86_64 -> "start_x86_64.lyr"
 
-let {pub} project :=
-  | (product : arch) ->
+let {pub} project : arch -> package :=
+  | product ->
     package (targets := [binary (name := "app", source := start_source product)],)
 ```
 

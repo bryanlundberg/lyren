@@ -24,8 +24,8 @@ let lock_waits := 2
 
 let lock_made  := 4
 
-let locks :=
-  | (b e : bytes) (head : u32) : bool -> match node_kind b head = tree_select with
+let locks : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match node_kind b head = tree_select with
     | false -> false
     | true  -> (
       let atom := first_child b head;
@@ -34,16 +34,16 @@ let locks :=
         | true  -> find_local b e atom + find_declaration b e atom = 0
     )
 
-let lock_word :=
-  | (b : bytes) (head : u32) : bool -> match mutex_word b head with
+let lock_word : bytes -> u32 -> bool :=
+  | b head -> match mutex_word b head with
     | true  -> true
     | false -> match guard_word b head with
       | true  -> true
       | false -> reads_shared_guard b head
 
 // A mutex or either guard in a type.
-let lock_type :=
-  | (b e : bytes) (head argument at : u32) : u32 -> match true with
+let lock_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e head argument at -> match true with
     | _ when argument = 0                -> unsupported e missing_type_form at
     | _ when 0 < next_sibling b argument -> unsupported e missing_type_form at
     | _ -> (
@@ -57,8 +57,8 @@ let lock_type :=
         | false -> guard_of e owner 0 at
     )
 
-let guard_of :=
-  | (e : bytes) (owner region at : u32) : u32 -> (
+let guard_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e owner region at -> (
     let state := load_word e lock_state;
     let _     := match state / lock_made with
       | 0 -> store_word e lock_state (state + lock_made)
@@ -67,15 +67,15 @@ let guard_of :=
   )
 
 // A guard may not hide behind a type parameter, whose function may keep it in another.
-let holds_guard :=
-  | (e : bytes) (ty : u32) : bool -> match load_word e lock_state < lock_made with
+let holds_guard : bytes -> u32 -> bool :=
+  | e ty -> match load_word e lock_state < lock_made with
     | true  -> false
     | false -> holds_kind e ty type_guard
 
 // A guard lives longer than the call that gives it. So the mutex has to be in a place,
 // and not in a value made for the call alone.
-let mutex_call :=
-  | (b e : bytes) (node argument expected : u32) : u32 -> (
+let mutex_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node argument expected -> (
     let head     := first_child b node;
     let at       := node_start b head;
     let member   := mutex_member_of b (first_child b head);
@@ -123,8 +123,8 @@ let mutex_call :=
     result
   )
 
-let mutex_type :=
-  | (e : bytes) (member : mutex_member) (contents at : u32) : u32 -> (
+let mutex_type : bytes -> mutex_member -> u32 -> u32 -> u32 :=
+  | e member contents at -> (
     let region := fresh_region e;
     let state  := state_of region;
     let owner  := new_type e type_mutex contents 0 0 at;
@@ -152,8 +152,8 @@ let mutex_type :=
 
 // Construction and replacement move the whole payload. Only get copies
 // it. The transfer check at fork still walks through the mutex.
-let check_protected :=
-  | (e : bytes) (member : mutex_member) (contents at : u32) : u32 -> match true with
+let check_protected : bytes -> mutex_member -> u32 -> u32 -> u32 :=
+  | e member contents at -> match true with
     | _ when elaborate_failed e               -> 0
     | _ when opposite (loan_free e contents)  -> unsupported e missing_region     at
     | _ when holds_kind e contents type_arrow -> unsupported e missing_expression at
@@ -176,9 +176,8 @@ let check_protected :=
 
 // The guard can end well before the mutex. A replacement may only
 // bring storage that lasts as long as what the guard already reaches.
-let place_lock :=
-  | (b e : bytes) (head ty given at : u32) : u32 ->
-    match mutex_member_of b (first_child b head) with
+let place_lock : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head ty given at -> match mutex_member_of b (first_child b head) with
       | copies_guarded -> ty
       | writes_guarded -> (
         let target := next_sibling b head;
@@ -196,8 +195,8 @@ let place_lock :=
 // No guard lives across a wait, chapter 21. A name tells whether it still has one. What
 // a call gave may be in no name yet. So a declaration that calls for a guard may not
 // wait anywhere, nor run what may wait, which is more than the chapter asks.
-let hold_lock :=
-  | (e : bytes) (ty at : u32) : u32 -> (
+let hold_lock : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> (
     let state := load_word e lock_state;
     match true with
       | _ when state < lock_made -> 0
@@ -205,8 +204,8 @@ let hold_lock :=
       | _ -> note_lock e lock_held lock_waits at
   )
 
-let wait_lock :=
-  | (e : bytes) (word : u32) : u32 -> match may_have e word effect_async with
+let wait_lock : bytes -> u32 -> u32 :=
+  | e word -> match may_have e word effect_async with
     | false -> 0
     | true  -> (
       let floor := newer (scope_floor e) (capture_floor e);
@@ -220,8 +219,8 @@ let wait_lock :=
     )
 
 // Whether a name from index on still has a guard, on some path to here.
-let named_guard :=
-  | (e : bytes) (index : u32) : bool -> match true with
+let named_guard : bytes -> u32 -> bool :=
+  | e index -> match true with
     | _ when load_word e lock_state < lock_made -> false
     | _ when opposite (index < binding_count e) -> false
     | _ when name_state e index % state_perhaps = state_moved ->
@@ -229,8 +228,8 @@ let named_guard :=
     | _ when holds_kind e (binding_type e index) type_guard   -> true
     | _ -> named_guard e (index + 1)
 
-let note_lock :=
-  | (e : bytes) (fact other at : u32) : u32 -> (
+let note_lock : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e fact other at -> (
     let state := load_word e lock_state;
     let _     := match state / fact % 2 with
       | 0 -> store_word e lock_state (state + fact)
@@ -241,20 +240,20 @@ let note_lock :=
   )
 
 // A declaration may be checked inside of the check of another one.
-let own_lock :=
-  | (e : bytes) : u32 -> (
+let own_lock : bytes -> u32 :=
+  | e -> (
     let state := load_word e lock_state;
     let _     := store_word e lock_state (state / lock_made * lock_made);
     state % lock_made
   )
 
-let restore_lock :=
-  | (e : bytes) (around : u32) : u32 ->
+let restore_lock : bytes -> u32 -> u32 :=
+  | e around ->
     store_word e lock_state (load_word e lock_state / lock_made * lock_made + around)
 
 // The type of a function or a future does not say what it keeps, so none keeps a guard.
-let capture_lock :=
-  | (e : bytes) (ty at : u32) : u32 -> match true with
+let capture_lock : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> match true with
     | _ when load_word e lock_state < lock_made -> 0
     | _ when holds_kind e ty type_guard         -> unsupported e missing_region at
     | _ when holds_kind e ty type_meta          -> unsupported e missing_region at

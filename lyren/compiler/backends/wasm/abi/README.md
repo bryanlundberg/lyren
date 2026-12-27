@@ -62,8 +62,8 @@ is an ordinary offset, so no span is null. The host checks the bounds once
 and keeps a view of the span:
 
 ```lyren
-let four_bytes :=
-  | (guest : views.memory) : views.lookup -> views.take guest 0 4
+let four_bytes : views.memory -> views.lookup :=
+  | guest -> views.take guest 0 4
 ```
 
 A view holds until something can move or change the bytes of the memory.
@@ -98,8 +98,8 @@ until it is given away or dropped. A borrow handle belongs to one call, and
 the guest has to drop it before that call returns.
 
 ```lyren
-let borrow_once :=
-  | (table : bytes) (call resource representation : u32) : handles.outcome ->
+let borrow_once : bytes -> u32 -> u32 -> u32 -> handles.outcome :=
+  | table call resource representation ->
     match handles.borrow table call resource representation with
       | handles.given index -> handles.drop table resource index
       | handles.ended       -> handles.ended

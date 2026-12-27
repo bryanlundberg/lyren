@@ -27,8 +27,8 @@ let letters :=
       | true  -> letters table (code + 1) (sum + 1)
       | false -> letters table (code + 1) sum
 
-let main :=
-  | (_ : u32) : u32 -> letters (unicode.prepare 0) 0 0 |> print.decimal
+let main : u32 -> u32 :=
+  | _ -> letters (unicode.prepare 0) 0 0 |> print.decimal
 ```
 
 The program prints 117. `prepare` makes the table, and a program does that once
@@ -73,8 +73,8 @@ let env.std.text.unicode.cluster
 
 let family := "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa7"
 
-let main :=
-  | (_ : u32) : u32 -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let table := cluster.prepare 0;
     let text  := family;
     let _     := print.decimal (size text) + print.text " bytes, ";
@@ -133,8 +133,8 @@ let env.std.io.print
 
 let env.std.text.unicode.case
 
-let main :=
-  | (_ : u32) : u32 -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let table := case.prepare 0;
     let _     := case.upper table "Stra\xc3\x9fe" |> print.line;
     let _     := case.lower table "\xce\x9f\xce\x94\xce\x9f\xce\xa3" |> print.line;
@@ -176,8 +176,8 @@ let env.std.io.print
 
 let env.std.text.unicode.normal
 
-let main :=
-  | (_ : u32) : u32 -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let table := normal.prepare 0;
     let apart := normal.nfd table "\xc3\xa9t\xc3\xa9";
     let _     := size apart |> print.decimal;

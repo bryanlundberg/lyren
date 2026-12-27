@@ -25,8 +25,8 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get, put, size)
 
-let code_fuse :=
-  | (b : bytes) (i p : u32) : u32 -> (
+let code_fuse : bytes -> u32 -> u32 -> u32 :=
+  | b i p -> (
     let op   := get (b, p);
     let next := match op with
       | 1  -> match get (b, p + 5) with
@@ -54,20 +54,20 @@ let code_fuse :=
   )
 
 // The helper that a call enters.
-let code_helper :=
-  | (b : bytes) (p : u32) : u32 -> get (b, code_marks + code_aim b p) % 8
+let code_helper : bytes -> u32 -> u32 :=
+  | b p -> get (b, code_marks + code_aim b p) % 8
 
 // 1 for a record that only traps, which code_mark found.
-let code_trapping :=
-  | (b : bytes) (i : u32) : u32 -> get (b, code_marks + i) / 32
+let code_trapping : bytes -> u32 -> u32 :=
+  | b i -> get (b, code_marks + i) / 32
 
-let code_starts :=
-  | (b : bytes) (i : u32) : u32 -> get (b, code_marks + i) / 8 % 2
+let code_starts : bytes -> u32 -> u32 :=
+  | b i -> get (b, code_marks + i) / 8 % 2
 
 // A Const and a call belong together when the call names a helper that takes
 // the constant and nothing else leads to it.
-let code_groups :=
-  | (b : bytes) (i p : u32) : u32 -> (
+let code_groups : bytes -> u32 -> u32 -> u32 :=
+  | b i p -> (
     let kind := code_helper b (p + 5);
     let n    := elf_read_word b (p + 1);
     match kind with
@@ -82,8 +82,8 @@ let code_groups :=
       | _                     -> 1
   )
 
-let code_is_slot :=
-  | (offset : u32) : bool -> match offset % 4 with
+let code_is_slot : u32 -> bool :=
+  | offset -> match offset % 4 with
     | 0 -> offset - 16 < 1001
     | _ -> false
 
@@ -91,8 +91,8 @@ let code_is_slot :=
 // bits, 177 % (x / w % 4 * (y / w % 4) + 1) % 4 * w for each power w of four. C0
 // makes 351 records of it, and one instruction does the same. As with the helpers of
 // C0, the records tell and no name. The slots of x and y take the first two bytes.
-let code_digits :=
-  | (b : bytes) (i p : u32) : u32 -> (
+let code_digits : bytes -> u32 -> u32 -> u32 :=
+  | b i p -> (
     let x      := code_aim b (p + 5);
     let y      := code_aim b (p + 35);
     let shared := match code_is_slot x with
@@ -112,8 +112,8 @@ let code_digits :=
 
 // For get4 and put4 C0 looks at the last byte of the word. Its index is x + 3, less 3
 // again if that wraps to a number below 3, see word_address of C0's image.lyr.
-let code_lasts :=
-  | (b : bytes) (i p : u32) : u32 -> match code_spells b "3AD3T3M-" p 0 0 0 0 0 with
+let code_lasts : bytes -> u32 -> u32 -> u32 :=
+  | b i p -> match code_spells b "3AD3T3M-" p 0 0 0 0 0 with
     | false -> 1
     | true  -> match code_whole b (i + 1) (i + 7) with
       | true  -> 30
@@ -121,14 +121,14 @@ let code_lasts :=
 
 // Whether nothing leads to a record from i to the last one. The end of the image has
 // a mark, too.
-let code_whole :=
-  | (b : bytes) (i last : u32) : bool -> match code_starts b i with
+let code_whole : bytes -> u32 -> u32 -> bool :=
+  | b i last -> match code_starts b i with
     | 0 when i < last -> code_whole b (i + 1) last
     | 0               -> true
     | _               -> false
 
-let code_spells_digits :=
-  | (b : bytes) (p x y load weight : u32) : bool -> match weight with
+let code_spells_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b p x y load weight -> match weight with
     | 0 -> true
     | _ -> match code_spells b "vxLwQ4RyLwQ4RM1AR4RwM" p 0 x y load weight with
       | false -> false
@@ -139,8 +139,8 @@ let code_spells_digits :=
 
 // Whether the records at p spell the text from i on, with the letters of elf_helpers.
 // A digit is a constant, v is 177, and L calls the helper at to.
-let code_spells :=
-  | (b text : bytes) (p i x y to weight : u32) : bool -> match i = size text with
+let code_spells : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b text p i x y to weight -> match i = size text with
     | true  -> true
     | false -> (
       let (op, number) := match get (text, i) with
@@ -165,8 +165,8 @@ let code_spells :=
 
 // Whether the function at p only joins the bits of its two inputs: it takes a frame
 // of 16 bytes, stores them, adds the digits, gives the frame back and returns.
-let code_joins :=
-  | (b : bytes) (p left : u32) (texts : bytes) : bool -> (
+let code_joins : bytes -> u32 -> u32 -> bytes -> bool :=
+  | b p left texts -> (
     let move  := code_aim b (p + 5);
     let store := code_aim b (p + 15);
     let load  := code_aim b (p + 40);
@@ -181,15 +181,14 @@ let code_joins :=
       | _ -> code_spells_digits b (p + 30) 32 36 load 1
   )
 
-let code_differs :=
-  | (b text : bytes) (p x y to : u32) : bool ->
-    match code_spells b text p 0 x y to 0 with
+let code_differs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b text p x y to -> match code_spells b text p 0 x y to 0 with
       | true  -> false
       | false -> true
 
 // Whether the function at to is not the helper with the n records of the text at i.
-let code_other :=
-  | (b : bytes) (p left to : u32) (texts : bytes) (i n : u32) : bool ->
+let code_other : bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | b p left to texts i n ->
     match elf_match b (5 * to + 4) (p / 5 + left - to) texts i n with
       | true  -> false
       | false -> true
@@ -199,8 +198,8 @@ let code_other :=
 // addresses that it needs (2), whether it ends a segment (1), its records
 // (9) and its fuel. A stream ends a segment, since what the program wrote
 // before a trap counts.
-let code_effect :=
-  | (op : u32) : u32 -> match op with
+let code_effect : u32 -> u32 :=
+  | op -> match op with
     | 1              -> code_facts 0 1 1 1
     | 20             -> code_facts 0 4 1 36 + 128 + 1024
     | 21             -> code_facts 1 3 0 60 + 128 + 1024
@@ -226,16 +225,16 @@ let code_effect :=
     | 30             -> code_facts 1 2 1 8 + 1024 * 7
     | _              -> code_facts 0 0 0 1 + 512
 
-let code_facts :=
-  | (pops peak pushes fuel : u32) : u32 ->
-    pops + 4 * peak + 32 * pushes + 1024 + 524288 * fuel
+let code_facts : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | pops peak pushes fuel -> pops + 4 * peak + 32 * pushes + 1024 + 524288 * fuel
 
 // Follow the records from i to the end of their segment. depth starts at
 // 128, and low and high are its bounds. more is the number of return
 // addresses that calls of helpers need. A segment also ends before a record
 // that another one reaches. The mark behind the last record stands there.
-let code_scan :=
-  | (b : bytes) (i depth low high fuel more : u32) : (u32, u32, u32, u32, u32) -> (
+let code_scan :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
+  | b i depth low high fuel more -> (
     let does  := code_effect (code_fuse b i (5 * i + 4));
     let least := depth - does % 4;
     let peak  := depth + does / 4 % 8;
@@ -258,8 +257,8 @@ let code_scan :=
 
 // Charge the fuel of a segment and check the operands it needs and the room
 // it takes, 1 <= depth - need <= 4096 - need - more in one comparison.
-let code_check :=
-  | (b : bytes) (at fuel need more level : u32) : u32 -> (
+let code_check : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at fuel need more level -> (
     let _ := match fuel < 128 with
       | true  -> code_spend b at fuel
       | false -> code_bound b at 73 129 232 fuel 2;
@@ -282,30 +281,30 @@ let code_check :=
   )
 
 // The short form of the subtraction and its trap.
-let code_spend :=
-  | (b : bytes) (at fuel : u32) : u32 -> match code_more b 10 with
+let code_spend : bytes -> u32 -> u32 -> u32 :=
+  | b at fuel -> match code_more b 10 with
     | 0 -> 0
     | _ -> (
       let take := write 73 + write 131 + write 232 + write fuel;
       take + code_put_branch 2 (code_trap - at - get (b, code_cursor))
     )
 
-let code_stack :=
-  | (b : bytes) (at limit condition : u32) : u32 -> (
+let code_stack : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at limit condition -> (
     let _ := code_six b 129 251 limit;
     code_fail b at condition
   )
 
 // Return the address behind the code so far.
-let code_flush :=
-  | (b : bytes) (at : u32) : u32 -> (
+let code_flush : bytes -> u32 -> u32 :=
+  | b at -> (
     let n := get (b, code_cursor);
     let _ := put (b, code_cursor, 0);
     at + n
   )
 
-let code_records :=
-  | (b : bytes) (i stop at : u32) : u32 -> match i = stop with
+let code_records : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop at -> match i = stop with
     | true  -> at
     | false -> (
       let width := code_record b at i;
@@ -316,15 +315,15 @@ let code_records :=
     )
 
 // Other records reach a segment with any registers.
-let code_start :=
-  | (b : bytes) : u32 -> (
+let code_start : bytes -> u32 :=
+  | b -> (
     let _ := code_forget b;
     put (b, code_deep, 0)
   )
 
 // Both runs start in the same state, since they have to agree on each byte.
-let code_run :=
-  | (b : bytes) (count writes : u32) : u32 -> (
+let code_run : bytes -> u32 -> u32 -> u32 :=
+  | b count writes -> (
     let _ := put (b, code_writes, writes);
     let _ := put (b, code_base, 128) + put (b, code_top, 128);
     let _ := put (b, code_late,  255);
@@ -336,8 +335,8 @@ let code_run :=
 
 // goes is 1 when the records before i continue there. A record that nothing
 // reaches gets no code.
-let code_segments :=
-  | (b : bytes) (i count at goes : u32) : u32 -> match i = count with
+let code_segments : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i count at goes -> match i = count with
     | true  -> (
       let _ := code_jump b at code_trap;
       code_flush b at
@@ -365,16 +364,16 @@ let code_segments :=
 
 // A branch or a return leaves nothing pending. What ends in a call can be a
 // helper that loads a slot.
-let code_close :=
-  | (b : bytes) : u32 -> (
+let code_close : bytes -> u32 :=
+  | b -> (
     let _ := match get (b, code_flag) with
       | 0 -> 0
       | _ -> code_settle b;
     code_rest b
   )
 
-let code_reach :=
-  | (b : bytes) (i at : u32) : u32 -> (
+let code_reach : bytes -> u32 -> u32 -> u32 :=
+  | b i at -> (
     let _ := code_start b;
     match get (b, code_writes) with
       | 0 -> code_save b (code_places + 4 * i) at
@@ -383,8 +382,8 @@ let code_reach :=
 
 // Note where branches lead and which helpers of C0 the calls enter. A
 // target outside the image is a routine.
-let code_mark :=
-  | (b : bytes) (i count : u32) (texts : bytes) : u32 -> match i = count with
+let code_mark : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | b i count texts -> match i = count with
     | true  -> 0
     | false -> (
       let p := 5 * i + 4;
@@ -401,19 +400,19 @@ let code_mark :=
       code_mark b (i + 1) count texts
     )
 
-let code_first :=
-  | (b : bytes) (to : u32) : u32 -> code_with b to 8
+let code_first : bytes -> u32 -> u32 :=
+  | b to -> code_with b to 8
 
-let code_with :=
-  | (b : bytes) (to bit : u32) : u32 -> (
+let code_with : bytes -> u32 -> u32 -> u32 :=
+  | b to bit -> (
     let mark := get (b, code_marks + to);
     match mark / bit % 2 with
       | 0 -> put (b, code_marks + to, mark + bit)
       | _ -> 0
   )
 
-let code_called :=
-  | (b : bytes) (to count : u32) (texts : bytes) : u32 -> (
+let code_called : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | b to count texts -> (
     let _    := code_first b to;
     let mark := get (b, code_marks + to);
     match mark / 16 % 2 with
@@ -431,8 +430,8 @@ let code_called :=
 // loads and 2 stores a slot, 3 moves the frame pointer. Or operands: 4 checks an
 // index, 5 loads a word and 6 writes one. Not of C0 is 7, which joins the bits of its
 // two inputs.
-let code_kind :=
-  | (b : bytes) (p left : u32) (texts : bytes) : u32 -> match get (b, p) with
+let code_kind : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | b p left texts -> match get (b, p) with
     | 1 when elf_match b p left texts 20  34 -> 1
     | 1 when elf_match b p left texts 54  58 -> 2
     | 1 when elf_match b p left texts 112 20 -> 3
@@ -450,8 +449,8 @@ let code_kind :=
 
 // Find every address. The code starts behind eight blocks of routines. The state
 // has its place behind 458,752 records, and a longer image would lie in it.
-let code_plan :=
-  | (b : bytes) (count : u32) : u32 -> (
+let code_plan : bytes -> u32 -> u32 :=
+  | b count -> (
     let _ := match count < code_unit + 1 with
       | true  -> 0
       | false -> write 256;
@@ -464,8 +463,8 @@ let code_plan :=
   )
 
 // Write what code_plan placed, then fill the last block.
-let code_program :=
-  | (b : bytes) (count end : u32) : u32 -> (
+let code_program : bytes -> u32 -> u32 -> u32 :=
+  | b count end -> (
     let _ := code_run b count 1;
     elf_repeat (elf_block (elf_read_word b code_blocks) - end) 144
   )
@@ -479,8 +478,8 @@ let code_data :=
 
 // As elf_header, with that data. The memory of the program starts at 16 MiB, so
 // its code ends below that.
-let code_header :=
-  | (mib count : u32) : u32 -> (
+let code_header : u32 -> u32 -> u32 :=
+  | mib count -> (
     let _ := match count < 196603 with
       | true  -> 0
       | false -> write 256;
@@ -497,15 +496,15 @@ let code_header :=
   )
 
 // The prefix of code_fs in front of an instruction of a routine.
-let code_prefix :=
-  | (b : bytes) : u32 -> match get (b, code_threads) with
+let code_prefix : bytes -> u32 :=
+  | b -> match get (b, code_threads) with
     | 0 -> 0
     | _ -> elf_one 100
 
 // The first two blocks: find the frame again after one of the two lowest bytes
 // changed, and copy the word at 12 as the helper of C0 does.
-let code_frame_routines :=
-  | (b : bytes) : u32 -> (
+let code_frame_routines : bytes -> u32 :=
+  | b -> (
     let zero := code_arena b;
     // movzx ebp,word [zero] / add ebp,zero / ret
     let pointer := code_prefix b + elf_two 15 183 + elf_two 44 37 + elf_word zero;
@@ -528,8 +527,8 @@ let code_frame_routines :=
 
 // The entry of the program. Streams start with empty buffers. The first
 // thread has the memory of the program at the distance zero.
-let code_begin :=
-  | (b : bytes) : u32 -> (
+let code_begin : bytes -> u32 :=
+  | b -> (
     let keep     := elf_two 72 137 + elf_two 36 37 + elf_word code_saved;
     let operands := elf_immediate 187 code_operands;
     let returns  := elf_immediate 188 code_returns;
@@ -552,28 +551,27 @@ let code_begin :=
 
 // How many billion records a program may run: five for each MiB, as elf_registers has
 // them, unless the program has a budget of its own.
-let code_billions :=
-  | (b : bytes) : u32 -> (
+let code_billions : bytes -> u32 :=
+  | b -> (
     let budget := get (b, code_budget) + 256 * get (b, code_budget + 1);
     match budget with
       | 0 -> 5 * code_mib b
       | _ -> budget
   )
 
-let code_fuel :=
-  | (billions : u32) : u32 -> (
+let code_fuel : u32 -> u32 :=
+  | billions -> (
     let high := (15258 * billions + 51712 * billions / 65536) / 65536;
     elf_two 73 184 + elf_word (1000000000 * billions) + elf_word high
   )
 
 // mov rsp,[saved]: the machine stack of the process, with its arguments.
-let code_process_stack :=
-  | (b : bytes) : u32 ->
-    code_prefix b + elf_two 72 139 + elf_two 36 37 + elf_word code_saved
+let code_process_stack : bytes -> u32 :=
+  | b -> code_prefix b + elf_two 72 139 + elf_two 36 37 + elf_word code_saved
 
 // Trap, Halt and the entry, 64 bytes at the end of the header.
-let code_exits :=
-  | (b : bytes) (report : u32) : u32 -> (
+let code_exits : bytes -> u32 -> u32 :=
+  | b report -> (
     let stack := code_process_stack b;
     let trap  := elf_immediate 233 (report - (code_trap + stack + 5));
     let _     := elf_pad (stack + trap) 16;
@@ -583,8 +581,8 @@ let code_exits :=
 
 // End with the status in edi. With workers a routine in the third block waits
 // for them first. Both ways take seven bytes.
-let code_stop :=
-  | (b : bytes) : u32 -> match get (b, code_threads) with
+let code_stop : bytes -> u32 :=
+  | b -> match get (b, code_threads) with
     | 0 -> elf_immediate 184 60 + elf_two 15 5
     | _ -> elf_jump (elf_block 2)
 
@@ -592,8 +590,8 @@ let code_stop :=
 // negative. Then write one line in one call: the last part of argv[0] and
 // the message with the limit. rsp is the machine stack of the process, where
 // argc is. The limit has up to four digits.
-let code_report :=
-  | (b : bytes) (at : u32) : u32 -> (
+let code_report : bytes -> u32 -> u32 :=
+  | b at -> (
     let reason := ": Out of fuel after ";
     let unit   := " billion steps\n";
     let limit  := code_billions b;
@@ -619,21 +617,21 @@ let code_report :=
     88 + code_text reason + code_decimal limit + code_text unit
   )
 
-let code_width :=
-  | (n : u32) : u32 -> match n / 10 with
+let code_width : u32 -> u32 :=
+  | n -> match n / 10 with
     | 0 -> 1
     | _ -> code_width (n / 10) + 1
 
-let code_decimal :=
-  | (n : u32) : u32 -> match n / 10 with
+let code_decimal : u32 -> u32 :=
+  | n -> match n / 10 with
     | 0 -> elf_one (48 + n)
     | _ -> code_decimal (n / 10) + elf_one (48 + n % 10)
 
-let code_text :=
-  | (s : bytes) : u32 -> code_text_from s 0
+let code_text : bytes -> u32 :=
+  | s -> code_text_from s 0
 
-let code_text_from :=
-  | (s : bytes) (i : u32) : u32 -> match i = size s with
+let code_text_from : bytes -> u32 -> u32 :=
+  | s i -> match i = size s with
     | true  -> i
     | false -> (
       let _ := write (get (s, i));

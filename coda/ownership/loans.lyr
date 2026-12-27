@@ -22,8 +22,8 @@ let env.package.ownership.grants
 //   local_base: array of 16-bit SSA value IDs for the current list (or 0 if consecutive from first_v)
 //   first_v:    starting SSA value ID when local_base == 0
 //   in_base:    array of 16-bit SSA value IDs for function inputs (or 0 if block 0 args 0..k)
-let {pub} resolve_place :=
-  | (b : bytes) (pl local_base first_v in_base : u32) : u32 -> (
+let {pub} resolve_place : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b pl local_base first_v in_base -> (
     let pk  := cells.load b pl;
     let idx := cells.load b (pl + 2);
     match pk with
@@ -38,8 +38,8 @@ let {pub} resolve_place :=
 
 // Resolve an 8-byte bound descriptor to a symbolic expression ID.
 // Checks overflow on ["at", place, scale] and records non-negativity when assume=true.
-let {pub} resolve_bound :=
-  | (b : bytes) (bd local_base first_v in_base : u32) (assume : bool) : (bool, u32) -> (
+let {pub} resolve_bound : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (bool, u32) :=
+  | b bd local_base first_v in_base assume -> (
     let k := cells.load b bd;
     match k with
       | 0 -> (true, bounds.make_const b (cells.load4 b (bd + 4)) 0)
@@ -59,8 +59,8 @@ let {pub} resolve_bound :=
       )
   )
 
-let resolve_raw_place :=
-  | (b : bytes) (pk idx local_base first_v in_base : u32) : u32 -> match pk with
+let resolve_raw_place : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b pk idx local_base first_v in_base -> match pk with
     | 0 -> match local_base with
       | 0 -> first_v + idx
       | _ -> cells.load b (local_base + 2 * idx)
@@ -69,8 +69,8 @@ let resolve_raw_place :=
       | _ -> cells.load b (in_base + 2 * idx)
     | _ -> idx
 
-let assume_scaled_bound :=
-  | (b : bytes) (base scaled : u32) : u32 -> (
+let assume_scaled_bound : bytes -> u32 -> u32 -> u32 :=
+  | b base scaled -> (
     let _ := bounds.assume_le b 0 base;
     let _ := bounds.assume_le b 0 scaled;
     bounds.assume_le b scaled (bounds.make_const b 4294967295 2147483647)
@@ -79,8 +79,8 @@ let assume_scaled_bound :=
 // Materialize the grant set described by a state type `t`.
 // When `assume` is true (receiving inputs), records from <= to <= 2^63-1 as facts.
 // When `assume` is false (checking outgoing edge/return/call), proves from <= to <= 2^63-1 (else F6).
-let {pub} eval_state_type :=
-  | (b : bytes) (t local_base first_v in_base : u32) (assume : bool) : u32 -> (
+let {pub} eval_state_type : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b t local_base first_v in_base assume -> (
     let n := types.state_count b t;
     match n with
       | 0 -> grants.empty_gset 0
@@ -91,9 +91,8 @@ let {pub} eval_state_type :=
       )
   )
 
-let eval_grants_loop :=
-  | (b : bytes) (t k n local_base first_v in_base : u32) (assume : bool) : u32 ->
-    match k = n with
+let eval_grants_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b t k n local_base first_v in_base assume -> match k = n with
       | true  -> 0
       | false -> (
         let g   := types.state_grant b t k;
@@ -106,17 +105,16 @@ let eval_grants_loop :=
         eval_grants_loop b t (k + 1) n local_base first_v in_base assume
       )
 
-let push_eval_grant :=
-  | (b : bytes) (obj off fe te : u32) (okf okt : bool) (mode : u32)
-    (assume : bool) : u32 ->
-    match okf with
+let push_eval_grant :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> u32 -> bool -> u32 :=
+  | b obj off fe te okf okt mode assume -> match okf with
       | false -> check.refuse_f b 6
       | true  -> match okt with
         | false -> check.refuse_f b 6
         | true  -> push_shifted_grant b obj off fe te mode assume
 
-let push_shifted_grant :=
-  | (b : bytes) (obj off fe te mode : u32) (assume : bool) : u32 -> (
+let push_shifted_grant : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b obj off fe te mode assume -> (
     let _ := check_or_assume_order b fe te assume;
     let (ok1, af) := bounds.expr_add b off fe;
     let (ok2, at) := bounds.expr_add b off te;
@@ -127,8 +125,8 @@ let push_shifted_grant :=
         | true  -> grants.buf_push b places.tmp_grants obj mode af at
   )
 
-let check_or_assume_order :=
-  | (b : bytes) (fe te : u32) (assume : bool) : u32 -> match assume with
+let check_or_assume_order : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b fe te assume -> match assume with
     | true  -> (
       let _ := bounds.assume_le b 0  fe;
       let _ := bounds.assume_le b fe te;
@@ -136,8 +134,8 @@ let check_or_assume_order :=
     )
     | false -> check_grant_order b fe te
 
-let check_grant_order :=
-  | (b : bytes) (fe te : u32) : u32 -> match bounds.prove_le b 0 fe with
+let check_grant_order : bytes -> u32 -> u32 -> u32 :=
+  | b fe te -> match bounds.prove_le b 0 fe with
     | false -> check.refuse_f b 6
     | true  -> match bounds.prove_le b fe te with
       | false -> check.refuse_f b 6
@@ -151,8 +149,8 @@ let check_grant_order :=
 //   arg_vals:   16-bit array of caller argument SSA value IDs (at arg_list + 2)
 //   out_types:  callee outcome result type list
 //   res_first:  first SSA value ID defined for the callee's results
-let {pub} verify_call :=
-  | (b : bytes) (in_types arg_vals out_types res_first : u32) : u32 -> (
+let {pub} verify_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b in_types arg_vals out_types res_first -> (
     let n_in  := cells.load b in_types;
     let _     := check_call_ptrs b in_types arg_vals 0 n_in;
     let _     := check_call_owns b in_types arg_vals 0 n_in;
@@ -162,8 +160,8 @@ let {pub} verify_call :=
   )
 
 // Check alignment of every ptr argument against callee's declared ["ptr", align].
-let check_call_ptrs :=
-  | (b : bytes) (in_types arg_vals k n : u32) : u32 -> match k = n with
+let check_call_ptrs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b in_types arg_vals k n -> match k = n with
     | true  -> 0
     | false -> (
       let t := cells.load b (in_types + 2 + 2 * k);
@@ -179,8 +177,8 @@ let check_call_ptrs :=
     )
 
 // Check owner arguments: a slot's own can NEVER be transferred to a callee!
-let check_call_owns :=
-  | (b : bytes) (in_types arg_vals k n : u32) : u32 -> match k = n with
+let check_call_owns : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b in_types arg_vals k n -> match k = n with
     | true  -> 0
     | false -> (
       let t := cells.load b (in_types + 2 + 2 * k);
@@ -193,9 +191,8 @@ let check_call_owns :=
       check_call_owns b in_types arg_vals (k + 1) n
     )
 
-let check_one_own_arg :=
-  | (b : bytes) (t v arg_vals : u32) : u32 ->
-    match grants.own_kind b v = types.by_slot with
+let check_one_own_arg : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b t v arg_vals -> match grants.own_kind b v = types.by_slot with
     | true  -> check.refuse_f b 16
     | false -> match types.tag_of b t = types.tag_own with
       | false -> 0
@@ -216,8 +213,8 @@ let check_one_own_arg :=
       )
 
 // Initialize non-state results of a call (fresh objects for returned ptr/own, symbolic vars).
-let init_call_results :=
-  | (b : bytes) (out_types res_first arg_vals k n : u32) : u32 -> match k = n with
+let init_call_results : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b out_types res_first arg_vals k n -> match k = n with
     | true  -> 0
     | false -> (
       let t := cells.load b (out_types + 2 + 2 * k);
@@ -226,8 +223,8 @@ let init_call_results :=
       init_call_results b out_types res_first arg_vals (k + 1) n
     )
 
-let init_one_result :=
-  | (b : bytes) (t v res_first arg_vals : u32) : u32 -> match types.is_ptr b t with
+let init_one_result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b t v res_first arg_vals -> match types.is_ptr b t with
     | true  -> (
       let al  := types.ptr_align b t;
       let obj := grants.new_object b grants.obj_param 0 al 0;
@@ -237,9 +234,8 @@ let init_one_result :=
       | true  -> init_own_result b t v res_first arg_vals
       | false -> cells.store4 b (places.val_expr + v * 4) (bounds.make_var b v)
 
-let init_own_result :=
-  | (b : bytes) (t v res_first arg_vals : u32) : u32 ->
-    match types.tag_of b t = types.tag_own with
+let init_own_result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b t v res_first arg_vals -> match types.tag_of b t = types.tag_own with
     | false -> grants.set_own b v 0 types.by_alloc 0 0 0 0
     | true  -> (
       let oe := types.own_entry b t;
@@ -257,9 +253,9 @@ let init_own_result :=
     )
 
 // Match each state input s_k with its positional state result (if any).
-let verify_call_states :=
-  | (b : bytes) (in_types arg_vals out_types res_first k n_in state_idx : u32) : u32 ->
-    match k = n_in with
+let verify_call_states :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b in_types arg_vals out_types res_first k n_in state_idx -> match k = n_in with
       | true  -> 0
       | false -> (
         let t := cells.load b (in_types + 2 + 2 * k);
@@ -275,8 +271,8 @@ let verify_call_states :=
           )
       )
 
-let verify_one_state_loan :=
-  | (b : bytes) (in_t arg_v arg_vals out_types res_first state_idx : u32) : u32 -> (
+let verify_one_state_loan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b in_t arg_v arg_vals out_types res_first state_idx -> (
     let caller_gs := grants.state_of b arg_v;
     let req_gs    := eval_state_type b in_t arg_vals 0 arg_vals false;
     let _         := check_call_aliasing b in_t arg_vals;
@@ -292,30 +288,30 @@ let verify_one_state_loan :=
 
 // F2.07: Two r ranges in one call may overlap; an rw or w range may NEVER overlap another!
 // Checks raw (uncoalesced) declared grants of in_t pairwise.
-let check_call_aliasing :=
-  | (b : bytes) (in_t arg_vals : u32) : u32 -> (
+let check_call_aliasing : bytes -> u32 -> u32 -> u32 :=
+  | b in_t arg_vals -> (
     let n := types.state_count b in_t;
     check_alias_outer b in_t arg_vals 0 n
   )
 
-let check_alias_outer :=
-  | (b : bytes) (in_t arg_vals i n : u32) : u32 -> match i = n with
+let check_alias_outer : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b in_t arg_vals i n -> match i = n with
     | true  -> 0
     | false -> (
       let _ := check_alias_inner b in_t arg_vals i (i + 1) n;
       check_alias_outer b in_t arg_vals (i + 1) n
     )
 
-let check_alias_inner :=
-  | (b : bytes) (in_t arg_vals i j n : u32) : u32 -> match j = n with
+let check_alias_inner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b in_t arg_vals i j n -> match j = n with
     | true  -> 0
     | false -> (
       let _ := check_alias_pair b in_t arg_vals i j;
       check_alias_inner b in_t arg_vals i (j + 1) n
     )
 
-let check_alias_pair :=
-  | (b : bytes) (in_t arg_vals i j : u32) : u32 -> (
+let check_alias_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b in_t arg_vals i j -> (
     let gi     := types.state_grant b in_t i;
     let gj     := types.state_grant b in_t j;
     let mi     := cells.load b (gi + 20);
@@ -328,8 +324,8 @@ let check_alias_pair :=
       | false -> check_alias_disjoint b gi gj arg_vals
   )
 
-let check_alias_disjoint :=
-  | (b : bytes) (gi gj arg_vals : u32) : u32 -> (
+let check_alias_disjoint : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b gi gj arg_vals -> (
     let pi := resolve_place b gi arg_vals 0 arg_vals;
     let pj := resolve_place b gj arg_vals 0 arg_vals;
     match grants.ptr_obj b pi = grants.ptr_obj b pj with
@@ -349,8 +345,8 @@ let check_alias_disjoint :=
       )
   )
 
-let check_caller_satisfies :=
-  | (b : bytes) (caller_gs req_gs i n : u32) : u32 -> match i = n with
+let check_caller_satisfies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b caller_gs req_gs i n -> match i = n with
     | true  -> 0
     | false -> (
       let e   := grants.gs_entry req_gs i;
@@ -368,8 +364,8 @@ let check_caller_satisfies :=
       check_caller_satisfies b caller_gs req_gs (i + 1) n
     )
 
-let find_nth_state :=
-  | (b : bytes) (list k n want : u32) : (bool, u32, u32) -> match k = n with
+let find_nth_state : bytes -> u32 -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | b list k n want -> match k = n with
     | true  -> (false, 0, 0)
     | false -> (
       let t := cells.load b (list + 2 + 2 * k);
@@ -380,8 +376,8 @@ let find_nth_state :=
           | _ -> find_nth_state b list (k + 1) n (want - 1)
     )
 
-let check_no_frame_left :=
-  | (b : bytes) (caller_gs req_gs : u32) : u32 -> (
+let check_no_frame_left : bytes -> u32 -> u32 -> u32 :=
+  | b caller_gs req_gs -> (
     let frame := subtract_gset b caller_gs req_gs;
     match grants.gs_count b frame with
       | 0 -> 0
@@ -389,8 +385,8 @@ let check_no_frame_left :=
   )
 
 // Returned state = caller_frame U restored_read_loans U callee_out_grants.
-let compute_returned_state :=
-  | (b : bytes) (caller_gs req_gs out_t out_v res_first arg_vals : u32) : u32 -> (
+let compute_returned_state : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b caller_gs req_gs out_t out_v res_first arg_vals -> (
     let out_gs := eval_state_type b out_t 0 res_first arg_vals true;
     let frame  := subtract_gset b caller_gs req_gs;
     let _      := grants.buf_load b places.tmp_grants frame;
@@ -402,12 +398,11 @@ let compute_returned_state :=
   )
 
 // Subtract all ranges in req_gs from caller_gs to obtain the untouched caller frame.
-let subtract_gset :=
-  | (b : bytes) (caller_gs req_gs : u32) : u32 ->
-    subtract_step b caller_gs req_gs 0 (grants.gs_count b req_gs)
+let subtract_gset : bytes -> u32 -> u32 -> u32 :=
+  | b caller_gs req_gs -> subtract_step b caller_gs req_gs 0 (grants.gs_count b req_gs)
 
-let subtract_step :=
-  | (b : bytes) (cur req_gs i n : u32) : u32 -> match i = n with
+let subtract_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b cur req_gs i n -> match i = n with
     | true  -> cur
     | false -> (
       let e    := grants.gs_entry req_gs i;
@@ -416,15 +411,15 @@ let subtract_step :=
       subtract_step b next req_gs (i + 1) n
     )
 
-let remove_range :=
-  | (b : bytes) (gs obj sf st : u32) : u32 -> (
+let remove_range : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b gs obj sf st -> (
     let _ := grants.buf_clear b places.tmp_grants2;
     let _ := remove_range_loop b gs obj sf st 0 (grants.gs_count b gs);
     grants.buf_commit b places.tmp_grants2
   )
 
-let remove_range_loop :=
-  | (b : bytes) (gs obj sf st i n : u32) : u32 -> match i = n with
+let remove_range_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b gs obj sf st i n -> match i = n with
     | true  -> 0
     | false -> (
       let e  := grants.gs_entry gs i;
@@ -438,8 +433,8 @@ let remove_range_loop :=
       remove_range_loop b gs obj sf st (i + 1) n
     )
 
-let remove_one_interval :=
-  | (b : bytes) (obj mode ef et sf st : u32) : u32 -> match mode = grants.mode_zero with
+let remove_one_interval : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b obj mode ef et sf st -> match mode = grants.mode_zero with
     | true  -> grants.buf_push b places.tmp_grants2 obj mode ef et
     | false -> match grants.ranges_disjoint b ef et sf st with
       | true  -> grants.buf_push b places.tmp_grants2 obj mode ef et
@@ -459,8 +454,8 @@ let remove_one_interval :=
       )
 
 // If req had an r grant that out_gs returned whole as r, restore caller's original mode (rw stays rw!).
-let restore_r_loans :=
-  | (b : bytes) (caller_gs req_gs out_gs i n : u32) : u32 -> match i = n with
+let restore_r_loans : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b caller_gs req_gs out_gs i n -> match i = n with
     | true  -> 0
     | false -> (
       let e := grants.gs_entry req_gs i;
@@ -470,8 +465,8 @@ let restore_r_loans :=
       restore_r_loans b caller_gs req_gs out_gs (i + 1) n
     )
 
-let try_restore_one :=
-  | (b : bytes) (caller_gs out_gs e : u32) : u32 -> (
+let try_restore_one : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b caller_gs out_gs e -> (
     let obj := grants.gs_obj  b e;
     let rf  := grants.gs_from b e;
     let rt  := grants.gs_to   b e;
@@ -487,8 +482,8 @@ let try_restore_one :=
   )
 
 // Add any grant in out_gs not already covered by a restored r loan.
-let add_non_restored_out :=
-  | (b : bytes) (req_gs out_gs i n : u32) : u32 -> match i = n with
+let add_non_restored_out : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b req_gs out_gs i n -> match i = n with
     | true  -> 0
     | false -> (
       let e     := grants.gs_entry out_gs i;

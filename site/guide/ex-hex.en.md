@@ -17,8 +17,8 @@ let main :=
     write 10
   )
 
-let emit :=
-  | (b : u32) : u32 -> match b with
+let emit : u32 -> u32 :=
+  | b -> match b with
     | 4294967295 -> 0
     | _ -> (
       let _ := write (digit (b / 16));
@@ -26,8 +26,8 @@ let emit :=
       emit (read 0)
     )
 
-let digit :=
-  | (n : u32) : u32 -> match n < 10 with
+let digit : u32 -> u32 :=
+  | n -> match n < 10 with
     | true  -> 48 + n
     | false -> 65 + (n - 10)
 

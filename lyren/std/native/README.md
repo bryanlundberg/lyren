@@ -26,8 +26,8 @@ The [desktop example](desktop.lyr) uses the same [multiline expressions](../../c
 as the website. Try replacing its `workspace` function with this smaller window.
 
 ```lyren
-let workspace :=
-  | (ja : bool) : view -> (
+let workspace : bool -> view :=
+  | ja -> (
     let buf := buffer ();
     let web_raw := markup buf;
     let web_text := literal buf;
@@ -125,8 +125,8 @@ and replace both `desktop` and `workspace` with this definition.
 let env.package.native.widgets.(row, column, inset, expand, label, button, web_view)
 let env.package.native.widgets.(back, reload, visit)
 
-let desktop :=
-  | (ja : bool) : u32 -> (
+let desktop : bool -> u32 :=
+  | ja -> (
     let editor := local ja "/playground/" "/ja/playground/";
     let tools  := row (6, [
       button ("Back", back),

@@ -38,8 +38,8 @@ let file_name :=
   | 29 -> "_unlinkat\x00"
   | _  -> ""
 
-let path_call :=
-  | (b : bytes) (index : u32) -> (
+let path_call : bytes -> u32 -> u32 :=
+  | b index -> (
     let _ := terminated b 2;
     // mov x0,x11
     let _ := arm b "\xe0\x03\x0b\xaa";
@@ -47,8 +47,8 @@ let path_call :=
     checked_result b 2 0
   )
 
-let mode_call :=
-  | (b : bytes) (index : u32) -> (
+let mode_call : bytes -> u32 -> u32 :=
+  | b index -> (
     let _ := terminated b 3;
     // mov x0,x11 / ldur w1,[x20,#-12]
     let _ := arm b "\xe0\x03\x0b\xaa\x81\x42\x5f\xb8";
@@ -58,8 +58,8 @@ let mode_call :=
 
 // The first path ends before the place where the second one starts. Leave the two in
 // x0 and x1 and the length of what the second one can take in w12.
-let second_place :=
-  | (b : bytes) -> (
+let second_place : bytes -> u32 :=
+  | b -> (
     let _ := region (b, 3);
     // ldur w9,[x20,#-12] / sub w9,w9,#1 / cmp w9,w12
     let _ := arm b "\x89\x42\x5f\xb8\x29\x05\x00\x51\x3f\x01\x0c\x6b";
@@ -74,8 +74,8 @@ let second_place :=
   )
 
 // An empty second path underflows its last index, as in terminated.
-let paths_call :=
-  | (b : bytes) (index : u32) -> (
+let paths_call : bytes -> u32 -> u32 :=
+  | b index -> (
     let _ := second_place b;
     // sub w14,w12,#1 / cmp w14,#8,lsl #12
     let _ := arm b "\x8e\x05\x00\x51\xdf\x21\x40\x71";
@@ -89,8 +89,8 @@ let paths_call :=
 
 // The structure of the system takes 144 bytes. Its first one is a part of the
 // device, which nobody reads, and tells that the mode is at 4.
-let stat_call :=
-  | (b : bytes) (index : u32) -> (
+let stat_call : bytes -> u32 -> u32 :=
+  | b index -> (
     let _ := second_place b;
     // cmp w12,#144
     let _ := arm b "\x9f\x41\x02\x71";
@@ -102,8 +102,8 @@ let stat_call :=
     checked_result b 3 0
   )
 
-let link_text :=
-  | (b : bytes) (index : u32) -> (
+let link_text : bytes -> u32 -> u32 :=
+  | b index -> (
     let _ := second_place b;
     // mov w2,w12
     let _ := arm b "\xe2\x03\x0c\x2a";
@@ -114,8 +114,8 @@ let link_text :=
 // __getdirentries64 (fd, buffer, count, position). If there is a record, its first
 // byte tells that a name is at 21. That byte is a part of the number of the file,
 // which nobody reads.
-let folder_entries :=
-  | (b : bytes) (index : u32) -> (
+let folder_entries : bytes -> u32 -> u32 :=
+  | b index -> (
     let _ := slice_place b;
     // sub sp,sp,#16 / str x1,[sp,#8] / mov x3,sp
     let _ := arm b "\xff\x43\x00\xd1\xe1\x07\x00\xf9\xe3\x03\x00\x91";
@@ -130,8 +130,8 @@ let folder_entries :=
   )
 
 // getcwd gives no count, only NULL for an error.
-let working_folder :=
-  | (b : bytes) (index : u32) -> (
+let working_folder : bytes -> u32 -> u32 :=
+  | b index -> (
     let _ := region (b, 2);
     // mov x0,x11 / mov x1,x12
     let _ := arm b "\xe0\x03\x0b\xaa\xe1\x03\x0c\xaa";
@@ -142,8 +142,8 @@ let working_folder :=
   )
 
 // The set lies at 128 of the frame and what the system answers at 132.
-let signal_call :=
-  | (b : bytes) (index : u32) -> (
+let signal_call : bytes -> u32 -> u32 :=
+  | b index -> (
     let _ := require_words b 2;
     // ldur w9,[x20,#-8] / cmp w9,#2
     let _ := arm b "\x89\x82\x5f\xb8\x3f\x09\x00\x71";
@@ -168,8 +168,8 @@ let signal_call :=
 
 // macOS drops a blocked SIGWINCH that nobody handles, so it gets a handler, the ret
 // here. Then sigprocmask (request + 1, set, NULL).
-let signal_mask :=
-  | (b : bytes) (index : u32) : u32 -> (
+let signal_mask : bytes -> u32 -> u32 :=
+  | b index -> (
     // mov w0,#28 / adr x1,.+8 / b .+8 / ret
     let _ := arm b "\x80\x03\x80\x52\x41\x00\x00\x10\x02\x00\x00\x14";
     let _ := arm b "\xc0\x03\x5f\xd6";
@@ -182,8 +182,8 @@ let signal_mask :=
 
 // There is no sigtimedwait. poll waits without a descriptor, and sigwait returns at
 // once for a signal that is pending. Give the branch for none.
-let signal_take :=
-  | (b : bytes) (index : u32) : u32 -> (
+let signal_take : bytes -> u32 -> u32 :=
+  | b index -> (
     // mov x0,#0 / mov w1,#0
     let _ := arm b "\x00\x00\x80\xd2\x01\x00\x80\x52";
     let _ := library_call b (index + 1);
@@ -206,8 +206,8 @@ let signal_take :=
 
 // The name of poll has the place of this routine. The caller asks again after a signal,
 // since it knows what is left of the time.
-let poll_call :=
-  | (b : bytes) (index : u32) -> (
+let poll_call : bytes -> u32 -> u32 :=
+  | b index -> (
     let _ := region (b, 3);
     // mov x0,x11 / lsr w1,w12,#3 / ldur w2,[x20,#-12]
     let _ := arm b "\xe0\x03\x0b\xaa\x81\x7d\x03\x53\x82\x42\x5f\xb8";
@@ -217,15 +217,15 @@ let poll_call :=
 
 // There is neither epoll nor io_uring on macOS. mov w0,#-78 is the error for a call that
 // is missing.
-let missing_call :=
-  | (b : bytes) (words : u32) -> (
+let missing_call : bytes -> u32 -> u32 :=
+  | b words -> (
     let _ := require_words b words;
     let _ := arm b "\xa0\x09\x80\x12";
     scalar (b, 5)
   )
 
-let file_routine :=
-  | (b : bytes) (routine first : u32) -> (
+let file_routine : bytes -> u32 -> u32 -> u32 :=
+  | b routine first -> (
     let index := first + routine;
     match routine with
       | 0  -> mode_call b index
@@ -253,8 +253,8 @@ let file_routine :=
 
 // The folder and a name that ends in its slice in x0 and x1. The folder in which the
 // program runs is -2 here.
-let name_below :=
-  | (b : bytes) : u32 -> (
+let name_below : bytes -> u32 :=
+  | b -> (
     let _ := slice_place b;
     // subs w9,w2,#1
     let _ := arm b "\x49\x04\x00\x71";
@@ -267,8 +267,8 @@ let name_below :=
   )
 
 // openat (folder, name, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-let open_below :=
-  | (b : bytes) (index : u32) : u32 -> (
+let open_below : bytes -> u32 -> u32 :=
+  | b index -> (
     let retry := host_position b;
     let _     := name_below b;
     // mov w2,#0x100 / movk w2,#0x110,lsl #16
@@ -278,8 +278,8 @@ let open_below :=
   )
 
 // unlinkat (folder, name, 0 or AT_REMOVEDIR), where flag is that of mov w2,#n.
-let remove_below :=
-  | (b : bytes) (index flag : u32) : u32 -> (
+let remove_below : bytes -> u32 -> u32 -> u32 :=
+  | b index flag -> (
     let _ := name_below b;
     let _ := instruction b (1384120322 + flag);
     let _ := library_call b index;

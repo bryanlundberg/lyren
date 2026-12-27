@@ -11,8 +11,8 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-let assign_place :=
-  | (b v : bytes) (node : u32) : u32 -> (
+let assign_place : bytes -> bytes -> u32 -> u32 :=
+  | b v node -> (
     let target := first_child b node;
     let place  := inside_parentheses b target;
     let at     := node_start b node;
@@ -29,8 +29,8 @@ let assign_place :=
 // as assign_element does for the whole. e may give the place of xs another array, so the
 // element is found again after e, see array_paths.lyr. The old value of a field that owns
 // something drops after that.
-let write_in_element :=
-  | (b v : bytes) (place written at : u32) : u32 -> (
+let write_in_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v place written at -> (
     let root := written_root b place;
     let (_, indices) := walk_path b v root;
     let given := match run_halted v with
@@ -77,8 +77,8 @@ let write_in_element :=
 // The values that a write may replace: a number, a truth value, a text, unit, a nominal
 // value or a record, an option, a sum, a product and a function, as long as nothing in it
 // is owned. The checker lets only a function without loans go into a place.
-let writable :=
-  | (v : bytes) (value : u32) : bool -> match value_kind v value with
+let writable : bytes -> u32 -> bool :=
+  | v value -> match value_kind v value with
     | 3  -> true
     | 5  -> opposite (bears_resource v value)
     | 6  -> true
@@ -93,8 +93,8 @@ let writable :=
     | _  -> reached_kind v value
 
 // The same or an owner, for mem.replace and mem.swap, which drop nothing.
-let replaceable :=
-  | (v : bytes) (value : u32) : bool -> match value_kind v value with
+let replaceable : bytes -> u32 -> bool :=
+  | v value -> match value_kind v value with
     | 5  -> true
     | 7  -> true
     | 13 -> true
@@ -105,8 +105,8 @@ let replaceable :=
     | _  -> writable v value
 
 // Bind what mut e gives. Byte 9 of the row marks a place with a record of its own.
-let name_changing :=
-  | (v : bytes) (name given at : u32) : u32 -> (
+let name_changing : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v name given at -> (
     let value := own_arrays v given at;
     let _     := match run_halted v with
       | true  -> 0
@@ -131,8 +131,8 @@ let name_changing :=
   )
 
 // An owner in such a place moves as one in any other.
-let may_change :=
-  | (v : bytes) (index : u32) : bool -> match run_marked v mark_updates with
+let may_change : bytes -> u32 -> bool :=
+  | v index -> match run_marked v mark_updates with
     | false -> false
     | true  -> match get (v, run_binding_row index + 9) with
       | 1 -> writable v (run_binding_value v index)
@@ -140,15 +140,15 @@ let may_change :=
 
 // A consuming use of a place that may change copies its record, as a later write would
 // show through it. A captured place may be one.
-let use_changing :=
-  | (v : bytes) (value how at : u32) : u32 -> match true with
+let use_changing : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v value how at -> match true with
     | _ when opposite (how = take_consume) -> value
     | _ when writable v value              -> fresh_copy v value at
     | _                                    -> value
 
 // The number that u32 n converts, which stays when the place of n is written.
-let read_number :=
-  | (v : bytes) (value at : u32) : u32 -> match true with
+let read_number : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match true with
     | _ when run_halted v -> 0
     | _ when value_kind v value = value_loan -> read_loan v value at
     | _ when run_marked v mark_updates       -> use_changing v value take_consume at
@@ -156,8 +156,8 @@ let read_number :=
 
 // What an argument lent from a place gives to an input. A mut input takes a node, which
 // lends the place on. For a field see lend_part.
-let lend_changing :=
-  | (v : bytes) (permission value at : u32) : u32 -> match true with
+let lend_changing : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v permission value at -> match true with
     | _ when loan_node v value -> match permission = reads_only with
       | true  -> value_first v value
       | false -> value
@@ -169,15 +169,15 @@ let lend_changing :=
 
 // Whether a ref input takes the loan of an owner, as in get (left p) where left gives
 // p.left back. The owner stays with its place, so the input is a view of it.
-let views_owner :=
-  | (b v : bytes) (pattern value : u32) : bool -> match true with
+let views_owner : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v pattern value -> match true with
     | _ when opposite (loan_node v value) -> false
     | _ when opposite (input_permission b pattern = reads_only) -> false
     | _ -> bears_resource v (value_first v value)
 
 // A new value is a place of its own, so a mut input that takes one may write it.
-let lend_temporary :=
-  | (b v : bytes) (pattern value state at : u32) : u32 -> match true with
+let lend_temporary : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v pattern value state at -> match true with
     | _ when opposite (state = held_lent)  -> value
     | _ when views_owner b v pattern value -> value
     | _ when loan_node v value -> lend_changing v (input_permission b pattern) value at
@@ -185,14 +185,14 @@ let lend_temporary :=
     | _ when writable v value -> exclusive_node v (fresh_copy v value at) at
     | _                       -> value
 
-let exclusive_node :=
-  | (v : bytes) (storage at : u32) : u32 -> (
+let exclusive_node : bytes -> u32 -> u32 -> u32 :=
+  | v storage at -> (
     let _ := mark_run v mark_lent;
     new_value v (value_loan + reads_writes * 256) storage 0 0 at
   )
 
-let copied_whole :=
-  | (v : bytes) (value at : u32) : u32 -> match value_kind v value with
+let copied_whole : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match value_kind v value with
     | _ when run_halted v         -> 0
     | _ when array_loan v value   -> value
     | _ when reached_kind v value -> fresh_copy v value at
@@ -209,8 +209,8 @@ let copied_whole :=
     | _                          -> value
 
 // The fields of a record or the components of a product.
-let copied_links :=
-  | (v : bytes) (link at : u32) : u32 -> match true with
+let copied_links : bytes -> u32 -> u32 -> u32 :=
+  | v link at -> match true with
     | _ when run_halted v -> 0
     | _ when link = 0     -> 0
     | _ -> (
@@ -228,8 +228,8 @@ let copied_links :=
 
 // e runs first. A write that nobody could follow, as to what a pattern bound, is
 // unsupported.
-let write_place :=
-  | (b v : bytes) (place written at : u32) : u32 -> (
+let write_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v place written at -> (
     let given := evaluate b v written take_consume;
     let local := match run_halted v with
       | true  -> 0
@@ -241,8 +241,8 @@ let write_place :=
 
 // The local in a place of its own, plus one, that a write of the whole gives a new
 // record. It has nothing to drop.
-let renewed_place :=
-  | (b v : bytes) (place : u32) : u32 -> match node_kind b place = tree_name with
+let renewed_place : bytes -> bytes -> u32 -> u32 :=
+  | b v place -> match node_kind b place = tree_name with
     | false -> 0
     | true  -> (
       let found := lookup_binding b v place (run_binding_count v);
@@ -259,8 +259,8 @@ let renewed_place :=
 // owns nothing, as a record that holds an array does. Nothing here notes such a move,
 // and the capture shares the record of the place. A loan of it or a clause that writes
 // it has ended, as the checker found, so nobody misses the write.
-let may_have_left :=
-  | (v : bytes) (value : u32) : bool -> match run_marked v mark_updates with
+let may_have_left : bytes -> u32 -> bool :=
+  | v value -> match run_marked v mark_updates with
     | false -> false
     | true  -> match value_kind v value with
       | 5  -> opposite (bears_resource v value)
@@ -269,8 +269,8 @@ let may_have_left :=
       | 23 -> opposite (bears_resource v value)
       | _  -> false
 
-let write_held :=
-  | (b v : bytes) (place given at : u32) : u32 -> (
+let write_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v place given at -> (
     let root := written_root b place;
     let held := match true with
       | _ when run_halted v -> 0
@@ -286,16 +286,16 @@ let write_held :=
 
 // A place of its own takes a value again after a move, see renewed_place. Any other one
 // cannot, and that is no use of what moved away.
-let left_empty :=
-  | (b v : bytes) (root : u32) : bool -> (
+let left_empty : bytes -> bytes -> u32 -> bool :=
+  | b v root -> (
     let found := lookup_binding b v root (run_binding_count v);
     match found with
       | 0 -> false
       | _ -> run_binding_state v (found - 1) = held_moved
   )
 
-let write_storage :=
-  | (b v : bytes) (place held given at : u32) : u32 -> (
+let write_storage : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v place held given at -> (
     let node := match run_halted v with
       | true  -> false
       | false -> loan_node v held;
@@ -323,8 +323,8 @@ let write_storage :=
 // The old owner drops with the write, chapter 26, once the place has its new value, so
 // that the way to the place never meets one that has dropped. Nothing runs between the
 // two. Units with pointers wait, as their places have no records of their own.
-let replace_owner :=
-  | (b v : bytes) (place given at : u32) : u32 -> (
+let replace_owner : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v place given at -> (
     let marked := run_marked v mark_updates;
     let old    := match marked with
       | true  -> place_contents b v place 0 at
@@ -338,8 +338,8 @@ let replace_owner :=
       | false -> shared_value shared_unit
   )
 
-let store_plain :=
-  | (b v : bytes) (place storage old given by at : u32) : u32 -> (
+let store_plain : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v place storage old given by at -> (
     let arrays := match true with
       | _ when run_halted v      -> false
       | _ when old = 0           -> false
@@ -371,8 +371,8 @@ let store_plain :=
       )
   )
 
-let replace_storage :=
-  | (v : bytes) (storage whole : u32) : u32 -> (
+let replace_storage : bytes -> u32 -> u32 -> u32 :=
+  | v storage whole -> (
     let _ := store_word v storage (load_word v whole);
     let _ := store_word v (storage + 4) (value_first  v whole);
     let _ := store_word v (storage + 8) (value_second v whole);
@@ -384,8 +384,8 @@ let replace_storage :=
 // takes a loan of it. Then the root gets a copy of the value there, which nothing else
 // has, so what is written through the loan is in the root, and a write of another field
 // keeps this copy.
-let lend_part :=
-  | (b v : bytes) (place permission value : u32) : u32 -> (
+let lend_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v place permission value -> (
     let at    := node_start b place;
     let field := match true with
       | _ when opposite (permission = reads_writes) -> false
@@ -424,16 +424,16 @@ let lend_part :=
   )
 
 // Whether a mut input takes a loan of an element of a local or of a part of one.
-let passes_element :=
-  | (b v : bytes) (pattern argument state : u32) : bool -> match true with
+let passes_element : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v pattern argument state -> match true with
     | _ when opposite (state = held_pending) -> false
     | _ when opposite (input_permission b pattern = reads_writes) -> false
     | _ -> names_element b v (read_place b v argument)
 
 // Whether a place is an element xs[i], or a field in one as xs[i].y, where a local
 // holds xs. What stands before the last index only leads to the element.
-let names_element :=
-  | (b v : bytes) (place : u32) : bool -> (
+let names_element : bytes -> bytes -> u32 -> bool :=
+  | b v place -> (
     let root := written_root b place;
     let (from, _) := range_bounds b root;
     match node_kind b root with
@@ -441,8 +441,8 @@ let names_element :=
       | _                -> false
   )
 
-let starts_local :=
-  | (b v : bytes) (place : u32) : bool -> (
+let starts_local : bytes -> bytes -> u32 -> bool :=
+  | b v place -> (
     let inner := inside_parentheses b place;
     match node_kind b inner with
       | 26 -> starts_local b v (first_child b inner)
@@ -452,8 +452,8 @@ let starts_local :=
 
 // The element gets a value of its own at the place, and the loan names that one. An
 // owner is one already, see lend_part. The indices run once.
-let pass_element :=
-  | (b v : bytes) (place : u32) : u32 -> (
+let pass_element : bytes -> bytes -> u32 -> u32 :=
+  | b v place -> (
     let at   := node_start b place;
     let root := written_root b place;
     let (row, holder) := selected_row b v root;
@@ -486,18 +486,18 @@ let pass_element :=
 
 // Whether a type demands an exclusive loan of this field or element itself, as the
 // result mut {r} u32 of | p -> p.y does. The checker tells, see demands.lyr there.
-let demands_loan :=
-  | (v : bytes) (node : u32) : bool -> load_word v (scalar_row node) = 1
+let demands_loan : bytes -> u32 -> bool :=
+  | v node -> load_word v (scalar_row node) = 1
 
-let writes_element :=
-  | (b v : bytes) (place : u32) : bool -> match run_marked v mark_updates with
+let writes_element : bytes -> bytes -> u32 -> bool :=
+  | b v place -> match run_marked v mark_updates with
     | true  -> node_kind b (written_root b place) = 30
     | false -> false
 
 // Where no place is written, nobody can tell the loan from the value that it lends. An
 // owner is another matter: what takes the owner itself ends it.
-let lend_demanded :=
-  | (b v : bytes) (place : u32) : u32 -> (
+let lend_demanded : bytes -> bytes -> u32 -> u32 :=
+  | b v place -> (
     let at := node_start b place;
     match node_kind b place with
       | _ when run_marked v mark_pointers -> lacking v lacking_loan at
@@ -512,8 +512,8 @@ let lend_demanded :=
       )
   )
 
-let lend_whole :=
-  | (v : bytes) (at value : u32) : u32 -> match true with
+let lend_whole : bytes -> u32 -> u32 -> u32 :=
+  | v at value -> match true with
     | _ when run_halted v           -> 0
     | _ when whole_array v value    -> lent_array v value at
     | _ when bears_resource v value -> plain_value v value_loan value at
@@ -522,15 +522,15 @@ let lend_whole :=
 // Whether a declared function gives an exclusive loan while the checker has told nothing,
 // as in a unit that it refuses. Then nobody knows which places are meant, and a write
 // through the result might go to a copy. The first use of the function asks.
-let loses_writes :=
-  | (b v : bytes) (index value : u32) : bool -> match true with
+let loses_writes : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v index value -> match true with
     | _ when opposite (run_marked v mark_untold)         -> false
     | _ when opposite (run_marked v mark_updates)        -> false
     | _ when opposite (node_kind b value = tree_clauses) -> false
     | _ -> gives_exclusive b v index (first_child b value)
 
-let gives_exclusive :=
-  | (b v : bytes) (index clause : u32) : bool -> (
+let gives_exclusive : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v index clause -> (
     let signature := next_sibling b (run_declaration_name v index);
     let written   := past_effects b (clause_result b clause);
     let ty        := match written with
@@ -545,14 +545,14 @@ let gives_exclusive :=
   )
 
 // The name that a place starts with, or the last element on its path.
-let written_root :=
-  | (b : bytes) (place : u32) : u32 -> match node_kind b place with
+let written_root : bytes -> u32 -> u32 :=
+  | b place -> match node_kind b place with
     | 26 -> written_root b (inside_parentheses b (first_child b place))
     | _  -> place
 
 // What the place holds where its root has this storage, or zero.
-let place_part :=
-  | (b v : bytes) (place storage : u32) : u32 -> match node_kind b place with
+let place_part : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v place storage -> match node_kind b place with
     | 26 -> (
       let atom := first_child b place;
       let held := place_part b v (inside_parentheses b atom) storage;
@@ -567,8 +567,8 @@ let place_part :=
 
 // Whether the place is a field that moved out, see release_field. A write fills it again
 // and has nothing to drop. Units with pointers wait here, too, see replace_owner.
-let field_gone :=
-  | (b v : bytes) (place storage : u32) : bool -> match run_halted v with
+let field_gone : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v place storage -> match run_halted v with
     | true  -> false
     | false -> match node_kind b place with
       | 26 when run_marked v mark_updates -> (
@@ -582,8 +582,8 @@ let field_gone :=
       | _                                 -> false
 
 // The value of the root once its part at the place is value.
-let with_part :=
-  | (b v : bytes) (place storage value at : u32) : u32 -> match node_kind b place with
+let with_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v place storage value at -> match node_kind b place with
     | 26 -> (
       let atom  := first_child b place;
       let inner := inside_parentheses b atom;
@@ -597,8 +597,8 @@ let with_part :=
 
 // A record that a tuple of labels made is the chain of its components, and one that its
 // name made is a nominal value of a record or of such a chain.
-let with_field :=
-  | (b v : bytes) (held label value at : u32) : u32 -> (
+let with_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v held label value at -> (
     let record := match value_kind v held with
       | 5  -> value_second v held
       | 23 -> held
@@ -623,8 +623,8 @@ let with_field :=
   )
 
 // A copy of a value with another word at an offset.
-let with_word :=
-  | (v : bytes) (value offset word at : u32) : u32 -> (
+let with_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v value offset word at -> (
     let made := fresh_copy v value at;
     let _    := match run_halted v with
       | true  -> 0
@@ -633,8 +633,8 @@ let with_word :=
   )
 
 // The chain of fields with another value in one of them.
-let with_link :=
-  | (v : bytes) (link field value at : u32) : u32 -> (
+let with_link : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v link field value at -> (
     let made := fresh_copy v link at;
     let rest := match link = field with
       | true  -> 0
@@ -654,8 +654,8 @@ let with_link :=
   )
 
 // Whether the unit writes a place other than an element, from node on.
-let names_updates :=
-  | (b : bytes) (node : u32) : bool -> match true with
+let names_updates : bytes -> u32 -> bool :=
+  | b node -> match true with
     | _ when node = load_word b 20            -> false
     | _ when exchange_named b node            -> true
     | _ when opposite (node_kind b node = 25) -> names_updates b (node + 20)

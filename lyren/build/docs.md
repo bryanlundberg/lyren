@@ -55,8 +55,8 @@ indentation as written.
 
 ```lyren
 /// The checked sum of two words.
-let checked_add :=
-  | (a : u32, b : u32) : checked_u32 -> (
+let checked_add : (u32, u32) -> checked_u32 :=
+  | (a, b) -> (
     let sum := a + b;
     match sum < a with
       | true  -> overflow

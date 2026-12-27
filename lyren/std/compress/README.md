@@ -26,13 +26,13 @@ let env.std.compress.deflate
 
 let env.std.io.print
 
-let tell :=
-  | (packed : bytes) : u32 -> match deflate.decode 1000 packed with
+let tell : bytes -> u32 :=
+  | packed -> match deflate.decode 1000 packed with
     | deflate.means data -> print.line data
     | deflate.wrong why  -> deflate.explain why |> print.line
 
-let main :=
-  | (_ : u32) : u32 -> (
+let main : u32 -> u32 :=
+  | _ -> (
     let _ := tell "KT(\xca/NU\xc8,VHDc\x01\x00";
     let _ := tell "KT(\xca/NU";
     tell "\x07"

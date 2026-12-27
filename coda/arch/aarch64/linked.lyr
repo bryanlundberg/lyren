@@ -52,8 +52,8 @@ let outer_stack := 0
 // Call the import with number n, which stands at this place. What the bridge has kept
 // for C is on the stack of the program, in order from word 0 on. The stack pointer of
 // the program goes onto the C runtime stack above all overflow inputs.
-let {pub} bridge :=
-  | (b : bytes) (n at to : u32) : u32 -> (
+let {pub} bridge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at to -> (
     let count := imports.inputs b at;
     let seen  := foreign.seen b at;
     let (ints, reals) := counts b at 0 count 0 0;
@@ -77,13 +77,13 @@ let {pub} bridge :=
 
 let in_registers := 8
 
-let beyond :=
-  | (n limit : u32) : u32 -> match n < limit with
+let beyond : u32 -> u32 -> u32 :=
+  | n limit -> match n < limit with
     | true  -> 0
     | false -> n - limit
 
-let counts :=
-  | (b : bytes) (at k count ints reals : u32) : (u32, u32) -> match k with
+let counts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at k count ints reals -> match k with
     | _ when k = count -> (ints, reals)
     | _ -> match foreign.form_of b at k with
       | foreign.hidden     -> counts b at (k + 1) count ints reals
@@ -95,8 +95,8 @@ let counts :=
 
 // Word j of what the bridge has kept is the one for this input. Under AAPCS64 on
 // Linux, each overflow input takes an 8-byte slot at [sp, #8 * slot].
-let hand :=
-  | (b : bytes) (at k count j ints reals slot to : u32) : u32 -> match k with
+let hand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k count j ints reals slot to -> match k with
     | _ when k = count -> to
     | _ -> match foreign.form_of b at k with
       | foreign.hidden -> hand b at (k + 1) count j ints reals slot to
@@ -114,9 +114,8 @@ let hand :=
       | foreign.unsigned _ -> hand_int b at k count j ints reals slot to
       | foreign.range      -> hand_int b at k count j ints reals slot to
 
-let hand_int :=
-  | (b : bytes) (at k count j ints reals slot to : u32) : u32 ->
-    match ints < in_registers with
+let hand_int : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k count j ints reals slot to -> match ints < in_registers with
       | true  ->
         encoder.load b ints bank.spare j to
           |> hand b at (k + 1) count (j + 1) (ints + 1) reals slot
@@ -126,31 +125,31 @@ let hand_int :=
           |> hand b at (k + 1) count (j + 1) (ints + 1) reals (slot + 1)
 
 // A float stays in v0, where a function of the module gives it as well.
-let given :=
-  | (b : bytes) (it : foreign.result) (to : u32) : u32 -> match it with
+let given : bytes -> foreign.result -> u32 -> u32 :=
+  | b it to -> match it with
     | foreign.complete -> to
     | foreign.half     -> encoder.lower_half b 0 0 to
-    | foreign.with_sign n   ->
+    | foreign.with_sign n  ->
       encoder.shl_number b 0 0 0 n to |> encoder.shr_s_number b 0 0 0 n
-    | foreign.with_zeros n  ->
+    | foreign.with_zeros n ->
       encoder.shl_number b 0 0 0 n to |> encoder.shr_u_number b 0 0 0 n
-    | foreign.as_float _    -> to
+    | foreign.as_float _   -> to
 
 // The way out if the system does not give the region. The entry has kept the registers
 // of its caller on the stack.
-let {pub} give_up :=
-  | (b : bytes) (to : u32) : u32 -> encoder.literal b 0 1 0 to |> go_back b
+let {pub} give_up : bytes -> u32 -> u32 :=
+  | b to -> encoder.literal b 0 1 0 to |> go_back b
 
 // Restore the registers of the C runtime caller and return to it.
-let go_back :=
-  | (b : bytes) (to : u32) : u32 ->
+let go_back : bytes -> u32 -> u32 :=
+  | b to ->
     callers b frame.restoring to
       |> encoder.pop_two b 29 30 saved_words
       |> encoder.return b
 
 // The way out with the status in x0.
-let {pub} leave :=
-  | (b : bytes) (to : u32) : u32 ->
+let {pub} leave : bytes -> u32 -> u32 :=
+  | b to ->
     frame.round_as_caller b to
       |> encoder.load b bank.spare 29 outer_stack
       |> encoder.add_number b 1 encoder.stack bank.spare 0
@@ -160,11 +159,11 @@ let {pub} leave :=
 // multiple of 16.
 let saved_words := 12
 
-let callers :=
-  | (b : bytes) (way : frame.direction) (to : u32) : u32 -> from b way 19 to
+let callers : bytes -> frame.direction -> u32 -> u32 :=
+  | b way to -> from b way 19 to
 
-let from :=
-  | (b : bytes) (way : frame.direction) (x to : u32) : u32 -> match x with
+let from : bytes -> frame.direction -> u32 -> u32 -> u32 :=
+  | b way x to -> match x with
     | 29 -> to
     | _  -> frame.two b way x (x + 1) (x - 17) to |> from b way (x + 2)
 
@@ -172,8 +171,8 @@ let from :=
 // whole region, so that no library gets a part of it. Then the parts that a program
 // has can be used. An older system takes the address for a wish, so the answer is
 // compared.
-let {pub} begin :=
-  | (b : bytes) (refused to : u32) : u32 -> (
+let {pub} begin : bytes -> u32 -> u32 -> u32 :=
+  | b refused to -> (
     let lowest    := capacity.lowest b - below;
     let or_refuse := encoder.push_two b 29 30 saved_words to
       |> callers b frame.saving
@@ -220,8 +219,8 @@ let only_there     := 1064994
 
 let read_and_write := 3
 
-let use :=
-  | (b : bytes) (at : u32) (length : (u32, u32)) (refused to : u32) : u32 -> (
+let use : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b at length refused to -> (
     let (low, high) := length;
     encoder.literal b 0 at 0 to
       |> encoder.literal b 1 low high
@@ -231,6 +230,6 @@ let use :=
       |> branches.back b (branches.jump_if_zero 1 0 |> branches.unless) refused
   )
 
-let store :=
-  | (b : bytes) (x address to : u32) : u32 ->
+let store : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x address to ->
     encoder.literal b bank.spare address 0 to |> encoder.store b x bank.spare 0

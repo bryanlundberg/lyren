@@ -55,15 +55,14 @@ let {package} step_count := (
 // like building the pipeline did, settling a take or a skip as many
 // again, a reversed chain, step_by or flat_map its state of two words,
 // and the rest of an expansion a chain; pulls allocate nothing.
-let {pub} reverse :=
-  | (traversal (stages, cursor) : traversal) : reversal ->
-    match flip_settled stages cursor with
+let {pub} reverse : traversal -> reversal :=
+  | (traversal (stages, cursor)) -> match flip_settled stages cursor with
       | flipped_to (turned, start) -> reversed (traversal (turned, start))
       | not_flippable              -> not_double_ended
 
 // flip, once the takes and skips of stages are settled.
-let flip_settled :=
-  | (stages : pipeline) (cursor : u32) : flipped -> match settled stages cursor with
+let flip_settled : pipeline -> u32 -> flipped :=
+  | stages cursor -> match settled stages cursor with
     | unchanged -> flip stages cursor
     | stretched_to (plain, from) -> flip plain  from
     | not_stretchable            -> not_flippable
@@ -72,8 +71,8 @@ let flip_settled :=
 // unchanged when it has none. Every other stage that keeps state stays,
 // for flip and ends.lyr to refuse, and a step_by and a chain are settled
 // through.
-let {package} settled :=
-  | (stages : pipeline) (cursor : u32) : stretch -> match stages with
+let {package} settled : pipeline -> u32 -> stretch :=
+  | stages cursor -> match stages with
     | span_until _           -> unchanged
     | listed _               -> unchanged
     | scalars_until _        -> unchanged
@@ -98,18 +97,17 @@ let {package} settled :=
     | flattening _            -> unchanged
 
 // settled under a stateless stage, which stays outermost.
-let settled_in :=
-  | (stage : outer_stage) (inner : pipeline) (cursor : u32) : stretch ->
-    wrap_stretched stage (settled inner cursor)
+let settled_in : outer_stage -> pipeline -> u32 -> stretch :=
+  | stage inner cursor -> wrap_stretched stage (settled inner cursor)
 
-let wrap_stretched :=
-  | (stage : outer_stage) (inner : stretch) : stretch -> match inner with
+let wrap_stretched : outer_stage -> stretch -> stretch :=
+  | stage inner -> match inner with
     | unchanged -> unchanged
     | stretched_to (plain, from) -> stretched_to (wrap_stage stage plain, from)
     | not_stretchable            -> not_stretchable
 
-let {package} wrap_stage :=
-  | (stage : outer_stage) (inner : pipeline) : pipeline -> match stage with
+let {package} wrap_stage : outer_stage -> pipeline -> pipeline :=
+  | stage inner -> match stage with
     | outer_filter test       -> filtered (test, inner)
     | outer_map change        -> mapped (change, inner)
     | outer_filter_map change -> filter_mapped (change, inner)
@@ -118,9 +116,8 @@ let {package} wrap_stage :=
 // A chain settles its input from the cursor and other from where it
 // starts, or other alone at the cursor once the chain has switched. It is
 // unchanged when neither part had a take or a skip.
-let settled_chain :=
-  | (state : bytes) (input other : pipeline) (cursor : u32) : stretch ->
-    match read_word state 0 with
+let settled_chain : bytes -> pipeline -> pipeline -> u32 -> stretch :=
+  | state input other cursor -> match read_word state 0 with
       | 0 -> (
         let other_start := read_word state 1;
         let other_part  := settled other other_start;
@@ -142,9 +139,8 @@ let settled_chain :=
 
 // A chain of an input from its cursor and of the settled other part, which
 // starts at other_start when nothing in it changed.
-let rechained :=
-  | (input : pipeline) (cursor : u32) (other_part : stretch) (other : pipeline)
-    (other_start : u32) : stretch -> match other_part with
+let rechained : pipeline -> u32 -> stretch -> pipeline -> u32 -> stretch :=
+  | input cursor other_part other other_start -> match other_part with
     | not_stretchable -> not_stretchable
     | unchanged       -> stretched_to (fresh_chain input other other_start, cursor)
     | stretched_to (plain, from) ->
@@ -152,8 +148,8 @@ let rechained :=
 
 // A chain of the input and of other starting at other_start, with a
 // state of its own.
-let fresh_chain :=
-  | (input other : pipeline) (other_start : u32) : pipeline -> (
+let fresh_chain : pipeline -> pipeline -> u32 -> pipeline :=
+  | input other other_start -> (
     let state := alloc 8;
     let _     := write_word state 1 other_start;
     chained (state, input, other)
@@ -161,9 +157,8 @@ let fresh_chain :=
 
 // settled under a step_by, which keeps its state: it counts the items,
 // and the fold changes only where the source starts and ends, not them.
-let settled_stride :=
-  | (state : bytes) (inner : pipeline) (cursor : u32) : stretch ->
-    match settled inner cursor with
+let settled_stride : bytes -> pipeline -> u32 -> stretch :=
+  | state inner cursor -> match settled inner cursor with
       | unchanged -> unchanged
       | stretched_to (plain, from) -> stretched_to (stepping (state, plain), from)
       | not_stretchable            -> not_stretchable
@@ -171,8 +166,8 @@ let settled_stride :=
 // The same items counted from the other end. The new cursor is the old
 // bound and the new bound the old cursor, so items already pulled stay
 // pulled.
-let flip :=
-  | (stages : pipeline) (cursor : u32) : flipped -> match stages with
+let flip : pipeline -> u32 -> flipped :=
+  | stages cursor -> match stages with
     | span_until high            -> flipped_to (span_down  cursor, high)
     | span_down low              -> flipped_to (span_until cursor, low)
     | listed (region, count)     -> flipped_to (listed_down   (region, cursor), count)
@@ -197,8 +192,8 @@ let flip :=
     | flattening (expansion, state, inner) ->
       flat_flipped expansion state inner cursor
 
-let wrap_flipped :=
-  | (stage : outer_stage) (inner : flipped) : flipped -> match inner with
+let wrap_flipped : outer_stage -> flipped -> flipped :=
+  | stage inner -> match inner with
     | flipped_to (turned, start) -> flipped_to (wrap_stage stage turned, start)
     | not_flippable              -> not_flippable
 
@@ -206,17 +201,16 @@ let wrap_flipped :=
 // step_by of the reversed input with a state of its own, which drops
 // the items after the last one aligned with the stride first. settled
 // has already folded the takes and skips of the input.
-let stride_flipped :=
-  | (state : bytes) (inner : pipeline) (cursor : u32) : flipped ->
-    match steps_left inner cursor with
+let stride_flipped : bytes -> pipeline -> u32 -> flipped :=
+  | state inner cursor -> match steps_left inner cursor with
       | not_stepwise -> not_flippable
       | steps count  -> match flip inner cursor with
         | not_flippable -> not_flippable
         | flipped_to (turned, start) ->
           flipped_to (stepping (reversed_stride state count, turned), start)
 
-let {package} steps_left :=
-  | (stages : pipeline) (cursor : u32) : step_count -> match stages with
+let {package} steps_left : pipeline -> u32 -> step_count :=
+  | stages cursor -> match stages with
     | span_until high      -> steps (moved_up cursor high  4294967295 - cursor)
     | listed (_, count)    -> steps (moved_up cursor count 4294967295 - cursor)
     | scalars_until _      -> not_stepwise
@@ -239,23 +233,23 @@ let {package} steps_left :=
     | flattening _         -> not_stepwise
 
 // From start, count steps toward bound, stopping there.
-let moved_up :=
-  | (start bound count : u32) : u32 -> match start with
+let moved_up : u32 -> u32 -> u32 -> u32 :=
+  | start bound count -> match start with
     | _ when start < bound -> match count with
       | _ when count < bound - start -> start + count
       | _                            -> bound
     | _                    -> start
 
 // From start, count steps down toward low, stopping there.
-let moved_down :=
-  | (start low count : u32) : u32 -> match start with
+let moved_down : u32 -> u32 -> u32 -> u32 :=
+  | start low count -> match start with
     | _ when low < start -> match count with
       | _ when count < start - low -> start - count
       | _                          -> low
     | _                  -> start
 
-let reversed_stride :=
-  | (state : bytes) (count : u32) : bytes -> (
+let reversed_stride : bytes -> u32 -> bytes :=
+  | state count -> (
     let stride := read_word state 0;
     let fresh  := state_words 2;
     let _      := write_word fresh 0 stride;
@@ -266,8 +260,8 @@ let reversed_stride :=
 // Of count items a step_by emits the one after to_drop and every stride
 // after it, so from the other end it first drops the items after the
 // last of them.
-let drop_before_last :=
-  | (stride to_drop count : u32) : u32 -> match to_drop with
+let drop_before_last : u32 -> u32 -> u32 -> u32 :=
+  | stride to_drop count -> match to_drop with
     | _ when to_drop < count -> (count - 1 - to_drop) % stride
     | _                      -> count
 
@@ -275,9 +269,8 @@ let drop_before_last :=
 // reversed, it is a flat_map of the reversed input with a state of its
 // own that expands each item last first, and then the words left of the
 // expansion a pull is in, which Rust's next_back also takes last.
-let flat_flipped :=
-  | (expansion : word_expansion) (state : bytes) (inner : pipeline) (cursor : u32)
-    : flipped -> match flip_settled inner cursor with
+let flat_flipped : word_expansion -> bytes -> pipeline -> u32 -> flipped :=
+  | expansion state inner cursor -> match flip_settled inner cursor with
       | not_flippable -> not_flippable
       | flipped_to (turned, start) -> (
         let reversed_items := reversed_expansion expansion;
@@ -287,15 +280,15 @@ let flat_flipped :=
 
 // up_to and down_from expand an item into the same words in opposite
 // orders, and a repetition reads the same either way.
-let reversed_expansion :=
-  | (expansion : word_expansion) : word_expansion -> match expansion with
+let reversed_expansion : word_expansion -> word_expansion :=
+  | expansion -> match expansion with
     | up_to          -> down_from
     | down_from      -> up_to
     | repeated times -> repeated times
 
 // The reversed expansions, then the rest of the one the state is in.
-let rest_last :=
-  | (expansion : word_expansion) (state : bytes) (expanded : traversal) : flipped -> (
+let rest_last : word_expansion -> bytes -> traversal -> flipped :=
+  | expansion state expanded -> (
     let left := read_word state 0;
     let traversal (stages, from) := match left with
       | 0 -> expanded
@@ -307,8 +300,8 @@ let rest_last :=
 // the item less one down to the item less left, for down_from 0 up to
 // left less one, and for a repetition the rest of it over a spent input.
 // left never exceeds the item, which up_to and down_from start it at.
-let rest_flipped :=
-  | (expansion : word_expansion) (left item : u32) : traversal -> match expansion with
+let rest_flipped : word_expansion -> u32 -> u32 -> traversal :=
+  | expansion left item -> match expansion with
     | up_to     -> traversal (span_down (item - left), item)
     | down_from -> traversal (span_until left, 0)
     | repeated times -> (
@@ -320,16 +313,15 @@ let rest_flipped :=
 
 // A take or a skip of inner, once the takes and skips inside inner are
 // folded in.
-let settled_stretch :=
-  | (inner : pipeline) (cursor dropped kept : u32) : stretch ->
-    match settled inner cursor with
+let settled_stretch : pipeline -> u32 -> u32 -> u32 -> stretch :=
+  | inner cursor dropped kept -> match settled inner cursor with
       | unchanged -> stretch_of inner cursor dropped kept
       | stretched_to (plain, from) -> stretch_of plain from   dropped kept
       | not_stretchable            -> not_stretchable
 
 // The items of stages from cursor after dropped of them, at most kept.
-let stretch_of :=
-  | (stages : pipeline) (cursor dropped kept : u32) : stretch -> match stages with
+let stretch_of : pipeline -> u32 -> u32 -> u32 -> stretch :=
+  | stages cursor dropped kept -> match stages with
     | span_until high -> (
       let from := moved_up cursor high dropped;
       stretched_to (span_until (moved_up from high kept), from)
@@ -368,9 +360,8 @@ let stretch_of :=
 // Rust's Chain is double-ended when both parts are: reversed, other's
 // items come first, last first, and then the input's. A chain that has
 // switched has only other left.
-let flip_chain :=
-  | (state : bytes) (input other : pipeline) (cursor : u32) : flipped ->
-    match read_word state 0 with
+let flip_chain : bytes -> pipeline -> pipeline -> u32 -> flipped :=
+  | state input other cursor -> match read_word state 0 with
       | 0 -> (
         let other_start := read_word state 1;
         chain_flipped (flip_settled input cursor) (flip_settled other other_start)
@@ -379,8 +370,8 @@ let flip_chain :=
 
 // The reversed other part comes sooner and the reversed input later, as
 // a chain that chain builds, with a state of its own.
-let chain_flipped :=
-  | (input_part other_part : flipped) : flipped -> match input_part with
+let chain_flipped : flipped -> flipped -> flipped :=
+  | input_part other_part -> match input_part with
     | not_flippable -> not_flippable
     | flipped_to (later, later_from) -> match other_part with
       | not_flippable -> not_flippable

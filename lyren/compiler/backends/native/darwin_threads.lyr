@@ -28,8 +28,8 @@ let zero_w0    := 872415232
 let nonzero_w0 := 889192448
 
 // The names for threads and the two of the report about fuel stand behind all others.
-let thread_call :=
-  | (b : bytes) (index : u32) -> library_call b (index + load_word b 12)
+let thread_call : bytes -> u32 -> u32 :=
+  | b index -> library_call b (index + load_word b 12)
 
 // tbz on the sign: x22 is fuel that is left, and w0 is no error.
 let has_fuel := 3069706262
@@ -38,8 +38,8 @@ let no_error := 922222592
 
 // adr xd, target. Every target precedes the instruction in __text, so
 // the 21-bit distance wraps. Its low two bits sit above the opcode.
-let address_of :=
-  | (b : bytes) (register target : u32) -> (
+let address_of : bytes -> u32 -> u32 -> u32 :=
+  | b register target -> (
     let distance := (target - host_position b) % 2097152;
     let low      := 536870912 * (distance % 4);
     let high     := 32 * (distance / 4);
@@ -50,8 +50,8 @@ let address_of :=
 // and 2. So before the program starts, /dev/null takes each of the three that
 // is closed. It is open in the wrong direction, so that Read and Write fail as
 // before, and close-on-exec.
-let hold_streams :=
-  | (b : bytes) -> (
+let hold_streams : bytes -> u32 :=
+  | b -> (
     let over := pending b always;
     let path := host_position b;
     let _    := arm b "/dev/null\x00\x00\x00";
@@ -81,8 +81,8 @@ let hold_streams :=
 // The memory that all threads share, see socket_process.lyr. Its address lies at x25 + 16,
 // and a spawn copies that. The caller asks for it with the first use or the first spawn,
 // so every worker has it. The system gives a page of it with the first use.
-let share_memory :=
-  | (b : bytes) (failure : u32) : u32 -> (
+let share_memory : bytes -> u32 -> u32 :=
+  | b failure -> (
     // ldr x9,[x25,#16]
     let _    := arm b "\x29\x0b\x40\xf9";
     let held := pending b nonzero_x9;
@@ -96,8 +96,8 @@ let share_memory :=
 
 // A worker frame stores argv as NULL. Refuse there before any shared
 // routine runs.
-let refuse_words :=
-  | (b : bytes) (n : u32) -> (
+let refuse_words : bytes -> u32 -> u32 :=
+  | b n -> (
     let _ := require_words b n;
     // ldr x9,[sp,#88] / cbnz x9,caller / mov w0,#-1
     let _      := arm b "\xe9\x2f\x40\xf9";
@@ -107,8 +107,8 @@ let refuse_words :=
     resolve b caller
   )
 
-let refuse_streams :=
-  | (b : bytes) (n : u32) -> (
+let refuse_streams : bytes -> u32 -> u32 :=
+  | b n -> (
     let _      := require_words b n;
     let _      := arm b "\xe9\x2f\x40\xf9";
     let caller := pending b nonzero_x9;
@@ -125,8 +125,8 @@ let refuse_streams :=
 
 // pipe and tmpfile mark close-on-exec in a second call. Only the caller
 // can fork, so no exec inherits a descriptor in between.
-let refuse_pair :=
-  | (b : bytes) -> (
+let refuse_pair : bytes -> u32 :=
+  | b -> (
     let _      := pair_room b;
     let _      := arm b "\xe9\x2f\x40\xf9";
     let caller := pending b nonzero_x9;
@@ -136,8 +136,8 @@ let refuse_pair :=
     resolve b caller
   )
 
-let worker_guard :=
-  | (b : bytes) (rule : worker_rule) -> match rule with
+let worker_guard : bytes -> worker_rule -> u32 :=
+  | b rule -> match rule with
     | allowed           -> 0
     | refused n         -> refuse_words b n
     | refused_pair      -> refuse_pair b
@@ -145,8 +145,8 @@ let worker_guard :=
 
 // A forked child has only the calling thread. Forget the copied handles
 // there so its exit path never joins a thread it does not have.
-let fork_routine :=
-  | (b : bytes) -> (
+let fork_routine : bytes -> u32 :=
+  | b -> (
     let _ := library_call b 11;
     // cbnz w0,parent / add x10,x25,#64 / eight stp xzr,xzr,[x10,#16i]
     let parent := pending b nonzero_w0;
@@ -160,8 +160,8 @@ let fork_routine :=
 // pthread calls this with x0 = control block. Build the process frame
 // with argc 0, argv NULL, both descriptors -1 and the block at 136. Rebase
 // the copied stacks, take fresh fuel and return 0 from host_spawn.
-let worker_entry :=
-  | (b : bytes) -> (
+let worker_entry : bytes -> u32 :=
+  | b -> (
     let entry := host_position b;
     // stp x29,x30,[sp,#-144]! / mov x29,sp / save x19..x26 at 16..79
     let _ := arm b "\xfd\x7b\xb7\xa9\xfd\x03\x00\x91\xf3\x53\x01\xa9";
@@ -188,8 +188,8 @@ let worker_entry :=
 // Every failure after the frame below exists ends here. free(NULL) does
 // nothing, so one path releases whatever was allocated. [sp] index,
 // [sp + 8] control, [sp + 16] block, [sp + 24] the negative errno.
-let spawn_cleanup :=
-  | (b : bytes) -> (
+let spawn_cleanup : bytes -> u32 :=
+  | b -> (
     let entry := host_position b;
     let _     := arm b "\xe0\x0b\x40\xf9";
     let _     := library_call b 2;
@@ -203,8 +203,8 @@ let spawn_cleanup :=
 // Return the lowest free handle, -EAGAIN when all 16 are live, -ENOMEM or
 // pthread's error. Publish the handle only after the thread exists.
 // Nothing traps while the 32-byte frame is live.
-let spawn_worker :=
-  | (b : bytes) (sockets : bool) -> (
+let spawn_worker : bytes -> bool -> u32 :=
+  | b sockets -> (
     let start   := worker_entry b;
     let cleanup := spawn_cleanup b;
     let entry   := host_position b;
@@ -264,8 +264,8 @@ let spawn_worker :=
   )
 
 // The end of the memory at x19 in a register.
-let memory_end :=
-  | (b : bytes) (register : u32) : u32 -> (
+let memory_end : bytes -> u32 -> u32 :=
+  | b register -> (
     let mib := load_word b 8;
     match mib < 16 with
       | true  -> instruction b (operands_at mib - 23 + register)
@@ -279,8 +279,8 @@ let memory_end :=
 // Copy each 16 KiB of the memory at x19 that are not all zero to x0, which calloc has
 // cleared, so the system gives no page for the others. x9 and x10 then point behind the
 // memory and its copy.
-let copy_memory :=
-  | (b : bytes) : u32 -> (
+let copy_memory : bytes -> u32 :=
+  | b -> (
     // mov x9,x19 / mov x10,x0 / add x11,x19,#(256*mib),lsl #12
     let _ := arm b "\xe9\x03\x13\xaa\xea\x03\x00\xaa";
     let _ := memory_end b 11;
@@ -311,8 +311,8 @@ let copy_memory :=
 
 // Replace (handle, base, length) with (w9, w10). Enter at invalid for
 // (-EINVAL, 0), at zero for a zero length or at done with both set.
-let join_result :=
-  | (b : bytes) -> (
+let join_result : bytes -> (u32, (u32, u32)) :=
+  | b -> (
     let invalid := host_position b;
     let _       := arm b "\xa9\x02\x80\x12";
     let zero    := host_position b;
@@ -326,8 +326,8 @@ let join_result :=
 // (handle, buffer) -> (status, length). Consume the handle, wait, copy at
 // most the buffer's capacity and report the full length. Free the result
 // and the control block. Unknown or repeated handles give (-EINVAL, 0).
-let join_worker :=
-  | (b : bytes) -> (
+let join_worker : bytes -> u32 :=
+  | b -> (
     let (invalid, zero, done) := join_result b;
     let entry  := host_position b;
     let _      := region (b, 3);
@@ -375,8 +375,8 @@ let join_worker :=
 // A worker copies its result to calloc storage, one byte longer so an
 // empty result still has an address, and ends with status 0 through
 // Halt's path. That path joins nothing, flushes and frees the block.
-let finish_worker :=
-  | (b : bytes) -> (
+let finish_worker : bytes -> u32 :=
+  | b -> (
     let entry  := host_position b;
     let _      := region (b, 2);
     let _      := arm b "\xe9\x2f\x40\xf9";
@@ -399,8 +399,8 @@ let finish_worker :=
   )
 
 // The low word of the kernel thread ID distinguishes running threads.
-let thread_identity :=
-  | (b : bytes) -> (
+let thread_identity : bytes -> u32 :=
+  | b -> (
     let entry := host_position b;
     let _     := require_words b 1;
     // pthread_threadid_np(NULL, sp) into a 16-byte slot
@@ -413,8 +413,8 @@ let thread_identity :=
 
 // A join can wait for as long as its worker runs, so the report about fuel
 // comes first. Clear x22 afterwards, or the end at 784 would write it again.
-let report_fuel :=
-  | (b : bytes) -> (
+let report_fuel : bytes -> u32 :=
+  | b -> (
     let fuel := pending b has_fuel;
     let _    := thread_call b 27;
     // str x0,[sp,#-16]! / mov w0,#2 / x1 = format / dprintf / mov x22,#0
@@ -430,8 +430,8 @@ let report_fuel :=
 // so no worker outlives the exit path. A worker has none and closes the descriptor that
 // the caller gave to it. [sp] LR, [sp + 8] index,
 // [sp + 16] control.
-let drain_workers :=
-  | (b : bytes) -> (
+let drain_workers : bytes -> u32 :=
+  | b -> (
     let entry := host_position b;
     let _     := arm b "\xff\x83\x00\xd1\xfe\x03\x00\xf9\xff\x0b\x00\xb9";
     let _     := report_fuel b;

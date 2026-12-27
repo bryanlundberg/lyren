@@ -12,8 +12,8 @@ let env.s0.mem.(bytes)
 // What let x := written; evaluates, and what it adds to the entry of x: mut e gives
 // the value of e and makes x a mutable place, and stack.array makes storage. mut
 // before a place that may change lends that place.
-let initial_value :=
-  | (g b : bytes) (written : u32) : (u32, u32) -> (
+let initial_value : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b written -> (
     let given := match lends_exclusively g b written with
       | true  -> unwrapped b (sibling_of b (first_child b written))
       | false -> 0;
@@ -25,19 +25,19 @@ let initial_value :=
       | _ -> (given, local_changes + storage_mark g b given)
   )
 
-let storage_mark :=
-  | (g b : bytes) (node : u32) : u32 -> match reserves_storage g b node with
+let storage_mark : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> match reserves_storage g b node with
     | true  -> local_storage
     | false -> 0
 
-let lower_initial :=
-  | (g b : bytes) (value marks : u32) : (u32, u32) -> match marks < local_storage with
+let lower_initial : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b value marks -> match marks < local_storage with
     | true  -> lower g b value
     | false -> lower_storage g b (unwrapped b value)
 
 // Whether a node applies the prelude's mut to one operand.
-let lends_exclusively :=
-  | (g b : bytes) (node : u32) : bool -> match node_kind b node = tree_apply with
+let lends_exclusively : bytes -> bytes -> u32 -> bool :=
+  | g b node -> match node_kind b node = tree_apply with
     | false -> false
     | true  -> (
       let head := first_child b node;
@@ -57,8 +57,8 @@ let place_access := (
 
 // A local that owns an array, an exclusive loan and a range of either may be lent
 // exclusively. A shared loan never becomes exclusive.
-let access_of :=
-  | (g b : bytes) (operand : u32) : place_access -> (
+let access_of : bytes -> bytes -> u32 -> place_access :=
+  | g b operand -> (
     let place := unwrapped b operand;
     let local := match node_kind b place = tree_name with
       | true  -> find_local g b place
@@ -83,16 +83,16 @@ let access_of :=
 
 // Whether a range may select from an array that a field of a local holds. The type of a
 // record input is the same for ref and mut, so there the checker alone decides.
-let lends_field_array :=
-  | (g b : bytes) (place : u32) : bool -> match node_kind b place = tree_select with
+let lends_field_array : bytes -> bytes -> u32 -> bool :=
+  | g b place -> match node_kind b place = tree_select with
     | false -> false
     | true  -> match holder_access g b place with
       | writable_place -> true
       | unstated_place -> false
       | shared_loan    -> is_array (unlent (path_type g b place))
 
-let selects_range :=
-  | (b : bytes) (node : u32) : bool -> match node_kind b node = tree_index with
+let selects_range : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_index with
     | false -> false
     | true  -> (
       let index := child_of b (sibling_of b (first_child b node));
@@ -101,8 +101,8 @@ let selects_range :=
 
 // mut xs[a..b], and the range that an exclusive input takes, where mut may be left
 // out.
-let lower_exclusive :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let lower_exclusive : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let place := unwrapped b node;
     let at    := node_start b node;
     match access_of g b place with
@@ -117,9 +117,8 @@ let lower_exclusive :=
   )
 
 // mut e lends a range or a place that the checker found to be one that may change.
-let lend_range :=
-  | (g b : bytes) (head argument : u32) : (u32, u32) ->
-    match selects_range b (unwrapped b argument) with
+let lend_range : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b head argument -> match selects_range b (unwrapped b argument) with
       | true  -> lower_exclusive g b argument
       | false -> match lends_named_place g b (unwrapped b argument) with
         | true  -> lend_named_place g b argument
@@ -127,8 +126,8 @@ let lend_range :=
 
 // A mut input that would take a new value writes to it alone, so it takes none, as the
 // checker says too. An array of a call is one, also where a letter would lend a place.
-let lend_whole :=
-  | (g b : bytes) (argument expected : u32) : (u32, u32) -> (
+let lend_whole : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b argument expected -> (
     let _ := match is_loan expected with
       | true  -> meet_vector g b argument (lent_inside expected)
       | false -> 0;
@@ -152,14 +151,14 @@ let lend_whole :=
       | _                            -> (ty, operand)
   )
 
-let gives_anew :=
-  | (ty expected : u32) : bool -> match is_exclusive expected with
+let gives_anew : u32 -> u32 -> bool :=
+  | ty expected -> match is_exclusive expected with
     | true  -> opposite (is_loan ty)
     | false -> false
 
 // Whether an exclusive input takes the slot that a place of this unit names now.
-let lends_slot :=
-  | (g b : bytes) (argument expected : u32) : bool -> match true with
+let lends_slot : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b argument expected -> match true with
     | _ when opposite (is_exclusive expected) -> false
     | _ when names_slot_inside g b argument   -> true
     | _ -> (
@@ -171,8 +170,8 @@ let lends_slot :=
 // An input that takes a loan borrows the cell or the array that its argument names.
 // An exclusive input takes the array that a local owns or a range as such a loan. A call
 // may give the place of what an input reads.
-let lower_argument :=
-  | (g b : bytes) (argument expected : u32) : (u32, u32) -> (
+let lower_argument : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b argument expected -> (
     let (ty, operand) := lower_lent g b argument expected;
     match is_storage ty with
       | false -> (ty, operand)
@@ -181,8 +180,8 @@ let lower_argument :=
         | false -> (ty, operand)
   )
 
-let lower_lent :=
-  | (g b : bytes) (argument expected : u32) : (u32, u32) -> match true with
+let lower_lent : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b argument expected -> match true with
     | _ when takes_loan expected -> (
       let (field, first) := match node_kind b (unwrapped b argument) = tree_select with
         | true  -> held_field g b argument
@@ -205,8 +204,8 @@ let lower_lent :=
 
 // xs[i] := e; checks i, runs e and writes last, as chapter 10 reads the right side
 // first. So e may read xs or write to it. The elements copy, so nothing drops.
-let lower_write :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let lower_write : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let target := unwrapped b (first_child b node);
     let named  := match names_place b target with
       | true  -> node_with b node tree_assignment role_update
@@ -229,8 +228,8 @@ let lower_write :=
   )
 
 // Whether xs[i].y := e; writes an array, or a part of an array that a field holds.
-let writes_flat :=
-  | (g b : bytes) (node target : u32) : bool -> (
+let writes_flat : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node target -> (
     let part  := path_type g b target;
     let field := node_kind b (unwrapped b (outer_array b target)) = tree_select;
     match true with
@@ -242,8 +241,8 @@ let writes_flat :=
       | _                       -> field
   )
 
-let write_named :=
-  | (g b : bytes) (node target : u32) : (u32, u32) -> (
+let write_named : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b node target -> (
     let (held, record) := match node_kind b target = tree_select with
       | true  -> part_records g b target
       | false -> (0, 0);
@@ -256,9 +255,8 @@ let write_named :=
 // lie in the block of the element, see name_element. The index runs and is checked first.
 // An array in a field of a local is left to write_item_part, since e may put another block
 // there. That of a vector in a field stays while e runs, which the checker proves.
-let writes_part :=
-  | (g b : bytes) (node target : u32) : bool ->
-    match node_with b node tree_assignment role_update with
+let writes_part : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node target -> match node_with b node tree_assignment role_update with
       | false -> false
       | true  -> match node_kind b target = tree_select with
         | false -> false
@@ -266,8 +264,8 @@ let writes_part :=
 
 // Whether a path of fields leads into an element of a vector, or of an array that a local
 // holds or lends itself.
-let stays_during :=
-  | (g b : bytes) (element : u32) : bool -> match true with
+let stays_during : bytes -> bytes -> u32 -> bool :=
+  | g b element -> match true with
     | _ when opposite (selects_element b element)     -> false
     | _ when names_vector g b (first_child b element) -> true
     | _ -> node_kind b (outer_array b element) = tree_name
@@ -276,8 +274,8 @@ let stays_during :=
 // cells, see pointers.lyr. e runs first. An owner that lay there drops once the new one
 // stands in its place, so a failure of e leaves it. A place whose value moved away, which
 // e may do as well, has no records left to fill.
-let write_local :=
-  | (g b : bytes) (node target : u32) : (u32, u32) -> (
+let write_local : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b node target -> (
     let written := sibling_of b (first_child b node);
     let at      := node_start b node;
     let local   := find_local g b (path_start b target);
@@ -312,8 +310,8 @@ let write_local :=
   )
 
 // The type that a write gives a vector whose elements nothing told before.
-let unnamed_vector :=
-  | (g : bytes) (first found : u32) : u32 -> match is_vector first with
+let unnamed_vector : bytes -> u32 -> u32 -> u32 :=
+  | g first found -> match is_vector first with
     | false -> first
     | true  -> match vector_element g first = 0 with
       | false -> first
@@ -321,8 +319,8 @@ let unnamed_vector :=
         | true  -> found
         | false -> first
 
-let lower_element_write :=
-  | (g b : bytes) (node : u32) : (u32, u32) -> (
+let lower_element_write : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let target  := unwrapped b (first_child b node);
     let operand := first_child b target;
     let index   := match node_kind b target = tree_index with
@@ -366,8 +364,8 @@ let lower_element_write :=
 // xs[i] := e; for an array. e may put another array into a field of a local, whose block
 // is found again after it. An element of a vector and its arrays stay while e runs, which
 // the checker proves, so the block found before e serves.
-let write_element :=
-  | (g b : bytes) (node operand index at : u32) : (u32, u32) -> (
+let write_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node operand index at -> (
     let root  := outer_array b operand;
     let field := moves_block g b operand;
     let inner := inner_type g b operand;
@@ -409,8 +407,8 @@ let write_element :=
   )
 
 // Write a value into the place of an element.
-let fill_element :=
-  | (g b : bytes) (element block start place value at : u32) : u32 -> (
+let fill_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b element block start place value at -> (
     let _     := note_effect g;
     let width := words_of element;
     match width with
@@ -426,10 +424,9 @@ let fill_element :=
   )
 
 // One statement stores all words of the element, as new_block does for a literal.
-let write_words :=
-  | (g b : bytes) ((ty, skipped) : (u32, u32)) (block : u32)
-    ((start, place) : (u32, u32)) (width value i : u32) : u32 ->
-    match i = width with
+let write_words :
+  bytes -> bytes -> (u32, u32) -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | g b (ty, skipped) block (start, place) width value i -> match i = width with
       | true  -> emit_byte g 59
       | false -> (
         let _ := match i with

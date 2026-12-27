@@ -14,10 +14,9 @@ let fix_pass := (
   | writing
 )
 
-let fix_children :=
-  | (b uri state cursor : bytes) (node parent depth : u32) (pass : fix_pass)
-    : tree_walk ->
-    match node with
+let fix_children :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> fix_pass -> tree_walk :=
+  | b uri state cursor node parent depth pass -> match node with
       | 0 -> complete_walk
       | _ -> match fix_walk b uri state cursor node parent depth pass with
         | broken_walk   -> broken_walk
@@ -27,10 +26,9 @@ let fix_children :=
         )
 
 // Walk the tree in preorder, which is source order, as the diagnostics do.
-let fix_walk :=
-  | (b uri state cursor : bytes) (node parent depth : u32) (pass : fix_pass)
-    : tree_walk ->
-    match node with
+let fix_walk :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> fix_pass -> tree_walk :=
+  | b uri state cursor node parent depth pass -> match node with
       | _ when opposite (tree_record b node)         -> broken_walk
       | _ when syntax_height_limit < depth           -> broken_walk
       | _ when syntax_node_limit < count_visit state -> broken_walk
@@ -42,14 +40,14 @@ let fix_walk :=
         fix_children b uri state cursor first node (depth + 1) pass
       )
 
-let count_visit :=
-  | (state : bytes) : u32 -> store_word state 16 (load_word state 16 + 1)
+let count_visit : bytes -> u32 :=
+  | state -> store_word state 16 (load_word state 16 + 1)
 
 let fix_limit := 64
 
 // Offer a fix for a node that starts inside the range, at most 64 of them.
-let offer :=
-  | (b uri state cursor : bytes) (node parent : u32) : u32 -> (
+let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b uri state cursor node parent -> (
     let at := node_start b node;
     match node_kind b node with
       | _ when at < load_word state 0         -> 0
@@ -65,8 +63,8 @@ let offer :=
       | _ -> 0
   )
 
-let missing_fix :=
-  | (b uri state cursor : bytes) (node parent at : u32) : u32 -> (
+let missing_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b uri state cursor node parent at -> (
     let text := fix_text b node parent;
     match size text with
       | 0 -> 0
@@ -78,8 +76,8 @@ let missing_fix :=
 // comma of a one-field product and the semicolon after a step. A
 // header, a body or a value needs the author, and so does with, since the
 // match subject before it may have taken a bar.
-let fix_text :=
-  | (b : bytes) (node parent : u32) : bytes -> match node_detail b node with
+let fix_text : bytes -> u32 -> u32 -> bytes :=
+  | b node parent -> match node_detail b node with
     | 2  -> " ->"
     | 5  -> match node_detail b parent with
       | 123 -> "}"
@@ -90,8 +88,8 @@ let fix_text :=
     | 13 -> ";"
     | _  -> ""
 
-let say_fix :=
-  | (b uri state cursor : bytes) (at : u32) (text : bytes) : u32 -> (
+let say_fix : bytes -> bytes -> bytes -> bytes -> u32 -> bytes -> u32 :=
+  | b uri state cursor at text -> (
     let lead := match get (text, 0) with
       | 32 -> 1
       | _  -> 0;
@@ -102,8 +100,8 @@ let say_fix :=
   )
 
 // Open the next fix of the reply up to its title.
-let fix_opening :=
-  | (state : bytes) : u32 -> (
+let fix_opening : bytes -> u32 :=
+  | state -> (
     let count := load_word state 12;
     let _     := store_word state 12 (count + 1);
     let _     := match count with
@@ -114,8 +112,8 @@ let fix_opening :=
 
 // Close the title and write the edit that replaces the source from start
 // to end with text.
-let fix_edit :=
-  | (b uri state cursor : bytes) (start end : u32) (text : bytes) : u32 -> (
+let fix_edit : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bytes -> u32 :=
+  | b uri state cursor start end text -> (
     let (line, column) := position_of b cursor start;
     let (last, stop) := position_of b cursor end;
     let _ := say_text "\",\"kind\":\"quickfix\",\"isPreferred\":true" 0;
@@ -128,8 +126,8 @@ let fix_edit :=
     say_text "\"}]}}}" 0
   )
 
-let say_part :=
-  | (text : bytes) (i end : u32) : u32 -> match i with
+let say_part : bytes -> u32 -> u32 -> u32 :=
+  | text i end -> match i with
     | _ when i = end -> 0
     | _ -> (
       let _ := write (get (text, i));
@@ -137,8 +135,8 @@ let say_part :=
     )
 
 // An error node of detail 4 spans one invalid token.
-let invalid_fix :=
-  | (b uri state cursor : bytes) (node at : u32) : u32 -> (
+let invalid_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b uri state cursor node at -> (
     let end := node_end b node;
     let c   := match node_detail b node with
       | 4 -> token_scalar b at end
@@ -162,8 +160,8 @@ let invalid_fix :=
 
 // The scalar of an invalid token of one character in two or three bytes,
 // or 0. The lexer has checked the sequence.
-let token_scalar :=
-  | (b : bytes) (start end : u32) : u32 -> (
+let token_scalar : bytes -> u32 -> u32 -> u32 :=
+  | b start end -> (
     let lead := source_byte b start;
     match end - start with
       | 2 -> scalar_at b (start + 1) end (lead - 192)
@@ -172,8 +170,8 @@ let token_scalar :=
   )
 
 // The title of a fix for one character, around its code point.
-let title_scalar :=
-  | (state verb : bytes) (c : u32) (tail : bytes) : u32 -> (
+let title_scalar : bytes -> bytes -> u32 -> bytes -> u32 :=
+  | state verb c tail -> (
     let _ := fix_opening state;
     let _ := say_text verb 0;
     let _ := say_hex c 4;
@@ -185,15 +183,15 @@ let title_scalar :=
 // quotes U+201C and U+201D stand for ", as an input method or a word
 // processor may type them. A fix writes that ASCII character, and any
 // other character has no twin: 0.
-let ascii_twin :=
-  | (c : u32) : u32 -> match c with
+let ascii_twin : u32 -> u32 :=
+  | c -> match c with
     | 8220 -> 34
     | 8221 -> 34
     | _ when c - 65281 < 94 -> c - 65248
     | _                     -> 0
 
-let say_twin :=
-  | (b uri state cursor : bytes) (start end c twin : u32) : u32 -> (
+let say_twin : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b uri state cursor start end c twin -> (
     let text := twin_text twin;
     let _    := title_scalar state "Replace U+" c " with ";
     let _    := say_text text 0;
@@ -201,8 +199,8 @@ let say_twin :=
   )
 
 // The twin as the text of a JSON string.
-let twin_text :=
-  | (twin : u32) : bytes -> match twin with
+let twin_text : u32 -> bytes :=
+  | twin -> match twin with
     | 34 -> "\\\""
     | 92 -> "\\\\"
     | _  -> (
@@ -217,8 +215,8 @@ let fix_state := 20
 
 // Quick fixes for request A: the range's ends, then its URI as JSON of at
 // most 4,096 bytes, then the image. A longer URI gets no fix.
-let fix_reply :=
-  | (b : bytes) (left : u32) : u32 -> (
+let fix_reply : bytes -> u32 -> u32 :=
+  | b left -> (
     let (start, after_start) := read_number left 0;
     let (stop, after_stop) := read_number after_start 0;
     let uri  := alloc 4096;

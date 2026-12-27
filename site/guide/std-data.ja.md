@@ -43,8 +43,8 @@ let spent := copy.concat [
 処理の入り口で，形式に誤りがある場合，行が一つもない場合，先頭行がある場合に分けます．先頭行を列名として使うのは，このプログラムが決めた約束です．
 
 ```lyren
-let main :=
-  | (_ : u32) -> match csv.parse csv.comma spent with
+let main : u32 -> u32 :=
+  | _ -> match csv.parse csv.comma spent with
     | csv.wrong (flaw := why, ..) -> csv.explain why |> print.line
     | csv.rows all -> match all with
       | [] -> 0
@@ -62,9 +62,8 @@ let main :=
 集計に使うセルは名前で探します．次の関数のパイプを左から右へ追ってみてください．
 
 ```lyren
-let cell :=
-  | (name : bytes) (names cells : [bytes]) : bytes ->
-    csv.under name names cells |> maybe.or_value ""
+let cell : bytes -> [bytes] -> [bytes] -> bytes :=
+  | name names cells -> csv.under name names cells |> maybe.or_value ""
 ```
 
 2 件目の支出で `cell "yen" names cells` が返すのは文字列の `340` です．[10 進数の読み取り](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/num/README.md)では欄全体を検査します．`digits.spells` が返ったら，`for` 列で見つけた用途の合計にその数を足します．まずお茶代が 1200 円，次に交通費が 340 円と別々に記録され，最後の支出でお茶代が 1280 円に増えます．

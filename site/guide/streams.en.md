@@ -17,8 +17,8 @@ let main :=
     count
   )
 
-let scan :=
-  | (count : u32) : u32 -> (
+let scan : u32 -> u32 :=
+  | count -> (
     let b := read 0;
     match b with
       | 4294967295 -> count
@@ -28,8 +28,8 @@ let scan :=
       )
   )
 
-let pulse :=
-  | (b : u32) : u32 -> match b with
+let pulse : u32 -> u32 :=
+  | b -> match b with
     | 46 -> 35
     | _  -> b
 

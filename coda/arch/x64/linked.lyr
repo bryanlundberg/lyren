@@ -48,8 +48,8 @@ let {pub} call_kind  := 4
 // Call the import with number n, which stands at this place. What the bridge has kept
 // for C is on the stack of the program, the last input at its lowest word. The place of
 // that goes on the other stack, twice if the number of words there would be odd.
-let {pub} bridge :=
-  | (b : bytes) (n at to : u32) : u32 -> (
+let {pub} bridge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at to -> (
     let count := imports.inputs b at;
     let seen  := foreign.seen b at;
     let (ints, reals) := counts b at 0 count 0 0;
@@ -79,13 +79,13 @@ let int_registers   := 6
 
 let float_registers := 8
 
-let beyond :=
-  | (n limit : u32) : u32 -> match n < limit with
+let beyond : u32 -> u32 -> u32 :=
+  | n limit -> match n < limit with
     | true  -> 0
     | false -> n - limit
 
-let counts :=
-  | (b : bytes) (at k count ints reals : u32) : (u32, u32) -> match k with
+let counts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at k count ints reals -> match k with
     | _ when k = count -> (ints, reals)
     | _ -> match foreign.form_of b at k with
       | foreign.hidden     -> counts b at (k + 1) count ints reals
@@ -96,8 +96,8 @@ let counts :=
       | foreign.range      -> counts b at (k + 1) count (ints + 1) reals
 
 // The inputs without a register, the very last one first. Each takes eight bytes.
-let others :=
-  | (b : bytes) (at left seen j ints reals to : u32) : u32 -> match left with
+let others : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at left seen j ints reals to -> match left with
     | 0 -> to
     | _ -> match foreign.form_of b at (left - 1) with
       | foreign.hidden     -> others b at (left - 1) seen j ints reals to
@@ -112,16 +112,16 @@ let others :=
       | foreign.unsigned _ -> other_int b at left seen j ints reals to
       | foreign.range      -> other_int b at left seen j ints reals to
 
-let other_int :=
-  | (b : bytes) (at left seen j ints reals to : u32) : u32 -> (
+let other_int : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at left seen j ints reals to -> (
     let next := match int_registers < ints with
       | true  -> encoder.push_from b (encoder.at (bank.spare, 8 * (seen - j))) to
       | false -> to;
     others b at (left - 1) seen (j - 1) (ints - 1) reals next
   )
 
-let registers :=
-  | (b : bytes) (at k count seen j ints reals to : u32) : u32 -> match k with
+let registers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k count seen j ints reals to -> match k with
     | _ when k = count -> to
     | _ -> match foreign.form_of b at k with
       | foreign.hidden -> registers b at (k + 1) count seen j ints reals to
@@ -138,8 +138,9 @@ let registers :=
       | foreign.unsigned _ -> register_int b at k count seen j ints reals to
       | foreign.range      -> register_int b at k count seen j ints reals to
 
-let register_int :=
-  | (b : bytes) (at k count seen j ints reals to : u32) : u32 -> (
+let register_int :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k count seen j ints reals to -> (
     let next := match ints < int_registers with
       | true  ->
         encoder.load b 1 (input_of ints)
@@ -149,33 +150,33 @@ let register_int :=
   )
 
 // A call of the system has another register for the fourth input.
-let input_of :=
-  | (k : u32) : u32 -> match k with
+let input_of : u32 -> u32 :=
+  | k -> match k with
     | 3 -> encoder.rcx
     | _ -> linux.input_of k
 
 // A float stays in xmm0, where a function of the module gives it as well.
-let given :=
-  | (b : bytes) (it : foreign.result) (to : u32) : u32 -> match it with
+let given : bytes -> foreign.result -> u32 -> u32 :=
+  | b it to -> match it with
     | foreign.complete     -> to
     | foreign.half         -> encoder.move b 0 encoder.rax encoder.rax to
     | foreign.with_sign  n -> shifted b encoder.signed_right n to
     | foreign.with_zeros n -> shifted b encoder.right n to
     | foreign.as_float   _ -> to
 
-let shifted :=
-  | (b : bytes) (way n to : u32) : u32 ->
+let shifted : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b way n to ->
     encoder.shift_number b encoder.left 0 encoder.rax n to
       |> encoder.shift_number b way 0 encoder.rax n
 
 // The way out if the system does not give the region. The entry has kept the registers
 // of its caller on the stack.
-let {pub} give_up :=
-  | (b : bytes) (to : u32) : u32 -> encoder.literal b encoder.rax 1 0 to |> go_back b
+let {pub} give_up : bytes -> u32 -> u32 :=
+  | b to -> encoder.literal b encoder.rax 1 0 to |> go_back b
 
 // Behind the registers of the caller stands what the entry got.
-let go_back :=
-  | (b : bytes) (to : u32) : u32 ->
+let go_back : bytes -> u32 -> u32 :=
+  | b to ->
     encoder.pop b encoder.rsi to
       |> encoder.pop b 15
       |> encoder.pop b 14
@@ -186,8 +187,8 @@ let go_back :=
       |> encoder.return b
 
 // The way out with the status in rdi.
-let {pub} leave :=
-  | (b : bytes) (to : u32) : u32 ->
+let {pub} leave : bytes -> u32 -> u32 :=
+  | b to ->
     encoder.load b 1 encoder.stack (encoder.fixed layout.outer_stack) to
       |> encoder.load_control b (encoder.fixed layout.outer_control)
       |> encoder.move b 0 encoder.rax encoder.rdi
@@ -197,8 +198,8 @@ let {pub} leave :=
 // Seven words make the stack pointer a multiple of 16. First nobody may use the whole
 // region, so that no library gets a part of it. Then the parts that a program has can
 // be used. An older system takes the address for a wish, so the answer is compared.
-let {pub} begin :=
-  | (b : bytes) (refused to : u32) : u32 -> (
+let {pub} begin : bytes -> u32 -> u32 -> u32 :=
+  | b refused to -> (
     let lowest    := capacity.lowest b - below;
     let or_refuse := encoder.push b 3 to
       |> encoder.push b 5
@@ -243,8 +244,8 @@ let only_there     := 1064994
 
 let read_and_write := 3
 
-let use :=
-  | (b : bytes) (from : u32) (length : (u32, u32)) (refused to : u32) : u32 -> (
+let use : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b from length refused to -> (
     let (low, high) := length;
     encoder.literal b encoder.rdi from 0 to
       |> encoder.literal b encoder.rsi low high

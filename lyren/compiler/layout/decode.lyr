@@ -46,15 +46,15 @@ let {pub} dropped := (
   | stopped  fault
 )
 
-let {pub} read_masked :=
-  | (t : layout_target) (r : representation) (b mask : bytes) : (reading, u32) ->
-    match size b with
+let {pub} read_masked :
+  layout_target -> representation -> bytes -> bytes -> (reading, u32) :=
+  | t r b mask -> match size b with
       | _ when fits t r b mask -> read_at t r b mask 0
       | _                      -> (unreadable invalid_bytes, 0)
 
 // The buffer, and a mask unless it is empty, must hold exactly one value.
-let fits :=
-  | (t : layout_target) (r : representation) (b mask : bytes) : bool -> (
+let fits : layout_target -> representation -> bytes -> bytes -> bool :=
+  | t r b mask -> (
     let layout (extent, _, _, _, _, _) := layout_of t r;
     match size mask with
       | 0 -> size b = extent
@@ -62,9 +62,9 @@ let fits :=
       | _                         -> false
   )
 
-let read_at :=
-  | (t : layout_target) (r : representation) (b mask : bytes) (at : u32)
-    : (reading, u32) -> match r with
+let read_at :
+  layout_target -> representation -> bytes -> bytes -> u32 -> (reading, u32) :=
+  | t r b mask at -> match r with
     | option inner -> read_option t inner b mask at
     | fin n        -> read_fin    n    b mask at
     | uint bits    -> read_scalar bits b mask at
@@ -78,8 +78,8 @@ let read_at :=
     | pair _       -> (no_reader, 0)
     | packed _     -> (no_reader, 0)
 
-let read_fin :=
-  | (n : u32) (b mask : bytes) (at : u32) : (reading, u32) -> (
+let read_fin : u32 -> bytes -> bytes -> u32 -> (reading, u32) :=
+  | n b mask at -> (
     let k := code_bytes n;
     match k with
       | _ when unset mask at k -> (unreadable unset_byte, 0)
@@ -92,21 +92,21 @@ let read_fin :=
   )
 
 // Whether one of the k bytes from at on is uninitialized.
-let unset :=
-  | (mask : bytes) (at k : u32) : bool -> match k with
+let unset : bytes -> u32 -> u32 -> bool :=
+  | mask at k -> match k with
     | 0 -> false
     | _ when size mask = 0      -> false
     | _ when get (mask, at) = 0 -> true
     | _                         -> unset mask (at + 1) (k - 1)
 
-let little_endian :=
-  | (b : bytes) (at k : u32) : u32 -> match k with
+let little_endian : bytes -> u32 -> u32 -> u32 :=
+  | b at k -> match k with
     | 0 -> 0
     | _ -> get (b, at) + 256 * little_endian b (at + 1) (k - 1)
 
 // Every bit pattern of an integer or a float is a value, NaNs included.
-let read_scalar :=
-  | (bits : u32) (b mask : bytes) (at : u32) : (reading, u32) -> (
+let read_scalar : u32 -> bytes -> bytes -> u32 -> (reading, u32) :=
+  | bits b mask at -> (
     let k := bits / 8;
     match k with
       | _ when unset mask at k -> (unreadable unset_byte, 0)
@@ -114,29 +114,26 @@ let read_scalar :=
       | _                      -> (scalar_under 0, little_endian b at 4)
   )
 
-let read_boolean :=
-  | (b mask : bytes) (at : u32) : (reading, u32) -> match at with
+let read_boolean : bytes -> bytes -> u32 -> (reading, u32) :=
+  | b mask at -> match at with
     | _ when unset mask at 1 -> (unreadable unset_byte, 0)
     | _ -> match get (b, at) with
       | 0 -> (scalar_under 0, 0)
       | 1 -> (scalar_under 0, 1)
       | _ -> (unreadable invalid_bytes, 0)
 
-let {pub} read_value :=
-  | (t : layout_target) (r : representation) (b : bytes) : (reading, u32) ->
-    read_masked t r b (alloc 0)
+let {pub} read_value : layout_target -> representation -> bytes -> (reading, u32) :=
+  | t r b -> read_masked t r b (alloc 0)
 
-let {pub} drop_value :=
-  | (t : layout_target) (r : representation) (b mask : bytes) : dropped ->
-    match size b with
+let {pub} drop_value : layout_target -> representation -> bytes -> bytes -> dropped :=
+  | t r b mask -> match size b with
       | _ when fits t r b mask -> drops_at t r b mask 0
       | _                      -> stopped invalid_bytes
 
 // Drop the initialized fields of the active alternative and count the boxes
 // released. None drops nothing and reads only its carrier or tag.
-let drops_at :=
-  | (t : layout_target) (r : representation) (b mask : bytes) (at : u32) : dropped ->
-    match r with
+let drops_at : layout_target -> representation -> bytes -> bytes -> u32 -> dropped :=
+  | t r b mask at -> match r with
     | box _        -> box_drop t b mask at
     | option inner -> option_drops t inner b mask at
     | pair (first, second)   ->
@@ -154,8 +151,8 @@ let drops_at :=
 
 // Releasing a box reads its pointer word, which must be initialized and,
 // where the target reserves zero, nonzero.
-let box_drop :=
-  | (t : layout_target) (b mask : bytes) (at : u32) : dropped -> (
+let box_drop : layout_target -> bytes -> bytes -> u32 -> dropped :=
+  | t b mask at -> (
     let layout (extent, _, _, _, start, spare) := reference_layout t;
     match spare with
       | _ when unset mask at extent -> stopped unset_byte
@@ -166,33 +163,33 @@ let box_drop :=
 
 // A niche code fits a word. Wider carriers hold it only when their upper
 // bytes are zero.
-let carrier_is :=
-  | (b : bytes) (at width code : u32) : bool -> match width with
+let carrier_is : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at width code -> match width with
     | _ when width < 5 -> little_endian b at width = code
     | _ when 0 < little_endian b (at + 4) (width - 4) -> false
     | _                                               -> little_endian b at 4 = code
 
 // The second field starts at offset in the product.
-let product_drops :=
-  | (t : layout_target) (first second : representation) (offset : u32) (b : bytes)
-    (mask : bytes, at : u32) : dropped -> match drops_at t first b mask at with
+let product_drops :
+  layout_target -> representation -> representation -> u32 -> bytes -> (bytes, u32) ->
+    dropped :=
+  | t first second offset b (mask, at) -> match drops_at t first b mask at with
     | stopped why    -> stopped why
     | released boxes -> match drops_at t second b mask (at + offset) with
       | stopped why   -> stopped why
       | released more -> released (boxes + more)
 
-let read_option :=
-  | (t : layout_target) (payload : representation) (b mask : bytes) (at : u32)
-    : (reading, u32) -> match alternative t payload b mask at with
+let read_option :
+  layout_target -> representation -> bytes -> bytes -> u32 -> (reading, u32) :=
+  | t payload b mask at -> match alternative t payload b mask at with
     | none_stored        -> (none_under 0, 0)
     | some_stored inside -> wrapped (read_at t payload b mask inside)
     | undecided why      -> (unreadable why, 0)
 
 // Select the alternative from the carrier or the tag alone. The payload is
 // read only for some.
-let alternative :=
-  | (t : layout_target) (payload : representation) (b mask : bytes) (at : u32)
-    : choice -> (
+let alternative : layout_target -> representation -> bytes -> bytes -> u32 -> choice :=
+  | t payload b mask at -> (
     let inner := layout_of t payload;
     let layout (_, align, niche, width, _, _) := inner;
     match codec_of (inhabited payload) inner with
@@ -209,8 +206,8 @@ let alternative :=
           | _ -> undecided invalid_bytes
   )
 
-let wrapped :=
-  | (inner : (reading, u32)) : (reading, u32) -> (
+let wrapped : (reading, u32) -> (reading, u32) :=
+  | inner -> (
     let (found, value) := inner;
     match found with
       | none_under somes   -> (none_under   (somes + 1), value)
@@ -219,9 +216,9 @@ let wrapped :=
       | unreadable _       -> inner
   )
 
-let option_drops :=
-  | (t : layout_target) (payload : representation) (b mask : bytes) (at : u32)
-    : dropped -> match alternative t payload b mask at with
+let option_drops :
+  layout_target -> representation -> bytes -> bytes -> u32 -> dropped :=
+  | t payload b mask at -> match alternative t payload b mask at with
     | none_stored        -> released 0
     | some_stored inside -> drops_at t payload b mask inside
     | undecided why      -> stopped why

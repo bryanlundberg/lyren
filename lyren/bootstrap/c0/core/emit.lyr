@@ -5,8 +5,8 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put)
 
-let box_field :=
-  | (b : bytes) (n : u32) : u32 -> match n with
+let box_field : bytes -> u32 -> u32 :=
+  | b n -> match n with
     | 0 -> new_record b 0
     | 1 -> 0
     | _ -> (
@@ -15,22 +15,22 @@ let box_field :=
       pack_words b n
     )
 
-let new_record :=
-  | (b : bytes) (n : u32) : u32 -> (
+let new_record : bytes -> u32 -> u32 :=
+  | b n -> (
     let bytes_needed := lit b (n * 4);
     let region       := call_helper b at_allocate 1;
     ins b 2
   )
 
-let add_number :=
-  | (b : bytes) (n : u32) : u32 -> (
+let add_number : bytes -> u32 -> u32 :=
+  | b n -> (
     let delta := lit b n;
     ins b 5
   )
 
 // The writer leaves the address after its word.
-let pack_words :=
-  | (b : bytes) (n : u32) : u32 -> (
+let pack_words : bytes -> u32 -> u32 :=
+  | b n -> (
     let swap  := ins b 4;
     let store := call_helper b at_write_word (0 - 1);
     match n with
@@ -42,14 +42,14 @@ let pack_words :=
   )
 
 // Replace the address of a record with its words.
-let unbox_field :=
-  | (b : bytes) (n : u32) : u32 -> match n with
+let unbox_field : bytes -> u32 -> u32 :=
+  | b n -> match n with
     | 0 -> ins b 2
     | 1 -> 0
     | _ -> unpack_words b n
 
-let unpack_words :=
-  | (b : bytes) (n : u32) : u32 -> match n with
+let unpack_words : bytes -> u32 -> u32 :=
+  | b n -> match n with
     | 1 -> call_helper b at_load_field 0
     | _ -> (
       let copy := ins b 3;
@@ -60,8 +60,8 @@ let unpack_words :=
     )
 
 // Keep the row of main for those that look for its instructions.
-let entry_point :=
-  | (b : bytes) : u32 -> (
+let entry_point : bytes -> u32 :=
+  | b -> (
     let entry := declared_entry b;
     match entry with
       | 0 -> fail b 22
@@ -71,8 +71,8 @@ let entry_point :=
 // The row of main, whose input and result are u32 or (). Zero if the unit
 // declares none, as a library does. Any other main is an error at its name,
 // since the end of the unit says nothing about it.
-let {pub} declared_entry :=
-  | (b : bytes) : u32 -> (
+let {pub} declared_entry : bytes -> u32 :=
+  | b -> (
     let id   := word b at_main;
     let kind := match id with
       | 0 -> 0
@@ -86,8 +86,8 @@ let {pub} declared_entry :=
       | _                        -> refuse_entry b id token_rows
   )
 
-let can_start :=
-  | (b : bytes) (entry : u32) : bool -> match entry with
+let can_start : bytes -> u32 -> bool :=
+  | b entry -> match entry with
     | 0 -> false
     | _ when plain_type (word b (entry + 8)) -> plain_type (word b (entry + 12))
     | _                                      -> false
@@ -98,15 +98,15 @@ let plain_type :=
   | (_ : u32) : bool -> false
 
 // Only a constructor of this name has no let of its own. It starts nothing.
-let refuse_entry :=
-  | (b : bytes) (id p : u32) : u32 -> match word b p with
+let refuse_entry : bytes -> u32 -> u32 -> u32 :=
+  | b id p -> match word b p with
     | 0 -> 0
     | 128 when word b (p + 12) = id -> at_token b (p + 12) 46
     | _                             -> refuse_entry b id (p + 12)
 
 // Check a unit that needs no main.
-let {pub} check_unit :=
-  | (b : bytes) : u32 -> (
+let {pub} check_unit : bytes -> u32 :=
+  | b -> (
     let count := analyze b false;
     let _     := declared_entry b;
     count
@@ -126,16 +126,16 @@ let {pub} compile_unit : bytes -> u32 :=
 // Each function ends in its sole Return, so the passes below go from function
 // to function. Only the first instruction of one has a live byte and a word
 // for its new place. The byte of a function that stays is its length, or 255.
-let shake_clear :=
-  | (b : bytes) (i count : u32) : u32 -> match i < count with
+let shake_clear : bytes -> u32 -> u32 -> u32 :=
+  | b i count -> match i < count with
     | false -> 0
     | true  -> (
       let _ := save b (live_rows + i) 0;
       shake_clear b (i + 4) count
     )
 
-let shake_add :=
-  | (b : bytes) (start base n : u32) : u32 -> match true with
+let shake_add : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start base n -> match true with
     | _ when start < base -> n
     | _ when 0 < get (b, live_rows + start) -> n
     | _ -> (
@@ -144,8 +144,8 @@ let shake_add :=
       n + 1
     )
 
-let shake_roots :=
-  | (b roots : bytes) (left base n : u32) : u32 -> match left with
+let shake_roots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b roots left base n -> match left with
     | 0 -> n
     | _ -> (
       let first := word roots ((left - 1) * 4);
@@ -154,8 +154,8 @@ let shake_roots :=
     )
 
 // Add the functions that the instructions from place p on call.
-let shake_body :=
-  | (b : bytes) (start p base n : u32) : u32 -> (
+let shake_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start p base n -> (
     let op := get (b, p);
     match op with
       | _ when 3 < op - 12 -> shake_body b start (p + 5) base n
@@ -172,19 +172,19 @@ let shake_body :=
       | _                             -> shake_body b start (p + 5) base n
   )
 
-let shake_call :=
-  | (b : bytes) (start p base n : u32) : u32 ->
+let shake_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start p base n ->
     shake_add b (word b (p + 1)) base n |> shake_body b start (p + 5) base
 
 // Whether the instruction at place p ends a frame. Only a call in tail position
 // jumps right behind that. The move that takes a frame has a distance below zero.
-let gives_frame :=
-  | (b : bytes) (p : u32) : bool -> match get (b, p) with
+let gives_frame : bytes -> u32 -> bool :=
+  | b p -> match get (b, p) with
     | 14 when word b (p + 1) = word b at_move -> word b (p - 4) < frame_bytes
     | _                                       -> false
 
-let shake_visit :=
-  | (b : bytes) (base n : u32) : u32 -> match n with
+let shake_visit : bytes -> u32 -> u32 -> u32 :=
+  | b base n -> match n with
     | 0 -> 0
     | _ -> (
       let first := word b (root_rows + (n - 1) * 4);
@@ -197,8 +197,8 @@ let shake_visit :=
     )
 
 // Where the function ends that starts with instruction i.
-let {pub} function_end :=
-  | (b : bytes) (i : u32) : u32 -> (
+let {pub} function_end : bytes -> u32 -> u32 :=
+  | b i -> (
     let kept := get (b, live_rows + i);
     match kept with
       | 0   -> behind_return b i
@@ -206,13 +206,13 @@ let {pub} function_end :=
       | _   -> i + kept
   )
 
-let behind_return :=
-  | (b : bytes) (i : u32) : u32 -> match get (b, instruction_rows + i * 5) with
+let behind_return : bytes -> u32 -> u32 :=
+  | b i -> match get (b, instruction_rows + i * 5) with
     | 15 -> i + 1
     | _  -> behind_return b (i + 1)
 
-let shake_index :=
-  | (b : bytes) (i count dst : u32) : u32 -> match i = count with
+let shake_index : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i count dst -> match i = count with
     | true  -> dst
     | false -> (
       let end := function_end b i;
@@ -224,8 +224,8 @@ let shake_index :=
         )
     )
 
-let shake_copy :=
-  | (b : bytes) (i count base : u32) : u32 -> match i = count with
+let shake_copy : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i count base -> match i = count with
     | true  -> 0
     | false -> (
       let end   := function_end b i;
@@ -237,8 +237,8 @@ let shake_copy :=
 
 // Move the instructions of a function down, from its k-th on. A jump inside of
 // it moves with it, and any other target is the start of a function.
-let move_code :=
-  | (b : bytes) (first length base down k : u32) : u32 -> match k = length with
+let move_code : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first length base down k -> match k = length with
     | true  -> 0
     | false -> (
       let p     := instruction_rows + (first + k) * 5;
@@ -255,8 +255,8 @@ let move_code :=
     )
 
 // The runtime stays in front of all functions.
-let {pub} shake :=
-  | (b : bytes) (count : u32) (roots : bytes) (n : u32) : u32 -> (
+let {pub} shake : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b count roots n -> (
     let base     := word b at_runtime_end;
     let _        := shake_clear b 0 count;
     let queued   := shake_roots b roots n base 0;

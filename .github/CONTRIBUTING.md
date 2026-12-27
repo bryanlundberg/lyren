@@ -235,6 +235,18 @@ bindings that merely pass a result along.
   [fills lines](../lyren/fmt/README.md#names-of-an-import). Keep related local
   bindings together. Inside a function, use blank lines only to separate
   distinct groups of work.
+- Write a function in one form. Its type stands behind its name, with an arrow behind
+  each input, and its clauses name the inputs without types:
+
+  ```lyren full
+  let clamp : u32 -> u32 -> u32 -> u32 :=
+    | low high n when n    < low -> low
+    | low high n when high < n   -> high
+    | _ _ n -> n
+  ```
+
+  Leave the type out where the compiler infers all of it, as for a lambda that is an
+  argument. Never write a type at an input of a clause that has a declared type.
 - Put clauses, constructors and `match` arms on separate lines. Indent
   and align sibling bars. `lyr fmt` [aligns](../lyren/fmt/README.md#alignment)
   the labels, bindings, arrows and words of related lines in both dialects, and

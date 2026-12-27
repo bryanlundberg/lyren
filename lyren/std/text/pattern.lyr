@@ -52,8 +52,8 @@ let {pub} flaw := (
   | lone_escape
 )
 
-let {pub} explain :=
-  | (what : flaw) : bytes -> match what with
+let {pub} explain : flaw -> bytes :=
+  | what -> match what with
     | open_class    -> "[ has no ]"
     | unknown_class -> "no class has this name"
     | backwards     -> "the range ends before it starts"
@@ -61,19 +61,19 @@ let {pub} explain :=
 
 // Read a pattern for a text. A / is a character like the others, so * goes
 // over it. This is fnmatch without a flag.
-let {pub} for_text :=
-  | (text : bytes) : reading -> match read_items text (size text) 0 [] with
+let {pub} for_text : bytes -> reading :=
+  | text -> match read_items text (size text) 0 [] with
     | stops problem -> wrong problem
     | listed items  -> parsed (whole items)
 
 // Read a pattern for a path. Only a / of the pattern stands for a /, as in
 // path.Match of Go. The name ** stands for any number of names, also for none.
 // At the end it stands for one or more, so src/** is all that src holds.
-let {pub} for_path :=
-  | (text : bytes) : reading -> read_names text 0 []
+let {pub} for_path : bytes -> reading :=
+  | text -> read_names text 0 []
 
-let read_names :=
-  | (text : bytes) (at : u32) (done : [name]) : reading ->
+let read_names : bytes -> u32 -> [name] -> reading :=
+  | text at done ->
     let stop := scan.until 47 text at
     let next := match true with
       | _ when find.is_slice "**" text at stop -> listed []
@@ -87,16 +87,16 @@ let read_names :=
           | _                       -> read_names text (stop + 1) names
 
 // Only ** gives no items for a name with characters.
-let name_of :=
-  | (items : [item]) (length : u32) : name -> match items with
+let name_of : [item] -> u32 -> name :=
+  | items length -> match items with
     | [] -> match length with
       | 0 -> single []
       | _ -> several
     | [_, .._] -> single items
 
 // The items were read from left to right, so the last one came first.
-let names_ahead :=
-  | (names later : [name]) : [name] -> match names with
+let names_ahead : [name] -> [name] -> [name] :=
+  | names later -> match names with
     | []              -> later
     | [first, ..rest] -> names_ahead rest [first, ..later]
 
@@ -105,8 +105,8 @@ let list := (
   | stops  (at : u32, flaw : flaw)
 )
 
-let read_items :=
-  | (text : bytes) (stop at : u32) (done : [item]) : list -> match at with
+let read_items : bytes -> u32 -> u32 -> [item] -> list :=
+  | text stop at done -> match at with
     | _ when at = stop -> listed (items_ahead done [])
     | _ -> match get (text, at) with
       | 42 -> read_items text stop (at + 1) [run, ..done]
@@ -122,14 +122,14 @@ let read_items :=
         | stands (code, after) ->
           read_items text stop after [one (characters.only code), ..done]
 
-let items_ahead :=
-  | (items later : [item]) : [item] -> match items with
+let items_ahead : [item] -> [item] -> [item] :=
+  | items later -> match items with
     | []              -> later
     | [first, ..rest] -> items_ahead rest [first, ..later]
 
 // The character at an index of a pattern, which can have a \ in front of it.
-let character :=
-  | (text : bytes) (stop at : u32) : place -> match get (text, at) with
+let character : bytes -> u32 -> u32 -> place :=
+  | text stop at -> match get (text, at) with
     | 92 when at + 1 = stop -> missing
     | 92 -> characters.decode text (at + 1) |> stands
     | _  -> characters.decode text at |> stands
@@ -141,17 +141,16 @@ let place := (
 )
 
 // Behind the [ and the sign that turns the class around.
-let class_start :=
-  | (text : bytes) (stop open : u32) : u32 -> match open + 1 with
+let class_start : bytes -> u32 -> u32 -> u32 :=
+  | text stop open -> match open + 1 with
     | _ when open + 1 = stop -> stop
     | _ -> match get (text, open + 1) with
       | 33 -> open + 2
       | 94 -> open + 2
       | _  -> open + 1
 
-let set_of :=
-  | (ranges : [characters.range]) (open start : u32) : characters.set ->
-    match start with
+let set_of : [characters.range] -> u32 -> u32 -> characters.set :=
+  | ranges open start -> match start with
     | _ when start = open + 1 -> characters.among  ranges
     | _                       -> characters.except ranges
 
@@ -160,9 +159,8 @@ let class := (
   | flawed (at : u32, flaw : flaw)
 )
 
-let read_class :=
-  | (text : bytes) (stop open at : u32) (done : [characters.range]) : class ->
-    match sign_at text stop at done with
+let read_class : bytes -> u32 -> u32 -> u32 -> [characters.range] -> class :=
+  | text stop open at done -> match sign_at text stop at done with
       | nothing   -> flawed (at := open, flaw := open_class)
       | ending    -> closed (ranges := done, after := at + 1)
       | name_next -> match characters.class_at text at with
@@ -183,8 +181,8 @@ let sign := (
   | character_next
 )
 
-let sign_at :=
-  | (text : bytes) (stop at : u32) (done : [characters.range]) : sign -> match at with
+let sign_at : bytes -> u32 -> u32 -> [characters.range] -> sign :=
+  | text stop at done -> match at with
     | _ when at = stop -> nothing
     | _ -> match get (text, at) with
       | 91 when find.is_at "[:" text at -> name_next
@@ -198,8 +196,8 @@ let interval := (
   | broken (at : u32, flaw : flaw)
 )
 
-let read_range :=
-  | (text : bytes) (stop at : u32) : interval -> match character text stop at with
+let read_range : bytes -> u32 -> u32 -> interval :=
+  | text stop at -> match character text stop at with
     | missing -> broken (at := at, flaw := lone_escape)
     | stands (low, after) -> match range_end text stop after low with
       | missing -> broken (at := after + 1, flaw := lone_escape)
@@ -209,32 +207,31 @@ let read_range :=
 
 // The last character of a range. Without a - in front of another member, the
 // range has the one character.
-let range_end :=
-  | (text : bytes) (stop at low : u32) : place -> match at + 1 with
+let range_end : bytes -> u32 -> u32 -> u32 -> place :=
+  | text stop at low -> match at + 1 with
     | _ when at + 1 < stop -> match get (text, at) with
       | 45 when get (text, at + 1) = 93 -> stands (low, at)
       | 45 -> character text stop (at + 1)
       | _  -> stands (low, at)
     | _                    -> stands (low, at)
 
-let joined :=
-  | (more done : [characters.range]) : [characters.range] -> match more with
+let joined : [characters.range] -> [characters.range] -> [characters.range] :=
+  | more done -> match more with
     | []              -> done
     | [first, ..rest] -> joined rest [first, ..done]
 
 // Whether a pattern stands for all of a text.
-let {pub} matches :=
-  | (pattern : glob) (text : bytes) : bool -> match pattern with
+let {pub} matches : glob -> bytes -> bool :=
+  | pattern text -> match pattern with
     | whole items -> covers text (size text) items 0 straight
     | path names  -> leads text names 0 direct
 
 // The texts that a pattern stands for, in their order.
-let {pub} chosen :=
-  | (pattern : glob) (texts : [bytes]) : [bytes] ->
-    chosen_from pattern texts [] |> reversed
+let {pub} chosen : glob -> [bytes] -> [bytes] :=
+  | pattern texts -> chosen_from pattern texts [] |> reversed
 
-let chosen_from :=
-  | (pattern : glob) (texts done : [bytes]) : [bytes] -> match texts with
+let chosen_from : glob -> [bytes] -> [bytes] -> [bytes] :=
+  | pattern texts done -> match texts with
     | [] -> done
     | [first, ..rest] -> match matches pattern first with
       | true  -> chosen_from pattern rest [first, ..done]
@@ -249,9 +246,8 @@ let retry := (
 )
 
 // Whether the items stand for the text from an index up to stop.
-let covers :=
-  | (text : bytes) (stop : u32) (items : [item]) (at : u32) (back : retry) : bool ->
-    match step_of text stop items at with
+let covers : bytes -> u32 -> [item] -> u32 -> retry -> bool :=
+  | text stop items at back -> match step_of text stop items at with
       | complete   -> true
       | too_long   -> false
       | opens rest -> covers text stop rest at (behind (items := rest, from := at))
@@ -272,8 +268,8 @@ let step := (
   | moves (rest : [item], after : u32)
 )
 
-let step_of :=
-  | (text : bytes) (stop : u32) (items : [item]) (at : u32) : step -> match items with
+let step_of : bytes -> u32 -> [item] -> u32 -> step :=
+  | text stop items at -> match items with
     | [] -> match at with
       | _ when at = stop -> complete
       | _                -> differs
@@ -283,8 +279,8 @@ let step_of :=
         | _ when at = stop -> too_long
         | _                -> step_over text set rest at
 
-let step_over :=
-  | (text : bytes) (set : characters.set) (rest : [item]) (at : u32) : step ->
+let step_over : bytes -> characters.set -> [item] -> u32 -> step :=
+  | text set rest at ->
     let (code, after) := characters.decode text at
     match characters.has set code with
       | true  -> moves (rest := rest, after := after)
@@ -299,9 +295,8 @@ let detour := (
 
 // Whether the names stand for the path from an index on, where a name starts.
 // Behind the last name the index is one more than the size of the path.
-let leads :=
-  | (text : bytes) (names : [name]) (at : u32) (back : detour) : bool ->
-    match turn_of text names at with
+let leads : bytes -> [name] -> u32 -> detour -> bool :=
+  | text names at back -> match turn_of text names at with
       | arrived     -> true
       | lost        -> false
       | passes rest -> leads text rest at (past (names := rest, from := at))
@@ -320,8 +315,8 @@ let turn := (
   | enters (rest : [name], after : u32)
 )
 
-let turn_of :=
-  | (text : bytes) (names : [name]) (at : u32) : turn -> match names with
+let turn_of : bytes -> [name] -> u32 -> turn :=
+  | text names at -> match names with
     | [] -> match at with
       | _ when size text < at -> arrived
       | _                     -> astray
@@ -331,8 +326,8 @@ let turn_of :=
         | several      -> passes rest
         | single items -> enter_name text items rest at
 
-let enter_name :=
-  | (text : bytes) (items : [item]) (rest : [name]) (at : u32) : turn ->
+let enter_name : bytes -> [item] -> [name] -> u32 -> turn :=
+  | text items rest at ->
     let stop := scan.until 47 text at
     match covers text stop items at straight with
       | true  -> enters (rest := rest, after := stop + 1)
@@ -340,28 +335,28 @@ let enter_name :=
 
 // The pattern that stands for one text alone, with a \ before each sign that
 // would mean something else.
-let {pub} escape :=
-  | (text : bytes) : bytes ->
+let {pub} escape : bytes -> bytes :=
+  | text ->
     let pattern := count_signs text 0 (size text) |> alloc
     let _       := escape_into pattern text 0 0
     pattern
 
-let count_signs :=
-  | (text : bytes) (at sum : u32) : u32 -> match at with
+let count_signs : bytes -> u32 -> u32 -> u32 :=
+  | text at sum -> match at with
     | _ when at = size text -> sum
     | _ -> match is_sign (get (text, at)) with
       | true  -> count_signs text (at + 1) (sum + 1)
       | false -> count_signs text (at + 1) sum
 
-let is_sign :=
-  | (code : u32) : bool -> match code with
+let is_sign : u32 -> bool :=
+  | code -> match code with
     | 42 -> true
     | 63 -> true
     | 91 -> true
     | _  -> code = 92
 
-let escape_into :=
-  | (pattern text : bytes) (from at : u32) : u32 -> match from with
+let escape_into : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | pattern text from at -> match from with
     | _ when from = size text -> at
     | _ ->
       let code := get (text, from)

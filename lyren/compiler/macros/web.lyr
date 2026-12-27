@@ -15,8 +15,8 @@ let main :=
   )
 
 // Zero is the sentinel. Reserve padding for the final lookahead.
-let ingest :=
-  | (s : bytes) (i : u32) : u32 -> (
+let ingest : bytes -> u32 -> u32 :=
+  | s i -> (
     let c := read 0;
     match c with
       | 4294967295        -> i
@@ -33,8 +33,8 @@ let form := (
 
 // The cursor skips whole identifiers, strings and comments. Ordinary
 // private macros keep their original spelling for the next filter.
-let expand :=
-  | (s out : bytes) (i : u32) : u32 -> (
+let expand : bytes -> bytes -> u32 -> u32 :=
+  | s out i -> (
     let c := get (s, i);
     match c with
       | 0 -> finish_unit s out 0
@@ -74,11 +74,11 @@ let expand :=
       )
   )
 
-let triple :=
-  | (s : bytes) (i : u32) : bool -> prefix s i "\"\"\"" 3
+let triple : bytes -> u32 -> bool :=
+  | s i -> prefix s i "\"\"\"" 3
 
-let skip :=
-  | (s : bytes) (i : u32) (quoted : bool) : u32 -> match get (s, i) with
+let skip : bytes -> u32 -> bool -> u32 :=
+  | s i quoted -> match get (s, i) with
     | 0              -> i
     | 10             -> i
     | 34 when quoted -> i + 1
@@ -87,13 +87,13 @@ let skip :=
       | _ -> skip s (i + 2) quoted
     | _              -> skip s (i + 1) quoted
 
-let keyword :=
-  | (s : bytes) (i end : u32) (word : bytes) : bool -> match end - i = size word with
+let keyword : bytes -> u32 -> u32 -> bytes -> bool :=
+  | s i end word -> match end - i = size word with
     | true  -> prefix s i word (end - i)
     | false -> false
 
-let prefix :=
-  | (s : bytes) (i : u32) (word : bytes) (n : u32) : bool -> match n with
+let prefix : bytes -> u32 -> bytes -> u32 -> bool :=
+  | s i word n -> match n with
     | 0 -> true
     | _ when get (s, i + n - 1) = get (word, n - 1) ->
       prefix s i word (n - 1)
@@ -104,8 +104,8 @@ let prefix :=
 // An inherited margin can exceed the explicit 64-space option.
 let keep_indent := 4294967295
 
-let body :=
-  | (s : bytes) (pos : u32) (css : bool) : u32 -> (
+let body : bytes -> u32 -> bool -> u32 :=
+  | s pos css -> (
     let open := space s pos;
     match get (s, open) with
       | 34 when triple s open -> open
@@ -120,8 +120,8 @@ let body :=
       | _  -> 0
   )
 
-let argument :=
-  | (s : bytes) (at : u32) : bool -> match get (s, at) with
+let argument : bytes -> u32 -> bool :=
+  | s at -> match get (s, at) with
     | 34 -> triple s at
     | 105 when keyword s at (identifier s at) "indent" ->
       match get (s, space s (at + 6)) with
@@ -132,8 +132,8 @@ let argument :=
 
 // Recognize a macro only once its second argument is present. Ordinary
 // calls such as style ("title") must not be parsed as CSS selectors.
-let scoped :=
-  | (s : bytes) (open at : u32) : u32 -> (
+let scoped : bytes -> u32 -> u32 -> u32 :=
+  | s open at -> (
     let c   := get (s, at);
     let end := match c with
       | 34               -> skip s (at + 1) true
@@ -148,8 +148,8 @@ let scoped :=
 
 // Quoted roots are lists of simple selectors. Only validated names enter
 // the output string. The browser handles nesting inside the rule body.
-let scope_list :=
-  | (s out : bytes) (i : u32) : u32 -> (
+let scope_list : bytes -> bytes -> u32 -> u32 :=
+  | s out i -> (
     let start := indent s i 122879;
     let name  := match get (s, start) with
       | 35 -> start + 1
@@ -166,13 +166,13 @@ let scope_list :=
       | _  -> reject "invalid scope selector" next
   )
 
-let scope_initial :=
-  | (c : u32) : bool -> match initial c with
+let scope_initial : u32 -> bool :=
+  | c -> match initial c with
     | true  -> true
     | false -> c - 65 < 26
 
-let scope_name :=
-  | (s : bytes) (i : u32) : u32 -> (
+let scope_name : bytes -> u32 -> u32 :=
+  | s i -> (
     let c := get (s, i);
     match c with
       | 45 -> scope_name s (i + 1)
@@ -181,8 +181,8 @@ let scope_name :=
       | _                      -> i
   )
 
-let render :=
-  | (s out : bytes) (at : u32) (kind : form) (grouped : bool) : u32 -> (
+let render : bytes -> bytes -> u32 -> form -> bool -> u32 :=
+  | s out at kind grouped -> (
     let stream := match kind with
       | markup     -> true
       | stylesheet -> true
@@ -246,8 +246,8 @@ let render :=
         | _  -> reject "expected )" close
   )
 
-let options :=
-  | (s : bytes) (at : u32) : (u32, u32) -> match get (s, at) with
+let options : bytes -> u32 -> (u32, u32) :=
+  | s at -> match get (s, at) with
     | 34 -> (at + 3, 0)
     | _  -> (
       let colon := space s (at + 6);
@@ -271,8 +271,8 @@ let options :=
     )
 
 // Check every digit before accepting another one, including long inputs.
-let number :=
-  | (s : bytes) (i n : u32) : (u32, u32) -> (
+let number : bytes -> u32 -> u32 -> (u32, u32) :=
+  | s i n -> (
     let digit := get (s, i) - 48;
     match digit with
       | _ when 9 < digit           -> (i, n)
@@ -282,8 +282,8 @@ let number :=
 
 // Inspect source lines only. An escaped delimiter counts as content. An HTML
 // hole gets one prefix at its source position, even for a multiline value.
-let padding :=
-  | (s out : bytes) (at pad : u32) : u32 -> match pad with
+let padding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | s out at pad -> match pad with
     | 0 -> 0
     | _ when pad = keep_indent -> 0
     | _ -> (
@@ -298,15 +298,15 @@ let padding :=
 
 // A run of four or five quotes ends in a delimiter. Leave the first
 // one or two as text, e.g. the closing quote of an HTML attribute.
-let closing :=
-  | (s : bytes) (i : u32) : bool -> match triple s i with
+let closing : bytes -> u32 -> bool :=
+  | s i -> match triple s i with
     | true  -> match get (s, i + 3) with
       | 34 -> false
       | _  -> true
     | false -> false
 
-let spaces :=
-  | (out : bytes) (n : u32) : u32 -> match n with
+let spaces : bytes -> u32 -> u32 :=
+  | out n -> match n with
     | 0 -> 0
     | _ -> (let _ := byte out 32; spaces out (n - 1))
 
@@ -314,8 +314,8 @@ let spaces :=
 // alone on its line and a nonempty common indent. Keep source coordinates
 // for diagnostics, and never inspect the runtime bytes that fill a hole.
 // Return the common width and the break just before the closing line.
-let margin :=
-  | (s : bytes) (at base width : u32) (stream : bool) : (u32, u32) -> (
+let margin : bytes -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
+  | s at base width stream -> (
     let line := next_line s at;
     let text := indent s line 122879;
     let end  := line_end s text stream;
@@ -335,21 +335,21 @@ let margin :=
       )
   )
 
-let next_line :=
-  | (s : bytes) (i : u32) : u32 -> match get (s, i) with
+let next_line : bytes -> u32 -> u32 :=
+  | s i -> match get (s, i) with
     | 10 -> i + 1
     | 13 when get (s, i + 1) = 10 -> i + 2
     | _                           -> i
 
-let indent :=
-  | (s : bytes) (i left : u32) : u32 -> match get (s, i) with
+let indent : bytes -> u32 -> u32 -> u32 :=
+  | s i left -> match get (s, i) with
     | _ when left = 0 -> i
     | 9               -> indent s (i + 1) (left - 1)
     | 32              -> indent s (i + 1) (left - 1)
     | _               -> i
 
-let line_end :=
-  | (s : bytes) (i : u32) (stream : bool) : u32 -> match get (s, i) with
+let line_end : bytes -> u32 -> bool -> u32 :=
+  | s i stream -> match get (s, i) with
     | 0  -> i
     | 10 -> i
     | 13 when get (s, i + 1) = 10 -> i
@@ -358,20 +358,20 @@ let line_end :=
     | 123 when stream             -> line_end s (skip_form s i 0) stream
     | _                           -> line_end s (i + 1) stream
 
-let six :=
-  | (s : bytes) (i : u32) : bool -> prefix s i "\"\"\"\"\"\"" 6
+let six : bytes -> u32 -> bool :=
+  | s i -> prefix s i "\"\"\"\"\"\"" 6
 
 // Compare tabs and spaces as bytes. A shorter line stops at its first
 // non-space, so even a very long first indent costs only linear work.
-let common :=
-  | (s : bytes) (base line width i : u32) : u32 -> match true with
+let common : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | s base line width i -> match true with
     | _ when i = width -> i
     | _ when get (s, base + i) = get (s, line + i) ->
       common s base line width (i + 1)
     | _                                            -> i
 
-let literal :=
-  | (s out : bytes) (i : u32) (kind : form) (width last pad : u32) : u32 -> (
+let literal : bytes -> bytes -> u32 -> form -> u32 -> u32 -> u32 -> u32 :=
+  | s out i kind width last pad -> (
     let c := get (s, i);
     match c with
       | _ when i = last -> space s i + 3
@@ -399,8 +399,8 @@ let literal :=
 
 // Ordinary text stays escaped. Only a loop's numeric binding can be
 // substituted directly into CSS. Control clauses have their own parser.
-let hole :=
-  | (s out : bytes) (i : u32) (css : bool) (width pad : u32) : u32 -> (
+let hole : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | s out i css width pad -> (
     let start := space s (i + 2);
     match get (s, start) with
       | 123 when get (s, start + 1) = 123 -> (
@@ -430,8 +430,8 @@ let hole :=
       | _                               -> reject "expected a name" start
   )
 
-let identifier :=
-  | (s : bytes) (i : u32) : u32 -> (
+let identifier : bytes -> u32 -> u32 :=
+  | s i -> (
     let c := get (s, i);
     match c with
       | _ when initial c   -> identifier s (i + 1)
@@ -439,13 +439,13 @@ let identifier :=
       | _                  -> i
   )
 
-let initial :=
-  | (c : u32) : bool -> match c with
+let initial : u32 -> bool :=
+  | c -> match c with
     | 95 -> true
     | _  -> c - 97 < 26
 
-let space :=
-  | (s : bytes) (i : u32) : u32 -> match get (s, i) with
+let space : bytes -> u32 -> u32 :=
+  | s i -> match get (s, i) with
     | 32 -> space s (i + 1)
     | 9  -> space s (i + 1)
     | 10 -> space s (i + 1)
@@ -453,8 +453,8 @@ let space :=
     | _  -> i
 
 // Raw literal bytes must survive decoding by the ASCII C0 lexer.
-let escape :=
-  | (out : bytes) (c : u32) : u32 -> match c with
+let escape : bytes -> u32 -> u32 :=
+  | out c -> match c with
     | 34                 -> append out "\\\""
     | 92                 -> append out "\\\\"
     | 10                 -> append out "\\n"
@@ -465,24 +465,24 @@ let escape :=
       hex out (c % 16)
     )
 
-let hex :=
-  | (out : bytes) (d : u32) : u32 -> match d < 10 with
+let hex : bytes -> u32 -> u32 :=
+  | out d -> match d < 10 with
     | true  -> byte out (48 + d)
     | false -> byte out (87 + d)
 
-let append :=
-  | (out text : bytes) : u32 -> copy text out 0 (size text)
+let append : bytes -> bytes -> u32 :=
+  | out text -> copy text out 0 (size text)
 
-let copy :=
-  | (s out : bytes) (i end : u32) : u32 -> match i = end with
+let copy : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | s out i end -> match i = end with
     | true  -> 0
     | false -> (
       let _ := byte out (get (s, i));
       copy s out (i + 1) end
     )
 
-let byte :=
-  | (out : bytes) (c : u32) : u32 -> (
+let byte : bytes -> u32 -> u32 :=
+  | out c -> (
     let n := get4 (out, 0);
     match n with
       | 122879 -> reject "expansion too large" 122879
@@ -492,8 +492,8 @@ let byte :=
       )
   )
 
-let reject :=
-  | (reason : bytes) (offset : u32) : u32 -> (
+let reject : bytes -> u32 -> u32 :=
+  | reason offset -> (
     let _ := flush reason 0 (size reason);
     let _ := write 64;
     let _ := decimal offset;
@@ -501,15 +501,15 @@ let reject :=
     write 256
   )
 
-let decimal :=
-  | (n : u32) : u32 -> (
+let decimal : u32 -> u32 :=
+  | n -> (
     let _ := match n < 10 with
       | true  -> 0
       | false -> decimal (n / 10);
     write (48 + n % 10)
   )
 
-let flush :=
-  | (s : bytes) (i end : u32) : u32 -> match i = end with
+let flush : bytes -> u32 -> u32 -> u32 :=
+  | s i end -> match i = end with
     | true  -> 0
     | false -> (let _ := write (get (s, i)); flush s (i + 1) end)

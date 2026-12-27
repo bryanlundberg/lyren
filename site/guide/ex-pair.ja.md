@@ -16,8 +16,8 @@ let main :=
     write 10
   )
 
-let pairs :=
-  | () : u32 -> (
+let pairs : () -> u32 :=
+  | () -> (
     let a := read 0;
     match a with
       | 4294967295 -> 0

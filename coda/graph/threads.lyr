@@ -36,18 +36,18 @@ let started    := turn + 4
 
 let {pub} stop := started + 4
 
-let row :=
-  | (t : u32) : u32 -> rows + row_extent * t
+let row : u32 -> u32 :=
+  | t -> rows + row_extent * t
 
-let standing_of :=
-  | (b : bytes) (t : u32) : standing -> match cells.load4 b (row t) with
+let standing_of : bytes -> u32 -> standing :=
+  | b t -> match cells.load4 b (row t) with
     | 0 -> absent
     | 1 -> ready
     | 2 -> waiting
     | _ -> ended
 
-let set_standing :=
-  | (b : bytes) (t : u32) (to : standing) : u32 -> (
+let set_standing : bytes -> u32 -> standing -> u32 :=
+  | b t to -> (
     let n := match to with
       | absent  -> 0
       | ready   -> 1
@@ -57,8 +57,8 @@ let set_standing :=
   )
 
 // Thread 0 starts here and has the first turn. No handle is 1, so nobody can join it.
-let {pub} begin :=
-  | (b : bytes) (frame at next : u32) : u32 -> (
+let {pub} begin : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at next -> (
     let _ := clocks.begin b;
     let _ := set_standing b 0 ready;
     let _ := cells.store4 b (row 0 + 20) 1;
@@ -67,12 +67,12 @@ let {pub} begin :=
     cells.store4 b turn (clocks.most - 1)
   )
 
-let {pub} current :=
-  | (b : bytes) : u32 -> cells.load4 b turn
+let {pub} current : bytes -> u32 :=
+  | b -> cells.load4 b turn
 
 // Keep where the thread goes on after its turn.
-let {pub} park :=
-  | (b : bytes) (frame at next : u32) : u32 -> (
+let {pub} park : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at next -> (
     let place := current b |> row;
     let _     := cells.store4 b (place + 4)  frame;
     let _     := cells.store4 b (place + 8)  at;
@@ -80,8 +80,8 @@ let {pub} park :=
     cells.store4 b (place + 16) (state.taken_room b)
   )
 
-let {pub} resume :=
-  | (b : bytes) : (u32, u32, u32) -> (
+let {pub} resume : bytes -> (u32, u32, u32) :=
+  | b -> (
     let place := current b |> row;
     let _     := cells.load4 b (place + 16) |> state.set_taken_room b;
     let frame := cells.load4 b (place + 4);
@@ -91,19 +91,19 @@ let {pub} resume :=
 // Give the turn to the next thread that can go on. There always is one. A handle is taken
 // once and thread 0 has none, so no two threads wait for the same one and nobody waits for
 // thread 0. Whoever thread 0 waits for, directly or through others, is no part of a circle.
-let {pub} pass_turn :=
-  | (b : bytes) : u32 -> pass_from b (current b)
+let {pub} pass_turn : bytes -> u32 :=
+  | b -> pass_from b (current b)
 
-let pass_from :=
-  | (b : bytes) (last : u32) : u32 -> (
+let pass_from : bytes -> u32 -> u32 :=
+  | b last -> (
     let t := (last + 1) % clocks.most;
     match can_go_on b t with
       | false -> pass_from b t
       | true  -> cells.store4 b turn t
   )
 
-let can_go_on :=
-  | (b : bytes) (t : u32) : bool -> match standing_of b t with
+let can_go_on : bytes -> u32 -> bool :=
+  | b t -> match standing_of b t with
     | absent  -> false
     | ended   -> false
     | ready   -> true
@@ -123,11 +123,11 @@ let can_go_on :=
 // The number that a new thread of the current one can have, or 0. One that was used is only
 // free for a thread that knows of its end. Otherwise the accesses of the old and of the new
 // one would look like those of a single thread.
-let {pub} free_number :=
-  | (b : bytes) : u32 -> free_from b 1
+let {pub} free_number : bytes -> u32 :=
+  | b -> free_from b 1
 
-let free_from :=
-  | (b : bytes) (t : u32) : u32 -> match t with
+let free_from : bytes -> u32 -> u32 :=
+  | b t -> match t with
     | _ when t = clocks.most -> 0
     | _ -> match standing_of b t with
       | absent  -> match clocks.own b t |> clocks.knows b (current b) t with
@@ -138,13 +138,13 @@ let free_from :=
       | ended   -> free_from b (t + 1)
 
 // Where the frames of a thread start.
-let {pub} stack_of :=
-  | (t : u32) : u32 -> state.stack + state.piece * t
+let {pub} stack_of : u32 -> u32 :=
+  | t -> state.stack + state.piece * t
 
 // Start a thread with its first frame, and return its handle. That has the number of the
 // thread in its low bits and else counts the threads, so no two of a run are equal.
-let {pub} start :=
-  | (b : bytes) (t at next : u32) : u32 -> (
+let {pub} start : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b t at next -> (
     let place  := row t;
     let handle := (cells.load4 b started + 1) * clocks.most + t;
     let _      := cells.store4 b started (handle / clocks.most);
@@ -160,8 +160,8 @@ let {pub} start :=
 
 // Join the thread of a handle, or wait for it. Return false if there is none, also if
 // another join has taken the handle.
-let {pub} join :=
-  | (b : bytes) (handle : u32) : bool -> (
+let {pub} join : bytes -> u32 -> bool :=
+  | b handle -> (
     let t     := current b;
     let other := handle % clocks.most;
     match cells.load4 b (row other + 20) with
@@ -175,21 +175,21 @@ let {pub} join :=
       | _                                              -> false
   )
 
-let meet :=
-  | (b : bytes) (t other : u32) : u32 -> (
+let meet : bytes -> u32 -> u32 -> u32 :=
+  | b t other -> (
     let _ := clocks.meet b t other;
     set_standing b other absent
   )
 
-let {pub} finish :=
-  | (b : bytes) : u32 -> set_standing b (current b) ended
+let {pub} finish : bytes -> u32 :=
+  | b -> set_standing b (current b) ended
 
 // Whether no thread but the current one is left.
-let {pub} is_alone :=
-  | (b : bytes) : bool -> is_alone_from b 1
+let {pub} is_alone : bytes -> bool :=
+  | b -> is_alone_from b 1
 
-let is_alone_from :=
-  | (b : bytes) (t : u32) : bool -> match t with
+let is_alone_from : bytes -> u32 -> bool :=
+  | b t -> match t with
     | _ when t = clocks.most -> true
     | _ -> match standing_of b t with
       | absent  -> is_alone_from b (t + 1)

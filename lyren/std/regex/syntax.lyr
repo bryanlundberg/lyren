@@ -75,8 +75,8 @@ let state := new (
 )
 
 // Read an expression with the forms that an engine takes.
-let {pub} parse :=
-  | (takes : forms) (text : bytes) : reading ->
+let {pub} parse : forms -> bytes -> reading :=
+  | takes text ->
     let mode := manner (letters := exact, lines := whole_text, dot := in_line)
     state (
       at      := 0,
@@ -88,8 +88,8 @@ let {pub} parse :=
       names   := [],
     ) |> read_all takes text
 
-let read_all :=
-  | (takes : forms) (text : bytes) (now : state) : reading ->
+let read_all : forms -> bytes -> state -> reading :=
+  | takes text now ->
     let (next, then) := step_of takes text now
     match then with
       | goes_on       -> read_all takes text next
@@ -102,11 +102,15 @@ let step := (
   | ends
 )
 
-let finished :=
-  | (takes : forms)
-      (state (items := items, choices := choices, around := around, groups := groups,
-        names := names, ..) : state)
-      : reading ->
+let finished : forms -> state -> reading :=
+  | takes (state (
+      items   := items,
+      choices := choices,
+      around  := around,
+      groups  := groups,
+      names   := names,
+      ..
+    )) ->
     match around with
       | [pending (start := start, ..), .._] -> wrong (at := start, flaw := open_group)
       | [] -> parsed (
@@ -120,15 +124,15 @@ let finished :=
 
 // All that stands in a group. It is never a repetition itself, so another one
 // may follow the group.
-let body_of :=
-  | (items choices : [tree]) : tree -> match choices with
+let body_of : [tree] -> [tree] -> tree :=
+  | items choices -> match choices with
     | []       -> row_of items
     | [_, .._] -> choice_of (ahead [row_of items, ..choices] [])
 
 // A single item stands for itself, unless it is a repetition: what stands in a group
 // can be repeated again.
-let row_of :=
-  | (items : [tree]) : tree -> match items with
+let row_of : [tree] -> tree :=
+  | items -> match items with
     | [] -> sequence_of []
     | [item, ..more] -> match more with
       | [] -> match is_repeated item with
@@ -136,13 +140,13 @@ let row_of :=
         | false -> item
       | [_, .._] -> sequence_of (ahead items [])
 
-let ahead :=
-  | (items later : [tree]) : [tree] -> match items with
+let ahead : [tree] -> [tree] -> [tree] :=
+  | items later -> match items with
     | []              -> later
     | [first, ..rest] -> ahead rest [first, ..later]
 
-let step_of :=
-  | (takes : forms) (text : bytes) (now : state) : (state, step) ->
+let step_of : forms -> bytes -> state -> (state, step) :=
+  | takes text now ->
     let state (at := at, mode := mode, ..) := now
     match at with
       | _ when at = size text -> (now, ends)
@@ -162,27 +166,27 @@ let step_of :=
         | _   -> (add_character text now, goes_on)
 
 // Add an edge of the text, or the one of a line that (?m) makes of it.
-let add_edge :=
-  | (now : state) (whole each : edge) : state ->
+let add_edge : state -> edge -> edge -> state :=
+  | now whole each ->
     let state (at := at, mode := manner (lines := lines, ..), ..) := now
     let chosen := match lines with
       | whole_text -> whole
       | each_line  -> each
     added now (edge_of chosen) (at + 1)
 
-let dot_of :=
-  | (manner (dot := dot, ..) : manner) : characters.set -> match dot with
+let dot_of : manner -> characters.set :=
+  | (manner (dot := dot, ..)) -> match dot with
     | in_line    -> characters.except [characters.range (10, 10)]
     | over_lines -> characters.any
 
-let added :=
-  | (now : state) (item : tree) (after : u32) : state ->
+let added : state -> tree -> u32 -> state :=
+  | now item after ->
     let state (mode := mode, items := items, ..) := now
     moved now after mode [item, ..items]
 
 // The same group with other items, at another place of the text.
-let moved :=
-  | (now : state) (at : u32) (mode : manner) (items : [tree]) : state ->
+let moved : state -> u32 -> manner -> [tree] -> state :=
+  | now at mode items ->
     let state (choices := choices, around := around, ..) := now
     let state (groups := groups, names := names, ..) := now
     state (
@@ -195,16 +199,22 @@ let moved :=
       names   := names,
     )
 
-let add_character :=
-  | (text : bytes) (now : state) : state ->
+let add_character : bytes -> state -> state :=
+  | text now ->
     let state (at := at, mode := manner (letters := letters, ..), ..) := now
     let (code, after) := characters.decode text at
     added now (one_of (cased letters (characters.only code))) after
 
-let next_choice :=
-  | (state (at := at, mode := mode, items := items, choices := choices,
-      around := around, groups := groups, names := names) : state)
-      : state ->
+let next_choice : state -> state :=
+  | (state (
+      at      := at,
+      mode    := mode,
+      items   := items,
+      choices := choices,
+      around  := around,
+      groups  := groups,
+      names   := names
+    )) ->
     state (
       at      := at + 1,
       mode    := mode,
@@ -216,9 +226,8 @@ let next_choice :=
     )
 
 // Repeat the last item. A ? behind the sign makes the repetition lazy.
-let repeat :=
-  | (text : bytes) (now : state) (least : u32) (limit : most) (after : u32)
-      : (state, step) ->
+let repeat : bytes -> state -> u32 -> most -> u32 -> (state, step) :=
+  | text now least limit after ->
     let state (at := at, mode := mode, items := items, ..) := now
     match items with
       | [] -> (now, fails (at := at, flaw := nothing_to_repeat))
@@ -229,8 +238,8 @@ let repeat :=
           let item := repeated_of first least limit hunger
           (moved now next mode [item, ..rest], goes_on)
 
-let is_repeated :=
-  | (tree (shape := item, ..) : tree) : bool -> match item with
+let is_repeated : tree -> bool :=
+  | (tree (shape := item, ..)) -> match item with
     | repeated _ -> true
     | one _      -> false
     | between _  -> false
@@ -239,13 +248,13 @@ let is_repeated :=
     | captured _ -> false
     | tried _    -> false
 
-let appetite_at :=
-  | (text : bytes) (at : u32) : (appetite, u32) -> match code_at text at with
+let appetite_at : bytes -> u32 -> (appetite, u32) :=
+  | text at -> match code_at text at with
     | 63 -> (lazy, at + 1)
     | _  -> (greedy, at)
 
-let add_count :=
-  | (text : bytes) (now : state) : (state, step) ->
+let add_count : bytes -> state -> (state, step) :=
+  | text now ->
     let state (at := at, ..) := now
     match count_at text (at + 1) with
       | no_count    -> (add_character text now, goes_on)
@@ -261,8 +270,8 @@ let counting := (
   | wrong_order
 )
 
-let count_at :=
-  | (text : bytes) (at : u32) : counting -> match digits.read_decimal text at with
+let count_at : bytes -> u32 -> counting :=
+  | text at -> match digits.read_decimal text at with
     | digits.no_digit  _ -> no_count
     | digits.too_large _ -> wrong_order
     | digits.spells (word := least, stop := stop) -> match code_at text stop with
@@ -273,8 +282,8 @@ let count_at :=
         | _                     -> upper_count text least (stop + 1)
       | _   -> no_count
 
-let upper_count :=
-  | (text : bytes) (least at : u32) : counting -> match digits.read_decimal text at with
+let upper_count : bytes -> u32 -> u32 -> counting :=
+  | text least at -> match digits.read_decimal text at with
     | digits.no_digit _  -> match code_at text at with
       | 125 -> wrong_order
       | _   -> no_count
@@ -283,15 +292,15 @@ let upper_count :=
       | 125 -> checked_count least limit (stop + 1)
       | _   -> no_count
 
-let checked_count :=
-  | (least limit after : u32) : counting -> match true with
+let checked_count : u32 -> u32 -> u32 -> counting :=
+  | least limit after -> match true with
     | _ when 1000 < limit  -> wrong_order
     | _ when limit < least -> wrong_order
     | _ -> counts (least := least, most := up_to limit, after := after)
 
 // A ( opens a group with a number, unless a ? follows it.
-let enter_group :=
-  | (takes : forms) (text : bytes) (now : state) : (state, step) ->
+let enter_group : forms -> bytes -> state -> (state, step) :=
+  | takes text now ->
     let state (at := at, mode := mode, groups := groups, names := names, ..) := now
     match code_at text (at + 1) with
       | 63 -> match look_at text (at + 2) with
@@ -311,8 +320,8 @@ let sight := (
   | no_look
 )
 
-let look_at :=
-  | (text : bytes) (at : u32) : sight -> match code_at text at with
+let look_at : bytes -> u32 -> sight :=
+  | text at -> match code_at text at with
     | 33 -> look_for (side := forward, wanted := no_match,   after := at + 1)
     | 61 -> look_for (side := forward, wanted := some_match, after := at + 1)
     | 60 -> match code_at text (at + 1) with
@@ -322,8 +331,8 @@ let look_at :=
     | _  -> no_look
 
 // A group with a name, or letters that change how the text is read.
-let enter_special :=
-  | (text : bytes) (now : state) : (state, step) ->
+let enter_special : bytes -> state -> (state, step) :=
+  | text now ->
     let state (at := at, mode := mode, groups := groups, names := names, ..) := now
     match name_at text (at + 2) with
       | no_name  -> match flags_at text (at + 2) turns_on mode with
@@ -341,11 +350,15 @@ let enter_special :=
           let more   := [(name, number), ..names]
           (entered now after (numbered number) mode number more, goes_on)
 
-let entered :=
-  | (state (at := start, mode := mode, items := items, choices := choices,
-      around := around, ..) : state)
-      (at : u32) (number : numbering) (inner : manner) (groups : u32)
-      (names : [(bytes, u32)]) : state ->
+let entered : state -> u32 -> numbering -> manner -> u32 -> [(bytes, u32)] -> state :=
+  | (state (
+      at      := start,
+      mode    := mode,
+      items   := items,
+      choices := choices,
+      around  := around,
+      ..
+    )) at number inner groups names ->
     let outer := pending (
       start   := start,
       number  := number,
@@ -363,27 +376,29 @@ let entered :=
       names   := names,
     )
 
-let leave_group :=
-  | (now : state) : (state, step) ->
+let leave_group : state -> (state, step) :=
+  | now ->
     let state (at := at, around := around, ..) := now
     match around with
       | []       -> (now, fails (at := at, flaw := lone_close))
       | [_, .._] -> (left now, goes_on)
 
 // The state behind the innermost group, which is an item of the one around it.
-let left :=
-  | (now : state) : state ->
+let left : state -> state :=
+  | now ->
     let state (items := items, choices := choices, around := around, ..) := now
     match around with
       | []                 -> now
       | [waiting, ..outer] -> outside now outer waiting (body_of items choices)
 
-let outside :=
-  | (state (at := at, groups := groups, names := names, ..) : state)
-      (outer : [pending])
-      (pending (number := number, mode := mode, items := before, choices := others, ..)
-        : pending)
-      (body : tree) : state ->
+let outside : state -> [pending] -> pending -> tree -> state :=
+  | (state (at := at, groups := groups, names := names, ..)) outer (pending (
+      number  := number,
+      mode    := mode,
+      items   := before,
+      choices := others,
+      ..
+    )) body ->
     let item := match number with
       | plain         -> body
       | numbered this -> captured_of this body
@@ -405,8 +420,8 @@ let {super} place := (
   | no_group
 )
 
-let {super} number_of :=
-  | (name : bytes) (names : [(bytes, u32)]) : place -> match names with
+let {super} number_of : bytes -> [(bytes, u32)] -> place :=
+  | name names -> match names with
     | [] -> no_group
     | [(other, number), ..rest] -> match same name other with
       | true  -> group number
@@ -419,16 +434,16 @@ let naming := (
   | no_name
 )
 
-let name_at :=
-  | (text : bytes) (at : u32) : naming -> match code_at text at with
+let name_at : bytes -> u32 -> naming :=
+  | text at -> match code_at text at with
     | 60 -> name_from text (at + 1)
     | 80 -> match code_at text (at + 1) with
       | 60 -> name_from text (at + 2)
       | _  -> bad_name
     | _  -> no_name
 
-let name_from :=
-  | (text : bytes) (at : u32) : naming ->
+let name_from : bytes -> u32 -> naming :=
+  | text at ->
     let stop := scan.past_name text at
     match code_at text stop with
       | 62 when at < stop -> named (name := slice at stop text, after := stop + 1)
@@ -447,9 +462,8 @@ let switch := (
   | turns_off
 )
 
-let flags_at :=
-  | (text : bytes) (at : u32) (turn : switch) (now : manner) : flagging ->
-    match code_at text at with
+let flags_at : bytes -> u32 -> switch -> manner -> flagging :=
+  | text at turn now -> match code_at text at with
       | 41 when get (text, at - 1) = 63 -> no_flags
       | 41  -> from_here (mode := now, after := at + 1)
       | 45  -> match turn with
@@ -464,35 +478,30 @@ let flags_at :=
       | 115 -> flags_at text (at + 1) turn (with_dot     now turn)
       | _   -> no_flags
 
-let with_letters :=
-  | (manner (lines := lines, dot := dot, ..) : manner) (turn : switch) : manner ->
-    match turn with
+let with_letters : manner -> switch -> manner :=
+  | (manner (lines := lines, dot := dot, ..)) turn -> match turn with
       | turns_on  -> manner (letters := any_case, lines := lines, dot := dot)
       | turns_off -> manner (letters := exact,    lines := lines, dot := dot)
 
-let with_lines :=
-  | (manner (letters := letters, dot := dot, ..) : manner) (turn : switch) : manner ->
-    match turn with
+let with_lines : manner -> switch -> manner :=
+  | (manner (letters := letters, dot := dot, ..)) turn -> match turn with
       | turns_on  -> manner (letters := letters, lines := each_line,  dot := dot)
       | turns_off -> manner (letters := letters, lines := whole_text, dot := dot)
 
-let with_dot :=
-  | (manner (letters := letters, lines := lines, ..) : manner) (turn : switch)
-      : manner ->
-    match turn with
+let with_dot : manner -> switch -> manner :=
+  | (manner (letters := letters, lines := lines, ..)) turn -> match turn with
       | turns_on  -> manner (letters := letters, lines := lines, dot := over_lines)
       | turns_off -> manner (letters := letters, lines := lines, dot := in_line)
 
-let add_escape :=
-  | (takes : forms) (text : bytes) (now : state) : (state, step) ->
-    match reference_at text (at_of now) with
+let add_escape : forms -> bytes -> state -> (state, step) :=
+  | takes text now -> match reference_at text (at_of now) with
       | no_reference -> add_mark text now
       | refers (to := wanted_group, after := after) -> match takes with
         | regular    -> (now, fails (at := at_of now, flaw := only_by_trying))
         | every_form -> add_reference now wanted_group after
 
-let at_of :=
-  | (state (at := at, ..) : state) : u32 -> at
+let at_of : state -> u32 :=
+  | (state (at := at, ..)) -> at
 
 // What stands behind the \ of a reference: a number, or k<name>.
 let reference := (
@@ -505,8 +514,8 @@ let target := (
   | to_name   bytes
 )
 
-let reference_at :=
-  | (text : bytes) (at : u32) : reference -> match code_at text (at + 1) with
+let reference_at : bytes -> u32 -> reference :=
+  | text at -> match code_at text (at + 1) with
     | 48  -> no_reference
     | 107 -> match code_at text (at + 2) with
       | 60 -> match name_from text (at + 3) with
@@ -522,8 +531,8 @@ let reference_at :=
         refers (to := to_number number, after := stop)
 
 // Only a group that ends before the reference has found something.
-let add_reference :=
-  | (now : state) (wanted_group : target) (after : u32) : (state, step) ->
+let add_reference : state -> target -> u32 -> (state, step) :=
+  | now wanted_group after ->
     let state (at := at, mode := manner (letters := letters, ..), names := names, ..) :=
       now
     let number := match wanted_group with
@@ -537,15 +546,14 @@ let add_reference :=
         let item := tried_of (again (number := number, letters := letters))
         (added now item after, goes_on)
 
-let has_ended :=
-  | (state (around := around, groups := groups, ..) : state) (number : u32) : bool ->
-    match number with
+let has_ended : state -> u32 -> bool :=
+  | (state (around := around, groups := groups, ..)) number -> match number with
       | 0 -> false
       | _ when groups < number -> false
       | _                      -> is_closed around number
 
-let is_closed :=
-  | (around : [pending]) (number : u32) : bool -> match around with
+let is_closed : [pending] -> u32 -> bool :=
+  | around number -> match around with
     | [] -> true
     | [pending (number := kind, ..), ..rest] -> match kind with
       | plain     -> is_closed rest number
@@ -554,8 +562,8 @@ let is_closed :=
         | _ when this = number -> false
         | _                    -> is_closed rest number
 
-let add_mark :=
-  | (text : bytes) (now : state) : (state, step) ->
+let add_mark : bytes -> state -> (state, step) :=
+  | text now ->
     let state (at := at, mode := manner (letters := letters, ..), ..) := now
     match mark_at text at with
       | refused problem -> (now, fails (at := at, flaw := problem))
@@ -567,8 +575,8 @@ let add_mark :=
       | shorthand (ranges := ranges, after := after) ->
         (added now (one_of (characters.among ranges)) after, goes_on)
 
-let add_class :=
-  | (text : bytes) (now : state) : (state, step) ->
+let add_class : bytes -> state -> (state, step) :=
+  | text now ->
     let state (at := at, mode := manner (letters := letters, ..), ..) := now
     let start := match code_at text (at + 1) with
       | 94 -> at + 2
