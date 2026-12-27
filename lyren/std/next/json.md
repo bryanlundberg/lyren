@@ -91,7 +91,7 @@ A value is one of seven kinds, so a `match` over it is complete:
   writes what the program built, also twice the same name.
 - **Numbers.** `9223372036854775807` is a `whole` and keeps each digit, which an `f64`
   would not. `1.0`, `1e2` and `-0` are a `number`. `encode` writes a `number` with the
-  [fewest digits](README.md#floating-numbers) that read back as the same `f64`, and with
+  [fewest digits](floats.md) that read back as the same `f64`, and with
   a `.0` where none of them shows that it is one, so its kind comes back too. JSON has
   no word for a NaN and for infinite numbers, and `encode` writes `null`.
 - **Depth.** The calls of a program [share 64,512 bytes](../../generate/program.md), and

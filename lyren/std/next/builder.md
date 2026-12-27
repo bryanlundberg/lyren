@@ -60,7 +60,7 @@ value ()
 | `add s b` | Puts a text behind what is there |
 | `add_char c b` | Puts the character with the number `c` behind it |
 | `add_u64 n b`, `add_i64 n b` | Puts the digits of a number behind it, as a hole writes them |
-| `add_f64 x b` | Puts the [shortest text](README.md#floating-numbers) of an `f64` behind it |
+| `add_f64 x b` | Puts the [shortest text](floats.md) of an `f64` behind it |
 | `truncate n b` | Keeps the longest start of at most n bytes that ends behind a whole character |
 | `clear b` | Leaves nothing, for the next text |
 

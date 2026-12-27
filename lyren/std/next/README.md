@@ -21,7 +21,7 @@ the module header that gives its import path.
 | [heap.lyr](heap.lyr) | `env.std.heap`, see [the first of many](heap.md) |
 | [deque.lyr](deque.lyr) | `env.std.deque`, see [a row with two ends](deque.md) |
 | [num.lyr](num.lyr) | `env.std.num` |
-| [num/u8.lyr](num/u8.lyr) and its neighbors | `env.std.num.u8` to `u64`, also for [bits](#bits-of-a-word), and `env.std.num.i8` to `i64` |
+| [num/u8.lyr](num/u8.lyr) and its neighbors | `env.std.num.u8` to `u64`, also for [bits](bits.md), and `env.std.num.i8` to `i64` |
 | [num/arithmetic.lyr](num/arithmetic.lyr) | `env.std.num.arithmetic`, see [steps that fail](#steps-that-fail) |
 | [text.lyr](text.lyr) and [four below it](text/) | `env.std.text`, and in it `ascii`, `place` and `utf8`, see [texts](text.md), and `builder`, see [texts that grow](builder.md) |
 | [parse.lyr](parse.lyr) | `env.std.parse`, see [numbers from texts](parse.md) |
@@ -34,7 +34,7 @@ the module header that gives its import path.
 | [cmp.lyr](cmp.lyr) | `env.std.cmp` |
 | [algebra.lyr](algebra.lyr) | `env.std.algebra`, see [monoids](algebra.md) |
 | [iter.lyr](iter.lyr) | `env.std.iter`, see [fold consumers](iter.md) |
-| [num/f64.lyr](num/f64.lyr) and [num/shortest.lyr](num/shortest.lyr) | `env.std.num.f64`, see [floating numbers](#floating-numbers), and `env.std.num.shortest` below it |
+| [num/f64.lyr](num/f64.lyr) and [num/shortest.lyr](num/shortest.lyr) | `env.std.num.f64`, see [floating numbers](floats.md), and `env.std.num.shortest` below it |
 | [math.lyr](math.lyr) and [math/angle.lyr](math/angle.lyr) | `env.std.math` and `env.std.math.angle`, see [mathematics](math.md) |
 | [num/rational.lyr](num/rational.lyr) and [num/decimal.lyr](num/decimal.lyr) | `env.std.num.rational` and `env.std.num.decimal`, see [exact numbers](exact.md) |
 | [num/u128.lyr](num/u128.lyr) | `env.std.num.u128`, sizes of 128 bits for the two |
@@ -510,122 +510,6 @@ reversed (o |> then p) = reversed o |> then (reversed p)
 The lines of the [table](../../../tests/next/cmp/table.lyr) come from the order of
 tuples in Python. An order of teams does not compare
 [players](../../../tests/next/cmp/mixed.lyr), which the type check says.
-
-## Bits of a word
-
-These functions of `env.std.num.u32` answer for every word and request no effect. The
-word comes last, as in the [S0 module](../num/README.md#bits-of-a-word).
-
-```text
-$ cat turn.lyr
-let env.std.num.u32
-
-let main :=
-  | () -> u32.rotate_left 1 2147483648 + u32.count_ones 7
-$ lyr exec turn.lyr
-value 4
-```
-
-| Function | Answer |
-| --- | --- |
-| `count_ones` | How many bits are 1 |
-| `width` | How many bits the word needs, 0 for zero |
-| `leading_zeros`, `trailing_zeros` | Zeros above the highest 1 and below the lowest 1, 32 for zero |
-| `rotate_left by`, `rotate_right by` | The bits moved in a circle, by any count |
-| `reverse_bits`, `reverse_bytes` | The bits or the bytes in the other order |
-
-The operators `&`, `|`, `^`, `~`, `<<` and `>>` are the rest of the S0 module. The count
-of a shift has to be below the width, as `by & 31` is.
-
-[u32.lyr](../../../tests/next/bits/u32.lyr) calls each function on edge words. Its
-[transcript](../../../tests/next/bits/transcript.txt) has what the reference evaluator
-and the native program print.
-
-`env.std.num.u8`, `u16` and `u64` have the same functions with 8, 16 or 64 in the place
-of 32. They work on the halves or the word around the number, so
-[num/u32.lyr](num/u32.lyr) stands before them. For a byte `reverse_bytes` changes
-nothing.
-
-```text
-$ cat rook.lyr
-let env.std.num.u64
-
-// The squares of a chessboard that a rook on a1 attacks: its file and its rank.
-let rook : u64 :=
-  72340172838076673 ^ 255
-
-let main :=
-  | () -> (
-    u64.count_ones rook,
-    u64.trailing_zeros rook,
-    u64.reverse_bits rook |> u64.leading_zeros,
-    rook |> u64.rotate_left 1 |> u64.count_ones
-  )
-$ lyr exec rook.lyr
-value (14, 1, 1, 14)
-```
-
-Python's integers give the lines of their [programs](../../../tests/next/bits/). One
-more tries six laws on every `u16`.
-
-All these modules, `i8` to `i64` and `f64` also give the [bytes of a number](bytes.md)
-and [read one from a text](parse.md#the-numbers-of-a-type).
-
-## Floating numbers
-
-`env.std.num.f64` tells what an `f64` is made of. It answers for every number,
-and what has no answer gives `none`.
-
-```text
-$ cat sum.lyr
-let env.std.num.f64
-
-let sum := f64 0.1 + 0.2
-
-let main :=
-  | () -> (
-    f64.split 10,
-    sum |> f64.near 1 0.3,
-    2.5 |> f64.to_i64,
-    sum |> f64.to_f32
-  )
-$ lyr exec sum.lyr
-value (some (0x1.4p+0, 3), true, none, 0x1.333334p-2)
-```
-
-| Function | Answer |
-| --- | --- |
-| `class_of x` | `nan`, `infinite`, `normal`, `subnormal` or `zero` |
-| `sign_of x`, `signed s x` | `minus` or `plus`, also of a zero, and the number with that sign |
-| `split x` | The digits from 1 up to 2 with the sign of `x`, and the power of two beside them |
-| `scale n x` | `x * 2^n`, rounded once |
-| `above x`, `below x` | The next number up and the next one down |
-| `steps x y` | How many numbers one passes from `x` to `y`, `none` with a NaN |
-| `near n x y` | Whether `y` is at most `n` steps from `x` |
-| `of_i64 n`, `of_f32 x` | The nearest `f64`, which is always `x` itself for an `f32` |
-| `to_i64 x` | The `i64` that `x` is, or `none` |
-| `to_f32 x` | The nearest `f32` |
-| `shown x` | A text with the fewest digits that read back as `x`, as in `0.1`, `1e+21`, `-0`, `inf` and `nan` |
-
-These laws hold for every finite number:
-
-- `scale n m` is `x` for the `m` and the `n` that `split x` gives.
-- `below (above x)` is `x`, up to the sign of a zero, and `steps x (above x)` is
-  `some 1`.
-- `to_f32 (of_f32 y)` is `y`, and `to_i64 (of_i64 n)` is `some n` where 53 bits
-  hold `n`.
-- [`f64.parse`](parse.md#the-numbers-of-a-type) gives `x` for the text `shown x`.
-
-`near` counts numbers and not a distance, so it means the same for tiny and for
-huge ones. It suits a test whose rounding is known. For a measured value compare
-the difference with what the measurement allows.
-
-Three programs show it: the [edges](../../../tests/next/floats/float_edges.lyr) of `f64`,
-the [scales, steps and conversions](../../../tests/next/floats/float_moves.lyr), both
-against Python's `math` module, and the [laws](../../../tests/next/floats/float_laws.lyr) on
-2,000 numbers each. [shown_many.lyr](../../../tests/next/floats/shown_many.lyr) writes
-150,000 numbers with the digits that Node gives them. The
-[transcript](../../../tests/next/floats/transcript.txt) runs them all as native programs.
 
 ## Still missing
 
