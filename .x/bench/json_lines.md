@@ -46,6 +46,23 @@ printf 'rows=95000 input=15472900 output=3132140 skipped=5000\nvalue ()\n' > .wo
 cmp .work/want .work/got
 ```
 
+## Read input through Coda on a Mac · 27 December 2026
+
+A program that reads stdin used to miss Coda on Apple silicon, since the lifter only
+wrote calls of Linux. It now
+[calls the library of macOS](../../coda/lift/README.md#on-macos). Both columns are
+`a6e6e5cbb`, the second one with that change. Three pairs alternated which ran first on
+an Apple M3 Pro running macOS 27.2.1, with the input above and the expected output each
+time.
+
+| Median of 3 | Through `link` | Through Coda |
+| --- | ---: | ---: |
+| Elapsed time | 3.30 s | 0.16 s |
+| Instructions retired | 52.93 billion | 4.46 billion |
+| Cycles | 12.26 billion | 0.63 billion |
+| Peak memory footprint | 1,606,064 bytes | 1,606,064 bytes |
+| Executable size | 679,816 bytes | 116,408 bytes |
+
 ## Borrow plain pointer names · 27 December 2026
 
 The JSON reader used to run two replacements for every part of a pointer.

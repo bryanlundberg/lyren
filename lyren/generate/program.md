@@ -183,8 +183,8 @@ system linker takes with the options that
 
 ### Through Coda
 
-On Linux `lyr build` gives what `bind` made to the passes of [Coda](../../coda/README.md)
-instead of `link`. In place of the last line but one that is:
+`lyr build` gives what `bind` made to the passes of [Coda](../../coda/README.md)
+instead of `link`. On Linux that is, in place of the last line but one:
 
 ```bash
 awk 1 "${runtime[@]}" "$work/text" | "$t/bind" > "$work/bound"
@@ -205,8 +205,11 @@ file as the input or the output of another program has no module. The
 the lifter reads. If one of the filters has an error, `link` makes the program too, and
 the build [says so](../build/next.md#native-programs). The report of the build does not
 tell the two apart, since `through Coda` stands for a unit that needs neither S0 nor B0.
-The size does. On a Mac all of them go to `link`, whose lowerer has none of these
-actions yet.
+The size does.
+
+On a Mac the lifter gets `FM` instead of `F`, and `aarch64_macos` writes the object. A
+program that reads its input, its arguments or the clock has a [module
+there](../../coda/lift/README.md#on-macos), and one that opens a file goes to `link`.
 
 ## Speed
 

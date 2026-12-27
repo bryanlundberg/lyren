@@ -161,3 +161,7 @@ before it reads.
 
 The lifter has to refuse [mixed.lyr](mixed.lyr), which reads one byte of its input and
 then a slice. The program of the process linker gets the bytes right behind the first.
+
+At last `lyr build` makes a program of [writes.lyr](writes.lyr) in the full dialect. It
+has to take the way through Coda, and name the error of a write to a closed descriptor
+and to a pipe that nobody reads.
