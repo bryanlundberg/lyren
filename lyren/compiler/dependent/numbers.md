@@ -236,15 +236,21 @@ one copy of the same variable on each side. Identical tails can go
 at once. The same walk recognizes identical factor order when deciding
 whether two sums can use the square expansion.
 
-For each remaining variable on the left, count its copies in all four
-lists. Equal counts exhaust the right since the degrees are still
-equal. Only the first factor of each run needs this check. In
-`z*z*z*a` all three copies of z were counted on the first visit.
-For degree d on each side with r runs left after cancellation, the
-work per probe is O(d + r*d). Separate runs of the same variable may
-still repeat a count, and all distinct factors still take quadratic
-work. Neither comparison allocates a shorter product, which could
-overwrite the live table.
+Walk each remaining left list in turn as p, with the other as q.
+For a variable v at the head of a suffix, skip an adjacent repeat.
+Otherwise search p up to that suffix. If v occurs earlier, its first
+visit already checked the total. If the search reaches the suffix,
+the skipped prefix contributes zero copies of v. Count from the
+suffix and all of q, and compare with the count across x and y.
+Equal counts exhaust the right since the degrees are still equal.
+
+For degree d and r runs left after cancellation, a probe still takes
+at most O(d + r*d) work. Each variable needs at most one full count
+per left list. For `z*w*z*w*...` the later searches stop within two
+factors, so the work is linear. All distinct variables or repeated
+searches through a long prefix can still take quadratic work. Neither
+comparison allocates a shorter product, which could overwrite the
+live table.
 
 For comparison, `at_most` consumes equal product records in order as
 long as each right coefficient is sufficient. At the first mismatch

@@ -1,15 +1,13 @@
-// Index products in natural sums for comparison and arithmetic. The table
-// lives beyond the arena cursor. Check both inputs before probing and
-// never allocate a record while the table is in use.
+// Index products beyond the arena cursor. Check both sums before
+// probing and never allocate a record while the table is in use.
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, tag_of, third)
 let env.package.dependent.arithmetic.(by_search, constant, disjoint_product, parts)
 let env.package.dependent.arithmetic.(counted, merged, numeral, times_nat)
 let env.package.dependent.syntax.(add_nat, compare_nat)
 
-// Once the orders differ, give each right-hand term its own slot.
-// Linear probing in source order preserves the first sufficient match
-// even if a damaged sum lists a product twice.
+// One slot per right term and linear probing in source order preserve
+// the first sufficient match even if a damaged sum repeats a product.
 let {super} by_index :=
   | (b : bytes) (x y : u32) : bool -> compare_sums b x y (simple_length b y 0)
 
@@ -27,8 +25,7 @@ let compare_sums :=
         | _                                 -> false
     )
 
-// Follow only older links. Fresh variables compare by record identity,
-// so a probe never has to allocate a shorter product or call conversion.
+// Follow only older links and compare fresh variables by record identity.
 let simple_length :=
   | (b : bytes) (x n : u32) : u32 -> (
     let (p, count, rest) := parts b x;
@@ -136,7 +133,7 @@ let same_powers :=
         let (a, c) := unmatched b p x;
         let (d, e) := unmatched b q y;
         match counts_agree b a 0 a d c e with
-          | true  -> counts_agree b d 0 a d c e
+          | true  -> counts_agree b d 0 d a c e
           | false -> false
       )
       | _                                    -> false
@@ -173,19 +170,24 @@ let degree :=
     | 1 -> n + 1
     | _ -> degree b (second b p) (n + 1)
 
-// The first check in a run counts every copy in all four lists.
+// Walk each left list as p, keeping rest a suffix of p. The first
+// occurrence of a variable checks its total across both lists.
 let counts_agree :=
   | (b : bytes) (rest prev p q x y : u32) : bool -> match tag_of b rest with
     | 0 -> true
-    | 1 -> same_count b rest prev p q x y
-    | _ when same_count b (first b rest) prev p q x y ->
+    | 1 when rest = prev -> true
+    | 1 -> same_count b rest rest p q x y
+    | _ when first b rest = prev -> counts_agree b (second b rest) prev p q x y
+    | _ when same_count b (first b rest) rest p q x y ->
       counts_agree b (second b rest) (first b rest) p q x y
     | _                                               -> false
 
+// Stop at an earlier copy. Otherwise the prefix contributes zero.
 let same_count :=
-  | (b : bytes) (v prev p q x y : u32) : bool -> match v = prev with
-    | true  -> true
-    | false -> copies b v p (copies b v q 0) = copies b v x (copies b v y 0)
+  | (b : bytes) (v rest p q x y : u32) : bool -> match true with
+    | _ when p = rest -> copies b v p (copies b v q 0) = copies b v x (copies b v y 0)
+    | _ when first b p = v -> true
+    | _                    -> same_count b v rest (second b p) q x y
 
 let copies :=
   | (b : bytes) (v p count : u32) : u32 -> match tag_of b p with
@@ -195,10 +197,9 @@ let copies :=
     | _ when v = first b p -> copies b v (second b p) (count + 1)
     | _                    -> copies b v (second b p) count
 
-// Build links in reverse order over the two sums. Each link (53) starts
-// with its term and an empty second field. Visit the right terms first to
-// index them. A match saves the right term on the left link and clears
-// the right link. Only these private links change, never the source sums.
+// Index the right terms first using reversed private links (53).
+// A match saves the right term on the left link and clears the right
+// link. Neither source sum changes.
 let {super} matched_terms :=
   | (b : bytes) (x y : u32) : u32 -> (
     let n := simple_length b y 0;
@@ -207,9 +208,8 @@ let {super} matched_terms :=
       | _            -> prepare b x y (simple_length b x 0) n
   )
 
-// Budget a link, a sum cell, a numeral and its type per term, plus
-// room for the constant. The table fits in the space for the output.
-// Additional limbs of large coefficients use the usual arena checks.
+// Budget a link, sum cell, numeral and type per term and constant.
+// The table fits in the output space. Extra limbs use the arena checks.
 let prepare :=
   | (b : bytes) (x y m n : u32) : u32 -> (
     let width := 2 * n + 1;

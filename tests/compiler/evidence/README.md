@@ -199,9 +199,21 @@ four places. The coefficient of that product in `(a+b+c)^2*x*d` is two.
 For two sums A and B of eighteen variables, compare `(z*B)*(z^128*A)`
 and the product in the other order with `z^128*(A*(z*B))`. Each side
 has 324 products containing 129 copies of z. Recounting every copy
-used to exhaust the native step budget in the first order. Changing the
-last z to w must fail at byte 942 in both orders. Take z = A = B = 1
-and w = 0. The sides then have values 1 and 0.
+used to exhaust the native step budget in the first order. Repeat with
+`(z*w)^64` in place of `z^128`. Recounting each run also exhausted the
+budget in that order. Changing the last z to w must fail at byte 942
+in both orders. Take z = A = B = 1 and w = 2. In both examples the
+right side then doubles.
+
+In `x*y*x*y*z + z <= y*y*x*y*z + z`, the binders between x and y
+put the two products on the same probe chain. Counting the current
+factor as an earlier copy would skip the first check of x and y.
+At x = 2 and y = z = 1 this would accept 5 <= 3. Permuting factors
+without changing their counts must succeed.
+
+In `(a*x*x+b*x*x+c*x*x)*(a*x+b*x+c*x)`, each pair has three copies
+of x split across both lists. The coefficient of `x*x*x*a*b` is two.
+Check the expansion and reject a third copy.
 
 For S = a+b+c, expand `(x^2*S)*(y^2*S)` with the first two factors
 written out in each term. The coefficient of `x*x*y*y*a*b` is two.
