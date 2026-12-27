@@ -100,7 +100,7 @@ refused like the cell. Every other use of `r` in the body keeps its own answer. 
 | Type | Take | Share |
 | --- | --- | --- |
 | `rc t`, `guard t`, `read_guard t` | Never | Never |
-| `ptr t`, `ptr (mut t)` | Never | Never |
+| `ptr t`, `ptr_mut t` | Never | Never |
 | `arc t` | send and sync of `t` | send and sync of `t` |
 | `mutex t` | send of `t` | send of `t` |
 | `rw_lock t` | send of `t` | send and sync of `t` |
