@@ -6,6 +6,10 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, size)
 
+let expanded_suite : bytes := "<expanded suite>"
+
+let test_failure : bytes := "Test failed."
+
 let suite : dialect_choice -> u32 -> u32 -> u32 -> u32 :=
   | choice dir path plan -> match dialect_of choice path with
       | in_full -> full_suite dir path
@@ -14,7 +18,7 @@ let suite : dialect_choice -> u32 -> u32 -> u32 -> u32 :=
 let suite_in_s0 : u32 -> u32 -> u32 -> u32 :=
   | dir path plan -> (
     let unit     := suite_unit path (file_suite_input path);
-    let expanded := literal "<expanded suite>";
+    let expanded := literal expanded_suite;
     match plan with
       | 0 -> tested (c0_unit expanded unit)
       | _ -> (
@@ -28,7 +32,7 @@ let suite_in_s0 : u32 -> u32 -> u32 -> u32 :=
 // for memory, the header is the first line of the answer. It opens the unit, on
 // the first line of the runtime, so no line moves.
 let suite_unit : u32 -> u32 -> u32 :=
-  | path source -> with_runtime (analyze "suite" path source)
+  | path source -> with_runtime (analyze suite_tool path source)
 
 let with_runtime : u32 -> u32 :=
   | lowered -> (
@@ -58,7 +62,7 @@ let tested : u32 -> u32 :=
     let _      := out (result % 2147483648);
     match end_of result with
       | finished _ -> 0
-      | stopped _  -> fail "Test failed."
+      | stopped _  -> fail test_failure
   )
 
 // LYREN_TEST_CASE or 0. macOS needs two processes to read it, so it is kept, plus
@@ -349,7 +353,7 @@ let compile_product : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let core := match unit_kind_of b with
       | native_suite -> (
         let expanded := suite_unit target unit;
-        compile mode expanded (literal "<expanded suite>")
+        compile mode expanded (literal expanded_suite)
       )
       | plain_unit   -> compile mode unit target;
     match mode with
@@ -365,19 +369,19 @@ let product_tools : u32 -> unit_kind -> bool -> [u32] :=
     // A Darwin product also depends on the active SDK and the linker, whose paths
     // tool helper operation 47 reports. Selecting another of either relinks.
     let emitter := match mode with
-      | 84 -> [tool "suite", suite_runtime 0]
-      | 86 -> optimizer_tools "compile_wasi" "wasi"
+      | 84 -> [tool suite_tool, suite_runtime 0]
+      | 86 -> optimizer_tools wasi_tool "wasi"
       | 67 -> optimizer_tools "compile_component" "wasi"
       | _ when mode - 49 < 3 -> [tool "wasi"]
       | 87 -> [tool "wasm"]
       | 76 -> [tool "library"]
       | 69 -> [tool "lower"]
-      | 88 -> optimizer_tools "x64_linux" "lower"
-      | 77 -> [tool "darwin_arm64", call_tools 47 0 0 0]
-      | 65 -> [call_tools 47 0 0 0, ..optimizer_tools "aarch64_macos" "darwin_arm64"]
+      | 88 -> optimizer_tools linux_tool "lower"
+      | 77 -> [tool darwin_tool, call_tools 47 0 0 0]
+      | 65 -> [call_tools 47 0 0 0, ..optimizer_tools macos_tool darwin_tool]
       | _  -> [];
     let backend := match kind with
-      | native_suite -> [tool "suite", suite_runtime 0, ..emitter]
+      | native_suite -> [tool suite_tool, suite_runtime 0, ..emitter]
       | plain_unit   -> emitter;
     match has_full with
       | false -> backend
@@ -607,15 +611,15 @@ let node_row : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
 
 let compile : u32 -> u32 -> u32 -> u32 :=
   | mode input target -> match mode with
-    | 84 -> c0_unit (literal "<expanded suite>") (suite_unit target input)
+    | 84 -> c0_unit (literal expanded_suite) (suite_unit target input)
     | 66 -> c0_unit target input
     | 68 -> c0_unit target input
     | 67 -> c0_unit target input
     | 76 -> compile_library input target
     | 69 -> execute ("lower", c0_unit target input)
-    | 88 -> optimized "x64_linux" "lower" target (c0_unit target input)
-    | 77 -> execute ("darwin_arm64", c0_unit target input)
-    | 65 -> optimized "aarch64_macos" "darwin_arm64" target (c0_unit target input)
+    | 88 -> optimized linux_tool "lower" target (c0_unit target input)
+    | 77 -> execute (darwin_tool, c0_unit target input)
+    | 65 -> optimized macos_tool darwin_tool target (c0_unit target input)
     | 86 -> optimized_wasi target (c0_unit target input)
     | _ when mode - 49 < 3 -> translated "wasi" target input
     | 87 -> translated "wasm" target input
