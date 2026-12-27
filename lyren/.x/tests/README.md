@@ -480,7 +480,7 @@ so the remaining units still run. A program that fails shows its exit status.
   (`heap+...`, `heap-...`) and no other event. After `native`, `buffers` may require
   each buffer event of a trace in order, as `buffers := "r+[1] r![2] r-[1]"` of
   RUN.UNIT.352. There `heap := "0"` may require the number of
-  [requests to the heap](ownership/allocation/requests.lyr), as MEM.ALLOC.401 does. A
+  [requests to the heap](ownership/allocation/requests.lyr), as MEM.ALLOC.415 does. A
   refusal, trap, failure or a missing `success` never earns a pass.
 - The generator reports a number in decimal, unit as `()`, an option and a
   result as their constructor applies, text between quotes, and a tuple and an
