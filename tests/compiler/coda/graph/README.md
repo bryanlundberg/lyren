@@ -123,6 +123,10 @@ on [written modules](written_modules.md) has their letters.
 | [shown_sums](modules/shown_sums.coda), [shown_peek](modules/shown_peek.coda), [shown_chosen](modules/shown_chosen.coda), [shown_step](modules/shown_step.json) | What some of these exports need of it, reduced by hand |
 | [texts](modules/texts.coda) | Exports with strings and what a host calls around them, for [components](../component/README.md#what-stays) |
 | [texts_echo](modules/texts_echo.coda), [texts_title](modules/texts_title.coda), [texts_count](modules/texts_count.coda) | What some of these exports need of it, reduced by hand |
+| [shown_sums](modules/shown_sums.json), [shown_peek](modules/shown_peek.json), [shown_chosen](modules/shown_chosen.json), [shown_step](modules/shown_step.json) | What some of these exports need of it, reduced by hand |
+| [texts](modules/texts.json) | Exports with strings and what a host calls around them, for [components](../component/README.md#what-stays) |
+| [texts_echo](modules/texts_echo.json), [texts_title](modules/texts_title.json), [texts_count](modules/texts_count.json) | What some of these exports need of it, reduced by hand |
+| [laden](modules/laden.json) | A loop between many values that live across it, so there is no register for each |
 | [frames](modules/frames.json) | Functions that give back all room that they take, over branches, loops and calls |
 | [unlike](modules/unlike.json) | A function that takes 65,535 bytes of room on one way and fewer on the other |
 | [nested](modules/nested.json) | Two calls that fill the room, tail calls in a circle, and cycles of calls whose charges show no bound |
