@@ -1,6 +1,6 @@
 # Rules of the next-dialect checker
 
-What the [checker](README.md) asks of a unit of its [fragment](README.md#fragment),
+What the [checker](README.md) asks of a unit of its [fragment](fragment.md),
 rule by rule. Anything else that parses is unsupported, not rejected. The
 [rules of declarations](declarations.md) are signatures, clauses and their
 inputs, type parameters, sums, records and overload sets. Pages of their own

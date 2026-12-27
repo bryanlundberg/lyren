@@ -16,7 +16,7 @@ them, drops comments and needless blanks from all three with
 Before replaying the rows, the suite generates a program for `let main := | () -> 2`.
 It then cuts the table inside a declaration, cuts the image inside the source or
 the nodes, and shifts the root or the end off a
-[node boundary](../../../lyren/elaborate/README.md#images).
+[node boundary](../../../lyren/elaborate/images.md).
 Each malformed request must fail with exactly `unsupported tree@0` and a newline.
 
 For a row with an expression it writes a unit: the chapter's

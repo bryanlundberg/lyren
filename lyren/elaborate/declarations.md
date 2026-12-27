@@ -30,7 +30,7 @@ overload sets. The [other rules](rules.md) hold inside them.
 - **Clause values without a type.** A name alone also takes its type from a
   function type that the checker knows and no signature writes beside it, as
   in `twice (| x -> x + 1)` for `twice : (u32 -> u32) -> u32`, in a field of a
-  record or under a signature that is an [alias](README.md#fragment). If letters
+  record or under a signature that is an [alias](fragment.md). If letters
   of that type stand for something that the last argument tells, as in
   `option.map (| x -> x + 1) (some (u32 3))`, that argument is
   [checked first](../.x/spec/42-inference.md#inference-across-an-application), though

@@ -89,12 +89,12 @@ evaluator where it says *eval* and the code generator where it says *gen*.
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `option` | null pointers, Go's `v, ok` | Next dialect: [`map`, `and_then`, `fold` and four more](next/README.md#optional-values). Prelude: [`option`, `some`, `none`](../elaborate/README.md#fragment) | `closures`, `views` for an option of a loan | caller's | small |
+| `option` | null pointers, Go's `v, ok` | Next dialect: [`map`, `and_then`, `fold` and four more](next/README.md#optional-values). Prelude: [`option`, `some`, `none`](../elaborate/fragment.md) | `closures`, `views` for an option of a loan | caller's | small |
 | `result` | `errno.h` | Next dialect: [`map`, `and_then`, `fold` and eight more](next/README.md#results). Prelude: [`result`, `ok`, `err`](../elaborate/results.md) | `closures`, `failure` | caller's | small |
 | `error` | `errno.h` (messages), Go `errors` | None | `parameters`, `dictionaries` | none | medium |
 | `function` | none, [chapter 2](../.x/spec/02-language.md) names it | Next dialect: [`compose`, `flip`, `tap` and five more](next/README.md#functions) | `closures` | caller's | small |
 | `cmp` | Go `cmp` | Next dialect: [orders of values, by a key, reversed and one after another](next/README.md#orders). S0: [order of words and texts](cmp/README.md) | `dictionaries`, `integers` | none | small |
-| `default` | `calloc` and Go zero values | Prelude: [`default`](../elaborate/README.md#fragment) | `dictionaries` | caller's | small |
+| `default` | `calloc` and Go zero values | Prelude: [`default`](../elaborate/fragment.md) | `dictionaries` | caller's | small |
 
 ### Text
 
@@ -159,7 +159,7 @@ A function on a type of numbers belongs into the module of that type, as
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `mem` | `malloc` family of `stdlib.h`, `memcpy` family of `string.h`, `stddef.h`, `stdalign.h`, Go `structs` | Prelude: [`box`, `arena`, `alloc`](../elaborate/README.md#fragment), [sizes, alignments and offsets](../elaborate/layouts.md#layout-queries), [explicit layouts](../elaborate/layouts.md#explicit-layouts) | `storage`, `destructors`, `failure` | alloc, fail oom | large |
+| `mem` | `malloc` family of `stdlib.h`, `memcpy` family of `string.h`, `stddef.h`, `stdalign.h`, Go `structs` | Prelude: [`box`, `arena`, `alloc`](../elaborate/fragment.md), [sizes, alignments and offsets](../elaborate/layouts.md#layout-queries), [explicit layouts](../elaborate/layouts.md#explicit-layouts) | `storage`, `destructors`, `failure` | alloc, fail oom | large |
 | `mem.map` | `sys/mman.h` | None | `services`, `pointers`, `destructors` | fs, unsafe | medium |
 | `ptr` | Go `unsafe` | Library: [addresses and origins](ptr/README.md). The prelude has `ptr`, `ptr_mut`. | `pointers` | unsafe to access | medium |
 | `rc` | Go `weak` | Library: [counted words](mem/README.md#counted-sharing) | `storage`, `destructors`, `tasks` for `arc` | alloc | medium |
@@ -203,7 +203,7 @@ A function on a type of numbers belongs into the module of that type, as
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `task` | `aio.h`, `poll.h`, `sys/select.h`, Go `context` | Prelude: [`future`, `.await`](../elaborate/README.md#fragment) | `tasks`, `parameters` | async | large |
+| `task` | `aio.h`, `poll.h`, `sys/select.h`, Go `context` | Prelude: [`future`, `.await`](../elaborate/fragment.md) | `tasks`, `parameters` | async | large |
 | `thread` | `threads.h`, `pthread.h`, `sched.h` | Library: [jobs on workers](thread/README.md) | `tasks`, `services`, `closures` | thread | large |
 | `sync` | locks of `threads.h` and `pthread.h`, `semaphore.h`, Go `sync` | Library: [word channel](sync/README.md#word-channels). Next dialect: [channel of texts](next/channel.md) | `tasks`, `pointers`, `destructors` | sync | large |
 | `sync.atomic` | `stdatomic.h`, Go `sync/atomic` | Library: [order rules, dependent checker](sync/README.md#atomic-orders). Prelude: [`atomic`](../elaborate/atomics.md) in the checker and eval | `pointers`, `integers` | sync | medium |
@@ -270,7 +270,7 @@ The database module is the interface only. Drivers are packages.
 | --- | --- | --- | --- | --- | --- |
 | `testing` | `assert.h`, Go `testing`, `testing/quick`, `testing/synctest` | Next dialect: [cases, expectations and a report](next/testing.md). Tool: [test runner](../test/README.md), [fuzzer](../fuzz/README.md) | `closures`, `dictionaries` | log | large |
 | `testing.fake` | Go `testing/fstest`, `testing/iotest`, `testing/slogtest`, `net/http/httptest` | None | `services`, `io`, `fs`, `net.http` modules | none | medium |
-| `log` | `syslog.h`, Go `log`, `log/slog`, `log/syslog` | Prelude: [`log`](../elaborate/README.md#fragment) | `dictionaries`, `services` for the system log | log | medium |
+| `log` | `syslog.h`, Go `log`, `log/slog`, `log/syslog` | Prelude: [`log`](../elaborate/fragment.md) | `dictionaries`, `services` for the system log | log | medium |
 | `metrics` | Go `expvar`, `runtime/metrics` | None | `pointers`, `fmt` module | sync | small |
 | `inspect` | Go `runtime/pprof`, `runtime/trace`, `runtime/coverage`, `runtime/debug`, `net/http/pprof`, `debug/buildinfo` | Tool: [origins, sizes and entry traces](../compiler/inspect/README.md) | `services` | host | large |
 | `debug.object` | Go `debug/elf`, `debug/macho`, `debug/pe`, `debug/dwarf` | Tool: [ELF](../compiler/backends/native/README.md) and [Mach-O](../compiler/backends/native/darwin_arm64.md) writers | `encoding.binary` module, `views` | none | medium |
@@ -443,7 +443,7 @@ assume until there is an answer.
 | 1 | Which paths are final? Chapters name `default`, `function`, `iter`, `io`, `random`, `slice`, `vector`, `deque`, `map`, `set`, `text`, `mem`, `net`, `sync`, `simd`, `math`, `proof`, `option`, `result`, `num`, `ptr`, `reflect`, `syntax`, and the index of chapter 20 adds `cmp`, `error`, `fmt`, `hash`, `process`, `os`, `task`. None names the others. | [17](../.x/spec/17-library.md#discovery-and-scope), [20](../.x/spec/20-std-crosswalk.md), [43](../.x/spec/43-operations.md) | the names in the tables |
 | 2 | What is the module for file paths? `path` is already the type of equality proofs in `env.core`, and `env.std` re-exports it. | [17](../.x/spec/17-library.md#discovery-and-scope) | `fs.path` |
 | 3 | Is text one module or two? Chapters 14 and 43 say `text`, the index says `str` and `string`. | [14](../.x/spec/14-data.md#text-operations), [20](../.x/spec/20-std-crosswalk.md) | `text` |
-| 4 | Is the growing array `vector` or `vec`? Chapters 19 and 43 and the checker write `vector`, the design book writes `vec`. | [19](../.x/spec/19-services.md#required-operation-contracts), [43](../.x/spec/43-operations.md#collection-storage), [checker](../elaborate/README.md#fragment), [design book](../.x/book/language-design.html) | `vector` |
+| 4 | Is the growing array `vector` or `vec`? Chapters 19 and 43 and the checker write `vector`, the design book writes `vec`. | [19](../.x/spec/19-services.md#required-operation-contracts), [43](../.x/spec/43-operations.md#collection-storage), [checker](../elaborate/fragment.md), [design book](../.x/book/language-design.html) | `vector` |
 | 5 | Is `map` hashed or sorted, or do both exist under two names? How does a hashed map resist chosen keys when entropy is never implicit? | [43](../.x/spec/43-operations.md#storage-text-and-services) | one `map` with an explicit policy |
 | 6 | Do tests import `env.test` or a module of `env.std`? The runner has `env.test` for S0, chapter 19 makes `env.std` the root. | [tests](../test/README.md), [19](../.x/spec/19-services.md) | [`env.std.testing`](next/testing.md) in the full dialect |
 | 7 | What are the names of the host effects? The checker knows `io`, `fs.read`, `fs.write`, `process`, `clock`, `random` and `sync`. Nothing names network, environment or thread. | [21](../.x/spec/21-resources.md#effects-and-handlers) | `fs`, `net`, `clock`, `process`, `thread`, `host` |
@@ -456,6 +456,6 @@ assume until there is an answer.
 | 14 | Does the library publish the parser and the checker of Lyren? Go does so for Go. Chapter 40 gives `syntax` a smaller meaning, trees for generated code. | [40](../.x/spec/40-reflection.md) | last step |
 | 15 | Are translated messages part of the library (`libintl.h`, `nl_types.h`, `langinfo.h`, `monetary.h`)? Chapter 14 rules out the host locale and is silent about explicit catalogs. | [14](../.x/spec/14-data.md#text-operations) | no module |
 | 16 | Which generators does `random` ship? Chapter 19 forbids a default and names only a test fixture. | [19](../.x/spec/19-services.md#required-operation-contracts) | open |
-| 17 | What is the contract of `log`? The checker has `log : string -> () / log`, whose call takes a `str` too, no chapter describes it, and levels and fields have no place in it. | [checker](../elaborate/README.md#fragment) | `log` handles that effect |
+| 17 | What is the contract of `log`? The checker has `log : string -> () / log`, whose call takes a `str` too, no chapter describes it, and levels and fields have no place in it. | [checker](../elaborate/fragment.md) | `log` handles that effect |
 | 18 | Where do the signatures of these modules live? The index of chapter 20 covers Rust traits only. | [20](../.x/spec/20-std-crosswalk.md), [43](../.x/spec/43-operations.md#publishing-an-operation) | chapter 43, one family at a time |
 | 19 | Decided: a program reaches its arguments and streams by [operations](../.x/spec/28-computation.md#operations) with the effect `io`, which [env.std.host](next/host.md) wraps, and a `main` that gives an `exit` [says the status](../.x/spec/30-execution.md#program-entry). A reader or a writer holds the function that moves its bytes, and [chapter 19](../.x/spec/19-services.md#streams-of-a-program) lists the errors. | [19](../.x/spec/19-services.md#streams-of-a-program), [30](../.x/spec/30-execution.md#program-entry) | as decided |
