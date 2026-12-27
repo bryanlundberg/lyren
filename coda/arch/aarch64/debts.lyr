@@ -1,0 +1,209 @@
+// The budget at an instruction is x27 less the debt here. Only a finite
+// stretch of code with no visible effects can run before it pays.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.imports
+
+let env.package.graph.flow
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.machine.jumps
+
+let debt    := tables.debts
+
+let enabled := tables.debts + 4
+
+let count   := tables.debts + 8
+
+let traps   := tables.debts + 16
+
+let blocked := 65535
+
+let {pub} disable : bytes -> u32 :=
+  | b -> (
+    let _ := cells.store4 b debt 0;
+    cells.store4 b enabled 0
+  )
+
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b _ -> match get (b, places.spends) with
+    | 0 -> disable b
+    | _ -> private_memory b imports.first (imports.stop b)
+
+// An import with wider reach can see stores even after it returns.
+let private_memory : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> cells.store4 b enabled 1
+    | _ when imports.reach b at = words.args ->
+      private_memory b (imports.after b at) stop
+    | _                                      -> disable b
+
+// needs.function clears the rows. Mark a sole forward edge with 1 and
+// block every other destination. The sole predecessor replaces the mark
+// with the entry debt, even when that is zero.
+let entry : u32 -> u32 :=
+  | n -> tables.block n + 6
+
+let {pub} plan : bytes -> u32 -> u32 :=
+  | b reached -> match cells.load4 b enabled with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store4 b count 0;
+      blocks b reached 0
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let (way, left) := flow.ending b n |> code.first_edge b;
+      let _ := edges b (flow.order b n) way left;
+      blocks b reached (k + 1)
+    )
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let n    := cells.load b way;
+      let mark := match cells.load b (entry n) with
+        | 0 when flow.order b n < from -> 1
+        | _                            -> blocked;
+      let _ := cells.store b (entry n) mark;
+      let (next, rest) := code.next_edge b way left;
+      edges b from next rest
+    )
+
+let {pub} start_block : bytes -> u32 -> u32 :=
+  | b n -> match cells.load4 b enabled with
+    | 0 -> 0
+    | _ -> (
+      let owed := cells.load b (entry n);
+      match owed with
+        | _ when owed = blocked -> cells.store4 b debt 0
+        | _                     -> cells.store4 b debt owed
+    )
+
+// Deferred debt stays below 65535 and valid spend immediates below 2^31, so sum
+// cannot wrap in u32.
+let {pub} collect : bytes -> u32 -> u32 :=
+  | b n -> match cells.load4 b enabled with
+    | 0 -> n
+    | _ -> (
+      let sum := cells.load4 b debt + n;
+      match sum < blocked with
+        | true  -> (
+          let _ := cells.store4 b debt sum;
+          0
+        )
+        | false -> (
+          let _ := cells.store4 b debt 0;
+          sum
+        )
+    )
+
+let {pub} due : bytes -> u32 :=
+  | b -> (
+    let owed := cells.load4 b debt;
+    let _    := cells.store4 b debt 0;
+    owed
+  )
+
+// A switch pays once before the comparison if any way out needs it.
+let {pub} finish : bytes -> u32 -> u32 :=
+  | b at -> match cells.load4 b enabled with
+    | 0 -> 0
+    | _ -> (
+      let (way, left) := code.first_edge b at;
+      match left with
+        | 0 -> due b
+        | _ -> (
+          let pay := match open b way left with
+            | true  -> 0
+            | false -> due b;
+          let _ := pass b way left (cells.load4 b debt);
+          pay
+        )
+    )
+
+let open : bytes -> u32 -> u32 -> bool :=
+  | b way left -> match left with
+    | 0 -> true
+    | _ when cells.load b (entry (cells.load b way)) = blocked -> false
+    | _ -> (
+      let (next, rest) := code.next_edge b way left;
+      open b next rest
+    )
+
+let pass : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b way left owed -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at := entry (cells.load b way);
+      let _  := match cells.load b at with
+        | _ when cells.load b at = blocked -> 0
+        | _                                -> cells.store b at owed;
+      let (next, rest) := code.next_edge b way left;
+      pass b next rest owed
+    )
+
+// Write each new stub here so the conditional branch never waits for a
+// distant target. Once the cache fills, further stubs stand alone.
+let {pub} trap : bytes -> u32 -> u32 -> u32 :=
+  | b w to -> match cells.load4 b debt with
+    | 0 -> jumps.to_known b w tables.trap to
+    | _ -> stub b w to (cells.load4 b debt) 0 (cells.load4 b count)
+
+let stub : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b w to owed k total -> (
+    let row := traps + 8 * k;
+    match k with
+      | _ when k = total -> (
+        let start := match w with
+          | _ when w = branches.jump -> to
+          | _                        -> branches.wait b (branches.unless w) 0 to;
+        let next := encoder.literal b bank.spare owed 0 start
+          |> jumps.to_known b branches.jump tables.owing;
+        let _ := match start with
+          | _ when start = to -> 0
+          | _                 -> branches.aim b to next;
+        let _ := match k with
+          | 64 -> 0
+          | _  -> (
+            let _ := cells.store4 b row owed;
+            let _ := cells.store4 b (row + 4) start;
+            cells.store4 b count (k + 1)
+          );
+        next
+      )
+      | _ when cells.load4 b row = owed ->
+        branches.back b w (cells.load4 b (row + 4)) to
+      | _                               -> stub b w to owed (k + 1) total
+  )
+
+let {pub} exits : bytes -> u32 -> u32 :=
+  | b to -> match cells.load4 b enabled with
+    | 0 -> to
+    | _ -> (
+      let _ := cells.store4 b tables.owing to;
+      encoder.take b 1 bank.budget bank.budget bank.spare to
+        |> jumps.to_known b (branches.jump_if encoder.below) tables.exhausted
+        |> jumps.to_known b branches.jump tables.trap
+    )

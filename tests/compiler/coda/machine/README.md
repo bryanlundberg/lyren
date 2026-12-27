@@ -273,6 +273,14 @@ line for the user is no answer.
 - The [programs of the lifter](../lift/README.md) go from C0 over the lifter and
   the passes to the model.
 
+In [debts](../graph/modules/debts.json), `last` leaves 69 units for `many`.
+The 69th check can trap, but the 70th must report exhaustion. Both lie
+beyond the 64 cached debts. In `reuse`, the first and last checks have
+the same debt and stand over 512 bytes apart. With the shortened reach
+in [reach.txt](reach.txt), a failing last check must still reach the
+earlier code. A successful one reaches a call that runs out of units.
+In `spin` nothing in the loop ever spends another unit.
+
 [callee.lyr](callee.lyr) stands for the [functions of C](../linked/callee.c) that the module
 [symbols](../graph/modules/symbols.json) imports. It takes the inputs from the registers and
 the packed bytes of the stack where a compiler for macOS puts them, and leaves garbage above

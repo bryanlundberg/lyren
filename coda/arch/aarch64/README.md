@@ -276,13 +276,62 @@ inside of the source, so the result is that of a snapshot.
 
 ### Units and room
 
-The units are in x27 and the room is in x26. `spend` and `enter` subtract and
-leave if there was not enough, which takes two instructions. `leave` takes one.
-No pass joins or drops them yet, and [they cost much](#what-the-charges-cost).
+The room is in x26. Each `enter` takes room and each `leave` gives it back.
+The remaining units are x27 less the debt that [debts.lyr](debts.lyr)
+knows at that instruction. A `spend` adds to that debt. The code pays when
+the sum reaches 65,535, before a call, return or explicit trap, and before
+streams, range operations and atomic forms. Only a jump or switch whose
+destinations are all forward and each have a single incoming edge can
+carry debt. Even a loop with no further charges must pay before repeating.
+
+A failing check, access, division, conversion or `enter` with debt goes to
+a few instructions that put the debt in w16 and jump to a common exit.
+There exhaustion takes precedence over the trap. Each function keeps the
+addresses for up to 64 different debts. New targets stand beside their
+branches so only a branch to a known address can need the long form.
+
+An import with [reach](../../graph/imports.md#what-a-module-promises)
+`memory` or `all` could see a store after the units had run out. The
+whole module then pays at each charge. A module without `spend` needs
+neither the plan nor the extra exit.
+
+### Measuring deferred charges
+
+On 27 December 2026 the lowerer at `d26a531bf` and the one here lowered the
+same modules on an Apple M3 Pro. C0 made the images. The lifter and `all`
+made the modules as in [the boot](../../../.x/coda_tools.lyr), which left
+out the oversized `inputs` pass when building the optimiser itself.
+
+After a warm-up run of each program, nine pairs ran in alternating order
+under `/usr/bin/time -l`. The one-minute load average ranged from 67.6 to
+81.7. The table gives median retired instructions and cycles in millions.
+Bytes count the object file's `__text` section.
+
+| Work | Instructions | Cycles | Bytes |
+| --- | ---: | ---: | ---: |
+| C0 on itself | 45.29 → 40.44 | 17.35 → 17.27 | 115460 → 112216 |
+| Formatter on `encoder.lyr` | 30.00 → 26.40 | 12.23 → 11.93 | 84152 → 78824 |
+| Verifier on lifted C0 | 45.92 → 41.81 | 15.66 → 15.48 | 249860 → 235920 |
+| All passes on lifted C0 | 879.85 → 743.64 | 213.62 → 212.85 | 682560 → 648380 |
+| Interpreter on `sum 90000` | 164.04 → 140.12 | 30.95 → 32.68 | 307680 → 288900 |
+
+Both versions of each tool wrote the same bytes. The ranges of cycle counts
+overlapped on every workload; a 41-pair follow-up at lower load (~25) measured
+the interpreter at −14.67% instructions and −0.97% cycles, confirming cycles
+are flat within noise while retired instructions (−9% to −16%) and object code
+size (−2.8% to −6.3%) drop consistently. When each lowerer had built itself,
+lowering C0 took 167.11 and 145.71 million instructions and 48.20 and 44.56
+million cycles respectively.
+
+C0 compiled itself in 1,064,133,660 units. To give it a smaller budget, put
+`spend` instructions for the surplus at the start of `main` after the passes.
+At that budget, one unit below it and 40 equally spaced points in the last
+tenth, output, diagnostics and exit status agreed. One unit too few still
+gave the whole image, then the program reported exhaustion.
 
 ## Measurement
 
-All numbers are medians of runs in turn on an Apple M5 Pro on 25 December 2026,
+The following medians are from an Apple M5 Pro on 25 December 2026,
 while other work kept the load between 65 and 88. The programs that a table
 compares wrote the same bytes and ended with the same status. "Today" is the time
 before the boot of a Mac made any tool with Coda.
@@ -338,9 +387,9 @@ table has millions of cycles, from 21 runs.
 | Optimizer | 112.3 | 149.7 | 129.0 | 165.5 | 185.8 | 69.2 |
 | Interpreter | 40.7 | 53.1 | 46.9 | 59.8 | 74.6 | 39.3 |
 
-So the units cost up to 33 %, the room up to 15 % and both up to 47 %. No pass
-[joins charges](../../.x/spec/semantics.md#charges) yet. The comparison with the
-limit of the stack, which each call makes, costs at most 2 %.
+So the units cost up to 33 %, the room up to 15 % and both up to 47 %. These runs
+predate [joined charges](../../.x/spec/semantics.md#charges). Comparing with the
+stack limit at each call cost at most 2 %.
 
 The last two columns are Apple clang 17 at `-O2` on the same modules as C, with
 the same checks of addresses. In the first of them the units and the room stand
@@ -395,6 +444,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [references.lyr](references.lyr) | The address of a function, and a call and a jump to one |
 | [access.lyr](access.lyr) | Loads and stores, and the test of an address |
 | [charges.lyr](charges.lyr) | Units and room |
+| [debts.lyr](debts.lyr) | Deferred payments and the trap exit |
 | [lower.lyr](lower.lyr) | The names of the [shared lowerer](../../machine/README.md#registers-only) |
 | [streams.lyr](streams.lyr) | The buffers for input and output |
 | [ranges.lyr](ranges.lyr) | The routines that copy and fill a range of the memory |

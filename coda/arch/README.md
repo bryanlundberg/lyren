@@ -111,6 +111,13 @@ and these modules write the instructions. For a processor
 | | `call`, `jump` | Go to the one that is held |
 | `atomics` | `instruction` | An atomic form |
 
+The shared lowerer calls `charges.plan` after allocation and `start_block`
+before the first instruction. `finish_block` runs before the comparison or
+moves of an ending. `settle` pays before a call, a stream or range operation,
+an atomic form or a fence. `trap` writes a branch that accounts for any
+unpaid units on the failing path alone. Processors that pay at each `spend`
+use [eager.lyr](../machine/eager.lyr) for these five operations.
+
 ## What a module means
 
 Every processor keeps [what a module means](../.x/spec/semantics.md). Where the processors
