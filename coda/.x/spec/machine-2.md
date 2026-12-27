@@ -38,7 +38,7 @@ now.
 | `bits` `from_bits` | `fmov` |
 | `from_s` `from_u`, `widen` `narrow` | `scvtf` `ucvtf`, `fcvt` |
 | `to_s` `to_u` | Bounds checks with `fcmp` (using NaN-safe condition codes: `b.le`/`b.lt` for `fcmp a, lo`, `b.ge`/`b.hs` for `fcmp a, hi` so NaN's `C=1,V=1` traps), then `fcvtzs` / `fcvtzu` (handles `i64` directly) |
-| One NaN | Either inline NaN canonicalization (as on x86-64/Wasm, avoiding `msr fpcr` serialization across C calls) or `FPCR.DN` (bit 25) saved/set/restored at every export entry, new thread, and foreign call; see [open points](#6-open-points) |
+| One NaN | `FPCR.DN` (bit 25), set at every export entry and new thread and behind every foreign call, which gets the caller's `fpcr` |
 | `ref`, `call_ref`, `tail_ref` | `adrp` and `add`, or `adr`. `blr`. `br` through `x16` or `x17` |
 | `load_at` `store_at` | `ldrb` `ldrh` `ldr`, `strb` `strh` `str` |
 | `copy_at` `fill_at` | Loops. A copy starts at the end if `to − from`, without a sign, is less than n |
@@ -263,7 +263,6 @@ function link and run, in both directions with C.
 
 | Question | State |
 | --- | --- |
-| `FPCR.DN` vs inline NaN canonicalization on aarch64 | C expects `FPCR.DN = 0` and `msr fpcr` serializes the pipeline on Apple Silicon. Decide before M3 between inline NaN canonicalization (matching x86-64/Wasm) and save/set/restore of `FPCR.DN` around exports, threads, and foreign calls |
 | Page size of Linux on aarch64/loongarch64/ppc64le | Main already aligns segments to `65536` on `aarch64_linux`, `loongarch64_linux`, and `ppc64le_linux`; keep `65536` for F0/F1 images |
 | Windows on aarch64 without `.reloc` | The system refuses an image that cannot move. So a static image is no choice there |
 | macOS without `dyld` | The old text had such images. No released system starts them for a user, so they are left out |

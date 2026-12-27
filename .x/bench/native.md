@@ -25,3 +25,19 @@ The results are the same bits. 200,000 drawn rows of two `f32` and two `f64`, wi
 infinities, subnormal numbers and results near the ends of the range, gave the same for all
 fourteen operations in native code, in the functions on bits and in a model with exact
 fractions.
+
+## One NaN by the processor · 2026-12-27
+
+On aarch64 a comparison of each result with itself and a choice followed every operation,
+to give a NaN the bits of the format. A [bit of its mode](../../coda/arch/aarch64/README.md#floats)
+now does that, so three instructions remain of eight. The least of 5 runs, in millions of
+instructions and of cycles:
+
+| Program | Before | After | C++ |
+| --- | ---: | ---: | ---: |
+| `mandelbrot` | 734, 613 | 467, 587 | 145, 75 |
+| `nbody` | 20,937, 4,255 | 19,490, 4,104 | 118, 36 |
+| `cd` | 6,545, 844 | 6,379, 832 | 452, 82 |
+
+Few cycles go with them, since the processor did both beside the next operation. What an
+operation waits for are the moves between the integer registers and the others.

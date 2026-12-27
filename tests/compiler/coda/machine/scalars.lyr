@@ -3,7 +3,7 @@
 // results suite 3 compares with those of exact fractions.
 //
 // Two things differ from the interpreter, since the processor does them. It hands on the
-// bits of a NaN that goes in. And it takes the nearest word where a float has none, which
+// bits of a NaN that goes in, unless a bit of its mode asks for one NaN. And it takes the nearest word where a float has none, which
 // no lowered code may ask for, so the model stops there.
 let env.deps.coda.graph.words
 
@@ -22,8 +22,9 @@ let {pub} step :=
   | (m : bytes) (at w : u32) : u32 -> (
     let _ := match cells.load4 m state.mode with
       | 0 -> 0
-      | _ when only_moves w -> 0
-      | _                   -> text.stop "floats that round in the way of the caller";
+      | _ when has_one_nan m -> 0
+      | _ when only_moves w  -> 0
+      | _                    -> text.stop "floats that round in the way of the caller";
     let _ := state.need (state.field w 24 5) 30;
     let _ := state.need (state.field w 29 2 + 2 * state.field w 23 1) 0;
     let _ := state.need (state.field w 21 1) 1;
@@ -39,6 +40,10 @@ let {pub} step :=
       );
     at + 4
   )
+
+// Whether each NaN that an operation gives has the bits of the format.
+let has_one_nan :=
+  | (m : bytes) : bool -> cells.load4 m state.mode = 33554432
 
 // `fmov` between the two kinds of registers.
 let only_moves :=
@@ -113,10 +118,10 @@ let on_one :=
       | 2  -> opposite type al ah
       | 3  -> (
         let (rl, rh) := compute words.fsqrt type type al ah 0 0;
-        kept type al ah al ah rl rh
+        kept m type al ah al ah rl rh
       )
-      | 4  -> narrowed w al ah
-      | 5  -> widened w al ah
+      | 4  -> narrowed m w al ah
+      | 5  -> widened m w al ah
       | 11 -> whole type al ah
       | _  -> (state.unknown w, 0);
     state.set_float m (state.target w) low high
@@ -127,11 +132,12 @@ let opposite :=
     | 2 -> (low + 2147483648, 0)
     | _ -> (low, high + 2147483648)
 
-// The highest bits of the fraction of a NaN go on into the other type.
+// The highest bits of the fraction of a NaN go on into the other type, unless there is
+// one NaN.
 let narrowed :=
-  | (w al ah : u32) : (u32, u32) -> (
+  | (m : bytes) (w al ah : u32) : (u32, u32) -> (
     let _ := state.need (kind w) 3;
-    match is_nan 3 al ah with
+    match is_kept m 3 al ah with
       | false -> compute words.narrow 3 2 al ah 0 0
       | true  -> (
         let sign := ah / 2147483648 * 2147483648;
@@ -140,9 +146,9 @@ let narrowed :=
   )
 
 let widened :=
-  | (w al ah : u32) : (u32, u32) -> (
+  | (m : bytes) (w al ah : u32) : (u32, u32) -> (
     let _ := state.need (kind w) 2;
-    match is_nan 2 al ah with
+    match is_kept m 2 al ah with
       | false -> compute words.widen 2 3 al ah 0 0
       | true  -> (
         let sign := al / 2147483648 * 2147483648;
@@ -188,16 +194,22 @@ let on_two :=
         words.fadd
       );
     let (rl, rh)    := compute op type type al ah bl bh;
-    let (low, high) := kept type al ah bl bh rl rh;
+    let (low, high) := kept m type al ah bl bh rl rh;
     state.set_float m (state.target w) low high
   )
 
-// If an input is a NaN, the result has its bits, and the highest one of its fraction.
+// If an input is a NaN, the result has its bits, and the highest one of its fraction. With
+// one NaN it has the bits of the interpreter's.
 let kept :=
-  | (type al ah bl bh low high : u32) : (u32, u32) -> match true with
-    | _ when is_nan type al ah -> quiet type al ah
-    | _ when is_nan type bl bh -> quiet type bl bh
-    | _                        -> (low, high)
+  | (m : bytes) (type al ah bl bh low high : u32) : (u32, u32) -> match true with
+    | _ when is_kept m type al ah -> quiet type al ah
+    | _ when is_kept m type bl bh -> quiet type bl bh
+    | _                           -> (low, high)
+
+let is_kept :=
+  | (m : bytes) (type low high : u32) : bool -> match has_one_nan m with
+    | true  -> false
+    | false -> is_nan type low high
 
 let is_nan :=
   | (type low high : u32) : bool -> match type with

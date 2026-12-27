@@ -167,8 +167,8 @@ Python.
 [scalars.lyr](scalars.lyr) has the instructions for floats. The caller of the model rounds
 toward zero, loses subnormal numbers and has one NaN for all. The model stops if the code
 computes with a float before it has set its own way, and if it returns or calls a function of
-the system without giving that back. It hands on the bits of a NaN, as the processor does,
-and stops at a conversion to a word that does not have the number.
+the system without giving that back. It hands on the bits of a NaN, as the processor does
+if the code has not asked for one NaN, and stops at a conversion to a word that does not have the number.
 
 The model has one thread, so a fence does nothing. Every other `stlxr` fails, as if somebody
 else had written to the word, and the code has to try again. The largest memory has no room
