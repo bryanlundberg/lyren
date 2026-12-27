@@ -25,7 +25,7 @@ let {pub} analyze_prefix :=
         )
     )
 
-let copy :=
+let {pub} copy :=
   | (dest src : bytes) (at left : u32) : u32 -> match left with
     | 0 -> 0
     | _ -> (
@@ -170,7 +170,7 @@ let top :=
   )
 
 // Roles: function 1, type 2, case 3, parameter 4, value 5, builtin 6,
-// unresolved 7. The type of a case is its enclosing nominal type.
+// unresolved 7, module 8. The type of a case is its enclosing nominal type.
 let cases :=
   | (s : bytes) (i owner : u32) : u32 -> match tag s i with
     | 0 -> 0
@@ -181,7 +181,7 @@ let cases :=
     )
     | _                          -> cases s (i + 1) owner
 
-let next_type :=
+let {pub} next_type :=
   | (s : bytes) (i : u32) : u32 -> match tag s i with
     | 40 -> seek s (i + 1) (level s i) 41 + 1
     | 91 -> seek s (i + 1) (level s i) 93 + 1
@@ -189,7 +189,7 @@ let next_type :=
 
 // Type codes 1..5 are inferred primitives, 16+i refers to the type
 // spelled at token i. Code zero means the type has not been recovered.
-let named :=
+let {pub} named :=
   | (s : bytes) (i : u32) : u32 -> match tag s i with
     | 2  -> i + 16
     | 14 -> i + 16
@@ -294,7 +294,7 @@ let annotation :=
     | 2 when i < last -> annotation s (i + 1) last
     | _               -> 0
 
-let arm_end :=
+let {pub} arm_end :=
   | (s : bytes) (bar i : u32) : u32 -> match tag s i with
     | 0 -> i
     | _ when level s i < level s bar -> i
@@ -306,7 +306,7 @@ let arm_end :=
 
 // Return the first boundary at the given level. It is always safe to
 // stop at EOF or at a closing delimiter, even in an incomplete program.
-let seek :=
+let {pub} seek :=
   | (s : bytes) (i d kind : u32) : u32 -> (
     let ch := tag s i;
     match ch with
@@ -335,6 +335,7 @@ let resolve :=
 
 let link :=
   | (s : bytes) (i : u32) : u32 -> match find_name s i with
+    | 0 when in_path s i -> set_at s i 20 8
     | 0 -> (
       let t := primitive s i;
       let _ := set_at s i 24 t;
@@ -343,6 +344,16 @@ let link :=
         | _ -> 6)
     )
     | _ -> set_at s i 28 (find_name s i)
+
+// A name beside a dot belongs to a path, as in env.s0.io.(write). Two dots spread a list.
+let in_path :=
+  | (s : bytes) (i : u32) : bool -> match tag s (i + 1) with
+    | 46 -> true
+    | _  -> match tag s (i - 1) with
+      | 46 when 1 < i -> match tag s (i - 2) with
+        | 46 -> false
+        | _  -> true
+      | _             -> false
 
 let primitive :=
   | (s : bytes) (i : u32) : u32 -> match get (s, start s i) with
@@ -449,179 +460,7 @@ let result :=
       | 2 -> target s i + 16
       | _ -> known s (target s i)
 
-// Offset lookups are exact. A caller cannot accidentally pick a nearby name
-// when a comment or a string occupies the expected column.
-let {pub} signature_at :=
-  | (s : bytes) (offset : u32) : bytes -> match size s with
-    | 0 -> ""
-    | _ -> lookup_offset s offset 1
-
-let lookup_offset :=
-  | (s : bytes) (offset i : u32) : bytes -> match tag s i with
-    | 0 -> ""
-    | _ when start s i < offset -> lookup_offset s offset (i + 1)
-    | _ when offset < start s i -> ""
-    | 2 -> describe s i
-    | 14 when get (s, 82944) = 0 -> "type"
-    | _                          -> ""
-
-let describe :=
-  | (s : bytes) (i : u32) : bytes -> (
-    let k := match target s i with
-      | 0 -> i
-      | _ -> target s i;
-    match tag s (k - 1) with
-      | 1 when tag s (k + 1) = 58 -> annotation_text s k
-      | _ when get (s, 82944) = 1 -> ""
-      | _ -> (
-        let out := alloc 516;
-        let _   := signature out s k;
-        extract out 4 (get4 (out, 0))
-      )
-  )
-
-// An explicit signature can contain dependent types and effects. Preserve
-// the source spelling up to := without trying to infer a full-dialect type.
-let annotation_text :=
-  | (s : bytes) (i : u32) : bytes -> (
-    let end := seek s (i + 2) (level s i) 5;
-    let at  := start s (i + 2);
-    match tag s end with
-      | 5 when i + 2 < end -> extract s at (stop s (end - 1) - at)
-      | _                  -> ""
-  )
-
-let extract :=
-  | (s : bytes) (at n : u32) : bytes -> match true with
-    | _ when 512 < n -> ""
-    | _ -> (
-      let text := alloc n;
-      let _    := copy text s at n;
-      text
-    )
-
-// A zero-sized sink streams the TSV signature directly. Inline annotations
-// collect up to 512 bytes and omit incomplete or oversized results.
-let {pub} print_signature := signature ""
-
-let signature :=
-  | (out s : bytes) (i : u32) : u32 -> (
-    let _ := match role s i with
-      | 1 when tag s (i + 1) = 58 -> (
-        let _ := show_type out s (named s (i + 2));
-        emit out " -> "
-      )
-      | 1 -> arrows out s (i + 3) (field_at s i 44)
-      | 3 when 0 < named s (rhs s i) -> (
-        let _ := show_type out s (named s (rhs s i));
-        emit out " -> "
-      )
-      | _                            -> 0;
-    let _ := show_type out s (known s i);
-    match role s i with
-      | 1 when tag s (i + 5) = 58 -> overload out s i (arm_end s (i + 2) (rhs s i))
-      | _                         -> 0
-  )
-
-let arrows :=
-  | (out s : bytes) (i end : u32) : u32 -> match true with
-    | _ when i < end -> match tag s i with
-      | 58 when level s i = 0 -> 0
-      | 40 when tag s (i + 1) = 41 -> (
-        let _ := emit out "() -> ";
-        arrows out s (i + 2) end
-      )
-      | 58 -> (
-        let _ := arguments out s (i - 1) (named s (i + 1));
-        arrows out s (next_type s (i + 1)) end
-      )
-      | _  -> arrows out s (i + 1) end
-    | _              -> 0
-
-// A group like (x y : u32) contributes two arguments.
-let arguments :=
-  | (out s : bytes) (i ty : u32) : u32 -> (
-    let _ := show_type out s ty;
-    let _ := emit out " -> ";
-    match role s (i - 1) with
-      | 4 when role s i = 4 -> arguments out s (i - 1) ty
-      | _                   -> 0
-  )
-
-// Include a second unary overload, skipping repeated literal patterns
-// of the first input type. Other ambiguous signatures stay conservative.
-let overload :=
-  | (out s : bytes) (i bar : u32) : u32 -> match tag s bar with
-    | 124 when tag s (bar + 3) = 58 -> (
-      let old  := i + 6;
-      let ty   := bar + 4;
-      let n    := stop s old - start s old;
-      let same := match true with
-        | _ when stop s ty - start s ty = n -> equal s s (start s old) (start s ty) n
-        | _                                 -> false;
-      match same with
-        | true  -> overload out s i (arm_end s bar (bar + 1))
-        | false -> (
-          let _ := emit out " | ";
-          let _ := show_type out s (named s ty);
-          let _ := emit out " -> ";
-          show_type out s (named s (ty + 3))
-        )
-    )
-    | _                             -> 0
-
-let show_type :=
-  | (out s : bytes) (ty : u32) : u32 -> match ty with
-    | 0  -> send out 63
-    | 1  -> emit out "u32"
-    | 2  -> emit out "bool"
-    | 3  -> emit out "bytes"
-    | 4  -> emit out "()"
-    | 5  -> emit out "type"
-    | 6  -> emit out "u32 -> u32"
-    | 7  -> emit out "bytes -> u32"
-    | 8  -> emit out "u32 -> bytes"
-    | 9  -> emit out "(bytes, u32) -> u32"
-    | 10 -> emit out "(bytes, u32, u32) -> u32"
-    | 11 -> emit out "() -> u32"
-    | _  -> (
-      let i := ty - 16;
-      let a := start s i;
-      let b := stop s (next_type s i - 1);
-      match true with
-        | _ when b - a < 97 -> print_range out s a b
-        | _                 -> send out 63
-    )
-
-let emit :=
-  | (out s : bytes) : u32 -> print_range out s 0 (size s)
-
-let print_range :=
-  | (out s : bytes) (i end : u32) : u32 -> match true with
-    | _ when i < end -> (
-      let b := get (s, i);
-      let _ := match true with
-        | _ when b - 32 < 95 -> send out b
-        | _                  -> send out 32;
-      print_range out s (i + 1) end
-    )
-    | _              -> 0
-
-let send :=
-  | (out : bytes) (b : u32) : u32 -> match size out with
-    | 0             -> write b
-    | _ when b = 63 -> put4 (out, 0, size out)
-    | _ -> (
-      let at := get4 (out, 0);
-      match at + 4 < size out with
-        | true  -> (
-          let _ := put (out, at + 4, b);
-          put4 (out, 0, at + 1)
-        )
-        | false -> put4 (out, 0, size out)
-    )
-
-let equal :=
+let {pub} equal :=
   | (s t : bytes) (p q n : u32) : bool -> match n with
     | 0 -> true
     | _ when get (s, p) = get (t, q) -> equal s t (p + 1) (q + 1) (n - 1)
@@ -636,22 +475,22 @@ let {pub} stop :=
 let {pub} tag :=
   | (s : bytes) (i : u32) : u32 -> field_at s i 8
 
-let level :=
+let {pub} level :=
   | (s : bytes) (i : u32) : u32 -> field_at s i 12
 
 let {pub} role :=
   | (s : bytes) (i : u32) : u32 -> field_at s i 20
 
-let known :=
+let {pub} known :=
   | (s : bytes) (i : u32) : u32 -> field_at s i 24
 
 let {pub} target :=
   | (s : bytes) (i : u32) : u32 -> field_at s i 28
 
-let rhs :=
+let {pub} rhs :=
   | (s : bytes) (i : u32) : u32 -> field_at s i 40
 
-let field_at :=
+let {pub} field_at :=
   | (s : bytes) (i field : u32) : u32 -> get4 (s, pos i field)
 
 let set_at :=

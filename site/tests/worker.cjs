@@ -82,7 +82,7 @@ test('unknown name and invalid source point at the original UTF-16 text', async 
   const reply = await ask('run', source)
   assert.equal(reply.ok, false)
   const { code, line, column, start, end } = reply.diagnostics[0]
-  assert.deepEqual([code, line, column], ['E19', 7, 25])
+  assert.deepEqual([code, line, column], ['E19', 10, 25])
   assert.equal(source.slice(start, end), 'total')
   const bad = 'let n := 10\r\n// 𠮷\n'
   const result = await ask('check', bad)

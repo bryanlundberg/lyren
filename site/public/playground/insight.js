@@ -182,7 +182,7 @@ export function connect({ onEdit, onRun, onUses, notify }) {
 
   function uses(row) {
     return row.definition < 0
-      ? rows.filter(r => r.kind === 'builtin' && r.name === row.name)
+      ? rows.filter(r => r.kind === row.kind && r.name === row.name)
       : rows.filter(r => r.definition === row.definition)
   }
 

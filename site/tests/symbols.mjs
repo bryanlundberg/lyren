@@ -67,6 +67,13 @@ assert.equal(tuples.find(t => t.name === 'duplicate').type, 'u32 -> (u32, bool)'
 assert.equal(tuples.find(t => t.name === 'number').type, 'u32')
 assert.equal(tuples.find(t => t.name === 'valid').type, 'bool')
 
+const imports = index(`let env.s0.io.(write)
+let f := | (xs : [u32]) -> match xs with | [] -> 0 | [x, ..rest] -> write x
+`)
+assert.deepEqual(imports.slice(0, 4).map(r => r.kind), ['module', 'module', 'module', 'builtin'])
+assert.equal(imports[3].type, 'u32 -> u32')
+assert.equal(imports.find(r => r.name === 'rest').kind, 'parameter')
+
 const failure = index('let f := | () -> (let a := a; a)')
 assert.equal(failure.find(r => r.kind === 'unknown').name, 'a')
 assert.equal(failure.at(-1).definition, failure[1].start)
