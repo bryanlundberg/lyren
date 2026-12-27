@@ -52,27 +52,26 @@ from a later one, and all share the same arena. Other packages can import the
    then [sums.lyr](sums.lyr) declares [sums](sums.md) and types induction.
    [groups.lyr](groups.lyr) gives the order in which declarations are checked.
 8. [check.lyr](check.lyr) selects clauses and checks terms, arguments and usage.
-9. [declarations.lyr](declarations.lyr) reads all declarations of a unit, checks
+9. [signatures.lyr](signatures.lyr) types a declaration, by its signature if it has one.
+10. [declarations.lyr](declarations.lyr) reads all declarations of a unit, checks
    each one after those that it uses, then submits every definition to the
    kernel, including both overload arms.
-10. [facts.lyr](facts.lyr) iterates checked occurrences and holds what the
+11. [facts.lyr](facts.lyr) iterates checked occurrences and holds what the
    entries add: reading a request into the arena and the standalone
    error trap. The solver's kernel adapter stops before this file.
 
-[display.lyr](display.lyr) renders normal forms and diagnostic details as the
-separate `//compiler:display` library. Only units that print types link it.
-Append [main.lyr](main.lyr) for the standalone checker. For
-[specialization](specialize.md), append `specialize.lyr` and
-`specialize_main.lyr`. The [editor](../../lsp/README.md) router selects the
-grammar with [dialect.lyr](dialect.lyr). The renderer uses `common.lyr`,
-`response.lyr`, the checker, `display.lyr` and `render.lyr`. The overload test
-joins `dialect.lyr`, the checker and `overload_tests.lyr`. It locates the selected
+[display.lyr](display.lyr) renders normal forms and diagnostic details as the separate
+`//compiler:display` library. Only units that print types link it. Append
+[main.lyr](main.lyr) for the standalone checker. For [specialization](specialize.md),
+append `specialize.lyr` and `specialize_main.lyr`. The [editor](../../lsp/README.md)
+router selects the grammar with [dialect.lyr](dialect.lyr). The renderer uses
+`common.lyr`, `response.lyr`, the checker, `display.lyr` and `render.lyr`. The overload
+test joins `dialect.lyr`, the checker and `overload_tests.lyr`. It locates the selected
 function through the same checked occurrences used by hover. The [goal
-reporter](goals.md) joins `dialect.lyr`, the checker, `display.lyr`,
-`goals.lyr` and `goals_main.lyr`. A tool that writes proofs asks the filter for
-[requests](requests.md), which joins the checker, `display.lyr` and `requests.lyr`. No
-tool links the [systems](faces.md#systems)
-of the cubical core yet.
+reporter](goals.md) joins `dialect.lyr`, the checker, `display.lyr`, `goals.lyr` and
+`goals_main.lyr`. A tool that writes proofs asks the filter for [requests](requests.md),
+which joins the checker, `display.lyr` and `requests.lyr`. No tool links the
+[systems](faces.md#systems) of the cubical core yet.
 
 The packaged [CLI entry](executable.lyr) links `dialect.lyr`, the checker sources
 above, `display.lyr` and `specialize.lyr`. It reads a single request byte followed
@@ -281,24 +280,24 @@ means nothing.
   their binders were opened, so `max v u` and `max u v` print alike as
   `(max u v)` and `max u 1` prints as `(max 1 u)`. Universes are
   non-cumulative, so neither `id 0 (type 0)` nor `id 1 u32` checks.
-- Each ordinary argument must inhabit the next domain. The checker
-  substitutes it into the codomain and the function body, freshening
-  remaining binders and reducing applications exposed by substitution.
-  It compares Pi types under a shared fresh variable, and a clause with any
-  other function by [what both give there](../../.x/spec/12-kernel.md#eta-for-functions).
-  Partial applications retain the remaining parameters. Result annotations are
-  optional.
+- Each ordinary argument must inhabit the next domain. The checker substitutes it into
+  the codomain and the function body, freshening remaining binders and reducing
+  applications exposed by substitution. It compares Pi types under a shared fresh
+  variable, and a clause with any other function by
+  [what both give there](../../.x/spec/12-kernel.md#eta-for-functions). Partial
+  applications retain the remaining parameters. Result annotations are optional.
 - The inputs of a clause have types, or all are names alone, as in
-  `let first : ∀ {a : type 0} -> a -> a -> a := | x y -> x`. A name takes the
-  type, the usage or the level of its input from the function that is expected
-  there. The signature of a declaration, the domain of an argument, a pair type
-  and the motive of `elim` give one. Where a path is expected, a name is
+  `let first : ∀ {a : type 0} -> a -> a -> a := | x y -> x`. A name takes the type, the
+  usage or the level of its input from the function that is expected there. The
+  signature of a declaration, the domain of an argument, a pair type and the motive of
+  `elim` give one. Below a signature the body has to have the type of the result, and
+  E38 stands at the body if it does not. Where a path is expected, a name is
   [a dimension](paths.md#points-of-a-path). A name that has no explicit input is an
   error (E36). Without an arrow the names start [a sum](sums.md).
-- A clause passes over each [implicit input](#implicit-inputs) that it does not
-  bind. The names of these inputs stay in scope, unless the clause uses them for
-  other inputs. The body must meet their [usage](#usage-annotations) too, or E49
-  names the next input that the clause has.
+- A clause passes over each [implicit input](#implicit-inputs) that it does not bind.
+  The names of these inputs stay in scope, unless the clause uses them for other
+  inputs. The body must meet their [usage](#usage-annotations) too, or E49 names the
+  next input that the clause has.
 
 For example, the following declarations exercise grouped parameters,
 type-valued functions, partial application and a value-dependent domain.

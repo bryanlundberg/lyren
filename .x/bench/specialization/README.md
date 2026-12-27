@@ -57,7 +57,7 @@ bash .x/join.sh "$d"/{arena,syntax,terms,faces,substitution,arithmetic}.lyr \
   "$d"/{monomials,products,composition,transport,glue,kernel,kernel_paths,kernel_sums}.lyr \
   "$d"/{higher,kernel_glue,kernel_ends,kernel_uses,uses,numbers,paths,univalence}.lyr \
   "$d"/{modules,pairs,sums}.lyr \
-  "$d"/{groups,check,declarations,facts,specialize}.lyr \
+  "$d"/{groups,check,signatures,declarations,facts,specialize}.lyr \
   "$d/tests/function_entry.lyr" > "$w/pass.lyr"
 ```
 

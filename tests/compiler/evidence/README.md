@@ -97,6 +97,9 @@ name without a type and an alternative with three payloads. The
 [usage fixture](../../dependent/usage.lyr) must check and print braces and
 each written usage in its interface.
 
+Its `clause_results` reports a wrong body below a declared type at the body, with the
+result under the names of the clause, and a name without an input at that name.
+
 The same replay checks [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
 for both a signature and a clause. The constant or coefficient hidden by
 the preview must appear in the detail after E38. The rows move both

@@ -65,26 +65,28 @@ let {super} placed : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                                -> entry
   )
 
-// The 16 bytes before the first record belong to the goal reporter. It
-// stores a cursor offset in the arena and learns the binder or checked term
-// that starts last at or before it, with its scope and expected type.
-// Visits are not in source order, since a group of binders shares a
-// domain checked before its later names. After an error the checker
-// still visits a second clause without building its scope, so stop
-// recording. Elsewhere the cursor is zero, where no syntax node starts,
-// or stale request bytes, and nothing reads what the probe writes.
+// The 16 bytes before the first record belong to the goal reporter. It stores a cursor
+// offset there and learns the binder or checked term that starts last at or before it,
+// with its scope and expected type. Visits are not in source order, since the names of
+// a group share one check of their domain. Without that reporter nobody reads this.
 let {super} probe : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env term expected -> (
+  | b env term expected -> match reached b term with
+    | false -> 0
+    | true  -> (
+      let _ := arena.store32 b (arena.probed b + 4) term;
+      let _ := arena.store32 b (arena.probed b + 8) env;
+      arena.store32 b (arena.probed b + 12) expected
+    )
+
+// After an error the checker still visits a second clause without building its scope.
+let {super} reached : bytes -> u32 -> bool :=
+  | b term -> (
     let start := at_pos b term;
     match true with
-      | _ when arena.failed b -> 0
-      | _ when arena.load32 b (arena.probed b) < start                -> 0
-      | _ when start < at_pos b (arena.load32 b (arena.probed b + 4)) -> 0
-      | _ -> (
-        let _ := arena.store32 b (arena.probed b + 4) term;
-        let _ := arena.store32 b (arena.probed b + 8) env;
-        arena.store32 b (arena.probed b + 12) expected
-      )
+      | _ when arena.failed b -> false
+      | _ when arena.load32 b (arena.probed b) < start                -> false
+      | _ when start < at_pos b (arena.load32 b (arena.probed b + 4)) -> false
+      | _                                                             -> true
   )
 
 let synthesize : bytes -> u32 -> u32 -> u32 -> u32 :=

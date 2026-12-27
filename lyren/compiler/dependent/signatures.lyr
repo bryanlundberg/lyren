@@ -1,0 +1,181 @@
+// The type and the value that a declaration has by what stands behind its name. A clause
+// below a type takes its inputs from that type one after the other, and its body has to
+// have the result under them. So a fault of the body is reported there, and nobody builds
+// or compares the type of the whole function a second time.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.dependent.arena
+let env.package.dependent.arena.(first, load32, node, reject_at, second, tag_of, third)
+let env.package.dependent.check
+let env.package.dependent.substitution.(opened, parameter)
+let env.package.dependent.terms.(level, rank_of, remember, typed, unbound_implicit)
+let env.package.dependent.uses
+
+let {super} definition : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env signature term -> match signature with
+    | 0 when tag_of b term = 27 -> clause_definition b env term
+    | 0 -> check.infer b env term
+    | _ -> match tag_of b signature with
+      | 4 -> typed b (rank_of b env term) signature
+      | _ -> (
+        let open   := arena.store32 b (arena.levels b) 1;
+        let ty     := signature_type b env signature;
+        let closed := arena.store32 b (arena.levels b) 0;
+        match term with
+          | 0 -> typed b 0 ty
+          | _ -> typed b (term_under b env term ty) ty
+      )
+
+// The value of a term below the type of its declaration. A pair of clauses and a term of
+// any other form have a type of their own, which has to be the stated one.
+let term_under : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env term ty -> match tag_of b term with
+    | 27 when second b term = 0 -> (
+      let clause := first b term;
+      clause_under b clause env clause 0 ty
+    )
+    | _                         -> check.checked b env term ty 38
+
+// The value of a clause from one of its binders on. The type stands as the declaration
+// states it, and names leads from its keys to those of the clause. So each part of the
+// type is read once, no matter how many inputs stand before it. An input with a type of
+// its own, a point of a path and an input too many are left to the checker of clauses.
+let clause_under : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head env term names ty -> (
+    let depth  := arena.enter b;
+    let _      := probe_under b env term names ty;
+    let result := match tag_of b term with
+      | _ when arena.failed b              -> 0
+      | 12 when unbound_implicit b term ty -> passed_under b head env term names ty
+      | 12 when second b term = 0 -> match tag_of b ty with
+        | 11 -> bound_under b head env term names ty
+        | 17 -> bound_under b head env term names ty
+        | _  -> other_under b head env term names ty
+      | 12 -> other_under b head env term names ty
+      | _  -> term_under b env term (opened b names ty);
+    arena.leave b result
+  )
+
+// The goal at a binder. Only the reporter of goals pays for the type there.
+let probe_under : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env term names ty -> match check.reached b term with
+    | true  -> check.probe b env term (opened b names ty)
+    | false -> 0
+
+// An implicit input that the clause does not bind has the name of the signature. The body
+// can use this name, so it must meet the usage. The clause has no binder to blame for
+// that, so its next input stands for it.
+let passed_under : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head env term names ty -> (
+    let old := first b ty;
+    let id  := third b old;
+    let (key, local) := input_under b names ty id;
+    let _     := arena.mark_braces b key 1;
+    let inner := node b 18 0 id local env;
+    let next  := node b 25 0 old (first b local) names;
+    let body  := clause_under b head inner term next (third b ty);
+    let _     := match uses.met b inner (second b key) local body with
+      | true  -> 0
+      | false -> reject_at b 49 (first b term);
+    node b 12 0 key (second b local) body
+  )
+
+// An input that the body does not use when the program runs is marked as an inferred
+// zero, as in a clause without a stated type.
+let bound_under : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head env term names ty -> (
+    let id := first b term;
+    let _  := match check.repeated b head term id with
+      | true  -> reject_at b 33 id
+      | false -> 0;
+    let (key, local) := input_under b names ty id;
+    let _     := remember b id (second b local);
+    let inner := match id with
+      | 0 -> env
+      | _ -> node b 18 0 id local env;
+    let next  := node b 25 0 (first b ty) (first b local) names;
+    let body  := clause_under b head inner (third b term) next (third b ty);
+    let usage := second b key;
+    let _     := match true with
+      | _ when load32 b (arena.outline b) = 1    -> 0
+      | _ when uses.met b inner usage local body -> 0
+      | _                                        -> reject_at b 49 id;
+    let _ := match tag_of b ty with
+      | 11 when usage + third b local = 0 -> arena.mark_braces b key 2
+      | _                                 -> 0;
+    node b 12 0 key (second b local) body
+  )
+
+// The next input as a local of the clause: a key of its own with the usage that the
+// signature states, and the type under the names of the clause.
+let input_under : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b names ty id -> (
+    let usage  := opened b names (second b (first b ty));
+    let domain := opened b names (second b ty);
+    let key    := node b 1 0 0 usage id;
+    (key, typed b (parameter b key domain) domain)
+  )
+
+let other_under : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head env term names ty -> (
+    let expected := opened b names ty;
+    let levels   := match names with
+      | 0 -> true
+      | _ -> tag_of b ty = 17;
+    let entry := check.telescope b head env term levels 0 0 expected;
+    check.fits b term entry expected 38
+  )
+
+// A declaration's only clause takes the levels inserted for its typed
+// inputs, as a signature does. A pair of clauses inserts none.
+let clause_definition : bytes -> u32 -> u32 -> u32 :=
+  | b env term -> (
+    let open := match second b term with
+      | 0 -> arena.store32 b (arena.levels b) 1
+      | _ -> 0;
+    let entry  := check.clauses b env term 0;
+    let chain  := load32 b (arena.levels b);
+    let closed := arena.store32 b (arena.levels b) 0;
+    match chain < 2 with
+      | true  -> entry
+      | false -> (
+        let value := level_schema b chain 12 (first b entry);
+        typed b value (level_schema b chain 17 (second b entry))
+      )
+  )
+
+// A signature's leading level binders form a schema around the type of
+// the rest, as a clause's leading level parameters do (spec 11). The
+// level parameters inserted for its eligible names follow them.
+let signature_type : bytes -> u32 -> u32 -> u32 :=
+  | b env signature -> (
+    let id     := first b signature;
+    let domain := second b signature;
+    match tag_of b domain with
+      | 4 when tag_of b signature = 11 -> (
+        let key   := node b 1 0 0 0 id;
+        let flags := arena.mark_braces b key (arena.braces b signature);
+
+        let fact  := remember b id domain;
+        let inner := node b 18 0 id (typed b (level b key 0) domain) env;
+        node b 17 0 key domain (signature_type b inner (third b signature))
+      )
+      | _ -> (
+        let rest := first b (check.annotation b env signature);
+        level_schema b (load32 b (arena.levels b)) 17 rest
+      )
+  )
+
+// Wrap a term in the level parameters inserted for a signature's eligible
+// names, so the first occurrence is outermost: a type in schema binders
+// (17), a clause's value in level parameters (12).
+let level_schema : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b chain form term -> match chain with
+    | 1 -> term
+    | _ -> (
+      let entry   := second b chain;
+      let key     := first b (first b entry);
+      let wrapped := node b form 0 key (second b entry) term;
+      level_schema b (third b chain) form wrapped
+    )

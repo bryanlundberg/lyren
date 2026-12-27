@@ -100,6 +100,13 @@ first form only. Its clause takes the type of each name from the signature or
 another function type that is expected there. If one input of a clause has a
 type, all of them need one.
 
+A clause below a signature takes one input after the other from it, with the
+type and the [usage](#usage-annotations) that the signature states. The names in
+the clause can differ from those in the signature, and neither can catch the
+other. An implicit input that the clause does not bind keeps its name from the
+signature. The body then has to have the type of the result. If it does not, the
+error is at the body and shows the two results under the names of the clause.
+
 For local annotations, group consecutive independent names sharing one
 explicit domain as `| (x y : u8) -> body`. Keep separate groups when a
 later annotation mentions an earlier binder. Do not move annotations
