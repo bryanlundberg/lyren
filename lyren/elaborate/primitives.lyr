@@ -1,0 +1,98 @@
+// Where a word of the prelude is declared. A module of env.core says
+//
+//     let {pub} some : a -> option a := env.builtin.some
+//
+// and no other module gives a value this path. Such a declaration is an alias: its name
+// stands for the word itself, in its own module and in each one that imports it, as if
+// an import had renamed the word. So a pattern, a layout and a code see the word, and
+// no program holds the declaration.
+//
+// One with a type stays in the tree, where the checker compares that type with the
+// word, see sorts.lyr. One without a type has nothing to compare and leaves the tree.
+
+// The word that a declaration of env.core names by its path, or zero for any other
+// declaration, also for one of another module.
+let primitive_word :=
+  | (b l : bytes) (declaration : u32) : u32 -> (
+    let path := primitive_path b declaration;
+    match true with
+      | _ when path = 0 -> 0
+      | _ when opposite (in_core b (load_word l place_cell)) -> 0
+      | _ -> prelude_word b (next_sibling b (first_child b path))
+  )
+
+// The path env.builtin.some that is the whole value of a declaration of one name, or
+// zero.
+let primitive_path :=
+  | (b : bytes) (declaration : u32) : u32 -> (
+    let name   := bound_pattern b declaration;
+    let value  := bound_value b name;
+    let family := first_child b value;
+    let word   := next_sibling b family;
+    match true with
+      | _ when opposite (node_kind b name = tree_name)    -> 0
+      | _ when opposite (node_kind b value = tree_select) -> 0
+      | _ when 0 < next_sibling b value                   -> 0
+      | _ when opposite (node_kind b word = tree_name)    -> 0
+      | _ when names_builtin b family                     -> value
+      | _                                                 -> 0
+  )
+
+// The value behind the name of a declaration and the type that it may write.
+let bound_value :=
+  | (b : bytes) (name : u32) : u32 -> (
+    let after := next_sibling b name;
+    match node_kind b after = tree_signature with
+      | true  -> next_sibling b after
+      | false -> after
+  )
+
+// Whether a module lies below env.core.
+let in_core :=
+  | (b : bytes) (path : u32) : bool ->
+    first_part b (package_path b path) 4 (packed 99 111 114 101)
+
+// Give each alias of a module its word before the first use is linked, since a use may
+// come first. A name that the module has already stays as it is, and own_name refuses
+// the declaration then.
+let enter_primitives :=
+  | (b l : bytes) (declaration header : u32) : u32 -> match declaration = header with
+    | true  -> 0
+    | false -> (
+      let given := primitive_word b l declaration;
+      let name  := bound_pattern b declaration;
+      let _     := match given with
+        | 0 -> 0
+        | _ when 0 < imported_as b l name sort_name -> 0
+        | _ -> (
+          let _ := put (b, declaration + 3, name_declares);
+          add_import b l (spelled_alias b name given) 0
+        );
+      enter_primitives b l (next_sibling b declaration) header
+    )
+
+// The name that the uses of an alias stand for: spelled as the declared one, it stands
+// for the word. The node env.builtin of the path has no reader any more and becomes it.
+let spelled_alias :=
+  | (b : bytes) (name given : u32) : u32 -> (
+    let made := first_child b (bound_value b name);
+    let _    := put (b, made, tree_name);
+    let _    := store_word b (made + 4) (node_start b name);
+    let _    := store_word b (made + 8) (node_end   b name);
+    let _    := stand_for b made given;
+    made
+  )
+
+// The declared name stays one of its module, although the uses of it stand for the word.
+let link_primitive :=
+  | (b l : bytes) (declaration name number : u32) : u32 -> (
+    let value     := bound_value b name;
+    let given     := next_sibling b (first_child b value);
+    let signature := next_sibling b name;
+    let _         := put (b, name + 3, name_declares);
+    let _         := set_module b name number;
+    let _         := become_name b value given given;
+    match signature = value with
+      | true  -> mark_linked b declaration
+      | false -> link_tree b l (first_child b signature) number
+  )
