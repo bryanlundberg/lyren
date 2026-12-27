@@ -133,7 +133,13 @@ let carry :=
   induction or a transport that stays is rejected (E47).
 
 [lyren/std/proof/path.lyr](../../std/proof/README.md#proofs-about-paths) builds transport,
-symmetry, transitivity and congruence on `elim`.
+symmetry, transitivity and congruence on `elim`. In a standalone unit, the
+prelude also elaborates `transport p` to path induction when the type of `p`
+gives both endpoints in one universe. The result takes a value of the first
+type to the second. As in the library signature, both explicit arguments
+are unrestricted. An erased path may occur in a type, but a call returning
+a runtime value needs the path. A local or declared `transport` shadows
+the prelude.
 
 The kernel's rule has three premises: the path has a path type, the motive
 has the type above for that carrier and start, and the method inhabits
