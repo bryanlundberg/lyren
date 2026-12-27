@@ -281,7 +281,8 @@ the resulting program and checks edits, a revert, a failed build and corruption.
 It also checks HTTP origin parsing offline. A stand-in for the batch
 index records three keys on a cold build, none on a warm build and one
 after an edit. The suite checks the keys and B0 bytes against a directory
-writer and counts helper calls for action hashes. For real transfers use the
+writer, checks that only the cold group requests inline bodies and counts
+helper calls for action hashes. For real transfers use the
 [opt-in loopback replay](#replay-an-http-cache-on-macos).
 
 The suite checks the [conditional cache proof](../shared_cache.md#what-a-cache-hit-must-establish)
@@ -293,7 +294,8 @@ unused edit must lose to the consumer's checked local image. Damage to
 that image forces a restore. The lane tests also reject dropping the
 state update in the induction, accepting a fixed generation for every
 candidate and leaving a stale copy when the second task should skip
-the blob request.
+the blob request. The [inline proof](../../../tests/dependent/cache_inline.lyr)
+rejects deleting an index claim when its body fails verification.
 
 In `pinned_modules` two private tool wrappers change a transitive source
 after the key is captured and put it back before publication. This makes

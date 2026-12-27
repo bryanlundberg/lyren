@@ -1,20 +1,31 @@
 // Read-only CGI fixture for cache_httpd.conf. The wrapper passes QUERY_STRING
-// as one argument. Only fixed-width lowercase hex names can reach open.
+// and optionally HTTP_LYREN_INLINE. Only fixed-width lowercase hex names
+// can reach open.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(alloc, bytes, get)
 
 let main : u32 -> u32 :=
   | _ -> (
     let _     := initialize_driver 0;
     let query := arg 1;
     let n     := length query;
-    let _     := out (literal "Content-Type: application/octet-stream\r\n\r\n");
+    let _     := out (literal "Content-Type: application/octet-stream\r\n");
+    let _     := out (literal "Vary: Lyren-Inline\r\n\r\n");
     match n with
       | _ when n < 137  -> 0
       | _ when 1047 < n -> 0
       | _ -> match (n - 7) % 65 with
-        | 0 when is (slice query 0 8) "actions=" -> reverse_rows (buffer query) n
+        | 0 when is (slice query 0 8) "actions=" -> (
+          let rows := reverse_rows (buffer query) n;
+          match n with
+            | _ when 267 < n -> out rows
+            | _ when length rows = (n - 7) / 65 * 128 ->
+              match is (arg 2) "1" with
+                | true  -> inline_rows rows 0 0 0 []
+                | false -> out rows
+            | _                                       -> out rows
+        )
         | _                                      -> 0
   )
 
@@ -30,10 +41,10 @@ let reverse_rows : bytes -> u32 -> u32 :=
       match get (query, start) = separator with
         | false -> 0
         | true  -> (
-          let _ := match hex_name query (start + 1) end with
-            | true  -> send_row (record_bytes query (start + 1) end)
+          let row := match hex_name query (start + 1) end with
+            | true  -> read_row (record_bytes query (start + 1) end)
             | false -> 0;
-          reverse_rows query start
+          append row (reverse_rows query start)
         )
     )
 
@@ -44,16 +55,68 @@ let hex_name : bytes -> u32 -> u32 -> bool :=
     | _ when get (b, i) - 97 < 6  -> hex_name b (i + 1) end
     | _                           -> false
 
-let send_row : u32 -> u32 :=
+let read_row : u32 -> u32 :=
   | key -> (
     let path := append (literal "../objects/lyren-b0-v1/ac/") key;
     let fd   := host_open (133120, 0, buffer path);
     match fd with
       | _ when 2147483647 < fd -> 0
       | _ -> (
-        let _ := match extent fd with
-          | 128 -> out (copy_fd fd)
+        let row := match extent fd with
+          | 128 -> copy_fd fd
           | _   -> 0;
-        host_close fd
+        let _ := host_close fd;
+        row
       )
   )
+
+// A complete group of distinct blobs may travel with its index. Keep
+// open descriptors until the decision so a rename cannot change a length.
+let inline_rows : u32 -> u32 -> u32 -> u32 -> [(u32, u32)] -> u32 :=
+  | rows at sizes total files -> match length rows - at with
+    | 0 -> (
+      let _ := out (literal "B0I1");
+      let _ := out rows;
+      let _ := out sizes;
+      send_files files
+    )
+    | _ -> (
+      let key := slice rows (at + 64) (at + 128);
+      match at with
+        | _ when repeated rows at key -> out rows
+        | _ when hex_name (buffer key) 0 64 -> (
+          let path := append (literal "../objects/lyren-b0-v1/cas/") key;
+          let fd   := host_open (133120, 0, buffer path);
+          match fd with
+            | _ when 2147483647 < fd -> out rows
+            | _ -> (
+              let n := extent fd;
+              match n with
+                | 0 -> out rows
+                | _ when 8388608 - total < n -> out rows
+                | _ -> (
+                  let b  := alloc 4;
+                  let _  := store_word b 0 n;
+                  let hs := append sizes (literal b);
+                  inline_rows rows (at + 128) hs (total + n) [(fd, n), ..files]
+                )
+            )
+        )
+        | _                                 -> out rows
+    )
+
+let repeated : u32 -> u32 -> u32 -> bool :=
+  | rows at key -> match at with
+    | 0 -> false
+    | _ when same key (slice rows (at - 64) at) -> true
+    | _                                         -> repeated rows (at - 128) key
+
+let send_files : [(u32, u32)] -> u32 :=
+  | files -> match files with
+    | [] -> 0
+    | [pair, ..rest] -> (
+      let (fd, n) := pair;
+      let _ := send_files rest;
+      let _ := transfer fd 0 1 0 n;
+      host_close fd
+    )

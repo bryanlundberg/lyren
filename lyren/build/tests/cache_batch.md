@@ -230,6 +230,80 @@ LYREN
   head -c320 sixteen >five
   "$tools" 59 "$url" 3>&2 <five >reply
   test ! -s reply && test "$(wc -l <requests.log)" -eq "$before"
+
+  # Opt into inline replies on this server. The same client must also
+  # understand the rows-only responses above. The fixture reverses rows.
+  printf '%s\n' '#!/bin/sh' \
+    './rows "$QUERY_STRING" "$HTTP_LYREN_INLINE" | /usr/bin/tee packet' >cgi/batch
+  check_batch packed Restored,Restored,Restored 1
+  grep '/batch 200 ' seen
+  check_batch packed Reused,Reused,Reused 0
+  cp -R orig previous && mkdir -p previous/.work/dev/app
+  cp clean/.work/dev/app/direct.b0 previous/.work/dev/app/
+  check_batch previous Restored,Restored,Restored 3
+  test "$(grep -c "/cas/$blob " seen)" = 0
+  cp "$store/cas/$blob" "$last"
+  check_batch damaged Restored,Restored,Built 1
+
+  # Replay that inline reply verbatim. Its first row (other) has a bad
+  # body. If it also claims direct, both claims for direct must fail.
+  bytes=$(awk '{print $4}' seen)
+  tail -c "$bytes" cgi/packet >original
+  printf '%s\n' '#!/bin/sh' \
+    'printf "Content-Type: application/octet-stream\r\n\r\n"' \
+    'exec /bin/cat packet' >cgi/batch
+  cp original cgi/packet
+  head -c64 "$first" | dd of=cgi/packet bs=1 seek=4 conv=notrunc 2>/dev/null
+  check_batch ambiguous Built,Restored,Built 1
+  # Reject the complete group before releasing a prefix. Never retry a GET.
+  for bad in tag hex zero huge short extra; do
+    cp original cgi/packet
+    case "$bad" in
+      tag) printf 'B0I2' | dd of=cgi/packet conv=notrunc 2>/dev/null ;;
+      hex) printf 'G' | dd of=cgi/packet bs=1 seek=68 conv=notrunc 2>/dev/null ;;
+      zero) printf '\000\000\000\000' |
+        dd of=cgi/packet bs=1 seek=396 conv=notrunc 2>/dev/null ;;
+      huge) printf '\377\377\377\377' |
+        dd of=cgi/packet bs=1 seek=392 conv=notrunc 2>/dev/null ;;
+      short) head -c "$((bytes-1))" original >cgi/packet ;;
+      extra) printf '!' >>cgi/packet ;;
+    esac
+    check_batch "$bad" Built,Built,Built 1
+  done
+
+  # The four-image cap includes 532 bytes of framing on top of 8 MiB.
+  # Compare complete frames, including binary payloads, at the exact cap.
+  : >rows
+  : >actions
+  for k in A B C D; do
+    dd if=/dev/zero of="$k" bs=1048576 count=2 2>/dev/null
+    printf '%s' "$k" | dd of="$k" conv=notrunc 2>/dev/null
+    shasum -a 256 "$k" | awk '{printf "%s",$1}' >"$k.key"
+    cat "$k.key" >>actions
+    cat "$k.key" "$k.key" >>rows
+  done
+  {
+    printf B0I1
+    cat rows
+    for k in A B C D; do printf '\000\000\040\000'; done
+    cat A B C D
+  } >cgi/packet
+  {
+    printf '\000\002\000\000'
+    cat rows
+    for k in D C B A; do printf '\100\000\040\000'; cat "$k.key" "$k"; done
+  } >expected
+  "$tools" 60 "$url" 3>&2 <actions >reply
+  cmp expected reply
+  printf x >>cgi/packet
+  "$tools" 60 "$url" 3>&2 <actions >reply
+  test ! -s reply
+  before=$(wc -l <requests.log)
+  for f in A.key five; do
+    "$tools" 60 "$url" 3>&2 <"$f" >reply
+    test ! -s reply
+  done
+  test "$(wc -l <requests.log)" -eq "$before"
 )
 ```
 
@@ -284,7 +358,7 @@ STUB
   mv "$tools/lyr-tools" "$tools/real"
   cat >"$tools/lyr-tools" <<'INDEX'
 #!/bin/sh
-if [ "$1" = 57 ]; then /bin/cat >>queries; exit 0; fi
+case $1 in 57|60) /bin/cat >>queries; exit 0;; esac
 exec "${0%/*}/real" "$@"
 INDEX
   chmod 700 "$tools/lyr-tools"

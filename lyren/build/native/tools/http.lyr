@@ -54,7 +54,7 @@ let fetch_http : u32 -> u32 -> u32 -> u32 :=
     match action with
       | 0 -> 0
       | _ -> (
-        let fd     := io_result (host_memfd "blob\x00");
+        let fd     := scratch_file 0;
         let answer := request_http (action_url origin action) fd index_get;
         match answer with
           | offline -> 0
@@ -106,7 +106,7 @@ let matches_blob : u32 -> u32 -> bool :=
   | image blob -> match image with
     | 0 -> false
     | _ -> (
-      let fd := io_result (host_memfd "candidate\x00");
+      let fd := scratch_file 0;
       let _  := emit_data fd image;
       let _  := position_fd fd 0;
       let h  := cache_digest fd;
@@ -127,7 +127,7 @@ let publish_http : u32 -> u32 -> u32 :=
           | offline    -> 0
           | absent     -> 0
           | received _ -> (
-            let fd := io_result (host_memfd "index\x00");
+            let fd := scratch_file 0;
             let _  := emit_data fd (append action blob);
             let _  := position_fd fd 0;
             let _  := request_http (action_url origin action) fd store_put;
@@ -145,6 +145,7 @@ let blob_url : u32 -> u32 -> u32 :=
 let http_operation := (
   | index_get
   | batch_get
+  | inline_get
   | image_get
   | store_put
 )
@@ -154,37 +155,40 @@ let http_operation := (
 // Accept the status alone in either case. Other failures disable writes.
 let request_http : u32 -> u32 -> http_operation -> http_reply :=
   | url fd op -> (
-    let report := literal "--write-out\x00%{http_code}\x00--max-filesize\x00";
+    let report := literal "-w\x00%{http_code}\x00--max-filesize\x00";
     let opts   := cat (http_client 0) report (http_options op);
     let argv   := cat opts (literal "--url\x00") url;
     let (status, reply, _) := captured (buffer argv) fd;
     match status with
       | 0 -> match op with
-        | index_get -> downloaded reply 128
-        | batch_get -> downloaded reply 2048
-        | image_get -> downloaded reply 16777216
-        | store_put -> uploaded reply
+        | index_get  -> downloaded reply 128
+        | batch_get  -> downloaded reply 2048
+        | inline_get -> downloaded reply 8389140
+        | image_get  -> downloaded reply 16777216
+        | store_put  -> uploaded reply
       | _ when is reply "404" -> absent
       | _                     -> offline
   )
 
 // Use the host client with no config, environment, redirects or retries.
+// -sgf is silent, globoff and fail. Keep --disable first.
 let http_client : u32 -> u32 :=
   | _ -> (
-    let client := literal "/usr/bin/curl\x00--disable\x00--silent\x00--globoff\x00";
-    let proto  := literal "--proto\x00=http,https\x00--fail\x00";
-    let times  := literal "--connect-timeout\x001\x00--max-time\x003\x00";
+    let client := literal "/usr/bin/curl\x00--disable\x00-sgf\x00";
+    let proto  := literal "--proto\x00=http,https\x00";
+    let times  := literal "--connect-timeout\x001\x00-m\x003\x00";
     cat client proto times
   )
 
 let http_options : http_operation -> u32 :=
-  | index_get -> literal "128\x00"
-  | batch_get -> literal "2048\x00"
-  | image_get -> literal "16777216\x00"
-  | store_put -> (
-    let put_body := literal "4096\x00--request\x00PUT\x00--data-binary\x00@-\x00";
-    let binary   := literal "--header\x00Content-Type: application/octet-stream\x00";
-    let discard  := literal "--header\x00Expect:\x00--output\x00/dev/null\x00";
+  | index_get  -> literal "128\x00"
+  | batch_get  -> literal "2048\x00"
+  | inline_get -> literal "8389140\x00-H\x00Lyren-Inline: 1\x00"
+  | image_get  -> literal "16777216\x00"
+  | store_put  -> (
+    let put_body := literal "4096\x00-X\x00PUT\x00--data-binary\x00@-\x00";
+    let binary   := literal "-H\x00Content-Type: application/octet-stream\x00";
+    let discard  := literal "-H\x00Expect:\x00-o\x00/dev/null\x00";
     cat put_body binary discard
   )
 
@@ -204,32 +208,64 @@ let uploaded : u32 -> http_reply :=
     | _ when is reply "204" -> received 0
     | _                     -> offline
 
-// Operation 57. Accept only complete lowercase digest fields in either
-// direction. A singleton uses the existing action endpoint.
-let batch_index : u32 -> u32 :=
-  | origin -> (
-    let keys := copy_fd 0;
-    let n    := length keys;
+// Operations 57 and 60. The same endpoint can serve either client.
+let batch_index : u32 -> bool -> u32 :=
+  | origin pack -> (
+    let keys        := copy_fd 0;
+    let n           := length keys;
+    let wrong_count := match pack with
+      | true  -> 128 < n - 128
+      | false -> 1023 < n - 1;
     match n with
-      | 0               -> 0
-      | _ when 1024 < n -> 0
+      | _ when wrong_count -> 0
       | _ when valid_fields keys 0 -> (
-        let fd  := io_result (host_memfd "batch\x00");
+        let fd  := scratch_file 0;
         let url := match n with
           | 64 -> action_url origin keys
           | _  -> (
             let prefix := append origin (literal "/lyren-b0-v1/batch?actions=");
             batch_url keys 64 (append prefix (slice keys 0 64))
           );
-        match request_http url fd batch_get with
-          | received rows -> match length rows % 128 with
-            | 0 when 2 * n < length rows -> 0
-            | 0 when valid_fields rows 0 -> out rows
-            | _                          -> 0
+        let op := match pack with
+          | true  -> inline_get
+          | false -> batch_get;
+        match request_http url fd op with
+          | received rows -> match length rows with
+            | _ when 2 * n < length rows -> match pack with
+              | true  -> inline_images rows n fd
+              | false -> 0
+            | _ -> match length rows % 128 with
+              | 0 when valid_fields rows 0 -> out rows
+              | _                          -> 0
           | absent  -> 0
           | offline -> 0
       )
       | _                          -> 0
+  )
+
+// B0I1, one row and one little-endian length per request, then the bodies
+// in row order. The body cap excludes the four-byte tag and up to 528 bytes
+// of headers. Malformed packets never become a conventional index reply.
+let inline_images : u32 -> u32 -> u32 -> u32 :=
+  | data n fd -> (
+    let end     := 4 + 2 * n;
+    let pos     := end + n / 16;
+    let payload := length_only data - pos;
+    match payload with
+      | _ when 8388607 < payload - 1 -> 0
+      | _ when is (slice data 0 4) "B0I1" -> (
+        let rows := slice data 4 end;
+        match valid_fields rows 0 with
+          | false -> 0
+          | true  -> (
+            let sizes := buffer (slice data end pos);
+            let slots := alloc (n / 16);
+            let group := image_group (rows, data, inline_sizes sizes, slots);
+            let _     := split_images group 0 pos 0 fd (hash_args 0);
+            0
+          )
+      )
+      | _                                 -> 0
   )
 
 let valid_fields : u32 -> u32 -> bool :=
@@ -252,7 +288,7 @@ let batch_image : u32 -> u32 :=
     let blob := copy_fd 0;
     match length blob with
       | 64 when valid_fields blob 0 -> (
-        let fd := io_result (host_memfd "blob\x00");
+        let fd := scratch_file 0;
         match request_http (blob_url origin blob) fd image_get with
           | received image -> match matches_blob image blob with
             | true  -> out image
@@ -272,14 +308,14 @@ let image_stream : u32 -> u32 :=
       | _ when 128 < length keys - 128 -> 0
       | _ when valid_fields keys 0     -> (
         let opts := literal "--fail-early\x00--max-filesize\x0016777216\x00";
-        let fmt  := literal "--write-out\x00%{stderr}%{http_code}:%{size_download}\n";
+        let fmt  := literal "-w\x00%{stderr}%{http_code}:%{size_download}\n";
         let args := image_urls origin keys 0 (cat (http_client 0) opts fmt);
-        let fd   := io_result (host_memfd "stream\x00");
+        let fd   := scratch_file 0;
         let (status, data, info) := captured (buffer args) fd;
         let _ := match status with
           | 0 when length info < 53 -> (
             let slots := alloc (length keys / 64 * 4);
-            let group := image_group (keys, data, buffer info, slots);
+            let group := image_group (keys, data, transfers (buffer info), slots);
             // On large groups, concurrent reads outweigh process startup.
             let hash := match 8388608 < length data with
               | true  -> 0
@@ -301,33 +337,46 @@ let image_urls : u32 -> u32 -> u32 -> u32 -> u32 :=
       image_urls origin keys (at + 64) next
     )
 
-// Keys, captured bytes, transfer reports and one word per image. Each
+let image_layout := (
+  | transfers    bytes
+  | inline_sizes bytes
+)
+
+// Keys or index rows, captured bytes, sizes and one word per image. Each
 // slot holds a descriptor or a length until the provider supplies its digest.
-let image_group := new (u32, u32, bytes, bytes)
+let image_group := new (u32, u32, image_layout, bytes)
 
 // Validate every boundary before running the provider. Unwind only after
 // all rows have been checked, including the last label and end of file.
 let split_images : image_group -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | group at pos i dst args -> (
-    let image_group (_, data, b, slots) := group;
+    let image_group (keys, data, layout, slots) := group;
     match size slots - at * 4 with
-      | 0 when pos = length data -> match size b - i with
-        | 1 -> hash_parts args slots (data + 4)
-        | _ -> false
-      | 0 -> false
-      | _ -> (
-        let end := line_end b i;
-        match end - i - 5 with
-          | _ when 7 < end - i - 5 -> false
-          | _ when is (record_bytes b i (i + 4)) "200:" -> (
-            let n := body_size b (i + 4) 0;
-            match n with
-              | 0 -> false
-              | _ when length data - pos < n -> false
-              | _ -> stage_part group at pos n (end + 1) dst args
+      | 0 when pos = length data -> match layout with
+        | transfers b    -> match size b - i with
+          | 1 -> hash_parts args slots (data + 4)
+          | _ -> false
+        | inline_sizes _ -> match hash_parts args slots (data + 4) with
+          | false -> false
+          | true  -> (
+            // A framed index distinguishes an attempted download even
+            // when every digest mismatched and no checked frame follows.
+            let _ := send_store keys 1 (length_only keys + 4);
+            true
           )
-          | _                                           -> false
-      )
+      | 0 -> false
+      | _ -> match layout with
+        | inline_sizes b -> stage_part group at pos (load_word b (at * 4)) 0 dst args
+        | transfers b    -> (
+          let end := line_end b i;
+          match end - i - 5 with
+            | _ when 7 < end - i - 5 -> false
+            | _ when is (record_bytes b i (i + 4)) "200:" -> (
+              let n := body_size b (i + 4) 0;
+              stage_part group at pos n (end + 1) dst args
+            )
+            | _                                           -> false
+        )
   )
 
 let body_size : bytes -> u32 -> u32 -> u32 :=
@@ -342,26 +391,31 @@ let body_size : bytes -> u32 -> u32 -> u32 :=
 // No file number is guessed. Close each one even on a malformed tail.
 let stage_part : image_group -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | group at pos n i dst args -> (
-    let image_group (keys, data, _, slots) := group;
+    let image_group (keys, data, layout, slots) := group;
     let start := data + 4 + pos;
-    let ok    := match args with
-      | 0 -> (
-        let _ := store_word slots (at * 4) n;
-        split_images group (at + 1) (pos + n) i dst 0
-      )
-      | _ -> (
-        let fd   := part_file start n;
-        let _    := io_result (host_dup (fd, dst));
-        let _    := store_word slots (at * 4) dst;
-        let next := hash_arg args dst;
-        let ok   := split_images group (at + 1) (pos + n) i fd next;
-        let _    := io_result (host_close fd);
-        ok
-      );
+    let ok    := match n with
+      | 0 -> false
+      | _ when length_only data - pos < n -> false
+      | _ -> match args with
+        | 0 -> (
+          let _ := store_word slots (at * 4) n;
+          split_images group (at + 1) (pos + n) i dst 0
+        )
+        | _ -> (
+          let fd   := part_file start n;
+          let _    := io_result (host_dup (fd, dst));
+          let _    := store_word slots (at * 4) dst;
+          let next := hash_arg args dst;
+          let ok   := split_images group (at + 1) (pos + n) i fd next;
+          let _    := io_result (host_close fd);
+          ok
+        );
     match ok with
       | false -> false
       | true  -> (
-        let k := at * 64;
+        let k := match layout with
+          | transfers _    -> at * 64
+          | inline_sizes _ -> at * 128 + 64;
         let h := load_word slots (at * 4);
         let _ := checked_part (slice keys k (k + 64)) start n h;
         true
@@ -370,7 +424,7 @@ let stage_part : image_group -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :
 
 let part_file : u32 -> u32 -> u32 :=
   | start n -> (
-    let fd := io_result (host_memfd "part\x00");
+    let fd := scratch_file 0;
     let _  := send_store start fd n;
     let _  := position_fd fd 0;
     fd

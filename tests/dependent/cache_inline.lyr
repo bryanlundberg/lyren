@@ -1,0 +1,122 @@
+// Fix one requested action. Project each index row to its claimed blob
+// for this action, or skip it. The frame lookup includes only verified
+// bytes, as in frames_safe in cache_batch.lyr. It can miss on any digest.
+let claim : type 0 := (
+  | skip
+  | points nat
+)
+
+let index : type 0 := (
+  | empty
+  | more (claim, index)
+)
+
+let frame :=
+  | (image : type 0) : type 0 -> (
+    | missing
+    | checked image
+  )
+
+// A claim without an image is distinct from an absent claim. Even a
+// missing frame must still make a second claim for the action ambiguous.
+let answer :=
+  | (a : type 0) : type 0 -> (
+    | absent
+    | unique a
+    | conflict
+  )
+
+let add :=
+  | (a : type 0) (x : a) (r : answer a) : answer a ->
+    elim (| (q : answer a) -> answer a) (unique x) (| (y : a) -> conflict) conflict r
+
+let resolve :=
+  | (xs : index) : answer nat ->
+    elim (
+      | (ys : index) -> answer nat
+    ) absent (
+      | (p : (claim, index)) (r : answer nat) ->
+        elim (| (c : claim) -> answer nat) r (| (b : nat) -> add nat b r) p.0
+    ) xs
+
+// The driver looks up a verified frame only for a unique action row.
+let fetch :=
+  | (a : type 0) (get : nat -> frame a) (r : answer nat) : answer (frame a) ->
+    elim (
+      | (q : answer nat) -> answer (frame a)
+    ) absent (| (b : nat) -> unique (get b)) conflict r
+
+// Reference: attach the frame to each matching row before checking
+// uniqueness. The attachment depends on the digest, never the row number.
+let attach :=
+  | (a : type 0) (f : frame a) (r : answer (frame a)) : answer (frame a) ->
+    elim (
+      | (v : frame a) -> answer (frame a)
+    ) (add (frame a) missing r) (| (x : a) -> add (frame a) (checked x) r) f
+
+let attached :=
+  | (a : type 0) (get : nat -> frame a) (xs : index) : answer (frame a) ->
+    elim (
+      | (ys : index) -> answer (frame a)
+    ) absent (
+      | (p : (claim, index)) (r : answer (frame a)) ->
+        elim (
+          | (c : claim) -> answer (frame a)
+        ) r (| (b : nat) -> attach a (get b) r) p.0
+    ) xs
+
+let attach_safe := opaque
+  | (a : type 0) (get : nat -> frame a) (r : answer nat) (f : frame a)
+    : attach a f (fetch a get r) = add (frame a) f (fetch a get r) ->
+      elim (
+        | (v : frame a) -> attach a v (fetch a get r) = add (frame a) v (fetch a get r)
+      ) refl (| (x : a) -> refl) f
+
+let add_safe := opaque
+  | (a : type 0) (get : nat -> frame a) (r : answer nat) (b : nat)
+    : add (frame a) (get b) (fetch a get r) = fetch a get (add nat b r) ->
+      elim (
+        | (q : answer nat) ->
+          add (frame a) (get b) (fetch a get q) = fetch a get (add nat b q)
+      ) refl (| (n : nat) -> refl) refl r
+
+let chain :=
+  | {a : type 0} {x y : a} (h : x = y) {z : a} (k : y = z) : x = z ->
+    elim (| (w : a) (q : y = w) -> x = w) h k
+
+let inline_safe := opaque
+  | (a : type 0) (get : nat -> frame a) (xs : index)
+    : attached a get xs = fetch a get (resolve xs) ->
+      elim (
+        | (ys : index) -> attached a get ys = fetch a get (resolve ys)
+      ) refl (
+        | (p : (claim, index)) (ih : attached a get p.1 = fetch a get (resolve p.1)) ->
+          elim (
+            | (c : claim) ->
+              attached a get (more (c, p.1)) = fetch a get (resolve (more (c, p.1)))
+          ) ih (
+            | (b : nat) ->
+              chain (
+                elim (
+                  | (q : answer (frame a)) (h : attached a get p.1 = q) ->
+                    attach a (get b) (attached a get p.1) = attach a (get b) q
+                ) refl ih
+              ) (
+                chain (
+                  attach_safe a get (resolve p.1) (get b)
+                ) (add_safe a get (resolve p.1) b)
+              )
+          ) p.0
+      ) xs
+
+let sample :=
+  | (b : nat) : frame nat ->
+    elim (| (n : nat) -> frame nat) missing (| (n : nat) (v : frame nat) -> checked n) b
+
+let restored :
+  attached nat sample (more (skip, more (points 2, empty))) = unique (checked 1) := refl
+
+let damaged : attached nat sample (more (points 0, empty)) = unique missing := refl
+
+let duplicate :
+  attached nat sample (more (points 0, more (points 2, empty))) = conflict := refl

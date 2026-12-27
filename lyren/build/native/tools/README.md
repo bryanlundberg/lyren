@@ -132,6 +132,7 @@ the CLI diagnostic renderer for human or JSON output.
 | 57 | Given an origin and one to sixteen concatenated action digests on stdin, fetch [index rows](../../shared_cache.md#batch-reads) in one GET. |
 | 58 | Given an origin and one blob digest on stdin, return the verified B0 or no bytes. |
 | 59 | Given an origin and two to four concatenated blob digests, fetch their bodies with one client. Return only verified records. |
+| 60 | Request [inline images](#inline-images) for two to four cold actions. Accept a rows-only response from an older server. |
 
 Operation 55 consumes a little-endian u32 byte count and that many bytes
 (1 byte to 16 MiB) before hashing the remainder exactly as
@@ -193,7 +194,7 @@ with other local tests running, median client CPU moved from 3.443 to
 3.389 s and elapsed time from 2.020 to 1.955 s. Eight restores were
 faster. The slowest rose from 3.997 to 4.971 s. All images matched.
 
-Operations 53–59 are [opt-in HTTP requests](../../shared_cache.md#http-store).
+Operations 53–60 are [opt-in HTTP requests](../../shared_cache.md#http-store).
 The [adapter](http.lyr) uses the host's `/usr/bin/curl` as a bootstrap
 dependency, with an empty environment and no config file. The package
 does not ship curl or its TLS libraries. The host operator maintains them.
@@ -284,3 +285,61 @@ output limit or process isolation.
 
 See the [native test instructions](../../../../tests/compiler/tools/README.md)
 for staging and the Linux acceptance criteria.
+
+## Inline images
+
+For a [batch read](../../shared_cache.md#batch-reads) of two to four actions
+without a previous file, the driver can ask for bodies in the same GET.
+It uses operation 60 only with an empty recent slot and at most 64 MiB in
+the parent's record file. A single local candidate keeps the whole group
+on the index-only path. This preserves the opportunity to skip a download.
+
+Operation 60 adds `Lyren-Inline: 1` to the usual batch request. A server
+may always send ordinary rows. A server supporting both representations
+must vary responses on this header (`Vary: Lyren-Inline`). Send ordinary
+rows on any miss, repeated digest or excess size. To inline all N hits,
+return HTTP 200 and concatenate the following fields in order.
+
+1. The four ASCII bytes `B0I1`.
+2. N ordinary 128-byte action and blob rows, in any order.
+3. N little-endian u32 body lengths in **row order**.
+4. The N nonempty binary images in that order, up to 8 MiB in total.
+
+The largest response is 8,389,140 bytes. The helper checks row syntax,
+each length against the remaining bytes and exact exhaustion. It uses the
+same private files and named provider checks as operation 59. A framing
+or provider error yields no reply. An individual mismatch omits that
+image. Neither failure starts a second download.
+
+On the local pipe ordinary index rows occupy at most 128 × N bytes.
+For an inline result the helper writes the length of the full index as
+a little-endian u32, all index rows and zero or more operation 59 frames.
+Even an empty set of verified images preserves the original claims.
+The driver requires a unique row for the action before looking up its
+verified image by digest. [`inline_safe`](../../../../tests/dependent/cache_inline.lyr)
+proves this gives the same result as attaching the checked image or miss
+to each row first, for any finite list projected onto one action and any
+fixed lookup of verified frames. It assumes the lookup and projection
+are correct. The [HTTP replay](../../tests/cache_batch.md) separately
+tests byte framing, malformed lengths, reordered rows and duplicate claims.
+
+### Cold workspace replay
+
+Repeat the [connection test](../../shared_cache.md#reusing-a-connection-for-cold-images)
+against `06e34fbb8` on macOS with four jobs. Use the same CGI fixture
+for both builds. For the inline run pass `"$HTTP_LYREN_INLINE"` after
+`"$QUERY_STRING"` to `./rows`. Omit the second argument for the legacy
+control. Use the installed tools without wrappers or packet capture.
+Alternate order within 13 pairs for each server configuration. Compare
+every restored B0 with a separate clean build, excluding server CPU.
+
+| Server | GETs | Connections | Median elapsed | Max elapsed | Faster |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Inline | 119 → 24 | 48 → 24 | 1.512 → 1.355 s | 2.140 → 1.504 s | 11/13 |
+| Rows only | 119 → 119 | 48 → 48 | 1.724 → 1.719 s | 2.166 → 2.831 s | 5/13 |
+
+All 95 images matched in every run. Inline responses added 476 bytes
+to 16,120,800 bytes of content, four per request and four per image.
+Median client CPU went from 2.738 to 2.656 s with inline responses and
+3.098 to 3.149 s without them. The legacy control shows no consistent
+gain. These measurements cover loopback HTTP only.

@@ -136,8 +136,8 @@ Checking an existing local image against a blob still uses operation 52.
   parallel. A failed shared download sends its waiters to local compilation.
   The parent's record file only grows. Past 64 MiB new downloads go
   to the workers. A new build starts with no shared images.
-* When two to four workers all lack a previous file and receive distinct
-  hits, the parent can use [one client](native/tools/README.md) for their
+* Two to four cold workers can request [inline images](native/tools/README.md#inline-images).
+  With rows alone the parent can still use one client for distinct
   blob GETs. A match in its recent slot, any missing or ambiguous action,
   or a repeated digest keeps the usual path. The client can reuse its
   connection. The transfers are sequential, each with its own timeout.
@@ -198,6 +198,7 @@ Check the [model](../../tests/dependent/shared_cache.lyr) with a packed driver.
 ```sh
 lyr check --dependent tests/dependent/shared_cache.lyr
 lyr check --dependent tests/dependent/cache_batch.lyr
+lyr check --dependent tests/dependent/cache_inline.lyr
 ```
 
 For one pinned request, `restore` proves that a hit gives exactly the image
@@ -287,8 +288,7 @@ Both assume the digest on a valid row is the hash of the input for its
 label. The [provider replay](tests/cache_batch.md#check-the-local-hash-provider)
 also exercises status, framing and ordering faults in a real process.
 
-`frames_safe` permits only a miss or the independently checked frames
-in request order. Every match requires evidence of equal digests.
+`frames_safe` permits a miss or the independently checked frames in request order.
 `frames_ready` rules out a group miss for the expected labels under
 reflexive comparison. These proofs omit the order of writes to the pipe.
 
