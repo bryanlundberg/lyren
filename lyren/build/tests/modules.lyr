@@ -16,6 +16,7 @@ let main :=
     let _      := refusal_cases driver (copy_fixture work "modules" "module names") 0;
     let _      := step_cases driver (copy_fixture work "modules" "module steps");
     let _      := memory_cases driver (copy_fixture work "modules" "module memory");
+    let _      := word_cases driver (copy_fixture work "modules" "module words");
     out (literal "Module checks passed.\n")
   )
 
@@ -248,4 +249,48 @@ let memory_cases :=
     let reason := "kit/kit.lyr:2:9  error[E10] Unexpected token";
     let _      := refuses driver dir "\tbuild\t//app:run" reason;
     refuses driver dir "\tbuild\t//kit:kit" reason
+  )
+
+// The words of S0 have modules like all other names. An import of one leaves no line
+// out, and join.sh takes it away. The words of another module, one that does not exist,
+// a module without a list, a word that is passed on, one that is imported twice and an
+// import behind a declaration are refused at their places.
+let word_cases :=
+  | (driver dir : u32) : u32 -> (
+    let own    := "let env.package.run.(letter)\n";
+    let words  := "let env.core.num.(u32)\nlet env.s0.io.(\n  write,\n)\n";
+    let _      := edit dir "app/printer.lyr" own (append_text words own);
+    let _      := prints driver dir "\ttest\t//app:run" "A";
+    let _      := prints driver dir "\tcheck\tapp/printer.lyr" "";
+    let _      := system_call "/bin/cp\t.x/join.sh\t" dir;
+    let joined := join_of "app/printer.lyr";
+    let (text, _) := answered (literal "/bin/bash") dir joined 0;
+    let _      := reports text "\n\n\n\n\nlet env.deps.app.run.(letter)\n";
+    let _      := word_refused driver dir "s0.io.(\n  write" "s0.io.(\n  alloc" "4:3";
+    let _      := word_refused driver dir "s0.io.(\n  alloc" "s0.in.(\n  write" "3:12";
+    let _      := edit dir "app/printer.lyr" "s0.in" "s0.io";
+    let _      := word_refused driver dir "core.num.(u32)" "core.num" "2:9";
+    let public := "let {pub} env.core.num.(u32)";
+    let _      := word_refused driver dir "let env.core.num" public "2:15";
+    let again  := "let env.core.num.(u32, u32)";
+    let twice  := "2:24  error[E15] Duplicate declaration\n";
+    let _      := word_reported driver dir public again twice;
+    let _      := edit dir "app/printer.lyr" again "";
+    let last   := "write (letter 0)\n";
+    let late   := append_text last "\nlet env.core.num.(u32)\n";
+    let reason := "11:1  error[E10] Unexpected token\n";
+    word_reported driver dir last late reason
+  )
+
+let word_refused :=
+  | (driver dir : u32) (old new place : bytes) : u32 -> (
+    let reason := "  error[E26] Name not visible here\n";
+    word_reported driver dir old new (append_text place reason)
+  )
+
+let word_reported :=
+  | (driver dir : u32) (old new report : bytes) : u32 -> (
+    let _     := edit dir "app/printer.lyr" old new;
+    let place := append_text "app/printer.lyr:" report;
+    refuses driver dir "\tcheck\tapp/printer.lyr" place
   )

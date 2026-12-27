@@ -95,6 +95,9 @@ Comparisons take unsigned words and return bool. There are no conversions.
 | write | u32 -> u32 | Write one byte and return it |
 | slack | () -> u32 | Return how many more calls can [nest](nested-calls.md#what-slack-answers) at least |
 
+A file says at its top [where each of these words comes from](words.md), as in
+`let env.s0.io.(write)`.
+
 All allocations live until the invocation ends. Copies of bytes alias the
 same region. Empty regions are valid. Reject an access with a byte at or beyond
 length, values above 255 on output or in `put`, overflowing allocation sizes and

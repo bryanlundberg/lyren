@@ -90,7 +90,7 @@ With no source changes, the resulting driver ran `lyr build` again in about 21 m
 
 ## What starts the compiler? {#seeds}
 
-On Linux x86-64 this revision starts with a 175,544-byte compiler image and a 70,696-byte translator, plus the source and the host tools described above. The bootstrap needs no other language compiler. Read the [rebuild procedure](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/bootstrap/c0/core/README.md) to see how the new compiler reproduces its original image byte for byte.
+On Linux x86-64 this revision starts with a 178,049-byte compiler image and a 70,696-byte translator, plus the source and the host tools described above. The bootstrap needs no other language compiler. Read the [rebuild procedure](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/bootstrap/c0/core/README.md) to see how the new compiler reproduces its original image byte for byte.
 
 ## Sources {#section-4}
 

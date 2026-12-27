@@ -23,6 +23,9 @@
 //
 // The row of a closed module is that of its path. The table keeps a path as
 // it keeps a name, and none is spelled like a name, since it has a dot.
+//
+// C0 knows the words of S0 without their sources. Four modules declare them, see
+// words_at, and an import from one of these has nothing to link.
 let link_modules :=
   | (b : bytes) : u32 -> match word b at_headers with
     | 0 -> 0
@@ -71,8 +74,11 @@ let declare_modules :=
 let declare_header :=
   | (b : bytes) (p names last : u32) : (u32, u32, u32) -> (
     let _    := save b (p + 4) p;
-    let next := path_end b (p + 24);
+    let next := match words_at b (word b (p + 20)) with
+      | 0 -> path_end b (p + 24)
+      | _ -> 0;
     match word b next with
+      | _ when next = 0 -> (p + 72, names, last)
       | 139 -> (
         let env    := module_path b p next;
         let rest   := path_end b (env + 12);
@@ -91,6 +97,23 @@ let declare_header :=
         (next, pass_on b (next + 24) from scope names, last)
       )
       | _  -> (next, names, last)
+  )
+
+// The words that the module declares whose path stands at i in front of a list, or
+// zero. Word k of the lexer has the bit k - 131. The sources of these modules are in
+// lyren/std/core and lyren/std/s0. The other numbers are the bytes of core.num,
+// core.bool, s0.io and s0.mem, each with a dot behind it.
+let words_at :=
+  | (b : bytes) (i : u32) : u32 -> (
+    let rest := word b (i + 8);
+    match word b (i + 4) with
+      | 1701998435 -> match rest with
+        | 1836412462 when get (b, i + 12) = 46            -> 1
+        | 1869570606 when word b (i + 12) % 65536 = 11884 -> 28
+        | _                                               -> 0
+      | 1764634739 when rest % 65536 = 11887      -> 24576
+      | 1831743603 when rest % 16777216 = 3042661 -> 3677698
+      | _                                         -> 0
   )
 
 // Whether the latest alias of a module is a declaration. All those that pass
@@ -391,6 +414,14 @@ let alias_in :=
 // follows the one that it closes.
 let link_header :=
   | (b : bytes) (from module : u32) : (u32, u32) -> (
+    let words := words_at b (word b (from + 20));
+    match words with
+      | 0 -> link_path b from module
+      | _ -> (import_words b from (from + 96) words, module)
+  )
+
+let link_path :=
+  | (b : bytes) (from module : u32) : (u32, u32) -> (
     let next := path_end b (from + 24);
     match word b next with
       | 139 -> (
@@ -412,6 +443,30 @@ let link_header :=
         (next, module)
       )
   )
+
+// Check the list of names at p, and return the token after it. These words cannot be
+// passed on, since each has its one module.
+let import_words :=
+  | (b : bytes) (start p words : u32) : u32 -> (
+    let fits := match hides (scope_word b (word b (start + 8))) with
+      | true  -> holds_word words (word b p - 131)
+      | false -> false;
+    let _ := match fits with
+      | true  -> 0
+      | false -> at_token b p 19;
+    match word b (p + 12) with
+      | 41 -> p + 24
+      | 44 -> match word b (p + 24) with
+        | 41 -> p + 36
+        | _  -> import_words b start (p + 24) words
+      | _  -> at_token b (p + 12) 10
+  )
+
+let holds_word :=
+  | (words n : u32) : bool -> match words with
+    | 0            -> false
+    | _ when n = 0 -> words % 2 = 1
+    | _            -> holds_word (words / 2) (n - 1)
 
 let import_names :=
   | (b : bytes) (p path module : u32) : u32 -> (

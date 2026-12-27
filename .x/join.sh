@@ -34,6 +34,9 @@
 # import, come right before it without being listed. That is the order of
 # lyr build, so both make the same image.
 #
+# C0 knows the words of S0, as u32 and write, by itself. So the imports of them from
+# env.core and env.s0 come out empty, and no source of these modules is joined.
+#
 # A line that holds only a comment comes out empty. C0 reads a limited number of
 # bytes, and every line keeps its number. The lines of a multiline string stay.
 set -euo pipefail
@@ -226,10 +229,10 @@ function exists(path, row) {
     return 1
 }
 
-# Whether the first declaration of a file is an import.
+# Whether the first declaration of a file is an import, other than of words of S0.
 function starts_import(path, row) {
     while ((getline row < path) > 0)
-        if (row ~ /^let / && row !~ /^let env[.]memory :=/) break
+        if (row ~ /^let / && row !~ /^let env[.](memory :=|core[.]|s0[.])/) break
     close(path)
     return row ~ /^let ([{][^}]*[}] )?env[.]/
 }
@@ -429,8 +432,11 @@ FNR == 1 {
     $0 = ""
 }
 
+# An import of words of S0. In a file of the full dialect the checker reads it.
+top && /^let env[.](core|s0)[.]/ && !is_full(FILENAME) { listed = 1 }
+
 # Imports stand before the first declaration.
-top && /^let / {
+top && !listed && /^let / {
     if ($0 !~ /^let ([{][^}]*[}] )?env[.]/) top = 0
     else if (modular) sub(/env[.]package/, "env." package)
     else if ($0 ~ /[.][(]/) listed = 1

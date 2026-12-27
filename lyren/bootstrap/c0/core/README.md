@@ -62,6 +62,11 @@ the searches for one spelling together make at most one trip around the table.
 [Phase 40 of suite 65](../../../../tests/compiler/native/README.md#coverage-and-failure-diagnosis)
 checks wraparound and exhaustion in both layouts.
 
+C0 knows the words of S0 by itself, so no unit holds a source for the
+[modules that declare them](../../../.x/spec/s0/words.md). `words_at` gives the words of
+such a module as a set of bits, one for each token kind, and `import_words` checks the
+names of an import against it.
+
 A [computed value](../../../.x/spec/s0/#computed-values) compiles to a function
 without inputs, which `computed` calls at each use. The
 [default of a field](../../../.x/spec/s0/#default-values-of-fields) is one without

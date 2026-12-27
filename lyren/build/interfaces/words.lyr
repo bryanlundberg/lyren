@@ -1,0 +1,142 @@
+// The words of S0 that C0 knows by itself, as u32 and write. Four modules declare them,
+// whose sources are in lyren/std/core and lyren/std/s0. A file of S0 imports them like
+// any other name. No unit holds these sources, so this pass checks each such import
+// and leaves spaces in its place. Then no other pass meets one, and no place moves.
+let env.package.interfaces.input.(load)
+let env.package.interfaces.scan
+let env.package.interfaces.scan.(
+  finish, hidden, import_at, import_end, initial, names_at
+)
+let env.package.interfaces.scan.(next_name, path_end, quoted, refuse, skip)
+
+// A row holds the path of a module and its words, each with a space behind it. For the
+// place of a word there, the table of marks holds the last file that imports it.
+let {super} take_words :=
+  | (b : bytes) (p : u32) : u32 -> (
+    let core := "core.bool bool false true .\ncore.num u32 .\ns0.io read write .\n";
+    let mem  := "s0.mem alloc bytes get get4 put put4 size slack .\n";
+    let rows := alloc (size core + size mem);
+    let _    := append rows core 0 0;
+    let _    := append rows mem (size core) 0;
+    take_files b rows (alloc (4 * size rows)) p
+  )
+
+let append :=
+  | (rows part : bytes) (at i : u32) : u32 -> match i with
+    | _ when i = size part -> 0
+    | _ -> (
+      let _ := put (rows, at + i, get (part, i));
+      append rows part at (i + 1)
+    )
+
+let take_files :=
+  | (b rows marks : bytes) (p : u32) : u32 -> match p with
+    | 0 -> 0
+    | _ -> (
+      let _ := take_imports b rows marks p (load b (p + 9));
+      take_files b rows marks (load b p)
+    )
+
+let take_imports :=
+  | (b rows marks : bytes) (p i : u32) : u32 -> (
+    let path := import_at b i;
+    match path with
+      | 0 -> refuse_later b rows p i
+      | _ -> (
+        let next := import_end b (path_end b path);
+        let row  := row_of b rows path 0;
+        let _    := match row with
+          | 0 -> 0
+          | _ -> (
+            let start := skip b i;
+            let _     := check_import b rows marks p start path row;
+            scan.clear b start next
+          );
+        take_imports b rows marks p next
+      )
+  )
+
+// Imports stand before every declaration, and C0 alone would take these later, too.
+let refuse_later :=
+  | (b rows : bytes) (p i : u32) : u32 -> (
+    let at := skip b i;
+    let x  := get (b, at);
+    match x with
+      | 0  -> 0
+      | 34 -> refuse_later b rows p (quoted b (at + 1))
+      | _ when initial x -> (
+        let path := import_at b at;
+        let _    := match path with
+          | 0 -> 0
+          | _ -> match row_of b rows path 0 with
+            | 0 -> 0
+            | _ -> refuse b p "E10" at;
+        refuse_later b rows p (finish b at)
+      )
+      | _                -> refuse_later b rows p (at + 1)
+  )
+
+// The place behind the path in its row, or zero for the path of any other module.
+let row_of :=
+  | (b rows : bytes) (path j : u32) : u32 -> match j with
+    | _ when j = size rows -> 0
+    | _ -> (
+      let words := after_name b path (path_end b path) rows j;
+      match words with
+        | 0 -> row_of b rows path (next_row rows j)
+        | _ -> words
+    )
+
+// The place behind the text from i to end if the rows have it at j with a space behind
+// it, or zero.
+let after_name :=
+  | (b : bytes) (i end : u32) (rows : bytes) (j : u32) : u32 -> (
+    let x := get (rows, j);
+    match i with
+      | _ when i < end -> match x with
+        | _ when x = get (b, i) -> after_name b (i + 1) end rows (j + 1)
+        | _                     -> 0
+      | _ -> match x with
+        | 32 -> j + 1
+        | _  -> 0
+  )
+
+let next_row :=
+  | (rows : bytes) (j : u32) : u32 -> match get (rows, j) with
+    | 10 -> j + 1
+    | _  -> next_row rows (j + 1)
+
+// These words cannot be passed on, and a file names each that it uses.
+let check_import :=
+  | (b rows marks : bytes) (p start path row : u32) : u32 -> (
+    let list := names_at b (path_end b path);
+    match list with
+      | 0 -> hidden b p path
+      | _ when get (b, skip b (start + 3)) = 123 -> hidden b p path
+      | _                                        -> check_words b rows marks p row list
+  )
+
+let check_words :=
+  | (b rows marks : bytes) (p row i : u32) : u32 -> match i with
+    | _ when initial (get (b, i)) -> (
+      let j := word_in b i (finish b i) row rows;
+      let _ := match j with
+        | 0 -> hidden b p i
+        | _ when get4 (marks, 4 * j) = p -> refuse b p "E15" i
+        | _                              -> put4 (marks, 4 * j, p);
+      check_words b rows marks p row (next_name b i)
+    )
+    | _                           -> 0
+
+// The place of the word from i to end in the row, or zero.
+let word_in :=
+  | (b : bytes) (i end j : u32) (rows : bytes) : u32 -> match get (rows, j) with
+    | 46 -> 0
+    | _  -> match after_name b i end rows j with
+      | 0 -> word_in b i end (next_word rows j) rows
+      | _ -> j
+
+let next_word :=
+  | (rows : bytes) (j : u32) : u32 -> match get (rows, j) with
+    | 32 -> j + 1
+    | _  -> next_word rows (j + 1)
