@@ -50,7 +50,8 @@ the result apart. `low` and `high` are the halves of v, so `wrap v` and
 
 The upper half is 0 for sure behind an `extend_u`, a mask below 2^32 and a `shr_u` by 32
 or more. The last two rows may have shifts by k or products and quotients, and the sum
-in either order. Every condition has a
+in either order. The code has to say k: a count that only the run knows leaves both
+halves as they are. Every condition has a
 [module](../../tests/compiler/coda/graph/modules/packed.json) that breaks it alone, and
 that stays as it is.
 
