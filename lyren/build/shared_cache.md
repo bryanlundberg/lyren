@@ -122,6 +122,14 @@ commands use ordinary read-only lookups.
   parallel. A failed shared download sends its waiters to local compilation.
   The parent's record file only grows. Past 64 MiB new downloads go
   to the workers. A new build starts with no shared images.
+* When two to four workers all lack a previous file and receive distinct
+  hits, the parent can use [one client](native/tools/README.md) for their
+  blob GETs. A match in its recent slot, any missing or ambiguous action,
+  or a repeated digest keeps the usual path. The client can reuse its
+  connection. The transfers are sequential, each with its own timeout,
+  and the checks run in parallel. A transfer failure can send the whole
+  group to compilation. A digest mismatch drops just that image. Neither
+  failure retries the GET. Larger batches retain concurrent downloads.
 
 For each bare digest returned to a worker the parent tracks one possible
 request for that blob. The worker either asks for it or exits, for instance
@@ -222,6 +230,13 @@ law. In the first model, `shared_body` derives two clean outcomes from
 separate claims for their actions and one check of a common payload.
 It requires byte binding for each claim. The implementation must deliver
 the exact bytes it checked.
+
+`stream_safe` applies the same per-row claims to an arbitrary finite
+sequence of slices. State can describe a cursor in a combined response.
+Even if every boundary is wrong, each hit requires evidence about that
+slice and the requested digest. A miss takes the clean result. The
+[negative control](tests/budget.lyr) substitutes a check of the producer
+image for a check of the slice. The dependent checker rejects that change.
 
 `dispatch_safe` projects one batch onto one digest. A worker deciding on
 this digest has an arbitrary eventual answer. The scheduler cannot see it.
@@ -513,3 +528,33 @@ stayed the same within each pair. Only the delayed case consistently
 benefited. A separate trial skipped finishing lanes even before the last
 target started. In the four-target replay that split the last two keys,
 downloaded their common image twice and raised GETs from four to six.
+
+## Reusing a connection for cold images
+
+Compare batch mode at `676fe8cc8` with the grouped transfers on macOS.
+Use four jobs, seed both drivers separately, start with empty client
+directories and alternate order as above. Compare each of the 95 B0
+files with a separate clean build. Count fresh connections by zeroes
+in the last column of the fixture's `connections.log`. Count operations
+52 and 57–59 separately by wrapping `lyr-tools` in an untimed replay.
+For timings leave the binaries unchanged. Use Bash `time` with
+`TIMEFORMAT='%3R %3U %3S'` and sum user and system time per build.
+This excludes the server and includes the client's children.
+
+| Cold restore | Before | Grouped |
+| --- | ---: | ---: |
+| GETs | 119 | 119 |
+| Response bytes | 16,120,800 | 16,120,800 |
+| Connections for 24 index and 95 blob GETs | 119 | 48 |
+| Cache helper starts, including 95 action hashes | 214 | 143 |
+| Median client CPU time, 13 pairs | 3.963 s | 3.446 s |
+| Median elapsed time, 13 pairs | 1.645 s | 1.635 s |
+| p95 elapsed time, 13 pairs | 2.286 s | 2.032 s |
+
+All images matched. CPU time fell in all 13 pairs, elapsed time in seven.
+The elapsed medians went the other way in an earlier 11 pairs under
+variable host load (2.230 to 2.501 s, five wins). An earlier prototype
+that also serialized verification took 1.622 s against 1.551 s in seven
+pairs. These trials show fewer connections and process starts. They do
+not establish a wall-time improvement. In particular, sequential GETs
+can lose parallelism on a remote link. Real HTTPS latency remains untested.

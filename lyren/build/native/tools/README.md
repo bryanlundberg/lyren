@@ -130,6 +130,7 @@ the CLI diagnostic renderer for human or JSON output.
 | 56 | As for 55, with an extra field before the local candidate for a previous hit in this build lane. The local candidate may be empty. |
 | 57 | Given an origin and one to sixteen concatenated action digests on stdin, fetch [index rows](../../shared_cache.md#batch-reads) in one GET. |
 | 58 | Given an origin and one blob digest on stdin, return the verified B0 or no bytes. |
+| 59 | Given an origin and two to four concatenated blob digests, fetch their bodies with one client. Return only verified records. |
 
 Operation 55 consumes a little-endian u32 byte count and that many bytes
 (1 byte to 16 MiB) before hashing the remainder exactly as
@@ -148,7 +149,16 @@ Operation 58 receives only a validated digest and checks it again before
 building the URL. Neither operation can publish. An unavailable store
 or invalid reply returns no bytes.
 
-Operations 53–58 are [opt-in HTTP requests](../../shared_cache.md#http-store).
+Operation 59 accepts complete lowercase digests. Each output record has
+a little-endian u32 length followed by a 64-byte digest and 1 byte to
+16 MiB of B0. The length includes the digest. Records can be missing
+or out of order. The driver selects by digest. A failed client process
+returns no records. Keep the client's status and size reports on stderr
+so that an image can contain arbitrary bytes. A boundary only selects
+bytes to check. Each hash provider sees a private copy of that slice.
+Start at most four providers and wait for all of them before exiting.
+
+Operations 53–59 are [opt-in HTTP requests](../../shared_cache.md#http-store).
 The [adapter](http.lyr) uses the host's `/usr/bin/curl` as a bootstrap
 dependency, with an empty environment and no config file. The package
 does not ship curl or its TLS libraries. The host operator maintains them.

@@ -853,5 +853,33 @@ LYREN
     grep 'error\[' "$client.log" >"$client.err"
   done
   cmp failing.err isolated.err
+
+  # Three distinct cold images. The fifth log field counts earlier
+  # requests on the connection. The CGI returns rows in reverse order.
+  sed -i '' 's/write (answer 0)/write (answer 0 + 1)/' orig/app/through.lyr
+  cp orig/app/through.lyr clean/app/
+  (cd clean && "$lyr" build --jobs 3)
+  cp -R orig distinct
+  (cd distinct && "$lyr" --write-shared-cache "$url" build --jobs 1)
+  check_batch stream Restored,Restored,Restored 4
+  test "$(tail -3 connections.log | awk '/\/cas\// {print $5}' | paste -sd, -)" = 0,1,2
+  cp -R orig candidate
+  mkdir -p candidate/.work/dev/app
+  cp clean/.work/dev/app/direct.b0 candidate/.work/dev/app/
+  check_batch candidate Restored,Restored,Restored 3
+  test "$(grep -c "/cas/$blob " seen)" = 0
+  last=$store/cas/$(tail -c64 "$third")
+  cp "$last" saved
+  cp "$store/cas/$blob" "$last"
+  check_batch misplaced Restored,Restored,Built 4
+  mv "$last" away
+  check_batch interrupted Built,Built,Built 4
+  mv saved "$last"
+  check_batch stream Reused,Reused,Reused 0
+  before=$(wc -l <requests.log)
+  head -c320 sixteen >five
+  "$tools" 59 "$url" 3>&2 <five >reply
+  test ! -s reply
+  test "$(wc -l <requests.log)" -eq "$before"
 )
 ```

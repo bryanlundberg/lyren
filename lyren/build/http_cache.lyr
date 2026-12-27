@@ -127,11 +127,11 @@ let lane_blob : u32 -> u32 :=
 // anonymous file for one digest or reply and a pipe for the reply size.
 // The worker and parent take turns using the file. Only the existing
 // completion pipe has multiple writers, each writing a single byte.
-// Table words are file, reader, writer, phase and digest. Phase 1 parks
+// Table words are file, reader, writer, phase, digest and event. Phase 1 parks
 // for an index row, 2 parks for an image, and 3 checks a local candidate
 // for the given blob. Phase 0 is vacant or may still request a key.
 // Phase 4 has received its final reply but has not exited yet.
-let query_size := 20
+let query_size := 24
 
 let channel := new (u32, u32, bytes)
 
@@ -204,11 +204,14 @@ let read_batch : u32 -> u32 -> u32 -> channel -> shared_result :=
     match action with
       | 0 -> unshared
       | _ -> (
-        match ask_parent pipe 1 action with
+        let event := match standing_kind path with
+          | 0 -> 3
+          | _ -> 1;
+        match ask_parent pipe event action with
           | fetch_alone -> unshared
           | supplied row -> match length row with
             | 64 -> read_body pipe origin row path
-            | _ when length row - 65 < lane_image_limit ->
+            | _ when length row - 65 < image_limit ->
               fetched (slice row 64 (length row))
             | _ -> unshared
       )
@@ -265,7 +268,12 @@ let queued_read : cache_plan -> u32 -> u32 :=
       let at  := event % most_lanes * query_size;
       let key := from_query (load_word t at) 64;
       let _   := store_word t (at + 16) key;
-      store_word t (at + 12) (event / most_lanes)
+      // Event 3 is an index request with no previous file to check.
+      let kind := event / most_lanes;
+      let _    := store_word t (at + 20) kind;
+      match kind with
+        | 3 -> store_word t (at + 12) 1
+        | _ -> store_word t (at + 12) kind
     )
 
 // Builds start in graph order. Once the last target has started, no
@@ -280,7 +288,8 @@ let flush_reads : cache_plan -> bool -> u32 :=
         | true -> (
           let keys := batch_keys t 0 0;
           let rows := call_tools 57 origin 0 keys;
-          send_rows t 0 rows recent
+          let parts := cold_images origin t rows recent;
+          send_rows t 0 rows recent parts
         )
     )
 
@@ -302,10 +311,44 @@ let batch_keys : bytes -> u32 -> u32 -> u32 :=
       | 1 -> batch_keys t (at + query_size) (append keys (load_word t (at + 16)))
       | _ -> batch_keys t (at + query_size) keys
 
+// Group only a full set of distinct cold hits. Keep local checks, misses
+// and repeated digests on the independent path. Zero means no attempt.
+let cold_images : u32 -> bytes -> u32 -> bytes -> u32 :=
+  | origin t rows recent -> match length rows with
+    | _ when 256 < length rows - 256 -> 0
+    | _ when 67108864 < extent (data_fd 0) -> 0
+    | _ -> (
+      let keys := cold_keys t 0 rows (load_word recent 0) 0;
+      match length keys * 2 = length rows with
+        | true  -> call_tools 59 origin 0 keys
+        | false -> 0
+    )
+
+let cold_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | t at rows recent keys -> match size t - at with
+    | 0 -> keys
+    | _ -> match load_word t (at + 12) with
+      | 1 when load_word t (at + 20) = 3 -> (
+        let blob := unique_row rows (load_word t (at + 16)) 0 0;
+        match blob with
+          | 0 -> 0
+          | _ when same blob recent -> 0
+          | _ when includes_blob keys 0 blob -> 0
+          | _ -> cold_keys t (at + query_size) rows recent (append keys blob)
+      )
+      | 1 -> 0
+      | _ -> cold_keys t (at + query_size) rows recent keys
+
+let includes_blob : u32 -> u32 -> u32 -> bool :=
+  | keys i blob -> match length_only keys - i with
+    | 0 -> false
+    | _ when equal_data (keys + 4 + i) (blob + 4) 64 -> true
+    | _ -> includes_blob keys (i + 64) blob
+
 // If a previous group verified this digest, send the same immutable
 // bytes with the row. The worker then needs no local hash or second turn.
-let send_rows : bytes -> u32 -> u32 -> bytes -> u32 :=
-  | t at rows recent -> match size t - at with
+let send_rows : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | t at rows recent parts -> match size t - at with
     | 0 -> 0
     | _ -> (
       let _ := match load_word t (at + 12) with
@@ -313,6 +356,7 @@ let send_rows : bytes -> u32 -> u32 -> bytes -> u32 :=
           let blob := unique_row rows (load_word t (at + 16)) 0 0;
           let data := match blob with
             | 0 -> 0
+            | _ when 0 < parts -> checked_image parts 0 blob
             | _ when same blob (load_word recent 0) ->
               append blob (load_word recent 4)
             | _ -> blob;
@@ -327,8 +371,26 @@ let send_rows : bytes -> u32 -> u32 -> bytes -> u32 :=
             | _ -> 0
         )
         | _ -> 0;
-      send_rows t (at + query_size) rows recent
+      send_rows t (at + query_size) rows recent parts
     )
+
+// Operation 59 returns length-prefixed digest and image pairs. Look up
+// by digest, never position. A missing record falls back without a retry.
+let checked_image : u32 -> u32 -> u32 -> u32 :=
+  | parts i blob -> (
+    let left := length_only parts - i;
+    match left with
+      | _ when left < 4 -> 0
+      | _ -> (
+        let h := parts + 4 + i;
+        let n := length_only h;
+        match n with
+          | _ when left - 4 < n -> 0
+          | _ when image_limit - 1 < n - 65 -> 0
+          | _ when equal_data (h + 4) (blob + 4) 64 -> h
+          | _ -> checked_image parts (i + 4 + n) blob
+      )
+  )
 
 // The helper checked framing and hex. As in cache_batch.lyr, ignore
 // other keys and reject even an identical duplicate of this action.
