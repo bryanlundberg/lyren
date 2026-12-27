@@ -95,6 +95,22 @@ Nothing is removed, so a probe stops at the first unused slot. A
 multiplier of 0 puts every key in slot 0; lookups stay correct and cost
 up to one probe per entry.
 
+## What the suite leaves
+
+`lyr test --mutate //std/collections:spec` reports four
+[survivors](../../test/mutation.md#the-report), and none of them makes a
+difference:
+
+| Change | Why no case can notice it |
+| --- | --- |
+| `clear_slots` and `shift_up` return 1 at their end | Every caller drops the result |
+| `hashed_insert` marks a used slot with 2 | A probe asks only whether the mark is 0 |
+| `lower_bound` takes the lower third as its middle | The middle stays in the range, so the search gives the same place in more steps |
+
+A deque with room for one word is the only one that tells a front of 1
+from a front of 0, since `pop_front` reads the slot of the front without a
+remainder. The suite keeps such a deque for that reason.
+
 ## Words in order
 
 [words.lyr](words.lyr) is the module `env.std.collections.words`. A region
