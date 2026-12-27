@@ -136,7 +136,9 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [forwarding.lyr](forwarding.lyr) tells which letters may stand for a linear value.
 34. [binders.lyr](binders.lyr) binds the inputs of a clause, and
     [awaited.lyr](awaited.lyr) one [whose type nothing tells](awaited.md).
-35. [declarations.lyr](declarations.lyr) checks declarations, from `elaborate_unit` on.
+35. [declarations.lyr](declarations.lyr) checks declarations, from `elaborate_unit` on,
+    and [callees.lyr](callees.lyr) once more in
+    [another order](limits.md#a-second-reading) if they nest too deep.
 36. [records.lyr](records.lyr) checks record declarations with field
     initializers, records by label, projections and what `default` runs.
     [record_literals.lyr](record_literals.lyr) constructs one from

@@ -1,0 +1,206 @@
+// A second reading of a unit whose uses of later declarations nest too deep.
+//
+// A declaration is checked at its first use, so in a file that puts each function below
+// the one that calls it a check nests the checks of all that it calls, up to the limit
+// nesting or, with larger functions, depth. Such a unit is read once more from the
+// start, and this time what a declaration names is checked before it. Then no check
+// nests another one, except within a group of declarations that refer to one another.
+//
+// A unit that keeps within the limits is read once, so this changes nothing about it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+// Check a unit, see elaborate_unit, and again if its checks nest too deep.
+let elaborate_nested :=
+  | (b e : bytes) (root : u32) : u32 -> (
+    let found := elaborate_unit b e root false;
+    match nests_too_deep e with
+      | false -> found
+      | true  -> (
+        let _ := clear_words e 0 marked_arena_size;
+        let _ := clear_words b spelled_base spelled_tree_size;
+        elaborate_unit b e root true
+      )
+  )
+
+let nests_too_deep :=
+  | (e : bytes) : bool -> match verdict e = verdict_limit with
+    | false -> false
+    | true  -> match true with
+      | _ when verdict_detail e = limit_depth   -> true
+      | _ when verdict_detail e = limit_nesting -> true
+      | _                                       -> false
+
+// The walk over the names keeps its words in memory of its own:
+//
+//   0   entries on the stack below
+//   4   how many declarations were reached
+//   8   the last one reached whose group is still open, counted from one
+//   12  the one whose names are being read, counted from one
+//   16  how many nodes it may still read
+//
+// Then four half words for each declaration: when it was reached, counted from one,
+// the earliest open one that it leads to, the one that led to it and the one before it
+// among the open ones, both counted from one. A stack of words follows. A word is a
+// node to read or, below the first node, a declaration whose names were all read.
+let callee_rows  := 20
+
+let callee_stack := callee_rows + elaborate_declaration_limit * 8
+
+let callee_room  := syntax_node_limit + elaborate_declaration_limit
+
+let callee_size  := callee_stack + callee_room * 4
+
+// When a declaration of a closed group was reached: later than all others.
+let callee_closed := 65535
+
+let callee_row :=
+  | (index : u32) : u32 -> callee_rows + index * 8
+
+let check_callees :=
+  | (b e : bytes) : u32 -> (
+    let w := alloc callee_size;
+    let _ := store_word w 16 syntax_node_limit;
+    reach_callees b e w 0
+  )
+
+let reach_callees :=
+  | (b e w : bytes) (index : u32) : u32 -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let _ := reach_callee b e w index;
+      let _ := read_callee_names b e w;
+      reach_callees b e w (index + 1)
+    )
+
+// Read the names of a declaration next, unless it was reached before. One that is still
+// open belongs to the same group as the one being read. A constructor stands for its
+// sum.
+let reach_callee :=
+  | (b e w : bytes) (index : u32) : u32 -> (
+    let order := load_half w (callee_row index);
+    let kind  := declaration_kind e index;
+    let owner := declaration_type e index;
+    match true with
+      | _ when kind = kind_constructor -> reach_owner b e w index owner
+      | _ when order = 0               -> open_callee b e w index
+      | _                              -> lead_back w (load_word w 12) order
+  )
+
+// A sum is declared before its constructors. Once a constructor is checked, it has a
+// type in the place of its sum, and the sum was reached then.
+let reach_owner :=
+  | (b e w : bytes) (constructor sum : u32) : u32 -> match sum < constructor with
+    | true  -> reach_callee b e w sum
+    | false -> 0
+
+let open_callee :=
+  | (b e w : bytes) (index : u32) : u32 -> (
+    let stated := declaration_signature b (declaration_name e index);
+    let row    := callee_row index;
+    let order  := load_word w 4 + 1;
+    let _      := store_word w 4   order;
+    let _      := store_half w row order;
+    let _      := store_half w (row + 2) order;
+    let _      := store_half w (row + 4) (load_word w 12);
+    let _      := store_half w (row + 6) (load_word w 8);
+    let _      := store_word w 8  (index + 1);
+    let _      := store_word w 12 (index + 1);
+    let _      := put_callee w (index + 1);
+    let _      := put_callee w (declaration_value e index);
+    match stated with
+      | 0 -> 0
+      | _ -> put_callee w (first_child b stated)
+  )
+
+// The declaration that is read, counted from one, leads to one reached at this time.
+let lead_back :=
+  | (w : bytes) (reader order : u32) : u32 -> match reader with
+    | 0 -> 0
+    | _ -> (
+      let row := callee_row (reader - 1) + 2;
+      match order < load_half w row with
+        | true  -> store_half w row order
+        | false -> 0
+    )
+
+// No node is zero, and neither is a word on the stack: a declaration counts from one.
+let put_callee :=
+  | (w : bytes) (word : u32) : u32 -> (
+    let count := load_word w 0;
+    match true with
+      | _ when word = 0            -> 0
+      | _ when count = callee_room -> 0
+      | _ -> (
+        let _ := store_word w (callee_stack + count * 4) word;
+        store_word w 0 (count + 1)
+      )
+  )
+
+let read_callee_names :=
+  | (b e w : bytes) : u32 -> (
+    let count := load_word w 0;
+    match count with
+      | 0 -> 0
+      | _ -> (
+        let word := load_word w (callee_stack + count * 4 - 4);
+        let _    := store_word w 0 (count - 1);
+        let _    := match word < syntax_node_base with
+          | true  -> close_callee b e w (word - 1)
+          | false -> read_callee_node b e w word;
+        read_callee_names b e w
+      )
+  )
+
+// The names in a node come before those behind it, as the checker reads them. The name
+// of a local that hides a declaration counts too, which only costs an order. The links
+// of an image may form a ring or lead out of it, so the nodes are counted.
+let read_callee_node :=
+  | (b e w : bytes) (node : u32) : u32 -> (
+    let left := load_word w 16;
+    match true with
+      | _ when left = 0 -> 0
+      | _ when opposite (image_place b node) -> 0
+      | _ -> (
+        let _     := store_word w 16 (left - 1);
+        let _     := put_callee w (next_sibling b node);
+        let _     := put_callee w (first_child  b node);
+        let named := match node_kind b node = tree_name with
+          | true  -> find_declaration b e node
+          | false -> 0;
+        match named with
+          | 0 -> 0
+          | _ -> reach_callee b e w (named - 1)
+      )
+  )
+
+// All that a declaration names was reached. If none of it leads back to an earlier one,
+// this one is the first of its group, and nothing outside of the group is left to check.
+// The others of the group are checked where this one uses them, or later.
+let close_callee :=
+  | (b e w : bytes) (index : u32) : u32 -> (
+    let row   := callee_row index;
+    let low   := load_half w (row + 2);
+    let above := load_half w (row + 4);
+    let _     := store_word w 12 above;
+    match low = load_half w row with
+      | false -> lead_back w above low
+      | true  -> (
+        let _ := close_callees w index;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> check_declaration b e index
+      )
+  )
+
+let close_callees :=
+  | (w : bytes) (first : u32) : u32 -> (
+    let index := load_word w 8 - 1;
+    let row   := callee_row index;
+    let _     := store_word w 8 (load_half w (row + 6));
+    let _     := store_half w row callee_closed;
+    match index = first with
+      | true  -> 0
+      | false -> close_callees w first
+  )

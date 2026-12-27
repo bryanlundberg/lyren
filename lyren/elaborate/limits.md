@@ -10,7 +10,7 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | `steps` | 400,000 in each filter. A step through a [layout](layouts.md#layout-queries) takes eight of them |
 | `depth` | room for 24 more calls in a filter, and 48 levels of a type or a parameter summary |
 | `snapshots` | 4,096 bytes of moved states for match arms |
-| `nesting` | 16 declarations checked within one another |
+| `nesting` | 16 declarations checked within one another, also in a [second reading](#a-second-reading) |
 | `solutions` | 128 rows in the calls being checked: what was found for an effect variable, or what an argument allows it |
 | `resolutions` | 256 `default` calls in a unit |
 | `references` | 8,192 references between declarations, in the group filter |
@@ -40,6 +40,25 @@ Between two such questions the checker nests at most 23 calls, the group filter
 form by hand instead. Of 3,360 chains of up to eight functions that nest one of
 27 forms up to 15 times around the next call, 142 then took more frames than
 they counted and trapped without a verdict. Now none does.
+
+## A second reading
+
+A unit that ends with `limit nesting` or `limit depth` is read once more from the start by
+[callees.lyr](callees.lyr). This time a declaration is checked after those that it
+names, so no check nests another one, and a chain of 1,000 functions below their callers is
+accepted. Every other unit is read once and keeps its verdict and its types.
+
+The order comes from the names in the signature and the value of each declaration. The name
+of a local that hides a declaration counts as a use of it, which changes the order
+and no verdict on a use. What stands for a declaration without its name, as an operation
+of a type that `default ()` runs, is checked at its use as before.
+
+Declarations that lead to one another form a group, and none of them can come before all
+others. So the first one that is reached is checked first and nests the checks of the
+others. A ring of 17 functions still ends with `limit nesting`, see
+[ring](../../tests/compiler/guards/cases/ring.lyr).
+
+## Other walks
 
 A call walks its arguments in a tail call and ends their loans after the last
 one, so an argument takes no frame of its own. Before that, eight nested
