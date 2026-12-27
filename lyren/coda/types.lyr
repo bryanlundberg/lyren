@@ -104,11 +104,40 @@ let coda_flat_count : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ -> ascend_by e 4 (coda_flat_count_in e f t at)
   )
 
+let coda_leaf := (
+  | coda_unit
+  | coda_single u32
+  | coda_inspect
+)
+
 let coda_flat_count_in : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f t at -> match coda_fixed_word e t with
+    | coda_unit     -> 0
+    | coda_single _ -> 1
+    | coda_inspect  -> coda_count_other e f t at
+
+// These raw types need no resolution or validation. A 64-bit scalar
+// still takes one Coda word. Only strict floats have a fixed word here.
+let coda_fixed_word : bytes -> u32 -> coda_leaf :=
+  | e t -> match type_kind e t with
+    | 1  -> coda_single coda_i32
+    | 2  -> coda_single coda_i32
+    | 3  -> coda_single coda_i32
+    | 4  -> coda_unit
+    | 5  -> coda_single coda_i32
+    | 18 -> coda_single coda_i32
+    | 19 -> coda_single coda_i64
+    | 20 -> coda_single coda_i32
+    | 21 -> coda_single coda_i32
+    | 22 -> coda_single coda_i32
+    | 23 -> coda_single coda_i32
+    | 24 -> coda_single coda_i64
+    | 38 when type_first e t = 0 -> coda_single coda_f32
+    | 39 when type_first e t = 0 -> coda_single coda_f64
+    | _                          -> coda_inspect
+
+let coda_count_other : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f t at -> match type_kind e t with
-    | 1  -> 1
-    | 3  -> 1
-    | 4  -> 0
     | 6  -> coda_flat_count_nominal e f t at
     | 7  -> 1 + coda_flat_count e f (type_first e t) at
     | 8  -> coda_flat_count e f (type_first e t) at
@@ -124,7 +153,6 @@ let coda_flat_count_in : bytes -> bytes -> u32 -> u32 -> u32 :=
       let _ := coda_validate_type e f (type_first e t) at;
       1
     )
-    | 18 -> 1
     | 27 -> coda_flat_count_fields e f (coda_fields_of e t) at
     | 28 -> (
       let _ := coda_validate_type e f (type_first e t) at;
@@ -144,8 +172,6 @@ let coda_flat_count_in : bytes -> bytes -> u32 -> u32 -> u32 :=
       let n2 := coda_flat_count e f (type_second e t) at;
       1 + n1 + n2
     )
-    | 38 when type_first e t = 0 -> 1
-    | 39 when type_first e t = 0 -> 1
     | 43 -> coda_flat_count_sum e f t at
     | 44 -> (
       let first := coda_flat_count e f (type_first e t) at;
@@ -208,9 +234,37 @@ let coda_flat_count_fields : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f field at -> match field with
     | 0 -> 0
     | _ -> (
-      let own  := coda_flat_count e f (field_type e field) at;
-      let rest := coda_flat_count_fields e f (next_field e field) at;
-      own + rest
+      let n := coda_flat_count e f (field_type e field) at;
+      coda_field_words e f (next_field e field) n false at
+    )
+
+// Counting and emitting each check the first field at the full depth,
+// even for a unit. The tail walk visits all siblings at that same depth.
+let coda_field_words : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f field count push at -> match field with
+    | 0 -> count
+    | _ -> (
+      let n := coda_later_field e f (field_type e field) push at;
+      coda_field_words e f (next_field e field) (count + n) push at
+    )
+
+// The first check covers later fixed words. All other types still
+// resolve, check effects and instantiate payloads in declaration order.
+let coda_later_field : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | e f ty push at -> match elaborate_failed e with
+    | true  -> 0
+    | false -> (
+      let leaf := match ty with
+        | 0 -> coda_inspect
+        | _ -> coda_fixed_word e ty;
+      match leaf with
+        | coda_unit -> 0
+        | coda_single word -> match push with
+          | true  -> ir_push_atype e f word at
+          | false -> 1
+        | coda_inspect     -> match push with
+          | true  -> coda_flatten_type e f ty at
+          | false -> coda_flat_count   e f ty at
     )
 
 let coda_flat_count_ctors : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -238,10 +292,13 @@ let coda_flatten_type : bytes -> bytes -> u32 -> u32 -> u32 :=
   )
 
 let coda_flatten_in : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f t at -> match coda_fixed_word e t with
+    | coda_unit        -> 0
+    | coda_single word -> ir_push_atype e f word at
+    | coda_inspect     -> coda_flatten_other e f t at
+
+let coda_flatten_other : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f t at -> match type_kind e t with
-    | 1  -> ir_push_atype e f coda_i32 at
-    | 3  -> ir_push_atype e f coda_i32 at
-    | 4  -> 0
     | 6  -> coda_flatten_nominal e f t at
     | 7  -> (
       let n0 := ir_push_atype e f coda_i32 at;
@@ -272,7 +329,6 @@ let coda_flatten_in : bytes -> bytes -> u32 -> u32 -> u32 :=
       let _ := coda_validate_type e f (type_first e t) at;
       ir_push_atype e f coda_i32 at
     )
-    | 18 -> ir_push_atype e f coda_i32 at
     | 27 -> coda_flatten_fields e f (coda_fields_of e t) at
     | 28 -> (
       let _  := coda_validate_type e f (type_first e t) at;
@@ -294,8 +350,6 @@ let coda_flatten_in : bytes -> bytes -> u32 -> u32 -> u32 :=
       let n2 := coda_flatten_type e f (type_second e t) at;
       n0 + n1 + n2
     )
-    | 38 when type_first e t = 0 -> ir_push_atype e f coda_f32 at
-    | 39 when type_first e t = 0 -> ir_push_atype e f coda_f64 at
     | 43 -> coda_flatten_sum e f t at
     | 44 -> (
       let n1 := coda_flatten_type e f (type_first e t) at;
@@ -346,9 +400,8 @@ let coda_flatten_fields : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f field at -> match field with
     | 0 -> 0
     | _ -> (
-      let n1 := coda_flatten_type   e f (field_type e field) at;
-      let n2 := coda_flatten_fields e f (next_field e field) at;
-      n1 + n2
+      let n := coda_flatten_type e f (field_type e field) at;
+      coda_field_words e f (next_field e field) n true at
     )
 
 let coda_flatten_ctors : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=

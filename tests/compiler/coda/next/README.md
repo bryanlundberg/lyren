@@ -39,6 +39,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    a pair, with a strict `f32` after the pair. The record and labeled tuple
    each take six words. At 1 the two end fields trade places and the pair
    comes out reversed, giving the five digits 1, 3, 2, 4, 4 in [main](float_cases.txt).
+   [`fixed_words`](float_programs.txt) passes a record starting with a unit
+   to `flip`. The pair changes from (6, 9) to (9, 6). The [raw result](float_cases.txt)
+   keeps both halves of the integers 4294967301 and −4294967297 and the bits
+   of 1.5 and 0.5. A later [fast float](refusals.txt) still rules out a
+   record even when the function reads only an earlier integer.
    [`read_xs` and `read_ys`](array_programs.txt) use the guard of
    [TYP.ARRAY.111](../../../../lyren/.x/tests/types/arrays/proofs.lyr)
    with two arrays of equal length. [The replay](frames.lyr) requires the
