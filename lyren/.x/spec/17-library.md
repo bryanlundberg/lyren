@@ -65,9 +65,12 @@ runs. The type is checked against the primitive, and a wrong one is an error, ne
 axiom. Where the language cannot state the type yet, as for `attempt`, the declaration has
 none, and its comment gives the rule.
 
+Each of these modules is a file of [std/core](../../std/core/), as `env.core.num` is
+`core/num.lyr`. The table has all words, each in one module:
+
 | Module | Words |
 | --- | --- |
-| `env.core.num` | `u8` to `u128`, `i8` to `i128`, `f32`, `f64`, `nat`, `fin`, `int`, `uint`, `float`, `rational`, `succ` |
+| `env.core.num` | `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`, `uint`, `int`, `f32`, `f64`, `float`, `rational`, `nat`, `succ`, `fin` |
 | `env.core.arith` | `div`, `mod`, `quot`, `rem`, `fma`, `fast`, `checked`, `overflowing`, `saturating`, `ieee`, `bits` |
 | `env.core.bool` | `bool`, `true`, `false`, `decide_bool` |
 | `env.core.option` | `option`, `some`, `none` |

@@ -92,6 +92,13 @@ $ lyr exec largest.lyr
 value 9
 ```
 
+Words such as `u32` and `some` come from `env.core`, as in
+[words.lyr](../../tests/next/words.lyr). The checks know its
+[modules](../.x/spec/17-library.md#declared-words) without a file, so such an import adds
+nothing to the unit and takes no time. A module that `env.core` does not have is N30, and so
+is one of `env.s0`, whose words exist
+[in S0 alone](../.x/spec/s0/modules.md#the-words-of-the-language).
+
 An import that leads to no file is N31, and so is one whose file is in S0, since the two
 dialects make no unit yet. A file may say its module in a header at its end, such as
 `let env.module := env.std.text.ascii`. If that is another one than the import, the file

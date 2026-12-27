@@ -72,8 +72,8 @@ that are no keywords:
 
 | Module | Words |
 | --- | --- |
-| [env.core.bool](../../../std/) | bool, false, true |
-| [env.core.num](../../../std/) | u32 |
+| [env.core.bool](../../../std/core/bool.lyr) | bool, false, true |
+| [env.core.num](../../../std/core/num.lyr) | u32 |
 | [env.s0.io](../../../std/s0/io.lyr) | read, write |
 | [env.s0.mem](../../../std/s0/mem.lyr) | alloc, bytes, get, get4, put, put4, size, slack |
 

@@ -1,0 +1,215 @@
+// The words of the prelude and the modules of env.core that declare them. The table in
+// chapter 17 names each module and its words. The file of a module has just these, in
+// this order, each behind a comment, and the checker accepts it, so the types are right.
+// Every word that the parse filter knows stands in the table once, unless a program
+// writes it without an import or behind a dot.
+let {super} declared_words :=
+  | (dir buffer : bytes) : u32 -> (
+    let chapter  := whole_file buffer "lyren/.x/spec/17-library.md";
+    let table    := text_place chapter "\n| `env.core.num`" 0 + 1;
+    let declared := table_words dir buffer chapter table "\n";
+    let filter   := whole_file buffer "lyren/elaborate/leaves.lyr";
+    let start    := text_place filter "let install_prelude :=" 0;
+    let known    := prelude_words filter start (text_place filter "\n  )\n" start) "\n";
+    let words    := append_bytes known (change_byte spelled_words 32 10);
+    let rows     := times_text (filter_rows buffer) " -> \"" 0 0;
+    let modules  := times_text chapter "\n| `env.core." 0 0;
+    let _        := require (rows = modules + 1) "the parse filter has another module";
+    let _        := all_declared words 1 declared;
+    let count    := lines_of declared 0 0;
+    let _        := require (count = lines_of words 0 0) "env.core has another word";
+    count - 1
+  )
+
+// These have no code, since a pattern may bind them, see uncoded_word in library.lyr.
+let spelled_words : bytes :=
+  "div mod quot rem fma fast drop linear refine lazy stack succ refl relaxed acquire release acq_rel seq_cst "
+
+// Syntax, then what stands only behind a dot, then an import of env.std, an effect of
+// the host, and a word that no stage reads yet.
+let undeclared_words : bytes :=
+  " new env std effect type level usage foreign layout packed set await read write from_ref from_mut add default random decide "
+
+// The place of a text from i on.
+let text_place :=
+  | (b text : bytes) (i : u32) : u32 -> match size b - i < size text with
+    | true  -> fail (append_bytes "env.core and its table lack " text)
+    | false -> match starts_at b i text 0 with
+      | true  -> i
+      | false -> text_place b text (i + 1)
+
+let starts_at :=
+  | (b : bytes) (i : u32) (text : bytes) (n : u32) : bool -> match size text - n with
+    | 0 -> true
+    | _ when size b < i + n + 1             -> false
+    | _ when get (b, i + n) = get (text, n) -> starts_at b i text (n + 1)
+    | _                                     -> false
+
+let times_text :=
+  | (b text : bytes) (i n : u32) : u32 -> match size b - i with
+    | 0 -> n
+    | _ when starts_at b i text 0 -> times_text b text (i + 1) (n + 1)
+    | _                           -> times_text b text (i + 1) n
+
+let filter_rows :=
+  | (buffer : bytes) : bytes -> whole_file buffer "lyren/elaborate/core_words.lyr"
+
+// A copy of a text with another byte in all places of one.
+let change_byte :=
+  | (text : bytes) (from to : u32) : bytes -> (
+    let copy := append_bytes text "";
+    let _    := change_from copy from to 0;
+    copy
+  )
+
+let change_from :=
+  | (b : bytes) (from to i : u32) : u32 -> match size b - i with
+    | 0 -> 0
+    | _ when get (b, i) = from -> (
+      let _ := put (b, i, to);
+      change_from b from to (i + 1)
+    )
+    | _                        -> change_from b from to (i + 1)
+
+let lines_of :=
+  | (b : bytes) (i n : u32) : u32 -> match size b - i with
+    | 0 -> n
+    | _ when get (b, i) = 10 -> lines_of b (i + 1) (n + 1)
+    | _                      -> lines_of b (i + 1) n
+
+// Each row of the table begins with | `env.core.NAME` | and lists the words like this.
+let table_words :=
+  | (dir buffer chapter : bytes) (at : u32) (found : bytes) : bytes ->
+    match starts_at chapter at "| `env.core." 0 with
+      | false -> found
+      | true  -> (
+        let end   := byte_place chapter 96 (at + 12);
+        let name  := slice chapter (at + 12) end;
+        let stop  := line_end chapter at;
+        let words := row_words chapter (end + 1) stop "";
+        let _     := module_declares dir buffer name words;
+        table_words dir buffer chapter (stop + 1) (append_bytes found words)
+      )
+
+let row_words :=
+  | (b : bytes) (i stop : u32) (found : bytes) : bytes -> (
+    let start := byte_place b 96 i;
+    match start < stop with
+      | false -> found
+      | true  -> (
+        let end  := byte_place b 96 (start + 1);
+        let name := append_bytes (slice b (start + 1) end) "\n";
+        row_words b (end + 1) stop (append_bytes found name)
+      )
+  )
+
+let module_declares :=
+  | (dir buffer name words : bytes) : u32 -> (
+    let path := append_bytes "lyren/std/core/" (append_bytes name ".lyr");
+    let row  := append_bytes (append_bytes name " ") (change_byte words 10 32);
+    let told := append_bytes " -> \"" (append_bytes row "\"");
+    let _    := text_place (filter_rows buffer) told 0;
+    let text := whole_file buffer path;
+    let from := declares_words path text (byte_place text 10 0) words 0;
+    let last := append_bytes "\n\nlet env.module := env.core." (append_bytes name "\n");
+    let _ := require (starts_at text from last 0) (append_bytes "no header ends " path);
+    let _ := require (from + size last = size text) (append_bytes "more in " path);
+    accepted_source dir buffer path text
+  )
+
+// Whether the declarations from the line that ends at i on are those of the words, each
+// with a comment. Give where the last one ends.
+let declares_words :=
+  | (path text : bytes) (i : u32) (words : bytes) (at : u32) : u32 ->
+    match size words - at with
+      | 0 -> i
+      | _ -> (
+        let end   := line_end words at;
+        let name  := slice words at end;
+        let place := append_bytes path (append_bytes " lacks " name);
+        let line  := behind_comments text (i + 1);
+        let head  := append_bytes "let {pub} " (append_bytes name " :");
+        let value := append_bytes ":= env.builtin." name;
+        let _     := require (starts_at text (line - 2) "\n\n" 0 |> not_true) place;
+        let _     := require (starts_at text line head 0) place;
+        let stop  := line_end text line;
+        let _     := require (ends_with text stop value) place;
+        declares_words path text stop words (end + 1)
+      )
+
+let not_true :=
+  | (holds : bool) : bool -> match holds with
+    | true  -> false
+    | false -> true
+
+// The first line from the one at i on that is neither empty nor a comment.
+let behind_comments :=
+  | (text : bytes) (i : u32) : u32 -> match size text - i with
+    | 0 -> i
+    | _ -> match get (text, i) with
+      | 10 -> behind_comments text (i + 1)
+      | 47 -> behind_comments text (line_end text i + 1)
+      | _  -> i
+
+let ends_with :=
+  | (text : bytes) (stop : u32) (end : bytes) : bool ->
+    starts_at text (stop - size end) end 0
+
+// The strings of install_prelude have the length of each word as a digit, or as a byte
+// behind the digits, and then the word. One that is a space stands for no word.
+let prelude_words :=
+  | (b : bytes) (i stop : u32) (found : bytes) : bytes -> (
+    let quote := byte_place b 34 i;
+    match quote < stop with
+      | false -> found
+      | true  -> (
+        let end  := byte_place b 34 (quote + 1);
+        let more := string_words b (quote + 1) end found;
+        prelude_words b (end + 1) stop more
+      )
+  )
+
+let string_words :=
+  | (b : bytes) (i end : u32) (found : bytes) : bytes -> match i < end with
+    | false -> found
+    | true  -> (
+      let next := i + get (b, i) - 47;
+      let name := slice b (i + 1) next;
+      let line := append_bytes name "\n";
+      let more := match get (name, 0) with
+        | 32 -> found
+        | _ when lists_word undeclared_words name 32 -> found
+        | _                                          -> append_bytes found line;
+      string_words b next end more
+    )
+
+// Whether a word stands in a list between two of the given bytes.
+let lists_word :=
+  | (row name : bytes) (mark : u32) : bool -> 0 < times_listed row name mark 0 0
+
+let times_listed :=
+  | (row name : bytes) (mark i n : u32) : u32 -> match size row - i with
+    | 0 -> n
+    | _ when get (row, i) = mark -> (
+      let after := i + 1 + size name;
+      let here  := match starts_at row (i + 1) name 0 with
+        | false -> 0
+        | true  -> match after < size row with
+          | false -> 0
+          | true  -> match get (row, after) = mark with
+            | true  -> 1
+            | false -> 0;
+      times_listed row name mark (i + 1) (n + here)
+    )
+    | _                          -> times_listed row name mark (i + 1) n
+
+let all_declared :=
+  | (words : bytes) (at : u32) (declared : bytes) : u32 -> match size words - at with
+    | 0 -> 0
+    | _ -> (
+      let end  := line_end words at;
+      let name := slice words at end;
+      let once := times_listed declared name 10 0 0 = 1;
+      let _    := require once (append_bytes "env.core does not declare once " name);
+      all_declared words (end + 1) declared
+    )

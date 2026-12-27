@@ -67,6 +67,7 @@ joins before its own code.
 | [cmp](cmp/README.md) | The order of words and texts |
 | [collections](collections/README.md) | Vectors, slices, deques, maps and sets of words, sorting |
 | [compress](compress/README.md) | DEFLATE, reading |
+| [core](core/) | The [words of the language](../.x/spec/17-library.md#declared-words), as `u32` and `some`, each with its type and a comment |
 | [doc](doc/README.md) | Document trees, Markdown, search, HTML and [markup checks](doc/markup.md) |
 | [encoding](encoding/README.md) | Words in bytes, LEB128, Base64 and hexadecimal text, tables, JSON, and [mail and forms](encoding/mime/README.md) |
 | [examples](examples/README.md) | Programs that use several modules |

@@ -121,10 +121,19 @@ let read : option u32 -> u32 :=
 - A word has no written type if none can tell all that it does. That goes for `alloc`,
   `state` and `int`, which mean two things, for the handler `attempt`, for namespaces as
   `checked`, and for words without a code. A type there is unsupported `type`.
+- An import from `env.core` needs no module in the unit. [core_words.lyr](core_words.lyr)
+  has a row for each module that chapter 17 lists, with its words, so `lyr` opens no file
+  for the import. The [files](../std/core/) declare the same words with their types, and a
+  [test](../../tests/compiler/modules/words.lyr) holds the chapter, the files, the rows
+  and the prelude against each other. A closed module of the unit with the same path wins.
+- A path of `env.core` that has no row is rejected for `scope`, and so is each import from
+  `env.s0`, whose words S0 alone has.
 - The path as a value in any other module is rejected for `scope`, and so is a word that
   the prelude does not have.
 
-[core_words.lyr](../.x/tests/library/modules/core_words.lyr) has a case for each rule.
+[core_words.lyr](../.x/tests/library/modules/core_words.lyr) and
+[core_imports.lyr](../.x/tests/library/modules/core_imports.lyr) have a case for each
+rule.
 
 ### Linking
 
