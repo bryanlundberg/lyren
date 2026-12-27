@@ -44,8 +44,8 @@ behind all laws of words, and eight [rewrites](../../dependent/rules/) that are 
 | `half_long`, `right_wide` | A half that is a whole word |
 | `full_turn` | A shift by the width as a product |
 
-`third`, `seventh` and `gauss` are uses that hold. The answers of the three processes are
-in answers.txt, sums.txt and halves.txt.
+`third`, `seventh` and `gauss` are uses that hold. The answers of the four processes are
+in answers.txt, remainders.txt, sums.txt and halves.txt.
 
 Each of these changes made the suite fail:
 
