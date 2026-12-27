@@ -243,6 +243,9 @@ after a unit checks. The two offsets point to the use and the binder.
 With the marks from checker request `M`, request `J` adds
 [argument equations](../lyren/elaborate/indices.md#reading-the-argument-equations)
 for array lengths and `fin` bounds and points to indexes written in braces.
+Use checker request `K` with the same `J` to see
+[which arguments fixed an index](../lyren/elaborate/indices.md#which-argument-fixed-the-index)
+and which confirmed a value already found.
 
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then

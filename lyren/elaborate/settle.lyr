@@ -16,7 +16,8 @@
 // accepted unit, the Tono replay frames of every proof confirmed by the prover. Any
 // other unit writes nothing and traps, and so does an image that main.lyr did not write.
 //
-//   0   the bytes "LTC1", or "LTM1" where the marks of marks.lyr come last
+//   0   "LTC1", "LTM1" with marks, or "LTK1" with marks followed by
+//       one role byte per syntax node, which J reads in index_arguments.lyr
 //   4   the checker's verdict, its detail and its source offset
 //   16  the end of the type table, the number of declarations, of checks
 //       left to this filter and of default calls
@@ -603,12 +604,15 @@ let main : u32 -> u32 :=
   | _ -> (
     let request := read 0;
     let b       := alloc spelled_tree_size;
-    let e       := alloc settle_arena_size;
-    let _       := elaborate_reset e;
     let header  := read_table header_size header_size;
-    let _       := match load_word header 0 with
+    let e       := match load_word header 0 with
+      | 827020364 -> alloc (settle_arena_size + syntax_node_limit)
+      | _         -> alloc settle_arena_size;
+    let _ := elaborate_reset e;
+    let _ := match load_word header 0 with
       | 826496076 -> load_types e header
       | 827151436 -> load_types e header
+      | 827020364 -> load_types e header
       | _         -> write 256;
     let checks := load_word header 24;
     let _      := read_image_bytes b unsettled_base (unsettled_base + checks * 12);
@@ -617,7 +621,8 @@ let main : u32 -> u32 :=
     let calls  := load_word header 28;
     let table  := read_table (calls * 8) (elaborate_resolution_limit * 8);
     let _      := match load_word header 0 with
-      | 827151436 -> load_marks e (read_image_word 0)
+      | 827151436 -> load_marks  e (read_image_word 0)
+      | 827020364 -> load_traces e (read_image_word 0)
       | _         -> 0;
     let typed := match load_word header 4 with
       | 0 -> match request with
@@ -636,13 +641,14 @@ let main : u32 -> u32 :=
       | 0 -> 0
       | 4 -> uncopied b e detail at
       | _ -> elaborate_fail e (load_word header 4) detail at;
+    let marked := opposite (load_word header 0 = 826496076);
     match request with
       | 67 -> print_verdict e
       | 73 -> match verdict e with
         | 0 -> print_indices b e checks
         | _ -> print_verdict e
       | 74 -> match verdict e with
-        | 0 -> print_index_arguments b e checks (load_word header 0 = 827151436)
+        | 0 -> print_index_arguments b e checks marked
         | _ -> print_verdict e
       | 87 -> print_reason b e
       | 84 -> match verdict e with

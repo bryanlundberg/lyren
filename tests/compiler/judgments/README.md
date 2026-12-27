@@ -90,6 +90,13 @@ The replay checks both factors, two calls to one function, an explicit
 index, a literal, a `fin` input and two binders with the same name.
 A later refusal again leaves only the verdict.
 
+With `K` and `J` the replay checks
+[the role of each equation](../../../lyren/elaborate/indices.md#which-argument-fixed-the-index).
+Two identical products wait for a factor. The first one retried solves
+the other factor and the second confirms it. Two different sums solve
+an unknown together. A conflicting final input leaves only the refusal,
+and an index written in braces keeps its original row.
+
 ## Marks
 
 [marked.lyr](marked.lyr) reads what request `M` of the checker adds to its

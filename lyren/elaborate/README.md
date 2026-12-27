@@ -248,13 +248,20 @@ node its type and what a name denotes, so a filter that comes later computes no
 type again. A unit with a verdict has no marks, and `M` gives it the image of `C`.
 Where an index is no numeral or a value enters a refinement, both requests write the marks, since the prover reads
 them, also beside a verdict.
-The settling filter reads either checked image, then the tree image. Its request `C` prints
+Checker request `K` adds an [index trace](index_trace.lyr) to the image of `M`
+on success. This image starts with `LTK1`. After the marks come as many role
+bytes as there are four-byte marks, in node order. A zero byte means no
+role was recorded. On failure `K` gives the same image as `M`.
+
+The settling filter reads a checked image, then the tree image. Its request `C` prints
 `accepted` or the verdict and its source offset. Its request `W` prints the same line
 and, after a verdict, the [reason](#reasons) for it. Its request `I` prints
 the line of `C` and, after `accepted`, the
 [values of index parameters](indices.md#reading-the-index-of-a-use).
 Request `J` adds the [equations from call arguments](indices.md#reading-the-argument-equations)
-when the image has marks. Request `T` prints the line of `C` and, after
+when the image has marks. With `K` it also shows
+[which input solved a constraint](indices.md#which-argument-fixed-the-index).
+Request `T` prints the line of `C` and, after
 `accepted`, the type of the declaration `target`, as
 in `accepted : u8 -> u8 / fail u16`. A type that holds a region, a type
 parameter that no binder in it makes, two effects without an order or
@@ -318,6 +325,8 @@ printf C | cat - checked image | "$t/lsp_settle"
 printf I | cat - checked image | "$t/lsp_settle"
 printf M | cat - image | "$t/lsp_check" > marked
 printf J | cat - marked image | "$t/lsp_settle"
+printf K | cat - image | "$t/lsp_check" > traced
+printf J | cat - traced image | "$t/lsp_settle"
 printf E | cat - checked image | "$t/lsp_settle" > solved
 printf L | cat - image solved | "$t/next_run" | "$t/next_observe"
 ```

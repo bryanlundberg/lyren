@@ -8,7 +8,7 @@
 // with a number. lengths.lyr says how a type keeps it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, size)
 
 let index_value : bytes -> bytes -> u32 -> u32 :=
   | b e index -> (
@@ -85,9 +85,17 @@ let index_input : bytes -> bytes -> u32 -> u32 :=
 // with itself alone. An unknown takes what is left on the other side. A sum of several
 // unknowns waits until all but one are known.
 let unify_index : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match size e = traced_size with
+    | true  -> trace_equation e left right
+    | false -> solve_index e left right
+
+let solve_index : bytes -> u32 -> u32 -> bool :=
   | e left right -> (
-    let one    := settled_index e left;
-    let two    := settled_index e right;
+    let one := settled_index e left;
+    let two := settled_index e right;
+    let _   := match size e = traced_size with
+      | true  -> trace_known e one two
+      | false -> 0;
     let factor := match is_factor e one with
       | true  -> true
       | false -> is_factor e two;
@@ -120,6 +128,9 @@ let is_unknown : bytes -> u32 -> bool :=
 
 let settles_as : bytes -> u32 -> u32 -> bool :=
   | e unknown index -> (
+    let _ := match size e = traced_size with
+      | true  -> trace_assignment e
+      | false -> 0;
     let _ := store_word e (index_record unknown + 4) (index_type e index);
     ask_waiting e
   )
@@ -187,6 +198,9 @@ let waits_for : bytes -> u32 -> u32 -> bool :=
     match t with
       | 0 -> true
       | _ -> (
+        let _ := match size e = traced_size with
+          | true  -> trace_wait e number
+          | false -> 0;
         let _ := store_half e index_waiting number;
         join_each e left right first number
       )
@@ -200,8 +214,11 @@ let join_each : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | _ when other = 0 -> true
     | _ when opposite (elaborate_step e nowhere) -> true
     | _ -> (
-      let t := elaborate_type_base + (other - 1) * 16;
-      match join_two e left right (type_first e t) (type_second e t) with
+      let t    := elaborate_type_base + (other - 1) * 16;
+      let fits := match size e = traced_size with
+        | true  -> trace_join e left right other t
+        | false -> join_two e left right (type_first e t) (type_second e t);
+      match fits with
         | false -> false
         | true  -> match load_half e index_waiting = number with
           | true  -> join_each e left right (type_effects e t) number
@@ -255,7 +272,7 @@ let without_unknown : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     let end := added_index e (scaled_index e right count) (scaled_index e taker here);
     let (over, under) := cancelled_index e sum end;
     match terms_of e over type_meta + terms_of e under type_meta < 2 with
-      | true  -> unify_index e over under
+      | true  -> solve_index e over under
       | false -> true
   )
 
@@ -271,9 +288,13 @@ let ask_each : bytes -> u32 -> bool :=
   | e number -> match true with
     | _ when number = 0 -> true
     | _ when branch e nowhere -> (
-      let t    := elaborate_type_base + (number - 1) * 16;
-      let fits := unify_index e (type_first e t) (type_second e t);
-      let _    := ascend e 0;
+      let t     := elaborate_type_base + (number - 1) * 16;
+      let left  := type_first  e t;
+      let right := type_second e t;
+      let fits  := match size e = traced_size with
+        | true  -> trace_solve e (waiting_input e number) left right
+        | false -> solve_index e left right;
+      let _ := ascend e 0;
       match fits with
         | true  -> ask_each e (type_effects e t)
         | false -> false

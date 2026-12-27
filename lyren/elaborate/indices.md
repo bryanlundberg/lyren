@@ -156,6 +156,49 @@ skips an equation if either side lacks a name it needs or the whole
 equation exceeds 511 bytes. An image without marks gives just the reply
 of `I`. A refusal gives only the verdict of `C`.
 
+### Which argument fixed the index
+
+Ask the checker for `K` and the settling filter for `J`. A third array
+gives a length the checker can already predict.
+
+```lyren
+let shape :=
+  {n @ 0 : nat} -> {m @ 0 : nat} -> array u8 (n * m) -> array u8 m -> array u8 n -> u8
+let call := | (f : shape) (x : array u8 12) (y : array u8 3) (z : array u8 4) -> f x y z
+```
+
+```text
+accepted
+use@181 m@33 = 3
+use@181 n@16 = 4
+use@181 argument@183 m * n = 12 [solves later]
+use@181 argument@185 m = 3 [solves]
+use@181 argument@187 n = 4 [confirms]
+```
+
+The first equation waits. The second fixes `m`, and retrying the first
+gives `n`. The third checks that answer. If the length of `z` is 5,
+the call fails even though the checker already found both values.
+
+| Role | What the checker did |
+| --- | --- |
+| `[solves]` | Assigned an unknown from this equation. |
+| `[confirms]` | Checked the equation with the values already available. |
+| `[solves later]` | Assigned an unknown after retrying this equation. |
+| `[confirms later]` | Checked known values on a retry. |
+| `[joint]` | Combined two equations to assign an unknown. Both get this role. |
+| `[waited]` | Queued the equation without recording a more specific role. |
+
+For example, `m + n = 16` and `m + 2 * n = 21` together give `n = 5`.
+Both rows say `[joint]`. Two copies of the same product can instead
+show different roles because the checker retries the newest one first.
+
+The [trace](index_trace.lyr) records what happened on this run. Changing
+the order of arguments can change the roles. A confirmation alone says
+nothing about whether an argument can be removed. The rows retain their
+source order. An explicit index and an equation without a recorded origin
+keep the spelling of `J` with `M`.
+
 ### Why a length fails
 
 The checker reports the constraint that remains after cancellation.

@@ -182,6 +182,14 @@ let refused_row : u32 -> (bytes, bytes) :=
 
 let spelled_line : bytes -> bytes -> bytes -> bytes -> bytes -> bool :=
   | dir buffer request source expected -> (
+    let mode := match equal_prefix request "J" 1 with
+      | true  -> "M"
+      | false -> "C";
+    checked_lines dir buffer mode request source expected
+  )
+
+let checked_lines : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bool :=
+  | dir buffer mode request source expected -> (
     let path  := append_bytes dir "case-spelled";
     let fd    := checked (open_file path 577 384) path;
     let _     := write_part fd source 0 (size source);
@@ -190,13 +198,10 @@ let spelled_line : bytes -> bytes -> bytes -> bytes -> bytes -> bool :=
     let parse := append_bytes dir "judgments-parse";
     let _     := run dir parse (request_input dir buffer "I" path) image 0;
     let said  := append_bytes dir "case-said";
-    let mode  := match equal_prefix request "J" 1 with
-      | true  -> "M"
-      | false -> "C";
-    let _    := checked_file dir buffer mode image;
-    let _    := settle_image dir buffer "judgments" request image said;
-    let line := alloc 1024;
-    let n    := checked (read_file said line) said;
+    let _     := checked_file dir buffer mode image;
+    let _     := settle_image dir buffer "judgments" request image said;
+    let line  := alloc 1024;
+    let n     := checked (read_file said line) said;
     match n with
       | _ when n = size expected -> equal_prefix line expected n
       | _                        -> false
@@ -266,7 +271,8 @@ let index_products : bytes -> bytes -> u32 :=
     let source  := append_bytes f use;
     let _       := require (spelled_line dir buffer "I" source text) "sum factors";
     let given   := append_bytes text "use@91 given@94 n\n";
-    require (spelled_line dir buffer "J" source given) "a supplied index"
+    let _ := require (spelled_line dir buffer "J" source given) "a supplied index";
+    require (checked_lines dir buffer "K" "J" source given) "no role for a label"
   )
 
 // An array literal carries the expected type, so the elements give its
@@ -290,11 +296,48 @@ let index_sources : bytes -> bytes -> u32 :=
     require (spelled_line dir buffer "J" (append_bytes a b) why) "two binders named n"
   )
 
+// The last length confirms the inferred n. A conflict there hides all
+// earlier assignments. Two copies of the same product wait together,
+// then the most recent one assigns n when the checker tries it again.
+let index_roles : bytes -> bytes -> u32 :=
+  | dir buffer -> (
+    let head := "let shape := {n @ 0 : nat} -> {m @ 0 : nat} -> array u8 (";
+    let tail := ") -> array u8 n\nlet target := | (f : shape) (x : array u8 ";
+    let args := append_bytes head "n * m) -> array u8 (m) -> array u8 (n";
+    let unit := append_bytes (append_bytes args tail) "12) (y : array u8 3) ";
+    let good := append_bytes unit "(z : array u8 4) -> f x y z\n";
+    let bad  := append_bytes unit "(z : array u8 5) -> f x y z\n";
+    let out  := "accepted\nuse@193 m@31 = 3\nuse@193 n@14 = 4\n";
+    let x    := append_bytes out "use@193 argument@195 m * n = 12 [solves later]\n";
+    let y    := append_bytes x   "use@193 argument@197 m = 3 [solves]\n";
+    let z    := append_bytes y   "use@193 argument@199 n = 4 [confirms]\n";
+    let _    := require (checked_lines dir buffer "K" "J" good z) "factor roles";
+    let no   := "rejected type@199\n";
+    let _    := require (checked_lines dir buffer "K" "J" bad no) "no partial trace";
+    let both := append_bytes head "n * m) -> array u8 (n * m) -> array u8 (m";
+    let ends := "12) (y : array u8 12) (z : array u8 3) -> f x y z\n";
+    let same := append_bytes (append_bytes both tail) ends;
+    let rows := "accepted\nuse@198 m@31 = 3\nuse@198 n@14 = 4\n";
+    let a    := append_bytes rows "use@198 argument@200 m * n = 12 [confirms later]\n";
+    let b    := append_bytes a    "use@198 argument@202 m * n = 12 [solves later]\n";
+    let c    := append_bytes b    "use@198 argument@204 m = 3 [solves]\n";
+    let _    := require (checked_lines dir buffer "K" "J" same c) "retry order";
+    let pair := append_bytes head "n + m) -> array u8 (2 * n + m) -> array u8 (n";
+    let nums := "16) (y : array u8 21) (z : array u8 5) -> f x y z\n";
+    let sums := append_bytes (append_bytes pair tail) nums;
+    let line := "accepted\nuse@202 m@31 = 11\nuse@202 n@14 = 5\n";
+    let p    := append_bytes line "use@202 argument@204 m + n = 16 [joint]\n";
+    let q    := append_bytes p    "use@202 argument@206 m + 2 * n = 21 [joint]\n";
+    let r    := append_bytes q    "use@202 argument@208 n = 5 [confirms]\n";
+    require (checked_lines dir buffer "K" "J" sums r) "eliminate a shared unknown"
+  )
+
 let spelled_types : bytes -> bytes -> bytes :=
   | dir buffer -> (
     let _ := spelled_from dir buffer 0;
     let _ := check_index_lines dir buffer;
     let _ := index_products dir buffer;
     let _ := index_sources  dir buffer;
+    let _ := index_roles    dir buffer;
     "37 types of target are spelled whole, and 24 units give a verdict alone\n"
   )
