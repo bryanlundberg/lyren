@@ -65,12 +65,13 @@ a library edit the driver first compares the consumers when it can. If
 that fails, [the helper](native/tools/http.lyr) still hashes the complete
 inputs to get A. It fetches the index row and checks A and the spelling of B.
 
-Different actions can name the same blob. If the previous B0 is available,
-the helper checks a private copy against B. On a match it returns that copy
-without a blob GET. Otherwise it fetches and checks the blob. Both paths
-report `Restored` and install the verified bytes under the new local key.
-The local candidate stays on the client. An index miss or a failed check
-cannot authorize it.
+Different actions can name the same blob. After checking the row, the
+helper tries a [recent copy in this build lane](#repeated-blobs-in-one-build)
+and then the previous B0 at the target path. It hashes each eligible copy
+against B. A match saves the blob GET. Otherwise it fetches and checks
+the blob. All three paths report `Restored` and install the verified bytes
+under the new local key. Both candidates stay on the client. An index miss
+or a failed check cannot authorize either one.
 
 The server should return 200 for a GET,
 404 for a missing object and 200, 201 or 204 after a complete PUT. Support
@@ -148,6 +149,17 @@ that premise. For each action, `delta_safe` preserves the result, while
 the full key. After a valid index response, `blob_safe` applies the same rule
 to the local copy and the digest. The [tests](tests/budget.lyr) require a
 real hit and reject both bad evidence and an unnecessary request.
+
+`exact_step` proves the joint observation of the action request, generation
+and outcome. `lane_safe` applies `lane_induction` to any finite list of tasks
+in one lane. Each task supplies its own key, generation, local decision
+and checker. The candidate state may start anywhere and change arbitrarily
+between tasks. It can affect the replies offered to the checker. It cannot
+change the observed action keys, generations or results. After the row
+check, `blob_lane_safe` allows both the checked candidate and replies
+to depend on the slot. The sequence of generations and results stays
+the same even when the number of blob GETs changes. The `two_steps`
+example computes a GET for a stale copy and a skip for valid bytes.
 
 This model does not verify the [body analysis](../compiler/body_key.lyr),
 driver, hash provider, producer authentication, atomic storage or progress.
@@ -304,3 +316,32 @@ response sizes agreed across versions. Every B0 matched a clean build.
 The first two rows save one link and one specialization per program.
 With spare bodies both checks still run. This is a narrow improvement.
 The comparison order changes local work, not which actions reach the store.
+
+## Repeated blobs in one build
+
+When an HTTP build has more targets than lanes, each [lane](../cli/lanes.lyr)
+keeps one [private slot](http_cache.lyr) in its copy of the record file.
+It holds the latest verified HTTP hit of at most 16 KiB plus a length and
+digest. The limit bounds the extra candidate sent to the helper. Larger
+hits leave the slot alone. Replacing the lane's record file clears it, as
+does ending the build. Separate lanes can still download the same blob.
+This requires no new server operation or persistent file.
+
+Compare `c84a76bb2` and the driver that introduced `lane_safe` with the
+twelve copies of `direct` above. Run four jobs on the same macOS loopback
+fixture in alternating order for 31 pairs per row. The cold row starts
+with no local products and a populated HTTP store. The warm row uses the
+original workspace without edits. Each B0 matched both clean builds.
+Response sizes include the error bodies. The p95 is observation 30.
+
+| Case | GETs | Response bytes | Median ms | p95 ms | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Twelve callers, hits | 24 → 16 | 17,604 → 6,892 | 161 → 143 | 196 → 170 | 29/31 |
+| Twelve callers, index misses | 12 | 2,832 | 128 → 128 | 151 → 149 | 15/31 |
+| Cold, repeated image | 24 → 16 | 17,604 → 6,892 | 139 → 123 | 155 → 166 | 25/31 |
+| Warm, unchanged | 0 | 0 | 59 → 61 | 79 → 78 | 6/31 |
+
+On hits all twelve index requests remain. Four blob requests suffice
+for this workload. The warm median and cold p95 increased. On the actual
+95-target workspace a cold restore still took 190 GETs. This measures
+repeated images on loopback and leaves cross-host performance open.

@@ -11,27 +11,45 @@ let http_reply := (
   | received u32
 )
 
-// Operation 55. Consume the length-prefixed local image first. The rest
-// of stdin is exactly the action preimage used by operation 53.
-let fetch_with_image : u32 -> u32 :=
+// Operation 56 prefixes the digest and image of a previous hit in this
+// lane. The next field is the local file, empty when it is missing.
+let fetch_with_recent : u32 -> u32 :=
   | origin -> (
+    let n := field_size 0;
+    match n with
+      | _ when n - 65 < 16384 -> fetch_with_image origin (read_field n)
+      | _                     -> 0
+  )
+
+let field_size : u32 -> u32 :=
+  | _ -> (
     let header := alloc 4;
     let _      := read_all 0 header 0 4;
-    let n      := load_word header 0;
+    load_word header 0
+  )
+
+let read_field : u32 -> u32 :=
+  | n -> (
+    let image := reserve n;
+    let _     := receive_store (image + 4) 0 n;
+    image
+  )
+
+// Operation 55. Only the remainder after the candidates enters the key.
+let fetch_with_image : u32 -> u32 -> u32 :=
+  | origin recent -> (
+    let n := field_size 0;
     match n with
-      | 0 -> 0
+      | 0 when recent = 0   -> 0
+      | 0                   -> fetch_http origin 0 recent
       | _ when 16777216 < n -> 0
-      | _ -> (
-        let image := reserve n;
-        let _     := receive_store (image + 4) 0 n;
-        fetch_http origin image
-      )
+      | _ -> fetch_http origin (read_field n) recent
   )
 
 // Operation 53. Only the local hash provider reads the framed sources.
 // Give the HTTP client a separate, empty input. Reuse it to hash the B0.
-let fetch_http : u32 -> u32 -> u32 :=
-  | origin candidate -> (
+let fetch_http : u32 -> u32 -> u32 -> u32 :=
+  | origin candidate recent -> (
     let action := cache_digest 0;
     match action with
       | 0 -> 0
@@ -43,20 +61,33 @@ let fetch_http : u32 -> u32 -> u32 :=
           | absent  -> out action
           | received row -> match length row with
             | 128 when same action (slice row 0 64) ->
-              fetch_blob origin action (slice row 64 128) fd candidate
+              fetch_blob origin action (slice row 64 128) fd candidate recent
             | _                                     -> out action
       )
   )
 
-let fetch_blob : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | origin action blob fd candidate -> match digest_digits (buffer blob) 0 with
+// The tag only avoids hashing unrelated bytes. A matching tag still
+// needs the same check as the file and the download.
+let fetch_blob : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | origin action blob fd candidate recent -> match digest_digits (buffer blob) 0 with
     | false -> out action
-    | true  -> match matches_blob candidate blob with
-      | true  -> (
-        let _ := out action;
-        out candidate
-      )
-      | false -> download_blob origin action blob fd
+    | true  -> (
+      let copy := match recent with
+        | 0 -> 0
+        | _ when same (slice recent 0 64) blob -> slice recent 64 (length recent)
+        | _ -> 0;
+      match matches_blob copy blob with
+        | true -> return_blob blob copy
+        | false -> match matches_blob candidate blob with
+          | true  -> return_blob blob candidate
+          | false -> download_blob origin action blob fd
+    )
+
+let return_blob : u32 -> u32 -> u32 :=
+  | blob image -> (
+    let _ := out blob;
+    out image
+  )
 
 let download_blob : u32 -> u32 -> u32 -> u32 -> u32 :=
   | origin action blob fd -> match request_http (blob_url origin blob) fd image_get with
@@ -65,10 +96,9 @@ let download_blob : u32 -> u32 -> u32 -> u32 -> u32 :=
     | received image -> (
       let _ := emit_data fd image;
       let _ := position_fd fd 0;
-      let _ := out action;
       match same blob (cache_digest fd) with
-        | true  -> out image
-        | false -> 0
+        | true  -> return_blob blob image
+        | false -> out action
     )
 
 // Hash the same private copy that will be returned. Keep GET stdin empty.

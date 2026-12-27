@@ -2,7 +2,7 @@
 // the loopback fixture may use plain HTTP. Check this before any lookup.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(alloc, bytes, get)
 
 let valid_cache : u32 -> bool :=
   | store -> match record_byte store 0 with
@@ -47,18 +47,62 @@ let cache_port : bytes -> u32 -> u32 -> bool :=
     | _ when get (b, i) - 48 < 10 -> cache_port b (i + 1) (10 * n + get (b, i) - 48)
     | _                           -> false
 
-// A copy of the old image can save the second GET, never the action check.
-// The helper returns the action alone on a miss and adds the B0 on a hit.
-// An empty reply disables publication, even for a writer.
-let read_http : u32 -> bool -> u32 -> u32 -> shared_result :=
-  | origin can_write fields path -> (
+// Each lane copies the initial record file and uses it for successive
+// targets until records_up_to resets it. Reserve one fixed-size record
+// there, larger than small_record so the bytes survive a child exit.
+// Its contents are a length, a digest tag and at most 16 KiB of B0.
+let lane_image_limit := 16384
+
+let lane_blob_slot : u32 -> u32 -> u32 :=
+  | count lanes -> match lanes < count with
+    | false -> 0
+    | true  -> (
+      let (_, access) := cache_options 0;
+      match access with
+        | local_only -> 0
+        | use_shared (store, _) -> match record_byte store 0 with
+          | 47 -> 0
+          | _  -> (
+            let space := 4 + 64 + lane_image_limit;
+            record_bytes (alloc space) 0 space
+          )
+    )
+
+// The helper returns the action alone on a miss, the blob digest and B0
+// on a hit. An empty reply disables publication, even for a writer.
+let read_http : u32 -> bool -> u32 -> u32 -> product_use -> shared_result :=
+  | origin can_write fields path use -> (
+    let slot := match use with
+      | its_place h -> h
+      | its_bytes   -> 0;
+    let recent    := lane_blob slot;
     let candidate := read_slot (buffer path) image_limit;
-    let data := match length candidate with
-      | 0 -> call_tools 53 origin 0 fields
-      | _ -> call_tools 55 origin 0 (append (with_fields 0 [candidate]) fields);
-    let n    := length data;
+    let data := match recent with
+      | 0 -> match length candidate with
+        | 0 -> call_tools 53 origin 0 fields
+        | _ -> call_tools 55 origin 0 (append (with_fields 0 [candidate]) fields)
+      | _ -> call_tools 56 origin 0 (append (with_fields 0 [recent, candidate]) fields);
+    let n := length data;
     match n with
-      | 64 when can_write           -> fill_slot (http_slot origin, data)
-      | _ when n - 65 < image_limit -> fetched (slice data 64 n)
-      | _                           -> unshared
+      | 64 when can_write -> fill_slot (http_slot origin, data)
+      | _ when n - 65 < image_limit -> (
+        let _ := match slot with
+          | 0 -> 0
+          | _ when n - 65 < lane_image_limit -> move_store data (slot + 4) (n + 4)
+          | _ -> 0;
+        fetched (slice data 64 n)
+      )
+      | _ -> unshared
   )
+
+// Copy out before overwriting. Even an interrupted write can only supply
+// a candidate. The helper checks its bytes against the current index.
+let lane_blob : u32 -> u32 :=
+  | slot -> match slot with
+    | 0 -> 0
+    | _ -> (
+      let n := load_word (scratch 0) (window_at (slot + 4) 16 4);
+      match n with
+        | _ when n - 65 < lane_image_limit -> slice slot 4 (4 + n)
+        | _ -> 0
+    )

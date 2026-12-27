@@ -287,7 +287,10 @@ the wrong payload check, a token from another generation, reuse after a
 changed call or a [different input](../../../tests/dependent/reject/shared_cache.lyr)
 between two matching key reads. A producer with an exact match for an
 unused edit must lose to the consumer's checked local image. Damage to
-that image forces a restore.
+that image forces a restore. The lane tests also reject dropping the
+state update in the induction, accepting a fixed generation for every
+candidate and leaving a stale copy when the second task should skip
+the blob request.
 
 In `pinned_modules` two private tool wrappers change a transitive source
 after the key is captured and put it back before publication. This makes
@@ -533,6 +536,8 @@ only the [B0 cache paths](../shared_cache.md#http-store).
   for client in producer consumer damaged duplicate denied; do
     cp -R lyren/build/tests/packages "$d/$client"
   done
+  cp -R lyren/build/tests/packages "$d/batch"
+  cp -R lyren/build/tests/writes/. "$d/batch/app/"
   /usr/sbin/httpd -X -d "$d" -f "$PWD/lyren/build/tests/cache_httpd.conf" &
   pid=$!
   trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -590,11 +595,52 @@ only the [B0 cache paths](../shared_cache.md#http-store).
   cmp "producer/$image" "damaged/$image"
   test "$(cat "$store/cas/$blob")" = damaged
 
+  # Two different actions have the same image. The third needs another.
+  for client in plain seed first second; do cp -R batch "$client"; done
+  (cd plain && "$lyr" build --jobs 1)
+  (cd seed && "$lyr" --write-shared-cache "$url" build --jobs 1)
+  for client in first second; do
+    before=$(wc -l <requests.log)
+    (cd "$client" && "$lyr" --shared-cache "$url" build --jobs 1 2>../batch.log)
+    test "$(grep -c Restored batch.log)" -eq 3
+    tail -n "+$((before + 1))" requests.log >batch.http
+    test "$(awk '/^GET /{print $2}' batch.http | cut -d/ -f3 | paste -sd, -)" = \
+      ac,cas,ac,ac,cas
+    test "$(grep /ac/ batch.http | sort -u | wc -l)" -eq 3
+    for target in direct through other; do
+      path=.work/dev/app/$target.b0
+      cmp "plain/$path" "$client/$path"
+    done
+  done
+
+  # Give the helper a matching digest tag over the wrong three bytes.
+  # It must use the local file if valid, then the store if absent.
+  tools=$(dirname "$lyr")/workspace-tools/lyr-tools
+  a=$(printf probe | shasum -a 256 | cut -d' ' -f1)
+  b=$(printf yes | shasum -a 256 | cut -d' ' -f1)
+  printf '%s%s' "$a" "$b" >"$store/ac/$a"
+  printf yes >"$store/cas/$b"
+  printf '\103\0\0\0%sbad\003\0\0\0yesprobe' "$b" >with_file
+  printf '\103\0\0\0%sbad\0\0\0\0probe' "$b" >without_file
+  before=$(wc -l <requests.log)
+  # The driver's helper protocol reserves fd 3 for diagnostics.
+  test "$("$tools" 56 "$url" 3>&2 <with_file)" = "$b"yes
+  test "$(wc -l <requests.log)" -eq "$((before + 1))"
+  test "$("$tools" 56 "$url" 3>&2 <without_file)" = "$b"yes
+  test "$(wc -l <requests.log)" -eq "$((before + 3))"
+  tail -1 requests.log | grep "^GET /lyren-b0-v1/cas/$b 200 3$"
+  # A misplaced row cannot authorize even a good copy.
+  printf '%s%s' "$b" "$b" >"$store/ac/$a"
+  printf '\103\0\0\0%syes\0\0\0\0probe' "$b" >valid_copy
+  test "$("$tools" 56 "$url" 3>&2 <valid_copy)" = "$a"
+  test "$(wc -l <requests.log)" -eq "$((before + 4))"
+
+  rows=$(ls "$store/ac" | wc -l)
   mv "$store/cas" "$store/away"
   printf '\n// no blob directory\n' >>denied/app/main.lyr
   (cd denied && "$lyr" --write-shared-cache "$url" build //app:run)
   tail -1 requests.log | grep '^PUT /lyren-b0-v1/cas/.* 409 '
-  test "$(ls "$store/ac" | wc -l)" -eq 2
+  test "$(ls "$store/ac" | wc -l)" -eq "$rows"
 )
 ```
 
