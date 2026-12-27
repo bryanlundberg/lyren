@@ -1,0 +1,207 @@
+// The lines of a source that lead to other modules, and lists of modules, a line each.
+//
+// A unit can have many such lines, and the driver frees nothing. So a loop over them
+// compares numbers, since each use of a byte literal takes memory.
+
+// Read the lines from i on for links. An import and a header start their line with let.
+let links_of :=
+  | (b : bytes) (i wanted known : u32) : (u32, u32) -> (
+    let at := after_env b i;
+    let (more, own) := match at with
+      | 0 -> (wanted, known)
+      | _ when equal_chunk b at "module := env." 0 14 ->
+        (wanted, with_module b (at + 14) known)
+      | _ -> (with_module b at wanted, known);
+    let next := next_let b (i + 1);
+    match next with
+      | 0 -> (more, own)
+      | _ -> links_of b next more own
+  )
+
+// Where the next line that starts with let is from i on, or 0. This reads each source
+// as a whole, so it takes eight bytes in one step. The LF before such a line and the let
+// show at one of the four places in a word, and then a factor is 0. The LF can be the
+// byte before i. Other words can also give 0 as their product wraps, and next_let_near
+// finds nothing there.
+let next_let :=
+  | (b : bytes) (i : u32) : u32 -> match i + 8 < size b with
+    | false -> next_let_near b (i - 1) 9
+    | true  -> (
+      let x     := load_word b i;
+      let y     := load_word b (i + 4);
+      let whole := (x - 1952803850) * (y - 1952803850);
+      let late  := (x - 544499052)  * (y - 544499052);
+      let three := (x / 256   - 6646794) * (y / 256   - 6646794);
+      let two   := (x / 65536 - 27658)   * (y / 65536 - 27658);
+      match whole * late * three * two with
+        | 0 -> next_let_near b (i - 1) 9
+        | _ -> next_let b (i + 8)
+    )
+
+// Look at the next few places one after the other.
+let next_let_near :=
+  | (b : bytes) (i left : u32) : u32 -> match left with
+    | 0 -> next_let b i
+    | _ -> match i + 4 < size b with
+      | false -> 0
+      | true  -> match load_word b i with
+        | 1952803850 -> i + 1
+        | _          -> next_let_near b (i + 1) (left - 1)
+
+// Where the path behind env. starts in a line such as let {pub} env.a.b, or 0.
+let after_env :=
+  | (b : bytes) (i : u32) : u32 -> match i with
+    | _ when names_env b i -> i + 8
+    | _ when has_scope b i -> (
+      let end := scope_end b (i + 5);
+      match equal_chunk b end "} env." 0 6 with
+        | true  -> end + 6
+        | false -> 0
+    )
+    | _                    -> 0
+
+let names_env :=
+  | (b : bytes) (i : u32) : bool -> match has_word b i let_letters with
+    | true  -> has_word b (i + 4) env_letters
+    | false -> false
+
+let scope_end :=
+  | (b : bytes) (i : u32) : u32 -> match get (b, i) with
+    | 0   -> i
+    | 10  -> i
+    | 125 -> i
+    | _   -> scope_end b (i + 1)
+
+// The path of a list of names ends in front of the dot before the list.
+let with_module :=
+  | (b : bytes) (i text : u32) : u32 -> (
+    let end   := path_letters b i;
+    let short := match get (b, end - 1) with
+      | 46 -> end - 1
+      | _  -> end;
+    with_line text b i short
+  )
+
+// A text with a line behind it that has the bytes from i to end.
+let with_line :=
+  | (text : u32) (b : bytes) (i end : u32) : u32 -> (
+    let fd := data_fd 0;
+    let n  := length text;
+    let h  := reserve (n + end - i + 1);
+    let _  := transfer fd (text + 4) fd (h + 4) n;
+    let _  := write_all fd b i (end - i);
+    let _  := write_all fd "\n" 0 1;
+    h
+  )
+
+let path_letters :=
+  | (b : bytes) (i : u32) : u32 -> match get (b, i) with
+    | 46 -> path_letters b (i + 1)
+    | 95 -> path_letters b (i + 1)
+    | _ when get (b, i) - 97 < 26 -> path_letters b (i + 1)
+    | _ when get (b, i) - 65 < 26 -> path_letters b (i + 1)
+    | _ when get (b, i) - 48 < 10 -> path_letters b (i + 1)
+    | _                           -> i
+
+// The lines found and those from i on that known does not have.
+let unmet :=
+  | (lines : bytes) (i : u32) (known : bytes) (found : u32) : u32 ->
+    match get (lines, i) with
+      | 0 -> found
+      | _ -> (
+        let end := line_end lines i;
+        let now := match has_line known 0 lines i (end - i) with
+          | true  -> found
+          | false -> with_line found lines i end;
+        unmet lines (end + 1) known now
+      )
+
+// Whether one of the lines from i on has the n bytes of text at place.
+let has_line :=
+  | (b : bytes) (i : u32) (text : bytes) (place n : u32) : bool -> match get (b, i) with
+    | 0 -> false
+    | _ -> (
+      let end := line_end b i;
+      match end - i = n with
+        | false -> has_line b (end + 1) text place n
+        | true  -> match equal_chunk b i text place n with
+          | true  -> true
+          | false -> has_line b (end + 1) text place n
+    )
+
+// A line from i on that starts with let and a scope other than {pub} and {self}.
+let narrow_from :=
+  | (b : bytes) (i : u32) : bool -> match scope_at_let b i with
+    | true  -> true
+    | false -> (
+      let next := next_let b (i + 1);
+      match next with
+        | 0 -> false
+        | _ -> narrow_from b next
+    )
+
+let scope_at_let :=
+  | (b : bytes) (i : u32) : bool -> match has_scope b i with
+    | false -> false
+    | true  -> match 0 with
+      | _ when has_word b (i + 5) pub_letters    -> false
+      | _ when equal_chunk b (i + 5) "self}" 0 5 -> false
+      | _                                        -> true
+
+// Whether a line starts with let and a scope.
+let has_scope :=
+  | (b : bytes) (i : u32) : bool -> match has_word b i let_letters with
+    | true  -> get (b, i + 4) = 123
+    | false -> false
+
+// Whether four bytes at i are those of a word.
+let has_word :=
+  | (b : bytes) (i word : u32) : bool -> match i + 4 < size b with
+    | true  -> load_word b i = word
+    | false -> false
+
+// The bytes of "let ", "env." and "pub}".
+let let_letters := 544499052
+
+let env_letters := 779513445
+
+let pub_letters := 2103604592
+
+// The paths of modules, a line each, with the package in place of env.package.
+let in_own_package :=
+  | (lines whose : u32) : u32 -> match length whose * length lines with
+    | 0 -> lines
+    | _ -> with_package (buffer lines) 0 whose 0
+
+let with_package :=
+  | (b : bytes) (i whose found : u32) : u32 -> match get (b, i) with
+    | 0 -> found
+    | _ -> (
+      let end := line_end b i;
+      let now := match starts_package b i with
+        | true  -> with_line (append found whose) b (i + 7) end
+        | false -> with_line found b i end;
+      with_package b (end + 1) whose now
+    )
+
+// Write more lines behind those of the text, or into twice the room if it has too little.
+let with_lines :=
+  | (text : bytes) (more : u32) : bytes -> (
+    let end  := text_end_from text 0;
+    let n    := length_only more;
+    let room := match end + n < size text with
+      | true  -> text
+      | false -> (
+        let more_room := alloc (2 * (end + n) + 1);
+        let _         := write_part text more_room 0 end 0;
+        more_room
+      );
+    let _ := length more;
+    let _ := read_all (data_fd 0) room end n;
+    room
+  )
+
+let text_end_from :=
+  | (b : bytes) (i : u32) : u32 -> match get (b, i) with
+    | 0 -> i
+    | _ -> text_end_from b (i + 1)

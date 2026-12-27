@@ -38,74 +38,69 @@ let unit_from :=
     let root  := load_word paths (4 * count - 4);
     let named := alloc (12 * (count + 2));
     let none  := literal "";
-    let place := unit_root (root, shown);
+    let tally := alloc 12;
+    let place := unit_root (root, shown, tally);
     let (wanted, known) := name_files named paths place 0 none none;
-    let lines := unmet (buffer wanted) 0 (buffer known);
+    let met   := buffer known;
+    let lines := unmet (buffer wanted) 0 met 0;
     let rows  := match length lines with
       | 0 -> named
       | _ -> (
         let found := alloc (12 * (count + 303));
-        let (n, _) := find_files (unit_home root) found 0 lines known;
+        let (n, _) := find_files (unit_home root tally) found 0 (buffer lines) 0 met;
         append_rows found n named 0
       );
-    match has_narrow rows 0 with
-      | false -> rows
-      | true  -> tell_place rows 0
+    match load_word tally tally_narrow * load_word tally tally_bare with
+      | 0 -> rows
+      | _ -> tell_place rows 0
   )
 
-// Whether a file gives a name to some modules only, as let {super} and let {package} do.
-// Then the parse filter has to know which module the root is.
-let has_narrow :=
-  | (rows : bytes) (row : u32) : bool -> match load_word rows (12 * row) with
-    | 0 -> false
-    | _ -> match narrow_from (buffer (load_word rows (12 * row + 4))) 0 with
-      | true  -> true
-      | false -> has_narrow rows (row + 1)
+// What the files of a unit have so far, a word each: their bytes, whether one of them
+// gives a name to some modules only, as let {super} and let {package} do, and whether
+// the root has no header of its own. With a narrow name the parse filter has to know
+// which module the root is.
+let tally_narrow := 4
 
-// A line from i on that starts with let and a scope other than {pub} and {self}.
-let narrow_from :=
-  | (b : bytes) (i : u32) : bool -> match scope_at_let b i with
-    | true  -> true
-    | false -> (
-      let next := next_let b (i + 1);
-      match next with
-        | 0 -> false
-        | _ -> narrow_from b next
-    )
+let tally_bare := 8
 
-let scope_at_let :=
-  | (b : bytes) (i : u32) : bool -> match equal_chunk b i "let {" 0 5 with
-    | false -> false
-    | true  -> match 0 with
-      | _ when equal_chunk b (i + 5) "pub}" 0 4  -> false
-      | _ when equal_chunk b (i + 5) "self}" 0 5 -> false
-      | _                                        -> true
+// Read a source once for all that this file asks of it, since the driver frees no copy.
+// A unit with fewer bytes than the limit leaves enough memory for joined.lyr and for the
+// places of its findings, which take about four more copies.
+let counted_text :=
+  | (tally : bytes) (source : u32) : bytes -> (
+    let n    := length source;
+    let left := 600000 - load_word tally 0;
+    let _    := ensure (n < left + 1) "The files of this unit exceed 600000 bytes.";
+    let _    := store_word tally 0 (load_word tally 0 + n);
+    let text := buffer source;
+    let _    := match narrow_from text 0 with
+      | true  -> store_word tally tally_narrow 1
+      | false -> 0;
+    text
+  )
 
 // The line of name_package names the module of the root here, and not only its package.
-// A root with a header of its own holds several modules, or says this itself.
+// A root with a header of its own holds several modules, or says this itself, so
+// unit_from asks for none then.
 let tell_place :=
   | (rows : bytes) (row : u32) : bytes -> match load_word rows (12 * row + 12) with
     | 0 -> (
       let path   := load_word rows (12 * row);
       let source := load_word rows (12 * row + 4);
-      let (_, own) := links_of (buffer source) 0 (literal "") (literal "");
-      match length own with
-        | 0 -> (
-          let at := match row with
-            | 0 -> row
-            | _ when load_word rows (12 * row - 12) = path -> row - 1
-            | _                                            -> row;
-          let _ := name_package rows at path (module_path path path);
-          let _ := enter_file rows (at + 1) path source (literal "");
-          let _ := store_word rows (12 * at + 24) 0;
-          rows
-        )
-        | _ -> rows
+      let at     := match row with
+        | 0 -> row
+        | _ when load_word rows (12 * row - 12) = path -> row - 1
+        | _                                            -> row;
+      let _ := name_package rows at path (module_path path path);
+      let _ := enter_file rows (at + 1) path source (literal "");
+      let _ := store_word rows (12 * at + 24) 0;
+      rows
     )
     | _ -> tell_place rows (row + 1)
 
-// The path of the root and its text, or 0 for that of the file.
-let unit_root := new (u32, u32)
+// The path of the root and its text, or 0 for that of the file. Behind them stands the
+// tally of the unit.
+let unit_root := new (u32, u32, bytes)
 
 // Enter the files that the command names behind row i. Return the paths of the modules
 // that all of them import and of those that they close, each on a line without env.
@@ -114,14 +109,17 @@ let name_files :=
     : (u32, u32) -> match size paths / 4 - i with
     | 0 -> (wanted, known)
     | _ -> (
-      let unit_root (root, shown) := place;
+      let unit_root (root, shown, tally) := place;
       let path   := load_word paths (4 * i);
       let source := match shown * (i + 1) with
         | 0 -> source_file path
         | _ when i + 1 = size paths / 4 -> shown
         | _                             -> source_file path;
-      let text := buffer source;
+      let text := counted_text tally source;
       let (links, own) := links_of text 0 (literal "") (literal "");
+      let _ := match length own with
+        | 0 -> store_word tally tally_bare 1
+        | _ -> store_word tally tally_bare 0;
       let whose := match asks_package (buffer links) 0 with
         | true  -> file_package path
         | false -> literal "";
@@ -187,19 +185,6 @@ let starts_package :=
       | 46 -> true
       | _  -> false
 
-// The paths of modules, a line each, with the package in place of env.package.
-let in_own_package :=
-  | (lines whose : u32) : u32 -> match length whose * length lines with
-    | 0 -> lines
-    | _ -> (
-      let b    := buffer lines;
-      let end  := line_end b 0;
-      let rest := in_own_package (slice lines (end + 1) (length lines)) whose;
-      match starts_package b 0 with
-        | true  -> cat whose (slice lines 7 (end + 1)) rest
-        | false -> append (slice lines 0 (end + 1)) rest
-    )
-
 let enter_file :=
   | (table : bytes) (i path source close : u32) : u32 -> (
     let _ := store_word table (12 * i) path;
@@ -235,136 +220,16 @@ let line_begin :=
     | _ when get (b, i - 1) = 10 -> i
     | _                          -> line_begin b (i - 1)
 
-// Read the lines from i on for links. An import and a header start their line with let.
-let links_of :=
-  | (b : bytes) (i wanted known : u32) : (u32, u32) -> (
-    let at := after_env b i;
-    let (more, own) := match at with
-      | 0 -> (wanted, known)
-      | _ when equal_chunk b at "module := env." 0 14 ->
-        (wanted, with_module b (at + 14) known)
-      | _ -> (with_module b at wanted, known);
-    let next := next_let b (i + 1);
-    match next with
-      | 0 -> (more, own)
-      | _ -> links_of b next more own
-  )
-
-// Where the next line that starts with let is from i on, or 0. This reads each source
-// as a whole, so it takes eight bytes in one step. The LF before such a line and the let
-// show at one of the four places in a word, and then a factor is 0. The LF can be the
-// byte before i. Other words can also give 0 as their product wraps, and next_let_near
-// finds nothing there.
-let next_let :=
-  | (b : bytes) (i : u32) : u32 -> match i + 8 < size b with
-    | false -> next_let_near b (i - 1) 9
-    | true  -> (
-      let x     := load_word b i;
-      let y     := load_word b (i + 4);
-      let whole := (x - 1952803850) * (y - 1952803850);
-      let late  := (x - 544499052)  * (y - 544499052);
-      let three := (x / 256   - 6646794) * (y / 256   - 6646794);
-      let two   := (x / 65536 - 27658)   * (y / 65536 - 27658);
-      match whole * late * three * two with
-        | 0 -> next_let_near b (i - 1) 9
-        | _ -> next_let b (i + 8)
-    )
-
-// Look at the next few places one after the other.
-let next_let_near :=
-  | (b : bytes) (i left : u32) : u32 -> match left with
-    | 0 -> next_let b i
-    | _ -> match i + 4 < size b with
-      | false -> 0
-      | true  -> match load_word b i with
-        | 1952803850 -> i + 1
-        | _          -> next_let_near b (i + 1) (left - 1)
-
-// Where the path behind env. starts in a line such as let {pub} env.a.b, or 0.
-let after_env :=
-  | (b : bytes) (i : u32) : u32 -> match i with
-    | _ when equal_chunk b i "let env." 0 8 -> i + 8
-    | _ when equal_chunk b i "let {" 0 5    -> (
-      let end := scope_end b (i + 5);
-      match equal_chunk b end "} env." 0 6 with
-        | true  -> end + 6
-        | false -> 0
-    )
-    | _                                     -> 0
-
-let scope_end :=
-  | (b : bytes) (i : u32) : u32 -> match get (b, i) with
-    | 0   -> i
-    | 10  -> i
-    | 125 -> i
-    | _   -> scope_end b (i + 1)
-
-// The path of a list of names ends in front of the dot before the list.
-let with_module :=
-  | (b : bytes) (i text : u32) : u32 -> (
-    let end   := path_letters b i;
-    let short := match get (b, end - 1) with
-      | 46 -> end - 1
-      | _  -> end;
-    with_line text b i short
-  )
-
-// A text with a line behind it that has the bytes from i to end.
-let with_line :=
-  | (text : u32) (b : bytes) (i end : u32) : u32 -> (
-    let fd := data_fd 0;
-    let n  := length text;
-    let h  := reserve (n + end - i + 1);
-    let _  := transfer fd (text + 4) fd (h + 4) n;
-    let _  := write_all fd b i (end - i);
-    let _  := write_all fd "\n" 0 1;
-    h
-  )
-
-let path_letters :=
-  | (b : bytes) (i : u32) : u32 -> match get (b, i) with
-    | 46 -> path_letters b (i + 1)
-    | 95 -> path_letters b (i + 1)
-    | _ when get (b, i) - 97 < 26 -> path_letters b (i + 1)
-    | _ when get (b, i) - 65 < 26 -> path_letters b (i + 1)
-    | _ when get (b, i) - 48 < 10 -> path_letters b (i + 1)
-    | _                           -> i
-
-// The lines from i on that known does not have.
-let unmet :=
-  | (lines : bytes) (i : u32) (known : bytes) : u32 -> match get (lines, i) with
-    | 0 -> literal ""
-    | _ -> (
-      let end  := line_end lines i;
-      let rest := unmet lines (end + 1) known;
-      match has_line known 0 lines i (end - i) with
-        | true  -> rest
-        | false -> append (with_line 0 lines i end) rest
-    )
-
-// Whether one of the lines from i on has the n bytes of text at place.
-let has_line :=
-  | (b : bytes) (i : u32) (text : bytes) (place n : u32) : bool -> match get (b, i) with
-    | 0 -> false
-    | _ -> (
-      let end := line_end b i;
-      match end - i = n with
-        | false -> has_line b (end + 1) text place n
-        | true  -> match equal_chunk b i text place n with
-          | true  -> true
-          | false -> has_line b (end + 1) text place n
-    )
-
 // Where imports lead: the workspace, and the directory of the root, or 0 if the root
-// belongs to a package.
-let unit_place := new (surroundings, u32)
+// belongs to a package. Behind them stands the tally of the unit.
+let unit_place := new (surroundings, u32, bytes)
 
 let unit_home :=
-  | (root : u32) : unit_place -> (
+  | (root : u32) (tally : bytes) : unit_place -> (
     let (around, _) := home_of root (literal "");
     match in_package root with
-      | in_member _ -> unit_place (around, 0)
-      | on_its_own  -> unit_place (around, directory_of root)
+      | in_member _ -> unit_place (around, 0, tally)
+      | on_its_own  -> unit_place (around, directory_of root, tally)
   )
 
 let directory_of :=
@@ -375,36 +240,37 @@ let directory_of :=
       | _ -> dir
   )
 
-// Enter the file of each module in the lines, from row n on, behind those that it
-// imports itself. So the checks meet a declaration before its uses, which costs them no
-// depth. Return the number of rows and all modules that are known then.
+// Enter the file of each module in the lines from i on, from row n on, behind those that
+// it imports itself. So the checks meet a declaration before its uses, which costs them
+// no depth. Return the number of rows and all modules that are known then.
 let find_files :=
-  | (place : unit_place) (found : bytes) (n lines known : u32) : (u32, u32) ->
-    match length lines with
-      | 0 -> (n, known)
-      | _ -> (
-        let end    := line_end (buffer lines) 0;
-        let module := slice lines 0 end;
-        let rest   := slice lines (end + 1) (length lines);
-        let seen   := has_line (buffer known) 0 (buffer module) 0 end;
-        let (more, now) := match seen with
-          | true  -> (n, known)
-          | false -> find_file place found n module known;
-        find_files place found more rest now
-      )
+  | (place : unit_place) (found : bytes) (n : u32) (lines : bytes) (i : u32)
+    (known : bytes) : (u32, bytes) -> match get (lines, i) with
+    | 0 -> (n, known)
+    | _ -> (
+      let end := line_end lines i;
+      let (more, now) := match has_line known 0 lines i (end - i) with
+        | true  -> (n, known)
+        | false -> find_file place found n (column lines i) known;
+      find_files place found more lines (end + 1) now
+    )
 
 let find_file :=
-  | (place : unit_place) (found : bytes) (n module known : u32) : (u32, u32) -> (
-    let sought := cat known module (lf 0);
+  | (place : unit_place) (found : bytes) (n module : u32) (known : bytes)
+    : (u32, bytes) -> (
+    let sought := with_lines known (append module (lf 0));
     match module_at place module with
       | no_module -> (n, sought)
       | module_file (path, _, source) -> (
-        let (links, own) := links_of (buffer source) 0 (literal "") (literal "");
+        let unit_place (_, _, tally) := place;
+        let text := counted_text tally source;
+        let (links, own) := links_of text 0 (literal "") (literal "");
         let wanted := in_own_package links (package_of module);
         match names_module own module with
           | false -> (n, sought)
           | true  -> (
-            let (row, now) := find_files place found n wanted (append sought own);
+            let met := with_lines sought own;
+            let (row, now) := find_files place found n (buffer wanted) 0 met;
             let _ := ensure (row < 300)
               "A unit has more modules than the checks take.";
             let close := match length own with
@@ -424,7 +290,7 @@ let names_module :=
     | _ -> has_line (buffer own) 0 (buffer module) 0 (length module)
 
 let module_at :=
-  | (unit_place (around, beside) : unit_place) (module : u32) : found_module -> (
+  | (unit_place (around, beside, _) : unit_place) (module : u32) : found_module -> (
     let path := slashed module;
     let b    := buffer path;
     match path with

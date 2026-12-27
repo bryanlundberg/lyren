@@ -16,6 +16,7 @@ let main :=
     let _      := broken_cases driver dir;
     let _      := outside_cases driver (arg 2);
     let _      := large_cases driver (under (arg 2) "no workspace");
+    let _      := module_cases driver (under (arg 2) "many modules");
     let _      := mixed_cases (arg 1) (arg 2);
     out (literal "Dialect checks passed.\n")
   )
@@ -245,8 +246,74 @@ let large_cases :=
     let _     := large_case driver dir (append notes whole) more "large.lyr:4100:11";
     let _     := save path (append (doubled (lf 0) 17) whole);
     let (_, err) := answered driver dir check 3;
-    reports err "The parser reads at most 131,071 bytes"
+    let _     := reports err "The parser reads at most 131,071 bytes";
+    limit_cases driver dir
   )
+
+// Notes up to the limit of a unit, in front of a program and of 32 mistakes, and one
+// byte more. Each of the mistakes keeps its line. Then more code than a parse takes.
+let limit_cases :=
+  | (driver dir : u32) : u32 -> (
+    let path  := under dir "large.lyr";
+    let check := "\tcheck\t--dialect\tfull\tlarge.lyr";
+    let small := literal "let main := | () -> 3\n";
+    let notes := doubled (literal "// Notes in front of a program.\n") 15;
+    let wrong := append (doubled (literal "let a := (1 +;\n\n") 5) small;
+    let _     := save path (up_to 600000 notes small);
+    let _     := prints driver dir check "";
+    let _     := save path (up_to 600000 notes wrong);
+    let (_, found) := answered driver dir check 1;
+    let _     := reports found "large.lyr:18744:10  error[N5]";
+    let _     := reports found "large.lyr:18806:10  error[N5]";
+    let _     := save path (up_to 600001 notes small);
+    let (_, over) := answered driver dir check 1;
+    let _     := reports over "lyr: The files of this unit exceed 600000 bytes.\n";
+    let code  := doubled (literal "let f : u32 -> u32 := | x -> x + 1\n\n") 13;
+    let _     := save path (append small code);
+    let (_, long) := answered driver dir check 3;
+    reports long "The parser reads at most 131,071 bytes"
+  )
+
+// As many of the notes as leave room for the rest of n bytes, and LFs between the two.
+let up_to :=
+  | (n notes rest : u32) : u32 -> (
+    let room := n - length rest;
+    let gap  := slice (doubled (lf 0) 5) 0 (room % 32);
+    cat (slice notes 0 (room / 32 * 32)) gap rest
+  )
+
+// Many modules that import twelve others each. The driver asks for each of these lines
+// whether it knows the module.
+let module_cases :=
+  | (driver dir : u32) : u32 -> (
+    let _     := system_call "/bin/mkdir\t" dir;
+    let _     := save_modules dir 0;
+    let last  := "let env.m_number_119.(value_119)\n\nlet main := | () -> value_119\n";
+    let _     := save (under dir "last.lyr") (literal last);
+    prints driver dir "\texec\tlast.lyr" "value 119\n"
+  )
+
+let save_modules :=
+  | (dir i : u32) : u32 -> match i with
+    | 120 -> 0
+    | _   -> (
+      let name  := cat (literal "m_number_") (digits i) (literal ".lyr");
+      let front := match i with
+        | _ when i < 12 -> import_lines 0 i
+        | _             -> import_lines (i - 12) i;
+      let value := cat (literal "\nlet {pub} value_") (digits i) (literal " : u32 := ");
+      let _     := save (join dir name) (cat front value (append (digits i) (lf 0)));
+      save_modules dir (i + 1)
+    )
+
+let import_lines :=
+  | (i end : u32) : u32 -> match i < end with
+    | false -> literal ""
+    | true  -> (
+      let module := cat (literal "let env.m_number_") (digits i) (literal ".(value_");
+      let line   := cat module (digits i) (literal ")\n");
+      append line (import_lines (i + 1) end)
+    )
 
 let large_case :=
   | (driver dir whole wrong : u32) (place : bytes) : u32 -> (

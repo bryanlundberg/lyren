@@ -138,6 +138,10 @@ in two of its files. A unit that is too long even so ends with the limit that it
 N21, N22 or N23. The checker writes more nodes into the same table, for the arms that match
 a text among others, so N23 can come from it as well.
 
+The files of a unit may have 600,000 bytes together, with their comments, and 300 of them
+may be modules that an import leads to. Past that `lyr` ends with status 1 and a message
+without a place.
+
 ### Targets
 
 A `binary` of a package in the full dialect has its root alone as `source`. Its other files

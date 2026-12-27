@@ -42,10 +42,10 @@ let files_end :=
     | 0 -> row + 12
     | _ -> files_end files (row + 12)
 
-// The text of each file without its comments goes into b, one behind the other. In
-// front of them b has a flag for each hash of a word, and in front of these a row for
-// each file: where its text starts and ends, and whether declarations may be left out
-// of it.
+// The text of each file goes into b and loses its comments there, one behind the other.
+// A second copy of a long unit would take too much memory. In front of the texts b has a
+// flag for each hash of a word, and in front of these a row for each file: where its text
+// starts and ends, and whether declarations may be left out of it.
 let word_flags := 65536
 
 let copy_sources :=
@@ -53,11 +53,12 @@ let copy_sources :=
     | 0 -> 0
     | _ -> (
       let source := load_word files (row + 4);
-      let text   := buffer source;
-      let long   := has_long_string text 0 (length source);
+      let end    := at + length source;
+      let _      := read_all (data_fd 0) b at (end - at);
+      let long   := has_long_string b at end;
       let after  := match long with
-        | true  -> write_part  text b 0 (length source) at
-        | false -> write_lines text b 0 (length source) at;
+        | true  -> end
+        | false -> write_lines b at end at;
       let given := load_word files (row + 12) = 0;
       let _     := store_word b row at;
       let _     := store_word b (row + 4) after;
@@ -70,24 +71,25 @@ let copy_sources :=
     )
 
 // A line of a string that several lines hold can start like a comment or a declaration.
-// Three quotes open such a string, so a file with them stays as it is.
+// Three quotes open such a string, so a file with them stays as it is. This and the loops
+// below compare numbers, since each use of a byte literal takes memory.
 let has_long_string :=
   | (b : bytes) (i end : u32) : bool -> match i + 2 < end with
     | false -> false
-    | true  -> match equal_chunk b i "\"\"\"" 0 3 with
-      | true  -> true
-      | false -> has_long_string b (i + 1) end
+    | true  -> match get (b, i) with
+      | 34 when get (b, i + 1) * 256 + get (b, i + 2) = 8738 -> true
+      | _ -> has_long_string b (i + 1) end
 
-// Write the lines from i on behind the n bytes in to and give where they end.
+// Write the lines from i on to n on, which is not behind i, and give where they end.
 let write_lines :=
-  | (b to : bytes) (i end n : u32) : u32 -> match i < end with
+  | (b : bytes) (i end n : u32) : u32 -> match i < end with
     | false -> n
     | true  -> (
       let next := break_from b i end;
       let more := match has_comment b i end with
-        | true  -> write_breaks b to i next n
-        | false -> write_part   b to i next n;
-      write_lines b to next end more
+        | true  -> write_breaks b i next n
+        | false -> write_part b b i next n;
+      write_lines b next end more
     )
 
 let write_part :=
@@ -100,21 +102,21 @@ let write_part :=
 
 // Write only the line feeds of a part.
 let write_breaks :=
-  | (b to : bytes) (i end n : u32) : u32 -> match i < end with
+  | (b : bytes) (i end n : u32) : u32 -> match i < end with
     | false -> n
     | true  -> match get (b, i) with
       | 10 -> (
-        let _ := put (to, n, 10);
-        write_breaks b to (i + 1) end (n + 1)
+        let _ := put (b, n, 10);
+        write_breaks b (i + 1) end (n + 1)
       )
-      | _  -> write_breaks b to (i + 1) end n
+      | _  -> write_breaks b (i + 1) end n
 
 // Whether the line that starts at i has nothing but a comment.
 let has_comment :=
   | (b : bytes) (i end : u32) : bool -> (
     let first := solid_from b i end;
     match first + 1 < end with
-      | true  -> equal_chunk b first "//" 0 2
+      | true  -> get (b, first) * 256 + get (b, first + 1) = 12079
       | false -> false
   )
 
@@ -215,32 +217,36 @@ let declaration_end :=
       | _  -> break_from b i end;
     match next + 4 < end with
       | false -> end
-      | true  -> match equal_chunk b (next + 1) "et " 0 3 with
-        | false -> declaration_end b next end
-        | true  -> match get (b, next) % named_mark with
-          | 108 -> next
-          | _   -> declaration_end b next end
+      | true  -> match load_word b next - let_letters with
+        | 0   -> next
+        | 128 -> next
+        | _   -> declaration_end b next end
   )
 
 // Where the name stands in a declaration that has a type before its :=, or zero.
 let typed_name :=
   | (b : bytes) (i end : u32) : u32 -> match i + 12 < end with
     | false -> 0
-    | true  -> match equal_chunk b i "let " 0 4 with
+    | true  -> match load_word b i = let_letters with
       | false -> 0
-      | true  -> match equal_chunk b i "let {pub} " 0 10 with
+      | true  -> match is_public b i with
         | true  -> typed_from b (i + 10) end
         | false -> typed_from b (i + 4)  end
+
+let is_public :=
+  | (b : bytes) (i : u32) : bool -> match has_scope b i with
+    | true  -> equal_chunk b (i + 5) "pub} " 0 5
+    | false -> false
 
 // The start of a word if a type follows it, or zero.
 let typed_from :=
   | (b : bytes) (i end : u32) : u32 -> (
     let sign := solid_from b (name_stop b i end) end;
     match true with
-      | _ when end < sign + 2              -> 0
-      | _ when equal_chunk b sign ":=" 0 2 -> 0
-      | _ when get (b, sign) = 58          -> i
-      | _                                  -> 0
+      | _ when end < sign + 2         -> 0
+      | _ when get (b, sign + 1) = 61 -> 0
+      | _ when get (b, sign) = 58     -> i
+      | _                             -> 0
   )
 
 let name_stop :=
@@ -297,57 +303,70 @@ let written_parts :=
     | _ -> (
       let start := load_word b row;
       let end   := load_word b (row + 4);
-      let text  := alloc (end - start + 1);
-      let n     := match load_word b (row + 8) with
-        | 0 -> write_part  b text start end 0
-        | _ -> write_named b text start end 0;
+      let after := match load_word b (row + 8) with
+        | 0 -> end
+        | _ -> write_named b start end start;
+      let text  := reserve (after - start);
+      let _     := write_all (data_fd 0) b start (after - start);
       let _ := store_word parts row (load_word files row);
-      let _ := store_word parts (row + 4) (slice (literal text) 0 n);
+      let _ := store_word parts (row + 4) text;
       let _ := store_word parts (row + 8) (load_word files (row + 8));
       written_parts files b parts (row + 12)
     )
 
 let write_named :=
-  | (b to : bytes) (i end n : u32) : u32 -> match i < end with
+  | (b : bytes) (i end n : u32) : u32 -> match i < end with
     | false -> n
     | true  -> (
       let next := declaration_end b i end;
       let more := match get (b, i) < named_mark with
-        | true  -> write_breaks b to i next n
+        | true  -> write_breaks b i next n
         | false -> (
-          let _ := put (to, n, get (b, i) - named_mark);
-          write_part b to (i + 1) next (n + 1)
+          let _ := put (b, n, get (b, i) - named_mark);
+          write_part b b (i + 1) next (n + 1)
         );
-      write_named b to next end more
+      write_named b next end more
     )
+
+// A file and what of it stands in the unit. Both are empty if that is all of it. Behind
+// them stands how long the part is.
+let file_texts := new (bytes, bytes, u32)
+
+let texts_of :=
+  | (source part : u32) : file_texts -> match source = part with
+    | true  -> file_texts ("", "", length part)
+    | false -> file_texts (buffer source, buffer part, length part)
 
 // The place in a file for one in what of it stands in the unit: as far behind the start
-// of the same line.
+// of the same line. With it goes where this line starts in both. The search goes on from
+// such a line, and from the first one for a place in front of it.
+let line_starts := new (u32, u32)
+
 let place_in_file :=
-  | (source part at : u32) : u32 -> match source = part with
-    | true  -> at
-    | false -> (
-      let b     := buffer part;
-      let start := line_origin b at;
-      skip_lines (buffer source) 0 (length source) b 0 start + (at - start)
-    )
-
-let line_origin :=
-  | (b : bytes) (at : u32) : u32 -> match at with
-    | 0 -> 0
-    | _ -> match get (b, at - 1) with
-      | 10 -> at
-      | _  -> line_origin b (at - 1)
-
-// The start of the line in b behind as many lines as start before last in part.
-let skip_lines :=
-  | (b : bytes) (i end : u32) (part : bytes) (line last : u32) : u32 ->
-    match line < last with
-      | false -> i
-      | true  -> (
-        let next := break_from part line last;
-        skip_lines b (break_from b i end) end part next last
+  | (texts : file_texts) (from : line_starts) (offset : u32) : (u32, line_starts) -> (
+    let file_texts (source, part, n) := texts;
+    let line_starts (shown, start)   := from;
+    let at := chunk (offset, n);
+    match size source with
+      | 0 -> (at, from)
+      | _ when at < start -> place_in_file texts (line_starts (0, 0)) offset
+      | _ -> (
+        let (line, begun) := skip_lines source shown part start at;
+        (line + (at - begun), line_starts (line, begun))
       )
+  )
+
+// Go on by a line in both as long as the next one in the part starts at last or before.
+let skip_lines :=
+  | (b : bytes) (i : u32) (part : bytes) (line last : u32) : (u32, u32) -> (
+    let feed := feed_from part line last;
+    match feed < last with
+      | false -> (i, line)
+      | true  -> (
+        let next := break_from b i (size b - 1);
+        skip_lines b next part (feed + 1) last
+      )
+  )
 
 let joined_size :=
   | (files : bytes) (row : u32) : u32 -> (

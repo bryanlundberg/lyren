@@ -274,9 +274,9 @@ let explain_files :=
       | 0 -> 0
       | _ -> (
         let source := load_word files (at + 4);
-        let texts  := (source, load_word parts (at + 4));
+        let texts  := texts_of source (load_word parts (at + 4));
         let end    := part_end files parts at start;
-        let found  := file_rows rows (buffer rows) 0 start end texts;
+        let found  := file_rows rows (buffer rows) from_file_start start end texts;
         let _      := match length found with
           | 0 -> 0
           | _ -> diagnostic path source (append (literal "\x02") found);
@@ -290,26 +290,30 @@ let part_end :=
     start + length (load_word parts (at + 4)) + length (load_word files (at + 8))
 
 // The rows from i on whose offset lies in the file, counted from its start. texts has
-// the file and what of it stands in the unit.
+// the file and what of it stands in the unit. Most rows stand in the order of their
+// places, so the search for a line goes on from that of the row before.
 let file_rows :=
-  | (rows : u32) (b : bytes) (i start end : u32) (texts : (u32, u32)) : u32 ->
-    match get (b, i) with
-      | 0 -> literal ""
-      | _ -> (
-        let place  := byte_after b i 64;
-        let text   := byte_after b place 32 - 1;
-        let next   := line_end b i + 1;
-        let offset := read_count (slice rows place text) 0 0 - start;
-        let later  := file_rows rows b next start end texts;
-        match offset with
-          | _ when end - start < offset -> later
-          | _ -> (
-            let (source, part) := texts;
-            let shown := place_in_file source part (chunk (offset, length part));
-            let moved := append (slice rows i place) (digits shown);
-            cat moved (slice rows text next) later
-          )
-      )
+  | (rows : u32) (b : bytes) ((i, from) : (u32, line_starts)) (start end : u32)
+    (texts : file_texts) : u32 -> match get (b, i) with
+    | 0 -> literal ""
+    | _ -> (
+      let place  := byte_after b i 64;
+      let text   := byte_after b place 32 - 1;
+      let next   := line_end b i + 1;
+      let offset := read_count (slice rows place text) 0 0 - start;
+      match offset with
+        | _ when end - start < offset ->
+          file_rows rows b (next, from) start end texts
+        | _ -> (
+          let (shown, line) := place_in_file texts from offset;
+          let later := file_rows rows b (next, line) start end texts;
+          let moved := append (slice rows i place) (digits shown);
+          cat moved (slice rows text next) later
+        )
+    )
+
+// The first row, before a search for a line.
+let from_file_start : (u32, line_starts) := (0, line_starts (0, 0))
 
 // Where the text after the next byte x starts. Every row has an @ and,
 // after its offset, a space.
