@@ -249,24 +249,25 @@ let array_argument : bytes -> bytes -> u32 -> u32 :=
 
 // xs[i] reads the element where it is, through a loan of the array or the
 // vector too.
-let evaluate_index : bytes -> bytes -> u32 -> u32 :=
-  | b v node -> (
+let evaluate_index : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v node how -> (
     let (from, to) := range_bounds b node;
     match from with
-      | 0 -> evaluate_element b v node
+      | 0 -> evaluate_element b v node how
       | _ -> evaluate_range b v node from to
   )
 
-let evaluate_element : bytes -> bytes -> u32 -> u32 :=
-  | b v node -> (
-    let (row, _) := selected_row b v node;
+let evaluate_element : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v node how -> (
+    let (row, held, made) := selected_row b v node;
     let value := match run_halted v with
       | true  -> 0
       | false -> value_first v row;
     match value with
       | 0 when opposite (run_halted v) ->
         lacking v lacking_expression (node_start b node)
-      | _                              -> value
+      | _ when made -> part_of_made b v held value how (node_start b node)
+      | _           -> value
   )
 
 // What the patterns of a match or a let take apart. An element of a place that owns
@@ -308,13 +309,18 @@ let inside_element : bytes -> bytes -> u32 -> bool :=
 // The record of the element that xs[i] selects, and what holds it. xs is
 // selected before the index runs. The index is checked here, before any use of the
 // slot. One that the checker has proven is below the length.
-let selected_row : bytes -> bytes -> u32 -> (u32, u32) :=
+let selected_row : bytes -> bytes -> u32 -> (u32, u32, bool) :=
   | b v node -> (
     let operand := first_child b node;
     let index   := first_child b (next_sibling b operand);
     let at      := node_start b node;
     let held    := lent_value v (evaluate b v operand take_loan);
-    let array   := match value_kind v held = value_vector with
+    let base    := run_binding_count v;
+    let made    := made_whole b v operand held;
+    let _       := match made with
+      | true  -> bind_value v 0 held held_lent at
+      | false -> 0;
+    let array := match value_kind v held = value_vector with
       | true  -> value_first v held
       | false -> held;
     let place := match run_halted v with
@@ -328,7 +334,12 @@ let selected_row : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ when run_halted v -> 0
       | _ when within       -> element_at b v array (number_word v place 0) at
       | _                   -> raise v (shared_value shared_bounds) at;
-    (row, held)
+    let _ := match made with
+      | false -> 0
+      | true  -> match run_halted v with
+        | true  -> release b v base at
+        | false -> store_word v 16 base;
+    (row, held, made)
   )
 
 // Whether a number is an index below the length.
@@ -382,9 +393,9 @@ let assign_element : bytes -> bytes -> u32 -> u32 :=
 
 let store_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v place value at -> (
-    let (row, holder) := match node_kind b place = tree_index with
+    let (row, holder, _) := match node_kind b place = tree_index with
       | true  -> selected_row b v place
-      | false -> (lacking v lacking_expression at, 0);
+      | false -> (lacking v lacking_expression at, 0, false);
     match true with
       | _ when run_halted v -> 0
       | _ when value_kind v holder = value_vector ->

@@ -22,7 +22,8 @@ the caller's scope, then runs the clause in a frame of its own. As
   owner or a lent temporary supplied: the partial application owns that
   one, as the frame of the call that has not started would, moves like a
   resource and drops it when it is dropped. The call that binds it takes
-  it, once, so a second call finds it moved, invalid 1. A place lent to
+  it, once, so a second call finds it moved, invalid 1, which the checker
+  [refuses](../elaborate/calls.md#the-number-of-a-function). A place lent to
   a `ref` or `mut` input stays a view, and every later call binds it as
   one. A view of a future, and a callee that owns its captures, stay
   unsupported 5.

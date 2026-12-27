@@ -84,6 +84,7 @@ join these files in this order.
     [array_copies.lyr](array_copies.lyr) copies them,
     [stored_arrays.lyr](stored_arrays.lyr) keeps `stack.array` in a sparse
     16-way trie, unless they are the loans of [array_loans.lyr](array_loans.lyr).
+    [lent_parts.lyr](lent_parts.lyr) finds the temporary that a lent part lies in.
     [lent_names.lyr](lent_names.lyr) lends a local to a letter or into an option, a
     result or a sum without a name.
 23. [slices.lyr](slices.lyr) makes the slices `xs[a..b]` and runs `slice.get`.
@@ -336,8 +337,9 @@ does. A receiver that is a place, a name in parentheses too, or a path of
 projections from one, as `f.inner` in `f.inner.width`, stays where it is,
 lent for the read, and each field of the path is read in place. Any other
 receiver is a temporary, which the running frame drops once its field is
-read, so `(size (width := 7,)).width + 1` gives 8. A field of a place that an argument lends to a `ref` or `mut`
-input is lent in place, so `peek s.h` for `h : handle` gives `peek` a
+read, so `(size (width := 7,)).width + 1` gives 8, or which ends with the
+[call that borrows the field](ownership.md#parts-of-temporaries). A field of a
+place that an argument lends to a `ref` or `mut` input is lent in place, so `peek s.h` for `h : handle` gives `peek` a
 view of the handle that `s` keeps, and the frame that owns `s` drops the
 record and then the handle, as INF.PROJ.027 runs. Any other field read
 must copy: one that holds a resource, read by value or from a temporary,
@@ -566,7 +568,7 @@ trace at the end, 230 for each byte of up to 14 MB. So behind 1,880,000 steps
 the run takes another one for each 128 bytes that the trace has by then, and one for
 each 40 bytes behind the first 8 MiB. With
 [call_budget](../../tests/compiler/execution/cases/call_budget.lyr) of the execution
-suite 5% of the fuel is left when the run has ended, and
+suite about 3.4% of the fuel is left when the run has ended, and
 [fuel.lyr](../../tests/compiler/execution/fuel.lyr) fails there once it is less than 3%.
 With [trace_budget](../../tests/compiler/execution/cases/trace_budget.lyr), whose trace
 has 10 MB, about 1% is left. To read the largest unit can take more than that. On

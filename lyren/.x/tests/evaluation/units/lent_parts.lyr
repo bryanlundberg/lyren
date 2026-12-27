@@ -206,3 +206,291 @@ let changed_number := (
   ),
   execute := (status := pass, value := "1162", native := pass),
 )
+
+// An element of an array that no place holds is lent, and the whole array ends with the
+// call, once.
+let lent_element := (
+  id := "RUN.UNIT.358",
+  source := raw """
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> peek [box 1, box 2, box 3][1]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "2",
+    drops := ("peek", "peek", "peek",),
+    destroys := ("box", "box", "box",),
+    native := pending,
+  ),
+)
+
+// The array of an element of an element is the same one.
+let lent_inner_element := (
+  id := "RUN.UNIT.359",
+  source := raw """
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> peek [[box 1, box 2], [box 3, box 4]][1][0]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := ("peek", "peek", "peek", "peek",),
+    destroys := ("box", "box", "box", "box",),
+    native := pending,
+  ),
+)
+
+// So is a field of a record that a call gave. The input behind it ends first.
+let lent_new_field := (
+  id := "RUN.UNIT.360",
+  source := raw """
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let third  := new (box u32)
+
+    let pair := (left : first, right : second)
+
+    let made : () -> pair / alloc, fail oom :=
+      | () -> pair (left := first (box 1), right := second (box 2))
+
+    let read : ref second -> third -> u32 :=
+      | (second (box n)) _ -> n
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let n := read (made ()).right (third (box 3));
+        let c := third (box 4);
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "2",
+    drops := ("read", "read", "read", "read", "read", "read", "read", "main", "main",),
+    destroys := (
+      "third",
+      "box",
+      "pair",
+      "second",
+      "box",
+      "first",
+      "box",
+      "third",
+      "box",
+    ),
+    native := pending,
+  ),
+)
+
+// A number behind two indexes is read, and then all vectors end.
+let read_inner_number := (
+  id := "RUN.UNIT.361",
+  source := raw """
+    let r := arena 20
+
+    let row : u32 -> vector u32 / alloc, state :=
+      | n -> (
+        let xs := mut (vector.empty_in r ());
+        let _ := vector.push n xs;
+        xs
+      )
+
+    let main : () -> u32 / alloc, state, fail bounds :=
+      | () -> [row 1, row 2][1][0] * 10 + vector.len [row 3, row 4][0]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "21",
+    drops := ("main", "main", "main", "main",),
+    destroys := ("vector", "vector", "vector", "vector",),
+    native := pending,
+  ),
+)
+
+// An option without an owner lies beside one with an owner, which lives as long.
+let lent_empty_option := (
+  id := "RUN.UNIT.362",
+  source := raw """
+    let inner : ref (option (box u32)) -> u32 :=
+      | some (box n) -> n
+      | none         -> 9
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> inner [none, some (box 1)][0]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("inner",),
+    destroys := ("box",),
+    native := pending,
+  ),
+)
+
+// A failure of the callee, of a later argument and of the index ends the array, too.
+let failed_beside_element := (
+  id := "RUN.UNIT.363",
+  source := raw """
+    let add : ref (box u32) -> u32 -> u32 / fail u8 :=
+      | (box 1) _ -> fail (u8 7)
+      | (box n) b -> n + b
+
+    let no : u32 -> u32 / fail u8 :=
+      | 0 -> fail (u8 8)
+      | n -> n
+
+    let at : u32 -> u32 / alloc, fail oom, fail u8, fail bounds :=
+      | i -> add [box 1, box 2][i] (no i)
+
+    let told : u32 -> u32 / alloc, fail oom :=
+      | i -> match with (attempt bounds) (with (attempt u8) (at i)) with
+        | ok (ok n)  -> n
+        | ok (err _) -> 100
+        | err _      -> 1000
+
+    let one : () -> u32 / alloc, fail oom :=
+      | () -> match with (attempt u8) (add [box 1, box 2][0] 5) with
+        | ok n  -> n
+        | err _ -> 10000
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> told 0 + told 1 + told 2 + one ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "11103",
+    native := pending,
+  ),
+)
+
+// A function that waits for more inputs owns the array and ends it once.
+let element_of_waiting_call := (
+  id := "RUN.UNIT.364",
+  source := raw """
+    let add : ref (box u32) -> u32 -> u32 :=
+      | (box a) b -> a + b
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let f := add [box 1, box 2][1];
+        let g := add [box 3, box 4][0];
+        f 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "12",
+    drops := ("add", "add", "main", "main",),
+    destroys := ("box", "box", "box", "box",),
+    native := pending,
+  ),
+)
+
+// Without storage behind the owners the native program runs too.
+let lent_plain_parts := (
+  id := "RUN.UNIT.365",
+  source := raw """
+    let handle := new u32
+
+    let pair := (left : handle, right : handle)
+
+    let peek : ref handle -> u32 :=
+      | (handle n) -> n
+
+    let main : () -> u32 :=
+      | () -> (
+        let a := peek [handle 1, handle 2][0];
+        let b := peek [[handle 3], [handle 4]][1][0];
+        let c := peek [pair (left := handle 5, right := handle 6)][0].right;
+        a * 100 + b * 10 + c
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "146",
+    drops := ("peek", "peek", "peek", "peek", "peek", "peek", "peek",),
+    destroys := ("handle", "handle", "handle", "handle", "pair", "handle", "handle",),
+    native := pass,
+  ),
+)
+
+// A function that waits for more inputs keeps a copy of a number. The record that the
+// number came from ends there, also where nothing calls the function.
+let number_of_waiting_call := (
+  id := "RUN.UNIT.366",
+  source := raw """
+    let handle := new u32
+
+    let pair := (left : handle, count : u32)
+
+    let add : ref u32 -> u32 -> u32 :=
+      | a b -> a + b
+
+    let main : () -> u32 :=
+      | () -> (
+        let f := add (pair (left := handle 1, count := 2)).count;
+        let g := add (pair (left := handle 3, count := 4)).count;
+        f 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "12",
+    drops := ("main", "main", "main", "main",),
+    destroys := ("pair", "handle", "pair", "handle",),
+    native := pass,
+  ),
+)

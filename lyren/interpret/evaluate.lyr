@@ -10,6 +10,9 @@ let take_consume := 0
 
 let take_loan    := 1
 
+// A loan for a ref input, which lasts as long as its call, see lent_parts.lyr.
+let take_until_call := 2
+
 let evaluate : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v node how -> match true with
     | _ when node = waiting_input v          -> take_input v
@@ -41,7 +44,7 @@ let evaluate_node : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 26 -> taken_apart b v node how (evaluate_select b v node how)
     | 28 -> run_scoped b v node how result_kept
     | 29 -> evaluate_array b v node
-    | 30 -> taken_apart b v node how (evaluate_index b v node)
+    | 30 -> taken_apart b v node how (evaluate_index b v node how)
     | 31 -> propagate b v node
     | _  -> lacking v lacking_expression (node_start b node)
 
@@ -361,12 +364,15 @@ let pass_arguments : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         pass_arguments b v first base (next_sibling b pattern) argument
       | _ when argument = 0     -> (pattern, 0)
       | _ -> (
-        let mode   := argument_mode b v first base pattern;
-        let state  := argument_state b v argument mode;
+        let mode  := argument_mode b v first base pattern;
+        let state := argument_state b v argument mode;
+        let use   := match state = held_lent with
+          | true  -> argument_use b v argument mode
+          | false -> mode;
         let before := load_word v 76;
         let given  := match run_marked v mark_updates with
-          | true  -> given_place b v pattern argument mode state
-          | false -> evaluate b v argument mode;
+          | true  -> given_place b v pattern argument use state
+          | false -> evaluate b v argument use;
         let value := match state = held_pending with
           | true  -> lent_argument b v pattern argument given
           | false -> given;
@@ -443,18 +449,19 @@ let callee_supplied : bytes -> u32 -> u32 :=
 // The bound arguments from index down to base as supplied arguments, in
 // source order, and whether any of them is one that no partial
 // application can keep: a view of a future, which .await would consume.
-let supplied_from : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
-  | v index base supplied at held -> match index = base with
+let supplied_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
+  | b v index base supplied at held -> match index = base with
       | true  -> (supplied, held)
       | false -> (
         let value   := run_binding_value v (index - 1);
         let state   := run_binding_state v (index - 1);
+        let _       := end_copied b v value state at;
         let earlier := new_value v value_supplied value supplied state at;
         let holds   := match true with
           | _ when held              -> true
           | _ when state = held_view -> holds_future v value
           | _                        -> false;
-        supplied_from v (index - 1) base earlier at holds
+        supplied_from b v (index - 1) base earlier at holds
       )
 
 // Too few arguments: the call does not start, and a partial application
@@ -472,7 +479,7 @@ let apply_partially : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let first := first_input b (callee_clause b v callee);
     let _     := settle_loans v base;
     let loans := left_loans b v first base missing 1 0;
-    let (supplied, held) := supplied_from v (run_binding_count v) base 0 at false;
+    let (supplied, held) := supplied_from b v (run_binding_count v) base 0 at false;
     match true with
       | _ when held -> (
         let _ := lacking v lacking_capture at;

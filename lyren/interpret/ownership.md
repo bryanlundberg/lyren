@@ -21,7 +21,8 @@ frame ends, in reverse order of acquisition, and a view never does.
   parentheses too, stays with its owner and the callee's binding is a
   view. Any other argument moves, and the callee owns it. A temporary
   lent to such an input belongs to the callee's frame, which drops it as
-  the call ends, while the input only lends it. An implicit input such as
+  the call ends, while the input only lends it. So does the whole that a lent
+  [part of a temporary](#parts-of-temporaries) lies in. An implicit input such as
   `{e : effect}` takes no argument and one in braces, as `{f := option}`, gives
   none, since effects and types are not values.
 - A type letter may stand for a loan. In `apply size h`, for `apply` of type
@@ -207,6 +208,24 @@ invalid 6@324
 In `reserve h (close h)`, `close` takes `h` while `reserve`'s exclusive
 loan of it is pending, and `reserve` never reads `h` afterwards, so
 before moves asked for pending loans this run completed with `value 8`.
+
+## Parts of temporaries
+
+`peek [box 1, box 2][0]` lends one box of an array that no place holds. The input
+binds the box, and [lent_parts.lyr](lent_parts.lyr) keeps an entry that says in which
+array it lies. Whoever ends the temporary drops the whole array, and so each box once:
+the frame of `peek`, also when it fails, the caller when a later argument fails, or an
+operation such as `vector.len` once it has its number. The part may lie deeper, as in
+`[[box 1], [box 2]][1][0]` or `(made ()).right`, and the entry has the outermost value.
+[RUN.UNIT.358–366](../.x/tests/evaluation/units/lent_parts.lyr) run these.
+
+- A part that owns nothing is read, and the whole ends behind the read. For a `ref`
+  input it is a copy of the part, and the whole still ends with the call.
+- An index past the end drops the array before it raises `bounds`.
+- A partial application owns the whole of an owner that it was lent. Its call takes it,
+  and an uncalled one drops it at its own end. Of a part that owns nothing it keeps the
+  copy, and the whole ends where the partial application is made.
+- `vector.view` and `vector.append` of a vector in such an array are unsupported 3.
 
 ## Turns of tasks
 

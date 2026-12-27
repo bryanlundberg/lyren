@@ -1,0 +1,117 @@
+// Parts of values that no place holds. peek [box 1, box 2][0] lends one box, and the
+// whole array has to live until the call ends. The call binds the part as its lent
+// temporary, and an entry here says in which whole it lies. Whoever ends the temporary
+// drops the whole, and so the part once.
+//
+// The newest entry is the second word of shared_nodes. An entry has the part, or zero
+// once it is used, the whole and the next older entry. A program without such a part
+// has none, so the end of a temporary costs one load more.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let value_inside := 65
+
+let newest_inside : bytes -> u32 :=
+  | v -> value_second v (shared_value shared_nodes)
+
+let lend_inside : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v part whole at -> (
+    let entry := new_value v value_inside part whole (newest_inside v) at;
+    match entry with
+      | 0 -> 0
+      | _ -> (
+        let _ := store_word v (shared_value shared_nodes + 8) entry;
+        part
+      )
+  )
+
+// The whole that a part lies in, whose entry ends with this, or the value itself.
+let whole_of : bytes -> u32 -> u32 :=
+  | v value -> match newest_inside v with
+    | 0 -> value
+    | _ -> whole_from v value (newest_inside v)
+
+let whole_from : bytes -> u32 -> u32 -> u32 :=
+  | v value entry -> match entry with
+    | 0 -> value
+    | _ when value_first v entry = value -> (
+      let _ := store_word v (entry + 4) 0;
+      let _ := forget_used v (newest_inside v);
+      value_second v entry
+    )
+    | _ -> (
+      let _ := take_steps v 1;
+      whole_from v value (value_third v entry)
+    )
+
+let forget_used : bytes -> u32 -> u32 :=
+  | v entry -> match entry with
+    | _ when entry = 0               -> store_word v (shared_value shared_nodes + 8) 0
+    | _ when value_first v entry = 0 -> forget_used v (value_third v entry)
+    | _ -> store_word v (shared_value shared_nodes + 8) entry
+
+// End a temporary that a call or an operation was lent.
+let drop_lent : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v value at -> drop_value b v (whole_of v value) at
+
+// A partial application keeps what it was lent. A part that owns nothing is a copy, so
+// the whole that it came from ends here.
+let end_copied : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v value state at -> match true with
+    | _ when opposite (state = held_lent) -> 0
+    | _ when bears_resource v value       -> 0
+    | _ -> (
+      let whole := whole_of v value;
+      match whole = value with
+        | true  -> 0
+        | false -> drop_value b v whole at
+    )
+
+// Whether the value of an operand is a temporary that owns something. The name of a
+// place is the usual operand, so it is asked first.
+let made_whole : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v operand value -> match true with
+    | _ when run_halted v -> false
+    | _ when node_kind b operand = tree_name   -> false
+    | _ when opposite (bears_resource v value) -> false
+    | _                                        -> opposite (stays_put b v operand)
+
+// What a part of such a temporary gives. One that owns something is lent, and any other
+// value is read, behind which the whole ends. For a ref input it ends with the call, so
+// a value that is no owner gets a record of its own there, by which the entry is found.
+let part_of_made : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v whole part how at -> (
+    let outer := whole_of v whole;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when bears_resource v part -> match how = take_consume with
+        | false -> lend_inside v part outer at
+        | true  -> (
+          let _ := drop_value b v outer at;
+          lacking v lacking_expression at
+        )
+      | _ when how = take_until_call -> lend_inside v (fresh_copy v part at) outer at
+      | _ -> (
+        let _ := drop_value b v outer at;
+        part
+      )
+  )
+
+// How an argument that is no place runs for a ref input. Where pointers may reach a
+// number, its place gets another record, so the whole ends at once there.
+let argument_use : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v argument mode -> match run_marked v mark_pointers with
+    | true  -> mode
+    | false -> match node_kind b (read_place b v argument) with
+      | 26 -> take_until_call
+      | 30 -> take_until_call
+      | _  -> mode
+
+// How the receiver of a field runs that is no place. A part of another temporary is lent
+// for the read.
+let receiver_use : bytes -> bytes -> u32 -> u32 :=
+  | b v atom -> match node_kind b (read_place b v atom) with
+    | 26 -> take_loan
+    | 30 -> take_loan
+    | _  -> take_consume
