@@ -391,6 +391,16 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
 28. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
 29. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
+    [captures.lyr](captures.lyr) marks the sole clause and all its descendants
+    on the first local reference. Every further membership test in this scan
+    takes two halfword reads. The [P2 plan](ref_plan.lyr) clears the clause
+    mark on entry and still visits every outside reference. Lowering marks
+    each outside binder on first use, so the capture list stays in source
+    order. Use a fresh tag for each instance of the same lambda, including
+    the [two nested lambdas](../../tests/compiler/coda/next/instance_programs.txt)
+    in `inst_captures`. Scanning a clause with N nodes and R local references
+    now takes O(N + R) work for membership and duplicate checks. Each nested
+    lambda has its own scan.
     Registration searches a chain of tags by declaration id, lambda and
     enclosing instance, or partial target and supplied arity. A target can
     be a declaration or a tag with the same number. Check the full key on

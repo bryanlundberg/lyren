@@ -129,6 +129,9 @@ The [closure table](../lyren/coda/closures.lyr) indexes entries in chains
 without changing tag order.
 [`fn_targets`](../tests/compiler/coda/next/closure_programs.txt) distinguishes
 three partial applications in one chain.
+[Capture scans](../lyren/coda/captures.lyr) mark the clause on the first
+local reference. [`inst_captures`](../tests/compiler/coda/next/instance_programs.txt)
+checks that nested lambdas capture their inputs again in a second instance.
 After lambda lowering, [dispatchers](../lyren/coda/dispatch.lyr) reuse the
 capture table to group candidates by arrow key.
 [`fn_candidates`](../tests/compiler/coda/next/closure_programs.txt) exercises

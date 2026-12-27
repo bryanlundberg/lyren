@@ -153,7 +153,7 @@ let cl_add_lambda :
             unsupported e missing_type_form at
           | _ -> (
             let cs      := load_word f cl_cap_count_off;
-            let cc      := cl_collect_caps b e f lam (clause_body b clause) cs 0 at;
+            let cc      := cl_collect_caps b e f clause (clause_body b clause) cs 0 at;
             let _       := store_word f cl_cap_count_off (cs + cc);
             let pbytes  := cl_caps_bytes e f cs 0 cc 0 at;
             let has_env := match pbytes with
@@ -171,79 +171,6 @@ let cl_add_lambda :
           )
       )
   )
-
-let cl_collect_caps :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f lam node cs cc at -> match true with
-    | _ when node = 0           -> cc
-    | _ when elaborate_failed e -> cc
-    | _ -> match node_kind b node with
-      | 1  -> cl_collect_name b e f lam node cs cc at
-      | 15 -> cc
-      | 19 -> cc
-      | _  -> cl_collect_list b e f lam (first_child b node) cs cc at
-
-let cl_collect_list :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f lam child cs cc at -> match true with
-    | _ when child = 0          -> cc
-    | _ when elaborate_failed e -> cc
-    | _ -> (
-      let cc1 := cl_collect_caps b e f lam child cs cc at;
-      cl_collect_list b e f lam (next_sibling b child) cs cc1 at
-    )
-
-let cl_collect_name :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f lam node cs cc at -> match marked_meaning e node with
-      | means_local binder -> match true with
-        | _ when cl_in_subtree b (first_child b lam) binder -> cc
-        | _ when cl_has_cap f cs 0 cc binder                -> cc
-        | _ -> cl_add_cap b e f node binder cs cc at
-      | means_declared _   -> cc
-      | means_prelude -> cc
-      | means_nothing -> cc
-
-// A closure that only reads a place holds the value that is there now. As long as the
-// closure is in use, the checker lets nothing change the place.
-let cl_add_cap : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f node binder cs cc at -> (
-    let bty := coda_node_type b e binder;
-    let ty  := match true with
-      | _ when 0 < coda_subst_lookup_known e binder -> prim type_u32
-      | _ when bty = 0 -> lower_held_type e (coda_node_type b e node)
-      | _              -> lower_held_type e bty;
-    let _ := coda_flat_count e f ty at;
-    match true with
-      | _ when elaborate_failed e                -> cc
-      | _ when opposite (cs + cc < cl_cap_limit) -> exhausted e limit_steps at
-      | _ when opposite (coda_type_hands_on e ty at) ->
-        unsupported e missing_type_form (node_start b node)
-      | _ when dr_type_owns e f ty at     ->
-        unsupported e missing_type_form (node_start b node)
-      | _ when dr_type_has e f ty at true ->
-        unsupported e missing_type_form (node_start b node)
-      | _ -> (
-        let row := cl_cap_row (cs + cc);
-        let _   := store_word f row binder;
-        let _   := store_word f (row + 4) ty;
-        cc + 1
-      )
-  )
-
-let cl_in_subtree : bytes -> u32 -> u32 -> bool :=
-  | b root target -> match true with
-    | _ when root = 0      -> false
-    | _ when root = target -> true
-    | _ when cl_in_subtree b (first_child b root) target -> true
-    | _ -> cl_in_subtree b (next_sibling b root) target
-
-let cl_has_cap : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | f cs i cc binder -> match i < cc with
-    | false -> false
-    | true  -> match load_word f (cl_cap_row (cs + i)) = binder with
-      | true  -> true
-      | false -> cl_has_cap f cs (i + 1) cc binder
 
 let cl_caps_bytes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f cs i cc acc at -> match i < cc with

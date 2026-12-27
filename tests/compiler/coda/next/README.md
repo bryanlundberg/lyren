@@ -10,6 +10,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `//coda/graph:verify`. Its `main` value in `//coda/graph:evaluate` is
    compared directly against the Lyren reference evaluator (`next_run` +
    `next_observe`).
+   [`inst_captures`](instance_programs.txt) specializes two nested lambdas
+   at `u32` and `u64`. The outer lambda forwards both choices and uses the
+   same seed twice. The inner lambda captures the sum computed by the outer
+   one. Returning 78 requires the second instance to keep the high word.
    [`inst_interleaved`](instance_programs.txt) calls two functions at two
    types each, then repeats all four calls with new values. The answer is 36
    and [the instance check](frames.lyr) requires exactly four specializations.
