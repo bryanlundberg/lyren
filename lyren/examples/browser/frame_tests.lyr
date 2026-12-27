@@ -1,0 +1,102 @@
+// R and Q write sessions. T writes the expected query transcript.
+// A P6 stream exercises the independent full-frame oracle.
+let main :=
+  | () -> match read 0 with
+    | 82 -> request ()
+    | 81 -> query_request ()
+    | 84 -> transcript ()
+    | 80 -> match header (bytes "6\n64 40\n255\n") 0 with
+      | false -> print (bytes "FAIL header\n")
+      | true -> verify 0
+    | _ -> print (bytes "FAIL magic\n")
+
+let request :=
+  | () : u32 -> (
+    let _ := print (bytes "A<form action='B'><input name='x'></input>");
+    let _ := print (bytes "<button>Issue</button></form>\n");
+    let _ := print (bytes "B<output name='x'></output>");
+    let css := bytes "<style>output{color:#000000;background:#f0f4f8}</style>\n\n";
+    let _ := print css;
+    let _ := print (bytes "resize 64 40\nclick 4 4\ninput         B\n");
+    print (bytes "backspace\ninput A\ntab\nenter\n")
+  )
+
+let query_request :=
+  | () : u32 -> (
+    let _ := print (bytes "A<form action='B'><input name='a& b'></input></form>\n");
+    let _ := print (bytes "B<output name='a& b'></output>\n\ntrace\n");
+    print (bytes "tab\ninput <&>+ %\nenter\nb\ntab\nbackspace\nf\n")
+  )
+
+let transcript :=
+  | () : u32 -> (
+    let a := bytes " A 200x120 y=0/24 focus=0/1 history=";
+    let field := bytes " A 200x120 y=0/24 focus=1/1 history=";
+    let result := bytes " B 200x120 y=0/24 focus=0/0 history=2/2 ";
+    let pairs := bytes "query=a%26%20b=%3C%26%3E%2B%20%25\n";
+    let _ := trace_line (bytes "ready") a (bytes "1/1\n");
+    let _ := trace_line (bytes "focus") field (bytes "1/1\n");
+    let _ := trace_line (bytes "edit") field (bytes "1/1\n");
+    let _ := trace_line (bytes "visit") result pairs;
+    let _ := trace_line (bytes "visit") a (bytes "1/2\n");
+    let _ := trace_line (bytes "focus") field (bytes "1/2\n");
+    let _ := trace_line (bytes "edit") field (bytes "1/2\n");
+    trace_line (bytes "visit") result pairs
+  )
+
+let trace_line :=
+  | (status state ending : bytes) : u32 -> (
+    let _ := print status;
+    let _ := print state;
+    print ending
+  )
+
+let header :=
+  | (s : bytes) (i : u32) : bool -> match i with
+    | _ when i = size s -> true
+    | _ when read 0 = get (s, i) -> header s (i + 1)
+    | _ -> false
+
+let verify :=
+  | (i : u32) : u32 -> match i with
+    | 2560 -> match read 0 with
+      | 4294967295 -> print (bytes "2560 pixels matched\n")
+      | _ -> print (bytes "FAIL trailing data\n")
+    | _ -> (
+      let r := read 0;
+      let g := read 0;
+      let b := read 0;
+      let color_code := expected (i % 64) (i / 64);
+      channels i color_code r g b
+    )
+
+let channels :=
+  | (i code r g b : u32) : u32 -> match r = code / 65536 with
+    | false -> print (bytes "FAIL red\n")
+    | true -> match g = code / 256 % 256 with
+      | false -> print (bytes "FAIL green\n")
+      | true -> match b = code % 256 with
+        | false -> print (bytes "FAIL blue\n")
+        | true -> verify (i + 1)
+
+// Gutter 4, border 1 and inset 3. Eight spaces occupy the first row.
+// The second row contains a five-column A with cap, stems and crossbar.
+let expected :=
+  | (x y : u32) : u32 -> match 0 with
+    | _ when 55 < x - 4 -> 16777215
+    | _ when 25 < y - 4 -> 16777215
+    | _ when x = 4 -> 0
+    | _ when x = 59 -> 0
+    | _ when y = 4 -> 0
+    | _ when y = 29 -> 0
+    | _ when y = 17 -> match x - 8 < 3 with
+      | true -> 0
+      | false -> 15791352
+    | _ when y = 20 -> match x - 7 < 5 with
+      | true -> 0
+      | false -> 15791352
+    | _ when y - 18 < 6 -> match x with
+      | 7 -> 0
+      | 11 -> 0
+      | _ -> 15791352
+    | _ -> 15791352
