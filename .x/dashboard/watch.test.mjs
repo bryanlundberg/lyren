@@ -17,6 +17,7 @@ const root = resolve(import.meta.dirname, '../..')
 const manifest = 'lyren/.x/runner/shards.txt'
 const rules = 'lyren/.x/spec/rules.files'
 const issues = '.x/progress/issues.txt'
+const groups = 'tests/next/rules/groups.txt'
 
 function assertEnded(file) {
   const pid = Number(readFileSync(file, 'utf8'))
@@ -94,6 +95,12 @@ test('Watch keeps the last good snapshot of main', {timeout:180_000}, async t =>
   function publish(path, content, message) {
     writeFileSync(join(origin, path), content)
     return commit(path, message)
+  }
+
+  // The next commit takes this along, so main never stops at a revision to collect.
+  function restore(path, content) {
+    writeFileSync(join(origin, path), content)
+    git(origin, 'add', '--', path)
   }
 
   function commit(path, message) {
@@ -233,10 +240,22 @@ wait
     `Unexpected path at ${manifest}:${shards.toString().split('\n').length}`)
   await refuse(publish(manifest, '/' + shards, 'test: start with a slash'),
     `Unexpected path at ${manifest}:1`)
-  publish(manifest, shards, 'test: restore the shards')
+  restore(manifest, shards)
   await refuse(publish(rules, '../../../' + texts, 'test: leave the tree'),
     `Unexpected path at ${rules}:1`)
-  publish(rules, texts, 'test: restore the rules')
+  restore(rules, texts)
+  const listed = readFileSync(join(origin, groups), 'utf8')
+  await refuse(publish(groups, '../../..\n' + listed, 'test: leave the programs'),
+    `Unexpected path at ${groups}:1`)
+  restore(groups, listed)
+  const transcript = `tests/next/rules/${listed.split('\n')[0]}/transcript.txt`
+  const told = readFileSync(join(origin, transcript), 'utf8')
+  for (const outside of ['$ exec ../../outside.lyr', 'value\0$ exec ../../outside.lyr']) {
+    await refuse(publish(transcript, told + outside + '\n[0]\n',
+      'test: run a program out of the tree'),
+      `Unexpected path at ${transcript}:${told.split('\n').length}`)
+  }
+  restore(transcript, told)
   unlinkSync(join(origin, issues))
   symlinkSync(join(client, issues), join(origin, issues))
   await refuse(commit(issues, 'test: link to the client'), 'Symbolic link in the data')

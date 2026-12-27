@@ -16,7 +16,7 @@ const branch = 'refs/remotes/origin/main'
 const inputs = [
   '.github/START_HERE.md', '.x/progress/issues.txt', 'lyren/.x/runner/shards.txt',
   'lyren/.x/spec', 'lyren/.x/tests', 'tests/corpus/laws.txt',
-  'tests/compiler/*/cases.jsonl', 'tests/compiler/*/rows.txt'
+  'tests/compiler/*/cases.jsonl', 'tests/compiler/*/rows.txt', 'tests/next/rules'
 ]
 // The collector opens each path in these files.
 const manifests = {
@@ -48,10 +48,22 @@ async function checkTree() {
   if (!entries.every(entry => entry.isFile() || entry.isDirectory())) {
     throw new Failure('Symbolic link in the data')
   }
-  for (const [file, pattern] of Object.entries(manifests)) {
+  // The collector also ends a line at a zero byte, so none may hide a name.
+  async function checkLines(file, valid) {
     const lines = (await readFile(resolve(tree, file), 'utf8')).replace(/\n$/, '').split('\n')
-    const bad = lines.findIndex(line => !pattern.test(line))
+    const bad = lines.findIndex((line, i) => line.includes('\0') || !valid(line, i))
     if (bad >= 0) throw new Failure(`Unexpected path at ${file}:${bad + 1}`)
+    return lines
+  }
+  for (const [file, pattern] of Object.entries(manifests)) {
+    await checkLines(file, line => pattern.test(line))
+  }
+  // A command of a transcript ends with a program beside it. The collector takes
+  // the first line and every later one after $ for a command.
+  const groups = await checkLines('tests/next/rules/groups.txt', line => /^[\w-]+$/.test(line))
+  for (const group of groups) {
+    await checkLines(`tests/next/rules/${group}/transcript.txt`, (line, i) =>
+      i > 0 && !line.startsWith('$') || /^\$ (?:.* )?[\w-]+\.lyr$/.test(line))
   }
 }
 
