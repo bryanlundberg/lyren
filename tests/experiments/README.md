@@ -78,20 +78,40 @@ The byte sweep alone cannot establish a theorem for 32 bits.
 [Suite 52](../compiler/coda/graph/README.md#passes) uses the same generator
 in CI and checks the expected results of all eight runs in both wire formats.
 
-## [4073](https://github.com/ubugeeei-prod/lyren/issues/4073) · Mutation of a library law
+## [4073](https://github.com/ubugeeei-prod/lyren/issues/4073) · Mutation of library laws
 
-Keep the actual `remainder_below` implementation and proof from
-[numbers.lyr](../../lyren/std/proof/numbers.lyr). Change only its statement.
-The checker refuses `r + 1 < k` (E38) and the ill-typed partial application
-(E37). Three variants survive. [remainders.lyr](remainders.lyr) compares
-allowed triples (dividend, divisor, proposed remainder) with `r < k`.
-This tests the bound alone, independent of the division equation.
+Run the short experiments with `-- 4073`. For each law take the
+prefix of [numbers.lyr](../../lyren/std/proof/numbers.lyr) through its proof. Check
+the original, change one part of the declaration and check the new type
+alone before replaying the unchanged proof. This excludes later callers.
+Of 14 changes, three partial applications fail as types (E37). Seven
+of the 11 well-formed statements pass with the original proof.
 
-- `r ≤ k` admits (0, 1, 1).
-- `r + 1 ≤ k` is equivalent. The dependent checker checks both implications.
-- `r < k + quotient n 8` stays unresolved over n from 0 to 7, k from 1
-  to 8 and r from 0 to 8. Including n = 8 exposes (8, 1, 1).
-  Absence of a bounded witness alone cannot establish equivalence.
+[law_witnesses.lyr](law_witnesses.lyr) compares the outputs each statement
+allows, including answers the implementation never gives. The evaluator and
+native executable must agree on the first difference. Search 0 through 8
+for each input and proposed output, starting divisors at 1. Test each
+division bound in isolation, without the division equation.
+
+| Original law | Weaker statement accepted by the proof | Newly allowed answer |
+| --- | --- | --- |
+| `minus_law` | Require `d + y = x` only if `y < x` | `x = y = 0, d = 1` |
+| `remainder_below` | `r ≤ k` | `n = 0, k = 1, r = 1` |
+| `remainder_below` | `r < k + quotient n 8` | `n = 8, k = 1, r = 1` |
+| `quotient_most` | `k * q ≤ n + k` | `n = 0, k = 1, q = 1` |
+
+The third row stays unresolved for `n` from 0 to 7. Extending the range
+by one exposes the difference. For the three equivalent changes the
+dependent checker proves both directions of `r < k` versus `r + 1 ≤ k`
+and `a ≤ b` versus `a < b + 1`. The latter covers the subtraction premise
+and the quotient bound. A bounded search alone cannot prove equivalence.
+
+The proof fails on all three stronger statements. Widening the subtraction
+premise to `y ≤ x + 1` fails at the use of the premise (E37). Requiring
+`r + 1 < k` or `k * q < n` fails at the result (E38). Rejection alone
+does not establish strength. Dropping the factor `k` also fails (E38),
+yet `q ≤ n` admits `n = 1, k = 2, q = 1`. A separate proof checks
+`q ≤ k * q ≤ n` using `1 ≤ k` and the original bound.
 
 ## [4074](https://github.com/ubugeeei-prod/lyren/issues/4074) · Timing of corrective feedback
 

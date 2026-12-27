@@ -5,34 +5,99 @@ let env.tools.(
   answer, checked, contents, keep, place, printed, say, stop, swapped, verdict
 )
 
-// 4073. What else could the law of a remainder say?
+// 4073. Only the statement changes. Stop before any later caller of the law.
+let law := (
+  name    : string,
+  prefix  : string,
+  binders : string,
+  proof   : string,
+)
+
 let {pub} mutations :=
   | () -> (
     let numbers := contents "lyren/std/proof/numbers.lyr";
-    let law     := before "\nlet quotient_most " numbers;
-    change law "stronger"  "remainder n k + 1 < k";
-    change law "weaker"    "remainder n k ≤ k";
-    change law "successor" "remainder n k + 1 ≤ k";
-    change law "quotient"  "remainder n k < k + quotient n 8";
-    change law "ill"       "remainder n < k";
-    let both := checked (place "equivalent.lyr") "${equivalent}";
-    say "r < k and r + 1 ≤ k: ${both}\n";
-    say (answer "tests/experiments/remainders.lyr" "")
+    say "change, statement: type, replay";
+    subtraction numbers;
+    remainders numbers;
+    quotients numbers;
+    say "implications: ${checked (place "implications.lyr") "${implications}"}\n";
+    say (printed "tests/experiments/law_witnesses.lyr")
   )
 
-let equivalent := """
+let subtraction :=
+  | (numbers : ref string) -> (
+    let sub := original numbers "minus_law" "x y" "y ≤ x -> minus x y + y = x";
+    change sub "wider"     "y ≤ x + 1 -> minus x y + y = x";
+    change sub "strict"    "y < x -> minus x y + y = x";
+    change sub "successor" "y < x + 1 -> minus x y + y = x";
+    change sub "partial"   "y ≤ x -> minus x + y = x"
+  )
+
+let remainders :=
+  | (numbers : ref string) -> (
+    let rem := original numbers "remainder_below" "n k" "1 ≤ k -> remainder n k < k";
+    change rem "strict"    "1 ≤ k -> remainder n k + 1 < k";
+    change rem "inclusive" "1 ≤ k -> remainder n k ≤ k";
+    change rem "successor" "1 ≤ k -> remainder n k + 1 ≤ k";
+    change rem "quotient"  "1 ≤ k -> remainder n k < k + quotient n 8";
+    change rem "partial"   "1 ≤ k -> remainder n < k"
+  )
+
+let quotients :=
+  | (numbers : ref string) -> (
+    let div := original numbers "quotient_most" "n k" "1 ≤ k -> k * quotient n k ≤ n";
+    change div "strict"    "1 ≤ k -> k * quotient n k < n";
+    change div "extra"     "1 ≤ k -> k * quotient n k ≤ n + k";
+    change div "successor" "1 ≤ k -> k * quotient n k < n + 1";
+    change div "unscaled"  "1 ≤ k -> quotient n k ≤ n";
+    change div "partial"   "1 ≤ k -> k * quotient n ≤ n"
+  )
+
+let original :=
+  | (numbers name args statement : ref string) -> (
+    let binders := "∀ (${args} : nat) -> ";
+    let header  := "let ${name} : ${binders}${statement} := opaque\n";
+    let (front, proof) := around numbers header;
+    let code := checked (place "${name}.lyr") "${front}${header}${proof}";
+    say "${name}: ${code}";
+    law (name := "${name}", prefix := front, binders := binders, proof := proof)
+  )
+
+let around :=
+  | (numbers header : ref string) ->
+    match text.cut (string.view header) (string.view numbers) with
+      | none               -> stop "Missing declaration ${header}"
+      | some (front, rest) -> ("${front}", before "\n\n" "${rest}")
+
+// A well-formed premise can still cause E37 when the proof uses it.
+let change :=
+  | (old : ref law) (tag statement : ref string) -> (
+    let file  := "${old.name}-${tag}";
+    let start := "${old.prefix}let ${old.name} : ";
+    let claim := "${old.binders}${statement}";
+    let (kind, code) := replay file start claim old.proof;
+    say "${tag}, ${statement}: ${kind}, ${code}"
+  )
+
+let replay :=
+  | (file start claim proof : ref string) -> (
+    let kind := checked (place "${file}.type.lyr") "${start}type 0 := ${claim}\n";
+    let code := checked (place "${file}.lyr") "${start}${claim} := opaque\n${proof}";
+    (kind, code)
+  )
+
+let implications := """
   let forward := | (r k : nat) (h : r < k) : r + 1 ≤ k -> h
 
   let backward := | (r k : nat) (h : r + 1 ≤ k) : r < k -> h
-  """
 
-// Check the law with another statement.
-let change :=
-  | (law : ref string) (name : ref string) (statement : ref string) -> (
-    let made := law |> swapped "remainder n k < k := opaque" "${statement} := opaque";
-    let code := checked (place "${name}.lyr") made;
-    say "${name}, ${statement}: ${code}"
-  )
+  let increase := | (a b : nat) (h : a ≤ b) : a < b + 1 -> h
+
+  let decrease := | (a b : nat) (h : a < b + 1) : a ≤ b -> h
+
+  let unscaled :=
+    | (n k q : nat) (h : 1 ≤ k) (bound : k * q ≤ n) : q ≤ n -> q * h + bound
+  """
 
 // 4075. A search that keeps the checked prefix, and one that starts again.
 let {pub} rotations :=
