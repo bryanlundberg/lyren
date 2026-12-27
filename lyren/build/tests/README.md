@@ -656,4 +656,6 @@ a failed blob PUT leaves no new index row.
 
 The [batch replay](cache_batch.md) uses the same fixture with a read-only
 CGI endpoint. It checks row matching, shared downloads, local candidates,
-connection reuse and fallback during a transfer failure.
+connection reuse and fallback during a transfer failure. The separate
+[provider replay](cache_batch.md#check-the-local-hash-provider) counts
+hash processes and checks that a damaged group sends no keys.

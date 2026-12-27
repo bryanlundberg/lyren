@@ -97,7 +97,7 @@ lyr --batch-shared-cache https://cache.example build --jobs 4
 
 For two to sixteen active lanes an unlabeled build can group unresolved
 actions. The [scheduler](../cli/lanes.lyr) counts a worker as ready when
-it finishes or sends a digest. Local hits send none. Workers wait for
+it finishes or parks an action. Local hits park none. Workers wait for
 responses outside product locks. A free lane can take another job. While
 targets remain to start, the parent groups keys from all active workers.
 Once the last target starts, workers that already received a final reply
@@ -107,11 +107,19 @@ An empty batch makes no request. The extra files and maximum request
 size limit grouping to sixteen lanes. Other lane counts and single-target
 commands use ordinary read-only lookups.
 
-For each unresolved action the worker runs the SHA-256 provider directly.
-The driver and helper share the [command and reply checks](native/tools/digest.lyr).
-A nonzero status, diagnostics, a wrong row length or a malformed digest
-skips the lookup and leaves the worker to compile. Checking an existing
-local image against a returned blob digest still uses operation 52.
+Each worker writes its framed input to the fresh anonymous query file
+and parks. The parent starts the [SHA-256 provider](native/tools/digest.lyr)
+once for the group. In that child alone, each file replaces the read end
+of its own reply pipe. This gives every input a distinct `/dev/fd/N` name.
+The provider receives only those file arguments. The parent still has
+each pipe, and no worker can reuse a file until the parent replies.
+
+The [driver](http_cache.lyr) checks the exit status, empty stderr and
+one lowercase digest per expected name in order, with no trailing bytes.
+A missing `/dev/fd`, a provider failure or a malformed row drops the
+entire lookup. Workers then compile locally. This strict order applies
+to local provider output. HTTP index rows can arrive in any order.
+Checking an existing local image against a blob still uses operation 52.
 
 * One action uses the existing `ac/A` endpoint. For two or more, GET
   `/lyren-b0-v1/batch?actions=A1,A2,...,An` with each A a full lowercase
@@ -260,14 +268,23 @@ one. Builds start targets in graph order, so [the last target's start
 bit](../cli/lanes.lyr) establishes that condition. If a failure prevents
 that target from starting, the driver keeps the original wait.
 
-`queries_safe` compares the keys queued by a worker with those from
-operation 52 for any ordered list of identical provider observations.
+`queries_safe` compares the [individual worker](#computing-action-keys-in-workers)
+with operation 52 for any ordered list of identical provider observations.
 Each observation records exit failure, diagnostics and the result of
 checking the output row. The worker marks a failed output handle. The
 helper receives a separate status. The proof preserves order and
 duplicates. It assumes the same inputs and provider results and does
 not constrain how the scheduler groups the keys. Removing the failure
 mark makes the [negative control](tests/budget.lyr) fail to type check.
+
+`named_safe` compares grouped hashing with individual hashing for any
+two lists of requested and returned descriptor names. A match requires
+evidence of equal names. Every accepted list is the complete sequence
+of individual hashes, including duplicates. `named_ready` proves that
+the expected sequence of names passes when each name matches itself.
+Both assume the digest on a valid row is the hash of the input for its
+label. The [provider replay](tests/cache_batch.md#check-the-local-hash-provider)
+also exercises status, framing and ordering faults in a real process.
 
 This model does not verify the [body analysis](../compiler/body_key.lyr),
 driver, IPC, HTTP parser, hash provider, producer authentication or atomic storage.
@@ -598,3 +615,30 @@ A separate trial wrote the prefix and each field to the input file
 individually to save one copy. Median elapsed time barely changed
 (1.678 to 1.675 s) and CPU time increased in ten of thirteen pairs.
 The driver keeps the same framing code as the directory writer.
+
+## One hash process per index batch
+
+Repeat the [paired comparison](#reusing-a-connection-for-cold-images)
+against `a1079ca62` on macOS with four jobs and an empty local cache.
+Seed both drivers separately because the driver identity enters the key.
+Check all 95 B0 files against a clean build after each restore.
+
+| Cold restore | Individual | Grouped |
+| --- | ---: | ---: |
+| Action hash processes | 95 | 24 |
+| GETs | 119 | 119 |
+| Response bytes | 16,120,800 | 16,120,800 |
+| Median client CPU time, 13 pairs | 3.086 s | 2.935 s |
+| Median elapsed time, 13 pairs | 1.508 s | 1.508 s |
+| p95 elapsed time, 13 pairs | 2.763 s | 1.839 s |
+
+All images matched. CPU time fell in ten pairs and elapsed time in nine.
+The elapsed medians were equal. Hashing a group serializes the provider's
+reads, which may cost more on large inputs. Remote latency remains untested.
+
+Count the processes in a separate
+[instrumented run](tests/cache_batch.md#check-the-local-hash-provider)
+with the index returning no rows. Compare the sorted keys with the slot
+names from a fresh directory writer using the same tools. Both sets of
+95 keys matched. The grouped provider read four inputs 23 times and three
+inputs once. A warm repeat added no calls. These counts exclude blob checks.

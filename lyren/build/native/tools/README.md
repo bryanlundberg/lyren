@@ -144,8 +144,9 @@ A tag mismatch skips the first field. A match requires hashing the
 copy again. If it fails, try the local file and then the blob store.
 Both fields stay out of the action preimage and the HTTP requests.
 
-Batch workers use the [same provider and reply checks](digest.lyr) as
-operation 52 to compute action keys without starting `lyr-tools`.
+The parent computes a batch of action keys with one invocation of the
+[same provider](digest.lyr) as operation 52. It checks the lowercase digits
+and the [exact descriptor name](../../shared_cache.md#batch-reads) on each row.
 Operation 57 checks the spelling of every digest and the number and
 size of rows. The driver matches them by action and rejects duplicates.
 Operation 58 receives only a validated digest and checks it again before

@@ -232,3 +232,75 @@ LYREN
   test ! -s reply && test "$(wc -l <requests.log)" -eq "$before"
 )
 ```
+
+## Check the local hash provider
+
+Run this Bash block on macOS from the root of a trusted checkout. It
+builds a private copy of HEAD with an instrumented provider and replaces
+the index in that copy only. The index records its input and returns a
+miss. No HTTP server is needed. Three valid inputs use one process and
+send three keys. Even a fault in the last row must prevent every query.
+
+```sh
+(
+  set -euo pipefail
+  dir=$(mktemp -d "$PWD/.work/provider.XXXXXXXX")
+  git archive HEAD | tar -x -C "$dir"
+  cd "$dir"
+  cat >provider <<'STUB'
+#!/bin/sh
+case "$PWD" in
+  */good|*/failed|*/noisy|*/hex|*/width|*/swapped|*/wrong|*/short|*/extra|*/duplicate)
+    printf '%s\n' "$*" >>calls ;;
+  *) exec /usr/bin/openssl "$@" ;;
+esac
+case "$PWD" in
+  */failed) /usr/bin/openssl "$@"; exit 1 ;;
+  */noisy) /usr/bin/openssl "$@"; echo warning >&2 ;;
+  */hex) /usr/bin/openssl "$@" | /usr/bin/sed '2s/^./G/' ;;
+  */width) /usr/bin/openssl "$@" | /usr/bin/sed '2s/^./00/' ;;
+  */wrong) /usr/bin/openssl "$@" | /usr/bin/sed '3s,fd/,zz/,' ;;
+  */swapped) /usr/bin/openssl "$@" |
+    /usr/bin/awk '{a[NR]=$0} END{print a[2]; print a[1]; print a[3]}' ;;
+  */short) /usr/bin/openssl "$@" | /usr/bin/sed '$d' ;;
+  */extra) /usr/bin/openssl "$@"; echo extra ;;
+  */duplicate) /usr/bin/openssl "$@" | /usr/bin/awk 'NR==1{a=$0} NR==2{$0=a} 1' ;;
+  *) exec /usr/bin/openssl "$@" ;;
+esac
+STUB
+  chmod 700 provider
+  sed -i '' "s@/usr/bin/openssl@$dir/provider@" lyren/build/native/tools/digest.lyr
+  ./x boot
+  lyr=$(cat .work/boot-path)
+  tools=$(dirname "$lyr")/workspace-tools
+  mv "$tools/lyr-tools" "$tools/real"
+  cat >"$tools/lyr-tools" <<'INDEX'
+#!/bin/sh
+if [ "$1" = 57 ]; then /bin/cat >>queries; exit 0; fi
+exec "${0%/*}/real" "$@"
+INDEX
+  chmod 700 "$tools/lyr-tools"
+  for mode in good failed noisy hex width swapped wrong short extra duplicate; do
+    cp -R lyren/build/tests/packages "$mode"
+    cp -R lyren/build/tests/writes/. "$mode/app/"
+    (
+      cd "$mode"
+      "$lyr" --batch-shared-cache http://127.0.0.1:18764 build --jobs 3 2>log
+      test "$(wc -l <calls)" -eq 1
+      if [ "$mode" = good ]; then
+        test "$(wc -c <queries)" -eq 192
+      else
+        test ! -e queries
+      fi
+      test "$(grep -c Built log)" -eq 3
+      for f in .work/dev/app/*.b0; do cmp "$f" "../good/$f"; done
+    )
+  done
+)
+```
+
+For the whole workspace count, substitute a clean checkout for `good`
+and run with four jobs. A separate copy with the same driver and
+`--write-shared-cache DIR` gives an independent set of slot names.
+Compare these with the sorted 64-byte chunks of `queries`. Repeat the
+batch build in `good` and check that `calls` and `queries` have not grown.
