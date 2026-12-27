@@ -268,7 +268,7 @@ let emit_str_cmp : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     emit_rt_call_n e f 9 as_ 2 1 at
   )
 
-// Prelude text operations: `string.view`, `str.len`, and `str.get`.
+// Prelude text operations: `string.view`, `str.len`, `str.get`, and `str.bytes`.
 let lower_text_op : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node head arg at -> match text_member_of b (first_child b head) with
       | lends_text    -> match true with
@@ -284,9 +284,27 @@ let lower_text_op : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32,
         )
       | reads_byte    -> lower_str_get b e f node arg at
       | cuts_part     -> (unsupported e missing_expression at, 0)
-      | gives_octets  -> (unsupported e missing_expression at, 0)
+      | gives_octets  -> lower_str_bytes b e f arg at
       | checks_octets -> (unsupported e missing_expression at, 0)
       | no_operation  -> (unsupported e missing_expression at, 0)
+
+// `str.bytes s` borrows the bytes of the record itself, behind its length. Equal
+// literals share one record, so no write may go through the slice. The checker refuses
+// each write through a slice that is not `mut`.
+let lower_str_bytes : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match true with
+    | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+    | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+    | _ -> (
+      let s := lower_scalar b e f arg at;
+      match elaborate_failed e with
+        | true  -> (0, 0)
+        | false -> (
+          let start := heap_addr_at e f s 4 at;
+          let len   := emit_load32 e f s at;
+          coda_two_i32 e f start len at
+        )
+    )
 
 let lower_str_get : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node arg at -> (

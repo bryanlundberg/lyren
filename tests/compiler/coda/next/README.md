@@ -35,6 +35,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `ksg` and `tdo` then hash to slot zero. [The data check](frames.lyr)
    expects one record per string at addresses 4, 8 and 16, with a bump
    cursor of 20. Duplicating a record can still give the right answer, 42.
+   [`str_bytes`](string_programs.txt) folds the octets of `"a\0é日"` and of
+   a text made at run time. `part 0 7` gives 373865287, which only all seven
+   octets in order do, and a range past them fails with `bounds`.
    [`ref_frame`](ref_programs.txt) starts both callbacks with `u32` and
    `fin 7`. The first takes an array next, so it needs a tag for the whole
    arrow. The second has twenty inputs at one signature level. Six are

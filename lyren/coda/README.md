@@ -191,7 +191,7 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 | `slice t`, `slice t n` (`xs[a..b]`, `mut xs[a..b]`, `slice.len`, `slice.get`, `slice.at`) | Two `i32` words `(ptr, len)`; zero-copy sub-slicing (`ptr + from * stride`, `to - from`), bounds-checked `slice.get` returning `option`, and `slice.at` |
 | `vector t`, `provider` (`arena n`, top-level constant `provider`, `vector.empty_in`, `push`, `pop`, `len`, `capacity`, `view`) | `vector t` has an inline 16-byte header `[buf_ptr, len, cap, prov_ptr]` in frame storage (or inline in its owning container); `provider` is a 4-byte `[remaining_slots]` counter in frame storage (or an 8-byte `[cached_ptr, counter]` fixed slot for top-level constants); `alloc_error` is 0 words; doubling growth checks the provider and requests the new buffer via `rt_req_alloc` before deducting slots or freeing the old buffer (`rt_req_free`), rolling back to `err (elem, oom)` on either provider or flat-memory OOM; zero-byte elements (`fin 1`, single-constructor sums) take 0 buffer bytes |
 | Drops & move tracking (`drop x`, scope exit, reassignment, conditional moves, unwind) | Per-type non-recursive `rt_drop_<k>` helpers (0 frame bytes) drop owned non-cyclic `box`/`vector` values and containers in reverse acquisition order at scope exit, reassignment (`mut`/`cell.set`), `drop x`, and failure unwind; conditional moves across `match`/`attempt`/`&&`/`||` promote to a 1-bit frame drop flag; tail calls drop pending live bindings before `tail` (or demote to an ordinary call if an argument borrows a live drop) |
-| `string`, `str` (literals, raw, multiline, `"a ${x} b"` interpolation, `string.view`, `str.len`, `str.get`) | Single `i32` flat-memory pointer to `[i32 byte_len, u8 bytes...]` (4-byte aligned); plain string literals (and interpolated fragments over 32 bytes) are deduplicated into Coda F0 `"data"` at fixed addresses with zero runtime allocation; works inside tuples, records, `option`, `result`, `cell`, `box`, arrays, vectors, and recursive sums |
+| `string`, `str` (literals, raw, multiline, `"a ${x} b"` interpolation, `string.view`, `str.len`, `str.get`, `str.bytes`) | Single `i32` flat-memory pointer to `[i32 byte_len, u8 bytes...]` (4-byte aligned); plain string literals (and interpolated fragments over 32 bytes) are deduplicated into Coda F0 `"data"` at fixed addresses with zero runtime allocation; works inside tuples, records, `option`, `result`, `cell`, `box`, arrays, vectors, and recursive sums. `str.bytes` gives the [slice](#octets-of-a-text) `(ptr + 4, byte_len)` of the record itself |
 | Function values & closures (`a -> b`, `\| x -> ...`, captures, partial application, over-application, higher-order calls) | Coda [P2](../../coda/graph/references.md) typed function references (`["fn", [inputs], [results]]`, `["ref", name]`, `["call_ref", ...]`, `["tail_ref", ...]`) for internal SSA function values as `(fn_ref, env_ptr)` pairs (`env = 0` for non-capturing functions so pure modules omit `"memory"`, an env for capturing lambdas and partial applications, in the frame when it cannot escape and in the bump heap otherwise, `cl_trap_<k>` placeholders for `none`/inactive variants, and direct `call_ref`/`tail_ref` dispatch with no `cl_apply_<d>` switch table); falls back seamlessly per arrow type to closed defunctionalization (1-word `i32` odd tag `fn_tag * 2 + 1` or `[fn_tag, <caps...>]` heap env with `cl_apply_<d>` dispatchers) when an arrow type crosses an exported module boundary (forbidden by P2 `G10`), enters memory (`cell`/`box`/`array`/`slice`/`vector`/recursive sum/closure env), moves an array or a cell, or uses mixed/partial indirect arity |
 | Frame memory, request heap & flat memory (`"memory"`, `"room"`) | Emitted only when needed (zero overhead for pure modules). Program-mode and bump-free modules reserve `[0..4100)` for `rt_err`, `[4160..4800)` for the 640-byte request-allocator and constant-provider header, `[4800..4800+room)` for charge-addressed frames (`enter`/`room`/`leave`, reclaimed before every `return` and `tail`), and `[round_up(4800+room, 64)..pages*65536)` for the `8 * 2^k` request heap; mixed bump-heap Library modules keep the bump heap in `[4..1 MiB)`, the 640-byte request header at `[1 MiB..1049216)`, frames above `1049216`, and the request heap behind the frames, as World mode always does; static strings make one `"data"` segment from `0` with the initial cursor and the deduplicated 4-byte-aligned records |
 | `+`, `-`, `*`, `&`, `\|`, `^`, `~` | Wrapping Coda ops + width normalization |
@@ -263,6 +263,23 @@ processors [do not have them](../../coda/graph/vectors.md#the-other-tools) yet.
 
 On x86-64 a function that has AVX2 joins the two halves of a `simd f32 8` into
 [one register](../../coda/arch/x64/README.md#avx2). Everywhere else it does the same with two.
+
+### Octets of a text
+
+`str.bytes s` copies nothing. Its two words are the address behind the length of the record
+and that length, so a NUL or a character of several bytes needs no care, and the empty text
+gives a slice of length 0. A range of it goes to `simd.load` like one of an array.
+
+The slice is an alias of the text. Equal literals share one record in the start data, and
+nothing protects those bytes when a program runs. Three rules keep them as they are:
+
+- The checker refuses a write through a slice without `mut`, also by `simd.store`, and it
+  takes no `mut` of `str.bytes s`.
+- No helper changes a record after it has filled it.
+- No record goes back while the program can reach it. The start data stays, and the bump heap
+  frees nothing before the end of a call in World mode, whose results hold no slice.
+
+A lowering that frees or reuses texts has to keep the text of such a slice alive.
 
 ### Features of the processor
 
@@ -405,7 +422,8 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     and general `len`.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
-    dynamic `log`, string equality/ordering, and `string.view`/`str.len`/`str.get`.
+    dynamic `log`, string equality/ordering, and
+    `string.view`/`str.len`/`str.get`/`str.bytes`.
 17. [str_rt.lyr](str_rt.lyr) emits on-demand Wire v1 `rt_str_*` helpers for
     allocation, copying (more than 32 bytes with `copy`), decimal formatting, byte comparison, and spelled printing.
 18. [err_rt.lyr](err_rt.lyr) emits on-demand Wire v1 `rt_err_*` helpers for
