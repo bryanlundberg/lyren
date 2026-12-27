@@ -1,7 +1,7 @@
 // What a walk of a whole value found. Each use of a value asks whether it moves, each
 // end of a place whether the value there drops anything and each written type whether a
-// number in it lacks a scalar. A list or a tree has many parts, and none of them
-// changes, so the run walks such a value once and keeps the answer.
+// number or a sum in it still needs a type. A list or a tree has many parts.
+// None changes, so the run walks the value once and keeps the answer.
 //
 // The table has a row for the place of a value record, which the records plain_rows
 // apart share. A row holds that place plus one of the states below, and the round of
@@ -41,13 +41,13 @@ let count_drop : bytes -> u32 :=
 // of: a clause value, a loan, a slice, a box and so on.
 let state_mixed := 1
 
-// Nothing in it moves or drops, but it holds an array and maybe a number without a
-// scalar, or an array and no such number.
+// Nothing in it moves or drops, but it holds an array. A loose value can still
+// learn a scalar width or the arguments of a declared sum from a written type.
 let state_loose  := 2
 
 let state_arrays := 3
 
-// It holds no array, but a number without a scalar, or none of either.
+// The same two states without an array.
 let state_plain   := 4
 
 let state_settled := 5
@@ -113,7 +113,16 @@ let parts_state : bytes -> u32 -> u32 -> u32 :=
     | 9  -> least
     | 10 -> least
     | 14 -> links_state v (value_first v value) least
-    | 22 when load_word v value < 256 -> part_state v (value_second v value) least
+    | 22 when load_word v value < 256 -> (
+      let payload := value_second v value;
+      let state   := match true with
+        | _ when first_capture v = 0 -> least
+        | _ when payload = 0 -> least
+        | _ when opposite (value_first v value < result_base) -> least
+        | _ when 0 < value_third v value / 256 -> least
+        | _ -> common_state least state_plain;
+      part_state v payload state
+    )
     | 23 -> (
       let first := part_state v (value_first v value) least;
       match first with
@@ -205,8 +214,8 @@ let rests_plain : bytes -> u32 -> bool :=
     | 24 -> true
     | _  -> false
 
-// Whether no written type can give a scalar to a number in the value. A type written
-// for one that lacks some may give them now, so the table forgets that value.
+// A written type may still give a number its scalar or distinguish two failures
+// with identical payloads. Forget an unsettled value before applying that type.
 let holds_settled : bytes -> u32 -> bool :=
   | v value -> match value_kind v value with
     | 2  -> 0 < value_second v value

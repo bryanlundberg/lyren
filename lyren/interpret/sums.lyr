@@ -114,7 +114,7 @@ let value_height : bytes -> u32 -> u32 :=
     | 13 -> value_height v (value_first v value)
     | 14 -> parts_height v (value_first  v value) 0 + 1
     | 17 when bears_resource v value -> parts_height v (value_second v value) 0 + 1
-    | 22 -> value_third v value
+    | 22 -> get (v, value + 12)
     | 23 -> value_third v value + 1
     | 27 when stored_array v value -> 1
     | 27 -> value_third v value + 1
@@ -254,6 +254,18 @@ let names_option : bytes -> bytes -> u32 -> u32 -> bool :=
         | _ -> names_option b v (run_declaration_value v (found - 1)) (left - 1)
     )
 
+// A polymorphic result can return its argument unchanged. Keep the first
+// signature whose argument heads are known, even across a later generic call.
+let known_arguments : bytes -> bytes -> u32 -> bool :=
+  | b v part -> match part with
+    | 0 -> true
+    | _ -> (
+      let (class, _) := type_class b v part 0;
+      match class with
+        | 0 -> false
+        | _ -> known_arguments b v (next_sibling b part)
+    )
+
 // A type written for a sum or an option, as shape u32 or option i8, gives
 // the numbers in fields of the sum's parameter and under some their
 // scalar, as written_as gives a number its own, so r + 1 adds as the
@@ -306,6 +318,14 @@ let size_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | 0 -> whole
           | _ when payload = 0 -> whole
           | _ -> (
+            // A shared nullary constructor cannot carry a use's arguments.
+            let _ := match true with
+              | _ when first_capture v = 0 -> 0
+              | _ when 0 < bound -> 0
+              | _ when 0 < value_third v value / 256 -> 0
+              | _ when known_arguments b v given ->
+                store_word v (value + 12) (value_height v value + given * 256)
+              | _ -> 0;
             let field  := payload_written b v (value_first v value);
             let clause := first_clause b (run_declaration_value v (sum - 1));
             sized_within b v field (first_input b clause) known payload whole

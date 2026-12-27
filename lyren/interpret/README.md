@@ -399,6 +399,14 @@ types](../elaborate/results.md#several-failures) the checker says in which order
 types stand in the sum. The evaluator finds the payload among them by its head, as
 below, and wraps it in `inl` and `inr`. EFF.FAIL.292 to 300 trace those.
 
+For a declared sum with a payload the evaluator remembers the first written
+signature whose argument heads it knows. Passing the value through a generic
+function preserves that information. A different argument head can rule out
+a branch even when both constructors hold the same value. An unknown
+argument, a shared nullary constructor or a difference hidden inside an
+argument can leave several branches possible. The run then reports
+`unsupported 1`. See [EFF.FAIL.344 and 392–394](../.x/tests/effects/failure/held.lyr).
+
 For a sum with both `str` and `string`, identical bytes can take different
 branches. The [checker](../elaborate/answers.lyr) marks each literal of type
 `str`. A view made by `string.view` shares its owner's bytes but keeps a
@@ -406,7 +414,7 @@ separate value when the unit has failure sums. See
 [EFF.FAIL.364 to 367](../.x/tests/effects/failure/texts.lyr).
 
 `with (attempt t) (e)` does so for a payload of type `t`. Any other failure goes on
-to the next handler. The evaluator keeps no types and reads the head of `t` off the
+to the next handler. The evaluator reads the head of `t` off the
 payload, as it does for [overloads](#calls). It asks each part of a tuple, and one
 that differs shows that the types do. For `option t` it compares the value inside
 `some` with `t` by the same rules. It follows
@@ -558,7 +566,7 @@ asks about a value seldom changes. The first use finds the answer, and later one
 | --- | --- | --- |
 | [facts.lyr](facts.lyr) | two words for a node | the declaration of a name, where its local stands in the frame, a scalar, the value of a numeral, the form of a [call](calls.lyr) or of a [selection](selections.lyr) |
 | [shapes.lyr](shapes.lyr) | a byte for a node | what the head of a pattern names, how an input takes its argument and whether an expression reads a value that stays in its place |
-| [plain.lyr](plain.lyr) | a word for each of 32,768 values | whether something in the value moves or drops, whether it has an array and whether a number in it lacks a scalar |
+| [plain.lyr](plain.lyr) | a word for each of 32,768 values | whether something in the value moves or drops, whether it has an array and whether a number or a declared sum still needs type information |
 | [plain.lyr](plain.lyr) | two words for each of 512 values | that nothing in the value was dropped yet |
 
 The source alone decides the first two. An answer about a value holds until a write puts
