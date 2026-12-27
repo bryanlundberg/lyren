@@ -1,0 +1,338 @@
+// MEM.ADDR - 23, Pointer signatures. A raw read requires a value that copies, and
+// unsafe does not waive that: a second owner would release the storage twice.
+
+// The boundary discharges the effect and leaves the owner where it is.
+let lent_box := (
+  id := "MEM.ADDR.013",
+  source := raw """
+    let steal : ref (box u32) -> box u32 :=
+      | x -> with unsafe (ptr.read (ptr.from_ref x))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 2, text := "(ptr.read"),
+    message := "The place still owns its box, so a read cannot give another owner.",
+  ),
+)
+
+// Deriving the pointer moves nothing.
+let named_box := (
+  id := "MEM.ADDR.014",
+  source := raw """
+    let name : ref (box u32) -> ptr (box u32) :=
+      | x -> ptr.from_ref x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+let held_owner := (
+  id := "MEM.ADDR.015",
+  source := raw """
+    let pair := (left : u32, right : box u32)
+
+    let load : ptr pair -> pair / unsafe :=
+      | p -> ptr.read p
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 4, text := "ptr.read"),
+    message := "One field owns a box, so the record moves.",
+  ),
+)
+
+let held_numbers := (
+  id := "MEM.ADDR.016",
+  source := raw """
+    let pair := (left : u32, right : u32)
+
+    let load : ptr pair -> pair / unsafe :=
+      | p -> ptr.read p
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// The operation asks the same when it is no direct call.
+let piped := (
+  id := "MEM.ADDR.017",
+  source := raw """
+    let load : ptr string -> string / unsafe :=
+      | p -> p |> ptr.read
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 2, text := "p |>"),
+    message := "A string has one owner.",
+  ),
+)
+
+let named_operation := (
+  id := "MEM.ADDR.018",
+  source := raw """
+    let load : ptr (box u32) -> box u32 / unsafe :=
+      | p -> (
+        let read := ptr.read;
+        read p
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 4, text := "read p"),
+    message := "A name for the read does not lift what it requires.",
+  ),
+)
+
+// A function that reads a type parameter hands the requirement to its users.
+let generic_owner := (
+  id := "MEM.ADDR.019",
+  source := raw """
+    let peek : ref a -> a :=
+      | x -> with unsafe (ptr.read (ptr.from_ref x))
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let x := box (u32 42);
+        let y := peek x;
+        1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 7, text := "x;"),
+    message := "peek copies what x holds, and a box moves.",
+  ),
+)
+
+let generic_number := (
+  id := "MEM.ADDR.020",
+  source := raw """
+    let peek : ref a -> a :=
+      | x -> with unsafe (ptr.read (ptr.from_ref x))
+
+    let main :=
+      | () -> (
+        let x := u32 42;
+        peek x + x
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "84", native := pass),
+)
+
+// A pointer copies whatever it points to, since it owns nothing.
+let read_pointer := (
+  id := "MEM.ADDR.021",
+  source := raw """
+    let load : ptr (ptr (box u32)) -> ptr (box u32) / unsafe :=
+      | p -> ptr.read p
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// So a function may copy one, and both copies have the same origin.
+let copied_pointer := (
+  id := "MEM.ADDR.022",
+  source := raw """
+    let twice : a -> (a, a) :=
+      | x -> (x, x)
+
+    let main :=
+      | () -> (
+        let x := mut (u32 42);
+        let (p, q) := twice (ptr.from_mut x);
+        with unsafe (ptr.write p 7);
+        with unsafe (ptr.write q 8);
+        x
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "8", native := pending),
+)
+
+// The call of g consumes the box that g holds, so g runs once and does not copy.
+let once_function := (
+  id := "MEM.ADDR.023",
+  source := raw """
+    let eat : box u32 -> u32 := | b -> 1
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let b := box (u32 2);
+        let g := | (n : u32) -> eat b;
+        let h := with unsafe (ptr.read (ptr.from_ref g));
+        h 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 7, text := "(ptr.from_ref g)"),
+    message := "g owns a box that its call consumes.",
+  ),
+)
+
+let generic_once_function := (
+  id := "MEM.ADDR.024",
+  source := raw """
+    let peek : ref a -> a :=
+      | x -> with unsafe (ptr.read (ptr.from_ref x))
+
+    let eat : box u32 -> u32 := | b -> 1
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let b := box (u32 2);
+        let g := | (n : u32) -> eat b;
+        let h := peek g;
+        h 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 10, text := "g;"),
+    message := "peek copies what its input holds, and g runs once.",
+  ),
+)
+
+// A declared function captures nothing, so it copies. The checker does not look at the
+// captures of a function that a note asks to copy, so this is unsupported so far.
+let declared_function := (
+  id := "MEM.ADDR.025",
+  source := raw """
+    let next : u32 -> u32 := | n -> n + 1
+
+    let main :=
+      | () -> (
+        let g := next;
+        let h := with unsafe (ptr.read (ptr.from_ref g));
+        h 3
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+  execute := (status := pending, value := "4", native := pending),
+)
+
+let generic_function := (
+  id := "MEM.ADDR.026",
+  source := raw """
+    let peek : ref a -> a :=
+      | x -> with unsafe (ptr.read (ptr.from_ref x))
+
+    let next : u32 -> u32 := | n -> n + 1
+
+    let main :=
+      | () -> (
+        let g := next;
+        let h := peek g;
+        h 3
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+  execute := (status := pending, value := "4", native := pending),
+)
+
+// Nobody wrote the type of peek, and its users keep to what the body needs.
+let inferred_owner := (
+  id := "MEM.ADDR.027",
+  source := raw """
+    let peek := | (p : ptr a) -> ptr.read p
+
+    let load : ptr (box u32) -> box u32 / unsafe :=
+      | p -> peek p
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 4, text := "peek p"),
+    message := "peek copies what p reaches, and a box moves.",
+  ),
+)
+
+let inferred_number := (
+  id := "MEM.ADDR.028",
+  source := raw """
+    let peek := | (p : ptr a) -> ptr.read p
+
+    let main :=
+      | () -> (
+        let x := u32 42;
+        with unsafe (peek (ptr.from_ref x))
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "42", native := pending),
+)
+
+// The input of a function gives this one its type.
+let expected_owner := (
+  id := "MEM.ADDR.029",
+  source := raw """
+    let call : (ptr (box u32) -> box u32 / unsafe) -> u32 :=
+      | f -> 1
+
+    let main :=
+      | () -> call (| p -> ptr.read p)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 5, text := "ptr.read p"),
+    message := "The read would copy a box.",
+  ),
+)
+
+let expected_number := (
+  id := "MEM.ADDR.030",
+  source := raw """
+    let call : (ptr u32 -> u32 / unsafe) -> u32 :=
+      | f -> 1
+
+    let main :=
+      | () -> call (| p -> ptr.read p)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// Chapter 10 generalizes the whole type. The checker asks for that of p first.
+let untyped := (
+  id := "MEM.ADDR.031",
+  source := raw """
+    let peek := | p -> ptr.read p
+
+    let load : ptr u32 -> u32 / unsafe :=
+      | p -> peek p
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+)

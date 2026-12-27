@@ -467,22 +467,22 @@ have the rules for [guards and patterns](guards.md) and for
 - **Storage regions.** No box or vector may outlive the arena that serves it.
   [Storage regions](regions.md) says which ways out are rejected, which are
   unsupported and which are still open.
-- **Pointers.** `ptr t` is a raw pointer that only reads and `ptr_mut t`
-  one that also writes. `ptr.from_ref` derives the first from a `ref`
-  origin and `ptr.from_mut` the second from a `mut` origin, as
-  [addresses and access authority](../.x/spec/23-provenance.md) asks.
-  Neither has an effect. An input `x : mut u16` is a shared origin too, whose
-  pointer is a `ptr u16`: a `ref` input of an unknown type reads through an
-  exclusive loan. `ptr.read` reads through `ptr`, `ptr.write`
-  writes through `ptr_mut`, and both request `unsafe`. A `ptr` where
-  `ptr_mut` is expected is a type error, since a write may not recover
-  permission from a shared view, and a `ptr_mut` does not narrow to a
-  `ptr` yet. The boundary `with unsafe (e)` discharges `unsafe` from `e`
-  and adds its other effects to the enclosing computation. Every other
-  handler leaves `unsafe` in place. The sequence form
-  `let _ := with unsafe;` does the same for the rest of its sequence, and
-  what ran before it keeps its effects. A pointer keeps no loan of its
-  origin, unlike a `ref` result, see [kept loans](loans.md).
+- **Pointers.** `ptr t` is a raw pointer that only reads and `ptr_mut t` one that also
+  writes. `ptr.from_ref` derives the first from a `ref` origin and `ptr.from_mut` the
+  second from a `mut` origin, as [addresses and access
+  authority](../.x/spec/23-provenance.md) asks. Neither has an effect. An input
+  `x : mut u16` is a shared origin too, whose pointer is a `ptr u16`: a `ref` input of
+  an unknown type reads through an exclusive loan. `ptr.read` reads through `ptr`,
+  `ptr.write` writes through `ptr_mut`, and both request `unsafe`. [What a read gives
+  must copy](../.x/tests/ownership/pointers/reads.lyr), also inside the boundary. A
+  pointer does, a function that runs at most once is rejected and any other is
+  unsupported. A write over an owner still checks. A `ptr` where `ptr_mut` is expected
+  is a type error, since a write may not recover permission from a shared view, and a
+  `ptr_mut` does not narrow to a `ptr` yet. The boundary `with unsafe (e)` discharges
+  `unsafe` from `e` and adds its other effects to the enclosing computation. Every other
+  handler leaves `unsafe` in place. The sequence form `let _ := with unsafe;` does the
+  same for the rest of its sequence, and what ran before it keeps its effects. A pointer
+  keeps no loan of its origin, unlike a `ref` result, see [kept loans](loans.md).
 - **Projections.** `p.name` gives the field `name` of the record that `p`
   holds, or the component `name` of a [product with labels](products.md), alone or
   in a type of its own, also through a `ref` or `mut` loan of it, as

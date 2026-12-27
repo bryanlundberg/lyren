@@ -341,15 +341,15 @@ So the note reaches a use through other functions, arguments, fields, payloads, 
 applications, closures and [entries](handlers.md). MEM.OWN.117–126 and
 the programs `copied_*` in [tests/soundness](../../tests/soundness/README.md) go these
 ways. A refused use is `rejected copy` at its place, and the editor says that
-the function uses the value twice.
+the function copies a value that moves.
 
 - A mutable place, an exclusive use and an input with `@ 1` get no note.
 - What a use puts there may be a shared loan or a text. The type of the function tells
   what its result lends, so the loan is followed as in `pair s s`. In the body
   itself a second use of a value whose type holds a parameter and a loan is unsupported
   `generic`.
-- A function without owners and an array of values that copy are unsupported `generic`
-  where a note asks for a copy. A `string` moves there, as chapter 21 says.
+- Where a note asks for a copy, a function that runs at most once and a `string` move.
+  Any other function is unsupported `generic`, also as a part of a value that copies.
 - A parameter of a [local function](#local-functions) or of an input
   `{a : type} -> a -> a` gets no note, since no use would see it: unsupported `generic`.
 - A function that uses itself and has no signature gets no note either: unsupported
