@@ -94,6 +94,9 @@ let total :
   next call reads on from there.
 - **The end.** Each call at the end asks `more` once again. So a program that waits and
   asks later gets what another one has written behind the file since then.
+- **Two files.** A scanner does not know where a file ends. If it goes on with a second
+  one, a last line without a `\n` and the first line of that file are one line. So give
+  each file a scanner of its own.
 - **Memory.** A read asks for the room of 65,536 bytes behind what is left of the last
   line. With short lines the provider needs 196,608 bytes, since the vector grows once and
   has both buffers meanwhile. With a long one it needs less than three times its length
