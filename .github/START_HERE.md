@@ -100,6 +100,10 @@ prelude word. [RUN.UNIT.318–329](../lyren/.x/tests/evaluation/units/lent_owner
 show it. RUN.UNIT.327 is the control. It moves the owner into the option,
 so the next use of the owner is refused.
 
+[Name planning](../lyren/coda/output.lyr) reserves `fn_<k>` numbers in
+the empty output buffer on first use.
+[`fn_slots`](../tests/compiler/coda/next/programs.txt)
+checks the nine-digit boundary and a reservation by a later declaration.
 The [frame graph](../lyren/coda/frame_graph.lyr) finds strongly connected
 components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.

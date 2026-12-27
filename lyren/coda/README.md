@@ -212,7 +212,14 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 All `{pub}` declarations (and `main` if declared) of the final module are exported.
 Exported names must satisfy the Wire v1 name rule `^[a-z][a-z_0-9]{0,95}$`. Private
 names outside that rule and declarations from imported modules are mangled to
-`fn_<index>`.
+`fn_<index>`. On the first request for a generated name, [planning](main.lyr)
+reserves reachable numbers from declarations spelled `fn_` followed by
+one to nine decimal digits, including leading zeros. Each declaration
+can reserve one number and request one name. Constructors use the same
+cursor. Even with a request just past their limit, the first 2,305 bytes
+of the fresh text buffer suffice for [the marks](output.lyr). The cursor
+skips each reserved number at most once. Planning ends before Library,
+Program or World mode starts writing at offset zero.
 
 ## Forms for memory
 

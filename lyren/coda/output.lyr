@@ -23,7 +23,7 @@
 //            1     = emitted with source spelling
 //            2 + k = emitted with collision-free mangled name "fn_<k>"
 //   6204   1 byte per declaration (1024 entries): 1 if exported, 0 otherwise
-//   7228   JSON text buffer (262144 bytes)
+//   7228   fn_<k> reservations during planning, then output text (262144 bytes)
 //   269372 what world mode keeps, see world.lyr (92 bytes)
 //   269464 1 byte per declaration: 1 for a root, see reach.lyr
 let env.core.bool.(bool, false, true)
@@ -342,33 +342,42 @@ let coda_is_main : bytes -> u32 -> bool :=
         source_byte b (start + 3) = 110
   )
 
-// Find the smallest k >= start such that no declaration is spelled "fn_<k>".
-let coda_free_mangled : bytes -> bytes -> u32 -> u32 :=
-  | b e k -> match coda_mangled_taken b e k 0 with
-    | true  -> coda_free_mangled b e (k + 1)
-    | false -> k
+// Each declaration can reserve one number and request one name.
+// Allow one request per constructor and the request just before
+// out_add_ctor reports overflow. Larger numbers cannot be reached.
+let out_mangle_limit := 2 * elaborate_declaration_limit + out_ctor_limit + 1
 
-// Whether any declaration in the module has the spelling "fn_<k>".
-let coda_mangled_taken : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e k i -> match i < declaration_count e with
-    | false -> false
-    | true  -> match coda_spells_mangled b (declaration_name e i) k with
-      | true  -> true
-      | false -> coda_mangled_taken b e k (i + 1)
+// Reserve the reachable numbers of fn_<k> once. The fresh arena
+// supplies zero bytes for unreserved numbers. Planning ends before
+// any mode writes output text.
+let coda_reserve_mangled : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o i -> match i < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let name := declaration_name e i;
+      let _    := match coda_mangled_prefix b name with
+        | false -> 0
+        | true  -> coda_reserve_suffix b o (node_start b name + 3) (node_end b name);
+      coda_reserve_mangled b e o (i + 1)
+    )
 
-// Whether a declaration name spells "fn_<k>".
-let coda_spells_mangled : bytes -> u32 -> u32 -> bool :=
-  | b name k -> (
-    let start := node_start b name + 3;
-    let stop  := node_end b name;
-    match true with
-      | _ when opposite (coda_mangled_prefix b name) -> false
-      | _ when opposite (start < stop)               -> false
-      | _ when opposite (decimal_spelling b start stop) -> false
-      | _ when opposite (stop - start < 10)             -> false
-      | _ ->
-        digits_value b start stop 0 = k
-  )
+let coda_reserve_suffix : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b o start stop -> match true with
+    | _ when opposite (start < stop)      -> 0
+    | _ when opposite (stop - start < 10) -> 0
+    | _ when opposite (decimal_spelling b start stop) -> 0
+    | _ -> (
+      let k := digits_value b start stop 0;
+      match k < out_mangle_limit with
+        | false -> 0
+        | true  -> put (o, out_text_base + k, 1)
+    )
+
+// The cursor only moves forward. It skips each reserved number at most once.
+let coda_free_mangled : bytes -> u32 -> u32 :=
+  | o k -> match get (o, out_text_base + k) with
+    | 0 -> k
+    | _ -> coda_free_mangled o (k + 1)
 
 // Whether a name starts with "fn_" (reserved for mangled private functions).
 let coda_mangled_prefix : bytes -> u32 -> bool :=

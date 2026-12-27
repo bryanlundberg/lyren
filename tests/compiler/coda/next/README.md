@@ -10,6 +10,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `//coda/graph:verify`. Its `main` value in `//coda/graph:evaluate` is
    compared directly against the Lyren reference evaluator (`next_run` +
    `next_observe`).
+   In [`fn_slots`](programs.txt) the first declaration needs a private name.
+   The later exports `fn_0` and `fn_000000001` reserve 0 and 1. The ten
+   digits of `fn_0000000002` leave 2 free. Even a wrong name can return
+   42, so [the replay](replay.lyr) checks the emitted `fn_2` too.
    [`read_xs` and `read_ys`](array_programs.txt) use the guard of
    [TYP.ARRAY.111](../../../../lyren/.x/tests/types/arrays/proofs.lyr)
    with two arrays of equal length. [The replay](frames.lyr) requires the
