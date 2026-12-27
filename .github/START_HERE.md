@@ -139,6 +139,10 @@ The [signature table](../lyren/coda/refs.lyr) indexes P2 callbacks and
 Wire v2 functions in its existing 8 KiB.
 [`ref_signatures`](../tests/compiler/coda/next/ref_programs.txt) checks
 two callback types that agree on all 32 hash bits.
+The [Wire v2 constant table](../lyren/coda/wire2.lyr) mixes the high half
+of a value into the probe sequence.
+[`wire_constants`](../tests/compiler/coda/next/programs.txt) reuses a
+value after two collisions with the same increment.
 The [Wire v2 table sort](../lyren/coda/wire2_tables.lyr) merges ordered
 runs using the constant slots after the last function.
 [`wire_order`](../tests/compiler/coda/next/programs.txt) checks a prefix

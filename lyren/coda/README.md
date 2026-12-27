@@ -101,6 +101,14 @@ large for it can still come as Wire v2. It can also be too large for the
 The numbers of constants, types and functions follow from the order of the whole tables,
 so a body leaves gaps for them until the last function is there.
 
+[Constant lookup](wire2.lyr) uses the high 15 bits of the hash for the
+first slot. When the halves of a 64-bit value change together, the sum
+of the low half and 31 times the high half can stay fixed. Mix in the
+high half again to choose an odd increment. On each collision, multiply
+the slot by five and add the increment modulo 32,768. This visits every
+slot before repeating. At most half are occupied. Check both halves
+and the type on a hit and keep the row number from the first insertion.
+
 [wire2_tables.lyr](wire2_tables.lyr) sorts row numbers for names, signatures of
 one height and constants. It takes an ascending or descending run at a time and
 reverses descending runs. A table already in either order needs one comparison

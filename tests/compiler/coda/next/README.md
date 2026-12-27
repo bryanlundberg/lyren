@@ -162,6 +162,12 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    generated module of 420 functions nearly fills the buffer for JSON. It also shows
    that there is memory for the texts of `next_coda`, which come out of the same room as
    its tables.
+   [`wire_constants`](programs.txt) adds three multiples of `2^32 - 31`
+   with factors 1, 10,947 and 21,893. All three start at slot 5,478 with
+   increment 303 in the [constant table](../../../../lyren/coda/wire2.lyr).
+   They occupy slots 5,478, 27,693 and 7,696. The last value occurs again
+   in `main`. Its lookup must find the same row, and the sum must be
+   235,080,738,282,510 to return 37.
    [`wire_order`](programs.txt) mixes descending and ascending runs of lengths
    3, 2 and 2. The name `node` precedes both `nodeazzz` and `nodebaaa`. After
    the common four bytes, comparing `azzz` and `baaa` as little-endian words

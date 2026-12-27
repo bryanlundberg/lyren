@@ -246,20 +246,27 @@ let w2_add_export : bytes -> u32 -> u32 :=
   )
 
 // The row of a constant. Each value has one, and there are twice as many slots as rows.
+// Multiples of 2^32 - 31 can share the whole hash. Mix the high
+// half in again to choose an odd increment for each probe sequence.
 let w2_const : bytes -> u32 -> u32 -> u32 -> u32 :=
   | o type low high -> (
-    let hash := (low + 31 * high + 7 * type) * 2654435761 / 131072;
-    w2_const_from o type low high hash
+    let hash := (low + 31 * high + 7 * type) * 2654435761;
+    let inc  := 1 + 2 * ((hash + high) * 2654435761 / 262144);
+    w2_const_from o type low high (hash / 131072) inc
   )
 
-let w2_const_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | o type low high slot -> (
+// Multiplying the previous slot by five breaks up runs of adjacent
+// probes. The first displacement is odd. Doubling a walk of n steps
+// multiplies its displacement by 1 + 5^n, which is 2 modulo 4.
+// The period doubles with each bit, reaching all 32,768 slots.
+let w2_const_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o type low high slot inc -> (
     let at  := w2_const_slots + 4 * slot;
     let row := load_word o at;
     match true with
       | _ when row = 0 -> w2_add_const o type low high at
       | _ when w2_is_const o (row - 1) type low high -> row - 1
-      | _ -> w2_const_from o type low high ((slot + 1) % 32768)
+      | _ -> w2_const_from o type low high ((5 * slot + inc) % 32768) inc
   )
 
 let w2_is_const : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
