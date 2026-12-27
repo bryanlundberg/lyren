@@ -14,23 +14,26 @@ let read_match : bytes -> bytes -> bytes -> u32 -> u32 :=
     let _       := steps.open_block p;
     let kept    := keep_current e;
     let first   := first_child b (next_sibling b subject);
-    let _       := read_arms b e p first subject step kept true;
+    let still   := keep_current e;
+    let _       := read_arms b e p first subject step kept still;
+    let _       := set_current e still;
+    let _       := drop_kept e still;
+    let _       := drop_kept e kept;
     let _       := steps.close_block p;
     some_value b e p node
   )
 
-let read_arms :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> bool -> u32 :=
-  | b e p arm subject step kept same -> match arm with
-    | 0 -> match same with
-      | true  -> set_current e kept
-      | false -> forget_current e
+// Each arm starts with what is kept, and still has what no arm so far has changed.
+let read_arms : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p arm subject step kept still -> match arm with
+    | 0 -> 0
     | _ -> (
       let _     := set_current e kept;
       let _     := steps.open_block p;
       let fits  := read_pattern b e p (first_child b arm) (steps.known step);
       let _     := steps.hold p fits;
       let told  := know_case b e p subject (first_child b arm) step;
+      let _     := know_fields b e p subject (first_child b arm);
       let guard := clause_guard b arm;
       let taken := match guard with
         | 0 -> fits
@@ -43,12 +46,53 @@ let read_arms :
       let _ := steps.close_block p;
       let _ := steps.fail p taken;
       let _ := leave_case e told step;
-      let _ := join_current e kept;
-      let (before, _, _) := kept;
-      let still := match load_word e current_local = before with
-        | true  -> same
-        | false -> false;
+      let _ := keep_unchanged e still 0;
       read_arms b e p (next_sibling b arm) subject step kept still
+    )
+
+// A pattern that opens a record in a place says what is in its fields. They are places
+// of their own, see current.lyr.
+let know_fields : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p subject pattern -> (
+    let (meaning, field) := place_named b e (unwrapped b subject);
+    let (head, argument) := pattern_parts b pattern;
+    let opened := match argument with
+      | 0 -> head
+      | _ -> unwrapped b argument;
+    match true with
+      | _ when load_word e stepped_made = 0 -> 0
+      | _ when meaning = 0 -> 0
+      | _ when 0 < field   -> 0
+      | _ when opposite (node_kind b opened = tree_tuple) -> 0
+      | _ -> know_each_field b e p meaning (first_child b opened)
+  )
+
+let know_each_field : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p meaning part -> match part with
+    | 0 -> 0
+    | _ -> (
+      let _ := match field_name b part with
+        | 0    -> 0
+        | name -> know_field b e p (meaning, name) (field_initializer b part);
+      know_each_field b e p meaning (next_sibling b part)
+    )
+
+let know_field : bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
+  | b e p place pattern -> match pattern with
+    | 0 -> 0
+    | _ -> (
+      let (head, _) := pattern_parts b pattern;
+      let ty := lent_step b e head;
+      match true with
+        | _ when ty = 0 -> 0
+        | _ when tag_named e (marked_meaning e head) = 0 -> 0
+        | _ -> (
+          let step := match remembered b e place with
+            | 0 -> any_refined b e p ty
+            | _ -> remembered b e place;
+          let _ := read_pattern b e p head (steps.known step) |> steps.hold p;
+          remember b e place step
+        )
     )
 
 // Give the names of a pattern the parts of the value that it matches, and return the

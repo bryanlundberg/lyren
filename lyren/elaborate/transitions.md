@@ -144,13 +144,31 @@ knows the number that it replaces.
 number to itself, so `old < new` does not allow it and `old ≤ new` does. The same holds
 for `fetch_min`.
 
-[current.lyr](current.lyr) keeps what is known of one place, the last one that was read or
-written. A read is an operand, the subject of a `match` or the value of a `let`. What is
-known ends
+[current.lyr](current.lyr) keeps what is known of four places, those that were read or
+written lately. A read is an operand, the subject of a `match` or the value of a `let`. So
+two fields of a record can take their steps in one arm:
+
+```lyren
+let pair := (left : run, right : run)
+
+let start : mut pair -> () / state :=
+  | m -> match m with
+    | pair (left := idle, right := idle) -> (
+      m.left  := running;
+      m.right := running;
+    )
+    | _                                  -> ()
+```
+
+A pattern that opens a record says what is in a field if a state without a payload stands
+there. An arm behind it does not know that the pattern failed.
+
+A write leaves what is known of the other fields of the same local. It ends what is known of
+every other local, since two names may stand for one place. What is known also ends
 
 - where another function gets the place or a loan of what holds it,
 - where a function value is used, since it may have captured the place,
-- behind arms of which one wrote,
+- behind arms of which one wrote the place,
 - at the start and the end of a function, and around parts that may run later or in an
   order that nobody states.
 
@@ -177,8 +195,8 @@ let m := mut (machine (now := 0, count := 1));
 m.now := 1;
 ```
 
-It holds for the first field with such a type, if a numeral, a state or a constant stands
-there, see [starts.lyr](starts.lyr).
+It holds for each field with such a type where a numeral, a state or a constant stands, see
+[starts.lyr](starts.lyr).
 
 A name in a pattern takes the loan that it matches. So behind `match s with` for
 `s : mut phase` the arm `| n when n < 3 -> (n := n + 1;)` writes the place through `n`. A
