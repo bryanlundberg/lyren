@@ -160,7 +160,7 @@ let scope_of : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let join_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head first given at -> (
-    let made := join_results b e first given 0 0 0 at;
+    let made := join_results b e first given 0 0 0 0 at;
     let duty := match has_duty e given with
       | true  -> true
       | false -> has_duty e (type_first e made);
@@ -179,7 +179,7 @@ let join_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let race_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head first given at -> (
-    let made  := race_result b e first given 0 0 at;
+    let made  := race_result b e first given 0 0 0 at;
     let loses := 0 < type_second e given;
     match true with
       | _ when elaborate_failed e -> 0
@@ -197,18 +197,21 @@ let race_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // join gives every result at the place and under the label of its child and has the
-// effects of all children. first and last hold the product of the results so far.
-let join_results : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e element product first last latent at -> match product with
-      | 0 -> new_type e type_future first 0 latent at
+// effects of all children. first and last hold the product of the results so far, and
+// kept what the children so far say about their captures.
+let join_results :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e element product first last kept latent at -> match product with
+      | 0 -> new_type e type_future first kept latent at
       | _ when elaborate_failed e -> 0
       | _ -> (
         let (child, place) := child_of b e element product at;
         let label := component_label e product;
         let (start, on) := with_component e first last (type_first e child) label place;
         let all  := merge_words e latent (type_effects e child);
+        let more := worse_captures kept (child_captures e child);
         let rest := type_second e product;
-        join_results b e (later_element b element) rest start on all at
+        join_results b e (later_element b element) rest start on more all at
       )
 
 // The type of the child at the start of a product, and where the source writes
@@ -234,12 +237,13 @@ let later_element : bytes -> u32 -> u32 :=
 
 // race gives the result of one child, so all have one type. No chapter infers a
 // sum of two.
-let race_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e element product result latent at -> match product with
-      | 0 -> new_type e type_future result 0 latent at
+let race_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e element product result kept latent at -> match product with
+      | 0 -> new_type e type_future result kept latent at
       | _ -> (
         let (child, place) := child_of b e element product at;
         let all    := merge_words e latent (type_effects e child);
+        let more   := worse_captures kept (child_captures e child);
         let rest   := type_second e product;
         let given  := type_first  e child;
         let common := match true with
@@ -249,7 +253,7 @@ let race_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _                           -> reject_rule e rule_type place;
         match common with
           | 0 -> 0
-          | _ -> race_result b e (later_element b element) rest common all at
+          | _ -> race_result b e (later_element b element) rest common more all at
       )
 
 // Whether a call only makes a future: future e retains e, and join and race do

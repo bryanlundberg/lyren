@@ -119,6 +119,11 @@ a future that stays on that worker may hold one. When a second future captures t
 first, it takes the same pointer with it. Forking the second is rejected (MEM.SHARE.260),
 while awaiting both locally is allowed (MEM.SHARE.261).
 
+`join` and `race` make one future of several, and the arms of a match give one of
+several. The result holds the captures of each, so one pointer or `rc` among them keeps
+it on its worker, whatever the order (MEM.SHARE.263-267). It still runs locally
+(MEM.SHARE.268-269), and without such a capture it can cross (MEM.SHARE.270).
+
 ## Suspension
 
 An effect that may suspend checks the live bindings of the current body.
@@ -143,7 +148,9 @@ no execution claim.
 ## Not yet
 
 Handles inside captured containers and deeper payload ownership still keep
-native tasks local. [Local joins and races](../generate/turns.md#children-that-pause)
+native tasks local. Where the arms of a match give an option or a tuple of a future, the
+type has only the captures of the first arm, so a `fork` misses those of a later one.
+[Local joins and races](../generate/turns.md#children-that-pause)
 can take futures that own handles, including [some nested results](../.x/tests/ownership/sharing/contents.lyr).
 Views require a local place, including an input or a projection.
 A view of a temporary such as `rc.view (rc.clone x)` is unsupported.
