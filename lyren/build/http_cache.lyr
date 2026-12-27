@@ -7,8 +7,12 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 let valid_cache : u32 -> bool :=
   | store -> match record_byte store 0 with
     | 47 -> true
-    | _ when 280 < length store -> false
-    | _ -> (
+    | _  -> valid_origin store
+
+let valid_origin : u32 -> bool :=
+  | store -> match 280 < length store with
+    | true  -> false
+    | false -> (
       let origin := cache_origin store;
       match origin with
         | _ when starts origin "http://127.0.0.1:" ->
@@ -27,25 +31,31 @@ let cache_origin : u32 -> u32 :=
 
 // Number of bytes in the current host label, or zero after a dot.
 let cache_host : bytes -> u32 -> u32 -> bool :=
-  | b i n -> match get (b, i) with
-    | _ when 63 < n               -> false
-    | _ when get (b, i) - 48 < 10 -> cache_host b (i + 1) (n + 1)
-    | _ when get (b, i) - 65 < 26 -> cache_host b (i + 1) (n + 1)
-    | _ when get (b, i) - 97 < 26 -> cache_host b (i + 1) (n + 1)
-    | _ when n = 0                -> false
-    | 45 -> cache_host b (i + 1) (n + 1)
-    | _ when get (b, i - 1) = 45 -> false
-    | 46 -> cache_host b (i + 1) 0
-    | 58 -> cache_port b (i + 1) 0
-    | 0  -> true
-    | _  -> false
+  | b i n -> (
+    let c := get (b, i);
+    match c with
+      | _ when 63 < n      -> false
+      | _ when c - 48 < 10 -> cache_host b (i + 1) (n + 1)
+      | _ when c - 65 < 26 -> cache_host b (i + 1) (n + 1)
+      | _ when c - 97 < 26 -> cache_host b (i + 1) (n + 1)
+      | _ when n = 0       -> false
+      | 45                 -> cache_host b (i + 1) (n + 1)
+      | _ when get (b, i - 1) = 45 -> false
+      | 46 -> cache_host b (i + 1) 0
+      | 58 -> cache_port b (i + 1) 0
+      | 0  -> true
+      | _  -> false
+  )
 
 let cache_port : bytes -> u32 -> u32 -> bool :=
-  | b i n -> match get (b, i) with
-    | _ when 65535 < n -> false
-    | 0                -> 0 < n
-    | _ when get (b, i) - 48 < 10 -> cache_port b (i + 1) (10 * n + get (b, i) - 48)
-    | _                           -> false
+  | b i n -> (
+    let c := get (b, i);
+    match c with
+      | _ when 65535 < n -> false
+      | 0                -> 0 < n
+      | _ when c - 48 < 10 -> cache_port b (i + 1) (10 * n + c - 48)
+      | _                  -> false
+  )
 
 let lane_image_limit := 16384
 
@@ -164,7 +174,7 @@ let open_query : cache_plan -> u32 -> u32 :=
       let (reader, writer) := host_pipe 0;
       let _ := store_word t (at + 4) (io_result reader);
       let _ := store_word t (at + 8) (io_result writer);
-      store_word t at (io_result (host_memfd "query\x00"))
+      store_word t at (scratch_file 0)
     )
 
 // No supervisor may keep a reply pipe writable if the parent exits.
@@ -307,9 +317,9 @@ let index_ready : bytes -> u32 -> bool -> bool -> bool :=
 // process until the entire reply has passed the descriptor and row checks.
 let batch_keys : bytes -> u32 :=
   | t -> (
-    let dst := io_result (host_memfd "digests\x00");
-    let err := io_result (host_memfd "errors\x00");
-    let pid := io_result (host_fork  0);
+    let dst := scratch_file 0;
+    let err := scratch_file 0;
+    let pid := io_result (host_fork 0);
     let _   := match pid with
       | 0 -> (
         let args := hash_files t 0 (hash_args 0);
