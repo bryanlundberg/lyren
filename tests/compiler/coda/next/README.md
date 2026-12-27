@@ -161,11 +161,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    check moves the diagnostic from the lambda to the declaration of `read`.
 6. [formats.lyr](formats.lyr) asks `next_coda` for each program above in Wire v2 too and
    compares it with what `//coda/graph:convert` makes of the JSON, byte by byte. The
-   refusals have to be the same in both formats. [Suite 84](../api/README.md) does so
-   for World mode. A
-   generated module of 420 functions nearly fills the buffer for JSON. It also shows
-   that there is memory for the texts of `next_coda`, which come out of the same room as
-   its tables.
+   cases in `refusals.txt` have to fail alike. [Suite 84](../api/README.md) checks
+   World mode. A generated module of 507 functions leaves one byte free in the
+   JSON buffer. Changing its last factor from 13 to 113 or 1113 makes the final
+   three bytes fill or cross the limit. In each case only `limit steps@0` may
+   come back. Wire v2 has room for all three modules and each must verify.
    [`wire_constants`](programs.txt) adds three multiples of `2^32 - 31`
    with factors 1, 10,947 and 21,893. All three start at slot 5,478 with
    increment 303 in the [constant table](../../../../lyren/coda/wire2.lyr).

@@ -21,21 +21,36 @@ let in_wire : bytes -> bytes -> bytes -> u32 -> bytes :=
     made
   )
 
-// A large module in both formats.
+// One byte short of the JSON limit, exactly full, then one byte over.
+// The last append in each case is the three bytes of the closing line.
 let run_wide_module : bytes -> u32 :=
   | dir -> (
-    let buf    := alloc 131072;
+    let buf  := alloc 131072;
+    let pair := wide_pair dir buf 13;
+    let json := append_bytes dir "wide.json";
+    let _    := run dir (append_bytes dir "coda-emit") pair json 0;
+    let _    := observe_file dir (append_bytes dir "check") json 0 "";
+    let _    := written_in_both dir pair json "wide";
+    let _    := wide_limit dir (wide_pair dir buf 113);
+    wide_limit dir (wide_pair dir buf 1113)
+  )
+
+let wide_limit : bytes -> bytes -> u32 :=
+  | dir pair -> (
+    let _ := observe_file dir (append_bytes dir "coda-emit") pair 1 "limit steps@0\n";
+    observe_file dir (append_bytes dir "check") (in_wire dir "2" pair 0) 0 ""
+  )
+
+let wide_pair : bytes -> bytes -> u32 -> bytes :=
+  | dir buf last -> (
     let src    := append_bytes dir "wide.lyr";
-    let stop   := wide_functions buf 0 0;
+    let stop   := wide_functions buf 0 0 last;
     let _      := save src (slice buf 0 stop);
     let pair   := append_bytes dir "wide-pair";
     let marked := append_bytes dir "next-checked";
     let _      := prepare_pair dir buf src (append_bytes dir "wide.tree") marked "" pair
       true "wide";
-    let json := append_bytes dir "wide.json";
-    let _    := run dir (append_bytes dir "coda-emit") pair json 0;
-    let _    := observe_file dir (append_bytes dir "check") json 0 "";
-    written_in_both dir pair json "wide"
+    pair
   )
 
 // Hold next_coda to one module in both formats. A '2' in front of its input asks for Wire
@@ -48,13 +63,13 @@ let written_in_both : bytes -> bytes -> bytes -> bytes -> u32 :=
       (append_bytes "next_coda and convert write different modules of " name)
   )
 
-// So many functions that their JSON nearly fills the buffer of 256 KiB. next_coda also
-// needs memory for each text that it prints, so this shows that there is enough. The last
-// constants differ in each function, and their numbers take two and three bytes.
-let wide_count := 420
+// The many constants take two and three bytes to number in Wire v2.
+// Shorten the last two factors to leave 262,143 bytes of buffered JSON
+// when last = 13. The 13 bytes of the version field are written separately.
+let wide_count := 507
 
-let wide_functions : bytes -> u32 -> u32 -> u32 :=
-  | buf at i -> match i with
+let wide_functions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | buf at i last -> match i with
     | _ when i = wide_count -> at
     | _ -> (
       let a := copy_into buf at "let {pub} f" 0;
@@ -64,9 +79,13 @@ let wide_functions : bytes -> u32 -> u32 -> u32 :=
       let e := copy_into buf d (digits (i * 97 + 11)) 0;
       let f := copy_into buf e ");\n    let y := match a < b with\n" 0;
       let g := copy_into buf f "      | true  -> x - 5 + a\n      | false -> x * " 0;
-      let h := copy_into buf g (digits (i * 70001 + 13)) 0;
+      let factor := match true with
+        | _ when i + 1 = wide_count -> last
+        | _ when i + 2 = wide_count -> 13
+        | _                         -> i * 70001 + 13;
+      let h := copy_into buf g (digits factor) 0;
       let k := copy_into buf h " + b;\n    y + x - 77\n  )\n\n" 0;
-      wide_functions buf k (i + 1)
+      wide_functions buf k (i + 1) last
     )
 
 // Parse, check (M), optionally settle (C), and write [prefix] + marked + tree to pair.

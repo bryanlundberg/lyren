@@ -2,7 +2,7 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes)
 
 // Everything that can run out of room.
 let w2_prepare : bytes -> bytes -> bytes -> bytes -> u32 :=
@@ -92,12 +92,22 @@ let w2_fill_gaps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       w2_fill_gaps o next stop (k + 1) count
     )
 
+// The original bodies end before we append the ones with their gaps filled.
+// In this store an exact fit succeeds. Only a missing byte sets w2_full_off.
 let w2_copy : bytes -> u32 -> u32 -> u32 :=
   | o at stop -> match at < stop with
     | false -> 0
     | true  -> (
-      let _ := get (o, at) |> w2_put o;
-      w2_copy o (at + 1) stop
+      let dst  := w2_end o;
+      let next := match w2_store_stop - dst < stop - at with
+        | false -> dst + (stop - at)
+        | true  -> (
+          let _ := w2_fill o;
+          w2_store_stop
+        );
+      let _ := out_copy o o at dst next;
+      let _ := store_word o w2_end_off next;
+      0
     )
 
 let w2_write_module : bytes -> bytes -> u32 :=
@@ -180,8 +190,9 @@ let w2_pour : bytes -> bytes -> u32 -> u32 -> u32 :=
   | o from at stop -> match at < stop with
     | false -> 0
     | true  -> (
-      let _ := get (from, at) |> w2_out o;
-      w2_pour o from (at + 1) stop
+      let _ := write_arena_bytes from at stop;
+      let _ := store_word o w2_sent_off (load_word o w2_sent_off + (stop - at));
+      0
     )
 
 // Write what stands in front of a section, and note it for the trailer.

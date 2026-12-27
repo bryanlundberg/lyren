@@ -125,7 +125,7 @@ let coda_mask_or : u32 -> u32 -> u32 -> u32 -> u32 :=
 let out_flush_module : bytes -> bytes -> u32 :=
   | o f -> (
     let _ := out_write_head o f;
-    out_flush o out_text_base (out_text_base + load_word o out_used_off)
+    write_arena_bytes o out_text_base (out_text_base + load_word o out_used_off)
   )
 
 let out_write_head : bytes -> bytes -> u32 :=
@@ -158,20 +158,7 @@ let out_write_head : bytes -> bytes -> u32 :=
   )
 
 let out_write_lit : bytes -> u32 -> u32 :=
-  | text i -> match size text - i with
-    | 0 -> 0
-    | _ -> (
-      let _ := write (get (text, i));
-      out_write_lit text (i + 1)
-    )
-
-let out_flush : bytes -> u32 -> u32 -> u32 :=
-  | o i stop -> match i < stop with
-    | false -> 0
-    | true  -> (
-      let _ := write (get (o, i));
-      out_flush o (i + 1) stop
-    )
+  | text i -> write_arena_bytes text i (size text)
 
 // Export a function of the module behind some others.
 let out_offer : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -262,21 +249,35 @@ let out_decl_mode : bytes -> u32 -> u32 :=
 let out_source : bytes -> bytes -> u32 -> u32 -> u32 :=
   | o b i stop -> match i < stop with
     | false -> 0
-    | true  -> (
-      let _ := out_put o (source_byte b i);
-      out_source o b (i + 1) stop
-    )
+    | true  -> out_append o b (syntax_source_base + i) (stop - i)
 
 let out_say : bytes -> bytes -> u32 :=
-  | o text -> out_say_from o text 0
+  | o text -> out_append o text 0 (size text)
 
-let out_say_from : bytes -> bytes -> u32 -> u32 :=
-  | o text i -> match size text - i with
-    | 0 -> 0
-    | _ -> (
-      let _ := out_put o (get (text, i));
-      out_say_from o text (i + 1)
+// As for out_put, reaching the limit exactly also makes main refuse the module.
+let out_append : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | o from at count -> (
+    let used := load_word o out_used_off;
+    let next := match out_text_limit - used < count with
+      | true  -> out_text_limit
+      | false -> used + count;
+    let _ := out_copy o from at (out_text_base + used) (out_text_base + next);
+    let _ := store_word o out_used_off next;
+    0
+  )
+
+// The ranges are disjoint. Only use a word when all four bytes fit.
+let out_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o from at to stop -> match true with
+    | _ when to + 3 < stop -> (
+      let _ := store_word o to (load_word from at);
+      out_copy o from (at + 4) (to + 4) stop
     )
+    | _ when to < stop     -> (
+      let _ := put (o, to, get (from, at));
+      out_copy o from (at + 1) (to + 1) stop
+    )
+    | _                    -> 0
 
 let out_signed : bytes -> u32 -> u32 :=
   | o n -> match n < 2147483648 with

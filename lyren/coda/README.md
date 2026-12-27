@@ -101,6 +101,16 @@ large for it can still come as Wire v2. It can also be too large for the
 The numbers of constants, types and functions follow from the order of the whole tables,
 so a body leaves gaps for them until the last function is there.
 
+[wire2_write.lyr](wire2_write.lyr) appends the completed bodies after the
+originals. The ranges between gaps and the text of JSON can both use
+[the same copy loop](output.lyr). It copies whole words, then up to three
+bytes, and the caller advances its cursor once per range. In the binary
+store only a missing byte sets the overflow flag. The final bodies must
+still leave room for the small sections. For JSON, filling the 256 KiB
+buffer exactly gives `limit steps@0`.
+[Suite 75](../../tests/compiler/coda/next/formats.lyr) checks both formats
+one byte below, at and one byte above that JSON limit.
+
 [Constant lookup](wire2.lyr) uses the high 15 bits of the hash for the
 first slot. When the halves of a 64-bit value change together, the sum
 of the low half and 31 times the high half can stay fixed. Mix in the
