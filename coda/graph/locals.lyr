@@ -40,6 +40,10 @@ let rows  := places.own + 187680
 
 let slots := rows + 6 * places.value_room
 
+// How many slots a constant looks at. Without a bound a module could have thousands of
+// constants with one hash, and spend all steps of a tool on them.
+let most_looks := 16
+
 let row : u32 -> u32 :=
   | n -> rows + 6 * n
 
@@ -179,6 +183,7 @@ let use : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let slot := slot_of b span place;
       let own  := cells.load b (slots + 2 * slot);
       match own with
+        | _ when slot = span -> found
         | 0 -> (
           let _ := cells.store b (slots + 2 * slot) (found + 1);
           let _ := cells.store4 b (row found) place;
@@ -194,12 +199,13 @@ let use : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// The slot of a constant, or the free one that it gets.
+// The slot of a constant, or the free one that it gets. It is SPAN if all that the constant
+// looks at belong to others. Then each use of it has the constant.
 let slot_of : bytes -> u32 -> u32 -> u32 :=
   | b span place -> (
     let stop := code.after b place;
     let hash := hash_of b (place + 2) stop (cells.load b place);
-    slot_from b span place stop (hash / 65536 % span)
+    slot_from b span place stop (hash / 65536 % span) 0
   )
 
 let hash_of : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -207,12 +213,14 @@ let hash_of : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when at = stop -> hash * 2654435769
     | _                -> hash_of b (at + 4) stop (hash * 2654435769 + cells.load4 b at)
 
-let slot_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b span place stop slot -> match cells.load b (slots + 2 * slot) with
+let slot_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b span place stop slot looks -> match cells.load b (slots + 2 * slot) with
+    | _ when looks = most_looks -> span
     | 0 -> slot
     | n -> match cells.load4 b (row (n - 1)) |> is_same b place stop with
       | true  -> slot
-      | false -> slot_from b span place stop ((slot + 1) % span)
+      | false ->
+        slot_from b span place stop ((slot + looks + 1) % span) (looks + 1)
 
 // Whether another literal has the type and the bits of the one up to STOP.
 let is_same : bytes -> u32 -> u32 -> u32 -> bool :=
@@ -335,6 +343,7 @@ let shared_by : bytes -> u32 -> u32 -> u32 :=
   | b span place -> (
     let slot := slot_of b span place;
     match cells.load b (slots + 2 * slot) with
+      | _ when slot = span -> 0
       | 0 -> 0
       | n -> shared b (n - 1)
   )

@@ -69,6 +69,9 @@ as long as its table has room for each input of a call: with `n171` and not with
 The second table has a row for each input and ends between `n256` and `n257`.
 With a `c`, `f0` calls a function with one literal and that many charges. Up to 128
 instructions of this kind go where the call was.
+With an `h` the number counts calls of `f1`, each with 128 of 3,000 literals. All literals
+have one hash in the [table of constants](../../../../coda/graph/locals.lyr). In `h100` a
+search without a bound spends the steps of `compile`.
 
 | Module | Shows |
 | --- | --- |
