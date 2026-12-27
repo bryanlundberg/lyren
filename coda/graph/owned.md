@@ -19,6 +19,9 @@ end of the module, and each one, `verify` too, at an import with a type of F2.
 | An edge of `alloc` or `invoke` gives its own values and then those that the ending makes | G2 or G3 |
 | `copy_in` and `copy_out` need the field `memory` | G7 |
 
+For the verifier, each grant in the type of a block's input is one more unit of the
+[work](README.md#refusals) for a module. Too much of it is `unsupported size`.
+
 An export can take and give the types of F2. The tables of
 [suite 82](../../tests/compiler/coda/ownership/README.md) compare both verifiers.
 

@@ -36,11 +36,13 @@ let word := 0
 let wide := 1
 
 // Check a module, which may have owned memory. No tool knows the rules of ownership yet, so
-// one ends here if a module with it keeps all others.
-let {pub} module : bytes -> u32 :=
-  | b -> match get (b, places.has_owned) with
+// one ends here if a module with it keeps all others. The grants in the types of the blocks
+// are work that no other tool has, so they are counted here, up to a number.
+let {pub} module : bytes -> u32 -> u32 :=
+  | b grants_left -> match get (b, places.has_owned) with
     | 0 -> check.module b
     | _ -> (
+      let _ := cells.store4 b places.grants_left grants_left;
       let _ := check.front b |> functions b;
       text.stop "unsupported profile"
     )
@@ -346,10 +348,23 @@ let inputs_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             let _ := pointed b first n list values (to + 2);
             amount b first n list values (to + 6)
           )
-          | 3 -> cells.load b (to + 2) |> grants b first n list values (to + 4)
+          | 3 -> cells.load b (to + 2)
+            |> spend b
+            |> grants b first n list values (to + 4)
           | _ -> 0;
       inputs_from b first n list values (at + 2) stop
     )
+
+// A type stands once in a module of Wire v2, and a list can name it 128 times. So a few
+// bytes could ask for more than the budget of this tool.
+let spend : bytes -> u32 -> u32 :=
+  | b count -> (
+    let left := cells.load4 b places.grants_left;
+    let _    := match left < count with
+      | true  -> text.stop "unsupported size"
+      | false -> cells.store4 b places.grants_left (left - count);
+    count
+  )
 
 let grants : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b first n list values to left -> match left with
