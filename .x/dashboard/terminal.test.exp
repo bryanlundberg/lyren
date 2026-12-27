@@ -72,4 +72,62 @@ see "q quit"
 send "\003"
 see "restored"
 expect eof
+
+# The strings of the overview have a form for each kind of terminal.
+proc view {settings rows cols} {
+    global spawn_id spawn_out
+    spawn -noecho sh -c "stty rows $rows cols $cols; exec env $settings ./x tui"
+    fconfigure $spawn_id -encoding utf-8
+}
+
+proc finish {} {
+    global spawn_id
+    send "q"
+    expect eof
+    wait
+}
+
+set phases [exec node -p {
+    const d = require('./.work/progress.json')
+    Object.values(d.phases).filter(p => p.pass && p.pending).length
+}]
+if {$phases} {
+    view "LC_ALL=en_US.UTF-8" 24 80
+    see "\033\[38;5;136m\u2501"
+    see "\033\[39m\u2500"
+    finish
+    view "LC_ALL=en_US.UTF-8 NO_COLOR=1" 24 80
+    expect {
+        "\033\[38;5;" { puts stderr "NO_COLOR shows a color"; exit 1 }
+        -exact "q quit" {}
+        timeout { puts stderr "Missing the page without colors"; exit 1 }
+    }
+    finish
+    view "LC_ALL=C" 24 80
+    see "*\033\[1m Overview"
+    see "=- "
+    see "9 pending"
+    finish
+    # The narrowest window cuts the rows.
+    view "LC_ALL=C" 12 48
+    expect {
+        "pending" { puts stderr "A row is wider than the window"; exit 1 }
+        -exact "q quit" {}
+        timeout { puts stderr "Missing the narrow page"; exit 1 }
+    }
+    finish
+}
+
+# A painter has fuel for some forty frames, so it has to hand over to another worker.
+if {![catch {exec bash -c {. .x/lyre.sh; lyre_unit | cmp -s - .work/lyre.lyr}}]} {
+    view "LC_ALL=en_US.UTF-8 LYREN_MOTION=reduced" 34 130
+    see "\033\[?2026l"
+    for {set i 0} {$i < 60} {incr i} {
+        send [string index "jk" [expr {$i % 2}]]
+        see "q quit"
+        see "\033\[?2026l"
+    }
+    finish
+    puts "The lyre stayed for 60 frames."
+}
 puts "Terminal navigation, reload and restoration passed."

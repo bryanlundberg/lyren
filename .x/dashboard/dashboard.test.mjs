@@ -197,3 +197,178 @@ test('Issue metadata is optional, validated and rendered as text', async t => {
   await choose(page, 'open', { ...snapshot, issueLinks:[{number:0, kind:'rule', target:'R001'}] })
   await page.getByRole('alert').filter({hasText:'issue link'}).waitFor()
 })
+
+const names = ['Overview', 'Cases', 'Rules', 'Work areas', 'Issues']
+
+async function visit(page, name) {
+  await page.getByRole('navigation').getByText(name).click()
+  await page.locator('nav [aria-current]').filter({hasText:name}).waitFor()
+}
+
+test('The page has the colors and faces of the site and loads nothing', async t => {
+  const page = await open(t, new URL('about:blank'))
+  const asked = []
+  page.on('request', r => asked.push(r.url()))
+  await page.goto(new URL('dashboard.html', work).href)
+  await page.locator('.tiles').waitFor()
+  assert.deepEqual(asked.filter(x => !/^(data|blob):/.test(x)), [page.url()])
+  const palette = await readFile(new URL('../../site/ui/palette.css', import.meta.url), 'utf8')
+  for (const [, name, value] of palette.matchAll(/(--[a-z]+): (.+);/g)) {
+    assert.equal(await page.evaluate(name => getComputedStyle(document.documentElement)
+      .getPropertyValue(name), name), value)
+  }
+  const faces = await page.evaluate(async () => {
+    await document.fonts.ready
+    return [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family).sort()
+  })
+  assert.deepEqual(faces, ['Bodoni', 'DM', 'Plex'])
+  assert.ok(await page.evaluate(() => {
+    const { backgroundImage } = getComputedStyle(document.querySelector('.mark'))
+    return backgroundImage.startsWith('url("data:image/svg+xml')
+  }))
+})
+
+// The least contrast of the visible texts, each against the nearest ground.
+const faintest = () => {
+  const parts = color => color.match(/[\d.]+/g).map(Number)
+  const light = color => {
+    const [r, g, b] = parts(color).map(v => v / 255)
+      .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+    return .2126 * r + .7152 * g + .0722 * b + .05
+  }
+  const ground = node => {
+    if (!node) return getComputedStyle(document.documentElement).backgroundColor
+    const color = getComputedStyle(node).backgroundColor
+    return parts(color)[3] === 0 ? ground(node.parentElement) : color
+  }
+  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  let least = [21, '']
+  while (texts.nextNode()) {
+    const node = texts.currentNode.parentElement
+    const text = texts.currentNode.data.trim()
+    if (!text || node.closest('script, style, option, title, :disabled') ||
+      !node.checkVisibility()) continue
+    const [a, b] = [light(getComputedStyle(node).color), light(ground(node))]
+    const ratio = Math.max(a, b) / Math.min(a, b)
+    if (ratio < least[0]) least = [ratio, text]
+  }
+  return least
+}
+
+test('Every text has the contrast of WCAG AA on the screen and on paper', async t => {
+  const page = await open(t, new URL('dashboard.html', work))
+  await page.emulateMedia({reducedMotion:'reduce'})
+  for (const name of names) {
+    await page.emulateMedia({media:'screen'})
+    await visit(page, name)
+    for (const media of ['screen', 'print']) {
+      await page.emulateMedia({media})
+      const [ratio, text] = await page.evaluate(faintest)
+      assert.ok(ratio >= 4.5, `${name}, ${media}: ${ratio.toFixed(2)} for ${text}`)
+    }
+  }
+})
+
+test('Shapes tell the states apart without their colors', async t => {
+  const page = await open(t, new URL('dashboard.html', work))
+  const image = kind => page.locator('.key i.' + kind)
+    .evaluate(node => getComputedStyle(node).backgroundImage)
+  assert.equal(await image('check'), 'none')
+  assert.match(await image('clock'), /radial-gradient/)
+  const dots = await page.locator('.fabric .open').evaluateAll(paths =>
+    paths.map(path => path.getAttribute('d')).join(''))
+  assert.equal(dots.match(/M/g)?.length ?? 0, snapshot.claims.pending)
+  const { both, one, model, none } = snapshot.ruleCounts
+  const count = selector => page.locator('.sky ' + selector).count()
+  assert.equal(await count('a'), snapshot.rules.length)
+  assert.equal(await count('path:not(.ray)'), both + one)
+  assert.equal(await count('path.ray'), one)
+  assert.equal(await count('circle.model'), model)
+  assert.equal(await count('circle.none'), none)
+})
+
+test('The keyboard reaches the content and keeps its place on a new page', async t => {
+  const page = await open(t, new URL('dashboard.html', work))
+  const focus = () => page.evaluate(() => document.activeElement.textContent.trim())
+  await page.keyboard.press('Tab')
+  assert.equal(await focus(), 'Skip to content')
+  assert.ok((await page.locator('.skip').boundingBox()).y >= 0)
+  await page.keyboard.press('Enter')
+  assert.equal(await focus(), await page.locator('h1').innerText())
+  await page.keyboard.press('Tab')
+  assert.match(await focus(), /See the checks/)
+  const ring = await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle)
+  assert.equal(ring, 'solid')
+  await page.getByRole('navigation').getByText('Rules').focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('heading', {name:'Rules'}).waitFor()
+  assert.equal(await focus(), 'Rules')
+})
+
+test('Nothing moves for a reader who asks for less motion', async t => {
+  const page = await open(t, new URL('about:blank'))
+  const moving = () => page.evaluate(() => document.getAnimations().length)
+  for (const [reducedMotion, expected] of [['no-preference', 1], ['reduce', 0]]) {
+    await page.emulateMedia({reducedMotion})
+    await page.goto(new URL('dashboard.html', work).href)
+    assert.equal(await moving(), expected)
+    await page.goto('about:blank')
+  }
+})
+
+test('Long titles, a snapshot without cases and one without gaps fit a phone', async t => {
+  const page = await open(t, new URL('dashboard.html', work))
+  const long = 'averyveryverylongwordwithoutanyspace'.repeat(8) + ' and words'.repeat(40)
+  const wordy = structuredClone(snapshot)
+  wordy.issues = wordy.issueLinks.map(x => x.number)
+    .filter((n, i, all) => all.indexOf(n) === i)
+    .map(number => ({ number, state:'OPEN', title:long }))
+  wordy.rules[0].title = long
+  wordy.areas[0].next = long
+  const none = { pass:0, pending:0 }
+  const rule = { ...snapshot.rules[0], accepts:null, rejects:null }
+  const bare = { ...snapshot, caseCount:0, claims:none, issueLinks:[], issues:[],
+    shards:[{ source:'types/empty.lyr', cases:[] }], rules:[rule],
+    areas:[{ area:'Area', current:'', next:'' }],
+    ruleCounts:{ both:0, one:0, model:0, none:1 },
+    phases:Object.fromEntries(Object.keys(snapshot.phases).map(k => [k, none])) }
+  const whole = structuredClone(snapshot)
+  for (const c of whole.shards.flatMap(s => s.cases)) {
+    for (const phase of Object.keys(c.claims)) c.claims[phase] = 'pass'
+  }
+  for (const counts of [whole.claims, ...Object.values(whole.phases)]) {
+    counts.pass += counts.pending
+    counts.pending = 0
+  }
+  for (const [value, title] of [[wordy, /claims pass/], [bare, /No claims/],
+    [whole, /Every claim passes/]]) {
+    await page.setViewportSize({width:1360, height:850})
+    await choose(page, 'open', value)
+    await page.getByRole('heading', {level:1}).filter({hasText:title}).waitFor()
+    for (const name of names) {
+      await visit(page, name)
+      for (const width of [320, 390, 800, 1101, 1360]) {
+        await page.setViewportSize({width, height:850})
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth)
+        assert.equal(wide, width, name)
+      }
+    }
+    await visit(page, 'Overview')
+  }
+})
+
+test('A server at the root of the repository finds the snapshot in .work', async t => {
+  const page = await open(t, new URL('about:blank'))
+  await page.route('http://localhost/**', route => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname === '/.work/progress.json') return route.fulfill({ json: snapshot })
+    if (/^\/(\.x\/dashboard|site)\/(?!.*progress\.json)/.test(pathname)) {
+      return route.fulfill({ path: '.' + pathname })
+    }
+    return route.fulfill({ status:404, body:'' })
+  })
+  await page.goto('http://localhost/.x/dashboard/index.html')
+  await page.locator('.tiles').waitFor()
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement)
+    .backgroundColor), 'rgb(12, 12, 17)')
+})

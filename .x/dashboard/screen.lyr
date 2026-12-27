@@ -1,29 +1,53 @@
-// Keep the last column and row free so a frame never scrolls the terminal.
+// Keep the last column and row free so a frame never scrolls the terminal. A zero byte
+// ends a frame, and the byte after it tells the host about the picture.
 let draw :=
   | (m b rows : bytes) : u32 -> (
     let _ := say "\x1b[H";
-    match true with
-      | _ when get4 (m, width) < 48  -> too_small 0
-      | _ when get4 (m, height) < 12 -> too_small 0
-      | _ -> (
-        let w := get4 (m, width) - 4;
-        let _ := say "\x1b[1m  ";
-        let _ := clipped b 0 (line_end b 0) w;
-        let _ := newline 0;
-        let _ := tabs m;
-        let _ := position m;
-        let _ := match true with
-          | _ when get4 (m, match_count) = 0 -> say "  No matches. Esc to reset."
-          | _ when get4 (m, detail) = 1      -> show_detail m b (selected m rows) w
-          | _ -> (
-            let h   := page_size m;
-            let top := get4 (m, cursor) / h * h;
-            let _   := show_rows m b rows top h w;
-            preview m b (selected m rows) w
-          );
-        help_line m
-      )
+    let _ := draw_page m b rows;
+    let _ := put (m, 254, 0);
+    let _ := put (m, 255, picture m b rows);
+    write_all 1 m 254 2
   )
+
+// The lyre stands beside the overview, 1, and rings for its row n, 2 + n.
+let picture :=
+  | (m b rows : bytes) : u32 -> match get4 (m, page) with
+    | _ when get4 (m, width) < 48      -> 0
+    | _ when get4 (m, height) < 12     -> 0
+    | _ when get4 (m, detail) = 1      -> 0
+    | 1 when get4 (m, match_count) = 0 -> 1
+    | 1 -> 2 + lines_between b (line_end b 0 + 1) (selected m rows) 0
+    | _ -> 0
+
+let lines_between :=
+  | (b : bytes) (i end n : u32) : u32 -> match i with
+    | _ when i < end -> lines_between b (line_end b i + 1) end (n + 1)
+    | _              -> n
+
+let draw_page :=
+  | (m b rows : bytes) : u32 -> match true with
+    | _ when get4 (m, width) < 48  -> too_small 0
+    | _ when get4 (m, height) < 12 -> too_small 0
+    | _ -> (
+      let w := get4 (m, width) - 4;
+      let _ := say "  \x1b[1mLyren\x1b[0m  ";
+      let _ := clipped b 0 (line_end b 0) (w - 7);
+      let _ := newline 0;
+      let _ := space m;
+      let _ := tabs m;
+      let _ := position m;
+      let _ := space m;
+      let _ := match true with
+        | _ when get4 (m, match_count) = 0 -> say "  No matches. Esc to reset."
+        | _ when get4 (m, detail) = 1      -> show_detail m b (selected m rows) w
+        | _ -> (
+          let h   := page_size m;
+          let top := get4 (m, cursor) / h * h;
+          let _   := show_rows m b rows top h w;
+          preview m b (selected m rows) w
+        );
+      help_line m
+    )
 
 let too_small :=
   | (_ : u32) : u32 -> say "\x1b[JResize to 48 x 12 or larger.  q quit"
@@ -34,26 +58,59 @@ let say :=
 let newline :=
   | (_ : u32) : u32 -> say "\x1b[0m\x1b[K\r\n"
 
+// A window with room for it gets a free line around the names of the pages.
+let space :=
+  | (m : bytes) : u32 -> match spare m with
+    | 0 -> 0
+    | _ -> newline 0
+
 let tabs :=
   | (m : bytes) : u32 -> (
-    let p := get4 (m, page);
-    let _ := say " ";
-    let _ := page_name p 1 "1 Overview";
-    let _ := page_name p 2 "2 Cases";
-    let _ := page_name p 3 "3 Rules";
-    let _ := page_name p 4 "4 Areas";
-    let _ := page_name p 5 "5 Issues";
+    let _ := page_name m 1 "Overview";
+    let _ := page_name m 2 "Cases";
+    let _ := page_name m 3 "Rules";
+    let _ := page_name m 4 "Areas";
+    let _ := page_name m 5 "Issues";
     newline 0
   )
 
+// A diamond stands before the page that is open, as in the masthead of the site, and
+// before each other one its key.
 let page_name :=
-  | (p n : u32) (s : bytes) : u32 -> (
-    let _ := match p = n with
-      | true  -> say "\x1b[7m"
-      | false -> 0;
+  | (m : bytes) (n : u32) (s : bytes) : u32 -> (
+    let _ := match get4 (m, width) with
+      | _ when n = 1                -> say "  "
+      | _ when get4 (m, width) < 52 -> say " "
+      | _                           -> say "  ";
+    let _ := match get4 (m, page) with
+      | _ when get4 (m, page) = n -> (
+        let _ := match get4 (m, glyphs) with
+          | 0 -> say "*"
+          | _ -> say_brass m "\xe2\x97\x87";
+        say "\x1b[1m "
+      )
+      | _ -> (
+        let _ := say "\x1b[2m";
+        let _ := decimal m n;
+        say " "
+      );
     let _ := say s;
-    say "\x1b[0m "
+    say "\x1b[0m"
   )
+
+// The brass of the strings in ./x boot. It is for marks alone, because text in it is
+// too faint on a light ground.
+let say_brass :=
+  | (m s : bytes) : u32 -> (
+    let _ := brass m;
+    let _ := say s;
+    say "\x1b[39m"
+  )
+
+let brass :=
+  | (m : bytes) : u32 -> match get4 (m, colors) with
+    | 0 -> 0
+    | _ -> say "\x1b[38;5;136m"
 
 let position :=
   | (m : bytes) : u32 -> (
@@ -94,24 +151,55 @@ let show_rows :=
         | false -> 0
         | true  -> (
           let start := label_start b (get4 (rows, i * 4));
-          let _     := match get4 (m, cursor) = i with
-            | true  -> say "\x1b[7m > "
-            | false -> say "   ";
-          clipped b start (tab b start) w
+          let _     := match get4 (m, cursor) with
+            | _ when get4 (m, cursor) = i -> say "\x1b[1m > "
+            | _                           -> say "   ";
+          match get4 (m, page) with
+            | 1 -> strung m b start (tab b start) w
+            | _ -> clipped b start (tab b start) w
         );
       let _ := newline 0;
       show_rows m b rows (i + 1) (left - 1) w
     )
+
+// A row of the overview can hold a string. It is thick and brass for the claims that
+// pass, and thin for those that wait.
+let strung :=
+  | (m b : bytes) (i end w : u32) : u32 -> (
+    let from := string_start b i end;
+    match from with
+      | _ when from = end -> clipped b i end w
+      | _ -> (
+        let thick := string_end b from end 129;
+        let _     := write_all 1 b i (from - i);
+        let _     := brass m;
+        let _     := write_all 1 b from (thick - from);
+        let _     := say "\x1b[39m";
+        clipped b thick end (w - (from - i) - (thick - from) / 3)
+      )
+  )
+
+let string_start :=
+  | (b : bytes) (i end : u32) : u32 -> match get (b, i) with
+    | _ when i = end -> end
+    | 226            -> i
+    | _              -> string_start b (i + 1) end
+
+let string_end :=
+  | (b : bytes) (i end last : u32) : u32 -> match get (b, i) with
+    | _ when i = end                 -> end
+    | 226 when get (b, i + 2) = last -> string_end b (i + 3) end last
+    | _                              -> i
 
 let label_start :=
   | (b : bytes) (i : u32) : u32 -> tab b (tab b i + 1) + 1
 
 let preview :=
   | (m b : bytes) (i w : u32) : u32 -> (
-    let _  := say "   \x1b[1m";
+    let _  := say "   ";
     let at := tab b (label_start b i) + 1;
     match get4 (m, page) with
-      | 1 -> say "Enter to explore this group"
+      | 1 -> say "\x1b[2mEnter to explore this group"
       | _ -> clipped b at (line_end b at) w
   )
 
@@ -169,15 +257,19 @@ let word_break :=
 let help_line :=
   | (m : bytes) : u32 -> (
     let _ := newline 0;
-    let _ := say "\x1b[J";
-    match true with
-      | _ when get4 (m, editing) = 1 -> say "  Search   Enter apply   Esc clear"
-      | _ when get4 (m, detail) = 1  -> say "  j/k scroll   Enter back   q quit"
-      | _ -> (
-        let _ := say "  j/k move   / search   Enter open   d detail\r\n";
-        say "  i issue   Esc back   r reload   q quit"
-      )
+    let _ := say "\x1b[J\x1b[2m";
+    let _ := help_text m;
+    say "\x1b[0m"
   )
+
+let help_text :=
+  | (m : bytes) : u32 -> match true with
+    | _ when get4 (m, editing) = 1 -> say "  Search   Enter apply   Esc clear"
+    | _ when get4 (m, detail) = 1  -> say "  j/k scroll   Enter back   q quit"
+    | _ -> (
+      let _ := say "  j/k move   / search   Enter open   d detail\r\n";
+      say "  i issue   Esc back   r reload   q quit"
+    )
 
 let clipped :=
   | (b : bytes) (i end w : u32) : u32 -> match fit b i end w = end with
@@ -188,12 +280,13 @@ let clipped :=
     )
 
 // The host supplies control-free UTF-8. Budget two columns for wide characters
-// and never cut a multi-byte sequence at the edge.
+// and never cut a multi-byte sequence at the edge. A piece of a string takes one.
 let fit :=
   | (b : bytes) (i end w : u32) : u32 -> match true with
     | _ when i = end          -> end
     | _ when w = 0            -> i
     | _ when get (b, i) < 128 -> fit b (i + 1) end (w - 1)
+    | _ when get (b, i) * 256 + get (b, i + 1) = 58004 -> fit b (i + 3) end (w - 1)
     | _ when w < 2            -> i
     | _ when get (b, i) < 224 -> fit b (i + 2) end (w - 2)
     | _ when get (b, i) < 240 -> fit b (i + 3) end (w - 2)

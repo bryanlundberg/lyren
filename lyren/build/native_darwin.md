@@ -520,7 +520,8 @@ braille dots or if the painter ends or gives no answer for three seconds.
 Each string is a loop of 96 samples that solves the wave equation. Tools pluck
 it at different places, and the bridge passes a part of the wave on to the
 neighbors. A run of the painter needs [worker threads](#worker-threads), because
-a process has fuel for some twenty frames only.
+a process has fuel for some twenty frames only. `./x tui` shows the same lyre beside the
+[progress](../../.x/progress/README.md#terminal) of the project.
 
 The lyre is a solid that the painter turns and lights in each frame:
 
@@ -546,7 +547,8 @@ it turns around once while a hand runs over all strings, they ring, and the hand
 comes to rest on them. This takes about a second and a half. A line of input or
 Ctrl-C skips the rest, and the status stays 0. After a failure the string breaks and
 the color leaves the lyre within half a second. Then the plain strings come back,
-because they leave room for the messages. `LYREN_MOTION=reduced` never shows a lyre.
+because they leave room for the messages. With `LYREN_MOTION=reduced` neither shows a
+lyre.
 
 [test.lyr](../../.x/lyre/test.lyr) checks the wave, the output against a small
 terminal and the picture at rest. Use `$native`, `$sdk` and `$work` with the

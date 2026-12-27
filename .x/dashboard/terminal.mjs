@@ -1,4 +1,5 @@
-// The terminal host translates a validated snapshot and key presses for tui.lyr.
+// The terminal host translates a validated snapshot and key presses for tui.lyr. It
+// puts the lyre of ./x boot beside the overview if that boot has built its painter.
 // No HTML, package dependencies or network access.
 import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
@@ -10,9 +11,24 @@ const { readSnapshot, phases, category, evidence, states, issueUrl, plain,
   references, referenceCounts, fmt, percent, total } = model
 const clean = s => String(s).replace(/[\p{Cc}\p{Cf}]/gu, ' ')
 const field = (s, width) => clean(s).padEnd(width)
+const { LC_ALL, LC_CTYPE, LANG, LYREN_MOTION } = process.env
+const glyphs = /utf-?8/i.test(LC_ALL || LC_CTYPE || LANG)
+const bits = stdout.isTTY ? stdout.getColorDepth() : 1
+// The painter and the page have forms for no color, for 256 and for all of them.
+const depth = bits > 8 ? 2 : bits > 4 ? 1 : 0
+const still = LYREN_MOTION === 'reduced'
 const names = numbers => [...numbers || []].map(n => '#' + n).join(' ')
 
-function overview(d) {
+// A string as in ./x boot, thick for what passes and thin for what waits. Neither part
+// vanishes by rounding.
+function string({ pass, pending }, pair) {
+  if (!pass && !pending) return ' '.repeat(17)
+  const thick = Math.round(pass * 16 / (pass + pending))
+  const n = Math.min(pending ? 15 : 16, Math.max(pass ? 1 : 0, thick))
+  return pair[0].repeat(n) + pair[1].repeat(16 - n) + ' '
+}
+
+function overview(d, pair) {
   const rows = []
   const add = (label, value, jump) => rows.push([field(label, 19) + value, jump])
   add('Conformance cases', `${fmt(d.caseCount)} cases in ${d.shards.length} files`, '2')
@@ -20,9 +36,7 @@ function overview(d) {
   add('Passing claims', `${fmt(d.claims.pass)} / ${fmt(total(d.claims))} recorded`, '2@pass')
   for (const [key, label] of Object.entries(phases)) {
     const row = d.phases[key]
-    const n = total(row) ? Math.round(row.pass * 16 / total(row)) : 0
-    const bar = '[' + '='.repeat(n) + ' '.repeat(16 - n) + '] '
-    add(label, bar + field(percent(row.pass, total(row)), 8)
+    add(label, string(row, pair) + field(percent(row.pass, total(row)), 8)
       + field(fmt(row.pass), 6) + 'pass   ' + fmt(row.pending) + ' pending', '2@' + key)
   }
   for (const [key, label] of Object.entries(evidence)) {
@@ -75,8 +89,89 @@ function encode(d, heading, summary) {
 const keys = { up:1, down:2, left:4, right:5, pageup:6, pagedown:7, backspace:8,
   tab:9, return:13, escape:27, home:11, end:12 }
 
-async function display(program, data) {
-  const child = spawn(program, { stdio:['pipe', 'inherit', 'inherit'] })
+// The painter of ./x boot, with one string for each phase of the snapshot. It takes a
+// line for each order and ends a frame by leaving the synchronized mode of terminals.
+// .x/lyre/painter.lyr lists the orders. The picture has 14 to 27 rows and stands right
+// of the overview.
+const left = 76, synchronized = '\x1b[?2026l'
+
+function lyre(program, d) {
+  const stdio = ['ignore', 'ignore', 'ignore', 'pipe', 'pipe', 'pipe']
+  const child = spawn(program, { stdio })
+  const [, , , orders, picture, answers] = child.stdio
+  const strings = Object.keys(phases).map(key => d.phases[key])
+  let text = '', shown = '', room = null, page = '', row = -1
+  let ready = false, busy = false, late = false, moves = 0, timer = null
+  const gone = () => { child.killed = true; clearTimeout(timer); flush('') }
+  for (const stream of [child, orders, picture, answers]) stream.on('error', gone)
+  child.on('exit', gone)
+  answers.resume()
+
+  // The page and the picture go out together, so that neither flickers.
+  function flush(frame) {
+    if (page + frame) stdout.write(page + frame)
+    page = ''
+  }
+  function ask() {
+    late = busy
+    if (busy || child.killed || !room) return
+    busy = true
+    // Ending a turn at once puts the sway back, so that the picture at rest stays put.
+    orders.write(!still ? 'f\n' : ready ? 'e 0\nq\n' : 'q\n')
+  }
+  picture.setEncoding('utf8').on('data', part => {
+    text += part
+    const end = text.lastIndexOf(synchronized)
+    if (end < 0) return
+    const frame = text.slice(0, end + synchronized.length)
+    text = text.slice(end + synchronized.length)
+    busy = false
+    ready = true
+    // The painter counts columns from the left edge of its picture.
+    flush(room === null ? '' : `\x1b[${room};${left}H` + frame.replace(/\x1b\[(\d+)G/g,
+      (_, column) => `\x1b[${Number(column) + left - 1}G`))
+    // A hand on the strings for the last frames, so that they come to rest.
+    if (moves === 24) orders.write('h 18\n')
+    // A page that came during a frame has gone over it, so paint again.
+    if (late) return ask()
+    if (!still && moves-- > 0) timer = setTimeout(ask, 30)
+  })
+
+  // Tell the layout, and forget the last picture because the page went over it.
+  function show(frame, next) {
+    const free = (stdout.rows >= 28 ? 2 : 0) + 8
+    const wide = Math.min(56, stdout.columns - left)
+    const high = Math.min(27, stdout.rows - free, wide >> 1)
+    if (!next || child.killed || high < 14) {
+      room = null
+      page += frame
+      return flush('')
+    }
+    const layout = `c 0 ${wide} 0 ${strings.length} ${depth} ${high} ${wide}`
+    if (layout !== shown) {
+      orders.write(layout + '\n' + strings.map(({ pass, pending }, i) =>
+        `s ${i} ${!pass ? 'w' : pending ? 'r' : 'd'}\n`).join(''))
+      shown = layout
+      moves = 48
+    }
+    orders.write('r\n')
+    const string = next - 5
+    if (!still && row !== next && strings[string]?.pass) {
+      orders.write(`h 0\np ${string} ${12 + next * 7 % 24} 32\n`)
+      moves = Math.max(moves, 70)
+    }
+    row = next
+    room = free - 4
+    page += frame
+    if (!ready) flush('')
+    clearTimeout(timer)
+    ask()
+  }
+  return { show, stop: () => { room = null; clearTimeout(timer); orders.end('x\n') } }
+}
+
+async function display(program, data, art) {
+  const child = spawn(program, { stdio:['pipe', 'pipe', 'inherit'] })
   const send = key => {
     const event = Buffer.alloc(12)
     event.writeUInt32LE(key)
@@ -90,10 +185,23 @@ async function display(program, data) {
     else if (Object.hasOwn(keys, key.name)) send(keys[key.name])
     else if (s && /^[ -~]$/.test(s)) send(s.charCodeAt(0))
   }
-  const length = Buffer.alloc(4)
-  length.writeUInt32LE(data.length)
+  // A zero byte ends a page, and the byte after it says what the lyre does.
+  let rest = Buffer.alloc(0)
+  child.stdout.on('data', part => {
+    rest = Buffer.concat([rest, part])
+    for (let end; (end = rest.indexOf(0)) >= 0 && end + 1 < rest.length;) {
+      const page = rest.toString('utf8', 0, end)
+      if (art) art.show(page, rest[end + 1])
+      else stdout.write(page)
+      rest = rest.subarray(end + 2)
+    }
+  })
+  const head = Buffer.alloc(12)
+  head.writeUInt32LE(data.length)
+  head.writeUInt32LE(depth ? 1 : 0, 4)
+  head.writeUInt32LE(glyphs ? 1 : 0, 8)
   child.stdin.on('error', e => { if (e.code !== 'EPIPE') throw e })
-  child.stdin.write(length)
+  child.stdin.write(head)
   child.stdin.write(data)
   resize()
   stdout.on('resize', resize)
@@ -106,13 +214,14 @@ async function display(program, data) {
       child.on('exit', code => resolve(code ?? 1))
     })
   } finally {
+    art?.stop()
     stdout.off('resize', resize)
     stdin.off('keypress', press)
     stdin.off('end', end)
   }
 }
 
-const [, , file, program] = process.argv
+const [, , file, program, painter] = process.argv
 const live = program && stdin.isTTY && stdout.isTTY && process.env.TERM !== 'dumb'
 let active = false
 function restore() {
@@ -126,10 +235,11 @@ function restore() {
 try {
   do {
     const d = readSnapshot(readFileSync(file, 'utf8'))
-    const heading = `Lyren   ${d.revision.slice(0,9)}   ${clean(d.generatedAt)}   Recorded claims`
-    const summary = overview(d)
+    const heading = ['progress', d.revision.slice(0,9), clean(d.generatedAt),
+      'recorded claims'].join(', ')
+    const summary = overview(d, live && glyphs ? '━─' : '=-')
     if (!live) {
-      console.log(heading + '\n' + summary.map(([text]) => text).join('\n'))
+      console.log('Lyren  ' + heading + '\n' + summary.map(([text]) => text).join('\n'))
       break
     }
     if (!active) {
@@ -140,7 +250,8 @@ try {
       for (const signal of ['SIGINT','SIGTERM','SIGHUP']) process.on(signal, () => process.exit(1))
       stdout.write('\x1b[?1049h\x1b[?25l')
     }
-    const status = await display(program, encode(d, heading, summary))
+    const art = painter && glyphs ? lyre(painter, d) : null
+    const status = await display(program, encode(d, heading, summary), art)
     if (status !== 42) {
       process.exitCode = status
       break

@@ -77,6 +77,17 @@ validated rows and keystrokes to the [Lyren viewer](../dashboard/tui.lyr).
 No npm install or HTML build is required. A pipe or `TERM=dumb` prints a plain
 summary with Node alone.
 
+The overview draws each phase as a string of `./x boot`. The thick part in brass is what
+passes and the thin part is what waits. In a window of at least 104 columns and 24 rows
+the lyre of the boot stands beside it, with the six phases as its strings from left to
+right. A string of dots is a phase in which nothing passes yet. Select a phase to pluck
+its string. The lyre needs `.work/lyre`, which a boot in a terminal keeps on a Mac with
+Apple silicon. If its sources have changed since, or on another system, the overview
+stands alone.
+
+`NO_COLOR` turns the colors off, a locale without UTF-8 gives an ASCII form, and
+`LYREN_MOTION=reduced` shows the lyre at rest.
+
 | Key | Action |
 | --- | --- |
 | `1` to `5`, Tab, left or right | Switch between Overview, Cases, Rules, Areas and Issues |
@@ -100,14 +111,41 @@ current counts minus the earlier counts. Save a copy with **Download JSON**
 before refreshing if you need a local baseline.
 
 The [viewer](../dashboard/index.html) has no compiler dependency. Open it
-directly and choose a file, or serve `index.html`, `style.css`,
-`snapshot.js`, `dashboard.js` and `progress.json` together from one HTTP directory. Reload
-after replacing the JSON. The viewer checks the schema, unique IDs and
+directly and choose a file, or serve the root of the repository over HTTP and open
+`/.x/dashboard/index.html`. It takes `progress.json` from its own directory or else from
+`.work`. Reload after replacing the JSON. The viewer checks the schema, unique IDs and
 totals before replacing the display. It reads selected files locally.
 
-For one portable file, `./x dashboard` embeds the saved JSON and viewer in
-`.work/dashboard.html`. It runs no probes. A previously packaged HTML file
-keeps its snapshot until you open another JSON file or package it again.
+For one portable file, `./x dashboard` embeds the saved JSON, the viewer, the
+fonts and the mark in `.work/dashboard.html`. The file loads nothing else. The command
+runs no probes. A previously packaged HTML file keeps its snapshot until you open another
+JSON file or package it again.
+
+### The look
+
+The dashboard and the [site](../../site/DESIGN.md) are one product. Colors and faces come
+from [palette.css](../../site/ui/palette.css), and [style.css](../dashboard/style.css)
+brings only the layout. Both are dark in either setting of the system. A print has dark
+ink on white paper.
+
+The overview answers three questions in order. Is main green? A snapshot cannot know,
+so the first button leads to the checks of its commit. What is in work? The open linked
+issues, those with the most cases, files, rules and areas first. What is next? The next
+step of each work area. The counts follow.
+
+Shapes carry each state, so the page also reads without its colors:
+
+| State | Shape |
+| --- | --- |
+| Claims that pass | A solid string |
+| Pending claims | A string of dots |
+| Rule with evidence on both sides, on one side | A star, half a star |
+| Rule with models only, without evidence | A ring, a dot |
+| Issue that is open, closed, unverified | A ring, a disk, a broken ring |
+
+In the picture on the overview each string is one file of cases, and each star on it is a
+pending claim. Point at a string to read its name, and click it to see its cases. The
+search on the page Cases does the same for the keyboard.
 
 ## Verify
 
@@ -124,4 +162,7 @@ node --test .x/dashboard/dashboard.test.mjs
 
 The tests recount claims, check the manifest, exercise linked issues,
 filtering, comparison and invalid files, and check desktop and phone widths.
-The terminal test also checks that quitting and Ctrl+C restore terminal settings.
+They also check that the page loads nothing, the contrast of each text on the screen
+and in print, the way of the keyboard, reduced motion and very long titles.
+The terminal test also checks that quitting and Ctrl+C restore terminal settings, the
+forms without color and without UTF-8, and the lyre if there is a painter.

@@ -33,10 +33,25 @@ if [ "${1-}" = dashboard ]; then
     [ -s .work/progress.json ] || { echo 'Run ./x progress first.' >&2; exit 1; }
     page=$(mktemp .work/page.XXXXXXXX)
     trap 'rm -f "$page"' EXIT
+    # The page loads nothing, so each file that a style names goes into it.
+    embed() {
+        while IFS= read -r line; do
+            file=${line#*url(../../}
+            if [ "$file" = "$line" ]; then printf '%s\n' "$line"; continue; fi
+            file=${file%%)*}
+            case $file in *.svg) kind=image/svg+xml ;; *) kind=font/ttf ;; esac
+            printf '%s' "${line%%url(*}url(data:$kind;base64,"
+            base64 < "$file" | tr -d '\n'
+            printf '%s\n' ")${line#*)}"
+        done
+    }
     {
         sed '/^<link /,$d' .x/dashboard/index.html
+        echo '<link rel="icon" href="url(../../site/public/assets/mark.svg)">' | embed |
+            sed 's/"url(\(.*\))"/"\1"/'
         echo '<style>'
-        cat .x/dashboard/style.css
+        cat site/ui/palette.css
+        embed < .x/dashboard/style.css
         echo '</style></head><body><script type="application/json" id="snapshot">'
         sed 's/</\\u003c/g' .work/progress.json
         echo '</script><script>'
@@ -94,7 +109,13 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
         bash .x/join.sh lyren/build/native/records.lyr \
             .x/dashboard/tui.lyr .x/dashboard/screen.lyr > "$work/tui.lyr"
         progress_program tui "$boot/bind" "$boot/link" "$boot/link"
-        node .x/dashboard/terminal.mjs "$snapshot" "$work/tui"
+        # A boot on a Mac keeps the painter of its lyre. Take it if it is still current.
+        painter=
+        if [ -x .work/lyre ] &&
+            bash -c '. .x/lyre.sh; lyre_unit' | cmp -s - .work/lyre.lyr; then
+            painter=.work/lyre
+        fi
+        node .x/dashboard/terminal.mjs "$snapshot" "$work/tui" "$painter"
         exit
     fi
     if [ "$#" != 1 ] && { [ "$#" != 2 ] || [ "$2" != --github ]; }; then
