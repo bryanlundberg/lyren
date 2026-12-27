@@ -211,6 +211,7 @@ let refuse_expected : bytes -> u32 -> u32 -> bool :=
       let _ := note_reason e reason_row expected found;
       0 < reject_rule e rule_effect nowhere
     )
+    | _ when awaits_beyond e expected found -> 0 < reject_rule e rule_effect nowhere
     | _ -> (
       let _ := note_mismatch e reason_expects expected found;
       false
@@ -221,7 +222,9 @@ let refuse_expected : bytes -> u32 -> u32 -> bool :=
 let exceeds_bound : bytes -> u32 -> u32 -> u32 -> bool :=
   | e kind written found -> match kind with
     | 3 when is_arrow e (resolve e written) ->
-      differs_only_in_row e (resolve e written) (resolve e found)
+      match differs_only_in_row e (resolve e written) (resolve e found) with
+        | true  -> true
+        | false -> awaits_beyond e written found
     | _                                     -> same_shape e written found
 
 // Chapter 28. Retry a failed comparison with the function's own row. A fresh
@@ -248,6 +251,48 @@ let fits_with_row : bytes -> u32 -> u32 -> bool :=
         | 0 when row = type_effects e wanted -> false
         | _ -> unify e (arrow_with_row e wanted later row nowhere) found
     )
+
+// Whether two types differ only in what a future runs, itself or as the result of a
+// function. No type writes that row, so no reason says how to add to it.
+let awaits_beyond : bytes -> u32 -> u32 -> bool :=
+  | e wanted found -> match with_pending e wanted found with
+    | 0     -> false
+    | wider -> unify e wider found
+
+// The type wanted with the row of the future found in place of its own, or zero.
+let with_pending : bytes -> u32 -> u32 -> u32 :=
+  | e wanted found -> (
+    let left  := resolve e wanted;
+    let right := resolve e found;
+    let row   := type_effects e right;
+    match type_kind e left with
+      | _ when opposite (type_kind e left = type_kind e right) -> 0
+      | 10 when elaborate_step e 0 ->
+        match with_pending e (type_second e left) (type_second e right) with
+          | 0      -> 0
+          | result -> arrow_with_row e left result row nowhere
+      | 14 -> (
+        let first := with_result e (type_first e left) (type_first e right);
+        new_type e type_future first (type_second e left) row nowhere
+      )
+      | _  -> 0
+  )
+
+// The same for what a future gives, whose rows may differ too.
+let with_result : bytes -> u32 -> u32 -> u32 :=
+  | e wanted found -> (
+    let left  := resolve e wanted;
+    let right := resolve e found;
+    match type_kind e left with
+      | _ when opposite (type_kind e left = type_kind e right) -> wanted
+      | _ when opposite (elaborate_step e 0) -> wanted
+      | 10 -> (
+        let result := with_result e (type_second e left) (type_second e right);
+        arrow_with_row e left result (type_effects e right) nowhere
+      )
+      | 14 -> with_pending e left right
+      | _  -> wanted
+  )
 
 // meets_expected already compared arrows. Alternatives can also differ in
 // the rows of functions inside a product, an option or an array.

@@ -129,7 +129,7 @@ second use. If the checker refuses a content in a rule, it has to refuse every c
 with that content there, too. It may say other words.
 
 ```text
-contents: 1435 programs, 0 pairs of a content and a rule wrong
+contents: 1323 programs, 0 pairs of a content and a rule wrong
 ```
 
 | Line | Meaning |

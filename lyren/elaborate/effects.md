@@ -20,6 +20,14 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   See [chapter 28](../.x/spec/28-computation.md#effects), the
   [written rows](../.x/tests/effects/rows/written.lyr) and
   [#3612](https://github.com/ubugeeei-prod/lyren/issues/3612).
+- **Futures in types.** A type may say `future t`, as in
+  `| (f : u8 -> future bool) -> (u8 7 |> f).await`. No chapter says how it names
+  latent effects, so it has none, and a future that logs is an `effect` error there,
+  as [INF.PIPE](../.x/tests/inference/pipelines/effects.lyr) shows. The written type
+  does not tell what the future retains, so a task that takes or awaits one is
+  `unsupported sync`. A future that owns a linear value is `unsupported generic`
+  where such a type is expected. A payload or a field of a declared type may not be
+  a future yet. `x |> .await` is a type error, since `.await` needs a value before it.
 - **Effect rows.** A row is a union: its order and a repeated effect mean
   nothing, and `state, state r` is `state`. `diverge` counts anywhere in
   it. Effects named beside a variable are not part of what the variable

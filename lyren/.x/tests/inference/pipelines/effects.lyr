@@ -54,7 +54,8 @@ let future_stage := (
       | (f : future (u8 -> bool)) -> u8 7 |> f.await
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     context := "",
     verdict := accept,
     inferred := "future (u8 -> bool) -> bool / async",
@@ -68,7 +69,8 @@ let future_call := (
       | (f : u8 -> future bool) -> (u8 7 |> f).await
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     context := "",
     verdict := accept,
     inferred := "(u8 -> future bool) -> bool / async",
@@ -82,7 +84,8 @@ let no_automatic_await := (
       | (f : u8 -> future bool) -> u8 7 |> f.await
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     context := "",
     verdict := reject,
     rule := missing_awaitable,
@@ -98,7 +101,8 @@ let both := (
       | (f : u8 -> future (result bool u16)) -> (u8 7 |> f).await?
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     context := "",
     verdict := accept,
     inferred := "(u8 -> future (result bool u16)) -> bool / async, fail u16",
@@ -112,7 +116,8 @@ let no_section := (
       | (x : future u8) -> x |> .await
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     context := "",
     verdict := reject,
     rule := missing_receiver,
@@ -196,4 +201,180 @@ let both_ok := (
     inferred := "result u8 u16",
   ),
   execute := (status := pass, value := "ok 7"),
+)
+
+// The call without a pipe has the type of the stage in INF.PIPE.016.
+let direct_stage := (
+  id := "INF.PIPE.037",
+  source := raw """
+    let target :=
+      | (f : future (u8 -> bool)) -> f.await (u8 7)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := accept,
+    inferred := "future (u8 -> bool) -> bool / async",
+  ),
+)
+
+// It also has the verdict of INF.PIPE.018 at the same operand.
+let direct_no_await := (
+  id := "INF.PIPE.038",
+  source := raw """
+    let target :=
+      | (f : u8 -> future bool) -> f.await (u8 7)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := reject,
+    rule := missing_awaitable,
+    at := (line := 2, text := "f.await"),
+    message := "The function is not awaitable.",
+  ),
+)
+
+let runs_call := (
+  id := "INF.PIPE.039",
+  source := raw """
+    let target :=
+      | (f : u8 -> future (result u8 u16)) -> (u8 7 |> f).await?
+
+    let main :=
+      | () -> with attempt (target (| x -> future (ok (x + 1))))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := accept,
+    inferred := "(u8 -> future (result u8 u16)) -> u8 / async, fail u16",
+  ),
+  execute := (status := pass, value := "ok 8"),
+)
+
+// The type of the stage says that awaiting its future does nothing else.
+let hidden_effect := (
+  id := "INF.PIPE.040",
+  source := raw """
+    let target :=
+      | (f : u8 -> future u8) -> (u8 7 |> f).await
+
+    let later :=
+      | (x : u8) -> future (
+        log "x";
+        x
+      )
+
+    let main :=
+      | () -> target later
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 11, text := "later"),
+    message := "The future logs, and the stage does not say so.",
+  ),
+)
+
+// The same function under another name with a written type.
+let hidden_by_alias := (
+  id := "INF.PIPE.041",
+  source := raw """
+    let later :=
+      | (x : u8) -> future (
+        log "x";
+        x
+      )
+
+    let target : u8 -> future u8 := later
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "u8 -> future u8",
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 7, text := ": u8 -> future u8"),
+    message := "The future logs, and the type does not say so.",
+  ),
+)
+
+// Here the result differs too, so this is no matter of effects.
+let other_result := (
+  id := "INF.PIPE.042",
+  source := raw """
+    let later :=
+      | (x : u8) -> future (
+        log "x";
+        x
+      )
+
+    let target : u8 -> future bool := later
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "u8 -> future bool",
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 7, text := ": u8 -> future bool"),
+    message := "The future gives another type.",
+  ),
+)
+
+let pure_alias := (
+  id := "INF.PIPE.043",
+  source := raw """
+    let later :=
+      | (x : u8) -> future (x + 1)
+
+    let target : u8 -> future u8 := later
+
+    let main :=
+      | () -> (u8 7 |> target).await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "u8 -> future u8",
+    verdict := accept,
+    inferred := "u8 -> future u8",
+  ),
+  execute := (status := pass, value := "8"),
+)
+
+// The function that the future gives has the effect.
+let hidden_in_stage := (
+  id := "INF.PIPE.044",
+  source := raw """
+    let target :=
+      | (f : future (u8 -> bool)) -> u8 7 |> f.await
+
+    let main :=
+      | () -> (
+        let loud := future (
+          | (x : u8) -> (
+            log "x";
+            true
+          )
+        );
+        target loud
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 12, text := "loud"),
+    message := "The stage logs, and its type does not say so.",
+  ),
 )

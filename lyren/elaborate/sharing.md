@@ -146,6 +146,28 @@ nothing about the next one (MEM.SHARE.278). A function that also takes a future 
 that one, as `second (future ())` or a local name of a generic function does. Its result
 stays with its inputs, and what one call meets counts for all (MEM.SHARE.280-282).
 
+### Functions
+
+The type of a function shows neither what it captured nor what a prefix was given. The
+checker keeps beside it whether one of those has to stay, as it does for a future. That
+goes to another name, to a written type, to the type that several arms share and to each
+of the clauses that an input selects. A function or a future that a call gives may keep
+any argument of that call. If one may not cross, neither may the result: a `fork` of it
+is `unsupported sync`, since only the body could tell, and an ownership error where the
+body did. So `add r` for an `rc`, a `slice (cell u32)` or a `ptr u32` stays, and for
+a `box u32` it can cross ([EFF.TASK.852](../.x/tests/effects/tasks/forks.lyr)).
+
+A function may send its input to a task. Then each argument has to cross, also as a part
+of a tuple. The verdict stands at the name of that function. [relays.lyr](relays.lyr)
+follows an input that goes on: as the argument of such a function, or captured by a
+function or a future that goes. Which captured input goes is not told apart, so all do.
+An input that only runs here stays free. What one call brings says nothing of another
+one (EFF.TASK.851). The attacks named `task_` in
+[tests/soundness/ownership](../../tests/soundness/ownership) show both sides.
+
+A written `future t` does not tell what it keeps. So it never crosses, whatever a
+call gives for it, and each call that takes one may still await it here.
+
 ## Suspension
 
 An effect that may suspend checks the live bindings of the current body.

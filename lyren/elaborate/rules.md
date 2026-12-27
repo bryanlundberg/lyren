@@ -346,7 +346,7 @@ have the rules for [guards and patterns](guards.md) and for
   future has no effect and the effects of `e` stay latent in its type.
   Its moves happen when it is made, since a future owns its captures. A
   future has one owner and never copies. `.await` consumes it and adds
-  `async` and its latent effects.
+  `async` and its latent effects. [Effects](effects.md) gives `future t` in types.
 - **Scopes of futures.** `join` and `race` take one product of futures, as in
   `join (f, g)`, `join (f,)` or `jobs |> join`, and give a future, as
   [chapter 29](../.x/spec/29-concurrency.md#inputs-and-effects) says. Making

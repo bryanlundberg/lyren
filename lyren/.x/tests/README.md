@@ -340,11 +340,11 @@ fails shows its exit status, never a verdict.
   RUN.UNIT.017 observes, and so are `result_mismatch` and `input_mismatch`, as
   INF.NAME.018 and 019 observe. An input that does not fit the written signature is
   `type` at that input, as INF.NAME.031 and INF.PAT.028 observe, and `missing_awaitable`
-  is type at the `.await` of a value that is no future, as INF.PROJ.011 observes. A race
-  without a child is `type` at the call and one whose children give different types at
-  the child that differs, so `empty_race` and `race_domain` are type, as EFF.BATCH.252
-  and 256 observe. A postfix `?` after a value that is no result is `type` at the
-  operand, so `expected_result` is type, as EFF.FAIL.015 and INF.PIPE.015 observe. A
+  is type at the `.await` of no future (INF.PROJ.011), and `missing_receiver` at one of
+  no value (INF.PIPE.020). A race without a child is `type` at the call and one whose
+  children give different types at the child that differs, so `empty_race` and
+  `race_domain` are type (EFF.BATCH.252, 256). A postfix `?` after a value that is no
+  result is `type` there, so `expected_result` is type (EFF.FAIL.015, INF.PIPE.015). A
   function without the inputs or the result that another function asks of it is `type`
   at it, so `expected_product`, `expected_arrow` and `expected_pair` are type, as
   INF.OP.009, 010 and 012 observe. A

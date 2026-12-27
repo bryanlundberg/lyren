@@ -23,6 +23,10 @@ let captures_stay   := 1
 
 let captures_untold := 2
 
+// The answer of a type that says nothing of what a future retains: one that the source
+// writes, or that of a call that may have kept its arguments. No name stands before it.
+let captures_written := 2
+
 // Nothing stands in the way, but the body may change a place outside. So it needs that
 // place itself, and no copy of the memory will do, see note_leaving.
 let captures_change := 7
@@ -130,21 +134,9 @@ let close_crossing_state : bytes -> (u32, u32) -> u32 -> u32 :=
 
 let mark_closure_crossing : bytes -> u32 -> u32 -> u32 :=
   | e answer ty -> (
-    let t := resolve e ty;
-    let _ := match true with
-      | _ when t = 0 -> 0
-      | _ when opposite (answer % 4 = captures_stay) -> 0
-      | _ when type_kind e t = type_arrow            -> add_note e t note_stays
-      | _                                            -> 0;
+    let _ := hide_captures e (resolve e ty) (answer % 4);
     ty
   )
-
-let note_arrow_stays : bytes -> u32 -> u32 -> u32 :=
-  | e left right -> match has_note e left note_sends with
-      | false -> 0
-      | true  -> match has_note e right note_stays with
-        | true  -> add_note e left note_stays
-        | false -> 0
 
 let perhaps_duty : bytes -> u32 -> u32 -> bool :=
   | e i floor -> match i < floor with
@@ -202,7 +194,7 @@ let note_crossing : bytes -> u32 -> u32 -> u32 -> u32 :=
         let arrives := arrival_of how;
         let forked  := open / 65536;
         let _       := match 0 < forked with
-          | false -> 0
+          | false -> capture_input e index
           | true  -> match index < forked - 1 with
             | true  -> mark_crossed e (binding_type e index) arrives passage_levels
             | false -> 0;
@@ -238,7 +230,8 @@ let mark_crossed : bytes -> u32 -> arrival -> u32 -> u32 :=
           | with_others -> add_note e t note_stays
           | for_itself  -> 0
       )
-      | 10   -> add_note e t note_sends
+      | 10   -> send_function e t
+      | 14   -> mark_crossed e first how (depth - 1) + send_made e
       | 68   -> mark_crossed e first for_itself (depth - 1)
       | 75   -> 0
       | 76   -> mark_crossed e first with_others (depth - 1)
@@ -333,6 +326,12 @@ let passage_of : bytes -> u32 -> arrival -> u32 -> u32 -> passage :=
       | 16   -> fields_passage e first how inside depth may_cross
       | 9    -> passage_of e (lent_alone e first) how inside (depth - 1)
       | 10   -> function_passage e t (type_second e t) depth
+      | 12   -> (
+        let own := passage_of e first how inside (depth - 1);
+        match type_second e t with
+          | 0     -> own
+          | later -> worse own (passage_of e later how inside depth)
+      )
       | 14   -> future_passage e t first depth
       | 34   -> held_back e t
       | 35   -> held_back e t
@@ -394,7 +393,8 @@ let worse : passage -> passage -> passage :=
 // loan of a cell that it retains.
 let function_passage : bytes -> u32 -> u32 -> u32 -> passage :=
   | e t result depth -> match true with
-    | _ when has_note e t note_stays                 -> held_back e t
+    | _ when has_note e t note_stays -> held_back e t
+    | _ when 0 < hiding_of e t       -> not_told
     | _ when row_has (type_effects e t) effect_state -> not_told
     | _ -> match passage_of e result for_itself 0 (depth - 1) with
       | may_cross     -> may_cross
@@ -452,7 +452,8 @@ let check_crossing : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
       | false -> false;
     let _ := match answer % 4 with
       | 1 when answer = captures_stay -> refuse_capture e direct since fork
-      | 1            -> refuse_capture e direct since (answer / 4)
+      | 1 -> refuse_capture e direct since (answer / 4)
+      | 2 when answer = captures_written -> unsupported e missing_sync at
       | 2            -> unsupported e missing_sync (answer / 4)
       | _ when named -> 0
       | _ when row_has (type_effects e future) effect_state ->
