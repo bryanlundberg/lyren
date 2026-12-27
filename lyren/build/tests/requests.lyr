@@ -25,6 +25,7 @@ let main : u32 -> u32 :=
     let _      := module_rejections driver work;
     let _      := first_broken driver work;
     let _      := stopped_modules driver work;
+    let _      := wide_package driver work;
     let _      := lint_rule driver work;
     let _      := unread_inputs driver work;
     let _      := rule_cache driver work;
@@ -522,7 +523,7 @@ let stopped_modules : u32 -> u32 -> u32 :=
     let _    := ensure (code = 1) "A stopped configuration passed.\n";
     let head := "app/.config.lyr:8:5  error[C15] Configuration out of memory\n";
     let _    := expect_text err head;
-    let _    := expect_text err "  = help: It has 1 MiB.";
+    let _    := expect_text err "  = help: It has 4 MiB.";
     untouched dir
   )
 
@@ -537,3 +538,37 @@ let stopped_app : u32 -> u32 -> bytes -> bytes -> bytes -> u32 :=
     let _    := located_at err text "run ";
     under work name
   )
+
+// 180 libraries, each of which depends on three others. The program that evaluates them
+// needs more than 1 MiB.
+let wide_package : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let dir   := fixture_copy work "wide package";
+    let words := replace (ordinary_app 0) "(binary, external" "(binary, external, lib";
+    let head  := "let {pub} project := package (targets := [";
+    let all   := cat (parts 0) (literal head) (part_names 0 180);
+    let wide  := replace words head (record_text all);
+    let _     := app_module dir wide;
+    expect_text (build_app driver dir 0) "Built"
+  )
+
+let parts : u32 -> u32 :=
+  | k -> match k with
+    | 180 -> literal ""
+    | _   -> (
+      let first := match k with
+        | _ when k < 3 -> 0
+        | _            -> k - 3;
+      let name := append (literal "part") (digits k);
+      let head := cat (literal "let ") name (literal " := lib (name := \"");
+      let deps := cat (literal "\", deps := [") (part_names first k) (literal "])\n");
+      append (cat head name deps) (parts (k + 1))
+    )
+
+let part_names : u32 -> u32 -> u32 :=
+  | k stop -> match k with
+    | _ when k = stop -> literal ""
+    | _ -> (
+      let name := cat (literal "part") (digits k) (literal ", ");
+      append name (part_names (k + 1) stop)
+    )

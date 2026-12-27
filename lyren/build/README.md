@@ -105,7 +105,7 @@ point at the value the module was building
 | C12 | The module exports no `package` or `workspace` |
 | C13 | The module exports more than one root |
 | C14 | The root of the module reaches stream I/O |
-| C15 | The module needs more than 1 MiB of memory |
+| C15 | The module needs more than 4 MiB of memory |
 | C16 | The module runs out of fuel, mostly because a function never ends |
 | C17 | The module stops, as at a division by zero |
 

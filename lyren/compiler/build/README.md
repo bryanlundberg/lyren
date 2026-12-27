@@ -173,8 +173,12 @@ of these codes at its declaration. No product or cache is written.
 app/.config.lyr:6:5  error[C15] Configuration out of memory
   | let run := binary (name := "run", source := part 0, deps := [facade])
   |     ^
-  = help: It has 1 MiB. A function builds its result at each call, so name shared values.
+  = help: It has 4 MiB. A function builds its result at each call, so name shared values.
 ```
+
+The prelude asks for the 4 MiB, which also raise the budget. A package of 200 targets
+fills 1 MiB. Shortly before that end the nested calls have no room any more, so such a
+package got C17 at one size and C15 at another.
 
 The mark for the memory comes from the check in the allocator of C0. The front
 end sends its branch to code that writes the mark and then goes on to the trap.
