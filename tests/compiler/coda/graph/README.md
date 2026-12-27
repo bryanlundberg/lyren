@@ -100,6 +100,7 @@ search without a bound spends the steps of `compile`.
 | [imports](modules/imports.json) | An import of each origin, with each type at the boundary |
 | [floats](modules/floats.json) | Each [operation on floats](../../../../coda/graph/floats.md) with each type. The bits of a NaN through memory, an edge and a call, a sum over a loop, and endless loops of the operations that take long |
 | [scalars](modules/scalars.json) | Floats at the boundary of an export for C, beside words, without an action |
+| [untouched](modules/untouched.json) | Floats that are only moved: over a call, around a loop and from a literal |
 | [made](modules/made.json) | Floats that no list of types and no literal names |
 | [packed_lanes](modules/packed_lanes.json) | More vectors than there are registers, in slots, over a call and around a loop where each changes its place, and the one NaN in a lane. A digit for each lane says what it is, or 1 where it has the bits that it should |
 | [vectors_carried](modules/vectors_carried.json) | A vector that is only loaded and stored, so nothing else says that the module has [fewer pages](../../../../coda/graph/vectors.md#in-the-interpreter) |

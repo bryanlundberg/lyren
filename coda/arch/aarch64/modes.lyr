@@ -1,0 +1,86 @@
+// Whether the code of a module can tell in which mode the processor computes with
+// floats. `fpcr` has that mode, and frame.lyr sets it and gives it back. That takes
+// longer than a short function does, so a module that cannot tell runs in the mode of
+// its caller.
+//
+// Only an operation on floats or vectors can tell. A literal, a load, a store and a
+// move of a float take its bits as they are.
+//
+// A function of C can change the mode. The next one gets that of the caller all the
+// same, so a module with imports always keeps it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.imports
+
+let env.package.machine.tables
+
+// Decide this before any code is written, since the ways out come first and have to
+// agree with the entries.
+let {pub} choose : bytes -> u32 :=
+  | b -> (
+    let any := match can_tell b with
+      | true  -> 0
+      | false -> 1;
+    cells.store4 b tables.any_mode any
+  )
+
+// The reader has noted whether there are vectors.
+let can_tell : bytes -> bool :=
+  | b -> match get (b, places.vectors) with
+    | 0 when imports.stop b = imports.first -> functions b imports.first
+    | _                                     -> true
+
+let functions : bytes -> u32 -> bool :=
+  | b at -> match at with
+    | _ when at = cells.load4 b places.code_end -> false
+    | _ -> (
+      let count := code.blocks b at;
+      let next  := blocks b (count + 2) (cells.load b count);
+      match next with
+        | 0 -> true
+        | _ -> functions b next
+    )
+
+// Return the place behind the blocks, or 0 if one of them can tell.
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> at
+    | _ -> (
+      let last := code.after_list b at |> body b;
+      match last with
+        | 0 -> 0
+        | _ -> blocks b (code.after_ending b last) (left - 1)
+    )
+
+// Return the place of the ending, or 0. An instruction that is not known here can tell.
+let body : bytes -> u32 -> u32 :=
+  | b at -> (
+    let next := code.after b at;
+    match next with
+      | _ when next = at -> at
+      | _ -> match code.form b at with
+        | words.on_floats   -> 0
+        | words.on_vectors  -> 0
+        | words.formless    -> 0
+        | words.literal     -> body b next
+        | words.pair        -> body b next
+        | words.single      -> body b next
+        | words.calling     -> body b next
+        | words.acting      -> body b next
+        | words.charging    -> body b next
+        | words.referring   -> body b next
+        | words.calling_ref -> body b next
+        | words.atomic      -> body b next
+        | words.spawning    -> body b next
+        | words.joining     -> body b next
+        | words.testing     -> body b next
+  )

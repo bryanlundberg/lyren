@@ -232,6 +232,11 @@ ANSWER is a wrong result, a refusal of the
 [witness](../../../../coda/machine/README.md#witness), or the reason why the model
 stopped. It shows that a run notices the mistake.
 
+The lines of [modes.txt](modes.txt) have the same form. Each makes the instruction that reads
+or sets `fpcr` one that the model does not know. A module that
+[cannot tell its mode](../../../../coda/arch/aarch64/README.md#floats-and-vectors) still gives
+its results then, so its code has none of them. One that computes with floats stops.
+
 ## Programs
 
 [system.lyr](system.lyr) starts a [program](../../../../coda/arch/aarch64/README.md#programs)
@@ -316,6 +321,7 @@ NAME | OLD => NEW | MODULE | REQUEST | ANSWER
 
 The first form is that of programs.txt, where the request starts with the way.
 [wrong_programs.txt](wrong_programs.txt) has the second form and puts a mistake
-into the lowerer, as [above](#wrong-lowerers). [reach.txt](reach.txt) has that form
+into the lowerer, as [above](#wrong-lowerers). [program_modes.txt](program_modes.txt) is for
+programs what [modes.txt](#wrong-lowerers) is for exports. [reach.txt](reach.txt) has that form
 too, but its change is no mistake: branches with a condition reach only 512 bytes,
 so those to a trap take the long form that a module needs with 1 MiB of code.

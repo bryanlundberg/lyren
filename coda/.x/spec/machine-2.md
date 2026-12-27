@@ -38,7 +38,7 @@ now.
 | `bits` `from_bits` | `fmov` |
 | `from_s` `from_u`, `widen` `narrow` | `scvtf` `ucvtf`, `fcvt` |
 | `to_s` `to_u` | Bounds checks with `fcmp` (using NaN-safe condition codes: `b.le`/`b.lt` for `fcmp a, lo`, `b.ge`/`b.hs` for `fcmp a, hi` so NaN's `C=1,V=1` traps), then `fcvtzs` / `fcvtzu` (handles `i64` directly) |
-| One NaN | `FPCR.DN` (bit 25), set at every export entry and new thread and behind every foreign call, which gets the caller's `fpcr` |
+| One NaN | `FPCR.DN` (bit 25), set at every export entry and new thread and behind every foreign call, which gets the caller's `fpcr`. A module without imports, vectors and operations on floats may leave `fpcr` alone |
 | `ref`, `call_ref`, `tail_ref` | `adrp` and `add`, or `adr`. `blr`. `br` through `x16` or `x17` |
 | `load_at` `store_at` | `ldrb` `ldrh` `ldr`, `strb` `strh` `str` |
 | `copy_at` `fill_at` | Loops. A copy starts at the end if `to − from`, without a sign, is less than n |

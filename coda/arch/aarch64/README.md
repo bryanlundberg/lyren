@@ -65,6 +65,10 @@ caller, so no value is there, and an entry has nothing to put aside.
   with that one too; a [function of C](../../system/README.md#functions-of-c) gets its first
   eight floats in `s0` or `d0` to `s7` or `d7`, further ones packed on the stack on macOS or
   in 8-byte slots on Linux, and returns a float in `s0` or `d0`.
+- To set `fpcr` and give it back takes far longer than a short function does. So a module that
+  cannot tell its mode never touches it. Such a module has [no operation](modes.lyr) on floats
+  and no vector, and may still move floats. It also has no import, since a function of C can
+  change `fpcr` and the next one gets that of the caller all the same.
 - One bit of `fpcr` is set, `DN`. The processor would hand on the bits of a NaN that goes
   in, and with this bit each NaN that an operation gives is the one of the format. So no
   instruction has to look for one.
@@ -458,6 +462,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [encoder.lyr](encoder.lyr) | The instructions as numbers |
 | [steps.lyr](steps.lyr) | One step of a value between registers, slots and literals |
 | [frame.lyr](frame.lyr) | The part of the stack that a function uses |
+| [modes.lyr](modes.lyr) | Whether a module can tell the mode for floats |
 | [operations.lyr](operations.lyr) | Operations, conversions and comparisons on registers |
 | [quotients.lyr](quotients.lyr) | Quotients of a word and a literal without division |
 | [wides.lyr](wides.lyr) | Where an instruction finds a float or a vector, and how one moves |
