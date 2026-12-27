@@ -12,8 +12,11 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   is expected, the error at `loud` is `effect` in an argument, a clause body,
   an annotated `let`, a match arm or an array. If the result must be `u8`, the
   error is `type`. After a failed comparison, [the checker](joins.lyr) tries
-  the function's own row in the expected arrow. A curried function can have
-  its row on a later arrow, so the rows in its result can grow as in a join.
+  the function's own row in the expected arrow. For an overload, it uses
+  the candidate selected by the expected input, as in
+  [chosen_effects](../../tests/compiler/inference/cases/chosen_effects.lyr).
+  A curried function can have its row on a later arrow, so the rows in its
+  result can grow as in a join.
   See [chapter 28](../.x/spec/28-computation.md#effects), the
   [written rows](../.x/tests/effects/rows/written.lyr) and
   [#3612](https://github.com/ubugeeei-prod/lyren/issues/3612).
