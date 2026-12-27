@@ -3,7 +3,7 @@
 // never allocate a record while the table is in use.
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, tag_of, third)
-let env.package.dependent.arithmetic.(by_search, constant, parts, same_product)
+let env.package.dependent.arithmetic.(by_search, constant, parts)
 let env.package.dependent.syntax.(compare_nat)
 
 // Once the orders differ, give each right-hand term its own slot.
@@ -26,22 +26,27 @@ let compare_sums :=
         | _                                 -> false
     )
 
-// Follow only older links to fresh variables or pairs of them. For
-// these, same_product compares identities without allocating.
+// Follow only older links. Fresh variables compare by record identity,
+// so a probe never has to allocate a shorter product or call conversion.
 let simple_length :=
   | (b : bytes) (x n : u32) : u32 -> (
     let (p, count, rest) := parts b x;
-    match tag_of b p with
-      | 0 when x = 0          -> n
-      | 0 when tag_of b x = 2 -> n
-      | _ when count = 0      -> 0
-      | _ when x < rest + 1   -> 0
-      | 1 -> simple_length b rest (n + 1)
-      | 69 when tag_of b (first b p) = 1 -> match tag_of b (second b p) with
-        | 1 -> simple_length b rest (n + 1)
-        | _ -> 0
-      | _                                -> 0
+    match tag_of b x with
+      | 0                -> n
+      | 2                -> n
+      | _ when count = 0 -> 0
+      | _ when x < rest + 1      -> 0
+      | _ when all_variables b p -> simple_length b rest (n + 1)
+      | _                        -> 0
   )
+
+let all_variables :=
+  | (b : bytes) (p : u32) : bool -> match tag_of b p with
+    | 1 -> true
+    | 69 when second b p < p -> match tag_of b (first b p) with
+      | 1 -> all_variables b (second b p)
+      | _ -> false
+    | _                      -> false
 
 let visit :=
   | (b : bytes) (table width x : u32) (adding : bool) : bool -> (
@@ -64,7 +69,12 @@ let visit :=
 let key :=
   | (b : bytes) (p : u32) : u32 -> match tag_of b p with
     | 1 -> p * 2654435761
-    | _ -> (first b p * 2654435761 + 1) * (second b p * 2654435761 + 1)
+    | _ -> product_key b p 1
+
+let product_key :=
+  | (b : bytes) (p acc : u32) : u32 -> match tag_of b p with
+    | 1 -> acc * (p * 2654435761 + 1)
+    | _ -> product_key b (second b p) (acc * (first b p * 2654435761 + 1))
 
 // A table has more than two slots per entry, so every probe reaches zero.
 let save :=
@@ -93,13 +103,44 @@ let take :=
         let (q, n, _) := parts b term;
         match true with
           | _ when compare_nat b count n 0 = 2 -> take b table width next p count
-          | _ when same_product b p q -> (
+          | _ when same_factors b p q -> (
             let _ := arena.store32 b slot 1;
             entry
           )
           | _                         -> take b table width next p count
       )
   )
+
+// Cancel an identical prefix. For a pair only the reverse order remains.
+let same_factors :=
+  | (b : bytes) (x y : u32) : bool -> match tag_of b x with
+    | _ when x = y -> true
+    | 1            -> false
+    | _ when tag_of b y = 1        -> false
+    | _ when first b x = first b y -> same_factors b (second b x) (second b y)
+    | _ when tag_of b (second b x) = 1 -> match first b x = second b y with
+      | true  -> second b x = first b y
+      | false -> false
+    | _                                -> same_powers b x y x y
+
+// Walk p and q together to check equal degree. For every variable in
+// x compare its multiplicity in both products. With equal degrees
+// there can be no other variables in y.
+let same_powers :=
+  | (b : bytes) (x y p q : u32) : bool -> match tag_of b p with
+    | 1 when tag_of b q = 1 -> copies b p x 0 = copies b p y 0
+    | 1 -> false
+    | _ when tag_of b q = 1 -> false
+    | _ when copies b (first b p) x 0 = copies b (first b p) y 0 ->
+      same_powers b x y (second b p) (second b q)
+    | _                                                          -> false
+
+let copies :=
+  | (b : bytes) (v p count : u32) : u32 -> match tag_of b p with
+    | 1 when v = p -> count + 1
+    | 1            -> count
+    | _ when v = first b p -> copies b v (second b p) (count + 1)
+    | _                    -> copies b v (second b p) count
 
 // Build links in reverse order over the two sums. Each link (53) starts
 // with its term and an empty second field. Visit the right terms first to

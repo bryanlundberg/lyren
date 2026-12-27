@@ -53,7 +53,7 @@ one multiplication. The constant counts the empty product, last in
 either sum. Walking the links backwards while prepending terms preserves
 the order of first occurrence in the displayed type. This takes `m*n`
 pair visits and at most `m+n` links for sums of m and n terms. Other
-products still join like terms by conversion. The
+pairs of sums still join like terms by conversion. The
 [arithmetic tests](tests/arithmetic.lyr) check both orders, a weighted
 expansion with constants and the multiplicities in a 36-variable square.
 
@@ -62,6 +62,14 @@ For one, reuse the sum. For larger numerals, link the terms in reverse
 order and take a single row of the expansion with the empty product.
 This visits each term a constant number of times even for products of
 higher degree. Multiplication by zero returns zero immediately.
+
+Multiplying a sum by a single product adds the same multiset of
+factors to each term. Distinct products stay distinct, so no search
+for like terms is needed. The constant contributes that product with
+the constant as its coefficient. Walk the reversed links once. For a
+left multiplier, take one row of the expansion. For a right multiplier,
+`append_product` keeps the existing factors first. Both paths copy the
+left factors of each multiplication and share its right operand.
 
 Adding a normalized sum to itself takes the same linear coefficient-scaling
 path as multiplication by two. Adding zero on either side reuses the sum.
@@ -89,13 +97,21 @@ offset then strictly decreases. Other links keep the usual depth check.
 
 ### Indexing products
 
-[monomials.lyr](monomials.lyr) indexes sums of variables and products of
-two variables. It checks both inputs for that shape and follows only
-strictly older links. For n terms on the right it borrows `2*n+1` words from the unused
-[arena](arena.lyr) without moving the allocation cursor. The symmetric
-hash selects a starting slot. Each match still checks the factors.
-A consumed slot stays marked so the next search can reach other terms
-with the same hash. No record can be allocated during this walk.
+[monomials.lyr](monomials.lyr) indexes products of fresh variables.
+It checks both inputs for that shape and follows strictly older links
+in each sum and product. For n terms on the right it borrows `2*n+1`
+words from the unused [arena](arena.lyr) without moving the allocation
+cursor. The symmetric hash selects a starting slot. A consumed slot
+stays marked so the next search can reach other terms with the same
+hash. No record can be allocated during this walk.
+
+Each match checks the factors by record identity. Cancel a common
+prefix and compare a remaining pair in reverse order. Longer products
+must have the same degree and the same count of each variable on the
+left. These counts already sum to the degree, so the right has no
+other factors. This takes at most quadratic work in the remaining
+degree per probe. Removing factors by conversion could allocate a
+shorter product and overwrite the live table.
 
 For comparison, `at_most` consumes equal product records in order as
 long as each right coefficient is sufficient. At the first mismatch

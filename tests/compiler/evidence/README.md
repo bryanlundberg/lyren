@@ -175,6 +175,17 @@ and keeping the coefficient at three must fail. The same 784 terms
 must satisfy `P + 3*P = 4*P` and fail against both `5*P` and `2*P` at
 `refl`. The latter catches taking the left coefficient twice.
 
+Multiplying P by x or by x*y adds the same factors to all 784 terms.
+Check both orders, combine the two orders with weights one and three
+and reject a changed factor. In `(P + 13)*x` the final term must be
+`13*x`. Request T checks the order of both factors and terms for
+`(x + 2*y + 3)*z = z*(x + 2*y + 3)`.
+
+The two cubics in `x*x*y + y = y*y*x + y` have the same degree and
+the same variables. Matching by presence alone accepted this false
+statement in a temporary checker. At x = 1 and y = 2 it says 4 = 6.
+The control uses `y*x*x` on the right.
+
 The distribution check compares `A*B + B*C` with `B*(A+C)` for sums of
 24 variables. A and C have twelve in common. Of 864 products, 288
 occur on both sides of the addition in opposite factor order. The

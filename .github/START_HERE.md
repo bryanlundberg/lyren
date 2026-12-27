@@ -74,8 +74,8 @@ The [direct native path](../lyren/coda/README.md) takes staged `u64`
 values. The [natural number checker](../lyren/compiler/dependent/numbers.md)
 multiplies numerals a limb at a time and matches shared variables before
 expanding ordered linear sums. [Part 23](../tests/compiler/evidence/README.md#numbers-of-the-kernel)
-checks every pair in a square of 36 variables. Comparisons can index
-products of one or two variables. The [shared cases](../tests/compiler/evidence/shared.lyr)
+checks every pair in a square of 36 variables. Comparisons index
+products of fresh variables. The [shared cases](../tests/compiler/evidence/shared.lyr)
 check a product of 510 terms in both orders and its scalar multiples.
 Scaling takes one pass over the coefficients after linking the terms.
 Adding a normalized sum to itself now takes the linear scalar path.
@@ -84,9 +84,10 @@ Adding a numeral on either side walks the terms in linear time and
 handles the carry across a 784-term product. A variable or product on
 the left searches the sum once. The
 [product index](../lyren/compiler/dependent/monomials.lyr) also pairs
-like terms when adding two sums, including 288 matches in
-an expansion of 864 products. Products with three factors still need
-the general search by conversion.
+like terms when adding two sums, including 288 matches in an expansion
+of 864 products. Multiplying a sum by one product visits each term once
+after linking. Tests cover 784 terms of degree three and four. Multiplying
+two sums can still require repeated insertion when either is nonlinear.
 
 Ownership, dependent types and effects come first. The
 [roadmap](../lyren/.x/roadmap.md) says in which order they are finished and then
