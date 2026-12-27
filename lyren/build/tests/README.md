@@ -293,6 +293,8 @@ In `pinned_modules` two private tool wrappers change a transitive source
 after the key is captured and put it back before publication. This makes
 the [snapshot test](../shared_cache.md#one-source-capture-per-action)
 independent of scheduling. Both workspaces must run the captured program.
+In `all_reached` the direct consumer reaches every function in its
+library. An edit must change its output with just one specialization.
 
 ### Check a large eviction reply
 

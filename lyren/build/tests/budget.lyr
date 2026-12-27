@@ -15,7 +15,7 @@ let main : u32 -> u32 :=
     let _      := check_sharing driver work;
     let _      := local_before_shared driver work;
     let _      := shared_modules driver work;
-    let _      := pinned_modules tools work;
+    let _      := source_edits tools work;
     let _      := check_choice     (under tools "evict");
     let _      := check_side_files (under tools "evict");
     let _      := check_file_sizes (under tools "evict");
@@ -56,6 +56,9 @@ let check_cache_proof : u32 -> u32 -> u32 :=
     let _     := save (under work leaf) model;
     let _     := edit work leaf "exact worker =\n    hit" "exact caller =\n    hit";
     let _     := wrong_proof driver work args "Expected ((2 = 3)";
+    let _     := save (under work leaf) model;
+    let _     := edit work leaf "compare x y)" "miss)";
+    let _     := wrong_proof driver work args "((compare x) _) = (miss result)";
     let _     := save (under work leaf) (cat model (lf 0) mixed);
     wrong_proof driver work args "Expected (((built nat) 4) = ((built nat) 3))"
   )
@@ -190,12 +193,18 @@ let shared_modules : u32 -> u32 -> u32 :=
     prints reader second run "J"
   )
 
-// Change a transitive source after hashing the action and restore it before
-// publication. The private tool copies act as barriers, without a timer.
-let pinned_modules : u32 -> u32 -> u32 :=
+let source_edits : u32 -> u32 -> u32 :=
   | tools work -> (
     let copy   := under work "snapshot tools";
     let _      := system_call "/bin/cp\t-R\t" (cat tools (literal "\t") copy);
+    let _      := pinned_modules copy work;
+    all_reached copy work
+  )
+
+// Change a transitive source after hashing the action and restore it before
+// publication. The private tool copies act as barriers, without a timer.
+let pinned_modules : u32 -> u32 -> u32 :=
+  | copy work -> (
     let dir    := copy_fixture work "mixed" "snapshot writer";
     let peer   := copy_fixture work "mixed" "snapshot reader";
     let store  := under work "snapshot cache";
@@ -227,6 +236,28 @@ let pinned_modules : u32 -> u32 -> u32 :=
     let _ := prints driver dir run "H";
     let _ := edit dir leaf "48" "47";
     prints driver dir run "J"
+  )
+
+// With every function reached, an edit needs the current specialization
+// but no previous one. Still run the result to check which input won.
+let all_reached : u32 -> u32 -> u32 :=
+  | copy work -> (
+    let dir    := copy_fixture work "packages" "all reached";
+    let files  := "/bin/cp\t-R\tlyren/build/tests/writes/.\t";
+    let _      := system_call files (under dir "app");
+    let leaf   := "shared/constant.lyr";
+    let path   := under dir leaf;
+    let source := file path;
+    let _      := save path (slice source 0 (text_at (buffer source) "let unused" 0));
+    let _      := barrier copy "specialize" (literal "printf S >> calls\n");
+    let driver := under copy "lyr";
+    let run    := "\ttest\t//app:direct";
+    let _      := prints driver dir run "*";
+    let calls  := under dir "calls";
+    let _      := save calls (literal "");
+    let _      := edit dir leaf "n + 1" "n + 2";
+    let _      := prints driver dir run "+";
+    ensure (is (file calls) "S") "Unexpected specialization count.\n"
   )
 
 let barrier : u32 -> bytes -> u32 -> u32 :=

@@ -287,9 +287,10 @@ For mixed targets, the key and lowering share the same
 
 After an S0 library edit a [linked program or suite](body_keys.lyr) can
 still reuse its product. Its own source, the plan, all tool identities and
-any full-dialect inputs must match exactly. The driver links the old and new
-sources and expands suites. A [C0 pass](../compiler/body_key.lyr) checks both
-units and follows calls from `main` with leaf inlining disabled. The driver
+any full-dialect inputs must match exactly. The driver links the new source
+and expands suites. A [C0 pass](../compiler/body_key.lyr) checks the unit
+and follows calls from `main` with leaf inlining disabled. Only if the pass
+finds an unused body does the driver process the old source. The driver
 compares the bytes outside unreachable function bodies, including signatures
 and the bodies reached through other libraries. Inferred scalar results
 must also agree. An inferred composite result keeps the whole declaration.

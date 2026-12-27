@@ -364,20 +364,33 @@ let insert_modules : u32 -> u32 -> u32 -> [u32] -> bool :=
       )
   )
 
+// Reuse across different library inputs requires at least one unused
+// body in the new unit. Find its spans first. A rejection, no spans or
+// incomplete rows rule out a hit without linking the previous input.
 let previous_matches : u32 -> u32 -> u32 -> bool :=
   | keys prior unit -> match prior with
     | 0 -> false
-    | _ -> match end_of (run_image (tool "interfaces") prior) with
-      | stopped _       -> false
-      | finished linked -> same_program keys (record_byte prior 0) linked unit
+    | _ -> match record_byte prior 0 with
+      | 84 -> match end_of (run_image (tool "suite") unit) with
+        | stopped _         -> false
+        | finished expanded -> current_bodies keys prior (with_runtime expanded)
+      | _ -> current_bodies keys prior unit
 
-let same_program : u32 -> u32 -> u32 -> u32 -> bool :=
-  | keys mode old now -> match mode with
+let current_bodies : u32 -> u32 -> u32 -> bool :=
+  | keys prior now -> match end_of (run_image keys now) with
+    | stopped _ -> false
+    | finished spans -> match length spans with
+      | 0 -> false
+      | _ when 0 < length spans % 12 -> false
+      | _ -> match end_of (run_image (tool "interfaces") prior) with
+        | stopped _    -> false
+        | finished old -> same_program keys (record_byte prior 0) old now spans
+
+let same_program : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | keys mode old now spans -> match mode with
     | 84 -> match end_of (run_image (tool "suite") old) with
-      | stopped _  -> false
-      | finished a -> match end_of (run_image (tool "suite") now) with
-        | stopped _  -> false
-        | finished b -> equal_consumer keys (with_runtime a) (with_runtime b)
+      | stopped _         -> false
+      | finished expanded -> compare_bodies keys (with_runtime expanded) now spans
     | _  -> (
       let request := match record_byte old 0 with
         | 10 -> old
@@ -386,20 +399,12 @@ let same_program : u32 -> u32 -> u32 -> u32 -> bool :=
         | stopped _ -> false
         | finished answer -> match is answer "S" with
           | false -> false
-          | true  -> equal_consumer keys old now
+          | true  -> compare_bodies keys old now spans
     )
 
 // Compare each retained region in the original input, including string
 // literals that C0 decodes in place. The third word of each row keeps
 // the scalar result type even when the declaration infers it.
-let equal_consumer : u32 -> u32 -> u32 -> bool :=
-  | keys old now -> match end_of (run_image keys now) with
-    | stopped _ -> false
-    | finished spans -> match length spans with
-      | 0 -> false
-      | _ when 0 < length spans % 12 -> false
-      | _                            -> compare_bodies keys old now spans
-
 let compare_bodies : u32 -> u32 -> u32 -> u32 -> bool :=
   | keys old now spans -> match end_of (run_image keys old) with
     | stopped _ -> false

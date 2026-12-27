@@ -169,7 +169,8 @@ and remote action formats are unchanged.
 
 In the [model](../../tests/dependent/shared_cache.lyr), `publish_pinned` produces
 a row with evidence for the same snapshot, or no row on failure.
-Two matching reads [cannot provide that evidence](../../tests/dependent/reject/shared_cache.lyr).
+Two matching reads
+[cannot provide that evidence](../../tests/dependent/reject/shared_cache.lyr).
 The [regression](tests/budget.lyr) changes a transitive import after
 keying and restores it before publication. The producer and a fresh
 consumer must both print H. A subsequent edit must print J.
@@ -272,3 +273,34 @@ index miss and one build. Reverting needed two GETs. Adding the same
 comment on a fresh producer and the warm consumer needed only one index
 GET after publication. The next build sent none. All 95 images matched
 the corresponding clean builds.
+
+## Check the current consumer first
+
+A comparison can only succeed with a nonempty list of complete spans from
+the current unit. Check this condition before linking the old input.
+In the [model](../../tests/dependent/shared_cache.lyr), `current_first`
+proves that reversing two independent checks preserves the decision if the
+comparison still receives its arguments in the same roles. `no_spans`
+specializes this to a current miss. The driver must still decide correctly
+which spans are unused. The [suite](tests/budget.lyr) also checks that
+discarding a successful comparison fails the proof.
+
+The following runs use the [same loopback setup](#incremental-http-lookups).
+Compare `09a49e016` and the driver that introduced `current_first` with
+four jobs, alternating order for 21 pairs per row. For the first two
+rows remove the unused function at the end of `shared/constant.lyr`.
+Build only `direct` and eleven copies named `directa` through `directk`,
+all depending on `constant`. Use the same caller and miss edits as above.
+The last two rows keep the original twelve programs. GET counts and
+response sizes agreed across versions. Every B0 matched a clean build.
+
+| Edit | GETs | Bytes | Median ms | p95 ms | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Twelve callers, hits | 24 | 17,604 | 196 → 173 | 222 → 193 | 18/21 |
+| Twelve callers, index misses | 12 | 2,832 | 147 → 129 | 178 → 179 | 15/21 |
+| Two callers of twelve | 4 | 2,934 | 114 → 119 | 121 → 140 | 6/21 |
+| New public name | 11 | 1,408 | 145 → 152 | 172 → 166 | 5/21 |
+
+The first two rows save one link and one specialization per program.
+With spare bodies both checks still run. This is a narrow improvement.
+The comparison order changes local work, not which actions reach the store.
