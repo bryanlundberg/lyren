@@ -59,7 +59,11 @@ value ()
 - `parse` refuses a control character, a `%` without two hexadecimal digits, a `:`
   behind something that is no scheme, a second `@`, an address in brackets that is not
   of IPv6, and a port above 65535. A text with a line break can thus not add a line to a
-  request, and a text cannot show one host and mean another.
+  request, and no second `@` hides the host behind another name.
+- A `\` is a character of the path, as the RFC has no other meaning for it. Browsers
+  read it as a `/`, so they take `/\evil.example` to the host `evil.example`, and
+  `parse` gives a path without a server. A program that lets a link through because
+  it has no server refuses a `\` in the path too.
 - The parts live as long as the text. A program that keeps them longer copies them.
 
 ```text
