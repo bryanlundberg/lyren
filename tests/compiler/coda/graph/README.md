@@ -35,12 +35,10 @@ of a few thousand blocks have such lines too. The same program writes a byte beh
 module that a line of a table cannot hold. For the module `apart`, EDIT is the number of
 functions that [apart.lyr](apart.lyr) writes. Their loads take turns at many addresses,
 and a pass that looks for each one among the last accesses spends its budget before it
-has an answer. For the module `stretched`, [stretched.lyr](stretched.lyr) writes sums
-and bytes far behind the start of a function, at both sides of the most that a pass
-takes. It also writes a function with so many values that a pass with tables behind its
-room would change what `dead` knows about other functions, and `~ TEXT` asks for a
-module that still has TEXT. With a `d` each block of a chain reads a value of the first,
-and with a `p` a loop scales a sum near the limit of values. With an `e`, `fold` makes a
+has an answer. [stretched.lyr](stretched.lyr) writes sums and bytes on either side of
+the pass limit, or enough values to catch a table overwriting what `dead` knows about
+other functions. `~ TEXT` must survive. With `d`, each block of a chain reads a value of
+the first. With `p`, a loop scales a sum near the value limit. With `e`, `fold` makes a
 function of that many cells longer by two. The new code of `e65533` takes all the space
 that a function has. Up to `e65529` the [copy](../../../../coda/graph/plain.lyr) asks for
 space once for the whole row. With a `q` before the number, each function has 4,095
@@ -578,9 +576,8 @@ many. In Wire v2 each store names two constants, and 8,192 stores have as many a
 [function can have values](../../../../coda/graph/wire.md#the-way-back). So with 4,096 in
 each function `move` makes one of both, and with 4,097 it does so only for Wire v1.
 
-The suite also builds the optimizer with sixteen mistakes. One makes `x - 0` give 0, and
-the sweep has to notice it. The second counts new values wrongly. The verifier has to
-refuse that code, and the old code has to stay. The third takes inputs from functions but
+The suite plants sixteen mistakes. The sweep catches `x - 0` giving 0. A wrong count of
+new values must leave the old code intact. The third takes inputs from functions but
 not from their calls, and then no function may change. Two are in `thread`. One takes the
 wrong way at a switch, which a run notices. The other lets an edge pass a value that is
 needed behind it, and the verifier refuses that. Three are in `frames`. One forgets what
@@ -592,8 +589,7 @@ verifier refuses that. Runs notice the last seven. In `loads` a loop starts with
 in front of it, or a call leaves what was known about the memory as it was. In `checks`
 one check stands for two and asks only for its own. In `ahead` a limit forgets what is
 added to its number, in `abreast` a store may be too near behind a load, and in `across`
-the last lane has no test of its own. In `hoist` two products of one base with different
-factors take the same one.
+the last lane has no test. In `hoist` two products wrongly share a base across factors.
 
 Two more have no mistake, but less work for a request. With one a small module shows that
 the [price](../../../../coda/graph/README.md#size-of-a-request) of new code counts the words
