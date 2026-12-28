@@ -1,0 +1,148 @@
+// Regression tests for env.std.text.terminated: empty text, clean lengths 0..20,
+// exact first-zero offsets across word boundaries, late zeros in long texts, and
+// multi-byte UTF-8 high bytes adjacent to 0x00 and 0x01.
+// Valid UTF-8 str cannot contain standalone 0xfe or 0xff bytes, so high-byte cases
+// exercise 0x80, 0x81, 0x8f, 0xbf, 0xc2, 0xef, and 0xf4 via Unicode scalars.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(io.(println), text, text.terminated)
+
+let main :=
+  | () -> match with attempt (run_all ()) with
+    | ok (empty_ok, lens_ok, nuls_ok, dbl_ok, late_ok, long_ok, high_ok) -> (
+      println "empty ${empty_ok} lens ${lens_ok} nuls ${nuls_ok} dbl ${dbl_ok}";
+      println "late ${late_ok} long ${long_ok} high ${high_ok}";
+      println "terminated ok"
+    )
+    | err _ -> println "terminated oom"
+
+let run_all : () -> (bool, bool, bool, bool, bool, bool, bool) / alloc, fail oom :=
+  | () -> (
+    let empty_ok := check_clean "";
+    let lens_ok  := check_lengths 20 true;
+    let nuls_ok  := check_nuls        0    19 true;
+    let dbl_ok   := check_double_nuls 0    19 true;
+    let late_ok  := check_late        2040 7  true;
+    let long_ok  := check_long_clean ();
+    let high_ok  := check_high_bytes ();
+    (empty_ok, lens_ok, nuls_ok, dbl_ok, late_ok, long_ok, high_ok)
+  )
+
+let check_clean : str -> bool / alloc, fail oom :=
+  | input -> match terminated.of input with
+    | err _ -> false
+    | ok t  -> (
+      let expected := str.bytes input;
+      let len      := slice.len expected;
+      match vec.len t.octets with
+        | total when total = len + 1 -> (
+          match same_bytes 0 len expected (vec.view t.octets) with
+            | true  -> is_zero len (vec.view t.octets)
+            | false -> false
+        )
+        | _                          -> false
+    )
+
+let same_bytes : u32 -> u32 -> bytes -> bytes -> bool :=
+  | at len a b when at < len ∧ at < slice.len a ∧ at < slice.len b -> (
+    match a[at] with
+      | c when c = b[at] -> same_bytes (at + 1) len a b
+      | _                -> false
+  )
+  | at len _ _ when at = len -> true
+  | _ _ _ _ -> false
+
+let is_zero : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 0 -> true
+      | _ -> false
+  )
+  | _ _ -> false
+
+let check_lengths : u32 -> bool -> bool / alloc, fail oom :=
+  | 0 acc   -> acc
+  | len acc -> (
+    let sample := text.repeat len "a";
+    let ok_now := check_clean (string.view sample);
+    check_lengths (len - 1) (acc ∧ ok_now)
+  )
+
+let check_nuls : u32 -> u32 -> bool -> bool / alloc, fail oom :=
+  | pos left acc -> (
+    let before := text.repeat pos  "x";
+    let after  := text.repeat left "y";
+    let sample : string := "${before}\u{0}${after}";
+    let ok_now := expect_zero pos (string.view sample);
+    match left with
+      | 0 -> acc ∧ ok_now
+      | _ -> check_nuls (pos + 1) (left - 1) (acc ∧ ok_now)
+  )
+
+let check_double_nuls : u32 -> u32 -> bool -> bool / alloc, fail oom :=
+  | pos left acc -> (
+    let before := text.repeat pos  "z";
+    let after  := text.repeat left "w";
+    let sample : string := "${before}\u{0}\u{0}${after}";
+    let ok_now := expect_zero pos (string.view sample);
+    match left with
+      | 0 -> acc ∧ ok_now
+      | _ -> check_double_nuls (pos + 1) (left - 1) (acc ∧ ok_now)
+  )
+
+let check_late : u32 -> u32 -> bool -> bool / alloc, fail oom :=
+  | pos left acc -> (
+    let before := text.repeat pos  "p";
+    let after  := text.repeat left "q";
+    let sample : string := "${before}\u{0}${after}";
+    let ok_now := expect_zero pos (string.view sample);
+    match left with
+      | 0 -> acc ∧ ok_now
+      | _ -> check_late (pos + 1) (left - 1) (acc ∧ ok_now)
+  )
+
+let check_long_clean : () -> bool / alloc, fail oom :=
+  | () -> (
+    let a : string := text.repeat 256 "abcd1234";
+    let b : string := "${text.repeat 256 "café😀"}end!";
+    check_clean (string.view a) ∧ check_clean (string.view b)
+  )
+
+let check_high_bytes : () -> bool / alloc, fail oom :=
+  | () -> (
+    let clean_hi : string :=
+      "\u{1}\u{80}\u{81}\u{bf}\u{ffff}\u{10ffff}\u{1}\u{80}\u{81}";
+    let z_after_80  := "\u{80}\u{0}\u{1}\u{80}\u{81}\u{ffff}\u{10ffff}";
+    let z_after_81  := "\u{81}\u{0}\u{1}\u{81}\u{80}\u{ffff}\u{10ffff}";
+    let z_after_1   := "\u{1}\u{0}\u{1}\u{80}\u{81}\u{ffff}\u{10ffff}";
+    let z_after_max := "\u{10ffff}\u{0}\u{1}\u{80}\u{81}\u{ffff}";
+    let z_lane0     := "\u{0}\u{1}\u{80}\u{81}\u{ffff}\u{10ffff}";
+    let z_lane6     := "\u{80}\u{81}\u{80}\u{0}\u{1}\u{80}\u{81}";
+    let z_lane7     := "\u{80}\u{81}\u{1}\u{80}\u{0}\u{1}\u{80}\u{81}";
+    let z_lane8     := "\u{80}\u{81}\u{ffff}\u{1}\u{0}\u{1}\u{80}\u{81}";
+    let z_borrow    := "\u{80}\u{81}\u{1}\u{0}\u{1}\u{0}\u{80}\u{81}";
+    let c0          := check_clean (string.view clean_hi);
+    let c1          := expect_zero 2 z_after_80;
+    let c2          := expect_zero 2 z_after_81;
+    let c3          := expect_zero 1 z_after_1;
+    let c4          := expect_zero 4 z_after_max;
+    let c5          := expect_zero 0 z_lane0;
+    let c6          := expect_zero 6 z_lane6;
+    let c7          := expect_zero 7 z_lane7;
+    let c8          := expect_zero 8 z_lane8;
+    let c9          := expect_zero 5 z_borrow;
+    c0 ∧ c1 ∧ c2 ∧ c3 ∧ c4 ∧ c5 ∧ c6 ∧ c7 ∧ c8 ∧ c9
+  )
+
+let expect_zero : u32 -> str -> bool / alloc, fail oom :=
+  | expected input -> match terminated.of input with
+    | err found when found = expected -> true
+    | _                               -> false
