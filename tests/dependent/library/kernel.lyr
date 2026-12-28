@@ -1,0 +1,137 @@
+let env.core.(
+  bool.(bool, false, true),
+  proof.(elim, refl),
+  universe.(type),
+)
+
+// A context is its type of environments. A type in that context is a family.
+// This model is separate from the representation in the checker's arena.
+let extended : ∀ (g : type 0) -> (g -> type 0) -> type 0 :=
+  | g a -> (r : g, a r)
+
+let last : ∀ (g : type 0) (a : g -> type 0) -> extended g a -> type 0 :=
+  | g a r -> a r.0
+
+let pi : ∀ (g : type 0) (a : g -> type 0) -> (extended g a -> type 0) -> g -> type 0 :=
+  | g a b r -> ∀ (x : a r) -> b (r, x)
+
+let along : ∀ (g h : type 0) -> (g -> type 0) -> (h -> g) -> h -> type 0 :=
+  | g h a s r -> a (s r)
+
+let bits : ∀ (g : type 0) -> type 0 :=
+  | g -> (g, bool)
+
+let side : ∀ (g : type 0) -> (bits g -> type 0) -> bool -> g -> type 0 :=
+  | g a x r -> a (r, x)
+
+// A derivation is indexed by its context and conclusion. Application first
+// uses the last variable. Substitution below supplies an arbitrary argument.
+let derives : ∀ (g : type 0) -> (g -> type 0) -> type 1 := (
+  | variable     {g : type 0} {a : g -> type 0} : derives (extended g a) (last g a)
+  | abstraction  {
+    g : type 0
+  } {
+    a : g -> type 0
+  } {b : extended g a -> type 0} (derives (extended g a) b) : derives g (pi g a b)
+  | application  {
+    g : type 0
+  } {
+    a : g -> type 0
+  } {b : extended g a -> type 0} (derives g (pi g a b)) : derives (extended g a) b
+  | substitution {
+    g h : type 0
+  } {a : g -> type 0} {s : h -> g} (derives g a) : derives h (along g h a s)
+  | bit   {g : type 0} {x : bool} : derives g (| (r : g) -> bool)
+  | cases {
+    g : type 0
+  } {
+    a : bits g -> type 0
+  } (derives g (side g a false), derives g (side g a true)) : derives (bits g) a
+)
+
+// Interpret each derivation by induction, with exactly one method per rule.
+// Neither a hypothesis of the conclusion nor an axiom is an input.
+let {pub} meaning :
+  ∀ {g : type 0} {a : g -> type 0} -> derives g a -> ∀ (r : g) -> a r := elim (
+    | (g : type 0) (a : g -> type 0) (d : derives g a) -> ∀ (r : g) -> a r
+  ) (| {g : type 0} {a : g -> type 0} (r : extended g a) -> r.1) (
+    | {g : type 0} {a : g -> type 0} {b : extended g a -> type 0}
+      (d : derives (extended g a) b) (f : ∀ (r : extended g a) -> b r) (r : g)
+      (x : a r) -> f (r, x)
+  ) (
+    | {g : type 0} {a : g -> type 0} {b : extended g a -> type 0}
+      (d : derives g (pi g a b)) (f : ∀ (r : g) -> pi g a b r) (r : extended g a) ->
+        f r.0 r.1
+  ) (
+    | {g h : type 0} {a : g -> type 0} {s : h -> g} (d : derives g a)
+      (f : ∀ (r : g) -> a r) (r : h) -> f (s r)
+  ) (| {g : type 0} {x : bool} (r : g) -> x) (
+    | {g : type 0} {a : bits g -> type 0}
+      (d : (derives g (side g a false), derives g (side g a true)))
+      (l : ∀ (r : g) -> side g a false r) (h : ∀ (r : g) -> side g a true r)
+      (r : bits g) -> elim (| (x : bool) -> a (r.0, x)) (l r.0) (h r.0) r.1
+  )
+
+// Extend an environment by the value of a derived argument.
+let plug : ∀ {g : type 0} {a : g -> type 0} -> derives g a -> g -> extended g a :=
+  | x r -> (r, meaning x r)
+
+let apply :
+  ∀ {g : type 0} {a : g -> type 0} {b : extended g a -> type 0} ->
+    derives g (pi g a b) ->
+    ∀ (x : derives g a) -> derives g (along (extended g a) g b (plug x)) :=
+  | f x ->
+    substitution {g := extended g a} {h := g} {a := b} {s := plug x} (
+      application {g := g} {a := a} {b := b} f
+    )
+
+let beta :
+  ∀ {g : type 0} {a : g -> type 0} {b : extended g a -> type 0}
+      (body : derives (extended g a) b) (x : derives g a) (r : g) ->
+    meaning (
+      apply {g := g} {a := a} {b := b} (abstraction {g := g} {a := a} {b := b} body) x
+    ) r = meaning body (r, meaning x r) :=
+  | body x r -> refl
+
+let reindex_twice :
+  ∀ {g h k : type 0} {a : g -> type 0} (s : h -> g) (t : k -> h) (d : derives g a)
+      (r : k) ->
+    meaning (
+      substitution {g := h} {h := k} {a := along g h a s} {s := t} (
+        substitution {g := g} {h := h} {a := a} {s := s} d
+      )
+    ) r = meaning d (s (t r)) :=
+  | s t d r -> refl
+
+let cases_false :
+  ∀ {g : type 0} {a : bits g -> type 0} (l : derives g (side g a false))
+      (h : derives g (side g a true)) (r : g) ->
+    meaning (cases {g := g} {a := a} (l, h)) (r, false) = meaning l r :=
+  | l h r -> refl
+
+let cases_true :
+  ∀ {g : type 0} {a : bits g -> type 0} (l : derives g (side g a false))
+      (h : derives g (side g a true)) (r : g) ->
+    meaning (cases {g := g} {a := a} (l, h)) (r, true) = meaning h r :=
+  | l h r -> refl
+
+// An empty context of assumptions has an environment. An inconsistent
+// context need not have one, so the environment here is essential.
+let no_empty : ∀ (g : type 0) -> g -> derives g (| (r : g) -> 1 ≤ 0) -> 1 ≤ 0 :=
+  | g r d -> meaning d r
+
+// Use different booleans for the caller's environment and the argument.
+let flags : bool -> type 0 :=
+  | r -> bool
+
+let identity : derives bool (pi bool flags (last bool flags)) :=
+  abstraction {g := bool} {a := flags} {b := last bool flags} (
+    variable {g := bool} {a := flags}
+  )
+
+let actual : derives bool flags := bit {g := bool} {x := true}
+
+let {pub} result : derives bool flags :=
+  apply {g := bool} {a := flags} {b := last bool flags} identity actual
+
+let computed : meaning result false = true := refl

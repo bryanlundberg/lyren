@@ -3,7 +3,7 @@
 The dependent checker looks at each unit twice. The elaborator reads the source and
 writes a term and a type for every declaration into records. Then the kernel derives
 the types of these terms again, from the records alone. This page lists the code that
-has to be right before the answer means anything. Nothing here is proved. What a claim
+has to be right before the answer means anything. A [model](judgments.md) checks a fragment separately. What a claim
 of soundness needs is in [chapter 12](../../.x/spec/12-kernel.md#soundness-obligations),
 and proofs that a solver finds rest on more, see
 [Tono and the kernel](../../../tono/kernel.md). `lyr check` has no kernel for
@@ -141,6 +141,7 @@ a test and on what holds for all terms here: a substitution keeps a type and an 
 | `derive_bound`, `derive_joint`, `derive_scaled` | Does an order follow from the proof that it names, and are the parts of a proof proofs? |
 | `asks`, `derive_codomain`, `step_spine` | Does a function type hold each row, with effects that exist alone and a type for each failure, and does no call have a result with a row? |
 | `derive_refuted` | Can no number satisfy the order, and is the motive about its proof? |
+| `derive_cases` | Do both methods inhabit the corresponding boolean fibers? |
 | `derive_recursion` | Has an induction over nat a motive, two methods and a number of the right types? |
 | `verify_scope`, `switch_scope` | Is this the scope that the enclosing binder set up? |
 | `enter_levels` | Does the copy keep all locals in order before the inserted levels? |
