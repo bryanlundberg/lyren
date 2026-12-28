@@ -78,18 +78,17 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
    the two can change sides. If they cannot, any other free register is better than the second
    one, since that has to wait until the first operand is in its place.
 5. If all of these are taken, [weights.lyr](weights.lyr) says how many instructions use
-   each value, where one in a loop counts eight times. The value takes the register of
-   another one that has less than four times its weight and does not end soon. That one
-   gets a slot instead, for its whole life: a slot that nothing has had before, so it is
-   free in all earlier places as well. If there is no such value or slot, the new one gets
-   a slot.
+   each value, where one in a loop counts three times. Each value has a weight for each
+   instruction of its life then. The value takes the register of the one that has the least,
+   if that is less than its own. That one gets a slot instead, for its whole life: a slot
+   that nothing has had before, so it is free in all earlier places as well. If there is no
+   such value or slot, the new one gets a slot.
 
-For floats and vectors the fifth step compares something else. Each of them has a weight for
-each instruction of its life, and the one with the least goes to a slot. A solver loads dozens
-of vectors, uses each of them twice right away, and keeps a few through all of that. The rule
-for words gave the registers to the long lives. This one made the
-[engine for the plane](../../lyren/examples/realworld/physics/README.md) 3 % to 8 % faster and
-left the tools of the compiler, which have words, as they were.
+A long loop reads many values from outside once or twice, and they keep their registers all
+the time. What it makes itself often has fewer uses, but only needs a register for a moment.
+With the uses alone, each such value took the register of the one before it, and the hottest
+block of nbody had 17 accesses to slots on x86-64 for that. The same holds for a solver, which
+loads dozens of vectors and uses each of them twice right away.
 
 Two vectors can share a wide register of 256 bits, if the [lowerer](../arch/x64/README.md#avx2)
 finds two operations that it can join. They are one value then for all of these steps: they get
