@@ -404,7 +404,7 @@ The [laws](../../../tests/next/num/unsigned_laws.lyr) of the
 
 [Bracket indexing](30-execution.md#indexing) may request `fail bounds`. Neither optional
 lookup by `slice.get` nor a statically bounded borrow by `slice.at` adds that effect.
-The prelude also has [operations on a `str`](14-data.md#operations-of-the-prelude).
+See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/next/text.md#globs).
 
 | Path | Inputs | Result or requirement |
 | --- | --- | --- |

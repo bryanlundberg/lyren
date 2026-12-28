@@ -17,7 +17,7 @@ lyr run lyren/std/examples/photos.lyr
 | [expenses](s0/expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/README.md#tables), [digits](../num/README.md#numerals), [table](../text/README.md#tables) |
 | [notes](s0/notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../encoding/README.md#json), [csv](../encoding/README.md#tables), [table](../text/README.md#tables) |
 | [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../regex/README.md), [calendar](../time/README.md#the-calendar), [path](../fs/path.md) |
-| [ignored](s0/ignored.lyr) | Says which files a .gitignore leaves over | [pattern](../text/README.md#patterns), [split](../text/README.md#modules) |
+| [ignored](ignored.lyr) | Applies the last matching ignore rule, as in the [S0 example](s0/ignored.lyr) | [pattern](../next/text.md#globs), [text](../next/text.md) |
 | [setting](setting.lyr) | Changes the first matching setting or adds it, then shows a unified diff with one line of context | [diff](../next/diff.md), [text](../next/text.md) |
 
 The programs in [s0](s0) read an empty input, as in

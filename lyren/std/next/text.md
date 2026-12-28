@@ -55,9 +55,9 @@ value "[width: 88][title: 1 + 1 = 2]"
   `か` with the mark U+3099, and `Ａ` and `a` differ from `A`. `ascii.same` leaves out the
   case of the ASCII letters. `canonical_equal` does not
   tell apart what a [reader](#canonical-equivalence) cannot.
-- `*` is the only sign of a pattern. It stands for any text, also for an empty one and
+- `*` is the only sign in `text.matches`. It stands for any text, also for an empty one and
   for a `/`. Every other character stands for itself, so no pattern is wrong, and there
-  is none for a real `*`.
+  is none for a real `*`. Use [a glob](#globs) to quote one.
 - `drop_end ".lyr"` gives `none` for a name without that ending, so a program cannot
   take the wrong bytes off. `text.trim` always has an answer.
 - The empty text stands at every offset. So `find ""` gives 0 and `cut ""` gives the
@@ -148,6 +148,55 @@ repeat (n + 1) t = t + repeat n t
 A [program](../../../tests/next/text/text_laws.lyr) tries the laws on nine gaps and
 fourteen texts, and [another](../../../tests/next/text/join.lyr) those of `join` and
 `parts`. Those of `nfc` have [programs](#one-spelling-for-each-text) of their own.
+
+## Globs
+
+[env.std.text.pattern](text/pattern.lyr) reads a glob once. The
+[ignore example](../examples/ignored.lyr) reads each rule with `for_path` and tries
+the rules in reverse order, so the last matching rule decides.
+
+| Operation | Inputs | Result and effects |
+| --- | --- | --- |
+| `for_text`, `for_path` | str | reading / alloc, fail oom, diverge |
+| `text_bytes`, `path_bytes` | bytes | reading / alloc, fail oom, diverge |
+| `explain` | flaw | str |
+| `matches` | ref glob, str | bool / diverge |
+| `matches_bytes` | ref glob, bytes | bool / diverge |
+| `chosen` | ref glob, list string | list string / alloc, fail oom, diverge |
+| `escape` | str | string / alloc, fail oom |
+| `escape_in` | provider, bytes | vec u8 / alloc, fail oom |
+
+Reading gives `parsed glob` or `wrong problem`. The latter has the byte offset
+`at` of the opening bracket, unknown class name's opening bracket, descending
+range's first endpoint or lone backslash, and a `flaw` that `explain` describes.
+Both readers use the [same signs as S0](../text/README.md#patterns).
+
+- A match covers the entire input. A `whole` glob takes one character for each
+  `one` whose set contains it. A `run` takes zero or more characters.
+  `before_run s` means `one s` followed by `run`.
+- A `path` glob splits both inputs at every slash, retaining empty names.
+  A `single` matches one name as a whole. Only a name spelled exactly `**`
+  gives `several`. It takes zero or more names, at least one in final position.
+  So `src/**/x` matches `src/x` and `src/a/x`, and `src/**` matches `src/` but
+  misses `src`.
+- [env.std.text.characters](text/characters.lyr) decodes one scalar at a byte
+  offset or returns `none` past the input. A byte that begins no valid scalar
+  counts as one character with number 0x110000 plus the byte. `any` takes every
+  character, `only` takes one, `among` takes the union of inclusive ranges and
+  `except` its complement. Named classes use ASCII in the C locale.
+- `chosen` keeps exactly the matches in order. Reading `escape t` with `for_text`
+  gives a glob matching only `t`. The same holds for `escape_in` and `text_bytes`
+  on arbitrary bytes. The caller supplies the storage provider for the vec.
+
+Matching allocates nothing. At each level only the last star needs a retry.
+Each retry advances by a character or a name, bounding the work by the product
+of the pattern and input lengths, counting their ends. The checker still needs
+`diverge` for the loops. The [glob cases](../../../tests/next/text/globs.lyr)
+include forty stars against 2,000 letters. The
+[byte cases](../../../tests/next/text/glob_bytes.lyr) count every single byte.
+Run both with `lyr exec --interpret` and `lyr exec --native`. The
+[S0 suite](../text/pattern_spec.lyr) stays for comparison during
+[#4409](https://github.com/ubugeeei-prod/lyren/issues/4409).
 
 ## ASCII
 

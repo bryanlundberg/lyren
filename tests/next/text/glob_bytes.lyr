@@ -1,0 +1,85 @@
+// Each class has the ASCII membership of ctype.h in the C locale.
+// A single byte above 127 never forms a scalar on its own.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, arena, ref),
+  num.(u8, u32),
+  text.(bytes, str, string),
+)
+let env.std.(testing.(expect, it, missed, suite), text.pattern)
+
+let main :=
+  | () -> with suite
+    with it "counts every single byte and distinguishes invalid UTF-8"
+      count "[[:alnum:]]"  "62"
+      count "[[:alpha:]]"  "52"
+      count "[[:blank:]]"  "2"
+      count "[[:cntrl:]]"  "33"
+      count "[[:digit:]]"  "10"
+      count "[[:graph:]]"  "94"
+      count "[[:lower:]]"  "26"
+      count "[[:print:]]"  "95"
+      count "[[:punct:]]"  "32"
+      count "[[:space:]]"  "6"
+      count "[[:upper:]]"  "26"
+      count "[[:xdigit:]]" "22"
+      count "[![:print:]]" "161"
+      count "?" "256"
+      count "�" "0"
+      invalid ()
+
+let count : str -> string -> () / alloc, fail oom, diverge, missed :=
+  | words wanted -> check (str.bytes words) wanted
+
+let check : bytes -> string -> () / alloc, fail oom, diverge, missed :=
+  | words wanted -> match pattern.text_bytes words with
+    | pattern.wrong  _     -> expect "broken" wanted
+    | pattern.parsed found -> (
+      let total := members 0 0 found;
+      expect "${total}" wanted
+    )
+
+let members : u32 -> u32 -> ref pattern.glob -> u32 / diverge :=
+  | n sum found when n < 256 -> (
+    let one := [u8 n];
+    match pattern.matches_bytes found one[0..1] with
+      | true  -> members (n + 1) (sum + 1) found
+      | false -> members (n + 1) sum found
+  )
+  | _ sum _ -> sum
+
+let invalid : () -> () / alloc, fail oom, diverge, missed :=
+  | () -> (
+    let bad := [u8 91, 254, 45, 255, 93];
+    check bad[3..4] "1";
+    check bad[0..5] "2";
+    let cut       := [u8 226, 130];
+    let overlong  := [u8 192, 175];
+    let surrogate := [u8 237, 160, 128];
+    fits "??"  cut[0..2]       "true";
+    fits "?"   cut[0..2]       "false";
+    fits "??"  overlong[0..2]  "true";
+    fits "???" surrogate[0..3] "true";
+    fits "?" (str.bytes "�") "true";
+    let raw_name := [u8 255, 42, 47, 0];
+    let room     := arena 100;
+    let quoted   := pattern.escape_in room raw_name[0..4];
+    match pattern.path_bytes (vec.view quoted) with
+      | pattern.wrong  _     -> expect "broken" "parsed"
+      | pattern.parsed found -> (
+        let same  := pattern.matches_bytes found raw_name[0..4];
+        let other := pattern.matches found "�*/\u{0}";
+        expect "${same} ${other}" "true false"
+      )
+  )
+
+let fits : str -> bytes -> string -> () / alloc, fail oom, diverge, missed :=
+  | words data wanted -> match pattern.for_text words with
+    | pattern.wrong  _     -> expect "broken" wanted
+    | pattern.parsed found -> (
+      let seen := pattern.matches_bytes found data;
+      expect "${seen}" wanted
+    )

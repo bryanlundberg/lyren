@@ -1,0 +1,54 @@
+// A small .gitignore. A rule without a slash applies in every directory.
+// Read each rule once, keeping the last one first so the first match decides.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(io.(println), list.(cons, list, nil), text, text.pattern)
+
+let rules := "# what a build makes\n*.o\nout/**\n!keep.o\nlogs/**\n"
+
+let files := "main.c main.o keep.o out/a.txt logs/x/y.log src/util.o"
+
+let rule  := (
+  names : pattern.glob,
+  keep  : bool
+)
+
+let main :=
+  | () -> (
+    let latest := text.lines read nil rules;
+    text.words (show latest) () files
+  )
+
+let read : list rule -> str -> list rule / alloc, fail oom, diverge, log :=
+  | done "" -> done
+  | done line when text.starts "#" line -> done
+  | done line -> match text.drop_start "!" line with
+    | some words -> add done true  words
+    | none       -> add done false line
+
+let add : list rule -> bool -> str -> list rule / alloc, fail oom, diverge, log :=
+  | done keep words -> (
+    let anywhere := match text.has "/" words with
+      | true  -> "${words}"
+      | false -> "**/${words}";
+    match pattern.for_path (string.view anywhere) with
+      | pattern.parsed found -> cons (rule (names := found, keep := keep), done)
+      | pattern.wrong  why   -> (
+        println (pattern.explain why.flaw);
+        done
+      )
+  )
+
+let show : ref (list rule) -> () -> str -> () / diverge, log :=
+  | nil () file -> println file
+  | (cons (first, rest)) () file -> match pattern.matches first.names file with
+    | false -> show rest () file
+    | true  -> match first.keep with
+      | true  -> println file
+      | false -> ()
