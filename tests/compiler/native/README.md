@@ -146,7 +146,7 @@ reported phase there and the retained files in `DIR/suite-65`.
 | 34 | Check declaration visibility. |
 | 35 | Compile one unit to the same image with C0 and the wide compiler, and test the latter at 1,835,007 and 1,835,008 source bytes. |
 | 36 | Test the wide compiler at 327,678 and 327,679 tokens. |
-| 37 | Run a program of about 100,300 instructions from the wide compiler. |
+| 37 | Run a program of about 220,300 instructions from the wide compiler. Its last function has nested blocks behind more than 220,000 tokens. |
 | 38 | Compile a unit to 454,600 instructions with the wide compiler, and reject one that passes its limit of 455,000. |
 | 39 | Test the wide compiler at 16,384 and 16,385 names. |
 | 40 | Fill both symbol tables with aliases that wrap past the last slot. Check the duplicate declaration, then exhaustion at the root and at an alias. |
