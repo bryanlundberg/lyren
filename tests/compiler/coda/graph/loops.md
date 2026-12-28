@@ -1,0 +1,77 @@
+# Loop bounds in suite 52
+
+These [pass tests](README.md#passes) check the
+[scalar evolution](../../../../coda/graph/bounds.md#scalar-evolution)
+of loop inputs. Compare the rewritten modules in [passes.txt](passes.txt),
+the results and traps in [actions.txt](actions.txt) and the Wasm instruction
+counts in [steps.txt](steps.txt).
+
+[Progressions](modules/progressions.coda) joins equal and differing low bits.
+`stride 0` reads the four items at indices 1, 4, 7 and 10, adds 4 each time
+and returns 12 and 25. The optimized code must keep the load. A second seed
+in `side` or a wrapping step in `wrap` can reach a failing check. In
+[lanes](modules/lane_gap.coda) copying four words ahead is safe in groups
+of four. Copying one word ahead must carry the previous store into the next
+load. Both give 9 at byte 48 after twelve rounds.
+
+[Coupled steps](modules/coupled_steps.coda) checks the body and exit of
+loops with a varying limit. In `climb` the second input is always four
+times the first plus three. A limit of 15 reaches byte 59 and exits at
+63. In `down` the second counter forces at least eight steps down from
+31, so the exit is below 16. A changing limit and a wrapping input must
+still trap, and different rates leave a difference that varies.
+In [stretched](stretched.lyr) `i4095` fills the recurrence table over
+32 loops. Both differences in the last loop are zero. With one more
+input, the first difference must still fold.
+
+[Seed ranges](modules/seed_ranges.coda) starts `slice` in `[0, 3]` and
+steps by 3 up to a limit in `[9, 16]`. Two to six turns put the companion
+at most at 25 in the body and at least at 13 on exit. In `back` the exit
+lies in `[1, 8]`. In `middle` the two extreme seeds reach the limit exactly
+but an intermediate seed wraps. Keep its trap and the underflow in `under`.
+In `related` the second index stays four times the first plus three, even
+across wrap. Check the difference with independent inputs in `offset` and
+two possible jumps from one switch in `choice`. The last two varying inputs
+in `j4052` share a seed and step. Their 42 width slots just fit. In `j4053`
+there is no room for all widths, so neither difference should fold.
+
+[Step distances](modules/step_distances.coda) compares a changing index
+with a limit derived from the same input. In `window` the gap is 11 and
+the step is 4, so three turns read bytes 4 through 15. In `tail` the gap
+is 12. Starting at -13 as an unsigned word reaches the greatest word in
+three turns. Starting at -12 wraps the limit to zero and skips the body.
+With a gap of 11, `slip -12` wraps on its third step and traps on the
+fourth visit. Keep the trap in `moving`, where the limit changes on every
+turn, and the different counts from the two entries in `choice`.
+
+[Relative indices](modules/relative_indices.coda) checks the distance from
+the start and to the end of a slice. In `bytes` each load needs four of
+the twelve bytes. In `rates` the difference grows by two and reaches 11 on
+exit even when the two inputs wrap. In `past` a check that always holds in
+the body can still trap on exit. Keep the checks against a doubling input
+in `drift` and an independent input in `mixed`. In `cross` the differences
+are 3, 1 and -1, so the third unsigned check must trap.
+
+[Descending counters](modules/descending.coda) steps down by three from
+`[23, 26]` toward `[5, 8]`. Five to seven turns leave the byte index at
+least at 20 on exit and at most at 24 in the body. In `slice` a start
+below 12 skips the body. With a gap of 11, `borrow 11` crosses zero and
+must trap. In `middle` the extreme seeds 6 and 9 land on zero but seed 7
+does not. The changing limit in `shift` must leave the exit check intact.
+
+[Inclusive guards](modules/inclusive.coda) take the body on a false
+comparison in both directions. The step of four lands on the endpoint
+after two turns in `through` and `back`, so both need a third turn.
+In `strict` the case for one enters the body. In `last` only the exit
+can fail its check. Both `top -1` and `bottom 0` must keep running past
+wrap and trap. Replacing the inclusive endpoint by its successor would
+lose the trap there.
+
+[Equality exits](modules/landings.coda) take four turns for a gap of 24
+and step 6. Changing the gap to 23 makes it unreachable. In `around`,
+three steps sum to 2^32 + 5. In `cycle`, three negative steps reach the
+target in a period of four. In `rewind` all exit values fall in 1..4
+after wrap. In `split` only some seeds wrap, so the exit can still trap.
+Keep the checks for independent inputs, a moving limit and the opposite
+guard. [bounds.lyr](bounds.lyr) compares the count with repeated addition
+for all 65,536 pairs of steps and distances confined to the top byte.

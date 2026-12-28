@@ -101,6 +101,12 @@ literal](../../../../coda/graph/tails.md#repeated-literals), three more cells.
 The same optimizer must read the answer and see exactly 64 cells. Moving
 both calls takes 69 and moving neither leaves 59.
 
+In [copied_room](../graph/modules/copied_room.coda) the 56 cells become
+54 after `inline`. The sums of 7 with itself and 11 with itself need
+two extra literals on the next read, bringing the count to 60. Moving
+the tail call in `start` would add five cells. With room for 64 the
+optimizer must leave the call in place and read the 60 cells back.
+
 The graph does not ask for a block to stand behind those that dominate it, but the format
 does. A text has them in order, so only the passes leave work for the
 [writer](../../../../coda/graph/wire_layout.lyr), which moves such blocks and numbers the

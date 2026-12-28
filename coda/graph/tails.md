@@ -115,13 +115,20 @@ them before `uncalled` can drop either one. Substituting a literal for an
 input used twice also turns one literal into two when
 [Wire v2](wire.md#the-graph-of-a-module) comes back into the graph.
 
-When the graph itself limits the growth of a split `move`,
+When the graph itself limits the growth of a `move`,
 [written.lyr](written.lyr) marks the byte width of each literal in the new
 function. Its first use already fits. Each further use needs that width
 again, including uses on edges. The count is conservative since a literal
 without uses gives no room back. The check uses the whole space left after
 the following functions, separate from the limit on writing one function.
 Only an accepted move reduces the space left for later ones.
+
+An earlier pass in the same request can already have shared literals.
+For instance, `inline` may replace a call in a function after the point
+where `move` will stop. Count the extra uses in the incoming graph once
+before moving any calls. Keep that space even if a rewrite later drops
+some of the uses. A fresh request, including one that resumes a pass,
+already has a separate literal per operand and skips this walk.
 
 In December 2026 a request on `next_generate` wrote 2,399,994 bytes of graph.
 Two more copies of 6 bytes put the next read past the 2,400,000 byte limit.
