@@ -20,7 +20,11 @@ let execute_image : u32 -> u32 -> u32 :=
   | image input -> invoke_image image input 0 0
 
 let execute : (bytes, u32) -> u32 :=
-  | (unit, input) -> execute_image (tool unit) input
+  | (unit, input) -> match end_of (run_image (tool unit) input) with
+    | finished text -> text
+    | stopped text  -> match length text with
+      | 0 -> stopped_early unit
+      | _ -> rejected 0 0 text
 
 let stop : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
@@ -106,8 +110,17 @@ let rendered : u32 -> u32 -> u32 -> u32 :=
     let text  := packet (clipped source 1835008);
     let limit := boundary detail 73728;
     let body  := cat (packet path) text (packet (clipped detail limit));
-    execute ("diagnostics", append mode body)
+    placed (append mode body)
   )
+
+// Every other message goes through this filter, so it cannot report its own end.
+let placed : u32 -> u32 :=
+  | request -> match end_of (run_image (tool "diagnostics") request) with
+    | finished text -> text
+    | stopped _     -> (
+      let _ := log (literal "lyr: The tool diagnostics stopped early.");
+      process_exit 1
+    )
 
 let diagnostic : u32 -> u32 -> u32 -> u32 :=
   | path source detail -> log (rendered path source detail)
@@ -122,6 +135,13 @@ let fatal : u32 -> u32 -> u32 -> u32 :=
       | shows_joined  -> editor_failure path source detail
       | starts_server -> diagnostic path source detail;
     process_exit 1
+  )
+
+// Name a tool that ended without saying why.
+let stopped_early : bytes -> u32 :=
+  | unit -> (
+    let lead := literal "The tool ";
+    fatal 0 0 (cat lead (literal unit) (literal " stopped early."))
   )
 
 // Native filters can fail after producing diagnostic bytes. Preserve the

@@ -32,7 +32,8 @@ to `lyren/build/`.
 6. `packages.lyr`, `toolchain.lyr`, `cli/runtime.lyr`, `cli/editor.lyr`,
    `cli/unit.lyr`, `cli/links.lyr`, `cli/named.lyr`, `cli/joined.lyr`, `cli/next.lyr`,
    `cli/kept.lyr`, `cli/program.lyr`, `cli/lanes.lyr`, `cli/steps.lyr`,
-   `cli/profile.lyr`, the lint, fmt, docs and fuzz command modules,
+   `cli/profile.lyr`, `syntax/reorder.lyr`, `syntax/names.lyr`, the lint, fmt, docs
+   and fuzz command modules,
    `build/new.lyr`, `build/commands.lyr` and `cli/main.lyr`
 
 Paths with `cli/` or `build/` and the command modules are relative to `lyren/`.

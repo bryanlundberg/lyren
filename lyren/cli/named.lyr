@@ -49,12 +49,48 @@ let hash_from : bytes -> u32 -> u32 -> u32 -> u32 :=
         | true  -> hash_from b (i + 1) end ((hash + c) * 2654435769)
         | false -> match in_word c with
           | true  -> hash_from b (i + 1) end ((hash + c) * 2654435769)
-          | false -> hash
+          | false -> hash_beyond b i end hash
     )
 
-// Only ASCII identifier bytes join a word. A Unicode operator such as ¬ or ∧ splits
-// from the name beside it, and any declaration with a non-ASCII name fails typed_from
-// and stays whole in the unit.
+// Go on with a letter outside of ASCII, or with a mark of one. Any other sign ends the
+// word, as ≤ does in pi≤x and ¬ does in ¬flag.
+let hash_beyond : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end hash -> (
+    let next := letter_end b i end;
+    match i < next with
+      | false -> hash
+      | true  -> hash_from b next end (hash_letter b i next hash)
+  )
+
+let hash_letter : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end hash -> match i < end with
+    | false -> hash
+    | true  ->
+      hash_letter b (i + 1) end ((hash + get (b, i)) * 2654435769)
+
+// Behind the letter that lyren/syntax/names.lyr finds at i, or i. A unit ends without a
+// zero, so look only where its lead byte has room.
+let letter_end : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> (
+    let lead  := get (b, i);
+    let width := match true with
+      | _ when lead < 192 -> 0
+      | _ when lead < 224 -> 2
+      | _ when lead < 240 -> 3
+      | _                 -> 4;
+    match true with
+      | _ when width = 0           -> i
+      | _ when i + width < end + 1 -> lex_name_step b i
+      | _                          -> i
+  )
+
+// Behind the byte of a word at i, or behind its whole letter, or i where no word goes on.
+let word_step : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match in_word (get (b, i)) with
+    | true  -> i + 1
+    | false -> letter_end b i end
+
+// Whether a byte of ASCII can be part of a word.
 let in_word : u32 -> bool :=
   | c -> match true with
     | _ when c - 97 < 26 -> true
@@ -87,6 +123,7 @@ let note_line : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, bool
             let longer := (hash + c) * 2654435769;
             note_line b words whose (i + 1) end longer behind
           )
+          | _ when 127 < c   -> note_beyond b words whose i end hash behind
           | _ -> (
             let next := note_either words whose hash behind (i + 1);
             note_line b words whose next end 0 (c = 46)
@@ -112,6 +149,21 @@ let trailing_dot : u32 -> bool -> bool :=
   | hash behind -> match hash with
     | 0 -> behind
     | _ -> false
+
+// note_line at a byte outside of ASCII, see hash_beyond.
+let note_beyond : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
+  | b words whose i end hash behind -> (
+    let last := letter_end b i end;
+    match i < last with
+      | true  -> (
+        let longer := hash_letter b i last hash;
+        note_line b words whose last end longer behind
+      )
+      | false -> (
+        let next := note_either words whose hash behind (i + 1);
+        note_line b words whose next end 0 false
+      )
+  )
 
 let note_either : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
   | words whose hash behind next -> match hash with
@@ -249,7 +301,8 @@ let wait_for_names : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 
       | _ when get (b, last) = 40 ->
         wait_for_names b words rows whose (last + 1) end n
       | _ when start = last -> n
-      | _ -> wait_for_name words rows whose (hash_from b (word_start b last) last 0) n;
+      | _ ->
+        wait_for_name words rows whose (hash_from b (word_start b start last) last 0) n;
     let next := match get (b, last) with
       | 40 -> past_blanks b (list_stop b (last + 1) end 0) end
       | _  -> sign;
@@ -343,8 +396,12 @@ let import_stop : bytes -> u32 -> u32 -> u32 :=
     | false -> end
     | true  -> match get (b, i) with
       | 46 -> import_stop b (i + 1) end
-      | _ when in_word (get (b, i)) -> import_stop b (i + 1) end
-      | _                           -> i
+      | _  -> (
+        let next := word_step b i end;
+        match i < next with
+          | true  -> import_stop b next end
+          | false -> i
+      )
 
 // Behind the parenthesis that ends a list of names and paths, or in front of any other
 // byte. Zero if the list has no end. depth counts the lists around the one at i.
@@ -361,8 +418,12 @@ let list_stop : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 32 -> list_stop b (i + 1) end depth
       | 10 -> list_stop b (i + 1) end depth
       | 13 -> list_stop b (i + 1) end depth
-      | _ when in_word (get (b, i)) -> list_stop b (i + 1) end depth
-      | _                           -> i
+      | _  -> (
+        let next := word_step b i end;
+        match i < next with
+          | true  -> list_stop b next end depth
+          | false -> i
+      )
 
 // Whether only blanks and comments stand between a place other than 0 and the end.
 let ends_there : bytes -> u32 -> u32 -> bool :=
@@ -416,6 +477,9 @@ let typed_from : bytes -> u32 -> u32 -> u32 :=
 let name_stop : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match i < end with
     | false -> end
-    | true  -> match in_word (get (b, i)) with
-      | true  -> name_stop b (i + 1) end
-      | false -> i
+    | true  -> (
+      let next := word_step b i end;
+      match i < next with
+        | true  -> name_stop b next end
+        | false -> i
+    )
