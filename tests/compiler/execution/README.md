@@ -46,8 +46,8 @@ dear that a run may spend its native fuel first and end
 [without a result](../../../lyren/interpret/README.md#steps).
 
 ```text
-argument_failure accepted entries 0 body - drops explode,main failed "boom"@389
-box_escape rejected region@277; invalid 5@231
+argument_failure accepted entries 0 body - drops explode,main failed "boom"@386
+box_escape rejected region@294; invalid 5@248
 ```
 
 The comparator reads those lines, the scenario rows, the adjacent

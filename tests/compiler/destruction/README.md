@@ -21,7 +21,7 @@ the verdict and the run:
 
 ```text
 destruction_reserve accepted entries 0 body - drops grow,grow,grow destroys file_stream,byte_buffer,file_handle value 4
-outer_reader rejected ownership@530; invalid 6@530
+outer_reader rejected ownership@527; invalid 6@527
 ```
 
 A witness shows a violation only where the fragment can observe one, and
