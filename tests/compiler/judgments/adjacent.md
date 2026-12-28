@@ -279,6 +279,9 @@ The programs beside the scenarios of the [replay](README.md).
 | [callback_product](cases/callback_product.lyr) | callback_told | The pair before `n` in `apart (\| (x, y) n -> x + y + n) (1, 2) (u8 39)` names no letter, so the search goes on to `n`: the run gives 42. |
 | [unknown_callee](cases/unknown_callee.lyr) | applied_parameter | `g 3` for a `g` out of `none` is unsupported and no type error, since its type is still unknown. |
 | [record_constructors](cases/record_constructors.lyr) | judgments_sort | Two arms that give the constructors of two records differ in type, however alike their fields are. |
+| [record_rest](cases/record_rest.lyr) | judgments_guard | The rest pattern `..id` leaves the field `id` out even though it uses the same name. |
+| [record_constructor](cases/record_constructor.lyr) | judgments_guard | The constructor pattern `mk x` does not label a field `mk`. |
+| [record_reversed](cases/record_reversed.lyr) | judgments_guard | Assigning `id` after `level` reverses their declaration order. |
 | [effect_clause](cases/effect_clause.lyr) | applied_parameter | A constructor clause with `{e : effect}` alone is unsupported, since a set splits at an explicit input. |
 | [region_mark](cases/region_mark.lyr) | result_loan | The mark `x?` on a loan that names its region `r` is unsupported, as on any loan. |
 | [open_owner](cases/open_owner.lyr) | exclusive_open | A type of its own that holds a list does not open by value. |

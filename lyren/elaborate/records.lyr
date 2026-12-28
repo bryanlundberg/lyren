@@ -434,40 +434,40 @@ let through_range : bytes -> bytes -> u32 -> bool :=
       through_range b e (lent_node b e (first_child b node))
     | _                         -> false
 
+let assigned_later : bytes -> u32 -> u32 -> bool :=
+  | b element name -> match element with
+    | 0 -> false
+    | _ -> (
+      let (label, _) := labeled_value b element;
+      match has_label b label name with
+        | true  -> true
+        | false -> assigned_later b (next_sibling b element) name
+    )
+
 // A skipped field that occurs later is out of order, not omitted.
 let reordered_field : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e field stop rest -> match true with
     | _ when field = stop -> false
-    | _ when 0 < explicit_field b rest (field_name b (field_element e field)) -> true
+    | _ when assigned_later b rest (field_name b (field_element e field)) -> true
     | _ -> reordered_field b e (next_field e field) stop rest
 
-// Search only the remaining declaration suffix. Skipping a default is
-// legal. A repeated or reordered field can never match again. Return the
-// fields after the last one given. A record pattern, as in
-// (width := w, height := h), walks its fields the same way, as chapter 02
-// asks, from its start at, which is never zero. Each value is a pattern for
-// its field, see bind_field. A pattern that leaves a field out is unsupported
-// at its start: chapter 02 lets a construction leave out a field with an
-// initializer, but it does not say what a pattern without the field means.
-// Each field has its own loans in the record, whose type is ty.
+// Return the remaining fields so a repeated label cannot match again.
+// Chapter 02 lets a construction skip defaults but leaves omissions in a
+// pattern unspecified. Report those at the start of the pattern.
 let check_explicit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e ty first remaining element at -> match element with
     | 0 -> remaining
     | _ -> (
-      let label   := first_child b element;
-      let labeled := match node_kind b element = tree_assignment with
-        | true  -> node_kind b label = tree_name
-        | false -> false;
-      let field := match labeled with
-        | true  -> field_named b e remaining label
-        | false -> 0;
-      let value := next_sibling b label;
+      let (label, value) := labeled_value b element;
+      let field := match label with
+        | 0 -> 0
+        | _ -> field_named b e remaining label;
       let start := node_start b element;
       let base  := loan_count e;
       let _     := match true with
         | _ when node_kind b element = tree_name ->
           reject_because e reason_unnamed 0 rule_type start
-        | _ when opposite labeled -> unsupported e missing_expression start
+        | _ when label = 0 -> unsupported e missing_expression start
         | _ when field = 0 ->
           refuse_label b e label reason_misplaced reason_spread_field rule_type start
         | _ when 0 < at    -> match true with
