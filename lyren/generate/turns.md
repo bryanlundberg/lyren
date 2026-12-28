@@ -372,6 +372,10 @@ with a four-byte length. A zero length separates them from the text of
 the result or a failure report. The caller prints the chunks in order at
 the join, even if a sibling failed and nobody wants the result.
 
+The caller joins the task that ends first. So the lines of one task stay together and
+in the order of its calls, but two such tasks may hand theirs over in either order, and
+another run may show the other one.
+
 Every other task runs on the worker of the scope, as all do without a number. The same
 holds if the system has no thread to give, for 16 of them run already, and for a scope
 inside a task that has a thread.

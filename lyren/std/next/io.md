@@ -108,10 +108,11 @@ A function, a cell and what else has no line of its own is
 
 One order holds for `print`, `println` and `log`. The output shows what they write in
 the order of the calls, in front of the value of `main`, and a task that runs [beside
-others](../../generate/turns.md) hands over what it wrote with its result. The system
-has all of it before the program waits for input, so a question is there before its
-answer. [flush.lyr](../../../tests/next/io/flush.lyr) checks that. It also has it before
-a line of `debug`, so both outputs together show the order of the calls on a terminal.
+others](../../generate/turns.md) hands over what it wrote with its result. If two such
+tasks run at the same time, the one that ends first does so first. The system has all of
+it before the program waits for input, so a question is there before its answer.
+[flush.lyr](../../../tests/next/io/flush.lyr) checks that. It also has it before a line
+of `debug`, so both outputs together show the order of the calls on a terminal.
 
 ## What a line costs
 
