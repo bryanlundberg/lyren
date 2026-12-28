@@ -35,9 +35,11 @@ there, and [chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted)
 `a -> a` from the body. So the unknown becomes a type parameter, as the letter of
 `| (x : a) : a -> x` does, and each use instantiates it: `(same true, same (u32 3))` is
 `(true, 3)`. What the body asked of the unknown goes to the parameter: `| x -> (x, x)`
-copies, so by [copied.lyr](copied.lyr) no use may put an owner there. An input that a
-call borrows still needs a written type for now, and so do a second input and the input
-of a local function, see [INF.NAME.053–065](../.x/tests/inference/names/inferred.lyr).
+copies, so by [copied.lyr](copied.lyr) no use may put an owner there. A local function
+takes a parameter of its own the same way, see [local_types.lyr](local_types.lyr), but
+not yet where it copies the input, since no use of a local sees that note. An input that
+a call borrows still needs a written type for now, and so does a second input, see
+[INF.NAME.053–069](../.x/tests/inference/names/inferred.lyr).
 
 | Use of the input | Suggested type |
 | --- | --- |
