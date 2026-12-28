@@ -46,10 +46,11 @@ let run :=
     {h @ 0 : (u32 -> u32 / (log, log)) = (u32 -> u32 / log)} -> f 7
 ```
 
-Both types have to be closed: no type parameter, letter of a row, region, loan or index.
+Both types have to be closed: no parameter for a type or a usage, letter of a row, region,
+loan or index.
 So [the checker](function_claims.lyr) decides the proposition where it stands, and every
-call gets the same answer from the prover. [EFF.KERNEL.007, 008, 019 and
-020](../.x/tests/effects/kernel/conversion.lyr) show a call with `refl` and one without a
+call gets the same answer from the prover. [EFF.KERNEL.007, 008 and 019
+to 021](../.x/tests/effects/kernel/conversion.lyr) show a call with `refl` and one without a
 proof.
 
 The numbers are exact, as those of an index are. `i + 1` is one more than `i` also for
