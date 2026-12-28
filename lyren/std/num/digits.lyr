@@ -1,9 +1,10 @@
-// Numerals of words: the digits that spell a word, and the word that the
-// digits of a text spell. The pure word and slice-reading operations live in
-// env.std.num.words (full dialect); this module passes them on and provides
-// the allocating and in-place byte-spelling functions.
+// The full-dialect words module reads and writes the digits. This S0
+// interface allocates a result or traps when the caller supplies too
+// little space.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, put)
+let env.s0.mem.(alloc, bytes, put, size)
+let env.package.num.words.(write_digits)
 let {pub} env.package.num.words.(
   decimal_at, decimal_span, digit, digit_value, hex_value, mark, no_digit,
   numeral, other, parse_binary, parse_decimal, parse_hexadecimal, places,
@@ -29,35 +30,25 @@ let {pub} fixed_decimal     := fixed 10
 let {pub} fixed_hexadecimal := fixed 16
 
 let fixed : u32 -> u32 -> u32 -> bytes :=
-  | base count word -> fill base (alloc count) 0 count word
-
-// Spell a word into a text from an index on. The answer is the index after
-// the last digit, so a pipe can carry the index to the next part. As put
-// does, it stops the program where the text ends.
-let {pub} put_decimal : bytes -> u32 -> u32 -> u32 :=
-  | text word at -> (
-    let last := match word with
-      | _ when word < 10 -> at
-      | _                -> put_decimal text (word / 10) at;
-    let _ := put (text, last, 48 + word % 10);
-    last + 1
+  | base count word -> (
+    let text := alloc count;
+    let _    := put_count text base count word 0;
+    text
   )
 
-let {pub} put_hexadecimal : bytes -> u32 -> u32 -> u32 :=
-  | text word at -> (
-    let last := match word with
-      | _ when word < 16 -> at
-      | _                -> put_hexadecimal text (word / 16) at;
-    let _ := put (text, last, symbol (word % 16));
-    last + 1
-  )
+// The returned offset can feed the next writer in a pipe.
+let {pub} put_decimal     := put_word 10
 
-// The last digits of a word go into text[start..stop]. A division leaves the
-// last digit first.
-let fill : u32 -> bytes -> u32 -> u32 -> u32 -> bytes :=
-  | base text start stop word -> match stop with
-    | _ when stop = start -> text
-    | _ -> (
-      let _ := put (text, stop - 1, symbol (word % base));
-      fill base text start (stop - 1) (word / base)
-    )
+let {pub} put_hexadecimal := put_word 16
+
+let put_word : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | base text word at -> put_count text base (places 1 base word) word at
+
+// Preserve the bounds trap of put at the S0 boundary.
+let put_count : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | text base count word at -> (
+    let (fits, stop) := write_digits text base count word at;
+    match fits with
+      | true  -> stop
+      | false -> put (text, size text, 0)
+  )

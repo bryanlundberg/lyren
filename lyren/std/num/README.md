@@ -79,6 +79,19 @@ program ends. `scan.past_digits text at` has the index after the digits.
 `symbol` gives the character of a digit below 16, and `value` the digit
 of a character, as `digit 10` for `a` and `A` or `other`.
 
+### Writing into a slice
+
+`words.write_digits text base count word at` borrows a `mut (slice u8)` and
+returns `option u32` with the `state` effect. It writes exactly `count` digits
+from `at`, keeping the least significant digits, padding on the left with
+zeros and using lowercase letters. Success gives `some (at + count)`.
+A base outside 2 through 16, a sum that overflows or a span outside the
+slice gives `none` without changing the buffer. A zero count at the end is valid.
+
+The S0 functions `fixed_*` allocate the output first. `put_decimal` and
+`put_hexadecimal` request the number of places the word needs. They retain
+the bounds trap of `put` if the text is too short.
+
 ## Integer division
 
 [division.lyr](division.lyr) implements the
