@@ -154,7 +154,13 @@ Each of these is unsupported.
   checker asks whether the place can change, just as for an explicit range.
   It refuses a fixed array in [INF.VIEW.028](../.x/tests/inference/views/builtins.lyr)
   and leaves the same call on a mutable array in 002 unsupported. A length
-  that is still an input leaves the question open.
+  that is still an input leaves the question open. An array that an input of type
+  `ref (slice t)` or `mut (slice t)` needs as a slice is lent to its call all the same.
+  [views.lyr](views.lyr) reports the missing view once the loans of the call have met,
+  so `hold buf buf` with two exclusive inputs breaks the rule of loans, as in
+  [INF.VIEW.006 and 031 to 036](../.x/tests/inference/views/overlaps.lyr). A plain
+  `slice t` input reports it at once, and so does the end of an inner call, so an
+  overlap that only shows later stays unsupported.
 - A slice where a result states a `ref` of one.
 - A range of an array in an element of a vector, of one behind a loan in a field, of one
   in a packed record, of a text or of an array without a name,

@@ -70,10 +70,15 @@ The view keeps the element type and the length of the array, so the checker
 refuses what no view could lend, although it supplies none: octets of an array
 of words in 007 and seven or nine of eight elements in 024, 025 and 027.
 
-The built-ins 001, 002, 004, 006 and 026 still need an implicit array-to-slice
+In 006 a call takes one array twice as an exclusive slice. No view could make that
+valid, so the checker refuses the second loan. The [overlap
+shard](../../lyren/.x/tests/inference/views/overlaps.lyr) does the same with a shared
+second loan in 031, an argument between the two in 033, an inner call in 034 and a
+field in 035. In 032 and 036 explicit ranges lend two places, and the programs run.
+
+The built-ins 001, 002, 004 and 026 still need an implicit array-to-slice
 view. As a control, `last buf[0..8]` in 023 runs where `read buf` is unsupported.
 Keep the range out of the other cases so the checker has to supply the view.
-In 006 a refusal at the first argument leaves the overlap untested.
 
 The [user projections](../../lyren/.x/tests/inference/views/projections.lyr)
 declare their own functions and data. In 008, `read (project msg)` reads 11
@@ -86,7 +91,7 @@ untested. Only the registration distinguishes 010 from 009. Cases 010 to 014
 still need an environment for registrations. In 014 the checker also refuses
 the second clause of `dispatch` before it reaches the call. The eight
 [evidence cases](../../lyren/.x/tests/inference/views/certificates.lyr)
-still need their programs. All 30 cases are required for publication. See
+still need their programs. INF.VIEW.001 to 030 are all required for publication. See
 [#3294](https://github.com/ubugeeei-prod/lyren/issues/3294).
 
 ## Higher-rank parameters

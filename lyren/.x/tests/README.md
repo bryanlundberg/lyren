@@ -104,7 +104,7 @@ as covered. Cases from tests/cases keep their IDs and observations as
 | TYP.TERM | [From source to an explicit term](../spec/10-elaboration.md#from-source-to-an-explicit-term) | [Steps](types/terms/steps.lyr) |
 | TYP.IDENT | [Binding and identity](../spec/10-elaboration.md#binding-and-identity) | [Openings](types/identity/openings.lyr), [origins](types/identity/origins.lyr), [unit](types/identity/unit.lyr), [quantities](types/identity/quantities.lyr) |
 | INF.USE | [Usage inference](../spec/10-elaboration.md#usage-inference-and-polymorphism), [higher-order use](../spec/10-elaboration.md#higher-order-use) | [Contracts](inference/usage/contracts.lyr), [calls](inference/usage/calls.lyr) |
-| INF.VIEW | [Borrowed views](../spec/10-elaboration.md#borrowed-views) | [Built-ins](inference/views/builtins.lyr), [projections](inference/views/projections.lyr), [certificates](inference/views/certificates.lyr) |
+| INF.VIEW | [Borrowed views](../spec/10-elaboration.md#borrowed-views) | [Built-ins](inference/views/builtins.lyr), [overlaps](inference/views/overlaps.lyr), [projections](inference/views/projections.lyr), [certificates](inference/views/certificates.lyr) |
 | PRF.REL | [Decidable guards and relation laws](../spec/10-elaboration.md#decidable-guards-and-relation-laws) | [Laws](evidence/relations/laws.lyr), [deductions](evidence/relations/deductions.lyr), [guards](evidence/relations/guards.lyr) |
 | PRF.FUN | [Eta for functions](../spec/12-kernel.md#eta-for-functions) | [Eta](evidence/functions/eta.lyr) |
 | PRF.POINT | [Paths by points](../spec/12-kernel.md#paths-by-points) | [Points](evidence/paths/points.lyr), [lines](evidence/paths/lines.lyr) |

@@ -1,0 +1,169 @@
+// INF.VIEW - 10, Borrowed views: the parent respects a new loan until its last
+// use, and a view lends the whole array. So a call that would lend one array
+// twice, once exclusively, breaks the rule of loans whatever the view gives. The
+// checker says so although it supplies no view. 006 is the first such case.
+//
+// Each explicit range here lends what the view would, all eight elements. So
+// 032 and 036 are the accepted neighbours of 031 and 035: only the second place
+// differs. Without the ranges they would need the view and be unsupported.
+
+let view_overlap_shared := (
+  id := "INF.VIEW.031",
+  source := raw """
+    let compare : mut (slice u8) -> ref (slice u8) -> () :=
+      | _ _ -> ()
+
+    let main :=
+      | () -> (
+        let buf : array u8 8 := mut [1, 2, 3, 4, 5, 6, 7, 8];
+        compare buf buf
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 7, text := "buf buf"),
+    message := "The first argument lends buf exclusively.",
+  ),
+)
+
+let view_apart := (
+  id := "INF.VIEW.032",
+  source := raw """
+    let copy_first : mut (slice u8 8) -> ref (slice u8 8) -> () / state :=
+      | target source -> (
+        target[0] := source[0];
+        ()
+      )
+
+    let main :=
+      | () -> (
+        let buf   : array u8 8 := mut [1, 2, 3, 4, 5, 6, 7, 8];
+        let other : array u8 8 := [9, 10, 11, 12, 13, 14, 15, 16];
+        copy_first buf[0..8] other[0..8];
+        buf[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "9", native := pass),
+)
+
+// An argument between the two lends nothing.
+let view_overlap_later := (
+  id := "INF.VIEW.033",
+  source := raw """
+    let hold : mut (slice u8) -> u8 -> mut (slice u8) -> () :=
+      | _ _ _ -> ()
+
+    let main :=
+      | () -> (
+        let buf : array u8 8 := mut [1, 2, 3, 4, 5, 6, 7, 8];
+        hold buf 1 buf
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 7, text := "buf 1 buf"),
+    message := "The first argument lends buf exclusively.",
+  ),
+)
+
+// The inner call ends before the outer one starts, but the outer call has
+// lent buf already.
+let view_overlap_nested := (
+  id := "INF.VIEW.034",
+  source := raw """
+    let edit : mut (slice u8) -> u8 :=
+      | _ -> 1
+
+    let fill : mut (slice u8) -> u8 -> () :=
+      | _ _ -> ()
+
+    let main :=
+      | () -> (
+        let buf : array u8 8 := mut [1, 2, 3, 4, 5, 6, 7, 8];
+        fill buf (edit buf)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "buf (edit buf)"),
+    message := "The outer call lends buf exclusively.",
+  ),
+)
+
+// Both views would be of one field of a record that the caller lends.
+let view_overlap_field := (
+  id := "INF.VIEW.035",
+  source := raw """
+    let buffers := (
+      left  : array u8 8,
+      right : array u8 8
+    )
+
+    let hold : mut (slice u8) -> mut (slice u8) -> () :=
+      | _ _ -> ()
+
+    let both : mut buffers -> () :=
+      | p -> hold p.left p.left
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "p.left p.left"),
+    message := "The two exclusive loans of p.left overlap.",
+  ),
+)
+
+let view_fields_apart := (
+  id := "INF.VIEW.036",
+  source := raw """
+    let buffers := (
+      left  : array u8 8,
+      right : array u8 8
+    )
+
+    let swap_first : mut (slice u8 8) -> mut (slice u8 8) -> () / state :=
+      | one other -> (
+        let kept := one[0];
+        one[0] := other[0];
+        other[0] := kept;
+        ()
+      )
+
+    let both : mut buffers -> () / state :=
+      | p -> swap_first p.left[0..8] p.right[0..8]
+
+    let main :=
+      | () -> (
+        let p := mut (
+          buffers (
+            left  := [1, 2, 3, 4, 5, 6, 7, 8],
+            right := [9, 10, 11, 12, 13, 14, 15, 16]
+          )
+        );
+        both p;
+        (p.left[0], p.right[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(9, 1)", native := pass),
+)

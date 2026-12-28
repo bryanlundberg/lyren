@@ -130,6 +130,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     may change and [elements.lyr](elements.lyr) what a pattern reads in place.
 28. [slices.lyr](slices.lyr) checks the type of a slice and the range `xs[a..b]`.
     [part_ranges.lyr](part_ranges.lyr) does the range of a part, as `p.xs[a..b]`.
+    [views.lyr](views.lyr) keeps a call that needs an array
+    [as a slice](slices.md#what-is-missing) until its loans have met.
 29. [guards.lyr](guards.lyr) checks arms, and [joins.lyr](joins.lyr) joins types.
 30. [forms.lyr](forms.lyr) reads the type that a tree denotes.
 31. [calls.lyr](calls.lyr) and [limits.lyr](limits.lyr) tell
