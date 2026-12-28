@@ -7,7 +7,8 @@
 // a smaller unit instead. Sizes of 2^64 bytes and more are not in here, nor are bits,
 // zettabytes and what lies above them.
 let env.core.arith.(checked, div, mod)
-let env.core.num.(u32, u64)
+let env.core.array.(slice)
+let env.core.num.(u8, u32, u64)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok, result)
 let env.core.text.(str, string)
@@ -48,15 +49,23 @@ let length : unit -> u64 :=
     | pebibytes -> 1125899906842624
     | exbibytes -> 1152921504606846976
 
-// How many whole units a size has, and the bytes that are left.
+// How many whole units a size has, and the bytes that are left. Each arm names its
+// divisor, so the units of 1,024 take a shift and a mask.
 let {pub} parts : unit -> u64 -> (u64, u64) :=
-  | each size -> divided size (length each)
-
-// No unit has 0 bytes. All bytes would be left of one that had.
-let divided : u64 -> u64 -> (u64, u64) :=
-  | size long -> match long with
-    | 0 -> (0, size)
-    | n -> (div size n, mod size n)
+  | each size -> match each with
+    | bytes     -> (size, 0)
+    | kibibytes -> (size >> 10, size & 0x3ff)
+    | mebibytes -> (size >> 20, size & 0xfffff)
+    | gibibytes -> (size >> 30, size & 0x3fffffff)
+    | tebibytes -> (size >> 40, size & 0xffffffffff)
+    | pebibytes -> (size >> 50, size & 0x3ffffffffffff)
+    | exbibytes -> (size >> 60, size & 0xfffffffffffffff)
+    | kilobytes -> (div size 1000,       mod size 1000)
+    | megabytes -> (div size 1000000,    mod size 1000000)
+    | gigabytes -> (div size 1000000000, mod size 1000000000)
+    | terabytes -> (div size 1000000000000,       mod size 1000000000000)
+    | petabytes -> (div size 1000000000000000,    mod size 1000000000000000)
+    | exabytes  -> (div size 1000000000000000000, mod size 1000000000000000000)
 
 // The two families of units: steps of 1,000 and steps of 1,024.
 let {pub} family := (
@@ -71,27 +80,31 @@ let {pub} show : family -> u64 -> string :=
     | decimal -> in_thousands size
     | binary  -> in_1024 size
 
+// Most numbers of bytes are no whole number of thousands. One division tells that.
 let in_thousands : u64 -> string :=
-  | size -> match size with
-    | 0 -> "0 B"
-    | n when mod n 1000000000000000000 = 0 -> "${div n 1000000000000000000} EB"
-    | n when mod n 1000000000000000    = 0 -> "${div n 1000000000000000} PB"
-    | n when mod n 1000000000000       = 0 -> "${div n 1000000000000} TB"
-    | n when mod n 1000000000 = 0          -> "${div n 1000000000} GB"
-    | n when mod n 1000000    = 0          -> "${div n 1000000} MB"
-    | n when mod n 1000       = 0          -> "${div n 1000} kB"
-    | n -> "${n} B"
+  | 0 -> "0 B"
+  | n when 0 < mod n 1000 -> "${n} B"
+  | n -> round_thousands n
 
+// The first unit that leaves a rest of a whole number of thousands is one too large.
+let round_thousands : u64 -> string :=
+  | n when 0 < mod n 1000000             -> "${div n 1000} kB"
+  | n when 0 < mod n 1000000000          -> "${div n 1000000} MB"
+  | n when 0 < mod n 1000000000000       -> "${div n 1000000000} GB"
+  | n when 0 < mod n 1000000000000000    -> "${div n 1000000000000} TB"
+  | n when 0 < mod n 1000000000000000000 -> "${div n 1000000000000000} PB"
+  | n -> "${div n 1000000000000000000} EB"
+
+// A unit of 1,024 leaves no rest if all bits below it are 0.
 let in_1024 : u64 -> string :=
-  | size -> match size with
-    | 0 -> "0 B"
-    | n when mod n 1152921504606846976 = 0 -> "${div n 1152921504606846976} EiB"
-    | n when mod n 1125899906842624    = 0 -> "${div n 1125899906842624} PiB"
-    | n when mod n 1099511627776       = 0 -> "${div n 1099511627776} TiB"
-    | n when mod n 1073741824 = 0          -> "${div n 1073741824} GiB"
-    | n when mod n 1048576    = 0          -> "${div n 1048576} MiB"
-    | n when mod n 1024       = 0          -> "${div n 1024} KiB"
-    | n -> "${n} B"
+  | 0 -> "0 B"
+  | n when 0 < n & 0x3ff             -> "${n} B"
+  | n when 0 < n & 0xfffff           -> "${n >> 10} KiB"
+  | n when 0 < n & 0x3fffffff        -> "${n >> 20} MiB"
+  | n when 0 < n & 0xffffffffff      -> "${n >> 30} GiB"
+  | n when 0 < n & 0x3ffffffffffff   -> "${n >> 40} TiB"
+  | n when 0 < n & 0xfffffffffffffff -> "${n >> 50} PiB"
+  | n -> "${n >> 60} EiB"
 
 // Why a text is no size: no number starts it or nothing follows the number, what follows
 // it and one space is the name of no unit, or it has 2^64 bytes or more.
@@ -104,12 +117,58 @@ let {pub} problem := (
 // The bytes in a text such as 64 MiB, 1500 B or 2GB. Capital letters count, since kB, KB
 // and Kb mean other things to other people. Only the first one is a unit here.
 let {pub} read : str -> result u64 problem :=
-  | s -> match number (str.len s) 0 0 s with
-    | (0, _)    -> err malformed
-    | (_, none) -> err too_large
-    | (at, some count) -> match behind at s with
-      | none      -> err malformed
-      | some name -> counted count (named name)
+  | s -> number (str.len s) 0 0 (str.bytes s)
+
+// The number that the digits up to at make, and what stands behind it. 48 is a 0, 53 a
+// 5 and 57 a 9. u64 ends at 18446744073709551615. A text that ends with its number has
+// no unit.
+let number : u32 -> u32 -> u64 -> slice u8 -> result u64 problem :=
+  | 0 _ _ _ -> err malformed
+  | left at sum data when at < slice.len data -> (
+    match data[at] with
+      | c when (c < 48) ∨ (57 < c) -> after at sum c data
+      | c when (sum < 1844674407370955161) ∨ ((sum = 1844674407370955161) ∧ (c ≤ 53)) ->
+        number (left - 1) (at + 1) (sum * 10 + u64 (c - 48)) data
+      | _ -> err too_large
+  )
+  | _ _ _ _ -> err malformed
+
+// c at at is the first byte that is no digit, and 32 a space. No digit means no number.
+let after : u32 -> u64 -> u8 -> slice u8 -> result u64 problem :=
+  | 0 _ _ _          -> err malformed
+  | at count 32 data -> behind count (at + 1) data
+  | at count _  data -> behind count at data
+
+// The count of the unit whose name takes the rest of a text, which may not be empty.
+let behind : u64 -> u32 -> slice u8 -> result u64 problem :=
+  | count at data when at < slice.len data -> counted count (named (packed 3 at 1 data))
+  | _ _ _ -> err malformed
+
+// The bytes of a name of at most 3 as one number behind a 1, which no other text gives,
+// or 0 for a longer name.
+let packed : u32 -> u32 -> u32 -> slice u8 -> u32 :=
+  | 0 at _ data when at < slice.len data -> 0
+  | left at made data when at < slice.len data ->
+    packed (left - 1) (at + 1) (made * 256 + u32 data[at]) data
+  | _ _ made _ -> made
+
+// The unit of a packed name. 0x42 is B and 0x69 is i.
+let named : u32 -> option unit :=
+  | name -> match name with
+    | 0x142     -> some bytes
+    | 0x16b42   -> some kilobytes
+    | 0x14d42   -> some megabytes
+    | 0x14742   -> some gigabytes
+    | 0x15442   -> some terabytes
+    | 0x15042   -> some petabytes
+    | 0x14542   -> some exabytes
+    | 0x14b6942 -> some kibibytes
+    | 0x14d6942 -> some mebibytes
+    | 0x1476942 -> some gibibytes
+    | 0x1546942 -> some tebibytes
+    | 0x1506942 -> some pebibytes
+    | 0x1456942 -> some exbibytes
+    | _         -> none
 
 let counted : u64 -> option unit -> result u64 problem :=
   | count found -> match found with
@@ -117,51 +176,5 @@ let counted : u64 -> option unit -> result u64 problem :=
     | some each -> match of each count with
       | some size -> ok size
       | none      -> err too_large
-
-// The place behind the digits at the start of a text, and their number unless it passes
-// the type. 48 is a 0 and 57 a 9.
-let number : u32 -> u32 -> u64 -> str -> (u32, option u64) :=
-  | 0 at sum _    -> (at, some sum)
-  | left at sum s -> match str.get at s with
-    | some c when (48 ≤ c) ∧ (c ≤ 57) -> (
-      match grown sum (u64 c - 48) with
-        | some more -> number (left - 1) (at + 1) more s
-        | none      -> (at + 1, none)
-    )
-    | _                               -> (at, some sum)
-
-let grown : u64 -> u64 -> option u64 :=
-  | sum digit -> match checked.mul sum 10 with
-    | some tens -> checked.add tens digit
-    | none      -> none
-
-// The text behind a number and one space, or none if nothing follows. 32 is a space.
-let behind : u32 -> str -> option str :=
-  | at s -> match str.get at s with
-    | none    -> none
-    | some 32 -> rest (at + 1) s
-    | some _  -> rest at s
-
-let rest : u32 -> str -> option str :=
-  | at s -> match str.slice at (str.len s) s with
-    | ok t when at < str.len s -> some t
-    | _                        -> none
-
-let named : str -> option unit :=
-  | s -> match s with
-    | "B"   -> some bytes
-    | "kB"  -> some kilobytes
-    | "MB"  -> some megabytes
-    | "GB"  -> some gigabytes
-    | "TB"  -> some terabytes
-    | "PB"  -> some petabytes
-    | "EB"  -> some exabytes
-    | "KiB" -> some kibibytes
-    | "MiB" -> some mebibytes
-    | "GiB" -> some gibibytes
-    | "TiB" -> some tebibytes
-    | "PiB" -> some pebibytes
-    | "EiB" -> some exbibytes
-    | _     -> none
 
 let env.module := env.std.size
