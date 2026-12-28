@@ -39,6 +39,14 @@ two possible jumps from one switch in `choice`. The last two varying inputs
 in `j4052` share a seed and step. Their 42 width slots just fit. In `j4053`
 there is no room for all widths, so neither difference should fold.
 
+[Remaining rounds](modules/remaining.coda) compares a fixed counter
+with [its countdown](modules/remaining_after.coda). The counter that
+only stops a loop reaches zero on the same visit. The [pass requests](remaining.txt)
+also check that `ahead` and `abreast` still recognise the loop.
+[Run both forms](remaining_actions.txt) through an early exit, a shared
+zero, a trap, nested loops and a loop that adds each index to its input.
+See [the rule](../../../../coda/graph/reduction.md#a-counter-that-only-stops-the-loop).
+
 [Step distances](modules/step_distances.coda) compares a changing index
 with a limit derived from the same input. In `window` the gap is 11 and
 the step is 4, so three turns read bytes 4 through 15. In `tail` the gap
