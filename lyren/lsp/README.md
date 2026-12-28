@@ -469,8 +469,8 @@ declaration is a symbol over its whole span that selects its name, after a scope
 `let env.std.default.(default)` a Module, and any other value a
 Constant. A module header and an import from a module of the same source
 have left the [linked tree](../elaborate/modules.md), so they are
-no symbols. A declaration over several lines folds after its first line.
-A reply lists at most 4,096 entries.
+no symbols. A declaration over several lines folds after its first line, and so does a
+multiline string in it, such as a template. A reply lists at most 4,096 entries.
 
 A selection grows from the innermost node around a position through
 every larger span to the whole source, so in `let f := | x -> (x + 1)`

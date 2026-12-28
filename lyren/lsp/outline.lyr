@@ -1,11 +1,10 @@
-// Outline queries over a next-dialect tree image: the symbols and the
-// folding ranges of the top-level declarations, and the selection ranges
-// around positions. Append this file after syntax.lyr. The host sends
-// request S, R or P, a packet with the JSON-encoded request ID and, for P,
-// the byte offset of each position after a tab, then the image when the
-// parse succeeded. The reply streams out whole, in the envelope of
-// query_reply in query.lyr: the ID first, then the result, which is null
-// without a tree. Request A, quick fixes, takes the same envelope from
+// Outline queries over a next-dialect tree image: the symbols and the folding ranges of
+// the top-level declarations, those of their multiline strings too, and the selection
+// ranges around positions. Append this file after syntax.lyr. The host sends request S,
+// R or P, a packet with the JSON-encoded request ID and, for P, the byte offset of each
+// position after a tab, then the image when the parse succeeded. The reply streams out
+// whole, in the envelope of query_reply in query.lyr: the ID first, then the result,
+// which is null without a tree. Request A, quick fixes, takes the same envelope from
 // fixes.lyr, which follows this file. Hover is lsp_hover's.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -161,16 +160,20 @@ let same_span : bytes -> u32 -> u32 -> bool :=
   )
 
 // Symbols for request S and folding ranges for request R, at most 4,096
-// of either. A failed parse or a malformed image gives null.
+// of either. A failed parse or a malformed image gives null. The folds read
+// the strings inside the declarations too, so every link below them holds first.
 let outline_items : bytes -> u32 -> u32 -> u32 :=
   | b root request -> match root with
     | 0 -> say_text "null" 0
     | _ -> (
       let first := first_declaration b root;
-      match walk_declarations b first 0 with
+      let walk  := match request with
+        | 83 -> walk_declarations b first 0
+        | _  -> walk_nodes b first;
+      match walk with
         | broken_walk   -> say_text "null" 0
         | complete_walk -> (
-          let cursor := alloc 12;
+          let cursor := alloc 20;
           let _      := write 91;
           let _      := match request with
             | 83 -> say_symbols b cursor first 0
@@ -192,6 +195,26 @@ let walk_declarations : bytes -> u32 -> u32 -> tree_walk :=
     | _ when opposite (tree_record b node) -> broken_walk
     | _ when syntax_node_limit < count     -> broken_walk
     | _ -> walk_declarations b (next_sibling b node) (count + 1)
+
+// Check every link below the declarations as well, for the folds.
+let walk_nodes : bytes -> u32 -> tree_walk :=
+  | b first -> match held_nodes b first 0 0 with
+    | n when syntax_node_limit < n -> broken_walk
+    | _                            -> complete_walk
+
+// The nodes from node on, its siblings and all that they hold, counted onto count, or
+// more than the node limit once a link leaves the grid or a level passes the height
+// limit, which ends the count there.
+let held_nodes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node depth count -> match node with
+    | 0 -> count
+    | _ when syntax_node_limit < count     -> count
+    | _ when opposite (tree_record b node) -> syntax_node_limit + 1
+    | _ when syntax_height_limit < depth   -> syntax_node_limit + 1
+    | _ -> (
+      let inner := held_nodes b (first_child b node) (depth + 1) (count + 1);
+      held_nodes b (next_sibling b node) depth inner
+    )
 
 let outline_limit := 4096
 
@@ -320,22 +343,57 @@ let say_folds : bytes -> bytes -> u32 -> u32 -> u32 :=
       say_folds b cursor (next_sibling b node) written
     )
 
-// A declaration over several lines folds after its first line.
+// A declaration over several lines folds after its first line, and so does a
+// multiline string in it, such as a template of a page. A fold reads its first line
+// before the folds within it and its last line after them, so the cursor moves on.
 let say_fold : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b cursor declaration count -> (
-    let (first, _) := position_of b cursor (node_start b declaration);
-    let (last, _) := position_of b cursor (node_end b declaration);
+  | b cursor node count -> (
+    let (first, _) := position_of b cursor (node_start b node);
+    let inner := string_folds b cursor (first_child b node) count;
+    let (last, _) := position_of b cursor (node_end b node);
     match first with
-      | _ when first < last -> (
-        let _ := match count with
-          | 0 -> 0
-          | _ -> write 44;
-        let _ := say_text "{\"startLine\":" 0;
-        let _ := say_decimal first;
-        let _ := say_text ",\"endLine\":" 0;
-        let _ := say_decimal last;
-        let _ := write 125;
-        count + 1
-      )
-      | _                   -> count
+      | _ when inner = outline_limit -> inner
+      | _ when first < last          -> say_lines cursor first last inner
+      | _                            -> inner
   )
+
+// The folds of the strings among node, its siblings and all that they hold. Only a
+// multiline string spans lines. The input of a pipeline follows its stage in the tree,
+// see inner_parts in query.lyr, so a string there can stand before the cursor. It gets
+// no fold, and the cursor never counts a line twice.
+let string_folds : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b cursor node count -> match node with
+    | 0 -> count
+    | _ when count = outline_limit -> count
+    | _ -> (
+      let written := match node_kind b node with
+        | 3 when node_start b node < load_word cursor 0 -> count
+        | 3 -> say_fold b cursor node count
+        | _ -> string_folds b cursor (first_child b node) count;
+      string_folds b cursor (next_sibling b node) written
+    )
+
+// A fold of the lines from first to last, unless the fold just before it took the same
+// lines, as the string does that is the whole value of a declaration. The cursor keeps
+// the lines of the last fold behind its position.
+let say_lines : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | cursor first last count -> match same_lines cursor first last with
+    | true  -> count
+    | false -> (
+      let _ := match count with
+        | 0 -> 0
+        | _ -> write 44;
+      let _ := say_text "{\"startLine\":" 0;
+      let _ := say_decimal first;
+      let _ := say_text ",\"endLine\":" 0;
+      let _ := say_decimal last;
+      let _ := write 125;
+      let _ := store_word cursor 12 first;
+      let _ := store_word cursor 16 last;
+      count + 1
+    )
+
+let same_lines : bytes -> u32 -> u32 -> bool :=
+  | cursor first last -> match load_word cursor 12 = first with
+    | true  -> load_word cursor 16 = last
+    | false -> false
