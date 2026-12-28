@@ -44,3 +44,12 @@ What it accepts and rejects is in
 | [rank_cause](cases/rank_cause.lyr) | rank_open | `start 3` proposes `result u32` for `f`, and the clause value needs the function from `a` to `result a string`: unsupported. |
 | [usage_closed](cases/usage_closed.lyr) | clause_headless | A [proof as an input](../../../lyren/elaborate/propositions.md) can say that two function types are one. Here each side writes its usage. |
 | [usage_open](cases/usage_open.lyr) | usage_closed | The usage `q` of one side comes from the call. At `q := 1` the two types are one, so the declaration cannot decide it: unsupported. |
+
+## Letters of a clause
+
+Each clause under a signature names the parameters for itself. What the checker
+accepts and rejects is in [INF.NAME](../../../lyren/.x/tests/inference/names/spellings.lyr).
+
+| Case | Next to | Shows |
+| --- | --- | --- |
+| [letter_elsewhere](cases/letter_elsewhere.lyr) | rank_unnamed | Only the first clause calls the parameter `b`. In the body of the second one `b` is a new letter: unsupported. |

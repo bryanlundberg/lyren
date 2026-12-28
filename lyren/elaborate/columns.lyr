@@ -169,39 +169,34 @@ let next_domain : bytes -> u32 -> u32 -> (u32, u32) :=
       | _ -> (first_child b arrow, next_sibling b (first_child b arrow))
   )
 
-// A name stays an input only if it means the same in every clause. A letter that its
-// type gives to a parameter of the signature holds in one clause alone.
+// A name stays an input only if it means the same in every clause. A letter in its type
+// names a parameter of the signature for one clause alone, even the letter that the
+// signature has: beside (y : b) for an a, (x : a) gives that parameter a second name.
 let input_column_at : bytes -> u32 -> u32 -> u32 -> u32 -> input_column :=
   | b first k count domain -> match read_column b first k count domain column_open with
       | column_open -> column_open
       | column_named atom -> match true with
         | _ when clashes b first k (input_name b atom) -> column_split
-        | _ when renames_letter b first atom domain    -> column_split
+        | _ when renames_parameter b first atom domain -> column_split
         | _                                            -> column_named atom
       | column_split  -> column_split
       | column_tested -> column_tested
 
-let renames_letter : bytes -> u32 -> u32 -> u32 -> bool :=
+let renames_parameter : bytes -> u32 -> u32 -> u32 -> bool :=
   | b first atom domain -> match true with
     | _ when next_sibling b first = 0 -> false
     | _ when domain = 0               -> false
-    | _                               -> adds_letter b (input_type b atom) domain
+    | _                               -> writes_letter b (input_type b atom)
 
-// Whether a type, a later sibling or a node below them has a letter that the domain
-// has not.
-let adds_letter : bytes -> u32 -> u32 -> bool :=
-  | b node domain -> match true with
+// Whether a type, a later sibling or a node below them is a parameter letter.
+let writes_letter : bytes -> u32 -> bool :=
+  | b node -> match true with
     | _ when node = 0 -> false
-    | _ when adds_letter b (first_child b node) domain -> true
-    | _ when adds_name b node domain -> true
-    | _                              -> adds_letter b (next_sibling b node) domain
-
-let adds_name : bytes -> u32 -> u32 -> bool :=
-  | b node domain -> match true with
-    | _ when opposite (node_kind b node = tree_name) -> false
-    | _ when opposite (parameter_letter b node)      -> false
-    | _ when node_kind b domain = tree_name          -> opposite (alike b node domain)
-    | _ -> opposite (mentions b (first_child b domain) node)
+    | _ when writes_letter b (first_child b node)    -> true
+    | _ when opposite (node_kind b node = tree_name) ->
+      writes_letter b (next_sibling b node)
+    | _ when parameter_letter b node -> true
+    | _                              -> writes_letter b (next_sibling b node)
 
 // Whether an input is a product of names for a loan. Only a match takes what is
 // lent apart, so the names are a pattern there.
@@ -390,45 +385,50 @@ let names_bound : bytes -> u32 -> u32 -> bool :=
     | _ -> names_bound b (next_sibling b node) first
 
 // Whether the clauses are an overload set and no single function: at some
-// position from k on each tells a type of the input, and not all the same.
-let overloaded : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b first count k -> match count - k with
+// position from k on each tells a type of the input, and not all the same. ty is the
+// type of their signature, or zero without one.
+let overloaded : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b first ty count k -> match count - k with
     | 0 -> false
-    | _ -> match other_type b first k count 0 0 with
-      | 0 -> overloaded b first count (k + 1)
+    | _ -> match other_type b first ty k count 0 0 with
+      | 0 -> overloaded b first ty count (k + 1)
       | _ -> true
 
 // The last type that a clause tells of the input at position k besides the
 // first one. Zero if there is none or if a clause tells no type.
-let other_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b clause k count first other -> match clause with
+let other_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b clause ty k count first other -> match clause with
     | 0 -> other
     | _ -> (
       let atom := atom_at b clause k;
       let next := next_sibling b clause;
       let told := match heads_payload b atom (count - k) with
         | true  -> constructor_type b atom
-        | false -> told_type b atom;
+        | false -> told_type b atom ty;
       match told with
         | 0                -> 0
-        | _ when first = 0 -> other_type b next k count told  0
-        | _ when same_type b first told -> other_type b next k count first other
-        | _                             -> other_type b next k count first told
+        | _ when first = 0 -> other_type b next ty k count told  0
+        | _ when same_type b first told -> other_type b next ty k count first other
+        | _                             -> other_type b next ty k count first told
     )
 
 // The type that a pattern tells: the name of a written or declared one, the
-// code of a prelude constructor's or zero. An alias has a name of its own.
-let told_type : bytes -> u32 -> u32 :=
-  | b atom -> (
-    let place := input_place b atom;
-    let ty    := input_type  b place;
+// code of a prelude constructor's or zero. An alias has a name of its own. Under a
+// signature ty a letter only renames a parameter of it, as b and c may in two clauses.
+let told_type : bytes -> u32 -> u32 -> u32 :=
+  | b atom ty -> (
+    let place   := input_place b atom;
+    let written := input_type  b place;
     match node_kind b place with
-      | _ when 0 < ty               -> type_head b ty
+      | _ when 0 < written -> match true with
+        | _ when ty = 0                 -> type_head b written
+        | _ when letter_heads b written -> 0
+        | _                             -> type_head b written
       | 1 when names_result b place -> 0
       | 1 -> constructor_type b place
       | 7 -> constructor_type b (first_child b place)
       | 8 when place = atom -> 0
-      | 8 -> told_type b place
+      | 8 -> told_type b place ty
       | _ -> 0
   )
 
@@ -446,6 +446,14 @@ let type_head : bytes -> u32 -> u32 :=
     | 7 -> type_head b (first_child b ty)
     | 8 -> type_head b (first_child b ty)
     | _ -> 0
+
+// Whether a written type is a parameter letter or applies one.
+let letter_heads : bytes -> u32 -> bool :=
+  | b written -> match node_kind b written with
+    | 1 -> parameter_letter b written
+    | 7 -> letter_heads b (first_child b written)
+    | 8 -> letter_heads b (first_child b written)
+    | _ -> false
 
 // The codes of option, bool and result.
 let constructor_type : bytes -> u32 -> u32 :=
