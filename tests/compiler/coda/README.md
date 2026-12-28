@@ -60,7 +60,6 @@ These get JSON until [Wire v1 goes](../../../coda/.x/spec/roadmap.md#the-order-o
 
 - A module that is wrong, or beyond a limit of the format, if no text can hold the mistake.
   `convert` verifies first and writes nothing for it.
-- The modules that suite 82 draws, since most of them are wrong.
 - Suites 85 and 86, which test `convert` itself.
 
 A table whose lines edit a program, as [refused_programs.txt](machine/refused_programs.txt)

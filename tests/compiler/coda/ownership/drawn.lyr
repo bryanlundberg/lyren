@@ -35,15 +35,15 @@ let every_drawn : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _                    -> unexpected (digits seed) " drawn module " code
     )
 
-// The code is 11 for a module that the verifier accepts, which has to run until its fuel is
+// The drawers write texts, and `asm` verifies what it makes of one. So the module of an
+// accepted text is in the place of the verdict. The code is 11 for it, which has to run until its fuel is
 // gone, and 10 for any other one. No drawn module has a trap of its own that it can reach.
 let judge_drawn : bytes -> u32 -> u32 :=
   | dir seed -> (
-    let module := drawn dir seed;
-    match accepts dir "check" module with
+    match drawn dir seed |> accepts dir "asm" with
       | 0 -> 10
       | _ -> (
-        let _ := runs_on dir module;
+        let _ := runs_on dir (append_bytes dir "drawn.verdict");
         11
       )
   )
@@ -66,13 +66,9 @@ let drawn_by : bytes -> bytes -> bytes -> u32 -> bytes :=
   | dir tool letter seed -> (
     let input := append_bytes dir "seed";
     let _     := joined [letter, digits seed, "\n"] |> save input;
-    let leaf  := match true with
-      | _ when same tool "draw_slots" -> "drawn.coda"
-      | _ when same tool "draw_trees" -> "drawn.coda"
-      | _                             -> "drawn.json";
-    let module := append_bytes dir leaf;
-    let _      := run dir (append_bytes dir tool) input module 0;
-    module
+    let text  := append_bytes dir "drawn.coda";
+    let _     := run dir (append_bytes dir tool) input text 0;
+    text
   )
 
 // The shared grants that draw.lyr writes. A module that is valid is so without the sharing
@@ -98,12 +94,13 @@ let every_shared : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 let judge_shared : bytes -> u32 -> u32 :=
-  | dir seed -> match drawn_by dir "draw" "s" seed |> accepts dir "check" with
+  | dir seed -> match drawn_by dir "draw" "s" seed |> accepts dir "asm" with
     | 0 -> 10
     | _ -> (
-      let _      := drawn_by dir "draw" "s" seed |> runs_on dir;
-      let module := drawn_by dir "draw" "e" seed;
-      let _      := expect_verdict dir (append_bytes dir "check") module "valid";
+      let module := append_bytes dir "drawn.verdict";
+      let _      := runs_on dir module;
+      let plain  := drawn_by dir "draw" "e" seed |> accepts dir "asm";
+      let _      := require (plain = 1) "a module was only valid with shared grants\n";
       let _      := runs_on dir module;
       11
     )
@@ -137,12 +134,12 @@ let every_call : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let judge_call : bytes -> u32 -> u32 :=
   | dir seed -> (
-    let tool   := "draw_foreign";
-    let module := drawn_by dir tool "i" seed;
-    match accepts dir "check" module with
+    let tool := "draw_foreign";
+    match drawn_by dir tool "i" seed |> accepts dir "asm" with
       | 0 -> 10
       | _ -> (
-        let model   := drawn_by dir tool "m" seed;
+        let text    := drawn_by dir tool "m" seed;
+        let model   := unchecked dir text "model.cw";
         let request := with_request dir "2000 main" model;
         let exe     := append_bytes dir "eval_unchecked";
         let _       := observe_file dir exe request 0 "inconclusive fuel\n";

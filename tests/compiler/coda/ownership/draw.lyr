@@ -34,14 +34,12 @@ let main : u32 -> u32 :=
     let _ := store b random (seed * 7919 + 17);
     let _ := store b subject (seed % 7);
     let _ := draw_inputs b;
-    let _ := say b "{\"version\":1,\"exports\":[\"main\"],\"functions\":[\n";
-    let _ := say b "{\"name\":\"stay\",\"results\":[],\"blocks\":[\n";
-    let _ := say b "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]},\n";
-    let _ := say b "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]}\n]},\n";
+    let _ := say b "coda 2 {\n  export @main\n";
+    let _ := say b "  @stay() -> () {\n  ^0:\n    -> ^1\n  ^1:\n    -> ^1\n  }\n";
     let _ := write_callee  b;
     let _ := write_wrapper b;
     let _ := write_main    b;
-    say b "]}\n"
+    say b "}\n"
   )
 
 let number : u32 -> u32 -> u32 :=
@@ -98,7 +96,8 @@ let unwritten : bytes -> u32 :=
     | _ -> changes
 
 // The callee. Its results stand in front of its body and are only known behind it. So it is
-// drawn twice from the same number, the first time without a word.
+// drawn twice from the same number, the first time without a word. The number of its last
+// block is not known earlier either. No block can stand in front of one that dominates it.
 let write_callee : bytes -> u32 :=
   | b -> (
     let start := load b random;
@@ -106,9 +105,11 @@ let write_callee : bytes -> u32 :=
     let _     := write_body b;
     let _     := store b random start;
     let _     := store b muted  0;
-    let _     := write_results b callee "g";
+    let _     := say b "  @g";
+    let _     := write_inputs  b callee;
+    let _     := write_results b callee;
     let _     := write_body b;
-    say b "]},\n"
+    say b "  }\n"
   )
 
 let write_body : bytes -> u32 :=
@@ -125,14 +126,9 @@ let write_body : bytes -> u32 :=
     let _ := match load b (callee + apart) with
       | 0 -> 0
       | _ -> store b (states + 4) (fresh b);
-    let _ := store b block 2;
-    let _ := write_inputs b callee;
-    let _ := open_body b;
+    let _ := store b block 1;
     let _ := constants b;
-    let _ := say b "],\"end\":[\"jump\",[2]]},\n";
-    let _ := say b "{\"args\":[],\"body\":[[\"call\",\"stay\"]],\"end\":[\"trap\"]},\n";
-    let _ := say b "{\"args\":[]";
-    let _ := open_body b;
+    let _ := say b "\n    -> ^1\n  ^1:";
     let _ := match load b (callee + second) = counted with
       | false -> 0
       | true  -> match one_in b 2 with
@@ -177,20 +173,24 @@ let finish : bytes -> u32 :=
     let _ := match load b (callee + cut) with
       | 2 -> split_first b
       | _ -> 0;
-    let _ := say b "],\"end\":[\"return\"";
+    let _ := step b 0 "";
+    let _ := open_list b "<- ";
     let _ := match given with
-      | true  -> load b name |> then b
+      | true  -> load b name |> add_value b
       | false -> 0;
     let _ := then_owner b one;
     let _ := then_owner b two;
-    let _ := then b (load b states);
+    let _ := add_value b (load b states);
     let _ := match load b (callee + apart) with
       | 0 -> 0
       | _ -> then b (load b (states + 4));
     let _ := match load b (callee + cut) with
       | 2 -> then b (load b zero)
       | _ -> 0;
-    say b "]}\n"
+    let _ := next_block b |> store b stop;
+    let _ := say b "\n  ^";
+    let _ := load b stop |> say_number b;
+    say b ":\n    @stay()\n    !!\n"
   )
 
 // The newest name if a block made one with grants of its own, else any.
@@ -213,7 +213,7 @@ let note_back : bytes -> u32 -> u32 -> u32 :=
 let then_owner : bytes -> u32 -> u32 :=
   | b thing -> match load b (thing + 8) with
     | 0 -> 0
-    | v -> then b v
+    | v -> add_value b v
 
 // A whole object can come back in two parts, whose border is the length.
 let draw_cut : bytes -> u32 :=
@@ -231,11 +231,10 @@ let draw_cut : bytes -> u32 :=
 // The part in front goes into a state of its own, whose number takes the place of the 0.
 let split_first : bytes -> u32 :=
   | b -> (
-    let _    := step b "[\"split\"";
-    let _    := then b (load b states);
-    let _    := say b ",0";
+    let _    := step b 2 "split ";
+    let _    := put_value b (load b states);
+    let _    := say b ", %0";
     let _    := then b (load b length);
-    let _    := say b "]";
     let _    := fresh b |> store b zero;
     let rest := fresh b;
     store b states rest
@@ -256,26 +255,27 @@ let write_wrapper : bytes -> u32 :=
     let _ := match is_about b tails with
       | true  -> claim_more b
       | false -> 0;
-    let _ := write_results b wrapper "h";
-    let _ := write_inputs b wrapper;
-    let _ := say b ",\"body\":[],\"end\":[\"tail\",\"g\"";
+    let _ := say b "  @h";
+    let _ := write_inputs  b wrapper;
+    let _ := write_results b wrapper;
+    let _ := step b 0 "=> @g(";
     let _ := match pick b (3 * odds) with
-      | 0 -> say b ",0,0,2"
-      | 1 -> say b ",1,0,2"
-      | 2 -> say b ",1,1,2"
-      | _ -> say b ",0,1,2";
+      | 0 -> say b "%0, %0, %2"
+      | 1 -> say b "%1, %0, %2"
+      | 2 -> say b "%1, %1, %2"
+      | _ -> say b "%0, %1, %2";
     let count := load b (callee + first + owner) + owns;
     let _     := match count with
       | 0 -> 0
-      | 1 -> say b ",3"
+      | 1 -> say b ", %3"
       | _ -> match one_in b odds with
-        | true  -> say b ",4,3"
-        | false -> say b ",3,4";
+        | true  -> say b ", %4, %3"
+        | false -> say b ", %3, %4";
     let _ := then b (3 + count);
     let _ := match load b (callee + apart) with
       | 0 -> 0
       | _ -> then b (4 + count);
-    say b "]}\n]},\n"
+    say b ")\n  }\n"
   )
 
 // Say that all of the first object comes back.
@@ -299,20 +299,19 @@ let write_main : bytes -> u32 :=
     let _ := store b names  0;
     let _ := store b things 0;
     let _ := store b within 0;
-    let _ := say b "{\"name\":\"main\",\"results\":[\"state\"],\"blocks\":[\n";
-    let _ := say b "{\"args\":[\"i32\",\"state\"],\"body\":[[\"const\",\"i64\",8,0]],";
-    let _ := say b "\"end\":[\"alloc\",2,8,1,[2],[1]]},\n";
-    let _ := say b "{\"args\":[\"state\"],\"body\":[],\"end\":[\"trap\"]},\n";
-    let _ := store b value 4;
-    let _ := write_object b;
-    let _ := say b "],\"end\":[\"alloc\",2,8";
+    let _ := say b "  @main(%0: i32, %1: state[]) -> state[] {\n  ^0:\n";
+    let _ := say b "    alloc 8:i64@8, %1 { ok |-> ^2, err |-> ^1 }\n";
+    let _ := say b "  ^1(%2: state):\n    !!";
+    let _ := store b value 3;
+    let _ := write_object b 2;
+    let _ := step b 0 "alloc 8:i64@8";
     let _ := then b (load b states);
-    let _ := say b ",[4],[3]]},\n";
-    let _ := say b "{\"args\":[\"state\"],\"body\":[],\"end\":[\"trap\"]},\n";
-    let _ := fresh b;
-    let _ := write_object b;
+    let _ := say b " { ok |-> ^4, err |-> ^3 }\n  ^3(";
+    let _ := fresh b |> say_value b;
+    let _ := say b ": state):\n    !!";
+    let _ := write_object b 4;
     let _ := constants b;
-    let _ := step b "[\"extend_u\",0]";
+    let _ := step b 1 "zext %0";
     let _ := fresh b |> store b length;
     let _ := store b block 4;
     let _ := match is_about b blocks with
@@ -320,11 +319,13 @@ let write_main : bytes -> u32 :=
       | false -> 0;
     let _ := 1 + pick b 3 |> calls b;
     let _ := load b names |> read_all b 0;
-    let _ := say b "],\"end\":[\"jump\",[";
+    let _ := step b 0 "-> ^";
     let _ := next_block b |> say_number b;
-    let _ := say b "]]},\n{\"args\":[],\"body\":[],\"end\":[\"jump\",[";
+    let _ := say b "\n  ^";
     let _ := load b block |> say_number b;
-    say b "]]}\n]}\n"
+    let _ := say b ":\n    -> ^";
+    let _ := load b block |> say_number b;
+    say b "\n  }\n"
   )
 
 // Hand both objects to a new block, in this order on one edge and in the other one on the
@@ -337,52 +338,79 @@ let exchange : bytes -> u32 :=
     let next := next_block b;
     let _    := choose b;
     let _    := exchanged b next one two;
-    let _    := say b "],[";
+    let _    := say b ", _ |-> ^";
     let _    := exchanged b next two one;
-    let _ := say b "]},\n{\"args\":[[\"ptr\",8],[\"ptr\",8],[\"own\",0,8,\"alloc\"],";
-    let _ := say b "[\"own\",1,8,\"alloc\"],[\"state\",[0,0,8,\"rw\"],[1,0,8,\"rw\"]]]";
-    let v := fresh b;
-    let _ := match one_in b 3 with
+    let _    := say b " }";
+    let v    := fresh b;
+    let _    := begin_block b next v;
+    let _    := store b next_input (v + 1);
+    let _    := store b listed 1;
+    let _    := begin_input b;
+    let _    := say b "ptr(8)";
+    let _    := begin_input b;
+    let _    := say_owner b (place_of v) 8;
+    let _    := begin_input b;
+    let _    := say_owner b (place_of (v + 1)) 8;
+    let _    := begin_input b;
+    let _    := open_list b "state[";
+    let _    := write_whole b v;
+    let _    := write_whole b (v + 1);
+    let _    := say b "]):";
+    let _    := match one_in b 3 with
       | true  -> 0
       | false -> store b one v;
     let _ := fresh b |> store b two;
     let _ := fresh b |> store b (thing_at 0 + 8);
     let _ := fresh b |> store b (thing_at 1 + 8);
-    let _ := fresh b |> store b states;
-    open_body b
+    fresh b |> store b states
+  )
+
+// All of an object for `main` alone, also in a module with shared grants.
+let write_whole : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := comma b;
+    let _ := say_value b v;
+    say b ": 0..8 rw"
   )
 
 let exchanged : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b next left right -> (
     let _ := say_number b next;
-    let _ := then_two b (load b left) (load b right);
+    let _ := say b "(";
+    let _ := put_value b (load b left);
+    let _ := then b (load b right);
     let _ := then b (thing_of b left  + 8 |> load b);
     let _ := then b (thing_of b right + 8 |> load b);
     let _ := then b (load b states);
-    say b "]"
+    say b ")"
   )
 
 // A block that gets an object from `alloc` and writes to it. Now and then it only says that
 // somebody has.
-let write_object : bytes -> u32 :=
-  | b -> (
+let write_object : bytes -> u32 -> u32 :=
+  | b k -> (
     let v     := fresh b;
+    let _     := begin_block b k v;
     let owns  := fresh b;
+    let _     := then b owns;
+    let _     := say b ": own";
     let _     := fresh b |> store b states;
+    let _     := then b (load b states);
     let claim := one_in b 32;
     let _     := match claim with
-      | true  -> say b "{\"args\":[[\"ptr\",8],\"own\",[\"state\",[0,0,8,\"rw\"]]]"
-      | false -> say b "{\"args\":[[\"ptr\",8],\"own\",\"state\"]";
-    let _ := open_body b;
+      | true  -> (
+        let _ := open_list b ": state[";
+        let _ := write_whole b v;
+        say b "]):"
+      )
+      | false -> say b ": state):";
     let _ := new_thing b changes changes owns 0 |> add_name b v;
     match claim with
       | true  -> 0
       | false -> (
-        let _ := step b "[\"const\",\"i64\",7,0]";
-        let x := fresh b;
-        let _ := step b "[\"store_at\",\"i64\",8";
-        let _ := then b v;
-        let _ := then b x;
+        let _ := step b 1 "st.i64@8 [";
+        let _ := close_place b v;
+        let _ := then b (longs + 7);
         through b (thing_at 0)
       )
   )
@@ -467,7 +495,7 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b left right sig -> (
     let one         := thing_of b left;
     let two         := thing_of b right;
-    let _           := turn b states "[\"share\"";
+    let _           := turn b states "share ";
     let apart_state := match load b (sig + apart) with
       | 0 -> 0
       | _ -> split_off b right;
@@ -476,9 +504,9 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 1 -> eight
       | _ -> length;
     let _ := match sig = callee with
-      | true  -> step b "[\"call\",\"g\""
-      | false -> step b "[\"call\",\"h\"";
-    let _ := then b (load b left);
+      | true  -> step b (count_given b sig) "@g("
+      | false -> step b (count_given b sig) "@h(";
+    let _ := put_value b (load b left);
     let _ := then b (load b right);
     let _ := then b (load b size_at);
     let _ := give_owner b one (sig + first);
@@ -487,20 +515,22 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := match apart_state with
       | 0 -> 0
       | v -> then b v;
-    let _    := say b "]";
+    let _    := say b ")";
     let made := match load b (sig + extra) with
       | 0 -> 0
       | _ -> fresh b;
-    let _ := take_back b one (sig + first)  (sig + back + first);
-    let _ := take_back b two (sig + second) (sig + back + second);
-    let _ := fresh b |> store b states;
-    let _ := match load b (sig + apart) with
+    let _     := take_back b one (sig + first)  (sig + back + first);
+    let _     := take_back b two (sig + second) (sig + back + second);
+    let _     := fresh b |> store b states;
+    let aside := match load b (sig + apart) with
       | 0 -> 0
-      | _ -> fresh b |> merge b;
-    let _ := match load b (sig + cut) with
-      | 2 -> fresh b |> merge b
+      | _ -> fresh b;
+    let front := match load b (sig + cut) with
+      | 2 -> fresh b
       | _ -> 0;
-    let _ := turn b states "[\"unshare\"";
+    let _ := merge b aside;
+    let _ := merge b front;
+    let _ := turn b states "unshare ";
     match made with
       | 0 -> 0
       | v -> (
@@ -509,26 +539,36 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
+// The number of results of a call.
+let count_given : bytes -> u32 -> u32 :=
+  | b sig -> (
+    let owners := load b (sig + back + first + owner)
+      + load b (sig + back + second + owner);
+    let states := 1 + load b (sig + apart) + load b (sig + cut) / 2;
+    load b (sig + extra) + owners + states
+  )
+
 let split_off : bytes -> u32 -> u32 :=
   | b name -> (
-    let _      := step b "[\"split\"";
-    let _      := then b (load b states);
+    let _      := step b 2 "split ";
+    let _      := put_value b (load b states);
     let _      := then b (load b name);
     let _      := then b (load b eight);
-    let _      := say b "]";
     let inside := fresh b;
     let _      := fresh b |> store b states;
     inside
   )
 
+// Put a state that came apart back, or 0 for none.
 let merge : bytes -> u32 -> u32 :=
-  | b other -> (
-    let _ := step b "[\"merge\"";
-    let _ := then b (load b states);
-    let _ := then b other;
-    let _ := say b "]";
-    fresh b |> store b states
-  )
+  | b other -> match other with
+    | 0 -> 0
+    | _ -> (
+      let _ := step b 1 "merge ";
+      let _ := put_value b (load b states);
+      let _ := then b other;
+      fresh b |> store b states
+    )
 
 let give_owner : bytes -> u32 -> u32 -> u32 :=
   | b thing sig -> match load b (sig + owner) with

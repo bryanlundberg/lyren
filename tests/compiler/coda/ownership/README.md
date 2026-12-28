@@ -111,6 +111,8 @@ NAME | MODULE | REQUEST | ANSWER
   reference engine) and `//coda/targets:x64_linux` (native Linux x86-64 binaries
   wrapped with `wrap.lyr`) and confirms exact execution agreement.
 
+Each drawer here writes ASCII `.coda`. `coda_asm` gives the verdict and the module that runs.
+
 [draw.lyr](draw.lyr) writes 1100 modules, each from a number. `main` has two objects and
 calls a function whose inputs, body and results are drawn. A simple model steers the draw,
 which believes that two names are two objects. So the verifier accepts about a fifth of
@@ -135,9 +137,8 @@ through one more function. Without any one of the rules for
 modules trap.
 
 [draw_trees.lyr](draw_trees.lyr) writes 1200 modules with [trees and nullable
-pointers](../../../../coda/graph/roots.md), as `.coda`, since Wire v1 has no words for
-these. It has up to three shapes and builds nodes, packs them and takes them apart, also
-in loops and through functions with drawn signatures. Its model is exact. So `coda_asm`
+pointers](../../../../coda/graph/roots.md). Each has up to three shapes and builds nodes,
+packs them and takes them apart, also in loops and through functions with drawn signatures. Its model is exact. So `coda_asm`
 has to accept a module unless its last line is `// slipped`. A slip is one step that is
 wrong, such as a tree that is used twice, and the number modulo 16 says at which place of
 the drawer. Two in five of the modules with one are valid all the same. Every accepted
@@ -152,7 +153,7 @@ needed. No drawn module shows that for some parts of the rules. That the object 
 is also found by other rules. A place of a child that was written does no harm in a run.
 The interpreter refuses a tree of another shape itself.
 
-[draw_slots.lyr](draw_slots.lyr) writes 240 modules in ASCII `.coda`. Their slots
+[draw_slots.lyr](draw_slots.lyr) writes 240 modules. Their slots
 go through a loop, a branch and an `invoke`. In a third of them each slot can
 become a value, in another third some can, and the rest need a frame. The suite
 checks the exact ASCII text, then compares the runs

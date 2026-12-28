@@ -3,15 +3,21 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// Whether the text is only counted, the next value, the current block and whether the body
-// has an instruction yet.
-let muted   := 4
+// Whether the text is only counted, the next value, the current block and whether the list
+// that is open has an item yet.
+let muted  := 4
 
-let value   := 8
+let value  := 8
 
-let block   := 12
+let block  := 12
 
-let started := 16
+let listed := 16
+
+// The last block of a function, where one goes on whose length is above 8.
+let stop := 104
+
+// The number of the next input of a function.
+let next_input := 100
 
 // How many names and objects a function has, its states, and what it knows about its length.
 let names  := 20
@@ -40,7 +46,8 @@ let blocks  := 3
 
 let tails   := 4
 
-// The values 0, 4 and 8 of 64 bits and a word.
+// The values 0, 4 and 8 of 64 bits and a word. They are literals, whose numbers here are
+// `longs` or `words` and the number that they stand for.
 let zero  := 44
 
 let four  := 48
@@ -48,6 +55,10 @@ let four  := 48
 let eight := 52
 
 let five  := 56
+
+let longs := 1000000
+
+let words := 2000000
 
 // The two functions that can be called. The inputs of each are the modes of two objects,
 // their owners and their sizes. Behind them stands what comes back.
@@ -139,10 +150,18 @@ let add_name : bytes -> u32 -> u32 -> u32 :=
 let name_at : u32 -> u32 :=
   | k -> 128 + 8 * k
 
-let open_body : bytes -> u32 :=
+let constants : bytes -> u32 :=
   | b -> (
-    let _ := store b started 0;
-    say b ",\"body\":["
+    let _ := store b zero longs;
+    let _ := store b four  (longs + 4);
+    let _ := store b eight (longs + 8);
+    store b five (words + 5)
+  )
+
+let then : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := say b ", ";
+    put_value b v
   )
 
 let say : bytes -> bytes -> u32 :=
@@ -150,39 +169,69 @@ let say : bytes -> bytes -> u32 :=
     | 0 -> show text
     | _ -> 0
 
-let constants : bytes -> u32 :=
-  | b -> (
-    let _ := constant b "[\"const\",\"i64\",0,0]" zero;
-    let _ := constant b "[\"const\",\"i64\",4,0]" four;
-    let _ := constant b "[\"const\",\"i64\",8,0]" eight;
-    constant b "[\"const\",\"i32\",5]" five
+// A value as an operand.
+let put_value : bytes -> u32 -> u32 :=
+  | b v -> match true with
+    | _ when v < longs -> say_value b v
+    | _ when v < words -> (
+      let _ := say_number b (v - longs);
+      say b ":i64"
+    )
+    | _ -> (
+      let _ := say_number b (v - words);
+      say b ":i32"
+    )
+
+let say_value : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := say b "%";
+    say_number b v
   )
 
-let constant : bytes -> bytes -> u32 -> u32 :=
-  | b text at -> (
-    let _ := step b text;
-    fresh b |> store b at
+// An address between brackets.
+let close_place : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := put_value b v;
+    say b "]"
   )
 
-let step : bytes -> bytes -> u32 :=
+// Begin a list, and an item of it.
+let open_list : bytes -> bytes -> u32 :=
   | b text -> (
-    let _ := match load b started with
-      | 0 -> 0
-      | _ -> say b ",";
-    let _ := store b started 1;
+    let _ := store b listed 0;
     say b text
   )
 
-let then_two : bytes -> u32 -> u32 -> u32 :=
-  | b v w -> (
-    let _ := then b v;
-    then b w
+// Nothing more in the list of a state, but an item can follow it.
+let close_state : bytes -> u32 :=
+  | b -> (
+    let _ := store b listed 1;
+    say b "]"
   )
 
-let then : bytes -> u32 -> u32 :=
+// Begin an input, which has the next number.
+let begin_input : bytes -> u32 :=
+  | b -> (
+    let k := load b next_input;
+    let _ := comma b;
+    let _ := say_value b k;
+    let _ := say b ": ";
+    store b next_input (k + 1)
+  )
+
+let comma : bytes -> u32 :=
+  | b -> (
+    let _ := match load b listed with
+      | 0 -> 0
+      | _ -> say b ", ";
+    store b listed 1
+  )
+
+// A value as an item of a list.
+let add_value : bytes -> u32 -> u32 :=
   | b v -> (
-    let _ := say b ",";
-    say_number b v
+    let _ := comma b;
+    put_value b v
   )
 
 let say_number : bytes -> u32 -> u32 :=
@@ -194,12 +243,32 @@ let say_number : bytes -> u32 -> u32 :=
 let turn : bytes -> u32 -> bytes -> u32 :=
   | b at text -> match load b sharing with
     | 1 -> (
-      let _ := step b text;
-      let _ := then b (load b at);
-      let _ := say b "]";
+      let _ := step b 1 text;
+      let _ := load b at |> put_value b;
       fresh b |> store b at
     )
     | _ -> 0
+
+// Begin an instruction with this number of results, which `fresh` numbers after it.
+let step : bytes -> u32 -> bytes -> u32 :=
+  | b count text -> (
+    let _ := say b "\n    ";
+    let _ := results_from b (load b value) count;
+    say b text
+  )
+
+let results_from : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> match count with
+    | 0 -> 0
+    | 1 -> (
+      let _ := say_value b v;
+      say b " := "
+    )
+    | _ -> (
+      let _ := say_value b v;
+      let _ := say b ", ";
+      results_from b (v + 1) (count - 1)
+    )
 
 // Whether an access that no other one can meet has to end the sharing first.
 let is_inside : bytes -> bool :=

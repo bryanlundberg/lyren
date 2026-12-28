@@ -38,6 +38,9 @@ let beyond := 92
 // Whether a function stands between `main` and `f`.
 let is_around := 96
 
+// Whether the inputs that are written have no names, since they are those of an import.
+let unnamed := 108
+
 // The modes that `f` asks for and gives: for each state the two halves of the first pointer
 // and then those of the second one.
 let asks_for := 128
@@ -52,19 +55,13 @@ let state_of := 320
 
 let owner_of := 336
 
-// The types of the two imports that no draw changes.
-let open_args := "\"state\""
+// The types of the imports `open` and `close`, and those of the functions in their place,
+// which use `alloc` and `free`.
+let opened := "(ptr(8), own(%0, 8, @close), state[%0: 0..8 rw])"
 
-let open_results  :=
-  "[\"ptr\",8],[\"own\",0,8,\"close\"],[\"state\",[0,0,8,\"rw\"]]"
+let made   := "(ptr(8), own(%0, 8, alloc), state[%0: 0..8 rw])"
 
-let close_args := open_results
-
-// The functions in the place of the two use `alloc` and `free`.
-let made_results  :=
-  "[\"ptr\",8],[\"own\",0,8,\"alloc\"],[\"state\",[0,0,8,\"rw\"]]"
-
-let close_results := "\"state\""
+let handed := "(%0: ptr(8), %1: own(%0, 8, alloc), %2: state[%0: 0..8 rw])"
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -77,16 +74,23 @@ let main : u32 -> u32 :=
     let _    := store b random (seed * 7919 + 17);
     let _    := draw_call b;
     let _    := draw_modes b 0 0;
-    let _    := show "{\"version\":1,";
+    let _    := show "coda 2 {\n";
     let _    := match load b is_import with
-      | 0 -> show "\"exports\":[\"main\"],\"functions\":[\n"
+      | 0 -> 0
       | _ -> (
-        let _ := show "\"imports\":[\n";
-        let _ := write_import b "open"  open_args  open_results;
-        let _ := write_import b "close" close_args close_results;
-        let _ := write_f b;
-        show "],\"exports\":[\"main\"],\"functions\":[\n"
+        let _ := begin_import "open";
+        let _ := show "(state[]) -> ";
+        let _ := show opened;
+        let _ := show " !args\n";
+        let _ := begin_import "close";
+        let _ := show opened;
+        let _ := show " -> state[] !args\n";
+        let _ := begin_import "f";
+        let _ := write_args b 1;
+        let _ := write_results b;
+        show " !args\n"
       );
+    let _ := show "  export @main\n";
     let _ := write_main b;
     let _ := match load b is_around with
       | 0 -> 0
@@ -94,14 +98,10 @@ let main : u32 -> u32 :=
     let _ := match load b is_import with
       | 0 -> write_models b
       | _ -> 0;
-    let _ := show ",\n{\"name\":\"peek\",\"results\":";
-    let _ := show "[[\"state\",[[\"in\",0],4,12,\"rw\"]]],";
-    let _ := show "\"blocks\":[\n{\"args\":[[\"ptr\",8],[\"state\",[0,4,12,\"rw\"]]],";
-    let _ := show "\"body\":[[\"const\",\"i64\",4,0],[\"offset\",0,2],";
-    let _ := show "[\"load_at\",\"i64\",4,3,1]],\"end\":[\"return\",5]}\n]}";
-    let _ := show ",\n{\"name\":\"stay\",\"results\":[],\"blocks\":[\n";
-    let _ := show "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]},\n";
-    show "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]}\n]}\n]}\n"
+    let _ := show "  @peek(%0: ptr(8), %1: state[%0: 4..12 rw]) -> ";
+    let _ := show "state[in(%0): 4..12 rw] {\n  ^0:\n    %2 := off %0, 4:i64\n";
+    let _ := show "    %3, %4 := ld.i64@4 [%2], %1\n    <- %4\n  }\n";
+    show "  @stay() -> () {\n  ^0:\n    -> ^1\n  ^1:\n    -> ^1\n  }\n}\n"
   )
 
 let number : u32 -> u32 -> u32 :=
@@ -198,119 +198,126 @@ let given_mode : bytes -> u32 -> u32 -> u32 :=
           | _ -> 0
     )
 
-let write_import : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | _ name taken made -> (
-    let _ := begin_import name;
-    let _ := show taken;
-    let _ := show "],\"results\":[";
-    let _ := show made;
-    show "],\"reach\":\"args\"},\n"
-  )
-
 let begin_import : bytes -> u32 :=
   | name -> (
-    let _ := show "{\"name\":\"";
+    let _ := show "  imp @";
     let _ := show name;
-    let _ := show "\",\"from\":[\"c\",\"";
+    let _ := show " = c \"";
     let _ := show name;
-    show "_it\"],\"args\":["
+    show "_it\" "
   )
 
-let write_f : bytes -> u32 :=
-  | b -> (
-    let _ := begin_import "f";
-    let _ := write_args b;
-    let _ := show "],\"results\":[";
-    let _ := write_results b;
-    show "],\"reach\":\"args\"}\n"
-  )
-
-let write_args : bytes -> u32 :=
-  | b -> (
-    let _ := show "[\"ptr\",8],[\"ptr\",8]";
+let write_args : bytes -> u32 -> u32 :=
+  | b without -> (
+    let _ := store b unnamed    without;
+    let _ := store b next_input 0;
+    let _ := open_list b "(";
+    let _ := begin_arg b;
+    let _ := show "ptr(8)";
+    let _ := begin_arg b;
+    let _ := show "ptr(8)";
     let _ := match load b with_owner with
       | 2 -> 0
       | _ -> (
-        let _ := show ",[\"own\",";
-        let _ := match load b with_owner = load b left with
-          | true  -> show "0"
-          | false -> show "1";
-        let _ := show ",8,\"";
-        let _ := ender b;
-        show "\"]"
+        let _ := begin_arg b;
+        let _ := show "own(%";
+        let _ := owned_input b |> decimal;
+        end_owner b
       );
-    let _ := show ",";
-    write_states b asks_for "" ""
+    let _ := begin_arg b;
+    let _ := write_state b asks_for "%" ": " 0;
+    let _ := match lent_count b with
+      | 1 -> 0
+      | _ -> (
+        let _ := begin_arg b;
+        write_state b (asks_for + 16) "%" ": " 0
+      );
+    show ") -> "
   )
+
+let begin_arg : bytes -> u32 :=
+  | b -> match load b unnamed with
+    | 0 -> begin_input b
+    | _ -> comma b
+
+// The place of the pointer whose object the owner is for.
+let owned_input : bytes -> u32 :=
+  | b -> match load b with_owner = load b left with
+    | true  -> 0
+    | false -> 1
+
+let end_owner : bytes -> u32 :=
+  | b -> match load b is_import with
+    | 0 -> show ", 8, alloc)"
+    | _ -> show ", 8, @close)"
 
 let write_results : bytes -> u32 :=
   | b -> (
-    let _ := match load b with_owner with
-      | 2 -> 0
-      | _ -> match load b gives_own with
-        | 0 -> 0
-        | _ -> (
-          let _ := show "[\"own\",[\"in\",";
-          let _ := match load b with_owner = load b left with
-            | true  -> show "0"
-            | false -> show "1";
-          let _ := show "],8,\"";
-          let _ := ender b;
-          show "\"],"
-        );
-    write_states b returns "[\"in\"," "]"
-  )
-
-let write_states : bytes -> u32 -> bytes -> bytes -> u32 :=
-  | b at before behind -> (
-    let _ := write_state b at before behind 0;
-    match lent_count b with
+    let _ := open_list b "(";
+    let _ := match owners_back b with
+      | 0 -> 0
+      | _ -> (
+        let _ := comma b;
+        let _ := show "own(in(%";
+        let _ := owned_input b |> decimal;
+        let _ := show ")";
+        end_owner b
+      );
+    let _ := comma b;
+    let _ := write_state b returns "in(%" "): " 0;
+    let _ := match lent_count b with
       | 1 -> 0
       | _ -> (
-        let _ := show ",";
-        write_state b (at + 16) before behind 0
-      )
+        let _ := comma b;
+        write_state b (returns + 16) "in(%" "): " 0
+      );
+    show ")"
   )
+
+// Whether `f` gives an owner.
+let owners_back : bytes -> u32 :=
+  | b -> match load b with_owner with
+    | 2 -> 0
+    | _ -> load b gives_own
 
 let write_state : bytes -> u32 -> bytes -> bytes -> u32 -> u32 :=
   | b at before behind n -> match n with
-    | 4 -> show "]"
+    | 4 -> close_state b
     | _ -> (
       let _ := match n with
-        | 0 -> show "[\"state\""
+        | 0 -> open_list b "state["
         | _ -> 0;
       let mode := load b (at + 4 * n);
       let _    := match mode with
         | 0 -> 0
         | _ -> (
-          let _ := show ",[";
+          let _ := comma b;
           let _ := show before;
           let _ := decimal (n / 2);
           let _ := show behind;
           let _ := match n % 2 with
-            | 0 -> show ",0,4,"
+            | 0 -> show "0..4"
             | _ -> match at + 4 * n = returns + 4 with
-              | false -> show ",4,8,"
+              | false -> show "4..8"
               | true  -> match load b beyond with
-                | 0 -> show ",4,8,"
-                | _ -> show ",4,12,";
+                | 0 -> show "4..8"
+                | _ -> show "4..12";
           match mode with
-            | 1 -> show "\"r\"]"
-            | 2 -> show "\"w\"]"
-            | _ -> show "\"rw\"]"
+            | 1 -> show " r"
+            | 2 -> show " w"
+            | _ -> show " rw"
         );
       write_state b at before behind (n + 1)
     )
 
-// Values 0 and 1 are states, 2 to 4 and 5 to 7 the objects, 8 is a number, and 9 and 10
-// are the pointers to the second halves.
+// Values 0 and 1 are states, 2 to 4 and 5 to 7 the objects, and 8 and 9 are
+// the pointers to the second halves.
 let write_main : bytes -> u32 :=
   | b -> (
-    let _ := show "{\"name\":\"main\",\"results\":[],\"blocks\":[\n";
-    let _ := show "{\"args\":[\"state\",\"state\"],\"body\":[[\"call\",\"open\",0]";
-    let _ := show ",[\"call\",\"open\",1],[\"const\",\"i64\",4,0]";
-    let _ := show ",[\"offset\",2,8],[\"offset\",5,8]";
-    let _ := store b value    11;
+    let _ := show "  @main(%0: state[], %1: state[]) -> () {\n  ^0:\n";
+    let _ := show "    %2, %3, %4 := @open(%0)\n    %5, %6, %7 := @open(%1)\n";
+    let _ := show "    %8 := off %2, 4:i64\n    %9 := off %5, 4:i64";
+    let _ := store b value    10;
     let _ := store b owner_of 3;
     let _ := store b (owner_of + 4) 6;
     let _ := store b state_of 4;
@@ -318,7 +325,7 @@ let write_main : bytes -> u32 :=
     let _ := match load b is_merged with
       | 0 -> 0
       | _ -> (
-        let _ := step_with b "[\"merge\",4,7";
+        let _ := step b 1 "merge %4, %7";
         fresh b |> store b state_of
       );
     let _ := believe b 0;
@@ -327,14 +334,7 @@ let write_main : bytes -> u32 :=
     let _ := close b 0;
     let _ := close b 1;
     let _ := read_all b 0;
-    show ",[\"call\",\"stay\"]],\"end\":[\"trap\"]}\n]}"
-  )
-
-let step_with : bytes -> bytes -> u32 :=
-  | _ text -> (
-    let _ := show ",";
-    let _ := show text;
-    show "]"
+    show "\n    @stay()\n    !!\n  }\n"
   )
 
 let believe : bytes -> u32 -> u32 :=
@@ -348,9 +348,9 @@ let believe : bytes -> u32 -> u32 :=
 let write_call : bytes -> u32 :=
   | b -> (
     let _ := match load b is_around with
-      | 0 -> show ",[\"call\",\"f\""
-      | _ -> show ",[\"call\",\"g\"";
-    let _ := then b (2 + 3 * load b left);
+      | 0 -> step b (count_given b) "@f("
+      | _ -> step b (count_given b) "@g(";
+    let _ := put_value b (2 + 3 * load b left);
     let _ := then b (2 + 3 * load b right);
     let k := load b with_owner;
     let _ := match k with
@@ -365,7 +365,7 @@ let write_call : bytes -> u32 :=
     let _ := match lent_count b with
       | 1 -> 0
       | _ -> lend b 1;
-    show "]"
+    show ")"
   )
 
 let lend : bytes -> u32 -> u32 :=
@@ -424,15 +424,20 @@ let read_all : bytes -> u32 -> u32 :=
               | true  -> load b beyond
               | false -> 0;
           let _ := match far with
-            | 0 -> show ",[\"load_at\",\"i32\",4"
-            | _ -> show ",[\"call\",\"peek\"";
+            | 0 -> step b 2 "ld.i32@4 ["
+            | _ -> step b 1 "@peek(";
           let _ := match n % 2 with
-            | 0 -> then b (2 + 3 * object)
+            | 0 -> put_value b (2 + 3 * object)
             | _ -> match far with
-              | 0 -> then b (9 + object)
-              | _ -> then b (2 + 3 * object);
+              | 0 -> put_value b (8 + object)
+              | _ -> put_value b (2 + 3 * object);
+          let _ := match far with
+            | 0 -> show "]"
+            | _ -> 0;
           let _ := load b (state_of + 4 * (n / 4)) |> then b;
-          let _ := show "]";
+          let _ := match far with
+            | 0 -> 0
+            | _ -> show ")";
           let _ := match far with
             | 0 -> fresh b
             | _ -> 0;
@@ -459,11 +464,11 @@ let has_all : bytes -> u32 -> u32 -> bool :=
 let close_in : bytes -> u32 -> u32 -> u32 :=
   | b object k -> (
     let at := believed + 16 * k + 8 * object;
-    let _  := show ",[\"call\",\"close\"";
-    let _  := then b (2 + 3 * object);
+    let _  := step b 1 "@close(";
+    let _  := put_value b (2 + 3 * object);
     let _  := load b (owner_of + 4 * object) |> then b;
     let _  := load b (state_of + 4 * k) |> then b;
-    let _  := show "]";
+    let _  := show ")";
     let _  := fresh b |> store b (state_of + 4 * k);
     let _  := load b at / 4 * 3 |> store b at;
     load b (at + 4) / 4 * 3 |> store b (at + 4)
@@ -475,80 +480,64 @@ let write_around : bytes -> u32 :=
     let taken := match load b with_owner with
       | 2 -> 2 + lent_count b
       | _ -> 3 + lent_count b;
-    let made := match load b with_owner with
-      | 2 -> lent_count b
-      | _ -> load b gives_own + lent_count b;
-    let _ := begin_function "g";
-    let _ := write_results b;
-    let _ := show "],\"blocks\":[\n{\"args\":[";
-    let _ := write_args b;
-    let _ := show "],\"body\":[[\"call\",\"f\"";
-    let _ := count_on b 0 taken;
-    let _ := show "]],\"end\":[\"return\"";
-    let _ := count_on b taken made;
-    show "]}\n]}"
+    let _ := show "  @g";
+    let _ := begin_function b;
+    let _ := store b value taken;
+    let _ := step b (count_given b) "@f(";
+    let _ := open_list b "";
+    let _ := add_values b 0 taken;
+    let _ := open_list b ")\n    <- ";
+    let _ := add_values b taken (count_given b);
+    show "\n  }\n"
   )
 
-let count_on : bytes -> u32 -> u32 -> u32 :=
+let add_values : bytes -> u32 -> u32 -> u32 :=
   | b v count -> match count with
     | 0 -> 0
     | _ -> (
-      let _ := then b v;
-      count_on b (v + 1) (count - 1)
+      let _ := add_value b v;
+      add_values b (v + 1) (count - 1)
     )
+
+// The number of results of `f`.
+let count_given : bytes -> u32 :=
+  | b -> owners_back b + lent_count b
+
+// The types of `f` in a function.
+let begin_function : bytes -> u32 :=
+  | b -> (
+    let _ := write_args b 0;
+    let _ := write_results b;
+    show " {\n  ^0:"
+  )
 
 // What foreign code does in the run.
 let write_models : bytes -> u32 :=
   | b -> (
-    let _ := begin_model "open" made_results open_args;
-    let _ := show "[\"const\",\"i64\",8,0]],\"end\":[\"alloc\",1,8,0,[1],[2]]},\n";
-    let _ := show "{\"args\":[[\"ptr\",8],\"own\",\"state\"],";
-    let _ := show "\"body\":[[\"const\",\"i64\",7,0],[\"store_at\",\"i64\",8,2,5,4]],";
-    let _ := show "\"end\":[\"return\",2,3,6]},\n";
-    let _ := show "{\"args\":[\"state\"],\"body\":[],\"end\":[\"jump\",[2,7]]}\n]}";
-    let _ := begin_model "close" close_results made_results;
-    let _ := show "[\"free\",0,1,2]],\"end\":[\"return\",3]}\n]}";
+    let _ := show "  @open(%0: state[]) -> ";
+    let _ := show made;
+    let _ := show " {\n  ^0:\n    alloc 8:i64@8, %0 { ok |-> ^1, err |-> ^2 }\n";
+    let _ := show "  ^1(%1: ptr(8), %2: own, %3: state):\n";
+    let _ := show "    %4 := st.i64@8 [%1], 7:i64, %3\n    <- %1, %2, %4\n";
+    let _ := show "  ^2(%5: state):\n    -> ^2(%5)\n  }\n  @close";
+    let _ := show handed;
+    let _ := show " -> state[] {\n  ^0:\n";
+    let _ := show "    %3 := free %0, %1, %2\n    <- %3\n  }\n";
     write_model b
   )
 
-// What ends an object in a type.
-let ender : bytes -> u32 :=
-  | b -> match load b is_import with
-    | 0 -> show "alloc"
-    | _ -> show "close"
-
-let begin_model : bytes -> bytes -> bytes -> u32 :=
-  | name made taken -> (
-    let _ := begin_function name;
-    let _ := show made;
-    let _ := show "],\"blocks\":[\n{\"args\":[";
-    let _ := show taken;
-    show "],\"body\":["
-  )
-
-let begin_function : bytes -> u32 :=
-  | name -> (
-    let _ := show ",\n{\"name\":\"";
-    let _ := show name;
-    show "\",\"results\":["
-  )
-
-// Behind the inputs come a number and the pointers to the second halves.
+// Behind the inputs come the pointers to the second halves.
 let write_model : bytes -> u32 :=
   | b -> (
-    let _     := begin_function "f";
-    let _     := write_results b;
-    let _     := show "],\"blocks\":[\n{\"args\":[";
-    let _     := write_args b;
-    let _     := show "],\"body\":[[\"const\",\"i32\",9],[\"const\",\"i64\",4,0]";
+    let _     := show "  @f";
+    let _     := begin_function b;
     let given := match load b with_owner with
       | 2 -> 2
       | _ -> 3;
     let _ := store b state_of given;
     let _ := store b (state_of + 4) (given + 1);
     let _ := store b value (given + lent_count b);
-    let _ := fresh b |> store b owner_of;
-    let _ := fresh b |> store b (owner_of + 4);
+    let _ := load b value |> store b owner_of;
     let _ := offset b 0;
     let _ := offset b 1;
     let _ := write_halves b 0;
@@ -557,25 +546,22 @@ let write_model : bytes -> u32 :=
       | _ -> match load b gives_own with
         | 0 -> end_object b
         | _ -> 0;
-    let _ := show "],\"end\":[\"return\"";
-    let _ := match load b with_owner with
-      | 2 -> 0
-      | _ -> match load b gives_own with
-        | 0 -> 0
-        | _ -> then b 2;
-    let _ := load b state_of |> then b;
+    let _ := open_list b "\n    <- ";
+    let _ := match owners_back b with
+      | 0 -> 0
+      | _ -> add_value b 2;
+    let _ := load b state_of |> add_value b;
     let _ := match lent_count b with
       | 1 -> 0
       | _ -> load b (state_of + 4) |> then b;
-    show "]}\n]}"
+    show "\n  }\n"
   )
 
 let offset : bytes -> u32 -> u32 :=
   | b which -> (
-    let _ := show ",[\"offset\"";
-    let _ := then b which;
-    let _ := load b (owner_of + 4) |> then b;
-    let _ := show "]";
+    let _ := step b 1 "off ";
+    let _ := put_value b which;
+    let _ := show ", 4:i64";
     fresh b
   )
 
@@ -588,13 +574,12 @@ let write_halves : bytes -> u32 -> u32 :=
       let _ := match load b (asks_for + 4 * n) / 2 with
         | 0 -> 0
         | _ -> (
-          let _ := show ",[\"store_at\",\"i32\",4";
+          let _ := step b 1 "st.i32@4 [";
           let _ := match n % 2 with
-            | 0 -> then b (n / 2 % 2)
-            | _ -> then b (load b (owner_of + 4) + 1 + n / 2 % 2);
-          let _ := load b owner_of |> then b;
+            | 0 -> put_value b (n / 2 % 2)
+            | _ -> put_value b (load b owner_of + n / 2 % 2);
+          let _ := show "], 9:i32";
           let _ := load b k |> then b;
-          let _ := show "]";
           fresh b |> store b k
         );
       write_halves b (n + 1)
@@ -602,12 +587,9 @@ let write_halves : bytes -> u32 -> u32 :=
 
 let end_object : bytes -> u32 :=
   | b -> (
-    let _ := show ",[\"free\"";
-    let _ := match load b with_owner = load b left with
-      | true  -> then b 0
-      | false -> then b 1;
+    let _ := step b 1 "free ";
+    let _ := owned_input b |> put_value b;
     let _ := then b 2;
     let _ := load b state_of |> then b;
-    let _ := show "]";
     fresh b |> store b state_of
   )

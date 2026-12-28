@@ -38,9 +38,9 @@ let read_half : bytes -> u32 -> u32 -> u32 :=
       | true  -> (
         let at := address b name half;
         let _  := match load b sharing * load b within with
-          | 1 -> step b "[\"atomic_load_at\",\"i32\",\"relaxed\""
-          | _ -> step b "[\"load_at\",\"i32\",4";
-        let _ := then b at;
+          | 1 -> step b 2 "ald_at.i32.rlx ["
+          | _ -> step b 2 "ld.i32@4 [";
+        let _ := close_place b at;
         let _ := fresh b;
         through b thing
       )
@@ -57,7 +57,6 @@ let through : bytes -> u32 -> u32 :=
   | b thing -> (
     let at := state_of b thing;
     let _  := then b (load b at);
-    let _  := say b "]";
     fresh b |> store b at
   )
 
@@ -71,10 +70,9 @@ let address : bytes -> u32 -> u32 -> u32 :=
   | b name half -> match half with
     | 0 -> load b name
     | _ -> (
-      let _ := step b "[\"offset\"";
-      let _ := then b (load b name);
+      let _ := step b 1 "off ";
+      let _ := put_value b (load b name);
       let _ := then b (load b four);
-      let _ := say b "]";
       fresh b
     )
 
@@ -93,11 +91,11 @@ let change : bytes -> u32 -> u32 :=
           | true  -> alone_begins b thing
           | false -> 0;
         let _ := match alone with
-          | true  -> step b "[\"store_at\",\"i32\",4"
+          | true  -> step b 1 "st.i32@4 ["
           | false -> match load b sharing with
-            | 1 -> step b "[\"atomic_store_at\",\"i32\",\"release\""
-            | _ -> step b "[\"store_at\",\"i32\",4";
-        let _ := then b at;
+            | 1 -> step b 1 "ast_at.i32.rel ["
+            | _ -> step b 1 "st.i32@4 [";
+        let _ := close_place b at;
         let _ := then b (load b five);
         let _ := through b thing;
         let _ := match alone with
@@ -110,12 +108,12 @@ let change : bytes -> u32 -> u32 :=
 let alone_begins : bytes -> u32 -> u32 :=
   | b thing -> match is_inside b with
     | false -> 0
-    | true  -> turn b (state_of b thing) "[\"unshare\""
+    | true  -> turn b (state_of b thing) "unshare "
 
 let alone_ends : bytes -> u32 -> u32 :=
   | b thing -> match is_inside b with
     | false -> 0
-    | true  -> turn b (state_of b thing) "[\"share\""
+    | true  -> turn b (state_of b thing) "share "
 
 let can_write : u32 -> bool :=
   | mode -> match mode with
@@ -136,8 +134,8 @@ let touch_nothing : bytes -> u32 -> u32 :=
           | 1 -> copy_text b name
           | 5 -> copy_text b name
           | _ -> (
-            let _ := step b "[\"fill_at\"";
-            let _ := then b (load b name);
+            let _ := step b 1 "fill_at [";
+            let _ := close_place b (load b name);
             then b (load b five)
           );
         let _ := then b (load b zero);
@@ -148,9 +146,10 @@ let touch_nothing : bytes -> u32 -> u32 :=
 
 let copy_text : bytes -> u32 -> u32 :=
   | b name -> (
-    let _ := step b "[\"copy_at\"";
-    let _ := then b (load b name);
-    then b (load b name)
+    let _ := step b 1 "cpy_at [";
+    let _ := close_place b (load b name);
+    let _ := say b ", [";
+    close_place b (load b name)
   )
 
 let free : bytes -> u32 -> u32 :=
@@ -167,8 +166,8 @@ let free : bytes -> u32 -> u32 :=
           let _ := match alone with
             | true  -> alone_begins b thing
             | false -> 0;
-          let _ := step b "[\"free\"";
-          let _ := then b (load b name);
+          let _ := step b 1 "free ";
+          let _ := put_value b (load b name);
           let _ := then b owning;
           let _ := through b thing;
           let _ := match alone with
@@ -185,7 +184,7 @@ let fill : bytes -> u32 :=
     | false -> 0
     | true  -> (
       let _ := thing_at 1 |> alone_begins b;
-      let _ := step b "[\"fill_at\",1";
+      let _ := step b 1 "fill_at [%1]";
       let _ := then b (load b five);
       let _ := then b (load b length);
       let _ := thing_at 1 |> through b;
@@ -196,17 +195,27 @@ let fill : bytes -> u32 :=
 // look like one of the memory.
 let compare : bytes -> u32 :=
   | b -> (
-    let _ := step b "[\"lt_u\"";
-    let _ := then b (load b eight);
-    let _ := then b (load b length);
-    let _ := say b "]";
-    let _ := say b "],\"end\":[\"switch\"";
-    let _ := fresh b |> then b;
-    let _ := say b ",[[0";
-    let _ := next_block b |> then b;
-    let _ := say b "]],[1]]},\n{\"args\":[]";
-    let _ := store b small 1;
-    open_body b
+    let _    := test_below b (load b eight) (load b length);
+    let next := next_block b;
+    let _    := say_number b next;
+    let _    := say b ", _ |-> ^";
+    let _    := load b stop |> say_number b;
+    let _    := say b " }\n  ^";
+    let _    := say_number b next;
+    let _    := store b small 1;
+    say b ":"
+  )
+
+// End a block with a choice between two edges, up to the number of the first block.
+let test_below : bytes -> u32 -> u32 -> u32 :=
+  | b v w -> (
+    let _ := step b 1 "";
+    let _ := put_value b v;
+    let _ := say b " <u ";
+    let _ := put_value b w;
+    let _ := step b 0 "? ";
+    let _ := fresh b |> put_value b;
+    say b " { 0 |-> ^"
   )
 
 // Give an object one more name in a new block, by one edge or by two that may bring other
@@ -252,47 +261,58 @@ let join_as : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     let state := load b states;
     let next  := next_block b;
     let _     := match left = right with
-      | true  -> say b "],\"end\":[\"jump\",["
+      | true  -> (
+        let _ := step b 0 "-> ^";
+        edge b next right state
+      )
       | false -> (
         let _ := choose b;
         let _ := edge b next left state;
-        say b "],["
+        let _ := say b ", _ |-> ^";
+        let _ := edge b next right state;
+        say b " }"
       );
-    let _ := edge b next right state;
-    let _ := say b "]},\n{\"args\":[[\"ptr\",8],";
     let v := fresh b;
+    let _ := begin_block b next v;
+    let _ := say b ", ";
+    let _ := load b value |> say_value b;
     let _ := match listed with
-      | false -> say b "\"state\"]"
+      | false -> say b ": state"
       | true  -> (
-        let _ := say b "[\"state\"";
+        let _ := open_list b ": state[";
         let _ := load b names |> write_visible b 0;
-        let _ := write_grants b "0" "[\"val\",2]" (load b (thing_at thing))
-          (load b (thing_at thing + 4));
-        say b "]]"
+        let _ := load b (thing_at thing + 4)
+          |> write_grants b (place_of v) (place_of 2) (load b (thing_at thing));
+        say b "]"
       );
     let _ := add_name b v thing;
     let _ := fresh b |> store b states;
-    open_body b
+    say b "):"
+  )
+
+// Begin a block whose first input is a pointer.
+let begin_block : bytes -> u32 -> u32 -> u32 :=
+  | b k v -> (
+    let _ := say b "\n  ^";
+    let _ := say_number b k;
+    let _ := say b "(";
+    let _ := say_value b v;
+    say b ": ptr(8)"
   )
 
 // End a block with two edges. The length says which one is taken, and that is drawn.
 let choose : bytes -> u32 :=
-  | b -> (
-    let _ := step b "[\"lt_u\"";
-    let _ := match one_in b 2 with
-      | true  -> then_two b (load b length) (load b four)
-      | false -> then_two b (load b four)   (load b length);
-    let _ := say b "]],\"end\":[\"switch\"";
-    let _ := fresh b |> then b;
-    say b ",[[0,"
-  )
+  | b -> match one_in b 2 with
+    | true  -> test_below b (load b length) (load b four)
+    | false -> test_below b (load b four)   (load b length)
 
 let edge : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b next name state -> (
     let _ := say_number b next;
-    let _ := then b (load b name);
+    let _ := say b "(";
+    let _ := put_value b (load b name);
     let _ := then b state;
-    say b "]"
+    say b ")"
   )
 
 // The ranges of the names that are there already. One that shares its object with an earlier
@@ -321,23 +341,9 @@ let write_value_grants : bytes -> u32 -> u32 -> u32 :=
     let low  := load b thing;
     let high := load b (thing + 4);
     match low + high with
-      | 0 -> 0
-      | _ -> match v with
-        | 0 -> write_grants b "[\"val\",0]" "[\"val\",2]" low high
-        | 1 -> write_grants b "[\"val\",1]" "[\"val\",2]" low high
-        | _ -> write_later b v low high
+      | 0               -> 0
+      | _ when v < 2    -> write_grants b (place_of v) (place_of 2) low high
+      | _ when high = 0 -> write_grant b (place_of v) "0..4" low
+      | _ when low = 0  -> 0
+      | _               -> write_grant b (place_of v) "0..8" low
   )
-
-// The place of a later value has a number that no text here has.
-let write_later : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v low high -> match low with
-    | 0 -> 0
-    | _ -> (
-      let _ := say b ",[[\"val\"";
-      let _ := then b v;
-      let _ := say b "],0,";
-      let _ := match high with
-        | 0 -> say b "4,"
-        | _ -> say b "8,";
-      write_mode b low
-    )
