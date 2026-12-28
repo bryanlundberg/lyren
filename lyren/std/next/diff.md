@@ -49,6 +49,33 @@ their order.
 - Two texts can have several shortest ways from one to the other. This is one of them,
   not always the one that `diff` takes.
 
+## The format of diff -u
+
+`unified : u32 -> (str, str) -> (str, str) -> string / alloc, fail oom, diverge` writes
+the changes as `diff -u` and `git diff` do. The number says how many lines that stay
+come around each change. Each text comes with a name for the head.
+
+```text
+diff.unified 3 ("a.txt", "x\ny") ("b.txt", "x\ny\n")
+
+--- a.txt
++++ b.txt
+@@ -1,2 +1,2 @@
+ x
+-y
+\ No newline at end of file
++y
+```
+
+- Equal texts give an empty text, without a head.
+- Two changes share a hunk if the lines around them touch, so with 3 lines if at most
+  6 lines stay between them.
+- A hunk names its lines from 1 on. A span of one line has no count. A span without
+  lines has the number of the line in front of it and the count 0.
+- A last line without a break has the remark of `diff` behind it.
+- A name stands in one line of the head, so it must not hold a break. The function
+  writes a name as it is.
+
 ## How it searches
 
 The search of Myers goes from both ends of a box of lines, one change more in each
@@ -69,9 +96,7 @@ The [cases](../../../tests/next/text/diff/cases.lyr) are those of the
 [library in S0](../text/README.md#differences), with the example of the paper by
 Myers, and 30 pairs of drawn texts. A program in Python checked for each pair that the
 changes lead from the first text to the second and that no way has fewer lines, by a
-table of the longest common subsequence. The
-[transcript](../../../tests/next/text/diff/transcript.txt) runs them with the evaluator
-and as a native program.
-
-The module does not write the format of `diff -u` yet. The library in S0 does, as
-`unified`.
+table of the longest common subsequence. The [cases of the format](../../../tests/next/text/diff/hunks.lyr) are the texts that
+`diff -U` writes for the files of the library in S0, with 0, 3 and 4 lines around a
+change. The [transcript](../../../tests/next/text/diff/transcript.txt) runs all of them
+with the evaluator and as a native program.

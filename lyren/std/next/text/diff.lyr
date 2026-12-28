@@ -5,17 +5,24 @@
 // parts of the box. It owns 16 bytes for each line of both texts, and its time grows
 // with the lines times the changes among them. A line holds its break, so a last line
 // without one differs from the same line with it.
+// unified writes the changes as diff -u does.
 let env.core.(
   array.(array, slice, vec),
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut),
-  num.(u8, u32),
+  num.(u8, u32, u64),
   result.(err, ok),
-  text.(bytes, str),
+  text.(bytes, str, string),
 )
-let env.std.(list.(cons, list, nil), text, vec)
+let env.std.(
+  list,
+  list.(cons, list, nil),
+  text, text.builder,
+  text.builder.(builder),
+  vec,
+)
 
 // Some lines in a row. The number of the first one counts from 0. A span without
 // lines stands in front of that line.
@@ -60,6 +67,141 @@ let {pub} changes : str -> str -> list change / alloc, fail oom, diverge :=
     );
     gathered (vec.view kept) rows rows (rows + columns) nil
   )
+
+// The changes as the unified format of diff -u, with some lines around them that
+// stay. Each text comes with a name for the head, such as ("a/main.lyr", text). Equal
+// texts give an empty one. A last line without a break has a remark behind it. A name
+// stands in one line, so it must not hold a break.
+let {pub} unified :
+  u32 -> (str, str) -> (str, str) -> string / alloc, fail oom, diverge :=
+  | context (old_name, before) (new_name, after) -> (
+    match changes before after with
+      | nil   -> ""
+      | found -> written context (old_name, before) (new_name, after) found
+  )
+
+let written :
+  u32 -> (str, str) -> (str, str) -> list change -> string / alloc, fail oom, diverge :=
+  | context (old_name, before) (new_name, after) found -> (
+    let room   := arena 4294967295;
+    let first  := mut (vec.empty_in room ());
+    let second := mut (vec.empty_in room ());
+    let page   := mut (builder.empty_in room);
+    starts_of before 0 first;
+    starts_of after  0 second;
+    builder.add "--- "   page;
+    builder.add old_name page;
+    builder.add "\n+++ " page;
+    builder.add new_name page;
+    builder.add "\n"     page;
+    hunks context (before, after) (vec.view first) (vec.view second) found page;
+    builder.text page
+  )
+
+// Changes with few lines between them share a hunk. Those lines and the ones around
+// the hunk stay.
+let hunks :
+  u32 -> (str, str) -> slice u32 -> slice u32 -> list change -> mut {r} builder ->
+    () / alloc, fail oom, state r, diverge :=
+  | _ _ _ _ nil _ -> ()
+  | context texts first second (cons (start, rest)) page -> (
+    let (last, inside, others) := hunk_of context start rest nil;
+    let lead := smaller context start.before.line;
+    let stop := last.before.line + last.before.count;
+    let tail := smaller context (slice.len first - 1 - stop);
+    let top  := start.before.line - lead;
+    let left := start.after.line  - lead;
+    let gone := start.before.line + start.before.count;
+    builder.add "@@ -" page;
+    ranged top (stop + tail - top) page;
+    builder.add " +" page;
+    ranged left (last.after.line + last.after.count + tail - left) page;
+    builder.add " @@\n" page;
+    changed texts first second top start page;
+    body texts first second gone (stop + tail) inside page;
+    hunks context texts first second others page
+  )
+
+let smaller : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+// The last change of the hunk that a change starts, the changes of the hunk behind
+// the first one, and the changes behind the hunk. Two changes share a hunk if the
+// lines around them touch.
+let hunk_of :
+  u32 -> change -> list change -> list change ->
+    (change, list change, list change) / alloc, fail oom :=
+  | _ last nil inside -> (last, list.reverse inside, nil)
+  | context last (cons (next, later)) inside
+    when far context (next.before.line - (last.before.line + last.before.count)) -> (
+      last,
+      list.reverse inside,
+      cons (next, later)
+    )
+  | context _ (cons (next, later)) inside ->
+    hunk_of context next later (cons (next, inside))
+
+// Whether a gap of lines has more than two times a count. The product can pass the
+// greatest number, so this takes the count away from the gap.
+let far : u32 -> u32 -> bool :=
+  | context gap when context < gap ∧ context < gap - context -> true
+  | _ _ -> false
+
+// A span as a hunk names it. Lines count from 1 there, and a span without lines has
+// the number of the line in front of it.
+let ranged : u32 -> u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | line 0 page     -> (
+    builder.add_u64 (u64 line) page;
+    builder.add ",0" page
+  )
+  | line 1     page -> builder.add_u64 (u64 line + 1) page
+  | line count page -> (
+    builder.add_u64 (u64 line + 1) page;
+    builder.add "," page;
+    builder.add_u64 (u64 count) page
+  )
+
+// The lines that stay in front of a change from a line on, then the lines that go and
+// those that come.
+let changed :
+  (str, str) -> slice u32 -> slice u32 -> u32 -> change -> mut {r} builder ->
+    () / alloc, fail oom, state r, diverge :=
+  | (before, after) first second line it page -> (
+    let gone := it.before.line + it.before.count;
+    lines " " before first line it.before.line page;
+    lines "-" before first it.before.line gone page;
+    lines "+" after second it.after.line (it.after.line + it.after.count) page
+  )
+
+// The rest of a hunk from a line of the first text up to another: each change that
+// is left, and the lines that stay.
+let body :
+  (str, str) -> slice u32 -> slice u32 -> u32 -> u32 -> list change ->
+    mut {r} builder -> () / alloc, fail oom, state r, diverge :=
+  | texts first second line stop (cons (next, rest)) page -> (
+    changed texts first second line next page;
+    body texts first second (next.before.line + next.before.count) stop rest page
+  )
+  | (before, _) first _ line stop _ page -> lines " " before first line stop page
+
+let lines :
+  str -> str -> slice u32 -> u32 -> u32 -> mut {r} builder ->
+    () / alloc, fail oom, state r, diverge :=
+  | sign source starts line stop page when line < stop -> (
+    let own := part (word line starts) (word (line + 1) starts) source;
+    builder.add sign page;
+    builder.add own  page;
+    match text.ends "\n" own with
+      | true  -> ()
+      | false -> builder.add "\n\\ No newline at end of file\n" page;
+    lines sign source starts (line + 1) stop page
+  )
+  | _ _ _ _ _ _ -> ()
+
+let word : u32 -> slice u32 -> u32 :=
+  | n xs when n < slice.len xs -> xs[n]
+  | _ _ -> 0
 
 let marks : array u8 8 := [0, 0, 0, 0, 0, 0, 0, 0]
 
