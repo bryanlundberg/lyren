@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { after, test } from 'node:test'
+import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 
@@ -116,6 +120,83 @@ test('guest failure is terminal and rejects the JS promise', async () => {
 test('a typed failure reaches the host with its payload', async () => {
   build(values + '/stored_failure.lyr', 'typed-failure')
   await assert.rejects(run({ wasm: bytes('typed-failure') }), { message: 'fail 8' })
+})
+
+test('a module holds only what its program needs', () => {
+  writeFileSync(file('nothing.lyr'), 'let main := | () -> ()\n')
+  build(file('nothing.lyr'), 'nothing')
+  const mod = new WebAssembly.Module(bytes('nothing'))
+  assert.deepEqual(WebAssembly.Module.imports(mod), [
+    { module: 'env', name: 'write', kind: 'function' },
+  ])
+  // They take 311 and 2,577 bytes on 2026-12-28, so a part that comes back shows.
+  assert.ok(bytes('nothing').length < 400, `${bytes('nothing').length} bytes`)
+  assert.ok(bytes('app').length < 3000, `${bytes('app').length} bytes`)
+})
+
+test('no number but the last answer gives a turn', () => {
+  const mod = new WebAssembly.Module(bytes('app'))
+  const env = { wait() {}, write() {} }
+  for (const wrong of [1, 2, -1, -2147483648]) {
+    const { poll } = new WebAssembly.Instance(mod, { env }).exports
+    assert.throws(() => poll(wrong), WebAssembly.RuntimeError)
+    const ticket = poll(0)
+    assert.equal(ticket, 1)
+    for (const other of [0, 2, -1]) assert.throws(() => poll(other), WebAssembly.RuntimeError)
+    assert.equal(poll(ticket), 0)
+    for (const late of [0, 1, 2, -1]) assert.throws(() => poll(late), WebAssembly.RuntimeError)
+  }
+})
+
+test('a trap is the end of an instance', async () => {
+  writeFileSync(file('deep.lyr'), `let env.core.num.(u32)
+
+let down : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 0
+    | _ -> 1 + down (n - 1)
+
+let main :=
+  | () -> down 100000000
+`)
+  build(file('deep.lyr'), 'deep')
+  const env = { wait: assert.fail, write() {} }
+  const { instance } = await WebAssembly.instantiate(bytes('deep'), { env })
+  assert.throws(() => instance.exports.poll(0), RangeError)
+  assert.throws(() => instance.exports.poll(0), WebAssembly.RuntimeError)
+})
+
+// The replay of tests/compiler/placement runs the same programs natively. Its answers also
+// tell what happened to each slot, which only a test shows.
+test('tasks take the turns that they take in a test', async () => {
+  const names = readdirSync(values).filter(name => /^turn_.*\.out$/.test(name))
+  assert.ok(names.includes('turn_loop.out'))
+  for (const name of names) {
+    const base = name.slice(0, -4)
+    const seen = readFileSync(`${values}/${name}`, 'utf8').split('\n')
+      .filter(line => /^(log|value|fail) /.test(line)).join('\n')
+    build(`${values}/${base}.lyr`, base)
+    const ran = run({ wasm: bytes(base), wait() {} })
+    if (/^fail /m.test(seen)) await assert.rejects(ran, { message: seen }, base)
+    else assert.equal(await ran, seen + '\n', base)
+  }
+})
+
+test('a unit that Coda refuses gets the machine of a test', async () => {
+  const tools = file('tools')
+  cpSync(dirname(realpathSync(lyr)), tools, { recursive: true })
+  rmSync(tools + '/compile_wasi')
+  writeFileSync(tools + '/compile_wasi',
+    '#!/bin/sh\ncat > /dev/null\necho unsupported size\nexit 1\n', { mode: 0o755 })
+  // Another source, for the cache does not know the tool by its bytes.
+  writeFileSync(file('refused.lyr'), readFileSync(timer, 'utf8') + '// refused\n')
+  const { status, stderr } = spawnSync(resolve(tools, 'lyr'), [
+    'build', '--dialect', 'full', '--wasm-poll', file('refused.lyr'),
+    '--out', file('refused.wasm'),
+  ], { encoding: 'utf8' })
+  assert.equal(status, 0, stderr)
+  assert.ok(bytes('refused').length > 20 * bytes('app').length)
+  assert.equal(await run({ wasm: bytes('refused') }), 'value 42\n')
 })
 
 test('invalid input and host I/O produce no artifacts', () => {

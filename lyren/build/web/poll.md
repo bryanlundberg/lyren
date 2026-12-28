@@ -183,11 +183,24 @@ clock advances to that deadline on acknowledgment. Time spent computing
 or extra time in a late callback does not advance it. A Promise represents
 one host wait. Several futures can become ready together.
 
-The [runtime](../../generate/runtime_poll.lyr) uses the bounded machine of
-the value generator and the [poll emitter](../../compiler/backends/wasm/poll.lyr).
-It handles timer waits and in-process tasks. Long computations can occupy
-the calling thread until the next wait or completion. Both ABIs exclude
-arbitrary Promise results, file and network operations and commands.
+Long computations can occupy the calling thread until the next wait or
+completion. Both ABIs exclude arbitrary Promise results, file and network
+operations and commands.
+
+## What the module holds
+
+[Coda](../../../coda/graph/poll.md) makes the module from the program and the parts of its
+[runtime](../../generate/turns.md#a-program-that-rests) that it reaches. The example above takes
+2,577 bytes, and 1,538 with gzip. A program with tasks, `join` and `race` that all wait takes
+about 11 KiB.
+
+Nothing counts the steps of the program or the depth of its calls. A program that does not end
+runs until its host stops it. If too many calls nest, the engine throws, in Node.js a
+`RangeError`. The memory has 15 MiB and does not grow. A program that needs more traps.
+
+If Coda refuses a unit, or with [`--workers`](workers.md), the [poll
+emitter](../../compiler/backends/wasm/poll.lyr) makes the module from the [machine of a
+test](../../generate/runtime_poll.lyr) instead. Such a module takes 60 KB and more.
 
 ## Check the examples
 

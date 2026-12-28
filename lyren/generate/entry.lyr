@@ -57,7 +57,12 @@ let emit_main : bytes -> bytes -> u32 -> u32 -> ending -> u32 :=
       | _ -> emit_failure_report g b failure;
     let _ := match last with
       | outcome_checked -> 0
-      | value_reported  -> emit_shown g b result_type
+      | value_reported  -> (
+        let _ := match asks_rest g with
+          | false -> 0
+          | true  -> emit_workers_end g;
+        emit_shown g b result_type
+      )
       | program_ended _ -> (
         let _ := emit_workers_end g;
         emit_shown g b result_type
@@ -66,8 +71,7 @@ let emit_main : bytes -> bytes -> u32 -> u32 -> ending -> u32 :=
     let _ := match table_count g with
       | 0 -> 0
       | _ -> emit_tables g b 0;
-    let _ := emit_text g "\nlet main :=\n  | (_ : u32) -> (";
-    let _ := emit_text g "\n    let m := alloc machine_size;";
+    let _ := open_main g;
     let _ := emit_text g "\n    let _ := machine_begin m;";
     let _ := match load_word g 116 with
       | 0 -> 0
@@ -76,16 +80,18 @@ let emit_main : bytes -> bytes -> u32 -> u32 -> ending -> u32 :=
       | 0 -> 0
       | _ -> emit_text g "\n    let _ := load_tables_0 m;";
     let _     := emit_providers g b 0;
-    let _     := emit_text g "\n    let (outcome, result, second) := ";
     let alone := may_pause g index;
-    let _     := match alone with
-      | true  -> emit_text g "(let (s, v, w) := "
-      | false -> 0;
+    let _     := match true with
+      | _ when rests g -> emit_text g "\n    "
+      | _ when alone   ->
+        emit_text g "\n    let (outcome, result, second) := (let (s, v, w) := "
+      | _              -> emit_text g "\n    let (outcome, result, second) := ";
     let _ := emit_callee g b index;
     let _ := emit_padding g b index 0;
-    let _ := match alone with
-      | true  -> emit_text g "; tasks_alone m s v w);"
-      | false -> emit_byte g 59;
+    let _ := match true with
+      | _ when rests g -> end_first g
+      | _ when alone   -> emit_text g "; tasks_alone m s v w);"
+      | _              -> emit_byte g 59;
     // The reports read a value's words from the machine, and a failure has its own
     // there.
     let _ := emit_text g "\n    let _ := match outcome with";
@@ -96,7 +102,9 @@ let emit_main : bytes -> bytes -> u32 -> u32 -> ending -> u32 :=
     let _ := match last with
       | outcome_checked -> emit_finish g result_type
       | value_reported  -> (
-        let _ := emit_finish g result_type;
+        let _ := match asks_rest g with
+          | false -> emit_finish g result_type
+          | true  -> 0;
         emit_report g result_type
       )
       | program_ended _ -> match tells_exit g b result_type with
@@ -107,7 +115,9 @@ let emit_main : bytes -> bytes -> u32 -> u32 -> ending -> u32 :=
       | true  -> emit_text g "\n    let _ := report_failure m outcome;";
     match last with
       | outcome_checked -> emit_text g "\n    0\n  )\n"
-      | value_reported  -> emit_text g "\n    0\n  )\n"
+      | value_reported  -> match asks_rest g with
+        | false -> emit_text g "\n    0\n  )\n"
+        | true  -> emit_text g "\n    machine_end m outcome\n  )\n"
       | program_ended _ -> match tells_exit g b result_type with
         | true  -> emit_text g "\n    machine_exit m outcome result\n  )\n"
         | false -> emit_text g "\n    machine_end m outcome\n  )\n"

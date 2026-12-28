@@ -456,7 +456,7 @@ the load:
 
 - **Blocks.** The number of a block is the count of machine words in front of its first
   one. So a place is a sum and a product, and no operation adds where the blocks begin.
-- **Spots.** `word_spot`, `octet_spot` and `half_spot` of [program.lyr](program.lyr)
+- **Spots.** `word_spot`, `octet_spot` and `half_spot` of [program_machine.lyr](program_machine.lyr)
   only add and multiply. They take the place first, since C0
   [copies a function to its calls][copies] if that reads its inputs in their order and
   keeps none in a slot. In a program for Linux on x86-64

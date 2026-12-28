@@ -433,7 +433,8 @@ with an exported `main : () -> ()` to a WASI Preview 1 command module. It
 exports `_start`, `memory` and the module's exports, imports `fd_read`, `fd_write` and
 `proc_exit` when used, and binds the F0 `start` [services](imports.md#services-of-the-process), which
 [need a page](webassembly.md#what-a-host-needs-in-the-memory) of their own. With the line
-`adapter` in front of the module an adapter can add 15 pages. It refuses `unsupported missing
+`adapter` in front of the module an adapter can add 15 pages, and with `poll` the module is [a
+program that rests](poll.md). It refuses `unsupported missing
 main`, `unsupported main signature` or `unsupported memory export`, and requires WASI Preview 1
 for any `"wasm"` [import](imports.md#in-webassembly). A [component](../component/README.md)
 needs no adapter.

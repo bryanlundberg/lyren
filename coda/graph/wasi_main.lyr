@@ -59,6 +59,8 @@ let env.package.graph.wasi_start
 
 let env.package.graph.wasi_streams
 
+let env.package.graph.poll_host
+
 let env.package.graph.filled
 
 let env.package.graph.sections
@@ -80,15 +82,23 @@ let most_whole := 400000
 
 let main : u32 -> u32 :=
   | _ -> (
-    let b           := alloc (sizes + 4 * 4112);
-    let first       := read 0;
-    let adapts      := first = 97;
-    let n           := behind_request adapts first |> checked_module b;
-    let main_name   := checked_main b;
-    let count       := setting.scan b sizes;
-    let _           := most_whole < n |> setting.be_brief b;
-    let _           := room_inputs.choose b sizes count;
-    let _           := truths.choose b sizes count;
+    let b         := alloc (sizes + 4 * 4112);
+    let first     := read 0;
+    let adapts    := first = 97;
+    let polls     := first = 112;
+    let n         := behind_request first |> checked_module b;
+    let main_name := checked_main b;
+    let count     := setting.scan b sizes;
+    let _         := most_whole < n |> setting.be_brief b;
+    let _         := room_inputs.choose b sizes count;
+    let _         := truths.choose b sizes count;
+    match polls with
+      | true  -> polled_module b count main_name
+      | false -> command b count adapts main_name
+  )
+
+let command : bytes -> u32 -> bool -> u32 -> u32 :=
+  | b count adapts main_name -> (
     let _           := setting.globals b |> pool.choose b;
     let _           := wasi_start.scan b;
     let reads       := setting.has_read  b;
@@ -112,11 +122,13 @@ let main : u32 -> u32 :=
 let page := 65536
 
 // The line `adapter` in front of the module asks for one that an adapter can make a
-// component of. Return the first byte of the module.
-let behind_request : bool -> u32 -> u32 :=
-  | adapts first -> match adapts with
-    | false -> first
-    | true  -> rest_of "adapter\n" 1
+// component of, and `poll` for one of a host that runs it piece by piece. Return the first
+// byte of the module.
+let behind_request : u32 -> u32 :=
+  | first -> match first with
+    | 97  -> rest_of "adapter\n" 1
+    | 112 -> rest_of "poll\n"    1
+    | _   -> first
 
 let rest_of : bytes -> u32 -> u32 :=
   | request i -> match size request - i with
@@ -166,6 +178,102 @@ let emit_module :
     let _       := code_section b defined codes;
     filled.emit b
   )
+
+// The functions for `read` and `write` stand behind those of the module and `poll` is the
+// last one. The host calls one `poll` after another, and the memory stays between them.
+let polled_module : bytes -> u32 -> u32 -> u32 :=
+  | b count main_name -> (
+    let _        := must_need_nothing b;
+    let reads    := setting.has_read  b;
+    let writes   := setting.has_write b;
+    let helpers  := reads + reads * writes;
+    let imported := host_type.number b (reads + writes);
+    let _        := setting.globals b + poll_host.globals b |> pool.choose b;
+    let writer   := match reads with
+      | 0 -> 0
+      | _ -> imported + count + 1;
+    let _         := setting.set_io b (imported + count) writer 0;
+    let types     := places.other_code;
+    let first_ref := count + 4;
+    let _         := wasm_types.first_place types
+      |> room_inputs.function_types b sizes imported count
+      |> maybe_type b 1 0 1
+      |> maybe_type b 1 1 0
+      |> maybe_type b 1 1 1
+      |> maybe_type b 1 2 0
+      |> table.types b first_ref;
+    let foreign   := wasm_types.section b (first_ref + signatures.number b) types;
+    let functions := match reads + writes with
+      | 0   -> foreign
+      | all ->
+        binary.number b all (setting.checked foreign)
+          |> maybe_import b reads  "env" "wait"  (count + 3)
+          |> maybe_import b writes "env" "write" (count + 1);
+    let memories :=
+      binary.number b (count + helpers + 1) (setting.checked functions)
+        |> indices b 0 count
+        |> maybe_index b reads count
+        |> maybe_index b (reads * writes) (count + 1)
+        |> maybe_index b 1 (count + 2);
+    let tables  := setting.checked memories |> table.section b;
+    let exports := plain_memory b tables;
+    let _       := maybe_room_global b (setting.has_room b) (pool.section + 1)
+      |> maybe_spend_global b (setting.has_spend b)
+      |> poll_host.global_entries b
+      |> pool.globals b;
+    let defined := count + helpers + 1;
+    let filling := binary.number b 1 (setting.checked exports)
+      |> write_export b "poll" 0 (imported + defined - 1);
+    let codes := setting.checked filling |> table.elements b;
+    let _     := wasm.bodies b (imports.stop b) sizes codes
+      |> poll_bodies b count reads writes
+      |> polled b (defined - 1) (names.mark b main_name);
+    let _ := sections.text "\x00asm\x01\x00\x00\x00";
+    let _ := sections.section  b 1 types     foreign;
+    let _ := sections.optional b 2 foreign   functions;
+    let _ := sections.section  b 3 functions memories;
+    let _ := sections.optional b 4 memories  tables;
+    let _ := sections.optional b 5 tables    exports;
+    let _ := sections.section b 6 pool.section (pool.stop b);
+    let _ := sections.section  b 7 exports filling;
+    let _ := sections.optional b 9 filling codes;
+    let _ := code_section b defined codes;
+    filled.emit b
+  )
+
+// Such a host has only `read` and `write`.
+let must_need_nothing : bytes -> u32 :=
+  | b -> match imports.count b with
+    | 0 -> match setting.has_send b + setting.has_stop b with
+      | 0 -> 0
+      | _ -> setting.unsupported "instruction"
+    | _ -> setting.unsupported "import"
+
+let plain_memory : bytes -> u32 -> u32 :=
+  | b to -> match cells.load4 b places.memory with
+    | 0     -> to
+    | pages ->
+      binary.byte b 1 (setting.checked to)
+        |> binary.byte   b 1
+        |> binary.number b pages
+        |> binary.number b pages
+
+let poll_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count reads writes to -> match reads with
+    | 0 -> to
+    | _ -> (
+      let next := setting.checked to |> poll_host.read_body b |> counted b count to;
+      match writes with
+        | 0 -> next
+        | _ ->
+          setting.checked next
+            |> poll_host.write_body b 1
+            |> counted b (count + 1) next
+    )
+
+let polled : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b slot main_fn at ->
+    setting.checked at |> poll_host.poll_body b 0 main_fn |> counted b slot at
 
 let build_code : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes scratch codes ->
@@ -238,42 +346,29 @@ let user_limit : u32 -> bool -> u32 :=
     | false -> 0
     | true  -> pages * page
 
+// Both fd_read and fd_write have signature (i32, i32, i32, i32) -> i32.
 let io_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reads writes has_io to ->
     maybe_type b reads 0 1 to
       |> maybe_type b writes 1 0
-      |> maybe_words b (setting.has_send b) 3
-      |> maybe_words b has_io               4
+      |> maybe_type b (setting.has_send b) 3 1
+      |> maybe_type b has_io 4 1
 
 let maybe_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b present params results to -> match present with
     | 0 -> to
     | _ ->
       binary.byte b 96 (setting.checked to)
-        |> single_i32 b params
-        |> single_i32 b results
-
-let single_i32 : bytes -> u32 -> u32 -> u32 :=
-  | b count to -> match count with
-    | 0 -> binary.byte b 0 to
-    | _ -> binary.byte b 1 to |> binary.byte b 127
-
-// A function of so many words that gives one. The function for `send` takes three, and
-// both fd_read and fd_write take four.
-let maybe_words : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b present params to -> match present with
-    | 0 -> to
-    | _ ->
-      binary.byte b 96 (setting.checked to)
-        |> binary.byte b params
-        |> words       b params
-        |> binary.byte b 1
-        |> binary.byte b 127
+        |> words b params
+        |> words b results
 
 let words : bytes -> u32 -> u32 -> u32 :=
+  | b count to -> binary.byte b count to |> more_words b count
+
+let more_words : bytes -> u32 -> u32 -> u32 :=
   | b left to -> match left with
     | 0 -> to
-    | _ -> binary.byte b 127 to |> words b (left - 1)
+    | _ -> binary.byte b 127 to |> more_words b (left - 1)
 
 // Compiler-added WASI imports stand first, followed by the module's own wasm imports.
 let import_section : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -282,17 +377,19 @@ let import_section : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u
       | _ -> (
         let prints := nonzero (writes + setting.has_send b);
         binary.number b added (setting.checked to)
-          |> maybe_import b reads  "fd_read"  wasi_type
-          |> maybe_import b prints "fd_write" wasi_type
+          |> maybe_import b reads  wasi_name "fd_read"  wasi_type
+          |> maybe_import b prints wasi_name "fd_write" wasi_type
           |> wasi_start.entries b start_types
           |> host_type.entries b host_types
       )
 
-let maybe_import : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | b present field type_index to -> match present with
+let wasi_name : bytes := "wasi_snapshot_preview1"
+
+let maybe_import : bytes -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b present from field type_index to -> match present with
       | 0 -> to
       | _ ->
-        name_bytes b "wasi_snapshot_preview1" to
+        name_bytes b from to
           |> name_bytes b field
           |> binary.byte   b 0
           |> binary.number b (wasm_types.of b type_index)

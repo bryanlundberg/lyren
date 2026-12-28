@@ -48,8 +48,10 @@ The module exposes only byte I/O. Halt discards any remaining operands.
 
 ## Poll module
 
-Use [`lyr build --wasm-poll`](../../../build/web/poll.md) with full-dialect sources.
-Its B0 image requires [runtime_poll.lyr](../../../generate/runtime_poll.lyr).
+[`lyr build --wasm-poll`](../../../build/web/poll.md) goes through
+[Coda](../../../../coda/graph/poll.md). This emitter makes the modules with workers and those of
+units that Coda refuses. Their B0 image requires
+[runtime_poll.lyr](../../../generate/runtime_poll.lyr).
 Read begins a private command. Write sends the command's bytes or passes
 ordinary output to the host. A timer suspends at an instruction boundary.
 The exported `poll(i32) -> i32` preserves the program counter, both stacks

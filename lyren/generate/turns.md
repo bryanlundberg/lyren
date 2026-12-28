@@ -235,7 +235,8 @@ The drivers choose when to advance the clock.
 | --- | --- | --- |
 | [program_loop.lyr](program_loop.lyr) | A program of a user | It sleeps in the system until a descriptor is ready or the monotonic clock reaches the deadline: in `epoll_wait` on Linux, see [queue_process.lyr](../compiler/backends/native/queue_process.lyr), and elsewhere in `poll`, see [poll_process.lyr](../compiler/backends/native/poll_process.lyr) |
 | [runtime_trace.lyr](runtime_trace.lyr) | A test, as in the evaluator | Its clock is a number, which moves to the deadline at once. A program or a file has the answer of the recorded run when it is submitted |
-| [runtime_poll.lyr](runtime_poll.lyr) | [Wasm poll](../build/web/poll.md) | It returns a ticket to the host and advances to the next deadline when the host resumes it |
+| [runtime_rest.lyr](runtime_rest.lyr) | [Wasm poll](../build/web/poll.md) | The program [rests](#a-program-that-rests) until the host calls it again |
+| [runtime_poll.lyr](runtime_poll.lyr) | Wasm poll with workers, or for a unit that Coda refuses | It returns a ticket to the host and advances to the next deadline when the host resumes it |
 
 The driver of a program makes its queue for epoll with the first descriptor. If the
 system has none or refuses a descriptor, the driver closes the queue and uses `poll` from
@@ -245,6 +246,28 @@ While some task can go on, the driver asks the system in one round of four only,
 call of the system costs more than many a turn. So the news of a deadline or a descriptor
 can come three rounds late, and never while all tasks wait. A request without a delay takes
 the time that the driver read last.
+
+### A program that rests
+
+A driver waits in the turn of a task, so the calls of the functions around it are still on the
+stack. A page has only one stack, and nothing else runs until it is empty. Request `S` makes a
+program that leaves nothing there. All scopes of `main` yield as [those of a
+task](#tasks-that-pause) do, so each round of the turns ends in `tasks_alone`. If nothing
+moved on in it, every task waits for a time. Then `loop_rest` gives the least of them to the
+driver and keeps the frame of `main` in the loop, and `main` returns:
+
+| Function | Meaning |
+| --- | --- |
+| `main` | Goes on from the frame, or calls `main_first` if there is none |
+| `main_first` | Makes the machine and calls the `main` of the source |
+| `loop_rest` | Returns 1 if the program has to rest |
+| `main_last` | Tells how the program ended |
+
+[rests.lyr](rests.lyr) writes these. A unit that waits for no time has none of them and is the
+program of `V`, but its end is that of runtime_rest.lyr. This file goes with
+[program_machine.lyr](program_machine.lyr), see [rest.files](rest.files), so the program has the
+machine of [a user](program.md) without the checks of a test. The driver tells the host all it
+has to know with `read` and `write`, as [the compiler expects](../../coda/graph/poll.md).
 
 ### Programs beside the tasks
 

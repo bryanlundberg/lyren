@@ -398,3 +398,7 @@ components stay the same.
 A check that no access makes needless keeps its comparison. A load of one byte would be shorter,
 which brings 889 bytes more. But `permute` then takes 3 percent longer in wasmtime, and `towers`
 4 percent longer in Node.js.
+
+[Addresses that start from one another](#addresses-that-lie-close-together) bring only 789 bytes
+more to these 22, for most of what they use lies in one array. They are for programs whose
+frames lie in the memory, such as those [that rest](poll.md#what-it-brings).

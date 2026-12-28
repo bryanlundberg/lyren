@@ -1,0 +1,158 @@
+// A module for a host that runs a program piece by piece. The line `poll` in front of the
+// module asks `compile_wasi` for it, see poll.md. It imports `env.wait` and `env.write` and
+// exports `poll`, which calls `main`:
+//
+//   global 0   the ticket that the next call has to bring, or -1 while one runs, after the
+//              end and after a trap, as an i64
+//   global 1   how often `main` has used `read` in this call
+//   global 2   the eight bytes that it has written behind one `read`, as an i64
+//
+// A `write` behind one `read` belongs to the time to wait, and any other is output. So two
+// of them say that the program has failed. A module without `read` has only the first
+// global and writes to the host itself.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.binary
+
+let env.package.graph.binary.(get_global, get_local, set_global, trap_if)
+
+let env.package.graph.setting
+
+// How many globals of its own the module gets. They stand behind those of `setting`.
+let {pub} globals : bytes -> u32 :=
+  | b -> 1 + 2 * setting.has_read b
+
+let {pub} global_entries : bytes -> u32 -> u32 :=
+  | b to -> match setting.has_read b with
+    | 0 -> wide_zero b to
+    | _ ->
+      wide_zero b to
+        |> binary.byte b 127
+        |> binary.byte b 1
+        |> binary.byte b 65
+        |> binary.byte b 0
+        |> binary.byte b 11
+        |> wide_zero b
+
+let wide_zero : bytes -> u32 -> u32 :=
+  | b to ->
+    binary.byte b 126 to
+      |> binary.byte b 1
+      |> binary.byte b 66
+      |> binary.byte b 0
+      |> binary.byte b 11
+
+let ticket : bytes -> u32 :=
+  | b -> setting.globals b
+
+let asked : bytes -> u32 :=
+  | b -> setting.globals b + 1
+
+let time : bytes -> u32 :=
+  | b -> setting.globals b + 2
+
+let literal : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> binary.byte b 65 at |> binary.byte b n
+
+// `read` answers 0.
+let {pub} read_body : bytes -> u32 -> u32 :=
+  | b to ->
+    binary.byte b 0 to
+      |> get_global  b (asked b)
+      |> literal     b 1
+      |> binary.byte b 106
+      |> set_global  b (asked b)
+      |> literal     b 0
+      |> binary.byte b 11
+
+let {pub} write_body : bytes -> u32 -> u32 -> u32 :=
+  | b host_write to ->
+    binary.byte b 0 to
+      |> get_global    b (asked b)
+      |> literal       b 1
+      |> binary.byte   b 70
+      |> binary.byte   b 4
+      |> binary.byte   b 64
+      |> get_global    b (time b)
+      |> binary.byte   b 66
+      |> binary.byte   b 8
+      |> binary.byte   b 134
+      |> get_local     b 0
+      |> binary.byte   b 173
+      |> binary.byte   b 132
+      |> set_global    b (time b)
+      |> binary.byte   b 5
+      |> get_local     b 0
+      |> binary.byte   b 16
+      |> binary.number b host_write
+      |> binary.byte   b 11
+      |> binary.byte   b 11
+
+// Each call gives `main` the whole room. The next ticket is one more than that of this call.
+let {pub} poll_body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b host_wait main_fn to -> (
+    let called :=
+      binary.byte b 0 to
+        |> get_local     b 0
+        |> binary.byte   b 173
+        |> get_global    b (ticket b)
+        |> binary.byte   b 82
+        |> trap_if       b
+        |> binary.byte   b 66
+        |> binary.byte   b 127
+        |> set_global    b (ticket b)
+        |> full_room     b
+        |> binary.byte   b 16
+        |> binary.number b main_fn;
+    let answered := match setting.has_read b with
+      | 0 -> literal b 0 called
+      | _ -> resting b host_wait called;
+    binary.byte b 11 answered
+  )
+
+let full_room : bytes -> u32 -> u32 :=
+  | b at -> match setting.has_room b with
+    | 0 -> at
+    | _ ->
+      binary.byte b 65 at
+        |> binary.signed b (cells.load4 b places.room) 0
+        |> set_global    b 0
+
+// Without one `read` the answer is 0, or -1 after two of them.
+let resting : bytes -> u32 -> u32 -> u32 :=
+  | b host_wait at ->
+    get_global b (asked b) at
+      |> literal       b 1
+      |> binary.byte   b 71
+      |> binary.byte   b 4
+      |> binary.byte   b 64
+      |> literal       b 0
+      |> get_global    b (asked b)
+      |> literal       b 1
+      |> binary.byte   b 118
+      |> binary.byte   b 107
+      |> binary.byte   b 15
+      |> binary.byte   b 11
+      |> literal       b 0
+      |> set_global    b (asked b)
+      |> get_global    b (time b)
+      |> binary.byte   b 66
+      |> binary.byte   b 32
+      |> binary.byte   b 136
+      |> binary.byte   b 167
+      |> get_global    b (time b)
+      |> binary.byte   b 167
+      |> binary.byte   b 16
+      |> binary.number b host_wait
+      |> get_local     b 0
+      |> literal       b 1
+      |> binary.byte   b 106
+      |> binary.byte   b 34
+      |> binary.byte   b 0
+      |> binary.byte   b 173
+      |> set_global    b (ticket b)
+      |> get_local     b 0

@@ -153,7 +153,7 @@ number to its own type runs, and a unit whose `main` needs a refinement is an
 no partial table or program escapes, and a verdict of the collect filter is the
 generator's: the first verdict wins, as in one filter. The request names the build
 restriction: `G` none, `H` `no_heap`, `A` `no_alloc`. `V` also prints
-[main's value](#values). `W` adds [poll workers](../build/web/workers.md).
+[main's value](#values), `W` with [poll workers](../build/web/workers.md), and `S` in a program [that rests](turns.md#a-program-that-rests).
 For placement tests join [runtime.lyr](runtime.lyr), [runtime_texts.lyr](runtime_texts.lyr),
 [runtime_integers.lyr](runtime_integers.lyr), [runtime_quotients.lyr](runtime_quotients.lyr),
 [runtime_utf8.lyr](runtime_utf8.lyr), [runtime_elements.lyr](runtime_elements.lyr),

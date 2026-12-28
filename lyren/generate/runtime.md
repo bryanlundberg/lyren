@@ -29,8 +29,9 @@ reads.
 The rest depends on who runs it. [runtime_events.lyr](runtime_events.lyr) supplies
 the bounded machine. Tests join [runtime_trace.lyr](runtime_trace.lyr) to show
 what happened to each slot. The [Wasm poll build](../build/web/poll.md) joins
-[runtime_poll.lyr](runtime_poll.lyr) instead. This page describes the test machine, and
-[Programs of a user](program.md) what program.lyr does instead. Either file lays
+[runtime_rest.lyr](runtime_rest.lyr), or [runtime_poll.lyr](runtime_poll.lyr) for workers. This
+page describes the test machine, and [Programs of a user](program.md) what
+[program_machine.lyr](program_machine.lyr) does instead. Either file lays
 out the tables of the machine, grants and drops the slots and defines
 `machine_write`, `log_start`, `log_end`, `print_part`, `machine_fault` for a broken rule
 and `machine_full` for a full table, which the shared files and the helpers of
@@ -66,7 +67,7 @@ bytes start and how many there are, so `string.view` reads the record once and a
 and the bytes [back](#room-of-texts), so 256 built texts can live at once, and one more or
 too many bytes is a fault, `fault: text space full`. The program of a user, which
 `exec --native` runs, has
-[more room](program.lyr): 4,194,304 built texts with up to 158 MB. A cell keeps its contents in a third table, of
+[more room](room.lyr): 4,194,304 built texts with up to 158 MB. A cell keeps its contents in a third table, of
 1,024 records, and its drop gives the record back. One cell more at the same
 time is a fault: `fault: cell space full`.
 [Arrays](arrays.md#runtime) have a space of their own, too, in which the buffers of

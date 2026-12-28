@@ -1,0 +1,85 @@
+// The end of a poll module that goes through Coda, see coda/graph/poll.md. A program has
+// only read and write to tell its host something:
+//
+//   read, then 8 bytes    all tasks wait for so many seconds and nanoseconds. The program
+//                         returns, and the host runs it once more when they are over
+//   read, read            the program failed, and what follows tells why
+//
+// Any other byte is output.
+let env.memory := 15
+
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes)
+
+let machine_write : bytes -> u32 -> u32 :=
+  | _ octet -> write octet
+
+let log_start : bytes -> u32 :=
+  | m -> machine_text m "log " 0
+
+let log_end : bytes -> u32 :=
+  | _ -> write 10
+
+let print_part : bytes -> u32 -> u32 -> print_ending -> u32 :=
+  | m start length _ -> log_part m start length
+
+// What debug writes goes to the same transcript.
+let machine_turn : bytes -> u32 -> u32 :=
+  | _ _ -> 0
+
+// The program itself says the value that main failed with, between these two.
+let failure_starts : bytes -> u32 :=
+  | m -> (
+    let _ := read 0;
+    let _ := read 0;
+    machine_text m "fail " 0
+  )
+
+let failure_ends : bytes -> u32 :=
+  | _ -> write 10
+
+let machine_end : bytes -> u32 -> u32 :=
+  | m outcome -> match outcome with
+    | 1 -> match raised_value m 1 with
+      | 0 -> (
+        let _ := failure_starts m;
+        let _ := machine_text m (failure_name m) 0;
+        failure_ends m
+      )
+      | _ -> 0
+    | _ -> 0
+
+// A full table and a broken rule are traps. Nobody reads a reason then.
+let machine_full : bytes -> bytes -> u32 :=
+  | _ _ -> write 256
+
+let machine_fault : bytes -> bytes -> u32 :=
+  | _ _ -> write 256
+
+let driver_submit : bytes -> u32 -> (u32, u32) :=
+  | m _ -> (word_at m (machine_loop_base + 4), word_at m (machine_loop_base + 8))
+
+// The host gets the time from now to the deadline, and the clock already moves there.
+let driver_wait : bytes -> u32 -> u32 -> u32 :=
+  | m seconds nanos -> (
+    let last   := word_at m (machine_loop_base + 4);
+    let part   := word_at m (machine_loop_base + 8);
+    let borrow := match nanos < part with
+      | true  -> 1
+      | false -> 0;
+    let _ := read 0;
+    let _ := timer_word (seconds - last - borrow);
+    let _ := timer_word (nanos + borrow * 1000000000 - part);
+    let _ := set_word m (machine_loop_base + 4) seconds;
+    set_word m (machine_loop_base + 8) nanos
+  )
+
+let timer_word : u32 -> u32 :=
+  | word -> (
+    let _ := write (word / 16777216);
+    let _ := write ((word / 65536) % 256);
+    let _ := write ((word / 256)   % 256);
+    write (word % 256)
+  )
