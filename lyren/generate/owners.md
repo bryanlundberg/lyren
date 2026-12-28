@@ -216,6 +216,13 @@ functions 2,048. Then `region_shared` marks what they reach. One owner may reach
 so if it leaves an arena of that set, the program is unsupported and not rejected. No
 owner reaches more, so a cell that reaches the whole set takes any of them.
 
+## Places that begin empty
+
+`let b : box u32 := mut mem.uninit;` gives `b` the records that a move leaves behind: each
+word of an owner has a constructor without a payload, for which a drop does nothing, and
+any other word is zero, see [empty_places.lyr](empty_places.lyr). So the first write and
+the end of the scope need no test of their own. A type with an array is unsupported.
+
 ## Fields that move
 
 Where the checker says that `p.x` moves and `p` is named elsewhere in its scope, the words

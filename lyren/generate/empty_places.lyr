@@ -1,0 +1,52 @@
+// Places without a first value, chapter 26: let x : t := mut mem.uninit; gives x the records
+// of a t whose value moved away, see vacate_place. So a drop finds nothing there, and the
+// first write drops nothing.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether a node is mem.uninit of the prelude. A local or a declaration takes the name
+// mem.
+let reserves_empty : bytes -> bytes -> u32 -> bool :=
+  | g b node -> match names_uninit b node with
+    | false -> false
+    | true  -> (
+      let family := first_child b node;
+      match find_local g b family with
+        | 0 -> find_declared g b family = 0
+        | _ -> false
+    )
+
+// The words of a t that is not there. Only an owner in a slot, a vec, a cell or a text
+// can tell that it is gone.
+let empty_words_of : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b ty at -> match true with
+    | _ when generation_failed g        -> (0, 0)
+    | _ when opposite (only_slots g ty) -> not_lowered g at
+    | _ -> (
+      let _ := match contains_cell g ty with
+        | true  -> note_cell_use g uses_empty
+        | false -> 0;
+      let _ := push_empty g ty 0 at;
+      (ty, gather_words g b (words_of ty) at)
+    )
+
+let push_empty : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty i at -> match i = words_of ty with
+    | true  -> 0
+    | false -> (
+      let word := match reaches_owner g ty 0 i with
+        | false -> 0
+        | true  -> gone_owner g at;
+      let _ := push_unwind g 0 word at;
+      push_empty g ty (i + 1) at
+    )
+
+// A constructor without a payload, for which a drop does nothing.
+let gone_owner : bytes -> u32 -> u32 :=
+  | g at -> (
+    let word := fresh_variable g at;
+    let _    := emit_binding g word;
+    let _    := emit_text    g "immediate_base;";
+    word
+  )
