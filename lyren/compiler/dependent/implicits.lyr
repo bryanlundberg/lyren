@@ -12,6 +12,7 @@ let env.package.dependent.kernel_sums.(head_of)
 let env.package.dependent.kernel_uses.(enter_binding, switch_scope)
 let env.package.dependent.substitution
 let env.package.dependent.substitution.(convertible, instance)
+let env.package.dependent.numbers
 let env.package.dependent.syntax.(compare_nat, same_name)
 let env.package.dependent.terms
 let env.package.dependent.terms.(typed, universe)
@@ -73,7 +74,7 @@ let inferred_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let entry  := infer_at b env arg (uses.multiplier b (first b explicit));
         let filled := implicit_inputs b env fn arg (second b entry) wanted;
         match filled with
-          | 0 -> filled_call b env fn arg entry wanted
+          | 0 -> filled_call b env env fn arg entry wanted
           | _ -> given b env filled arg entry
       )
   )
@@ -90,7 +91,7 @@ let implicit_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match true with
       | _ when arena.failed b -> 0
       | _ when terms.implicit_input b ty -> (
-        let value  := implicit_value b env ty arg actual wanted;
+        let value  := implicit_value b env env ty arg actual wanted;
         let filled := match value with
           | 0 -> 0
           | _ -> implicit_inputs b env (applied b env fn value) arg actual wanted;
@@ -99,14 +100,53 @@ let implicit_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _                                -> fn
   )
 
-// The value of the first input of ty, or zero if neither type tells it.
-let implicit_value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env ty arg actual wanted -> (
+// The value of the first input of ty, or zero if nothing tells it. An input that no
+// argument tells can be a hypothesis, which a proof in scope fills. The scope is that of
+// the call, without the inputs that wait (env).
+let implicit_value :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env scope ty arg actual wanted -> (
     let found := terms.solution b env (first b ty) (third b ty) actual wanted;
     match tag_of b ty with
-      | 17 -> found
-      | _  -> inhabits b env arg found (second b ty)
+      | 17               -> found
+      | _ when 0 < found -> inhabits b env arg found (second b ty)
+      | _ when is_claim b (second b ty) -> match told b ty with
+        | true  -> 0
+        | false -> evidence b scope (second b ty) 0
+      | _                               -> 0
   )
+
+// Whether a type can say something that an input proves: a function type (11), a path
+// type (36), a pair type (46) or an order (70). A number, a type or an element of a sum
+// is data, and picking one from the scope would be a guess.
+let is_claim : bytes -> u32 -> bool :=
+  | b ty -> match tag_of b ty with
+    | 11 -> true
+    | 36 -> true
+    | 46 -> true
+    | 70 -> true
+    | _  -> false
+
+// The one implicit input in scope that proves the claim. Two of them leave the choice to
+// the source, unless they prove an order, since all proofs of an order are equal.
+let evidence : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env claim found -> match env with
+    | 0 -> found
+    | _ when proves b (second b env) claim -> match found with
+      | _ when tag_of b claim = 70 -> numbers.restated b (second b env) claim
+      | 0 -> evidence b (third b env) claim (first b (second b env))
+      | _ -> 0
+    | _                                    -> evidence b (third b env) claim found
+
+let proves : bytes -> u32 -> u32 -> bool :=
+  | b local claim -> match tag_of b (first b local) with
+    | 1 when arena.braces b (first b local) = 1 -> (
+      let held := second b local;
+      match convertible b held claim with
+        | true  -> true
+        | false -> numbers.weaker b held claim
+    )
+    | _                                         -> false
 
 // A type that fills an implicit input must inhabit its domain (E37). An
 // endpoint inhabits the carrier of the path type it was read off, which
@@ -139,28 +179,28 @@ let given : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The call with an argument that does not tell all implicit inputs before it. An input
 // that a later argument tells waits for it, so either nat is the function
 // | {v : level} -> either {u := 1} {v := v} nat. Any other one rejects the call (E36).
-let filled_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn arg entry wanted -> (
+let filled_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env scope fn arg entry wanted -> (
     let ty := second b fn;
     match terms.implicit_input b ty with
       | false -> given b env fn arg entry
       | true  -> (
-        let value := implicit_value b env ty arg (second b entry) wanted;
+        let value := implicit_value b env scope ty arg (second b entry) wanted;
         match value with
           | _ when arena.failed b  -> 0
-          | 0 when told_later b ty -> kept_open b env fn arg entry wanted
+          | 0 when told_later b ty -> kept_open b env scope fn arg entry wanted
           | 0 -> unfilled b env fn arg (second b entry) wanted
           | _ -> (
             let next := applied b env fn value;
-            filled_call b env next arg entry wanted |> spent b env ty value
+            filled_call b env scope next arg entry wanted |> spent b env ty value
           )
       )
   )
 
 // The call as a function of its first implicit input. The argument was checked before
 // this input came into scope, so none of its names can mean it.
-let kept_open : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn arg entry wanted -> (
+let kept_open : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env scope fn arg entry wanted -> (
     let ty     := second b fn;
     let old    := first b ty;
     let domain := second b ty;
@@ -170,7 +210,7 @@ let kept_open : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let local  := typed b value domain;
     let inner  := node b 18 0 (third b old) local env;
     let _      := enter_binding b env (third b old) local inner;
-    let body   := filled_call b inner (applied b inner fn value) arg entry wanted;
+    let body   := filled_call b inner scope (applied b inner fn value) arg entry wanted;
     let _      := switch_scope b inner env;
     let term   := node b 12 0 key domain (first b body);
     typed b term (node b (tag_of b ty) 0 key domain (second b body))

@@ -61,6 +61,34 @@ Here `nat` tells `u` and not `v`. So `both nat` is the function
 the kernel checks it like a written one. An input that no later argument tells still
 gives E36 at once.
 
+## Hypotheses
+
+An implicit input that no argument tells can be a hypothesis. A call fills it with the
+implicit input in scope that has its type:
+
+```lyren
+let env.core.universe.(type)
+
+let is_prop : type 0 -> type 0 :=
+  | a -> ∀ (x y : a) -> x = y
+
+let same : ∀ {a : type 0} {h : is_prop a} (x y : a) -> x = y :=
+  | x y -> h x y
+
+let turned : ∀ {a : type 0} {p : is_prop a} (x y : a) -> y = x :=
+  | x y -> same y x
+```
+
+`same y x` is short for `same {a := a} {h := p} y x`, and the kernel checks the long
+form.
+
+- The type has to be a function type, a path type, a pair type or an order. Numbers, types
+  and elements of sums are data, and a call never picks data from the scope.
+- Only implicit inputs of the clauses around the call count. An explicit input or a
+  definition of the unit must be named.
+- If two inputs fit, the source has to name one (E36). All proofs of an order are equal, so
+  there the nearest one is taken. A proof of `i + 1 < n` also fills `i < n`.
+
 ## Uses without a call
 
 A first-class use of such a function where an explicit function type is expected, as in
