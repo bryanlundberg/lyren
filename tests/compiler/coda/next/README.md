@@ -378,11 +378,12 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
 5. Every module in [refusals.txt](refusals.txt), in
    [partial_refusals.txt](partial_refusals.txt), which has some of partial
    applications, in [closure_refusals.txt](closure_refusals.txt), whose closures would
-   lose a write in a copy, and in [counter_refusals.txt](counter_refusals.txt) is accepted by
-   `lsp_settle` and refused cleanly by `next_coda` with exit 1 and the expected
-   verdict and source offset. In `callback_width` the last input is a `u128`. It is a
-   leaf for [frame planning](../../../../lyren/coda/ref_plan.lyr) but too
-   wide for [lowering](../../../../lyren/coda/types.lyr). Skipping that
+   lose a write in a copy or lend that copy, and in
+   [counter_refusals.txt](counter_refusals.txt) is accepted by `lsp_settle` and refused
+   cleanly by `next_coda` with exit 1 and the expected verdict and source offset.
+   In `callback_width` the last input is a `u128`. It is a leaf for
+   [frame planning](../../../../lyren/coda/ref_plan.lyr) but too wide for
+   [lowering](../../../../lyren/coda/types.lyr). Skipping that
    check moves the diagnostic from the lambda to the declaration of `read`.
    For [#5059](https://github.com/ubugeeei-prod/lyren/issues/5059),
    `type_too_large_called` calls the tenth result of `grow`. Frame planning walked

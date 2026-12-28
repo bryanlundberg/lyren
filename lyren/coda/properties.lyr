@@ -203,6 +203,77 @@ let coda_ctors_are_words : bytes -> u32 -> u32 -> u32 -> bool :=
           (later_constructor e (type_second e t) ctor) at
     )
 
+// Whether the bytes of a value in memory hold a place: a cell or, if `any`, also an
+// array or a vec. A loan of one of these is its address there, but any other loan is a
+// copy of what it lends, see coda_store_ref. Unless `own`, only places in such a copy
+// count.
+let coda_holds_place : bytes -> u32 -> bool -> bool -> u32 -> bool :=
+  | e ty any own depth -> (
+    let t    := resolve e ty;
+    let deep := depth + 1;
+    match true with
+      | _ when t = 0      -> false
+      | _ when 12 < depth -> true
+      | _ -> match type_kind e t with
+        | 6 when 0 < fields_of e t ->
+          coda_fields_hold_place e (fields_of e t) any own deep
+        | 6 -> coda_holds_place e (type_second e t) any own deep
+        | 7 -> coda_holds_place e (type_first  e t) any own deep
+        | 8 -> match coda_lends_address e (type_first e t) with
+          | true  -> false
+          | false -> coda_holds_place e (type_first e t) any true deep
+        | 15 when own -> true
+        | 15          -> coda_holds_place e (type_first e t) any own deep
+        | 27          -> coda_fields_hold_place e (coda_fields_of e t) any own deep
+        | 30 when any -> own
+        | 33          -> coda_pair_holds_place e t any own deep
+        | 43          -> coda_sum_holds_place  e t any own deep
+        | 44          -> coda_pair_holds_place e t any own deep
+        | 46 when any -> match own with
+          | true  -> true
+          | false -> coda_holds_place e (type_first e t) any own deep
+        | 46 -> coda_holds_place e (type_first e t) any own deep
+        | _  -> false
+  )
+
+// Whether a loan of a value is the address of its place, also in memory.
+let coda_lends_address : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e (resolve e ty) with
+    | 15 -> true
+    | 30 -> true
+    | 46 -> true
+    | _  -> false
+
+let coda_pair_holds_place : bytes -> u32 -> bool -> bool -> u32 -> bool :=
+  | e t any own depth -> match coda_holds_place e (type_first e t) any own depth with
+    | true  -> true
+    | false -> coda_holds_place e (type_second e t) any own depth
+
+let coda_sum_holds_place : bytes -> u32 -> bool -> bool -> u32 -> bool :=
+  | e t any own depth -> (
+    let index := type_second e t;
+    match true with
+      | _ when family_record e index ->
+        coda_fields_hold_place e (fields_of e t) any own depth
+      | _ when 0 < sum_shape e index -> false
+      | _ -> coda_ctors_hold_place e t (first_constructor e index) any own depth
+  )
+
+let coda_fields_hold_place : bytes -> u32 -> bool -> bool -> u32 -> bool :=
+  | e field any own depth -> match field with
+    | 0 -> false
+    | _ -> match coda_holds_place e (field_type e field) any own depth with
+      | true  -> true
+      | false -> coda_fields_hold_place e (next_field e field) any own depth
+
+let coda_ctors_hold_place : bytes -> u32 -> u32 -> bool -> bool -> u32 -> bool :=
+  | e t ctor any own depth -> match ctor with
+    | 0 -> false
+    | _ -> match coda_holds_place e (coda_ctor_payload e ctor t 0) any own depth with
+      | true  -> true
+      | false -> coda_ctors_hold_place e t
+        (later_constructor e (type_second e t) ctor) any own depth
+
 // Whether each use of a constant may make its value again, or lives in a fixed
 // provider slot. Nobody can tell two equal numbers, texts or arrays that nothing
 // writes, and a constant `provider` is initialized once in a fixed flat-memory slot.

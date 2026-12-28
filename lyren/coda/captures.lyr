@@ -109,7 +109,6 @@ let cl_can_hold : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | e f last ty at -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
-    let (_, _, places) := fr_owned_stats e t at;
     match true with
       | _ when kind = type_cell  -> true
       | _ when kind = type_array -> match true with
@@ -117,8 +116,8 @@ let cl_can_hold : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         | _ when opposite (closed_index (index_of e t)) -> false
         | _                                             -> cl_takes_copy e f last
       | _ when opposite (coda_type_hands_on e t at) -> false
-      | _ when places = 0 -> true
-      | _                 -> cl_takes_copy e f last
+      | _ when coda_holds_place e t true true 0     -> cl_takes_copy e f last
+      | _                                           -> true
   )
 
 // Whether a function cannot tell a copy of a place from the place: it surely neither
@@ -132,6 +131,23 @@ let cl_takes_copy : bytes -> bytes -> u32 -> bool :=
       | _ when 0 < names_of effects -> false
       | _ -> opposite (fr_ty_carries_borrow e f (type_second e last) 0)
   )
+
+// Whether a partial application of an arrow's first n inputs, whose last call gives
+// `result`, could lend a place in its environment. That ends with the frame.
+let cl_lends_copy : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f fn n result -> match fr_ty_carries_borrow e f result 0 with
+    | false -> false
+    | true  -> cl_copies_place e fn n
+
+let cl_copies_place : bytes -> u32 -> u32 -> bool :=
+  | e fn n -> match n with
+    | 0 -> false
+    | _ -> (
+      let arrow := resolve e fn;
+      match coda_holds_place e (type_first e arrow) true false 0 with
+        | true  -> true
+        | false -> cl_copies_place e (type_second e arrow) (n - 1)
+    )
 
 // Make the environment of a lambda. Its captures begin at `start`, behind the tag if
 // there is one.
