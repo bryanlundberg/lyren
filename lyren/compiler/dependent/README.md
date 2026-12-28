@@ -58,6 +58,8 @@ unit by hand, give its files in this order to [join.sh](../../../.x/join.sh).
    [nested_inductions.lyr](nested_inductions.lyr) the inductions.
    [groups.lyr](groups.lyr) gives the order in which declarations are checked.
 8. [check.lyr](check.lyr), behind `written_rows.lyr`, selects clauses and checks terms.
+   [solutions.lyr](solutions.lyr) reads parameters from types and
+   [evidence.lyr](evidence.lyr) searches for witnesses.
    [implicits.lyr](implicits.lyr) fills the implicit inputs of a call.
 9. [signatures.lyr](signatures.lyr) types a declaration, by its signature if it has one.
 10. [declarations.lyr](declarations.lyr) reads all declarations of a unit, checks each
@@ -178,7 +180,8 @@ the sums and products of its proofs are the only proof [primitives](paths.md).
 
 ```text
 unit        = declaration*
-declaration = import | "let" ["{" path "}"] name [":" (expr | "level")] ":=" initializer
+declaration = import | "let" ["{" path "}"] binding ":=" initializer
+binding     = name [":" (expr | "level")] | "{" name ":" expr "}"
 import      = "let" "env." path [".(" name ("," name)* ")"]
 path        = name ("." name)*
 initializer = ["opaque"] expr | sum | "|" group+ ":" result "->" sum

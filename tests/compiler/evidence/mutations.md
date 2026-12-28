@@ -355,6 +355,8 @@ and lines of types. Each accepted case stands before the changes to it.
 | 24 | Follow the path over the line w with it | 1, E38@4 and LF |
 | 25 | The diagonal `\| i -> s i i` of a square s, a path from x to z | 0, K |
 | 26 | Let its left end `p i` keep a wrong left end, and claim a path from there | 1, E38@4 and LF |
+| 27 | Use a registered opaque proof of `2 = 2` as an implicit argument | 0, K |
+| 28 | Replace the result with a local proof of `3 = 3` | 1, E38@4 and LF |
 
 A dimension is a list of cells, each a list of atoms, as in
 [faces.md](../../../lyren/compiler/dependent/faces.md). The first walk over the

@@ -20,6 +20,9 @@ Stdin holds one request after another. A word has four bytes, the lowest one fir
 All later units can use the names of a unit that stays. So the first request is the
 library, and a lemma stays too. A goal ends: its names, records and text make room for the
 next one. A refused unit leaves nothing behind.
+The saved state includes the closed modules and the current module's
+[registered proofs](modules.md#registered-evidence). A proof in a unit
+that ends cannot solve the next request, even if it reuses the address.
 
 Names are unique among the units that stay and the one at hand (E33). An `opaque` value
 costs later units the least, because no comparison looks into it. Give it a

@@ -69,6 +69,11 @@ Nothing here is a new rule. The definitions are those of
 | `equal_types h k f g`, `equal p q f g` | Two propositions are equal if each one follows from the other one |
 | `by_constant x k same` | All paths from `x` are equal if a function `k` on them is constant |
 
+The module [registers](../../compiler/dependent/implicits.md#registered-evidence)
+`prop_unique` for `is_prop (is_prop a)` and `prop_set` for `is_set a`
+given `is_prop a`. The [library test](../../../tests/dependent/library/registered.lyr)
+checks the inferred proofs against `unique a` and `set_of_prop h`.
+
 `equal_types` is a path made by [`ua`](../../compiler/dependent/paths.md#equal-types), so a
 transport along it applies the map. The laws that give a path between two paths are
 opaque. No program computes with one, and a statement that uses it stays small.

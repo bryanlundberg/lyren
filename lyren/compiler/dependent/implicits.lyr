@@ -8,11 +8,12 @@ let env.package.dependent.arena.(first, node, reject_at, second, tag_of, third)
 let env.package.dependent.arithmetic.(constant, nat)
 let env.package.dependent.check
 let env.package.dependent.check.(applied, argument, fits, infer_at)
+let env.package.dependent.evidence
 let env.package.dependent.faces.(atom)
 let env.package.dependent.kernel_sums.(head_of)
 let env.package.dependent.kernel_uses.(enter_binding, switch_scope)
 let env.package.dependent.numbers
-let env.package.dependent.solutions.(family_rank, level_of, solution)
+let env.package.dependent.solutions.(family_rank, level_of, solution, with_rank)
 let env.package.dependent.substitution
 let env.package.dependent.substitution.(apply, convertible, instance, point, project)
 let env.package.dependent.syntax.(compare_nat, same_name)
@@ -114,38 +115,15 @@ let implicit_value :
     match tag_of b ty with
       | 17               -> found
       | _ when 0 < found -> inhabits b env arg found (second b ty)
-      | _ when is_claim b (second b ty) -> match told b ty with
+      | _ when evidence.is_claim b (second b ty) -> match told b ty with
         | true  -> 0
-        | false -> evidence b scope scope (second b ty) 0
-      | _                               -> 0
+        | false -> evidence.found b scope (second b ty)
+      | _                                        -> 0
   )
-
-// Whether a type can say something that an input proves: a function type (11), a path
-// type (36), a pair type (46) or an order (70). A number, a type or an element of a sum
-// is data, and picking one from the scope would be a guess.
-let is_claim : bytes -> u32 -> bool :=
-  | b ty -> match tag_of b ty with
-    | 11 -> true
-    | 36 -> true
-    | 46 -> true
-    | 70 -> true
-    | _  -> false
-
-// Only an empty search may build a proof. Two witnesses leave the choice to the
-// source, unless they prove an order, since all proofs of an order are equal.
-let evidence : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope env claim found -> match env with
-    | 0 when found = 0 -> proposition b scope claim
-    | 0                -> found
-    | _ when proves b (second b env) claim -> match found with
-      | _ when tag_of b claim = 70 -> numbers.restated b (second b env) claim
-      | 0 -> evidence b scope (third b env) claim (first b (second b env))
-      | _ -> 0
-    | _                                    -> evidence b scope (third b env) claim found
 
 // Recognize the expansion of is_prop after substitution, with two plain
 // inputs and each input at its own end.
-let proposition : bytes -> u32 -> u32 -> u32 :=
+let {super} proposition : bytes -> u32 -> u32 -> u32 :=
   | b scope claim -> (
     let ty := subject b claim;
     match tag_of b ty with
@@ -235,9 +213,9 @@ let local_proof : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
     | _ -> (
       let local := second b env;
       let key   := first b local;
-      let fits  := match tag_of b key with
-        | 1 when arena.braces b key = 1 -> offers b (second b local) ty family
-        | _                             -> false;
+      let fits  := match evidence.given b key with
+        | true  -> offers b (second b local) ty family
+        | false -> false;
       match fits with
         | true  -> match found with
           | 0 -> local_proof b (third b env) ty family key
@@ -402,16 +380,6 @@ let new_lemma : bytes -> u32 -> u32 :=
 let abstract_two : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b tag ty x y body -> node b tag 0 x ty (node b tag 0 y ty body)
 
-let proves : bytes -> u32 -> u32 -> bool :=
-  | b local claim -> match tag_of b (first b local) with
-    | 1 when arena.braces b (first b local) = 1 -> (
-      let held := second b local;
-      match convertible b held claim with
-        | true  -> true
-        | false -> numbers.weaker b held claim
-    )
-    | _                                         -> false
-
 // A type or a family of types that fills an implicit input must inhabit its domain
 // (E37). An endpoint inhabits the carrier of the path type it was read off, which
 // the check of the argument itself compares with the filled domain.
@@ -430,13 +398,6 @@ let inhabits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
       | _                -> value
   )
-
-// The type of a family whose types have this level.
-let with_rank : bytes -> u32 -> u32 -> u32 :=
-  | b ty rank -> match tag_of b ty with
-    | 11 -> node b 11 0 (first b ty) (second b ty) (with_rank b (third b ty) rank)
-    | 3  -> universe b rank
-    | _  -> ty
 
 // The uses of a value count only if the whole call has a result.
 let spent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -531,15 +492,16 @@ let another : bytes -> u32 -> u32 :=
 let unfilled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env fn arg actual wanted -> (
     let (domain, named) := partly_filled b env (second b fn) actual wanted false;
-    // An earlier failure keeps its own report.
-    let shown := match arena.failed b with
-      | true  -> false
-      | false -> named;
-    match shown with
-      | false -> arena.reject_at b 36 arg
-      | true  -> match clash b domain actual with
+    let ty := second b fn;
+    match true with
+      | _ when arena.failed b -> 0
+      | _ when named -> match clash b domain actual with
         | true  -> check.mismatch b arg actual domain 37
         | false -> check.mismatch b arg actual domain 36
+      | _ when tag_of b ty = 11 -> match evidence.is_claim b (second b ty) with
+        | true  -> check.mismatch b arg 0 (second b ty) 36
+        | false -> arena.reject_at b 36 arg
+      | _                       -> arena.reject_at b 36 arg
   )
 
 // The type of the next explicit input with the values that are known, and whether it names

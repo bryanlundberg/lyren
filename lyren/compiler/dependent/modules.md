@@ -41,6 +41,26 @@ a module gives its name, here `path`, and one with a list gives the names in it,
 - **Grammar.** The text of the file alone selects it. A file that imports a dependent one
   needs a mark of the dialect too, such as a `type 0`.
 
+## Registered evidence
+
+`let {pub} {two : 2 = 2} := refl` has two pairs of braces. The first
+gives the name its scope. The second registers the definition for
+[implicit arguments](implicits.md#registered-evidence). Omitting `{pub}`
+keeps the witness in this module.
+
+The checker visits registrations in source order before ordinary
+declarations, following named dependencies in either pass. Only a checked
+definition enters the list. A rule can use earlier registrations and its
+named dependencies. An ordinary call can use a witness written below it.
+The kernel checks the body and every inserted argument.
+
+Closing a module saves its list with its names. Each closed module of
+the joined unit contributes the witnesses whose scope reaches the caller,
+even without a separate import of the name. An import never registers a
+second copy. A local registration and a visible one from another module
+have equal priority. Two declarations with the same spelling in different
+modules count separately. See [PRF.MOD.017–041](../../.x/tests/evidence/units/registered.lyr).
+
 ## Checked once
 
 `lyr check` proves the modules one after the other, each behind those that it stands

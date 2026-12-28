@@ -25,8 +25,9 @@ let {pub} check_all : bytes -> u32 -> u32 :=
   | b n -> (
     let base := first_record n;
     let _    := store32 b 20 base;
-    let _    := store32 b (arena.base   b) base;
-    let _    := store32 b (arena.unseen b) base;
+    let _    := store32 b (arena.base       b) base;
+    let _    := store32 b (arena.unseen     b) base;
+    let _    := store32 b (modules.evidence b) 0;
     let _    := elaborate b b 0 n;
     match arena.failed b with
       | true  -> 0
@@ -106,7 +107,8 @@ let check_modules : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> store32 b (arena.brief b) 0;
     let _     := store32 b 16 0;
-    let _     := check_unit b kernel 0 start limit;
+    let _     := check_unit b kernel evidence_first 0 start limit;
+    let _     := check_unit b kernel in_order 0 start limit;
     let error := first_error b start limit gap gap;
     match error with
       | 0 when load32 b (arena.modules b) = before -> 0
@@ -219,7 +221,11 @@ let read_declaration : bytes -> u32 -> u32 :=
 
 let read_binding : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reach start end -> (
-    let item      := node b 60 start 0 0 0;
+    let item     := node b 60 start 0 0 0;
+    let evidence := modules.binds_evidence b;
+    let _        := match evidence with
+      | true  -> advance b
+      | false -> 0;
     let id        := name b;
     let signature := match arena.token b with
       | 58 -> (
@@ -227,6 +233,9 @@ let read_binding : bytes -> u32 -> u32 -> u32 -> u32 :=
         expression b true
       )
       | _  -> 0;
+    let _ := match evidence with
+      | true  -> registered b id
+      | false -> 0;
     let _    := expect_body b 22;
     let shut := opaque_body b;
     let term := match shut with
@@ -242,6 +251,13 @@ let read_binding : bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> 0
       | false -> introduce b reach item id sum;
     item
+  )
+
+// Braces around a name and its type register the definition as evidence (evidence.lyr).
+let registered : bytes -> u32 -> u32 :=
+  | b id -> (
+    let _ := arena.mark_braces b id 1;
+    expect b 125
   )
 
 // The statement of a theorem that the kernel has accepted, up to the next declaration at
@@ -344,22 +360,32 @@ let set_aside : bytes -> u32 :=
       )
   )
 
-// Go through the declarations in the order of the text, from item on. The path
+// No name says that a declaration needs evidence. So what registers some comes first.
+let turn := (
+  | evidence_first
+  | in_order
+)
+
+// Go through the declarations of a turn in the order of the text, from item on. The path
 // holds those that wait for others.
-let check_unit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b kernel path item end -> match path with
+let check_unit : bytes -> bytes -> turn -> u32 -> u32 -> u32 -> u32 :=
+  | b kernel now path item end -> match path with
     | _ when arena.failed b -> 0
     | 0 when item = end     -> 0
-    | 0 -> check_unit b kernel (started b item) (item + 20) end
+    | 0 -> check_unit b kernel now (started b now item) (item + 20) end
     | _ -> (
       let (members, rest) := groups.next b path;
       let _ := settle b kernel members;
-      check_unit b kernel rest item end
+      check_unit b kernel now rest item end
     )
 
-let started : bytes -> u32 -> u32 :=
-  | b item -> match arena.tag_of b item with
-    | 60 when third b item = 0 -> groups.waiting b 0 item
+let started : bytes -> turn -> u32 -> u32 :=
+  | b now item -> match arena.tag_of b item with
+    | 60 when third b item = 0 -> match now with
+      | in_order -> groups.waiting b 0 item
+      | evidence_first -> match arena.braces b (item + 20) with
+        | 0 -> 0
+        | _ -> groups.waiting b 0 item
     | _                        -> 0
 
 // Check one declaration or the sums of a group. A limit that it exceeds is
@@ -380,7 +406,9 @@ let settle : bytes -> bytes -> u32 -> u32 :=
     let _      := verify_scope   b 0;
     let _      := verify_context b 1;
     let result := match arena.failed b with
-      | false -> load32 b (bucket b id)
+      | false -> match arena.braces b id with
+        | 1 -> modules.register b (load32 b (bucket b id))
+        | _ -> load32 b (bucket b id)
       | true  -> (
         let _ := withdraw b (load32 b 20) start;
         // The unit is rejected, so the kernel has nothing to say about the others.

@@ -121,8 +121,9 @@ form.
 
 - The type has to be a function type, a path type, a pair type or an order. Numbers, types
   and elements of sums are data, and a call never picks data from the scope.
-- Only implicit inputs of the clauses around the call count. An explicit input or a
-  definition of the unit must be named.
+- In the clauses around the call, only implicit inputs count. An explicit
+  input must be named. With no local match, try
+  [registered evidence](#registered-evidence).
 - If two inputs fit, the source has to name one (E36). All proofs of an order are equal, so
   there the nearest one is taken. A proof of `i + 1 < n` also fills `i < n`.
 
@@ -183,6 +184,44 @@ the first projection or application at both ends. Instead the checker uses
 one closed opaque proof of `∀ (m n : nat) (x y : m ≤ n) -> x = y`. The kernel
 checks its body, `| m n x y -> refl`, just as for a written definition.
 Reusing that definition lets two calls compute to the same path.
+
+## Registered evidence
+
+Braces around a definition and its type offer a witness to the calls in
+the module. Compare these two declarations, each on its own:
+
+```lyren
+let two : 2 = 2 := refl
+let {two : 2 = 2} := refl
+```
+
+Both check the same proof. Only the second supplies `h` in this example:
+
+```lyren
+let need :=
+  | {h : 2 = 2} (n : u32) : 2 = 2 -> h
+
+let goal := need 3
+```
+
+A second registration with the same conclusion leaves the call open.
+Write `need {h := two} 3` to choose. With no unique proof, E36 prints
+the instantiated claim, here `(2 = 2)`. See the
+[scope rules](modules.md#registered-evidence) for evidence from other modules.
+
+A rule may have leading implicit inputs. For example, the library's
+`prop_set` offers `is_set a` given `is_prop a`. The requested conclusion
+fixes `a` and its level. Compare the whole remaining type, including any
+explicit inputs. Count matching conclusions before seeking their premises,
+so an extra hypothesis cannot turn a tie into a choice. Only then apply the
+unique rule, solving each premise in the scope of the call. This keeps
+speculative calls out of the records that the kernel checks.
+
+With no matching rule, structural derivation is still available. With a
+matching rule whose premise cannot be supplied, the call needs an explicit
+argument. Stop at a repeated goal or before a 33rd nested rule. The
+[examples](../../../tests/dependent/library/registered.lyr) compare the
+inserted witnesses with calls to the original laws.
 
 ## Uses without a call
 

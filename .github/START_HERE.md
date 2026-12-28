@@ -63,6 +63,9 @@ The checker can [wait for an argument](../lyren/compiler/dependent/implicits.md#
 to determine a level and [derive `is_prop`](../lyren/compiler/dependent/implicits.md#hypotheses)
 for functions and pairs. The [library test](../tests/dependent/library/fibers.lyr)
 compares both derived paths with the explicit laws for a family of propositions.
+The checker also uses [registered evidence](../lyren/compiler/dependent/modules.md#registered-evidence)
+and reports the claim that needs a unique witness. The next scope question
+in issue 4838 is which modules may register rules for someone else's type.
 
 Observed on 25 December 2026 at `0a8ec7748`. Main moves every few minutes, so
 repeat an observation before you build on it. Each guide lists its gaps,

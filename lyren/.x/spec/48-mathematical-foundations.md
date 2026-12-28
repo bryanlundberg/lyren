@@ -221,8 +221,22 @@ claim that a general `refl` is valid when endpoints are not convertible.
 For the already specified [order proofs](12-kernel.md#proofs-of-orders),
 retain their existing rules.
 
-For an implicit hypothesis, try a unique local witness before structural
-derivation. A tie still needs an explicit argument. In the absence of a
+For an implicit hypothesis, try local implicit inputs first. With no
+local match, look for [registered definitions](../../compiler/dependent/modules.md#registered-evidence)
+of this module and visible ones of closed modules in the joined unit.
+Write `let {name : claim} := value` to register a checked witness. The
+scope of its name governs its use as evidence. Importing the name adds
+no candidate. An ordinary definition requires an explicit reference.
+
+Infer leading implicit parameters from the required conclusion. A tie
+at either stage needs an explicit argument, even if only one rule has
+solvable premises. For a unique registration, solve its premises by the
+same search. A cycle or a missing premise leaves the input open. The
+dependent checker bounds a chain at 32 registrations. Each insertion
+undergoes the ordinary kernel and usage checks. See
+[PRF.MOD.017–041](../tests/evidence/units/registered.lyr).
+
+Only an empty search permits structural derivation. In the absence of a
 witness, the [dependent elaborator](../../compiler/dependent/implicits.md#hypotheses)
 recognizes `∀ (x y : P) -> x = y` after substitution when `P` is an order
 on natural numbers. Both inputs are explicit, with no written usage, and
