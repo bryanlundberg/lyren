@@ -84,6 +84,15 @@ let assoc :=
   `left 3` tells `a`. A parameter that neither tells is taken for a `u32`, so in
   `let v := left true; let w : either bool string := v;` the second binding is
   unsupported `expression`. The checker refuses that one too.
+- A constructor that carries nothing takes what the parts beside it tell, as the first
+  `leaf` of `node (leaf, "one", leaf)` does for
+  `| v -> ( | leaf | node (tree v, v, tree v) )`. The parts of a payload run left to
+  right, and each tells the parameters that its written type names before the next one
+  runs. Before that, a part whose type shows before it runs, a numeral, a text literal,
+  `true`, `false`, a local, a conversion or a field of a local, tells the parameter that
+  its written type is. One that tells its type only once it runs, as `(2, 3)` in
+  `node (leaf, (2, 3), leaf)`, leaves the first `leaf` to guess, which is unsupported
+  `instance` there.
 - What only a later argument tells is unsupported `instance`:
   `or_else (left true) (u16 5)` for `or_else : either a b -> b -> b`.
 - A type parameter that no field names takes no room, but two instances that differ in

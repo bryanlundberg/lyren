@@ -22,10 +22,11 @@ let infer_constructor : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node index argument -> (
     let at       := node_start b node;
     let template := constructor_sum (declared_meaning g index);
+    let payload  := payload_of b (declared_value g index);
     let row      := take_row g at;
+    let _        := tell_carried g b row payload argument;
     let waiting  := unwind_count g;
-    let (first, second, here, there) :=
-      fields_apart b argument (payload_of b (declared_value g index));
+    let (first, second, here, there) := fields_apart b argument payload;
     let (left_type, left) := infer_field g b row first here;
     let (right_type, right) := infer_field g b row second there;
     let _  := guess_rest g b row (declared_meaning g template) at;
@@ -51,6 +52,96 @@ let infer_constructor : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
           )
       )
   )
+
+// A constructor that carries nothing, as the first leaf of node (leaf, "one", leaf),
+// would guess u32 for each parameter of its sum that the row lacks while the parts
+// behind it still have to tell them. So the parts whose types show before they run
+// tell first: one whose written type is such a parameter gives it that type, as "one"
+// gives the v of node (tree v, v, tree v). A constructor that carries nothing runs
+// nothing, so the walk passes it, and it ends at any other part that names a parameter
+// of the row, since what that part tells comes only from lowering it.
+let tell_carried : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b row payload argument -> match both_products b payload argument with
+    | false -> 0
+    | true  -> tell_parts g b row (first_part b payload) (first_part b argument)
+
+let tell_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b row part given -> match true with
+    | _ when part = 0            -> 0
+    | _ when given = 0           -> 0
+    | _ when generation_failed g -> 0
+    | _ -> (
+      let written := part_written b part;
+      let value   := unwrapped b (part_value b given);
+      let later   := next_sibling b part;
+      let behind  := next_sibling b given;
+      match true with
+        | _ when carries_nothing g b value          -> tell_parts g b row later behind
+        | _ when opposite (unbound g b row written) -> tell_parts g b row later behind
+        | _ when fills_letter g b row written value -> tell_parts g b row later behind
+        | _                                         -> 0
+    )
+
+// Whether a value is a constructor without a payload, as none, nil or leaf.
+let carries_nothing : bytes -> bytes -> u32 -> bool :=
+  | g b node -> match option_of g b node with
+    | makes_none   -> true
+    | makes_some _ -> false
+    | makes_other  -> bare_constructor g b node
+
+let bare_constructor : bytes -> bytes -> u32 -> bool :=
+  | g b node -> (
+    let named := match node_kind b node = tree_name with
+      | false -> 0
+      | true  -> match find_local g b node with
+        | 0 -> find_declared g b (meant_name g b node)
+        | _ -> 0;
+    let constructor := match named with
+      | 0 -> false
+      | _ -> declared_kind g (named - 1) = kind_constructor;
+    match constructor with
+      | true  -> payload_of b (declared_value g (named - 1)) = 0
+      | false -> false
+  )
+
+// Give the parameter that a part writes the type that its value shows, as take_type
+// gives an open input the type of its argument, and the byte 125 notes a guess there.
+let fills_letter : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b row written value -> (
+    let ty := match free_letter g b written with
+      | true  -> evident_type g b value
+      | false -> 0;
+    match true with
+      | _ when ty = 0 -> false
+      | _ when opposite (stands_for_letter ty) -> false
+      | _ -> (
+        let _ := guess_type g ty;
+        fill_row g (row_record row) written ty (node_start b value) 0
+      )
+  )
+
+// The type that a value takes before it runs where nothing around it asks for one: a
+// truth value, a numeral and a text literal as numeral_value and text_value type them,
+// and what told_domain reads.
+let evident_type : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> match true with
+    | _ when true_word b node               -> type_bool
+    | _ when false_word b node              -> type_bool
+    | _ when node_kind b node = tree_number -> numeral_evident g b node
+    | _ when node_kind b node = tree_string -> text_evident g b node
+    | _                                     -> told_domain g b node
+
+let numeral_evident : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> match expected_type g b node with
+    | 0 -> type_word
+    | ty when constructs_base < ty -> 0
+    | ty -> ty
+
+let text_evident : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> match true with
+    | _ when 0 < first_child b node         -> type_string
+    | _ when noted_mark g b node = type_str -> type_str
+    | _                                     -> type_string
 
 // What the declaration writes for the fields of a constructor and the expressions that
 // give them. A pair on both sides is two fields and anything else one.
@@ -82,7 +173,12 @@ let infer_field : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       let _     := match known with
         | 0 -> expect_written g b row written node
         | _ -> expect g b node known;
-      let (found, value) := lower g b node;
+      let by_parts := match known with
+        | 0 -> both_products b written node
+        | _ -> false;
+      let (found, value) := match by_parts with
+        | true  -> infer_tuple g b row written node
+        | false -> lower g b node;
       let (ty, operand)  := kept_value g b node found value;
       let at := node_start b node;
       let _  := match true with
@@ -95,6 +191,47 @@ let infer_field : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         | true  -> push_unwind g (drop_action g ty) operand at
         | false -> 0;
       (ty, operand)
+    )
+
+// A tuple that gives the fields of a payload, as (leaf, 1, "one", leaf) gives those of
+// node (tree k v, k, v, tree k v). Its parts run left to right as in lower_tuple, and
+// each one tells the row what its written type names before the next one runs. So a
+// constructor that carries nothing takes the instance that the parts before it tell,
+// as the last leaf of node (node (leaf, 1, "one", leaf), 2, "two", leaf) does.
+let infer_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b row written node -> (
+    let at    := node_start b node;
+    let first := first_part b node;
+    let (parts, words) := infer_parts g b row (first_part b written) first 0 0;
+    let ty := close_product g (labels_owner g b first) parts lacking_expression at;
+    match generation_failed g with
+      | true  -> (0, 0)
+      | false -> (ty, gather_words g b words at)
+  )
+
+let infer_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b row part given parts words -> match true with
+    | _ when part = 0            -> (parts, words)
+    | _ when given = 0           -> (parts, words)
+    | _ when generation_failed g -> (parts, words)
+    | _ -> (
+      let written := part_written b part;
+      let value   := part_value   b given;
+      let at      := node_start b given;
+      let known   := known_type g b row written;
+      let _       := match known with
+        | 0 -> expect_written g b row written value
+        | _ -> expect g b value known;
+      let (ty, more) := lower_component g b value true;
+      let _ := match is_function ty with
+        | true  -> wait_part g ty at
+        | false -> hold_part g ty lacking_expression at;
+      let _ := match true with
+        | _ when generation_failed g                -> false
+        | _ when opposite (unbound g b row written) -> false
+        | _ -> match_type g b row written given ty known at;
+      let later := next_sibling b part;
+      infer_parts g b row later (next_sibling b given) (parts + 1) (words + more)
     )
 
 // Whether the written type is an applied sum and ty a plain value, as the 1 of
