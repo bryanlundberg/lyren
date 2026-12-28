@@ -281,9 +281,11 @@ The digits come from pairs of numbers, see below, and from published methods:
   steps of Halley and one with a pair.
 - `exp` takes out multiples of the logarithm of 2 in three parts, after Cody and
   Waite, and sums Taylor's series.
-- `sin`, `cos` and `tan` take quarter turns out after Payne and Hanek. That needs
-  1,152 bits of `2 / pi`, which a program computed with whole numbers for this
-  table. Then they sum Taylor's series.
+- `sin`, `cos` and `tan` take quarter turns out with three-part Cody and Waite
+  reduction up to `2^20` and fall back to Payne and Hanek near multiples of `pi / 2`,
+  at the eighth-turn boundary, and for larger angles. That needs 1,152 bits of
+  `2 / pi`, which a program computed with whole numbers for this table. Then they sum
+  Taylor's series.
 - `atan` takes the angle of the nearest eighth out and sums the series of the rest.
   `asin`, `acos` and `toward` ask it for the angle of a quotient of pairs.
 - `log` sums the series of the inverse hyperbolic tangent. `power` and the

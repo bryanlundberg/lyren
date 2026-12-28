@@ -23,6 +23,7 @@ let nothing := bits.f64 0x7ff8000000000000
 let {pub} quarters : f64 -> (u32, (f64, f64)) :=
   | x -> match size x with
     | a when a ≤ 0x1.921fb54442d18p-1 -> (0, (a, 0))
+    | a when a ≤ 0x1p20               -> near_quarters a
     | a when a < infinite ->
       far_quarters (u32 (bits.u64 a >> 52 & 2047) - 1013) (bits.u64 a)
     | _                   -> (0, (nothing, 0))
@@ -30,48 +31,86 @@ let {pub} quarters : f64 -> (u32, (f64, f64)) :=
 let size : f64 -> f64 :=
   | x -> f64.signed f64.plus x
 
+// Three-part Cody-Waite reduction for angles up to 2^20. The first two parts of
+// pi / 2 have 22 and 21 trailing zero bits, so k * c1 and k * c2 are exact for
+// k < 2^21. Together the three parts hold 122 bits of pi / 2. Very small remainders
+// or values at the eighth-turn boundary fall back to Payne-Hanek.
+let near_quarters : f64 -> (u32, (f64, f64)) :=
+  | a -> (
+    let s  := a * 0x1.45f306dc9c883p-1 + 0x1.8p52;
+    let k  := s - 0x1.8p52;
+    let t  := a - k * 0x1.921fb544p+0;
+    let p2 := k * 0x1.0b4611a6p-34;
+    let p3 := k * 0x1.3198a2e037073p-69;
+    let (h, l) := wide.sum t (0 - p2);
+    let r := wide.sum h (l - p3);
+    near_checked a (u32 (bits.u64 s & 3)) r
+  )
+
+let near_checked : f64 -> u32 -> (f64, f64) -> (u32, (f64, f64)) :=
+  | a q (rh, rl) -> match size rh with
+    | m when (0x1p-14 ≤ m) ∧ (m < 0x1.921fb54442d18p-1) -> (q, (rh, rl))
+    | _ -> far_quarters (u32 (bits.u64 a >> 52 & 2047) - 1013) (bits.u64 a)
+
 // After Payne and Hanek a product with 2 / pi needs only the digits of it that
 // neither make whole turns nor fall below what is wanted. The angle is m * 2^k for
 // its 53 bits m. Here n is k + 62, so n / 32 tells the first word of 2 / pi and the
 // rest of n moves m, which then takes three words.
 let far_quarters : u32 -> u64 -> (u32, (f64, f64)) :=
   | n bits_of -> (
-    let by   := power_word (n & 31);
-    let low  := (bits_of & 0xffffffff) * by;
-    let high := ((bits_of >> 32 & 0xfffff) + 0x100000) * by + (low >> 32);
+    let shift := u64 (n & 31);
+    let low   := (bits_of & 0xffffffff) << shift;
+    let high  := (((bits_of >> 32 & 0xfffff) + 0x100000) << shift) + (low >> 32);
     multiplied (n >> 5) (low & 0xffffffff) (high & 0xffffffff) (high >> 32)
   )
 
-// 2^n for an n below 32.
-let power_word : u32 -> u64 :=
-  | n -> bits.u64 (f64.scale (i32 (n & 31)) 1 + 0x1p52) & 0xfffffffffffff
-
 // Five words of the product of a, b and c, from the lowest up. Each keeps in its
-// upper half what it carries to the next.
+// upper half what it carries to the next. Load the seven words once and pass each
+// column only the carry from the next column.
 let multiplied : u32 -> u64 -> u64 -> u64 -> (u32, (f64, f64)) :=
-  | i a b c -> (
-    let s3 := column (i + 3) a b c (lows (i + 4) a b c);
-    let s2 := column (i + 2) a b c s3;
-    let s1 := column (i + 1) a b c s2;
-    let s0 := column i a b c s1;
+  | i a b c -> match i with
+    | _ when i < 32 ->
+      let_words (u64 two_over_pi[i]) (u64 two_over_pi[i + 1]) (u64 two_over_pi[i + 2]) (
+        u64 two_over_pi[i + 3]
+      ) (u64 two_over_pi[i + 4]) (u64 two_over_pi[i + 5]) (u64 two_over_pi[i + 6]) a b c
+    | _ ->
+      let_words (word i) (word (i + 1)) (word (i + 2)) (word (i + 3)) (word (i + 4)) (
+        word (i + 5)
+      ) (word (i + 6)) a b c
+
+let let_words :
+  u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 ->
+    (u32, (f64, f64)) :=
+  | w0 w1 w2 w3 w4 w5 w6 a b c -> (
+    let c4 := col_carry a b c w4 w5 w6 0;
+    let (s3, c3) := col_pair a b c w3 w4 w5 c4;
+    let (s2, c2) := col_pair a b c w2 w3 w4 c3;
+    let (s1, c1) := col_pair a b c w1 w2 w3 c2;
+    let (s0, _) := col_pair a b c w0 w1 w2 c1;
     quartered (u32 (s0 & 0xffffffff)) s1 s2 s3
   )
 
-let column : u32 -> u64 -> u64 -> u64 -> u64 -> u64 :=
-  | i a b c next -> lows i a b c + highs (i + 1) a b + (next >> 32)
+let col_carry : u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 :=
+  | a b c w0 w1 w2 carry -> (
+    let pa := a * w0;
+    let pb := b * w1;
+    let s  := (pa & 0xffffffff) + (pb & 0xffffffff) + c * w2 + carry;
+    (pa >> 32) + (pb >> 32) + (s >> 32)
+  )
 
-let lows : u32 -> u64 -> u64 -> u64 -> u64 :=
-  | i a b c ->
-    (a * word i & 0xffffffff) + (b * word (i + 1) & 0xffffffff) + c * word (i + 2)
+let col_pair : u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> (u64, u64) :=
+  | a b c w0 w1 w2 carry -> (
+    let pa := a * w0;
+    let pb := b * w1;
+    let s  := (pa & 0xffffffff) + (pb & 0xffffffff) + c * w2 + carry;
+    (s, (pa >> 32) + (pb >> 32) + (s >> 32))
+  )
 
 // The words of 2 / pi, after two that are zero.
 let word : u32 -> u64 :=
   | i -> match i with
     | n when n < 38 -> u64 two_over_pi[n]
     | _             -> 0
-
-let highs : u32 -> u64 -> u64 -> u64 :=
-  | i a b -> (a * word i >> 32) + (b * word (i + 1) >> 32)
 
 // The upper two bits of the first word count quarter turns, and what follows is
 // what is left of one. From a half on it counts back from the next.
@@ -118,25 +157,43 @@ let {pub} sin : f64 -> f64 :=
 // The sine of q quarter turns and r.
 let sine_at : (u32, (f64, f64)) -> f64 :=
   | (q, r) -> match q & 3 with
-    | 0 -> wide.near (sine   r)
-    | 1 -> wide.near (cosine r)
-    | 2 -> 0 - wide.near (sine   r)
-    | _ -> 0 - wide.near (cosine r)
+    | 0 -> wide.near (sine_pair   r)
+    | 1 -> wide.near (cosine_pair r)
+    | 2 -> 0 - wide.near (sine_pair   r)
+    | _ -> 0 - wide.near (cosine_pair r)
 
 // Taylor's series for an r up to an eighth of a turn, up to r^21 and r^22.
-let sine : (f64, f64) -> (f64, f64) :=
-  | r -> (
-    let z := wide.times r r;
-    let s := sine_of z;
-    s |> wide.times r
+let sine_pair : (f64, f64) -> (f64, f64) :=
+  | r -> sine_with r (wide.product (first r) (first r))
+
+let first : (f64, f64) -> f64 :=
+  | (h, _) -> h
+
+let sine_with : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | (rh, rl) (zh, zl) -> (
+    let (c1, c2) := wide.product rh zh;
+    let (p1, p2) := wide.product c1 (-0x1.5555555555555p-3);
+    let (q1, q2) := wide.product c1 zh;
+    let (t1, t2) := wide.product q1 0x1.1111111111111p-7;
+    let e1   := sine_corr rh rl zh zl c1 c2;
+    let e2   := p2 + t2 + (q2 + c2 * zh + 2 * rh * zl * zh) * 0x1.1111111111111p-7;
+    let tail := q1 * (0x1.1111111111111p-63 + zh * sine_tail zh);
+    let (sh, sl) := wide.sum rh p1;
+    let (uh, ue) := wide.sum sh t1;
+    let (vh, ve) := wide.sum uh tail;
+    norm_pair vh (sl + ue + ve + e1 + e2)
   )
 
-let sine_of : (f64, f64) -> (f64, f64) :=
-  | z -> (
-    let tail := sine_tail (wide.near z);
-    let s1 := (tail, 0) |> wide.step z (-0x1.5555555555555p-3, -0x1.5555555555555p-57);
-    s1 |> wide.step z (1, 0)
-  )
+let sine_corr : f64 -> f64 -> f64 -> f64 -> f64 -> f64 -> f64 :=
+  | rh rl zh zl c1 c2 ->
+    c2 * (-0x1.5555555555555p-3)
+      + c1 * (-0x1.5555555555555p-57)
+      + rh * (-0x1.5555555555555p-3) * zl
+      + rl * (1 - 0.5 * zh + zh * zh * 0x1.5555555555555p-5)
+
+// Normalized sum (x + y, err) for |x| >= |y|.
+let norm_pair : f64 -> f64 -> (f64, f64) :=
+  | x y -> (x + y, y - (x + y - x))
 
 let sine_tail : f64 -> f64 :=
   | z -> (
@@ -150,23 +207,35 @@ let sine_tail : f64 -> f64 :=
         |> onto z 0x1.6124613a86d09p-33
         |> onto z (-0x1.ae64567f544e4p-26)
         |> onto z 0x1.71de3a556c734p-19;
-    s2
-      |> onto z (-0x1.a01a01a01a01ap-13)
-      |> onto z 0x1.1111111111111p-7
+    s2 |> onto z (-0x1.a01a01a01a01ap-13)
   )
 
 // One step of Horner's rule.
 let onto : f64 -> f64 -> f64 -> f64 :=
   | z c s -> c + z * s
 
-let cosine : (f64, f64) -> (f64, f64) :=
-  | r -> (
-    let z    := wide.times r r;
-    let tail := 0 - cosine_rest (wide.near z);
-    let s2   := (tail, 0) |> wide.step z (0x1.5555555555555p-5, 0x1.5555555555555p-59);
-    let s1   := s2 |> wide.step z (-0.5, 0);
-    s1 |> wide.step z (1, 0)
+let cosine_pair : (f64, f64) -> (f64, f64) :=
+  | r -> cosine_with r (wide.product (first r) (first r))
+
+let cosine_with : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | (rh, rl) (zh, zl) -> (
+    let (qh, ql) := wide.product zh zh;
+    let (p1, p2) := wide.product qh 0x1.5555555555555p-5;
+    let (sh, sl) := wide.sum 1 (0 - 0.5 * zh);
+    let (ch, cl) := wide.sum sh p1;
+    let tail := 0 - zh * qh * cosine_rest zh;
+    let (uh, ue) := wide.sum ch tail;
+    norm_pair uh (cl + ue + cosine_extra sl (zl + 2 * rh * rl) zh qh ql p2)
   )
+
+let cosine_extra : f64 -> f64 -> f64 -> f64 -> f64 -> f64 -> f64 :=
+  | sl z_err zh qh ql p2 ->
+    sl
+      - 0.5 * z_err
+      + p2
+      + ql * 0x1.5555555555555p-5
+      + qh * 0x1.5555555555555p-59
+      + (zh * z_err) * 0x1.5555555555555p-4
 
 let cosine_rest : f64 -> f64 :=
   | z -> (
@@ -215,14 +284,20 @@ let {pub} tan : f64 -> f64 :=
 
 let tangent_at : (u32, (f64, f64)) -> f64 :=
   | (q, r) -> (
-    let s := sine r;
-    let c := cosine r;
+    let z := wide.product (first r) (first r);
+    let s := sine_with r z;
+    let c := cosine_with r z;
     match q & 1 with
-      | 0 ->
-        s
-          |> wide.over c
-          |> wide.near
-      | _ -> 0 - wide.near (c |> wide.over s)
+      | 0 -> pair_over c s |> wide.near
+      | _ -> 0 - wide.near (pair_over s c)
+  )
+
+// x / y as a pair using one Dekker product.
+let pair_over : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | (yh, yl) (xh, xl) -> (
+    let q := xh / yh;
+    let (ph, pl) := wide.product q yh;
+    norm_pair q ((xh - ph - pl + xl - q * yl) / yh)
   )
 
 // The inverse of the sine, the cosine and the tangent, in radians. No angle has a
@@ -238,33 +313,67 @@ let asin_near : f64 -> f64 :=
   | a -> (
     let z := wide.times (wide.sum 1 (0 - a)) (wide.sum 1 a);
     let c := wide.root z;
-    let t := (a, 0) |> wide.over c;
-    arc t |> wide.near
+    match a with
+      | _ when a ≤ 0x1.6a09e667f3bcdp-1 -> arc_low_pair (over_left c a) |> wide.near
+      | _ ->
+        quarter
+          |> wide.less (arc_low_pair (over_right a c))
+          |> wide.near
   )
 
-// The inverse tangent of a pair that is not below zero.
-let arc : (f64, f64) -> (f64, f64) :=
-  | t -> match wide.near t with
-    | a when 1 < a -> quarter |> wide.less (arc_low ((1, 0) |> wide.over t))
-    | _            -> arc_low t
+// (a, 0) / (yh, yl) as a pair.
+let over_left : (f64, f64) -> f64 -> (f64, f64) :=
+  | (yh, yl) a -> (
+    let q := a / yh;
+    let (ph, pl) := wide.product q yh;
+    norm_pair q ((a - ph - pl - q * yl) / yh)
+  )
 
-let arc_low : (f64, f64) -> (f64, f64) :=
-  | t -> arc_from (math.round (8 * wide.near t)) t
+// (xh, xl) / a as a pair.
+let over_right : f64 -> (f64, f64) -> (f64, f64) :=
+  | a (xh, xl) -> (
+    let q := xh / a;
+    let (ph, pl) := wide.product q a;
+    norm_pair q ((xh - ph - pl + xl) / a)
+  )
+
+let arc_low_pair : (f64, f64) -> (f64, f64) :=
+  | t -> arc_low (wide.near t) t
+
+let arc_low : f64 -> (f64, f64) -> (f64, f64) :=
+  | a t -> (
+    let s   := 8 * a + 0x1.8p52;
+    let idx := bits.u64 s & 15;
+    match idx with
+      | 0 -> arc_near t
+      | _ -> arc_from (s - 0x1.8p52) idx t
+  )
 
 // The angle whose tangent is n / 8 and the angle from there on.
-let arc_from : f64 -> (f64, f64) -> (f64, f64) :=
-  | n t -> (
+let arc_from : f64 -> u64 -> (f64, f64) -> (f64, f64) :=
+  | n idx t -> (
     let u := between (0.125 * n) t;
-    arc_near u |> wide.plus (eighth n)
+    arc_near u |> wide.plus (eighth idx)
   )
 
-// (t - c) / (1 + c * t), which is the tangent of the difference of two angles.
+// (t - c) / (1 + c * t) for an exact multiple c = n / 8 with n in 1..8.
 let between : f64 -> (f64, f64) -> (f64, f64) :=
-  | c t -> wide.plus (0 - c, 0) t |> wide.over (wide.times (c, 0) t |> wide.plus (1, 0))
+  | c (th, tl) -> (
+    let num := wide.sum (th - c) tl;
+    let (ph, pl) := wide.product c th;
+    let (dh, dl) := wide.sum 1 ph;
+    let den := wide.sum dh (dl + pl + c * tl);
+    pair_over den num
+  )
 
 // The series of the inverse tangent up to u^17 for a u up to a 16th.
 let arc_near : (f64, f64) -> (f64, f64) :=
-  | u -> wide.plus (wide.near u * arc_tail (wide.near u * wide.near u), 0) u
+  | (uh, ul) -> (
+    let x := uh + ul;
+    let y := x * arc_tail (x * x);
+    let (s, e) := wide.sum uh y;
+    wide.sum s (e + ul)
+  )
 
 let arc_tail : f64 -> f64 :=
   | z -> 0 - z * arc_rest z
@@ -285,8 +394,8 @@ let arc_rest : f64 -> f64 :=
   )
 
 // The angle whose tangent is n / 8 for a whole n up to 8.
-let eighth : f64 -> (f64, f64) :=
-  | n -> match bits.u64 (n + 0x1p52) & 15 with
+let eighth : u64 -> (f64, f64) :=
+  | idx -> match idx with
     | 0 -> (0, 0)
     | 1 -> (0x1.fd5ba9aac2f6ep-4, -0x1.cd37686760c17p-59)
     | 2 -> (0x1.f5b75f92c80ddp-3, 0x1.8ab6e3cf7afbdp-57)
@@ -309,12 +418,17 @@ let {pub} acos : f64 -> f64 :=
     | _                        -> nothing
 
 let acos_near : f64 -> f64 :=
-  | x -> (
-    let z := wide.sum 1 (0 - x) |> wide.over (wide.sum 1 x);
-    let t := wide.root z;
-    let h := arc t;
-    2 * wide.near h
-  )
+  | x -> match x with
+    | _ when x < 0 -> (
+      let z := pair_over (wide.sum 1 (0 - x)) (wide.sum 1 x);
+      let h := quarter |> wide.less (arc_low_pair (wide.root z));
+      2 * wide.near h
+    )
+    | _ -> (
+      let z := pair_over (wide.sum 1 x) (wide.sum 1 (0 - x));
+      let h := arc_low_pair (wide.root z);
+      2 * wide.near h
+    )
 
 let {pub} atan : f64 -> f64 :=
   | x -> match size x with
@@ -326,6 +440,15 @@ let {pub} atan : f64 -> f64 :=
     | a when 0x1p60 ≤ a  -> like x (0.5 * math.pi)
     | _                  -> x
 
+// The inverse tangent of a pair that is not below zero.
+let arc : (f64, f64) -> (f64, f64) :=
+  | t -> match wide.near t with
+    | a when 1 < a -> (
+      let inv := over_left t 1;
+      quarter |> wide.less (arc_low (wide.near inv) inv)
+    )
+    | a -> arc_low a t
+
 // The angle between the way to (1, 0) and the way to (x, y), from -pi to pi. It has
 // the sign of y. A zero and an infinite number count as the end of their axis.
 let {pub} toward : f64 -> f64 -> f64 :=
@@ -333,8 +456,43 @@ let {pub} toward : f64 -> f64 -> f64 :=
     | (a, b) when (infinite ≤ a) ∧ (infinite ≤ b) -> angle_of (like x 1) 1 |> like y
     | (a, b) when (infinite ≤ a) ∧ (b < infinite) -> angle_of (like x 1) 0 |> like y
     | (a, b) when (a < infinite) ∧ (infinite ≤ b) -> angle_of 0 1 |> like y
-    | (a, b) when (a < infinite) ∧ (b < infinite) -> angle_of x b |> like y
+    | (a, b) when (a < infinite) ∧ (b < infinite) -> angle_fin x a b |> like y
     | _                                           -> nothing
+
+let angle_fin : f64 -> f64 -> f64 -> f64 :=
+  | x a b -> match (a, b) with
+    | _
+      when (0x1p-400 ≤ a)
+        ∧ (a ≤ 0x1p400)
+        ∧ (0x1p-400 ≤ b)
+        ∧ (b ≤ 0x1p400)
+        ∧ (a * 0x1p-60 < b)
+        ∧ (b < a * 0x1p60) -> angle_ratio x a b
+    | _ -> angle_of x b
+
+let angle_ratio : f64 -> f64 -> f64 -> f64 :=
+  | x a b -> match b with
+    | _ when a < b -> (
+      let ang := arc_low_pair (over_f64 b a);
+      match x with
+        | _ when 0 < x ->
+          quarter
+            |> wide.less ang
+            |> wide.near
+        | _ ->
+          quarter
+            |> wide.plus ang
+            |> wide.near
+    )
+    | _            -> half_plane x (arc_low_pair (over_f64 a b))
+
+// b / a as a pair for finite normal values with ratio safely in range.
+let over_f64 : f64 -> f64 -> (f64, f64) :=
+  | a b -> (
+    let q := b / a;
+    let (ph, pl) := wide.product q a;
+    norm_pair q ((b - ph - pl) / a)
+  )
 
 let angle_of : f64 -> f64 -> f64 :=
   | x b -> match (f64.split (size x), f64.split b) with
