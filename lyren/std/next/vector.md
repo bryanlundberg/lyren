@@ -112,21 +112,27 @@ compared. No sort can always do with less than 19,053 comparisons.
 
 | Items | `sort` | `sort_unstable` |
 | --- | ---: | ---: |
-| in no order | 30,337 | 22,190 |
-| in order | 2,442 | 2,000 |
-| in the opposite order | 19,657 | 1,999 |
-| all alike | 2,442 | 2,000 |
-| in order, but the first one stands last | 2,497 | 26,217 |
-| up to the middle and down again | 14,419 | 24,435 |
+| in no order | 21,449 | 22,074 |
+| in order | 2,157 | 2,000 |
+| in the opposite order | 16,107 | 1,999 |
+| all alike | 2,157 | 2,000 |
+| in order, but the first one stands last | 2,183 | 25,741 |
+| up to the middle and down again | 11,202 | 24,277 |
 
 - `sort_unstable` parts the items around one from the middle of three, or of nine from
   50 items on, and puts fewer than 13 items in order one after another. When a part was
   cut badly too often it goes on as a heap, so no order of the items makes it
   quadratic.
-- `sort` puts runs of 20 items in order and merges them in place, as SymMerge of Kim and
-  Kutzner does. Neighbors trade places instead of going to a second vector, so it moves
-  items more often than a merge into other storage would. [Speed](../core.md#speed) has
-  the times of both.
+- `sort` puts runs of 256 items in order: a search by halves finds the place of each
+  item among those before it, and one turn brings it there. Then it merges the runs in
+  place, as SymMerge of Kim and Kutzner does, down to two runs of fewer than 80 items
+  together. It knits those from the front: the items of the second run that come before
+  the first of the first one go there in one turn. Nothing goes to a second vector, so
+  it moves items more often than a merge into other storage would.
+  [Speed](../core.md#speed) has the times of both.
+- A loop asks for the length once a round, since each index needs a guard. `search`
+  halves its range twice in a round, and `retain` and `dedup` move no item before the
+  first one that goes.
 
 The lines of twelve [walks](../../../tests/next/vectors/walks.lyr), each of forty changes,
 come from Python's lists. [Orders](../../../tests/next/vectors/orders.lyr) runs both sorts
@@ -137,6 +143,10 @@ on each length from 0 to 60 and checks that `sort` keeps equal items in their or
 [edges](../../../tests/next/vectors/edges.lyr) calls the functions on no item and on one,
 [parts](../../../tests/next/vectors/parts.lyr) runs what it says about slices and `grow`,
 [owned](../../../tests/next/vectors/owned.lyr) has items with a name and a box, and
-[rows](../../../tests/next/vectors/rows.lyr) has vectors as items. The
+[rows](../../../tests/next/vectors/rows.lyr) has vectors as items.
+[Shapes](../../../tests/next/vectors/shapes.lyr) runs both sorts and a search on seven
+orders of the items, as all alike or up and down, at 17 lengths up to 4,099, and
+[heavy](../../../tests/next/vectors/heavy.lyr) on 700 items with a name and a box and on
+600 vectors, which are long enough for `sort` to merge. The
 [transcript](../../../tests/next/vectors/transcript.txt) runs them as native programs and
 shows the error for an [order of another type](../../../tests/next/vectors/mixed.lyr).
