@@ -371,3 +371,118 @@ let main : () -> (string, string, string, u32) / state :=
     let sum := long s * 100 + long t * 10 + long old;
     (mem.replace s "", mem.replace t "", old, sum)
   )
+
+=== ptr_guards
+// Direct Coda pointer guards: trailing slot guards separate distinct mut locals,
+// records and arrays, and read/write trap whenever cur != base.
+let ptr_pair := (a : u32, b : u32,)
+
+let forge_mut : mut u32 -> mut u32 -> () / address_observation, fail bounds :=
+  | a b -> (
+    let p := ptr.from_mut a;
+    let q := ptr.from_mut b;
+    let r := ptr.with_address p (ptr.address q);
+    with unsafe
+      ptr.write r 99
+  )
+
+let {pub} forge_mut_params : () -> u32 / address_observation :=
+  | () -> (
+    let x := mut (u32 1);
+    let y := mut (u32 2);
+    let f := match with attempt (
+      forge_mut x y;
+      u32 1
+    ) with
+      | ok n  -> n
+      | err _ -> u32 0;
+    f * 100 + x * 10 + y
+  )
+
+let {pub} forge_field_next : () -> u32 / address_observation :=
+  | () -> (
+    let r := mut (ptr_pair (a := 1, b := 2));
+    let z := mut (u32 3);
+    let f := match with attempt (
+      let p := ptr.from_mut r.b;
+      let q := ptr.from_mut z;
+      let w := ptr.with_address p (ptr.address q);
+      with unsafe
+        ptr.write w 99;
+      u32 1
+    ) with
+      | ok n  -> n
+      | err _ -> 0;
+    f * 1000 + r.a * 100 + r.b * 10 + z
+  )
+
+let {pub} forge_array_next : () -> u32 / address_observation :=
+  | () -> (
+    let xs : array u32 2 := mut [1, 2];
+    let z  := mut (u32 3);
+    let f  := match with attempt (
+      let p := ptr.from_mut xs[1];
+      let q := ptr.from_mut z;
+      let w := ptr.with_address p (ptr.address q);
+      with unsafe
+        ptr.write w 99;
+      u32 1
+    ) with
+      | ok n  -> n
+      | err _ -> 0;
+    f * 1000 + xs[0] * 100 + xs[1] * 10 + z
+  )
+
+let {pub} trap_offset_write : () -> u32 / fail bounds :=
+  | () -> (
+    let x := mut (u32 1);
+    let a := mut (u8 10);
+    let p := ptr.offset (ptr.from_mut x) 1;
+    with unsafe
+      ptr.write p 4294967295;
+    u32 a
+  )
+
+let {pub} trap_offset_read : () -> u32 / address_observation, fail bounds :=
+  | () -> (
+    let x := u32 16909060;
+    let p := ptr.from_ref x;
+    let q := ptr.with_address p (ptr.address p + 1);
+    with unsafe
+      ptr.read q
+  )
+
+let {pub} trap_unaligned_write : () -> u64 / address_observation, fail bounds :=
+  | () -> (
+    let x := mut (u64 1);
+    let p := ptr.from_mut x;
+    let q := ptr.with_address p (ptr.address p + 4);
+    with unsafe
+      ptr.write_unaligned q 18446744073709551615;
+    x
+  )
+
+let {pub} trap_field_one_past : () -> u32 / address_observation, fail bounds :=
+  | () -> (
+    let r := mut (ptr_pair (a := 1, b := 2));
+    let p := ptr.from_mut r.a;
+    let q := ptr.from_mut r.b;
+    let w := ptr.with_address p (ptr.address q);
+    with unsafe
+      ptr.write w 77;
+    r.b
+  )
+
+let {pub} trap_array_one_past : () -> u32 / address_observation, fail bounds :=
+  | () -> (
+    let xs : array u32 2 := mut [1, 2];
+    let p  := ptr.from_mut xs[0];
+    let q  := ptr.from_mut xs[1];
+    let w  := ptr.with_address p (ptr.address q);
+    with unsafe
+      ptr.write w 99;
+    xs[1]
+  )
+
+let {pub} main : () -> u32 / address_observation :=
+  | () -> forge_mut_params ()
