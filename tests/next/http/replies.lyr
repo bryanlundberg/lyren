@@ -1,0 +1,130 @@
+// Each kind of reply, byte for byte, and what a program cannot say.
+let env.core.effect.(diverge, fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+let env.core.text.(str, string)
+let env.std.http
+let env.std.http.(delete, field, get, missing, patch, post, put, query, reply, request)
+let env.std.text
+let env.std.testing.(expect, it, suite)
+
+let main :=
+  | () -> with suite (
+    with (it "sends a text, a page, a value and any other kind") (
+      expect (
+        said_at "/text"
+      ) "Content-Type: text/plain; charset=utf-8|Content-Length: 2||hi";
+      expect (
+        said_at "/html"
+      ) "Content-Type: text/html; charset=utf-8|Content-Length: 4||<hr>";
+      expect (said_at "/json") "Content-Type: application/json|Content-Length: 2||{}";
+      expect (said_at "/css")  "Content-Type: text/css|Content-Length: 3||a{}"
+    );
+    with (
+      it "counts the bytes of a body and not its characters"
+    ) (
+      expect (
+        said_at "/wide"
+      ) "Content-Type: text/plain; charset=utf-8|Content-Length: 7||é日ab"
+    );
+    with (it "sets a status and adds a field") (
+      let place := "Content-Type: text/plain; charset=utf-8|Location: /a";
+      expect (said "GET /made") "HTTP/1.1 201 Created|${place}|Content-Length: 1||a"
+    );
+    with (it "refuses a value that ends its line") (
+      let place := "Content-Type: text/plain; charset=utf-8|Location: a b";
+      expect (
+        said "GET /echo?to=a%20b"
+      ) "HTTP/1.1 303 See Other|${place}|Content-Length: 8||see a b|";
+      expect (said "GET /split") (broken ());
+      expect (said "GET /bare")  (broken ());
+      expect (said "GET /named") (broken ())
+    );
+    with (it "refuses a field that says where the reply ends") (
+      expect (said "GET /length")  (broken ());
+      expect (said "GET /coded")   (broken ());
+      expect (said "GET /closing") (broken ());
+      expect (said "GET /typed")   (broken ())
+    );
+    with (it "refuses a status that ends no reply") (
+      expect (said "GET /early") (broken ());
+      expect (said "GET /late")  (broken ())
+    );
+    with (it "tells a program the query and the fields") (
+      expect (
+        said "GET /ask?cup=tea&cup=milk&x=1+%2B"
+      ) (ok_with "cup tea, x 1 +, host a");
+      expect (said "GET /ask?x") (ok_with "cup none, x , host a");
+      expect (said "GET /ask")   (ok_with "cup none, x none, host a")
+    );
+    with (it "matches on every method with its body") (
+      expect (said "PUT /it")    (ok_with "put");
+      expect (said "PATCH /it")  (ok_with "patch");
+      expect (said "DELETE /it") (ok_with "delete");
+      expect (said "OPTIONS /it") "HTTP/1.1 204 No Content|Allow: DELETE, PUT, PATCH||"
+    )
+  )
+
+let broken : () -> string :=
+  | () -> "HTTP/1.1 500 Internal Server Error|Content-Length: 0||"
+
+let ok_with : string -> string :=
+  | words -> (
+    let head := "HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8";
+    "${head}|Content-Length: ${str.len (string.view words)}||${words}"
+  )
+
+// What comes back for the first line of a request, with | for each line end.
+let said : string -> string / alloc, fail oom, diverge :=
+  | line -> (
+    let sent := "${line} HTTP/1.1\r\nHost: a\r\n\r\n";
+    let (back, _) := http.talk app () (string.view sent |> str.bytes);
+    let lines := text.replace "\r\n" "|" (string.view back);
+    text.replace "\n" "|" (string.view lines)
+  )
+
+// The same for a page, without its first line.
+let said_at : string -> string / alloc, fail oom, diverge :=
+  | path -> (
+    let back := said "GET ${path}";
+    match text.cut "|" (string.view back) with
+      | some ("HTTP/1.1 200 OK", rest) -> "${rest}"
+      | _                              -> back
+  )
+
+let or : string -> option string -> string :=
+  | other none     -> other
+  | _ (some value) -> value
+
+let app : request -> ref s -> reply s / query, field :=
+  | (get "/text") _    -> http.text "hi"
+  | (get "/html") _    -> http.html "<hr>"
+  | (get "/json") _    -> http.json "{}"
+  | (get "/css")  _    -> http.sent "text/css" "a{}"
+  | (get "/wide") _    -> http.text "é日ab"
+  | (get "/made") _    ->
+    http.text "a"
+      |> http.status 201
+      |> http.with_field "Location" "/a"
+  | (get "/echo")    _ -> (query "to" |> or "") |> http.moved
+  | (get "/split")   _ -> http.moved "/\r\nSet-Cookie: a=b"
+  | (get "/bare")    _ -> http.text "" |> http.with_field "X" "a\nb"
+  | (get "/named")   _ -> http.text "" |> http.with_field "X: a\r\nY" "b"
+  | (get "/length")  _ -> http.text "a" |> http.with_field "content-Length"    "0"
+  | (get "/coded")   _ -> http.text "a" |> http.with_field "Transfer-Encoding" "chunked"
+  | (get "/closing") _ -> http.text "a" |> http.with_field "Connection"        "close"
+  | (get "/typed")   _ -> http.text "a" |> http.with_field "Content-Type" "text/html"
+  | (get "/early")   _ -> http.text "" |> http.status 101
+  | (get "/late")    _ -> http.text "" |> http.status 600
+  | (get "/ask")     _ -> (
+    let cup  := query "cup" |> or "none";
+    let x    := query "x"   |> or "none";
+    let host := field "HOST" |> or "none";
+    http.text "cup ${cup}, x ${x}, host ${host}"
+  )
+  | (put   ("/it", _)) _ -> http.text "put"
+  | (patch ("/it", _)) _ -> http.text "patch"
+  | (delete "/it") _     -> http.text "delete"
+  | _ _ -> missing

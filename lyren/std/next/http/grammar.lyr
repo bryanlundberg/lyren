@@ -1,0 +1,79 @@
+// env.std.http.grammar: which bytes may stand in the head of a message, by RFC 9110.
+// The reader of requests and the writer of replies ask the same questions here, so
+// neither lets through what the other one would refuse.
+let env.core.array.(slice)
+let env.core.num.(u8, u32)
+let env.core.text.(bytes, str)
+
+let {pub} class := (
+  | token
+  | delimiter
+  | blank
+  | control
+  | beyond
+)
+
+// Whether a text may stand at a place of the head.
+let {pub} verdict := (
+  | fits
+  | breaks
+)
+
+let {pub} class_of : u8 -> class :=
+  | 32              -> blank
+  | 9               -> blank
+  | c when c   < 32 -> control
+  | c when 127 < c  -> beyond
+  | 127             -> control
+  | c when c - 48 < 10 -> token
+  | c when c - 65 < 26 -> token
+  | c when c - 94 < 29 -> token
+  | 33                 -> token
+  | c when c - 35 < 5  -> token
+  | 42                 -> token
+  | 43                 -> token
+  | 45                 -> token
+  | 46                 -> token
+  | 124                -> token
+  | 126                -> token
+  | _                  -> delimiter
+
+// The name of a field or of a method: letters, digits and a few marks, at least one.
+let {pub} name : str -> verdict :=
+  | ""   -> breaks
+  | text -> all name_byte 0 (str.bytes text)
+
+// The value of a field. It holds no line end and no other control.
+let {pub} value : str -> verdict :=
+  | text -> all value_byte 0 (str.bytes text)
+
+// The target of a request: visible ASCII without the start of a fragment.
+let {pub} target : str -> verdict :=
+  | text -> all target_byte 0 (str.bytes text)
+
+let all : (u8 -> verdict) -> u32 -> bytes -> verdict :=
+  | admits at data when at < slice.len data -> (
+    match admits data[at] with
+      | fits   -> all admits (at + 1) data
+      | breaks -> breaks
+  )
+  | _ _ _ -> fits
+
+let name_byte : u8 -> verdict :=
+  | c -> match class_of c with
+    | token -> fits
+    | _     -> breaks
+
+let value_byte : u8 -> verdict :=
+  | c -> match class_of c with
+    | control -> breaks
+    | _       -> fits
+
+let target_byte : u8 -> verdict :=
+  | 35 -> breaks
+  | c  -> match class_of c with
+    | token     -> fits
+    | delimiter -> fits
+    | _         -> breaks
+
+let env.module := env.std.http.grammar

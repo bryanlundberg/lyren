@@ -1,0 +1,276 @@
+// env.std.http.server: a program behind a port.
+//
+// One worker serves 64 connections at a time and the next ones wait. The program runs
+// between two waits, so it has the state for itself and needs no lock.
+let env.core.array.(vec)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, cell, mut, ref)
+let env.core.num.(u8, u32)
+let env.core.option.(none, option, some)
+let env.core.result.(err, ok)
+let env.core.task.(async, future, join, race)
+let env.core.text.(str, string)
+let env.std.host.(exit, failure, print, print_error)
+let env.std.host
+let env.std.http.exchange.(answered)
+let env.std.http.message.(answer, field, noted, query, reply, request)
+let env.std.http.reader
+let env.std.http.reader.(after, asked, closes, get, news, refused, stays, top, verb)
+let env.std.http.reader.(waiting)
+let env.std.http.refusal
+let env.std.http.refusal.(late, refusal)
+let env.std.http.writer.(written)
+let env.std.net.tcp
+let env.std.option
+let env.std.vec
+
+// Serve this computer. Only programs that run on it reach the port.
+let {pub} serve :
+  u32 -> (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) ->
+    s -> exit / io, net, async, state, alloc, fail oom, diverge :=
+  | port app start -> serve_at "127.0.0.1" port app start
+
+// Serve at an address of this computer. "0.0.0.0" is every one that it has, so anybody
+// who reaches the computer reaches the port.
+let {pub} serve_at :
+  string -> u32 ->
+    (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> s ->
+    exit / io, net, async, state, alloc, fail oom, diverge :=
+  | address port app start -> match tcp.listen address port (
+    | (at : ref tcp.listener) -> (
+      told_where "${address}" at;
+      answer_at app start at;
+      failure 1
+    )
+  ) with
+    | ok status -> status
+    | err cause -> (
+      let _ := print_error "port ${port}: ${host.reason cause}\n";
+      failure 1
+    )
+
+let told_where : string -> ref tcp.listener -> () / io, net :=
+  | address at -> match tcp.port_of at with
+    | ok port -> (
+      let _ := print "http://${address}:${port}/\n";
+      ()
+    )
+    | err _   -> ()
+
+// Answer whoever calls at a port that the caller has opened. It does not come back.
+let {pub} answer_at :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> s ->
+    ref tcp.listener -> () / net, async, state, alloc, fail oom, diverge :=
+  | app start at -> answer_within 30 app start at
+
+// The same with another limit in seconds, for a request with the silence before it and
+// for a client that does not take its reply.
+let {pub} answer_within :
+  u32 -> (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) ->
+    s -> ref tcp.listener -> () / net, async, state, alloc, fail oom, diverge :=
+  | limit app start at -> (
+    let held := cell (here start);
+    hall limit (decided app (ref held)) at
+  )
+
+// Four rooms with four tables, and four seats at each. A join has a fixed number of
+// children, and one of eight, twice, is more than the generator takes.
+let hall :
+  u32 -> (top -> string -> answer / (state, alloc, diverge)) -> ref tcp.listener ->
+    () / net, async, state, alloc, fail oom, diverge :=
+  | limit reply at -> (
+    let _ := (
+      join (
+        future (room limit reply at),
+        future (room limit reply at),
+        future (room limit reply at),
+        future (room limit reply at)
+      )
+    ).await;
+    ()
+  )
+
+let room :
+  u32 -> (top -> string -> answer / (state, alloc, diverge)) -> ref tcp.listener ->
+    () / net, async, state, alloc, fail oom, diverge :=
+  | limit reply at -> (
+    let _ := (
+      join (
+        future (table limit reply at),
+        future (table limit reply at),
+        future (table limit reply at),
+        future (table limit reply at)
+      )
+    ).await;
+    ()
+  )
+
+let table :
+  u32 -> (top -> string -> answer / (state, alloc, diverge)) -> ref tcp.listener ->
+    () / net, async, state, alloc, fail oom, diverge :=
+  | limit reply at -> (
+    let _ := (
+      join (
+        future (seated limit reply at),
+        future (seated limit reply at),
+        future (seated limit reply at),
+        future (seated limit reply at)
+      )
+    ).await;
+    ()
+  )
+
+// Each seat keeps one vec for what its clients send, so the memory for them does not
+// grow with their number. It has room for a head, a body and one more read.
+let desks := arena 17000000
+
+let seated :
+  u32 -> (top -> string -> answer / (state, alloc, diverge)) -> ref tcp.listener ->
+    () / net, async, state, alloc, fail oom, diverge :=
+  | limit reply at -> (
+    let data := mut (vec.empty_in desks ());
+    seat limit reply at data
+  )
+
+// Take a caller, answer its requests and take the next one.
+let seat :
+  u32 -> (top -> string -> answer / (state, alloc, diverge)) -> ref tcp.listener ->
+    mut (vec u8) -> () / net, async, state, alloc, fail oom, diverge :=
+  | limit reply at data -> (
+    vec.truncate 0 data;
+    let _ := match tcp.accept at (
+      | (peer : ref tcp.stream) -> conversation limit reply peer data
+    ) with
+      | ok _  -> ()
+      | err _ -> pass_time 0 100000000;
+    seat limit reply at data
+  )
+
+let conversation :
+  u32 -> (top -> string -> answer / (state, alloc, diverge)) -> ref tcp.stream ->
+    mut (vec u8) -> () / net, async, state, alloc, fail oom, diverge :=
+  | limit reply peer data -> match heard limit peer data with
+    | gone -> ()
+    | broken why -> (
+      let last := refusal.answered why;
+      let _    := told limit peer (written get closes (ref last));
+      drained peer data
+    )
+    | whole (top, body, size) -> (
+      let (verb, after) := (top.verb, top.after);
+      let said := reply top body;
+      match (told limit peer (written verb after (ref said)), after) with
+        | (kept, stays) -> (
+          dropped size data;
+          conversation limit reply peer data
+        )
+        | _             -> ()
+    )
+
+// Where the state of the program is. It leaves its place while the program runs, which
+// no other seat can see, since nothing there waits.
+let place :=
+  | s -> (
+    | away
+    | here s
+  )
+
+let decided :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) ->
+    ref (cell (place s)) -> top -> string -> answer / state, alloc, diverge :=
+  | app held top body -> match cell.replace held away with
+    | away -> noted 503 "the state is away\n"
+    | here state -> (
+      let (said, later) := answered app (ref state) top body;
+      let _ := cell.replace held (here (later |> option.or_value state));
+      said
+    )
+
+// What a client said before its time was over.
+let heard_news := (
+  | gone
+  | broken refusal
+  | whole  (top, string, u32)
+)
+
+// Read one request. The limit counts for all of it with the silence before it. So
+// neither a client that says nothing nor one that sends a byte now and then keeps its
+// seat.
+let heard :
+  u32 -> ref tcp.stream -> mut (vec u8) ->
+    heard_news / net, async, state, alloc, fail oom, diverge :=
+  | limit peer data -> (
+    let request := future (gathered peer data 0 1);
+    let end     := future (after_seconds limit (broken late));
+    match ((race (request, end)).await, vec.len data) with
+      | (broken late, 0) -> gone
+      | (news, _)        -> news
+  )
+
+let after_seconds : u32 -> a -> a / async :=
+  | limit made -> (
+    pass_time limit 0;
+    made
+  )
+
+// Read on until there are least bytes, then look at them.
+let gathered :
+  ref tcp.stream -> mut (vec u8) -> u32 -> u32 ->
+    heard_news / net, async, state, alloc, fail oom, diverge :=
+  | peer data seen least when vec.len data < least -> (
+    match tcp.read_into peer 16384 data with
+      | ok n when 0 < n -> gathered peer data seen least
+      | _               -> gone
+  )
+  | peer data seen _ -> match reader.news_of seen (vec.view data) with
+    | waiting (seen, least) -> gathered peer data seen least
+    | refused why           -> broken why
+    | asked found           -> whole found
+
+// Drop the bytes of a request that has its answer. What came behind them begins the
+// next.
+let dropped : u32 -> mut (vec u8) -> () / state, diverge :=
+  | size data when size < vec.len data -> (
+    let rest := vec.len data - size;
+    vec.rotate   size data;
+    vec.truncate rest data
+  )
+  | _ data -> vec.truncate 0 data
+
+let line := (
+  | kept
+  | lost
+)
+
+// Send a reply. A client that does not take it within the limit is gone.
+let told : u32 -> ref tcp.stream -> string -> line / net, async, diverge :=
+  | limit peer text -> (
+    let sent := future (sent_to peer text);
+    let end  := future (after_seconds limit lost);
+    (race (sent, end)).await
+  )
+
+let sent_to : ref tcp.stream -> string -> line / net, async, diverge :=
+  | peer text -> match tcp.write peer (string.view text |> str.bytes) with
+    | ok _  -> kept
+    | err _ -> lost
+
+// A close with bytes that nobody read makes the system throw away the reply on its way.
+// So a refused client may finish its sentence for a second.
+let drained :
+  ref tcp.stream -> mut (vec u8) -> () / net, async, state, alloc, fail oom, diverge :=
+  | peer data -> (race (future (ignored peer data), future (pass_time 1 0))).await
+
+let ignored :
+  ref tcp.stream -> mut (vec u8) -> () / net, async, state, alloc, fail oom, diverge :=
+  | peer data -> (
+    vec.truncate 0 data;
+    match tcp.read_into peer 16384 data with
+      | ok n when 0 < n -> ignored peer data
+      | _               -> ()
+  )
+
+let pass_time : u32 -> u32 -> () / async
+
+let env.module := env.std.http.server

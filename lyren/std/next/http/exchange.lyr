@@ -1,0 +1,133 @@
+// env.std.http.exchange: a request goes through the program and comes back as an
+// answer. Nothing here knows of a connection, so the same program runs behind one, in a
+// test and in a page.
+let env.core.bool.(bool, false, true)
+let env.core.effect.(attempt, diverge, fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.option.(none, option, some)
+let env.core.result.(err, ok)
+let env.core.text.(str, string)
+let env.std.http.message
+let env.std.http.message.(
+  answer, delete, field, get, lined, missing, noted, patch, post
+)
+let env.std.http.message.(put, query, reply, request)
+let env.std.http.reader
+let env.std.http.reader.(top, verb)
+let env.std.list.(cons, list, nil)
+let env.std.text
+let env.std.text.ascii
+
+// What the program answers to a request, and the state behind it if that is another
+// one. The program only reads its state and has no effect on anything else. So it can
+// be asked what it would say to another method, which is how a wrong one gets its
+// Allow.
+let {pub} answered :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> ref s ->
+    top -> string -> (answer, option s) / alloc, diverge :=
+  | app state (
+    top (
+      verb   := verb,
+      path   := path,
+      query  := asked,
+      fields := fields,
+      size   := _,
+      after  := _
+    )
+  ) body ->
+    match with (
+      attempt oom
+    ) (with (telling asked fields) (routed app state verb path body)) with
+      | ok found -> found
+      | err _    -> (noted 503 "there is no room for the reply\n", none)
+
+// Answer what a program asks about the head of its request.
+let telling :
+  list (string, string) -> list (string, string) -> (() -> a / (query, field, e)) ->
+    a / e, alloc, fail oom :=
+  | asked fields (query name k) -> (
+    let found := first_of name (ref asked);
+    k asked fields found
+  )
+  | asked fields (field name k) -> (
+    let small := ascii.lower (string.view name);
+    let found := all_of small (ref fields) none;
+    k asked fields found
+  )
+  | _ _ said -> said
+
+let first_of : ref string -> ref (list (string, string)) -> option string :=
+  | _ nil -> none
+  | name (cons ((known, value), _)) when named name known -> some "${value}"
+  | name (cons (_, later)) -> first_of name later
+
+// A field that stands there several times means its values with commas between them.
+// The list has the last field first.
+let all_of :
+  ref string -> ref (list (string, string)) -> option string -> option string :=
+  | _ nil found -> found
+  | name (cons ((known, value), later)) found when named name known ->
+    all_of name later (some (in_front "${value}" found))
+  | name (cons (_, later)) found -> all_of name later found
+
+let named : ref string -> ref string -> bool :=
+  | name known -> text.equal (string.view name) (string.view known)
+
+let in_front : string -> option string -> string :=
+  | value none         -> value
+  | value (some after) -> "${value}, ${after}"
+
+let routed :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> ref s ->
+    verb -> string -> string ->
+    (answer, option s) / query, field, alloc, fail oom, diverge :=
+  | app state verb path body -> match request_of verb "${path}" body with
+    | none -> (methods app state (string.view path) |> listed, none)
+    | some asked -> match app asked state with
+      | missing -> (methods app state (string.view path) |> refused, none)
+      | said    -> message.parts said
+
+let request_of : verb -> string -> string -> option request :=
+  | reader.get     path _    -> some (get    path)
+  | reader.head    path _    -> some (get    path)
+  | reader.delete  path _    -> some (delete path)
+  | reader.post    path body -> some (post  (path, body))
+  | reader.put     path body -> some (put   (path, body))
+  | reader.patch   path body -> some (patch (path, body))
+  | reader.options _    _    -> none
+
+// The methods that the program knows at a path, as "GET, HEAD, POST", or "".
+let methods :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> ref s ->
+    str -> string / query, field, alloc, fail oom, diverge :=
+  | app state path ->
+    ""
+      |> also app state "GET, HEAD" (get "${path}")
+      |> also app state "DELETE" (delete "${path}")
+      |> also app state "POST" (post ("${path}", ""))
+      |> also app state "PUT" (put ("${path}", ""))
+      |> also app state "PATCH" (patch ("${path}", ""))
+
+let also :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> ref s ->
+    string -> request -> string -> string / query, field, alloc, fail oom, diverge :=
+  | app state name asked known -> match (app asked state, string.view known) with
+    | (missing, _) -> known
+    | (_, "")      -> name
+    | _            -> "${known}, ${name}"
+
+let listed : string -> answer :=
+  | names -> match string.view names with
+    | "" -> nothing ()
+    | _  -> message.bare 204 "" |> lined "Allow" names
+
+let refused : string -> answer :=
+  | names -> match string.view names with
+    | "" -> nothing ()
+    | _  -> noted 405 "try ${names}\n" |> lined "Allow" names
+
+let nothing : () -> answer :=
+  | () -> noted 404 "nothing is here\n"
+
+let env.module := env.std.http.exchange

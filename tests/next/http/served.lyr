@@ -1,0 +1,113 @@
+// The server and its clients in one program, over TCP on this computer. A request has
+// one second here. Sixteen clients vote at once. Then one sends a request in two parts,
+// one asks twice over one connection, one attacks, one stops in the middle of a body
+// and one says nothing.
+let env.core.array.(vec)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, mut, ref)
+let env.core.num.(u8, u32)
+let env.core.result.(err, ok)
+let env.core.task.(async, future, join, race)
+let env.core.text.(str, string)
+let env.std.http
+let env.std.http.(get, keeping, missing, moved, post, reply, request)
+let env.std.http.server
+let env.std.io.(println)
+let env.std.net.tcp
+let env.std.text
+let env.std.vec
+
+let main :=
+  | () -> match tcp.listen "127.0.0.1" 0 opened with
+    | ok told -> println told
+    | err _   -> println "no port"
+
+// The clients win the race, since the server does not end.
+let opened : ref tcp.listener -> string / net, async, state, alloc, fail oom, diverge :=
+  | at -> match tcp.port_of at with
+    | err _   -> "no port"
+    | ok port -> (race (future (forever at), future (clients port))).await
+
+let forever :
+  ref tcp.listener -> string / net, async, state, alloc, fail oom, diverge :=
+  | at -> (
+    server.answer_within 1 app (u32 0) at;
+    "the server ended"
+  )
+
+let app : request -> ref u32 -> reply u32 :=
+  | (get "/score") n      -> http.text "${n} votes\n"
+  | (post ("/vote", _)) n -> moved "/score" |> keeping (n + 1)
+  | _ _ -> missing
+
+let clients : u32 -> string / net, async, state, alloc, fail oom, diverge :=
+  | port -> (
+    let _   := (join (future (voters port), future (voters port))).await;
+    let cut :=
+      call port "GET /sco" "re HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n";
+    let both :=
+      call port "GET /score HTTP/1.1\r\nHost: a\r\n\r\n" "GET / HTTP/1.0\r\n\r\n";
+    let bad :=
+      call
+        port "POST /vote HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n"
+        "Transfer-Encoding: chunked\r\n\r\n";
+    let slow :=
+      call port "POST /vote HTTP/1.1\r\nHost: a\r\nContent-Length: 9\r\n\r\n" "tea";
+    let mute := call port "" "";
+    """
+      cut: ${cut}
+      both: ${both}
+      bad: ${bad}
+      slow: ${slow}
+      mute: ${str.len (string.view mute)} bytes
+      """
+  )
+
+let voters : u32 -> () / net, async, state, alloc, fail oom, diverge :=
+  | port -> (
+    let _ := (
+      join (
+        future (vote port),
+        future (vote port),
+        future (vote port),
+        future (vote port),
+        future (vote port),
+        future (vote port),
+        future (vote port),
+        future (vote port)
+      )
+    ).await;
+    ()
+  )
+
+let vote : u32 -> string / net, async, state, alloc, fail oom, diverge :=
+  | port -> call port "POST /vote HTTP/1.1\r\nHost: a\r\nConnection: close\r\n" "\r\n"
+
+// Send two parts with a pause between them, and read until the server closes.
+let call :
+  u32 -> string -> string -> string / net, async, state, alloc, fail oom, diverge :=
+  | port first second -> match tcp.connect "127.0.0.1" port (
+    | (peer : ref tcp.stream) -> (
+      let desk := arena 9000;
+      let data := mut (vec.empty_in desk ());
+      let _    := tcp.write peer (string.view first |> str.bytes);
+      pass_time 0 20000000;
+      let _ := tcp.write peer (string.view second |> str.bytes);
+      read_all peer data;
+      match str.from_utf8 (vec.view data) with
+        | ok back -> text.replace "\r\n" "|" back
+        | err _   -> "no text"
+    )
+  ) with
+    | ok back -> back
+    | err _   -> "no connection"
+
+let read_all :
+  ref tcp.stream -> mut (vec u8) -> () / net, async, state, alloc, fail oom, diverge :=
+  | peer data -> match tcp.read_into peer 1000 data with
+    | ok n when 0 < n -> read_all peer data
+    | _               -> ()
+
+// Wait for seconds and nanoseconds. The host gives this one.
+let pass_time : u32 -> u32 -> () / async

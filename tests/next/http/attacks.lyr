@@ -1,0 +1,155 @@
+// What comes over a connection to break in, from the lists of request smuggling,
+// response splitting and header injection. Each has one reply and closes the
+// connection, or the next request would begin in the middle of the attack.
+let env.core.bool.(false, true)
+let env.core.effect.(diverge, fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(u32)
+let env.core.option.(none, some)
+let env.core.text.(str, string)
+let env.std.http
+let env.std.http.(get, missing, post, reply, request)
+let env.std.testing.(expect, it, missed, suite)
+let env.std.text
+
+let main :=
+  | () -> with suite (
+    with (it "refuses every doubt about the length of a body") (
+      refused "400" (asked "Content-Length: 3\r\nContent-Length: 0\r\n");
+      refused "400" (asked "Content-Length: 3\r\nContent-Length: 3\r\n");
+      refused "400" (asked "Content-Length: 3, 3\r\n");
+      refused "400" (asked "Content-Length: +3\r\n");
+      refused "400" (asked "Content-Length: -3\r\n");
+      refused "400" (asked "Content-Length: 0x3\r\n");
+      refused "400" (asked "Content-Length: 3 3\r\n");
+      refused "400" (asked "Content-Length: 3\u{a0}\r\n");
+      refused "400" (asked "Content-Length:\r\n");
+      refused "400" (asked "Content-Length : 3\r\n");
+      refused "413" (asked "Content-Length: 65537\r\n");
+      refused "413" (asked "Content-Length: 4294967299\r\n");
+      refused "413" (asked "Content-Length: 99999999999999999999999999\r\n")
+    );
+    with (it "refuses a body with a coding") (
+      refused "501" (asked "Transfer-Encoding: chunked\r\n");
+      refused "501" (asked "Content-Length: 3\r\nTransfer-Encoding: chunked\r\n");
+      refused "501" (asked "Transfer-Encoding: chunked\r\nContent-Length: 3\r\n");
+      refused "501" (asked "transfer-ENCODING:\tidentity\r\n");
+      refused "501" (asked "Transfer-Encoding: xchunked\r\n");
+      refused "400" (asked "Transfer-Encoding : chunked\r\n");
+      refused "400" (asked "Transfer-Encoding\r\n : chunked\r\n");
+      refused "417" (asked "Expect: 100-continue\r\n")
+    );
+    with (it "refuses a line that ends in another way") (
+      refused "400" (asked "X: a\nContent-Length: 3\r\n");
+      refused "400" (asked "X: a\rContent-Length: 3\r\n");
+      refused "400" (asked "X: a\r\n b\r\n");
+      refused "400" (asked "X: a\r\n\tb\r\n");
+      refused "400" (asked "X: a\u{0}b\r\n");
+      refused "400" (asked "X: a\u{7f}b\r\n")
+    );
+    with (it "refuses a name that is none") (
+      refused "400" (asked ": a\r\n");
+      refused "400" (asked "no colon\r\n");
+      refused "400" (asked "X Y: a\r\n");
+      refused "400" (asked "X(Y): a\r\n");
+      refused "400" (asked "\u{e9}: a\r\n")
+    );
+    with (it "wants one host") (
+      refused "400" "GET / HTTP/1.1\r\n\r\n";
+      refused "400" "GET / HTTP/1.1\r\nHost: a\r\nHost: a\r\n\r\n";
+      refused "400" "GET / HTTP/1.1\r\nHost:\r\n\r\n"
+    );
+    with (it "refuses a first line that is none") (
+      refused "400" "\r\n\r\n";
+      refused "400" "GET /\r\nHost: a\r\n\r\n";
+      refused "400" "GET  / HTTP/1.1\r\nHost: a\r\n\r\n";
+      refused "400" "GET / x HTTP/1.1\r\nHost: a\r\n\r\n";
+      refused "400" " GET / HTTP/1.1\r\nHost: a\r\n\r\n";
+      refused "501" "get / HTTP/1.1\r\nHost: a\r\n\r\n";
+      refused "505" "GET / HTTP/1.2\r\nHost: a\r\n\r\n";
+      refused "505" "GET / HTTP/2.0\r\nHost: a\r\n\r\n";
+      refused "400" "GET / http/1.1\r\nHost: a\r\n\r\n"
+    );
+    with (it "refuses a path that hides a line end") (
+      refused "400" "GET /%0d%0aSet-Cookie:a HTTP/1.1\r\nHost: a\r\n\r\n";
+      refused "400" "GET /a?b=%0A HTTP/1.1\r\nHost: a\r\n\r\n";
+      refused "400" "GET /%00 HTTP/1.1\r\nHost: a\r\n\r\n";
+      refused "400" "GET /%c0%af HTTP/1.1\r\nHost: a\r\n\r\n";
+      refused "400" "GET /%2 HTTP/1.1\r\nHost: a\r\n\r\n";
+      refused "400" "GET /%zz HTTP/1.1\r\nHost: a\r\n\r\n";
+      refused "400" "GET http://a/ HTTP/1.1\r\nHost: a\r\n\r\n";
+      refused "400" "GET /\u{e9} HTTP/1.1\r\nHost: a\r\n\r\n"
+    );
+    with (it "has a reply for each request that follows the one before") (
+      expect (codes "${plain}${plain}${plain}") "200 200 200";
+      expect (codes "${posted 3}${plain}")      "200 200";
+      expect (codes "${posted 3}aaa${plain}")   "200 501";
+      expect (
+        codes "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n${plain}"
+      ) "200";
+      expect (codes "GET / HTTP/1.0\r\n\r\n${plain}") "200"
+    )
+  )
+
+let plain := "GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+
+// A request with these fields and a body that is a request itself.
+let asked : string -> string :=
+  | fields ->
+    "POST / HTTP/1.1\r\nHost: a\r\n${fields}\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n"
+
+let posted : u32 -> string :=
+  | size -> (
+    let body := text.repeat size "a";
+    "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: ${size}\r\n\r\n${body}"
+  )
+
+// One reply with this status, and then the end of the connection.
+let refused : string -> string -> () / missed, alloc, fail oom, diverge :=
+  | code sent -> (
+    let back := answers sent;
+    expect
+      "${codes_in (string.view back)}, ${ended (string.view back)}" "${code}, closed"
+  )
+
+let ended : str -> string :=
+  | back -> match text.has "\r\nConnection: close\r\n" back with
+    | true  -> "closed"
+    | false -> "open"
+
+// The status of each reply, with a blank between two.
+let codes : string -> string / alloc, fail oom, diverge :=
+  | sent -> (
+    let back := answers sent;
+    codes_in (string.view back)
+  )
+
+let codes_in : str -> string :=
+  | back -> text.lines coded "" back
+
+let coded : string -> str -> string :=
+  | so_far line -> match text.drop_start "HTTP/1.1 " line with
+    | none      -> so_far
+    | some rest -> joined so_far (first_word rest)
+
+let first_word : str -> string :=
+  | rest -> match text.cut " " rest with
+    | some (code, _) -> "${code}"
+    | none           -> "${rest}"
+
+let joined : string -> string -> string :=
+  | so_far code -> match string.view so_far with
+    | "" -> code
+    | _  -> "${so_far} ${code}"
+
+let answers : string -> string / alloc, fail oom, diverge :=
+  | sent -> (
+    let (back, _) := http.talk app () (string.view sent |> str.bytes);
+    back
+  )
+
+let app : request -> ref s -> reply s :=
+  | (get "/") _       -> http.text "read\n"
+  | (post ("/", _)) _ -> http.text "written\n"
+  | _ _               -> missing

@@ -1,0 +1,57 @@
+// How much of a request the reader takes, to the byte, and that it does not wait for
+// the end of a head that is too long already.
+let env.core.effect.(diverge, fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(u32)
+let env.core.option.(none, some)
+let env.core.text.(str, string)
+let env.std.http
+let env.std.http.(get, missing, post, reply, request)
+let env.std.testing.(expect, it, suite)
+let env.std.text
+
+let main :=
+  | () -> with suite (
+    with (it "takes 8192 bytes of a head") (
+      expect (code (padded 8192)) "200";
+      expect (code (padded 8193)) "431"
+    );
+    with (it "refuses a line without an end") (
+      expect (code "GET /${text.repeat 8187 "a"}") "";
+      expect (code "GET /${text.repeat 8188 "a"}") "431"
+    );
+    with (it "takes 65536 bytes of a body") (
+      expect (code (posted 65536 65536)) "200";
+      expect (code (posted 65536 65535)) "";
+      expect (code (posted 65537 0))     "413"
+    )
+  )
+
+let padded : u32 -> string :=
+  | size -> (
+    let least := str.len "GET / HTTP/1.1\r\nHost: a\r\nX: \r\n\r\n";
+    "GET / HTTP/1.1\r\nHost: a\r\nX: ${text.repeat (size - least) "a"}\r\n\r\n"
+  )
+
+let posted : u32 -> u32 -> string :=
+  | size sent -> (
+    let head := "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: ${size}\r\n\r\n";
+    "${head}${text.repeat sent "a"}"
+  )
+
+// The status of the reply, or "" while the reader waits for more.
+let code : string -> string / alloc, fail oom, diverge :=
+  | sent -> (
+    let (back, _) := http.talk app () (string.view sent |> str.bytes);
+    match text.cut " " (string.view back) with
+      | none -> ""
+      | some (_, rest) -> match text.cut " " rest with
+        | none           -> ""
+        | some (code, _) -> "${code}"
+  )
+
+let app : request -> ref s -> reply s :=
+  | (get "/") _       -> http.text ""
+  | (post ("/", _)) _ -> http.text ""
+  | _ _               -> missing

@@ -1,0 +1,139 @@
+// env.std.http.message: requests and replies as values. Nothing here reads a byte or
+// knows of a connection, so every function is pure. env.std.http passes on what a
+// program needs.
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+let env.core.text.(str, string)
+let env.std.http.grammar.(breaks, fits)
+let env.std.http.grammar
+let env.std.text.ascii
+
+// What a client asks for: a path without its query and, where the client sends one, a
+// body. A program matches on both at once, as in (post ("/vote", "tea")).
+let {pub} request := (
+  | get    string
+  | delete string
+  | post   (string, string)
+  | put    (string, string)
+  | patch  (string, string)
+)
+
+// The first value of a name in the query of the path, as "tea" for "cup" in ?cup=tea.
+let {pub} query : string -> option string / query
+
+// The value of a header field. The case of its name does not matter.
+let {pub} field : string -> option string / field
+
+// What goes back over the wire. The fields have their line ends.
+let {pub} answer := (
+  status : u32,
+  fields : string,
+  body   : string,
+)
+
+// What a program answers. s is the type of its state, which a reply may replace.
+// missing says that nothing is at the path, and the functions below make every other
+// reply.
+let {pub} reply :=
+  | s -> (
+    | missing
+    | made (answer, option s)
+  )
+
+let {pub} text : string -> reply s :=
+  | words -> sent "text/plain; charset=utf-8" words
+
+let {pub} html : string -> reply s :=
+  | page -> sent "text/html; charset=utf-8" page
+
+let {pub} json : string -> reply s :=
+  | value -> sent "application/json" value
+
+// A body of any other kind, as "text/css".
+let {pub} sent : string -> string -> reply s :=
+  | kind body -> made (bare 200 body |> lined "Content-Type" kind, none)
+
+// Look at that place instead, with GET. What a form gets after it changed something.
+let {pub} moved : string -> reply s :=
+  | place -> made (noted 303 "see ${place}\n" |> lined "Location" place, none)
+
+// The request can be read and makes no sense, and why.
+let {pub} wrong : string -> reply s :=
+  | why -> made (noted 422 "${why}\n", none)
+
+// The same reply, after which the state is another one.
+let {pub} keeping : s -> reply s -> reply s :=
+  | state said -> made (answer_of said, some state)
+
+// The same reply with another status, a number of RFC 9110 as 201. Below 200 no reply
+// ends and above 599 there is none, so such a number makes the reply 500.
+let {pub} status : u32 -> reply s -> reply s :=
+  | number said -> (
+    let (whole, later) := parts said;
+    made (numbered number whole, later)
+  )
+
+let numbered : u32 -> answer -> answer :=
+  | number (answer (status := _, fields := fields, body := body))
+    when 199 < number ∧ number < 600 ->
+      answer (status := number, fields := fields, body := body)
+  | _ _ -> bare 500 ""
+
+// The same reply with one more field. A name or a value that would end its line makes
+// the reply 500, so no text of a client can add a field or a second reply. So does a
+// field that the library writes, since two lengths would let two readers see different
+// replies.
+let {pub} with_field : string -> string -> reply s -> reply s :=
+  | name value said -> (
+    let (whole, later) := parts said;
+    let small := ascii.lower (string.view name);
+    match writer_of (string.view small) with
+      | program -> made (whole |> lined name value, later)
+      | library -> made (bare 500 "", later)
+  )
+
+let writer := (
+  | program
+  | library
+)
+
+// Who writes a field: the program, or the library with the length and the kind of a
+// body.
+let writer_of : str -> writer :=
+  | "connection"        -> library
+  | "content-length"    -> library
+  | "content-type"      -> library
+  | "transfer-encoding" -> library
+  | _                   -> program
+
+// A reply in the one form that goes over the wire, and the state behind it.
+let {pub} parts : reply s -> (answer, option s) :=
+  | made (whole, later) -> (whole, later)
+  | missing             -> (noted 404 "nothing is here\n", none)
+
+let answer_of : reply s -> answer :=
+  | said -> (
+    let (whole, _) := parts said;
+    whole
+  )
+
+// An answer with a few words for a person.
+let {pub} noted : u32 -> string -> answer :=
+  | number words ->
+    bare number words |> lined "Content-Type" "text/plain; charset=utf-8"
+
+let {pub} bare : u32 -> string -> answer :=
+  | number body -> answer (status := number, fields := "", body := body)
+
+let {pub} lined : string -> string -> answer -> answer :=
+  | name value (answer (status := number, fields := fields, body := body)) ->
+    match (grammar.name (string.view name), grammar.value (string.view value)) with
+      | (fits, fits) ->
+        answer (
+          status := number,
+          fields := "${fields}${name}: ${value}\r\n",
+          body   := body
+        )
+      | _            -> bare 500 ""
+
+let env.module := env.std.http.message

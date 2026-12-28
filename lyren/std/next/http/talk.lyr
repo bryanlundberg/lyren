@@ -1,0 +1,95 @@
+// env.std.http.talk: a program and its requests without a connection.
+let env.core.array.(slice)
+let env.core.effect.(diverge, fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(u32)
+let env.core.text.(bytes, str, string)
+let env.std.http.exchange.(answered)
+let env.std.http.message.(answer, field, query, reply, request)
+let env.std.http.reader.(asked, closes, get, head, news_of, refused, stays, top, verb)
+let env.std.http.reader.(waiting)
+let env.std.http.refusal
+let env.std.http.writer.(reason, written)
+let env.std.option
+let env.std.text
+
+// All that a server sends to a client which sends these bytes over one connection, and
+// the state after it. It is what a connection carries, byte for byte.
+let {pub} talk :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> s ->
+    bytes -> (string, s) / alloc, fail oom, diverge :=
+  | app state sent -> on app state sent ""
+
+let on :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> s ->
+    bytes -> string -> (string, s) / alloc, fail oom, diverge :=
+  | app state sent said -> match news_of 0 sent with
+    | waiting _   -> (said, state)
+    | refused why -> (
+      let last := refusal.answered why;
+      ("${said}${written get closes (ref last)}", state)
+    )
+    | asked (top, body, size) -> (
+      let (verb, after) := (top.verb, top.after);
+      let (reply, later) := answered app (ref state) top body;
+      let more := "${said}${written verb after (ref reply)}";
+      let now  := later |> option.or_value state;
+      match after with
+        | closes -> (more, now)
+        | stays  -> on app now (behind size sent) more
+    )
+
+let behind : u32 -> bytes -> bytes :=
+  | size sent when size ≤ slice.len sent -> sent[size..slice.len sent]
+  | _ sent -> sent
+
+// Answer a script with a request on each line, as "POST /vote tea": a method, a path
+// and what is left as the body. The answers show the line, the status and the body.
+let {pub} play :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> s ->
+    str -> string / alloc, fail oom, diverge :=
+  | app start script -> (
+    let (said, _) := text.lines (played app) ("", start) script;
+    said
+  )
+
+let played :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) ->
+    (string, s) -> str -> (string, s) / alloc, fail oom, diverge :=
+  | _ so_far "" -> so_far
+  | app (said, state) line -> (
+    let sent := wire line;
+    let (reply, now) := settled app state (string.view sent |> str.bytes);
+    let status := "${reply.status} ${reason reply.status}";
+    ("${said}> ${line}\n${status}\n${reply.body}", now)
+  )
+
+let settled :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> s ->
+    bytes -> (answer, s) / alloc, fail oom, diverge :=
+  | app state sent -> match news_of 0 sent with
+    | waiting _   -> (refusal.answered refusal.no_request, state)
+    | refused why -> (refusal.answered why, state)
+    | asked (top, body, _) -> (
+      let verb := top.verb;
+      let (reply, later) := answered app (ref state) top body;
+      (seen verb reply, later |> option.or_value state)
+    )
+
+// What a client gets to see: the reply to HEAD has no body.
+let seen : verb -> answer -> answer :=
+  | head (answer (status := status, fields := fields, body := _)) ->
+    answer (status := status, fields := fields, body := "")
+  | _ reply -> reply
+
+// The request that a client would send for a line of a script.
+let wire : str -> string :=
+  | line -> (
+    let (verb, rest) := text.cut " " line |> option.or_value (line, "/");
+    let (target, body) := text.cut " " rest |> option.or_value (rest, "");
+    let size := str.len body;
+    "${verb} ${target} HTTP/1.1\r\nHost: play\r\nContent-Length: ${size}\r\n\r\n${body}"
+  )
+
+let env.module := env.std.http.talk

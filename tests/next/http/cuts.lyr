@@ -1,0 +1,49 @@
+// The network may cut a request anywhere. For each cut of a request with another one
+// behind it: the part before the cut is no request yet, the reader waits for more than
+// the part has and for no more than the request has, and where it goes on from there,
+// it finds the same request.
+let env.core.array.(slice)
+let env.core.effect.(diverge, fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc)
+let env.core.num.(u32)
+let env.core.text.(bytes, str, string)
+let env.std.http.reader.(asked, news, news_of, waiting)
+let env.std.io.(println)
+
+let one := "POST /a%20b?x=1 HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello"
+
+let two := "GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+
+let main :=
+  | () -> (
+    let both := "${one}${two}";
+    let sent := str.bytes (string.view both);
+    let size := str.len one;
+    println "whole: ${found (news_of 0 sent)}";
+    println "wrong cuts of ${size}: ${wrong_cuts sent size 0 0}"
+  )
+
+let found : news -> string :=
+  | (asked (top, body, used)) -> "${top.path} with ${body}, ${used} bytes"
+  | _                         -> "no request"
+
+let wrong_cuts : bytes -> u32 -> u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | sent size at sum when at < size ∧ size ≤ slice.len sent -> (
+    let wrong := wrong_at sent size at;
+    wrong_cuts sent size (at + 1) (sum + wrong)
+  )
+  | _ _ _ sum -> sum
+
+let wrong_at : bytes -> u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | sent size at when at ≤ slice.len sent -> (
+    match news_of 0 sent[0..at] with
+      | waiting (seen, least) when at < least ∧ least ≤ size -> again seen size sent
+      | _                                                    -> 1
+  )
+  | _ _ _ -> 1
+
+let again : u32 -> u32 -> bytes -> u32 / alloc, fail oom, diverge :=
+  | seen size sent -> match news_of seen sent with
+    | asked (_, "hello", used) when used = size -> 0
+    | _                                         -> 1
