@@ -3,12 +3,12 @@
 //
 // The number is how many bits all addresses of a block share. A block is a value and
 // owns nothing. A number above the 32 or 128 bits of the address counts as all of them.
-let env.core.bool.(bool, false, true)
+let env.core.array.(slice)
+let env.core.bool.(bool, decide_bool, false, true)
 let env.core.effect.(attempt, fail)
 let env.core.num.(u32)
-let env.core.option.(none, some)
 let env.core.result.(err, ok)
-let env.core.text.(str, string)
+let env.core.text.(bytes, str, string)
 let env.std.net.address
 let env.std.net.address.(address, v4, v6)
 
@@ -33,10 +33,10 @@ let {pub} problem := (
 // Read 10.0.0.0/8 or 2001:db8::/32. The address can be any one of the block, as in
 // 192.168.1.7/24, and first gives the one that the block starts with.
 let {pub} parse : str -> block / fail problem :=
-  | source -> match stroke (str.len source) 0 source with
+  | source -> match stroke 0 (str.bytes source) with
     | at when at < str.len source -> (
       let it     := read (part 0 at source);
-      let digits := part (at + 1) (str.len source) source;
+      let digits := str.bytes (part (at + 1) (str.len source) source);
       block (address := it, bits := length (at + 1) (width_of it) digits)
     )
     | at -> wrong no_length at
@@ -49,12 +49,11 @@ let {pub} text : block -> string :=
 // client that comes as ::ffff:192.0.2.1 has to go through address.unmapped first.
 let {pub} holds : block -> address -> bool :=
   | (address := v4 start, bits := bits) (v4 it) -> alike start it bits
-  | (address := v6 (a, b, c, d), bits := bits) (v6 (e, f, g, h)) -> (
-    let second := alike b f (above 32 bits);
-    let third  := alike c g (above 64 bits);
-    let fourth := alike d h (above 96 bits);
-    alike a e bits ∧ second ∧ third ∧ fourth
-  )
+  | (address := v6 (a, b, c, d), bits := bits) (v6 (e, f, g, h)) ->
+    alike a e bits
+      ∧ alike b f (above 32 bits)
+      ∧ alike c g (above 64 bits)
+      ∧ alike d h (above 96 bits)
   | _ _ -> false
 
 // The first address of a block.
@@ -77,12 +76,14 @@ let {pub} message : problem -> string :=
 let wrong : flaw -> u32 -> a / fail problem :=
   | what at -> fail (problem (at := at, what := what))
 
-// The offset of the first stroke, or the length of the text.
-let stroke : u32 -> u32 -> str -> u32 :=
-  | 0 at _ -> at
-  | left at source -> match byte at source with
-    | 47 -> at
-    | _  -> stroke (left - 1) (at + 1) source
+// The offset of the first stroke from an offset on, or the length of the text.
+let stroke : u32 -> bytes -> u32 :=
+  | at source when at < slice.len source -> (
+    match source[at] with
+      | 47 -> at
+      | _  -> stroke (at + 1) source
+  )
+  | at _ -> at
 
 let part : u32 -> u32 -> str -> str :=
   | from stop source -> match str.slice from stop source with
@@ -101,26 +102,20 @@ let width_of : address -> u32 :=
 
 // The number behind the stroke: decimal digits to the end of the text, without a zero
 // in front, and not above the bits of the address.
-let length : u32 -> u32 -> str -> u32 / fail problem :=
-  | at most digits -> match (byte 0 digits, str.len digits) with
-    | (48, 1) -> 0
-    | (48, _) -> wrong wrong_length at
-    | (_, 0)  -> wrong wrong_length at
-    | _       -> counted at most digits 0 0
+let length : u32 -> u32 -> bytes -> u32 / fail problem :=
+  | at _ digits when slice.len digits = 0 -> wrong wrong_length at
+  | at _ digits when 1 < slice.len digits ∧ (digits[0] = 48) -> wrong wrong_length at
+  | at most digits -> counted at most digits 0 0
 
-// Read the digits from left to right. The number stops to grow above every width.
-let counted : u32 -> u32 -> str -> u32 -> u32 -> u32 / fail problem :=
-  | at most digits i made when i < str.len digits ∧ byte i digits - 48 < 10 ->
-    counted at most digits (i + 1) (smaller (made * 10 + (byte i digits - 48)) 1000)
-  | at _ digits i _ when i < str.len digits -> wrong wrong_length at
-  | at most _ _ made when most < made       -> wrong wrong_length at
+// Read the digits from left to right. The number never passes most, so it cannot wrap.
+let counted : u32 -> u32 -> bytes -> u32 -> u32 -> u32 / fail problem :=
+  | at most digits i made when i < slice.len digits -> (
+    let digit := u32 digits[i] - 48;
+    match (digit < 10, made * 10 + digit ≤ most) with
+      | (true, true) -> counted at most digits (i + 1) (made * 10 + digit)
+      | _            -> wrong wrong_length at
+  )
   | _ _ _ _ made -> made
-
-// A byte of the text, or 256 behind its end.
-let byte : u32 -> str -> u32 :=
-  | at source -> match str.get at source with
-    | some c -> u32 c
-    | none   -> 256
 
 let smaller : u32 -> u32 -> u32 :=
   | a b when a < b -> a
@@ -128,17 +123,9 @@ let smaller : u32 -> u32 -> u32 :=
 
 // Whether two words have the same first bits. With a count of 0 they always do.
 let alike : u32 -> u32 -> u32 -> bool :=
-  | one two bits -> match (one ^ two) & mask bits with
-    | 0 -> true
-    | _ -> false
-
-// A word with so many of its highest bits set, and all 32 for a larger count.
-let mask : u32 -> u32 :=
-  | bits -> grown (smaller bits 32) 0
-
-let grown : u32 -> u32 -> u32 :=
-  | 0 made -> made
-  | n made -> grown (n - 1) ((made >> 1) | 2147483648)
+  | _ _ 0 -> true
+  | one two bits when bits < 32 -> decide_bool (one >> (32 - bits) = two >> (32 - bits))
+  | one two _ -> decide_bool (one = two)
 
 // How many of some bits lie behind the first start ones.
 let above : u32 -> u32 -> u32 :=
@@ -154,12 +141,12 @@ let ends_with : u32 -> block -> address :=
     v6 (filled filler bits a, second, third, fourth)
   )
 
-// A word that keeps its first bits and has the others from a filler.
+// A word that keeps its first bits and has the others from a filler, which has all
+// bits the same. So filler >> bits is just the others, and + can join both parts.
 let filled : u32 -> u32 -> u32 -> u32 :=
-  | filler bits word -> (
-    let kept := word & mask bits;
-    let rest := filler & (mask bits ^ 4294967295);
-    kept | rest
-  )
+  | filler 0 _ -> filler
+  | filler bits word when bits < 32 ->
+    ((word >> (32 - bits)) << (32 - bits)) + (filler >> bits)
+  | _ _ word -> word
 
 let env.module := env.std.net.block
