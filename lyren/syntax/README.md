@@ -21,13 +21,13 @@ Join sources in this order with [join.sh](../../.x/join.sh). Append
 4. [lexer.lyr](lexer.lyr) splits the source into tokens.
 5. [names.lyr](names.lyr) reads names, the reserved glyphs and their scalars, which
    [composed.lyr](composed.lyr) takes apart for the [checker](../elaborate/names.md).
-6. [blocks.lyr](blocks.lyr) adds the signs that [blocks](#blocks) leave out.
+6. [blocks.lyr](blocks.lyr) adds the signs that [blocks](#blocks) leave out, and
+   [lists.lyr](lists.lyr) those behind a list that a bar further left ends.
 7. [kinds.lyr](kinds.lyr) numbers the nodes, their roles and what a repair
    found missing.
 8. [expressions.lyr](expressions.lyr) reads operands, operators and selections.
-9. [groups.lyr](groups.lyr) reads groups, projections and effect rows,
-   and holds the node builders, the repair count and the loop budget,
-   which only a parser needs.
+9. [groups.lyr](groups.lyr) reads groups, projections and effect rows, and holds the
+   node builders, the repair count and the loop budget, which only a parser needs.
 10. [clauses.lyr](clauses.lyr) reads clause lists, matches and declarations.
 11. [output.lyr](output.lyr) holds the output buffer for trees and layouts.
 12. [observe.lyr](observe.lyr) prints a tree as an S-expression.

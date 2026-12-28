@@ -294,7 +294,8 @@ this `match` alone. Two new judges gave the last wording 24 of 24, with at least
 
 A wider test took the parentheses off [41 places](../../lyren/syntax/ungrouped.md#clauses-behind-a-match)
 in this repository. The old advice about the column repaired none of them, and following
-the new message repairs all.
+the new message repairs all. Since 28 December those 41 places need no parentheses: a bar
+goes to the list that has its column. The case has a bar one column off now.
 
 Next: `unlisted_effect` with 17, then `owned_text`, `unseen_end` and `wrong_argument`
 with 20. It says `The body has an effect that its type does not name` and leaves out
