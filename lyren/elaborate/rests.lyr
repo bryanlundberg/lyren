@@ -11,9 +11,26 @@
 // is wrong or not supported here. A path without k drops the rest, though its
 // operation comes back. Two calls on one path run it twice. A k that is stored or that
 // a function holds needs a rest that is a value, which no stage has.
+//
+// A name spelled like the rest is the rest only where no pattern between the clause and
+// the name binds that spelling, and never as a label or in a type. Which names a pattern
+// binds is for the checker to say, so the walk below follows it position by position.
+// It notes the answer for each such name below a clause, before anything asks is_rest.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, put)
+let env.s0.mem.(bytes, get, put)
+
+// A byte for each node of the tree, syntax_node_limit of them, set for a name that is
+// not the rest. They take [1236512, 1269272): type_words of arms.lyr ends where they
+// start, and nothing lies above them up to syntax_parse_size. Token rows were there,
+// which are dead by now. Nobody clears these bytes: each node that is_rest reads was
+// written by the walk over the same clause, and no node made later is spelled like the
+// rest.
+let not_rest_marks := 1236512
+
+// In the place of the type that a set stands under: a call passes the set, so that only
+// its atoms tell its inputs, see join_arguments of parse.lyr. No node is at this address.
+let passed_by_call := 1
 
 // Where the value of an expression comes from.
 let value_place := (
@@ -42,10 +59,18 @@ let calls_rest : bytes -> u32 -> u32 -> u32 -> bool :=
     match true with
       | _ when opposite (node_kind b node = tree_apply)    -> false
       | _ when opposite (node_kind b head = tree_name)     -> false
-      | _ when opposite (alike b head rest)                -> false
+      | _ when opposite (is_rest b head rest)              -> false
       | _ when opposite (node_count b args 0 = inputs + 1) -> false
       | _                                                  -> rest_uses b args rest = 0
   )
+
+let is_rest : bytes -> u32 -> u32 -> bool :=
+  | b node rest -> match alike b node rest with
+    | true  -> get (b, not_rest_mark node) = 0
+    | false -> false
+
+let not_rest_mark : u32 -> u32 :=
+  | node -> not_rest_marks + (node - syntax_node_base) / 20
 
 // How often a node, its later siblings and the nodes below them name the rest.
 let rest_uses : bytes -> u32 -> u32 -> u32 :=
@@ -53,7 +78,7 @@ let rest_uses : bytes -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let own := match node_kind b node with
-        | 1 -> match alike b node rest with
+        | 1 -> match is_rest b node rest with
           | true  -> 1
           | false -> 0
         | _ -> rest_uses b (first_child b node) rest;
@@ -71,7 +96,7 @@ let sure_calls : bytes -> u32 -> u32 -> u32 :=
         | _  -> sure_parts b first rest 0
       | 7  -> match node_kind b first = tree_name with
         | false -> sure_parts b first rest 0
-        | true  -> match alike b first rest with
+        | true  -> match is_rest b first rest with
           | true  -> sure_parts b (next_sibling b first) rest 1
           | false -> sure_parts b (next_sibling b first) rest 0
       | 8  -> sure_parts b first rest 0
@@ -95,7 +120,7 @@ let find_use : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     | 0 -> (skip, 0)
     | _ -> (
       let (left, at) := match node_kind b node with
-        | 1 when opposite (alike b node rest) -> (skip, 0)
+        | 1 when opposite (is_rest b node rest) -> (skip, 0)
         | 1 when skip = 0 -> (0, node)
         | 1               -> (skip - 1, 0)
         | _               -> find_use b (first_child b node) rest skip;
@@ -115,40 +140,16 @@ let settle_rest : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b clause rest inputs -> (
     let patterns := first_child b clause;
     let body     := last_sibling b patterns;
+    let _        := trace_parts b patterns rest 1 0;
     let (word, at) := wrong_end b body rest inputs;
     match true with
       | _ when opposite (node_kind b rest = tree_name) ->
         spoil b word_unfollowed (node_start b rest)
-      | _ when 1 < sure_calls b body rest -> (
-        let told := match only_called b body rest with
-          | true  -> word_repeated
-          | false -> word_repeated + 256;
-        spoil b told (place_of_use b patterns rest 1)
-      )
+      | _ when 1 < sure_calls b body rest ->
+        spoil b word_repeated (place_of_use b patterns rest 1)
       | _ when 0 < word -> spoil b word at
       | _               -> answer_ends b body rest inputs
   )
-
-// Whether each use of the name of the rest in a body calls it. Otherwise another
-// binding or a field label may have that name, so the calls counted need not be of the
-// rest.
-let only_called : bytes -> u32 -> u32 -> bool :=
-  | b body rest -> calls_of b body rest = rest_uses b body rest
-
-let calls_of : bytes -> u32 -> u32 -> u32 :=
-  | b node rest -> match node with
-    | 0 -> 0
-    | _ -> (
-      let below := match node_kind b node with
-        | 1 -> 0
-        | _ -> calls_of b (first_child b node) rest;
-      let own := match true with
-        | _ when opposite (node_kind b node = tree_apply)                -> 0
-        | _ when opposite (node_kind b (first_child b node) = tree_name) -> 0
-        | _ when alike b (first_child b node) rest -> 1
-        | _                                        -> 0;
-      own + below + calls_of b (next_sibling b node) rest
-    )
 
 let answer_ends : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b node rest inputs -> match place_of_rest b node rest inputs with
@@ -209,4 +210,324 @@ let answer_first : bytes -> u32 -> u32 -> u32 :=
     let _        := hold b binding patterns;
     let _        := store_word b (binding + 16) group;
     hold b sequence binding
+  )
+
+// Note the names spelled like the rest in a node and its later siblings, and below
+// them. head is one where such a name in the first node cannot be the rest, tail where
+// one behind it cannot, and else they are zero. ty is the written type that a node
+// stands under, as type_value of parse.lyr takes it there, or zero.
+let trace_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first rest head tail -> (
+    let _ := trace_name b first rest head 0;
+    trace_slots b (next_sibling b first) rest tail 0
+  )
+
+let trace_name : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b node rest other ty -> (
+    let first := first_child b node;
+    match node_kind b node with
+      | 1 when alike b node rest -> put (b, not_rest_mark node, other)
+      | 1  -> 0
+      | 7  -> trace_call b first rest other
+      | 8  -> trace_slots b first rest other ty
+      | 9  ->
+        trace_components b first rest other (written_components b (shape_type ty))
+      | 10 -> trace_steps b first rest other (shape_type ty)
+      | 11 -> trace_parts   b first rest other 1
+      | 12 -> trace_clauses b first rest other ty
+      | 15 -> trace_slots   b first rest 1     0
+      | 17 -> trace_match b first rest other (shape_type ty)
+      | 19 -> trace_slots b first rest 1 0
+      | 22 -> trace_binding b first rest other
+      | 25 when node_detail b node = role_update -> trace_slots b first rest other 0
+      | 25 -> trace_parts b first rest 1     other
+      | 26 -> trace_parts b first rest other 1
+      | 27 when node_detail b node = 46 -> trace_slots b first rest 1     0
+      | _                               -> trace_slots b first rest other 0
+  )
+
+let shape_type : u32 -> u32 :=
+  | ty -> match ty = passed_by_call with
+    | true  -> 0
+    | false -> ty
+
+// The rest is not yet rewritten, so a call of it is not passing anything by then.
+let trace_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head rest other -> (
+    let ty := match alike b head rest with
+      | true  -> 0
+      | false -> passed_by_call;
+    let _ := trace_name b head rest other 0;
+    trace_passed b (next_sibling b head) rest other ty
+  )
+
+let trace_passed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b argument rest other ty -> match argument with
+    | 0 -> 0
+    | _ -> (
+      let _ := trace_name b argument rest other ty;
+      trace_passed b (next_sibling b argument) rest other ty
+    )
+
+// A node and its later siblings, the last of which gives their value.
+let trace_slots : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b node rest other ty -> match node with
+    | 0 -> 0
+    | _ -> (
+      let own := match next_sibling b node with
+        | 0 -> ty
+        | _ -> 0;
+      let _ := trace_name b node rest other own;
+      trace_slots b (next_sibling b node) rest other ty
+    )
+
+let trace_components : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b node rest other ty -> match node with
+    | 0 -> 0
+    | _ -> (
+      let after := match ty with
+        | 0 -> 0
+        | _ -> next_sibling b ty;
+      let _ := trace_name b node rest other ty;
+      trace_components b (next_sibling b node) rest other after
+    )
+
+// A binding holds for the steps behind it, not for its own value.
+let trace_steps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b element rest other ty -> match element with
+    | 0 -> 0
+    | _ -> (
+      let own := match next_sibling b element with
+        | 0 -> ty
+        | _ -> 0;
+      let _     := trace_name b element rest other own;
+      let later := match true with
+        | _ when other = 1 -> 1
+        | _ when opposite (node_kind b element = tree_binding) -> 0
+        | _ when let_binds b (first_child b element) rest      -> 1
+        | _                                                    -> 0;
+      trace_steps b (next_sibling b element) rest later ty
+    )
+
+// The value of a binding stands under the signature that the binding writes.
+let trace_binding : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b patterns rest other -> (
+    let signature := next_sibling b patterns;
+    let ty        := match node_kind b signature with
+      | 19 -> first_child b signature
+      | _  -> 0;
+    let _ := trace_name b patterns rest 1 0;
+    trace_slots b signature rest other ty
+  )
+
+// The arms of a match follow its subject. Each pattern holds for its guard and body.
+let trace_match : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b subject rest other ty -> (
+    let _ := trace_name b subject rest other 0;
+    trace_arms b (first_child b (next_sibling b subject)) rest other ty
+  )
+
+let trace_arms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b clause rest other ty -> match clause with
+    | 0 -> 0
+    | _ -> (
+      let patterns := first_child b clause;
+      let inside   := match true with
+        | _ when other = 1 -> 1
+        | _ when arm_binds b (first_child b patterns) rest -> 1
+        | _                                                -> 0;
+      let _ := trace_name b patterns rest 1 0;
+      let _ := trace_slots b (next_sibling b patterns) rest inside ty;
+      trace_arms b (next_sibling b clause) rest other ty
+    )
+
+// Any other clause is of a function, whose inputs hold for its guard and body.
+let trace_clauses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b clause rest other ty -> match clause with
+    | 0 -> 0
+    | _ -> (
+      let patterns := first_child b clause;
+      let inside   := match true with
+        | _ when other = 1 -> 1
+        | _ when binds_by_clause b clause rest ty -> 1
+        | _                                       -> 0;
+      let _      := trace_name b patterns rest 1 0;
+      let result := body_type b clause ty;
+      let _      := trace_slots b (next_sibling b patterns) rest inside result;
+      trace_clauses b (next_sibling b clause) rest other ty
+    )
+
+// The atoms of a clause are inputs, or one pattern, whose head is no local.
+let binds_by_clause : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b clause rest ty -> (
+    let atoms := first_child b (first_child b clause);
+    match heads_pattern b clause rest ty with
+      | true  -> header_binds b (next_sibling b atoms) rest
+      | false -> inputs_bind b atoms rest
+  )
+
+// Whether the atoms of a clause are a head and its payload, by the count of inputs that
+// join_clauses, one_table and join_argument take. A request has an atom for each input.
+let heads_pattern : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b clause rest ty -> (
+    let atoms := first_child b (first_child b clause);
+    match true with
+      | _ when next_sibling b atoms = 0 -> false
+      | _ when 0 < requested b clause   -> false
+      | _ when 0 < ty ->
+        input_count b clause (shape_type ty) < node_count b atoms 0
+      | _             -> untold_head b atoms rest
+  )
+
+// Without a written type or a call, ok x may be two inputs or a pattern, so a rest that
+// the first atom spells is unsupported there.
+let untold_head : bytes -> u32 -> u32 -> bool :=
+  | b head rest -> match meaning_of b head with
+    | names_outcome   -> match alike b head rest with
+      | true  -> (
+        let _ := spoil b word_unfollowed (node_start b head);
+        true
+      )
+      | false -> false
+    | carries_payload -> true
+    | binds_value     -> false
+    | binds_nothing   -> false
+    | lacks_payload   -> false
+
+// The type that the body of a clause stands under. A request has none here.
+let body_type : bytes -> u32 -> u32 -> u32 :=
+  | b clause ty -> match true with
+    | _ when shape_type ty = 0      -> 0
+    | _ when 0 < requested b clause -> 0
+    | _ when domain_count b ty 0 < input_count b clause ty -> 0
+    | _ -> given_type b ty (input_count b clause ty)
+
+// let x := e binds x, whatever else has that name, see bind_local. Any other pattern
+// takes the value apart as an arm does, see opens_value.
+let let_binds : bytes -> u32 -> u32 -> bool :=
+  | b patterns rest -> match takes_apart b patterns with
+    | true  -> arm_binds b (first_child b patterns) rest
+    | false -> alike b (written_name b (first_child b patterns)) rest
+
+// An arm has one pattern: a constructor, which is no local, and its payload, or the
+// pattern alone.
+let arm_binds : bytes -> u32 -> u32 -> bool :=
+  | b head rest -> match next_sibling b head with
+    | 0 -> pattern_binds b head rest
+    | _ -> header_binds b (next_sibling b head) rest
+
+let inputs_bind : bytes -> u32 -> u32 -> bool :=
+  | b input rest -> match input with
+    | 0 -> false
+    | _ when input_binds b input rest -> true
+    | _                               -> inputs_bind b (next_sibling b input) rest
+
+// The cases of bind_parameter. A name with a written type behind it, as in (x : t), is a
+// local even where a constructor has the name, see bind_typed.
+let input_binds : bytes -> u32 -> u32 -> bool :=
+  | b input rest -> (
+    let place := input_place b input;
+    let name  := written_name b input;
+    match node_kind b place with
+      | 1  -> pattern_binds b place rest
+      | 9  -> inputs_bind b (first_child b place) rest
+      | 25 -> input_binds b (next_sibling b (first_child b place)) rest
+      | _ when place = usage_node b input   -> pattern_binds b name rest
+      | _ when node_kind b name = tree_name -> alike b name rest
+      | 11 when node_kind b (input_place b name) = 9 ->
+        inputs_bind b (first_child b (input_place b name)) rest
+      | _                                            -> pattern_binds b input rest
+  )
+
+let header_binds : bytes -> u32 -> u32 -> bool :=
+  | b pattern rest -> match pattern with
+    | 0 -> false
+    | _ when pattern_binds b pattern rest -> true
+    | _ -> header_binds b (next_sibling b pattern) rest
+
+// What check_pattern makes of a pattern. The head of an application is never a local,
+// and no type or label is one.
+let pattern_binds : bytes -> u32 -> u32 -> bool :=
+  | b pattern rest -> (
+    let first := first_child b pattern;
+    match node_kind b pattern with
+      | 1 when opposite (alike b pattern rest) -> false
+      | 1  -> lone_binds b pattern
+      | 7  -> match operation_row b first with
+        | 0 -> header_binds b (next_sibling b first) rest
+        | _ -> request_binds b first rest
+      | 11 -> pattern_binds b first rest
+      | 21 -> pattern_binds b first rest
+      | 25 -> pattern_binds b (next_sibling b first) rest
+      | 26 -> false
+      | _  -> header_binds b first rest
+  )
+
+// The arguments of a request in a clause of an inner handler are inputs of a clause once
+// that handler is made. The last one is its rest, a local whatever else has the name.
+let request_binds : bytes -> u32 -> u32 -> bool :=
+  | b head rest -> match alike b (last_sibling b head) rest with
+    | true  -> true
+    | false -> inputs_bind b (next_sibling b head) rest
+
+// A name alone is a local, but for a constructor. some, none, true and false of the
+// prelude are none there.
+let lone_binds : bytes -> u32 -> bool :=
+  | b name -> match meaning_of b name with
+    | binds_value     -> true
+    | names_outcome   -> true
+    | binds_nothing   -> false
+    | lacks_payload   -> constructor_alone b name
+    | carries_payload -> constructor_alone b name
+
+// A constructor of the unit is one in a pattern unless a local has its name, see
+// constructor_named. Where one may, a rest of that name is unsupported.
+let constructor_alone : bytes -> u32 -> bool :=
+  | b name -> match constructor_row b name with
+    | 0 -> false
+    | _ -> match may_be_local b name with
+      | false -> false
+      | true  -> (
+        let _ := spoil b word_unfollowed (node_start b name);
+        true
+      )
+
+// A name alone in a pattern can only be a local if one of its name is there already,
+// which begins with let k := or an input (k : t). Whether one of these is anywhere in
+// the declaration around the name stands for the scopes.
+let may_be_local : bytes -> u32 -> bool :=
+  | b name -> (
+    let top := declaration_around b name syntax_node_base;
+    begins_local b name top syntax_node_base
+  )
+
+let declaration_around : bytes -> u32 -> u32 -> u32 :=
+  | b name node -> match true with
+    | _ when node = load_word b 20 -> 0
+    | _ when opposite (node_kind b node = tree_declaration) ->
+      declaration_around b name (node + 20)
+    | _ when node_start b name < node_start b node ->
+      declaration_around b name (node + 20)
+    | _ when node_end b node < node_end b name     ->
+      declaration_around b name (node + 20)
+    | _                                            -> node
+
+let begins_local : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b name top node -> match true with
+    | _ when node = load_word b 20                -> false
+    | _ when node_start b node < node_start b top -> begins_local b name top (node + 20)
+    | _ when node_end b top < node_end b node     -> begins_local b name top (node + 20)
+    | _ when begins_here b name node              -> true
+    | _                                           -> begins_local b name top (node + 20)
+
+let begins_here : bytes -> u32 -> u32 -> bool :=
+  | b name node -> (
+    let first := first_child b node;
+    match node_kind b node with
+      | 11 -> alike b first name
+      | 21 -> alike b first name
+      | 22 -> match takes_apart b first with
+        | true  -> false
+        | false -> alike b (written_name b (first_child b first)) name
+      | _  -> false
   )

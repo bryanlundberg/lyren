@@ -61,6 +61,16 @@ unit gets wrong.
   its place. [loanless.lyr](loanless.lyr) notes that as the checker notes
   [copies](declarations.md#copies-of-a-type-parameter), which `k s s` asks for, too.
 - A value that must be consumed is no input of a handler by clauses.
+- The rest is a name like any other. A pattern inside the clause that binds it hides it
+  there, so a call of that name is no call of the rest, as in
+  [inner_names.lyr](../../tests/next/handlers/inner_names.lyr).
+- A rest that shares its name with a constructor of the unit is unsupported where a
+  pattern in the clause writes the name alone and the declaration around the clause has a
+  `let` or a typed input of that name, since the pattern may bind it then.
+- Whether `ok x` in a clause is two inputs or one pattern, the written type tells, see
+  [outcome_inputs.lyr](../../tests/next/handlers/outcome_inputs.lyr). A function that a
+  call passes without one is read as a pattern. Where neither gives a reading, a rest
+  named `ok`, `err` or `box` is unsupported where it is the first of several atoms.
 - What a clause requests is known. A callback that may do anything, as one with the row
   `e2`, could fail there.
 - Before `k` in the expression that goes on after it stand only names, their members and
