@@ -24,7 +24,8 @@ If `main` gives an `exit` as [chapter 30](../.x/spec/30-execution.md#program-ent
 has it, the program prints no value. The entry ends with
 `machine_exit m outcome result` then, and the status is the one that `main` says.
 
-Join [program.lyr](program.lyr), [program_host.lyr](program_host.lyr),
+Join [program.lyr](program.lyr), [program_vectors.lyr](program_vectors.lyr),
+[program_host.lyr](program_host.lyr),
 [program_loop.lyr](program_loop.lyr), [program_ring.lyr](program_ring.lyr),
 [program_net.lyr](program_net.lyr),
 [program_files.lyr](program_files.lyr), [program_tree.lyr](program_tree.lyr),

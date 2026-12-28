@@ -179,8 +179,9 @@ unused. A program for a user keeps the first buffer there, if it has 12 bytes at
 to three words, or twelve octets. Then a short vector needs one block instead of two, and
 its elements lie beside its length. The next buffer has room for 32 bytes and serves each
 capacity up to that, so a vector of words that grows to eight elements copies them once.
-`buffer_new`, `buffer_fits` and `buffer_drop` in [program.lyr](program.lyr) decide it. The
-capacity and the slots of the arena stay the same, and a test has a block for each buffer.
+`buffer_new`, `buffer_fits` and `buffer_drop` in
+[program_vectors.lyr](program_vectors.lyr) decide it. The capacity and the slots of the
+arena stay the same, and a test has a block for each buffer.
 
 A machine of a test has 64 KiB for all blocks, that of a user [158 MB](program.md) for
 the blocks and the built texts. Without room a test ends with `fault: array space full`
