@@ -146,33 +146,44 @@ let emit_address_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     low
   )
 
-// `ptr.with_address p addr`: check `base <= addr <= base + stride` in 64-bit
-// unsigned arithmetic and raise `fail bounds` if out of range.
-let with_address_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b node target address -> (
+// All three derivations lower the target once, before the second argument.
+// The address is unsigned, the element offset signed.
+let derive_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node target arg member -> (
     let at := node_start b node;
-    match true with
-      | _ when 0 < next_sibling b address -> not_lowered g at
-      | _ when 0 < piped_input b node     -> not_lowered g at
-      | _ -> (
+    match next_sibling b arg with
+      | 0 when piped_input b node = 0 -> (
         let (pty, pop) := lower g b target;
         let held   := pointer_inner pty;
         let stride := scalar_stride held;
-        match true with
+        match held with
           | _ when generation_failed g -> (0, 0)
-          | _ when held = 0            -> mistyped g b target
-          | _ when stride = 0          -> not_lowered g at
-          | _ -> (
-            let _ := expect g b address type_u64;
-            let (aty, aop) := lower g b address;
-            match true with
-              | _ when generation_failed g -> (0, 0)
-              | _ when checked_type g b address aty type_u64 = 0 -> (0, 0)
-              | _ -> check_address_pointer g b pty pop aop (words_of held) stride at
-          )
+          | 0                 -> mistyped g b target
+          | _ when stride = 0 -> not_lowered g at
+          | _ -> derive_from g b member arg pty pop (words_of held) stride at
       )
+      | _                             -> not_lowered g at
   )
 
+let derive_from :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b member arg pty pop words stride at -> match member with
+    | 58 -> map_address_pointer g b pty pop words stride arg at
+    | _  -> (
+      let ty := match member with
+        | 56 -> type_u64
+        | _  -> type_i64;
+      let _ := expect g b arg ty;
+      let (got, value) := lower g b arg;
+      match member with
+        | _ when generation_failed g             -> (0, 0)
+        | _ when checked_type g b arg got ty = 0 -> (0, 0)
+        | 56 -> check_address_pointer g b pty pop value words stride at
+        | _  -> step_pointer g b pty pop value words stride at
+    )
+
+// `ptr.with_address p addr`: check `base <= addr <= base + stride` in 64-bit
+// unsigned arithmetic and raise `fail bounds` if out of range.
 let check_address_pointer :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b pty pop aop words stride at -> (
@@ -205,31 +216,6 @@ let check_address_pointer :
   )
 
 // `ptr.offset p count`: mathematical-integer element offset within `[0, stride]`.
-let offset_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b node target count -> (
-    let at := node_start b node;
-    match true with
-      | _ when 0 < next_sibling b count -> not_lowered g at
-      | _ when 0 < piped_input b node   -> not_lowered g at
-      | _ -> (
-        let (pty, pop) := lower g b target;
-        let held   := pointer_inner pty;
-        let stride := scalar_stride held;
-        match true with
-          | _ when generation_failed g -> (0, 0)
-          | _ when held = 0            -> mistyped g b target
-          | _ when stride = 0          -> not_lowered g at
-          | _ -> (
-            let _ := expect g b count type_i64;
-            let (cty, cop) := lower g b count;
-            match true with
-              | _ when generation_failed g -> (0, 0)
-              | _ when checked_type g b count cty type_i64 = 0 -> (0, 0)
-              | _ -> step_pointer g b pty pop cop (words_of held) stride at
-          )
-      )
-  )
-
 let step_pointer :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b pty pop cop words stride at -> (
@@ -265,29 +251,14 @@ let step_pointer :
 
 // `ptr.map_address p f`: evaluate `p`, invoke `f` once on `ptr.address p`,
 // then validate the returned address against `p`'s origin.
-let map_address_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b node target transform -> (
-    let at := node_start b node;
-    match true with
-      | _ when 0 < next_sibling b transform -> not_lowered g at
-      | _ when 0 < piped_input b node       -> not_lowered g at
-      | _ -> (
-        let (pty, pop) := lower g b target;
-        let held   := pointer_inner pty;
-        let stride := scalar_stride held;
-        match true with
-          | _ when generation_failed g -> (0, 0)
-          | _ when held = 0            -> mistyped g b target
-          | _ when stride = 0          -> not_lowered g at
-          | _ -> (
-            let words := words_of held;
-            let addr  := emit_address_words g b pop words at;
-            let lam   := unwrapped b transform;
-            match node_kind b lam = tree_clauses with
-              | false -> not_lowered g (node_start b transform)
-              | true  -> map_inline_clause g b pty pop addr words stride lam at
-          )
-      )
+let map_address_pointer :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b pty pop words stride transform at -> (
+    let addr := emit_address_words g b pop words at;
+    let lam  := unwrapped b transform;
+    match node_kind b lam = tree_clauses with
+      | false -> not_lowered g (node_start b transform)
+      | true  -> map_inline_clause g b pty pop addr words stride lam at
   )
 
 let map_inline_clause :
