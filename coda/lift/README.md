@@ -41,10 +41,16 @@ A program that starts [workers](#workers) keeps its array in front, since each o
 copy of the used bytes, and these are counted from the start of the memory. The `E` stands
 behind the `F` and the letter of a system.
 
+An `S` says that whoever runs the module watches its stack, as an engine for WebAssembly does.
+Then no function counts its frame, and the module [has no
+`room`](../.x/spec/wasm.md). A program that calls `slack` wants to end in its own way before
+its stack is full, so its functions count all the same. `lyr build` asks for this in a module
+for WebAssembly. The `S` stands behind the `E`.
+
 An `R` says that only `read` takes the input of the program, though it has
 [imports that could](#processes). So the module reads ahead. The boot says that of
 [`optimize`](../graph/crew.md), whose processes read only their own pipes once they are
-several. It stands behind the `E`.
+several. It stands behind the `S`.
 
 A `P`, a number of pages and a line feed in front of the image ask for a module with that
 `memory`, instead of the pages of the image. It stands behind these letters.

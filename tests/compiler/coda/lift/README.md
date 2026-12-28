@@ -47,9 +47,10 @@ processes.txt  NAME | PROGRAM | EDITS | REQUEST | END
 
 In runs and reals, a request gives the budget followed by `< INPUT` and
 `> OUTPUT`. Suite 83 omits reals because its engine has too little fuel.
-In counts, `free` selects the module without a budget. Separate edits with
-`, `. The forms are `record PLACE CODE OPERAND`, `byte PLACE VALUE`,
-`size BYTES`, `table COUNT IMPORT RECORD IMPORT RECORD` and `front VALUE`.
+In counts, `free` selects the module without a budget, and `watched` one
+that leaves its stack to the engine too. Separate edits with `, `. The
+forms are `record PLACE CODE OPERAND`, `byte PLACE VALUE`, `size BYTES`,
+`table COUNT IMPORT RECORD IMPORT RECORD` and `front VALUE`.
 
 A line of [runs.txt](runs.txt) names a program of [programs](programs), its
 budget with the input and the output, and its end:
@@ -111,6 +112,8 @@ the instructions that split a number of 64 bits and those that join one. The lin
 `runs.txt` have a carry and none, counts from 0 to 72, and places up to the end of the
 value and past it. [wholes.lyr](programs/wholes.lyr) has the product of 128 bits, which
 becomes a `mul` and a `mul_high_u`, and one in which a name differs.
+[turns.lyr](programs/turns.lyr) counts no frame behind an `S`, and
+[calls.lyr](programs/calls.lyr) does, since it asks for `slack`.
 [quotients.lyr](programs/quotients.lyr) has the division, for which the lifter has to know
 a function through all that it calls. The last of seven functions differs in one number for
 the second quotient, so that one stays as it is.

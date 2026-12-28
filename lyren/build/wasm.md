@@ -25,10 +25,12 @@ A `wasip1` profile with `optimize := true` lowers through Coda (`lift`,
 `optimize` and `compile_wasi`) and falls back to the plain `wasi` lowerer
 if Coda refuses the image. A module of the first kind takes about a tenth of the
 bytes, and its passes keep it [as short as they can](../../coda/graph/webassembly.md#a-program-that-stays-short)
-without making it slower. Two things differ from the plain one:
+without making it slower. Three things differ from the plain one:
 
 - It counts no steps. A program that does not end runs until its host stops it,
   for example with the fuel or the timeout of Wasmtime.
+- It does not count how deep its calls nest. The engine checks its own stack and traps. Only a
+  program that asks for `slack` counts, so that it can end in its own way.
 - Its memory does not grow, so an adapter for components has no room in it. Use a
   `wasip2` profile with `optimize`, which needs none, or give `compile_wasi` the line
   `adapter` in front of the module.
