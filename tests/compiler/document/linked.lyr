@@ -1,0 +1,162 @@
+// The unit of a case that imports the standard library: the modules of lyren/std/next
+// that it needs and then its source, as lyr joins them. shards.lyr comes first and
+// calls it, so the result types are written.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put)
+
+// Each case that the shards cannot show, before the first of them runs. The module
+// num.f64 imports num.shortest only to pass a name on.
+let linked_samples : u32 -> u32 :=
+  | _ -> (
+    let _     := moved_line "rejected type@50\n" "rejected type@10\n";
+    let _     := moved_line "rejected type@40\n" "rejected type@0\n";
+    let inner := "rejected type in the library at byte 39\n";
+    let _     := moved_line "rejected type@39\n" inner;
+    let _     := moved_line "rejected type@\n"   "rejected type@\n";
+    let _     := kept_unit "let a := (\n  1\n)\n";
+    let _     := kept_unit "x";
+    let unit  := buffer (linked_unit (literal "let {package} env.std.num.f64"));
+    let told  := "An import with a scope does not lead to its module.\n";
+    let _     := ensure (0 < header_end unit (literal "num.f64")) told;
+    ensure (0 < header_end unit (literal "num.shortest")) told
+  )
+
+// A unit without an import stays as it is, however short its last line is.
+let kept_unit : bytes -> u32 :=
+  | unit -> ensure (is (linked_unit (literal unit)) unit) "A unit changes unlinked.\n"
+
+let moved_line : bytes -> bytes -> u32 :=
+  | line want ->
+    ensure (is (in_source 40 (literal line)) want) "An offset moves elsewhere.\n"
+
+// Put the file of one module after another in front, until each import has its module.
+// A module that the case closes itself stays the only one of its path. One without a
+// file is for the checker, which knows sized and cpu or refuses the import. A file that
+// did not close its module would come in front again and again.
+let linked_unit : u32 -> u32 :=
+  | unit -> (
+    let names := missing_module (buffer unit) 0;
+    match names with
+      | 0 -> unit
+      | _ -> (
+        let module := append (file (module_path names)) (lf 0);
+        let end    := header_end (buffer module) names;
+        let _      := ensure (0 < end) "A file of env.std has no header of its path.\n";
+        linked_unit (append module unit)
+      )
+  )
+
+// The path below env.std of the first module from the line at i that the unit imports
+// and does not have although it has a file, or 0.
+let missing_module : bytes -> u32 -> u32 :=
+  | unit i -> match get (unit, i) with
+    | 0 -> 0
+    | _ -> (
+      let names := match import_start unit i with
+        | 0  -> 0
+        | at -> unless_present unit (module_names unit at);
+      let end := line_end unit i;
+      match names with
+        | 0 when get (unit, end) = 10 -> missing_module unit (end + 1)
+        | _                           -> names
+    )
+
+// Where the path below env.std starts in the line at i, or 0 if the line imports none.
+// The import may have a scope, which ends on its line, as in let {pub} env.std.cmp.
+let import_start : bytes -> u32 -> u32 :=
+  | unit i -> match begins unit "let " i 0 with
+    | 0 -> 0
+    | _ -> (
+      let at := match get (unit, i + 4) with
+        | 123 -> scope_end unit i + 1
+        | _   -> i + 3;
+      match begins unit " env.std." at 0 with
+        | 0 -> 0
+        | _ -> at + 9
+    )
+
+let scope_end : bytes -> u32 -> u32 :=
+  | unit i -> match get (unit, i) with
+    | 0   -> i - 1
+    | 10  -> i - 1
+    | 125 -> i
+    | _   -> scope_end unit (i + 1)
+
+let unless_present : bytes -> u32 -> u32 :=
+  | unit names -> match header_end unit names with
+    | 0 when file_exists (module_path names) -> names
+    | _                                      -> 0
+
+// The offset behind the header that closes a module of the unit, or 0 without one.
+let header_end : bytes -> u32 -> u32 :=
+  | unit names -> (
+    let header := cat (literal "\nlet env.module := env.std.") names (lf 0);
+    behind_last unit (words_of header) 0 0
+  )
+
+let module_path : u32 -> u32 :=
+  | names -> cat (literal "lyren/std/next/") (slashed names) (literal ".lyr")
+
+// The bytes of a record alone. Those of buffer end with a zero, which no unit has.
+let words_of : u32 -> bytes :=
+  | words -> (
+    let n := length words;
+    let b := alloc n;
+    let _ := read_store (words + 4) b 0 n;
+    b
+  )
+
+// The path of a module without the list of names or the end of the line behind it.
+let module_names : bytes -> u32 -> u32 :=
+  | unit i -> record_bytes unit i (names_end unit i)
+
+let names_end : bytes -> u32 -> u32 :=
+  | unit i -> match get (unit, i) with
+    | 0  -> i
+    | 10 -> i
+    | 32 -> i
+    | 46 when get (unit, i + 1) = 40 -> i
+    | _                              -> names_end unit (i + 1)
+
+let slashed : u32 -> u32 :=
+  | names -> (
+    let text := buffer names;
+    let _    := slash_dots text 0;
+    record_bytes text 0 (length names)
+  )
+
+let slash_dots : bytes -> u32 -> u32 :=
+  | text i -> match get (text, i) with
+    | 0  -> i
+    | 46 -> (
+      let _ := put (text, i, 47);
+      slash_dots text (i + 1)
+    )
+    | _  -> slash_dots text (i + 1)
+
+// An observation line of a unit whose source starts at start. An offset behind the last
+// @ then counts from there. One in a module is no place in the case, so the line spells
+// it out, and the pairing never takes it for one.
+let in_source : u32 -> u32 -> u32 :=
+  | start line -> match start with
+    | 0 -> line
+    | _ -> (
+      let text := buffer line;
+      let at   := behind_last text "@" 0 0;
+      let end  := line_end text at;
+      let far  := number_at text at 0;
+      match at with
+        | 0               -> line
+        | _ when at = end -> line
+        | _ when digits_end text at < end -> line
+        | _ when far < start ->
+          cat (slice line 0 (at - 1)) (literal " in the library at byte ")
+            (slice line at (length line))
+        | _                  -> cat (slice line 0 at) (digits (far - start)) (lf 0)
+    )
+
+let digits_end : bytes -> u32 -> u32 :=
+  | text i -> match get (text, i) - 48 < 10 with
+    | true  -> digits_end text (i + 1)
+    | false -> i

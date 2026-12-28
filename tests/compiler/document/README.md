@@ -11,6 +11,12 @@ for them. Each shard has a process of its own, since each case takes a part of t
 arena, and a full arena ends a program with exit 1 and no message. The suite fails if a
 file of cases stands in no list of shards.
 
+The unit of a case is its source behind the modules of
+[the library](../../../lyren/std/next/README.md) that it imports, as
+[linked.lyr](linked.lyr) joins them. An offset that a filter prints counts from the
+start of the unit, so the suite moves it back into the source. If it lies in a module,
+the line ends in `in the library at byte` and the offset, and no rejection can claim it.
+
 A case with a `main` that gives a number or a bool runs a third way beside the
 evaluator and the generator: [next_module](../../../lyren/modules/) writes it as a
 module of S0, C0 compiles that, and [shown.lyr](../modules/shown.lyr) prints the value.

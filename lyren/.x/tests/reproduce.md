@@ -1,0 +1,137 @@
+# Replay the cases by hand
+
+The [conformance index](README.md) says what each line of the output claims.
+
+The [document runner](../../../tests/compiler/document/shards.lyr) includes these
+checks in the Linux bootstrap job. For focused runs on Linux x86-64
+use Bash from the repository root with an executable private directory.
+Use the [boot](../../elaborate/README.md#run-the-filters-by-hand) filters.
+
+```bash
+set -eo pipefail
+work=$(mktemp -d)
+seed=lyren/bootstrap/b0/native/linux0.static
+"$seed" < lyren/bootstrap/c0/core/compiler.b0 > "$work/c0"
+chmod 700 "$work/c0"
+# Some of these units have more bytes than this C0 reads. The wide one asks for 5 MiB
+# of memory and a parse for 2, which the seed refuses, so the lowerer of the tree comes
+# first.
+n=lyren/compiler/backends/native c=lyren/bootstrap/c0/core
+cat "$n"/{linux_x64,lower_entry}.lyr | "$work/c0" | "$seed" > "$work/lower"
+chmod 700 "$work/lower"
+bash .x/join.sh "$c"/{layout_wide,lexer,modules,image,signatures,expressions}.lyr \
+  "$c"/{variants,emit,clauses,b0_entry}.lyr |
+  "$work/c0" | "$work/lower" > "$work/c0_wide"
+chmod 700 "$work/c0_wide"
+common=(lyren/syntax/{memory.lyr,parser.files,output.lyr,observe.lyr})
+helpers=(tests/compiler/syntax/{checks,trees}.lyr)
+bash .x/join.sh lyren/syntax/{memory.lyr,lexer.files,output.lyr,text.lyr} \
+  tests/compiler/syntax/checks.lyr \
+  lyren/.x/runner/{summary,ir,claims,cases,lists,runs,aliases,pairs}.lyr |
+  "$work/c0_wide" | "$work/lower" > "$work/cases"
+bash .x/join.sh "${common[@]}" "${helpers[@]}" \
+  lyren/.x/runner/{ir,graphemes,operators,storage,resources}.lyr \
+  lyren/syntax/fixity.lyr lyren/.x/runner/replay.lyr |
+  "$work/c0_wide" | "$work/lower" > "$work/replay"
+bash .x/join.sh "${common[@]}" "${helpers[@]}" lyren/.x/runner/matrix.lyr |
+  "$work/c0_wide" | "$work/lower" > "$work/matrix"
+t=$(dirname "$(cat .work/boot-path)")/workspace-tools
+# The generator has more code than these lowerers take, so both of its filters are the
+# ones of the boot.
+cp "$t/next_collect" "$work/collect"
+cp "$t/next_generate" "$work/generate"
+g=lyren/generate d=lyren/compiler/dependent
+bash .x/join.sh "$d"/{dialect,arena,syntax,terms,faces,substitution,arithmetic}.lyr \
+  "$d"/{monomials,products,composition,transport,glue,kernel{,_paths,_sums},higher}.lyr \
+  "$d"/{kernel_{glue,ends,uses,calls},calls,uses,numbers,paths,univalence,modules,pairs}.lyr \
+  "$d"/{sums,groups,check,signatures,declarations,facts,display,specialize,executable}.lyr |
+  "$work/c0_wide" | "$work/lower" > "$work/dependent"
+chmod 700 "$work"/{cases,replay,matrix,collect,generate,dependent}
+"$work/matrix"
+printf U > "$work/lists"
+# Put the modules of the library that a file imports in front of the unit.
+link() {
+  local module file
+  local import='^let (\{[^}]*\} )?env\.std\.([a-z0-9_.]*[a-z0-9_]).*'
+  for module in $(sed -nE "s/$import/\\2/p" "$1"); do
+    file=lyren/std/next/${module//.//}.lyr
+    test -f "$file" || continue
+    if grep -qxF "let env.module := env.std.$module" "$work/unit"; then continue; fi
+    { cat "$file"; echo; cat "$work/unit"; } > "$work/joined"
+    mv "$work/joined" "$work/unit"
+    link "$file"
+  done
+}
+# An offset counts from the start of the unit. The pairing reads those of the source.
+placed='match($0, /@[0-9]+$/) && n {
+  at = substr($0, RSTART + 1)
+  place = at + 0 < n + 0 ? " in the library at byte " at : "@" at - n
+  $0 = substr($0, 1, RSTART - 1) place
+} 1'
+while read -r leaf <&3; do
+  shard=lyren/.x/tests/$leaf
+  printf T | cat - "$shard" | "$work/cases" | tee -a "$work/lists"
+  printf R | cat - "$shard" | "$work/cases" > "$work/requests"
+  "$work/replay" < "$work/requests"
+  printf O > "$work/observed"
+  for ((k = 0; ; k++)); do
+    printf 'S%d\n' "$k" | cat - "$shard" | "$work/cases" > "$work/given"
+    test -s "$work/given" || break
+    # A zero octet stands between the source and the recorded run of a case.
+    head -z -n 1 "$work/given" | tr -d '\0' > "$work/source"
+    tail -z -n +2 "$work/given" > "$work/record"
+    cp "$work/source" "$work/unit"
+    link "$work/source"
+    start=$(($(wc -c < "$work/unit") - $(wc -c < "$work/source")))
+    : > "$work/lines"
+    printf I | cat - "$work/unit" | "$t/lsp_parse" > "$work/image"
+    printf G | cat - "$work/image" | "$t/next_groups" >> "$work/lines"
+    printf C | cat - "$work/image" | "$t/lsp_check" > "$work/checked"
+    # lsp_settle may answer before it reads the image, which would break a pipe.
+    printf Z | cat - "$work/checked" "$work/image" > "$work/settling"
+    "$t/lsp_settle" < "$work/settling" > "$work/verdict"
+    cat "$work/verdict" >> "$work/lines"
+    if grep -Eq '^accepted($| |, zero )' "$work/verdict"; then
+      printf E | cat - "$work/checked" "$work/image" | "$t/lsp_settle" > "$work/solved"
+      : > "$work/answers"
+      if test -s "$work/record"; then
+        printf H | cat - "$work/record" > "$work/answers"
+      fi
+      printf D | cat - "$work/image" "$work/solved" "$work/answers" |
+        "$t/next_run" | "$t/next_observe" |
+        paste -s -d ' ' - >> "$work/lines"
+      printf K | cat - "$work/image" "$work/solved" | "$t/next_run" > "$work/staged"
+      if ! "$work/collect" < "$work/staged" > "$work/table"; then
+        head -n 1 "$work/table" >> "$work/lines"
+      elif printf V | cat - "$work/staged" "$work/table" "$work/solved" |
+        "$work/generate" > "$work/program"; then
+        runtime=("$g"/runtime{,_texts,_integers,_quotients,_elements,_vectors,_turns,_counts,_utf8,_events}.lyr)
+        if head -n 1 "$work/program" | grep -q 'with floats'; then
+          runtime+=("$g"/runtime_{floats,fused}.lyr)
+        fi
+        if head -n 1 "$work/program" | grep -q 'with host$'; then
+          runtime+=(lyren/interpret/record.lyr "$g/test_host.lyr")
+        fi
+        cat "${runtime[@]}" "$work/program" | "$work/c0_wide" | "$work/lower" > "$work/native"
+        chmod 700 "$work/native"
+        "$work/native" < "$work/record" | paste -s -d ' ' - >> "$work/lines"
+      else
+        head -n 1 "$work/program" >> "$work/lines"
+      fi
+    else
+      printf 'unchecked\nunchecked\n' >> "$work/lines"
+    fi
+    awk -v n="$start" "$placed" "$work/lines" >> "$work/observed"
+  done
+  printf '\n' | cat "$work/observed" - "$shard" | "$work/cases"
+  for ((k = 0; ; k++)); do
+    printf 'W%d\n' "$k" | cat - "$shard" | "$work/cases" > "$work/source"
+    test -s "$work/source" || break
+    status=0
+    printf X | cat - "$work/source" | "$work/dependent" > "$work/reply" || status=$?
+    { printf 'D%d\n%d\n' "$k" "$status"; cat "$work/reply"; printf '\n'; } |
+      cat - "$shard" | "$work/cases"
+  done
+done 3< lyren/.x/runner/shards.txt
+"$work/cases" < "$work/lists"
+```

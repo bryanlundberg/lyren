@@ -160,7 +160,9 @@ and serials out of file names. Moving a case between shards preserves its ID.
 
 Use the products in [constraints.lyr](inference/application/constraints.lyr). A function
 has a signature and names its inputs in the clause. A type stays there, as in `(x : u8)`,
-only if the case is about that or about an inferred result. Each source is self-contained, and [`lyr fmt`](../../fmt/README.md#programs-in-raw-texts) lays it out unless `// verbatim` stands above it.
+only if the case is about that or about an inferred result. Each source is self-contained
+but for the modules of the [library](../../std/next/README.md) that it imports, and
+[`lyr fmt`](../../fmt/README.md#programs-in-raw-texts) lays it out unless `// verbatim` stands above it.
 The [reader](../runner/ir.lyr) parses [phase claims](../runner/claims.lyr) without running its declarations. Raw multiline strings
 preserve embedded escapes. Use a longer delimiter around an embedded triple quote. Keep
 invalid UTF-8 as a byte fixture in the [binary-safe corpus](../../../tests/README.md).
@@ -546,118 +548,11 @@ only its zero list as TYP.ERASE.012 does.
 
 ## Reproduce
 
-The [document runner](../../../tests/compiler/document/shards.lyr) includes these
-checks in the Linux bootstrap job. For focused runs on Linux x86-64
-use Bash from the repository root with an executable private directory.
-Use the [boot](../../elaborate/README.md#run-the-filters-by-hand) filters.
+[Replay the cases by hand](reproduce.md) has the commands for focused runs.
 
-```bash
-set -eo pipefail
-work=$(mktemp -d)
-seed=lyren/bootstrap/b0/native/linux0.static
-"$seed" < lyren/bootstrap/c0/core/compiler.b0 > "$work/c0"
-chmod 700 "$work/c0"
-# Some of these units have more bytes than this C0 reads. The wide one asks for 5 MiB
-# of memory and a parse for 2, which the seed refuses, so the lowerer of the tree comes
-# first.
-n=lyren/compiler/backends/native c=lyren/bootstrap/c0/core
-cat "$n"/{linux_x64,lower_entry}.lyr | "$work/c0" | "$seed" > "$work/lower"
-chmod 700 "$work/lower"
-bash .x/join.sh "$c"/{layout_wide,lexer,modules,image,signatures,expressions}.lyr \
-  "$c"/{variants,emit,clauses,b0_entry}.lyr |
-  "$work/c0" | "$work/lower" > "$work/c0_wide"
-chmod 700 "$work/c0_wide"
-common=(lyren/syntax/{memory.lyr,parser.files,output.lyr,observe.lyr})
-helpers=(tests/compiler/syntax/{checks,trees}.lyr)
-bash .x/join.sh lyren/syntax/{memory.lyr,lexer.files,output.lyr,text.lyr} \
-  tests/compiler/syntax/checks.lyr \
-  lyren/.x/runner/{summary,ir,claims,cases,lists,runs,aliases,pairs}.lyr |
-  "$work/c0_wide" | "$work/lower" > "$work/cases"
-bash .x/join.sh "${common[@]}" "${helpers[@]}" \
-  lyren/.x/runner/{ir,graphemes,operators,storage,resources}.lyr \
-  lyren/syntax/fixity.lyr lyren/.x/runner/replay.lyr |
-  "$work/c0_wide" | "$work/lower" > "$work/replay"
-bash .x/join.sh "${common[@]}" "${helpers[@]}" lyren/.x/runner/matrix.lyr |
-  "$work/c0_wide" | "$work/lower" > "$work/matrix"
-t=$(dirname "$(cat .work/boot-path)")/workspace-tools
-# The generator has more code than these lowerers take, so both of its filters are the
-# ones of the boot.
-cp "$t/next_collect" "$work/collect"
-cp "$t/next_generate" "$work/generate"
-g=lyren/generate d=lyren/compiler/dependent
-bash .x/join.sh "$d"/{dialect,arena,syntax,terms,faces,substitution,arithmetic}.lyr \
-  "$d"/{monomials,products,composition,transport,glue,kernel{,_paths,_sums},higher}.lyr \
-  "$d"/{kernel_{glue,ends,uses,calls},calls,uses,numbers,paths,univalence,modules,pairs}.lyr \
-  "$d"/{sums,groups,check,signatures,declarations,facts,display,specialize,executable}.lyr |
-  "$work/c0_wide" | "$work/lower" > "$work/dependent"
-chmod 700 "$work"/{cases,replay,matrix,collect,generate,dependent}
-"$work/matrix"
-printf U > "$work/lists"
-while read -r leaf <&3; do
-  shard=lyren/.x/tests/$leaf
-  printf T | cat - "$shard" | "$work/cases" | tee -a "$work/lists"
-  printf R | cat - "$shard" | "$work/cases" > "$work/requests"
-  "$work/replay" < "$work/requests"
-  printf O > "$work/observed"
-  for ((k = 0; ; k++)); do
-    printf 'S%d\n' "$k" | cat - "$shard" | "$work/cases" > "$work/given"
-    test -s "$work/given" || break
-    # A zero octet stands between the source and the recorded run of a case.
-    head -z -n 1 "$work/given" | tr -d '\0' > "$work/source"
-    tail -z -n +2 "$work/given" > "$work/record"
-    printf I | cat - "$work/source" | "$t/lsp_parse" > "$work/image"
-    printf G | cat - "$work/image" | "$t/next_groups" >> "$work/observed"
-    printf C | cat - "$work/image" | "$t/lsp_check" > "$work/checked"
-    # lsp_settle may answer before it reads the image, which would break a pipe.
-    printf Z | cat - "$work/checked" "$work/image" > "$work/settling"
-    "$t/lsp_settle" < "$work/settling" > "$work/verdict"
-    cat "$work/verdict" >> "$work/observed"
-    if grep -Eq '^accepted($| |, zero )' "$work/verdict"; then
-      printf E | cat - "$work/checked" "$work/image" | "$t/lsp_settle" > "$work/solved"
-      : > "$work/answers"
-      if test -s "$work/record"; then
-        printf H | cat - "$work/record" > "$work/answers"
-      fi
-      printf D | cat - "$work/image" "$work/solved" "$work/answers" |
-        "$t/next_run" | "$t/next_observe" |
-        paste -s -d ' ' - >> "$work/observed"
-      printf K | cat - "$work/image" "$work/solved" | "$t/next_run" > "$work/staged"
-      if ! "$work/collect" < "$work/staged" > "$work/table"; then
-        head -n 1 "$work/table" >> "$work/observed"
-      elif printf V | cat - "$work/staged" "$work/table" "$work/solved" |
-        "$work/generate" > "$work/program"; then
-        runtime=("$g"/runtime{,_texts,_integers,_quotients,_elements,_vectors,_turns,_counts,_utf8,_events}.lyr)
-        if head -n 1 "$work/program" | grep -q 'with floats'; then
-          runtime+=("$g"/runtime_{floats,fused}.lyr)
-        fi
-        if head -n 1 "$work/program" | grep -q 'with host$'; then
-          runtime+=(lyren/interpret/record.lyr "$g/test_host.lyr")
-        fi
-        cat "${runtime[@]}" "$work/program" | "$work/c0_wide" | "$work/lower" > "$work/native"
-        chmod 700 "$work/native"
-        "$work/native" < "$work/record" | paste -s -d ' ' - >> "$work/observed"
-      else
-        head -n 1 "$work/program" >> "$work/observed"
-      fi
-    else
-      printf 'unchecked\nunchecked\n' >> "$work/observed"
-    fi
-  done
-  printf '\n' | cat "$work/observed" - "$shard" | "$work/cases"
-  for ((k = 0; ; k++)); do
-    printf 'W%d\n' "$k" | cat - "$shard" | "$work/cases" > "$work/source"
-    test -s "$work/source" || break
-    status=0
-    printf X | cat - "$work/source" | "$work/dependent" > "$work/reply" || status=$?
-    { printf 'D%d\n%d\n' "$k" "$status"; cat "$work/reply"; printf '\n'; } |
-      cat - "$shard" | "$work/cases"
-  done
-done 3< lyren/.x/runner/shards.txt
-"$work/cases" < "$work/lists"
-```
-
-Count unique obligations by phase, including pending ones. The last request prints them,
-as in `phases: syntax 82 pass and 0 pending, check 1321 pass and 538 pending, ...`.
+Count unique obligations by phase, including pending ones. The last request there
+prints them, as in `phases: syntax 82 pass and 0 pending, check 1321 pass and 538
+pending, ...`.
 The document runner checks the count against [tally.lyr](../runner/tally.lyr) without
 recording the total. It pins how many [rules have
 evidence](../../../.x/coverage.md#rules-and-their-evidence). Report failed, unsupported,
