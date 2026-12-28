@@ -532,7 +532,7 @@ have to be. What takes the place of an operation has to be its result.
 [kept.lyr](kept.lyr) reads [calls](modules/calls.json) with a 66-byte
 limit on functions whose blocks the verifier can save. It restores `even`
 at a different address. At exactly 66 bytes, `odd` must stay off the
-[shelf](../../../../coda/graph/README.md#files). A second run makes `odd`
+[shelf](../../../../coda/graph/files.md). A second run makes `odd`
 return a missing value and checks the refusal. The first run also puts
 the blocks of 48 functions on the shelf, which has no room for all of them,
 and compares what comes back with what it put there.

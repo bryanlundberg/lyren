@@ -243,7 +243,7 @@ the predecessors before checking a back edge. In suite 52
 keeps all 1,044,960 cells within the step budget. Check the
 [pass cases](../tests/compiler/coda/graph/README.md#passes) and compare
 the final modules when changing [request sizes](../coda/graph/README.md#size-of-a-request).
-The optimizer [keeps the verifier's blocks](../coda/graph/README.md#files)
+The optimizer [keeps the verifier's blocks](../coda/graph/files.md)
 for the first pass when it fits the budget and reads functions. A new pass
 that returns 0 must leave the tables as it found them.
 `ranges`, `share` and `dead` also start with what the pass before them found and

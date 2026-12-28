@@ -606,61 +606,8 @@ room: a pass can make it three times as large at most.
 
 ## Files
 
-The [configuration](.config.lyr) lists the [modules](../../lyren/build/packages.md#modules)
-of `coda/graph` and its seven programs.
-
-| Program | Target |
-| --- | --- |
-| [check_main.lyr](check_main.lyr) | `//coda/graph:verify` |
-| [run_main.lyr](run_main.lyr) | `//coda/graph:evaluate` |
-| [compile_main.lyr](compile_main.lyr) | `//coda/graph:compile` |
-| [wasi_main.lyr](wasi_main.lyr) | `//coda/graph:compile_wasi` |
-| [optimize_main.lyr](optimize_main.lyr) | `//coda/graph:optimize` runs passes and checks each new function |
-| [halves_main.lyr](halves_main.lyr) | `//coda/graph:narrow` writes a module [without words of 64 bits](halves.md) |
-| [convert_main.lyr](convert_main.lyr) | `//coda/graph:convert` translates a module to [Wire v2](wire.md#the-way-back) or back |
-
-| File | Contents |
-| --- | --- |
-| [places.lyr](places.lyr) | Where a tool keeps a module, and so the limits |
-| [cells.lyr](cells.lyr) | Numbers of two and four bytes |
-| [words.lyr](words.lyr), [vocabulary.lyr](vocabulary.lyr) | The words of the format and the operations, and their spellings with tables of what each one takes and gives |
-| [text.lyr](text.lyr) | JSON from standard input, and lines of output |
-| [names.lyr](names.lyr) | Functions by name |
-| [reader.lyr](reader.lyr), [parts.lyr](parts.lyr) | The text of a module into cells, and pieces that its imports take too |
-| [imports.lyr](imports.lyr), [boundary.lyr](boundary.lyr) | [Imports](imports.md) in the cells, and how they are read |
-| [types.lyr](types.lyr), [signatures.lyr](signatures.lyr) | The text of a type, and the number of each signature of a [reference](references.md) |
-| [code.lyr](code.lyr) | Steps through the cells |
-| [dominators.lyr](dominators.lyr) | The block above each one, found in nearly linear time |
-| [flow.lyr](flow.lyr) | Blocks, their order and which ones dominate others. Below 64 blocks the walk records extra predecessors and back edges for each block. The general search uses the depth-first tree itself when every reachable edge starts in the subtree of its target's parent |
-| [homes.lyr](homes.lyr) | The block and the type of each value |
-| [work.lyr](work.lyr), [starts.lyr](starts.lyr) | The place and work of each function. Before verification, multiply the reader's count of calls to each callee by its result count. Scan the code for [functions without records](../../tests/compiler/coda/graph/README.md#passes) and after rewrites |
-| [segments.lyr](segments.lyr), [filled.lyr](filled.lyr) | [Start data](data.md) in a tool, and as a part of a WebAssembly module |
-| [check.lyr](check.lyr), [sight.lyr](sight.lyr), [usual.lyr](usual.lyr) | The rules of the graph, what a block can see and which types agree, and a short way through the instructions that most code consists of. `verify` also has those for [owned memory](owned.md#files) |
-| [number.lyr](number.lyr), [floats.lyr](floats.lyr), [lanes.lyr](lanes.lyr), [vectors.lyr](vectors.lyr) | What each operation computes, and the same for [floats](floats.md), for a lane and for [vectors](vectors.md) |
-| [features.lyr](features.lyr), [guards.lyr](guards.lyr), [exported.lyr](exported.lyr), [kinds.lyr](kinds.lyr) | The [features](features.md) and their guards, what an export may be, and whether a module has only words, for the tools that know no floats, no references and no atomic forms, whether it has [vectors](vectors.md) and whether it starts [threads](threads.md) |
-| [bounds.lyr](bounds.lyr), [window.lyr](window.lyr) | The least and the greatest number that an operation can give, what a result says about the inputs, and what a test of one item says about [its neighbours](bounds.md#items-of-a-window) |
-| [request.lyr](request.lyr) | The line in front of a module that is run |
-| [state.lyr](state.lyr) | The memory, the budget and the room of a run, and what each action does to them |
-| [orders.lyr](orders.lyr), [atomics.lyr](atomics.lyr) | Which orders an [atomic form](atomics.md) permits, and what it does in a run |
-| [run.lyr](run.lyr), [stack.lyr](stack.lyr), [threads.lyr](threads.lyr), [clocks.lyr](clocks.lyr), [races.lyr](races.lyr) | The interpreter, its frames, the turns and handles of [threads](threads.md), what each knows of the others, and which accesses race |
-| [shape.lyr](shape.lyr) | The nesting of blocks for WebAssembly |
-| [binary.lyr](binary.lyr) | Numbers in the binary format |
-| [wasm.lyr](wasm.lyr), [trees.lyr](trees.lyr), [slots.lyr](slots.lyr), [operands.lyr](operands.lyr), [instructions.lyr](instructions.lyr), [locals.lyr](locals.lyr), [constants.lyr](constants.lyr), [spans.lyr](spans.lyr), [word_ops.lyr](word_ops.lyr), [real_ops.lyr](real_ops.lyr), [vector_ops.lyr](vector_ops.lyr), [atomic_ops.lyr](atomic_ops.lyr), [table.lyr](table.lyr), [nans.lyr](nans.lyr), [marks.lyr](marks.lyr) | One function as WebAssembly, [where its values wait](webassembly.md), its instructions with what they take from the stack, the literals that share a local, how great an address can be, its operations on words, on floats and on [vectors](vectors.md#in-webassembly), its [atomic forms](atomics.md#in-webassembly), its [references](references.md#in-webassembly) with their table, and which [NaN](vectors.md#one-nan) has to be the one of Coda |
-| [host_call.lyr](host_call.lyr), [host_type.lyr](host_type.lyr), [preview1.lyr](preview1.lyr), [wasi_start.lyr](wasi_start.lyr) | [Imports in WebAssembly](imports.md#in-webassembly): a call, their types and entries, the functions of WASI Preview 1, and F0 start services |
-| [library.lyr](library.lyr), [sections.lyr](sections.lyr), [core_module.lyr](core_module.lyr), [setting.lyr](setting.lyr) | What an export does around its function if the module has imports, sections on their way out, the module that `compile` or a [component](../component/README.md) writes, and what every function of one module has to know about it |
-| [stand.lyr](stand.lyr) | What a pass knows about the values of a function |
-| [notes.lyr](notes.lyr) | What holds for the numbers of values in one block and those below it |
-| [interface.lyr](interface.lyr) | The inputs of all functions, and which of them go |
-| [packed.lyr](packed.lyr), [paired.lyr](paired.lyr) | [Words of 64 bits](shorter.md#halves-of-a-word) that a program takes apart and puts together, and two inputs of a block that are the halves of one |
-| [shorter.lyr](shorter.lyr), [regroup.lyr](regroup.lyr) | Tests and sums that need [fewer instructions](shorter.md), literals that stand in their way, and [inner sums](shorter.md#sums-of-an-inner-sum) |
-| [pen.lyr](pen.lyr) | The space for new code |
-| [rewrite.lyr](rewrite.lyr), [numbering.lyr](numbering.lyr), [plain.lyr](plain.lyr), [graft.lyr](graft.lyr), [detours.lyr](detours.lyr) | The function written again with that, which blocks it still has and their numbers, the instructions that only get other numbers, a function in the place of a call to it, and the edges that pass blocks |
-| [shelf.lyr](shelf.lyr), [idle.lyr](idle.lyr) | When the first pass fits the budget and reads functions, keep the blocks found during verification as space allows. The blocks and the record of passes that found nothing last until the code changes. A pass that returns 0 must leave the tables of stand.lyr as `begin` made them |
-| [fold.lyr](fold.lyr), [ranges.lyr](ranges.lyr), [dead.lyr](dead.lyr), [share.lyr](share.lyr), [pure.lyr](pure.lyr), [inputs.lyr](inputs.lyr), [line.lyr](line.lyr), [arms.lyr](arms.lyr), [thread.lyr](thread.lyr), [charges.lyr](charges.lyr), [frames.lyr](frames.lyr), [once.lyr](once.lyr), [loads.lyr](loads.lyr), [checks.lyr](checks.lyr), [gather.lyr](gather.lyr), [hoist.lyr](hoist.lyr), [seek.lyr](seek.lyr), [eight.lyr](eight.lyr) | The passes on one function, and the blocks that `seek` adds |
-| [summary.lyr](summary.lyr), [level.lyr](level.lyr), [demands.lyr](demands.lyr), [depth.lyr](depth.lyr), [questions.lyr](questions.lyr) | Whole-module function summaries: actions, traps and divergence, whether each function gives back its room, and [how much of it is left](frames.md#room-that-surely-is-there) when it starts |
-| [inline.lyr](inline.lyr), [embed.lyr](embed.lyr), [move.lyr](move.lyr), [given.lyr](given.lyr), [loop.lyr](loop.lyr), [halt.lyr](halt.lyr), [uncalled.lyr](uncalled.lyr) | The passes on calls |
-| [print.lyr](print.lyr), [print_types.lyr](print_types.lyr), [print_words.lyr](print_words.lyr), [passes.lyr](passes.lyr), [wanted.lyr](wanted.lyr), [portion.lyr](portion.lyr), [credit.lyr](credit.lyr), [written.lyr](written.lyr) | Cells as the text of a module, the words of the passes, the line in front of a module that asks for some of them, [how far the first one goes](groups.md#a-pass-in-several-requests), what small functions [cost less](reduction.md#request-size), and whether new code [fits the reader of Wire v2](wire.md#the-way-back) |
-| [halves.lyr](halves.lyr), [wide.lyr](wide.lyr), [helpers.lyr](helpers.lyr), [ink.lyr](ink.lyr) | A module [without words of 64 bits](halves.md): the walk, the operations, the functions for products and divisions, and the space for new code |
+A [page of its own](files.md) says what each file of `coda/graph` does and which program is
+which target.
 
 The [suites](../../tests/compiler/coda/graph/README.md) have a case for each code, for both
 sides of each limit and for each answer of the interpreter, the compiler and the optimizer.

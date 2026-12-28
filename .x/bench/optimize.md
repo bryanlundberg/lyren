@@ -42,7 +42,7 @@ The machine is the one of [the other measurements](optimizer.md), and the compil
 the one of `756502b7`. The usual
 order runs 61 passes over each function, and most of them find nothing. `optimize` had found
 the blocks of a function again for each group of passes, and what each value is for every
-pass. Now it [keeps both](../../coda/graph/README.md#files) until the function
+pass. Now it [keeps both](../../coda/graph/files.md) until the function
 has other code:
 
 - A pass that found nothing leaves the tables for the next one. If it looks at nothing but
