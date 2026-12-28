@@ -35,9 +35,10 @@ the table of the unit's declarations, and the generator reads the image and that
 and writes the program. The lists [collect.files](collect.files) and
 [generate.files](generate.files) [name their files](../elaborate/README.md#add-a-file).
 The sequential bootstrap builds `next_module` before either filter. It lowers
-[index arithmetic](indices/words.lyr) for both filters and
-[function phases](phases/phases.lyr) for the generator. Keep these full-dialect
-files first so their imports precede the S0 declarations in each joined unit.
+[hexadecimal digits](digits/digits.lyr) and [index arithmetic](indices/words.lyr)
+for both filters. It also lowers [function phases](phases/phases.lyr) for the
+generator. Keep these full-dialect files first so their imports precede the S0
+declarations in each joined unit.
 Both tools use the parser's arena, the tree loader and
 [shared.files](shared.files):
 [arena.lyr](arena.lyr), which holds the registers, tables, limits and verdicts,
@@ -112,7 +113,7 @@ These files follow.
 | | [conversions.lyr](conversions.lyr) lowers an integer type applied to a number, as the checker proved it. |
 | | [told.lyr](told.lyr) keeps the types that the checker found for the parameters of operations, for the elements of array literals and for values at build time, and makes the instances of the operations. |
 | | [captures.lyr](captures.lyr) makes the error of an attempt around failures of several types, in the order that the checker found. |
-| | [wide.lyr](wide.lyr) reads the numerals of numbers of more than one word and lowers what these numbers need. |
+| | [wide.lyr](wide.lyr) reads the numerals of numbers of more than one word and lowers what these numbers need. It shares the `option u4` [digit reader](digits/digits.lyr) with [names.lyr](names.lyr). |
 | | [helpers.lyr](helpers.lyr) lists the functions that the operations of long integers call, and writes each once. |
 | | [bounds.lyr](bounds.lyr) writes those that add, subtract and multiply. |
 | | [floats.lyr](floats.lyr) rounds the numerals of an `f32` and an `f64` with [literals.lyr](../interpret/literals.lyr) of the evaluator, which joins after it, and lowers `+`, `-`, `*`, `/`, `fma`, the root of an `f64` as one lane of `simd.sqrt`, the orders, `ieee.equal` and `bits.equal`. `bits.u64 x` and its siblings give the variables of the number another type. |
