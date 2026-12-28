@@ -44,6 +44,7 @@ and the evaluator say of them.
 | turn_race_tasks | The second task wins while the first is paused. | `value 2` |
 | turn_join_nested | A child of a join that is a join itself and pauses. | `value 6` |
 | turn_nested | A task with a scope whose task pauses. | `value 3` |
+| turn_loop | A loop that pauses in the body of a scope that belongs to a task. | `log turn`, `log child`, `log turn`, then `value 42` |
 | join_order | Joins of two futures, of a join, of one future and of none. | `log made`, `log a`, `log b`, then `value ((6, ("k", true)), (1, (2, ())), (3,), ())` |
 | join_tasks | A join of two tasks and a future. | `log a` to `log e`, then `value ((2, 1, 4), 3)` |
 | join_failed | A child that fails, so the next one never starts. | `log a`, `log b`, then `value err 7` |
@@ -65,5 +66,5 @@ task_alone unsupported.
 
 It accepts every turn program. It gives the same values and logs for turn_arms,
 turn_words, turn_scopes, turn_table, turn_times, turn_race, turn_join,
-turn_joins_failed, turn_join_nested, turn_race_tasks and turn_nested. A provider
+turn_joins_failed, turn_join_nested, turn_race_tasks, turn_nested and turn_loop. A provider
 and an operand around a pause are unsupported there, and so is turn_arena.
