@@ -65,9 +65,9 @@ let nests_too_deep : bytes -> bool :=
 // Then five half words for each declaration: when it was reached, counted from one,
 // the earliest open one that it leads to, the one that led to it and the one before it
 // among the open ones, both counted from one, and when the one was reached that has a
-// local of this name in scope. A stack of words follows. A quarter of a word is a node
+// local of this name in scope. A stack of words follows. An eighth of a word is a node
 // to read or, below the first node, a declaration whose names were all read. The lowest
-// bit says to read the node alone, and the next one that its names are bound there.
+// three bits say how to read the node.
 //
 // The hidden names grow towards the stack from the other end, each with what its last
 // half word was before. A node leaves the stack before it adds an end of a scope or
@@ -80,14 +80,15 @@ let callee_room  := syntax_node_limit + elaborate_declaration_limit * 2
 
 let callee_size  := callee_stack + callee_room * 4
 
-// How to read a node: alone or with those behind it, for uses or for locals.
-let read_uses   := 0
+// How to read a node: alone or with those behind it, and what its names are. A name in a
+// pattern may be a constructor, while a binding and an ascription always bind theirs.
+let read_uses     := 0
 
-let read_use    := 1
+let read_alone    := 1
 
-let read_locals := 2
+let read_patterns := 2
 
-let read_local  := 3
+let read_binders  := 4
 
 // A word from here on ends a scope. The rest counts the names hidden before it.
 let callee_scope := 1073741824
@@ -153,7 +154,7 @@ let open_callee : bytes -> bytes -> bytes -> u32 -> u32 :=
       | _ -> first_child b stated;
     let _ := put_callee w (index + 1) read_uses;
     let _ := put_scope w;
-    let _ := put_callee w value read_use;
+    let _ := put_callee w value read_alone;
     put_callee w typed read_uses
   )
 
@@ -172,7 +173,7 @@ let lead_back : bytes -> u32 -> u32 -> u32 :=
 let put_callee : bytes -> u32 -> u32 -> u32 :=
   | w word how -> match word with
     | 0 -> 0
-    | _ -> put_entry w (word * 4 + how)
+    | _ -> put_entry w (word * 8 + how)
 
 let put_scope : bytes -> u32 :=
   | w -> put_entry w (callee_scope + load_word w 20)
@@ -196,10 +197,10 @@ let read_callee_names : bytes -> bytes -> bytes -> u32 :=
       | _ -> (
         let entry := load_word w (callee_stack + count * 4 - 4);
         let _     := store_word w 0 (count - 1);
-        let word  := entry / 4;
+        let word  := entry / 8;
         let _     := match true with
           | _ when word < syntax_node_base -> close_callee b e w (word - 1)
-          | _ when entry < callee_scope    -> read_callee_node b e w word (entry % 4)
+          | _ when entry < callee_scope    -> read_callee_node b e w word (entry % 8)
           | _                              -> close_scope w (entry - callee_scope);
         read_callee_names b e w
       )
@@ -227,38 +228,40 @@ let read_callee_node : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// how is read_uses or read_locals. The child of a name is the one that a module gives,
+// how is without read_alone here. The child of a name is the one that a module gives,
 // see stand_for, and find_declaration follows it.
 let read_callee_parts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e w node part how -> match node_kind b node with
     | 1 -> match how with
       | 0 -> use_callee b e w node
-      | _ -> hide_name b e w node
+      | _ -> hide_name b e w node (how = read_binders)
     | _ when part = 0 -> 0
     | 11 -> put_apart b w part (match names_local b part with
-      | true  -> read_locals
+      | true  -> read_binders
       | false -> how)
-    | 14 -> put_callee w part read_locals
-    | 22 -> put_apart b w part read_uses
+    | 14 -> put_callee w part (match how with
+      | 0 -> read_patterns
+      | _ -> how)
+    | 21 -> put_callee w part how
+    | 22 -> put_apart b w part read_binders
     | 25 -> match labels_value b node part with
       | true  -> put_callee w (next_sibling b part) how
       | false -> put_apart b w part how
     | 26 -> (
       let _ := put_member b w (next_sibling b part);
-      put_callee w part read_use
+      put_callee w part read_alone
     )
-    | _  -> (
-      let _ := match true with
-        | _ when 0 < how -> 0
-        | _ when node_kind b node = tree_group -> 0
-        | _                                    -> put_scope w;
-      put_callee w part how
+    | _ when 0 < how -> put_callee w part read_patterns
+    | 8              -> put_callee w part read_uses
+    | _ -> (
+      let _ := put_scope w;
+      put_callee w part read_uses
     )
 
 // Read what stands behind the first part, and then that part.
 let put_apart : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b w part how -> (
-    let _ := put_callee w part (how + read_use);
+    let _ := put_callee w part (how + read_alone);
     put_callee w (next_sibling b part) read_uses
   )
 
@@ -292,11 +295,12 @@ let use_callee : bytes -> bytes -> bytes -> u32 -> u32 :=
   )
 
 // A constructor in a pattern is a use of it and binds nothing.
-let hide_name : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e w name -> (
+let hide_name : bytes -> bytes -> bytes -> u32 -> bool -> u32 :=
+  | b e w name binds -> (
     let found := find_declaration b e name;
     match true with
       | _ when found = 0 -> 0
+      | _ when binds     -> hide_callee w (found - 1)
       | _ when declaration_kind e (found - 1) = kind_constructor ->
         reach_callee b e w (found - 1)
       | _ -> hide_callee w (found - 1)
