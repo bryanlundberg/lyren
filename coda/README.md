@@ -91,8 +91,9 @@ The [F2 tools](ownership/README.md) check who owns each byte, before a program r
 refuse a use after `free`, a read of bytes that nobody wrote and a leak. What
 they accept they can lower to Wire v1. The profile is
 [proposed](.x/spec/ownership.md). `verify` of the graph has [the same
-rules](graph/owned.md) for both formats, and `evaluate` runs such a module. The tools that
-change or compile a graph refuse its forms.
+rules](graph/owned.md) for both formats, and `evaluate` runs such a module. `verify`
+also decides about [trees and nullable pointers](graph/roots.md) in Wire v2. The tools that
+change or compile a graph refuse all of these forms.
 
 ## How Lyren uses it
 

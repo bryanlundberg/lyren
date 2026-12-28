@@ -9,8 +9,8 @@ where they are about memory.
 
 Flat memory, `enter`, `leave`, `room` and `spend` exist in [upstream Wire v1][graph]
 today. The [verifier](../../graph/owned.md) and the interpreter of the graph have sections 2
-to 7. No tool reads the forms of sections 8 and 9. F1 to F4, M2 and M3
-are steps of the [order of work](overview.md). What each form does stands in the
+to 7. The verifier also has the shapes of section 9, and no other tool reads them yet. None
+reads the forms of section 8. F1 to F4, M2 and M3 are steps of the [order of work](overview.md). What each form does stands in the
 [instruction tables](instructions.md#6-owned-memory).
 
 ## 1. Two memories
@@ -417,7 +417,7 @@ care for the cache. Coda trusts it like a foreign declaration.
 A list or a tree keeps the pointer to a node inside another node. `store_at "ptr"`
 writes it. After `load_at "ptr"` the verifier knows the address but no grant. The duty
 to free the node must have been somewhere in between, and an `own` cannot be in memory.
-There is no rule for that yet. Three are possible.
+Three rules for that are possible.
 
 | Way | How | Cost |
 | --- | --- | --- |
@@ -426,11 +426,15 @@ There is no rule for that yet. Three are possible.
 | Flat memory | Such data stays there | No facts about aliasing inside of trees |
 
 Flat memory needs no decision and is the start. Shapes are the recommendation, because
-the data declarations of Lyren have the same form. They are step F4. An experiment comes
-first, with a tree and with a list that is reversed in place. Nobody fixes the encoding
-before.
+the data declarations of Lyren have the same form. They are step F4, and the
+[records](wire-v2-records.md#shapes) have their encoding. An experiment came first: the
+[verifier](../../graph/roots.md) accepts a
+[tree](../../../tests/compiler/coda/wire/tree.txt) and a
+[list that is reversed in place](../../../tests/compiler/coda/wire/reversed.txt). In this
+form a node changes hands as a whole. `pack` takes all of it and the trees below it, and
+`unpack` gives them back, so no access reads or writes a link.
 
-The first two ways have to keep these rules:
+A form in which `load_at` or `store_at` reaches a pointer has to keep these rules:
 
 - A pointer is read only from a place where `store_at "ptr"` wrote it, or where one
   `copy_at` put all bytes of it. A pointer that was written in parts, filled or stored

@@ -169,7 +169,7 @@ track.
 | | F1. `f32` and `f64` in reader, verifier and interpreter | The numeric cases of Lyren |
 | | F2. `slot`, `alloc`, accesses, `split`, `merge`, lending to calls, outcomes | Each claim of the verifier has a module that is refused without it. The interpreter tracks objects and never contradicts the verifier |
 | | F3. Atomics and threads on flat memory, which need F0 only. Then those on owned memory, `share` and volatile, which need F2 | The scenarios of Lyren's [memory model][l22] |
-| | F4. Shapes for pointers in memory, if the experiment succeeds | A tree and a reversed list verify |
+| | F4. Shapes for pointers in memory | A tree and a reversed list verify, which they [do](../../graph/roots.md). The interpreter and the text of Wire v2 follow |
 | | F5. [Vectors and processor features](vectors.md), which need F0 and F1 | The byte count of the design book gives the same for lengths 0, 1, 15, 16, 17, 31, 32 and 33 with and without vectors. `v128` is done [but for most lowerers](../../graph/vectors.md#the-other-tools), and `feature` [for AVX2](../../graph/features.md) |
 | **After these** | Passes that use tokens, certificates, loops as vectors, further targets | The [optimization plan](optimization.md) and its measurements |
 
@@ -239,7 +239,7 @@ own objects, lend them to calls and return them. These things are left.
 | 3 | Units that are compiled apart | An import never has the internal convention, and two units choose the same flat addresses | That convention inside of one build, and flat data with a movable base |
 | 4 | An index into owned memory that Lyren has proved and the [rules for bounds](memory.md#how-a-bound-is-shown) do not show, without a comparison. Lyren [demands that][l30p] | A module carries no proof | Certificates (decision C). A length that is needed for the proof is kept |
 | 5 | A thread that gets a `state`, and two threads with a grant for the same bytes | `thread` passes a word | A thread that takes a list of grants as a call does, and gives them back at its join |
-| 6 | An owned object in a tree, a list or a sum that stays a value | A `state` is never stored | [Shapes](memory.md#9-pointers-in-memory), step F4 |
+| 6 | An owned object in a tree, a list or a sum that stays a value | A `state` is never stored | [Shapes](memory.md#9-pointers-in-memory), step F4. The [verifier](../../graph/roots.md) has them |
 | 7 | `option (ref a)` in one word, which [Lyren promises][l24] on native targets | `ptr` has no null, and an address in flat memory has 4 bytes | A pointer that may be absent, with an ending that asks. It comes with F4 |
 | 8 | In owned memory: an empty vector without a request, two providers of storage (`with (alloc r)`), bulk arena reset, a leak that Lyren permits, C-layout records passed by value in `imports`/`exports`, and stored `has f` evidence passed to open callees | No form | One small form or rule for each |
 
@@ -261,7 +261,7 @@ The order of work still lacks owned memory and references in the native lowering
 | --- | --- |
 | Do the new forms need another version number? | An old reader refuses them already. Upstream decides |
 | May a trap report its reason? (Q4) | Yes, as a diagnostic that no program can read |
-| Shapes, certificates or flat memory for trees? | Flat memory now, shapes after an experiment |
+| Shapes, certificates or flat memory for trees? | Flat memory now. The [experiment](memory.md#9-pointers-in-memory) with shapes succeeded, so they are next |
 
 [graph]: ../../graph/README.md
 [lift]: ../../lift/README.md

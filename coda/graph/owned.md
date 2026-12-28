@@ -5,7 +5,8 @@
 
 `verify` reads the [types](../.x/spec/types.md#31-grants-in-a-type) and the
 [instructions and endings](../.x/spec/instructions.md) of the profile F2 in both formats, and
-those of F3 for [shared grants](#shared-grants).
+those of F3 for [shared grants](#shared-grants). [Trees and nullable pointers](roots.md)
+have a page of their own.
 It holds them to the rules of the [graph](README.md#refusals), to those below and to the
 [rules of ownership](../.x/spec/memory.md). A fault gets its `P`, `G` or `F` code.
 [`convert`](wire.md#the-way-back) does the same and then writes the module in the other
@@ -161,7 +162,8 @@ same tool without the rules of ownership shows what they would have let through:
 | [owned_text.lyr](owned_text.lyr), [owned_forms.lyr](owned_forms.lyr) | How they are read from Wire v1. Every tool has these |
 | [owned_check.lyr](owned_check.lyr) | The rules of the graph for them. This file and those below are only in the tools that check these rules |
 | [owned_rules.lyr](owned_rules.lyr) | The rules of ownership for each instruction and ending of a function |
-| [owned_paths.lyr](owned_paths.lyr), [owned_phis.lyr](owned_phis.lyr) | What holds where a block begins, what has to be used from there on, and which inputs are always the same value |
+| [owned_paths.lyr](owned_paths.lyr), [owned_phis.lyr](owned_phis.lyr) | What holds where a block begins, and which inputs are always the same value |
+| [owned_debts.lyr](owned_debts.lyr) | What has to be used from a place on |
 | [owned_loans.lyr](owned_loans.lyr), [owned_foreign.lyr](owned_foreign.lyr) | What a call takes and gives back, and what that of an import has to show too |
 | [owned_lists.lyr](owned_lists.lyr) | What the list in a type says, and whether its alignments are powers of two |
 | [owned_grants.lyr](owned_grants.lyr), [owned_sets.lyr](owned_sets.lyr) | Accesses, `split`, `merge` and `free` in a set of grants, and the sets, objects, pointers and owners |

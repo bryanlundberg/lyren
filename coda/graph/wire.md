@@ -12,8 +12,8 @@ their input, and `convert` [translates](#the-way-back) from one to the other.
 [`coda_asm`](asm.md) makes a `.cw` module of that.
 
 Reader and writer take F0, F1, P2, M2, the flat atomic forms, `spawn` with
-`join`, [`wait` and `wake`](threads.md#sleep), F5 and [F2](#owned-memory). Of the tools
-only `verify` and `convert` go on with F2.
+`join`, [`wait` and `wake`](threads.md#sleep), F5 and [F2](#owned-memory). The reader also
+takes [F4](roots.md), with which only `verify` goes on.
 
 | File | Contents |
 | --- | --- |
@@ -24,6 +24,7 @@ only `verify` and `convert` go on with F2.
 | [wire_types.lyr](wire_types.lyr) | Signatures and the other entries of the types, and their numbers in the graph |
 | [wire_owned.lyr](wire_owned.lyr) | Alignments, owners and grants in the types and in the inputs of blocks |
 | [wire_objects.lyr](wire_objects.lyr) | Instructions and endings for owned memory |
+| [wire_roots.lyr](wire_roots.lyr) | The [shapes](roots.md#shapes) of trees |
 | [wire_constants.lyr](wire_constants.lyr) | Constants by their number |
 | [wire_imports.lyr](wire_imports.lyr) | Imports, with the rules of [boundary.lyr](boundary.lyr) |
 | [wire_functions.lyr](wire_functions.lyr) | Signatures and exports of functions |
@@ -208,7 +209,7 @@ These lines are no verdict about a module:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The header claims F4, or the module has a part of it or a [volatile access](owned.md#shared-grants). Also a module with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `evaluate`, `convert` and `coda_dis` |
+| `unsupported profile` | The module has a [volatile access](owned.md#shared-grants). Also a module with [F4](roots.md) for each tool but `verify`, and one with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `evaluate`, `convert` and `coda_dis` |
 | `unsupported feature` | A feature with a right name that the graph does not have |
 | `unsupported export` | An export for C. The graph has no such form |
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than those of Wire v1 |

@@ -1,8 +1,9 @@
 # Wire v2 records
 
-Status: approved ([ADR-084](decisions.md#adr-084)), not implemented. These layouts complete
+Status: approved ([ADR-084](decisions.md#adr-084)). [Wire v2 in the graph](../../graph/wire.md)
+says which of them the tools read. These layouts complete
 the [binary format](wire-v2-binary.md) and [text notation](wire-v2-text.md).
-[Vectors](../tests/wire-v2.md) are expectations for future readers.
+[Vectors](../tests/wire-v2.md) have the expected bytes.
 
 ## Conventions
 
@@ -250,7 +251,8 @@ visited set. Reject unused entries. Each child occupies eight bytes at the
 given offset, aligned to eight, disjoint, wholly inside the object and in
 increasing offset order. Size is positive, alignment a power of two and at
 least eight for nodes with children. Other bytes are payload. Recursion
-crosses a pointer slot only. Check the table once without unfolding a tree.
+crosses a pointer slot only. Check the table once without unfolding a tree. A layout that
+breaks one of these rules is G16 at the shape.
 
 The P3 producer lowers a recursive sum by assigning one shape to its
 payload layout, putting a tag in the payload for distinct constructors
