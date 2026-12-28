@@ -8,9 +8,11 @@
 // A space and a character above 127 can stand in the path and behind it, as people
 // type them. The server takes neither. Nothing here looks up a host or opens a
 // connection.
-let env.core.array.(slice)
+let env.core.array.(slice, vec)
 let env.core.bool.(bool, decide_bool, false, true)
-let env.core.effect.(attempt, fail)
+let env.core.effect.(attempt, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, mut, ref)
 let env.core.num.(u8, u32)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok)
@@ -20,6 +22,7 @@ let env.std.net.address
 let env.std.parse.(natural)
 let env.std.text
 let env.std.text.ascii
+let env.std.vec
 
 // Who answers for the URL. The host of [::1] is ::1. A port can be empty, as in
 // http://a:/, and is then a port that is given. It keeps its leading zeros.
@@ -82,6 +85,31 @@ let {pub} join : url -> string :=
     let path := spelled in_path it.path 0 0 "";
     let lead := lead_of it (string.view path);
     "${front}${place_of it.server}${lead}${path}${led "?" it.query}${led "#" it.fragment}"
+  )
+
+// The text of the place that a link on a page leads to, by section 5.2 of the RFC. The
+// first parts are those of the page and have a scheme. The segments . and .. of the
+// path are worked out, but not in a path like that of mailto:a@b.example, which does
+// not start with / and has a meaning of its own. The time grows with the length of
+// the two paths.
+let {pub} resolve : url -> url -> string / alloc, fail oom :=
+  | page link -> (
+    let room := arena 4294967295;
+    let made := mut (vec.empty_in room ());
+    match (link.scheme, link.server, code_at (str.bytes link.path) 0) with
+      | (some _, _, 47)   -> rooted link.scheme link.server link made
+      | (some _, _, _)    -> join link
+      | (none, some _, _) -> rooted page.scheme link.server link made
+      | (none, none, 256) ->
+        join (
+          scheme   := page.scheme,
+          server   := page.server,
+          path     := page.path,
+          query    := either link.query page.query,
+          fragment := link.fragment,
+        )
+      | (none, none, 47)  -> rooted page.scheme page.server link made
+      | _                 -> beside page link made
   )
 
 // What a problem is in words, to stand behind the text.
@@ -203,6 +231,125 @@ let is_port : str -> bool :=
   | port -> match natural 65535 port with
     | ok _  -> true
     | err _ -> false
+
+// The link with its own path, without the segments of dots.
+let rooted :
+  option str -> option server -> url -> mut {r} (vec u8) ->
+    string / alloc, fail oom, state r :=
+  | scheme host link made -> (
+    undotted (str.len link.path + 1) link.path 0 made;
+    join (
+      scheme   := scheme,
+      server   := host,
+      path     := read made,
+      query    := link.query,
+      fragment := link.fragment,
+    )
+  )
+
+// The path of the link in place of the last segment of the page.
+let beside : url -> url -> mut {r} (vec u8) -> string / alloc, fail oom, state r :=
+  | page link made -> (
+    let merged := match (page.server, str.len page.path) with
+      | (some _, 0) -> "/${link.path}"
+      | _           -> "${folder_of page.path}${link.path}";
+    undotted (str.len (string.view merged) + 1) (string.view merged) 0 made;
+    join (
+      scheme   := page.scheme,
+      server   := page.server,
+      path     := read made,
+      query    := link.query,
+      fragment := link.fragment,
+    )
+  )
+
+let either : option str -> option str -> option str :=
+  | (some it) _ -> some it
+  | none other  -> other
+
+// A path up to its last /, with it.
+let folder_of : str -> str :=
+  | path -> part 0 (behind_slash (str.bytes path) (str.len path)) path
+
+// The offset behind the last / in front of an offset, or 0.
+let behind_slash : bytes -> u32 -> u32 :=
+  | _ 0 -> 0
+  | data at when code_at data (at - 1) = 47 -> at
+  | data at -> behind_slash data (at - 1)
+
+// Put the path behind what made has, without the segments . and .., of which the
+// second takes the one in front of it away. Each step reads one segment with the /
+// in front of it. left counts the bytes of the path, of which each step reads one or
+// more.
+let undotted : u32 -> str -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ _ -> ()
+  | left path from made when from < str.len path -> (
+    let data := str.bytes path;
+    let lead := match code_at data from with
+      | 47 -> 1
+      | _  -> 0;
+    let stop := slash_from data (from + lead);
+    let dots := dots_in data (from + lead) stop;
+    taken dots (part from stop path) made;
+    closed dots lead stop (str.len path) made;
+    undotted (left - 1) path (onward dots lead stop (str.len path)) made
+  )
+  | _ _ _ _ -> ()
+
+// The offset of the first / at an offset or behind it, or the end.
+let slash_from : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data -> (
+    match data[at] with
+      | 47 -> at
+      | _  -> slash_from data (at + 1)
+  )
+  | _ at -> at
+
+// How many dots a segment is: 1 for . and 2 for .., and 0 for each other one.
+let dots_in : bytes -> u32 -> u32 -> u32 :=
+  | data at stop -> match (stop - at, code_at data at, code_at data (at + 1)) with
+    | (1, 46, _)  -> 1
+    | (2, 46, 46) -> 2
+    | _           -> 0
+
+// A segment that is no dots goes behind the bytes. Two dots cut the last segment and
+// the / in front of it off, which reads the bytes that it cuts and no others.
+let taken : u32 -> str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 piece made -> put piece made
+  | 1 _ _        -> ()
+  | _ _ made     -> vec.truncate (last_start made) made
+
+let put : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | piece made -> match vec.append (str.bytes piece) made with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let last_start : ref (vec u8) -> u32 :=
+  | made -> match behind_slash (vec.view made) (vec.len made) with
+    | 0  -> 0
+    | at -> at - 1
+
+// Dots at the end of a path leave the / in front of them.
+let closed :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ _ _ -> ()
+  | _ 0 _ _ _ -> ()
+  | _ _ stop end made when stop = end -> put "/" made
+  | _ _ _ _ _ -> ()
+
+// The path that the bytes are. Each cut is at a /, hence between two characters, so
+// the second arm never runs.
+let read : ref {r} (vec u8) -> str :=
+  | made -> match str.from_utf8 (vec.view made) with
+    | ok path -> path
+    | err _   -> ""
+
+// Where the next segment starts. Dots without a / in front take the one behind them
+// away.
+let onward : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | 0 _ stop _ -> stop
+  | _ 0 stop end when stop < end -> stop + 1
+  | _ _ stop _ -> stop
 
 let place_of : option server -> string :=
   | none    -> ""
