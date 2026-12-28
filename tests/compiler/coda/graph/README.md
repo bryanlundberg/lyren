@@ -28,7 +28,6 @@ MODULE is a file of [modules](modules/) without its extension, or `sum` for the
 | `OLD => NEW` | The first OLD of the text |
 | `in @f: OLD => NEW` | The first OLD from the function `f` on |
 | `cw OLD => NEW` | These bytes of the module, in hex. OLD has to stand there once, and NEW is as long |
-| `json OLD => NEW` | The first OLD of the same module in JSON |
 
 `\n` stands for a line break. An OLD that is not there fails the suite. ANSWER is `valid`
 or the whole refusal, and it says who refuses:
@@ -42,29 +41,16 @@ or the whole refusal, and it says who refuses:
   only name a value above it, so a value that is not there yet is
   [`T8`](../../../../coda/graph/asm.md#answers) and not `G1`.
 
-The lines with `json` go when the tools stop reading
-[Wire v1](../../../../coda/graph/README.md#wire-v1). For the module `limit` the verifier
-gives every answer.
+For the module `limit` the verifier gives every answer.
 
-The [reader](../../../../coda/graph/text.lyr) matches required field names as it reads.
-Another valid name gives P4 at the next token. An invalid letter gives P2 at that byte
-even after a mismatch.
-
-For [scalar types](../../../../coda/graph/types.lyr) the first two bytes select a
-candidate. A short name such as `i3`, a wrong digit as in `i34` and a longer name such
-as `f64x` all give P8 at the next token. An invalid byte still gives P2 at that byte,
-even if the reader has already ruled out every type, as in `j32A` and `f9_!`.
-
-Three unknown operations start in the same [table slots](../../../../coda/graph/words.lyr)
-as known ones. `consacd` shares the first four bytes of `const`, and `ayyurn` the last
-four of `return` with the terminator. The [atomic case](atomic_cases.txt) checks the
-middle too, since `atomaacroad` shares both ends of `atomic_load`.
+An unknown word can want the same slot in the
+[table of words](../../../../coda/graph/asm_words.lyr) as a known one, as `wuae` does with
+`wrap`. The search then goes on and finds nothing.
 
 For the module `limit`, EDIT is a request to [limits.lyr](limits.lyr), which writes a
 module of that size. Each limit has a line for the largest module that fits and one for
 the next larger one. A tool also refuses a module that could spend its budget, so rows
-of a few thousand blocks have such lines too. The same program writes a byte behind a
-module that a line of a table cannot hold. For the module `apart`, EDIT is the number of
+of a few thousand blocks have such lines too. For the module `apart`, EDIT is the number of
 functions that [apart.lyr](apart.lyr) writes. Their loads take turns at many addresses,
 and a pass that looks for each one among the last accesses spends its budget before it
 has an answer. For the module `stretched`, [stretched.lyr](stretched.lyr) writes sums
@@ -225,7 +211,6 @@ the steps of `compile`.
 | [spent](modules/spent.coda), [pages](modules/pages.coda) | All units of a program, with no memory and with 17 pages |
 | [streaks](modules/streaks.coda) | Several bytes of the input or the output in a row, as words, as halves, in the wrong order, where the word is gone and others with one value take its register, and where units, room or bytes end in between |
 | [deep](modules/deep.coda), [long](modules/long.coda) | Many open calls, and more output than a buffer holds |
-| [unknown](modules/unknown.json) | An instruction that does not exist |
 
 A refusal tells little unless the same module without the fault is valid, so each module
 has a line of its own with `-`. To see whether the suite notices a wrong rule, change
