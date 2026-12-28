@@ -154,7 +154,8 @@ g;x=1/../y     http://a/b/c/y
 | `request_host : url -> option string` | `some "a:8080"`, the host with a port that is not empty, without the user |
 | `request_port : url -> option u32` | `some 8080`, the given port or the one of the scheme |
 
-- A URL without a server has no host and no port.
+- A URL without a server has no host and no port. A server with an empty host, as in
+  `file:///etc/hosts` and `http://:8080/`, has neither too.
 - `http` and `ws` have the port 80, `https` and `wss` 443, and `ftp` 21, also in capital
   letters. An empty port, as in `wss://a:`, counts as none. Each other scheme without
   a port has `none`, and so has a port above 65535 from a program.
@@ -206,7 +207,7 @@ and as a native program, and ends with the errors for bytes in the place of a te
 for parts that outlive their text.
 
 The [requests](../../../tests/next/net/url/requests.lyr) are the 18 of the library in S0,
-which has the answers of `RequestURI` and `Host` of `net/url` of Go, and 7 for records
-that no text gives.
+which has the answers of `RequestURI` and `Host` of `net/url` of Go, 5 for an empty
+host and 7 for records that no text gives.
 
 The module does not read the pairs of a query yet. The library in S0 does.
