@@ -144,3 +144,20 @@ lyren/syntax/tokens.lyr. The second filter reads the image again: on darwin-01 a
 long as one filter took for both. The runtime of a test holds 4,096 slots, 256 literal
 texts, 256 built ones and 64 KiB of arrays in 183,488 bytes and walks trees recursively
 for drops and the final check.
+
+## Room for the generator itself
+
+C0 compiles the filter `next_generate` as one unit, so its own source has limits too. On
+28 December 2026, at `56753e1377`:
+
+| Of the unit | Size | What C0 takes | Share |
+| --- | ---: | ---: | ---: |
+| Bytes | 1,571,509 | 1,835,007 | 86 % |
+| Tokens | 305,341 | 327,678 | 93 % |
+| Instructions | 423,201 | 455,000 | 93 % |
+
+The unit grew by 14 % in one day. An image of B0 ends at 458,752 instructions, so C0
+cannot be given much more. Therefore work on the speed of programs goes into
+[next_coda](../coda/README.md) and the passes of [Coda](../../coda/graph/README.md), and
+the generator takes repairs and what the language needs in both. A larger change says in
+its pull request what it adds to the rows `C0 wide next_generate` of the job `report`.

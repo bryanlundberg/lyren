@@ -396,6 +396,25 @@ goals. For work outside this table, follow the
 and examples. [CI coverage](../.x/coverage.md) describes how to read adapter
 results.
 
+## Decisions to build on
+
+These were made without asking the owner first and can be opened again in the place that
+the row names. Nothing waits for an answer.
+
+| Decision | Where to read on |
+| --- | --- |
+| S0 goes away step by step. A workspace that names no dialect gets the full one, then forms, Playground and guide, programs that read, units, directories and the seed | [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409) |
+| The generator takes no more work on speed, since C0 has room for 7 % more of it | [Its limits](../lyren/generate/limits.md#room-for-the-generator-itself) |
+| `println`, `print` and `debug` are imported from `env.std.io`. The code base moves to them by directory, then a `log` without its import becomes an error | [Output](../lyren/.x/spec/30-execution.md#output) |
+| A function has one form, `let f : a -> b -> c := \| x y -> …`, and no types where the checker finds them | [Contributing](CONTRIBUTING.md) |
+| #4405 comes back as [#4471](https://github.com/ubugeeei-prod/lyren/pull/4471) once its programs keep to their budget in the replay | [#4466](https://github.com/ubugeeei-prod/lyren/pull/4466) |
+
+A pull request whose author asks to wait stays open and is kept free of conflicts:
+[#4261](https://github.com/ubugeeei-prod/lyren/pull/4261) has four points for its author
+to decide, [#3935](https://github.com/ubugeeei-prod/lyren/pull/3935) waits for
+measurements and [#3569](https://github.com/ubugeeei-prod/lyren/pull/3569) follows the
+steps of its design.
+
 ## Land a change
 
 - CI runs every suite on each push of a pull request in about seven minutes.
