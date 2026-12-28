@@ -27,7 +27,7 @@ common=(lyren/syntax/{memory.lyr,parser.files,output.lyr,observe.lyr})
 helpers=(tests/compiler/syntax/{checks,trees}.lyr)
 bash .x/join.sh lyren/syntax/{memory.lyr,lexer.files,output.lyr,text.lyr} \
   tests/compiler/syntax/checks.lyr \
-  lyren/.x/runner/{summary,ir,claims,cases,lists,runs,aliases,pairs}.lyr |
+  lyren/.x/runner/{summary,ir,claims,cases,lists,runs,aliases,previews,pairs}.lyr |
   "$work/c0_wide" | "$work/lower" > "$work/cases"
 bash .x/join.sh "${common[@]}" "${helpers[@]}" \
   lyren/.x/runner/{ir,graphemes,operators,storage,resources}.lyr \

@@ -269,16 +269,16 @@ it names observes it: [the next-dialect checker](#the-next-dialect-checker)
 or [the dependent checker](#the-dependent-checker). A run says `pass`
 only where [the reference evaluator](#the-reference-evaluator) observes
 it, and a native run only where [compiled code](#compiled-code) does.
-Other checks, runs and editor observations stay `pending` until an
-adapter observes them. Neither a pending nor a missing phase earns a pass.
+A preview says `pass` only where [the editor](editor.md) shows it. Others stay `pending`
+until an adapter observes them. Neither a pending nor a missing phase earns a pass.
 
 [cases.lyr](../runner/cases.lyr) is the only reader of case data,
 [lists.lyr](../runner/lists.lyr) adds request `U`, whose counts
 [summary.lyr](../runner/summary.lyr) prints,
 [runs.lyr](../runner/runs.lyr) the claims of a run,
-[aliases.lyr](../runner/aliases.lyr) writes out a type that a claim names, and
-[pairs.lyr](../runner/pairs.lyr) completes it with the requests that pair
-cases with observations. It reads
+[aliases.lyr](../runner/aliases.lyr) writes out a type that a claim names,
+[previews.lyr](../runner/previews.lyr) asks the editor, and [pairs.lyr](../runner/pairs.lyr)
+completes it with the requests that pair cases with observations. It reads
 each shard with the lexer alone and checks every case before any replay:
 the ID is DOMAIN.FAMILY.NNN in the family of the shard's first case, each
 `at` lies on its line, and each claim fits its phase. Request `T` lists

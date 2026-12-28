@@ -1,0 +1,191 @@
+// What an editor shows for a case. Request P and a number write what an editor sends to
+// lyr lsp for the case of that number among those whose preview passes: it opens the
+// source, hovers over the text of at and asks there for an edit. Request Q, the number,
+// the length of the replies and the replies then come before the shard. The hover has
+// to show that text with its preview as the type and the message below it. The server
+// words the message only for an edit that the checker accepts, and it has to offer that
+// edit. cases.lyr comes first, and pairs.lyr after this file reads the requests.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let preview_request : u32 -> u32 :=
+  | request -> match request with
+    | 80 -> (
+      let wanted := case_number 0;
+      preview_of (shard_reader 86) request (cases_before wanted) ""
+    )
+    | 81 -> (
+      let wanted  := case_number 0;
+      let replies := alloc (case_number 0);
+      let _       := read_replies replies 0;
+      preview_of (shard_reader 86) request (cases_before wanted) replies
+    )
+    | _  -> case_fail "request" "expected T, R, U, S, O, W, D, P or Q"
+
+let read_replies : bytes -> u32 -> u32 :=
+  | replies i -> match i with
+    | _ when i = size replies -> 0
+    | _ -> match read 0 with
+      | 4294967295 -> case_fail "replies" "cut short"
+      | c -> (
+        let _ := put (replies, i, c);
+        read_replies replies (i + 1)
+      )
+
+let preview_of : case_reader -> u32 -> search -> bytes -> u32 :=
+  | r request place replies -> match place with
+    | reached -> 0
+    | cases_before wanted -> match wanted with
+      | _ when at_end r -> 0
+      | _ -> (
+        let next := preview_case request wanted replies (read_case r);
+        preview_of r request next replies
+      )
+
+let preview_case : u32 -> u32 -> bytes -> fixture -> search :=
+  | request wanted replies (fixture (
+      id, origin, dialect, environment, source, parsed, checked, ran, edited, model
+    )) -> match edited with
+    | no_preview -> cases_before wanted
+    | previewed (status, at, preview, message) -> match status with
+      | pending -> cases_before wanted
+      | passes  -> match wanted with
+        | 0 -> (
+          let _ := match request with
+            | 80 -> put_session source at
+            | _  -> preview_shows id at preview message replies;
+          reached
+        )
+        | _ -> cases_before (wanted - 1)
+
+// Each message goes into a buffer first, since its length comes before it. A step takes
+// the place behind what the buffer has and gives the next one.
+let message_size := 65536
+
+let put_session : bytes -> location -> u32 :=
+  | source at -> (
+    let out := alloc message_size;
+    let _   := begin_message out "\"id\":1,\"method\":\"initialize\""
+      |> write_in out "{\"capabilities\":{},"
+      |> write_in out "\"initializationOptions\":{\"dialect\":\"full\"}}"
+      |> send_message out;
+    let _ := begin_message out "\"method\":\"textDocument/didOpen\""
+      |> write_in out "{\"textDocument\":{\"uri\":\"case\",\"version\":1,\"text\":"
+      |> quote_in out source
+      |> write_in out "}}"
+      |> send_message out;
+    let _ := begin_message out "\"id\":2,\"method\":\"textDocument/hover\""
+      |> write_in out "{\"textDocument\":{\"uri\":\"case\"},\"position\":"
+      |> place_in out source at
+      |> write_in out "}"
+      |> send_message out;
+    begin_message out "\"id\":3,\"method\":\"textDocument/codeAction\""
+      |> write_in out "{\"textDocument\":{\"uri\":\"case\"},\"range\":{\"start\":"
+      |> place_in out source at
+      |> write_in out ",\"end\":"
+      |> place_in out source at
+      |> write_in out "},\"context\":{\"diagnostics\":[]}}"
+      |> send_message out
+  )
+
+let begin_message : bytes -> bytes -> u32 :=
+  | out call -> write_in out "{\"jsonrpc\":\"2.0\"," 0
+    |> write_in out call
+    |> write_in out ",\"params\":"
+
+let send_message : bytes -> u32 -> u32 :=
+  | out at -> (
+    let end := write_in out "}" at;
+    let _   := check_put "Content-Length: ";
+    let _   := put_decimal end;
+    let _   := check_put "\r\n\r\n";
+    check_span out 0 end
+  )
+
+let write_in : bytes -> bytes -> u32 -> u32 :=
+  | out text at -> write_bytes out text 0 at
+
+let write_bytes : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | out text i at -> match i with
+    | _ when i = size text -> at
+    | _ -> write_bytes out text (i + 1) (write_octet out (get (text, i)) at)
+
+let write_octet : bytes -> u32 -> u32 -> u32 :=
+  | out c at -> (
+    let _ := case_require "preview" (at < size out) "message too long";
+    let _ := put (out, at, c);
+    at + 1
+  )
+
+// A text as JSON spells it.
+let quote_in : bytes -> bytes -> u32 -> u32 :=
+  | out text at ->
+    write_octet out 34 (quote_bytes out text 0 (write_octet out 34 at))
+
+let quote_bytes : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | out text i at -> match i with
+    | _ when i = size text -> at
+    | _ -> (
+      let c    := get (text, i);
+      let next := match c with
+        | 34 -> write_octet out 34  (write_octet out 92 at)
+        | 92 -> write_octet out 92  (write_octet out 92 at)
+        | 10 -> write_octet out 110 (write_octet out 92 at)
+        | _  -> write_octet out c at;
+      quote_bytes out text (i + 1) next
+    )
+
+// The place of a text on its line, in UTF-16 units from zero.
+let place_in : bytes -> bytes -> location -> u32 -> u32 :=
+  | out source at to -> (
+    let location (line, text) := at;
+    let start  := line_start source line 0;
+    let column := units_until source start (located_end source at - size text) 0;
+    write_in out "{\"line\":" to
+      |> decimal_in out (line - 1)
+      |> write_in out ",\"character\":"
+      |> decimal_in out column
+      |> write_in out "}"
+  )
+
+let units_until : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | source i end units -> match get (source, i) with
+    | _ when i = end -> units
+    | _ when get (source, i) / 64 = 2 -> units_until source (i + 1) end units
+    | _ when 239 < get (source, i)    -> units_until source (i + 1) end (units + 2)
+    | _                               -> units_until source (i + 1) end (units + 1)
+
+let decimal_in : bytes -> u32 -> u32 -> u32 :=
+  | out n at -> (
+    let tens := match n with
+      | _ when n < 10 -> at
+      | _             -> decimal_in out (n / 10) at;
+    write_octet out (48 + n % 10) tens
+  )
+
+// Both replies hold what the server says for this place alone, so finding the words is
+// enough.
+let preview_shows : bytes -> location -> bytes -> bytes -> bytes -> u32 :=
+  | id at preview message replies -> (
+    let location (line, text) := at;
+    let shown := check_join text  (check_join " : "  preview);
+    let words := check_join shown (check_join "\n\n" message);
+    let out   := alloc message_size;
+    let end   := write_in out "\"id\":2,\"result\":{\"contents\":{" 0
+      |> write_in out "\"kind\":\"plaintext\",\"value\":"
+      |> quote_in out words
+      |> write_in out "}";
+    let hover := slice_text out 0 end;
+    let _    := case_require id (holds replies hover) "the editor shows something else";
+    let edit := "\"id\":3,\"result\":[{\"title\":\"Insert ";
+    let _    := case_require id (holds replies edit) "the editor offers no edit";
+    let _    := check_put id;
+    let _    := check_put " observed editor ";
+    let _    := check_put shown;
+    check_put ", editor pass\n"
+  )
+
+let holds : bytes -> bytes -> bool :=
+  | replies words -> find_text replies words 0 < size replies
