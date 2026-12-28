@@ -252,7 +252,7 @@ local provider is a fault while a vec that it serves lives, see
   u32)`, and `(box t, box t)`) work as `slice` and `mut (slice a)`. `vec.append`
   remains copyable-only.
 - A range in the [pipeline of Coda](../coda/README.md) that starts from the solved unit.
-- An element that is an array, a loan or a function, and a vec in a cell.
+- An element that is an array, a loan or a function.
 - A write in an element of an element of an element, as `xs[i][j][k] := e;`, and a range
   of an inner vec, as `xs[i][1..2]`. The checker reads neither.
 - What a pattern names behind `xs[i]` cannot move, since the vec keeps the element.

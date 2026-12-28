@@ -49,6 +49,9 @@ let first_or : u32 -> option (box u32) -> box u32 / alloc, fail oom :=
 - **Cells.** `cell e` keeps such a value, or a tuple or a record with owners, in a block
   as a vec keeps its elements. The block is storage of the machine and no request to
   a provider. `cell.set` drops the old value there, and `cell.replace` gives it back.
+  A vec in a cell needs no such block, since the cell keeps its word. If nothing told
+  what the elements of an empty one are, the first contents that a call puts there do,
+  see [MEM.ALLOC.715](../.x/tests/ownership/allocation/vec_regions.lyr).
 - **Boxes.** `box e` keeps such a value, a tuple, a record, an array, a cell or a vec
   as a field of a [sum](sums.md) does: more than two words, or a value that is no slot and owns
   something, lie in a block that the slot names. The box is one request, as chapter 25

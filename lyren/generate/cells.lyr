@@ -69,18 +69,13 @@ let lower_cell : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when opposite (holds_in_cell g ty) -> not_lowered g (node_start b argument)
       | _ -> (
         let word := stage_cell g b ty operand at;
-        let kind := match true with
-          | _ when cell_in_block ty -> 2
-          | _ when ty = type_string -> 3
-          | _ when is_array ty      -> 4
-          | _                       -> owned_count ty;
         let cell := fresh_variable g at;
         let _    := note_effect g;
         let _    := note_cells  g;
         let _    := emit_binding g cell;
         let _    := emit_text    g "cell_new m ";
-        let _    := emit_decimal g kind;
-        let _    := emit_byte    g 32;
+        let _    := emit_decimal g (cell_kind ty);
+        let _    := emit_byte g 32;
         let _    := emit_operand g b word;
         let _    := emit_byte g 59;
         let _    := set_region g cell (value_region g ty operand);
@@ -267,7 +262,7 @@ let read_cell_word : bytes -> bytes -> u32 -> u32 -> u32 :=
 // new contents that reach more are unsupported: they might outlive their
 // provider in the cell, which the loans of a call do not show. A part of what a call or
 // a match gave reaches no more than the mask of the whole says, so it may come in where
-// the whole may.
+// the whole may. The first of them tell what an empty vec in the cell holds.
 let replace_contents :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
   | g b target contents cell expected swaps early at -> (
@@ -277,20 +272,24 @@ let replace_contents :
         lower g b contents
       )
       | _ -> argument_value g b contents expected early;
+    let held := unnamed_vec g expected ty;
+    let _    := match held = expected with
+      | true  -> 0
+      | false -> meet_vec g b target (cell_type held);
     let reached := region_of g cell;
     let more    := value_region g ty operand % region_shared;
     match true with
       | _ when generation_failed g -> (0,  0)
       | _ when ty = type_never     -> (ty, 0)
-      | _ when checked_type g b contents ty expected = 0 -> (0,  0)
+      | _ when checked_type g b contents ty held = 0 -> (0,  0)
       | _ when opposite (still_lent g b target) ->
         failed_pair (refuse g violated_ownership (node_start b target))
       | _ when opposite (union_of reached more = reached) ->
         not_lowered g (node_start b contents)
       | _ -> (
-        let word := stage_cell g b expected operand at;
+        let word := stage_cell g b held operand at;
         match swaps with
-          | true  -> swap_contents g b cell word expected at
+          | true  -> swap_contents g b cell word held at
           | false -> store_contents g b cell word at
       )
   )
