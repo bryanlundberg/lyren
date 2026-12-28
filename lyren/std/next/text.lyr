@@ -144,25 +144,50 @@ let fits : u32 -> u32 -> bytes -> bytes -> bool :=
 let seek : u32 -> bytes -> bytes -> option u32 :=
   | _ part data when slice.len data < slice.len part       -> none
   | at part data when slice.len data - slice.len part < at -> none
-  | at part data when 0 < slice.len part ->
-    seek_on part[0] at (slice.len data - slice.len part) part data
+  | at part data when 1 < slice.len part ->
+    seek_on (slice.len data) part[0] at (slice.len data - slice.len part) part data
+  | at part data when 0 < slice.len part -> seek_byte part[0] at data
   | at _ _ -> some at
 
 // Only where the first byte of part stands is the rest of it compared. at is not behind
-// stop, the last offset at which all of part has room.
-let seek_on : u8 -> u32 -> u32 -> bytes -> bytes -> option u32 :=
-  | first at stop part data when at < slice.len data -> (
-    match data[at] with
-      | octet when octet = first -> (
-        match fits 1 at part data with
-          | true             -> some at
-          | _ when at < stop -> seek_on first (at + 1) stop part data
-          | _                -> none
-      )
-      | _ when at < stop -> seek_on first (at + 1) stop part data
-      | _                -> none
+// stop, the last offset at which all of part has room. Each candidate takes a byte at
+// least, so left, which counts the bytes down, is not 0 before the last one. The first
+// byte is often there again right behind a false candidate, so that is tested first.
+let seek_on : u32 -> u8 -> u32 -> u32 -> bytes -> bytes -> option u32 :=
+  | 0 _ _ _ _ _ -> none
+  | left first at stop part data when at < slice.len data -> (
+    let found := match data[at] with
+      | octet when octet = first -> at
+      | _                        -> next_first first at stop data;
+    match found ≤ stop with
+      | false -> none
+      | true  -> match fits 1 found part data with
+        | true                -> some found
+        | _ when found < stop -> seek_on (left - 1) first (found + 1) stop part data
+        | _                   -> none
   )
-  | _ _ _ _ _ -> none
+  | _ _ _ _ _ _ -> none
+
+// The first offset at which a part of one byte stands.
+let seek_byte : u8 -> u32 -> bytes -> option u32 :=
+  | first at data -> (
+    let found := next_first first at (slice.len data - 1) data;
+    match found < slice.len data with
+      | true  -> some found
+      | false -> none
+  )
+
+// The first offset from at on that has the byte first, or one behind stop. This loop
+// stays apart from the comparison, so that a native program enters it from outside
+// after every false candidate and looks at eight bytes at a time again.
+let next_first : u8 -> u32 -> u32 -> bytes -> u32 :=
+  | first at stop data when at < slice.len data -> (
+    match data[at] with
+      | octet when octet = first -> at
+      | _ when at < stop         -> next_first first (at + 1) stop data
+      | _                        -> stop + 1
+  )
+  | _ _ stop _ -> stop + 1
 
 // The last offset at which part stands.
 let seek_back : bytes -> bytes -> option u32 :=
