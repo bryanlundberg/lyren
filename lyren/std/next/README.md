@@ -12,7 +12,7 @@ the module header that gives its import path.
 | [container.lyr](container.lyr) | `env.std.container` |
 | [host.lyr](host.lyr) | `env.std.host`, see [the host](host.md) |
 | [list.lyr](list.lyr) | `env.std.list`, see [lists](list.md) |
-| [vector.lyr](vector.lyr) | `env.std.vector`, see [vectors of items](vector.md) |
+| [vector.lyr](vector.lyr) and [vector/fill.lyr](vector/fill.lyr) | `env.std.vector`, see [vectors of items](vector.md) |
 | [non_empty.lyr](non_empty.lyr) | `env.std.non_empty`, see [lists that have an item](non_empty.md) |
 | [queue.lyr](queue.lyr) | `env.std.queue`, see [queues](queue.md) |
 | [tree.lyr](tree.lyr) | `env.std.tree`, see [trees in order](tree.md) |

@@ -73,6 +73,7 @@ value ()
 | `retain test xs` | The items that pass stay |
 | `dedup same xs` | Of neighbors that are the same, the first one stays |
 | `grow n make xs` | Adds `n` items. `make i` gives the one that stands at `i` |
+| `fill x n xs` | Adds `n` copies of `x`, a number or a `bool` |
 | `insert n x xs` | Puts `x` behind the first `n` items, or behind all of fewer, and gives `ok ()`. Without room it gives `err x` |
 | `remove n xs` | Gives the item behind the first `n`, and the others move up |
 | `swap_remove n xs` | Gives that item, and the last one takes its place |
@@ -84,13 +85,14 @@ value ()
 - The vector is the last input, so `xs |> vector.sort order` reads as the call does. A
   function of the first table takes a loan, and one of the second table changes the
   vector of its caller, which has the effect `state` where the caller can see it.
-- Only `grow`, `insert`, `split_off` and `extend` take storage, and nothing here gives any
-  back. Items move, so no item is copied, and one that a function throws out is dropped at
-  once. A vector keeps its capacity. Where the provider refuses, all but `insert` fail with
-  `oom`, and each [vector has what it had](../../../tests/next/vectors/moves.lyr). If `make`
-  fails, the items that it gave before stay. In [grow.lyr](../../../tests/next/vectors/grow.lyr)
-  both failures give `oom` on the fifth item. The provider leaves the vector empty
-  and a failing `make` leaves four items.
+- Only `grow`, `fill`, `insert`, `split_off` and `extend` take storage, and nothing
+  here gives any back. Items move, so no item is copied but the one of `fill`, and one
+  that a function throws out is dropped at once. A vector keeps its capacity. Where the
+  provider refuses, all but `insert` fail with `oom`, and each
+  [vector has what it had](../../../tests/next/vectors/moves.lyr). If `make` fails, the
+  items that it gave before stay. In [grow.lyr](../../../tests/next/vectors/grow.lyr)
+  both failures give `oom` on the fifth item. The provider leaves the vector empty and a
+  failing `make` leaves four items.
 - Nothing stops the program. A place behind the last item gives `none` or changes
   nothing, and `truncate 9` of five items leaves all five. Slices of no items would never
   end, so `look_chunks 0` gives `start`.
@@ -142,6 +144,7 @@ on each length from 0 to 60 and checks that `sort` keeps equal items in their or
 [chapter 46](../../.x/spec/46-library-laws.md#items-in-place) says about them,
 [edges](../../../tests/next/vectors/edges.lyr) calls the functions on no item and on one,
 [parts](../../../tests/next/vectors/parts.lyr) runs what it says about slices and `grow`,
+[fill](../../../tests/next/vectors/fill.lyr) compares each clause of `fill` with `grow`,
 [owned](../../../tests/next/vectors/owned.lyr) has items with a name and a box, and
 [rows](../../../tests/next/vectors/rows.lyr) has vectors as items.
 [Shapes](../../../tests/next/vectors/shapes.lyr) runs both sorts and a search on seven
@@ -150,3 +153,62 @@ orders of the items, as all alike or up and down, at 17 lengths up to 4,099, and
 600 vectors, which are long enough for `sort` to merge. The
 [transcript](../../../tests/next/vectors/transcript.txt) runs them as native programs and
 shows the error for an [order of another type](../../../tests/next/vectors/mixed.lyr).
+
+## Copies of one item
+
+`fill x n xs` leaves `xs` as `grow n (| _ -> x) xs` does, with the same effects, and
+where the provider refuses, `xs` has what it had. An `n` that would pass the greatest
+length fails with `oom` as an append does, and `fill x 0` asks for nothing.
+
+`fill` is one [overload set](../../.x/spec/04-typed-clauses.md#one-lexical-overload-set)
+in [fill.lyr](vector/fill.lyr), with a clause for `u8`, `u16`, `u32`, `u64`, `i8`, `i16`,
+`i32`, `i64`, `f64` and `bool`. The type of the item selects the clause, so the item
+stands first. A tuple, a record or a type of a program goes through `grow`.
+
+- A numeral does not say which number type it has, so `fill 0 n xs` is an error, as
+  [numeral.lyr](../../../tests/next/vectors/numeral.lyr) shows. Write `fill (u8 0) n xs`.
+  `true` and `false` need nothing.
+- Native code selects a clause where the item is a literal of one clause, a conversion as
+  `u8 0`, a local or a field of a local product. Bind any other item with `let` first, or
+  it stops at `unsupported input`, as for `fill xs[0] n ys`.
+- `xs |> vector.fill x n` is not checked yet where `xs` and `n` are both locals. Write
+  `vector.fill x n xs`.
+
+A long fill appends slices of an array that holds 16 copies of `x`. Each clause builds
+its own, since no array can be generic yet, and `lyr fmt` gives each item of a longer
+array a line of its own. The provider does not see what it sees from `grow`:
+
+- A fill of fewer than 16 items pushes them one by one, as `grow` does.
+- A longer one appends up to 16 items at a time. An append that finds no room for its
+  `k` items behind `n` others [asks once](../../generate/vectors.md) for `max(n + k, 2c)`
+  slots, where `c` is the capacity. Into an empty vector 10,000,001 items take 21
+  requests, from 16 slots to 16,777,216, and `grow` takes 25, from 1 slot on.
+- It cannot ask for all slots at once. `vector.reserve` is not supported yet, and an
+  append asks for no more than its slice holds, or twice the capacity.
+
+So the capacities may differ from those of `grow`, and a provider with little room may
+grant one and refuse the other. An arena of 255 slots grants `grow 100` behind one item
+and refuses `fill x 100`, which asks for 1, 17, 34, 68 and 136 slots.
+
+The tables count the instructions that native code retires on an Apple M5 with
+`/usr/bin/time -lp`, for one fill of an empty vector. Fills of fewer than 16 items cost
+about what `grow` costs.
+
+| Items | `grow u8` | `fill u8` | `grow u64` | `fill u64` |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 709 | 305 | 1,028 | 459 |
+| 32 | 1,397 | 619 | 2,040 | 835 |
+| 64 | 2,779 | 1,247 | 4,075 | 1,596 |
+| 1,000 | 43,104 | 19,692 | 63,227 | 23,850 |
+
+| Type | Items | `grow` | fill |
+| --- | ---: | ---: | ---: |
+| `u8` | 10,000,001 | 448 M | 212 M |
+| `u16` | 10,000,001 | 518 M | 232 M |
+| `u32` | 10,000,001 | 517 M | 277 M |
+| `u64` | 8,000,001 | 584 M | 272 M |
+| `f64` | 8,000,001 | 576 M | 266 M |
+
+A vector of items of eight octets that grows from nothing holds 8,388,608 at most in a
+program for a user, see [vectors](../../generate/vectors.md), so those rows stop short of
+that.
