@@ -280,8 +280,8 @@ point in the order of all threads.
 ## Memory
 
 The parts of a program have [fixed addresses](layout.lyr). Nothing is below the
-stack, and nothing for 4 GiB behind the start of the memory unless the module asks
-for it. So the code compares no address and no stack pointer. An access outside of
+stack, and nothing for 4 GiB and 16 MiB behind the start of the memory unless the module
+asks for it. So the code compares no address and no stack pointer. An access outside of
 the memory faults, and [linux.lyr](linux.lyr) has a handler on a second stack that
 ends the program as a trap. A fault below the stack means that it is full, which only a
 module without a [room](../../system/README.md#linux) can reach. An
@@ -321,7 +321,24 @@ The operand of a wide sum can already be a word of 32 bits here, since
 [zeros.lyr](zeros.lyr) removes the extension.
 
 A sum that something else needs stays as it is, and its accesses take it. An access with no
-such limit keeps its sum, too.
+such limit keeps its sum, too. If that something was only a comparison of a check that an
+[access makes](#checks-that-an-access-makes), the sums get a second look without it.
+
+### Checks that an access makes
+
+A `check` of `s < L` needs no code if an access at s behind it leads outside of the memory for
+every s from L on. For four bytes at the distance D that is so if `L + D + 4` is more than the
+size of the memory. The access faults then, and a fault is a trap as well. Its address is the
+sum of s and D in 64 bits, which stays inside of the 4 GiB and 16 MiB where nothing is. On
+[Windows](#windows) the program reserves 4 GiB and 128 KiB, and the memory lies so high that D is
+at most 65,535.
+
+[covers.lyr](covers.lyr) looks for the access among the next 12 instructions of the block, and
+four literals count as one. A store may stand between, since no byte of the memory counts
+after a trap and no module with threads gets here. A call, a charge, an input, an output or an
+atomic form may not, since someone could see that it ran. The
+[lifter](../../lift/README.md) puts the memory that a program of the full dialect works in at
+the end, so there a check of its size is such a check.
 
 ## Wide accesses and ranges
 
@@ -522,6 +539,7 @@ the files of the unit.
 | [early.lyr](early.lyr) | Non-zero float literals of call-free loops that `flt`/`fle` read in a register |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), and sums with a [factor](#scaled-sums) |
+| [covers.lyr](covers.lyr) | Checks that an [access](#checks-that-an-access-makes) makes as well |
 | [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |
 | [joins.lyr](joins.lyr), [vex.lyr](vex.lyr) | Two vectors in one register, and the instructions of AVX |
 | [moves.lyr](moves.lyr) | Moves that happen at once |

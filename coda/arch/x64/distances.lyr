@@ -49,16 +49,22 @@ let env.package.arch.layout
 
 let env.package.arch.zeros
 
-// How much an access adds to its operand.
+// How much an access adds to its operand, behind `settle`.
 let {pub} of : bytes -> u32 -> u32 :=
   | b at -> match code.type b at with
     | 0 -> 0
     | _ -> code.type b at |> saved_seat |> cells.load4 b
 
+// The same before that.
+let {pub} so_far : bytes -> u32 -> u32 :=
+  | b at -> match code.type b at with
+    | 0 -> 0
+    | _ -> code.type b at |> seat |> cells.load4 b
+
 let saved_seat : u32 -> u32 :=
   | n -> places.homes + 4 * n
 
-// Temporary seat table while fold runs, so places.homes stays intact for uppers.lyr.
+// Temporary seat table until `settle`, so places.homes stays intact for uppers.lyr.
 let seat : u32 -> u32 :=
   | n -> tables.order + 4 * n
 
@@ -72,6 +78,13 @@ let held := 65535
 // Change the operands of a function: those of zeros.lyr, and then the addresses.
 let {pub} function : bytes -> u32 -> u32 -> u32 :=
   | b at reached -> (
+    let _ := cells.clear b (seat 0) (seat 256);
+    again b at reached
+  )
+
+// The same once more, where covers.lyr took the comparison with a sum away.
+let {pub} again : bytes -> u32 -> u32 -> u32 :=
+  | b at reached -> (
     let count := cells.load b places.value_count;
     let total := code.blocks b at |> cells.load b;
     let _     := uppers.begin b count total;
@@ -80,12 +93,14 @@ let {pub} function : bytes -> u32 -> u32 -> u32 :=
     match sums with
       | 0 -> 0
       | _ -> (
-        let _ := cells.clear b (seat 0) (seat 256);
         let _ := uppers.start_facts b count reached;
-        let _ := fold b reached 0;
-        cells.copy b (seat 0) (seat 256) (saved_seat 0)
+        fold b reached 0
       )
   )
+
+// Put the distances where nobody else writes. uppers.lyr can say nothing behind this.
+let {pub} settle : bytes -> u32 :=
+  | b -> cells.copy b (seat 0) (seat 256) (saved_seat 0)
 
 // Find the sums and who reads them. Return how many accesses take one.
 let look : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -359,8 +374,11 @@ let is_near : bytes -> u32 -> u32 -> u32 -> bool :=
       | false -> false
 
 let take : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at v s d -> (
-    let number := find_seat b d (d / 4 % 255) most_looks;
+  | b at v s far -> (
+    let d      := far + so_far b at;
+    let number := match is_below d 0 with
+      | true  -> find_seat b d (d / 4 % 255) most_looks
+      | false -> 0;
     match number with
       | 0 -> 0
       | _ -> (
