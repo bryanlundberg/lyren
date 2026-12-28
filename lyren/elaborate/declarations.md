@@ -22,12 +22,11 @@ overload sets. The [other rules](rules.md) hold inside them.
   the signature does not accept is a type error at that input, and so is an input more
   than the signature has. Of several clauses the signature chooses those whose first
   input has the head that it accepts, as of an overload set, and says nothing about the
-  others. Without a signature a name alone is unsupported `binder`, unless a function
-  states a [polymorphic type](#polymorphic-inputs) for it, and so is a pattern that
-  writes no type. The check still goes on, see
-  [what the uses and the other clauses tell](awaited.md). A pattern with its type, as
-  in `| ((x := n, y := m) : point) -> n`, takes the input apart as an arm does, see
-  clauses by pattern below.
+  others. For a name without a signature, see [polymorphic inputs](#polymorphic-inputs)
+  and [what the uses and the other clauses tell](awaited.md). At a top-level
+  declaration with one input, constructors of the same type in every clause give
+  the match its domain. In [TYP.CLAUSE.070](../.x/tests/types/clauses/values.lyr),
+  `none` and `some _` give `option a`. Each call can choose its own `a`.
 - **Clause values without a type.** A name alone also takes its type from a
   function type that the checker knows and no signature writes beside it, as
   in `twice (| x -> x + 1)` for `twice : (u32 -> u32) -> u32`, in a field of a

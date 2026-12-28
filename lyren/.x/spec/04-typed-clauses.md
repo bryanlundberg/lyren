@@ -444,8 +444,10 @@ let map : (a -> b) -> option a -> option b :=
 ```
 
 [Its rules](../../elaborate/declarations.md) tell what becomes of the other
-inputs, and the [cases](../tests/types/clauses/matches.lyr) observe them. A
-matrix without a signature, as in `describe`, is still unsupported there.
+inputs, and the [cases](../tests/types/clauses/matches.lyr) observe them.
+Without a signature, the checker can join [clauses on one
+input](../tests/types/clauses/values.lyr) when every pattern gives the same
+constructor family. Splitting a mixed matrix as in `describe` remains unsupported.
 
 ## Boundary cases for the implementation
 
