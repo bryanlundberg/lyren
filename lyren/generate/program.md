@@ -154,8 +154,9 @@ becomes words or a text of its own before the next call, as
 
 The machine leaves 355,000 bytes for names that have to stay, including the words
 of a command and a path still with the ring. Each allocation takes 16 more bytes
-than its length. A longer path, a pair that needs more than 8 KiB or a wait that
-has left a region above the native path limit of 32 KiB also uses this space.
+than its length. A longer path or a pair that needs more than 8 KiB also uses
+this space. After a wait above 32 KiB, calls that take the whole region as a
+path need a smaller copy. Calls with room for an answer still reuse that region.
 A copy and the removal of a tree go through the free end of the built texts.
 
 A program is started as `host_run` does it: a child process gets the streams and
