@@ -22,6 +22,9 @@ let main :=
       |> log;
     each whole
       |> law "no query and no fragment of parse (join u) is shorter than that of u"
+      |> log;
+    hosts 0
+      |> law "parse refuses join u or reads the host of u, for each port and scheme"
       |> log
   )
 
@@ -54,13 +57,15 @@ let hashes : u32 -> u32 -> bytes -> u32 :=
   )
   | _ sum _ -> sum
 
-// A blank, " < > \ ^ ` { | } and each byte that is not of ASCII.
+// A blank, " < > [ \ ] ^ ` { | } and each byte that is not of ASCII.
 let needs_sign : u32 -> bool :=
   | 32 -> true
   | 34 -> true
   | 60 -> true
   | 62 -> true
+  | 91 -> true
   | 92 -> true
+  | 93 -> true
   | 94 -> true
   | 96 -> true
   | code when 122 < code -> true
@@ -126,6 +131,46 @@ let as_long : option str -> option str -> bool :=
   | (some a) (some b) when str.len b < str.len a -> false
   | _ _ -> true
 
+// A port and a scheme from a user cannot lead to another host.
+let hosts : u32 -> outcome :=
+  | n -> match (n < 5, same_host (unsafe n) "good.example" (unsafe (n + 5))) with
+    | (false, _)    -> held
+    | (true, true)  -> hosts (n + 1)
+    | (true, false) -> broken
+
+let same_host : str -> str -> str -> bool :=
+  | port host scheme -> (
+    let place : url.server := (user := none, host := host, port := some port);
+    let whole : url.url    := (
+      scheme   := some scheme,
+      server   := some place,
+      path     := "/a",
+      query    := none,
+      fragment := none,
+    );
+    let made := url.join whole;
+    match with (attempt url.problem) (url.parse (string.view made)) with
+      | err _ -> true
+      | ok it -> named host it.server
+  )
+
+let named : str -> option url.server -> bool :=
+  | host (some it) -> text.equal it.host host
+  | _ none         -> false
+
+// Five ports and, from 5 on, five schemes.
+let unsafe : u32 -> str :=
+  | 0 -> "80@evil.example"
+  | 1 -> "80/../x?y"
+  | 2 -> "@evil.example:80"
+  | 3 -> "80#"
+  | 4 -> "%40evil.example"
+  | 5 -> "http"
+  | 6 -> "http://evil.example/"
+  | 7 -> "a@b"
+  | 8 -> "x:y"
+  | _ -> "//evil.example?"
+
 let lacks_hash : str -> bool :=
   | it -> match text.has "#" it with
     | true  -> false
@@ -135,7 +180,7 @@ let every : (str -> bool) -> outcome :=
   | holds -> every_from 0 holds
 
 let every_from : u32 -> (str -> bool) -> outcome :=
-  | n holds -> match (n < 12, holds (sample n)) with
+  | n holds -> match (n < 13, holds (sample n)) with
     | (false, _)    -> held
     | (true, true)  -> every_from (n + 1) holds
     | (true, false) -> broken
@@ -152,6 +197,7 @@ let sample : u32 -> str :=
   | 8  -> "http://a%40b@c/d%2Fe"
   | 9  -> "/é?ü#ß"
   | 10 -> "//a//b"
+  | 11 -> "/p?a[]=1#[b]"
   | _  -> "#\"<>|^`{}"
 
 let each : (url.url -> bool) -> outcome :=
