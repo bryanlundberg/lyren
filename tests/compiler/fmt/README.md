@@ -212,6 +212,10 @@ name on a line ends at column 88 in `edge` and would end at 89 in `over`, and
 and a name longer than a line stands alone in `alone`. A renamed name and a
 nested list stay whole while they fit on a line. Comments stand behind a name,
 on lines of their own, behind the opening parenthesis and in a nested list.
+Blank lines keep these lists apart, since imports that follow each other
+[become one](../../../lyren/fmt/README.md#imports-that-become-one). The part behind them
+has two lists and more, whole modules, the same module twice, and what keeps two
+imports apart: a scope, another second name, a comment and a module of one name.
 
 The strings fixture holds multiline strings of
 [03-syntax.md](../../../lyren/.x/spec/03-syntax.md#literals), whose

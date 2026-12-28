@@ -29,7 +29,9 @@ Start completion at `env.`. A path describes where to find a binding. Availabili
 let env.(std, package, deps)
 
 let std.(
-  iter, iter.(from, filter, map, collect), option.(optional_map := map, and_then),
+  iter,
+  iter.(from, filter, map, collect),
+  option.(optional_map := map, and_then),
   io.(read_header := read_exact, writer.write_all),
 )
 
@@ -49,8 +51,25 @@ A list of an import may hold a list of its own for each of several modules, to a
 So one line says what a file takes of `env.core`, and one what it takes of `env.std`:
 
 ```lyren
-let env.core.(io.(println), num.(u32), option.(none, some))
+let env.core.(
+  io.(println),
+  num.(u32),
+  option.(none, some),
+)
 let env.std.(list, list.(list, sum_of := fold), option.(or_value))
+```
+
+From three modules on, each list has a line of its own.
+[lyr fmt](../../fmt/README.md#imports-that-become-one) gathers imports in this way:
+
+```lyren
+let env.core.(
+  array.(slice, vec),
+  effect.(fail, state),
+  mem.(alloc, box, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+)
 ```
 
 Each element stands for the import that has the path in front of the list and the element

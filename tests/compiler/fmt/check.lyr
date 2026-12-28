@@ -8,7 +8,8 @@
 // which keeps its value. The same holds for a recovered unit, with every
 // missing and error node, and each declaration that holds one keeps its
 // bytes and those before it. A recovered expression must come back byte for
-// byte. A complete layout has no aligned line past 88 columns.
+// byte. A complete layout has no aligned line past 88 columns. Imports are compared
+// by what they mean, see imported.lyr, since the layout gathers them.
 // Print "laid out", "recovered" or "kept", or else the path and the
 // failed check, then trap. Build it after the syntax library, whose layout
 // it never calls.
@@ -152,11 +153,14 @@ let check_layout : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let second      := alloc (match source_room with
       | _ when source_room < check_tree_room -> check_tree_room
       | _                                    -> source_room);
+    let imports   := check_whole_apart b root;
     let first_end := check_observe b first input root path_end;
     let length    := check_kept b second recording;
     let again     := check_parse b input (source_end + 1) output_end;
     let parsed    := opposite (syntax_failed b);
     let _         := check_require input path_end parsed "formatted text hit a limit";
+    let same      := check_whole_apart b again = imports;
+    let _         := check_require input path_end same "an import changed";
     let in_order  := check_kept b second comparing = length;
     let source_parens := check_parens second 0 length 0;
     let second_end    := check_observe b second input again path_end;
@@ -164,7 +168,8 @@ let check_layout : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let dropped       := check_dropped first second start first_end start second_end 0;
     let same_tree     := opposite (dropped = check_mismatch);
     let _             := check_require input path_end same_tree "tree changed";
-    let layout_parens := check_parens input (source_end + 1) output_end 0;
+    let all_parens    := check_parens input (source_end + 1) output_end 0;
+    let layout_parens := all_parens - check_taken_parens b 0 0;
     let same_bytes    := match source_parens - layout_parens - dropped * 2 with
       | 0 -> in_order
       | _ -> false;
@@ -172,6 +177,13 @@ let check_layout : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _       := check_require input path_end same_bytes changed;
     again
   )
+
+// The layout gathers no imports of a recovered unit, whose broken declarations are
+// compared with what stands around them.
+let check_whole_apart : bytes -> u32 -> u32 :=
+  | b root -> match syntax_complete b with
+    | true  -> check_apart b root
+    | false -> 0
 
 // Observe the tree of the last parse. Overflow fails the check rather
 // than comparing a truncated tree.
@@ -196,8 +208,9 @@ let check_tokens : bytes -> bytes -> kept_walk -> u32 -> u32 -> u32 -> u32 :=
     let start := token_start b i;
     let after := check_gap b kept walk previous start at;
     match token_kind b i with
-      | 0 -> after
-      | _ -> (
+      | 0   -> after
+      | 255 -> check_tokens b kept walk (i + 1) (token_end b i) after
+      | _   -> (
         let end    := token_end b i;
         let symbol := check_symbol b i;
         let next   := match symbol with

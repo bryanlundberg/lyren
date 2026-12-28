@@ -1,0 +1,160 @@
+// What the imports of a unit mean, whatever their form, for check.lyr. The layout gathers
+// neighbours into one import with lists, so their trees and tokens differ while they take
+// the same names from the same modules.
+//
+// check_apart takes each import out of the parsed unit and adds up a hash of every name
+// and every module that it takes. Two units agree if both sums do. The hash covers the
+// scope of the import, the whole path and how many declarations stand in front of it. So an
+// import may change places with its neighbours, but it may not pass anything else.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// The kind of a token that belongs to an import, which no other token has.
+let taken_token := 255
+
+let check_apart : bytes -> u32 -> u32 :=
+  | b root -> check_imports b root 0 (first_child b root) 1 0
+
+// before is the last declaration that stays, or zero, and part counts those that do.
+let check_imports : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b root before declaration part sum -> match declaration with
+    | 0 -> sum
+    | _ -> (
+      let next  := next_sibling b declaration;
+      let first := first_token b declaration;
+      let last  := token_at b (node_end b declaration) 0 (token_count b);
+      let env   := check_env b first last;
+      match env with
+        | 0 -> check_imports b root declaration next (part + 1) sum
+        | _ -> (
+          let _ := match before with
+            | 0 -> store_word b (root   + 12) next
+            | _ -> store_word b (before + 16) next;
+          let front := (check_mix b first env part, 0, 0);
+          let (_, more) := check_element b 0 front env;
+          let _ := check_take b first last;
+          check_imports b root before next part (sum + more)
+        )
+    )
+
+// The first name behind let of an import, or zero for any other declaration. The name is
+// env, but respace.lyr renames it, and the layout gathers those too.
+let check_env : bytes -> u32 -> u32 -> u32 :=
+  | b first last -> (
+    let path := match token_kind b (first + 1) with
+      | 123 -> first + 4
+      | _   -> first + 1;
+    match true with
+      | _ when last < path + 3 -> 0
+      | _ when opposite (token_kind b (path + 1) = 46) -> 0
+      | _ when opposite (check_listed b path last 0)   -> 0
+      | _                                              -> path
+  )
+
+// Whether only names, dots and lists stand there. A sign := is one of a list.
+let check_listed : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b i end depth -> match i with
+    | _ when i = end -> depth = 0
+    | _ -> match token_kind b i with
+      | 1                 -> check_listed b (i + 1) end depth
+      | 46                -> check_listed b (i + 1) end depth
+      | 40                -> check_listed b (i + 1) end (depth + 1)
+      | 41 when 0 < depth -> check_listed b (i + 1) end (depth - 1)
+      | 44 when 0 < depth -> check_listed b (i + 1) end depth
+      | 9 when 0 < depth  -> check_listed b (i + 1) end depth
+      | _                 -> false
+
+// The elements of a list from token i on. Return the token behind its end and their sum.
+// A path has its hash, how many names it has, and the token of the second one.
+let check_elements : bytes -> (u32, u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | b path i sum -> match token_kind b i with
+    | 41 -> (i + 1, sum)
+    | 1  -> (
+      let (_, names, _) := path;
+      let (next, more)  := check_element b names path i;
+      check_elements b path next (sum + more)
+    )
+    | 44 -> check_elements b path (i + 1) sum
+    | _  -> (i, sum + 1)
+
+// The element whose next name is at i. path has the names in front of it, and names says
+// how many of those belong to the import instead of the element.
+let check_element : bytes -> u32 -> (u32, u32, u32) -> u32 -> (u32, u32) :=
+  | b names path i -> (
+    let (hash, count, second) := path;
+    let known := match count with
+      | 0 when check_says b i "env" -> 1
+      | 1 when second = 1           -> i
+      | _                           -> second;
+    let module := check_mix b i (i + 1) (hash * 3 + 46);
+    let whole  := (module, count + 1, known);
+    match token_kind b (i + 1) with
+      | 46 -> match token_kind b (i + 2) with
+        | 40 -> check_elements b whole (i + 3) 0
+        | _  -> check_element b names whole (i + 2)
+      | 9  -> (i + 3, check_mix b i (i + 3) (hash * 3 + 40))
+      | _  -> match check_plain b names count second with
+        | true  -> (i + 1, check_mix b i (i + 1) (hash * 3 + 40))
+        | false -> (i + 1, module)
+  )
+
+// Whether the last name of an element is one that a module declares, since nothing stands
+// in front of it in the list, whose path names a module.
+let check_plain : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b names count second -> match count = names with
+    | true  -> opposite (check_holds b count second)
+    | false -> false
+
+// Whether a path only leads to modules, so that a plain name behind it is one. second is
+// 1 behind env alone, the place of the name behind that, or zero for another path.
+let check_holds : bytes -> u32 -> u32 -> bool :=
+  | b count second -> match count with
+    | 1 -> second = 1
+    | 2 -> match true with
+      | _ when check_says b second "core" -> true
+      | _ when check_says b second "std"  -> true
+      | _                                 -> check_says b second "deps"
+    | _ -> false
+
+let check_says : bytes -> u32 -> bytes -> bool :=
+  | b i word -> match token_end b i - token_start b i = size word with
+    | false -> false
+    | true  -> check_same_word b (token_start b i) word 0
+
+let check_same_word : bytes -> u32 -> bytes -> u32 -> bool :=
+  | b start word i -> match i with
+    | _ when i = size word -> true
+    | _ when source_byte b (start + i) = get (word, i) ->
+      check_same_word b start word (i + 1)
+    | _                                                -> false
+
+// The hash with the bytes of the tokens from i to end.
+let check_mix : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end hash -> match i with
+    | _ when i = end -> hash
+    | _ -> (
+      let more := check_mix_bytes b (token_start b i) (token_end b i) hash;
+      check_mix b (i + 1) end more
+    )
+
+let check_mix_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end hash -> match i with
+    | _ when i = end -> hash
+    | _ -> check_mix_bytes b (i + 1) end ((hash + source_byte b i) * 2654435769)
+
+let check_take : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when i = end -> 0
+    | _ -> (
+      let _ := put (b, token_row i, taken_token);
+      check_take b (i + 1) end
+    )
+
+// Count the parentheses of the imports that check_apart took, from token i on.
+let check_taken_parens : bytes -> u32 -> u32 -> u32 :=
+  | b i count -> match token_kind b i with
+    | 0 -> count
+    | 255 when check_paren (source_byte b (token_start b i)) ->
+      check_taken_parens b (i + 1) (count + 1)
+    | _ -> check_taken_parens b (i + 1) count

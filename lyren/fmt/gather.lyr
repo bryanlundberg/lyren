@@ -1,0 +1,522 @@
+// Imports that share their first two names become one before lyr fmt lays out a source of
+// the full dialect: README.md gives the rules. The new source goes to the layout buffer.
+//
+// A run holds imports that follow each other line by line. An import there goes from the
+// token of its word env up to a token stop. What follows its second name is one element or
+// a list of them, and an element goes from a token up to the next comma or parenthesis.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+// Write the source with its imports gathered to out. The result is its length, or zero if
+// nothing changes.
+let fmt_gather : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out root length -> match fmt_unit_first b root with
+    | 0 -> 0
+    | first when fmt_flat    b first -> 0
+    | first when fmt_gathers b first -> (
+      let _ := reset_output out;
+      let _ := fmt_runs b out first 0;
+      match true with
+        | _ when output_overflowed out -> 0
+        | _ when output_length out - length = 0 ->
+          match fmt_same_source b out 0 length with
+            | true  -> 0
+            | false -> length
+        | _                                     -> output_length out
+    )
+    | _                              -> 0
+
+// The first declaration of a unit that parsed completely, or zero.
+let fmt_unit_first : bytes -> u32 -> u32 :=
+  | b root -> match node_detail b root with
+    | 1 -> match syntax_complete b with
+      | true  -> first_child b root
+      | false -> 0
+    | _ -> 0
+
+// Whether a run has two imports that become one, or an import with a list in its list.
+let fmt_gathers : bytes -> u32 -> bool :=
+  | b declaration -> match declaration with
+    | 0 -> false
+    | _ when opposite (fmt_import b declaration) ->
+      fmt_gathers b (next_sibling b declaration)
+    | _ -> (
+      let last := fmt_run_end b declaration;
+      match fmt_run_gathers b declaration last with
+        | true  -> true
+        | false -> fmt_gathers b (next_sibling b last)
+    )
+
+let fmt_run_gathers : bytes -> u32 -> u32 -> bool :=
+  | b declaration last -> match true with
+    | _ when fmt_plain_import b declaration last ->
+      match declaration = last with
+        | true  -> false
+        | false -> fmt_run_gathers b (next_sibling b declaration) last
+    | _                                          -> true
+
+// Whether something else than the full dialect reads the imports of a file, one path at a
+// time. S0 does, and so does its linker, which joins the files of lyr check --dependent.
+let fmt_flat : bytes -> u32 -> bool :=
+  | b declaration -> match declaration with
+    | 0 -> false
+    | _ when opposite (fmt_import b declaration) ->
+      fmt_flat b (next_sibling b declaration)
+    | _ when fmt_names_flat b (fmt_env b declaration) -> true
+    | _ -> fmt_flat b (next_sibling b declaration)
+
+let fmt_names_flat : bytes -> u32 -> bool :=
+  | b env -> match true with
+    | _ when fmt_spells b (env + 2) "s0"           -> true
+    | _ when opposite (token_kind b (env + 4) = 1) -> false
+    | _ when fmt_spells b (env + 4) "proof"        -> true
+    | _ when fmt_spells b (env + 4) "universe"     -> true
+    | _                                            -> fmt_spells b (env + 4) "path"
+
+let fmt_same_source : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b out i length -> match true with
+    | _ when i = length -> true
+    | _ when source_byte b i = get (out, output_start + i) ->
+      fmt_same_source b out (i + 1) length
+    | _                                                    -> false
+
+// The last import of the run that starts with an import. A blank line or a comment ends
+// it, and an import with a comment in it or behind it is a run of its own.
+let fmt_run_end : bytes -> u32 -> u32 :=
+  | b declaration -> (
+    let next := next_sibling b declaration;
+    match true with
+      | _ when next = 0 -> declaration
+      | _ when opposite (fmt_import b next)      -> declaration
+      | _ when opposite (fmt_free b declaration) -> declaration
+      | _ when opposite (fmt_free b next)        -> declaration
+      | _ -> (
+        let first := first_token b next;
+        let end   := token_end b (first - 1);
+        let start := token_start b first;
+        match true with
+          | _ when holds_byte b end start 47        -> declaration
+          | _ when 1 < fmt_line_feeds b end start 0 -> declaration
+          | _                                       -> fmt_run_end b next
+      )
+  )
+
+// Whether no comment stands in an import or behind it on its last line.
+let fmt_free : bytes -> u32 -> bool :=
+  | b declaration -> (
+    let end  := node_end b declaration;
+    let next := token_start b (fmt_past b declaration);
+    match holds_byte b (node_start b declaration) end 47 with
+      | true  -> false
+      | false -> match fmt_line_feeds b end next 0 with
+        | 0 -> opposite (holds_byte b end next 47)
+        | _ -> opposite (fmt_tailed b end)
+  )
+
+let fmt_tailed : bytes -> u32 -> bool :=
+  | b i -> match source_byte b i with
+    | 10 -> false
+    | 47 -> true
+    | _  -> fmt_tailed b (i + 1)
+
+let fmt_past : bytes -> u32 -> u32 :=
+  | b declaration -> token_at b (node_end b declaration) 0 (token_count b)
+
+// Write the declarations from one on, and the source from byte from up to the first run.
+let fmt_runs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out declaration from -> match declaration with
+    | 0 -> emit_span out b from (source_length b)
+    | _ when opposite (fmt_import b declaration) ->
+      fmt_runs b out (next_sibling b declaration) from
+    | _ -> (
+      let last := fmt_run_end b declaration;
+      let _    := emit_span out b from (node_start b declaration);
+      let _    := fmt_write_run b out (declaration, last) declaration;
+      fmt_runs b out (next_sibling b last) (node_end b last)
+    )
+
+// Write the imports of a run from one on. An import that an earlier one takes in is left
+// out.
+let fmt_write_run : bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
+  | b out run import -> (
+    let (first, last) := run;
+    let _ := match true with
+      | _ when fmt_taken b first import -> 0
+      | _ -> (
+        let _ := match import = first with
+          | true  -> 0
+          | false -> emit out 10;
+        match fmt_plain_import b import last with
+          | true  -> emit_span out b (node_start b import) (node_end b import)
+          | false -> fmt_write_gathered b out import last
+      );
+    match import = last with
+      | true  -> 0
+      | false -> fmt_write_run b out run (next_sibling b import)
+  )
+
+// Whether an import of the run in front of this one has the same first two names.
+let fmt_taken : bytes -> u32 -> u32 -> bool :=
+  | b first import -> match true with
+    | _ when first = import           -> false
+    | _ when fmt_joins b first import -> true
+    | _                               -> fmt_taken b (next_sibling b first) import
+
+// Whether an import stays as it is: none behind it joins it, and its list has no list. One
+// with a comment is a run of its own and stays too, since only its tokens would be written.
+let fmt_plain_import : bytes -> u32 -> u32 -> bool :=
+  | b import last -> (
+    let next := next_sibling b import;
+    match true with
+      | _ when fmt_joined_by b import next last   -> false
+      | _ when opposite (fmt_free b import)       -> true
+      | _ when opposite (fmt_opens_list b import) -> true
+      | _                                         -> fmt_count b import import true = 0
+  )
+
+// Whether an import has a list behind its second name.
+let fmt_opens_list : bytes -> u32 -> bool :=
+  | b import -> match fmt_elements b import with
+    | 0     -> false
+    | first -> token_kind b (first - 1) = 40
+
+let fmt_joined_by : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b import next last -> match true with
+    | _ when import = last           -> false
+    | _ when fmt_joins b import next -> true
+    | _ when next = last             -> false
+    | _ -> fmt_joined_by b import (next_sibling b next) last
+
+// Whether two imports have the same scope and the same first two names, and both can stand
+// in one list.
+let fmt_joins : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match true with
+    | _ when fmt_elements b x = 0 -> false
+    | _ when fmt_elements b y = 0 -> false
+    | _ -> fmt_same_tokens b (first_token b x) (fmt_env b x + 3)
+      (first_token b y) (fmt_env b y + 3)
+
+let fmt_same_tokens : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b i end j stop -> match true with
+    | _ when i = end  -> j = stop
+    | _ when j = stop -> false
+    | _ when opposite (fmt_same_token b i j) -> false
+    | _ -> fmt_same_tokens b (i + 1) end (j + 1) stop
+
+let fmt_same_token : bytes -> u32 -> u32 -> bool :=
+  | b i j -> (
+    let first := token_start b i;
+    let end   := token_end   b i;
+    let other := token_start b j;
+    match token_end b j - other = end - first with
+      | false -> false
+      | true  -> fmt_same_bytes b first end other
+  )
+
+let fmt_same_bytes : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b i end j -> match true with
+    | _ when i = end -> true
+    | _ when source_byte b i = source_byte b j -> fmt_same_bytes b (i + 1) end (j + 1)
+    | _                                        -> false
+
+// The word env of an import.
+let fmt_env : bytes -> u32 -> u32 :=
+  | b import -> first_token b (fmt_unscoped b import)
+
+// The first element behind the second name of an import. It is zero if the import cannot
+// join others: a list names a whole module by one name only behind env.core, env.std and
+// env.deps, which hold modules and are none.
+let fmt_elements : bytes -> u32 -> u32 :=
+  | b import -> (
+    let env   := fmt_env  b import;
+    let stop  := fmt_past b import;
+    let first := env + 4;
+    match true with
+      | _ when stop < first + 1 -> 0
+      | _ when token_kind b first = 40 -> match token_kind b (first + 1) with
+        | 41 -> 0
+        | _  -> first + 1
+      | _ when first + 1 < stop      -> first
+      | _ when fmt_holds b (env + 2) -> first
+      | _                            -> 0
+  )
+
+let fmt_holds : bytes -> u32 -> bool :=
+  | b name -> match true with
+    | _ when fmt_spells b name "core" -> true
+    | _ when fmt_spells b name "std"  -> true
+    | _                               -> fmt_spells b name "deps"
+
+let fmt_spells : bytes -> u32 -> bytes -> bool :=
+  | b token word -> match token_end b token - token_start b token = size word with
+    | false -> false
+    | true  -> fmt_spelled b (token_start b token) word 0
+
+let fmt_spelled : bytes -> u32 -> bytes -> u32 -> bool :=
+  | b start word i -> match true with
+    | _ when i = size word -> true
+    | _ when source_byte b (start + i) = get (word, i) ->
+      fmt_spelled b start word (i + 1)
+    | _                                                -> false
+
+// The token behind an element: the comma or the parenthesis that ends it, or the token
+// behind the import.
+let fmt_element_end : bytes -> u32 -> u32 -> u32 :=
+  | b i depth -> match token_kind b i with
+    | 0  -> i
+    | 5  -> i
+    | 40 -> fmt_element_end b (i + 1) (depth + 1)
+    | 41 -> match depth with
+      | 0 -> i
+      | _ -> fmt_element_end b (i + 1) (depth - 1)
+    | 44 -> match depth with
+      | 0 -> i
+      | _ -> fmt_element_end b (i + 1) depth
+    | _  -> fmt_element_end b (i + 1) depth
+
+// The parenthesis that opens the list of an element, or zero for a name or a path.
+let fmt_list_open : bytes -> u32 -> u32 :=
+  | b i -> match token_kind b i with
+    | 1  -> fmt_list_open b (i + 1)
+    | 46 -> fmt_list_open b (i + 1)
+    | 40 -> i
+    | _  -> 0
+
+// The import and the element behind one, among those up to last that join the import. Two
+// zeros end them.
+let fmt_after_element : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b import last element -> (
+    let end := fmt_element_end b element 0;
+    match token_kind b end with
+      | 44 -> match token_kind b (end + 1) with
+        | 41 -> fmt_joining b import import last
+        | _  -> (import, end + 1)
+      | _  -> fmt_joining b import import last
+  )
+
+let fmt_joining : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b import from last -> match from = last with
+    | true  -> (0, 0)
+    | false -> (
+      let next := next_sibling b from;
+      match fmt_joins b import next with
+        | true  -> (next, fmt_elements b next)
+        | false -> fmt_joining b import next last
+    )
+
+// How many elements an import has with those that join it, or how many with a list.
+let fmt_count : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b import last lists ->
+    fmt_count_from b (import, last) (import, fmt_elements b import) lists 0
+
+let fmt_count_from : bytes -> (u32, u32) -> (u32, u32) -> bool -> u32 -> u32 :=
+  | b run place lists n -> (
+    let (import, element) := place;
+    match element with
+      | 0 -> n
+      | _ -> (
+        let (_, last) := run;
+        let counts := match true with
+          | _ when fmt_merged b run element    -> 0
+          | _ when 0 < fmt_list_open b element -> 1
+          | _ when lists -> 0
+          | _            -> 1;
+        let next := fmt_after_element b import last element;
+        fmt_count_from b run next lists (n + counts)
+      )
+  )
+
+// Whether an element in front of this one names the same module and has a list, which
+// takes the names of this one.
+let fmt_merged : bytes -> (u32, u32) -> u32 -> bool :=
+  | b run element -> match fmt_list_open b element with
+    | 0 -> false
+    | _ -> (
+      let (import, _) := run;
+      fmt_merged_from b run (import, fmt_elements b import) element
+    )
+
+let fmt_merged_from : bytes -> (u32, u32) -> (u32, u32) -> u32 -> bool :=
+  | b run place element -> (
+    let (import, other) := place;
+    let (_, last)       := run;
+    match true with
+      | _ when other = element                 -> false
+      | _ when fmt_same_module b other element -> true
+      | _ -> fmt_merged_from b run (fmt_after_element b import last other) element
+  )
+
+// Whether two elements have one path and a list each.
+let fmt_same_module : bytes -> u32 -> u32 -> bool :=
+  | b x y -> (
+    let i := fmt_list_open b x;
+    let j := fmt_list_open b y;
+    match true with
+      | _ when i = 0 -> false
+      | _ when j = 0 -> false
+      | _            -> fmt_same_tokens b x i y j
+  )
+
+// Write an import with all that join it. Up to two lists stay on one line if it has room.
+// More of them take a line each.
+let fmt_write_gathered : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out import last -> (
+    let start := load_word out 0;
+    let lists := fmt_count b import last true;
+    let all   := fmt_count b import last false;
+    let _     := fmt_write_tokens b out (first_token b import) (fmt_env b import + 4);
+    let run   := (import, last);
+    let place := (import, fmt_elements b import);
+    match all with
+      | 1 -> fmt_write_element b out run place
+      | _ -> (
+        let _      := emit out 40;
+        let inside := load_word out 0;
+        let _      := fmt_write_line b out run place false;
+        let _      := emit out 41;
+        let width  := load_word out 0 - start;
+        match true with
+          | _ when lists = 0             -> 0
+          | _ when 2 < lists             -> fmt_write_lines b out run place inside
+          | _ when fmt_columns b < width -> fmt_write_lines b out run place inside
+          | _                            -> 0
+      )
+  )
+
+// Write the elements from a place on with a comma between two of them.
+let fmt_write_line : bytes -> bytes -> (u32, u32) -> (u32, u32) -> bool -> u32 :=
+  | b out run place follows -> (
+    let (import, element) := place;
+    let (_, last)         := run;
+    match element with
+      | 0 -> 0
+      | _ -> (
+        let next := fmt_after_element b import last element;
+        match fmt_merged b run element with
+          | true  -> fmt_write_line b out run next follows
+          | false -> (
+            let _ := match follows with
+              | true  -> (
+                let _ := emit out 44;
+                emit out 32
+              )
+              | false -> 0;
+            let _ := fmt_write_element b out run place;
+            fmt_write_line b out run next true
+          )
+      )
+  )
+
+// Write the elements again from a place in out on. One with a list takes a line, and the
+// others fill lines.
+let fmt_write_lines : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
+  | b out run place inside -> (
+    let _ := store_word out 0 inside;
+    let _ := fmt_write_rows b out run place (fmt_columns b);
+    let _ := emit out 10;
+    emit out 41
+  )
+
+let fmt_write_rows : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
+  | b out run place column -> (
+    let (import, element) := place;
+    let (_, last)         := run;
+    match element with
+      | 0 -> 0
+      | _ -> (
+        let next   := fmt_after_element b import last element;
+        let behind := match fmt_merged b run element with
+          | true  -> column
+          | false -> fmt_write_row b out run place column;
+        fmt_write_rows b out run next behind
+      )
+  )
+
+// Write an element and its comma behind column, or on a line of its own. The result is the
+// column behind them, or a full line behind a list.
+let fmt_write_row : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
+  | b out run place column -> (
+    let (_, element) := place;
+    let alone := 0 < fmt_list_open b element;
+    let width := fmt_width_of b element + 2;
+    let stays := match alone with
+      | true  -> false
+      | false -> column + width < fmt_columns b + 1;
+    let _ := match stays with
+      | true  -> emit out 32
+      | false -> (
+        let _ := emit out 10;
+        let _ := emit out 32;
+        emit out 32
+      );
+    let _ := fmt_write_element b out run place;
+    let _ := emit out 44;
+    match true with
+      | _ when alone -> fmt_columns b
+      | _ when stays -> column + width
+      | _            -> width + 1
+  )
+
+let fmt_width_of : bytes -> u32 -> u32 :=
+  | b element -> (
+    let end := fmt_element_end b element 0;
+    token_end b (end - 1) - token_start b element
+  )
+
+// Write an element, and in its list the names of all that name the same module.
+let fmt_write_element : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 :=
+  | b out run place -> (
+    let (import, element) := place;
+    let (_, last)         := run;
+    match fmt_list_open b element with
+      | 0    -> fmt_write_tokens b out element (fmt_element_end b element 0)
+      | open -> (
+        let _ := fmt_write_tokens b out element (open + 1);
+        let _ := fmt_write_names b out open;
+        let _ := fmt_write_others b out element last
+          (fmt_after_element b import last element);
+        emit out 41
+      )
+  )
+
+let fmt_write_others : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b out element last place -> (
+    let (import, other) := place;
+    match other with
+      | 0 -> 0
+      | _ -> (
+        let _ := match fmt_same_module b element other with
+          | false -> 0
+          | true  -> (
+            let _ := emit out 44;
+            let _ := emit out 32;
+            fmt_write_names b out (fmt_list_open b other)
+          );
+        fmt_write_others b out element last (fmt_after_element b import last other)
+      )
+  )
+
+// Write what stands in the list that opens at a token, without a comma behind the last.
+let fmt_write_names : bytes -> bytes -> u32 -> u32 :=
+  | b out open -> (
+    let close := fmt_element_end b open 0 - 1;
+    let end   := match token_kind b (close - 1) with
+      | 44 -> close - 1
+      | _  -> close;
+    fmt_write_tokens b out (open + 1) end
+  )
+
+// Write the tokens from i to end with a blank where two of them need one.
+let fmt_write_tokens : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out i end -> match i < end with
+    | false -> 0
+    | true  -> (
+      let _ := emit_token out b i;
+      let _ := match i + 1 = end with
+        | true  -> 0
+        | false -> match default_layout (token_kind b i) (token_kind b (i + 1)) with
+          | gap when gap = layout_space -> emit out 32
+          | _                           -> 0;
+      fmt_write_tokens b out (i + 1) end
+    )

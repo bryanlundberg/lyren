@@ -426,6 +426,40 @@ let origin := 0
 An import has no value. The header `let env.module := env.demo.plane` has
 one, so it always stands alone, and so does an import that did not parse.
 
+### Imports that become one
+
+Imports of one group that share their scope and their first two names become
+[one import with lists](../.x/spec/17-library.md#lists-of-imports). So
+
+```text
+let env.core.effect.(diverge, fail)
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+```
+
+becomes
+
+```text
+let env.core.(
+  effect.(diverge, fail),
+  num.(u32),
+  option.(none, option, some),
+)
+```
+
+- Up to two lists stay on one line if it keeps within 88 columns, as in
+  `let env.core.(num.(u32), option.(none, some))`. Otherwise each list starts a line,
+  names without a list fill lines of their own, and a comma ends the last.
+- The order of the source stays. Imports of the same module merge their names.
+- An import with a comment in it or behind it stays as it is.
+- `let env.demo.health` names a module of `env.demo`, and a list behind `env.demo`
+  names what that module declares. So such an import joins others only behind
+  `env.core`, `env.std` and `env.deps`, which hold modules alone.
+- A file that imports `env.core.proof`, `env.core.universe` or `env.core.path` keeps
+  its imports apart, as long as `lyr check --dependent` reads one path in each.
+
+[gather.lyr](gather.lyr) writes the gathered source, which is parsed again and laid out.
+
 ### Names of an import
 
 The names of an import stay on the line of its path while that line keeps
@@ -447,9 +481,9 @@ let env.demo.tools.(
 ```
 
 - A name goes on a line if it still fits there with its comma.
-- A renamed name such as `left := right` counts as one name, and so does a list
-  in the list such as `num.(u32, u64)`. A list that is too long for a line of
-  its own breaks in the same way and shares its lines with no other name.
+- A renamed name such as `left := right` counts as one name. A list in the list such
+  as `num.(u32, u64)` has a line of its own, and one that is too long for it breaks in
+  the same way.
 - A comment keeps its place and ends its line. A list that holds one breaks at
   any width.
 

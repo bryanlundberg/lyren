@@ -1,0 +1,93 @@
+// Lists of names and numbers in lyr fmt for the full dialect, a part of the width pass in
+// width.lyr: lyren/fmt/width.md gives the rules.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The names of a list fill lines one level past the line that opens it, once
+// that line passes the limit or a comment stands in the list. So they do in a list that
+// holds lists and ends with a comma, as gather.lyr writes it.
+let fmt_names : bytes -> u32 -> u32 :=
+  | b list -> (
+    let content := first_child b list;
+    let open    := first_token b list;
+    let close   := token_at b (node_end b list - 1) 0 (token_count b);
+    let names   := match node_kind b content = tree_tuple with
+      | true  -> first_child b content
+      | false -> content;
+    let breaks := match true with
+      | _ when content = 0 -> false
+      | _ when starts_line (token_layout b close) -> 0 < load_word b fmt_left
+      | _ when fmt_ends_open b names close        -> true
+      | _                                         -> fmt_too_wide b open;
+    match breaks with
+      | false -> fmt_wrap b content
+      | true  -> (
+        let level := fmt_level b (fmt_line_start b open);
+        let _     := fmt_spend b (close - open);
+        let _     := fmt_fill b names close (level + 1) (fmt_columns b);
+        let _     := fmt_break b close level;
+        fmt_children b names
+      )
+  )
+
+// Whether a comma stands behind the last element of a list that holds a list.
+let fmt_ends_open : bytes -> u32 -> u32 -> bool :=
+  | b names close -> match token_kind b (close - 1) with
+    | 44 -> fmt_holds_list b names
+    | _  -> false
+
+let fmt_holds_list : bytes -> u32 -> bool :=
+  | b item -> match true with
+    | _ when item = 0              -> false
+    | _ when fmt_takes_list b item -> true
+    | _                            -> fmt_holds_list b (next_sibling b item)
+
+// Whether an element of a list is a path with a list of its own, as in
+// env.core.(num.(u32), text.(string)).
+let fmt_takes_list : bytes -> u32 -> bool :=
+  | b item -> match node_kind b item = tree_select with
+    | true  -> fmt_grouped b (next_sibling b (first_child b item))
+    | false -> false
+
+// Fill lines at level with the names or numbers from item on, up to the token close. A
+// name goes on the line that ends at column if all of it fits there with its
+// comma. Any other name starts a line, and so does one behind a comment. A name
+// that takes more than a line leaves no room behind it. An element with a list of its own
+// has a line for itself.
+let fmt_fill : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b item close level column -> match item with
+    | 0 -> 0
+    | _ -> (
+      let first := first_token b item;
+      let next  := next_sibling b item;
+      let after := match next with
+        | 0 -> close
+        | _ -> first_token b next;
+      let _ := set_layout b first layout_space 0;
+      // A line start is gone, which fmt_row_level may remember.
+      let _     := fmt_forget b;
+      let width := fmt_name_width b (first + 1) after (fmt_advance b first 0);
+      let alone := fmt_takes_list b item;
+      let ahead := match true with
+        | _ when alone              -> fmt_columns b
+        | _ when fmt_starts b first -> fmt_columns b
+        | _                         -> column;
+      let reached := match fmt_columns b < ahead + width with
+        | false -> ahead + width
+        | true  -> (
+          let _ := fmt_break b first level;
+          match alone with
+            | true  -> fmt_columns b
+            | false -> level * 2 - 1 + width
+        );
+      fmt_fill b next close level reached
+    )
+
+// The columns of the tokens from i to end behind the first column ones, or more
+// than a line has if one of them starts a line.
+let fmt_name_width : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end column -> match true with
+    | _ when i = end        -> column
+    | _ when fmt_starts b i -> fmt_columns b + 1
+    | _                     -> fmt_name_width b (i + 1) end (fmt_advance b i column)
