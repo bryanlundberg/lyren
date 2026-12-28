@@ -97,7 +97,7 @@ n and m are the digits of 64 bits of the two inputs, the longer one first.
 | Function | Time |
 | --- | --- |
 | `plus`, `less`, `order`, `doubled`, `halved`, `copy` | n |
-| `times` | n * m, and from 32 digits on n * m^0.59, by Karatsuba's three products of halves |
+| `times` | n * m, and from 48 digits on n * m^0.59, by Karatsuba's three products of halves |
 | `power` | Squares, with about half of the products of digits that `times` takes |
 | `over`, `cut` | (n - m) * m. [Long ones](#long-numbers) take less |
 | `gcd` | n * n, by Lehmer's method, which goes through the digits once for about 37 steps of Euclid's |
@@ -121,8 +121,8 @@ The module and what it is made of have about 13,400 of the 32,768
 ### Long numbers
 
 - **Division.** Knuth's algorithm D finds the quotient digit by digit. If the divisor
-  and the quotient have 48 digits or more, products of halves do most of the work, as
-  Burnikel and Ziegler divide.
+  has at least 96 digits and the dividend-divisor length difference is at least 96
+  digits, products of halves do most of the work, as Burnikel and Ziegler divide.
 - **Decimal texts.** A power of ten cuts the number or its text in two, and each half
   again, until a piece has at most 32 parts of 19 decimal digits. That makes O(log n)
   levels, and each one takes products and divisions of all n digits together. The powers
