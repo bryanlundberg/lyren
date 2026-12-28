@@ -528,7 +528,7 @@ The other 21 rows stay pending.
 ## Damaged evidence
 
 [A page of its own](mutations.md) lists the changes to closed evidence that the
-kernel must refuse.
+kernel must refuse. Those to [glued types](glued.md) have another one.
 
 ## Numbers of the kernel
 

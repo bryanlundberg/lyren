@@ -73,6 +73,7 @@ lyr check --dependent lyren/compiler/examples/dependent/reject/levels.lyr
 | [equivalence](dependent/equivalence.lyr) | Two types with a map and its inverse between them are equal, and so are their function types | [A map that misses an element](dependent/reject/equivalence.lyr) |
 | [elements](dependent/elements.lyr) | Paths over such a path of types, from an element of one type to its image in the other one | [An element that leads to itself](dependent/reject/elements.lyr) |
 | [carry](dependent/carry.lyr) | Values, a function and a law about it move from one type to an equal one | [A value that comes to the wrong element](dependent/reject/carry.lyr) |
+| [joined](dependent/joined.lyr) | A value and a function move along two paths between types, one after the other | [A value that stops after the first path](dependent/reject/joined.lyr) |
 | [vectors](dependent/vectors.lyr) | A list whose type says how long it is | [An empty list where a value is needed](dependent/reject/vectors.lyr) |
 | [append](dependent/append.lyr) | A list append and the law of its length | [An append that drops words](dependent/reject/append.lyr) |
 | [insert](dependent/insert.lyr) | An insert into an ordered list, for every order | [The two cases of the comparison swapped](dependent/reject/insert.lyr) |

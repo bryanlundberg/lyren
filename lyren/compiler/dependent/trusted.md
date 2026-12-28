@@ -28,11 +28,11 @@ That the records say what the source says is the word of the elaborator alone.
 ## Code that both halves use
 
 One fault here deceives both halves at once, so this is where a mistake costs most. It
-is about 3,030 of the 4,600 lines that the kernel runs, without comments and blank
+is about 3,140 of the 4,720 lines that the kernel runs, without comments and blank
 lines.
 Normal forms of numbers and the orders of proofs have 980 of them,
-[composition.lyr](composition.lyr) and [transport.lyr](transport.lyr) 410, and
-[glue.lyr](glue.lyr) 220.
+[composition.lyr](composition.lyr) and [transport.lyr](transport.lyr) 420, and
+[glue.lyr](glue.lyr) 320.
 For each row a copy of the checker got the fault, and accepted the statement.
 
 | Part | A fault | Both halves accept |
@@ -65,6 +65,7 @@ For each row a copy of the checker got the fault, and accepted the statement.
 | | `same_element` skips the points | Two elements of a type are one because a map takes them to one |
 | | `same_on` skips the second cell of a face | The same where they agree on the first cell |
 | | `moved_glued` moves an element as if it were its base | A light that is switched on its way stays as it was |
+| | `inverse_of` gives back its input for a line of types | One of two switches that are joined is lost |
 | Ends of paths, [kernel_ends.lyr](kernel_ends.lyr) | `chosen` finds nothing else that a dimension moves | An erased input chooses which of two paths a value takes |
 | Pairs, substitution.lyr | `same_components` skips the second ones | `(p.0, p.0) = p` |
 | Projections, substitution.lyr | `project` takes the other component | `(1, 2).0 = 2` |
@@ -93,8 +94,15 @@ same rules in code of its own. So a fault here lets damaged records pass, but no
 The elaborator also calls `chooses` in kernel_uses.lyr with all of kernel_ends.lyr.
 It also asks the kernel to check [bindings, visits, lookups and multipliers](#source-demand)
 while it has the lexical scope and the source bytes.
-Only glued types need
-kernel_glue.lyr and glue.lyr, so a unit without `ua` rests on neither.
+Only glued types need kernel_glue.lyr and glue.lyr. So a unit without `ua` that joins no
+paths between types rests on neither.
+
+The side of a [box of types](../../.x/spec/47-glued-types.md#boxes-of-types) has a line of
+types, and the kernel asks for its ends alone. That such a line gives an equivalence is a
+theorem about the five parts in glue.lyr. The kernel checks them in the
+[evidence tests](../../../tests/compiler/evidence/glued.md#lines-of-types), written out for
+a line that is assumed, and an assumption can stand for every line. So the reason rests on
+a test and on what holds for all terms here: a substitution keeps a type and an equation.
 
 | Functions | They ask |
 | --- | --- |
@@ -103,6 +111,7 @@ kernel_glue.lyr and glue.lyr, so a unit without `ua` rests on neither.
 | `call_scope`, `verify_input`, [`replay`](kernel_calls.lyr) | Do function, argument and result of a call match in the scope of the call? |
 | `derive_step` and the rules below it | Which type has the term? There is one rule for each kind of term. |
 | `verify_side`, `verify_overlap`, `scope_on` | Is each side of a box a point of its type that starts at the base, and do two sides agree, on each cell and in its scope? |
+| `verify_line` | Is the line of types at a side of a box given by its points, and does it lead from the base to the type of the side? |
 | `verify_map`, `verify_equivalence`, `verify_uniqueness` | Is each side of a glued type an equivalence to its type, on each cell and in its scope? |
 | `derive_element`, `verify_points`, `verify_point` | Has a glued element a base and one point for each side, which the map takes to the base, on each cell and in its scope? |
 | `derive_unglued` | Is the type a glued one, and has the element that type? |

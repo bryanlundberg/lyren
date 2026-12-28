@@ -12,7 +12,8 @@
 //   d : forall (y : a) (x : t) (q : y = f x) -> path {| i -> y = f (c y x q i)} (s y) q
 //
 // So g y with s y is one x with y = f x, and c and d lead from it to each other one. An
-// equivalence without a map and links is that of t with itself, see identity below.
+// equivalence without a map and links is that of t with itself, see identity below. One
+// without a map can have a line of types too, see maps_back below.
 // These are the types of section 6 of Cohen et al., Cubical Type Theory.
 //
 // An element of a glued type is glued too (86). It has a base in a, its type and a side
@@ -25,9 +26,9 @@ let env.s0.mem.(bytes)
 let env.package.dependent.arena.(first, node, noted, second, tag_of, third)
 let env.package.dependent.composition
 let env.package.dependent.composition.(composed, filled, full_side, same_sides, side)
-let env.package.dependent.composition.(tube_of)
+let env.package.dependent.composition.(composed_over, filled_over, tube_of)
 let env.package.dependent.faces
-let env.package.dependent.faces.(atom, either, true_face)
+let env.package.dependent.faces.(atom, dimension_face, either, meet, true_face)
 let env.package.dependent.kernel_paths.(endpoints)
 let env.package.dependent.substitution.(apply, convertible, eliminate, equal_children)
 let env.package.dependent.substitution.(instance, point, same_fields)
@@ -71,9 +72,25 @@ let {super} unglued : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // What the map of an equivalence gives for x.
 let {super} image : bytes -> u32 -> u32 -> u32 :=
-  | b map x -> match second b map with
-    | 0 -> x
-    | _ -> apply b (second b map) x
+  | b map x -> match kind_of b map with
+    | itself_only -> x
+    | along line  -> map_of b line x
+    | with_map f  -> apply b f x
+
+// An equivalence has a map and its proofs, or a line of types that gives them, see
+// maps_back below, or neither if it is that of a type with itself.
+let kind_of : bytes -> u32 -> equivalence_kind :=
+  | b map -> match second b map with
+    | 0 -> match third b map with
+      | 0    -> itself_only
+      | line -> along line
+    | f -> with_map f
+
+let equivalence_kind := (
+  | itself_only
+  | along    u32
+  | with_map u32
+)
 
 let same_points : bytes -> u32 -> u32 -> bool :=
   | b sides y -> match sides with
@@ -229,13 +246,15 @@ let own_points : bytes -> u32 -> u32 -> u32 -> u32 :=
 // A side with the equivalence of a type with itself has the point y. Where that side
 // holds at each place, x is its own base, so y is x moved in t.
 let own_point : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b y points map -> match second b map with
-    | 0 -> y
+  | b y points map -> match kind_of b map with
+    | itself_only -> y
     | _ -> composed b (first b map) (led_tube b map y points) (nearest b map y)
 
 // The point g y.
 let nearest : bytes -> u32 -> u32 -> u32 :=
-  | b map y -> apply b (third b map |> first b) y
+  | b map y -> match kind_of b map with
+    | along line -> inverse_of b line y
+    | _          -> apply b (third b map |> first b) y
 
 let led_tube : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b map y points -> (
@@ -254,9 +273,15 @@ let led_points : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let led_point : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b map y one r -> (
     let ends := node b 66 0 (nearest b map y) (first b one) 0;
-    let path := at_known b (proofs b map |> first b) y one;
+    let path := centre b map y one;
     point b path ends (atom b r 1)
   )
+
+// The path c y x q for a known point x with its path q, and the square d y x q.
+let centre : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b map y one -> match kind_of b map with
+    | along line -> centre_of b line y (first b one) (second b one)
+    | _          -> at_known b (proofs b map |> first b) y one
 
 let proofs : bytes -> u32 -> u32 :=
   | b map -> third b map |> second b |> second b
@@ -274,8 +299,8 @@ let images : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
 
 let image_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b a y points map j -> match second b map with
-    | 0 -> y
+  | b a y points map j -> match kind_of b map with
+    | itself_only -> y
     | _ -> (
       let tube  := led_tube b map y points;
       let r     := first b tube;
@@ -289,10 +314,9 @@ let image_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // The path s y and its ends.
 let section : bytes -> u32 -> u32 -> u32 :=
-  | b map y -> (
-    let s := third b map |> second b |> first b;
-    apply b s y
-  )
+  | b map y -> match kind_of b map with
+    | along line -> section_of b line y
+    | _          -> apply b (third b map |> second b |> first b) y
 
 let span : bytes -> u32 -> u32 -> u32 :=
   | b map y -> node b 66 0 y (image b map (nearest b map y)) 0
@@ -303,13 +327,17 @@ let led_paths : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> rest
     | _ -> (
       let one  := second b points;
-      let d    := proofs b map |> second b |> first b;
       let ends := node b 66 0 (section b map y) (second b one) 0;
-      let path := point b (at_known b d y one) ends (atom b r 1);
+      let path := point b (coherence b map y one) ends (atom b r 1);
       let end  := image b map (led_point b map y one r);
       let here := point b path (node b 66 0 y end 0) (atom b j 1);
       side b (first b points) here (led_paths b map y (third b points) r j rest)
     )
+
+let coherence : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b map y one -> match kind_of b map with
+    | along line -> coherence_of b line y (first b one) (second b one)
+    | _          -> at_known b (proofs b map |> second b |> first b) y one
 
 // The equivalence of a type with itself. It has no map, so that no substitution copies
 // what identity says. It converts to no equivalence with a map, also not to the one that
@@ -363,3 +391,120 @@ let {super} equivalence : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
 
 let link : bytes -> u32 -> u32 -> u32 :=
   | b value rest -> node b 53 0 value rest 0
+
+// A box in a universe is the glued type of its base with a side for each of its own. Such
+// a side is a line of types that starts at the base a and ends at t. So its equivalence
+// leads from t back to a. It keeps that line instead of a map, and a part is made when a
+// rule asks for it.
+//
+// Every x : t has a place on the whole line, and so does every y : a. Let x m be that of
+// x at m, which is x where m is 1, and y m that of y, which is y where m is 0. Then
+//
+//   f x     = x 0
+//   g y     = y 1
+//   s y     = | j -> the box from g y back along the line, over y m and (g y) m
+//   c y x q = | i -> the box from q i along the line, over y m and x m
+//   d y x q = | i j -> the box from c y x q (i and j) back along the line, over y m,
+//             (c y x q i) m, the inside of the box of s and that of the box of c
+//
+// Here d ends in | j -> q j. That has the points of q, which is all that a transport
+// takes from it.
+//
+// A line that does not change gets no rule of its own. A substitution can make one of
+// those out of any other line, and then both orders have to give one type.
+let {super} maps_back : bytes -> u32 -> u32 -> u32 :=
+  | b i sides -> match sides with
+    | 0 -> 0
+    | _ -> (
+      let map := map_back b (line_of b i (second b sides));
+      side b (first b sides) map (maps_back b i (third b sides))
+    )
+
+let map_back : bytes -> u32 -> u32 :=
+  | b line -> node b 85 0 (instance b line (true_face b)) 0 line
+
+let {super} map_of : bytes -> u32 -> u32 -> u32 :=
+  | b line x -> from_end b line x 0
+
+let {super} inverse_of : bytes -> u32 -> u32 -> u32 :=
+  | b line y -> from_start b line y (true_face b)
+
+let from_end : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b line x m -> on_the_way b line 0 x m 1
+
+let from_start : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b line y m -> on_the_way b line 0 y m 0
+
+let {super} section_of : bytes -> u32 -> u32 -> u32 :=
+  | b line y -> (
+    let j    := fresh b;
+    let cube := section_box b line y (atom b j 1);
+    node b 64 0 j 0 (closed b (reversed b line) cube)
+  )
+
+let {super} centre_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b line y x q -> (
+    let i    := fresh b;
+    let cube := centre_box b line y x q (atom b i 1);
+    node b 64 0 i 0 (closed b line cube)
+  )
+
+let {super} coherence_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b line y x q -> (
+    let i    := fresh b;
+    let j    := fresh b;
+    let k    := fresh b;
+    let up   := atom b k 1;
+    let m    := atom b k 0;
+    let one  := atom b i 1;
+    let two  := atom b j 1;
+    let back := reversed b line;
+
+    let base  := centre_box b line y x q (meet b one two) |> closed b line;
+    let here  := centre_box b line y x q one |> closed b line;
+    let last  := side b one (centre_box b line y x q two |> inside b line m) 0;
+    let own   := section_box b line y two |> inside b back up;
+    let sides := side b (atom b i 0) own last;
+    let tube  := tube_of b k (over_ends b line two m y here sides);
+    let inner := closed b back (box (tube, base)) |> node b 64 0 j 0;
+    node b 64 0 i 0 inner
+  )
+
+// The sides of a box and its base.
+let box := new (u32, u32)
+
+// The box of s at the place j. It goes back along the line.
+let section_box : bytes -> u32 -> u32 -> u32 -> box :=
+  | b line y j -> (
+    let k    := fresh b;
+    let near := inverse_of b line y;
+    box (tube_of b k (over_ends b line j (atom b k 0) y near 0), near)
+  )
+
+// The box of c at the place i of q.
+let centre_box : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> box :=
+  | b line y x q i -> (
+    let k    := fresh b;
+    let ends := node b 66 0 y (map_of b line x) 0;
+    let tube := tube_of b k (over_ends b line i (atom b k 1) y x 0);
+    box (tube, point b q ends i)
+  )
+
+// The side y m where the place r is 0, and x m where it is 1.
+let over_ends : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b line r m y x rest -> (
+    let right := side b (dimension_face b r 1) (from_end b line x m) rest;
+    side b (dimension_face b r 0) (from_start b line y m) right
+  )
+
+let closed : bytes -> u32 -> box -> u32 :=
+  | b line (box (tube, base)) -> composed_over b line 0 tube base
+
+let inside : bytes -> u32 -> u32 -> box -> u32 :=
+  | b line m (box (tube, base)) -> filled_over b line tube base m
+
+let reversed : bytes -> u32 -> u32 :=
+  | b line -> (
+    let k := fresh b;
+    line_of b k (instance b line (atom b k 0))
+  )

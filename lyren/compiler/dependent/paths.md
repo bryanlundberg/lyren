@@ -311,6 +311,10 @@ let start : ∀ (a : type 0) -> itself a 0 = a :=
   [the rule](../../.x/spec/47-glued-types.md#transport-along-glued-types). A law about
   such a function moves only through an [opaque](README.md#opaque-definitions) lemma so
   far. The direct proof ends in E39.
+- **Joined paths.** A path joined to another one between types is a box of types. A value
+  moves along it by both maps, as [an example](../examples/dependent/joined.lyr) shows for
+  lights and flags. Such a box prints as a glued type too. Its sides have a line of types
+  after the comma, `(glue {i -> (t, | j -> a)} b)`.
 - **Erased inputs.** They cannot say along which path a value moves. Chapter 47 has [all
   parts](../../.x/spec/47-glued-types.md#erased-inputs-and-paths-between-types) of that
   rule, E49 in [uses.lyr](uses.lyr) and a term that stays in transport.lyr.
@@ -322,10 +326,11 @@ let start : ∀ (a : type 0) -> itself a 0 = a :=
   kernel, [univalence.lyr](univalence.lyr) has the types of `ua`, `glue` and `unglue`
   and [kernel_glue.lyr](kernel_glue.lyr) the rules of the kernel. The cases about
   [types](../../.x/tests/evidence/paths/glue.lyr),
-  [elements](../../.x/tests/evidence/paths/elements.lyr) and
-  [moved values](../../.x/tests/evidence/paths/moves.lyr), the
+  [elements](../../.x/tests/evidence/paths/elements.lyr),
+  [moved values](../../.x/tests/evidence/paths/moves.lyr) and
+  [joined paths](../../.x/tests/evidence/paths/joined.lyr), the
   [attacks](../../../tests/soundness/README.md) and the
-  [damaged evidence](../../../tests/compiler/evidence/mutations.md) test each premise.
+  [damaged evidence](../../../tests/compiler/evidence/glued.md) test each premise.
 
 ## Limits
 

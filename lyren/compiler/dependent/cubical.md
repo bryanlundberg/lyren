@@ -49,8 +49,6 @@ stay until a later step or for good:
 
 - An element of a family with an index does not move or compose, because an input that
   moves can change the index of its constructor.
-- A box in a universe stays until step 8. It is not its base, even if no side holds or
-  all sides are constant. With Glue the box is a type of its own there.
 - A box over an assumed type stays for good, and so does one without a side. Only the
   numbers have a rule for sides that do not change, because each path in them is
   constant.
@@ -73,16 +71,12 @@ and boxes chapter 12 says which premises it asks.
 - **Shared code.** Reductions and conversion stay in `substitution.lyr`, which
   the kernel shares with the checker.
 
-The kernel has 1,570 lines of its own and shares 3,030 with the checker.
+The kernel has 1,580 lines of its own and shares 3,140 with the checker.
 [The trusted base](trusted.md) says what a fault there proves. Transport added 60 lines
 to the kernel and 145 to the shared ones, composition 70 and 290, sums with paths
-120 to the shared ones, glued types 80 and 20, their elements 40 and 150, and transport
-along them 150 to the shared ones. For the others it is an estimate:
-
-| Step | Kernel | Shared lines |
-| --- | --- | --- |
-| 4 | 40 | 30 |
-| 8 | 0 | 60 |
+120 to the shared ones, glued types 80 and 20, their elements 40 and 150, transport
+along them 150 to the shared ones, and boxes of types 10 and 110. Quotients, the step that
+is left, should add 40 and 30.
 
 Glue is in files of its own, so that a reader can see which laws depend on it.
 Univalence is then a program and not a rule.
@@ -141,10 +135,13 @@ of CCHM section 6 leave these choices:
   CCHM also names the face where the line is constant. There each side holds at each
   place, so that face adds nothing.
 
-One step is left. The checker is sound without it, since a term without a rule stays.
-
-- **Boxes of types.** A box in a universe is the glued type of its base with a side for
-  each of its own. The equivalence there is the identity, moved back along the side.
+- **Boxes of types.** CCHM get the equivalence of a side by moving the identity back
+  along the line. Its five parts are functions and pairs of paths, so one such side filled
+  the memory of the checker. Here each part is a box of its own, over the places of its
+  inputs. A side keeps its line, and a part is made when a rule asks for it.
+- **No identity for a line that rests.** A side that does not change could have the
+  equivalence of the type with itself. But a substitution can make such a line out of any
+  other one, and then both orders have to give one type.
 
 ## Quotients
 
@@ -185,9 +182,8 @@ h            : ... -> path {| j -> path {| i -> p (flat j i)} k l} m n
 | Step | Accepted | Rejected |
 | --- | --- | --- |
 | 4. Quotient | Maps into a set that take related elements to one | A map that tells two related elements apart |
-| 8. Boxes in a universe | Two such paths, one after the other, move a value twice | A box of types that is its base |
 
-Each step has its cases, an example in the package and the rows of
+This step has its cases, an example in the package and the rows of
 [kernel.jsonl](../../.x/tests/kernel.jsonl) and
 [transport.jsonl](../../.x/tests/transport.jsonl) that it decides. The kernel's
 [mutations](../../../tests/compiler/evidence/mutations.md)

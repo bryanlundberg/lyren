@@ -140,6 +140,43 @@ x' = y, and p = y                                        for e 1 = same
 - **Kernel.** The checker and the kernel compute the result with the same code, as for
   each transport. The kernel derives a type for the parts that stay.
 
+## Boxes of types
+
+Two paths between types can be [joined](../../compiler/examples/dependent/joined.lyr) like
+all others. That closes a box in a universe, and such a box is a glued type. It has a side
+for each side of the box, whose line of types gives the equivalence:
+
+```text
+comp (type u) [f -> a i, ..] b = glue b [f -> (a 1, back {| i -> a i}), ..]
+
+back {| i -> a i} is the equivalence (m, g, s, c, d) from a 1 to a 0. For x : a 1 and
+y : a 0 let x i and y i be their places in a i, so x 1 = x and y 0 = y. Then
+
+  m x     = x 0
+  g y     = y 1
+  s y     = | j -> box {| i -> a (¬i)} [j = 0 -> y (¬i), j = 1 -> (g y) (¬i)] (g y)
+  c y x q = | j -> box {| i -> a i} [j = 0 -> y i, j = 1 -> x i] (q j)
+  d y x q = | j k -> box {| i -> a (¬i)} [j = 0 -> S, k = 0 -> y (¬i),
+              j = 1 -> C, k = 1 -> (c y x q j) (¬i)] (c y x q (j ∧ k))
+  S and C : the insides of the boxes of s y at k and of c y x q at k
+```
+
+- **Values move.** Along two joined paths of `ua` a value moves by the first map and then
+  by the second one. A function takes its input back by both inverses.
+- **Not its base.** The box is a type of its own between its ends, also if it has no side
+  or if its sides do not change. So a path joined to `| i -> a` is not that path by
+  `refl`, although both move each value alike.
+- **Conversion.** `back` keeps its line, and two of them convert if their lines do. It
+  converts neither to `same` nor to the five parts written out.
+- **Usage.** The paths say how a value moves, so none of them can be erased (E49). The
+  types at their ends can.
+- **Last proof.** Here d ends in the points of q, `| k -> q k`. That is not q by
+  conversion, but there is a path between them by induction along q.
+- **Kernel.** The line has to be a path of types by its points, from b to `a 1`. The
+  kernel does not check the five parts at each box. They are the same for every line, and
+  the [changed evidence](../../../tests/compiler/evidence/glued.md#lines-of-types) has
+  them written out for a line about which nothing is known. The kernel accepts them there.
+
 ## Erased inputs and paths between types
 
 **An erased input must not choose between two paths.** Two paths between the same types

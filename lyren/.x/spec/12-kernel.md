@@ -99,7 +99,7 @@ The [dependent checker](../../compiler/dependent/) has dimensions, as
 [paths by points](#paths-by-points), with [transport](#transport) and
 [composition](#composition) for the induction along them. It has
 [sums with paths](#sums-with-paths) and the type `ua e` at each point, as a
-[glued type](#glued-types), but no transport along it yet.
+[glued type](#glued-types), with transport along it and boxes of types.
 [Its plan](../../compiler/dependent/cubical.md) says in which order the rest comes and
 what the kernel checks. [A library](../../compiler/dependent/faces.md#systems) already
 computes with the systems of this section.
@@ -275,9 +275,9 @@ comp (path {| j -> a j} l r) [f -> u] p
 - **Sums.** Over a sum without an index and without [paths](#sums-with-paths), equal
   constructors in x and in all sides are composed input by input, like a pair of the
   inputs.
-- **What stays.** Any other composition is neutral. So is one in a universe, and one
-  without a side that holds. In particular `comp a [] x` does not convert to x over a
-  type that is assumed.
+- **Types.** In a universe the result is a [glued type](47-glued-types.md#boxes-of-types).
+- **What stays.** Any other composition is neutral. So is one without a side that holds.
+  In particular `comp a [] x` does not convert to x over a type that is assumed.
 - **Conversion.** Two compositions that stay convert if their types, their bases and
   their sides do, in the same order and on the same faces. The sides are compared at
   every place, also where their face does not hold. So this refuses some that CCHM takes
