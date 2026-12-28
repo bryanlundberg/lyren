@@ -169,12 +169,17 @@ before that. With [opened.c](opened.c) the first two calls of `open` fail with `
 The third one tells the flags, the mode and that no other program would get the file.
 [outside.lyr](outside.lyr) gets a path that leaves the memory, also over the end of all
 addresses, which is a trap even with flags that no call has. [only.lyr](only.lyr) calls
-nothing else that can fail. [aliases.json](aliases.json) is a module of Coda that
-imports `open` twice under other names, with a mode and without one.
-[fcntl.json](fcntl.json) checks `F_SETFD` with `1` and `0` and `F_DUPFD_CLOEXEC` with
+nothing else that can fail.
+
+`lifted` assembles [aliases.coda](aliases.coda) and [fcntl.coda](fcntl.coda) once
+each. It checks that [the printer](../../../coda/graph/dis.md) reproduces the exact
+source and gives the same `.cw` file to `aarch64_macos`. The first module imports
+`open` twice under different names, with a mode and without one. It must create
+`made` with mode `640` and open it again.
+The second checks `F_SETFD` with `1` and `0` and `F_DUPFD_CLOEXEC` with
 `0` and `17`, once against libSystem and once with [fcntl_fixed.c](fcntl_fixed.c),
 which reads the third input as a fixed argument from `x2`. It also calls a two-input
-alias of `fcntl`.
+alias of `fcntl`. Both runs use the same object file.
 
 [looks.lyr](looks.lyr) looks at files and folders, also as two programs. The size and the
 time of a file have to come with both of their words, and `lstat` has to tell of a link
