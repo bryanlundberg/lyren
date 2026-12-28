@@ -45,8 +45,15 @@ let indent_end : bytes -> u32 -> u32 -> u32 :=
 // of that hole on. Any other string that never ends has the words of string_message.
 let report_string : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | out b start end quote -> match hole_of (open_hole b start end) with
-    | 0    -> item out b 15 start end (string_message b quote end)
+    | 0    -> report_unended out b start end quote
     | hole -> item out b 15 hole end "Expected } to close the hole on its line"
+
+// A multiline string with a line further left than its closing quotes says so over the
+// first such line, and any other string over the whole token.
+let report_unended : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out b start end quote -> match shallow_line b quote end with
+    | 0    -> item out b 15 start end (string_message b quote end)
+    | line -> item out b 15 line (text_stop b line end) (string_message b quote end)
 
 // The ${ of the hole that a reading leaves open, or 0, where no hole starts.
 let hole_of : reading -> u32 :=
@@ -100,6 +107,92 @@ let line_start : bytes -> u32 -> u32 :=
       | 10 -> i
       | 13 -> i
       | _  -> line_start b (i - 1)
+
+// The start of the first line of a multiline string that is one error token since it
+// starts left of the closing quotes, or 0 for any other token. The lexer checks every
+// line from the one after the opening quotes up to the closing line, see lex_dedented
+// in lyren/syntax/lexer.lyr: a line of spaces may be shorter, and any other one starts
+// with the indentation of the closing line, byte for byte. Three quotes in a row
+// between them may open a multiline string in a hole, which may own that line instead.
+let shallow_line : bytes -> u32 -> u32 -> u32 :=
+  | b quote end -> (
+    let run   := quotes_end b quote end;
+    let width := run - quote;
+    let first := after_break b run;
+    let close := line_start b end;
+    match width with
+      | _ when width < 3 -> 0
+      | _ when run = end -> 0
+      | _ when opposite (closing_line b end width) -> 0
+      | _ when three_quotes b first close          -> 0
+      | _ -> shallow_from b first close (indent_end b close end - close)
+  )
+
+// The start of the line after the line break at i.
+let after_break : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 13 when source_byte b (i + 1) = 10 -> i + 2
+    | _                                  -> i + 1
+
+// Whether three quotes stand in a row from i up to stop.
+let three_quotes : bytes -> u32 -> u32 -> bool :=
+  | b i stop -> match i with
+    | _ when i = stop -> false
+    | _ when source_byte b i = 34 -> (
+      let run := quotes_end b i stop;
+      match run - i with
+        | _ when run - i < 3 -> three_quotes b run stop
+        | _                  -> true
+    )
+    | _                           -> three_quotes b (i + 1) stop
+
+// The first line from at on, before the closing line at close, that is neither blank
+// nor starts with the width bytes of the closing indentation, or 0.
+let shallow_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at close width -> match at with
+    | _ when close < at + 1 -> 0
+    | _ -> (
+      let stop := line_feed b at close;
+      match true with
+        | _ when blank_between b at stop     -> shallow_from b (stop + 1) close width
+        | _ when same_bytes b at close width -> shallow_from b (stop + 1) close width
+        | _                                  -> at
+    )
+
+// The next line feed from i on, or stop.
+let line_feed : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i with
+    | _ when i = stop             -> stop
+    | _ when source_byte b i = 10 -> i
+    | _                           -> line_feed b (i + 1) stop
+
+// Whether the bytes from i up to stop are spaces, tabs or line breaks.
+let blank_between : bytes -> u32 -> u32 -> bool :=
+  | b i stop -> match i with
+    | _ when i = stop -> true
+    | _ -> match source_byte b i with
+      | 9  -> blank_between b (i + 1) stop
+      | 10 -> blank_between b (i + 1) stop
+      | 13 -> blank_between b (i + 1) stop
+      | 32 -> blank_between b (i + 1) stop
+      | _  -> false
+
+// Whether the count bytes from i are those from j.
+let same_bytes : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b i j count -> match count with
+    | 0 -> true
+    | _ -> match source_byte b i = source_byte b j with
+      | true  -> same_bytes b (i + 1) (j + 1) (count - 1)
+      | false -> false
+
+// Where the text of the line at i ends: its line break or stop.
+let text_stop : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i with
+    | _ when i = stop -> stop
+    | _ -> match source_byte b i with
+      | 10 -> i
+      | 13 -> i
+      | _  -> text_stop b (i + 1) stop
 
 // How far a reading of an ordinary string that is one error token gets: behind the end
 // of a literal or a hole, to the end of the token with the hole from an offset open,
