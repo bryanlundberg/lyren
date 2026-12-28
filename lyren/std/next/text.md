@@ -234,6 +234,7 @@ next t = none if t is empty, else some (c, b) where cut 1 t = (a, b) and a is c
 The [programs](../../../tests/next/text/utf8/) read both ends of each length in UTF-8 and
 try the laws on twelve texts and all pairs of them. Python's `ord` and `encode` give the
 lines of their [transcript](../../../tests/next/text/utf8/transcript.txt).
+[One](../../../tests/next/text/utf8/every.lyr) asks for each count of characters and bytes.
 
 ## Places
 
@@ -334,7 +335,8 @@ place_of (units text) text = at_offset (str.len text)
 
 A [program](../../../tests/next/text/utf16/utf16_laws.lyr) tries six laws on 10 texts
 and on 16 numbers at the borders. It takes the characters of a text from `utf8`, so
-`units` is not checked with itself.
+`units` is not checked with itself. [Another](../../../tests/next/text/utf16/every.lyr) asks
+for the place of each count of units.
 
 The [cases](../../../tests/next/text/utf16/cases.lyr) have the units that Python's
 `encode` with `utf-16-be` gives. The

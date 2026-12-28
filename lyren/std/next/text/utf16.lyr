@@ -4,9 +4,10 @@
 // A unit has 16 bits. A character from 65536 on takes two units, a high and a low one,
 // and every other character takes one. An editor counts the columns of a line in units,
 // and a text here is UTF-8, so units and place_of go from one to the other.
+let env.core.array.(slice)
 let env.core.num.(u8, u16, u32)
 let env.core.option.(none, option, some)
-let env.core.text.(str)
+let env.core.text.(bytes, str)
 
 // What a character is in units, a pair with its high unit first. The numbers from 55296
 // to 57343 are kept for the halves of a pair, and those from 1114112 on name nothing.
@@ -45,40 +46,37 @@ let {pub} decode : u16 -> u16 -> option u32 :=
 
 // How many units a text takes.
 let {pub} units : str -> u32 :=
-  | text -> counted text 0 0
+  | text -> counted 0 0 (str.bytes text)
 
 // Where so many units end in the bytes of a text.
 let {pub} place_of : u32 -> str -> place :=
-  | count text -> walked text 0 0 count
+  | count text -> walked 0 0 count (str.bytes text)
 
-let counted : str -> u32 -> u32 -> u32 :=
-  | text at sum when at < str.len text ->
-    counted text (at + 1) (sum + units_of (byte at text))
-  | _ _ sum -> sum
-
-// The first byte of a character counts all its units, the others none.
-let units_of : u8 -> u32 :=
-  | byte when byte < 128 -> 1
-  | byte when byte < 192 -> 0
-  | byte when byte < 240 -> 1
-  | _                    -> 2
-
-// The second arm never runs.
-let byte : u32 -> str -> u8 :=
-  | at text -> match str.get at text with
-    | some c -> c
-    | none   -> 0
+// The first byte of a character counts all its units. The bytes from 128 to 191, which
+// stand only behind a first byte, count none.
+let counted : u32 -> u32 -> bytes -> u32 :=
+  | at sum data when at < slice.len data -> (
+    match data[at] with
+      | octet when octet < 128 -> counted (at + 1) (sum + 1) data
+      | octet when octet < 192 -> counted (at + 1) sum data
+      | octet when octet < 240 -> counted (at + 1) (sum + 1) data
+      | _                      -> counted (at + 1) (sum + 2) data
+  )
+  | _ sum _ -> sum
 
 // A byte inside of a character is passed first, so an offset is always the start of
-// one. seen counts the units so far.
-let walked : str -> u32 -> u32 -> u32 -> place :=
-  | text at seen count when at < str.len text ∧ units_of (byte at text) < 1 ->
-    walked text (at + 1) seen count
-  | _ at seen count when seen = count -> at_offset at
-  | text at seen count
-    when at < str.len text ∧ count < seen + units_of (byte at text) -> inside at
-  | text at seen count when at < str.len text ->
-    walked text (at + 1) (seen + units_of (byte at text)) count
+// one. seen counts the units so far and is never above count.
+let walked : u32 -> u32 -> u32 -> bytes -> place :=
+  | at seen count data when at < slice.len data -> (
+    match data[at] with
+      | octet when octet < 128 ∧ seen < count -> walked (at + 1) (seen + 1) count data
+      | octet when octet & 192 = 128          -> walked (at + 1) seen count data
+      | _ when seen = count     -> at_offset at
+      | octet when octet < 240  -> walked (at + 1) (seen + 1) count data
+      | _ when count < seen + 2 -> inside at
+      | _                       -> walked (at + 1) (seen + 2) count data
+  )
+  | at seen count _ when seen = count -> at_offset at
   | _ _ _ _ -> past_end
 
 let env.module := env.std.text.utf16
