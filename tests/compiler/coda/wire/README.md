@@ -55,7 +55,7 @@ v2 [cannot say](../../../../coda/graph/wire.md#the-way-back), and then a line sa
 | --- | --- | --- |
 | [written.txt](written.txt) | `NAME \| RESULT` | What comes back for a module of the graph suites or an example. The head of written.lyr has the results |
 | [kept.txt](kept.txt) | `NAME \| MODULE \| EDITS \| WITHOUT` | A module of builder.lyr that comes back from Wire v1 with the same bytes. WITHOUT is `-` or more edits, which take out what the graph does not keep |
-| [most.txt](most.txt) | `NAME \| WRITER \| REQUEST \| RESULT` | A module at a limit: `back`, or the refusal of `convert`. WRITER is [limits.lyr](../graph/limits.lyr) or [literals.lyr](literals.lyr) |
+| [most.txt](most.txt) | `NAME \| WRITER \| REQUEST \| RESULT` | A module at a limit: `back`, `twice` for one that `optimize` does not take yet, or the refusal of `convert`. WRITER is [limits.lyr](../graph/limits.lyr) or [literals.lyr](literals.lyr) |
 
 A new module without a line in written.txt fails the suite, and so does a line with a weaker
 result than the one that holds. Most lines are `moved`: a literal of the text has several
