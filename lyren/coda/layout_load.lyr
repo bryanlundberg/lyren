@@ -177,7 +177,7 @@ let coda_load_inline_place :
 let coda_load_nominal :
   bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | e f t base off copy_arrays at -> match 0 < fields_of e t with
-      | true  -> coda_load_fields e f (fields_of e t) base off false
+      | true  -> coda_load_fields e f (fields_of e t) base off false 0
         (bare_layout 0 1) copy_arrays 0 0 at
       | false -> coda_layout_load e f (type_second e t) base off copy_arrays at
 
@@ -185,23 +185,79 @@ let coda_load_explicit :
   bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | e f t base off copy_arrays at -> (
     let tight := placing_code e t = layout_packed;
-    coda_load_fields e f (coda_fields_of e t) base off tight (bare_layout 0 1)
+    coda_load_fields e f (coda_fields_of e t) base off tight 0 (bare_layout 0 1)
       copy_arrays 0 0 at
   )
 
 let coda_load_fields :
-  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> layout -> bool -> u32 -> u32 -> u32 ->
-    (u32, u32) :=
-  | e f field base off tight placed copy_arrays acc_s acc_c at -> match field with
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> layout -> bool -> u32 -> u32 ->
+    u32 -> (u32, u32) :=
+  | e f field base off tight bits placed copy_arrays acc_s acc_c at -> match field with
     | 0 -> ir_finish_parts e f acc_s acc_c
     | _ -> (
-      let fty := field_type e field;
-      let (flay, _) := coda_type_layout e fty at;
-      let foff := field_start placed flay tight;
-      let (ps, pc)  := coda_layout_load e f fty base (off + foff) copy_arrays at;
-      let ms := ir_collect_part e f acc_s acc_c ps pc at;
-      coda_load_fields e f (next_field e field) base off tight
-        (add_field placed flay tight) copy_arrays ms (acc_c + pc) at
+      let fty   := field_type e field;
+      let width := match tight with
+        | true  -> coda_bitfield_width e fty
+        | false -> 0;
+      match 0 < width with
+        | true  -> (
+          let layout (used, _, _, _, _, _) := placed;
+          let boff := off + used + bits / 8;
+          let (ps, pc) := coda_load_bitfield e f fty base boff (bits % 8) width at;
+          let ms := ir_collect_part e f acc_s acc_c ps pc at;
+          coda_load_fields e f (next_field e field) base off tight (bits + width)
+            placed copy_arrays ms (acc_c + pc) at
+        )
+        | false -> (
+          let before := whole_bytes placed bits;
+          let (flay, _) := coda_type_layout e fty at;
+          let foff := field_start before flay tight;
+          let (ps, pc)  := coda_layout_load e f fty base (off + foff) copy_arrays at;
+          let ms := ir_collect_part e f acc_s acc_c ps pc at;
+          coda_load_fields e f (next_field e field) base off tight 0
+            (add_field before flay tight) copy_arrays ms (acc_c + pc) at
+        )
+    )
+
+// Load a packed bit field of `width` bits (1..63, not a multiple of 8)
+// starting at byte `boff`, bit `bit` (0..7), zero- or sign-extending to i32/i64.
+let coda_load_bitfield :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f fty base boff bit width at -> (
+    let t    := resolve e fty;
+    let wide := 32 < width;
+    let span := (bit + width + 7) / 8;
+    let raw  := coda_load_bit_bytes e f base boff bit 0 span 0 wide at;
+    let top  := match wide with
+      | true  -> 64 - width
+      | false -> 32 - width;
+    let sh     := coda_bit_const e f wide top at;
+    let hi     := emit_binary e f op_shl raw sh at;
+    let op_shr := match coda_int_signed e t with
+      | true  -> op_shr_s
+      | false -> op_shr_u;
+    ir_vlist_one e f (emit_binary e f op_shr hi sh at) at
+  )
+
+let coda_load_bit_bytes :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f base boff bit i span acc wide at -> match i < span with
+    | false -> acc
+    | true  -> (
+      let b0  := emit_load8 e f (heap_addr_at e f base (boff + i) at) at;
+      let val := match wide with
+        | true  -> emit_unary e f op_extend_u b0 at
+        | false -> b0;
+      let next := match i with
+        | 0 -> match bit with
+          | 0 -> val
+          | _ -> emit_binary e f op_shr_u val (coda_bit_const e f wide bit at) at
+        | _ -> (
+          let sh   := coda_bit_const e f wide (i * 8 - bit) at;
+          let part := emit_binary e f op_shl val sh at;
+          emit_binary e f op_or acc part at
+        );
+      coda_load_bit_bytes e f base boff bit (i + 1) span next wide at
     )
 
 let coda_load_product :
@@ -322,7 +378,7 @@ let coda_load_sum : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, 
     let index := type_second e t;
     match true with
       | _ when family_record e index ->
-        coda_load_fields e f (fields_of e t) base off false (bare_layout 0 1)
+        coda_load_fields e f (fields_of e t) base off false 0 (bare_layout 0 1)
           copy_arrays 0 0 at
       | _ when sum_shape e index = sum_handle ->
         ir_vlist_one e f (emit_load32 e f (heap_addr_at e f base off at) at) at

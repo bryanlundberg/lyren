@@ -192,22 +192,58 @@ let lower_elem_assign : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let rhs    := next_sibling b (first_child b node);
     match node_detail b node = role_update with
       | false -> (unsupported e missing_expression at, 0)
-      | true  -> (
-        let (addr, lhs_ty) := lower_place_addr b e f target at;
+      | true  -> match is_bitfield_target b e target at with
+        | true  -> lower_bitfield_assign b e f target rhs at
+        | false -> (
+          let (addr, lhs_ty) := lower_place_addr b e f target at;
+          match true with
+            | _ when elaborate_failed e            -> (0, 0)
+            | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+            | _ -> (
+              let (vs, _) := lower_expr b e f rhs false;
+              match true with
+                | _ when elaborate_failed e            -> (0, 0)
+                | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+                | _ when lower_is_contents b e target lhs_ty ->
+                  (unsupported e missing_memory at, 0)
+                | _ -> (
+                  let _ := dr_assign_place b e f target addr lhs_ty vs at;
+                  (0, 0)
+                )
+            )
+        )
+  )
+
+let is_bitfield_target : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e target at -> match node_kind b target = tree_select with
+    | false -> false
+    | true  -> (
+      let base  := first_child b target;
+      let label := next_sibling b base;
+      let bt    := coda_unloan e (coda_node_type b e base);
+      let (_, _, width) := coda_layout_bitfield_pos b e bt label at;
+      0 < width
+    )
+
+let lower_bitfield_assign :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f target rhs at -> (
+    let base  := first_child b target;
+    let label := next_sibling b base;
+    let (baddr, bt) := lower_place_addr b e f base at;
+    match true with
+      | _ when elaborate_failed e            -> (0, 0)
+      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+      | _ -> (
+        let (boff, bit, width) := coda_layout_bitfield_pos b e bt label at;
+        let (vs, _)            := lower_expr b e f rhs false;
         match true with
           | _ when elaborate_failed e            -> (0, 0)
           | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
           | _ -> (
-            let (vs, _) := lower_expr b e f rhs false;
-            match true with
-              | _ when elaborate_failed e            -> (0, 0)
-              | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
-              | _ when lower_is_contents b e target lhs_ty ->
-                (unsupported e missing_memory at, 0)
-              | _ -> (
-                let _ := dr_assign_place b e f target addr lhs_ty vs at;
-                (0, 0)
-              )
+            let _ := coda_store_bitfield e f (ir_vlist_at f vs) baddr boff bit 0 width
+              (32 < width) true at;
+            (0, 0)
           )
       )
   )

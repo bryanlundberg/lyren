@@ -82,7 +82,7 @@ let coda_layout_field_off : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e ty label at -> (
     let t     := resolve e ty;
     let tight := placing_code e t = layout_packed;
-    coda_field_off_scan b e (coda_fields_of e t) label tight (bare_layout 0 1) at
+    coda_field_off_scan b e (coda_fields_of e t) label tight 0 (bare_layout 0 1) at
   )
 
 // Record fields of `ty`, unwrapping `layout m t` modifiers as well as nominal
@@ -96,15 +96,65 @@ let coda_fields_of : bytes -> u32 -> u32 :=
   )
 
 let coda_field_off_scan :
-  bytes -> bytes -> u32 -> u32 -> bool -> layout -> u32 -> u32 :=
-  | b e field label tight placed at -> match field with
+  bytes -> bytes -> u32 -> u32 -> bool -> u32 -> layout -> u32 -> u32 :=
+  | b e field label tight bits placed at -> match field with
     | 0 -> 0
     | _ -> (
-      let (flay, _) := coda_type_layout e (field_type e field) at;
-      match same_name b label (field_name b (field_element e field)) with
-        | true  -> field_start placed flay tight
-        | false -> coda_field_off_scan b e (next_field e field) label tight
-          (add_field placed flay tight) at
+      let fty   := field_type e field;
+      let width := match tight with
+        | true  -> coda_bitfield_width e fty
+        | false -> 0;
+      let hit := same_name b label (field_name b (field_element e field));
+      match 0 < width with
+        | true  -> match hit with
+          | true  -> unsupported e missing_type_form at
+          | false -> coda_field_off_scan b e (next_field e field) label tight
+            (bits + width) placed at
+        | false -> (
+          let before := whole_bytes placed bits;
+          let (flay, _) := coda_type_layout e fty at;
+          match hit with
+            | true  -> field_start before flay tight
+            | false -> coda_field_off_scan b e (next_field e field) label tight 0
+              (add_field before flay tight) at
+        )
+    )
+
+// Bit position `(byte_off, bit_off, width)` of bit field `label` in a packed
+// record `ty`, or `(0, 0, 0)` if `label` is not a bit field.
+let coda_layout_bitfield_pos : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b e ty label at -> (
+    let t := resolve e ty;
+    match placing_code e t = layout_packed with
+      | false -> (0, 0, 0)
+      | true  -> coda_bitfield_pos_scan b e (coda_fields_of e t) label 0
+        (bare_layout 0 1) at
+  )
+
+let coda_bitfield_pos_scan :
+  bytes -> bytes -> u32 -> u32 -> u32 -> layout -> u32 -> (u32, u32, u32) :=
+  | b e field label bits placed at -> match field with
+    | 0 -> (0, 0, 0)
+    | _ -> (
+      let fty   := field_type e field;
+      let width := coda_bitfield_width e fty;
+      let hit   := same_name b label (field_name b (field_element e field));
+      match 0 < width with
+        | true  -> match hit with
+          | true  -> (
+            let layout (used, _, _, _, _, _) := placed;
+            (used + bits / 8, bits % 8, width)
+          )
+          | false -> coda_bitfield_pos_scan b e (next_field e field) label
+            (bits + width) placed at
+        | false -> match hit with
+          | true  -> (0, 0, 0)
+          | false -> (
+            let before := whole_bytes placed bits;
+            let (flay, _) := coda_type_layout e fty at;
+            coda_bitfield_pos_scan b e (next_field e field) label 0
+              (add_field before flay true) at
+          )
     )
 
 // Byte offset of labeled tuple component `label` in product type `ty`.
@@ -231,26 +281,31 @@ let coda_explicit_layout : bytes -> u32 -> u32 -> (layout, bool) :=
       )
   )
 
-// Bit fields share their bytes, see chapter 24, and no load here reads a part of one.
+// Packed fields place consecutive integer bit fields (width not a multiple of 8)
+// into shared bytes from bit 0 upward, flushing to the next whole byte before any
+// other field, see chapter 24.
 let coda_packed_layout : bytes -> u32 -> u32 -> (layout, bool) :=
-  | e first at -> (
-    let _ := match shares_bits e first with
-      | true  -> unsupported e missing_type_form at
-      | false -> 0;
-    coda_fields_layout e first true (bare_layout 0 1) true at
-  )
+  | e first at -> coda_packed_fields e first 0 (bare_layout 0 1) true at
 
-let shares_bits : bytes -> u32 -> bool :=
-  | e field -> match field with
-    | 0 -> false
+let coda_packed_fields :
+  bytes -> u32 -> u32 -> layout -> bool -> u32 -> (layout, bool) :=
+  | e field bits placed inhab at -> match field with
+    | 0 -> (closed (whole_bytes placed bits), inhab)
     | _ -> (
-      let ty   := resolve e (field_type e field);
-      let bits := match coda_is_int e ty with
-        | true  -> coda_int_width e ty % 8
-        | false -> 0;
-      match bits with
-        | 0 -> shares_bits e (next_field e field)
-        | _ -> true
+      let fty   := field_type e field;
+      let width := coda_bitfield_width e fty;
+      match 0 < width with
+        | true  -> coda_packed_fields e (next_field e field) (bits + width)
+          placed inhab at
+        | false -> (
+          let before := whole_bytes placed bits;
+          let (flay, fi) := coda_type_layout e fty at;
+          let ok := match inhab with
+            | true  -> fi
+            | false -> false;
+          coda_packed_fields e (next_field e field) 0 (add_field before flay true)
+            ok at
+        )
     )
 
 let coda_option_layout : bytes -> u32 -> u32 -> (layout, bool) :=
@@ -357,3 +412,29 @@ let coda_array_layout : bytes -> u32 -> u32 -> (layout, bool) :=
       | _ -> ei;
     (bare_layout total align, inhab)
   )
+
+// Bit width (1..63, not a multiple of 8) of an integer bit field, or 0 otherwise.
+let coda_bitfield_width : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 36 -> 0
+      | 50 -> 0
+      | _ when coda_is_int e t -> (
+        let w := coda_int_width e t;
+        match w % 8 with
+          | 0 -> 0
+          | _ -> w
+      )
+      | _                      -> 0
+  )
+
+let coda_bit_pow2 : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> 2 * coda_bit_pow2 (n - 1)
+
+let coda_bit_const : bytes -> bytes -> bool -> u32 -> u32 -> u32 :=
+  | e f wide n at -> match wide with
+    | true  -> emit_const64 e f n 0 at
+    | false -> emit_const32 e f n at

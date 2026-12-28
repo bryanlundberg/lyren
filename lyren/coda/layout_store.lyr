@@ -118,29 +118,89 @@ let coda_store_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let coda_store_nominal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f t base off vs at -> match 0 < fields_of e t with
-    | true  -> coda_store_fields e f (fields_of e t) base off false
+    | true  -> coda_store_fields e f (fields_of e t) base off false 0
       (bare_layout 0 1) vs at
     | false -> coda_layout_store e f (type_second e t) base off vs at
 
 let coda_store_explicit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f t base off vs at -> (
     let tight := placing_code e t = layout_packed;
-    coda_store_fields e f (coda_fields_of e t) base off tight
+    coda_store_fields e f (coda_fields_of e t) base off tight 0
       (bare_layout 0 1) vs at
   )
 
 let coda_store_fields :
-  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> layout -> u32 -> u32 -> u32 :=
-  | e f field base off tight placed vs at -> match field with
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> layout -> u32 -> u32 -> u32 :=
+  | e f field base off tight bits placed vs at -> match field with
     | 0 -> 0
     | _ -> (
-      let fty := field_type e field;
-      let (flay, _) := coda_type_layout e fty at;
-      let foff := field_start placed flay tight;
-      let _    := coda_layout_store e f fty base (off + foff) vs at;
-      let cnt  := coda_flat_count e f fty at;
-      coda_store_fields e f (next_field e field) base off tight
-        (add_field placed flay tight) (vs + cnt) at
+      let fty   := field_type e field;
+      let width := match tight with
+        | true  -> coda_bitfield_width e fty
+        | false -> 0;
+      match 0 < width with
+        | true  -> (
+          let layout (used, _, _, _, _, _) := placed;
+          let boff := off + used + bits / 8;
+          let _    := coda_store_bitfield e f (ir_vlist_at f vs) base boff (bits % 8) 0
+            width (32 < width) false at;
+          coda_store_fields e f (next_field e field) base off tight (bits + width)
+            placed (vs + 1) at
+        )
+        | false -> (
+          let before := whole_bytes placed bits;
+          let (flay, _) := coda_type_layout e fty at;
+          let foff := field_start before flay tight;
+          let _    := coda_layout_store e f fty base (off + foff) vs at;
+          let cnt  := coda_flat_count e f fty at;
+          coda_store_fields e f (next_field e field) base off tight 0
+            (add_field before flay tight) (vs + cnt) at
+        )
+    )
+
+// Store `rem` bits of `val` starting at bit `shift`, into memory at byte `boff`,
+// bit `bit` (0..7). When `rmw` is false (whole-record store), byte-aligned writes
+// initialize the byte cleanly; when `rmw` is true (single-field update), any partial
+// byte preserves surrounding bits.
+let coda_store_bitfield :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> u32 ->
+    u32 :=
+  | e f val base boff bit shift rem wide rmw at -> match rem with
+    | 0 -> 0
+    | _ -> (
+      let avail := 8 - bit;
+      let take  := match rem < avail with
+        | true  -> rem
+        | false -> avail;
+      let shifted := match shift with
+        | 0 -> val
+        | _ -> emit_binary e f op_shr_u val (coda_bit_const e f wide shift at) at;
+      let low32 := match wide with
+        | true  -> emit_unary e f op_wrap shifted at
+        | false -> shifted;
+      let mask  := coda_bit_pow2 take - 1;
+      let chunk := match take = 8 with
+        | true  -> low32
+        | false -> emit_binary e f op_and low32 (emit_const32 e f mask at) at;
+      let addr  := heap_addr_at e f base boff at;
+      let whole := match true with
+        | _ when take = 8 -> true
+        | _ when bit = 0  -> opposite rmw
+        | _               -> false;
+      let _ := match whole with
+        | true  -> emit_store8 e f addr chunk at
+        | false -> (
+          let old     := emit_load8 e f addr at;
+          let keep    := 255 - mask * coda_bit_pow2 bit;
+          let cleared := emit_binary e f op_and old (emit_const32 e f keep at) at;
+          let placed  := match bit with
+            | 0 -> chunk
+            | _ -> emit_binary e f op_shl chunk (emit_const32 e f bit at) at;
+          let merged := emit_binary e f op_or cleared placed at;
+          emit_store8 e f addr merged at
+        );
+      coda_store_bitfield e f val base (boff + 1) 0 (shift + take) (rem - take) wide
+        rmw at
     )
 
 let coda_store_product :
@@ -232,7 +292,7 @@ let coda_store_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let index := type_second e t;
     match true with
       | _ when family_record e index ->
-        coda_store_fields e f (fields_of e t) base off false (bare_layout 0 1) vs at
+        coda_store_fields e f (fields_of e t) base off false 0 (bare_layout 0 1) vs at
       | _ when sum_shape e index = sum_handle ->
         emit_store32 e f (heap_addr_at e f base off at) (ir_vlist_at f vs) at
       | _ -> coda_store_inline_sum e f t (first_constructor e index) base off vs at
