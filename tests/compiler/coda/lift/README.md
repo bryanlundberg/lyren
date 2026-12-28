@@ -37,6 +37,12 @@ the second changes `d` and `e` and the last changes `b` and `e`. The
 `b`, `d`, `e`. Count `e` only once and keep the shared `c` between inputs.
 The three calls print `12345`, `12367` and `18349`.
 
+[groups.lyr](programs/groups.lyr) leaves `K` under the results of
+two calls. The pair returns `LM` at depth one and the triple returns
+`NOP` at depth three. Both calls permute their arguments. The final
+function takes all six words and prints `KLMNOP`. The first literal
+still waits for its number in JSON when the calls return.
+
 [operands.lyr](programs/operands.lyr) keeps 100 on the stack while
 the second argument takes one of two ways. The join needs only that
 argument. In JSON each way gives its literal a number before the jump,

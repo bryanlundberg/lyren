@@ -152,6 +152,16 @@ A swap exchanges two value numbers without changing the height. A
 binary result replaces the lower operand, and a call drops all its
 inputs with one subtraction.
 
+At a function or loop entry and after a call, a group of `n` new
+words takes consecutive value numbers and consecutive places in the
+text. The first numbers in the two sequences can differ because a
+literal can wait for its place in the text. For a group of two or
+more, check the three limits once, add `65537 * n` to the paired
+counts and advance the text count by `n`. Write two stack entries
+at a time and a single entry for an odd last word. A group that
+would cross a limit takes the original steps in order so the same
+failure comes first.
+
 | In the image | In the module |
 | --- | --- |
 | A slot of a frame, a word on the stack | The value itself, without any instruction |

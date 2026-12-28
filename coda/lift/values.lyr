@@ -53,6 +53,54 @@ let {pub} define : bytes -> u32 :=
     v
   )
 
+// A block's inputs or a call's results are consecutive both on the
+// stack and in the text. Adding n * 65537 advances both halves of
+// the depth and value counts by n. No sum crosses a half-word.
+let {pub} fill : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> 0
+    | 1 -> define b |> push b
+    | _ -> (
+      let counts := cells.load4 b room.depth;
+      let depth  := counts % 65536;
+      let v      := counts / 65536;
+      let first  := cells.load b room.numbers;
+      match n with
+        | _ when room.most_words < depth + n -> separate b n
+        | _ when room.most_values < v + n    -> separate b n
+        | _ when 65535 < first + n           -> separate b n
+        | _ -> (
+          let _ := cells.store4 b room.depth (counts + 65537 * n);
+          let _ := cells.store b room.numbers (first + n);
+          group b (room.stack + 2 * depth) v (first + 65536 * every) n
+        )
+    )
+
+// Preserve the first failure when the whole group would not fit.
+let separate : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := define b |> push b;
+      separate b (n - 1)
+    )
+
+// The high half of each tag is every. The low half is the next
+// instruction number. Never write a pair for a single remaining word.
+let group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v tag n -> match n with
+    | 0 -> 0
+    | 1 -> (
+      let _ := cells.store4 b (row v + 4) tag;
+      cells.store b at v
+    )
+    | _ -> (
+      let _ := cells.store4 b (row v + 4) tag;
+      let _ := cells.store4 b (row v + 12) (tag + 1);
+      let _ := cells.store4 b at (v + 65536 * (v + 1));
+      group b (at + 4) (v + 2) (tag + 2) (n - 2)
+    )
+
 // A constant gets its number once an instruction uses it.
 let {pub} literal : bytes -> u32 -> u32 :=
   | b n -> (
@@ -113,8 +161,7 @@ let number : bytes -> u32 -> u32 -> u32 :=
   | b v block -> (
     let n := cells.load b room.numbers;
     let _ := cells.store b room.numbers (n + 1);
-    let _ := cells.store b (row v + 4) n;
-    cells.store b (row v + 6) block
+    cells.store4 b (row v + 4) (n + 65536 * block)
   )
 
 let {pub} number_of : bytes -> u32 -> u32 :=
