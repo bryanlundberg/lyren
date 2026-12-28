@@ -430,9 +430,19 @@ in opening order. It leaves the caller's destination open with its current
 contents. The first duplication has already replaced its old contents.
 
 The [staging replay](../../tests/README.md#inline-file-staging) observes
-the parent immediately before hashing. File creation, I/O, descriptor
-inheritance across exec and cleanup on fatal process exit still depend
-on the host. The separate `parallel_parts` path is outside this model.
+the parent immediately before hashing. The [child proof](../../../../tests/dependent/cache_exec.lyr)
+models closing the diagnostic channel, the record file, the original
+capture files and the last staging source. Earlier sources have become
+inheritable destinations. For a nonempty group with fresh names disjoint
+from the private files, `exec_inputs` preserves the ordered bodies across
+those closes. `observed_gate` permits parsing exactly when the raw wait
+status and stderr length are both zero.
+
+The [child replay](../../tests/README.md#hash-inputs-after-exec) checks
+the actual descriptors after exec, the capture results and cleanup.
+The proof assumes the host implements duplication, close-on-exec and
+file I/O as modeled. Cleanup on fatal process exit and the separate
+`parallel_parts` path are outside the model.
 
 The replay compares native replies byte for byte. The model does not
 verify the S0 compiler, memory operations, transport or hash provider.

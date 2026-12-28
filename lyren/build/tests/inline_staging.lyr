@@ -13,24 +13,27 @@ let verify_staging : u32 -> u32 -> bool -> u32 -> u32 :=
     let wire  := file (under work "provider.in");
     let run   := staging_run (cmd, work, wire);
     let terms := staging_cases run 0;
-    prove_staging (under tools "lyr") work terms
+    let _     := prove_staging (under tools "lyr") work terms;
+    verify_exec (under tools "lyr") work cmd
   )
 
 let staging_source : u32 -> u32 -> u32 :=
   | work unit -> (
-    let leaf := "stage.lyr";
-    let path := under work leaf;
-    let _    := save path unit;
-    let old  := "inline_images data n (scratch_file 0)";
-    let _    := edit work leaf old "stage_packet data n (scratch_file 0)";
-    let _    := edit work leaf "part_file start n"     "stage_file start n";
-    let _    := edit work leaf "host_dup (fd, dst)"    "stage_dup (fd, dst)";
-    let _    := edit work leaf "provider_arg args dst" "stage_arg args dst";
-    let _    := edit work leaf "match hash_parts args" "match stage_hash args";
-    let call := "i fd next;\n          let _    := io_result (host_close fd)";
-    let next := "i fd next;\n          let _    := stage_close fd";
-    let _    := edit work leaf call next;
-    append (file path) (unit_text (literal "lyren/build/tests/staging_trace.lyr"))
+    let leaf  := "stage.lyr";
+    let path  := under work leaf;
+    let _     := save path unit;
+    let old   := "inline_images data n (scratch_file 0)";
+    let _     := edit work leaf old "stage_packet data n (scratch_file 0)";
+    let _     := edit work leaf "part_file start n"     "stage_file start n";
+    let _     := edit work leaf "host_dup (fd, dst)"    "stage_dup (fd, dst)";
+    let _     := edit work leaf "provider_arg args dst" "stage_arg args dst";
+    let _     := edit work leaf "match hash_parts args" "match stage_hash args";
+    let call  := "i fd next;\n          let _    := io_result (host_close fd)";
+    let next  := "i fd next;\n          let _    := stage_close fd";
+    let _     := edit work leaf call next;
+    let hooks := exec_source work leaf;
+    let trace := unit_text (literal "lyren/build/tests/staging_trace.lyr");
+    cat (file path) trace hooks
   )
 
 let staging_run := new (u32, u32, u32)
@@ -110,14 +113,17 @@ let stage_binding : bytes -> u32 -> bytes -> u32 -> u32 :=
 let stage_parts : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> match stop - at with
     | 0 -> literal "nil"
-    | _ -> (
-      let fd   := digits (load_word b (at + 8));
-      let id   := get ("\x00\x01\x01\x02", (at - 4) / 28);
-      let part := origin_body id;
-      let raw  := buffer part;
-      let body := origin_pair (digits (get (raw, 0))) (sequence raw 1 (length part));
-      cons_term (origin_pair fd body) (stage_parts b (at + 28) stop)
-    )
+    | _ -> cons_term (stage_item b at) (stage_parts b (at + 28) stop)
+
+let stage_item : bytes -> u32 -> u32 :=
+  | b at -> (
+    let fd   := digits (load_word b (at + 8));
+    let id   := get ("\x00\x01\x01\x02", (at - 4) / 28);
+    let part := origin_body id;
+    let raw  := buffer part;
+    let body := origin_pair (digits (get (raw, 0))) (sequence raw 1 (length part));
+    origin_pair fd body
+  )
 
 let stage_calls : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> match stop - at with
@@ -148,11 +154,14 @@ let stage_apart : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b dst at stop -> match stop - at with
     | 0 -> literal "refl"
     | _ -> (
-      let term := match dst < load_word b (at + 8) with
-        | true  -> literal "lower refl"
-        | false -> literal "higher refl";
+      let term := order_witness dst (load_word b (at + 8));
       origin_pair term (stage_apart b dst (at + 28) stop)
     )
+
+let order_witness : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> literal "lower refl"
+    | false -> literal "higher refl"
 
 let stage_snapshot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at end k args -> match end - at with

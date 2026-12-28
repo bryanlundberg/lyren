@@ -357,6 +357,32 @@ numbers with independently specified input bytes. It checks the calls,
 distinctness, file views and reverse close order. Removing one release
 or changing the final byte of a file view must give E37.
 
+### Hash inputs after exec
+
+[inline_exec.lyr](inline_exec.lyr) runs the staging helper four more
+times. The [child probe](exec_trace.lyr) starts through the production
+`start_capture`. Before opening its own files it records the result of
+seeking at the current position on descriptors 3 through 31. A zero byte
+means EBADF, one means position zero and two means any other result.
+The fixture rejects relevant descriptors outside this range. It checks
+only the four inputs and five private descriptors. It makes no claim
+about unrelated inherited files.
+
+Each `exec0.bin` through `exec3.bin` holds this 32-byte table and the
+four file views in argument order. Compare with the parent before
+hashing. The child restores all four cursors. The first run then execs
+the real provider. The others replay its accepted stdout with exit 7,
+one byte on stderr or both. Each `capture-*.bin` inserts the record
+and capture descriptors, raw status, length-prefixed stdout and stderr
+and a word on entry to the parser before the four close events.
+Only the first run may enter the parser or return an index.
+
+The parent checks for ECHILD on a second wait and EBADF on both
+capture descriptors after `finish_capture`. In `exec.lyr` the
+[proof](../../../tests/dependent/cache_exec.lyr) checks the inherited
+views and all four parser decisions. Changing a body byte or admitting
+a nonzero status or nonempty stderr must give E37.
+
 ### Inline packet checks
 
 Before the builds the test calls operation 60 directly. For 46 small

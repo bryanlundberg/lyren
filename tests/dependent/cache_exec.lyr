@@ -1,0 +1,149 @@
+// After cache_staging.lyr. Model file contents at exec, before any
+// provider reads. A successful dup2 marks the destination inheritable.
+// Only the last source is still a close-on-exec scratch descriptor.
+let final_fd :=
+  | (xs : stages) : (nat -> nat) ->
+    elim (| (ys : stages) -> nat -> nat) (| (dst : nat) -> dst) (
+      | (p : (opened, stages)) (rest : nat -> nat) (dst : nat) -> rest p.0.0
+    ) xs
+
+let different_last :=
+  | (xs : stages) : type 0 ->
+    ∀ (i fd : nat) -> apart i fd -> outside i xs -> apart i (final_fd xs fd)
+
+let different_step := opaque
+  | (p : (opened, stages)) (ih : different_last p.1) : different_last (more p) -> (
+    | i fd diff no -> ih i p.0.0 no.0 no.1
+  )
+
+let last_apart := opaque
+  | (xs : stages) : different_last xs ->
+    by_stage different_last (| i fd diff no -> diff) different_step xs
+
+// Other private descriptors include the diagnostic channel, the
+// record file and the two original capture descriptors.
+let avoids :=
+  | (i : nat) (ds : stream) : type 0 ->
+    elim (| (es : stream) -> type 0) (0 = 0) (
+      | (p : body) (rest : type 0) -> (apart i p.0, rest)
+    ) ds
+
+let private_safe := opaque
+  | (i : nat) (ds : stream) : (avoids i ds -> spares i ds) ->
+    elim (| (es : stream) -> avoids i es -> spares i es) (| h f -> refl) (
+      | (p : body) (ih : avoids i p.1 -> spares i p.1) (h : avoids i (more p)) ->
+        spare_one i p.0 p.1 h.0 (ih h.1)
+    ) ds
+
+let separate_inputs :=
+  | (xs : stages) : (nat -> stream -> type 0) ->
+    elim (
+      | (ys : stages) -> nat -> stream -> type 0
+    ) (| (dst : nat) (ds : stream) -> 0 = 0) (
+      | (p : (opened, stages)) (rest : nat -> stream -> type 0) (dst : nat)
+        (ds : stream) -> (avoids dst ds, rest p.0.0 ds)
+    ) xs
+
+let hidden :=
+  | (xs : stages) (dst : nat) (ds : stream) : stream -> push_fd (final_fd xs dst) ds
+
+let survives :=
+  | (xs : stages) : type 0 ->
+    ∀ (dst : nat) (
+      ds : stream
+    ) (
+      f : files
+    ) -> fresh xs dst -> separate_inputs xs dst ds -> snapshot xs (
+      release (hidden xs dst ds) f
+    ) dst = snapshot xs f dst
+
+let preserve_first := opaque
+  | (p : (opened, stages)) (dst : nat) (ds : stream) (no : outside dst (more p))
+    (other : avoids dst ds) : spares dst (hidden (more p) dst ds) ->
+      spare_one dst (final_fd p.1 p.0.0) ds (
+        last_apart p.1 dst p.0.0 no.0 no.1
+      ) (private_safe dst ds other)
+
+let survives_step := opaque
+  | (p : (opened, stages)) (ih : survives p.1) : survives (more p) -> (
+    | dst ds f ok sep r ->
+      more ((dst, preserve_first p dst ds ok.0 sep.0 f r), ih p.0.0 ds f ok.1 sep.1 r)
+  )
+
+let inherited := opaque
+  | (xs : stages) : survives xs ->
+    by_stage survives (| dst ds f ok sep -> refl) survives_step xs
+
+let chain_views := opaque
+  | {x y : views} (e : x = y) {z : views} (h : y = z) : x = z ->
+    elim (| (w : views) (p : y = w) -> x = w) e h
+
+// Hashing starts only on a nonempty group. The child table comes
+// from the same descent as the parent. All hidden names are closed.
+let child_views :=
+  | (xs : stages) (dst : nat) (ds : stream) (f : files) : views ->
+    snapshot xs (release (hidden xs dst ds) (descend xs f dst)) dst
+
+let transferred := opaque
+  | (xs : stages) (dst : nat) (ds : stream) (seen : views) (ok : fresh xs dst)
+    (sep : separate_inputs xs dst ds) (actual : expected xs dst = seen) (f : files)
+    : child_views xs dst ds f = seen ->
+      chain_views (
+        inherited xs dst ds (descend xs f dst) ok sep
+      ) (checked_files xs dst seen ok actual f)
+
+let exec_inputs := opaque
+  | (p : (opened, stages)) (dst : nat) (ds : stream) (seen : views)
+    (ok : fresh (more p) dst) (sep : separate_inputs (more p) dst ds)
+    (actual : expected (more p) dst = seen)
+    : (
+      released (hidden (more p) dst ds),
+      ∀ (f : files) -> child_views (more p) dst ds f = seen
+    ) -> (
+      all_closed (hidden (more p) dst ds),
+      transferred (more p) dst ds seen ok sep actual
+    )
+
+// hash_parts may call part_keys only after a zero wait status and
+// empty stderr. Even perfectly formed stdout cannot change this test.
+let parse_gate :=
+  | (status errors : nat) : nat ->
+    elim (| (n : nat) -> nat) (same_zero errors) (| (k r : nat) -> 0) status
+
+let stopped : nat := 0
+
+let cannot_parse := opaque
+  | (e : stopped = 1) : 1 ≤ 0 -> at_least e
+
+let quiet := opaque
+  | (errors : nat) : (same_zero errors = 1 -> errors = 0) ->
+    elim (| (n : nat) -> same_zero n = 1 -> n = 0) (| e -> refl) (
+      | (k : nat) (ih : same_zero k = 1 -> k = 0) (e : stopped = 1) ->
+        elim (| (bad : 1 ≤ 0) -> k + 1 = 0) (cannot_parse e)
+    ) errors
+
+let clean_capture :=
+  | (s e : nat) : type 0 -> (s = 0, e = 0)
+
+let parse_only_clean := opaque
+  | (status errors : nat)
+    : (parse_gate status errors = 1 -> clean_capture status errors) ->
+      elim (
+        | (s : nat) -> parse_gate s errors = 1 -> clean_capture s errors
+      ) (| e -> (refl, quiet errors e)) (
+        | (s : nat) (ih : parse_gate s errors = 1 -> clean_capture s errors)
+          (e : stopped = 1) ->
+            elim (| (bad : 1 ≤ 0) -> clean_capture (s + 1) errors) (cannot_parse e)
+      ) status
+
+let parse_when_clean := opaque
+  | (s e : nat) (ok : clean_capture s e) : parse_gate s e = 1 -> (
+    | i -> parse_gate (ok.0 i) (ok.1 i)
+  )
+
+let observed_gate := opaque
+  | (s e seen : nat) (actual : parse_gate s e = seen)
+    : (seen = 1 -> clean_capture s e, clean_capture s e -> seen = 1) -> (
+      (| yes -> parse_only_clean s e (chained actual yes)),
+      (| ok -> chained (back actual) (parse_when_clean s e ok))
+    )

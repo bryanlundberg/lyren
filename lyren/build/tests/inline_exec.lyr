@@ -1,0 +1,169 @@
+// Re-exec the private helper just before the real provider. Keep
+// start_capture, finish_capture and the guard in hash_parts intact.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+let exec_source : u32 -> bytes -> u32 :=
+  | work leaf -> (
+    let _ := edit work leaf "let main : u32" "let stage_main : u32";
+    let _ := edit work leaf "captured (buffer args) 0"
+      "captured (buffer (probe_command args)) 0";
+    let call := "finish_capture (start_capture";
+    let _    := edit work leaf call "probe_finish (start_capture";
+    let _    := edit work leaf "(origin_results rows)" "(probe_rows rows)";
+    unit_text (literal "lyren/build/tests/exec_trace.lyr")
+  )
+
+let verify_exec : u32 -> u32 -> u32 -> u32 :=
+  | driver work cmd -> (
+    let path  := under work "provider.in";
+    let ref   := file (under work "origin-2.bin");
+    let gates := exec_cases cmd path work ref 0;
+    let log   := file (under work "capture-0.bin");
+    let child := file (under work "exec0.bin");
+    let terms := child_inputs (buffer log) (buffer child);
+    prove_exec driver work (append terms gates)
+  )
+
+let exec_cases : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | cmd path work ref id -> match id with
+    | 4 -> 0
+    | _ -> (
+      let mode  := append (literal "exec") (digits id);
+      let reply := must_run (append cmd mode) path work;
+      let want  := match id with
+        | 0 -> ref
+        | _ -> slice ref 0 4;
+      let _    := ensure (same reply want) "Unexpected child result.\n";
+      let log  := file (under work "journal");
+      let leaf := cat (under work "capture-") (digits id) (literal ".bin");
+      let _    := save leaf log;
+      let name := cat (under work "exec") (digits id) (literal ".bin");
+      let seen := file name;
+      let term := check_capture work log seen id;
+      append term (exec_cases cmd path work ref (id + 1))
+    )
+
+// stage-6.bin holds the borrowed destination, four seven-word calls,
+// four file views and four closes. The new trace inserts a capture
+// record and a word on entry to part_keys just before those closes.
+let check_capture : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | work log child id -> (
+    let parent := file (under work "stage-6.bin");
+    let _      := ensure (length parent = 170) "Changed four-file layout.\n";
+    let _      := ensure (193 < length log) "Short capture record.\n";
+    let b      := buffer log;
+    let _ := ensure (same (slice log 0 154) (slice parent 0 154)) "Changed staging.\n";
+    let end    := length log - 16;
+    let tail   := slice log end (length log);
+    let _      := ensure (same tail (slice parent 154 170)) "Changed release order.\n";
+    let _      := check_inherited work b child tail;
+    let status := load_word b 166;
+    let _      := ensure (status = id % 2 * 1792) "Unexpected raw wait status.\n";
+    let rows   := file (under work "provider.bin");
+    let n      := load_word (buffer rows) 20;
+    let _      := ensure (load_word b 170 = n) "Wrong provider output length.\n";
+    let _      := ensure (n < end - 177) "Truncated provider output.\n";
+    let _ := ensure (equal_chunk b 174 (buffer rows) 24 n) "Changed provider stdout.\n";
+    let errors := load_word b (174 + n);
+    let _      := ensure (errors = id / 2) "Wrong stderr length.\n";
+    let _      := match errors with
+      | 0 -> 0
+      | _ -> ensure (get (b, 178 + n) = 33) "Changed provider stderr.\n";
+    let at     := 178 + n + errors;
+    let parsed := match end - at with
+      | 0 -> 0
+      | 4 when load_word b at = 1 -> 1
+      | _                         -> fail "Invalid parser entry marker.\n";
+    let inputs := cat (digits  status) (literal " ")    (digits  errors);
+    let seen   := cat (literal " ")    (digits  parsed) (literal " refl");
+    stage_binding "parsed_" (digits id) " := observed_gate " (append inputs seen)
+  )
+
+let check_inherited : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | work b child tail -> (
+    let _    := ensure (length child = 70) "Wrong child trace size.\n";
+    let base := file (under work "exec0.bin");
+    let _    := ensure (same child base) "Child views differ.\n";
+    let c    := buffer child;
+    let _    := ensure (equal_chunk c 32 b 116 38) "Hash inputs changed across exec.\n";
+    let _    := check_hidden c 3;
+    let _    := check_hidden c (load_word b 154);
+    let _    := check_hidden c (load_word b 158);
+    let _    := check_hidden c (load_word b 162);
+    check_hidden c (load_word (buffer tail) 0)
+  )
+
+let check_hidden : bytes -> u32 -> u32 :=
+  | c fd -> (
+    let _ := ensure (2  < fd) "Unexpected standard descriptor.\n";
+    let _ := ensure (fd < 32) "Unobserved private descriptor.\n";
+    ensure (get (c, fd) = 0) "Private file survived exec.\n"
+  )
+
+// Derive the expected names from the parent's staging calls. The
+// child reports numbers decoded independently from the actual argv.
+let child_inputs : bytes -> bytes -> u32 :=
+  | b c -> (
+    let dst     := load_word b 0;
+    let first   := origin_pair (stage_item b 4) (stage_parts b 32 116);
+    let sub     := stage_binding "staged_files" 0 " : (opened, stages) := " first;
+    let ds      := cons_term (digits 3) (private_files b 154);
+    let private := stage_binding "private_names" 0 " : stream := " ds;
+    let views   := stage_binding "inputs" 0 " : views := " (file_views c 32 70);
+    let key     := cat (literal "(more staged_files) ") (digits dst) (literal " ");
+    let fresh   := cat (literal "\nlet unique : fresh ") key (literal ":= ");
+    let ok      := cat fresh (stage_fresh b dst 4 116) (lf 0);
+    let head    := literal "\nlet distinct_args : separate_inputs ";
+    let args    := cat head key (literal "private_names := ");
+    let sep     := cat args (private_inputs b dst 4) (lf 0);
+    let call    := literal "\nlet witness := exec_inputs staged_files ";
+    let proof   := literal " private_names inputs unique distinct_args refl\n";
+    cat (cat sub private views) (append ok sep) (cat call (digits dst) proof)
+  )
+
+let private_files : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | 166 -> literal "nil"
+    | _   -> cons_term (digits (load_word b at)) (private_files b (at + 4))
+
+let private_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b dst at -> match at with
+    | 116 -> literal "refl"
+    | _   -> (
+      let here := origin_pair (order_witness dst 3) (private_apart b dst 154);
+      let next := load_word b (at + 8);
+      origin_pair here (private_inputs b next (at + 28))
+    )
+
+let private_apart : bytes -> u32 -> u32 -> u32 :=
+  | b dst at -> match at with
+    | 166 -> literal "refl"
+    | _   -> (
+      let term := order_witness dst (load_word b at);
+      origin_pair term (private_apart b dst (at + 4))
+    )
+
+let prove_exec : u32 -> u32 -> u32 -> u32 :=
+  | driver work terms -> (
+    let nums   := file (literal "lyren/std/proof/numbers.lyr");
+    let words  := file (literal "lyren/std/proof/words.lyr");
+    let frames := file (literal "tests/dependent/cache_frames.lyr");
+    let stage  := file (literal "tests/dependent/cache_staging.lyr");
+    let spec   := file (literal "tests/dependent/cache_exec.lyr");
+    let unit   := append (cat nums words frames) (cat stage spec terms);
+    let path   := under work "exec.lyr";
+    let _      := save path unit;
+    let check  := "\tcheck\t--dependent\texec.lyr";
+    let _      := prints driver work check "";
+    let _      := edit work "exec.lyr" "more (255, nil)" "more (254, nil)";
+    let _      := refuses driver work check "error[E37]";
+    let _      := save path unit;
+    let _      := edit work "exec.lyr" "observed_gate 0 1 0" "observed_gate 0 1 1";
+    let _      := refuses driver work check "error[E37]";
+    let _      := save path unit;
+    let _ := edit work "exec.lyr" "observed_gate 1792 0 0" "observed_gate 1792 0 1";
+    let _ := refuses driver work check "error[E37]";
+    save path unit
+  )

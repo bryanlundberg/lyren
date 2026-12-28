@@ -1,0 +1,124 @@
+// Private stage helper only. The child takes its first observations
+// before initialize_driver can reuse any descriptor closed by exec.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let main : u32 -> u32 :=
+  | x -> match arg_is (1, "child") with
+    | true  -> witness_child 0
+    | false -> stage_main x
+
+let witness_child : u32 -> u32 :=
+  | _ -> (
+    let state := alloc 32;
+    let _     := inherited_state state 3;
+    let _     := initialize_driver 0;
+    let _     := io_ensure (probing 0) "Unknown child fixture.\n";
+    let _     := io_ensure (8 < argc 0) "Short provider command.\n";
+    let first := argc 0 - 4;
+    let args  := original_args first (hash_args 0);
+    let sent  := original_args 4 (arg 3);
+    let _     := io_ensure (same args sent) "Changed provider command.\n";
+    let views := inherited_files state first;
+    let path  := append (arg 2) (literal ".bin");
+    let _     := write_file path (append (literal state) views);
+    match arg_is (2, "exec0") with
+      | true  -> (
+        let _ := host_exec (buffer args);
+        process_exit 127
+      )
+      | false -> fixture_reply 0
+  )
+
+// Darwin and Linux both report EBADF as -9 here. Distinguish every
+// other error and every nonzero cursor from a file at position zero.
+let inherited_state : bytes -> u32 -> u32 :=
+  | state fd -> match size state - fd with
+    | 0 -> 0
+    | _ -> (
+      let code := match host_seek (fd, 0, 1) with
+        | 4294967287 -> 0
+        | 0          -> 1
+        | _          -> 2;
+      let _ := put (state, fd, code);
+      inherited_state state (fd + 1)
+    )
+
+// Take the numbers from the actual argv. A missing file cannot
+// become a success when the probe opens its own record store.
+let inherited_files : bytes -> u32 -> u32 :=
+  | state i -> match argc 0 - i with
+    | 0 -> 0
+    | _ -> (
+      let path := arg i;
+      let n    := length path;
+      let _    := io_ensure (8 < n) "Short descriptor name.\n";
+      let fd   := decimal_value (buffer path) 8 n 0;
+      let _    := io_ensure (fd < size state) "Fixture descriptor out of range.\n";
+      let _    := io_ensure (get (state, fd) = 1) "Missing or moved hash input.\n";
+      let _    := io_ensure (same path (hash_path fd)) "Invalid descriptor name.\n";
+      let raw  := copy_fd fd;
+      let _    := position_fd fd 0;
+      let head := alloc 8;
+      let _    := store_word head 0 fd;
+      let _    := store_word head 4 (length raw);
+      cat (literal head) raw (inherited_files state (i + 1))
+    )
+
+// Even a failed command writes the exact previously accepted stdout.
+// Control the wait status and stderr independently.
+let fixture_reply : u32 -> u32 :=
+  | _ -> (
+    let log := file (literal "provider.bin");
+    let n   := load_word (buffer log) 20;
+    let _   := out (slice log 24 (24 + n));
+    let _   := match arg_is (2, "exec1") with
+      | true  -> 0
+      | false -> write_all 2 "!" 0 1;
+    match arg_is (2, "exec2") with
+      | true  -> 0
+      | false -> process_exit 7
+  )
+
+let probing : u32 -> bool :=
+  | _ -> match true with
+    | _ when arg_is (2, "exec0") -> true
+    | _ when arg_is (2, "exec1") -> true
+    | _ when arg_is (2, "exec2") -> true
+    | _                          -> arg_is (2, "exec3")
+
+let probe_command : u32 -> u32 :=
+  | args -> match probing 0 with
+    | false -> args
+    | true  -> separate (separate (literal "./stage\x00child") (arg 2)) args
+
+let probe_finish : pending_capture -> (u32, u32, u32) :=
+  | job -> (
+    let result := finish_capture job;
+    let _      := match probing 0 with
+      | false -> 0
+      | true  -> report_capture job result;
+    result
+  )
+
+let report_capture : pending_capture -> (u32, u32, u32) -> u32 :=
+  | (pending_capture (pid, dst, err)) (status, rows, detail) -> (
+    let _ := io_ensure (host_wait pid = 0 - 10) "Expected ECHILD.\n";
+    let _ := io_ensure (host_seek (dst, 0, 1) = 0 - 9) "Live stdout file.\n";
+    let _ := io_ensure (host_seek (err, 0, 1) = 0 - 9) "Live stderr file.\n";
+    let _ := stage_word (data_fd 0);
+    let _ := stage_word dst;
+    let _ := stage_word err;
+    let _ := stage_word status;
+    let _ := send_store rows 3 (4 + length rows);
+    send_store detail 3 (4 + length detail)
+  )
+
+let probe_rows : u32 -> u32 :=
+  | rows -> (
+    let _ := match probing 0 with
+      | true  -> stage_word 1
+      | false -> 0;
+    origin_results rows
+  )
