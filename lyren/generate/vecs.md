@@ -106,8 +106,18 @@ value (2, 2, 7, 11)
   last one first, and only writes the length where they own nothing. The end of a vec
   is a cut to 0.
 - **Moving.** `vec.turn` and `vec.pour`, in [vec_turns.lyr](vec_turns.lyr), run
-  their numbers in order and then lend the vecs. No type of an element matters to
-  [the runtime](runtime_turns.lyr), which moves bytes. When the right part of a
+  their numbers in order and then lend the vecs. Neither operation drops an item.
+  When a copying element occupies eight bytes in the buffer and the program
+  [reads in place](elements.lyr), a [turn](program_vecs.lyr) reads the buffer
+  and length together. After checking the range, it can save a single item
+  from either end in two words. It shifts the rest towards that end, starting
+  there so no store overwrites an unread word. Moving one word first where
+  needed aligns both addresses of the remaining copy to eight bytes.
+  [Two-word records](../../tests/compiler/program/placed_vecs.lyr) check both
+  directions, a failing index expression and the general path for a box.
+
+  With more items on both sides, other layouts or the test runtime, the
+  [general turn](runtime_turns.lyr) moves bytes. When the right part of a
   `turn` has 4 to 16 bytes, the runtime saves its ends in locals and shifts the
   left part backwards from the end. Otherwise it sets aside the shorter part.
   A left part of 4 to 8 bytes fits in two locals. Other parts use the 200 bytes

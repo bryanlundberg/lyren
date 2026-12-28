@@ -2,7 +2,7 @@
 // test shares with it, and runtime_events.lyr has these buffers for a test.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get4, put4)
 
 // Whether a provider grants count slots at once, for the buffer of a vec. The heap
 // does not count, and an arena gets none back.
@@ -102,4 +102,53 @@ let vec_pop_wide : bytes -> u32 -> (u32, u32, u32) :=
         let _ := set_word m (block_start m vec + 4) (length - 1);
         (2, low, high)
       )
+  )
+
+// A turn of copying elements of two words. The first two words of the
+// vec are always its buffer and length, even before the first push.
+let turn_pairs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m vec from middle to -> match true with
+    | _ when opposite_of (from < middle) -> 0
+    | _ when opposite_of (middle < to)   -> 0
+    | _ -> (
+      let (buffer, length) := wide_at m (block_start m vec);
+      match length < to with
+        | true  -> 0
+        | false -> shift_pairs m (block_start m buffer) from middle to
+    )
+
+// Save a single element before the overlapping move. Blocks start on a
+// word boundary. If that is four bytes off an eight-byte boundary, move
+// the first word in copy order separately. Both ends of the remaining
+// copy are then aligned, since the displacement is eight bytes.
+let shift_pairs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m base from middle to -> (
+    let start := base + from * 8;
+    let left  := middle - from;
+    let right := to - middle;
+    match true with
+      | _ when right = 1 -> (
+        let end := base + middle * 8;
+        let (low, high) := wide_at m end;
+        let _ := match end % 8 with
+          | 0 -> copy_words_back m end (end + 8) (left * 2)
+          | _ -> (
+            let _ := put4 (m, end + 4, get4 (m, end - 4));
+            copy_words_back m (end - 4) (end + 4) (left * 2 - 1)
+          );
+        let _ := wide_put m start low high;
+        0
+      )
+      | _ when left = 1  -> (
+        let (low, high) := wide_at m start;
+        let _ := match start % 8 with
+          | 0 -> copy_words m (start + 8) start (right * 2)
+          | _ -> (
+            let _ := put4 (m, start, get4 (m, start + 8));
+            copy_words m (start + 12) (start + 4) (right * 2 - 1)
+          );
+        let _ := wide_put m (start + right * 8) low high;
+        0
+      )
+      | _                -> turn_bytes m start (left * 8) (right * 8)
   )
