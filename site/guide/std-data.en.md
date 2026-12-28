@@ -40,7 +40,7 @@ let number_in : ref string -> u32 :=
 ```
 
 ```sh
-lyr exec spent.lyr
+lyr exec --interpret spent.lyr
 ```
 
 ```text
@@ -133,7 +133,6 @@ let env.core.(
   result.(err, ok),
   text.(str, string),
 )
-
 let env.std.(encoding.csv, io.(println), list)
 
 let main :=
@@ -196,7 +195,6 @@ let env.core.(
   mem.(alloc),
   text.(str, string),
 )
-
 let env.std.(encoding.csv, io.(println), list.(cons, list, nil), text)
 
 let main :=
