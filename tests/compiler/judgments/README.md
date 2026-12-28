@@ -141,6 +141,15 @@ walks enough to show a mark that stayed. So
 [walked.lyr](walked.lyr), which counts 1,200 walks that come to each type with the number
 of the last one there, while others are made and given back.
 
+## Words of one use
+
+The checker keeps a few words for the use that it is at, and
+[sharing.md](../../../lyren/elaborate/sharing.md#what-a-use-leaves-behind) lists them. One
+that outlives its use decides about an unrelated one, and no verdict of a single program
+shows that. So [resting.lyr](resting.lyr) checks a unit one declaration after another and
+looks whether each of them has its resting value again. The units are sound twins of
+[tests/soundness/ownership](../../soundness/ownership) that use every word.
+
 ## Numeral matrix
 
 Before the rows, the suite checks 37 spellings of numerals at `u8`, at
