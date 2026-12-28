@@ -103,7 +103,7 @@ What is still in the way:
   notices. `refine u32 (| k -> k < 64)` would make the checker refuse it, and needs no mask.
   But Coda answers `N38` for an input of a refined type. A row could have such a type, too,
   and then a function would not have to mask the row that it is given.
-- **Room for the proofs.** The searches for all proofs of a program may take 12,288 steps
+- **Room for the proofs.** The searches for all proofs of a program may take 23,040 steps
   together. With a refined column at each access, those of either engine take more, and
   the first column behind that limit gets an `N31`. A copy of the checker with room for
   60,000 steps proved every column of both engines. While this was written, it also found

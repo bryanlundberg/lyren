@@ -208,7 +208,7 @@ guard proves the bound in the first arm, and 3 satisfies it in the second.
 | Steps back to an equal operation | 512 |
 | Blocks inside each other | 128 |
 | Steps of one search | 512, or 1,024 with all that the arms of a match say |
-| Steps of all searches of a unit, 16 more for each session | 12,288 |
+| Steps of all searches of a unit, 16 more for each session | 23,040 |
 | Of those, before a question with a check is left open | 6,144 |
 | Variables, terms and facts of a session | [Those of Tono](../../tono/README.md#limits) |
 
