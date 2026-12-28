@@ -91,7 +91,9 @@ is unsupported while its alignment is unknown.
 too, as [chapter 2](../.x/spec/02-language.md) does. The value of a type of its own
 never copies, so the read leaves `config` where it is, and a move takes all of it, as
 [fields.lyr](../.x/tests/types/products/fields.lyr) shows. The evaluator reads through
-the type in the same way, and so does the generator.
+the type in the same way, and so do the generator and `next_coda`. A field may be a cell
+that owns a vec or a box, as [cell_fields.lyr](../.x/tests/types/products/cell_fields.lyr)
+shows.
 
 A pattern `(p, q)` has a pattern for each component, in an arm, under a
 constructor and as an input, as the

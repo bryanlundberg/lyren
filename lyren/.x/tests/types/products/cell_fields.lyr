@@ -1,0 +1,443 @@
+// TYP.PROD - 02, Declarations, with 21, Interior mutability, and 26, Destruction: a cell
+// in a field of let held := new (slot : cell (vec u32), h : u8). cell.set and
+// cell.replace write it through a loan of v.slot. The vec that lies there goes when
+// another one takes its place, or with v, and always before its arena.
+
+// The vec that cell.replace gives back has its elements and grows on.
+let grown := (
+  id := "TYP.PROD.191",
+  source := raw """
+    let held := new (
+      slot : cell (vec u32),
+      h    : u8
+    )
+
+    let fill : mut (vec u32) -> u32 -> () / alloc, state :=
+      | xs n -> (
+        vec.push n xs;
+        vec.push (n + 1) xs;
+      )
+
+    let main :=
+      | () -> (
+        let q := arena 7;
+        let v := held (slot := cell (vec.empty_in q ()), h := 7);
+        let xs : vec u32 := mut (vec.empty_in q ());
+        fill xs 5;
+        cell.set v.slot xs;
+        let ys : vec u32 := mut (cell.replace v.slot (vec.empty_in q ()));
+        vec.push 9 ys;
+        (vec.len ys, ys[0], ys[1], ys[2], v.h)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(3, 5, 6, 9, 7)",
+    native := pass,
+  ),
+)
+
+// cell.set drops the old vec at once and v drops the last one, each before q ends.
+let overwritten := (
+  id := "TYP.PROD.192",
+  source := raw """
+    let held := new (
+      slot : cell (vec u32),
+      h    : u8
+    )
+
+    let main :=
+      | () -> (
+        let q := arena 8;
+        let v := held (slot := cell (vec.empty_in q ()), h := 7);
+        let xs : vec u32 := mut (vec.empty_in q ());
+        vec.push 1 xs;
+        cell.set v.slot xs;
+        let ys : vec u32 := mut (vec.empty_in q ());
+        vec.push 2 ys;
+        vec.push 3 ys;
+        log "set";
+        cell.set v.slot ys;
+        log "body ${v.h}";
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("set", "body 7"),
+    native := pass,
+    buffers := "q+[1] q+[1] q+[2] q-[1] q-[1] q-[2]",
+  ),
+)
+
+// A path leads through a type of its own in another one.
+let nested := (
+  id := "TYP.PROD.193",
+  source := raw """
+    let inner := new (
+      slot : cell (vec u32),
+      k    : u8
+    )
+
+    let outer := new (
+      inner : inner,
+      h     : u8
+    )
+
+    let main :=
+      | () -> (
+        let q := arena 3;
+        let v := outer (
+          inner := inner (slot := cell (vec.empty_in q ()), k := 2),
+          h     := 7
+        );
+        let xs : vec u32 := mut (vec.empty_in q ());
+        vec.push 5 xs;
+        cell.set v.inner.slot xs;
+        let ys := cell.replace v.inner.slot (vec.empty_in q ());
+        (vec.len ys, v.h, v.inner.k)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 7, 2)",
+    native := pass,
+  ),
+)
+
+// The elements of the old vec go with it, and q serves the boxes too.
+let owned_elements := (
+  id := "TYP.PROD.194",
+  source := raw """
+    let held := new (
+      slot : cell (vec (box u32)),
+      h    : u8
+    )
+
+    let main :=
+      | () -> (
+        let q := arena 9;
+        let _ := with alloc q;
+        let v := held (slot := cell (vec.empty_in q ()), h := 7);
+        let xs : vec (box u32) := mut (vec.empty_in q ());
+        vec.push (box 1) xs;
+        vec.push (box 2) xs;
+        cell.set v.slot xs;
+        let ys : vec (box u32) := mut (vec.empty_in q ());
+        vec.push (box 3) ys;
+        cell.set v.slot ys;
+        let zs := cell.replace v.slot (vec.empty_in q ());
+        (vec.len zs, v.h)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 7)",
+    native := pass,
+  ),
+)
+
+// A failure drops the vec in the cell before q ends.
+let failed := (
+  id := "TYP.PROD.195",
+  source := raw """
+    let held := new (
+      slot : cell (vec u32),
+      h    : u8
+    )
+
+    let work : () -> u32 / fail u32, alloc, state, log :=
+      | () -> (
+        let q := arena 3;
+        let v := held (slot := cell (vec.empty_in q ()), h := 7);
+        let xs : vec u32 := mut (vec.empty_in q ());
+        vec.push 1 xs;
+        cell.set v.slot xs;
+        log "body ${v.h}";
+        fail 9
+      )
+
+    let main :=
+      | () -> (
+        let _ := with attempt
+          work ();
+        log "caught";
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("body 7", "caught"),
+    native := pass,
+    buffers := "q+[1] q-[1]",
+  ),
+)
+
+// The new contents fail before cell.set writes, so the old ones stay until v ends.
+let failed_contents := (
+  id := "TYP.PROD.196",
+  source := raw """
+    let held := new (
+      slot : cell (vec u32),
+      h    : u8
+    )
+
+    let more : provider -> bool -> vec u32 / fail u32, alloc, state :=
+      | p stops -> (
+        let xs : vec u32 := mut (vec.empty_in p ());
+        vec.push 4 xs;
+        match stops with
+          | true  -> fail 9
+          | false -> xs
+      )
+
+    let work : bool -> u32 / fail u32, alloc, state :=
+      | stops -> (
+        let q := arena 3;
+        let v := held (slot := cell (vec.empty_in q ()), h := 7);
+        cell.set v.slot (more q false);
+        cell.set v.slot (more q stops);
+        let ys := cell.replace v.slot (vec.empty_in q ());
+        vec.len ys
+      )
+
+    let main :=
+      | () -> (with attempt (work true), with attempt (work false))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(err 9, ok 1)",
+    native := pass,
+  ),
+)
+
+// Deferred work still finds the vec that the cell holds when the body fails.
+let deferred := (
+  id := "TYP.PROD.197",
+  source := raw """
+    let held := new (
+      slot : cell (vec u32),
+      h    : u8
+    )
+
+    let work : () -> u32 / fail u32, alloc, state, log :=
+      | () -> (
+        let q := arena 3;
+        let v := held (slot := cell (vec.empty_in q ()), h := 7);
+        let _ := with defer (
+          let ys := cell.replace v.slot (vec.empty_in q ());
+          log "left ${vec.len ys}";
+        );
+        let xs : vec u32 := mut (vec.empty_in q ());
+        vec.push 1 xs;
+        cell.set v.slot xs;
+        fail 9
+      )
+
+    let main :=
+      | () -> (
+        let _ := with attempt
+          work ();
+        log "caught";
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("left 1", "caught"),
+    native := pass,
+    buffers := "q+[1] q-[1]",
+  ),
+)
+
+// eat owns the record with what its cells hold and drops it, the last field first.
+let moved := (
+  id := "TYP.PROD.198",
+  source := raw """
+    let held := new (
+      a : cell (vec u32),
+      b : cell (vec u32)
+    )
+
+    let eat : held -> () / log :=
+      | v -> log "eat"
+
+    let main :=
+      | () -> (
+        let q := arena 4;
+        let v := held (a := cell (vec.empty_in q ()), b := cell (vec.empty_in q ()));
+        let xs : vec u32 := mut (vec.empty_in q ());
+        vec.push 1 xs;
+        cell.set v.a xs;
+        let ys : vec u32 := mut (vec.empty_in q ());
+        vec.push 2 ys;
+        vec.push 3 ys;
+        cell.set v.b ys;
+        eat v;
+        log "after";
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("eat", "after"),
+    native := pass,
+    buffers := "q+[1] q+[1] q+[2] q-[1] q-[2] q-[1]",
+  ),
+)
+
+// A box in the cell of such a record comes from the heap.
+let boxed := (
+  id := "TYP.PROD.199",
+  source := raw """
+    let held := new (
+      slot : cell (box u32),
+      h    : u8
+    )
+
+    let main :=
+      | () -> (
+        let v := held (slot := cell (box 3), h := 7);
+        cell.set v.slot (box 4);
+        let box n := cell.replace v.slot (box 5);
+        (n, v.h)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(4, 7)",
+    native := pass,
+  ),
+)
+
+// cell.get copies what the cell holds, and a vec does not copy.
+let copied := (
+  id := "TYP.PROD.200",
+  source := raw """
+    let held := new (
+      slot : cell (vec u32),
+      h    : u8
+    )
+
+    let main :=
+      | () -> (
+        let q  := arena 1;
+        let v  := held (slot := cell (vec.empty_in q ()), h := 7);
+        let xs := cell.get v.slot;
+        v.h
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_copy,
+    at := (line := 10, text := "cell.get v.slot"),
+    message := "A vec moves, so cell.get cannot copy it.",
+  ),
+)
+
+// cell.set has taken xs.
+let used_after := (
+  id := "TYP.PROD.201",
+  source := raw """
+    let held := new (
+      slot : cell (vec u32),
+      h    : u8
+    )
+
+    let main :=
+      | () -> (
+        let q := arena 1;
+        let v := held (slot := cell (vec.empty_in q ()), h := 7);
+        let xs : vec u32 := mut (vec.empty_in q ());
+        cell.set v.slot xs;
+        vec.len xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 12, text := "xs"),
+    message := "xs moved into the cell.",
+  ),
+)
+
+// The path leads to a cell of numbers of 32 bits.
+let nested_type := (
+  id := "TYP.PROD.202",
+  source := raw """
+    let inner := new (
+      slot : cell (vec u32),
+      k    : u8
+    )
+
+    let outer := new (
+      inner : inner,
+      h     : u8
+    )
+
+    let main :=
+      | () -> (
+        let q := arena 1;
+        let v := outer (
+          inner := inner (slot := cell (vec.empty_in q ()), k := 2),
+          h     := 7
+        );
+        let xs : vec u8 := mut (vec.empty_in q ());
+        cell.set v.inner.slot xs;
+        v.h
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 19, text := "xs"),
+    message := "The cell holds a vec u32.",
+  ),
+)
