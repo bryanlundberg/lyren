@@ -476,6 +476,10 @@ missing, and `?` stands for a type too long to show. `kept_arc` and `kept_weak` 
 that an arc or a weak arc in the place of that part would cross. They are asked for
 behind the verdict, by walks that leave no trace on it, see [stays.lyr](stays.lyr).
 
+For an order that an atomic operation may not have, `order` gives what takes it, the
+success order of a failed comparison and the orders that fit. These are asked of the
+rules in [atomics.lyr](atomics.lyr) themselves, so the text cannot part from them.
+
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
 `stated` it is the source of an equality. Where a type lacks a field, the names of those

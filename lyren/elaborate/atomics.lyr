@@ -236,7 +236,7 @@ let check_order : bytes -> bytes -> atomic_call -> u32 -> u32 :=
       | _ when elaborate_failed e    -> 0
       | _ when named = 0             -> refuse_order b e order
       | _ when order_fits call named -> 0
-      | _                            -> reject_rule e rule_type at
+      | _ -> reject_order e (fitting_orders call order_seq_cst 0) (order_kind call) at
   )
 
 // A failed comparison only reads, and its order may ask for no more than that of
@@ -248,7 +248,44 @@ let check_failure_order : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when elaborate_failed e -> 0
       | _ when named = 0          -> refuse_order b e failure
       | _ when failure_fits (order_named b e success) named -> 0
-      | _ -> reject_rule e rule_type (node_start b failure)
+      | _ -> (
+        let held  := order_named b e success;
+        let taken := failure_orders held order_seq_cst 0;
+        reject_order e taken (failed_comparison * 8 + held) (node_start b failure)
+      )
+  )
+
+// What takes the order that does not fit, times eight, and behind a failed comparison
+// the order of its success.
+let order_kind : atomic_call -> u32 :=
+  | call -> match call with
+    | loads_atomic  -> 8
+    | stores_atomic -> 16
+    | fences_memory -> 24
+    | _             -> 0
+
+let failed_comparison := 4
+
+// The orders up to this one that the operation may have, a bit each from relaxed up.
+// The message lists them, so they are asked of the rule itself.
+let fitting_orders : atomic_call -> u32 -> u32 -> u32 :=
+  | call order taken -> match order with
+    | 0 -> taken
+    | _ -> match order_fits call order with
+      | true  -> fitting_orders call (order - 1) (taken * 2 + 1)
+      | false -> fitting_orders call (order - 1) (taken * 2)
+
+let failure_orders : u32 -> u32 -> u32 -> u32 :=
+  | success order taken -> match order with
+    | 0 -> taken
+    | _ -> match failure_fits success order with
+      | true  -> failure_orders success (order - 1) (taken * 2 + 1)
+      | false -> failure_orders success (order - 1) (taken * 2)
+
+let reject_order : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e taken what at -> (
+    let _ := note_reason e reason_order taken what;
+    reject_rule e rule_type at
   )
 
 let failure_fits : u32 -> u32 -> bool :=
