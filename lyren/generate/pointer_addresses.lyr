@@ -1,0 +1,407 @@
+// Addresses and derivations of raw pointers in the S0 generator, chapter 23.
+//
+// Both `ptr t` and `ptr_mut t` carry `words_of t + 1` words:
+//   - Cell-backed: `(r_0, ..., r_{w-1}, apart)` where each `r_i` is a cell record
+//     handle (`r_i >= machine_cell_first > 0`, spaced by >= 2 between distinct cells)
+//     and `0 <= apart <= stride <= 16`.
+//   - Value-backed (only for `ptr.from_ref` of a by-value `ref` parameter when no
+//     address operation appears in the unit): `(val_0, ..., val_{w-1}, 64)`.
+//
+// The 64-bit address of a cell-backed pointer is `r_0 * 16 + apart` in 64-bit
+// unsigned arithmetic, so every live place gets a nonzero address with 32 bytes
+// of address space before the next cell (never overlapping even for 16-byte types
+// and never wrapping 32 bits at large `--memory` sizes).
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let pointer_value_meta := 64
+
+// Byte stride of a scalar pointee supported for pointer addresses, or 0.
+let scalar_stride : u32 -> u32 :=
+  | ty -> match ty with
+    | _ when ty = type_bool -> 1
+    | _ when ty = type_u8   -> 1
+    | _ when ty = type_i8   -> 1
+    | _ when ty = type_u16  -> 2
+    | _ when ty = type_i16  -> 2
+    | _ when ty = type_word -> 4
+    | _ when ty = type_i32  -> 4
+    | _ when ty = type_f32  -> 4
+    | _ when ty = type_u64  -> 8
+    | _ when ty = type_i64  -> 8
+    | _ when ty = type_f64  -> 8
+    | _ when is_sized ty    -> match integer_bits ty with
+      | 8   -> 1
+      | 16  -> 2
+      | 32  -> 4
+      | 64  -> 8
+      | 128 -> 16
+      | _   -> 0
+    | _                     -> 0
+
+// Build a `(count + 1)`-word aliased pointer `(operand..operand+count-1, meta)`.
+let pointer_with_meta : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | g b operand count meta literal at -> (
+    let first := make_aliases g (count + 1) at;
+    match first with
+      | 0 -> 0
+      | _ -> (
+        let _ := copy_pointer_words g b first operand 0 count;
+        let _ := match literal with
+          | true  -> set_alias g (first + count) alias_literal meta 0
+          | false -> (
+            let (word, num) := aliased_word g b meta;
+            set_alias g (first + count) word num (region_of g meta)
+          );
+        first
+      )
+  )
+
+let copy_pointer_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b dst src i count -> match i < count with
+    | false -> 0
+    | true  -> (
+      let (word, num) := aliased_word g b (src + i);
+      let _ := set_alias g (dst + i) word num (region_of g (src + i));
+      copy_pointer_words g b dst src (i + 1) count
+    )
+
+// Read `count` words of a `ptr t` (either cell handles when meta < 64 or
+// value words when meta = 64).
+let read_pointer_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b operand meta count at -> (
+    let _     := note_cells g;
+    let _     := note_cell_use g uses_read;
+    let _     := open_late g (comes_late g count count);
+    let first := load_word g 36 + 1;
+    let _     := emit_pointer_reads g b operand meta 0 count at;
+    let _     := close_late g;
+    first
+  )
+
+let emit_pointer_reads : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b operand meta i count at -> match i < count with
+    | false -> 0
+    | true  -> (
+      let word := fresh_variable g at;
+      let _    := emit_binding g word;
+      let _    := emit_text    g "match ";
+      let _    := emit_operand g b meta;
+      let _    := emit_text g " with | 64 -> ";
+      let _    := emit_operand g b (operand + i);
+      let _    := emit_text g " | _ -> cell_read m ";
+      let _    := emit_operand g b (operand + i);
+      let _    := emit_byte g 59;
+      emit_pointer_reads g b operand meta (i + 1) count at
+    )
+
+// `ptr.as_const p`: zero-cost narrowing from `ptr_mut t` to `ptr t`.
+let narrow_pointer : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b argument -> (
+    let (ty, operand) := lower g b argument;
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ when is_writer ty ->
+        (ty - type_writer_base + type_pointer_base, operand)
+      | _                   -> mistyped g b argument
+  )
+
+// Element type of `ptr t` or `ptr_mut t`, or 0.
+let pointer_inner : u32 -> u32 :=
+  | ty -> match true with
+    | _ when is_pointer ty -> ty - type_pointer_base
+    | _ when is_writer ty  -> ty - type_writer_base
+    | _                    -> 0
+
+// `ptr.address p`: 64-bit address `r_0 * 16 + apart`.
+let tell_address : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b argument -> (
+    let at := node_start b argument;
+    let (ty, operand) := lower g b argument;
+    let held := pointer_inner ty;
+    match true with
+      | _ when generation_failed g    -> (0, 0)
+      | _ when held = 0               -> mistyped g b argument
+      | _ when scalar_stride held = 0 -> not_lowered g at
+      | _ -> (type_u64, emit_address_words g b operand (words_of held) at)
+  )
+
+let emit_address_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b operand words at -> (
+    let low  := fresh_variable g at;
+    let high := fresh_variable g at;
+    let _    := emit_binding g low;
+    let _    := emit_operand g b operand;
+    let _    := emit_text g " * 16 + ";
+    let _    := emit_operand g b (operand + words);
+    let _    := emit_byte    g 59;
+    let _    := emit_binding g high;
+    let _    := emit_operand g b operand;
+    let _    := emit_text     g " / 268435456 + (match ";
+    let _    := emit_variable g low;
+    let _    := emit_text     g " < ";
+    let _    := emit_operand g b (operand + words);
+    let _    := emit_text g " with | true -> 1 | false -> 0);";
+    low
+  )
+
+// `ptr.with_address p addr`: check `base <= addr <= base + stride` in 64-bit
+// unsigned arithmetic and raise `fail bounds` if out of range.
+let with_address_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node target address -> (
+    let at := node_start b node;
+    match true with
+      | _ when 0 < next_sibling b address -> not_lowered g at
+      | _ when 0 < piped_input b node     -> not_lowered g at
+      | _ -> (
+        let (pty, pop) := lower g b target;
+        let held   := pointer_inner pty;
+        let stride := scalar_stride held;
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when held = 0            -> mistyped g b target
+          | _ when stride = 0          -> not_lowered g at
+          | _ -> (
+            let _ := expect g b address type_u64;
+            let (aty, aop) := lower g b address;
+            match true with
+              | _ when generation_failed g -> (0, 0)
+              | _ when checked_type g b address aty type_u64 = 0 -> (0, 0)
+              | _ -> check_address_pointer g b pty pop aop (words_of held) stride at
+          )
+      )
+  )
+
+let check_address_pointer :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b pty pop aop words stride at -> (
+    let _    := note_effect g;
+    let _    := note_reason g reason_bounds;
+    let d_lo := begin_words g 2 at;
+    let _    := emit_text g "wide_difference ";
+    let _    := emit_operand g b aop;
+    let _    := emit_byte g 32;
+    let _    := emit_operand g b (aop + 1);
+    let _    := emit_text g " (";
+    let _    := emit_operand g b pop;
+    let _    := emit_text g " * 16) (";
+    let _    := emit_operand g b pop;
+    let _    := emit_text g " / 268435456);";
+    let (status, apart) := begin_operation g at;
+    let _ := emit_text g "match ";
+    let _ := emit_variable g (d_lo + 1);
+    let _ := emit_text g " with";
+    let _ := emit_on_line g 2 "| 0 -> match ";
+    let _ := emit_decimal  g stride;
+    let _ := emit_text     g " < ";
+    let _ := emit_variable g d_lo;
+    let _ := emit_text     g " with | false -> (0, ";
+    let _ := emit_variable g d_lo;
+    let _ := emit_text     g ") | true -> (noted_failure m 771, 0)";
+    let _ := emit_on_line g 2 "| _ -> (noted_failure m 771, 0)";
+    let _ := end_step g status at;
+    (pty, pointer_with_meta g b pop words apart false at)
+  )
+
+// `ptr.offset p count`: mathematical-integer element offset within `[0, stride]`.
+let offset_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node target count -> (
+    let at := node_start b node;
+    match true with
+      | _ when 0 < next_sibling b count -> not_lowered g at
+      | _ when 0 < piped_input b node   -> not_lowered g at
+      | _ -> (
+        let (pty, pop) := lower g b target;
+        let held   := pointer_inner pty;
+        let stride := scalar_stride held;
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when held = 0            -> mistyped g b target
+          | _ when stride = 0          -> not_lowered g at
+          | _ -> (
+            let _ := expect g b count type_i64;
+            let (cty, cop) := lower g b count;
+            match true with
+              | _ when generation_failed g -> (0, 0)
+              | _ when checked_type g b count cty type_i64 = 0 -> (0, 0)
+              | _ -> step_pointer g b pty pop cop (words_of held) stride at
+          )
+      )
+  )
+
+let step_pointer :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b pty pop cop words stride at -> (
+    let _   := note_effect g;
+    let _   := note_reason g reason_bounds;
+    let cur := pop + words;
+    let (status, apart) := begin_operation g at;
+    let _ := emit_text g "match ";
+    let _ := emit_operand g b (cop + 1);
+    let _ := emit_text g " with";
+    let _ := emit_on_line g 2 "| 0 -> match ";
+    let _ := emit_operand g b cop;
+    let _ := emit_text g " with | 0 -> (0, ";
+    let _ := emit_operand g b cur;
+    let _ := emit_text g ") | 1 -> match ";
+    let _ := emit_operand g b cur;
+    let _ := emit_text    g " with | 0 -> (0, ";
+    let _ := emit_decimal g stride;
+    let _ := emit_text    g ") | _ -> (noted_failure m 771, 0)";
+    let _ := emit_text    g " | _ -> (noted_failure m 771, 0)";
+    let _ := emit_on_line g 2 "| 4294967295 -> match ";
+    let _ := emit_operand g b cop;
+    let _ := emit_text g " with | 4294967295 -> match ";
+    let _ := emit_operand g b cur;
+    let _ := emit_text    g " with | ";
+    let _ := emit_decimal g stride;
+    let _ := emit_text    g " -> (0, 0) | _ -> (noted_failure m 771, 0)";
+    let _ := emit_text    g " | _ -> (noted_failure m 771, 0)";
+    let _ := emit_on_line g 2 "| _ -> (noted_failure m 771, 0)";
+    let _ := end_step g status at;
+    (pty, pointer_with_meta g b pop words apart false at)
+  )
+
+// `ptr.map_address p f`: evaluate `p`, invoke `f` once on `ptr.address p`,
+// then validate the returned address against `p`'s origin.
+let map_address_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node target transform -> (
+    let at := node_start b node;
+    match true with
+      | _ when 0 < next_sibling b transform -> not_lowered g at
+      | _ when 0 < piped_input b node       -> not_lowered g at
+      | _ -> (
+        let (pty, pop) := lower g b target;
+        let held   := pointer_inner pty;
+        let stride := scalar_stride held;
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when held = 0            -> mistyped g b target
+          | _ when stride = 0          -> not_lowered g at
+          | _ -> (
+            let words := words_of held;
+            let addr  := emit_address_words g b pop words at;
+            let lam   := unwrapped b transform;
+            match node_kind b lam = tree_clauses with
+              | false -> not_lowered g (node_start b transform)
+              | true  -> map_inline_clause g b pty pop addr words stride lam at
+          )
+      )
+  )
+
+let map_inline_clause :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b pty pop addr words stride lam at -> (
+    let clause  := first_child b lam;
+    let pattern := match clause with
+      | 0 -> 0
+      | _ -> first_child b (first_child b clause);
+    let body := match clause with
+      | 0 -> 0
+      | _ -> last_sibling b (first_child b clause);
+    match true with
+      | _ when clause = 0                 -> not_lowered g at
+      | _ when 0 < next_sibling b clause  -> not_lowered g at
+      | _ when pattern = 0                -> not_lowered g at
+      | _ when 0 < next_sibling b pattern -> not_lowered g at
+      | _ -> (
+        let name := input_bound b pattern;
+        match binds_all g b name with
+          | false -> not_lowered g (node_start b pattern)
+          | true  -> (
+            let mark  := local_count g;
+            let entry := unwind_count g;
+            let _     := match wildcard_name b name with
+              | true  -> 0
+              | false -> push_local g b name type_u64 addr 0 at;
+            let _ := expect g b body type_u64;
+            let (rty, rop) := lower g b body;
+            let _ := drop_down g (unwind_count g) entry at;
+            let _ := store_word g 20 mark;
+            let _ := store_word g 28 entry;
+            match true with
+              | _ when generation_failed g -> (0, 0)
+              | _ when rty = type_never    -> (type_never, 0)
+              | _ when checked_type g b body rty type_u64 = 0 -> (0, 0)
+              | _ -> check_address_pointer g b pty pop rop words stride at
+          )
+      )
+  )
+
+// Whether the unit names any pointer address/derivation operation.
+let names_addresses : bytes -> bool :=
+  | b -> scans_addresses b syntax_node_base
+
+let scans_addresses : bytes -> u32 -> bool :=
+  | b node -> match node < load_word b 20 with
+    | false -> false
+    | true  -> match is_address_select b node with
+      | true  -> true
+      | false -> scans_addresses b (node + 20)
+
+let is_address_select : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_select with
+    | false -> false
+    | true  -> match prelude_code b (first_child b node) = word_ptr with
+      | false -> false
+      | true  -> match pointer_call_of b (first_child b node) with
+        | tells_address   -> true
+        | moves_address   -> true
+        | moves_elements  -> true
+        | maps_address    -> true
+        | narrows_pointer -> true
+        | _               -> false
+
+// Whether `ptr.from_ref name` (or `name |> ptr.from_ref`) stands between
+// `start` and `stop` in the enclosing declaration.
+let referred_between : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b name start stop ->
+    referred_in b name start stop (nodes_at b start)
+
+let referred_in : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b name start stop node -> match true with
+    | _ when node = 0 -> false
+    | _ when opposite (node_kind b node = tree_apply) ->
+      referred_in b name start stop (node_before b node)
+    | _ when opposite (lies_within b node start stop) ->
+      referred_in b name start stop (node_before b node)
+    | _ when refers_name b node name -> true
+    | _ -> referred_in b name start stop (node_before b node)
+
+let refers_name : bytes -> u32 -> u32 -> bool :=
+  | b node name -> (
+    let head := first_child b node;
+    let arg  := next_sibling b head;
+    match true with
+      | _ when opposite (node_kind b head = tree_select)                 -> false
+      | _ when opposite (prelude_code b (first_child b head) = word_ptr) -> false
+      | _ when arg = 0                -> false
+      | _ when 0 < next_sibling b arg -> false
+      | _ -> match pointer_call_of b (first_child b head) with
+        | points_shared -> (
+          let target := unwrapped b arg;
+          match node_kind b target = tree_name with
+            | true  -> same_spelling b target name
+            | false -> false
+        )
+        | _             -> false
+  )
+
+// Whether `name` is bound by an input pattern whose written type starts with `ref`.
+let is_ref_input : bytes -> u32 -> u32 -> bool :=
+  | b pattern name -> match pattern with
+    | 0 -> false
+    | _ -> (
+      let bound := input_bound b pattern;
+      let hit   := match bound with
+        | 0 -> false
+        | _ -> same_spelling b bound name;
+      match hit with
+        | false -> is_ref_input b (next_sibling b pattern) name
+        | true  -> (
+          let written := unwrapped b (input_written b pattern);
+          let head    := first_child b written;
+          prelude_code b head = word_ref
+        )
+    )

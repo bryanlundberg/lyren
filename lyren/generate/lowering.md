@@ -646,15 +646,15 @@ its value. Status 1 means it failed and already dropped what it held.
   these numbers, and its caller writes there or reads what the place holds. An element
   `xs[i]` that such a call takes or gives is the [place of its words](lent_parts.lyr) in
   the block of `xs`, or that of [its bytes](small_places.lyr) for a `u8` and the like.
-  A `ptr_mut t` is one number, and a guard proves nothing about such a local. An access
-  that the [evaluator](../interpret/pointers.md) ends as invalid is not found here.
-  A tuple, a record and an option may hold a pointer, and `ptr a` tells a generic
-  function what `a` is. An unaligned access is one like any other, since each value here
-  has the alignment of its type. Unsupported are a pointer to anything but a named number
-  or bool, one in an array or in what `main` gives or fails with, a write to a tuple with
-  labels, and a function that lends such a local on, since it holds a copy. So are
-  `ptr.address`, `ptr.offset`, `ptr.with_address`, `ptr.map_address` and `ptr.as_const`:
-  a `ptr t` is a value here, so it has no address to give.
+  A `ptr t` or `ptr_mut t` carries the records of its scalar place and its byte offset
+  (see [pointer_addresses.lyr](pointer_addresses.lyr)); `ptr.address`, `ptr.offset`,
+  `ptr.with_address`, `ptr.map_address` (inline transform) and `ptr.as_const` check
+  origin bounds and raise `fail bounds` outside `[0, stride]`. An access that the
+  [evaluator](../interpret/pointers.md) ends as invalid is not found here. A tuple, a
+  record and an option may hold a pointer, and `ptr a` tells a generic function what `a`
+  is. An unaligned access is one like any other. Unsupported are a pointer to anything
+  but a named number or bool, one in an array or in what `main` gives or fails with, a
+  write to a tuple with labels, and `ptr.from_ref` of a `ref` input with addresses.
 - **Direct initialization.** `box e` is an ordinary strict call: it
   evaluates `e`, then requests the box's slot, like a constructor with
   one field. `box.init e` reserves the box's slot first and runs `e`

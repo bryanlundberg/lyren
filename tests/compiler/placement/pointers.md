@@ -49,12 +49,11 @@ say of them.
 | inner_printed | An array of such records as a result. | unsupported result at `main` |
 | pointer_held | A pointer in a tuple. | `value 6` |
 | pointer_payload | A pointer in a generic record, which the payload of a sum holds. | `value 42` |
-| pointer_wide | A write to a `u64`. | unsupported expression at `x` |
+| pointer_wide | A write to a `u64`. | `value 4294967298` |
 | pointer_unnamed | A pointer to a value without a name. | unsupported expression at `(u32 3)` |
 
-The checker accepts all of them. The evaluator gives the same values and logs, and
-`value 4294967298` for pointer_wide. The run of
-pointer_unnamed ends there as invalid, since the place ended before the access.
+The checker accepts all of them. The evaluator gives the same values and logs.
+The run of pointer_unnamed ends there as invalid, since the place ended before the access.
 
 The checker accepts the six about places too. The evaluator gives the same values for
 place_owner and place_tries. It does not write fields yet, and place_turns, place_kept
