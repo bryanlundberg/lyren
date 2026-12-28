@@ -564,17 +564,17 @@ let local_verdicts : bytes -> bytes -> bytes :=
     append_bytes first (append_bytes solved (append_bytes kept ringed))
   )
 
-// Every named case, which may let a box outlive its arena, is unsupported.
-let unknown_regions : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | dir buffer names i -> (
+// The verdict of every named case, which may let a box outlive its arena, starts so.
+let region_cases : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir buffer expected names i -> (
     let stop    := name_stop names i;
     let name    := copy_name names (alloc (stop - i)) i 0;
     let case    := append_bytes name ".lyr";
-    let verdict := case_verdict dir buffer case "unsupported region@";
-    let _       := require verdict (append_bytes case " must stay unsupported");
+    let verdict := case_verdict dir buffer case expected;
+    let _ := require verdict (append_bytes case (append_bytes " must stay " expected));
     match size names - stop with
       | 0 -> 0
-      | _ -> unknown_regions dir buffer names (stop + 1)
+      | _ -> region_cases dir buffer expected names (stop + 1)
   )
 
 // In the four after the tasks a call runs a function that captured an older place. The
@@ -583,37 +583,42 @@ let run_regions : u32 -> bytes :=
   | _ -> (
     let tasks := " region_raced region_paired region_failed";
     let calls := " region_exchanged region_relayed region_waiting region_reached";
-    append_bytes tasks (append_bytes calls " region_rewritten region_moved")
+    let moves := " region_cleared region_alias region_other region_uncalled";
+    let fills := " region_popped";
+    let ends  := " region_rewritten region_moved";
+    let near  := append_bytes moves (append_bytes fills ends);
+    append_bytes tasks (append_bytes calls near)
   )
+
+// Here a part of the value tells which arena the box needs.
+let known_regions : u32 -> bytes :=
+  | _ -> " region_sum region_record region_second region_later"
 
 // A scope of a temporary arena gives a value that may hold storage of that
 // arena, or of another one, and the checker cannot tell which.
 let region_verdicts : bytes -> bytes -> bytes :=
   | dir buffer -> (
     let unsupported := "unsupported region@";
-    let called      := case_verdict dir buffer "region_call.lyr" unsupported;
-    let _           := require called "a box that a call returns must stay unsupported";
-    let passed      := case_verdict dir buffer "region_callback.lyr" unsupported;
-    let _       := require passed "a box that a callback returns must stay unsupported";
-    let inner   := case_verdict dir buffer "region_inner.lyr" unsupported;
-    let _       := require inner "a box of an outer arena must stay unsupported";
-    let dropped := case_verdict dir buffer "region_discard.lyr" unsupported;
-    let _       := require dropped "a discarded box must stay unsupported";
-    let writes  := " region_write region_captured region_kept region_sum region_future";
-    let calls   := " region_made region_tree region_match region_record region_two";
-    let cells   := " region_consumed region_replaced region_store region_later";
-    let moved   := append_bytes writes (append_bytes calls cells);
-    let _       := unknown_regions dir buffer moved 1;
-    let raised  := " region_raised region_await region_passed region_initial";
-    let given   := " region_lent region_counter region_applied region_field";
-    let parts   := " region_hidden region_given region_second region_arms region_older";
-    let whole   := append_bytes parts " region_partial region_result region_nested";
-    let tasks   := append_bytes whole " region_task region_forked region_joined";
-    let mixed   := append_bytes tasks (run_regions 0);
-    let held    := append_bytes raised (append_bytes given mixed);
-    let _       := unknown_regions dir buffer held 1;
-    let named   := case_verdict dir buffer "region_far.lyr" "accepted";
-    let _       := require named "a box that raises oom alone must leave the arena";
+    let _           := region_cases dir buffer "rejected region@" (known_regions 0) 1;
+    let inner       := case_verdict dir buffer "region_inner.lyr" unsupported;
+    let _           := require inner "a box of an outer arena must stay unsupported";
+    let dropped     := case_verdict dir buffer "region_discard.lyr" unsupported;
+    let _           := require dropped "a discarded box must stay unsupported";
+    let writes      := " region_write region_captured region_kept region_future";
+    let calls := " region_made region_tree region_match region_two region_call region_callback";
+    let cells  := " region_consumed region_replaced region_store";
+    let moved  := append_bytes writes (append_bytes calls cells);
+    let _      := region_cases dir buffer unsupported moved 1;
+    let raised := " region_raised region_await region_passed region_initial";
+    let given  := " region_lent region_counter region_applied region_field";
+    let parts  := " region_hidden region_given region_arms region_older";
+    let whole  := append_bytes parts " region_partial region_result region_nested";
+    let tasks  := append_bytes whole " region_task region_forked region_joined";
+    let mixed  := append_bytes tasks (run_regions 0);
+    let held   := append_bytes raised (append_bytes given mixed);
+    let _      := region_cases dir buffer unsupported held 1;
+    let named  := case_verdict dir buffer "region_far.lyr" "accepted";
+    let _      := require named "a box that raises oom alone must leave the arena";
     "a value of unknown region out of an arena's scope is unsupported\n"
   )
 
