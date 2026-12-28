@@ -35,13 +35,14 @@ of a few thousand blocks have such lines too. The same program writes a byte beh
 module that a line of a table cannot hold. For the module `apart`, EDIT is the number of
 functions that [apart.lyr](apart.lyr) writes. Their loads take turns at many addresses,
 and a pass that looks for each one among the last accesses spends its budget before it
-has an answer. [stretched.lyr](stretched.lyr) writes sums and bytes on either side of
-the pass limit, or enough values to catch a table overwriting what `dead` knows about
-other functions. `~ TEXT` must survive. With `d`, each block of a chain reads a value of
-the first. With `p`, a loop scales a sum near the value limit. With `e`, `fold` makes a
-function of that many cells longer by two. The new code of `e65533` takes all the space
-that a function has. Up to `e65529` the [copy](../../../../coda/graph/plain.lyr) asks for
-space once for the whole row. With a `q` before the number, each function has 4,095
+has an answer. For the module `stretched`, [stretched.lyr](stretched.lyr) writes sums
+and bytes far behind the start of a function, at both sides of the most that a pass
+takes. It also writes a function with so many values that a pass with tables behind its
+room would change what `dead` knows about other functions, and `~ TEXT` asks for a
+module that still has TEXT. With an `e`, `fold` makes a function of that many cells
+longer by two. The new code of `e65533` takes all the space that a function has. Up to
+`e65529` the [copy](../../../../coda/graph/plain.lyr) asks for space once for the whole
+row. With a `q` before the number, each function has 4,095
 divisions on one branch and 4,096 remainders on the other. All divisions, including one
 in the entry block, have the same hash. The first lookup must discard the whole sibling
 branch once and keep the entry quotient for the last lookup. With an `i` the number
@@ -403,13 +404,11 @@ unsigned comparison `x / n < k`. Suite 52 requires the exact output of `fold dea
 returns 0. The original traps for `zero` and returns 1 for `overflow`. See
 [#3987](https://github.com/ubugeeei-prod/lyren/issues/3987).
 
-Each line of [passes.txt](passes.txt) in [suite 52](passes.lyr) gives the
-[optimizer](../../../../coda/graph/README.md#optimize-a-module) a module and a
-request. The module and its edit have the form of cases.txt:
-
-```text
-NAME | MODULE | EDIT | REQUEST | ANSWER
-```
+[Suite 52](passes.lyr) sends [passes.txt](passes.txt) requests to the
+[optimizer](../../../../coda/graph/README.md#optimize-a-module).
+Each row is `NAME | MODULE | EDIT | REQUEST | ANSWER`, with MODULE and EDIT as in
+cases.txt. For `stretched`, `d` gives the length of a chain whose blocks read values
+of the first block. With `p`, a loop scales a sum near the value limit.
 
 | ANSWER | The optimizer has to |
 | --- | --- |
