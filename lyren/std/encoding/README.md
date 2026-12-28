@@ -42,6 +42,12 @@ a link. [hex.lyr](hex.lyr) spells each byte as two hexadecimal digits.
 `base64.decode` accepts one text for each region. It refuses a missing or
 extra filler, a line break, and bits that the last character has too many.
 
+[The full-dialect helpers](../num/words/words.lyr) read two `u4` digits and
+return the byte or the offset of the first invalid or missing digit. They
+write a `u8` into a mutable slice with `write_digits`, padding with a leading
+zero as needed. The S0 interface stops if the byte or the two digits do
+not fit.
+
 ## Texts inside of other texts
 
 A text that a program puts into a source file, a page or a link needs another
