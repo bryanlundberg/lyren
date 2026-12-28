@@ -197,7 +197,9 @@ remain even [when allocation fails](../../tests/soundness/numbers/length_during_
 [The reader](growing.lyr) measures the old length after reading the first
 argument, since [that argument can shrink the vec](../../tests/soundness/numbers/length_during_push.lyr).
 On `ok`, a push increases the length and an append adds the length of the
-slice, which can be zero. Discarding the result gives no guarantee of growth.
+slice. [An empty slice](../../tests/soundness/numbers/empty_append_twin.lyr)
+adds [no element](../../tests/soundness/numbers/empty_append.lyr) even on
+success. Discarding the result gives no guarantee of growth.
 
 A declared helper can also establish a bound on return. Its single clause
 must forward its two inputs to the prelude operation, match the result,
