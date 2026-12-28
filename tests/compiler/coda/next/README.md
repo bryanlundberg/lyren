@@ -10,6 +10,13 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `//coda/graph:verify`. Its `main` value in `//coda/graph:evaluate` is
    compared directly against the Lyren reference evaluator (`next_run` +
    `next_observe`).
+   [The frame tests](frames.lyr) also lower the destruction case
+   [whole_loan](../../destruction/cases/whole_loan.lyr) in Library mode.
+   For [#3915](https://github.com/ubugeeei-prod/lyren/issues/3915), passing both
+   fields to `inspect` instead of the address gave `G3@grow.0.4`. In `read_stream`
+   only the input changes from `ref (mut file_stream)` to `ref file_stream`.
+   Now both fields are required. The verifier distinguishes the calls even
+   though `inspect` returns 3 in both programs.
    In [`fn_slots`](programs.txt) the first declaration needs a private name.
    The later exports `fn_0` and `fn_000000001` reserve 0 and 1. The ten
    digits of `fn_0000000002` leave 2 free. Even a wrong name can return
