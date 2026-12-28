@@ -341,8 +341,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `box nil` instead of the required memory refusal.
    [constant_programs.txt](constant_programs.txt) hands out each kind of loan of a
    constant and reads it after another call took the frame, in Program and Library
-   mode. [constant_held_programs.txt](constant_held_programs.txt) holds such loans in
-   partial applications, as a library.
+   mode. The case of `constant_once` has fuel for one fill of its table and not for one in
+   each turn. [constant_held_programs.txt](constant_held_programs.txt) holds such loans in
+   partial applications, as a library, and lends tables of texts that are joined at run
+   time.
 5. Every module in [refusals.txt](refusals.txt), in
    [partial_refusals.txt](partial_refusals.txt), which has some of partial
    applications, and in [counter_refusals.txt](counter_refusals.txt) is accepted by

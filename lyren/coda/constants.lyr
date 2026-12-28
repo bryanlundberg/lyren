@@ -1,9 +1,13 @@
 // Constants that are lent. A constant lives as long as the program, but its function
 // fills the place that the caller gives, which a use takes from its own frame. So a
 // loan of one takes a place in static memory, between the texts and the request header.
-// The function builds the value in its frame and copies it over at its end, so a loan
-// from an earlier use reads the same bytes while a later one fills the place again. A
-// value use keeps its own copy. A module has one thread; with more, two fills race.
+// A value use keeps its own copy.
+//
+// The first loan of an array fills its place, and a word behind it says that this is
+// done. So a table costs a loop one test in each turn. What has other words than one
+// address is made again at each loan. Its function builds the value in its frame and
+// copies it over at its end, so a loan from an earlier use reads the same bytes while
+// a later one fills the place. A module has one thread; with more, two fills race.
 //
 // The frames begin behind the places, so the places are set before anything is
 // lowered. So a loan in code that nobody calls reserves a place too.
@@ -80,16 +84,17 @@ let fr_places_below : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 let fr_give_place : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e f node -> match marked_meaning e node with
     | means_declared index -> (
-      let at   := node_start b node;
-      let need := fr_place_bytes e index at;
-      let room := load_word f fr_place_room_off;
+      let at    := node_start b node;
+      let need  := fr_place_bytes e index at;
+      let taken := round_up (fr_mark_from need + 4) 16;
+      let room  := load_word f fr_place_room_off;
       match true with
         | _ when need = 0 -> 0
         | _ when 0 < load_word f (fr_place_word index) -> 0
-        | _ when fr_place_limit - room < need -> unsupported e missing_memory at
+        | _ when fr_place_limit - room < taken -> unsupported e missing_memory at
         | _ -> (
           let _ := store_word f (fr_place_word index) (room + 1);
-          store_word f fr_place_room_off (room + need)
+          store_word f fr_place_room_off (room + taken)
         )
     )
     | means_local _ -> 0
@@ -105,43 +110,82 @@ let fr_place_bytes : bytes -> u32 -> u32 -> u32 :=
       let ty := resolve e (declaration_type e index);
       match type_kind e ty = type_provider with
         | true  -> 0
-        | false -> (
-          let (need, _) := fr_out_bytes_align e ty at;
-          round_up need 16
-        )
+        | false -> fr_owned_bytes e ty at
     )
+
+// Where the word stands that is 1 once an array of so many bytes has been filled in.
+let fr_mark_from : u32 -> u32 :=
+  | need -> round_up need 4
 
 // The word that holds one more than the offset of a declaration's place, or 0.
 let fr_place_word : u32 -> u32 :=
   | index -> fr_place_table + 4 * index
 
-// Fill the place of a constant for a loan of it, and give the words that point there.
-// A second fill must write what the first wrote. A box, a vec, a cell, a joined text
-// or the environment of a function would be a new block each time, so a constant whose
-// type holds one and whose value computes is refused. Places stand at multiples of 16
-// bytes, so one that needs a greater alignment is refused too.
+// Give the words of a constant for a loan of it. A box, a vec, a joined text or the
+// environment of a function is a new block each time that the value is computed, so
+// such a constant needs a place that is filled once. The end of a call from another
+// component takes the blocks back, and the word behind the array would stay.
+// Places stand at multiples of 16 bytes, so one that needs a greater alignment is
+// refused.
 let lower_lent_constant :
   bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | b e f node index tail at -> (
-    let ty    := resolve e (declaration_type e index);
-    let value := declaration_value e index;
-    let word  := load_word f (fr_place_word index);
+    let ty     := resolve e (declaration_type e index);
+    let word   := load_word f (fr_place_word index);
+    let differ := fr_fills_differ b e ty (declaration_value e index);
     let (_, align) := fr_out_bytes_align e ty at;
     match true with
-      | _ when fr_fills_differ b e ty value -> (unsupported e missing_memory at, 0)
       | _ when 16 < align -> (unsupported e missing_memory at, 0)
       | _ when word = 0   -> (unsupported e missing_memory at, 0)
       | _ -> (
-        let room := round_up (load_word f fr_place_room_off) 64;
-        let addr := fr_base_addr f - req_hdr_size - room + word - 1;
-        let args := ir_vlist_start f;
-        let _    := ir_vlist_push e f (emit_const32 e f addr at) at;
-        let rc   := coda_flat_count e f ty at;
-        let vs   := emit_call e f index args 1 rc at;
-        let res  := ir_vlist_start f;
-        let _    := ir_vlist_push_seq e f vs rc at;
-        finish_tail e f (res, rc) tail
+        let room  := round_up (load_word f fr_place_room_off) 64;
+        let place := fr_base_addr f - req_hdr_size - room + word - 1;
+        let once  := match fr_is_array e ty with
+          | false -> false
+          | true  -> match differ with
+            | true  -> opposite (fr_is_world f)
+            | false -> true;
+        match true with
+          | _ when once   ->
+            finish_tail e f (lower_filled_array e f index ty place at) tail
+          | _ when differ -> (unsupported e missing_memory at, 0)
+          | _ ->
+            finish_tail e f (lower_filled_place e f index ty place at) tail
       )
+  )
+
+let fr_is_array : bytes -> u32 -> bool :=
+  | e ty -> type_kind e ty = 46
+
+let lower_filled_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f index ty place at -> (
+    let args := ir_vlist_start f;
+    let _    := ir_vlist_push e f (emit_const32 e f place at) at;
+    let rc   := coda_flat_count e f ty at;
+    let vs   := emit_call e f index args 1 rc at;
+    let res  := ir_vlist_start f;
+    let _    := ir_vlist_push_seq e f vs rc at;
+    (res, rc)
+  )
+
+// The only word of an array is its address.
+let lower_filled_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f index ty place at -> (
+    let need  := fr_place_bytes e index at;
+    let addr  := emit_const32 e f place at;
+    let mark  := emit_const32 e f (place + fr_mark_from need) at;
+    let done  := emit_load32 e f mark at;
+    let fill  := ir_new_block e f 0 0 at;
+    let ready := ir_new_block e f 0 0 at;
+    let first := ir_case_start f;
+    let _     := ir_push_case  e f    0     fill 0     0 at;
+    let _     := ir_end_switch f done first 1    ready 0 0;
+    let _     := ir_enter_block f fill;
+    let _     := lower_filled_place e f index ty place at;
+    let _     := emit_store32 e f mark (emit_const32 e f 1 at) at;
+    let _     := ir_end_jump f ready 0 0;
+    let _     := ir_enter_block f ready;
+    ir_vlist_one e f addr at
   )
 
 let fr_fills_differ : bytes -> bytes -> u32 -> u32 -> bool :=

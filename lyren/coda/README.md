@@ -142,8 +142,9 @@ unequal byte or the end of a shorter prefix decides the order.
 - A function with a string gets a function around it, since a `string` is one address here
   and two words in the Canonical ABI. `cabi_realloc` makes room for the inputs.
 - Each `cabi_post_NAME` sets the cursor of the memory back and clears what the call used.
-  This is sound because a constant makes its value again at each use, also in the
-  place that a lent one has in static memory, so no address outlives a call.
+  This is sound because a constant makes its value again at each use. Only a lent array
+  stays in static memory. One that would keep the address of a block, as of a text that
+  a call joins, is refused here, so no address outlives a call.
 
 [`lyr build --world`](../cli/world.lyr) asks for it. A component takes
 [as many bytes](../../coda/graph/wire.md#constants-in-webassembly) from either format.
@@ -160,7 +161,23 @@ A partial application is `unsupported memory` if it would hold a value made for 
 `ref`, `mut` or `slice` input, as in `add (box 40)` or a constant, which it may
 outlive, or an input that owns something, which nothing would drop. `lyr build` then
 uses the S0 generator where that takes the unit. Library mode has no other way.
-So is a loan of a [constant](constants.lyr) whose second fill of its place would differ.
+So is a loan of a [constant](constants.lyr) that has other words than one address, as a
+pair of an array and a number, if a second fill of its place would differ.
+
+## Lent constants
+
+The first loan of a constant array fills its place in static memory, and a word behind the
+array says so. A loop that reads a table then costs the same for any length. These are the
+retired instructions of 2,000,000 turns with `table[n & k]` on an Apple M5 Pro, for a table of
+`k + 1` words:
+
+| Words | A fill at each loan | One fill |
+| ---: | ---: | ---: |
+| 4 | 64 M | 41 M |
+| 64 | 599 M | 40 M |
+| 256 | 2,139 M | 41 M |
+
+A constant of another type, as a record with an array, is made again at each loan.
 
 ## Supported fragment
 
