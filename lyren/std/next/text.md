@@ -68,8 +68,11 @@ value "[width: 88][title: 1 + 1 = 2]"
 - A native program has [room](../../generate/program.md) for 262,144 texts at once for each
   16 MiB, and a text ends [with its owner](../../generate/runtime.md#room-of-texts), except
   those in an array. A search takes none, and neither does a part, a line or a word that a
-  fold gives. `repeat` takes one for each time and `replace` one for each gap, though most
-  of them end at once. A [builder](builder.md) takes one for the whole text.
+  fold gives. `repeat` doubles short pieces until they reach 128 bytes or there
+  are fewer than four copies left to make. It can then grow one large result
+  without holding half of it in another text. `replace` passes the growing text
+  by value so the native program can extend it in place. A [builder](builder.md)
+  takes one for the whole text.
 - `split`, `lines` and `words` are folds, so they need no storage. `step` takes what the
   parts before made, and then a part. `text.parts "," line |> text.join "; "` goes the
   way over a list instead.
