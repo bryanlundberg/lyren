@@ -12,6 +12,7 @@ let main : u32 -> u32 :=
     let _      := initialize_driver 0;
     let _      := io_ensure (argc 0 = 2) "Usage: lsp_edit_tests /absolute/tool/dir\n";
     let server := tool (arg 1, "lsp_server");
+    let _      := signed_versions server;
     let _      := edits_in_order server;
     let _      := joined_breaks server;
     let _      := past_the_line server;
@@ -52,15 +53,33 @@ let edited : bytes -> bytes -> u32 -> bytes -> u32 :=
     expect_raw c (append (literal "\x12\x02\x00\x00\x00") (literal result))
   )
 
+let sent_to : bytes -> bytes -> u32 -> client :=
+  | server text changes -> sent_version server "\x01\x00\x00\x00" 2 text changes
+
 // The state byte of a next-dialect session and phase one, then the
 // notification and the snapshot, whose text follows its version.
-let sent_to : bytes -> bytes -> u32 -> client :=
-  | server text changes -> (
+let sent_version : bytes -> bytes -> u32 -> bytes -> u32 -> client :=
+  | server previous version text changes -> (
     let c := launch server;
     let _ := raw (c, "\x14\x01");
-    let _ := send_packet (c, notification "x" 2 changes);
-    let _ := send_packet (c, append (literal "\x01\x00\x00\x00") (literal text));
+    let _ := send_packet (c, notification "x" version changes);
+    let _ := send_packet (c, append (literal previous) (literal text));
     c
+  )
+
+// A negative version precedes zero. An equal or older version must not
+// publish a snapshot, even with a whole-document replacement.
+let signed_versions : bytes -> u32 :=
+  | server -> (
+    let edit := replacement "new";
+    let low  := "\x00\x00\x00\x80";
+    let high := "\xff\xff\xff\x7f";
+    let zero := sent_version server low 0 "old" edit;
+    let _    := expect_raw zero (literal "\x12\x00\x00\x00\x00new");
+    let top  := sent_version server low 2147483647 "old" edit;
+    let _    := expect_raw top (literal "\x12\xff\xff\xff\x7fnew");
+    let _    := expect_raw (sent_version server high 2147483647 "old" edit) 0;
+    expect_raw (sent_version server high 0 "old" edit) 0
   )
 
 // A CR and an LF that an edit brings together are one line break, so the

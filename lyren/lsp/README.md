@@ -8,9 +8,9 @@ argument is an error.
 
 The server keeps unsaved buffers by URI. Full replacements and incremental
 ranges are accepted. Ranges within a notification apply in sequence. A
-character past the end of a line means the end of that line. A stale document
-version discards the entire notification, and so does a malformed range, a line
-that the document does not have or a character inside a surrogate pair.
+character past the end of a line means the end of that line. A document
+[version](numerals/versions.lyr) must increase in signed 32-bit order. An equal
+or older version, malformed range, missing line or split surrogate discards the batch.
 Closing a document releases the buffer and clears published diagnostics.
 An invalid Lyren program remains editable.
 
