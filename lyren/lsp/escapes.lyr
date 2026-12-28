@@ -5,7 +5,7 @@
 // literal at the backslash of its first escape that the rules of lyren/syntax/text.lyr
 // refuse, and the cases of lyren/.x/tests say why: an octet that no text holds, a
 // second digit that is none, a surrogate or a number past the last scalar. Append this
-// file after reasons.lyr.
+// file after reasons.lyr and byte_literals.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -43,12 +43,16 @@ let scalar_escape_end : bytes -> u32 -> u32 :=
     | _ when source_byte b i = 125            -> i + 1
     | _                                       -> i
 
-// The words for the escape whose backslash stands at offset. A backslash before any
-// other character mostly means one in the text, as in a path or a pattern, so the words
-// say how to write that. A char has no room for both.
+// The words for the escape whose backslash stands at offset. Only a byte literal holds
+// \xHH, so the digits behind the x matter there alone: a text or a char refuses each
+// octet, whatever follows. A backslash before any other character mostly means one in
+// the text, as in a path or a pattern, so the words say how to write that. A char has
+// no room for both.
 let escape_text : bytes -> bytes -> u32 -> u32 -> u32 :=
   | out b root offset -> match source_byte b (offset + 1) with
-    | 120 -> octet_text out b (offset + 2)
+    | 120 -> match escape_spelling b root offset with
+      | byte_literal -> octet_text out b (offset + 2)
+      | text_literal -> put_text out "No text has an octet by itself" 0
     | 117 -> scalar_text out b (offset + 2)
     | _   -> (
       let _ := put_text out "No such escape exists. " 0;
@@ -57,21 +61,39 @@ let escape_text : bytes -> bytes -> u32 -> u32 -> u32 :=
         | false -> "Double the backslash, or write raw before the string") 0
     )
 
+// What the literal around the escape at offset spells. The walk goes down to the
+// innermost node that holds the offset and keeps the last string on the way, with its
+// parent, so an escape in the string of a hole belongs to that string. A char is no
+// string and spells a text.
+let escape_spelling : bytes -> u32 -> u32 -> spelling :=
+  | b root offset -> innermost_spelling b root 0 offset 0 text_literal
+
+let innermost_spelling : bytes -> u32 -> u32 -> u32 -> u32 -> spelling -> spelling :=
+  | b node parent offset depth found -> (
+    let here := match node_kind b node with
+      | 3 -> spelling_of b node parent
+      | _ -> found;
+    let (child, _) := holding b (inner_parts b node offset) offset 0;
+    match child with
+      | 0 -> here
+      | _ when syntax_height_limit < depth -> here
+      | _ -> innermost_spelling b child node offset (depth + 1) here
+  )
+
 // Whether a char starts here. A quote of a text starts no node.
 let opens_char : bytes -> u32 -> u32 -> bool :=
   | b root offset -> match source_byte b offset with
     | 39 -> 0 < starting_at b root offset 0
     | _  -> false
 
-// \xHH names an octet by two hex digits, and only a byte literal holds one.
+// \xHH names an octet by two hex digits, so a byte literal refuses one only where a
+// digit is missing.
 let octet_text : bytes -> bytes -> u32 -> u32 :=
   | out b i -> (
     let high := source_byte b i;
-    let low  := source_byte b (i + 1);
     match true with
       | _ when 15 < hex_digit high -> put_text out "Two hex digits name an octet" 0
-      | _ when 15 < hex_digit low  -> second_digit_text out high low
-      | _                          -> put_text out "No text has an octet by itself" 0
+      | _                          -> second_digit_text out high (source_byte b (i + 1))
   )
 
 let second_digit_text : bytes -> u32 -> u32 -> u32 :=
