@@ -49,7 +49,8 @@ let env.core.num.(u32)
 let main :=
   | () ->
     let scratch := arena 4
-    with (alloc scratch) (count (box 1) (box 2))
+    with alloc scratch
+      count (box 1) (box 2)
 
 let count : box u32 -> box u32 -> u32 :=
   | a b -> 2
@@ -59,7 +60,7 @@ let count : box u32 -> box u32 -> u32 :=
 
 ## Escaping an arena through a cell {#escape}
 
-Locals end in reverse binding order. In [reject/arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arenas.lyr), the cell `kept` is bound before `scratch`. Storing `box 1` in that cell under `with (alloc scratch)` would leave the cell holding a box after its arena ended. Discarding the result of `cell.set` still leaves the box in the cell.
+Locals end in reverse binding order. In [reject/arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arenas.lyr), the cell `kept` is bound before `scratch`. Storing `box 1` in that cell under `with alloc scratch` would leave the cell holding a box after its arena ended. Discarding the result of `cell.set` still leaves the box in the cell.
 
 The [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) records N30 at `with`. Adding slots cannot extend a lifetime. To keep only a count, finish using the boxes inside the scope and return the number as above. The [storage rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/regions.md) distinguish this rejected escape from unsupported cases such as using `mem.replace` to put the box in an older place.
 

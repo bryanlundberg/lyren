@@ -32,6 +32,11 @@ A fourth run reads [ungrouped.txt](ungrouped.txt), whose steps and constructors 
 that lack their own. Three cases are controls: clauses that lack an arrow, a bar at the
 column of no arm and a bar without an arrow.
 
+A fifth run reads [scopes.txt](scopes.txt), whose handlers have their
+[body on the lines below](../../../lyren/syntax/README.md#operands) instead of parentheses.
+The sources marked `broken` have a handler with no deeper line below it. Each keeps
+`(missing body)` behind the handler, and the next line is a step of its own.
+
 The `b` mode of [drawn.lyr](drawn.lyr) draws 120 programs and writes each twice
 from the same draws, once with signs and once with columns, comments and line
 breaks at random places. A bar, a pipe and a body start no line further left

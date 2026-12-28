@@ -275,11 +275,20 @@ let two   := (
 )
 ```
 
-In prefix position, `with` takes a handler name or grouped expression,
-then a parenthesized body. In a sequence, `let _ := with h;` protects the
-remaining sequence. Select the form by the body or semicolon after the
-handler, independent of indentation and types. Group a computed handler
-as in `with (alloc r) (leaf 42)`. Keep the infix uses after a match
+In prefix position, `with` takes a handler and a body. The body is a block on the lines
+below, as [chapter 3](03-syntax.md) has it, or stands in parentheses:
+
+```text
+let one := with alloc r
+  leaf 42
+
+let two := with (alloc r) (leaf 42)
+```
+
+Both are the same scope. In front of a block the handler is a name or a call. In front of
+a body in parentheses it is a name or stands in parentheses itself. In a sequence,
+`let _ := with h` protects the remaining sequence. The body, or the end of the step behind
+the handler, selects the form, and types never do. Keep the infix uses after a match
 subject and after a nominal representation distinct.
 
 Evaluate the handler expression once in the surrounding environment.
@@ -310,7 +319,7 @@ interpretation can participate in definitional equality.
 
 A handler is a function whose last input is a computation, `() -> a / (ask, e)`, and
 `with h (body)` is the application `h (| () -> body)`. So every function that takes
-such an input is one. `let _ := with h;` gives it the rest of the block.
+such an input is one, and `let _ := with h` gives it the rest of the sequence.
 
 A clause takes a computation apart by what it does next. A *request pattern* in the last
 column is the call of an operation with one more name for the *rest* of the

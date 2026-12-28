@@ -348,18 +348,16 @@ let env.core.mem.(alloc, arena, box)
 let env.core.task.(fork, future, scope)
 
 let main :=
-  | () -> with scope (
-    let p := arena 1;
+  | () -> with scope
+    let p := arena 1
     let _ := fork (
       future (
-        with (alloc p) (
-          let b := box 1;
+        with alloc p
+          let b := box 1
           3
-        )
       )
-    );
+    )
     3
-  )
 ```
 
 ## Cases

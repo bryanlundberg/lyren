@@ -381,7 +381,8 @@ let tree :=
 let scratch := arena 3
 
 let main :=
-  | () -> with (alloc scratch) (node (leaf 1, leaf 2))
+  | () -> with alloc scratch
+    node (leaf 1, leaf 2)
 ```
 
 The arena has three slots and the tree asks for three. Each request gets a

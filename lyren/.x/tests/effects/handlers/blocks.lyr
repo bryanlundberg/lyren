@@ -1,0 +1,232 @@
+// EFF.HANDLE - 28, Handler values, and 3, Layout of sequences. A handler that ends
+// the line of its with takes the deeper lines below as the body of the scope, and a
+// call needs no parentheses there. The tree is that of with (h x) (body). A line that
+// is no deeper, or that starts with an operator, opens no block.
+
+// The steps on the lines below are the body.
+let block_of_steps := (
+  id := "EFF.HANDLE.169",
+  source := raw """
+    | n -> with keep n
+      let a := box 1
+      count a
+    """,
+  syntax := (
+    status := pass,
+    tree :=
+      "(clauses (clause (n) (scope (group (app keep n)) (group (seq (let (a) (app box 1)) (app count a))))))"
+  ),
+)
+
+// The explicit form of EFF.HANDLE.169 has the same tree.
+let steps_in_parentheses := (
+  id := "EFF.HANDLE.170",
+  source := raw """
+    | n -> with (keep n) (
+      let a := box 1;
+      count a
+    )
+    """,
+  syntax := (
+    status := pass,
+    tree :=
+      "(clauses (clause (n) (scope (group (app keep n)) (group (seq (let (a) (app box 1)) (app count a))))))"
+  ),
+)
+
+// A name alone stays without a group, and one step has the group of its parentheses.
+let block_of_one_step := (
+  id := "EFF.HANDLE.171",
+  source := raw """
+    | n -> with attempt
+      f n
+    """,
+  syntax := (
+    status := pass,
+    tree := "(clauses (clause (n) (scope attempt (group (app f n)))))",
+  ),
+)
+
+// A line that starts with an operator goes on with the line above it.
+let operator_below := (
+  id := "EFF.HANDLE.172",
+  source := raw """
+    | n -> with keep n
+      + 1
+    """,
+  syntax := (
+    status := pass,
+    rule := missing_body,
+    at := (line := 1, text := "keep n"),
+    message := "The operator goes on with the scope, which has no body.",
+    tree :=
+      "(clauses (clause (n) (+ (scope (group (app keep n)) (missing body)) 1)))"
+  ),
+)
+
+// A line at the column of the with is the next step.
+let scope_without_body := (
+  id := "EFF.HANDLE.173",
+  source := raw """
+    let f :=
+      | n ->
+        with keep n
+        count n
+    """,
+  syntax := (
+    status := pass,
+    rule := missing_body,
+    at := (line := 3, text := "n"),
+    message := "The handler has no deeper line below it.",
+    tree :=
+      "(unit (let f (clauses (clause (n) (group (seq (scope (group (app keep n)) (missing body)) (app count n)))))))"
+  ),
+)
+
+// All steps of the block allocate in the arena.
+let arena_scope := (
+  id := "EFF.HANDLE.174",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sum : tree -> u32 :=
+      | (leaf n)      -> n
+      | (node (a, b)) -> sum a + sum b
+
+    let main :=
+      | () ->
+        let a := arena 8
+        with alloc a
+          let small := node (leaf 1, leaf 2)
+          let large := node (small, leaf 4)
+          sum large
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "7", native := pass),
+)
+
+// A binding names the result, and the next step stands at its column.
+let bound_scope := (
+  id := "EFF.HANDLE.175",
+  source := raw """
+    let half : u32 -> u32 / fail u32 :=
+      | n -> match n & 1 with
+        | 0 -> div n 2
+        | _ -> fail 7
+
+    let main :=
+      | () ->
+        let even := with attempt
+          let once := half 12
+          half once
+        let odd := with attempt
+          half 7
+        match (even, odd) with
+          | (ok n, err _) -> n
+          | _             -> 99
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// The bar of the next clause ends the block.
+let scope_in_an_arm := (
+  id := "EFF.HANDLE.176",
+  source := raw """
+    let half : u32 -> u32 / fail u32 :=
+      | n -> match n & 1 with
+        | 0 -> div n 2
+        | _ -> fail 7
+
+    let settle : u32 -> result u32 u32 :=
+      | 0 -> with attempt
+        half 6
+      | n -> with attempt
+        half n
+
+    let main :=
+      | () -> match (settle 0, settle 5) with
+        | (ok n, err _) -> n
+        | _             -> 99
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// The handler is a call with a number.
+let task_scope := (
+  id := "EFF.HANDLE.177",
+  source := raw """
+    let main :=
+      | () -> with scope 2
+        let first  := fork (future (u32 1))
+        let second := fork (future (u32 2))
+        first.await + second.await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// The control of EFF.HANDLE.010 in the form of a block.
+let number_as_handler := (
+  id := "EFF.HANDLE.178",
+  source := raw """
+    let target : u32 -> u32 :=
+      | (n : u32) ->
+        with u32 3
+          n
+        2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 3, text := "u32 3"),
+    message := "u32 3 is a number, not a handler.",
+  ),
+)
+
+// The body gives a value out of the arena that ends with the function.
+let value_leaves_the_arena := (
+  id := "EFF.HANDLE.179",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let make :=
+      | () ->
+        let a := arena 1
+        with alloc a
+          leaf 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 9, text := "with alloc a"),
+    message := "The tree stands in the arena a, which ends with the function.",
+  ),
+)

@@ -1,0 +1,271 @@
+// The block of a handler scope. A with that starts an operand takes the lines below
+// it as its body if its handler ends the line, as in
+//
+//   with alloc scratch
+//     let a := box 1
+//     count a
+//
+// which reads as with (alloc scratch) (let a := box 1; count a). The first part of this
+// file follows a handler for blocks.lyr, which then adds the signs of the body. The
+// second part reads the scope for the parser.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A with that starts an operand is a head up to the end of its handler.
+let head_handler := 5
+
+// What arms a block besides an arrow and a :=, which count as one.
+let armed_by_handler := 2
+
+// The column, counted from one, of the line with the with of an entry. No parse uses
+// the bytes from 131,136 on up to the nodes, see arena.lyr. Two words follow for the
+// last with that was read, its offset and that column.
+let handler_columns := 131200
+
+let handler_last    := 262272
+
+let handler_column : u32 -> u32 :=
+  | entry -> handler_columns + (entry - syntax_node_base) / 5
+
+// Forget what an earlier source left in the registers of blocks.lyr and here.
+let block_forget : bytes -> u32 :=
+  | b -> (
+    let _ := store_word b block_armed     0;
+    let _ := store_word b block_left_open 0;
+    let _ := store_word b block_repaired  0;
+    store_word b handler_last 0
+  )
+
+// A with ends the subject of a match. Behind an operand it takes a clause list, and
+// anywhere else a handler. In a head it opens no block.
+let block_with : bytes -> u32 -> u32 -> u32 :=
+  | b entry before -> match block_head b entry with
+    | 0 when ends_operand before -> 0
+    | 0 -> (
+      let start  := load_word b block_reached;
+      let column := handler_line b start start;
+      let _      := store_word b handler_last start;
+      let _      := store_word b (handler_last + 4) column;
+      let _      := store_word b (handler_column entry) column;
+      block_set_head b entry head_handler
+    )
+    | _ -> block_leave_head b entry head_subject
+
+let ends_operand : u32 -> bool :=
+  | before -> match before with
+    | 1   -> true
+    | 2   -> true
+    | 3   -> true
+    | 4   -> true
+    | 29  -> true
+    | 41  -> true
+    | 63  -> true
+    | 93  -> true
+    | 125 -> true
+    | _   -> false
+
+// The column of the first token on the line around i. An earlier with of that line
+// knows it, so a line with many of them is read once.
+let handler_line : bytes -> u32 -> u32 -> u32 :=
+  | b i first -> match i with
+    | 0 -> first + 1
+    | _ when i = load_word b handler_last -> load_word b (handler_last + 4)
+    | _ -> match source_byte b (i - 1) with
+      | 10 -> first - i + 1
+      | 32 -> handler_line b (i - 1) first
+      | _  -> handler_line b (i - 1) (i - 1)
+
+// What the next token does to an open handler. It is one more part of the handler, it
+// ends the handler, or it ends the handler and starts the body on a line below.
+let handler_step := (
+  | extends_it
+  | ends_it
+  | opens_below
+)
+
+// Look at a token behind an open handler. The body arms its block.
+let block_handler : bytes -> u32 -> u32 -> u32 :=
+  | b kind start -> (
+    let entry := load_word b block_innermost;
+    match block_head b entry with
+      | 5 -> match step_of_handler b entry kind start with
+        | extends_it  -> 0
+        | ends_it     -> block_leave_head b entry head_handler
+        | opens_below -> (
+          let _ := block_leave_head b entry head_handler;
+          store_word b block_armed armed_by_handler
+        )
+      | _ -> 0
+  )
+
+// On the line of a handler only a part of an application goes on with it. The first
+// token of a line further right than the one with the with starts the body.
+let step_of_handler : bytes -> u32 -> u32 -> u32 -> handler_step :=
+  | b entry kind start -> match block_line b start start 0 with
+    | 0 when extends_handler kind -> extends_it
+    | 0    -> ends_it
+    | line -> match opens_body b kind line (load_word b (handler_column entry)) with
+      | true  -> opens_below
+      | false -> ends_it
+
+let extends_handler : u32 -> bool :=
+  | kind -> match kind with
+    | 1   -> true
+    | 2   -> true
+    | 3   -> true
+    | 29  -> true
+    | 40  -> true
+    | 46  -> true
+    | 64  -> true
+    | 91  -> true
+    | 123 -> true
+    | _   -> false
+
+// Whether a line that starts with this token is the body. A handler starts on the
+// line of its with, or it has none. Behind a tab only a parenthesis goes on, as in
+// the explicit form, and any other token is an error of the block.
+let opens_body : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b kind line column -> match starts_body kind with
+    | false -> false
+    | true  -> match token_kind b (token_count b - 1) with
+      | 7 -> false
+      | _ when block_tab < line -> opposite (kind = 40)
+      | _                       -> column < line
+
+// An operator goes on with what stands before it, and so does a minus.
+let starts_body : u32 -> bool :=
+  | kind -> match kind with
+    | 1   -> true
+    | 2   -> true
+    | 3   -> true
+    | 4   -> true
+    | 5   -> true
+    | 6   -> true
+    | 7   -> true
+    | 29  -> true
+    | 33  -> true
+    | 40  -> true
+    | 91  -> true
+    | 126 -> true
+    | _   -> false
+
+// Whether the body of a scope starts at the cursor on the lines below its handler.
+// Behind an operand no other parenthesis without a width can stand.
+let body_below : bytes -> bool :=
+  | b -> match cursor_kind b with
+    | 40 -> hidden b (cursor b)
+    | _  -> false
+
+// In prefix position with takes a handler, then the body that it protects: a group in
+// parentheses, as in with (alloc r) (leaf 42), or a block. Types never select the form.
+let parse_scope : bytes -> u32 :=
+  | b -> (
+    let start := cursor_start b;
+    let _     := cursor_skip  b;
+    parse_scope_body b start (parse_handler b)
+  )
+
+// Read on behind the first atom of a handler. A group behind it is the body and ends
+// the scope, so an atom after it is never applied, unless a block follows. Then the
+// group is an argument, as each atom is. Without a body the scope keeps a missing
+// one, behind a handler that ends with its line.
+let parse_scope_body : bytes -> u32 -> u32 -> u32 :=
+  | b start handler -> match cursor_kind b with
+    | 40 when body_below b -> scope_node b start handler (parse_below b)
+    | 40 -> (
+      let group := parse_group b parentheses;
+      match body_ahead b (cursor b) 0 with
+        | false -> scope_node b start handler group
+        | true  -> (
+          let _     := link_after b handler group;
+          let _     := parse_arguments b group;
+          let whole := called_handler b handler;
+          scope_node b start whole (parse_below b)
+        )
+    )
+    | _  -> match more_arguments b with
+      | false -> scope_node b start handler (parse_missing b missing_body)
+      | true  -> (
+        let around := load_word b step_stop;
+        let _      := store_word b step_stop (line_stop b (cursor b) 0);
+        let _      := parse_arguments b handler;
+        let _      := store_word b step_stop around;
+        let whole  := called_handler b handler;
+        let body   := match body_below b with
+          | true  -> parse_below b
+          | false -> parse_missing b missing_body;
+        scope_node b start whole body
+      )
+
+// The first token from i on that starts a line, or that is no token of the source.
+// Groups go on over their lines.
+let line_stop : bytes -> u32 -> u32 -> u32 :=
+  | b i depth -> match token_kind b i with
+    | 0 -> i
+    | kind when 0 < depth -> line_stop b (i + 1) (depth_after kind depth)
+    | _ when hidden b i   -> i
+    | _ when 0 < block_line b (token_start b i) (token_start b i) 0 -> i
+    | kind -> line_stop b (i + 1) (depth_after kind depth)
+
+let scope_node : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start handler body -> (
+    let node := new_node b tree_scope 0 start (cursor_after b);
+    let _    := link_after b handler body;
+    adopt b node handler
+  )
+
+let called_handler : bytes -> u32 -> u32 :=
+  | b head -> (
+    let end := cursor_after b;
+    adopt b (new_node b tree_apply 0 (node_start b head) end) head |> group_handler b
+  )
+
+// A handler that is more than a name or a group is in the tree as it is in parentheses.
+// The group has the place of what it holds then.
+let group_handler : bytes -> u32 -> u32 :=
+  | b handler -> match node_kind b handler with
+    | _ when handler = 0 -> 0
+    | 1  -> handler
+    | 7  -> group_around b handler
+    | 21 -> group_around b handler
+    | 30 -> group_around b handler
+    | _  -> handler
+
+let group_around : bytes -> u32 -> u32 :=
+  | b node ->
+    adopt b (new_node b tree_group 40 (node_start b node) (node_end b node)) node
+
+// Whether a block follows the arguments from token i on. A scope with its body in
+// parentheses ends at once.
+let body_ahead : bytes -> u32 -> u32 -> bool :=
+  | b i depth -> match token_kind b i with
+    | 0  -> false
+    | 25 -> false
+    | kind when 0 < depth            -> body_ahead b (i + 1) (depth_after kind depth)
+    | kind when hidden b i           -> kind = 40
+    | kind when extends_handler kind -> body_ahead b (i + 1) (depth_after kind depth)
+    | _                              -> false
+
+// The body on the lines below. One step in parentheses of its own is the group that the
+// explicit form has there. The node of the block came last, so it goes again.
+let parse_below : bytes -> u32 :=
+  | b -> (
+    let body := parse_group b parentheses;
+    match syntax_failed b with
+      | true  -> body
+      | false -> match lone_group b (first_child b body) with
+        | 0    -> body
+        | only -> (
+          let _ := store_word b 20 body;
+          only
+        )
+  )
+
+// A step that is a group in parentheses and has no other step behind it, or 0.
+let lone_group : bytes -> u32 -> u32 :=
+  | b first -> match next_sibling b first with
+    | 0 when node_kind b first = tree_group -> match node_detail b first with
+      | 40 -> first
+      | _  -> 0
+    | _                                     -> 0

@@ -489,35 +489,6 @@ let parse_match : bytes -> u32 :=
     adopt b node subject
   )
 
-// In prefix position with takes a handler, then a parenthesized body, as
-// in with (alloc r) (leaf 42). Types never select the form.
-let parse_scope : bytes -> u32 :=
-  | b -> (
-    let start := cursor_start b;
-    let _     := cursor_skip  b;
-    parse_scope_body b start (parse_handler b)
-  )
-
-// The parenthesized body that a scope protects ends the scope, so an atom
-// after it is never applied. Without a body the scope keeps a missing one.
-let parse_scope_body : bytes -> u32 -> u32 -> u32 :=
-  | b start handler -> (
-    let body := match cursor_kind b with
-      | 40 -> parse_group   b parentheses
-      | _  -> parse_missing b missing_body;
-    let node := new_node b tree_scope 0 start (cursor_after b);
-    let _    := link_after b handler body;
-    adopt b node handler
-  )
-
-// A handler is a name or a group, either of which may select a member:
-// local, (alloc r) or env.alloc. Any other token leaves it missing.
-let parse_handler : bytes -> u32 :=
-  | b -> match cursor_kind b with
-    | 1  -> parse_selection b (token_leaf  b tree_name)
-    | 40 -> parse_selection b (parse_group b parentheses)
-    | _  -> parse_missing b missing_handler
-
 // A local binding starts an element of a group: let, its patterns, an
 // optional type, := and the value. A semicolon follows, since the binding
 // scopes over the rest of the sequence. With before the value starts a
@@ -596,6 +567,19 @@ let parse_handled : bytes -> u32 -> (u32, u32) :=
       let handler := parse_handler b;
       let (first, detail) := match cursor_kind b with
         | 40 -> (parse_scope_body b start handler, 0)
-        | _  -> (parse_applied b (parse_usage b (parse_postfix b handler)), token_with);
+        | _  -> (
+          let head := parse_applied b (parse_usage b (parse_postfix b handler));
+          match body_below b with
+            | true  -> (scope_node b start (group_handler b head) (parse_below b), 0)
+            | false -> (head, token_with)
+        );
       (leave b (parse_expression_from b mode_arrows first), detail)
     )
+
+// A handler is a name or a group, either of which may select a member:
+// local, (alloc r) or env.alloc. Any other token leaves it missing.
+let parse_handler : bytes -> u32 :=
+  | b -> match cursor_kind b with
+    | 1  -> parse_selection b (token_leaf  b tree_name)
+    | 40 -> parse_selection b (parse_group b parentheses)
+    | _  -> parse_missing b missing_handler

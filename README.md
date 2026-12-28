@@ -82,18 +82,17 @@ Weaken the guard by one and the compiler points to the second read.
 Two tasks square their arguments. Both are started before either result is
 awaited. The enclosing scope owns their lifetimes.
 
-```lyren
+```lyren full
 let env.core.effect.(log)
 let env.core.num.(u32)
 let env.core.task.(fork, future, scope)
 let env.core.text.(string)
 
 let main :=
-  | () -> with scope (
-    let left  := fork (future (work "left"  3));
-    let right := fork (future (work "right" 4));
+  | () -> with scope
+    let left  := fork (future (work "left"  3))
+    let right := fork (future (work "right" 4))
     left.await + right.await
-  )
 
 let work : string -> u32 -> u32 / log :=
   | name n ->

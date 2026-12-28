@@ -284,17 +284,14 @@ any other scalar outside these sets is one error token.
     it in the same way, without `with`, but only right after the `:=` of a
     declaration.
 13. A `with` that starts an operand opens a
-    [handler scope](../.x/spec/28-computation.md#handler-values): a
-    handler, which is a name or a group, then a parenthesized body, as in
-    `with (alloc r) (leaf 42)`. The tree is `(scope (group (app alloc r))
-    (group (app leaf 42)))`. The body ends the scope, so `with h (f) x`
-    keeps `x` as an error. After `let x :=` the token after the handler
-    selects the form, independent of line breaks and types: a
-    parenthesized body makes a scope that the binding names, as in
-    `let x := with local (leaf 1);`, and anything else keeps the callback
-    binding of rule 8. So `let _ := with f (a);` scopes `f` around `a`,
-    while `let _ := with (f (a));` passes the rest to `f (a)`. The handler
-    is read once, so neither reading scans ahead.
+    [handler scope](../.x/spec/28-computation.md#handler-values): a handler, then a body
+    in parentheses, as in `with (alloc r) (leaf 42)`, or a [block](#blocks). The tree of
+    both is `(scope (group (app alloc r)) (group (app leaf 42)))`. Only in front of a
+    block the handler can be a call without parentheses. The body ends the scope, so
+    `with h (f) x` keeps `x` as an error. After `let x :=` a body behind the handler
+    makes a scope that the binding names, as in `let x := with local (leaf 1);`, and
+    anything else keeps the callback binding of rule 8. So `let _ := with f (a);` scopes
+    `f` around `a`, while `let _ := with (f (a));` passes the rest to `f (a)`.
 14. Brackets hold a list of elements, as in `[7, 5, 12]` from the
     [type chapter](../.x/spec/09-types.md), and print as `(brackets ...)`,
     a kind of their own, so no consumer reads `[7]` as `(7)`. A bracket
@@ -405,6 +402,8 @@ parsed
 - A block of one step adds nothing, so its tree has no group. The parenthesis
   goes in at the second step, and at once in front of a `let`, which needs a
   step behind it.
+- The end of a handler opens a block too, see [scopes.lyr](scopes.lyr). It gets its
+  parenthesis even for one step, unless that step has parentheses of its own.
 - A sign stands right behind the token before it. The parenthesis that ends a
   block stands behind the comments that belong to the block, so a reader of
   tokens finds them inside.
@@ -454,6 +453,7 @@ next `let`. Each missing node has zero width at the end of the last token before
 | `(let x := 1)` | the binding keeps `(missing body)` |
 | `(let x := with; x)` | the binding keeps `(missing value)` after `with` |
 | `with (alloc r)` | the scope keeps `(missing body)` |
+| `with alloc r` and `count a` at the same column below | the scope keeps `(missing body)`, and `count a` is the next step |
 | `with 3 (x)` | the scope keeps `(missing handler)` and `(missing body)`, then an error |
 | `let f := (a;` then `let g := 0` | the group closes before `let g`, which stays a declaration |
 | `"x=${1 + }"`, `"${}"` | the hole keeps `(missing operand)` |

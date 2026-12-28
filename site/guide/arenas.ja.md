@@ -13,7 +13,8 @@ let env.core.num.(u32)
 let main :=
   | () ->
     let scratch := arena 4
-    with (alloc scratch) (count (box 1) (box 2))
+    with alloc scratch
+      count (box 1) (box 2)
 
 let count : box u32 -> box u32 -> u32 :=
   | a b -> 2
@@ -25,7 +26,7 @@ let count : box u32 -> box u32 -> u32 :=
 
 紙に `scratch` 用の四角を四つ描きます．[参照評価器](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/interpret/storage.md) では，`arena 4` が用意するのは四つの枠です．この例の箱は一つにつき一枠を使い，`u32` の値を所有します．4 の単位は枠です．箱の個数に整数のバイト数を掛けても，ここで指定する容量は求まりません．
 
-`with (alloc scratch)` は，囲んだ式が記憶領域を要求したときの供給元を選びます．`box 1` で一枠，`box 2` でもう一枠を消しましょう．関数が定数を返す時点では，二つの引数がどちらも作られています．空きは二枠です．外に持ち出すのは数値だけなので，結果を使うために箱を残す必要はありません．
+`with alloc scratch` は，囲んだ式が記憶領域を要求したときの供給元を選びます．`box 1` で一枠，`box 2` でもう一枠を消しましょう．関数が定数を返す時点では，二つの引数がどちらも作られています．空きは二枠です．外に持ち出すのは数値だけなので，結果を使うために箱を残す必要はありません．
 
 ## 最初に失敗する要求を探す {#limit}
 
@@ -51,7 +52,8 @@ let main :=
   | () ->
     let kept    := cell (box (u32 0))
     let scratch := arena 4
-    let _       := with (alloc scratch) (box 1 |> cell.set kept)
+    let _       := with alloc scratch
+      box 1 |> cell.set kept
     u32 1
 ```
 

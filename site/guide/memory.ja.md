@@ -49,7 +49,8 @@ let env.core.num.(u32)
 let main :=
   | () ->
     let scratch := arena 4
-    with (alloc scratch) (count (box 1) (box 2))
+    with alloc scratch
+      count (box 1) (box 2)
 
 let count : box u32 -> box u32 -> u32 :=
   | a b -> 2
@@ -59,7 +60,7 @@ let count : box u32 -> box u32 -> u32 :=
 
 ## セルに残るボックスの寿命 {#escape}
 
-局所変数の寿命は束縛と逆の順に終わります．[reject/arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arenas.lyr) ではセル `kept` が `scratch` より先に束縛されます．`with (alloc scratch)` の中で `box 1` をそのセルに入れると，アリーナが消えた後もセルにボックスが残ります．`cell.set` の戻り値を捨てても，セルへの書き込みは残ります．
+局所変数の寿命は束縛と逆の順に終わります．[reject/arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arenas.lyr) ではセル `kept` が `scratch` より先に束縛されます．`with alloc scratch` の中で `box 1` をそのセルに入れると，アリーナが消えた後もセルにボックスが残ります．`cell.set` の戻り値を捨てても，セルへの書き込みは残ります．
 
 [実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)では `with` に N30 が出ています．容量を増やしても寿命は延びません．個数だけ必要なら，先ほどの例のようにスコープ内でボックスを使い終え，数値を返します．[記憶領域の規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/regions.md)では，このように拒否する例と，`mem.replace` で先に作った場所にボックスを移すような未対応の例を区別しています．
 

@@ -219,15 +219,14 @@ use it borrow it exclusively. So after `let a := future (f ());` the use of `f` 
 A scope may run a task until it ends, after the names of its body are gone. So
 where a task is dropped, its scope takes over its loans:
 
-```lyren
+```lyren full
 let env.s0.mem.(size)
 
 let main :=
-  | () -> with scope (
-    let h := handle 1;
-    let _ := fork (future (size h));
+  | () -> with scope
+    let h := handle 1
+    let _ := fork (future (size h))
     3
-  )
 ```
 
 - `_`, a step, a pattern and the end of a name on a path that does not await it

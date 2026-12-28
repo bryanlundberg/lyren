@@ -565,8 +565,8 @@ machine with its slots, texts and providers and checks each drop in a test.
 The first verdict wins and the filter prints it with its source offset, as in `rejected
 type@312`. A missing feature or an exhausted limit is never a rejection, and neither is
 a recovered tree, since a construct that the parser does not read yet leaves repairs
-too. The one exception is a scope without its body: chapter 28 gives every scope a
-parenthesized body, and the parser keeps a missing body where the handler is not
+too. The one exception is a scope without its body: chapter 28 gives every scope a body in
+parentheses or in a block, and the parser keeps a missing body where the handler is not
 followed by one, as in `with (alloc r)`. Such a tree is rejected for `syntax` at the
 first such scope, whatever else the parser repaired, while `(let x := with (alloc r))`,
 a binding without the rest it scopes over, stays an unsupported tree.

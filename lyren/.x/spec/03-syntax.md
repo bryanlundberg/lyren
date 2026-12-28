@@ -147,6 +147,27 @@ let count :=
    sources of today keep their meaning.
 9. No block ends because the next token would be a syntax error. The places
    above are the only ones.
+10. The handler of a [scope](28-computation.md#handler-values) opens a block too if it
+    is the last thing on the line of its `with`. The block is the body of the scope.
+    It stands further right than that line. The handler is a name or a call then, and a
+    call needs no parentheses. A `with` in the subject of a match or in a guard opens
+    none, and neither does one without a handler on its line. A line that starts with an
+    operator, `-` included, goes on with the line above it.
+
+So these two are the same scope:
+
+```text
+let main : () -> u32 :=
+  | () -> with alloc scratch
+    let a := box 1
+    let b := box 2
+    count a b
+```
+
+```text
+let main : () -> u32 :=
+  | () -> with (alloc scratch) (let a := box 1; let b := box 2; count a b)
+```
 
 The explicit form stays, for one line as in `(line a b; line 33 10)` and for
 generated code. A semicolon belongs to the innermost parentheses. In a block
@@ -202,6 +223,13 @@ let main :=
 ```
 
 The body of `limit` is missing. The error is there and not in `main`.
+
+```text
+    with alloc scratch
+    count a
+```
+
+The body of the scope is missing. The second line is the next step.
 
 ```text
     line 65 66;
