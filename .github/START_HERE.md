@@ -426,10 +426,11 @@ can delay opening the body across explicit inputs. Suite 20 checks that
 a wrong argument, even an unused one.
 
 When comparing
-[nested function types](../tests/compiler/evidence/usages.md#nested-function-types),
+[nested function types](../tests/compiler/evidence/usages.md#nested-function-types)
+or [dependent pairs](../tests/compiler/evidence/usages.md#nested-pair-types),
 the checker carries both renamings to the next input. Suite 20 checks
-the inner usage and domain with room for just the outer variable and
-its two bindings.
+domains, usages and both labels of an inner pair with room for just
+the outer variable and its two bindings.
 
 When a long natural equality hides the right side of a goal for `refl`,
 the [diagnostic](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)

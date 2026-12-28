@@ -417,10 +417,10 @@ let relevant_ordered : bytes -> u32 -> u32 -> u32 :=
     | 32 when term < first b (load32 b (env + 8)) -> 0
     | _                                           -> env
 
-// Carry both renamings through matching function types (11) or lambdas (12).
+// Carry both renamings through matching function types, lambdas and pair types.
 // Open each input as we reach it and substitute in the final body only once.
 let {super} compare_open : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b left x right y -> match arena.same_function_form b x y with
+  | b left x right y -> match arena.same_binder_form b x y with
     | true  -> (
       let _    := arena.enter b;
       let same := match arena.failed b with
@@ -463,24 +463,27 @@ let {super} opened : bytes -> u32 -> u32 -> u32 :=
     | _ when term = 0 -> 0
     | _               -> subst b env term
 
-// Binders also agree on braces and usage. Compare a usage parameter under the same
-// renaming as the domains. Zero marks an unrestricted binder, so any written usage
-// differs from it. A pair type (46) has a label there, which same_label has compared.
+// A pair key stores the last label in place of a usage. Compare labels as
+// written, even under a renaming. A usage can mention an earlier input.
+// Zero marks an unrestricted binder, so any written usage differs from it.
 let {super} same_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b left x right y domain other -> (
-    let p          := first b x;
-    let q          := first b y;
-    let usage      := opened b left  (second b p);
-    let theirs     := opened b right (second b q);
-    let same_usage := match true with
-      | _ when usage = theirs  -> true
-      | _ when tag_of b x = 46 -> true
-      | _ when usage = 0       -> false
-      | _ when theirs = 0      -> false
-      | _                      -> convertible b usage theirs;
+    let p     := first b x;
+    let q     := first b y;
+    let agree := match tag_of b x with
+      | 46 -> same_labels b p q
+      | _  -> (
+        let usage  := opened b left  (second b p);
+        let theirs := opened b right (second b q);
+        match true with
+          | _ when usage = theirs -> true
+          | _ when usage = 0      -> false
+          | _ when theirs = 0     -> false
+          | _                     -> convertible b usage theirs
+      );
     match arena.braces b p = arena.braces b q with
       | false -> false
-      | true  -> match same_usage with
+      | true  -> match agree with
         | false -> false
         | true  -> convertible b domain other
   )
@@ -507,6 +510,7 @@ let {super} convertible : bytes -> u32 -> u32 -> bool :=
           | 35 -> true
           | 36 -> same_path   b x y
           | 39 -> same_fields b x y
+          | 46 -> same_binder b 0 x 0 y
           | 47 -> same_fields b x y
           | 51 -> same_fields b x y
           | 53 -> same_fields b x y
@@ -523,7 +527,6 @@ let {super} convertible : bytes -> u32 -> u32 -> bool :=
           | 74 -> equal_children b x y
           | 75 -> convertible b (first b x) (first b y)
           | 65 when faces.same b (third b x) (third b y) -> equal_children b x y
-          | 46 when same_label b x y        -> same_binder b 0 x 0 y
           | 48 when second b x = second b y -> convertible b (first b x) (first b y)
           | 76 -> same_transport b x y
           | 77 -> composition.same_composition b x y
@@ -646,17 +649,12 @@ let {super} same_fields : bytes -> u32 -> u32 -> bool :=
         | false -> equal_children b x y
     | _                                            -> false
 
-// A label belongs to the identity of a pair type (spec 2), unlike the name
-// of a function's input. No label is the null record, which has no name. The last
-// component has its label where the input of a function has a usage, see pairs.lyr.
-let same_label : bytes -> u32 -> u32 -> bool :=
-  | b x y -> (
-    let p := first b x;
-    let q := first b y;
-    match same_name b (third b p) (third b q) with
-      | true  -> same_name b (second b p) (second b q)
-      | false -> false
-  )
+// Both labels belong to the identity of a pair type (spec 2). An absent
+// label is the null record, which has no name.
+let same_labels : bytes -> u32 -> u32 -> bool :=
+  | b p q -> match same_name b (third b p) (third b q) with
+    | true  -> same_name b (second b p) (second b q)
+    | false -> false
 
 // A reconstructed signature can already use the value's binder.
 // That identity only suffices outside pending substitutions.

@@ -500,6 +500,25 @@ To count allocations in a separate build, emit the tag once per successful
 call to [`node`](../../../lyren/compiler/dependent/arena.lyr). The count
 includes elaboration and kernel checks.
 
+### Nested pair types
+
+Bytes 193–199 compare two copies of `(x : type 0, q : x, r : nat)`
+with distinct keys for x. Byte 193 leaves two records and gives E39@94.
+The rest leave three and give K if the comparison agrees with the probe.
+Only 194 expects equality. Bytes 195 and 196 rename q or r, 197 and 198
+drop one label, and 199 uses a free type in place of x for q.
+See also [PRF.PAIR.027–029](../../../lyren/.x/tests/evidence/pairs/structures.lyr)
+for a pair where both fields use the first type.
+
+To measure a longer example, send the following line as one unit.
+
+`let main := | (t : type 0) (v : (a : type 0, x0 : a, x1 : a, z : a)) (g : (a : type 0, x0 : a, x1 : a, z : a) -> nat) -> g v`
+
+Extend both sequences through x127 in order, keeping a comma and a
+space between fields and no trailing newline. The unit checks. Change
+only the last `z : a` to `z : t` to get E37 at v. Count allocations
+as for [function types](#nested-function-types) above.
+
 ## Function eta
 
 The [scopes probe](../../../lyren/compiler/dependent/tests/cases.scopes.lyr)

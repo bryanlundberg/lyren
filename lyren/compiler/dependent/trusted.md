@@ -358,6 +358,14 @@ the rest of either type. Each step still spends one level of recursion.
 If the forms differ, the checker opens both terms before comparing them.
 See the [space checks](../../../tests/compiler/evidence/usages.md#nested-function-types).
 
+For two [pair types](pairs.md), the same step carries both environments
+to the next component. In `(a : type 0, x : a, y : a)` each occurrence
+of a refers to the first field. The names x and y still have to match
+the other type exactly. The key for x holds the final label y where a
+function key would hold a usage. [`same_input`](substitution.lyr) compares
+both names as written, before any shortcut for equal bodies. This applies
+at the outer pair and [under a binder](../../../tests/compiler/evidence/usages.md#nested-pair-types).
+
 ## Function eta
 
 Agreement at zero does not make `| x -> f 0` equal to f. The
