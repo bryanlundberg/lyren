@@ -6,7 +6,7 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | --- | --- |
 | `declarations` | 1,024 in 1,024 name buckets |
 | `bindings` | 512 in scope, and 512 distinct numerals in a match |
-| `types` | 32,768 records of 16 bytes. A use of a function copies the parts of its type that name a type parameter or an effect variable. The imports of `vector`, `deque`, `heap` and `hash_map` together make 17,574 |
+| `types` | 32,768 records of 16 bytes. A use of a function copies the parts of its type that name a type parameter or an effect variable. The imports of `vector`, `deque`, `heap` and `hash_map` together make 17,574. The largest unit of the tests, [walks.lyr](../../tests/next/sorted_maps/walks.lyr), makes 31,844 and leaves 924 |
 | `steps` | 400,000 in each filter. A step through a [layout](layouts.md#layout-queries) takes eight of them |
 | `depth` | room for 24 more calls in a filter, and 48 levels of a type or a parameter summary |
 | `snapshots` | 4,096 bytes of moved states for match arms |

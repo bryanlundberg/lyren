@@ -174,8 +174,13 @@ and so does the result of a call.
 A callee may put another function into a place that it is lent. The end of the call
 then tells the worst answer of what the body writes there and of what all arguments
 keep. Only the call of a declared function by its name can tell that. After any other
-one, or if the place went into a prefix, nobody can tell. The same holds for two places
-of functions whose types have to agree both ways, since they may be one place.
+one, if the place went into a prefix, or if the call gives something that leads to a place
+of functions, nobody can tell. The same holds for two places of functions whose types
+have to agree both ways, since they may be one place.
+
+A declared function that is a value, or that another call takes, has a type of its own
+there if a function is in it. So neither the order of the declarations nor another use
+decides what a call of it may do.
 
 A function may send its input to a task. Then each argument has to cross, also as a part
 of a tuple. The verdict stands at the name of that function. An argument leaves a
@@ -192,12 +197,13 @@ argument for a written type like `(() -> u32) -> u32`, or in a field with one. S
 type does not say that the input is sent, so whoever calls the function there would not
 know what has to cross. So the same call is refused for
 `apply : ((() -> a) -> a / async) -> (() -> a) -> a / async`, although nothing is wrong
-with it.
+with it. A type that says so could lift this.
 
 This has to be cheap, since a library calls functions with functions all the time. A
 declared function that is checked, with no recursive group open around the call, has
 told what becomes of its inputs. A call of it by its name makes no type for a function
-that it takes and leaves no link. [slots.lyr](slots.lyr) uses the arrow of the input
+that it takes and leaves no link. An argument may be the first to use a function whose
+check is still running. From there on the call leaves links again. [slots.lyr](slots.lyr) uses the arrow of the input
 itself while it checks the argument. Before that,
 [walks.lyr](../../tests/next/sorted_maps/walks.lyr) took 32,910 types and passed the
 limit. It takes 31,844 now, and 31,641 without any of these rules.

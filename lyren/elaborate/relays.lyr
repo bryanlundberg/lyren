@@ -27,6 +27,26 @@ let made_here : bytes -> u32 :=
     | 0 -> store_word e crossing_made (new_type e 0 0 0 0 nowhere)
     | t -> t
 
+// The check of a declaration may begin in the middle of an argument. So the words about
+// the use around it are empty in it, and come back behind it.
+let start_links : bytes -> (u32, u32, u32, u32) :=
+  | e -> (
+    let made  := load_word e crossing_made;
+    let slot  := load_word e crossing_slot;
+    let lends := load_word e crossing_lends;
+    let head  := load_word e crossing_head;
+    let _     := end_links e (0, 0, 0, 0);
+    (made, slot, lends, head)
+  )
+
+let end_links : bytes -> (u32, u32, u32, u32) -> u32 :=
+  | e (made, slot, lends, head) -> (
+    let _ := store_word e crossing_made  made;
+    let _ := store_word e crossing_slot  slot;
+    let _ := store_word e crossing_lends lends;
+    store_word e crossing_head head
+  )
+
 // The bit runs_told of an arrow and its note note_stays make the answer: the first
 // alone that it may cross, the second alone that it stays, and both that somebody who
 // asked could not tell. An arrow with neither has not been told of.
@@ -126,8 +146,7 @@ let own_arrows : bytes -> u32 -> u32 :=
     match kind with
       | 10 when opposite (runs_of e t = runs_again) -> t
       | 10 -> (
-        let made := renoted e t (noted_word e t) (type_first e t) (type_second e t) 0;
-        let _    := copy_arrow_erasure e t made 0 0;
+        let made := apart_arrow e t true;
         let _    := match load_word e crossing_taken with
           | 1 -> drop_note e made note_sends
           | _ -> match load_word e crossing_turned with
@@ -144,6 +163,90 @@ let own_arrows : bytes -> u32 -> u32 :=
         rebuilt e t (noted_word e t) first second 0
       )
       | _  -> t
+  )
+
+// An input may meet an unknown as another arrow, with its number of calls or its effects.
+// If it turns out to be sent, that one is.
+let link_turned : bytes -> u32 -> u32 -> u32 :=
+  | e ty made -> (
+    let t := resolve e ty;
+    let _ := match true with
+      | _ when t = made                -> 0
+      | _ when opposite (is_arrow e t) -> 0
+      | _ when compares_shapes e       -> 0
+      | _ when load_word e crossing_taken = 1  -> 0
+      | _ when load_word e crossing_turned = 0 -> 0
+      | _                                      -> link_sent e t made 0;
+    made
+  )
+
+// The arrow again with others for the functions that it takes and gives, so nothing that
+// becomes of this one stays on the type that it comes from. As linked says, the first
+// one may still turn out to send its input, and then this one does.
+let apart_arrow : bytes -> u32 -> bool -> u32 :=
+  | e t linked -> (
+    let first  := apart_inside e (type_first  e t) linked;
+    let second := apart_inside e (type_second e t) linked;
+    let made   := renoted e t (noted_word e t) first second 0;
+    let _      := copy_arrow_erasure e t made 0 0;
+    made
+  )
+
+// What an unknown stands for belongs to one use already. Past a limit the type stays
+// shared, which only refuses more.
+let apart_inside : bytes -> u32 -> bool -> u32 :=
+  | e ty linked -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when ty = 0            -> ty
+      | _ when opposite (t = ty) -> ty
+      | _ when opposite (holds_part kind) -> ty
+      | _ when type_first e t = 0         -> ty
+      | _ when kind = type_future         -> ty
+      | _ when kind = type_applied        -> ty
+      | _ when kind = type_polymorphic    -> ty
+      | _ when opposite (branch e 0)      -> ty
+      | _ when kind = type_arrow -> (
+        let made := apart_arrow e t linked;
+        let _    := match linked with
+          | true  -> link_sent e t made 0
+          | false -> 0;
+        ascend e made
+      )
+      | _ -> (
+        let first  := apart_inside e (type_first e t) linked;
+        let second := match holds_second kind with
+          | true  -> apart_inside e (type_second e t) linked
+          | false -> type_second e t;
+        ascend e (rebuilt e t (noted_word e t) first second 0)
+      )
+  )
+
+// A declaration as a value has a type of its own for the functions in it. Nothing is
+// told of a function that a call takes, unless it takes one itself. While a group is
+// open, what becomes of the value has to reach the declaration.
+let own_declared : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e index ty at -> (
+    let passed := load_word e crossing_head = at + 1;
+    match true with
+      | _ when elaborate_failed e         -> ty
+      | _ when shows_none e ty a_function -> ty
+      | _ when 0 < load_word e 76         -> ty
+      | _ when opposite (declaration_state e index = 2) -> ty
+      | _ when passed -> match takes_function e ty with
+        | true  -> apart_inside e ty false
+        | false -> ty
+      | _             -> apart_inside e ty false
+  )
+
+let takes_function : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when opposite (is_arrow e t) -> false
+      | _ when shows_none e (type_first e t) a_function -> takes_function e (type_second e t)
+      | _ -> true
   )
 
 // The unknown takes the values of the type and not the other way round, so what else

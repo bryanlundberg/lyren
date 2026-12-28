@@ -6,11 +6,13 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Whether others may write what a value of this kind leads to: an exclusive loan, a
-// cell, a mutex, its guard and a lock.
+// cell, a raw pointer, a mutex, its guard and a lock.
 let written_elsewhere : u32 -> bool :=
   | kind -> match kind with
     | 9  -> true
     | 15 -> true
+    | 34 -> true
+    | 35 -> true
     | 68 -> true
     | 69 -> true
     | 77 -> true
@@ -46,18 +48,55 @@ let holds_place : bytes -> u32 -> bool :=
       )
   )
 
+// free_within for a raw pointer. It keeps no loan, but who has one can write a function
+// where it leads.
+let free_behind : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
+  | e t what inside depth left -> match what with
+    | a_function -> free_within e (type_first e t) what inside (depth - 1) left
+    | _          -> left
+
+// What the check of an argument has to know of it from its call: that a call takes the
+// name in it, and that a call lends the place. Give what the latter was around it.
+let claim_uses : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e domain argument -> (
+    let _ := claim_name b e argument;
+    claim_place b e domain argument
+  )
+
+let end_claims : bytes -> u32 -> u32 :=
+  | e around -> (
+    let _ := store_word e crossing_head 0;
+    store_word e crossing_lends around
+  )
+
 // The argument is a place that a settled callee is lent. Where a name of this function
 // leads there, the end of the call tells what may be in it. Any other place cannot tell.
+// Give what the word had for the argument around this one.
 let claim_place : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e domain argument -> (
-    let lends := match true with
+    let around := load_word e crossing_lends;
+    let lends  := match true with
       | _ when held_so e < call_brings     -> false
       | _ when place_root b e argument = 0 -> false
       | _                                  -> holds_place e (resolve e domain);
-    match lends with
-      | true  -> store_word e crossing_lends 1
-      | false -> store_word e crossing_lends 0
+    let _ := match lends with
+      | true  -> store_word e crossing_lends argument
+      | false -> store_word e crossing_lends 0;
+    around
   )
+
+// fits_loan for an argument, which may be such a place. Only this one comparison leaves
+// the answer to the end of the call.
+let fits_lent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e loan lent argument base ->
+    match load_word e crossing_lends = argument with
+      | false -> fits_loan b e loan lent argument base
+      | true  -> (
+        let _    := store_word e crossing_lends 1;
+        let fits := fits_loan b e loan lent argument base;
+        let _    := store_word e crossing_lends argument;
+        fits
+      )
 
 // The local that a place is a part of, counted from one, or zero.
 let place_root : bytes -> bytes -> u32 -> u32 :=
@@ -87,16 +126,38 @@ let bring_answer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // A place of functions that the callee was lent may hold what any argument brought. A
-// prefix has yet to get the others.
-let settle_places : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e callee argument -> (
-    let held := held_so e / call_brings;
+// prefix has yet to get the others, and whoever has what the call gives, of type ty, may
+// still write there if that leads to a place.
+let settle_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e callee argument ty -> (
+    let held  := held_so e / call_brings;
+    let alone := places_among b e callee argument < 2;
     match held with
       | 0 -> 0
       | _ when leaves_inputs b e callee argument ->
-        tell_places b e callee argument captures_untold
+        tell_places b e callee argument captures_untold alone
+      | _ when holds_place e (resolve e ty) ->
+        tell_places b e callee argument captures_untold alone
       | 3 -> 0
-      | _ -> tell_places b e callee argument held
+      | _ -> tell_places b e callee argument held alone
+  )
+
+// How many arguments lead to a function that is somewhere else.
+let places_among : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e callee argument -> (
+    let t := resolve e callee;
+    match true with
+      | _ when argument = 0            -> 0
+      | _ when opposite (is_arrow e t) -> 0
+      | _ -> (
+        let domain := resolve e (type_first e t);
+        let rest   := places_among b e (type_second e t) (next_sibling b argument);
+        match true with
+          | _ when holds_place e domain -> rest + 1
+          | _ when opposite (type_kind e domain = type_ref) -> rest
+          | _ when shows_none e domain a_function           -> rest
+          | _                                               -> rest + 1
+      )
   )
 
 let leaves_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -108,8 +169,8 @@ let leaves_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ -> leaves_inputs b e (type_second e t) (next_sibling b argument)
   )
 
-let tell_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e callee argument answer -> (
+let tell_places : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e callee argument answer alone -> (
     let t := resolve e callee;
     match true with
       | _ when argument = 0            -> 0
@@ -120,23 +181,26 @@ let tell_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           | true  -> place_root b e argument;
         let _ := match root with
           | 0 -> 0
-          | _ -> tell_place e (type_first e t) (binding_type e (root - 1)) answer;
-        tell_places b e (type_second e t) (next_sibling b argument) answer
+          | _ -> tell_place e (type_first e t) (binding_type e (root - 1)) answer alone;
+        tell_places b e (type_second e t) (next_sibling b argument) answer alone
       )
   )
 
 // Where a type parameter of the callee stands for the type of the place itself, each
-// value that may go there has told that type already.
-let tell_place : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e domain place answer -> (
+// value that may go there has told that type already, unless it is in another place.
+let tell_place : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e domain place answer alone -> (
     let lent  := resolve e (type_first e (resolve e domain));
     let whole := resolve e place;
-    let part  := match type_kind e whole - type_ref < 2 with
-      | true  -> resolve e (type_first e whole)
-      | false -> whole;
-    match lent = part with
-      | true  -> 0
-      | false -> tell_within e whole answer
+    let kind  := type_kind e whole;
+    let part  := match true with
+      | _ when kind = type_ref        -> resolve e (type_first e whole)
+      | _ when written_elsewhere kind -> resolve e (type_first e whole)
+      | _                             -> whole;
+    match true with
+      | _ when opposite (lent = part) -> tell_within e whole answer
+      | _ when alone -> 0
+      | _            -> tell_within e whole answer
   )
 
 let tell_within : bytes -> u32 -> u32 -> u32 :=
