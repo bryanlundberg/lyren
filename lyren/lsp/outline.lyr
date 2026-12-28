@@ -362,20 +362,37 @@ let say_fold : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                            -> inner
   )
 
-// The folds of the strings among node, its siblings and all that they hold. Only a
-// multiline string spans lines. The input of a pipeline follows its stage in the tree,
-// see inner_parts in query.lyr, so a string there can stand before the cursor. It gets
-// no fold, and the cursor never counts a line twice.
+// The folds of the strings among node, its siblings and all that they hold, in source
+// order, so the cursor only moves on. Only a multiline string spans lines.
 let string_folds : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b cursor node count -> match node with
     | 0 -> count
     | _ when count = outline_limit -> count
+    | _ -> string_folds b cursor (next_sibling b node) (node_folds b cursor node count)
+
+// The folds of node and all that it holds. A pipeline x |> f a is the call f a x, see
+// piped_input in lyren/syntax/arena.lyr, so its input comes first in the source and
+// last in the tree. A string that still stands before the cursor gets no fold, and the
+// cursor never counts a line twice.
+let node_folds : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b cursor node count -> match node_kind b node with
+    | 3 when node_start b node < load_word cursor 0 -> count
+    | 3 -> say_fold b cursor node count
+    | 7 when 0 < piped_input b node -> (
+      let input := piped_input b node;
+      parts_before b cursor (first_child b node) input (node_folds b cursor input count)
+    )
+    | _                             -> string_folds b cursor (first_child b node) count
+
+// The folds of the parts from node on up to stop.
+let parts_before : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b cursor node stop count -> match node with
+    | 0 -> count
+    | _ when node = stop           -> count
+    | _ when count = outline_limit -> count
     | _ -> (
-      let written := match node_kind b node with
-        | 3 when node_start b node < load_word cursor 0 -> count
-        | 3 -> say_fold b cursor node count
-        | _ -> string_folds b cursor (first_child b node) count;
-      string_folds b cursor (next_sibling b node) written
+      let written := node_folds b cursor node count;
+      parts_before b cursor (next_sibling b node) stop written
     )
 
 // A fold of the lines from first to last, unless the fold just before it took the same
