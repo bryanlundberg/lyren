@@ -1,14 +1,16 @@
 // Which declarations of the library a unit needs, see joined.lyr.
 //
-// The words of the unit are those that may name something of another file: one behind a dot,
-// as in vec.len, or one that an import of its file lists. Any other word names a local or
-// something of its own file.
+// A word names something of its own file, unless it stands behind a dot, as in vec.len, or
+// an import lists it. Behind a dot it counts for the modules whose name is the word in
+// front of the dot, since a module has no other name in a program. A word that an import
+// lists counts for the whole unit.
 //
-// A set of words is a table of bytes, and the number of a file goes into the key of each
-// word that the set has for this file alone. The words of the unit have the number 0. Two
-// parts of a key name a byte each, and both are 1 if the word is in the set. Another word
-// may look like one of them, which leaves more in the unit than it needs. So does a word
-// with the hash 0, which stands for no word, since each set has it.
+// A set of words is a table of bytes, and the key of each word has the module that it
+// counts for: the hash of its name for one of the library, the number of the file for
+// another, and 0 for the whole unit. Two parts of a key name a byte each, and both are 1 if
+// the word is in the set. Another word may look like one of them, which leaves more in the
+// unit than it needs. So does a word with the hash 0, which stands for no word, since each
+// set has it.
 //
 // A declaration starts with let and a blank. While the unit is cut, these four bytes hold
 // how far it is to the next one, doubled, and 1 more once something names the declaration.
@@ -99,96 +101,105 @@ let in_word : u32 -> bool :=
     | _ when c - 65 < 26 -> true
     | _                  -> false
 
-// Note the words of a line for its file, and those behind a dot for the unit as well.
-// behind tells whether the one at i is. Return where the next line starts and whether
-// a dot stood last before its break.
-let note_line : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
-  | b words whose i end hash behind -> match i < end with
-    | false -> (note_either words whose hash behind i, trailing_dot hash behind)
+// Note the words of a line for its file, and one behind a dot for the module in front of
+// it as well. front is that module, or whose if no dot is there. Return where the next
+// line starts and the module if a dot stood last before its break.
+let note_line : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b words whose i end hash front -> match i < end with
+    | false -> (note_either words whose hash front i, trailing_dot whose hash front)
     | true  -> (
       let c := get (b, i);
       match c - 97 < 26 with
         | true  -> (
           let longer := (hash + c) * 2654435769;
-          note_line b words whose (i + 1) end longer behind
+          note_line b words whose (i + 1) end longer front
         )
         | false -> match c with
-          | 10 ->
-            (note_either words whose hash behind (i + 1), trailing_dot hash behind)
-          | 32 when hash = 0 -> note_line b words whose (i + 1) end 0 behind
-          | 9 when hash = 0  -> note_line b words whose (i + 1) end 0 behind
-          | 13 when hash = 0 -> note_line b words whose (i + 1) end 0 behind
-          | 47 when hash = 0 -> note_slash b words whose i end behind
+          | 10 -> (
+            note_either words whose hash front (i + 1),
+            trailing_dot whose hash front
+          )
+          | 32 when hash = 0 -> note_line b words whose (i + 1) end 0 front
+          | 9 when hash = 0  -> note_line b words whose (i + 1) end 0 front
+          | 13 when hash = 0 -> note_line b words whose (i + 1) end 0 front
+          | 47 when hash = 0 -> note_slash b words whose i end front
           | _ when in_word c -> (
             let longer := (hash + c) * 2654435769;
-            note_line b words whose (i + 1) end longer behind
+            note_line b words whose (i + 1) end longer front
           )
-          | _ when 127 < c   -> note_beyond b words whose i end hash behind
+          | _ when 127 < c   -> note_beyond b words whose i end hash front
           | _ -> (
-            let next := note_either words whose hash behind (i + 1);
-            note_line b words whose next end 0 (c = 46)
+            let next := note_either words whose hash front (i + 1);
+            note_line b words whose next end 0 (module_before c whose hash)
           )
       )
 
-let note_slash : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
-  | b words whose i end behind -> match starts_comment b i end behind with
-    | true  -> (
-      let (next, _) := note_line b words whose (i + 2) end 0 false;
-      (next, true)
-    )
-    | false -> note_line b words whose (i + 1) end 0 false
+// The module that the next word belongs to: the one with this name if the sign is a dot.
+let module_before : u32 -> u32 -> u32 -> u32 :=
+  | sign whose name -> match sign with
+    | 46 -> name
+    | _  -> whose
 
+let note_slash : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b words whose i end front -> match starts_comment b i end (front = whose) with
+    | true  -> (
+      let (next, _) := note_line b words whose (i + 2) end 0 whose;
+      (next, front)
+    )
+    | false -> note_line b words whose (i + 1) end 0 whose
+
+// Whether a comment starts at a slash behind a dot. One without a dot needs no care.
 let starts_comment : bytes -> u32 -> u32 -> bool -> bool :=
-  | b i end behind -> match behind with
-    | false -> false
-    | true  -> match i + 1 < end with
+  | b i end alone -> match alone with
+    | true  -> false
+    | false -> match i + 1 < end with
       | true  -> get (b, i + 1) = 47
       | false -> false
 
-let trailing_dot : u32 -> bool -> bool :=
-  | hash behind -> match hash with
-    | 0 -> behind
-    | _ -> false
+let trailing_dot : u32 -> u32 -> u32 -> u32 :=
+  | whose hash front -> match hash with
+    | 0 -> front
+    | _ -> whose
 
 // note_line at a byte outside of ASCII, see hash_beyond.
-let note_beyond : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
-  | b words whose i end hash behind -> (
+let note_beyond : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b words whose i end hash front -> (
     let last := letter_end b i end;
     match i < last with
       | true  -> (
         let longer := hash_letter b i last hash;
-        note_line b words whose last end longer behind
+        note_line b words whose last end longer front
       )
       | false -> (
-        let next := note_either words whose hash behind (i + 1);
-        note_line b words whose next end 0 false
+        let next := note_either words whose hash front (i + 1);
+        note_line b words whose next end 0 whose
       )
   )
 
-let note_either : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | words whose hash behind next -> match hash with
+let note_either : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | words whose hash front next -> match hash with
     | 0 -> next
     | _ -> (
       let _ := note_word words whose hash;
-      let _ := match behind with
-        | true  -> note_word words 0 hash
-        | false -> 0;
+      let _ := match front = whose with
+        | true  -> 0
+        | false -> note_word words front hash;
       next
     )
 
 // Note the words of the lines from i on. A line with nothing but a comment has none, unless
 // it may be one of a string.
 let note_lines : bytes -> bytes -> u32 -> u32 -> u32 -> file_lines -> u32 :=
-  | b words whose i end lines -> note_lines_from b words whose i end lines false
+  | b words whose i end lines -> note_lines_from b words whose i end lines whose
 
 let note_lines_from :
-  bytes -> bytes -> u32 -> u32 -> u32 -> file_lines -> bool -> u32 :=
-  | b words whose i end lines behind -> match i < end with
+  bytes -> bytes -> u32 -> u32 -> u32 -> file_lines -> u32 -> u32 :=
+  | b words whose i end lines front -> match i < end with
     | false -> 0
     | true  -> (
       let (next, dot) := match skips_line b i end lines with
-        | true  -> (break_from b i end, behind)
-        | false -> note_line b words whose i end 0 behind;
+        | true  -> (break_from b i end, front)
+        | false -> note_line b words whose i end 0 front;
       note_lines_from b words whose next end lines dot
     )
 
@@ -224,8 +235,8 @@ let note_own : bytes -> bytes -> u32 -> u32 -> u32 -> file_lines -> u32 :=
       note_own b words whose next end lines
     )
 
-// What waits for a word. A row has the hash of the word, the number of the file and the
-// place of a declaration that a word of the unit or of its own file names. It has 0 for a
+// What waits for a word. A row has the hash of the word, the module of the file and the
+// place of a declaration that a word of the unit or for this module names. It has 0 for a
 // name that an import of the file lists: once the file uses it, it is a word of the unit.
 // Past the last row nothing waits, so everything there stays in the unit.
 let waiting_rows := 16384

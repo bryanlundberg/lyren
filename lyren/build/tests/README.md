@@ -340,6 +340,10 @@ lowerer that refuses each module. The program has to come out without Coda then,
 module of `next_coda`, for one of `lift` and for a profile with `optimize`, which says
 `Plain`. A filter is asked once for each of them.
 
+[library_words.lyr](library_words.lyr) writes modules into a copy of the library. A program
+has to find what it names there however the source writes it, and must not meet a mistake in
+a declaration that it does not name.
+
 The [check job](../../../.github/workflows/check.yml) builds the fixture
 executable before running the packaged CLI. Each invocation gets a fresh
 directory. The trace records execution separately from reading a tool identity

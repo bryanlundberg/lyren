@@ -138,9 +138,9 @@ let file_lines := (
   | with_code
 )
 
-// A module of the library ends with its header and has its first declaration at this
-// place. The last file is the one that somebody checks, so it stays whole, whatever its
-// header says.
+// A module of the library ends with its header, or the driver wrote one behind it. It has
+// its first declaration at this place. The last file is the one that somebody checks, so
+// it stays whole, whatever its header says.
 let file_part := (
   | own_text     file_lines
   | library_from u32
@@ -161,8 +161,9 @@ let find_library : bytes -> u32 -> bool -> bool :=
     let word  := match true with
       | _ when has_long_string b start end -> 0
       | _ when last -> 1
-      | _ when has_library_header b start end -> first_let b start end
-      | _                                     -> 1;
+      | _ when has_library_header b start (load_word b (row + 12)) ->
+        first_let b start end
+      | _                                                          -> 1;
     let _    := store_word b (row + 8) word;
     let more := match 1 < word with
       | true  -> true
@@ -196,21 +197,27 @@ let quotes_from : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _  -> n
 
 let has_library_header : bytes -> u32 -> u32 -> bool :=
-  | b i end -> match i + 30 < end with
-    | false -> false
-    | true  -> (
-      let last := last_let b i (end - 4);
-      match last + 26 < end with
-        | true  -> equal_chunk b last "let env.module := env.std." 0 26
-        | false -> false
-    )
+  | b first end -> match header_place b first (end - 22) with
+    | 0 -> false
+    | i -> equal_chunk b (i + 22) "std." 0 4
 
-let last_let : bytes -> u32 -> u32 -> u32 :=
+// The line of the header, or 0 without one. Four other bytes may stand in place of its let,
+// see read_library.
+let header_place : bytes -> u32 -> u32 -> u32 :=
   | b first i -> match first < i with
-    | false -> first
+    | false -> 0
     | true  -> match get (b, i - 1) with
-      | 10 when load_word b i = let_letters -> i
-      | _                                   -> last_let b first (i - 1)
+      | 10 when equal_chunk b (i + 4) "env.module := env." 0 18 -> i
+      | _ -> header_place b first (i - 1)
+
+// The hash of the last word in the header of a library module, as fs in env.std.fs.
+let module_word : bytes -> u32 -> u32 :=
+  | b row -> (
+    let end  := load_word b (row + 12);
+    let path := header_place b (load_word b row) (end - 22) + 18;
+    let last := import_stop b path end;
+    hash_from b (word_start b path last) last 0
+  )
 
 let first_let : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match load_word b i = let_letters with
@@ -243,7 +250,7 @@ let read_libraries : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       let more := match part_of b row with
         | own_text _ -> n
         | library_from first ->
-          read_library b words rows (row / 12 + 1) first end n;
+          read_library b words rows (module_word b row) first end n;
       read_libraries b words rows (row + 12) more
     )
 
@@ -266,7 +273,7 @@ let cut_file : bytes -> bytes -> unit_cut -> u32 -> u32 -> u32 :=
     match part_of b row with
       | library_from first -> (
         let after := write_lines b start first n;
-        write_declarations b words (row / 12 + 1) first end after
+        write_declarations b words (module_word b row) first end after
       )
       | own_text lines     -> match lines with
         | with_strings -> write_part b b start end n
