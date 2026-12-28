@@ -634,7 +634,7 @@ modules](../../../../coda/graph/halves.md) to the module that it reads. A line o
   [split_halves](modules/split_halves.json) is what has to become of it, checked by hand.
 - Each run of runs.txt, actions.txt, sends.txt, flat.txt and data.txt that ends has to give the
   same output and to spend the same units with the new module. So all 532 results of numbers.json count here too.
-- 40 modules of each kind of the next section run in the interpreter, and once more after
+- 40 modules of [each kind](generated.md) run in the interpreter, and once more after
   the passes. The tame and the wild ones also run in the engine. A crowded one is more than
   the engine takes, with or without an `i64`.
 - [halves.wrong.txt](halves.wrong.txt) puts mistakes into the program, such as a carry that
@@ -645,23 +645,5 @@ modules](../../../../coda/graph/halves.md) to the module that it reads. A line o
 
 ## Generated modules
 
-[grow.lyr](grow.lyr) writes a random module and a request for it, with the numbers of
-[dice.lyr](dice.lyr), the floats of [drawn.lyr](drawn.lyr), the kinds of
-[kinds_drawn.lyr](kinds_drawn.lyr), the vectors of [lanes_drawn.lyr](lanes_drawn.lyr) and the
-pairs of [twos_drawn.lyr](twos_drawn.lyr). It takes a kind and a seed, and the same two always
-give the same module. Every run of such a module ends, since each block that a loop can
-come back to takes one from a budget. The last function of a module is a small leaf, so that
-`inline` has calls to replace. The interpreter and the compiled code have to agree on 40 tame
-and 40 wild modules, before and after the passes, without adding a step to any of them.
-
-| Kind | Loops |
-| --- | --- |
-| `tame` | Each has one entry, so the compiler has to support the module |
-| `wild` | An edge may lead to any segment, so some modules are unsupported |
-| `real` | As in a tame one, but with floats, their conversions and calls that pass them. The [programs for Linux](../linux/README.md) use it |
-| `lanes` | As in a `real` one, but with vectors too, which are operands of each operation on them, inputs of blocks and of all functions but the export |
-| `pairs` | As in a `lanes` one, but most operations on vectors come in twos with operands that belong together or not |
-| `crowded` | As in a tame one, but many more values live at once, also across calls. A function has up to 30 inputs and 20 results. [Suite 55](../machine/README.md) uses it |
-
-To look for faults with more seeds, build `grow`, `run`, `compile`, `optimize` and `engine` as
-the suite does and repeat its steps. A reduced failing seed becomes a module in runs.txt.
+[generated.md](generated.md) describes the modules that [grow.lyr](grow.lyr) draws from a kind
+and a seed, and how to look for faults with more of them.
