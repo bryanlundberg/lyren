@@ -78,20 +78,29 @@ calls. `nbody` of [Are We Fast Yet](../../.x/bench/awfy/README.md) took 0.6
 times as long with it, `bounce` 0.8 and `towers` 0.7, and none of the twelve took longer than
 the noise of the machine.
 
+A function always goes there up to a weight of 20 and not of 10. One that checks an index
+and writes a field weighs 12. `havlak` called such a one at 76 places, and each call took
+more instructions than its body. These are the millions of instructions and the bytes of two
+programs with other weights, and then with other totals:
+
+| Always up to | Most units after it | `cd` | Bytes | `havlak` | Bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 160,000 | 941.5 | 60,506 | 1,392.3 | 66,988 |
+| 16 | 160,000 | 856.8 | 66,551 | 1,217.7 | 63,532 |
+| 20 | 160,000 | 862.3 | 68,751 | 1,088.7 | 63,756 |
+| 24 | 160,000 | 862.3 | 68,751 | 1,088.7 | 63,756 |
+| 32 | 160,000 | 848.8 | 64,314 | 1,103.9 | 66,426 |
+| 24 | 80,000 | 1,072.9 | 59,983 | 1,582.3 | 41,455 |
+| 24 | 120,000 | 1,072.9 | 59,983 | 1,097.1 | 50,860 |
+| 24 | 200,000 | 838.0 | 65,345 | 1,088.5 | 67,884 |
+| 24 | 240,000 | 765.7 | 88,353 | 1,086.0 | 69,740 |
+
+With 24 `filter` and `lower` would have 17 % and 21 % more bytes than with 20, and with
+240,000 `link` would have about half as many again.
+
 Until 2026-12-28 each module of less than 60,000 units could grow by three times its work,
 and any other one by half. `havlak` has about 60,000, so 1 % more code in the runtime made it
-take 9 % more instructions. With a total no program lies at such an edge. These are the
-millions of instructions and the bytes of two programs:
-
-| Most units after it | `cd` | Bytes | `havlak` | Bytes |
-| --- | ---: | ---: | ---: | ---: |
-| three times below 60,000 | 1,089.8 | 59,887 | 1,580.9 | 41,295 |
-| 120,000 | 1,089.8 | 59,887 | 1,394.0 | 63,893 |
-| 160,000 | 922.4 | 74,832 | 1,389.7 | 66,828 |
-| 200,000 | 893.0 | 86,146 | 1,387.6 | 68,620 |
-| 240,000 | 851.1 | 98,266 | 1,387.6 | 68,620 |
-
-With 240,000 `link` would have 215,676 bytes and not 146,516.
+take 9 % more instructions. With a total no program lies at such an edge.
 
 ## A small change can move a whole weight
 
