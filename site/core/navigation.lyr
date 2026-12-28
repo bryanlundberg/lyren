@@ -1,0 +1,77 @@
+// The browser supplies flags and rounded CSS pixels. A missing reply leaves
+// the page alone, whereas a scroll offset of zero moves it to the start.
+let env.core.(bool.(bool, decide_bool, false, true), num.(u32))
+
+let {pub} command := (
+  | keep
+  | clear
+  | first
+  | reveal u32
+  | select u32
+  | load
+  | parse
+  | chapter
+  | target
+  | title
+  | top
+)
+
+// Ignore keys during composition. Escape takes priority over Enter.
+let {pub} key : bool -> bool -> bool -> command :=
+  | true _ _          -> keep
+  | false true  _     -> clear
+  | false false true  -> first
+  | false false false -> keep
+
+// Reveal the active chapter only with an empty query and an overflowing strip.
+let {pub} strip : bool -> u32 -> u32 -> u32 -> command :=
+  | _ width viewport _ when width ≤ viewport -> keep
+  | true _ _ offset when 12 < offset         -> reveal (offset - 12)
+  | _ _ _ _ -> reveal 0
+
+// Heading tops round up. The first heading is selected until another
+// reaches 145 pixels from the top, even when all are below the threshold.
+let {pub} heading : u32 -> u32 -> u32 -> (u32, u32) :=
+  | count _ y when y < 146 -> (count + 1, count + 1)
+  | count active _         -> (count + 1, active)
+
+// A page at the top keeps the ordinary selection even if it is short.
+// Else the bottom two pixels select the last link. The bottom rounds down.
+let {pub} outline : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> command :=
+  | links previous scroll bottom height count active
+    when 0 < count ∧ decide_bool (links = count) -> (
+      let current := visible scroll bottom height count active;
+      match decide_bool (current = previous) with
+        | true  -> keep
+        | false -> select current
+    )
+  | _ _ _ _ _ _ _ -> keep
+
+let visible : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | 0 _ _ _ active -> active
+  | _ _ height count _ when height < 2                -> count
+  | _ bottom height _ active when bottom < height - 2 -> active
+  | _ _ _ count _ -> count
+
+// Follow a slash link only when there are no pending edits.
+let {pub} allow : bool -> bool -> command :=
+  | false true -> load
+  | _ _        -> keep
+
+// Require both a successful status and an HTML response.
+let {pub} response : bool -> bool -> command :=
+  | true true -> parse
+  | _ _       -> keep
+
+// Check the title, translation and language before replacing a chapter.
+let {pub} article : bool -> bool -> bool -> command :=
+  | true true true -> chapter
+  | _ _ _          -> keep
+
+// Check pending edits again when the fetched chapter arrives. A fragment
+// that has no target still scrolls to the title.
+let {pub} focus : bool -> bool -> bool -> command :=
+  | true _ _          -> keep
+  | false true  true  -> target
+  | false true  false -> title
+  | false false _     -> top
