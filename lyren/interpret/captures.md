@@ -23,8 +23,11 @@ future, which `.await` consumes. The checker moves into a clause value,
 where it is made, each owner that its body consumes, and lends the
 owners that it only lends. The image does not carry that decision, so
 the evaluator finds it again where it can. Returning a captured owner by
-name moves it out, both in `future x` and as the last expression of
-`future (give_turn (); x)`. Each component of a [returned product](../.x/tests/ownership/sharing/contents.lyr)
+name moves it out, as in `(| () -> x)` and `future x`. For each clause
+the walk checks the guard too, but looks for the result in the body alone.
+It follows the last expression of a sequence, as in `future (give_turn (); x)`
+or the [clause that returns a pair](../.x/tests/ownership/owners/repeats.lyr).
+Each component of a [returned product](../.x/tests/ownership/sharing/contents.lyr)
 does the same, even inside another product or a consuming argument such as
 `box (x, y)`. The label in `x := y` names a field. A call in a component
 still follows its input, so `(arc.downgrade x, y)` lends `x` and moves `y`.
