@@ -99,6 +99,14 @@ In `branch_to_head` the jump at 292 in [arms](programs/arms.lyr)
 targets record 246. The first function and the first join both have number
 zero. Reading one as the other would accept the jump.
 
+Three more edits to [arms](programs/arms.lyr) try to read the second
+slot of `pick`, at offset 36. In `slot_previous_frame` the read at 273
+comes before a store in this function, though `main` used the slot.
+In `slot_gap` the store at 286 goes to the last slot at offset 280,
+leaving the second one empty at 288. In `slot_join_gap` only the arm
+with `half` writes the second slot. The joined value goes to the third
+one, so the read at 298 must fail even after the prefix grows again.
+
 In `turns` the test at 280 leaves one word. In `empty_unless` the drop
 at 281 takes it, so a second test at 282 has no condition. In `short_call`
 the call at 281 needs two words even while the result of `count` is

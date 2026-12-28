@@ -3,7 +3,7 @@
 // frame hold the numbers of values, so a move leaves no trace.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.cells
 
 let env.package.lift.room
@@ -36,16 +36,8 @@ let {pub} reset : bytes -> u32 :=
     let _ := cells.store b room.numbers 0;
     let _ := cells.store b room.blocks  0;
     let _ := cells.store b room.pending nothing;
-    forget b 0
+    put (b, room.slot_bytes, 0)
   )
-
-let forget : bytes -> u32 -> u32 :=
-  | b k -> match k with
-    | _ when k = room.most_slots -> 0
-    | _ -> (
-      let _ := cells.store b (room.slots + 2 * k) nothing;
-      forget b (k + 1)
-    )
 
 let {pub} here : bytes -> u32 :=
   | b -> cells.load4 b room.here
@@ -179,19 +171,44 @@ let {pub} drop : bytes -> u32 -> u32 :=
       drop b (n - 1)
     )
 
-// The slot that a constant names by its offset in the frame.
+// The byte offset of a slot here, from its offset in the frame.
 let slot : bytes -> u32 -> u32 :=
   | b offset -> match offset with
     | _ when 0 < offset % 4               -> refuse b
-    | _ when offset / 4 < room.most_slots -> room.slots + offset / 2
+    | _ when offset / 4 < room.most_slots -> offset / 2
     | _                                   -> refuse b
 
+// Slots beyond the prefix have no value. A store that extends it must
+// hide any old values in the gap, even after a join shortened it.
 let {pub} set_slot : bytes -> u32 -> u32 -> u32 :=
-  | b offset v -> cells.store b (slot b offset) v
+  | b offset v -> (
+    let k     := slot b offset;
+    let limit := get (b, room.slot_bytes);
+    let _     := match k < limit with
+      | true  -> 0
+      | false -> (
+        let _ := forget b limit k;
+        put (b, room.slot_bytes, k + 2)
+      );
+    cells.store b (room.slots + k) v
+  )
+
+// Write two copies of nothing at a time. For an odd number of slots
+// the last pair ends with the slot that set_slot writes next.
+let forget : bytes -> u32 -> u32 -> u32 :=
+  | b from stop -> match from < stop with
+    | false -> 0
+    | true  -> (
+      let _ := cells.store4 b (room.slots + from) 4294967295;
+      forget b (from + 4) stop
+    )
 
 let {pub} in_slot : bytes -> u32 -> u32 :=
   | b offset -> (
-    let v := slot b offset |> cells.load b;
+    let k := slot b offset;
+    let v := match k < get (b, room.slot_bytes) with
+      | true  -> cells.load b (room.slots + k)
+      | false -> nothing;
     match v with
       | _ when v = nothing -> refuse b
       | _                  -> v

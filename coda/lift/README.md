@@ -96,6 +96,14 @@ replace those heights. Both start after the two frame records, and the
 four kinds of entry have disjoint numbers. The image reader checks the
 record bounds first. A call to a body still fails at the caller.
 
+[Frame slots](values.lyr) have a prefix of at most 126 bytes, two per
+value. A walk starts with an empty prefix. A store past the end fills
+the gap with `nothing`. A read outside the prefix sees `nothing` too.
+At a join, any slot beyond the shorter prefix has no value on at least
+one way. Keep the shorter length and compare the slots inside it, where
+two constants can still have the same word under different numbers.
+Opening the join restores that length along with the saved slots.
+
 | In the image | In the module |
 | --- | --- |
 | A slot of a frame, a word on the stack | The value itself, without any instruction |
