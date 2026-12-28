@@ -258,6 +258,12 @@ let ir_clear_code : bytes -> u32 :=
     store_word f ir_case_count_off 0
   )
 
+// Whether the expression before this gave its value, so that the next one runs.
+let ir_goes_on : bytes -> bytes -> bool :=
+  | e f -> match elaborate_failed e with
+    | true  -> false
+    | false -> opposite (ir_blk_ended f (ir_cur_blk f))
+
 let ir_blk_ended : bytes -> u32 -> bool :=
   | f blk -> 0 < load_word f (ir_blk_row blk + 20)
 
@@ -462,12 +468,15 @@ let ir_append_inst_to :
   )
 
 // Append an instruction to the current block, returning its first virtual vid.
+// An instruction behind the end of its block has a caller that did not look. Refuse the
+// program then, since the instruction would run in front of that end.
 let ir_emit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f op a b c vcount at -> (
     let used := load_word f ir_inst_count_off;
     match true with
       | _ when elaborate_failed e              -> 0
       | _ when opposite (used < ir_inst_limit) -> exhausted e limit_steps at
+      | _ when ir_blk_ended f (ir_cur_blk f)   -> unsupported e missing_expression at
       | _ -> (
         let idx    := used + 1;
         let row    := ir_inst_row idx;
@@ -492,39 +501,34 @@ let ir_emit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let ir_end_return : bytes -> u32 -> u32 -> u32 :=
-  | f vstart vcount -> (
-    let row := ir_blk_row (ir_cur_blk f);
-    let _   := store_word f (row + 20) end_return;
-    let _   := store_word f (row + 24) vstart;
-    store_word f (row + 28) vcount
-  )
+  | f vstart vcount -> ir_end f end_return (vstart, vcount, 0) (0, 0, 0)
+
+// End the current block. A block keeps its first end, since nothing runs behind that. A
+// second one would undo a failure that has left the block already.
+let ir_end : bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> u32 :=
+  | f kind first last -> match ir_blk_ended f (ir_cur_blk f) with
+    | true  -> 0
+    | false -> (
+      let row := ir_blk_row (ir_cur_blk f);
+      let (a, b, c) := first;
+      let (x, y, z) := last;
+      let _ := store_word f (row + 20) kind;
+      let _ := store_word f (row + 24) a;
+      let _ := store_word f (row + 28) b;
+      let _ := store_word f (row + 32) c;
+      let _ := store_word f (row + 36) x;
+      let _ := store_word f (row + 40) y;
+      store_word f (row + 44) z
+    )
 
 let ir_end_jump : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | f target vstart vcount -> (
-    let row := ir_blk_row (ir_cur_blk f);
-    let _   := store_word f (row + 20) end_jump;
-    let _   := store_word f (row + 24) target;
-    let _   := store_word f (row + 28) vstart;
-    store_word f (row + 32) vcount
-  )
+  | f target vstart vcount -> ir_end f end_jump (target, vstart, vcount) (0, 0, 0)
 
 let ir_end_tail : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | f decl vstart vcount -> (
-    let row := ir_blk_row (ir_cur_blk f);
-    let _   := store_word f (row + 20) end_tail;
-    let _   := store_word f (row + 24) decl;
-    let _   := store_word f (row + 28) vstart;
-    store_word f (row + 32) vcount
-  )
+  | f decl vstart vcount -> ir_end f end_tail (decl, vstart, vcount) (0, 0, 0)
 
 let ir_end_tail_ref : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | f ref_vid vstart vcount -> (
-    let row := ir_blk_row (ir_cur_blk f);
-    let _   := store_word f (row + 20) end_tail_ref;
-    let _   := store_word f (row + 24) ref_vid;
-    let _   := store_word f (row + 28) vstart;
-    store_word f (row + 32) vcount
-  )
+  | f ref_vid vstart vcount -> ir_end f end_tail_ref (ref_vid, vstart, vcount) (0, 0, 0)
 
 let ir_case_start : bytes -> u32 :=
   | f -> load_word f ir_case_count_off
@@ -546,16 +550,8 @@ let ir_push_case : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let ir_end_switch : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | f scrut cstart ccount def_blk dvstart dvcount -> (
-    let row := ir_blk_row (ir_cur_blk f);
-    let _   := store_word f (row + 20) end_switch;
-    let _   := store_word f (row + 24) scrut;
-    let _   := store_word f (row + 28) cstart;
-    let _   := store_word f (row + 32) ccount;
-    let _   := store_word f (row + 36) def_blk;
-    let _   := store_word f (row + 40) dvstart;
-    store_word f (row + 44) dvcount
-  )
+  | f scrut cstart ccount def_blk dvstart dvcount ->
+    ir_end f end_switch (scrut, cstart, ccount) (def_blk, dvstart, dvcount)
 
 // Create and immediately populate a dedicated trap block.
 let ir_make_trap_block : bytes -> bytes -> u32 -> u32 :=
@@ -617,7 +613,7 @@ let ir_enter_block : bytes -> u32 -> u32 :=
   )
 
 let ir_end_trap : bytes -> u32 :=
-  | f -> store_word f (ir_blk_row (ir_cur_blk f) + 20) end_trap
+  | f -> ir_end f end_trap (0, 0, 0) (0, 0, 0)
 
 let ir_vlist_push : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f vid at -> (
