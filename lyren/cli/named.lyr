@@ -52,19 +52,23 @@ let hash_from : bytes -> u32 -> u32 -> u32 -> u32 :=
           | false -> hash
     )
 
+// Only ASCII identifier bytes join a word. A Unicode operator such as ¬ or ∧ splits
+// from the name beside it, and any declaration with a non-ASCII name fails typed_from
+// and stays whole in the unit.
 let in_word : u32 -> bool :=
   | c -> match true with
     | _ when c - 97 < 26 -> true
     | _ when c - 48 < 10 -> true
     | _ when c = 95      -> true
     | _ when c - 65 < 26 -> true
-    | _                  -> 127 < c
+    | _                  -> false
 
 // Note the words of a line for its file, and those behind a dot for the unit as well.
-// behind tells whether the one at i is. Return where the next line starts.
-let note_line : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+// behind tells whether the one at i is. Return where the next line starts and whether
+// a dot stood last before its break.
+let note_line : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
   | b words whose i end hash behind -> match i < end with
-    | false -> note_either words whose hash behind i
+    | false -> (note_either words whose hash behind i, trailing_dot hash behind)
     | true  -> (
       let c := get (b, i);
       match c - 97 < 26 with
@@ -73,8 +77,12 @@ let note_line : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
           note_line b words whose (i + 1) end longer behind
         )
         | false -> match c with
-          | 10               -> note_either words whose hash behind (i + 1)
-          | 32 when hash = 0 -> note_line b words whose (i + 1) end 0 false
+          | 10 ->
+            (note_either words whose hash behind (i + 1), trailing_dot hash behind)
+          | 32 when hash = 0 -> note_line b words whose (i + 1) end 0 behind
+          | 9 when hash = 0  -> note_line b words whose (i + 1) end 0 behind
+          | 13 when hash = 0 -> note_line b words whose (i + 1) end 0 behind
+          | 47 when hash = 0 -> note_slash b words whose i end behind
           | _ when in_word c -> (
             let longer := (hash + c) * 2654435769;
             note_line b words whose (i + 1) end longer behind
@@ -84,6 +92,26 @@ let note_line : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
             note_line b words whose next end 0 (c = 46)
           )
       )
+
+let note_slash : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
+  | b words whose i end behind -> match starts_comment b i end behind with
+    | true  -> (
+      let (next, _) := note_line b words whose (i + 2) end 0 false;
+      (next, true)
+    )
+    | false -> note_line b words whose (i + 1) end 0 false
+
+let starts_comment : bytes -> u32 -> u32 -> bool -> bool :=
+  | b i end behind -> match behind with
+    | false -> false
+    | true  -> match i + 1 < end with
+      | true  -> get (b, i + 1) = 47
+      | false -> false
+
+let trailing_dot : u32 -> bool -> bool :=
+  | hash behind -> match hash with
+    | 0 -> behind
+    | _ -> false
 
 let note_either : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
   | words whose hash behind next -> match hash with
@@ -99,13 +127,17 @@ let note_either : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
 // Note the words of the lines from i on. A line with nothing but a comment has none, unless
 // it may be one of a string.
 let note_lines : bytes -> bytes -> u32 -> u32 -> u32 -> file_lines -> u32 :=
-  | b words whose i end lines -> match i < end with
+  | b words whose i end lines -> note_lines_from b words whose i end lines false
+
+let note_lines_from :
+  bytes -> bytes -> u32 -> u32 -> u32 -> file_lines -> bool -> u32 :=
+  | b words whose i end lines behind -> match i < end with
     | false -> 0
     | true  -> (
-      let next := match skips_line b i end lines with
-        | true  -> break_from b i end
-        | false -> note_line b words whose i end 0 false;
-      note_lines b words whose next end lines
+      let (next, dot) := match skips_line b i end lines with
+        | true  -> (break_from b i end, behind)
+        | false -> note_line b words whose i end 0 behind;
+      note_lines_from b words whose next end lines dot
     )
 
 let skips_line : bytes -> u32 -> u32 -> file_lines -> bool :=
@@ -369,13 +401,6 @@ let typed_name : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match i + 12 < end with
     | false -> 0
     | true  -> typed_from b (path_start b i end) end
-
-let is_public : bytes -> u32 -> bool :=
-  | b i -> match get (b, i + 4) with
-    | 123 -> match load_word b (i + 5) = pub_letters with
-      | true  -> get (b, i + 9) = 32
-      | false -> false
-    | _   -> false
 
 // The start of a word if a type follows it, or zero.
 let typed_from : bytes -> u32 -> u32 -> u32 :=

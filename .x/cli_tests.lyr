@@ -166,6 +166,7 @@ let names_place : bytes -> bytes -> u32 :=
 let driver_checks : u32 -> u32 -> u32 :=
   | dir driver -> (
     let _ := check_tests dir driver;
+    let _ := narrow_library_refs dir driver;
     let _ := pair_checks dir driver;
     coda_next_check dir driver
   )
@@ -600,4 +601,60 @@ let other_filter : bytes -> u32 -> u32 -> u32 :=
     let known := cat (literal "cp mute/lint.id mute/") tool   (literal ".id\t");
     let shell := cat (literal "/bin/sh\t-c\t") place moved;
     cat (append shell mute) (cat tool ready known) driver
+  )
+
+// Pruning {package} and {super} library declarations must keep names behind Unicode
+// prefix operators, whitespace or line breaks after a dot, and scoped re-exports.
+let narrow_library_refs : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let p0    := literal "tools=$(dirname \"$(readlink -f \"$0\")\") && rm -rf npr";
+    let p1    := literal " && cp -R \"$tools\" npr && mkdir -p npr/std/nprobe\t";
+    let _     := command dir (cat (literal "/bin/sh\t-c\t") (append p0 p1) driver);
+    let std   := join dir (literal "npr/std/nprobe");
+    let ch0   := "let {package} hidden_flag : bool := false\n";
+    let ch1   := "let {super} super_flag : bool := false\n";
+    let _     := narrow_mod std "child" (append (literal ch0) (literal ch1));
+    let re    := literal "let {package} env.std.nprobe.child.(hidden_flag)\n";
+    let _     := narrow_mod std "reexp" re;
+    let imp_c := "let env.std.nprobe.child";
+    let pub_r := "\nlet {pub} run : () -> bool :=\n  | () -> ";
+    let _     := narrow_fn std "not_pkg" imp_c ".(hidden_flag)" pub_r
+      "\xc2\xachidden_flag\n";
+    let _ := narrow_fn std "not_sup" imp_c ".(super_flag)" pub_r
+      "\xc2\xacsuper_flag\n";
+    let _ := narrow_fn std "dot_sp" imp_c "" pub_r "child. hidden_flag\n";
+    let _ := narrow_fn std "dot_nl" imp_c "" pub_r "child.\n    hidden_flag\n";
+    let _ := narrow_fn std "dot_cm" imp_c "" pub_r "child. // hello\n    hidden_flag\n";
+    let _ := narrow_fn std "re_use" "let env.std.nprobe.reexp" "" pub_r
+      "reexp.hidden_flag\n";
+    let lyr := join dir (literal "npr/lyr");
+    let _   := narrow_run dir lyr "not_pkg" "value true\n";
+    let _   := narrow_run dir lyr "not_sup" "value true\n";
+    let _   := narrow_run dir lyr "dot_sp"  "value false\n";
+    let _   := narrow_run dir lyr "dot_nl"  "value false\n";
+    let _   := narrow_run dir lyr "dot_cm"  "value false\n";
+    narrow_run dir lyr "re_use" "value false\n"
+  )
+
+let narrow_fn : u32 -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | std name imp tail pub body -> (
+    let head := cat (literal imp) (literal tail) (literal pub);
+    narrow_mod std name (append head (literal body))
+  )
+
+let narrow_mod : u32 -> bytes -> u32 -> u32 :=
+  | std name body -> (
+    let hdr  := cat (literal "let env.module := env.std.nprobe.") (literal name) (lf 0);
+    let leaf := append (literal name) (literal ".lyr");
+    save (join std leaf) (append body hdr)
+  )
+
+let narrow_run : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | dir lyr name want -> (
+    let leaf := append (literal "nprobe_") (append (literal name) (literal ".lyr"));
+    let src  := cat (literal "let env.std.nprobe.") (literal name)
+      (literal ".(run)\nlet main := | () -> run ()\n");
+    let _   := save (join dir leaf) src;
+    let out := command dir (cat lyr (literal "\texec\t--dialect\tfull\t") leaf);
+    ensure (is out want) "Pruned a referenced narrow library declaration.\n"
   )
