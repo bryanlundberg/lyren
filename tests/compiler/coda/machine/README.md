@@ -46,6 +46,17 @@ misses the return in [entries](../graph/modules/entries.json). Following just
 one way into the join in [repeated](../graph/modules/repeated.json) loses
 what the other way must bring.
 
+In [hash](../graph/modules/hash.json), `mix` uses its first input between
+two calls to `rotate`. Recording only the last call loses that input. In
+block 2 of `ways` in [through](../graph/modules/through.json), the product
+immediately before the call must survive it. Starting the result range one
+value too early loses the product.
+
+The first call is recorded by form. The search for later calls asks
+`words.leaves`. In [referred_less](../graph/modules/referred_less.json),
+`shared` returns the result of its first indirect call after making another.
+Missing the second call loses that result.
+
 A mistake that no module of a line shows can still pass. So add a line with each
 new rule of the allocator, and see that it is refused.
 

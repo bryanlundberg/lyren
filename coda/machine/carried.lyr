@@ -54,8 +54,6 @@ let env.package.machine.needs
 
 let env.package.machine.lasts
 
-let env.package.machine.wishes
-
 // A byte for each value in the table of needs.lyr, which wishes.lyr clears before it
 // reads it. It has `places.value_room` of them.
 let row : u32 -> u32 :=
@@ -187,17 +185,16 @@ let crossing : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let n    := flow.nth b reached k;
       let list := flow.start b n;
-      let v    := flow.first_value b n;
-      let next := v + cells.load b list;
       let at   := code.after_list b list;
       let stop := flow.ending b n;
-      let call := wishes.find_call b at stop 1;
-      let _    := match true with
-        | _ when call = lasts.beyond -> 0
-        | _ -> (
-          let _ := lasts.block b n;
-          let _ := needs.head b n |> keep_list b call;
-          let _ := keep b call v next;
+      let _    := match lasts.find_call b at stop 1 with
+        | call when call = lasts.beyond -> 0
+        | call -> (
+          let _    := lasts.block b n;
+          let v    := flow.first_value b n;
+          let next := v + cells.load b list;
+          let _    := needs.head b n |> keep_list b call;
+          let _    := keep b call v next;
           keep_body b at stop next 1 call
         );
       crossing b reached (k + 1)
@@ -224,17 +221,22 @@ let keep : bytes -> u32 -> u32 -> u32 -> u32 :=
       keep b call (v + 1) stop
     )
 
+// The results of a call can cross only a later call. Once there is none,
+// neither they nor any following definition can cross one.
 let keep_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at stop v i call -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let next  := code.after b at;
+      let (next, end) := code.step b at v;
       let later := match i < call with
         | true  -> call
-        | false -> wishes.find_call b next stop (i + 1);
-      let end := v + code.defined b at;
-      let _   := keep b later v end;
-      keep_body b next stop end (i + 1) later
+        | false -> lasts.find_call b next stop (i + 1);
+      match later with
+        | _ when later = lasts.beyond -> 0
+        | _ -> (
+          let _ := keep b later v end;
+          keep_body b next stop end (i + 1) later
+        )
     )
 
 // Two questions about the operands of the edges: whether one gains what the input

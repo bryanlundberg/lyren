@@ -211,12 +211,11 @@ verifier refuses, and says so before it says that a module is unsupported.
 
 ## Operand places
 
-[operand_places.lyr](operand_places.lyr) checks the [graph](../../../../coda/graph/code.lyr)
-and [machine](../../../../coda/machine/operands.lyr) walks for every low byte
-and both type parities. The layout gives the expected bounds. Lists at offsets
-2, 4 and 6 end at 6, 12 and 16. A shuffle skips sixteen bytes. The machine walk
-resumes behind even a literal, stops at an ending and finds the reference of
-`call_ref` and `tail_ref` at offset 2, separate from their lists.
+[operand_places.lyr](operand_places.lyr) checks every low byte at both type parities.
+[Lists](../../../../coda/graph/code.lyr) at offsets 2, 4 and 6 end at 6, 12 and 16.
+A shuffle skips 16 bytes. The [lowerer](../../../../coda/machine/operands.lyr) passes
+literals, stops at endings and reads the reference of `call_ref` and `tail_ref` at
+offset 2. Only `call`, `call_ref`, `spawn` and `join` give the search their number.
 
 ## Runs
 

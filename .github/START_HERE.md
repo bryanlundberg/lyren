@@ -236,6 +236,11 @@ among values numbered before the last block.
 [Suite 55](../tests/compiler/coda/machine/README.md#wrong-allocators) checks
 the last eligible value in two blocks and links to earlier uses and incoming edges.
 
+The [allocator](../coda/machine/README.md#how-a-spot-is-chosen) records the
+first call in each block while collecting wishes. The search for reads across
+calls resumes behind that call. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places)
+checks all four call forms. Suite 55 checks the recorded result range.
+
 The [lowerer](../coda/machine/operands.lyr) uses the operand offsets of the
 [Coda vocabulary](../coda/graph/vocabulary.lyr) and resumes at the end of each
 range. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places) checks

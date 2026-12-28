@@ -28,8 +28,6 @@ let env.package.arch.forms
 
 let env.package.machine.needs
 
-let env.package.machine.lasts
-
 let env.package.machine.passing
 
 // What a value asks for: no spot, any spot, or one that calls leave alone.
@@ -115,6 +113,11 @@ let arrivals : bytes -> u32 -> u32 -> u32 -> u32 :=
       arrivals b (v + 1) stop more
     )
 
+// The incoming ways of needs.lyr have served their purpose. Their 32 KiB
+// hold eight bytes per block in visit order until weights.lyr takes over.
+let first_call : u32 -> u32 :=
+  | k -> tables.ways + 8 * k
+
 let look : bytes -> u32 -> u32 -> u32 :=
   | b reached k -> match k with
     | _ when k = reached -> 0
@@ -123,29 +126,26 @@ let look : bytes -> u32 -> u32 -> u32 :=
       let list := flow.start b n;
       let v    := flow.first_value b n + cells.load b list;
       let last := flow.ending b n;
-      let _    := body b (code.after_list b list) last v;
+      let here := first_call k;
+      let _    := cells.store4 b here 0;
+      let _    := body b (code.after_list b list) last v here;
       let _    := ending b last;
       let (way, left) := code.first_edge b last;
       let _ := edges b way left;
       look b reached (k + 1)
     )
 
-let body : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop v -> match at with
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v here -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let count := code.defined b at;
-      let _     := define b at v count;
-      let _     := match code.form b at with
+      let (following, next) := code.step b at v;
+      let _ := define b at v (next - v);
+      let _ := match code.form b at with
         | words.literal  -> 0
         | words.pair     -> pair b at
         | words.single   -> need_held b (at + 2)
-        | words.calling  -> (
-          let _ := cells.store b tables.calls 1;
-          let _ := arrivals b v (v + count) passing.nothing;
-          let (from, end) := operands.of b at;
-          passed b from end passing.nothing
-        )
+        | words.calling  -> call b here at v next
         | words.acting   -> acting b at
         | words.charging -> 0
         | words.on_vectors  -> (
@@ -163,30 +163,37 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 :=
         | words.referring   -> 0
         | words.testing     -> 0
         | words.calling_ref -> (
-          let _ := cells.store b tables.calls 1;
-          let _ := arrivals b v (v + count) passing.nothing;
           let _ := need b (at + 2);
-          let (from, end) := operands.of b at;
-          passed b from end passing.nothing
+          call b here at v next
         )
         | words.atomic   -> (
           let (from, end) := operands.of b at;
           moved b from end
         )
-        | words.spawning -> (
-          let _ := cells.store b tables.calls 1;
-          let _ := arrivals b v (v + count) passing.nothing;
-          let (from, end) := operands.of b at;
-          passed b from end passing.nothing
-        )
-        | words.joining  -> (
-          let _ := cells.store b tables.calls 1;
-          let (from, end) := operands.of b at;
-          passed b from end passing.nothing
-        )
+        | words.spawning -> call b here at v next
+        | words.joining  -> call b here at v next
         | words.formless -> 0;
-      body b (code.after b at) stop (v + count)
+      body b following stop next here
     )
+
+let call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b here at v next -> (
+    let _ := arrivals b v next passing.nothing;
+    let (from, end) := operands.of b at;
+    let _ := remember b here end v next;
+    passed b from end passing.nothing
+  )
+
+// Resume just behind the first call. The two value numbers delimit its
+// results, including the empty range. Both fit in a cell (places.value_room).
+let remember : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b here end v next -> match cells.load4 b here with
+    | 0 -> (
+      let _ := cells.store b tables.calls 1;
+      let _ := cells.store4 b here end;
+      cells.store4 b (here + 4) (v + 65536 * next)
+    )
+    | _ -> 0
 
 // Two values with the same bits need no move if they have the same spot. A word and
 // a float never have, and a wish for that would take the place of a better one, as
@@ -357,22 +364,15 @@ let cross : bytes -> u32 -> u32 -> u32 :=
   | b reached k -> match k with
     | _ when k = reached -> 0
     | _ -> (
-      let n    := flow.nth b reached k;
-      let list := flow.start b n;
-      let v    := flow.first_value b n + cells.load b list;
-      let _    := code.after_list b list |> before_call b (flow.ending b n) v;
+      let here := first_call k;
+      let _    := match cells.load4 b here with
+        | 0  -> 0
+        | at -> (
+          let stop := flow.nth b reached k |> flow.ending b;
+          let pair := cells.load4 b (here + 4);
+          behind_call b at stop (pair / 65536) (pair % 65536)
+        );
       cross b reached (k + 1)
-    )
-
-// Nothing in front of the first call matters.
-let before_call : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b stop v at -> match at with
-    | _ when at = stop -> 0
-    | _ -> (
-      let (next, more) := code.step b at v;
-      match code.operation b at |> words.leaves with
-        | true  -> behind_call b next stop more v
-        | false -> before_call b stop more next
     )
 
 let behind_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -433,25 +433,3 @@ let cross_one : bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> match get (b, tables.traits + x) with
       | 1 -> put (b, tables.traits + x, 2)
       | _ -> 0
-
-// The number of the first call from here on. A block without one has it
-// beyond its end.
-let {pub} find_call : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop i -> match at with
-    | _ when at = stop -> lasts.beyond
-    | _ -> match code.form b at with
-      | words.literal     -> find_call b (code.after b at) stop (i + 1)
-      | words.pair        -> find_call b (code.after b at) stop (i + 1)
-      | words.single      -> find_call b (code.after b at) stop (i + 1)
-      | words.calling     -> i
-      | words.acting      -> find_call b (code.after b at) stop (i + 1)
-      | words.charging    -> find_call b (code.after b at) stop (i + 1)
-      | words.on_vectors  -> find_call b (code.after b at) stop (i + 1)
-      | words.on_floats   -> find_call b (code.after b at) stop (i + 1)
-      | words.referring   -> find_call b (code.after b at) stop (i + 1)
-      | words.testing     -> find_call b (code.after b at) stop (i + 1)
-      | words.calling_ref -> i
-      | words.atomic      -> find_call b (code.after b at) stop (i + 1)
-      | words.spawning    -> i
-      | words.joining     -> i
-      | words.formless    -> lasts.beyond
