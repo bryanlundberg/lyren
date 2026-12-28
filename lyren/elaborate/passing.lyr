@@ -10,7 +10,7 @@ let env.s0.mem.(bytes)
 // leave room for it. After a finding the callee may be no function.
 let end_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head argument base callee result -> match elaborate_failed e with
-      | true  -> 0
+      | true  -> end_value e base held_by_value false
       | false -> (
         let found := find_local b e head;
         let makes := constructs b e head found callee;
@@ -394,3 +394,72 @@ let joined_path : u32 -> u32 -> u32 :=
     | _ when outer < 32   -> outer + inner % 32768 * 32
     | _ when outer < 1024 -> outer + inner % 1024  * 1024
     | _                   -> outer + inner % 32    * 32768
+
+// Whether a loan of a temporary stays live past the end of a body whose names
+// start at mark. A dropped temporary without doubt was computed in this body
+// and cannot outlive it, even if its lifetime reached the end of the body.
+let temporary_stays : u32 -> u32 -> bool -> bool :=
+  | place mark doubtful -> match sort_of place with
+    | name_place _     -> true
+    | read_place _     -> true
+    | computed_place n -> n - 1 < mark
+    | no_place -> match place = place_dropped with
+      | true  -> doubtful
+      | false -> true
+
+// Report a temporary that escapes a body. A proven escape supersedes an earlier
+// live-loan uncertainty from reading a local bound to that temporary.
+let escape_temporary : bytes -> bool -> u32 -> u32 :=
+  | e doubtful at -> (
+    let _ := match true with
+      | _ when doubtful            -> 0
+      | _ when live_loan_unclear e -> forget_verdict e
+      | _                          -> 0;
+    loan_conflict e doubtful at
+  )
+
+let live_loan_unclear : bytes -> bool :=
+  | e -> match true with
+    | _ when opposite (verdict e = verdict_unsupported)   -> false
+    | _ when opposite (verdict_detail e = missing_region) -> false
+    | _ -> load_word e told_reason = reason_live_loan
+
+// Whether the final local name of a sequence holds a sure loan of a dropped
+// temporary that would escape if the sequence returns into a body result.
+let returns_dropped_local : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e first trailing kept -> match true with
+    | _ when 0 < trailing -> false
+    | _ when first = 0    -> false
+    | _ when opposite (live_loan_unclear e) -> false
+    | _ when loan_free e kept               -> false
+    | _ -> (
+      let last  := last_element b first 65536;
+      let inner := match last with
+        | 0 -> 0
+        | _ -> unwrapped b last;
+      match true with
+        | _ when inner = 0 -> false
+        | _ when opposite (node_kind b inner = tree_name) -> false
+        | _ -> match find_local b e inner with
+          | 0     -> false
+          | found -> holds_sure_dropped e 0 found
+    )
+
+let last_element : bytes -> u32 -> u32 -> u32 :=
+  | b node fuel -> match fuel with
+    | 0 -> 0
+    | _ -> match next_sibling b node with
+      | 0    -> node
+      | next -> last_element b next (fuel - 1)
+
+let holds_sure_dropped : bytes -> u32 -> u32 -> bool :=
+  | e i holder -> match i < loan_count e with
+    | false -> false
+    | true  -> match true with
+      | _ when opposite (loan_place e i = place_dropped) ->
+        holds_sure_dropped e (i + 1) holder
+      | _ when opposite (loan_holder e i = holder)     ->
+        holds_sure_dropped e (i + 1) holder
+      | _ when mask_has (loan_flags e i) loan_doubtful ->
+        holds_sure_dropped e (i + 1) holder
+      | _                                              -> true

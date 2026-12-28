@@ -285,7 +285,7 @@ let lend_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
     | _ when type_kind e found = type_ref   ->
       reject_because e reason_read_only 0 rule_type (step_start b node)
     | _ when opposite (names_own_part b e node) ->
-      unsupported e missing_expression at
+      refuse_unowned_part b e node ty at
     | _ when opposite last    -> ty
     | _ when crowded b e node -> unsupported e missing_region at
     | _ -> (
@@ -294,6 +294,33 @@ let lend_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
         | true  -> 0
         | false -> ty
     )
+
+// A mut loan of a field or element that does not start at a local has no writable
+// place when no loan lies on the path to it. A temporary value is rejected as
+// nowhere, while a path behind a loan or through a choice or letter stays unsupported.
+let refuse_unowned_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node ty at -> (
+    let root   := projected_place b e node;
+    let behind := loan_before b e node;
+    let owner  := match node_kind b root = tree_name with
+      | true  -> find_local b e root
+      | false -> 0;
+    let kind := type_kind e behind;
+    match true with
+      | _ when 0 < owner            -> unsupported e missing_expression at
+      | _ when kind = type_ref      -> unsupported e missing_expression at
+      | _ when kind = type_mut      -> unsupported e missing_expression at
+      | _ when kind = type_meta     -> unsupported e missing_expression at
+      | _ when kind = type_slice    -> unsupported e missing_expression at
+      | _ when chooses_place b root -> unsupported e missing_expression at
+      | _ when node_kind b root = tree_name -> unsupported e missing_expression at
+      | _ -> (
+        let _ := refuse_temporary_at b e root at;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> ty
+      )
+  )
 
 // The value being computed has a loan of a part of a local, counted from one, that goes
 // into a call. An exclusive one starts with the call, see start_loans. Two elements that

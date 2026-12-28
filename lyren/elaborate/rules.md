@@ -504,10 +504,12 @@ have the rules for [guards and patterns](guards.md) and for
   and `p.name` of a local `p : mut {r} t` lends that field alone from there on, so any
   other loan of it ends. The same holds for `xs[i]`, since indexing selects a
   [place](../.x/spec/30-execution.md#indexing) too. A `mut r` without a region gives a
-  `mut` without one. Unsupported are a `mut` of a part of an own local, or for a named
-  region of a loan without one, one of an element that is not directly in a local array
-  or slice, a field of what a stored `mut` lends, a stored text or slice as a `ref`, a
-  named region that no loan on the path has and a field of a temporary. With no type
+  `mut` without one. Returning a shared loan of a part of a temporary from a body
+  is an ownership error, and an exclusive loan of a part of a temporary is an
+  ownership error at the part. Unsupported are a `mut` of a part of an own local,
+  or for a named region of a loan without one, one of an element that is not
+  directly in a local array or slice, a field of what a stored `mut` lends, a
+  stored text or slice as a `ref` and a named region that no loan on the path has. With no type
   needed, a function lends the field [for its result](loans.md#a-field-as-the-result),
   and elsewhere one that does not copy is still unsupported. See
   [demands.lyr](demands.lyr) and its [cases](../.x/tests/ownership/projections/results.lyr).

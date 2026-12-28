@@ -301,7 +301,8 @@ let temporary_receiver := (
       | b -> (make b).age
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := escaping_loan,
     at := (line := 11, text := "(make b).age"),
@@ -451,4 +452,203 @@ let packed_octet := (
     verdict := accept,
     inferred := "ref (layout packed header) -> ref u8",
   ),
+)
+
+// A record literal constructed in the body ends with it too.
+let temporary_literal := (
+  id := "MEM.PROJ.751",
+  source := raw """
+    let person := (
+      name : box u8,
+      age  : u8
+    )
+
+    let target : box u8 -> ref u8 :=
+      | b -> (person (name := b, age := 7)).age
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 7, text := "(person ("),
+    message := "The literal record ends with the body.",
+  ),
+)
+
+// A nested field of a temporary ends with the body as well.
+let temporary_nested := (
+  id := "MEM.PROJ.752",
+  source := raw """
+    let person := (
+      name : box u8,
+      age  : u8
+    )
+
+    let outer := (
+      inner : person,
+      id    : u8
+    )
+
+    let make : box u8 -> outer :=
+      | b -> outer (inner := person (name := b, age := 7), id := 1)
+
+    let target : box u8 -> ref u8 :=
+      | b -> (make b).inner.age
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 15, text := "(make b).inner.age"),
+    message := "The outer temporary ends with the body.",
+  ),
+)
+
+// A labeled component of a temporary product cannot escape either.
+let temporary_component := (
+  id := "MEM.PROJ.753",
+  source := raw """
+    let make : box u8 -> (a : box u8, b : u8) :=
+      | x -> (a := x, b := 7)
+
+    let target : box u8 -> ref u8 :=
+      | x -> (make x).b
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 5, text := "(make x).b"),
+    message := "The temporary product ends with the body.",
+  ),
+)
+
+// An element of a temporary array ends with the body.
+let temporary_element := (
+  id := "MEM.PROJ.754",
+  source := raw """
+    let target : () -> ref u8 :=
+      | () -> ([u8 1, 2])[0]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 2, text := "([u8 1, 2])[0]"),
+    message := "The temporary array ends with the body.",
+  ),
+)
+
+// A temporary has no writable place for an exclusive field loan.
+let temporary_exclusive := (
+  id := "MEM.PROJ.755",
+  source := raw """
+    let person := (
+      name : box u8,
+      age  : u8
+    )
+
+    let make : box u8 -> person :=
+      | b -> person (name := b, age := 7)
+
+    let target : box u8 -> mut u8 :=
+      | b -> (make b).age
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := exclusive_place,
+    at := (line := 10, text := "(make b).age"),
+    message := "The temporary record has no writable place.",
+  ),
+)
+
+// Binding a field loan of a temporary to a local cannot save an escape.
+let temporary_local := (
+  id := "MEM.PROJ.756",
+  source := raw """
+    let person := (
+      name : box u8,
+      age  : u8
+    )
+
+    let make : box u8 -> person :=
+      | b -> person (name := b, age := 7)
+
+    let target : box u8 -> ref u8 :=
+      | b -> (
+        let r : ref u8 := (make b).age;
+        r
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 10, text := "("),
+    message := "The temporary ends with the body despite the local name.",
+  ),
+)
+
+// A borrowed call result carries the caller's loan, not a temporary.
+let borrowed_call_receiver := (
+  id := "MEM.PROJ.758",
+  source := raw """
+    let person := (
+      name : box u8,
+      age  : u8
+    )
+
+    let pick : ref person -> ref person :=
+      | r -> r
+
+    let target : ref person -> ref u8 :=
+      | r -> (pick r).age
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// Reading a copyable field of a temporary by value keeps no loan.
+let temporary_copied_value := (
+  id := "MEM.PROJ.759",
+  source := raw """
+    let person := (
+      name : box u8,
+      age  : u8
+    )
+
+    let make : box u8 -> person :=
+      | b -> person (name := b, age := 7)
+
+    let target : box u8 -> u8 :=
+      | b -> (make b).age
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// A temporary field lent to a callee that returns a value does not escape.
+let temporary_argument := (
+  id := "MEM.PROJ.760",
+  source := raw """
+    let person := (
+      name : box u8,
+      age  : u8
+    )
+
+    let make : box u8 -> person :=
+      | b -> person (name := b, age := 7)
+
+    let read : ref u8 -> u8 :=
+      | n -> n + 1
+
+    let target : box u8 -> u8 :=
+      | b -> read (make b).age
+    """,
+  check := (status := pass, checker := next, verdict := accept),
 )
