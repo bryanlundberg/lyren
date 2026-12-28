@@ -3,7 +3,8 @@
 // A fix inserts the one spelling a missing node can take, or replaces a = that stands
 // for := or a character that the lexer rejects: an invisible one, a fullwidth form
 // or a curly double quote. In the text of a string it doubles a backslash that starts
-// no escape and puts braces around a scalar written as in other languages.
+// no escape and puts braces around a scalar written as in other languages. In a char
+// it removes such a backslash.
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
@@ -47,12 +48,15 @@ let count_visit : bytes -> u32 :=
 let fix_limit := 64
 
 // Offer a fix for a node that starts inside the range, at most 64 of them. A string may
-// start before the range and still hold a backslash in it.
+// start before the range and still hold a backslash in it. A char has the kind of a
+// number once lyren/elaborate/leaves.lyr has read it, so its quote tells it apart.
 let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b uri state cursor node parent -> (
     let at := node_start b node;
     match node_kind b node with
-      | 3 -> backslash_fixes b uri state cursor node
+      | 3  -> backslash_fixes b uri state cursor node
+      | 37 -> char_fix b uri state cursor at
+      | 2 when source_byte b at = 39          -> char_fix b uri state cursor at
       | _ when at < load_word state 0         -> 0
       | _ when load_word state 4 < at         -> 0
       | _ when fix_limit = load_word state 12 -> 0
@@ -98,12 +102,13 @@ let hole_reached : bytes -> u32 -> u32 -> bool :=
     | _ -> node_start b hole < i + 1
 
 // What a fix makes of a backslash: nothing of an escape or of a mistake whose intent
-// it cannot tell, a second backslash, or braces around the four hex digits after \u in
-// which other languages write a scalar, as in \u00e9.
+// it cannot tell, a second backslash, braces around the four hex digits after \u in
+// which other languages write a scalar, as in \u00e9, or, in a char, no backslash.
 let repair := (
   | no_repair
   | doubled
   | braced
+  | removed
 )
 
 // The repair of the backslash at i. After \x, two hex digits name the octet of a byte
@@ -172,6 +177,11 @@ let repair_fix : bytes -> bytes -> bytes -> bytes -> u32 -> repair -> u32 :=
         let _ := say_text "Put the hex digits in braces" 0;
         fix_edit b uri state cursor (at + 2) (at + 6) (braced_digits b (at + 2))
       )
+      | removed   -> (
+        let _ := fix_opening state;
+        let _ := say_text "Remove the backslash" 0;
+        fix_edit b uri state cursor at (at + 1) ""
+      )
 
 // The four hex digits from i as written, in braces.
 let braced_digits : bytes -> u32 -> bytes :=
@@ -189,6 +199,26 @@ let copy_digits : bytes -> bytes -> u32 -> u32 -> bytes :=
       let _ := put (text, at, source_byte b i);
       copy_digits b text (i + 1) (at + 1)
     )
+
+// A char holds one scalar, so a doubled backslash would make two. Behind a backslash
+// that starts no escape, as in '\q', the character itself is meant: the fix removes the
+// backslash. \u takes braces as in a text, and \x, which no char holds, gets no fix.
+let char_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b uri state cursor at -> match source_byte b (at + 1) with
+    | 92 -> repair_fix b uri state cursor (at + 1) (char_repair b (at + 1))
+    | _  -> 0
+
+let char_repair : bytes -> u32 -> repair :=
+  | b i -> (
+    let c := source_byte b (i + 1);
+    match c with
+      | 117 -> match scalar_repair b (i + 2) with
+        | braced -> braced
+        | _      -> no_repair
+      | 120 -> no_repair
+      | _ when known_escape c -> no_repair
+      | _                     -> removed
+  )
 
 let missing_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b uri state cursor node parent at -> (
