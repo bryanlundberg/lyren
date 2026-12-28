@@ -1,0 +1,421 @@
+// MEM.PLACE - Chapters 02, 26 and 29. Transfer of the loop state.
+
+// Passing a box to the next pattern transfers ownership exactly once.
+let transfer := (
+  id := "MEM.PLACE.243",
+  source := raw """
+    let go : u32 -> u32 / diverge, alloc, fail oom :=
+      | n -> loop (n, box 5) with
+        | (0, b) -> (
+          match b with
+            | (box x) -> x
+        )
+        | (k, b) -> next (k - 1, b)
+
+    let main :=
+      | () -> go 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "5",
+    drops := ("go",),
+    destroys := ("box",),
+    native := pending,
+  ),
+)
+
+// The state must be complete before control can return to the header.
+let empty_transfer := (
+  id := "MEM.PLACE.244",
+  source := raw """
+    let go : u32 -> u32 / diverge, alloc, fail oom :=
+      | n -> loop (n, box 5) with
+        | (0, b) -> (
+          match b with
+            | (box x) -> x
+        )
+        | (k, b) -> (
+          let old := b;
+          next (k - 1, b)
+        )
+
+    let main :=
+      | () -> go 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 9, text := "b)"),
+    message := "The state asks for b after it moved.",
+  ),
+)
+
+// A linear obligation cannot be abandoned by next.
+let duty_left := (
+  id := "MEM.PLACE.245",
+  law := "R002",
+  source := raw """
+    let handle := new u32
+
+    let go : u32 -> u32 / diverge :=
+      | n -> loop n with
+        | 0 -> 1
+        | k -> (
+          let t := linear (handle k);
+          next (k - 1)
+        )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unused_linear,
+    at := (line := 8, text := "next"),
+    message := "The iteration still owes t.",
+  ),
+)
+
+// The explicit drop discharges the duty before each next.
+let duty_done := (
+  id := "MEM.PLACE.246",
+  law := "R002",
+  source := raw """
+    let handle := new u32
+
+    let go : u32 -> u32 / diverge :=
+      | n -> loop n with
+        | 0 -> 1
+        | k -> (
+          let t := linear (handle k);
+          drop t;
+          next (k - 1)
+        )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1",
+    drops := ("go", "go"),
+    destroys := ("handle", "handle"),
+    native := pending,
+  ),
+)
+
+// Both arms of a final match may return to the same loop.
+let tail_match := (
+  id := "MEM.PLACE.247",
+  source := raw """
+    let go : u32 -> u32 / diverge :=
+      | n -> loop n with
+        | 0 -> 9
+        | k -> match k with
+          | 1 -> next 0
+          | _ -> next (k - 1)
+
+    let main :=
+      | () -> go 4
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    native := pending,
+  ),
+)
+
+// The inner loop restores the outer transition on exit.
+let nearest_loop := (
+  id := "MEM.PLACE.248",
+  source := raw """
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 0;
+        loop n with
+          | 0 -> x
+          | k -> (
+            loop k with
+              | 0 -> ()
+              | i -> (
+                x := x + 1;
+                next (i - 1)
+              );
+            next (k - 1)
+          )
+      )
+
+    let main :=
+      | () -> go 4
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "10",
+    native := pending,
+  ),
+)
+
+// Failure after several transitions drops the state once.
+let failure := (
+  id := "MEM.PLACE.249",
+  source := raw """
+    let go : u32 -> u32 / diverge, alloc, fail oom, fail u8 :=
+      | n -> loop (n, box 5) with
+        | (0, b) -> fail (u8 1)
+        | (k, b) -> next (k - 1, b)
+
+    let main : () -> u32 / diverge, alloc, fail oom :=
+      | () -> match (with (attempt u8) (go 3)) with
+        | ok n  -> n
+        | err _ -> 9
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("go",),
+    destroys := ("box",),
+    native := pending,
+  ),
+)
+
+// Resuming a body and a state expression continues the same iteration.
+let resume := (
+  id := "MEM.PLACE.250",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let go : u32 -> u32 / diverge, async, log :=
+      | n -> loop n with
+        | 0 -> 9
+        | k -> (
+          log "step";
+          give_turn ();
+          next (
+            give_turn ();
+            k - 1
+          )
+        )
+
+    let main :=
+      | () -> (
+        let (a, b) := (join (future (go 2), future (u32 1))).await;
+        log "done";
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("step", "step", "done"),
+    drops := (),
+    native := pending,
+  ),
+)
+
+// Cancellation inside the arm drops the held state.
+let cancel_arm := (
+  id := "MEM.PLACE.251",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let go : u32 -> u32 / diverge, async, alloc, fail oom :=
+      | n -> loop (n, box 5) with
+        | (0, b) -> 1
+        | (k, b) -> (
+          give_turn ();
+          next (k - 1, b)
+        )
+
+    let main :=
+      | () -> (race (future (go 3), future (u32 9))).await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("go",),
+    destroys := ("box",),
+    native := pending,
+  ),
+)
+
+// Cancellation before the state transfer still drops its owner.
+let cancel_state := (
+  id := "MEM.PLACE.252",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let go : u32 -> u32 / diverge, async, alloc, fail oom :=
+      | n -> loop (n, box 5) with
+        | (0, b) -> 1
+        | (k, b) -> next (
+          give_turn ();
+          (k - 1, b)
+        )
+
+    let main :=
+      | () -> (race (future (go 3), future (u32 9))).await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("go",),
+    destroys := ("box",),
+    native := pending,
+  ),
+)
+
+// Bindings with the two names remain ordinary calls.
+let declared_names := (
+  id := "MEM.PLACE.253",
+  source := raw """
+    let loop : u32 -> (u32 -> u32) -> u32 :=
+      | n f -> f n
+
+    let next : u32 -> u32 :=
+      | n -> n + 3
+
+    let main :=
+      | () -> loop 4 with
+        | k -> next k
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pass,
+  ),
+)
+
+// A call followed by another step cannot return to the header.
+let not_tail := (
+  id := "MEM.PLACE.254",
+  source := raw """
+    let go : u32 -> u32 / diverge :=
+      | n -> loop n with
+        | 0 -> 3
+        | k -> (
+          next (k - 1);
+          4
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unbound_name,
+    at := (line := 5, text := "next"),
+    message := "Only a tail position provides next.",
+  ),
+)
+
+// A back edge has the type of the initial state.
+let wrong_state := (
+  id := "MEM.PLACE.255",
+  source := raw """
+    let go : u32 -> u32 / diverge :=
+      | n -> loop n with
+        | 0 -> 1
+        | k -> next true
+
+    let main :=
+      | () -> go 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 4, text := "true"),
+    message := "The state must be a u32.",
+  ),
+)
+
+// A transition needs the diverge effect.
+let pure_loop := (
+  id := "MEM.PLACE.256",
+  source := raw """
+    let go : u32 -> u32 :=
+      | n -> loop n with
+        | 0 -> 1
+        | k -> next (k - 1)
+
+    let main :=
+      | () -> go 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 1, text := ": u32"),
+    message := "The signature omits diverge.",
+  ),
+)
+
+// The state must be covered, just as the subject of a match must be.
+let missing_arm := (
+  id := "MEM.PLACE.257",
+  source := raw """
+    let go : u32 -> u32 / diverge :=
+      | n -> loop n with
+        | 0 -> 1
+
+    let main :=
+      | () -> go 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_case,
+    at := (line := 2, text := "loop"),
+    message := "Only zero has an arm.",
+  ),
+)

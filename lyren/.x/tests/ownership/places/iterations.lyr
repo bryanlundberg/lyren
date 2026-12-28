@@ -1,0 +1,407 @@
+// MEM.PLACE - Chapters 02 and 26. Only next returns to the loop header.
+
+// A second execution would move the same owner again.
+let used_again := (
+  id := "MEM.PLACE.231",
+  source := raw """
+    let go : u32 -> u32 / diverge, alloc, fail oom :=
+      | n -> (
+        let b := box 7;
+        loop n with
+          | 0 -> 1
+          | k -> (
+            let x := b;
+            next (k - 1)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 7, text := "b;"),
+    message := "The last iteration moved b.",
+  ),
+)
+
+// Each next restores b before the header reads it again.
+let restored := (
+  id := "MEM.PLACE.232",
+  source := raw """
+    let go : u32 -> u32 / diverge, state, alloc, fail oom :=
+      | n -> (
+        let b := mut (box 7);
+        loop n with
+          | 0 -> (
+            match b with
+              | (box x) -> x
+          )
+          | k -> (
+            let x := b;
+            b := box k;
+            next (k - 1)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1",
+    drops := ("go", "go", "go"),
+    destroys := ("box", "box", "box"),
+    native := pending,
+  ),
+)
+
+// The last arm cannot repair the back edge of the preceding arm.
+let one_empty_edge := (
+  id := "MEM.PLACE.233",
+  source := raw """
+    let go : u32 -> u32 / diverge, state, alloc, fail oom :=
+      | n -> (
+        let b := mut (box 7);
+        loop n with
+          | 0 -> (
+            match b with
+              | (box x) -> x
+          )
+          | 1 -> (
+            let old := b;
+            next 0
+          )
+          | k -> (
+            b := box k;
+            next (k - 1)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 6, text := "b with"),
+    message := "One transition left b empty.",
+  ),
+)
+
+// Each arm restores the owner on its own path.
+let every_edge := (
+  id := "MEM.PLACE.234",
+  source := raw """
+    let go : u32 -> u32 / diverge, state, alloc, fail oom :=
+      | n -> (
+        let b := mut (box 7);
+        loop n with
+          | 0 -> (
+            match b with
+              | (box x) -> x
+          )
+          | 1 -> (
+            let old := b;
+            b := box 1;
+            next 0
+          )
+          | k -> (
+            b := box k;
+            next (k - 1)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1",
+    drops := ("go", "go", "go"),
+    destroys := ("box", "box", "box"),
+    native := pending,
+  ),
+)
+
+// The next iteration may exit immediately with b still empty.
+let exit_with_hole := (
+  id := "MEM.PLACE.235",
+  source := raw """
+    let go : u32 -> u32 / diverge, state, alloc, fail oom :=
+      | n -> (
+        let b := mut (box 7);
+        loop n with
+          | 0 -> ()
+          | k -> (
+            b := box k;
+            let old := b;
+            next (k - 1)
+          );
+        match b with
+          | (box x) -> x
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 11, text := "b with"),
+    message := "The loop may have moved b.",
+  ),
+)
+
+// Only the exit has to leave b whole when every other arm writes first.
+let full_exit := (
+  id := "MEM.PLACE.236",
+  source := raw """
+    let go : u32 -> u32 / diverge, state, alloc, fail oom :=
+      | n -> (
+        let b := mut (box 7);
+        loop n with
+          | 0 -> (
+            b := box 9;
+          )
+          | k -> (
+            b := box k;
+            let old := b;
+            next (k - 1)
+          );
+        match b with
+          | (box x) -> x
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("go", "go", "go", "go"),
+    destroys := ("box", "box", "box", "box"),
+    native := pending,
+  ),
+)
+
+// Writing x on every back edge does not fill it at entry.
+let empty_entry := (
+  id := "MEM.PLACE.237",
+  source := raw """
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x : u32 := mut mem.uninit;
+        loop n with
+          | 0 -> x
+          | k -> (
+            x := k;
+            next (k - 1)
+          )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 5, text := "x"),
+    message := "The first iteration may read an empty place.",
+  ),
+)
+
+// A back edge without a value for x cannot leave the loop.
+let only_exit := (
+  id := "MEM.PLACE.238",
+  source := raw """
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x : u32 := mut mem.uninit;
+        loop n with
+          | 0 -> (
+            x := 5;
+          )
+          | k -> next (k - 1);
+        x + 1
+      )
+
+    let main :=
+      | () -> go 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "6",
+    native := pending,
+  ),
+)
+
+// A field can be missing on the next visit to a different arm.
+let missing_field := (
+  id := "MEM.PLACE.239",
+  source := raw """
+    let pair := (
+      x : box u32,
+      y : u32
+    )
+
+    let go : u32 -> u32 / diverge, state, alloc, fail oom :=
+      | n -> (
+        let p : pair := mut mem.uninit;
+        p.y := 7;
+        p.x := box 0;
+        loop n with
+          | 0 -> (
+            match p.x with
+              | (box x) -> x
+          )
+          | k -> (
+            let old := p.x;
+            next (k - 1)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 13, text := "p.x with"),
+    message := "The last iteration moved p.x.",
+  ),
+)
+
+// The untouched sibling stays live while x is refilled before each move.
+let other_field := (
+  id := "MEM.PLACE.240",
+  source := raw """
+    let pair := (
+      x : box u32,
+      y : u32
+    )
+
+    let go : u32 -> u32 / diverge, state, alloc, fail oom :=
+      | n -> (
+        let p : pair := mut mem.uninit;
+        p.y := 7;
+        p.x := box 0;
+        loop n with
+          | 0 -> p.y
+          | k -> (
+            p.x := box k;
+            let old := p.x;
+            next (k - 1)
+          )
+      )
+
+    let main :=
+      | () -> go 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("go", "go", "go", "go"),
+    destroys := ("box", "box", "box", "box"),
+    native := pending,
+  ),
+)
+
+// The read in a later iteration keeps the outer loan live.
+let loan_across_write := (
+  id := "MEM.PLACE.241",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        let r := ref x;
+        loop n with
+          | 0 -> get r
+          | k -> (
+            x := k;
+            next (k - 1)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 11, text := "x := k"),
+    message := "A later iteration reads r.",
+  ),
+)
+
+// Each iteration finishes reading its own loan before the write.
+let last_read := (
+  id := "MEM.PLACE.242",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        loop n with
+          | 0 -> x
+          | k -> (
+            let r := ref x;
+            x := get r + 1;
+            next (k - 1)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    native := pending,
+  ),
+)

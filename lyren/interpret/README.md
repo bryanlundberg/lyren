@@ -265,6 +265,12 @@ run as invalid 7, 8 or 9.
 Assignments, `mem.replace`, `mem.swap` and the loans that `mut` inputs take are on
 [a page of their own](places.md).
 
+For a [loop](../elaborate/updates.md#loop-headers), [guards.lyr](guards.lyr)
+holds each new state until the selected arm releases its remaining owners.
+The next iteration starts in the same frame. [pauses.lyr](pauses.lyr)
+distinguishes a pause while computing the state from a pause in the arm.
+Cancelling either unwinds the suspended scopes once.
+
 ## Captures
 
 A clause value or a future captures each named binding of the frame

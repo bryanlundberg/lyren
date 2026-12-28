@@ -154,6 +154,33 @@ types](../.x/tests/ownership/places/empty_types.lyr), [uses that come too
 early](../.x/tests/ownership/places/empty_uses.lyr) and [other places for
 `mem.uninit`](../.x/tests/ownership/places/empty_storage.lyr).
 
+## Loop headers
+
+In [`loop initial with`](../.x/spec/02-language.md#control-as-application)
+the initial expression runs once. Each arm matches the state. A final
+`next state` transfers a new value of that type to the same loop. It may
+also end a sequence or an arm of a final match. A value leaves the loop.
+Local and declared functions named `loop` or `next` keep their meaning.
+
+[iterations.lyr](iterations.lyr) starts the header after consuming the
+initial value. It joins the states of the surrounding names at each
+reachable `next`, after consuming the new state and checking the duties
+of the iteration. If a name or field gained a possible move or a loan
+became stale, the arms are checked again from the wider header. Each pass
+adds a fact or finishes. Only returning arms contribute to the exit.
+
+For example, moving `p.x` before `next` leaves `p.y` available. Every
+path from the header to a read of `p.x` must restore it first. The
+[initialization and loan cases](../.x/tests/ownership/places/iterations.lyr)
+include a write that conflicts with a read in a later iteration.
+
+The checker requires `diverge` for a transition. The state must be free
+of loans and cannot carry a counted input's usage obligation. A loop
+inside cancellation cleanup is unsupported. See the
+[transfer cases](../.x/tests/ownership/places/iteration_states.lyr) for
+failure, suspension and cancellation in the reference evaluator. Native
+generation does not yet lower loops.
+
 ## Several places at once
 
 `(x, y) := (y, x);` swaps two places. All of `e` runs before the first write, so its

@@ -313,6 +313,46 @@ let evaluate_match : bytes -> bytes -> u32 -> u32 :=
     select_arm b v node last open given before
   )
 
+// The first state and each next travel as a value until the scopes
+// around the transition have released their locals. A pause keeps
+// either the unfinished state expression or the selected arm.
+let value_next := 69
+
+let evaluate_state : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v open input at -> (
+    let before := load_word v 76;
+    let _      := hand_open v open input;
+    let value  := evaluate b v input take_consume;
+    finish_state v value before at
+  )
+
+let finish_state : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v value before at -> match paused v value with
+    | true  -> pause_step v step_state 0 value at
+    | false -> new_value v value_next value before 0 at
+
+let run_iterations : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v node open result -> (
+    let at := node_start b node;
+    match true with
+      | _ when run_halted v    -> 0
+      | _ when paused v result -> pause_step v step_loop node result at
+      | _ when opposite (value_kind v result = value_next) -> result
+      | _ -> (
+        let first  := matching_arms b node;
+        let base   := run_binding_count v;
+        let state  := value_first v result;
+        let hidden := bind_argument v state held_owner at;
+        let _      := keep_arenas v (value_second v result);
+        let tested := still_stored v state at;
+        let body   := match run_halted v with
+          | true  -> 0
+          | false -> try_arms b v first tested hidden 0 open at (guarded_match b first);
+        let given := end_scope b v base body at;
+        run_iterations b v node open given
+      )
+  )
+
 // The checker selects a candidate of an overload set, or a constructor
 // clause, as the one whose input has the head of the argument's type. The
 // evaluator keeps no types, so it reads a class off the argument's value,

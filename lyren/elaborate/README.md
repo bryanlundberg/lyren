@@ -98,7 +98,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     declarations by the rows of [spellings.lyr](spellings.lyr). The parse filter tells
     with [names_alike.lyr](names_alike.lyr) which [spellings](names.md) are one name.
 12. [flow.lyr](flow.lyr) joins what became of each name where the paths of
-    match arms, `∧`, `∨` and failures meet.
+    match arms, `∧`, `∨` and failures meet. [iterations.lyr](iterations.lyr)
+    uses the same states at [loop headers](updates.md#loop-headers).
 13. [loan_types.lyr](loan_types.lyr) reads from the type of a callee which
     loans its result may keep.
 14. [loans.lyr](loans.lyr) keeps the [loans](loans.md) that values hold past
