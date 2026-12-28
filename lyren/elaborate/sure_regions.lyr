@@ -1,0 +1,45 @@
+// Where the arena of a region surely ends, see regions.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Where a use of a place has to start so that it comes before the end of the arena that
+// serves a region. The scope of a local ends with the first later node that starts
+// before it, and a scope of an arena without a name with itself. An arena that may move
+// on after the node of the write has no such end, so the scope of the place counts.
+let arena_start : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e region node place -> (
+    let word := region_word e region;
+    let end  := arena_ending word;
+    let name := match end % 2 with
+      | 1              -> 0
+      | _ when end = 0 -> 0
+      | _              -> binding_name e (end / 2 - 1);
+    match true with
+      | _ when end = 0                 -> place
+      | _ when mask_has word arena_new -> place
+      | _ when name = 0                -> type_second e region + 1
+      | _ when stays_named b e node name (node_start b name) -> node_start b name
+      | _                                                    -> place
+  )
+
+// Whether each use of an arena from this node to the end of its scope only lends it to
+// alloc or to a new vector.
+let stays_named : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node name stop -> match true with
+    | _ when opposite (elaborate_step e 0) -> false
+    | _ when node_start b node < stop      -> true
+    | _ when opposite (node_kind b node = tree_name) ->
+      stays_named b e (node + 20) name stop
+    | _ when opposite (same_name b node name) -> stays_named b e (node + 20) name stop
+    | _ when lends_provider b e node          -> stays_named b e (node + 20) name stop
+    | _                                       -> false
+
+let lends_provider : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let head := node - 20;
+    match true with
+      | _ when opposite (next_sibling b head = node) -> false
+      | _ when prelude_head b e head word_alloc      -> true
+      | _                                            -> vector_head b e head
+  )
