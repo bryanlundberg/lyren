@@ -1,10 +1,11 @@
 let env.core.(
-  arith.(mod),
+  arith.(div, mod),
   array.(slice),
   bool.(bool, false, true),
   effect.(state),
   mem.(mut, ref),
   num.(u8, u32),
+  option.(none, option, some),
   proof.(refine),
 )
 
@@ -62,3 +63,42 @@ let fifth : bool -> u8 -> u32 -> u32 -> loaded :=
 
 let finish : u4 -> u32 -> u32 -> loaded :=
   | high sum stop -> number (word := sum + (u32 high << 28), stop := stop)
+
+// The unsigned form always needs at least one byte, even for zero.
+let {pub} width : u32 -> u32 :=
+  | word when word < 128 -> 1
+  | word                 -> 1 + width (div word 128)
+
+let {pub} write_unsigned : mut (slice u8) -> u32 -> u32 -> option u32 / state :=
+  | region word at -> write_from region false word at
+
+let {pub} write_signed : mut (slice u8) -> u32 -> u32 -> option u32 / state :=
+  | region word at -> write_from region true word at
+
+// Write the higher groups first so a short slice stays untouched.
+let write_from : mut (slice u8) -> bool -> u32 -> u32 -> option u32 / state :=
+  | region signed word at when at < slice.len region -> (
+    let digit := u8 (mod word 128);
+    match final_group signed word with
+      | true  -> (
+        region[at] := digit;
+        some (at + 1)
+      )
+      | false -> match write_from region signed (shifted signed word) (at + 1) with
+        | some stop when at < slice.len region -> (
+          region[at] := digit + 128;
+          some stop
+        )
+        | _                                    -> none
+  )
+  | _ _ _ _ -> none
+
+// In two's complement the last seven bits must represent -64 through 63.
+let final_group : bool -> u32 -> bool :=
+  | false word -> word < 128
+  | true word  -> word + 64 < 128
+
+// Repeat the sign bit in the top seven places of a negative word.
+let shifted : bool -> u32 -> u32 :=
+  | true word when 2147483648 ≤ word -> div word 128 + 4261412864
+  | _ word -> div word 128

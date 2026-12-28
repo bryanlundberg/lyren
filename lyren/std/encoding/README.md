@@ -17,7 +17,8 @@ protocols do. Both have the same functions.
 | `store region word at`, `store_half region half at` | The index after the bytes that were put |
 
 [leb128.lyr](leb128.lyr) has the numbers of WebAssembly and DWARF, which take
-one to five bytes. The [readers](leb/leb.lyr) share a cursor whose group index
+one to five bytes. The [full module](leb/leb.lyr) reads and writes seven bits
+per byte, lowest group first. Its readers share a cursor whose group index
 can only advance by one, from zero through four. Each of the first four bytes
 contributes a `u7`. The fifth contributes a `u4` and must end the number.
 Its three unused payload bits are zero for unsigned words and copies of the
@@ -25,9 +26,17 @@ sign bit for signed words.
 
 | Function | Answer |
 | --- | --- |
-| `width word` | How many bytes the word takes |
+| `width word` | How many bytes the unsigned word takes |
+| `write_unsigned region word at`, `write_signed region word at` | `some stop` with the next index, or `none` without changing the slice if there is too little room |
 | `store region word at`, `store_signed region word at` | The index after the number. A signed word is in two's complement. |
 | `load region at`, `load_signed region at` | `number (word := ..., stop := ...)`, `cut` if the region ends first, or `too_large` if no word holds it |
+
+The writers borrow a mutable byte slice and use the shortest form. A signed
+word ends once the remaining value fits in seven signed bits (−64 to 63).
+For example, 64 needs a second byte of zero to keep its sign. The S0
+functions `store` and `store_signed` still trap if the number does not fit.
+Run `lyr test //std/encoding:spec --jobs 1` for adjacent writes at an offset,
+short slices and the high bits of the fifth byte.
 
 ## Texts
 

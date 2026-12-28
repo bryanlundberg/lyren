@@ -1,4 +1,4 @@
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, put)
 let env.package.cmp.(same)
@@ -88,6 +88,33 @@ let signed : u32 -> bytes :=
     region
   )
 
+// Each returned offset starts the next write, including the closing bracket.
+let adjacent : u32 -> bytes :=
+  | _ -> (
+    let region := alloc 7;
+    let _      := put (region, 0, 91);
+    let next   := leb128.store region 624485 1;
+    let stop   := leb128.store_signed region 4294967231 next;
+    let _      := put (region, stop, 93);
+    region
+  )
+
+let refused_write : bytes -> (bool, u32) -> u32 :=
+  | region (fits, _) -> match fits with
+    | true  -> 0
+    | false -> is "[??" region
+
+let short_write : bool -> u32 -> u32 -> u32 :=
+  | signed_word word at -> (
+    let region := alloc 3;
+    let _      := put (region, 0, 91);
+    let _      := put (region, 1, 63);
+    let _      := put (region, 2, 63);
+    match signed_word with
+      | true  -> leb128.write_signed   region word at |> refused_write region
+      | false -> leb128.write_unsigned region word at |> refused_write region
+  )
+
 let word_of : leb128.loaded -> u32 :=
   | loaded -> match loaded with
     | leb128.number (word := word, stop := _) -> word
@@ -175,6 +202,24 @@ env.test (
     | expect (signed   4294967295 |> is "\x7f\x00\x00\x00\x00") to_be 1
     | expect (signed   4294843840 |> is "\xc0\xbb\x78\x00\x00") to_be 1
     | expect (signed   2147483648 |> is "\x80\x80\x80\x80\x78") to_be 1
+
+  | it "writes the shortest form and returns the next offset"
+    | expect (leb128.width 0)         to_be 1
+    | expect (leb128.width 16383)     to_be 2
+    | expect (leb128.width 16384)     to_be 3
+    | expect (leb128.width 2097152)   to_be 4
+    | expect (leb128.width 268435456) to_be 5
+    | expect (adjacent 0 |> is "[\xe5\x8e\x26\xbf\x7f]") to_be 1
+    | expect (leb128.store (alloc 2) 0 1) to_be 2
+    | expect (leb128.store_signed (alloc 2) 4294967232 1) to_be 2
+    | expect (signed 4294967232 |> is "\x40\x00\x00\x00\x00") to_be 1
+    | expect (signed 2147483647 |> is "\xff\xff\xff\xff\x07") to_be 1
+
+  | it "refuses a short slice without writing a prefix"
+    | expect (short_write false 16384 1) to_be 1
+    | expect (short_write true  8192  1) to_be 1
+    | expect (short_write true  0     3) to_be 1
+    | expect (short_write false 0 4294967295) to_be 1
 
   | it "loads numbers and the index after them"
     | expect (leb128.load "\x00\xe5\x8e\x26"     1 |> word_of) to_be 624485
