@@ -276,9 +276,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    itself through a box. The next search starts at `nums` and must visit
    it again. Reusing the first search's marks gives `limit depth` at
    `box nil` instead of the required memory refusal.
-5. Every module in [refusals.txt](refusals.txt) is accepted by `lsp_settle` and
-   refused cleanly by `next_coda` with exit 1 and the expected verdict and
-   source offset. In `callback_width` the last input is a `u128`. It is a
+5. Every module in [refusals.txt](refusals.txt) and in
+   [partial_refusals.txt](partial_refusals.txt), which has some of partial
+   applications, is accepted by `lsp_settle` and refused cleanly by `next_coda` with
+   exit 1 and the expected verdict and source offset. In `callback_width` the last input is a `u128`. It is a
    leaf for [frame planning](../../../../lyren/coda/ref_plan.lyr) but too
    wide for [lowering](../../../../lyren/coda/types.lyr). Skipping that
    check moves the diagnostic from the lambda to the declaration of `read`.
