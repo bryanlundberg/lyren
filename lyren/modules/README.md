@@ -54,7 +54,7 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 | `div`, `mod`, `quot` and `rem` of unsigned numbers | `/` and `%` |
 | A name of a type for another one | Nothing, unless it is public |
 | `x |> f a` | `f a x`. If `x` is not a name or a numeral, it gets a name first, so it still runs first. |
-| A private function with [two failures](#two-failures) | A nested result, with one flag per failure type |
+| A private function with [one or two failures](#two-failures) | A result tuple, or a nested result with one flag per failure type |
 | `/ diverge` | Nothing. S0 names no effects. |
 
 A call in last position stays one, so C0 makes a loop of it.
@@ -151,22 +151,31 @@ and `borrowed_transition` in
 
 ## Two failures
 
-A private function may have a row of exactly two [typed
-failures](../.x/spec/21-resources.md#typed-failure-composition). Its result and
-both payloads must be truth values or fixed-width integers of at most 32 bits.
-`fail x` can end the body or a match arm in return position.
+A private function may have a row of one or two [typed
+failures](../.x/spec/21-resources.md#typed-failure-composition). Each failure
+payload must be a truth value or fixed-width integer of at most 32 bits. A
+one-failure function returns `(passed, value, error)` for a scalar or scalar
+`result`; a two-failure function returns `(passed_b, (passed_a, value, a), b)`
+for a scalar. `fail x`, tail calls to private failing functions and selective
+`attempt` calls can end the body, a block or a match arm in return position.
 
-For `risky : u32 -> u32 / fail u8, fail bool`, a caller can write
-`with attempt (with (attempt u8) (risky n))`. Success gives `ok (ok n)` if
-the function returns `n`. The octet goes to `ok (err x)` and a truth value
-to `err b`. The inner handler can also select `bool`. The writer uses the
-checked types before it turns numbers of different widths into `u32`.
-[Suite 67](../../tests/compiler/modules/cases/values.txt) tries both orders
-on the same function in `picked_width`.
+For `risky : u32 -> u32 / fail u8, fail bool`, a caller can catch both at once
+with `with attempt (with (attempt u8) (risky n))`, or catch one in a helper
+`inner : u32 -> result u32 u8 / fail bool` (`with attempt u8` around `risky n`)
+and let its caller handle the remaining failure with `with attempt (inner n)`.
+Success gives `ok (ok n)` if the function returns `n`. The octet goes to
+`ok (err x)` and a truth value to `err b`. The inner handler can also select
+`bool`. The writer uses the checked types before it turns numbers of different
+widths into `u32`. [Suite 67](../../tests/compiler/modules/cases/values.txt)
+tries both orders directly in `picked_width`, and
+[failures](../../tests/compiler/modules/cases/failures.txt) tests selective
+propagation (`propagated_failure`, `propagated_width`), tail chains
+(`propagated_chain`), pure `attempt` inside a failing function
+(`pure_attempt_in_failing`) and discarded unit blocks (`discarded_attempt`).
 
-The handlers must surround a direct call together. A single `attempt` over
-both failures needs an anonymous sum. Such sums, propagation to another
-function and failures across the public border remain unsupported.
+A single `attempt` over two failures needs an anonymous sum. Such sums,
+non-tail calls to failing functions, non-tail selective `attempt` and failures
+across the public border remain unsupported.
 
 ## Imports
 

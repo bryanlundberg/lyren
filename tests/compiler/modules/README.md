@@ -2,9 +2,10 @@
 
 Suite 67 builds the parse filter, the checker and the [writer](../../../lyren/modules/)
 of S0 modules and gives them each case. A case is a line with a name and what comes of
-it, then the source up to the next such line. The cases stand in four files:
-[values](cases/values.txt), [matches](cases/matches.txt), [imports](cases/imports.txt)
-and [refusals](cases/refusals.txt), what the writer does not write.
+it, then the source up to the next such line. The cases stand in five files:
+[values](cases/values.txt), [matches](cases/matches.txt), [imports](cases/imports.txt),
+[failures](cases/failures.txt) and [refusals](cases/refusals.txt), what the writer does
+not write.
 
 | Behind the name | What the suite checks |
 | --- | --- |
@@ -64,7 +65,9 @@ Each of these changes to the writer made the suite fail:
 | Let every constructor pass the test of one | `payload_of_two_words` |
 | Leave a guard on a constructor out | `guard_on_constructor` |
 | Read the payload of `ok` for that of `err` | `result_of_two_types` |
-| Keep the same failure order for both selectors in the written call | `picked_width` |
+| Keep the same failure order for both selectors in the written call | `picked_width`, `propagated_width` |
+| Treat a pure single `attempt` inside a failing function as selective | `pure_attempt_in_failing` |
+| Leave the trailing value undiscarded in a unit block | `discarded_attempt` |
 | Call the greatest sum or product too great | `checked_words` |
 | Note no module as one that the text imports | `modules_named_alike` |
 | Let two modules end alike | `modules_named_alike` |

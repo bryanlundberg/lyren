@@ -1,32 +1,62 @@
-// A private function with two failures returns both flags and all three payloads.
-// In the order of the checked row, (passed_b, (passed_a, value, a), b) is already
-// the result of catching a inside b. Only the flag of the raised type is false,
-// even when the other flag is in an unread slot. This lets a caller swap the two.
+// A private function with one failure returns (passed, value, error), which is
+// already a result in S0. One with two returns (passed_b, (passed_a, value, a), b)
+// in the order of the checked row, already the result of catching a inside b.
+// Only the flag of the raised type is false, even when the other flag is in an
+// unread slot. This lets a caller swap the two, or propagate the remaining one.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// In with attempt (with (attempt a) (f x)), the two result marks tell which
-// payload each handler takes, even for aliases and a reversed row.
+// In with attempt (f x) for one failure or with attempt (with (attempt a) (f x))
+// for two, the result marks tell which payload each handler takes, even for
+// aliases and a reversed row.
 let say_attempt : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e o node at -> (
-    let inner := attempt_body b e node;
-    let call  := attempt_body b e inner;
+    let inner  := attempt_body b e node;
+    let nested := attempt_body b e inner;
+    match nested with
+      | 0 -> say_single_attempt b e o node inner at
+      | _ -> say_double_attempt b e o node inner nested at
+  )
+
+let say_single_attempt : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o node call at -> (
+    let (index, arrow) := failing_call b e o call;
+    let slot := match arrow with
+      | 0 -> 0
+      | _ -> failure_slot e arrow (type_second e (marked_type b e node));
+    match true with
+      | _ when arrow = 0                -> unsupported e missing_expression at
+      | _ when has_two_failures e arrow -> unsupported e missing_expression at
+      | _ when opposite (slot = 1)      -> unsupported e missing_expression at
+      | _ -> say_direct b e o (declaration_name e index)
+        (next_sibling b (first_child b call)) at
+  )
+
+let say_double_attempt :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o node inner call at -> (
+    let (index, arrow) := failing_call b e o call;
+    match true with
+      | _ when arrow = 0 -> unsupported e missing_expression at
+      | _ when opposite (has_two_failures e arrow) ->
+        unsupported e missing_expression at
+      | _ -> say_captured b e o node inner call index arrow at
+  )
+
+let failing_call : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | b e o call -> (
     let found := match node_kind b call with
       | 7 -> declared_as b e (first_child b call)
       | _ -> 0;
     match true with
-      | _ when found = 0 -> unsupported e missing_expression at
-      | _ when opposite (declaration_kind e (found - 1) = 2) ->
-        unsupported e missing_expression at
-      | _ when node_detail b call = call_piped    -> unsupported e missing_expression at
-      | _ when is_function e (node_type b e call) -> unsupported e missing_expression at
+      | _ when found = 0 -> (0, 0)
+      | _ when opposite (declaration_kind e (found - 1) = 2) -> (0, 0)
+      | _ when node_detail b call = call_piped               -> (0, 0)
+      | _ when is_function e (node_type b e call)            -> (0, 0)
       | _ -> (
         let index := found - 1;
-        let arrow := private_failures e o index (declaration_type e index);
-        match arrow with
-          | 0 -> unsupported e missing_expression at
-          | _ -> say_captured b e o node inner call index arrow at
+        (index, private_failures e o index (declaration_type e index))
       )
   )
 
@@ -51,26 +81,43 @@ let attempt_body : bytes -> bytes -> u32 -> u32 :=
 
 // Only the last input may request the failures. Anything else goes through
 // checked_effects, including all public functions and rows with other effects.
+// One failure may return a scalar or a scalar result; two return a scalar.
 let private_failures : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e o index ty -> (
     let arrow := failure_arrow e ty;
     match arrow with
       | 0 -> 0
       | _ when opposite (is_private o index) -> 0
-      | _ -> (
-        let row    := type_effects e arrow;
-        let first  := payloads_of e row;
-        let second := more_payloads e first;
-        match true with
-          | _ when opposite (effect_bits row = effect_fail) -> 0
-          | _ when names_open e row           -> 0
-          | _ when second = 0                 -> 0
-          | _ when 0 < more_payloads e second -> 0
-          | _ when opposite (scalar_slot e (type_second e arrow)) -> 0
-          | _ when opposite (scalar_slot e (payload_at e first))  -> 0
-          | _ when opposite (scalar_slot e (payload_at e second)) -> 0
-          | _                                                     -> arrow
-      )
+      | _                                    -> private_failure_row e arrow
+  )
+
+let private_failure_row : bytes -> u32 -> u32 :=
+  | e arrow -> (
+    let row    := type_effects e arrow;
+    let first  := payloads_of e row;
+    let second := more_payloads e first;
+    match true with
+      | _ when opposite (effect_bits row = effect_fail) -> 0
+      | _ when names_open e row -> 0
+      | _ when first = 0        -> 0
+      | _ when second = 0       -> single_row e arrow first
+      | _ when 0 < more_payloads e second -> 0
+      | _ when opposite (scalar_slot e (type_second e arrow)) -> 0
+      | _ when opposite (scalar_slot e (payload_at e first))  -> 0
+      | _ when opposite (scalar_slot e (payload_at e second)) -> 0
+      | _                                                     -> arrow
+  )
+
+let single_row : bytes -> u32 -> u32 -> u32 :=
+  | e arrow first -> match true with
+    | _ when opposite (outcome_value e (type_second e arrow)) -> 0
+    | _ when opposite (scalar_slot e (payload_at e first))    -> 0
+    | _                                                       -> arrow
+
+let has_two_failures : bytes -> u32 -> bool :=
+  | e arrow -> (
+    let first := payloads_of e (type_effects e arrow);
+    0 < more_payloads e first
   )
 
 let failure_arrow : bytes -> u32 -> u32 :=
@@ -90,25 +137,49 @@ let scalar_slot : bytes -> u32 -> bool :=
       | _ -> is_fixed_word e t
   )
 
+let outcome_value : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when scalar_slot e t             -> true
+      | _ when type_kind e t = type_result -> scalar_result e t
+      | _                                  -> false
+  )
+
+let scalar_result : bytes -> u32 -> bool :=
+  | e t -> match true with
+    | _ when is_either e t -> false
+    | _ when opposite (scalar_slot e (type_first e t)) -> false
+    | _ -> scalar_slot e (type_second e t)
+
 let say_outcome_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e o arrow at -> (
     let (first, second) := failure_types e arrow;
-    let _ := say o "(bool, (bool, ";
+    let _ := match second with
+      | 0 -> say o "(bool, "
+      | _ -> say o "(bool, (bool, ";
     let _ := say_type b e o (type_second e arrow) at;
     let _ := say o ", ";
     let _ := say_type b e o first at;
-    let _ := say o "), ";
-    let _ := say_type b e o second at;
+    let _ := match second with
+      | 0 -> 0
+      | _ -> (
+        let _ := say o "), ";
+        say_type b e o second at
+      );
     put_byte o 41
   )
 
 let failure_types : bytes -> u32 -> (u32, u32) :=
   | e arrow -> (
-    let first := payloads_of e (type_effects e arrow);
-    (payload_at e first, payload_at e (more_payloads e first))
+    let first  := payloads_of e (type_effects e arrow);
+    let second := more_payloads e first;
+    match second with
+      | 0 -> (payload_at e first, 0)
+      | _ -> (payload_at e first, payload_at e second)
   )
 
-// Only the tail of the function and the arms of a match there return the tuple.
+// Only the tail of the function, blocks and match arms there return the tuple.
 // Subjects, guards, arguments and payloads still go through say_expression,
 // which refuses a failure or an unhandled call.
 let say_return : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -118,19 +189,179 @@ let say_return : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       let body := unwrapped b node;
       let at   := node_start b body;
       match node_kind b body with
+        | 10 when node_detail b body = 0 -> match descend_by e 7 at with
+          | false -> 0
+          | true  -> ascend_by e 7 (say_return_block b e o body arrow)
         | 17 -> match descend_by e 7 at with
           | false -> 0
           | true  -> ascend_by e 7 (say_match b e o body arrow at)
-        | 7 when prelude_code b e (first_child b body) = 15 -> (
-          let value := next_sibling b (first_child b body);
-          let slot  := failure_slot e arrow (marked_type b e value);
-          match slot with
-            | 0 -> unsupported e missing_effect_set at
-            | _ when 0 < next_sibling b value -> unsupported e missing_expression at
-            | _                               -> say_outcome b e o arrow slot value at
-        )
-        | _ -> say_outcome b e o arrow 0 node at
+        | 28 -> say_return_scope b e o body arrow at
+        | 7 when prelude_code b e (first_child b body) = 15 ->
+          say_fail b e o body arrow at
+        | 7 when 0 < called_failure b e body ->
+          say_tail_call b e o body arrow at
+        | _                                  -> say_outcome b e o arrow 0 body at
     )
+
+let say_return_block : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o node arrow -> (
+    let count := binding_count e;
+    let _     := put_byte o 40;
+    let _     := indent o;
+    let _     := say_return_steps b e o (first_child b node) (node_start b node) arrow;
+    let _     := outdent o;
+    let _     := line o ")";
+    pop_bindings b e count
+  )
+
+let say_return_steps : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o step start arrow -> (
+    let next := next_sibling b step;
+    let at   := node_start b step;
+    let _    := line o "";
+    let _    := match node_kind b step with
+      | _ when elaborate_failed e -> 0
+      | 22 when next = 0          -> unsupported e missing_expression at
+      | 22              -> say_binding b e o step start at
+      | _ when next = 0 -> say_return b e o step arrow
+      | _               -> say_statement b e o step;
+    match next with
+      | _ when elaborate_failed e -> 0
+      | 0 -> 0
+      | _ -> say_return_steps b e o next start arrow
+  )
+
+let say_fail : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o body arrow at -> (
+    let value := next_sibling b (first_child b body);
+    let slot  := failure_slot e arrow (marked_type b e value);
+    match slot with
+      | 0 -> unsupported e missing_effect_set at
+      | _ when 0 < next_sibling b value -> unsupported e missing_expression at
+      | _                               -> say_outcome b e o arrow slot value at
+  )
+
+// Whether a call targets a declaration whose type requests fail.
+let called_failure : bytes -> bytes -> u32 -> u32 :=
+  | b e call -> (
+    let found := declared_as b e (first_child b call);
+    match found with
+      | 0 -> 0
+      | _ when opposite (declaration_kind e (found - 1) = 2) -> 0
+      | _ -> failure_arrow e (declaration_type e (found - 1))
+  )
+
+// One selective attempt over a two-failure call leaves the second failure for
+// the caller's single-failure row. Any pure attempt is wrapped as success.
+let say_return_scope : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o body arrow at -> (
+    let call := attempt_body b e body;
+    let (index, callee) := failing_call b e o call;
+    match true with
+      | _ when callee = 0 -> say_outcome b e o arrow 0 body at
+      | _ when opposite (has_two_failures e callee) ->
+        say_outcome b e o arrow 0 body at
+      | _ when has_two_failures e arrow -> say_outcome b e o arrow 0 body at
+      | _ -> say_selected b e o body call index callee arrow at
+  )
+
+let say_selected :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o body call index callee arrow at -> (
+    let (kept, _) := failure_types e arrow;
+    let inside  := failure_slot e callee (type_second e (marked_type b e body));
+    let outside := failure_slot e callee kept;
+    let name    := declaration_name e index;
+    let args    := next_sibling b (first_child b call);
+    match true with
+      | _ when opposite (inside + outside = 3) -> unsupported e missing_expression at
+      | _ when inside = 1 -> say_direct b e o name args at
+      | _                 -> say_swapped b e o body call call name args at
+  )
+
+// Propagate failures from a tail call directly into the enclosing failing row.
+let say_tail_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o call arrow at -> (
+    let (index, callee) := failing_call b e o call;
+    match callee with
+      | 0 -> unsupported e missing_effect_set at
+      | _ -> match has_two_failures e arrow with
+        | false -> say_tail_one b e o call index callee arrow at
+        | true  -> say_tail_two b e o call index callee arrow at
+  )
+
+let say_tail_one : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o call index callee arrow at -> (
+    let (kept, _) := failure_types e arrow;
+    match true with
+      | _ when has_two_failures e callee -> unsupported e missing_effect_set at
+      | _ when opposite (failure_slot e callee kept = 1) ->
+        unsupported e missing_effect_set at
+      | _ -> say_direct b e o (declaration_name e index)
+        (next_sibling b (first_child b call)) at
+  )
+
+let say_tail_two : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o call index callee arrow at -> match has_two_failures e callee with
+    | true  -> say_tail_both b e o call index callee arrow at
+    | false -> say_tail_lift b e o call index callee arrow at
+
+let say_tail_both : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o call index callee arrow at -> (
+    let (first, second) := failure_types e arrow;
+    let s1   := failure_slot e callee first;
+    let s2   := failure_slot e callee second;
+    let name := declaration_name e index;
+    let args := next_sibling b (first_child b call);
+    match true with
+      | _ when opposite (s1 + s2 = 3) -> unsupported e missing_effect_set at
+      | _ when s1 = 1                 -> say_direct b e o name args at
+      | _ -> say_swapped b e o call (first_child b call) call name args at
+  )
+
+let say_tail_lift : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o call index callee arrow at -> (
+    let (raised, _)     := failure_types e callee;
+    let (first, second) := failure_types e arrow;
+    let slot := failure_slot e arrow raised;
+    let name := declaration_name e index;
+    let args := next_sibling b (first_child b call);
+    match slot with
+      | 0 -> unsupported e missing_effect_set at
+      | _ -> (
+        let _ := say o "(let (";
+        let _ := say_made o "passed" call;
+        let _ := say o ", ";
+        let _ := say_made o "value" call;
+        let _ := say o ", ";
+        let _ := say_made o "error" call;
+        let _ := say o ") := ";
+        let _ := say_direct b e o name args at;
+        let _ := say o "; ";
+        let _ := match slot with
+          | 1 -> (
+            let _ := say o "(true, (";
+            let _ := say_made o "passed" call;
+            let _ := say o ", ";
+            let _ := say_made o "value" call;
+            let _ := say o ", ";
+            let _ := say_made o "error" call;
+            let _ := say o "), ";
+            say_filler b e o second 16 at
+          )
+          | _ -> (
+            let _ := put_byte o 40;
+            let _ := say_made o "passed" call;
+            let _ := say o ", (true, ";
+            let _ := say_made o "value" call;
+            let _ := say o ", ";
+            let _ := say_filler b e o first 16 at;
+            let _ := say o "), ";
+            say_made o "error" call
+          );
+        say o "))"
+      )
+  )
 
 // Compare the checked types before two different widths become u32 in S0.
 // Of the types scalar_slot admits, only bool has integer form zero.
@@ -139,8 +370,9 @@ let failure_slot : bytes -> u32 -> u32 -> u32 :=
     let (first, second) := failure_types e arrow;
     let form := integer_form e (resolve e ty);
     match true with
-      | _ when opposite (scalar_slot e ty)              -> 0
-      | _ when form = integer_form e (resolve e first)  -> 1
+      | _ when opposite (scalar_slot e ty)             -> 0
+      | _ when form = integer_form e (resolve e first) -> 1
+      | _ when second = 0 -> 0
       | _ when form = integer_form e (resolve e second) -> 2
       | _                                               -> 0
   )
@@ -148,21 +380,45 @@ let failure_slot : bytes -> u32 -> u32 -> u32 :=
 let say_outcome : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e o arrow slot value at -> (
     let (first, second) := failure_types e arrow;
+    match second with
+      | 0 -> say_single_outcome b e o arrow first slot value at
+      | _ -> say_double_outcome b e o arrow first second slot value at
+  )
+
+let say_single_outcome :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o arrow first slot value at -> (
+    let _ := match slot with
+      | 1 -> say o "(false, "
+      | _ -> say o "(true, ";
+    let _ := match slot with
+      | 0 -> say_expression b e o value
+      | _ -> say_filler b e o (type_second e arrow) 16 at;
+    let _ := say o ", ";
+    let _ := match slot with
+      | 1 -> say_expression b e o value
+      | _ -> say_filler b e o first 16 at;
+    put_byte o 41
+  )
+
+let say_double_outcome :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o arrow first second slot value at -> (
     let _ := match slot with
       | 1 -> say o "(true, (false, "
       | 2 -> say o "(false, (true, "
       | _ -> say o "(true, (true, ";
     let _ := match slot with
       | 0 -> say_expression b e o value
-      | _ -> say_filler b e o (type_second e arrow) 1 at;
+      | _ -> say_filler b e o (type_second e arrow) 16 at;
     let _ := say o ", ";
     let _ := match slot with
       | 1 -> say_expression b e o value
-      | _ -> say_filler b e o first 1 at;
+      | _ -> say_filler b e o first 16 at;
     let _ := say o "), ";
     let _ := match slot with
       | 2 -> say_expression b e o value
-      | _ -> say_filler b e o second 1 at;
+      | _ -> say_filler b e o second 16 at;
     put_byte o 41
   )
 
@@ -176,15 +432,19 @@ let say_captured :
     match true with
       | _ when opposite (inside + outside = 3) -> unsupported e missing_expression at
       | _ when inside = 1 -> say_direct b e o name args at
-      | _ -> (
-        let _ := say o "(let ";
-        let _ := say_pair o node inner call;
-        let _ := say o " := ";
-        let _ := say_direct b e o name args at;
-        let _ := say o "; ";
-        let _ := say_pair o inner node call;
-        put_byte o 41
-      )
+      | _                 -> say_swapped b e o node inner call name args at
+  )
+
+let say_swapped :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o outer inner call name args at -> (
+    let _ := say o "(let ";
+    let _ := say_pair o outer inner call;
+    let _ := say o " := ";
+    let _ := say_direct b e o name args at;
+    let _ := say o "; ";
+    let _ := say_pair o inner outer call;
+    put_byte o 41
   )
 
 // Exchange each flag together with its payload. Bind the call just once.
