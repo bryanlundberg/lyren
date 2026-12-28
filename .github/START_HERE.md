@@ -431,11 +431,16 @@ the row names. Nothing waits for an answer.
 | The generator takes no more work on speed, since C0 has room for 7 % more of it | [Its limits](../lyren/generate/limits.md#room-for-the-generator-itself) |
 | `println`, `print` and `debug` are imported from `env.std.io`. The code base moves to them by directory, then a `log` without its import becomes an error | [Output](../lyren/.x/spec/30-execution.md#output) |
 | A function has one form, `let f : a -> b -> c := \| x y -> …`, and no types where the checker finds them | [Contributing](CONTRIBUTING.md) |
-| #4405 comes back as [#4471](https://github.com/ubugeeei-prod/lyren/pull/4471) once its programs keep to their budget in the replay | [#4466](https://github.com/ubugeeei-prod/lyren/pull/4466) |
+| One import takes names from several modules, as `let env.core.(num.(u32), option.(none, some))`, and `lyr fmt` is to gather imports in that form. Only the modules `env.core`, `env.std` and `env.deps` let a plain name in a list mean a whole module | [Lists of imports](../lyren/.x/spec/17-library.md#lists-of-imports) |
+| Files of the dependent checker keep one import for each module until `lyr check --dependent` leaves the linker of S0 | [Lists of imports](../lyren/.x/spec/17-library.md#lists-of-imports) |
+| `with HANDLER` at the end of a line handles what the block below it does. A handler has no parentheses around the program | [Handlers](../lyren/.x/spec/03-syntax.md#layout-of-sequences) |
+| S0 gets no new features. C0 only gets repairs | [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409) |
+| There is one text type, `str`, whose loan is `ref str`. The array that grows is `vec`, and `vector` stays a word of mathematics | [#4502](https://github.com/ubugeeei-prod/lyren/issues/4502) |
+| A page of `env.std.html` is a program: an element handles the messages of its block, and attributes are lines of the block. Trees as values were not taken | [html.md](../lyren/std/next/html.md) |
 
 A pull request whose author asks to wait stays open and is kept free of conflicts:
-[#4261](https://github.com/ubugeeei-prod/lyren/pull/4261) has four points for its author
-to decide, [#3935](https://github.com/ubugeeei-prod/lyren/pull/3935) waits for
+[#4596](https://github.com/ubugeeei-prod/lyren/pull/4596) waits for a review that its
+author announced, [#3935](https://github.com/ubugeeei-prod/lyren/pull/3935) waits for
 measurements and [#3569](https://github.com/ubugeeei-prod/lyren/pull/3569) follows the
 steps of its design.
 
