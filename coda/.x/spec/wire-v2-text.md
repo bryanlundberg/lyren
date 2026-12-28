@@ -110,6 +110,7 @@ operations use `&`, `|`, and `⊕` (ASCII `xor`). Binding uses `:=` and equality
 | Branch arm (`switch`/`alloc`/`invoke`) | `↦` | `\|->` | `? %i { 0 ↦ ^done, _ ↦ ^step }` |
 | Trap (`trap`) | `⊥` | `!!` | Terminates run; safe Lyren failures use values/edges |
 | Integer arithmetic | `+`, `-`, `×`, `÷u`, `remu`, `÷s`, `rems` | `+`, `-`, `*`, `/u`, `remu`, `/s`, `rems` | `÷s`/`rems` truncate toward zero (`MIN ÷s -1 = MIN, rems = 0`); `remu`/`rems` avoid colliding with `%id` |
+| Upper half | `%a mul_high_u %b` | `%a mul_high_u %b` | Of the whole product of two `i64` without a sign |
 | Bitwise & shifts | `&`, `\|`, `⊕`, `≪`, `≫u`, `≫s` | `&`, `\|`, `xor`, `<<`, `>>u`, `>>s` | Shifts mask count mod width; `⊕`/`xor` avoid colliding with `^blk` |
 | Integer comparison | `=`, `≠`, `<u`, `<s` | `=`, `!=`, `<u`, `<s` | Result is `i32` (`0` or `1`) |
 | Float arithmetic & cmp (F1) | `+.`, `-.`, `×.`, `÷.`, `√`, `=.`, `<.`, `≤.` | `+.`, `-.`, `*.`, `/.`, `fsqrt`, `=.`, `<.`, `<=.` | IEEE-754 single rounding + canonical NaN |

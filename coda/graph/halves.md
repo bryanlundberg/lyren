@@ -37,6 +37,7 @@ A run takes more [fuel](README.md#run-a-module), since that counts instructions.
 | --- | --- |
 | `add`, `sub` | The low halves first. A comparison finds the carry, and the high halves take it |
 | `and`, `or`, `xor` | One operation for each half |
+| `mul_high_u` | Four calls of `product_i64`, one for each two halves, and three sums |
 | `eq`, `ne` | The differences of both halves are joined and compared with 0 |
 | `lt_u`, `lt_s` | The high halves decide. If they are equal, the low ones do, which never have a sign |
 | `shl`, `shr_u`, `shr_s` | A shift by the count modulo 32, then bit 5 of the count chooses whether a half moves to the other one |
@@ -59,7 +60,7 @@ them. [helpers.lyr](helpers.lyr) writes them.
 
 | Function | Contents |
 | --- | --- |
-| `product_i64` | Four products of 16 by 16 bits for the low halves, and two for the others. Wire v1 has no operation for the upper half of a product |
+| `product_i64` | Four products of 16 by 16 bits for the low halves, and two for the others. Wire v1 has no operation for the upper half of a product of words |
 | `quotient_u64` | One division if both numbers have 32 bits, and else 64 turns that give one bit each. The result is the quotient and the remainder |
 | `quotient_i64` | The same for numbers with a sign |
 

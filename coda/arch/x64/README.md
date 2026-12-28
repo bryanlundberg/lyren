@@ -112,8 +112,8 @@ progress of a long computation.
 An operand can also be in its slot or, as a literal, in the instruction. So no literal of a
 word needs a register, and that of a float [stands elsewhere](#literals-of-floats). The first
 operand becomes the result, so it moves there first unless it is already in that place. A
-shift by a value needs cl and a division rax and rdx. The lowerer puts them aside if the
-function has values in them.
+shift by a value needs cl. A division and `mul_high_u` need rax and rdx. The lowerer puts
+them aside if the function has values in them.
 
 A word divided by a literal needs neither. The upper half of a product of 64 bits is
 [the quotient](quotients.lyr), and the rest is what so many times the literal leaves of

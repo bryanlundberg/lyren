@@ -245,8 +245,9 @@ own objects, lend them to calls and return them. These things are left.
 
 Flat memory is a way around 4 to 6 and parts of 8.
 
-`["mul_high_u",a,b]` for 64 bits is no gap in what can be written, but wide integers and
-`checked.mul` cost a dozen words without it. The other direction: `next_coda` on main
+[`["mul_high_u",a,b]`](instructions.md) for 64 bits was no gap in what can be written, but
+wide integers cost a dozen words without it. Wire has it since a hash showed that cost. Its
+sibling with a sign still waits for a program. The other direction: `next_coda` on main
 currently emits `check` for Wire v1 array and flat-memory bounds guards, while the
 final panic-free Lyren lowering replaces safe checks with failure edges and emits no
 `spend`. `fmuladd` is kept only for explicit `fast` scopes where build evidence records

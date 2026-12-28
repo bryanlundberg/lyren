@@ -51,12 +51,11 @@ inputs of block 0, the results of its instructions one after the other, the inpu
 block 1, and so on. A call defines as many values as its function has results. Some
 [actions](#actions) define none. Every other instruction defines one.
 
-An operand is the number of an earlier value. The value also has to be
-visible: it belongs to the same block or to one that dominates it, which
-means that every path from block 0 passes through it. A block that no path
-reaches is checked like any other, and sees only its own values. So blocks
-stand behind those that dominate them, and an operand is known to be
-computed whenever it is used.
+An operand is the number of an earlier value. The value also has to be visible: it
+belongs to the same block or to one that dominates it, which means that every path from
+block 0 passes through it. A block that no path reaches is checked like any other, and
+sees only its own values. So blocks stand behind those that dominate them, and an
+operand is known to be computed whenever it is used.
 
 ### Instructions
 
@@ -65,6 +64,7 @@ computed whenever it is used.
 | `["const","i32",n]` | | The word of n, from -2147483648 to 2147483647 |
 | `["const","i64",low,high]` | | The word with these halves, each written as for `i32` |
 | `["add",a,b]`, `sub`, `mul` | Two words of one type | The result modulo 2^32 or 2^64 |
+| `["mul_high_u",a,b]` | Two i64 | The upper 64 bits of the whole product, which has 128, of numbers without a sign |
 | `["div_u",a,b]`, `rem_u` | Two words of one type | Quotient and remainder of unsigned numbers |
 | `["div_s",a,b]`, `rem_s` | Two words of one type | The same for signed numbers, rounded toward zero |
 | `["and",a,b]`, `or`, `xor` | Two words of one type | The operation on each bit |
@@ -169,10 +169,9 @@ failure edge in front of the instruction. It drops both only on checked evidence
 the input is in range. The [rule for the
 optimizer](../optimizations/rule.md#what-every-instruction-does) says the same.
 
-There is no flag that promises something about an operation, no value that
-poisons others and no ending that claims it is never reached. The rule also
-[lists](../optimizations/rule.md#what-coda-cannot-say) what has no encoding
-and why.
+There is no flag that promises something about an operation, no value that poisons
+others and no ending that claims it is never reached. The rule also
+[lists](../optimizations/rule.md#what-coda-cannot-say) what has no encoding and why.
 
 So a pass may use only what the module shows or what a checked fact says, and otherwise
 it keeps the check. Facts will be lists beside `results` and `blocks` that name
@@ -347,12 +346,13 @@ imports, memory or actions has no imports, no memory and no globals here either.
 "$P/compile" < coda/examples/sum.json > "$P/sum.wasm"
 ```
 
-A value waits [on the stack or in a local](webassembly.md), and an edge sets the inputs of
-its target after it has read all its operands. A signed division has code around it, since
-WebAssembly traps where the smallest number is divided by -1 and Coda does not. So has an
-operation on floats that can [make a NaN](floats.md#in-webassembly). All others have an
-instruction that does the same. [References](references.md#in-webassembly) need a table, and
-[atomic forms](atomics.md#in-webassembly) an engine that knows the proposal for threads.
+A value waits [on the stack or in a local](webassembly.md), and an edge sets the inputs
+of its target after it has read all its operands. A signed division has code around it,
+since WebAssembly traps where the smallest number is divided by -1 and Coda does not. So
+has an operation on floats that can [make a NaN](floats.md#in-webassembly). `mul_high_u`
+takes the products of the halves. All others have an instruction that does the same.
+[References](references.md#in-webassembly) need a table, and [atomic
+forms](atomics.md#in-webassembly) an engine that knows the proposal for threads.
 
 Actions and charges add only the WebAssembly sections that a module needs:
 

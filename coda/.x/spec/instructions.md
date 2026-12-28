@@ -41,6 +41,7 @@ one type.
 | `["const","i32",n]` | `i32` | The word n, −2^31 to 2^31 − 1 | | main |
 | `["const","i64",low,high]` | `i64` | The word of two halves | | main |
 | `["add",a,b]` `sub` `mul` | `T` | Modulo the width | | main |
+| `["mul_high_u",a,b]` | `i64` | The upper half of the whole product without a sign | | main |
 | `["div_u",a,b]` `rem_u` | `T` | Quotient and remainder | b is 0 | main |
 | `["div_s",a,b]` `rem_s` | `T` | Toward zero. Minimum by −1 gives the minimum, remainder 0 | b is 0 | main |
 | `["and",a,b]` `or` `xor` | `T` | Each bit | | main |
