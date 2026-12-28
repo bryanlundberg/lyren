@@ -1,0 +1,35 @@
+// Shared by the packaged parent and the native selection replay.
+// Both inputs come from the helper after wire and digest validation.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+
+let image_limit := 16777216
+
+// Operation 59 returns length-prefixed digest and image pairs. Look up
+// by digest, never position. A missing record falls back without a retry.
+let checked_image : u32 -> u32 -> u32 -> u32 :=
+  | parts i blob -> (
+    let left := length_only parts - i;
+    match left with
+      | _ when left < 4 -> 0
+      | _ -> (
+        let h := parts + 4 + i;
+        let n := length_only h;
+        match n with
+          | _ when left - 4 < n             -> 0
+          | _ when image_limit - 1 < n - 65 -> 0
+          | _ when equal_data (h + 4) (blob + 4) 64 -> h
+          | _ -> checked_image parts (i + 4 + n) blob
+      )
+  )
+
+// The helper checked framing and hex. As in cache_batch.lyr, ignore
+// other keys and reject even an identical duplicate of this action.
+let unique_row : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | rows key i seen -> match length_only rows - i with
+    | 0 -> seen
+    | _ -> match equal_data (rows + 4 + i) (key + 4) 64 with
+      | false -> unique_row rows key (i + 128) seen
+      | true  -> match seen with
+        | 0 -> unique_row rows key (i + 128) (slice rows (i + 64) (i + 128))
+        | _ -> 0

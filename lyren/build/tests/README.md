@@ -328,20 +328,27 @@ action fields. The native reply selects which claim the checker must
 verify against the [index model](../../../tests/dependent/cache_index.lyr).
 The helper checks syntax here. The driver checks which action a row names.
 
-For each well-framed build the test projects claims from the fixture and reads the
-actual outcome from the driver's ordered JSON records and files. It appends
-three equalities and their proofs to a copy of the model. A hit identifies
-the exact image. A miss includes an absent or ambiguous claim. The dependent
-checker must accept each file and reject a changed hit with E38. The budget
-suite also requires E37 when a hit's proof demands a conflicting row.
+For each well-framed build the test projects claims from the fixture and reads
+the actual outcome from the driver's ordered JSON records and files. The
+checker must accept three equalities and reject a changed hit with E38.
+The budget suite also requires E37 when a hit's proof demands a conflicting row.
+
+[inline_selection.lyr](inline_selection.lyr) also sends the same packet
+through operation 60 outside the build. It reads the index and verified frames
+as separate lists and runs the parent's [selectors](../cache_selection.lyr).
+The [selection proof](../../../tests/dependent/cache_selection.lyr) checks
+the chosen digest, the returned image and the worker outcome in that order.
+Changing the digest alone must fail with E37 even when both choices miss.
+The [comparison proof](../../../tests/dependent/cache_comparison.lyr) covers
+the word arithmetic. The replay changes each of the 64 action bytes and each
+of the 64 digest bytes separately and checks that the next exact match wins.
 
 The 61 packets cover six row orders and eight sets of damaged bodies,
 four duplicate cases, one unrelated key and eight more cases in which
 two actions share a digest. Six malformed packets separately require
-local builds without retries. The proof assumes the projection, observed
-bytes and checked lookup. The replay tests those assumptions on this
-fixture. It leaves other inputs, schedules, the compiler, checker and
-host operations outside the proof.
+local builds without retries. The replay checks the mapping of bytes to
+labels on these fixtures. It does not trace the worker's internal choices
+or prove the native loads, digest provider, compiler, checker or host operations.
 
 In `pinned_modules` two private tool wrappers change a transitive source
 after the key is captured and put it back before publication. This makes

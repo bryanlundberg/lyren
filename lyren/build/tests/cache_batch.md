@@ -380,8 +380,22 @@ or refusal in `frames/index.lyr`. The [index proof](../../../tests/dependent/cac
 must agree. Only the exact tag and the 16 lowercase hexadecimal characters
 pass. On success require the entire changed index and all checked frames
 byte for byte. The checker must reject a false tag inequality and an
-uppercase A claimed as a lowercase letter. The remaining 67 requests
-exercise the driver, bringing the total to 457.
+uppercase A claimed as a lowercase letter.
+
+The 67 driver builds each make one GET. For the 61 well-framed cases a
+separate test request sends the same packet through operation 60 again,
+bringing the total to 518 GETs. Each `observed.lyr` records the returned
+index and verified frames separately. Compare `picked_0`, `value_0` and
+the installed result in `decision_0`. In case 7 every image is missing,
+but the digest is still unique. In case 49 the two claims force a skip.
+The checker must reject a changed digest in each case even with the same
+miss. The driver never issues these extra test requests.
+
+`frames/comparison.lyr` checks the [word comparisons](../../../tests/dependent/cache_comparison.lyr).
+Replacing the second operand with the first must fail. For each action
+and digest byte the native selectors must skip a near match, both alone
+and before an exact match. For identical frames check the offset of the
+first match. Truncated frames and empty images must yield no match.
 
 ```bash
 set -eo pipefail
@@ -390,7 +404,8 @@ trial=$(mktemp -d "$PWD/.work/inline.XXXXXXXX")
 unit() {
   bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
     .x/{native_host,build_steps,workspace,coda_tools}.lyr \
-    lyren/build/tests/{copies,inline,inline_words,inline_index,inline_reads}.lyr |
+    lyren/build/cache_selection.lyr lyren/build/tests/{copies,inline}.lyr \
+    lyren/build/tests/inline_{words,index,reads,selection}.lyr |
     "$work/bind" | "$work/link"
 }
 if [ "$(uname)" = Darwin ]; then
@@ -407,7 +422,7 @@ fi
 "$trial/test" "$work/workspace-tools" "$trial" "$platform"
 grep '^let case_' "$trial"/frames/{frames,masks}.lyr
 tail -6 "$trial/frames/sizes.lyr"
-tail -12 "$trial/49/observed.lyr"
+tail -34 "$trial/49/observed.lyr"
 ```
 
 On a private Mac with port 18764 free, continue in the same shell to
@@ -442,7 +457,7 @@ CGI
   test "$(cat "$server/httpd.pid")" = "$pid"
   "$trial/test" "$work/workspace-tools" "$server/work" darwin "$server/cgi"
   awk '$1 != "GET" || $2 != "/lyren-b0-v1/batch" || $3 != 200 {exit 1}
-       END {if (NR != 457) exit 1}' "$server/requests.log"
+       END {if (NR != 518) exit 1}' "$server/requests.log"
 )
 ```
 

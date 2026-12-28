@@ -1,0 +1,255 @@
+// After cache_inline.lyr. Use separate identities for actions, digests
+// and images. Equal labels in one column mean equal bytes in that column.
+// A missing frame never changes the label on an index row.
+let pairs : type 0 := (
+  | done
+  | row ((nat, nat), pairs)
+)
+
+let head_tail := ((nat, nat), pairs)
+
+let decision :=
+  | (x y : nat) : type 0 -> (
+    | equal (x = y)
+    | apart (x = y -> 1 ≤ 0)
+  )
+
+let prior :=
+  | (x : nat) : nat -> elim (| (n : nat) -> nat) 0 (| (n r : nat) -> n) x
+
+let above_zero := opaque
+  | (x : nat) (e : x + 1 = 0) : 1 ≤ 0 ->
+    elim (| (z : nat) (h : x + 1 = z) -> 1 ≤ z) refl e
+
+let below_pair := opaque
+  | (x y : nat) (h : x + 1 = y + 1) : x = y -> (| i -> prior (h i))
+
+let next_pair :=
+  | (x y : nat) (d : decision x y) : decision (x + 1) (y + 1) ->
+    elim (
+      | (q : decision x y) -> decision (x + 1) (y + 1)
+    ) (| (e : x = y) -> equal (| i -> e i + 1)) (
+      | (f : x = y -> 1 ≤ 0) -> apart (| (h : x + 1 = y + 1) -> f (below_pair x y h))
+    ) d
+
+let zero_pair :=
+  | (y : nat) : decision 0 y ->
+    elim (| (z : nat) -> decision 0 z) (equal refl) (
+      | (z : nat) (prev : decision 0 z) ->
+        apart (| (h : 0 = z + 1) -> above_zero z (reverse_path h))
+    ) y
+
+let decide_next :=
+  | (k : nat) (prev : ∀ (y : nat) -> decision k y) (y : nat) : decision (k + 1) y ->
+    elim (| (z : nat) -> decision (k + 1) z) (apart (above_zero k)) (
+      | (z : nat) (ih : decision (k + 1) z) -> next_pair k z (prev z)
+    ) y
+
+let decide :=
+  | (x : nat) : (∀ (y : nat) -> decision x y) ->
+    elim (| (k : nat) -> ∀ (y : nat) -> decision k y) zero_pair decide_next x
+
+// Project all rows first for the reference model.
+let project_one :=
+  | (key : nat) (p : (nat, nat)) : claim ->
+    elim (| (d : decision key p.0) -> claim) (| (e : key = p.0) -> points p.1) (
+      | (f : key = p.0 -> 1 ≤ 0) -> skip
+    ) (decide key p.0)
+
+let project :=
+  | (key : nat) (xs : pairs) : index ->
+    elim (| (ys : pairs) -> index) empty (
+      | (p : head_tail) (tail : index) -> more (project_one key p.0, tail)
+    ) xs
+
+// unique_row carries a single pending digest. A second matching row
+// returns no digest immediately, even if its digest is the same.
+let visit :=
+  | (rest : claim -> claim) (c seen : claim) : claim ->
+    elim (| (q : claim) -> claim) (rest seen) (
+      | (b : nat) ->
+        elim (| (s : claim) -> claim) (rest (points b)) (| (x : nat) -> skip) seen
+    ) c
+
+let walk :=
+  | (key : nat) (xs : pairs) : (claim -> claim) ->
+    elim (| (ys : pairs) -> claim -> claim) (| (s : claim) -> s) (
+      | (p : head_tail) (rest : claim -> claim) -> visit rest (project_one key p.0)
+    ) xs
+
+let finish :=
+  | (r : answer nat) (seen : claim) : claim ->
+    elim (| (q : answer nat) -> claim) seen (
+      | (b : nat) -> elim (| (s : claim) -> claim) (points b) (| (x : nat) -> skip) seen
+    ) skip r
+
+let pending := opaque
+  | (r : answer nat) (b : nat) : finish r (points b) = finish (add nat b r) skip ->
+    elim (
+      | (s : answer nat) -> finish s (points b) = finish (add nat b s) skip
+    ) refl (| (x : nat) -> refl) refl r
+
+let ambiguous := opaque
+  | (r : answer nat) (b x : nat) : skip = finish (add nat b r) (points x) ->
+    elim (
+      | (s : answer nat) -> skip = finish (add nat b s) (points x)
+    ) refl (| (y : nat) -> refl) refl r
+
+let resolution :=
+  | (key : nat) (xs : pairs) : answer nat -> resolve (project key xs)
+
+let prepend_claim :=
+  | (c : claim) (key : nat) (xs : pairs) : index -> more (c, project key xs)
+
+let consistent :=
+  | (key : nat) (xs : pairs) : type 0 ->
+    ∀ (s : claim) -> walk key xs s = finish (resolution key xs) s
+
+let match_step := opaque
+  | (key : nat) (xs : pairs) (ih : consistent key xs) (b : nat) (s : claim)
+    : visit (walk key xs) (points b) s = finish (add nat b (resolution key xs)) s ->
+      elim (
+        | (t : claim) ->
+          visit (walk key xs) (points b) t = finish (add nat b (resolution key xs)) t
+      ) (
+        chain (ih (points b)) (pending (resolution key xs) b)
+      ) (ambiguous (resolution key xs) b) s
+
+let walk_step := opaque
+  | (key : nat) (xs : pairs) (ih : consistent key xs) (c s : claim)
+    : visit (walk key xs) c s = finish (resolve (more (c, project key xs))) s ->
+      elim (
+        | (v : claim) ->
+          visit (walk key xs) v s = finish (resolve (prepend_claim v key xs)) s
+      ) (ih s) (| (b : nat) -> match_step key xs ih b s) c
+
+let walk_safe := opaque
+  | (key : nat) (xs : pairs) : consistent key xs ->
+    elim (consistent key) (| (s : claim) -> refl) (
+      | (p : head_tail) (ih : consistent key p.1) ->
+        walk_step key p.1 ih (project_one key p.0)
+    ) xs
+
+// checked_image walks the verified frames in their own order.
+// A hit is the first matching digest. A miss excludes every match.
+let look :=
+  | (digest : nat) (p : (nat, nat)) (rest : frame nat) (match_key : decision digest p.0)
+    : frame nat ->
+      elim (
+        | (d : decision digest p.0) -> frame nat
+      ) (| (e : digest = p.0) -> checked p.1) (
+        | (f : digest = p.0 -> 1 ≤ 0) -> rest
+      ) match_key
+
+let lookup :=
+  | (fs : pairs) (digest : nat) : frame nat ->
+    elim (| (ys : pairs) -> frame nat) missing (
+      | (p : head_tail) (rest : frame nat) -> look digest p.0 rest (decide digest p.0.0)
+    ) fs
+
+let first_match :=
+  | (digest : nat) (p : (nat, nat)) (tail : frame nat -> type 0) (actual : frame nat)
+    : type 0 -> (
+      | here  (digest = p.0, checked p.1 = actual)
+      | later (digest = p.0 -> 1 ≤ 0, tail actual)
+    )
+
+let found :=
+  | (digest : nat) (fs : pairs) : (frame nat -> type 0) ->
+    elim (| (ys : pairs) -> frame nat -> type 0) (| (f : frame nat) -> f = missing) (
+      | (p : head_tail) (tail : frame nat -> type 0) -> first_match digest p.0 tail
+    ) fs
+
+let find_step := opaque
+  | (d : nat) (p : (nat, nat)) (fs : pairs) (ih : found d fs (lookup fs d))
+    (q : decision d p.0) : first_match d p (found d fs) (look d p (lookup fs d) q) ->
+      elim (
+        | (v : decision d p.0) ->
+          first_match d p (found d fs) (look d p (lookup fs d) v)
+      ) (| (e : d = p.0) -> here (e, refl)) (
+        | (f : d = p.0 -> 1 ≤ 0) -> later (f, ih)
+      ) q
+
+let lookup_safe := opaque
+  | (d : nat) (fs : pairs) : found d fs (lookup fs d) ->
+    elim (| (ys : pairs) -> found d ys (lookup ys d)) refl (
+      | (p : head_tail) (ih : found d p.1 (lookup p.1 d)) ->
+        find_step d p.0 p.1 ih (decide d p.0.0)
+    ) fs
+
+let deliver :=
+  | (fs : pairs) (c : claim) : frame nat ->
+    elim (| (q : claim) -> frame nat) missing (lookup fs) c
+
+let delivery := opaque
+  | (fs : pairs) (r : answer nat)
+    : deliver fs (finish r skip) = selected nat (lookup fs) r ->
+      elim (
+        | (s : answer nat) -> deliver fs (finish s skip) = selected nat (lookup fs) s
+      ) refl (| (d : nat) -> refl) refl r
+
+let choose :=
+  | (key : nat) (xs : pairs) : claim -> walk key xs skip
+
+let route :=
+  | (key : nat) (xs fs : pairs) : frame nat -> deliver fs (choose key xs)
+
+let finish_walk := opaque
+  | (key : nat) (xs fs : pairs)
+    : route key xs fs = deliver fs (finish (resolution key xs) skip) -> (
+      | i -> deliver fs (walk_safe key xs skip i)
+    )
+
+let delivered := opaque
+  | (fs : pairs) (xs : index)
+    : deliver fs (finish (resolve xs) skip)
+      = outcome nat (attached nat (lookup fs) xs) ->
+        chain (delivery fs (resolve xs)) (
+          reverse_path (outcome_safe nat (lookup fs) xs)
+        )
+
+let route_safe := opaque
+  | (key : nat) (xs fs : pairs)
+    : route key xs fs = outcome nat (attached nat (lookup fs) (project key xs)) ->
+      chain (finish_walk key xs fs) (delivered fs (project key xs))
+
+let route_reason := opaque
+  | (key : nat) (xs fs : pairs) {actual : frame nat} (e : route key xs fs = actual)
+    : reason nat (lookup fs) (resolution key xs) actual ->
+      explain nat (lookup fs) (project key xs) actual (
+        chain (reverse_path (route_safe key xs fs)) e
+      )
+
+// Connect both native observations to the installed result. Even on
+// a miss the pending digest must agree before testing the image.
+let trace_reason :=
+  | (fs : pairs) (picked : claim) (actual : frame nat) : type 0 ->
+    elim (| (c : claim) -> type 0) (actual = missing) (
+      | (d : nat) -> found d fs actual
+    ) picked
+
+let trace_safe := opaque
+  | (fs : pairs) (picked : claim) : trace_reason fs picked (deliver fs picked) ->
+    elim (
+      | (c : claim) -> trace_reason fs c (deliver fs c)
+    ) refl (| (d : nat) -> lookup_safe d fs) picked
+
+let delivered_as := opaque
+  | (key : nat) (xs fs : pairs) (picked : claim) (e : choose key xs = picked)
+    : route key xs fs = deliver fs picked -> (| i -> deliver fs (e i))
+
+let certify_route := opaque
+  | (key : nat) (xs fs : pairs) (picked : claim) (image actual : frame nat)
+    (row_ok : choose key xs = picked) (frame_ok : deliver fs picked = image)
+    (installed : image = actual)
+    : (
+      reason nat (lookup fs) (resolution key xs) actual,
+      trace_reason fs picked actual
+    ) -> (
+      route_reason key xs fs (
+        chain (delivered_as key xs fs picked row_ok) (chain frame_ok installed)
+      ),
+      elim (
+        | (f : frame nat) (h : deliver fs picked = f) -> trace_reason fs picked f
+      ) (trace_safe fs picked) (chain frame_ok installed)
+    )

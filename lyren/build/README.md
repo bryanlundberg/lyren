@@ -278,14 +278,11 @@ While a build replaces a product, the key is empty and locked. So an interrupted
 build leaves nothing that counts, and two builds of one target cannot mix a
 product with the key of the other.
 
-For S0 programs and suites targeting B0, a caller can also opt into a
-[trusted shared directory or HTTP store](shared_cache.md).
-Use `--shared-cache DIR|URL` to read or `--write-shared-cache DIR|URL` to
-read and publish new builds. The local key and the sources in it stay here.
-With a server that [groups index requests](shared_cache.md#batch-reads),
-`--batch-shared-cache URL build` can read several actions together.
-For mixed targets, the key and lowering share the same
-[captured source rows](shared_cache.md#one-source-capture-per-action).
+S0 programs and suites targeting B0 can read a [trusted store](shared_cache.md)
+with `--shared-cache DIR|URL` or also publish with `--write-shared-cache DIR|URL`.
+The local key and its sources stay here. Use `--batch-shared-cache URL build`
+for [grouped reads](shared_cache.md#batch-reads). For mixed targets the key and
+lowering share [captured source rows](shared_cache.md#one-source-capture-per-action).
 
 After an S0 library edit a [linked program or suite](body_keys.lyr) can
 still reuse its product. Its own source, the plan, all tool identities and

@@ -39,8 +39,8 @@ relative to `lyren/build/`.
    `build/new.lyr`, `build/commands.lyr` and `cli/main.lyr`
 
 Paths with `cli/` or `build/` and the command modules are relative to `lyren/`.
-In group 6 insert the cache sources `body_keys.lyr`, `shared_cache.lyr` and
-`http_cache.lyr` in that order between `packages.lyr` and `toolchain.lyr`.
+In group 6 insert `body_keys.lyr`, `shared_cache.lyr`, `http_cache.lyr` and
+`cache_selection.lyr` in that order between `packages.lyr` and `toolchain.lyr`.
 
 Join the listing with [join.sh](../../../../.x/join.sh), which empties the lines
 that hold only a comment, and bind it with the
@@ -321,10 +321,24 @@ proves this gives the same result as attaching the checked image or miss
 to each row first, for any finite list projected onto one action and any
 fixed lookup of verified frames. In the same model, `explain` gives the
 unique blob and its checked image for a hit, or shows the lookup cannot
-restore an image for a miss. Both assume a correct projection and lookup.
-The [native replay](../../tests/cache_batch.md#compare-native-reads-with-the-proof)
-checks concrete worker outcomes against that model, including repeated
-claims and damaged bodies.
+restore an image for a miss.
+
+The [selection proof](../../../../tests/dependent/cache_selection.lyr)
+starts with ordered pairs of action and digest labels and a separate list
+of verified digest and image pairs. For any pending digest, `walk_safe`
+equates stopping on the second claim with resolving the entire projection.
+`lookup_safe` identifies the first matching frame or excludes every match.
+`route_safe` connects both steps to the attached model. Equal labels in
+each column must stand for equal bytes and vice versa.
+
+The [comparison proof](../../../../tests/dependent/cache_comparison.lyr)
+models the four steps of `equal_words` on one 64-byte field. A zero
+wrapping difference at each word implies equality of all the bytes.
+Conversely, a valid field matches itself and equality preserves the match.
+This assumes the two windows load the designated bytes in order. The
+[native replay](../../tests/cache_batch.md#compare-native-reads-with-the-proof)
+exercises the [parent selectors](../../cache_selection.lyr) directly and
+checks worker results independently.
 
 The [index proof](../../../../tests/dependent/cache_index.lyr) starts
 with complete 64-byte actions whose total length fits a u32. The wrapping

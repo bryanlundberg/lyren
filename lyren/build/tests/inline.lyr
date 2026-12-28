@@ -21,7 +21,7 @@ let packet    := new (bytes, bytes, u32)
 
 let admission := (
   | rejected
-  | complete packet
+  | complete (packet, u32, u32)
 )
 
 let probe  := new (dir : u32, server : u32, cmd : u32, keys : u32, hash : bytes)
@@ -40,7 +40,8 @@ let main : u32 -> u32 :=
       | 0 -> replay_driver tools work darwin source
       | _ -> under tools "lyr";
     let cases  := references tools work reader darwin false;
-    let _      := check_frames cases darwin;
+    let _      := selection_edges cases;
+    let _      := check_frames cases;
     let _      := trials cases;
     let _      := malformed cases;
     let pair   := under work "equal";
@@ -166,24 +167,29 @@ let agrees : bool -> bool -> bool :=
 
 // Drive operation 60 directly. Keep the same four bytes for every
 // partition, independently of the size table and the digest claims.
-let check_frames : clients -> bool -> u32 :=
-  | cases darwin -> (
+let check_frames : clients -> u32 :=
+  | cases -> (
     let clients (work := work, driver := driver, ..) := cases;
-    let dir    := under work "frames";
-    let _      := system_call "mkdir\t" dir;
+    let dir := under work "frames";
+    let _   := system_call "mkdir\t" dir;
+    verify_frames (inline_probe cases dir) driver dir
+  )
+
+let inline_probe : clients -> u32 -> probe :=
+  | cases dir -> (
+    let clients (driver := driver, ..) := cases;
     let server := match arg 4 with
       | 0 -> client_script dir
       | _ -> arg 4;
     let sh   := literal "/bin/sh\t-c\texec \"$@\" 3>&2\tsh\t";
     let args := literal "-tools\t60\thttp://127.0.0.1:18764";
-    let p    := probe (
+    probe (
       dir    := dir,
       server := server,
       cmd    := cat sh driver args,
       keys   := probe_keys cases,
-      hash   := hash_command darwin,
-    );
-    verify_frames p driver dir
+      hash   := hash_command (is (arg 3) "darwin"),
+    )
   )
 
 let probe_keys : clients -> u32 :=
@@ -224,6 +230,7 @@ let verify_frames : probe -> u32 -> u32 -> u32 :=
     let _     := edit dir "frames.lyr" "truncated ns_45" "trailing ns_45";
     let _     := refuses driver dir check "error[E37]";
     let _     := save path unit;
+    let _     := verify_comparison driver dir model;
     let _     := verify_sizes p driver dir model;
     verify_index p driver dir model
   )
@@ -434,19 +441,16 @@ let masks : clients -> bytes -> u32 -> u32 -> u32 :=
 let compare : clients -> packet -> u32 -> u32 :=
   | cases plan id -> (
     let clients (driver := driver, ..) := cases;
-    let (dir, report) := read_packet cases id (encode cases plan 0 0 0 0);
-    let model := file (literal "tests/dependent/cache_inline.lyr");
-    let proof := judgments cases (complete plan) dir report 0 0;
-    let _     := save (under dir "observed.lyr") (append model proof);
+    let wire := encode cases plan 0 0 0 0;
+    let (dir, report) := read_packet cases id wire;
+    let (rows, parts) := selection_input cases dir wire;
+    let model := selection_model cases rows parts;
+    let proof := judgments cases (complete (plan, rows, parts)) dir report 0 0;
+    let unit  := append model proof;
+    let _     := save (under dir "observed.lyr") unit;
     let args  := "\tcheck\t--dependent\tobserved.lyr";
     let _     := prints driver dir args "";
-    match id with
-      | 0 -> (
-        let _ := edit dir "observed.lyr" " = checked 0 := refl" " = missing := refl";
-        let _ := refuses driver dir args "error[E38]";
-        save (under dir "observed.lyr") (append model proof)
-      )
-      | _ -> 0
+    selection_controls driver dir unit id
   )
 
 let malformed : clients -> u32 :=
@@ -555,7 +559,7 @@ let judgments : clients -> admission -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let rhs := observe (item cases lane) dir row;
       let eq  := match plan with
         | rejected -> ensure (is rhs "missing") "Restored a malformed packet.\n"
-        | complete rows -> (
+        | complete (rows, index, parts) -> (
           let a    := claim_for cases rows lane 0;
           let b    := claim_for cases rows lane 1;
           let c    := claim_for cases rows lane 2;
@@ -566,7 +570,8 @@ let judgments : clients -> admission -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let fact := cat lhs (literal " = ") (append rhs (literal " := refl\n"));
           let use := cat (literal "\nlet proof_") (digits lane) (literal " := certify");
           let ref := cat (literal " ") name (lf 0);
-          cat fact use (append args ref)
+          let prior := cat fact use (append args ref);
+          append prior (selection_case cases index parts lane rhs)
         );
       append eq (judgments cases plan dir report (lane + 1) (end + 1))
     )

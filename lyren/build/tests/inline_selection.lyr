@@ -1,0 +1,220 @@
+// Query the same packet once outside the packaged driver. Run its
+// production selectors on the returned records independently of the
+// worker's report. The driver and this probe each require one GET.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+let verify_comparison : u32 -> u32 -> u32 -> u32 :=
+  | driver dir model -> (
+    let spec  := file (literal "tests/dependent/cache_comparison.lyr");
+    let unit  := append model spec;
+    let path  := under dir "comparison.lyr";
+    let _     := save path unit;
+    let check := "\tcheck\t--dependent\tcomparison.lyr";
+    let _     := prints driver dir check "";
+    let a     := "sub 32 (little x) (little y)";
+    let b     := "sub 32 (little x) (little x)";
+    let _     := edit dir "comparison.lyr" a b;
+    let _     := refuses driver dir check "error[E37]";
+    save path unit
+  )
+
+let selection_input : clients -> u32 -> u32 -> (u32, u32) :=
+  | cases dir wire -> (
+    let reply := send_probe (inline_probe cases dir) 3 wire;
+    let span  := length_only reply;
+    let _     := ensure (387 < span) "Missing inline index.\n";
+    let rows  := reply + 4;
+    let _     := ensure (length_only rows = 384) "Unexpected index width.\n";
+    let _     := ensure (same rows (slice wire 4 388)) "Changed index rows.\n";
+    (rows, slice reply 388 span)
+  )
+
+let selection_model : clients -> u32 -> u32 -> u32 :=
+  | cases rows parts -> (
+    let model  := file (literal "tests/dependent/cache_inline.lyr");
+    let spec   := file (literal "tests/dependent/cache_selection.lyr");
+    let index  := literal "\nlet claims : pairs := ";
+    let frames := literal "\nlet verified : pairs := ";
+    let a      := cat index  (label_rows   cases rows  0) (lf 0);
+    let b      := cat frames (label_frames cases parts 0) (lf 0);
+    cat model spec (append a b)
+  )
+
+// Read the two columns independently. In particular, a failed image
+// check cannot erase the digest or change the identity of its action.
+let label_rows : clients -> u32 -> u32 -> u32 :=
+  | cases rows i -> match i with
+    | 384 -> literal "done"
+    | _   -> (
+      let action := slice rows i (i + 64);
+      let digest := slice rows (i + 64) (i + 128);
+      let key    := label_field cases action true  0;
+      let blob   := label_field cases digest false 0;
+      pair_term key blob (label_rows cases rows (i + 128))
+    )
+
+// Match records with byte loads rather than the driver's equal_data.
+// Action 3 is unrelated. Unknown digests cannot label a frame.
+let label_field : clients -> u32 -> bool -> u32 -> u32 :=
+  | cases field action i -> match i with
+    | 3 -> match action with
+      | true  -> 3
+      | false -> fail "Unexpected blob digest.\n"
+    | _ -> (
+      let product (key := k, digest := d, id := id, ..) := item cases i;
+      let (expected, label) := match action with
+        | true  -> (k, i)
+        | false -> (d, id);
+      let _ := ensure (length_only field = 64) "Unexpected field length.\n";
+      match equal_chunk (buffer field) 0 (buffer expected) 0 64 with
+        | true  -> label
+        | false -> label_field cases field action (i + 1)
+    )
+
+let pair_term : u32 -> u32 -> u32 -> u32 :=
+  | key value rest -> (
+    let a := cat (literal "row ((") (digits key) (literal ", ");
+    let b := cat (digits value) (literal "), ") rest;
+    cat a b (literal ")")
+  )
+
+// Decode the helper output in order, without consulting the packet
+// mask or checked_image. The first four bytes give the record length.
+let label_frames : clients -> u32 -> u32 -> u32 :=
+  | cases parts i -> match length_only parts - i with
+    | 0 -> literal "done"
+    | _ -> (
+      let left  := length_only parts - i;
+      let _     := ensure (68 < left) "Short frame.\n";
+      let n     := load_word (buffer parts) i;
+      let _     := ensure (64 < n) "Empty image.\n";
+      let _     := ensure (n < left - 3) "Overlong frame.\n";
+      let end   := i + 4 + n;
+      let id    := label_field cases (slice parts (i + 4) (i + 68)) false 0;
+      let image := image_label cases id (slice parts (i + 68) end);
+      pair_term id image (label_frames cases parts end)
+    )
+
+let image_label : clients -> u32 -> u32 -> u32 :=
+  | cases id data -> (
+    let product (image := expected, ..) := item cases id;
+    let _ := ensure (same data expected) "Wrong bytes for the digest.\n";
+    id
+  )
+
+// Keep the selected digest observable even if no checked frame exists.
+let selection_case : clients -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | cases rows parts lane installed -> (
+    let product (key := key, ..) := item cases lane;
+    let blob := unique_row rows key 0 0;
+    let (picked, value) := match blob with
+      | 0 -> (literal "skip", literal "missing")
+      | _ -> (
+        let label  := label_field cases blob false 0;
+        let choice := append (literal "points ") (digits label);
+        let record := checked_image parts 0 blob;
+        (choice, selected_value cases record label)
+      );
+    let k      := digits lane;
+    let a      := append (literal "picked_") k;
+    let b      := append (literal "value_")  k;
+    let p      := cat (literal "\nlet ") a (literal " : claim := ");
+    let q      := cat (literal "\nlet ") b (literal " : frame nat := ");
+    let start  := cat (literal "\nlet decision_") k (literal " := certify_route ");
+    let args   := cat k (literal " claims verified ") a;
+    let rhs    := cat b (literal " (") installed;
+    let end    := append rhs (literal ") refl refl refl\n");
+    let result := cat start args (append (literal " ") end);
+    cat (cat p picked (lf 0)) (cat q value (lf 0)) result
+  )
+
+let selected_value : clients -> u32 -> u32 -> u32 :=
+  | cases record id -> match record with
+    | 0 -> literal "missing"
+    | _ -> (
+      let digest := slice record 0 64;
+      let chosen := label_field cases digest false 0;
+      let _      := ensure (chosen = id) "Selected another digest.\n";
+      let data   := slice record 64 (length_only record);
+      append (literal "checked ") (digits (image_label cases id data))
+    )
+
+let selection_controls : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver dir unit id -> (
+    let args := "\tcheck\t--dependent\tobserved.lyr";
+    match id with
+      | 0  -> (
+        let _ := edit dir "observed.lyr" " = checked 0 := refl" " = missing := refl";
+        let _ := refuses driver dir args "error[E38]";
+        let a := "picked_0 : claim := points 0";
+        let b := "picked_0 : claim := skip";
+        let _ := reject_selection driver dir unit a b;
+        let x := "value_0 : frame nat := checked 0";
+        let y := "value_0 : frame nat := missing";
+        reject_selection driver dir unit x y
+      )
+      // Both edits below preserve the miss. Only the digest is wrong.
+      | 7  -> (
+        let a := "picked_0 : claim := points 0";
+        let b := "picked_0 : claim := points 1";
+        reject_selection driver dir unit a b
+      )
+      | 49 -> (
+        let a := "picked_0 : claim := skip";
+        let b := "picked_0 : claim := points 2";
+        reject_selection driver dir unit a b
+      )
+      | _  -> 0
+  )
+
+let reject_selection : u32 -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | driver dir unit before after -> (
+    let leaf := "observed.lyr";
+    let path := under dir leaf;
+    let _    := save path unit;
+    let _    := edit dir leaf before after;
+    let _    := refuses driver dir "\tcheck\t--dependent\tobserved.lyr" "error[E37]";
+    save path unit
+  )
+
+// A one-byte difference anywhere in the key must skip that row.
+// The same difference in the digest must skip that verified frame.
+let selection_edges : clients -> u32 :=
+  | cases -> (
+    let product (key := k, digest := d, ..) := item cases 0;
+    let good := append (frame_word 65) (append d (literal "Y"));
+    // Identical images have the same label. Check the record offset
+    // directly to distinguish the first match from the second.
+    let both := append good good;
+    let _    := ensure (checked_image both 0 d = both + 4) "Skipped first frame.\n";
+    let cut  := slice good 0 68;
+    let _    := ensure (checked_image cut 0 d = 0) "Accepted a truncated frame.\n";
+    let bare := append (frame_word 64) d;
+    let _    := ensure (checked_image bare 0 d = 0) "Accepted an empty image.\n";
+    selection_byte k d good 0
+  )
+
+let selection_byte : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | key digest good i -> match i with
+    | 64 -> 0
+    | _  -> (
+      let near  := other_digit key    i;
+      let wrong := other_digit digest i;
+      let row   := append near wrong;
+      let rows  := cat row key digest;
+      let _     := ensure (unique_row row key 0 0 = 0) "Partial action match.\n";
+      let found := unique_row rows key 0 0;
+      let _     := ensure (same found digest) "Skipped the exact action.\n";
+      let bad   := cat (frame_word 65) wrong (literal "X");
+      let _     := ensure (checked_image bad 0 digest = 0) "Partial digest match.\n";
+      let got   := checked_image (append bad good) 0 digest;
+      let _     := ensure (same got (slice good 4 69)) "Skipped the exact digest.\n";
+      selection_byte key digest good (i + 1)
+    )
+
+let other_digit : u32 -> u32 -> u32 :=
+  | field i -> match get (buffer field, i) with
+    | 48 -> replace_at field i 49
+    | _  -> replace_at field i 48
