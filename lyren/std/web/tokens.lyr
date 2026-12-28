@@ -10,7 +10,7 @@ let main :=
   | () -> (
     let s := alloc 81922;
     let n := fill s 0;
-    scan s n 0 0
+    scan s n 0 code 1
   )
 
 let fill : bytes -> u32 -> u32 :=
@@ -41,28 +41,80 @@ let dom : bytes -> u32 -> u32 -> u32 :=
       | _              -> (let _ := put (s, at, c); dom s (i + 1) (at + 1))
   )
 
-let scan : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | s n i state -> match i = n with
+// How a row begins and what stands around it. A text with one quote ends with its row at
+// the latest, and one with three goes on until the next three. In ${ and } either has code,
+// which can have texts again: holes is one bit for each text around that code, one if
+// it has three quotes, behind a first bit that is always one.
+let code    := 0
+
+let short   := 4
+
+let comment := 5
+
+let long    := 7
+
+let scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | s n i mode holes -> match i = n with
     | true  -> 0
-    | false -> (
-      let c := get (s, i);
-      match c with
-        | 10                -> (let _ := write 0; scan s n (i + 1) 0)
-        | _ when state = 5  -> (let _ := write 5; scan s n (i + 1) 5)
-        | _ when state = 6  -> (let _ := write 4; scan s n (i + 1) 4)
-        | 34 when state = 4 -> (let _ := write 4; scan s n (i + 1) 0)
-        | 92 when state = 4 -> (let _ := write 4; scan s n (i + 1) 6)
-        | _ when state = 4  -> (let _ := write 4; scan s n (i + 1) 4)
-        | 34                -> (let _ := write 4; scan s n (i + 1) 4)
-        | 47 when get (s, i + 1) = 47 -> (let _ := write 5; scan s n (i + 1) 5)
-        | _ when letter c    -> (
-          let end := stop s i;
-          let _   := repeat (name s i (end - i)) (end - i);
-          scan s n end 0
-        )
-        | _ when c - 48 < 10 -> (let _ := write 3; scan s n (i + 1) 0)
-        | _                  -> (let _ := write 0; scan s n (i + 1) 0)
-    )
+    | false -> match get (s, i) with
+      | 10 -> (let _ := write 0; scan s n (i + 1) (carried mode holes) 1)
+      | _ when mode = comment -> (let _ := write 5; scan s n (i + 1) mode holes)
+      | _ when mode = code    -> code_at s n i holes
+      | 92 -> escaped s n (i + 1) mode holes
+      | 36 when opens s i holes -> (
+        let _ := repeat 0 2;
+        scan s n (i + 2) code (holes * 2 + mode / 7)
+      )
+      | 34 when mode = short    -> (let _ := write 4; scan s n (i + 1) code holes)
+      | 34 when quotes s i -> (let _ := repeat 4 3; scan s n (i + 3) code holes)
+      | _                  -> (let _ := write 4; scan s n (i + 1) mode holes)
+
+let code_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s n i holes -> (
+    let c := get (s, i);
+    match c with
+      | 34 when quotes s i -> (let _ := repeat 4 3; scan s n (i + 3) long holes)
+      | 34                 -> (let _ := write 4; scan s n (i + 1) short holes)
+      | 47 when get (s, i + 1) = 47 -> scan s n i comment holes
+      | 125 when 1 < holes -> (
+        let _ := write 0;
+        scan s n (i + 1) (4 + holes % 2 * 3) (holes / 2)
+      )
+      | _ when letter c    -> (
+        let end := stop s i;
+        let _   := repeat (kind_of s i end) (end - i);
+        scan s n end code holes
+      )
+      | _ when c - 48 < 10 -> (let _ := write 3; scan s n (i + 1) code holes)
+      | _                  -> (let _ := write 0; scan s n (i + 1) code holes)
+  )
+
+// The character behind a backslash belongs to it, unless the row ends there.
+let escaped : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | s n i mode holes -> (
+    let _ := write 4;
+    match get (s, i) with
+      | _ when i = n -> 0
+      | 10           -> scan s n i mode holes
+      | _            -> (let _ := write 4; scan s n (i + 1) mode holes)
+  )
+
+let opens : bytes -> u32 -> u32 -> bool :=
+  | s i holes -> match get (s, i + 1) with
+    | 123 -> holes < 65536
+    | _   -> false
+
+let quotes : bytes -> u32 -> bool :=
+  | s i -> match get (s, i + 1) with
+    | 34 -> get (s, i + 2) = 34
+    | _  -> false
+
+let carried : u32 -> u32 -> u32 :=
+  | mode holes -> match holes with
+    | _ when mode = long -> long
+    | 1 -> code
+    | _ when holes % 2 = 1 -> long
+    | _                    -> carried mode (holes / 2)
 
 let stop : bytes -> u32 -> u32 :=
   | s i -> match get (s, i) with
@@ -76,19 +128,41 @@ let letter : u32 -> bool :=
     | _ when c - 65 < 26 -> true
     | _                  -> c - 97 < 26
 
+// A module can have the name of its type, as option.map says.
+let kind_of : bytes -> u32 -> u32 -> u32 :=
+  | s i end -> match get (s, end) with
+    | 46 -> 0
+    | _  -> name s i (end - i)
+
 let name : bytes -> u32 -> u32 -> u32 :=
   | s i n -> match n with
-    | _ when is_word s i n "let"   -> 1
-    | _ when is_word s i n "new"   -> 1
-    | _ when is_word s i n "match" -> 1
-    | _ when is_word s i n "with"  -> 1
-    | _ when is_word s i n "when"  -> 1
-    | _ when is_word s i n "u32"   -> 2
-    | _ when is_word s i n "bytes" -> 2
-    | _ when is_word s i n "bool"  -> 2
-    | _ when is_word s i n "true"  -> 3
-    | _ when is_word s i n "false" -> 3
-    | _                            -> 0
+    | _ when is_word s i n "let"    -> 1
+    | _ when is_word s i n "new"    -> 1
+    | _ when is_word s i n "match"  -> 1
+    | _ when is_word s i n "with"   -> 1
+    | _ when is_word s i n "when"   -> 1
+    | _ when is_word s i n "opaque" -> 1
+    | _ when is_word s i n "ref"    -> 2
+    | _ when is_word s i n "str"    -> 2
+    | _ when is_word s i n "string" -> 2
+    | _ when is_word s i n "bytes"  -> 2
+    | _ when is_word s i n "bool"   -> 2
+    | _ when is_word s i n "option" -> 2
+    | _ when is_word s i n "result" -> 2
+    | _ when is_word s i n "list"   -> 2
+    | _ when is_word s i n "vec"    -> 2
+    | _ when is_word s i n "nat"    -> 2
+    | _ when is_word s i n "u8"     -> 2
+    | _ when is_word s i n "u16"    -> 2
+    | _ when is_word s i n "u32"    -> 2
+    | _ when is_word s i n "u64"    -> 2
+    | _ when is_word s i n "i32"    -> 2
+    | _ when is_word s i n "i64"    -> 2
+    | _ when is_word s i n "f32"    -> 2
+    | _ when is_word s i n "f64"    -> 2
+    | _ when is_word s i n "true"   -> 3
+    | _ when is_word s i n "false"  -> 3
+    | _                             -> 0
 
 let is_word : bytes -> u32 -> u32 -> bytes -> bool :=
   | s at len t -> match size t = len with

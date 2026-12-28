@@ -143,12 +143,14 @@ are memoized by exact protocol input. Form data stays outside this cache.
 
 ## Incremental syntax highlighting
 
-`tokens.lyr` emits one S0 token class per UTF-8 byte by default. To get DOM
+`tokens.lyr` emits one token class per UTF-8 byte by default. To get DOM
 offsets, `highlight.js` sends a single `0xff` marker before the UTF-8 source.
 The scanner then emits one class per UTF-16 unit, including both units of
-a surrogate pair. The scanner resets on every line feed. This invariant permits the
-worker to combine only pending lines in one call. A language with multiline
-lexical state would also have to propagate changes to subsequent lines.
+a surrogate pair. The scanner resets on every line feed, except in a text between three
+quotes, which goes on. `LineIndex` keeps for each row whether it starts in such a text,
+and asks again for the rows below an edit that changes this. So the worker still gets
+only pending lines in one call. Where two of them do not follow each other, `pending()`
+writes a row of three quotes if the second one starts in the other state.
 
 `LineIndex.update(text)` yields removed and added rows and an insertion anchor.
 `pending()` returns the worker input and references to the affected rows.

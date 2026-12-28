@@ -68,7 +68,7 @@ test('incremental matches whole-file after 512 seeded Unicode insertions and del
   }
   let text = 'let r := "quote\\\n// test\n'
   const index = new LineIndex()
-  const inserts = ['𠮷', '\r\n', '\n', '\n\n', '"', 'let', ' // ', 'λ', '漢',
+  const inserts = ['"""', '"""', '${', '}', '𠮷', '\r\n', '\n', '\n\n', '"', 'let', ' // ', 'λ', '漢',
     '\\', 'true', ' ', 'b', '\udc00', '\ud800', '1', '', '->', 'u32', '\0']
   for (let i = 0; i < 512; i++) {
     const from = random(text.length + 1)
@@ -112,6 +112,23 @@ if (process.env.LYREN_BENCH === '1') {
     }))
   })
 }
+
+test('a text between three quotes goes over rows, and code in ${ } has texts of its own', () => {
+  const index = new LineIndex()
+  apply(index, 'let a := 1\nlet b := 2\nlet c := 3')
+  const { job } = apply(index, 'let a := """\nlet b := 2\n"""')
+  assert.equal(job.rows.length, 3)
+  assert.deepEqual([...index.rows[1].classes], Array(10).fill(4))
+  assert.equal(apply(index, 'let a := """\nlet b := "\n"""').job.source, '"""\nlet b := "')
+  assert.equal(index.rows[1].classes[0], 4)
+  apply(index, 'let a := 1\nlet b := "\n"""')
+  assert.equal(index.rows[1].classes[0], 1)
+  const text = 'println "${left 6 "${name}"} let"'
+  const kinds = tokenize(wasm, text)
+  assert.deepEqual([kinds[text.indexOf('6')], kinds[text.indexOf('name')]], [3, 0])
+  assert.equal(kinds[text.indexOf('let')], 4)
+  assert.equal(tokenize(wasm, 'option.map')[0], 0)
+})
 
 test('undo cache survives transfer and distinguishes equal-width edits', () => {
   const scan = createTokenizer(wasm)
