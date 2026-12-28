@@ -86,12 +86,14 @@ let parse_declaration : bytes -> u32 :=
     // Preserve the implicit scope before the binding. The interface
     // pass validates the path and resolves it against the owner.
     let scope := match cursor_kind b with
-      | 123 -> parse_group b braces
-      | _   -> 0;
+      | 123 when opposite (opens_binder b) -> parse_group b braces
+      | _                                  -> 0;
     let name := match cursor_kind b with
       | 1 -> parse_selection b (token_leaf b tree_name)
-      | _ -> parse_missing b missing_name;
+      | 123 when opens_binder b -> parse_binder b
+      | _                       -> parse_missing b missing_name;
     let last := match node_kind b name with
+      | 8 -> parse_value b name 0
       | 26 when ends_declaration b (cursor b) -> name
       | _                                     -> parse_definition b name;
     let _    := parse_trailing b token_let last;
@@ -101,6 +103,30 @@ let parse_declaration : bytes -> u32 :=
       | _ -> (
         let _ := attach b scope name;
         adopt b node scope
+      )
+  )
+
+// Whether braces start with a name and a colon, as {points : score ticket}. They hold a
+// binder then, and any others the scope of a binding.
+let opens_binder : bytes -> bool :=
+  | b -> match token_kind b (cursor b + 1) with
+    | 1 -> token_kind b (cursor b + 2) = 58
+    | _ -> false
+
+// An implicit binding has one name and one type in its braces.
+let parse_binder : bytes -> u32 :=
+  | b -> (
+    let group := parse_group b braces;
+    let inner := first_child b group;
+    let alone := match node_kind b inner = tree_ascription with
+      | true  -> next_sibling b inner = 0
+      | false -> false;
+    match true with
+      | _ when alone         -> group
+      | _ when 0 < repairs b -> group
+      | _ -> (
+        let _ := link_after b (last_sibling b inner) (parse_missing b missing_name);
+        group
       )
   )
 

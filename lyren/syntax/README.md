@@ -70,7 +70,7 @@ parse.
 ```text
 unit        = declaration+
 declaration = "let" [scope] (name (":" operation | [":" signature] ":=" expression)
-            | selection)
+            | "{" name ":" signature "}" ":=" expression | selection)
 operation   = signature              -- rule 19, then the next let or the end
 scope       = "{" name {"." name} "}"
 selection   = name ("." (name | number | group))+

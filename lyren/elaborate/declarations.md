@@ -436,7 +436,7 @@ let lift : {f : type -> type} -> ((a -> b) -> f a -> f b) -> (a -> b) -> f a -> 
   `(type -> type) -> type`, and a sum or a record with such a parameter. A
   dictionary holds its operations at the types where the
   function uses them, each as an input of its own, as `map` in `lift`, in a
-  product or in a record, see
+  product or in a record, which [a call may leave out](dictionaries.md), see
   [INF.KIND.034 and 035](../.x/tests/inference/constructors/functions.lyr).
 
 ## Destructors

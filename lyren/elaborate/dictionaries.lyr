@@ -1,0 +1,380 @@
+// The dictionaries of implicit bindings, chapter 18. A call that leaves one out has a
+// place for it, see implicits.lyr, and so has a function that is named without a call.
+// Where the type of the place is known, the binding that stands there is chosen: the only
+// local of the type, or else the canonical one, which the owner of the type declares.
+//
+// A place takes a row of the table of default calls, and request E of the settling
+// filter tells the name of its binding as it tells the type of a default. A row leads to
+// a record of kind zero with the type that the place expects, a list of the locals that
+// may stand there and, once it is chosen, the canonical declaration, counted from one. A
+// local in the list is such a record too, with its type, the rest and its name.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put)
+
+// let {x : p t} := e; in a block. Only a pure value that copies is one for every place
+// that may use it. The binding is one with a signature, which has the mark.
+let bind_element : bytes -> bytes -> u32 -> u32 :=
+  | b e binding -> (
+    let patterns := first_child b binding;
+    let name     := first_child b patterns;
+    let value    := declaration_body b patterns;
+    match marks_dictionary b (declaration_signature b patterns) with
+      | false -> bind_local b e binding
+      | true  -> (
+        let around := own_effects e;
+        let index  := bind_local b e binding;
+        let word   := body_effects e;
+        let _      := end_effects e around;
+        match true with
+          | _ when elaborate_failed e -> 0
+          | _ when wildcard b name    ->
+            unsupported e missing_binder_type (node_start b name)
+          | _ when 0 < word -> reject_rule e rule_effect (node_start b value)
+          | _ -> (
+            let ty := binding_type e index;
+            let _  := match protocol_of e ty (node_start b name) with
+              | 0 -> 0
+              | _ when copies_as_read e ty -> 0
+              | _ -> unsupported e missing_binder_type (node_start b name);
+            index
+          )
+      )
+  )
+
+let marks_dictionary : bytes -> u32 -> bool :=
+  | b signature -> match signature with
+    | 0 -> false
+    | _ -> node_fact b signature = signature_dictionary
+
+// The declaration of the protocol that a type applies, counted from one. A record
+// without parameters and any other type are none in this fragment.
+let protocol_of : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> match protocol_in e (resolve e ty) with
+    | 0     -> unsupported e missing_binder_type at
+    | found -> found
+
+let protocol_in : bytes -> u32 -> u32 :=
+  | e t -> match type_kind e t with
+    | 43 when family_record e (type_second e t) -> type_second e t + 1
+    | _                                         -> 0
+
+// A dictionary with arguments behind it, which tell its type. So they are checked first,
+// as the input of a pipeline is, see apply_input. Its loans still go to the call.
+let waits_behind : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e callee argument stop -> match true with
+    | _ when opposite (node_kind b argument = tree_dictionary) -> false
+    | _ when next_sibling b argument = stop -> false
+    | _ -> type_kind e (resolve e callee) = type_arrow
+
+let apply_behind :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e head callee argument stop lent number -> (
+    let around := load_word e calls_kept;
+    let after  := type_second e (resolve e callee);
+    let next   := next_sibling b argument;
+    let (result, more) := apply_arguments b e head after next stop lent (number + 1);
+    let kept := load_word e calls_kept;
+    let _    := store_word e calls_kept around;
+    let base := loan_count e;
+    let _    := apply_argument b e head callee argument stop;
+    let all  := end_argument b e callee argument more number base;
+    let _    := store_word e calls_kept (newer kept (load_word e calls_kept));
+    (result, all)
+  )
+
+// A place for a dictionary of this type. The call uses each local that may stand there:
+// the one of the type, or those of the protocol while something later may tell the type.
+let await_dictionary : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node wanted -> (
+    let at    := node_start b node;
+    let found := gather_locals b e wanted (scope_floor e) at 0;
+    let asked := new_type e 0 wanted found 0 at;
+    let _     := add_resolution e node asked 0 at;
+    opposite (elaborate_failed e)
+  )
+
+let gather_locals : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e wanted index at found -> match index < binding_count e with
+      | false -> found
+      | true  -> (
+        let name := binding_name e index;
+        let ty   := binding_type e index;
+        let fits := match node_fact b name = name_dictionary with
+          | true  -> may_stand e ty wanted
+          | false -> false;
+        let next := match true with
+          | _ when opposite fits -> found
+          // The stages after this one find a local by its name.
+          | _ when opposite (find_local b e name = index + 1) ->
+            unsupported e missing_generic at
+          | _ -> (
+            let _ := use_local b e index whole_place use_consume at;
+            new_type e 0 ty found name at
+          );
+        gather_locals b e wanted (index + 1) at next
+      )
+
+let may_stand : bytes -> u32 -> u32 -> bool :=
+  | e ty wanted -> match true with
+    | _ when waits_for_type e ty     -> same_protocol e ty wanted
+    | _ when waits_for_type e wanted -> same_protocol e ty wanted
+    | _                              -> same_type     e ty wanted
+
+let waits_for_type : bytes -> u32 -> bool :=
+  | e ty -> match holds_kind e ty type_meta with
+    | true  -> true
+    | false -> holds_kind e ty type_numeral
+
+let same_protocol : bytes -> u32 -> u32 -> bool :=
+  | e first second ->
+    protocol_in e (resolve e first) = protocol_in e (resolve e second)
+
+// Choose among the locals at the end of the declaration, before a numeral gets its
+// default, since a numeral chooses nothing. Without one the place waits for
+// check_dictionaries.
+let choose_local : bytes -> bytes -> u32 -> u32 :=
+  | b e row -> match elaborate_failed e with
+    | true  -> 0
+    | false -> match load_word e (row + 8) with
+      | 0 -> choose_among b e row
+      | _ -> 0
+
+let choose_among : bytes -> bytes -> u32 -> u32 :=
+  | b e row -> (
+    let at     := node_start b (load_word e row);
+    let asked  := load_word e (row + 4);
+    let wanted := type_first e asked;
+    let count  := count_locals e (type_second e asked) wanted 0;
+    match true with
+      | _ when holds_kind e wanted type_numeral -> reject_rule e rule_ambiguous at
+      | _ when holds_kind e wanted type_meta    -> unsupported e missing_generic at
+      | _ when count = 0 -> 0
+      | _ when 1 < count ->
+        reject_because e reason_two_dictionaries wanted rule_ambiguous at
+      | _ -> store_word e (row + 8) (chosen_local e (type_second e asked) wanted)
+  )
+
+let count_locals : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e list wanted count -> match list with
+    | 0 -> count
+    | _ when same_type e (type_first e list) wanted ->
+      count_locals e (type_second e list) wanted (count + 1)
+    | _ -> count_locals e (type_second e list) wanted count
+
+// The name of the one that fits.
+let chosen_local : bytes -> u32 -> u32 -> u32 :=
+  | e list wanted -> match list with
+    | 0 -> 0
+    | _ when same_type e (type_first e list) wanted -> type_effects e list
+    | _ -> chosen_local e (type_second e list) wanted
+
+// The canonical dictionaries of the unit and the places that no local fills, once every
+// type is known.
+let check_dictionaries : bytes -> bytes -> u32 :=
+  | b e -> (
+    let _ := check_canonical b e 0;
+    match fill_places b e 0 0 with
+      | 0 -> 0
+      | _ when elaborate_failed e -> 0
+      | _                         -> refuse_cycles b e (alloc (declaration_count e)) 0
+  )
+
+let declares_dictionary : bytes -> bytes -> u32 -> bool :=
+  | b e index ->
+    marks_dictionary b (declaration_signature b (declaration_name e index))
+
+// Each canonical dictionary belongs to the module that owns its type, which declares no
+// second one for it. Any call may take it, so it has to copy, as one of a block has to.
+let check_canonical : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let name := declaration_name e index;
+      let at   := node_start b name;
+      let ty   := declaration_type e index;
+      let _    := match true with
+        | _ when elaborate_failed e -> 0
+        | _ when opposite (declares_dictionary b e index) -> 0
+        | _ when protocol_of e ty at = 0 -> 0
+        | _ when opposite (owner_of b e ty = name_module b name) ->
+          reject_because e reason_foreign_dictionary ty rule_evidence at
+        | _ when 0 < find_canonical b e ty index ->
+          reject_because e reason_same_dictionary ty rule_evidence at
+        | _ when copies_as_read e ty -> 0
+        | _                          -> unsupported e missing_binder_type at;
+      check_canonical b e (index + 1)
+    )
+
+// The last canonical dictionary of this type before a declaration, counted from one, or
+// zero.
+let find_canonical : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty index -> match index with
+    | 0 -> 0
+    | _ when opposite (declares_dictionary b e (index - 1))  ->
+      find_canonical b e ty (index - 1)
+    | _ when same_type e (declaration_type e (index - 1)) ty -> index
+    | _ -> find_canonical b e ty (index - 1)
+
+// The module of the type that a protocol applies to first, or that of the protocol where
+// no module declares that type.
+let owner_of : bytes -> bytes -> u32 -> u32 :=
+  | b e ty -> (
+    let t     := resolve e ty;
+    let given := type_first e t;
+    let first := match several e (type_second e t) with
+      | true  -> resolve e (type_first e given)
+      | false -> resolve e given;
+    let owner := match type_kind e first with
+      | 6  -> type_first  e first
+      | 43 -> type_second e first
+      | _  -> type_second e t;
+    name_module b (declaration_name e owner)
+  )
+
+// A protocol of the library has no declaration in the unit, as sized. No program owns a
+// type of the language, and this fragment finds no other one yet.
+let refuse_library : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let name      := declaration_name e index;
+      let signature := declaration_signature b name;
+      let written   := match marks_dictionary b signature with
+        | true  -> first_child b signature
+        | false -> 0;
+      let head := first_child b written;
+      let _    := match true with
+        | _ when written = 0 -> 0
+        | _ when opposite (node_kind b written = tree_apply) -> 0
+        | _ when opposite (prelude_head b e head word_sized) -> 0
+        | _ -> refuse_sized b e (next_sibling b head) (node_start b name);
+      refuse_library b e (index + 1)
+    )
+
+let refuse_sized : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e argument at -> (
+    let ty := resolve e (type_of_tree b e argument);
+    match type_kind e ty with
+      | 6  -> unsupported e missing_generic at
+      | 43 -> unsupported e missing_generic at
+      | _  -> reject_because e reason_foreign_dictionary ty rule_evidence at
+  )
+
+// Fill the places that are still open, and return how many there were.
+let fill_places : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e i count -> match true with
+    | _ when elaborate_failed e                -> count
+    | _ when opposite (i < resolution_count e) -> count
+    | _ -> (
+      let row  := resolution_row i;
+      let node := load_word e row;
+      let open := match node_kind b node = tree_dictionary with
+        | true  -> load_word e (row + 8) = 0
+        | false -> false;
+      match open with
+        | false -> fill_places b e (i + 1) count
+        | true  -> (
+          let _ := fill_place b e row node;
+          fill_places b e (i + 1) (count + 1)
+        )
+    )
+
+// A dictionary that the module of the call cannot see does not stand there. The scopes
+// between a module and all of them name no modules here, see scope_mark.
+let fill_place : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e row node -> (
+    let asked  := load_word e (row + 4);
+    let wanted := type_first e asked;
+    let at     := node_start b node;
+    let found  := find_canonical b e wanted (declaration_count e);
+    let absent := reason_no_dictionary;
+    match true with
+      | _ when found = 0 -> reject_because e absent wanted rule_evidence at
+      | _ -> (
+        let name := declaration_name e (found - 1);
+        let mark := audience_mark e (found - 1);
+        let own  := name_module b name = node_detail b node;
+        match mark with
+          | 1          -> choose_canonical e row asked found
+          | _ when own -> choose_canonical e row asked found
+          | 0          -> reject_because e absent wanted rule_evidence at
+          | _          -> unsupported e missing_visibility at
+      )
+  )
+
+let choose_canonical : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e row asked found -> (
+    let _ := store_word e (asked + 12) found;
+    store_word e (row + 8) (declaration_name e (found - 1))
+  )
+
+// A dictionary whose value leads back to itself is a recursion that the group filter
+// could not see, since it reads names alone.
+let refuse_cycles : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e visited i -> match i < resolution_count e with
+    | false -> 0
+    | true  -> (
+      let node  := load_word e (resolution_row i);
+      let found := canonical_at b e node i;
+      let _     := match found with
+        | 0 -> 0
+        | _ -> (
+          let _     := clear_bytes visited 0 (declaration_count e);
+          let value := declaration_value e (found - 1);
+          match leads_back b e visited value (found - 1) with
+            | true  -> unsupported e missing_recursion (node_start b node)
+            | false -> 0
+        );
+      refuse_cycles b e visited (i + 1)
+    )
+
+let clear_bytes : bytes -> u32 -> u32 -> u32 :=
+  | visited i stop -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let _ := put (visited, i, 0);
+      clear_bytes visited (i + 1) stop
+    )
+
+// The canonical dictionary at a place, counted from one, from row i on, or zero.
+let canonical_at : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node i -> match true with
+    | _ when opposite (i < resolution_count e)             -> 0
+    | _ when opposite (node_kind b node = tree_dictionary) -> 0
+    | _ when load_word e (resolution_row i) = node ->
+      type_effects e (load_word e (resolution_row i + 4))
+    | _                                            -> canonical_at b e node (i + 1)
+
+// Whether a node or a later sibling leads to a declaration, by names and by filled
+// places. A local that is spelled like a declaration counts as that one.
+let leads_back : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e visited node target -> match true with
+    | _ when node = 0 -> false
+    | _ when opposite (elaborate_step e (node_start b node)) -> false
+    | _ -> (
+      let next := match node_kind b node with
+        | 1  -> find_declaration b e node
+        | 38 -> canonical_at b e node 0
+        | _  -> 0;
+      let below := match next with
+        | 0 -> match node_kind b node with
+          | 1 -> 0
+          | _ -> first_child b node
+        | _ when get (visited, next - 1) = 0 -> (
+          let _ := put (visited, next - 1, 1);
+          declaration_value e (next - 1)
+        )
+        | _                                  -> 0;
+      match true with
+        | _ when next = target + 1 -> true
+        | _ when leads_below b e visited node below target -> true
+        | _ -> leads_back b e visited (next_sibling b node) target
+    )
+
+let leads_below : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e visited node below target -> match below with
+      | 0 -> false
+      | _ when descend e (node_start b node) ->
+        ascended e (leads_back b e visited below target)
+      | _                                    -> false

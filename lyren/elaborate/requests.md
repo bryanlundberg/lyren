@@ -22,11 +22,13 @@ type.
 ## What the later stages read
 
 Request `E` writes, for a unit that `C` accepts, what the reference evaluator reads
-after the tree image and the generator after its table: `LTR9`, the number of `default`
-calls, then each call's node and the name node of the nominal declaration whose unit
-entry it runs, then the node and the type of each numeral that was checked against a
-type or got one from its uses or by default. A local name in this list reads the bound
-numeral at the indicated integer width, and the name of a declaration that
+after the tree image and the generator after its table. After `LTR9` comes a count of
+`default` calls and [dictionary places](dictionaries.md), then a pair for each. A call
+names its node and the nominal declaration whose unit entry it runs. A dictionary
+place names its node and the name chosen for it. Next come the node and type of each
+numeral checked against a type or given one by its uses or by default. A local name in
+this list reads the bound numeral at the indicated integer width, and the name of a
+declaration that
 [varies](fractions.md#declarations-that-vary) its value at that type. A zero ends the
 list. Next comes each product and each numeral that makes a value of the type
 [expected](products.md#expected-records) and the name node of the declaration of that

@@ -219,8 +219,7 @@ let {pub} score :=
 let {pub} read : {d : score t} -> t -> u32 :=
   | x -> d.run x
 
-let {pub} {points : score ticket} :=
-  (run := (| (ticket n) -> n),)
+let {pub} {points : score ticket} := (run := (| (ticket n) -> n),)
 
 let bonus : score ticket := (run := (| _ -> u32 9),)
 

@@ -58,9 +58,10 @@ let main :=
   of the library has this, so `env.demo.vec` hides the word.
 
 - `let env.std.sized.(len)` gives the [general `len`](slices.md#general-length), unless
-  a closed module of the unit has that path. Nothing else of `env.std.sized` is read
-  yet, so an import of more than `len` or of the whole module is the missing feature
-  `import`.
+  a closed module of the unit has that path. `sized` gives the name of its protocol, for
+  which no unit [binds a dictionary](dictionaries.md) yet. Nothing else
+  of `env.std.sized` is read, so an import of another name or of the whole module is the
+  missing feature `import`.
 - `let env.std.cpu`, `let env.std.cpu.(avx2, has)` and `let env.target` give the names of
   the [features of the processor](features.md) in the same way.
   [library.lyr](library.lyr) has the names of all three modules.

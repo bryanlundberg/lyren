@@ -105,8 +105,8 @@ length holds, as [chapter 18](../.x/spec/18-interfaces.md#one-operation-one-name
 
 [general.lyr](general.lyr) checks the call, and [LIB.LEN](../.x/tests/library/len.lyr)
 shows each rule. Not yet: `len` as a value, as in `map len`, a type of a program and what
-a type parameter stands for, whose dictionary waits for
-[#72](https://github.com/ubugeeei-prod/lyren/issues/72), and the module `sized` itself.
+a type parameter stands for, since `len` does not look for a
+[dictionary](dictionaries.md) of `sized`, and the module `sized` itself.
 
 ## Loans of elements
 

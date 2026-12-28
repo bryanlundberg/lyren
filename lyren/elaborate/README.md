@@ -19,8 +19,8 @@ It also moves [text patterns](guards.md#text-patterns) into guards, writes
 [templates](templates.md), [extractors](guards.md#extractors), chains of comparisons,
 [spreads](products.md#spreads), [derived functions](derivations.md),
 [lazy inputs](calls.md#lazy-inputs) and [typed quotations](quotes.md) out and opens the
-scopes of
-[destructors for locals and inputs](declarations.md#destructors).
+scopes of [destructors for locals and inputs](declarations.md#destructors). It gives a
+function with [dictionaries](dictionaries.md) an input for each.
 [lyr expand](expansions.md) shows what it writes for a file, and
 [rereading.lyr](rereading.lyr) which declarations an edit
 [leaves alone](../syntax/reread.md).
@@ -197,8 +197,9 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [Sharing](sharing.md) covers counted owners, worker transfer and guards across waits.
 44. [vecs.lyr](vecs.lyr) checks the operations on a
     [vec](vecs.md) and what an element may hold. [general.lyr](general.lyr) checks
-    the [general `len`](slices.md#general-length) and [features.lyr](features.lyr) the
-    [features of the processor](features.md). [cells.lyr](cells.lyr) checks `cell.get` and `cell.replace`,
+    the [general `len`](slices.md#general-length), [dictionaries.lyr](dictionaries.lyr)
+    chooses the [dictionaries](dictionaries.md) that calls leave out and
+    [features.lyr](features.lyr) checks the [features of the processor](features.md). [cells.lyr](cells.lyr) checks `cell.get` and `cell.replace`,
     [exchanges.lyr](exchanges.lyr) [`mem.replace` and `mem.swap`](updates.md#replacing-and-swapping), and
     [updates.lyr](updates.lyr) the [writes](updates.md) `x := e;` and
     `p.y := e;`, into which the parse filter splits `(x, y) := e;` in
@@ -477,6 +478,9 @@ function names it beside that letter, and `letter_may` the same where the effect
 have a letter that may stand for it. The marks behind them are those of
 `lacks`. The letter pairs keep an operation without its types, so with `+` the message
 asks for them without spelling them.
+`no_dictionary` and `two_dictionaries` give the type of the dictionary that a call leaves
+out, `same_dictionary` that of a second canonical one, and `foreign_dictionary` that of one
+in a module that does not own it.
 
 Two loans whose regions differ are spelled alike, so their types would say nothing.
 `apart` gives the names of the region that is wanted and of the one that was found, and

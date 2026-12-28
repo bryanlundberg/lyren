@@ -1,0 +1,473 @@
+// Implicit bindings, chapter 18. Braces with a name and a protocol bind a dictionary, as
+// a declaration, a local or an input, and a call may leave that input out:
+//
+//   let {points : score ticket} := low       let points : score ticket := low
+//   let read : {d : score t} -> t -> u32     let read : score t -> t -> u32
+//     := | x -> d.run x                        := | d x -> d.run x
+//   read {d := high} t                       read high t
+//   read t                                   read ? t
+//
+// The parse filter writes the right side, so every later stage reads ordinary inputs and
+// arguments. A mark on the binding keeps it a candidate. The place ? is a node of its
+// own. The checker finds what stands there once the types are known, see
+// dictionaries.lyr, and the stages after it read that name in its place.
+//
+// Braces with a sort, as {a : type}, stay what they are. So does a binder behind the
+// first explicit input, which the checker finds unsupported.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, put)
+
+// Write each binding in braces as one with a signature. No name has a module yet.
+let name_implicits : bytes -> u32 -> u32 -> u32 :=
+  | b node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node with
+        | 18 -> name_declared b node
+        | 22 -> name_local    b node
+        | _  -> 0;
+      name_implicits b (node + 20) last
+    )
+
+// The binder stands first or behind a scope, as in let {pub} {points : score ticket}.
+let name_declared : bytes -> u32 -> u32 :=
+  | b declaration -> (
+    let head := first_child b declaration;
+    match true with
+      | _ when binds_one b head            -> name_binder b (declaration + 12) head
+      | _ when opposite (in_braces b head) -> 0
+      | _ when binds_one b (next_sibling b head) ->
+        name_binder b (head + 16) (next_sibling b head)
+      | _                                        -> 0
+  )
+
+let name_local : bytes -> u32 -> u32 :=
+  | b binding -> (
+    let patterns := first_child b binding;
+    let group    := first_child b patterns;
+    match true with
+      | _ when opposite (binds_one b group) -> 0
+      | _ when 0 < next_sibling b group     -> 0
+      | _ when node_kind b (next_sibling b patterns) = tree_signature -> 0
+      | _ -> (
+        let after     := next_sibling b patterns;
+        let _         := name_binder b (patterns + 12) group;
+        let signature := next_sibling b (first_child b patterns);
+        let _         := store_word b (first_child b patterns + 16) 0;
+        let _         := store_word b (signature + 16) after;
+        store_word b (patterns + 16) signature
+      )
+  )
+
+// Whether a node is {x : t}.
+let binds_one : bytes -> u32 -> bool :=
+  | b group -> (
+    let inner := first_child b group;
+    match true with
+      | _ when group = 0 -> false
+      | _ when opposite (in_braces b group) -> false
+      | _ when inner = 0                -> false
+      | _ when 0 < next_sibling b inner -> false
+      | _ when opposite (node_kind b inner = tree_ascription) -> false
+      | _ -> node_kind b (first_child b inner) = tree_name
+  )
+
+// slot leads to the braces. The name takes their place, and x : t becomes its signature.
+let name_binder : bytes -> u32 -> u32 -> u32 :=
+  | b slot group -> (
+    let signature := first_child b group;
+    let name      := first_child b signature;
+    let ty        := next_sibling b name;
+    let _         := put (b, signature, tree_signature);
+    let _         := put (b, signature + 3, signature_dictionary);
+    let _         := store_word b (signature + 4) (node_start b ty);
+    let _         := store_word b (signature + 12) ty;
+    let _         := store_word b (signature + 16) (next_sibling b group);
+    let _         := store_word b (name + 16) signature;
+    store_word b slot name
+  )
+
+// Supply the calls of the whole unit, then open the functions. A signature keeps its
+// braces until the last call has read them.
+let supply_implicits : bytes -> u32 -> u32 -> u32 :=
+  | b unit last -> (
+    let first := first_child b unit;
+    let _     := mark_locals b syntax_node_base last;
+    match takes_any b first first with
+      | false -> 0
+      | true  -> (
+        let s := alloc spread_record;
+        let _ := store_word s spread_unit first;
+        let _ := supply_declarations b s first;
+        open_implicits b first first
+      )
+  )
+
+let mark_locals : bytes -> u32 -> u32 -> u32 :=
+  | b node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let patterns := first_child b node;
+      let _        := match node_kind b node = tree_binding with
+        | false -> 0
+        | true  -> match signs_dictionary b (next_sibling b patterns) with
+          | false -> 0
+          | true  -> put (b, first_child b patterns + 3, name_dictionary);
+      mark_locals b (node + 20) last
+    )
+
+let signs_dictionary : bytes -> u32 -> bool :=
+  | b signature -> match node_kind b signature = tree_signature with
+    | true  -> node_fact b signature = signature_dictionary
+    | false -> false
+
+let takes_any : bytes -> u32 -> u32 -> bool :=
+  | b first declaration -> match declaration with
+    | 0 -> false
+    | _ when 0 < dictionary_arrow b first (declared_type b declaration) -> true
+    | _ -> takes_any b first (next_sibling b declaration)
+
+// The type that a declaration with a value writes behind its colon, or zero.
+let declared_type : bytes -> u32 -> u32 :=
+  | b declaration -> (
+    let bound     := bound_pattern b declaration;
+    let signature := next_sibling b bound;
+    match true with
+      | _ when opposite (node_kind b bound = tree_name)          -> 0
+      | _ when opposite (node_kind b signature = tree_signature) -> 0
+      | _ when next_sibling b signature = 0 -> 0
+      | _                                   -> first_child b signature
+  )
+
+// The first arrow of a type whose input is a dictionary in braces, or zero. Only braces
+// stand before it.
+let dictionary_arrow : bytes -> u32 -> u32 -> u32 :=
+  | b first ty -> (
+    let arrow  := written_arrow b ty;
+    let domain := first_child b arrow;
+    match true with
+      | _ when arrow = 0 -> 0
+      | _ when opposite (in_braces b domain) -> 0
+      | _ when asks_protocol b first domain  -> arrow
+      | _ -> dictionary_arrow b first (next_sibling b domain)
+  )
+
+// Whether braces ask for a value of a protocol, as {d : score t}. The head of its type
+// is a record with parameters then, or an alias of one.
+let asks_protocol : bytes -> u32 -> u32 -> bool :=
+  | b first group -> match binds_one b group with
+    | false -> false
+    | true  -> (
+      let ty := input_place b (next_sibling b (bound_in b group));
+      match node_kind b ty = tree_apply with
+        | true  -> names_protocol b first (first_child b ty) alias_steps
+        | false -> false
+    )
+
+// An alias of itself ends the search, and the checker rejects it.
+let alias_steps := 8
+
+let names_protocol : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b first name steps -> match node_kind b name with
+    | _ when steps = 0 -> false
+    | 1 -> (
+      let declaration := declaration_of b name first;
+      let value       := match declaration with
+        | 0 -> 0
+        | _ -> next_sibling b (bound_pattern b declaration);
+      match node_kind b value with
+        | _ when value = 0 -> false
+        | 1                -> names_protocol b first value (steps - 1)
+        | 12               -> gives_fields b (first_child b value)
+        | _                -> false
+    )
+    | _ -> false
+
+// Whether the only clause of a list is a record, as | t -> (run : t -> u32,).
+let gives_fields : bytes -> u32 -> bool :=
+  | b clause -> (
+    let body := input_place b (next_sibling b (first_child b clause));
+    let part := first_child b body;
+    let held := match node_kind b part with
+      | 25 -> first_child b part
+      | _  -> part;
+    match true with
+      | _ when 0 < next_sibling b clause                -> false
+      | _ when opposite (node_kind b body = tree_tuple) -> false
+      | _ -> node_kind b held = tree_ascription
+  )
+
+let supply_declarations : bytes -> bytes -> u32 -> u32 :=
+  | b s declaration -> match declaration with
+    | 0 -> 0
+    | _ -> (
+      let bound := bound_pattern b declaration;
+      let _     := store_word s spread_owner declaration;
+      let _     := match node_kind b bound = tree_name with
+        | true  -> supply_parts b s (next_sibling b bound) 0
+        | false -> 0;
+      supply_declarations b s (next_sibling b declaration)
+    )
+
+// Supply the uses in a node and its later siblings, and return how many changed. What
+// holds one of them is measured again. Types, patterns and labels hold none.
+let supply_parts : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s node changed -> match node with
+    | 0 -> changed
+    | _ -> (
+      let inner := first_child b node;
+      let here  := match node_kind b node with
+        | 1 -> supply_name b s node
+        | 6 when node_detail b node = 10 -> 0
+        | 7 -> supply_call b s node inner
+        | 8 when in_braces b node -> 0
+        | 11 -> 0
+        | 14 -> 0
+        | 15 -> 0
+        | 19 -> 0
+        | 24 -> 0
+        | 25 when opposite (node_detail b node = role_update) ->
+          supply_parts b s (next_sibling b inner) 0
+        | 26 -> supply_owner b s inner
+        | _  -> supply_parts b s inner 0;
+      let _ := match here with
+        | 0 -> 0
+        | _ -> measure_node b node;
+      supply_parts b s (next_sibling b node) (changed + here)
+    )
+
+// The label behind the dot is no use.
+let supply_owner : bytes -> bytes -> u32 -> u32 :=
+  | b s owner -> match node_kind b owner with
+    | 1 -> supply_name b s owner
+    | _ -> (
+      let label := next_sibling b owner;
+      let _     := store_word b (owner + 16) 0;
+      let found := supply_parts b s owner 0;
+      let _     := store_word b (owner + 16) label;
+      found
+    )
+
+// The type of the function that a name stands for if it takes dictionaries, or zero.
+let supplied_type : bytes -> bytes -> u32 -> u32 :=
+  | b s name -> (
+    let first       := load_word s spread_unit;
+    let declaration := declaration_of b name first;
+    let ty          := match declaration with
+      | 0 -> 0
+      | _ -> declared_type b declaration;
+    match ty with
+      | 0 -> 0
+      | _ when dictionary_arrow b first ty = 0             -> 0
+      | _ when opposite (binder_of b s name = declaration) -> 0
+      | _ when 0 < load_word s spread_how -> 0
+      | _                                 -> ty
+  )
+
+// A function that is named without a call is one whose dictionaries are chosen there.
+let supply_name : bytes -> bytes -> u32 -> u32 :=
+  | b s name -> match supplied_type b s name with
+    | 0 -> 0
+    | _ when tight b 1 (node_start b name) -> 0
+    | ty -> (
+      let head := copy_node b name;
+      let _    := put (b, name, tree_apply);
+      let _    := put (b, name + 1, 0);
+      let _    := put (b, name + 3, 0);
+      let _    := store_word b (name + 12) head;
+      let _    := supply_arguments b s head ty;
+      let _    := measure_node b name;
+      1
+    )
+
+let supply_call : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s call head -> match node_kind b head with
+    | 1 -> (
+      let ty    := supplied_type b s head;
+      let given := match ty with
+        | 0 -> 0
+        | _ -> supply_arguments b s head ty;
+      supply_parts b s (next_sibling b head) given
+    )
+    | _ -> supply_parts b s head 0
+
+// Put a dictionary for each binder behind the types that braces give, and return one, as
+// the number of calls that changed.
+let supply_arguments : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s head ty -> (
+    let given := supply_binders b s head ty;
+    let place := last_braces b head;
+    match given with
+      | 0 -> 0
+      | _ -> (
+        let _ := store_word b (last_sibling b given + 16) (next_sibling b place);
+        let _ := store_word b (place + 16) given;
+        1
+      )
+  )
+
+// The last of the braces right behind a head, or the head.
+let last_braces : bytes -> u32 -> u32 :=
+  | b node -> (
+    let next := next_sibling b node;
+    match true with
+      | _ when next = 0 -> node
+      | _ when opposite (in_braces b next) -> node
+      | _                                  -> last_braces b next
+  )
+
+// A list with an argument for each binder of a type. The braces that name one leave the
+// call, and any other place stays open.
+let supply_binders : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s head ty -> (
+    let arrow := dictionary_arrow b (load_word s spread_unit) ty;
+    match arrow with
+      | 0 -> 0
+      | _ -> (
+        let domain := first_child b arrow;
+        let named  := take_named b (head + 16) (bound_in b domain);
+        let given  := match named with
+          | 0 -> open_place b s head
+          | _ -> named;
+        match given with
+          | 0 -> 0
+          | _ -> (
+            let rest := supply_binders b s head (next_sibling b domain);
+            let _    := store_word b (given + 16) rest;
+            given
+          )
+      )
+  )
+
+// The name in {d : score t}.
+let bound_in : bytes -> u32 -> u32 :=
+  | b group -> first_child b (first_child b group)
+
+// The argument of {d := high} for the binder d, which leaves the list at slot, or zero.
+let take_named : bytes -> u32 -> u32 -> u32 :=
+  | b slot binder -> (
+    let group := load_word b slot;
+    let inner := first_child b group;
+    match true with
+      | _ when group = 0 -> 0
+      | _ when opposite (in_braces b group) -> 0
+      | _ when names_binder b inner binder  -> (
+        let _ := store_word b slot (next_sibling b group);
+        next_sibling b (first_child b inner)
+      )
+      | _                                   -> take_named b (group + 16) binder
+  )
+
+let names_binder : bytes -> u32 -> u32 -> bool :=
+  | b given binder -> match true with
+    | _ when given = 0                -> false
+    | _ when 0 < next_sibling b given -> false
+    | _ when opposite (node_kind b given = tree_assignment) -> false
+    | _ -> alike b (first_child b given) binder
+
+// The checker fills the place. Its source is the head of the call.
+let open_place : bytes -> bytes -> u32 -> u32 :=
+  | b s head -> (
+    let start := node_start b head;
+    let owner := bound_pattern b (load_word s spread_owner);
+    match tight b 1 start with
+      | true  -> 0
+      | false ->
+        new_node b tree_dictionary (name_module b owner) start (node_end b head)
+  )
+
+// Every binder in the type of a function becomes its first inputs, in their order.
+let open_implicits : bytes -> u32 -> u32 -> u32 :=
+  | b first declaration -> match declaration with
+    | 0 -> 0
+    | _ -> (
+      let ty := declared_type b declaration;
+      let _  := match ty with
+        | 0 -> 0
+        | _ -> open_binders b first declaration ty;
+      open_implicits b first (next_sibling b declaration)
+    )
+
+// The last binder goes first, since each stands in front of the inputs so far.
+let open_binders : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first declaration ty -> (
+    let arrow := dictionary_arrow b first ty;
+    match arrow with
+      | 0 -> 0
+      | _ -> (
+        let domain := first_child b arrow;
+        let after  := next_sibling b domain;
+        let _      := open_binders b first declaration after;
+        let name   := bound_in b domain;
+        let given  := next_sibling b name;
+        let _      := add_input b (own_clause b declaration) domain name;
+        let _      := store_word b (given + 16) after;
+        store_word b (arrow + 12) given
+      )
+  )
+
+// The first clause of a function. A body without one, as := d.run, is that of a clause
+// without inputs of its own.
+let own_clause : bytes -> u32 -> u32 :=
+  | b declaration -> (
+    let signature := next_sibling b (bound_pattern b declaration);
+    let value     := next_sibling b signature;
+    let start     := node_start b value;
+    let end       := node_end   b value;
+    match true with
+      | _ when node_kind b value = tree_clauses -> first_child b value
+      | _ when tight b 3 start -> 0
+      | _ -> (
+        let patterns := new_node b tree_patterns 0 start start;
+        let clause   := new_node b tree_clause   0 start end;
+        let clauses  := new_node b tree_clauses  0 start end;
+        let _        := store_word b (patterns + 16) value;
+        let _        := hold b clause  patterns;
+        let _        := hold b clauses clause;
+        let _        := store_word b (signature + 16) clauses;
+        clause
+      )
+  )
+
+// Put the name in front of the inputs of a clause and of those after it. An input of the
+// same name hides it. Then its source is that of the braces, which no name spells.
+let add_input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b clause group name -> match clause with
+    | 0 -> 0
+    | _ when tight b 1 (node_start b clause) -> 0
+    | _ -> (
+      let patterns := first_child b clause;
+      let first    := one_atom b (first_child b patterns);
+      let spelled  := match mentions_any b first name with
+        | true  -> group
+        | false -> name;
+      let start := node_start b spelled;
+      let made  := new_node b tree_name (name_module b name) start (node_end b spelled);
+      let _     := put (b, made + 3, name_dictionary);
+      let _     := store_word b (made + 16) first;
+      let _     := hold b patterns made;
+      add_input b (next_sibling b clause) group name
+    )
+
+// A constructor before its payload is one input alone, as in | some x -> x. Behind
+// another input it needs parentheses.
+let one_atom : bytes -> u32 -> u32 :=
+  | b first -> match true with
+    | _ when first = 0                -> 0
+    | _ when next_sibling b first = 0 -> first
+    | _ when opposite (takes_payload b first) -> first
+    | _ when tight b 2 (node_start b first)   -> first
+    | _ -> (
+      let start := node_start b first;
+      let end   := node_end b (last_sibling b first);
+      let whole := new_node b tree_apply 0  start end;
+      let group := new_node b tree_group 40 start end;
+      hold b group (hold b whole first)
+    )
+
+let mentions_any : bytes -> u32 -> u32 -> bool :=
+  | b pattern name -> match pattern with
+    | 0 -> false
+    | _ when mentions b pattern name -> true
+    | _                              -> mentions_any b (next_sibling b pattern) name
