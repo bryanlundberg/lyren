@@ -65,8 +65,9 @@ ELF. Executing that ELF and testing LRP2 process behavior requires Linux.
 [suites.lyr](../suites.lyr) lists every native suite and
 [schedule.lyr](../schedule.lyr) the suites whose files each one reads. The
 runner builds a suite, starts it once those have passed and prints its output
-whole. CI gives it `--all LANES`. With `--only` it runs the suites that you
-name and those that they need, here the search page and the playground.
+whole. The longest suites ask for a lane first. CI gives it `--all LANES`. With `--only`
+it runs the suites that you name and those that they need, here the search page and the
+playground.
 
 ```sh
 "$BUILD/replay" "$LOWER0" "$DIR" --only "15 34" 4
