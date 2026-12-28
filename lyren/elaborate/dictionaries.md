@@ -54,7 +54,7 @@ Unsupported, each at the place named here:
 | A canonical dictionary with type parameters, as for each `option t`, so no dictionary has prerequisites | `generic` at the letter |
 | A type that nothing tells, and a local that a nearer name hides | `generic` at the call |
 | A canonical one with a scope between a module and all of them, as `{package}`, from another module | `visibility` at the call |
-| A canonical one whose value leads back to itself through a place | `recursion` at that place |
+| A canonical one whose value leads back to itself through a place. The walk reads the signatures on its way too, since a default call or an omitted field runs code of a type that only they name | `recursion` at that place |
 | A dictionary of `env.std.sized` for a type of the unit | `generic` at its name |
 
 [INF.DICT](../.x/tests/inference/evidence/selection.lyr) shows the rules.
