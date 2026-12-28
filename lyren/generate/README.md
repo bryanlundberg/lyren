@@ -361,7 +361,7 @@ x` reads `x` from `v2`, as [Lowering](lowering.md) describes for options.
 | `let pair := \| a b -> (left : a, right : b)` | A record with any number of type parameters, at [any types](sums.md#records-with-type-parameters). |
 | `let word := u32`, `let start := next` | Another name for a type, a function or a value. |
 | `let positive := refine u32 (\| x -> x > 0)` | A [refinement](../elaborate/refinements.md), another name for its carrier, a number, a sum or a tuple. The predicate leaves no code, and neither does a [second one](../elaborate/transitions.md). |
-| `let limit : u32 := next 5` | A value without effects, which a use computes where it stands. |
+| `let limit : u32 := next 5` | A value without effects, which a use computes where it stands, at the types that braces give its parameters, as `empty {a := u32}` for `let empty : option a := none`. |
 | `let port := new u16` | A type of its own around what a part of a tuple may be. |
 | `let wire := layout packed header` | An explicit layout over a record, whose values lower as its record's do and whose written form answers layout queries. |
 | `let main := \| () -> body` | The entry, a function of no input or of the unit input. |
