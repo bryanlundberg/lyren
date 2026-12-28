@@ -103,8 +103,9 @@ let parse_declaration : bytes -> u32 :=
       | _                                  -> 0;
     let name := match cursor_kind b with
       | 1 -> parse_selection b (token_leaf b tree_name)
-      | 123 when opens_binder b -> parse_binder b
-      | _                       -> parse_missing b missing_name;
+      | 123 when opens_binder b      -> parse_binder b
+      | 4 when cut_name b (cursor b) -> parse_junk    b mode_arrows
+      | _                            -> parse_missing b missing_name;
     let last := match node_kind b name with
       | 8 -> parse_value b name 0
       | 26 when ends_declaration b (cursor b) -> name
@@ -158,13 +159,32 @@ let ends_declaration : bytes -> u32 -> bool :=
 // still miss theirs.
 let parse_definition : bytes -> u32 -> u32 :=
   | b name -> (
+    let cut       := attach b name (parse_cut b);
     let signature := parse_signature b;
-    let last      := attach b name signature;
+    let last      := attach b cut signature;
     match cursor_kind b with
       | 0 when requests b signature -> last
       | 5 when requests b signature -> last
       | _                           -> parse_value b last signature
   )
+
+// Error tokens in a name or in place of it, as from a character that reorders text,
+// are junk of the declaration when only names and such tokens stand between them and
+// the : or := that follows. So let a<U+202E>b := 1 keeps its value 1. The value takes
+// any other error token, as in let x "a := 1, whose string runs to its line break.
+let parse_cut : bytes -> u32 :=
+  | b -> match cursor_kind b with
+    | 4 when cut_name b (cursor b) -> parse_junk b mode_arrows
+    | _                            -> 0
+
+// Whether names and error tokens from token i on lead to a : or a :=.
+let cut_name : bytes -> u32 -> bool :=
+  | b i -> match token_kind b i with
+    | 1  -> cut_name b (i + 1)
+    | 4  -> cut_name b (i + 1)
+    | 9  -> true
+    | 58 -> true
+    | _  -> false
 
 let parse_signature : bytes -> u32 :=
   | b -> match cursor_kind b with

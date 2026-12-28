@@ -162,8 +162,10 @@ and D53 with the path type `=` of
 [binding and equality](../../../lyren/.x/spec/10-elaboration.md#binding-update-and-equality),
 `( | base | loop : base = base )`, and a `cons` with an implicit
 `{n : nat}` before its payload. The parser before constructor results
-failed the circle. Every complete case also lays out at a fixed point.
-The runner checks the summary line, `sources: 25 cases`.
+failed the circle. The last case, `let x "a := 1`, keeps
+`(missing define)`, since the text that never ends holds the `:=`.
+Every complete case also lays out at a fixed point. The runner checks
+the summary line, `sources: 26 cases`.
 
 [aligned.lyr](aligned.lyr) runs in a process of its own. Nine layouts pin
 clauses, sums and callbacks: three typed clauses, guarded arms, a
