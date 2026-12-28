@@ -300,19 +300,15 @@ p.0          : a                 p : (x : a, b x)
 p.1          : b p.0
 ```
 
-- A pair takes its type from outside. Without one, `(l, r)` is the type of
-  pairs without a label if both components are types. Otherwise it is a
-  pair of such a type. No pair guesses a dependent fiber.
-- `(l, r).0` is l and `(l, r).1` is r by conversion. A projection of a
-  neutral pair is neutral.
-- `(l, r)` converts to any p of its type if l converts to `p.0` and r to `p.1`. So
-  `(p.0, p.1)` is p, also for an assumed p. Two pairs that are both assumed convert
-  only as terms.
+- Without an expected type, `(l, r)` forms an unlabeled product of two types
+  or a value of such a product. The checker never infers a dependent fiber.
+- `(l, r).0` converts to l and `(l, r).1` to r. Neutral projections stay neutral.
+- `(l, r)` converts to p of its type when l and r convert to `p.0` and `p.1`,
+  even for an assumed p. Two assumed pairs convert only as terms.
 - The label x belongs to the [identity of the type](02-language.md#labels-spread-and-assignment),
   so `(x : a, b)`, `(y : a, b)` and `(a, b)` do not convert to each other.
-- The kernel keeps the type with each pair, since the components do not
-  determine it. It checks that this type is well formed and that l and r
-  inhabit a and `b l`. A projection rechecks the pair that it reduces.
+- The kernel checks the stored pair type for formation, l at a and r at `b l`.
+  A projection rechecks the pair that it reduces.
 - A longer product nests to the right: `(a, b, c)` is `(a, (b, c))`, as a type and as
   a value. The label of the last component belongs to the identity of the type too.
 - `p.x` selects the component with the label x and is the projection, or the
@@ -320,21 +316,15 @@ p.1          : b p.0
   these labels in this order. The kernel sees no labels in either.
 - Spread and patterns need the full rules of chapter 2 and are rejected here.
 
-## Boolean induction
-
-For `p : bool -> type u`, the dependent checker accepts
-`elim p : p false -> p true -> ∀ (x : bool) -> p x`. The motive is erased.
-Both methods and the input are unrestricted. At `false` the result is the
-first method, at `true` the second. At a neutral input the elimination stays
-until substitution exposes a literal. The kernel checks both methods at
-their respective fibers and the input at `bool`.
-
 ## Declared sums
 
-The [checker](../../compiler/dependent/sums.md) reads a [sum with named
-alternatives](02-language.md#products-sums-and-nominal-identity) as the whole value of a
-top-level declaration with a written universe. Its stage contract gives the sum its
-constructors and an induction, which has the prelude name `elim` like that over paths:
+For `p : bool -> type u`, `elim p : p false -> p true -> ∀ (x : bool) -> p x`.
+The motive is erased. The methods and input are unrestricted. The kernel
+checks both fibers. False selects the first method, true the second.
+[Neutral inputs](../../compiler/dependent/sums.md#booleans) wait for substitution.
+
+A top-level [sum](02-language.md#products-sums-and-nominal-identity) with a
+written universe also gives constructors and induction to the [checker](../../compiler/dependent/sums.md).
 
 ```text
 let t : type u := (

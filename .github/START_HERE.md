@@ -51,13 +51,7 @@ The instructions live in the repository under `.agents/skills/`.
 On 28 December the owner adopted the [mathematical foundations direction](../lyren/.x/spec/48-mathematical-foundations.md):
 keep predicative Cubical Type Theory, use scoped resizing and explicit axiom
 admissions, automate subtype proofs and support checked nested induction.
-The document gives target observations and priorities. The first steps are
-homotopy-level library evidence, subtype extensionality and schema-aware
-assumptions and trust metadata, alongside kernel mechanization. No new
-executable behavior or new kernel equation is claimed by this decision.
-[Issue 4838](https://github.com/ubugeeei-prod/lyren/issues/4838) compares the
-direction with the checker and has the steps in order. The homotopy levels,
-paths over propositions and subset extensionality are a
+Homotopy levels, paths over propositions and subset extensionality are a
 [library](../lyren/std/proof/README.md#propositions) now, without a new rule.
 The checker can [wait for an argument](../lyren/compiler/dependent/implicits.md#inputs-that-wait)
 to determine a level and [derive `is_prop`](../lyren/compiler/dependent/implicits.md#hypotheses)

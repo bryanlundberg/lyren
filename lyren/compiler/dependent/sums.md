@@ -77,7 +77,7 @@ both cases and a method with a captured variable.
 ## Booleans
 
 The built-in two-point type follows [boolean
-induction](../../.x/spec/12-kernel.md#boolean-induction). The methods have no
+induction](../../.x/spec/12-kernel.md#declared-sums). The methods have no
 payloads. For example `elim (| (b : bool) -> nat) 0 1` computes the [code
 of a bit](../../std/proof/set.lyr). A neutral result (79) carries the
 motive, a pair of methods (53) and the input. Substitution reduces it
