@@ -1,7 +1,8 @@
 // MEM.ALLOC - 43, 14 and 26, texts as the elements of a vec. A text that nobody owns
-// goes into any vec. A view of a place goes into a vec that a local names, which takes
-// on its loan: the vec may not outlive the place, the place may not move while the vec
-// is used later, and what pop or an index gives back keeps the loan.
+// goes into any vec. A view of a place goes by push or by a write into a vec that a
+// local names, which takes on its loan: the vec may not outlive the place, the place
+// may not move while the vec is used later, and what pop or an index gives back keeps
+// the loan.
 
 // A text literal lives as long as the program, so the vec may keep it whatever its
 // region, through push and through a write of an element.
@@ -415,4 +416,129 @@ let renamed_vec := (
     at := (line := 9, text := "text;"),
     message := "text moves while ys, the vec that keeps its view, is used later.",
   ),
+)
+
+// A write takes on the loan of the view as push does.
+let view_written := (
+  id := "MEM.ALLOC.762",
+  source := raw """
+    let r := arena 8
+
+    let main : () -> u32 / alloc, fail bounds :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push "first" xs;
+        xs[0] := string.view text;
+        str.len xs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "4", native := pass),
+)
+
+let written_into_older := (
+  id := "MEM.ALLOC.763",
+  source := raw """
+    let r := arena 8
+
+    let main : () -> u32 / alloc, fail bounds :=
+      | () -> (
+        let xs : vec str := mut (vec.empty_in r ());
+        vec.push "first" xs;
+        let text : string := "kept";
+        xs[0] := string.view text;
+        vec.len xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 8, text := "xs[0] := string.view text;"),
+    message := "xs ends after text, so the write would keep the view of text.",
+  ),
+)
+
+let moved_under_write := (
+  id := "MEM.ALLOC.764",
+  source := raw """
+    let r := arena 8
+
+    let main : () -> u32 / alloc, fail bounds :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push "first" xs;
+        xs[0] := string.view text;
+        let moved := text;
+        vec.len xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 9, text := "text;"),
+    message := "text moves while xs, which is used later, keeps its view.",
+  ),
+)
+
+let written_escapes := (
+  id := "MEM.ALLOC.765",
+  source := raw """
+    let r := arena 8
+
+    let escape : () -> str / alloc, fail bounds :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push "first" xs;
+        xs[0] := string.view text;
+        xs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 9, text := "xs[0]"),
+    message := "xs[0] is the view of text, which ends with the function.",
+  ),
+)
+
+// Words of a line, kept as views of it: str.slice lends a part of the text that it is
+// given, and the vec takes on the loan of the line through both.
+let line_words := (
+  id := "MEM.ALLOC.766",
+  source := raw """
+    let r := arena 8
+
+    let main : () -> u32 / alloc, fail bounds :=
+      | () -> (
+        let line : string := "ada lovelace";
+        let text := string.view line;
+        let words : vec str := mut (vec.empty_in r ());
+        let _ := match str.slice 0 3 text with
+          | ok word -> vec.push word words
+          | err _   -> ok ();
+        let _ := match str.slice 4 12 text with
+          | ok word -> vec.push word words
+          | err _   -> ok ();
+        str.len words[0] * 100 + str.len words[1]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "308", native := pass),
 )

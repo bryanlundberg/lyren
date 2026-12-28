@@ -126,16 +126,16 @@ let main :=
   the program, a number, a local without room for a loan, a name of the top level, and
   a tuple, a record or a constructor of these, as in `vec.push (entry (key := 1, name
   := "a")) xs` or `xs[0] := "b";`. See [unowned.lyr](unowned.lyr).
-  `vec.push` also puts a value that lends places, as `string.view text` or a `str`
-  input, into a vec that a local of the computation names. The vec takes on those
-  loans as a local cell does, see [vec_loans.lyr](vec_loans.lyr): a vec bound before
-  `text` would keep the view after `text` ends, a move of `text` while the vec is used
-  later is an ownership error, and what `vec.pop`, an index or a view of the vec gives
-  back keeps the loans, so none of them leaves the place that `text` ends with. A vec
-  behind an input or in a capture, a write `xs[i] := e;` and a view of a temporary stay
-  unsupported, and so do `mem.swap` and `vec.pour` of such a vec. See the
-  [texts](../.x/tests/ownership/allocation/vec_texts.lyr), MEM.ALLOC.730–733 and
-  750–761.
+  `vec.push` and `xs[i] := e;` also put a value that lends places, as `string.view
+  text`, a part that `str.slice` cuts of it or a `str` input, into a vec that a local
+  of the computation names. The vec takes on those loans as a local cell does, see
+  [vec_loans.lyr](vec_loans.lyr): a vec bound before `text` would keep the view after
+  `text` ends, a move of `text` while the vec is used later is an ownership error, and
+  what `vec.pop`, an index or a view of the vec gives back keeps the loans, so none of
+  them leaves the place that `text` ends with. A vec behind an input or in a capture
+  and a view of a temporary stay unsupported, and so do `mem.swap` and `vec.pour` of
+  such a vec. See the [texts](../.x/tests/ownership/allocation/vec_texts.lyr),
+  MEM.ALLOC.730–733 and 750–766.
 - **Vecs of vecs.** A `vec (vec t)` owns the vecs in it, and so does one
   whose elements are records, options or sums with vecs. Each vec has the arena of
   its own provider, which must last as long as the vec that it goes into. `vec.push

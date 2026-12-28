@@ -1,10 +1,11 @@
-// What a vec keeps of what a member puts into it, chapters 26 and 43. An element
-// stays in the vec past the call that put it there, so the loans that it holds stay
-// too. A vec that a local of this computation names takes them on, as a local cell
-// takes on what cell.set stores, see store_one_row in uses.lyr: a later use of the vec
-// uses them, a vec bound before a lent place owes the loan until that place ends, and
-// what pop or an index gives back holds them as any value of the vec does. A vec behind
-// an input or in a capture keeps only what holds no loan of anybody, see unowned.lyr.
+// What a vec keeps of what a member or a write xs[i] := e puts into it, chapters 26
+// and 43. An element stays in the vec past the call that put it there, so the loans
+// that it holds stay too. A vec that a local of this computation names takes them on,
+// as a local cell takes on what cell.set stores, see store_one_row in uses.lyr: a later
+// use of the vec uses them, a vec bound before a lent place owes the loan until that
+// place ends, and what pop or an index gives back holds them as any value of the vec
+// does. A vec behind an input or in a capture keeps only what holds no loan of anybody,
+// see unowned.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -39,7 +40,7 @@ let pushed_element : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
     match true with
       | _ when holder = 0 -> vec_keeps b e value element at
       | _ when opposite (free_of e element a_place) -> keeps_element e element at
-      | _ -> take_rows e base (loan_count e) holder at
+      | _ -> take_rows e base (loan_count e) (holder, 1) at
   )
 
 // The binding, counted from one, of a vec that this computation owns, or zero.
@@ -49,15 +50,38 @@ let own_vec : bytes -> bytes -> u32 -> u32 -> u32 :=
     | given_storage -> 0
     | other_storage -> 0
 
-// The rows of the value of the call that came in with its first argument, the element.
-// The vec's own loan came in with the second one.
-let take_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e i stop holder at -> match i < stop with
+// No argument number reaches loan_part / loan_argument, see loans.lyr.
+let every_argument := 32
+
+// The rows of the value from i on that came in with an argument: the first one, the
+// element, for push, whose vec came in with the second, or every row of a written
+// value.
+let take_rows : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e i stop taker at -> match i < stop with
     | false -> 0
     | true  -> (
+      let (holder, argument) := taker;
       let came := loan_flags e i % loan_part / loan_argument;
       let _    := match loan_holder e i with
-        | 0 when came = 1 -> store_one_row e i holder at
-        | _               -> 0;
-      take_rows e (i + 1) stop holder at
+        | 0 when argument = every_argument -> store_one_row e i holder at
+        | 0 when came     = argument       -> store_one_row e i holder at
+        | _                                -> 0;
+      take_rows e (i + 1) stop taker at
     )
+
+// xs[i] := e; checks e as a value of its own, whose rows start at mark, see
+// store_element in vecs.lyr. Whether the vec took them on, so that the write needs no
+// other check of what it keeps.
+let written_element : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> bool :=
+  | b e operand element marked -> (
+    let (mark, at) := marked;
+    let holder := own_vec b e operand element;
+    match true with
+      | _ when elaborate_failed e -> false
+      | _ when holder = 0         -> false
+      | _ when opposite (free_of e element a_place) -> false
+      | _ -> (
+        let _ := take_rows e mark (loan_count e) (holder, every_argument) at;
+        true
+      )
+  )
