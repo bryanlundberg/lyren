@@ -75,6 +75,8 @@ the result apart. `low` and `high` are the halves of v, so `wrap v` and
 | `extend_u (wrap v) shl 32` | `v shl 32` |
 | `low / 2^k + high * 2^(32 - k)` below `high / 2^k`, as the generator writes `v >> k` | `v shr_u k` |
 | `low * 2^k` below `high * 2^k + low / 2^(32 - k)` | `v shl k` |
+| `low rem_u 2^j` or `low and m` below the same of `high`, as the generator writes `v & 0xff000000ff` | `v and` one mask of 64 bits |
+| The same behind one of the two shifts | The shift, then the mask |
 
 The upper half is 0 for sure behind an `extend_u`, a mask below 2^32 and a `shr_u` by 32
 or more. The last two rows may have shifts by k or products and quotients, and the sum

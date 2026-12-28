@@ -182,11 +182,12 @@ let {pub} shift_of : bytes -> u32 -> shift :=
       | moved how -> moved how
   )
 
-// Only one half takes bits from the other. The other one tells the word and the count.
 let shift_by : bytes -> u32 -> u32 -> shift :=
-  | b x y -> (
-    let low  := from b extend x;
-    let high := raised b y |> from b extend;
+  | b x y -> raised b y |> from b extend |> shift_between b (from b extend x)
+
+// Only one half takes bits from the other. The other one tells the word and the count.
+let shift_between : bytes -> u32 -> u32 -> shift :=
+  | b low high -> (
     let down := divided b high;
     let up   := multiplied b low;
     let (op, count, named) := match true with
@@ -203,6 +204,55 @@ let shift_by : bytes -> u32 -> u32 -> shift :=
       | 0 -> still
       | _ -> moved (op, named, count)
   )
+
+// A mask of a whole word that a program computes on its halves, where the word may also
+// be shifted by the rule above: what stays of each half, and either a place that names
+// the word or the shift that gives it.
+let {pub} mask := (
+  | unmasked
+  | masked         (u32, u32, u32)
+  | shifted_masked ((u32, u32, u32), u32, u32)
+)
+
+let {pub} mask_of : bytes -> u32 -> mask :=
+  | b at -> (
+    let x := operand b at 2;
+    let y := operand b at 4;
+    match mask_by b x y with
+      | unmasked   -> mask_by b y x
+      | masked way -> masked way
+      | shifted_masked (how, low, high) -> shifted_masked (how, low, high)
+  )
+
+let mask_by : bytes -> u32 -> u32 -> mask :=
+  | b x y -> match from b extend x |> kept_of b with
+    | all_bits -> unmasked
+    | some_bits (low, low_bits) -> match raised b y |> from b extend |> kept_of b with
+      | all_bits -> unmasked
+      | some_bits (high, top_bits) -> mask_between b (low, low_bits) (high, top_bits)
+
+let mask_between : bytes -> (u32, u32) -> (u32, u32) -> mask :=
+  | b (low, low_bits) (high, top_bits) -> match shift_between b low high with
+    | moved how -> shifted_masked (how, low_bits, top_bits)
+    | still     -> match word_of b low high with
+      | 65535 -> unmasked
+      | _     -> masked (place b low + 2, low_bits, top_bits)
+
+// The bits that an operation on a word of 32 bits leaves of its operand.
+let kept := (
+  | all_bits
+  | some_bits (u32, u32)
+)
+
+let kept_of : bytes -> u32 -> kept :=
+  | b v -> match counts b v with
+    | 4294967295 -> all_bits
+    | n -> match place b v |> operation_at b with
+      | 5 -> match exponent_of 0 n with
+        | 0 -> all_bits
+        | _ -> some_bits (first b v, n - 1)
+      | 8 -> some_bits (first b v, n)
+      | _ -> all_bits
 
 // Whether a word is the low half of v by 2^k and the high half times 2^(32 - k). Return
 // a place that names v, or 0.
