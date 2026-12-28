@@ -635,7 +635,7 @@ several clauses without a pattern but for those of one input `(p : t)` or one tu
 lack, a field whose type only its initializer tells but for one whose value names a
 field before it, as `b` in `(a : u8 := 1, b := a)`,
 what [tasks and joins](lowering.md) lack, a constructor or a prelude word as a
-function, a parameter of a sum or a record that only a later argument or a later use
+function, a parameter of a sum or a record that only a later use or a generic call
 tells, a type parameter that stands for a loan that the list of type parameters above
 leaves out, as `ref (array t n)`, `cell a` by value before an argument gives `a` its
 type, `decide`, an equality of anything but integers and bools or as a
@@ -652,7 +652,7 @@ explicit region annotations, a direct initializer that names its destination,
 pinning, cancellation outside the [supported cleanup cases](turns.md#children-that-pause)
 and what [arrays](arrays.md), [vecs](vecs.md#not-yet), [results](results.md#what-is-missing) and
 [owners in them](holders.md#not-yet) lack are missing, and so are a [long block](parts.md) as a value that moves an owner from outside,
-a `none` whose type only a later arm or argument tells, a report of a value other than a
+a `none` whose type only a later arm tells, a report of a value other than a
 number, a bool, unit, text or an option, a result, a product, an array or a sum of
 these, a sum of `nat` or `int` that nothing bounds, a quotient of two integers of 33 to
 127 bits but 64, the other prelude words that the checker reads, an integer with a
