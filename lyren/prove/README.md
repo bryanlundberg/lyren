@@ -172,6 +172,20 @@ or 1 for the side that holds. The facts are then `a` and `b` unless `0 < s`, and
 `d` unless `s ≤ 0`. A truth value of which nothing is known is such a number too. This
 costs more, so no question takes it whose place can have a check.
 
+After proving the opposite of a required condition, the prover uses the same
+encoding to find values that satisfy every fact. In
+[refined_payload_slot](../../tests/soundness/numbers/refined_payload_slot.lyr),
+the `low n` arm gives `n < 3`, while `high n` requires `5 < n`. The first bound
+proves the opposite of the second. To refute the conversion, the prover must
+also account for the other cases of the input refinement. The input `low 2`
+shows that this arm can run. Changing the result to
+[`low n`](../../tests/soundness/numbers/refined_payload_slot_twin.lyr) keeps the bound.
+
+If the fact table filled up or the session left out a fact, the question stays
+open. In [index_in_doubt](../../tests/compiler/judgments/cases/index_in_doubt.lyr),
+the guard contains a product that may wrap. Knowing which arm ran still leaves
+the value of the product in doubt.
+
 What an arm knew ends with it, but its value may be a number that only this describes, as
 the result of a match inside of it. So the statement about a match has all that each arm
 knew. Without that a search could take values for a counterexample that no run has.
@@ -223,7 +237,7 @@ of one search and never more than remain after that charge.
 A question that comes again before any fact changed takes the earlier answer and no
 steps. If the limit cut a search short, a place that needs a proof can try the open
 question again, including any operand whose exact value is still in doubt. After
-boot, check [both limits and the retry](tests/budget.lyr) with
+boot, check [both limits, the retry and the branch facts](tests/budget.lyr) with
 `"$(cat .work/boot-path)" exec lyren/prove/tests/budget.lyr < /dev/null`.
 
 ## Checks
