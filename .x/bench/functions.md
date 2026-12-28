@@ -77,6 +77,31 @@ were twice as long, so the times only show that nothing became slower.
 
 What is left is flat as well, with 9 % in `fuse` and at most 4 % in any other function.
 
+## Fresh storage in `next_collect` · 2026-12-28
+
+For each complete unit with declarations, the
+[reachability walk](../../lyren/generate/reach.lyr) gets 66,576 fresh bytes.
+[S0](../../lyren/.x/spec/s0/README.md#evaluation) guarantees that `alloc`
+sets every byte to zero. Clearing the counters, buckets and marks again
+cost 8,452 word stores even for a single declaration.
+
+Callgrind 3.19 counted x86-64 Linux instructions in Docker on an Apple M5 Max.
+The same compiler built `59327b8db` with and without the two clears. The first
+four requests came from cold `lyr build --dialect full` runs. The last two
+were the parser images of `let main := | () -> 42` followed by a newline
+and of an empty source. The latter skips the walk. Three serial pairs with
+alternating order gave identical counts per version, and exit status and both
+output streams agreed across versions.
+
+| Input | Request SHA-256 | Instructions | Change |
+| --- | --- | ---: | ---: |
+| [JSON numbers](../../tests/next/encoding/json/numbers.lyr) | `55b2c486b58a` | 31,595,962 → 31,483,084 | −0.36 % |
+| [Map, few entries](../../tests/next/map/few.lyr) | `6fd98668068b` | 3,810,693 → 3,700,791 | −2.88 % |
+| [Heap walks](../../tests/next/heaps/walks.lyr) | `7fa7fe678e97` | 4,863,408 → 4,752,774 | −2.27 % |
+| [Regex captures](../../tests/next/regex/captured.lyr) | `8006dfb33dbb` | 72,324,908 → 72,212,590 | −0.16 % |
+| Return 42 | `28d989fe03b5` | 122,197 → 12,295 | −89.94 % |
+| Empty source | `797a57f78f18` | 7,086 → 7,086 | 0 % |
+
 ## Parentheses in the two generator filters · 2026-12-28
 
 Both filters [look through parentheses](../../lyren/generate/declarations.lyr)
