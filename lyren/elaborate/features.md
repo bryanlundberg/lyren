@@ -56,11 +56,17 @@ AVX2.
 [features.lyr](features.lyr) checks the calls and the type, and
 [ABI.CPU](../.x/tests/abi/cpu/features.lyr) shows each rule.
 
-The [generator](../generate/README.md) can pass and return `avx2` as a feature.
-It has no target profile for lowering the two tests.
+The [generator](../generate/README.md) writes S0, which has no operation that asks the
+processor, and it knows no profile that guarantees a feature. By rule 3 of the chapter
+both tests then answer `none`, on x86-64 too. A program that takes this way runs its
+portable branch on each machine, as the evaluator does. The evidence is a type of its own
+there and takes no word, so the code behind `some proof` is written and compiled as well.
+[ABI.CPU.030 to 034](../.x/tests/abi/cpu/evidence.lyr) check the places around it and
+keep it apart from `()`.
 
 Not yet, and unsupported: testing a mutable place or an arbitrary expression,
-`cpu.find` as a value, evidence in a binder of braces, the size of a `has f` and
-native feature tests. No operation of the language needs a feature yet, so nothing
-checks that a function names the evidence for an instruction in its body. No chapter
-lists the features that another one includes, so evidence of one opens no other.
+`cpu.find` as a value, evidence in a binder of braces, the size of a `has f`, and in a
+program of the generator a test of the processor and a cell of nothing but evidence. No
+operation of the language needs a feature yet, so nothing checks that a function names
+the evidence for an instruction in its body. No chapter lists the features that another
+one includes, so evidence of one opens no other.

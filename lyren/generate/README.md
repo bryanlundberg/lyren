@@ -72,6 +72,7 @@ output and a verdict. These files follow.
 | | [sealed.lyr](sealed.lyr) makes the constructor clauses of `new t with` a function and calls it. [clause_groups.lyr](clause_groups.lyr) makes the same match of a declaration's clauses that only guards choose among, each of one input `(p : t)` with the same `t` or of one tuple `(p : t, q : u)` with the same types. |
 | | [built.lyr](built.lyr) makes a function of a constructor that is a value, as `round` in `ap round 7`. |
 | | [options.lyr](options.lyr) lowers `some e` and `none`, finds the type of a `none` and prints an option or a result. |
+| | [features.lyr](features.lyr) answers a test for a [feature of the processor](../elaborate/features.md) with `none`. |
 | | [results.lyr](results.lyr) lowers `ok e` and `err e` of a [result](results.md). [holders.lyr](holders.lyr) drops and takes apart [options and results with owners](holders.md). |
 | | [variants.lyr](variants.lyr) lowers and prints a constructor of a sum that copies. |
 | | [constructors.lyr](constructors.lyr) finds the instance of a sum that a constructor belongs to. |
