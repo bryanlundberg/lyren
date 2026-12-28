@@ -34,6 +34,7 @@ value "[width: 88][title: 1 + 1 = 2]"
 | `starts x`, `ends x`, `has x` | Whether `x` stands at the start, at the end or anywhere |
 | `matches pattern` | Whether all of the text follows a pattern such as `*.lyr` |
 | `find x`, `find_last x` | The first or the last offset of `x`, or `none` |
+| `count x` | How often `x` stands in the text, without overlap |
 | `cut x`, `cut_last x` | What stands before and after the first or the last `x`, or `none` |
 | `drop_start x`, `drop_end x` | The text without the `x` at that end, or `none` if it has none there |
 | `trim`, `trim_start`, `trim_end` | The text without the blanks at both ends or at one |
@@ -91,6 +92,7 @@ one from 9 to 13.
 | text.equal, canonical_equal, starts, ends, has, matches | str, str | bool |
 | text.is_nfc | str | bool |
 | text.find, find_last | str, str | option u32 |
+| text.count | str, str | u32 |
 | text.cut, cut_last | str, str | option (str, str) |
 | text.drop_start, drop_end | str, str | option str |
 | text.trim, trim_start, trim_end | str | str |
@@ -123,6 +125,7 @@ trim t = trim_start (trim_end t)
 
 split "" step made t = step made t
 split x step made t = step made t, if x is not in t
+count x t + 1 = the number of parts of split x
 split x step made (a + x + t) = split x step (step made a) t, if cut x gives a
 join x (parts x t) = t
 join y (parts x t) = replace x y t, if x is not ""
