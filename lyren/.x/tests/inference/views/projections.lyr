@@ -3,20 +3,19 @@
 // the required borrowed target directly. Two views never chain, competing
 // registrations are rejected even if one proof search would succeed, an
 // explicit call needs no selection, the argument is evaluated once, and a
-// projection never chooses an overload. Each source is an expression
-// checked in a fresh scope of the environment that the case names, which
-// no adapter supplies yet:
+// projection never chooses an overload. 008 and 009 have no registration. They
+// differ only in whether the caller names project. A plain type error in
+// 009 does not show that the checker looked for a designated projection.
 //
-// - Each environment has a nominal packet with an initialized payload and
-//   a place msg : packet. project explicitly lends its payload as a shared
-//   u8 slice, and read takes a shared u8 slice loan.
-// - direct designates that checked projection, none registers nothing,
-//   array_only designates only a shared array projection, and competing
-//   designates two different direct projections for the same key.
-// - get_msg () records one evaluation and returns a shared packet loan
-//   valid throughout the call.
-// - header_only: dispatch has two disjoint nominal input heads, shared
-//   loans of header and trailer, and the packet can lend only a header.
+// Only the registrations and their evidence come from the environment in
+// 010 to 014. The source declares the functions, their types and the data.
+// No adapter supplies these registrations yet.
+//
+// - direct designates project. In 011 get_msg records each call as "get".
+// - array_only designates project, which lends the array itself.
+// - competing designates project and suffix for the same key.
+// - header_only designates project for header alone. The two input heads of
+//   dispatch are shared loans of header and trailer.
 //
 // The legacy IDs were rows of tests/elaboration/views.jsonl, whose
 // operation or obligation each observation or message keeps. Each rule
@@ -25,29 +24,66 @@
 let view_explicit := (
   id := "INF.VIEW.008",
   legacy := "view_explicit",
-  environment := none,
   source := raw """
-    read (project msg)
+    let packet := (
+      tag     : u8,
+      payload : array u8 4
+    )
+
+    let project : ref packet -> slice u8 :=
+      | p -> (
+        let view : slice u8 := p.payload[0..4];
+        view
+      )
+
+    let read : ref (slice u8) -> u8 :=
+      | xs when 3 < slice.len xs -> xs[3]
+      | _                        -> 0
+
+    let main :=
+      | () -> (
+        let msg := packet (tag := 5, payload := [2, 3, 7, 11]);
+        read (project msg)
+      )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
-    observation := "explicit call only",
   ),
+  execute := (status := pass, value := "11", native := pass),
 )
 
 let view_unregistered := (
   id := "INF.VIEW.009",
   legacy := "view_unregistered",
-  environment := none,
   source := raw """
-    read msg
+    let packet := (
+      tag     : u8,
+      payload : array u8 4
+    )
+
+    let project : ref packet -> slice u8 :=
+      | p -> (
+        let view : slice u8 := p.payload[0..4];
+        view
+      )
+
+    let read : ref (slice u8) -> u8 :=
+      | xs when 3 < slice.len xs -> xs[3]
+      | _                        -> 0
+
+    let main :=
+      | () -> (
+        let msg := packet (tag := 5, payload := [2, 3, 7, 11]);
+        read msg
+      )
     """,
   check := (
     status := pending,
     verdict := reject,
     rule := missing_projection,
-    at := (line := 1, text := "msg"),
+    at := (line := 19, text := "msg"),
     message := "no designated projection",
   ),
 )
@@ -57,7 +93,26 @@ let view_user := (
   legacy := "view_user",
   environment := direct,
   source := raw """
-    read msg
+    let packet := (
+      tag     : u8,
+      payload : array u8 4
+    )
+
+    let project : ref packet -> slice u8 :=
+      | p -> (
+        let view : slice u8 := p.payload[0..4];
+        view
+      )
+
+    let read : ref (slice u8) -> u8 :=
+      | xs when 3 < slice.len xs -> xs[3]
+      | _                        -> 0
+
+    let main :=
+      | () -> (
+        let msg := packet (tag := 5, payload := [2, 3, 7, 11]);
+        read msg
+      )
     """,
   check := (
     status := pending,
@@ -71,7 +126,34 @@ let view_once := (
   legacy := "view_once",
   environment := direct,
   source := raw """
-    read (get_msg ())
+    let packet := (
+      tag     : u8,
+      payload : array u8 4
+    )
+
+    let project : ref packet -> slice u8 :=
+      | p -> (
+        let view : slice u8 := p.payload[0..4];
+        view
+      )
+
+    let read : ref (slice u8) -> u8 :=
+      | xs when 3 < slice.len xs -> xs[3]
+      | _                        -> 0
+
+    let borrow : ref packet -> ref packet :=
+      | p -> p
+
+    let main :=
+      | () -> (
+        let msg     := packet (tag := 5, payload := [2, 3, 7, 11]);
+        let get_msg :=
+          | () -> (
+            log "get";
+            borrow msg
+          );
+        read (get_msg ())
+      )
     """,
   check := (
     status := pending,
@@ -85,13 +167,29 @@ let view_chain := (
   legacy := "view_chain",
   environment := array_only,
   source := raw """
-    read msg
+    let packet := (
+      tag     : u8,
+      payload : array u8 4
+    )
+
+    let project : ref packet -> ref (array u8 4) :=
+      | p -> p.payload
+
+    let read : ref (slice u8) -> u8 :=
+      | xs when 3 < slice.len xs -> xs[3]
+      | _                        -> 0
+
+    let main :=
+      | () -> (
+        let msg := packet (tag := 5, payload := [2, 3, 7, 11]);
+        read msg
+      )
     """,
   check := (
     status := pending,
     verdict := reject,
     rule := chained_views,
-    at := (line := 1, text := "msg"),
+    at := (line := 16, text := "msg"),
     message := "two projections required",
   ),
 )
@@ -101,29 +199,149 @@ let view_tie := (
   legacy := "view_tie",
   environment := competing,
   source := raw """
-    read msg
+    let packet := (
+      tag     : u8,
+      payload : array u8 4
+    )
+
+    let project : ref packet -> slice u8 :=
+      | p -> (
+        let view : slice u8 := p.payload[0..4];
+        view
+      )
+
+    let suffix : ref packet -> slice u8 :=
+      | p -> (
+        let view : slice u8 := p.payload[1..4];
+        view
+      )
+
+    let read : ref (slice u8) -> u8 :=
+      | xs when 3 < slice.len xs -> xs[3]
+      | _                        -> 0
+
+    let main :=
+      | () -> (
+        let msg := packet (tag := 5, payload := [2, 3, 7, 11]);
+        read msg
+      )
     """,
   check := (
     status := pending,
     verdict := reject,
     rule := competing_projections,
-    at := (line := 1, text := "msg"),
+    at := (line := 25, text := "msg"),
     message := "conflicting registrations",
   ),
 )
 
+// A refusal at the second clause, even with dispatch (project msg), leaves
+// selection at the call untested.
 let view_dispatch := (
   id := "INF.VIEW.014",
   legacy := "view_dispatch",
   environment := header_only,
   source := raw """
-    dispatch msg
+    let header  := (code : u8,)
+
+    let trailer := (sum  : u8,)
+
+    let packet  := (
+      head    : header,
+      payload : array u8 4
+    )
+
+    let project : ref packet -> ref header :=
+      | p -> p.head
+
+    let dispatch :=
+      | (h : ref header)  : u8 -> h.code
+      | (t : ref trailer) : u8 -> t.sum
+
+    let main :=
+      | () -> (
+        let msg := packet (head := header (code := 17,), payload := [2, 3, 7, 11]);
+        dispatch msg
+      )
     """,
   check := (
     status := pending,
     verdict := reject,
     rule := unresolved_head,
-    at := (line := 1, text := "msg"),
+    at := (line := 20, text := "msg"),
     message := "static input head unresolved without a projection",
   ),
+)
+
+// A call lends the payload until the last read through its result.
+let view_kept := (
+  id := "INF.VIEW.029",
+  source := raw """
+    let packet := (
+      tag     : u8,
+      payload : array u8 4
+    )
+
+    let project : ref packet -> slice u8 :=
+      | p -> (
+        let view : slice u8 := p.payload[0..4];
+        view
+      )
+
+    let read : ref (slice u8) -> u8 :=
+      | xs when 3 < slice.len xs -> xs[3]
+      | _                        -> 0
+
+    let main :=
+      | () -> (
+        let msg  := mut (packet (tag := 5, payload := [2, 3, 7, 11]));
+        let view := project msg;
+        msg.payload[3] := 23;
+        read view
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 20, text := "msg.payload[3]"),
+    message := "The result of project still borrows msg.",
+  ),
+)
+
+// Read first, then write. Project again to observe the new byte.
+let view_ended := (
+  id := "INF.VIEW.030",
+  source := raw """
+    let packet := (
+      tag     : u8,
+      payload : array u8 4
+    )
+
+    let project : ref packet -> slice u8 :=
+      | p -> (
+        let view : slice u8 := p.payload[0..4];
+        view
+      )
+
+    let read : ref (slice u8) -> u8 :=
+      | xs when 3 < slice.len xs -> xs[3]
+      | _                        -> 0
+
+    let main :=
+      | () -> (
+        let msg  := mut (packet (tag := 5, payload := [2, 3, 7, 11]));
+        let view := project msg;
+        let n    := read view;
+        msg.payload[3] := 23;
+        (n, read (project msg))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(11, 23)", native := pass),
 )

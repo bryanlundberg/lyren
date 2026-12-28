@@ -59,11 +59,12 @@ are now INF.VIEW.001 to 022 in the [view shards](../../lyren/.x/tests/inference/
 Each keeps its former ID as `legacy`.
 
 The [built-ins](../../lyren/.x/tests/inference/views/builtins.lyr) are seven
-whole programs, and 023 to 027 are new ones beside them.
+whole programs, and 023 to 028 are new ones beside them.
 In 003 an exclusive array loan lends the array for reading. The next write
 through the parent changes the first element to 9 in both the evaluator and
 the native program. In 005 the checker refuses to lend a shared array
-exclusively at `shared` in `edit shared`.
+exclusively at `shared` in `edit shared`. Take `mut` off the binding of `buf`
+in 002 and the checker refuses the exclusive loan at `edit buf` in 028.
 
 The view keeps the element type and the length of the array, so the checker
 refuses what no view could lend, although it supplies none: octets of an array
@@ -73,8 +74,19 @@ The built-ins 001, 002, 004, 006 and 026 still need an implicit array-to-slice
 view. As a control, `last buf[0..8]` in 023 runs where `read buf` is unsupported.
 Keep the range out of the other cases so the checker has to supply the view.
 In 006 a refusal at the first argument leaves the overlap untested.
-The remaining fifteen cases still name an `environment` for a user projection
-or its evidence. All 27 are required for publication. See
+
+The [user projections](../../lyren/.x/tests/inference/views/projections.lyr)
+declare their own functions and data. In 008, `read (project msg)` reads 11
+from the payload without a registration. In 029 the caller may not write the
+payload while the result is still in use. In 030 it writes after the last use
+and reads 23 through a fresh call. The evaluator and native program agree.
+
+In 009, `read msg` gets a type error, which leaves the missing registration
+untested. Only the registration distinguishes 010 from 009. Cases 010 to 014
+still need an environment for registrations. In 014 the checker also refuses
+the second clause of `dispatch` before it reaches the call. The eight
+[evidence cases](../../lyren/.x/tests/inference/views/certificates.lyr)
+still need their programs. All 30 cases are required for publication. See
 [#3294](https://github.com/ubugeeei-prod/lyren/issues/3294).
 
 ## Higher-rank parameters
