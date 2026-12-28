@@ -587,7 +587,7 @@ own type, a loan or a cell by its declaration, selections inside an import list,
 a selected name in a pattern that is no constructor, scopes beyond one module
 and on local bindings, abstract types with default evidence, a constructor set
 used as a value, candidates that split after their first input, clauses by
-pattern without a signature or as an argument, numeral patterns of a `fin`, a
+pattern that neither a signature nor a call types, numeral patterns of a `fin`, a
 floating type or a loan, an index that a build computes and joining effects
 inside a group's result are missing, although the parser reads several of them.
 The checker supports some exact results and uses of local numerals at different

@@ -1,7 +1,7 @@
 // TYP.CLAUSE - 04, One application rule: clauses by pattern are a value like
 // any other clauses. Where a signature gives them a type, they may be a
 // local, what a clause returns or what an arm gives, and a function on a sum
-// is a stage of a pipeline.
+// is a stage of a pipeline. An argument takes the type that its callee gives it.
 
 let local_clauses := (
   id := "TYP.CLAUSE.063",
@@ -145,7 +145,12 @@ let argument_clauses := (
         | some x -> x
       ) (some 4)
     """,
-  check := (status := pending, verdict := accept),
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "4", native := pass),
 )
 
 // Without a signature the patterns alone give the type of the input.
@@ -317,5 +322,181 @@ let kept_number := (
     drops := ("choose", "choose"),
     destroys := ("handle", "handle"),
     native := pass,
+  ),
+)
+
+// map gives the clauses an option u32 as their input, which found tells, so the
+// lengths 4, 0 and 5 add up to 9.
+let mapped_options := (
+  id := "TYP.CLAUSE.092",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil          -> 0
+      | cons (x, xs) -> x + sum xs
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let found := cons (some (u32 4), cons (none, cons (some (u32 5), nil)));
+        sum (
+          map (
+            | some n -> n
+            | none   -> 0
+          ) found
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "9", native := pass),
+)
+
+// A record pattern takes each point apart by its labels: 1 * 2 + 3 * 4.
+let mapped_records := (
+  id := "TYP.CLAUSE.093",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil          -> 0
+      | cons (x, xs) -> x + sum xs
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let points := cons (point (x := 1, y := 2), cons (point (x := 3, y := 4), nil));
+        sum (points |> map (| (x := a, y := b) -> a * b))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "14", native := pass),
+)
+
+// The record stands in the payload of an option: 1 + 2 for some, 100 for none.
+let mapped_nested := (
+  id := "TYP.CLAUSE.094",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil          -> 0
+      | cons (x, xs) -> x + sum xs
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let seen := cons (some (point (x := 1, y := 2)), cons (none, nil));
+        sum (
+          map (
+            | some (x := a, y := b) -> a + b
+            | none -> 100
+          ) seen
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "103", native := pass),
+)
+
+// The clauses are one match, so leaving none out is a coverage error.
+let mapped_left_out := (
+  id := "TYP.CLAUSE.095",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil          -> 0
+      | cons (x, xs) -> x + sum xs
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let found := cons (some (u32 4), cons (none, nil));
+        sum (map (| some n -> n) found)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_case,
+    at := (line := 18, text := "| some n"),
+    message := "The clauses leave out none.",
+  ),
+)
+
+// A point has no field z.
+let applied_label := (
+  id := "TYP.CLAUSE.096",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32,
+    )
+
+    let apply : (a -> b) -> a -> b :=
+      | f x -> f x
+
+    let main :=
+      | () -> apply (| (x := a, z := b) -> a + b) (point (x := 3, y := 4))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := pattern_labels,
+    at := (line := 10, text := "z := b"),
+    message := "A point has the fields x and y.",
   ),
 )

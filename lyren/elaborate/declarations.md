@@ -39,7 +39,7 @@ overload sets. The [other rules](rules.md) hold inside them.
   stages read in the source whether an input lends its argument. So a loan there needs
   a written type, and so does a type that may still turn out to be one: a letter, or
   what is unknown so far. Each is unsupported `binder`. So is a pattern that is no name
-  and no product of names.
+  and no product of names, unless a call passes the clauses, as below.
 - **Clauses by pattern.** Under a signature the clauses of a value are one
   function, as [chapter 4](../.x/spec/04-typed-clauses.md#one-lexical-overload-set)
   says. One of them may have a pattern in place of an input: a constructor,
@@ -63,7 +63,7 @@ overload sets. The [other rules](rules.md) hold inside them.
   without a guard is a coverage error at its bar, as chapter 4 says. Any other
   clause that the checker finds to take no value is unsupported `pattern`, as
   such an arm is. The clauses of a local and of what a clause returns have the
-  same rules where a signature gives them a type.
+  same rules where a signature gives them a type, and so do those that a call passes.
 - **Names in one group.** `| (x y : u32) -> x - y` has two inputs, as
   [chapter 4](../.x/spec/04-typed-clauses.md#one-application-rule) says: each
   name of the group, `_` included, is an input of the written type. The
