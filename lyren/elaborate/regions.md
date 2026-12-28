@@ -55,6 +55,13 @@ that leaves the local arena:
   A sum notes that arena beside its kind, so a
   [tree](../.x/tests/ownership/allocation/trees.lyr) that a constructor built in
   the arena leaves it too, alone or as the child of a node in another one.
+- A call that builds such a tree: its head is a function of the unit whose clauses, or
+  the arms of their match, each give a constructor with a payload of a sum with handles,
+  as `sample` in MEM.ALLOC.580. The scope's provider serves the outermost slot, by
+  chapter 25, so the call keeps the arena as the constructor would. A pattern of the
+  callee or a local of the caller with the constructor's name hides it, and a call
+  that leaves inputs builds nothing yet. See `builds_anew` in
+  [storage.lyr](storage.lyr).
 - A sequence gives the handler `alloc p` of such an arena, directly or through
   a local or the arms of a match. The handler keeps the arena whether or not a
   scope installs it, and [chapter 28](../.x/spec/28-computation.md#handler-values)
@@ -377,9 +384,9 @@ unsupported `region`, also in some correct programs:
   value, a text or unit, as the box that a function returns, unless its body
   requests nothing.
 - A sequence or an arm gives a value that may keep the arena of one of its names,
-  as `(let p := arena 1; build p)` does. So does a call that builds a tree under
-  `let _ := with (alloc p);`, as MEM.ALLOC.580 shows: a call only may keep what
-  serves it.
+  as `(let p := arena 1; build p)` does. So does a call under
+  `let _ := with (alloc p);` whose callee may give something else in some clause, as
+  its input: a call only may keep what serves it then.
 - A write moves the box into an older cell that a later expression names again, before
   the end of an arena that a local owns or anywhere for one without a name. That
   expression may move the cell or overwrite the box.

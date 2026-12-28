@@ -87,3 +87,105 @@ let check_region : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when how = use_discard        -> unclear_region e reason_discard_arena at
       | _                               -> escape_at e region at
   )
+
+// The arenas that the result of a call keeps, if the result is no input that it gives
+// back: those that its arguments and its head brought, maybe, and the one that serves
+// the call, maybe or, where the callee builds the result there, for sure.
+let made_by_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e head ty brought -> match builds_anew b e head ty with
+    | true  -> join_arenas (loosened brought) (served_word e)
+    | false -> loosened (join_arenas brought (served_word e))
+
+// Whether a call surely gives a value whose outermost slot the provider around it
+// served: the head is a function of the unit, and the body of each of its clauses is
+// the call of a constructor with a payload of a sum with handles, chapter 25, or a
+// match whose arms all are, as the clauses of one with patterns become. The call has
+// the type of that sum. A call that leaves inputs gives a function and builds nothing
+// yet.
+let builds_anew : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head ty -> (
+    let callee := unwrapped b head;
+    let found  := match node_kind b callee = tree_name with
+      | true  -> find_declaration b e callee
+      | false -> 0;
+    let value := match found with
+      | 0 -> 0
+      | _ -> declaration_value e (found - 1);
+    match true with
+      | _ when value = 0                 -> false
+      | _ when 0 < find_local b e callee -> false
+      | _ when opposite (node_kind b value = tree_clauses) -> false
+      | _ when applies_part b e head ty -> false
+      | _ -> clauses_build b e 0 (first_child b value) clauses_most (resolve e ty)
+  )
+
+// So many clauses or arms at most are read, so many nodes of patterns for each, so
+// deep. Past either the call only may keep what serves it, also in a malformed image
+// whose nodes form a ring.
+let clauses_most  := 64
+
+let pattern_nodes := 256
+
+let pattern_depth := 16
+
+// Whether the clause and those after it build anew. around holds the patterns of the
+// clause whose match they are arms of, or zero. 13 is a clause, see reading.lyr.
+let clauses_build : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e around clause left sum -> match true with
+    | _ when clause = 0 -> true
+    | _ when left = 0   -> false
+    | _ when opposite (node_kind b clause = 13)           -> false
+    | _ when opposite (body_builds b e around clause sum) -> false
+    | _ -> clauses_build b e around (next_sibling b clause) (left - 1) sum
+
+// Whether the body of a clause calls a constructor of the sum with a payload, which a
+// slot of its own holds in a sum with handles, and no pattern of the clause or around
+// it hides the name of the constructor, nor a local of the caller, see
+// constructor_named in variants.lyr. Only the patterns name what the body sees.
+let body_builds : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e around clause sum -> (
+    let patterns := first_child b clause;
+    let node     := unwrapped b (clause_body b clause);
+    let head     := first_child b node;
+    let found    := match node_kind b node = tree_apply with
+      | true  -> constructor_named b e head
+      | false -> 0;
+    match true with
+      | _ when node_kind b node = tree_match -> arms_build b e around patterns node sum
+      | _ when found = 0               -> false
+      | _ when next_sibling b head = 0 -> false
+      | _ when hides b patterns head   -> false
+      | _ when hides b around head     -> false
+      | _ when opposite (type_kind e sum = type_sum) -> false
+      | _ when opposite (constructor_sum e (found - 1) = type_second e sum) -> false
+      | _ -> sum_shape e (type_second e sum) = sum_handle
+  )
+
+// The arms of a match that stands in the body of a clause outside of any other match,
+// behind its subject.
+let arms_build : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e around patterns node sum -> (
+    let arms := next_sibling b (first_child b node);
+    match true with
+      | _ when 0 < around -> false
+      | _ when opposite (node_kind b arms = tree_clauses) -> false
+      | _ -> clauses_build b e patterns (first_child b arms) clauses_most sum
+  )
+
+// Whether a name like this one stands in the patterns. A walk that runs out says so.
+let hides : bytes -> u32 -> u32 -> bool :=
+  | b patterns name -> match patterns with
+    | 0 -> false
+    | _ -> nodes_without b (first_child b patterns) name pattern_depth pattern_nodes = 0
+
+// The nodes left after a walk of a node, its later siblings and below them that meets
+// no name like this one, or zero.
+let nodes_without : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b node name depth left -> match true with
+    | _ when node = 0             -> left
+    | _ when left < 2             -> 0
+    | _ when depth = 0            -> 0
+    | _ when is_named b node name -> 0
+    | _ -> match nodes_without b (first_child b node) name (depth - 1) (left - 1) with
+      | 0    -> 0
+      | rest -> nodes_without b (next_sibling b node) name depth rest

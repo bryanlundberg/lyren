@@ -145,8 +145,9 @@ let failed_inside := (
   ),
 )
 
-// sample takes its slots from the provider of its caller. A call only may keep
-// what serves it, so the checker cannot tell this escape yet.
+// sample takes its slots from the provider of its caller, and its clause builds the
+// node there, so the tree lives in a. The scope that the sequence form gives the rest
+// of the block leaves with it, as a tree built right there would.
 let ambient_tree := (
   id := "MEM.ALLOC.580",
   source := raw """
@@ -166,11 +167,198 @@ let ambient_tree := (
       )
     """,
   check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 12, text := "let _ := with"),
+    message := "sample builds the tree in a, which ends with the sequence.",
+  ),
+)
+
+// An input of the callee changes nothing: the node is still built in a.
+let ambient_input := (
+  id := "MEM.ALLOC.740",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let grow :=
+      | (n : u32) -> node (leaf n, leaf n)
+
+    let main :=
+      | () -> (
+        let a := arena 3;
+        let _ := with (alloc a);
+        grow 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 12, text := "let _ := with"),
+    message := "grow builds the tree in a, which ends with the sequence.",
+  ),
+)
+
+// Each clause of pick builds a tree, also the one that the call takes.
+let ambient_clauses := (
+  id := "MEM.ALLOC.741",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let pick : bool -> tree / alloc, fail oom :=
+      | true  -> node (leaf 1, leaf 2)
+      | false -> leaf 3
+
+    let main :=
+      | () -> (
+        let a := arena 3;
+        let _ := with (alloc a);
+        pick false
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 13, text := "let _ := with"),
+    message := "Each clause of pick builds its tree in a.",
+  ),
+)
+
+// The arena of a scope without a name ends with the scope.
+let ambient_scope := (
+  id := "MEM.ALLOC.742",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sample :=
+      | () -> node (leaf 1, leaf 2)
+
+    let main :=
+      | () -> with alloc (arena 3)
+        sample ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 10, text := "with alloc"),
+    message := "sample builds the tree in the arena of the scope.",
+  ),
+)
+
+// A call that gives back its input passes the tree on.
+let ambient_passed := (
+  id := "MEM.ALLOC.743",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sample :=
+      | () -> node (leaf 1, leaf 2)
+
+    let same : a -> a :=
+      | x -> x
+
+    let main :=
+      | () -> (
+        let a := arena 3;
+        let _ := with (alloc a);
+        same (sample ())
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 15, text := "let _ := with"),
+    message := "same gives back the tree that sample built in a.",
+  ),
+)
+
+// The control of MEM.ALLOC.580: the tree is read before a ends.
+let ambient_read := (
+  id := "MEM.ALLOC.744",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sample :=
+      | () -> node (leaf 1, leaf 2)
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let main :=
+      | () -> (
+        let a := arena 3;
+        let _ := with (alloc a);
+        let t := sample ();
+        total t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    native := pass,
+  ),
+)
+
+// One clause of pick gives back its input, which lives in r. Both arenas end with main,
+// but which one the call keeps the type does not tell.
+let ambient_either := (
+  id := "MEM.ALLOC.745",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let pick : bool -> tree -> tree / alloc, fail oom :=
+      | true t  -> node (leaf 1, leaf 2)
+      | false t -> t
+
+    let main :=
+      | () -> (
+        let r := arena 3;
+        let t := with alloc r
+          leaf 9;
+        let a := arena 3;
+        let _ := with (alloc a);
+        pick false t
+      )
+    """,
+  check := (
     status := pending,
     verdict := reject,
     rule := region,
-    at := (line := 13, text := "sample ()"),
-    message := "sample builds the tree in a, which ends with the sequence.",
+    at := (line := 16, text := "let _ := with"),
+    message := "The tree of pick lives in a or in r, which both end with main.",
   ),
 )
 
