@@ -295,7 +295,9 @@ the process.
 The version 10 sessions in [wire_search.lyr](wire_search.lyr) fix the proof of
 `x < 2 or 4 <= 2*x`, its cost on a cache hit and the answers with a smaller
 budget, a gap, a missing rule or version 9. [wire_either.lyr](wire_either.lyr)
-checks which signatures and sorts may take one weight.
+checks which signatures and sorts may take one weight. The adapter refuses
+a premise or an extra parameter on rule 13 with U5 before printing a proof.
+The two version 9 forgeries used to print the same term as the valid node.
 
 [wire_integers.lyr](wire_integers.lyr) is about sort 7. Most of its sessions come in
 pairs, a valid proof and one that differs only in what a check is about. An integer
