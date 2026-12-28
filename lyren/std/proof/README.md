@@ -64,8 +64,8 @@ Nothing here is a new rule. The definitions are those of
 | --- | --- |
 | `of_contr c`, `set_of_prop h` | `is_prop a` from `is_contr a`, and `is_set a` from `is_prop a` |
 | `unique a` | `is_prop a` is itself a proposition |
-| `functions b h`, `pairs b h k` | Functions into propositions, and pairs of them, are propositions |
-| `over b h p s t` | A path over `p` from `s` to `t` in a family `b` of propositions |
+| `functions k`, `pairs h k` | Functions into propositions, and pairs of them, are propositions |
+| `over k p s t` | A path over `p` from `s` to `t` in a family of propositions witnessed by `k` |
 | `equal_types h k f g`, `equal p q f g` | Two propositions are equal if each one follows from the other one |
 | `by_constant x k same` | All paths from `x` are equal if a function `k` on them is constant |
 

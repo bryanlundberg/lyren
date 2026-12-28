@@ -59,8 +59,10 @@ executable behavior or new kernel equation is claimed by this decision.
 direction with the checker and has the steps in order. The homotopy levels,
 paths over propositions and subset extensionality are a
 [library](../lyren/std/proof/README.md#propositions) now, without a new rule.
-Next: a proof of `is_prop` found by the structure of the type, and levels that
-wait for the argument that determines them.
+The checker can [wait for an argument](../lyren/compiler/dependent/implicits.md#inputs-that-wait)
+to determine a level and [derive `is_prop`](../lyren/compiler/dependent/implicits.md#hypotheses)
+for functions and pairs. The [library test](../tests/dependent/library/fibers.lyr)
+compares both derived paths with the explicit laws for a family of propositions.
 
 Observed on 25 December 2026 at `0a8ec7748`. Main moves every few minutes, so
 repeat an observation before you build on it. Each guide lists its gaps,

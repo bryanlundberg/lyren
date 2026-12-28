@@ -231,12 +231,20 @@ check it as an ordinary argument. This proves uniqueness even when the
 order is false. It supplies no proof of the order itself.
 
 The same search can construct a path pointwise for a function with a
-plain explicit input, or componentwise for a pair whose second type is
-independent of the first. At each step prefer a unique implicit witness
-for the whole type. Recurse only if none is available. For functions,
-check the result at a fresh input. For pairs, check both projections at
-the same dimension. Missing or ambiguous evidence leaves the input open
-(E36). The usual usage checks apply to every inserted witness.
+plain explicit input, or componentwise for a pair. At each step prefer a
+unique implicit witness for the whole type. For a family B over A, a
+unique implicit `k : ∀ (x : A) -> is_prop (B x)` with a plain explicit x
+can supply the result at every input. Compare the domains and compare
+the fibers under the same binder. A direct witness for a fixed result
+takes precedence over k.
+
+For functions, apply k at a fresh input or recurse on the result there.
+For pairs, construct a path between first projections. Use path induction
+along it with k at the start, as in the [library](../../std/proof/prop.lyr)
+law `over`. Without k, recurse on the second type only if fixed. Take
+both paths at the same dimension. Missing or ambiguous evidence leaves
+the input open (E36). The usual usage checks apply to every inserted
+witness.
 
 Do not identify arbitrary equality proofs. For two paths in the Boolean
 universe, the constant path and the univalence path given by Boolean

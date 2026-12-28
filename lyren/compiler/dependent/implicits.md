@@ -158,9 +158,25 @@ p q : (a, a)        same p q = | i -> (h p.0 q.0 i, h p.1 q.1 i)
 
 At each component the checker first looks for a unique implicit proof in
 scope. Two candidates leave the choice to the caller (E36). With none it
-can descend again, or prove uniqueness for an order. A function may have a
-varying result, as in `∀ (i : nat) -> i ≤ n`. A pair must have a fixed
-second type, since otherwise its second path would lie over the first.
+can descend again, or prove uniqueness for an order.
+
+For a family `b : a -> type v`, an implicit
+`k : ∀ (x : a) -> is_prop (b x)` works at every x. The bound input
+must be explicit and have no written usage. The checker compares the
+two families at that input. A proof about one particular `b z` cannot
+stand for k. A direct proof of a fixed result still takes priority.
+
+- For `f g : ∀ (x : a) -> b x`, follow `k x (f x) (g x)` at each x. If
+  there is no k the result can still be an order, as in `∀ (i : nat) -> i ≤ n`.
+- For `p q : (x : a, b x)`, first find a path r between `p.0` and `q.0`.
+  Then `p.1` and `q.1` can have different types. Path induction on r
+  reduces the task to joining two elements of `b p.0`, which k does.
+  The resulting path follows the types `b (r i)`. Without a witness
+  for the family, only a fixed second type can be checked independently.
+
+The [library example](../../../tests/dependent/library/fibers.lyr)
+checks that the inferred paths agree with `functions k` and `pairs h k`
+at arbitrary levels.
 
 Under a dimension, reducing an order proof to `refl` too early would give
 the first projection or application at both ends. Instead the checker uses

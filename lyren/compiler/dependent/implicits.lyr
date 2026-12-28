@@ -193,53 +193,72 @@ let own_end : bytes -> u32 -> u32 -> u32 -> bool :=
     let name := match tag_of b endpoint with
       | 72 -> second b endpoint
       | _  -> endpoint;
-    match arena.braces b key with
-      | _ when 0 < second b key -> false
-      | 0 when name = key       -> convertible b (second b input) ty
-      | _                       -> false
+    match name = key with
+      | true  -> match ordinary b key with
+        | true  -> convertible b (second b input) ty
+        | false -> false
+      | false -> false
   )
+
+let ordinary : bytes -> u32 -> bool :=
+  | b key -> match arena.braces b key with
+    | 0 -> second b key = 0
+    | _ -> false
 
 // Build one point of the path, at the same dimension through the entire
 // product. Zero means that a component has no unique proof.
 let between : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope ty x y i -> (
-    let depth  := arena.enter b;
-    let result := match true with
-      | _ when arena.failed b -> 0
-      | _                     -> by_shape b scope ty x y i;
-    arena.leave b result
-  )
+  | b scope ty x y i -> match local_proof b scope ty false 0 with
+    | 1       -> 0
+    | 0       -> by_shape b scope ty x y i
+    | witness -> at_proof b witness x y i
 
 let by_shape : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope ty x y i -> match local_proof b scope ty 0 with
-    | 1 -> 0
-    | 0 -> match tag_of b ty with
+  | b scope ty x y i -> (
+    let depth  := arena.enter b;
+    let result := match tag_of b ty with
+      | _ when arena.failed b -> 0
       | 11 -> function_point b scope ty x y i
       | 46 -> pair_point b scope ty x y i
       | 70 -> (
         let fn := apply b (order_lemma b) (first b ty);
         at_proof b (apply b fn (second b ty)) x y i
       )
-      | _  -> 0
-    | witness -> at_proof b witness x y i
+      | _  -> 0;
+    arena.leave b result
+  )
 
 // One is a tie. A local proof of the whole component takes priority.
-let local_proof : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env ty found -> match env with
+let local_proof : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b env ty family found -> match env with
     | 0 -> found
     | _ -> (
       let local := second b env;
       let key   := first b local;
-      let held  := match tag_of b key with
-        | 1 when arena.braces b key = 1 -> subject b (second b local)
-        | _                             -> 0;
-      match held with
-        | 0 -> local_proof b (third b env) ty found
-        | _ when convertible b ty held -> match found with
-          | 0 -> local_proof b (third b env) ty key
+      let fits  := match tag_of b key with
+        | 1 when arena.braces b key = 1 -> offers b (second b local) ty family
+        | _                             -> false;
+      match fits with
+        | true  -> match found with
+          | 0 -> local_proof b (third b env) ty family key
           | _ -> 1
-        | _                            -> local_proof b (third b env) ty found
+        | false -> local_proof b (third b env) ty family found
     )
+
+// For a varying result, look for (z : A) -> is_prop (B z). Compare
+// the fibers under the witness's own binder, before choosing any point.
+let offers : bytes -> u32 -> u32 -> bool -> bool :=
+  | b held ty family -> match family with
+    | false -> match subject b held with
+      | 0 -> false
+      | a -> convertible b ty a
+    | true  -> match tag_of b held with
+      | 11 when ordinary b (first b held) -> match subject b (third b held) with
+        | 0 -> false
+        | a when convertible b (second b ty) (second b held) ->
+          convertible b (instance b ty (first b held)) a
+        | _                                                  -> false
+      | _                                 -> false
 
 let at_proof : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b witness x y i -> (
@@ -249,22 +268,40 @@ let at_proof : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // At z follow the path from x z to y z in the fiber at z.
 let function_point : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope ty x y i -> (
-    let key := first b ty;
-    match arena.braces b key with
-      | 0 when second b key = 0 -> (
-        let z     := fresh b;
-        let fiber := instance b ty z;
-        match between b scope fiber (apply b x z) (apply b y z) i with
-          | 0    -> 0
-          | body -> node b 12 0 z (second b ty) body
-      )
-      | _                       -> 0
-  )
+  | b scope ty x y i -> match ordinary b (first b ty) with
+    | true  -> (
+      let z     := fresh b;
+      let f     := apply b x z;
+      let g     := apply b y z;
+      let proof := fiber_proof b scope ty;
+      let value := match proof with
+        | 0 -> between b scope (instance b ty z) f g i
+        | 1 -> 0
+        | _ -> at_proof b (apply b proof z) f g i;
+      match value with
+        | 0    -> 0
+        | body -> node b 12 0 z (second b ty) body
+    )
+    | false -> 0
 
-// The two projections of a product can move independently. A varying
-// second type would need a path over the first.
+// A direct proof of a fixed result takes priority, including a tie.
+// Test the family even if its fibers convert. This happens for B x
+// whenever x is a proof of an order.
+let fiber_proof : bytes -> u32 -> u32 -> u32 :=
+  | b scope ty -> match local_proof b scope ty true 0 with
+    | 0     -> 0
+    | proof -> match local_proof b scope (third b ty) false 0 with
+      | 0 -> proof
+      | _ -> 0
+
 let pair_point : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope ty x y i -> match fiber_proof b scope ty with
+    | 0 -> fixed_pair b scope ty x y i
+    | 1 -> 0
+    | k -> dependent_pair b scope ty k x y i
+
+// The two projections can move independently only for a fixed second type.
+let fixed_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b scope ty x y i -> match terms.fixed_codomain b ty with
     | 0    -> 0
     | rest -> (
@@ -275,6 +312,54 @@ let pair_point : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | 0     -> 0
           | right -> node b 47 0 left right ty
     )
+
+// Follow h x.0 y.0 in the first component. In the second, use the
+// ordinary path induction of env.std.proof.prop.over along that path.
+let dependent_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope ty k x y i -> (
+    let a := project b x 0;
+    let c := project b y 0;
+    match first_path b scope (second b ty) a c with
+      | 0 -> 0
+      | p -> (
+        let s     := project b x 1;
+        let t     := project b y 1;
+        let left  := point b p (node b 66 0 a c 0) i;
+        let over  := path_over b ty k a p s;
+        let right := point b (apply b over t) (node b 66 0 s t 0) i;
+        node b 47 0 left right ty
+      )
+  )
+
+// Keep a local path intact. Rebuilding it from its points loses its face.
+let first_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope ty x y -> match local_proof b scope ty false 0 with
+    | 1 -> 0
+    | 0 -> (
+      let j := fresh b;
+      match by_shape b scope ty x y (atom b j 1) with
+        | 0    -> 0
+        | body -> node b 64 0 j 0 body
+    )
+    | h -> apply b (apply b h x) y
+
+// The motive at z and q : a = z is
+// (t : B z) -> path {| j -> B (q j)} s t. At refl use k a s t.
+let path_over : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b ty k a p s -> (
+    let z      := fresh b;
+    let q      := fresh b;
+    let j      := fresh b;
+    let t      := fresh b;
+    let domain := node b 36 0 (second b ty) a z;
+    let at     := point b q (substitution.ends_of b domain) (atom b j 1);
+    let line   := node b 64 0 j 0 (instance b ty at);
+    let path   := node b 36 0 line s t;
+    let result := node b 11 0 t (instance b ty z) path;
+    let motive := node b 12 0 z (second b ty) (node b 12 0 q domain result);
+    let method := apply b (apply b k a) s;
+    substitution.eliminate b motive method p
+  )
 
 // The closed theorem (m n : nat) (x y : m <= n) -> x = y, proved by refl.
 // Its points must keep both ends until a dimension is given. Reducing a
