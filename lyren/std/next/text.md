@@ -68,8 +68,8 @@ value "[width: 88][title: 1 + 1 = 2]"
 The [programs](../../../tests/next/text/) try chosen texts and the laws. Python's
 bytes give the lines of their [transcript](../../../tests/next/text/transcript.txt).
 [equal.lyr](../../../tests/next/text/equal.lyr) runs the comparisons of
-[INF.TEXT.025 to 030](../../.x/tests/operations/unicode/comparison.lyr). These cases stay
-pending, since their runner gives the checker no file of the library.
+[INF.TEXT.025 to 030](../../.x/tests/operations/unicode/comparison.lyr) and more beside
+them, also as a native program.
 
 ## Signatures and laws
 

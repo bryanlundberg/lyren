@@ -347,6 +347,9 @@ fails shows its exit status, never a verdict.
   the child that differs, so `empty_race` and `race_domain` are type, as EFF.BATCH.252
   and 256 observe. A postfix `?` after a value that is no result is `type` at the
   operand, so `expected_result` is type, as EFF.FAIL.015 and INF.PIPE.015 observe. A
+  function without the inputs or the result that another function asks of it is `type`
+  at it, so `expected_product`, `expected_arrow` and `expected_pair` are type, as
+  INF.OP.009, 010 and 012 observe. A
   label that a record does not declare, in a projection or a pattern, and a field of a
   scalar are `type` at the label, so `missing_field` is type, as INF.PROJ.017, 018 and
   TYP.MATCH.017 observe, and a record pattern by position is `type` at it, so
