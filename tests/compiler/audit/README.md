@@ -22,6 +22,13 @@ a product overwrites the factor of the sum around it: Tono takes 3 alone, ...
 
 [faults.lyr](faults.lyr) lists them. The first one is the mistake of 25 December 2026.
 
+For [rule 13](../../../tono/bounds.md#rule-13) the faulty replay adds one too
+much to the constant. The version 10 sessions give weight two for
+`x < 2 or k <= 2*x`. At `k = 4` both replays accept. At `k = 5` the value
+`x = 2` refutes the claim. The faulty replay accepts it and the independent
+one refuses it. The [512 search cases](../../experiments/README.md#searching-the-original-goal)
+exercise the same boundary with the weight chosen by Tono.
+
 Before introducing mistakes, the suite gives the unmodified pair another
 320 certificates from [bounded.lyr](bounded.lyr). Command 12 replays each
 one directly. The expected answer follows from the rule and the constants
