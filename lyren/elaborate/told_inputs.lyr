@@ -51,28 +51,27 @@ let told_widths := (
 )
 
 let take_told : bytes -> bytes -> u32 -> u32 -> told_widths -> u32 :=
-  | b e value ty widths -> match proved_by b e value ty widths with
-    | false -> ty
-    | true  -> (
-      let _ := clear_words e untold_at (untold_checks + 4);
-      let _ := state_inputs e ty;
-      ty
-    )
-
-// Whether the value is the one clause around the input that waits, and its uses proved
-// the type of each of its inputs.
-let proved_by : bytes -> bytes -> u32 -> u32 -> told_widths -> bool :=
   | b e value ty widths -> (
     let clause := first_child b value;
     let name   := load_word e untold_name;
-    match true with
-      | _ when load_word e untold_at = 0 -> false
-      | _ when elaborate_failed e        -> false
-      | _ when opposite (uses_prove e)   -> false
+    let proved := match true with
+      | _ when load_word e untold_at = 0     -> false
+      | _ when elaborate_failed e            -> false
+      | _ when 0 < load_word e untold_open   -> false
+      | _ when 0 < load_word e untold_form   -> false
+      | _ when 0 < load_word e untold_borrow -> false
+      | _ when 0 < load_word e untold_unsure -> false
       | _ when opposite (node_kind b value = tree_clauses) -> false
       | _ when 0 < next_sibling b clause -> false
       | _ when opposite (clause_around b e name (name + 20) = clause) -> false
-      | _ -> each_told b e (first_child b (first_child b clause)) ty widths
+      | _ -> each_told b e (first_child b (first_child b clause)) ty widths;
+    match proved with
+      | false -> ty
+      | true  -> (
+        let _ := clear_words e untold_at (untold_checks + 4);
+        let _ := state_inputs e ty;
+        ty
+      )
   )
 
 // One where the uses since the first input that waits may not prove its type: a use
@@ -87,34 +86,25 @@ let await_elsewhere : bytes -> bytes -> u32 -> u32 :=
     | true  -> 0
     | false -> store_word e untold_unsure 1
 
-// Whether no use suggested a type or left it open, no call lends the input and it is a
-// name, see refusals.lyr.
-let uses_prove : bytes -> bool :=
-  | e -> match true with
-    | _ when 0 < load_word e untold_open   -> false
-    | _ when 0 < load_word e untold_form   -> false
-    | _ when 0 < load_word e untold_borrow -> false
-    | _                                    -> load_word e untold_unsure = 0
-
 // Whether each input from this pattern on has a type that the clause tells in full.
 let each_told : bytes -> bytes -> u32 -> u32 -> told_widths -> bool :=
   | b e pattern ty widths -> (
-    let t := resolve e ty;
+    let t    := resolve e ty;
+    let open := match widths with
+      | whole_types -> false
+      | open_widths -> true;
     match true with
       | _ when pattern = 0      -> true
       | _ when braced b pattern -> false
       | _ when opposite (elaborate_step e (node_start b pattern)) -> false
       | _ when opposite (type_kind e t = type_arrow)              -> false
-      | _ when opposite (told_as e (type_first e t) widths)       -> false
-      | _ -> each_told b e (next_sibling b pattern) (type_second e t) widths
+      | _ when told_whole e (type_first e t) ->
+        each_told b e (next_sibling b pattern) (type_second e t) widths
+      | _ when opposite open -> false
+      | _ when is_open e (resolve e (type_first e t)) ->
+        each_told b e (next_sibling b pattern) (type_second e t) widths
+      | _                                             -> false
   )
-
-let told_as : bytes -> u32 -> told_widths -> bool :=
-  | e ty widths -> match widths with
-    | whole_types -> told_whole e ty
-    | open_widths -> match is_open e (resolve e ty) with
-      | true  -> true
-      | false -> told_whole e ty
 
 // Whether a type has no open part and the input takes it whole, with no function and no
 // loan in it. A text may stand in it, as in a record with a field of type str, since no
