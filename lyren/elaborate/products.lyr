@@ -215,13 +215,34 @@ let product_value : bytes -> bytes -> u32 -> u32 :=
     let pending := load_word e duties_pending;
     let ty      := synth_product b e (first_child b tuple) 0 0 1;
     let _       := store_word e duties_pending pending;
+    let _       := strip_unused_nats e ty;
     ty
   )
+
+// Strip a synthesized nat component's rigid parameter unless a later component
+// of the same product depends on it.
+let strip_unused_nats : bytes -> u32 -> u32 :=
+  | e product -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when product = 0        -> 0
+    | _ -> (
+      let head  := type_first  e product;
+      let rest  := type_second e product;
+      let param := dependent_nat_param e head;
+      let _     := match true with
+        | _ when param = 0          -> 0
+        | _ when holds e rest param -> 0
+        | _ -> store_word e (product + 4)
+          (new_scalar e type_integer integer_exact nowhere);
+      strip_unused_nats e rest
+    )
 
 // (x, y) evaluates its components from left to right and owns each, with its
 // loans. A set of clauses, kind 12, has no type until something chooses one of
 // them. n counts the components from one. A second label x is a type error, as in
-// the construction of a record.
+// the construction of a record. A direct immutable nat local keeps its rigid
+// parameter while later components are built so dependent pairs such as
+// clause-match tuples stay linked.
 let synth_product : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e element first last n -> match element with
     | 0 -> first
@@ -237,8 +258,15 @@ let synth_product : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _     := match type_kind e (resolve e ty) with
         | 12 -> unsupported e missing_clause_set at
         | _  -> wait_owned e ty;
-      let (whole, on) := with_component e first last ty label at;
-      synth_product b e (next_sibling b element) whole on (n + 1)
+      let next  := next_sibling b element;
+      let param := match next with
+        | 0 -> 0
+        | _ -> local_index b e (unwrapped b value);
+      let part := match param with
+        | 0 -> ty
+        | _ -> new_named_nat e param at;
+      let (whole, on) := with_component e first last part label at;
+      synth_product b e next whole on (n + 1)
     )
 
 // (x, y) against a product type, which gives each component its own, so a
@@ -379,27 +407,39 @@ let component_patterns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // Whether the patterns from element on are as many as the components of a
 // product from the one numbered n on. A part behind a loan may hold each loan of
 // the whole. A label that is not the next one of the product is a type error there.
+// Only a component opened by opened_pair grants its fresh rigid index to the
+// binder that destructures it.
 let match_components : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b e element whole product n -> match element with
     | 0 -> product = 0
     | _ when product = 0 -> false
     | _ when opposite (has_component b e element product) ->
       reject_rule e rule_type (node_start b element) = 1
-    | _ when type_kind e whole - type_ref < 2 -> (
-      let at    := node_start b element;
-      let named := component_value b element;
-      let part  := shown_part b e named whole (type_first e product) at;
-      let _     := match part with
-        | 0 -> 0
-        | _ -> check_pattern b e named part;
-      match_components b e (next_sibling b element) whole (type_second e product)
-        (n + 1)
-    )
     | _ -> (
-      let part := type_first e product;
-      let (first, stop) := enter_part e whole (part_digit n) part;
-      let _ := check_pattern b e (component_value b element) part;
-      let _ := watch_rows e first stop;
+      let named  := component_value b element;
+      let param  := dependent_input e product;
+      let before := binding_count e;
+      let part   := type_first e product;
+      let _      := match type_kind e whole - type_ref < 2 with
+        | true  -> (
+          let shown := shown_part b e named whole part (node_start b element);
+          match shown with
+            | 0 -> 0
+            | _ -> check_pattern b e named shown
+        )
+        | false -> (
+          let (first, stop) := enter_part e whole (part_digit n) part;
+          let _ := check_pattern b e named part;
+          watch_rows e first stop
+        );
+      let _ := match true with
+        | _ when param = 0          -> 0
+        | _ when elaborate_failed e -> 0
+        | _ when binding_count e = before + 1 ->
+          match dependent_nat_param e (binding_type e before) = param with
+            | true  -> set_local_index e before param
+            | false -> 0
+        | _                                   -> 0;
       match_components b e (next_sibling b element) whole (type_second e product)
         (n + 1)
     )
