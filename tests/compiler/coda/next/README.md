@@ -258,6 +258,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    argument or an operand of each of those calls, behind a box that waits for the
    call, and drops it. It also fails behind the first call of a piped
    over-application, and in the cell of a piped `set` or `replace`.
+   `req_lent_parts` takes values apart that hold a loan beside an owner: tuples, options,
+   results, records, boxes and arrays, in a `let`, an arm, an input and an attempt that
+   fails. The lent box stays with `main`, which reads it at the end.
    `req_discarded_attempts` names nothing that its attempts give, and would keep four
    boxes in most turns. `stress_caught_boxes` in [frames.lyr](frames.lyr) does the same
    with a box that a failure carries, which the evaluator does not catch yet. In

@@ -511,3 +511,119 @@ let turn : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
 
 let main : () -> u32 / alloc, fail oom, diverge :=
   | () -> turn 30 0
+
+=== req_lent_parts
+// A value holds a loan beside an owner. Its names take the owner, and the loan leaves the
+// box with main, which reads it after the turns. Two new boxes behind each step read the
+// same number if a box went back twice.
+let own := (
+  kept : box u32,
+  lent : ref (box u32)
+)
+
+let look : ref (box u32) -> u32 :=
+  | box n -> n
+
+let both : (box u32, ref (box u32)) -> u32 :=
+  | (o, l) -> look o * 10 + look l
+
+let swap : (box u32, ref (box u32)) -> (ref (box u32), box u32) :=
+  | (o, l) -> (l, o)
+
+let stop : u32 -> u32 / fail u32 :=
+  | 3 -> fail 5
+  | n -> n
+
+let fresh : u32 -> u32 / alloc, fail oom :=
+  | got -> (
+    let x := box 1;
+    let y := box 2;
+    match look x * 10 + look y with
+      | 12 -> got
+      | _  -> 1000000
+  )
+
+let named : ref (box u32) -> u32 -> u32 / alloc, fail oom :=
+  | b n -> (
+    let (o, l) := (box n, b);
+    let (_, m) := (box 7, b);
+    let (p, (k, i)) := (box n, (b, 2));
+    look o + look l + look m + look p + look k + i
+  )
+
+let matched : ref (box u32) -> u32 -> u32 / alloc, fail oom :=
+  | b n -> (
+    let q := some (box n, b);
+    match q with
+      | some (o, l) when look o < 2 -> look l
+      | some (_, l)                 -> look l + 1
+      | none -> 0
+  )
+
+let result_of : ref (box u32) -> u32 -> u32 / alloc, fail oom :=
+  | b n -> (
+    let q : result (ref (box u32), box u32) (box u32, ref (box u32)) := match n with
+      | 0 -> ok (b, box n)
+      | _ -> err (box n, b);
+    match q with
+      | ok (l, o)  -> look l + look o
+      | err (_, l) -> look l
+  )
+
+let record : ref (box u32) -> u32 -> u32 / alloc, fail oom :=
+  | b n -> (
+    let own (kept := o, lent := l) := own (kept := box n, lent := b);
+    look o + look l
+  )
+
+let boxed : ref (box u32) -> u32 -> u32 / alloc, fail oom :=
+  | b n -> (
+    let q := box (box n, b);
+    match q with
+      | box (o, l) -> look o + look l
+  )
+
+let rows : ref (box u32) -> u32 -> u32 / alloc, fail oom :=
+  | b n -> (
+    let (xs, l) := ([box n, box 5], b);
+    look xs[1] + look l
+  )
+
+let failing : ref (box u32) -> u32 -> u32 / alloc, fail oom :=
+  | b n -> (
+    let kept := box n;
+    match with attempt (
+      let (o, l) := (kept, b);
+      look o + look l + stop n
+    ) with
+      | ok k  -> k
+      | err k -> k
+  )
+
+let step : ref (box u32) -> u32 -> u32 / alloc, fail oom :=
+  | b n -> (
+    let (l, o) := swap (box n, b);
+    let a := fresh (look l + look o);
+    let c := fresh (both (box n, b));
+    let d := fresh (named     b n);
+    let e := fresh (matched   b n);
+    let f := fresh (result_of b n);
+    let g := fresh (record    b n);
+    let h := fresh (boxed     b n);
+    let i := fresh (rows      b n);
+    let j := fresh (failing   b n);
+    a + c + d + e + f + g + h + i + j
+  )
+
+// The box of main ends behind the turns.
+let turn : u32 -> u32 -> ref (box u32) -> u32 / alloc, fail oom, diverge :=
+  | n sum b -> match n with
+    | 0 -> sum
+    | _ -> turn (n - 1) (sum + step b 1 + step b 3) b
+
+let main : () -> (u32, u32) / alloc, fail oom, diverge :=
+  | () -> (
+    let b := box 4;
+    let n := turn 30 0 b;
+    (n, look b)
+  )
