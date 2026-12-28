@@ -27,13 +27,24 @@ MODULE is a file of [modules](modules/) without its extension, or `sum` for the
 | `-` | Nothing |
 | `OLD => NEW` | The first OLD of the text |
 | `in @f: OLD => NEW` | The first OLD from the function `f` on |
-| `json OLD => NEW` | The first OLD of the same module in JSON, for a mistake that no text can hold |
+| `cw OLD => NEW` | These bytes of the module, in hex. OLD has to stand there once, and NEW is as long |
+| `json OLD => NEW` | The first OLD of the same module in JSON |
 
-`\n` stands for a line break. An OLD that is not there fails the suite. An assembler
-without its check writes the wrong modules, so the tool under test is the one that
-refuses them. The lines with `json` go when the tools stop reading
-[Wire v1](../../../../coda/graph/README.md#wire-v1). ANSWER is `valid` or the whole
-refusal.
+`\n` stands for a line break. An OLD that is not there fails the suite. ANSWER is `valid`
+or the whole refusal, and it says who refuses:
+
+- **`G`, `D` and other codes** come from the tool under test. An assembler without its check
+  writes the wrong module. It takes the number of names in front of a call through a
+  [reference](../../../../coda/graph/references.md) for the results, since only the check
+  finds the signature. A mistake that no text can hold is an edit of bytes. An operand
+  that counts back to in front of the first value, as `7d` does, names no value.
+- **`T` and `unsupported`** come from that assembler, which writes no module then. A text can
+  only name a value above it, so a value that is not there yet is
+  [`T8`](../../../../coda/graph/asm.md#answers) and not `G1`.
+
+The lines with `json` go when the tools stop reading
+[Wire v1](../../../../coda/graph/README.md#wire-v1). For the module `limit` the verifier
+gives every answer.
 
 The [reader](../../../../coda/graph/text.lyr) matches required field names as it reads.
 Another valid name gives P4 at the next token. An invalid letter gives P2 at that byte

@@ -1,8 +1,7 @@
-// Suite 3 gives the verifier of Wire v1 one module per line of cases.txt and
-// compares the exact answer. A line has the parts
-// `NAME | MODULE | EDIT | ANSWER`. EDIT is `-` or `OLD => NEW`, which
-// replaces the first OLD in the text of the module. For the module `limit`,
-// it is a request to limits.lyr. Those of atomic_cases.txt are about atomic forms. The
+// Suite 3 gives the verifier one module per line of cases.txt and compares the exact
+// answer. A line has the parts `NAME | MODULE | EDIT | ANSWER`. EDIT is `-` or a change of
+// the module, see with_edit in edited.lyr. For the module `limit`, it is a request to
+// limits.lyr. Those of atomic_cases.txt are about atomic forms. The
 // lines of compile.txt have the same
 // parts for the compiler.
 //
@@ -89,12 +88,57 @@ let floats_agree : bytes -> u32 :=
   )
 
 let verify_line : bytes -> bytes -> u32 :=
-  | dir line -> (
-    let input := module_file dir (part line 1) (part line 2);
-    let check := append_bytes dir "check";
-    match verdict_of (part line 3) with
-      | valid       -> observe_file dir check input 0 (alloc 0)
-      | fault words -> observe_file dir check input 1 (append_bytes words "\n")
+  | dir line -> match verdict_of (part line 3) with
+    | valid -> verified_as dir line 0 (alloc 0)
+    | fault words -> match is_of_text (part line 1) words with
+      | true  -> not_assembled dir line words
+      | false -> append_bytes words "\n" |> verified_as dir line 1
+
+let verified_as : bytes -> bytes -> u32 -> bytes -> u32 :=
+  | dir line status answer -> (
+    let input := changed_module dir (part line 1) (part line 2);
+    observe_file dir (append_bytes dir "check") input status answer
+  )
+
+// `cw OLD => NEW` edits the bytes of a module, for a mistake that no text can hold.
+let changed_module : bytes -> bytes -> bytes -> bytes :=
+  | dir name edit -> match starts_with edit "cw " with
+    | true  -> slice edit 3 (size edit) |> with_bytes dir (module_path dir name)
+    | false -> module_file dir name edit
+
+// The bytes have to stand in the module once, and to stay as many. So the lengths and the
+// directory still fit, and the edit is where it was meant to be.
+let with_bytes : bytes -> bytes -> bytes -> bytes :=
+  | dir module edit -> (
+    let (old, new) := sides_of edit;
+    let bytes := load module;
+    let from  := octets old;
+    let to    := octets new;
+    let _     := require (size from = size to) "an edit of bytes has another length";
+    let next  := place_of bytes from 0 + 1;
+    let _     := require (has_no_more bytes from next) "these bytes stand there twice";
+    let path  := append_bytes dir "edited.cw";
+    let _     := edited bytes from to |> save path;
+    path
+  )
+
+let has_no_more : bytes -> bytes -> u32 -> bool :=
+  | bytes wanted i -> match true with
+    | _ when size bytes < i + size wanted -> true
+    | _ when stands_at bytes wanted i 0   -> false
+    | _                                   -> has_no_more bytes wanted (i + 1)
+
+// Whether the assembler says this about the text of a module, which it then does not write.
+let is_of_text : bytes -> bytes -> bool :=
+  | module words -> match true with
+    | _ when same module "limit"             -> false
+    | _ when starts_with words "unsupported" -> true
+    | _                                      -> starts_with words "T"
+
+let not_assembled : bytes -> bytes -> bytes -> u32 :=
+  | dir line words -> (
+    let text := part line 2 |> with_edited_text dir (text_path (part line 1));
+    observe_file dir (append_bytes dir "loose") text 1 (append_bytes words "\n")
   )
 
 // What a program has to say about a module: `valid`, or what is wrong.
