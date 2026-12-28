@@ -531,28 +531,8 @@ let bind_watched_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when high < entry        -> 0
         | _ when cell = 0            -> 0
         | _ when cell = watched_need -> 0
-        | _ -> (
-          match generation_failed g with
-            | true  -> 0
-            | false -> (
-              let action := row_word g row 8;
-              let old    := unwind_operand g entry;
-              match names_literal g action old with
-                | true  -> (
-                  let _ := reserve_wildcard g at;
-                  let _ := emit_on_line g 0 "let _ := cell_drop m ";
-                  let _ := emit_variable g cell;
-                  emit_byte g 59
-                )
-                | false -> (
-                  let first := bind_watched g cell old action at;
-                  let place := unwind_record entry;
-                  let _     := store_word g place (action + unwind_perhaps);
-                  let _     := store_word g (place + 4) first;
-                  set_given g 24 (larger (given_word g 24) (65536 - entry))
-                )
-            )
-        );
+        | _ when generation_failed g -> 0
+        | _ -> bind_watched_entry g entry cell (row_word g row 8) at;
       bind_watched_rows g (row + 1) low high at
     )
 
@@ -568,6 +548,29 @@ let clear_watched_range : bytes -> u32 -> u32 -> u32 -> u32 :=
       clear_watched_range g (row + 1) low high
     )
 
+// A literal has no drop, so nobody asks its cell.
+let bind_watched_entry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g entry cell action at -> (
+    let old := unwind_operand g entry;
+    match names_literal g action old with
+      | true  -> drop_watched g cell at
+      | false -> (
+        let first := bind_watched g cell old action at;
+        let place := unwind_record entry;
+        let _     := store_word g place (action + unwind_perhaps);
+        let _     := store_word g (place + 4) first;
+        set_given g 24 (larger (given_word g 24) (65536 - entry))
+      )
+  )
+
+let drop_watched : bytes -> u32 -> u32 -> u32 :=
+  | g cell at -> (
+    let _ := reserve_wildcard g at;
+    let _ := emit_on_line g 0 "let _ := cell_drop m ";
+    let _ := emit_variable g cell;
+    emit_byte g 59
+  )
+
 let bind_watched : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g cell operand action at -> (
     let count := dropped_words action;
@@ -576,10 +579,7 @@ let bind_watched : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _     := emit_variable g cell;
     let _     := name_words g operand count;
     let _     := emit_text g ");";
-    let _     := reserve_wildcard g at;
-    let _     := emit_on_line g 0 "let _ := cell_drop m ";
-    let _     := emit_variable g cell;
-    let _     := emit_byte     g 59;
+    let _     := drop_watched g cell at;
     first
   )
 

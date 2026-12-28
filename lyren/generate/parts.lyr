@@ -6,7 +6,8 @@
 //   part_7_1 m v3 v9
 //
 // whose inputs are the words that the rest still needs. Those are the words of each
-// local that the rest names and of each value that a part has to drop or to undo. The
+// local that the rest names, of each value that a part has to drop or to undo, and the
+// cell of each owner that an attempt around the part watches, see perhaps.lyr. The
 // part owns such a value from its start on, as a callee owns its arguments, so the
 // order of the drops is that of one function.
 //
@@ -164,6 +165,7 @@ let lower_part : bytes -> bytes -> u32 -> u32 -> bool -> bool -> (u32, u32) :=
     let counted := steps_counted g;
     let (status, value) := open_group g direct at;
     let kept   := keep_words   g;
+    let cells  := keep_watched g;
     let rows   := keep_aliases g;
     let count  := plan_part g b element first;
     let number := part_word g 8;
@@ -189,7 +191,8 @@ let lower_part : bytes -> bytes -> u32 -> u32 -> bool -> bool -> (u32, u32) :=
     let _       := close_text g;
     let regions := value_region g ty operand;
     let _       := note_places g ty operand;
-    let _       := restore_words   g kept;
+    let _       := restore_words g kept;
+    let _       := restore_watched g cells 1;
     let _       := restore_aliases g rows;
     let _       := lay_text g start;
     let _       := forget_above g first;
@@ -232,6 +235,7 @@ let plan_part : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _     := mark_locals g b (local_floor g) first;
     let _     := mark_names g b element;
     let _     := mark_entries g (first + 1);
+    let _     := mark_watched g 1;
     number_words g 1 0
   )
 
@@ -404,8 +408,61 @@ let rename_words : bytes -> u32 -> u32 :=
     let _ := move_regions g 1;
     let _ := rename_aliases g (aliases_around g);
     let _ := rename_locals  g (local_floor    g);
+    let _ := rename_watched g 1;
     rename_entries g (first + 1)
   )
+
+// The part may move an owner that an attempt around it watches, and then it writes to the
+// cell of that owner. An entry that only asks for a cell has none yet.
+let mark_watched : bytes -> u32 -> u32 :=
+  | g entry -> match unwind_count g < entry with
+    | true  -> 0
+    | false -> (
+      let _ := mark_part_word g (watched_cell g entry);
+      mark_watched g (entry + 1)
+    )
+
+let rename_watched : bytes -> u32 -> u32 :=
+  | g entry -> match unwind_count g < entry with
+    | true  -> 0
+    | false -> (
+      let cell := watched_cell g entry;
+      let _    := match is_variable cell with
+        | false -> 0
+        | true  -> set_watched g entry (new_number g cell);
+      rename_watched g (entry + 1)
+    )
+
+// The cells by their numbers in front of the part: how many entries there are, and a word
+// for each.
+let keep_watched : bytes -> bytes :=
+  | g -> (
+    let count := unwind_count g;
+    let cells := alloc (4 + count * 4);
+    let _     := store_word cells 0 count;
+    let _     := copy_watched g cells 1;
+    cells
+  )
+
+let copy_watched : bytes -> bytes -> u32 -> u32 :=
+  | g cells entry -> match load_word cells 0 < entry with
+    | true  -> 0
+    | false -> (
+      let _ := store_word cells (entry * 4) (watched_cell g entry);
+      copy_watched g cells (entry + 1)
+    )
+
+// An entry that the part asks a cell for keeps that mark.
+let restore_watched : bytes -> bytes -> u32 -> u32 :=
+  | g cells entry -> match load_word cells 0 < entry with
+    | true  -> 0
+    | false -> (
+      let cell := load_word cells (entry * 4);
+      let _    := match is_variable cell with
+        | false -> 0
+        | true  -> set_watched g entry cell;
+      restore_watched g cells (entry + 1)
+    )
 
 let move_regions : bytes -> u32 -> u32 :=
   | g i -> match load_word g 36 < i with
