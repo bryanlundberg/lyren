@@ -28,6 +28,17 @@ refuse a vector.
 [seats.lyr](seats.lyr) says what a spot stands for, and [passing.lyr](passing.lyr) where a
 call puts what it passes: words and wide values each take the first registers of their kind.
 
+### Words that are bits of floats
+
+[aarch64](../arch/aarch64/README.md#words-that-are-the-bits-of-a-float) asks
+[carried.lyr](carried.lyr) for the words that are only the bits of a float. Such a word
+comes from `bits`, `load32`, `load64` or an edge and goes only to `from_bits`,
+`store32`, `store64` or an edge. It gets the kind of the float, so it lives where floats
+do. An operation, an address, a call, a return or any other use keeps it a word, and so
+does a word of 32 bits that an edge brings to one of these, since an f32 can have
+anything above it. [wishes.lyr](wishes.lyr) then asks for one spot for both sides of
+`bits` and `from_bits`.
+
 Two kinds of values may have no spot. One is a literal that every instruction
 can hold in itself, or that only goes to a place where a move writes it. The
 other is a comparison whose only use is the switch or the `check` right behind
@@ -432,6 +443,7 @@ of the program. The last two also import its
 | [constants.lyr](constants.lyr) | Where a value is defined, and its number if it is a literal |
 | [needs.lyr](needs.lyr) | The values that each block needs from above |
 | [lasts.lyr](lasts.lyr) | The last use of each value in a block |
+| [carried.lyr](carried.lyr) | [Words that are the bits of a float](#words-that-are-bits-of-floats) |
 | [wishes.lyr](wishes.lyr) | Which values need a spot, live across a call or save a move |
 | [weights.lyr](weights.lyr) | How much a register saves for each value |
 | [pairs.lyr](pairs.lyr) | Which two vectors share a wide register or two slots |

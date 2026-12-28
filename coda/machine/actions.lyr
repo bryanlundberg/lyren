@@ -1,6 +1,7 @@
 // Lower the actions and the charges of a program, on a processor that computes in
 // registers only. The bank says where the state of a program is. An operand that is a
 // literal needs no spot here.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
@@ -10,6 +11,8 @@ let env.package.graph.words
 let env.package.graph.text
 
 let env.package.graph.code
+
+let env.package.graph.marks
 
 let env.package.arch.bank
 
@@ -97,18 +100,36 @@ let load : bytes -> u32 -> u32 -> widths.width -> u32 -> u32 :=
     let (from, next) := access.reach b at (cells.load b (at + 2)) many to;
     match tables.spot b v with
       | 0 -> next
-      | _ -> (
-        let d := bring.target b v;
-        access.load b d many from next |> bring.keep b v d
-      )
+      | _ -> match is_float b v with
+        | false -> (
+          let d := bring.target b v;
+          access.load b d many from next |> bring.keep b v d
+        )
+        | true  -> (
+          let d := wides.target b v;
+          access.load_float b d many from next |> wides.keep b v d
+        )
   )
 
 let store : bytes -> u32 -> widths.width -> u32 -> u32 :=
   | b at many to -> (
-    let (target, then) := access.reach  b at (cells.load b (at + 2)) many to;
-    let (x, next)      := access.stored b (cells.load b (at + 4)) then;
-    access.store b x many target next
+    let (target, then) := access.reach b at (cells.load b (at + 2)) many to;
+    let v := cells.load b (at + 4);
+    match is_float b v with
+      | false -> (
+        let (x, next) := access.stored b v then;
+        access.store b x many target next
+      )
+      | true  -> (
+        let (x, next) := wides.in_register b v wides.second then;
+        access.store_float b x many target next
+      )
   )
+
+// Whether the word at an access is the bits of a float, which stands where floats
+// do, see carried.lyr. No processor without wide registers has such a value.
+let is_float : bytes -> u32 -> bool :=
+  | b v -> marks.kind b v |> seats.is_wide
 
 let load_wide : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> (

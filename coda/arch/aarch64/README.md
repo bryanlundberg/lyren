@@ -126,6 +126,15 @@ operand that is still needed takes no copy. These take more:
 A `simd f32 8` or a `simd f32 16` of Lyren is two or four vectors, and each operation on it so
 many instructions. SVE has longer registers, but how long is known only when a program runs.
 
+### Words that are the bits of a float
+
+An access has words and no floats, so a float in the memory goes through `from_bits` and
+`bits`. A word that has no other use
+[gets a register for floats](../../machine/README.md#words-that-are-bits-of-floats):
+`load64` and `store64` of it are `ldr d` and `str d`, those of 32 bits are `ldr s` and
+`str s`, with the same test of the address, and `bits` and `from_bits` move it between
+two such registers or are nothing at all.
+
 ## References
 
 A [reference](../../graph/references.md#on-a-processor) is an address of code. `adr` computes
@@ -422,6 +431,25 @@ to 64 bytes. That alone moved the cycles of
 [json_lines.lyr](../../../.x/bench/json_lines.lyr) by up to 12 %, so a small difference in
 cycles says little. The lifted modules of C0, the verifier and the optimiser had no
 `extend_u`, and only four sums of C0 changed.
+
+### Measuring carried floats
+
+On 28 December 2026 the lowerer at `f8b3e16a4` and the one with
+[carried.lyr](../../machine/carried.lyr) lowered the same optimized modules on an Apple
+M5 Max. Nine runs of each program took turns in alternating order under
+`/usr/bin/time -l`, at a load above 90. The table has medians of retired instructions
+and cycles in millions, and the bytes of the object file.
+
+| Program | Instructions | Cycles | Bytes |
+| --- | ---: | ---: | ---: |
+| nbody | 341.3 → 320.8 | 55.2 → 52.4 | 31085 → 30893 |
+| nbody on a record | 333.0 → 312.6 | 54.4 → 51.4 | 30093 → 29901 |
+| spectral norm | 834.2 → 824.0 | 169.2 → 168.2 | 34421 → 34405 |
+| mandelbrot | 572.6 → 572.6 | 205.3 → 205.0 | 25793 → 25793 |
+
+The instructions of one program stayed within 0.4 %. The ranges of cycles overlap, so
+the instructions are what these numbers show. fannkuch-redux, binary trees, heapsort,
+the sieve and two programs on text moved by less than 1 %. All wrote the same bytes.
 
 ## Measurement
 

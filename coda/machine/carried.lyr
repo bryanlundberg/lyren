@@ -1,0 +1,224 @@
+// Words that are only the bits of a float. An access has words and no floats, so a
+// float in the memory comes out of `load64` and `from_bits` and goes back through
+// `bits` and `store64`, and each of them moved it between the two kinds of register.
+// Such a word gets the kind of the float here, and all that follows takes it for
+// one.
+//
+// That holds for a word that comes from `bits`, `load32`, `load64` or an edge and
+// goes only to `from_bits`, `store32`, `store64` or an edge. Everything else needs
+// it as a word: an operation, an address, a call, a return, a switch, a range, an
+// atomic form, a thread. Only a word that `bits` or `from_bits` touches gains
+// something, or one that an edge brings to such an input. A literal is a word
+// wherever it stands, and a move writes its bits into either kind of register.
+//
+// An edge can bring a value from one kind of register to the other. But a word of 32
+// bits has zeros above it and an f32 can have anything there. So such a value stays
+// a word if an edge brings it to one.
+//
+// Each round goes once over the edges. Both questions take at most `most` rounds, so
+// this is linear in the function: one round finds what a block asks of those above
+// it, and one more is needed for each back edge that a chain of inputs goes through.
+// A function that wants more of them for the first question keeps some words that
+// could be floats. One that wants more for the second question, which keeps the
+// program right, keeps all of its words.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.marks
+
+let env.package.machine.operands
+
+let env.package.machine.tables
+
+// A byte for each value in the table of needs.lyr, which wishes.lyr clears before it
+// reads it. It has `places.value_room` of them.
+let row : u32 -> u32 :=
+  | v -> tables.traits + v
+
+let barred := 1
+
+let gains  := 2
+
+let most   := 8
+
+let get_of : bytes -> u32 -> u32 :=
+  | b v -> get (b, row v)
+
+let has : bytes -> u32 -> u32 -> bool :=
+  | b v which -> get_of b v / which % 2 = 1
+
+// Return 1 if that is new.
+let mark : bytes -> u32 -> u32 -> u32 :=
+  | b v which -> match has b v which with
+    | true  -> 0
+    | false -> (
+      let _ := put (b, row v, get_of b v + which);
+      1
+    )
+
+let is_carried : bytes -> u32 -> bool :=
+  | b v -> get_of b v = gains
+
+// The kinds of all values stand in marks.lyr by now.
+let {pub} function : bytes -> u32 -> u32 :=
+  | b reached -> (
+    let count := cells.load b places.value_count;
+    let _     := cells.clear b (row 0) (row (count + count % 2));
+    let _     := bar b 0 (cells.load b (flow.start b 0));
+    let _     := blocks b reached 0;
+    let _     := settle b gaining reached most;
+    match settle b staying reached most with
+      | false -> 0
+      | true  -> change b 0 count
+  )
+
+let bar : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := mark b v barred;
+      bar b (v + 1) stop
+    )
+
+let bar_all : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := mark b (cells.load b at) barred;
+      bar_all b (at + 2) stop
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let _    := body b (code.after_list b list) last
+        (flow.first_value b n + cells.load b list);
+      let (from, stop) := operands.at_end b last;
+      let _ := bar_all b from stop;
+      let _ := bar_called b last;
+      blocks b reached (k + 1)
+    )
+
+let bar_called : bytes -> u32 -> u32 :=
+  | b at -> (
+    let (from, stop) := operands.called b at;
+    bar_all b from stop
+  )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let next := v + code.defined b at;
+      let _    := match code.form b at with
+        | words.acting    -> match code.operation b at |> words.action_of with
+          | words.load32  -> address b at
+          | words.load64  -> address b at
+          | words.store32 -> address b at
+          | words.store64 -> address b at
+          | _             -> words_only b at v next
+        | words.on_floats -> match code.operation b at |> words.floating_of with
+          | words.bits      -> mark b v gains
+          | words.from_bits -> mark b (cells.load b (at + 2)) gains
+          | _               -> words_only b at v next
+        | _               -> words_only b at v next;
+      body b (code.after b at) stop next
+    )
+
+// An access takes its address as a word. Its value is free.
+let address : bytes -> u32 -> u32 :=
+  | b at -> mark b (cells.load b (at + 2)) barred
+
+let words_only : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v next -> (
+    let (from, end) := operands.of b at;
+    let _ := bar_all b from end;
+    let _ := bar_called b at;
+    bar b v next
+  )
+
+// Two questions about the operands of the edges: whether one gains what the input
+// does, and then which ones have to stay words.
+let question := (
+  | gaining
+  | staying
+)
+
+// The last blocks go first, since an input tells its operands. Whether a round found
+// nothing new before `left` of them were over.
+let settle : bytes -> question -> u32 -> u32 -> bool :=
+  | b it reached left -> match left with
+    | 0 -> false
+    | _ -> match round b it reached reached 0 with
+      | 0 -> true
+      | _ -> settle b it reached (left - 1)
+
+let round : bytes -> question -> u32 -> u32 -> u32 -> u32 :=
+  | b it reached k found -> match k with
+    | 0 -> found
+    | _ -> (
+      let n := flow.nth b reached (k - 1);
+      let (way, left) := flow.ending b n |> code.first_edge b;
+      edges b it way left found |> round b it reached (k - 1)
+    )
+
+let edges : bytes -> question -> u32 -> u32 -> u32 -> u32 :=
+  | b it way left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let input := cells.load b way |> flow.first_value b;
+      given b it (way + 4) (code.after_edge b way) input found
+        |> edges b it following rest
+    )
+
+let given : bytes -> question -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b it at stop input found -> match at with
+    | _ when at = stop -> found
+    | _ -> (
+      let v    := cells.load b at;
+      let more := match it with
+        | gaining -> match is_carried b input with
+          | true  -> found + mark b v gains
+          | false -> found
+        | staying -> match is_carried b input with
+          | true  -> found
+          | false -> found + stays b v;
+      given b it (at + 2) stop (input + 1) more
+    )
+
+let stays : bytes -> u32 -> u32 :=
+  | b v -> match homes.type b v with
+    | 0 -> match is_carried b v with
+      | true  -> mark b v barred
+      | false -> 0
+    | _ -> 0
+
+let change : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> match v with
+    | _ when v = count -> 0
+    | _ -> (
+      let _ := match is_carried b v with
+        | false -> 0
+        | true  -> match homes.type b v with
+          | 0 -> marks.set_kind b v marks.single
+          | 1 -> marks.set_kind b v marks.double
+          | _ -> 0;
+      change b (v + 1) count
+    )
