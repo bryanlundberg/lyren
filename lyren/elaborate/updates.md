@@ -143,7 +143,8 @@ beside the state of the name says that it began empty, see
   [field_moves.lyr](field_moves.lyr). Only the fields already written can be read
   or lent. Passing the whole record requires all of them on every incoming path.
   See [MEM.PLACE.169 and 170](../.x/tests/ownership/places/empty_types.lyr)
-  and [the field cases](../.x/tests/ownership/places/empty_fields.lyr).
+  and the cases for [field writes](../.x/tests/ownership/places/empty_fields.lyr)
+  and [control flow](../.x/tests/ownership/places/empty_paths.lyr).
 - A larger record still needs a whole first value. Unsupported types include an
   array, also in a tuple or an option, a function, a loan, a refinement and a
   type parameter.

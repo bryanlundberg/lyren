@@ -1,0 +1,429 @@
+// MEM.PLACE - Chapters 25 and 26. Lifetime and flow of initially empty fields.
+
+// The same place acquires its owners in a different order on each path.
+let two_orders := (
+  id := "MEM.PLACE.213",
+  source := raw """
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let trio   := (
+      x : first,
+      y : second,
+      z : u32
+    )
+
+    let build : u32 -> u32 / state, alloc, fail oom :=
+      | n -> (
+        let p : trio := mut mem.uninit;
+        match n with
+          | 0 -> (
+            p.y := second (box 2);
+            p.x := first (box 1);
+          )
+          | _ -> (
+            p.x := first (box 3);
+            p.y := second (box 4);
+          );
+        n + 1
+      )
+
+    let main : () -> u32 / state, alloc, fail oom :=
+      | () -> build 0 * 10 + build 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "12",
+    drops := ("build", "build", "build", "build", "build", "build", "build", "build"),
+    destroys := ("first", "box", "second", "box", "second", "box", "first", "box"),
+    native := pass,
+  ),
+)
+
+// Failing to compute z leaves the two earlier owners unpublished.
+let failed_completion := (
+  id := "MEM.PLACE.214",
+  source := raw """
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let trio   := (
+      x : first,
+      y : second,
+      z : u32
+    )
+
+    let step : () -> u32 / fail u8 :=
+      | () -> fail (u8 1)
+
+    let build : () -> u32 / state, alloc, fail oom, fail u8 :=
+      | () -> (
+        let p : trio := mut mem.uninit;
+        p.y := second (box 2);
+        p.x := first (box 1);
+        p.z := step ();
+        7
+      )
+
+    let main : () -> u32 / state, alloc, fail oom :=
+      | () -> match (with (attempt u8) (build ())) with
+        | ok n  -> n
+        | err _ -> 9
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("build", "build", "build", "build"),
+    destroys := ("first", "box", "second", "box"),
+    native := pass,
+  ),
+)
+
+// Replacing y drops its old value once and makes y the newest field.
+let write_again := (
+  id := "MEM.PLACE.215",
+  source := raw """
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let trio   := (
+      x : first,
+      y : second,
+      z : u32
+    )
+
+    let main : () -> u32 / state, alloc, fail oom :=
+      | () -> (
+        let p : trio := mut mem.uninit;
+        p.y := second (box 2);
+        p.x := first (box 1);
+        p.y := second (box 4);
+        7
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("main", "main", "main", "main", "main", "main"),
+    destroys := ("second", "box", "second", "box", "first", "box"),
+    native := pass,
+  ),
+)
+
+// The extracted y ends separately before the two remaining owners.
+let move_and_refill := (
+  id := "MEM.PLACE.216",
+  source := raw """
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let trio   := (
+      x : first,
+      y : second,
+      z : u32
+    )
+
+    let main : () -> u32 / state, alloc, fail oom :=
+      | () -> (
+        let p : trio := mut mem.uninit;
+        p.y := second (box 2);
+        p.x := first (box 1);
+        let taken := p.y;
+        p.y := second (box 4);
+        7
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("main", "main", "main", "main", "main", "main"),
+    destroys := ("second", "box", "second", "box", "first", "box"),
+    native := pass,
+  ),
+)
+
+// Replacing the unfinished value drops the saved fields before the new record.
+let whole_replacement := (
+  id := "MEM.PLACE.217",
+  source := raw """
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let trio   := (
+      x : first,
+      y : second,
+      z : u32
+    )
+
+    let main : () -> u32 / state, alloc, fail oom :=
+      | () -> (
+        let p : trio := mut mem.uninit;
+        p.y := second (box 2);
+        p.x := first (box 1);
+        p := trio (x := first (box 3), y := second (box 4), z := 5);
+        7
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("main", "main", "main", "main", "main", "main", "main", "main", "main"),
+    destroys := (
+      "first",
+      "box",
+      "second",
+      "box",
+      "trio",
+      "second",
+      "box",
+      "first",
+      "box",
+    ),
+    native := pass,
+  ),
+)
+
+// A field may be filled in a different order on every incoming path.
+let both_complete := (
+  id := "MEM.PLACE.218",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let f : u32 -> u32 / state :=
+      | n -> (
+        let p : point := mut mem.uninit;
+        match n with
+          | 0 -> (
+            p.x := 2;
+            p.y := 1;
+          )
+          | _ -> (
+            p.y := 3;
+            p.x := 5;
+          );
+        p.x * 10 + p.y
+      )
+
+    let main :=
+      | () -> f 0 * 100 + f 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "2153",
+    native := pass,
+  ),
+)
+
+// A field that only one arm fills cannot be read after the join.
+let different_fields := (
+  id := "MEM.PLACE.219",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let f : u32 -> u32 / state :=
+      | n -> (
+        let p : point := mut mem.uninit;
+        match n with
+          | 0 -> (
+            p.x := 2;
+          )
+          | _ -> (
+            p.y := 3;
+          );
+        p.x + 0
+      )
+
+    let main :=
+      | () -> f 0 * 100 + f 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 16, text := "p.x + 0"),
+    message := "The place may still be empty.",
+  ),
+)
+
+// An earlier field stays available if a later write fails.
+let before_attempt := (
+  id := "MEM.PLACE.220",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let step : u32 -> u32 / fail u8 :=
+      | 0 -> 1
+      | _ -> fail (u8 1)
+
+    let f : u32 -> u32 / state :=
+      | n -> (
+        let p : point := mut mem.uninit;
+        p.x := 4;
+        let r := with attempt u8
+          p.y := step n
+          u32 1;
+        p.x + 0
+      )
+
+    let main :=
+      | () -> f 0 * 100 + f 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "404",
+    native := pass,
+  ),
+)
+
+// A failed right side leaves its field empty.
+let in_attempt := (
+  id := "MEM.PLACE.221",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let step : u32 -> u32 / fail u8 :=
+      | 0 -> 1
+      | _ -> fail (u8 1)
+
+    let f : u32 -> u32 / state :=
+      | n -> (
+        let p : point := mut mem.uninit;
+        p.x := 4;
+        let r := with attempt u8
+          p.y := step n
+          u32 1;
+        p.y + 0
+      )
+
+    let main :=
+      | () -> f 0 * 100 + f 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 17, text := "p.y + 0"),
+    message := "The place may still be empty.",
+  ),
+)
+
+// Each recursive call retains its own unfinished record.
+let recursive_scopes := (
+  id := "MEM.PLACE.222",
+  source := raw """
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let trio   := (
+      x : first,
+      y : second,
+      z : u32
+    )
+
+    let build : u32 -> u32 / state, alloc, fail oom :=
+      | n -> (
+        let p : trio := mut mem.uninit;
+        p.y := second (box (n + 10));
+        p.x := first (box n);
+        match n with
+          | 0 -> 1
+          | _ -> build (n - 1)
+      )
+
+    let main : () -> u32 / state, alloc, fail oom :=
+      | () -> build 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1",
+    drops := (
+      "build",
+      "build",
+      "build",
+      "build",
+      "build",
+      "build",
+      "build",
+      "build",
+      "build",
+      "build",
+      "build",
+      "build",
+    ),
+    destroys := (
+      "first",
+      "box",
+      "second",
+      "box",
+      "first",
+      "box",
+      "second",
+      "box",
+      "first",
+      "box",
+      "second",
+      "box",
+    ),
+    native := pass,
+  ),
+)
