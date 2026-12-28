@@ -13,6 +13,7 @@
 // normal/forms.lyr are long: with one such as pairs, each program that says map.pairs
 // would carry the tables.
 let env.core.(
+  arith.(div, mod),
   array.(slice),
   bool.(bool, false, true),
   num.(u32, u64),
@@ -41,7 +42,7 @@ let composed : u32 -> u32 -> u32 -> u32 -> bytes -> bool :=
   | left start last at data when at < slice.len data -> (
     match data[at] with
       | first when first < 128 -> (
-        let end := plain_end (at + 1) data;
+        let end := plain_blocks left (at + 1) data;
         composed (left - 1) (end - 1) 0 end data
       )
       | first -> (
@@ -56,6 +57,17 @@ let composed : u32 -> u32 -> u32 -> u32 -> bytes -> bool :=
   | _ _ _ _ _ -> true
 
 // The first offset from at on that has no ASCII character, or the end.
+let plain_blocks : u32 -> u32 -> bytes -> u32 :=
+  | 0 at data -> plain_end at data
+  | left at data when at < 0xfffffff8 ∧ at + 7 < slice.len data -> (
+    let low  := data[at] | data[at + 1] | data[at + 2] | data[at + 3];
+    let high := data[at + 4] | data[at + 5] | data[at + 6] | data[at + 7];
+    match (low | high) < 128 with
+      | true  -> plain_blocks (left - 1) (at + 8) data
+      | false -> plain_end at data
+  )
+  | _ at data -> plain_end at data
+
 let plain_end : u32 -> bytes -> u32 :=
   | at data when at < slice.len data -> (
     match data[at] with
@@ -70,17 +82,22 @@ let never_nfc : u32 := 64
 // The class of the character at an offset, or never_nfc. The quick check says No to a
 // character that NFC never has. It says Maybe to one that can join a letter before it.
 // A mark of the same class between the two keeps them apart, and so does any mark
-// before a letter.
+// before a letter. Below U+0300 and among Hangul syllables the class is zero
+// and the check says Yes, even for letters that decompose.
 let class_beside : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | scalar _ _ _ _ when scalar < 768           -> 0
+  | scalar _ _ _ _ when scalar - 44032 < 11172 -> 0
   | scalar start last at data -> (
     let fact  := fact_of scalar;
     let class := fact & 63;
     match (fact >> 6) & 3 with
       | 1 -> never_nfc
       | 2 when start < at ∧ ((last = 0) ∨ last < class) -> (
-        match joins_in_nfc (
-          base_below 4 class (scalar_at start data)
-        ) (first_of 4 scalar) with
+        let base := base_below 4 class (scalar_at start data);
+        let mark := match fact < 256 with
+          | true  -> scalar
+          | false -> first_of 4 scalar;
+        match joins_in_nfc base mark with
           | true  -> never_nfc
           | false -> class
       )
@@ -106,13 +123,18 @@ let outside_run : u32 -> u32 -> mark_reader :=
 let no_scalar : u32 := 1114112
 
 // Compare what comes next in two texts. Between two characters and outside of a run,
-// both go on at the last letter among the bytes that they share from there. left counts
-// the pieces, of which two bytes give three at most, and shows that the loop ends.
+// both go on at the last shared letter unless the remaining bytes agree in full.
+// left counts the pieces, of which two bytes give three at most.
 let alike : u64 -> mark_reader -> mark_reader -> bytes -> bytes -> bool :=
   | 0 _ _ _ _ -> false
   | left one two x y -> (
     let skip := match one.piece + one.class + two.piece + two.class with
-      | 0 -> letter_before (parting one.at two.at x y - one.at) one.at x
+      | 0 -> (
+        let end := shared_blocks (slice.len x) one.at two.at x y;
+        match end - one.at with
+          | n when (end = slice.len x) ∧ (two.at + n = slice.len y) -> n
+          | n -> letter_before n one.at x
+      )
       | _ -> 0;
     let (first, on) := next_piece (forward skip one) x;
     let (second, also) := next_piece (forward skip two) y;
@@ -128,6 +150,23 @@ let alike : u64 -> mark_reader -> mark_reader -> bytes -> bytes -> bool :=
 let forward : u32 -> mark_reader -> mark_reader :=
   | 0 state    -> state
   | skip state -> outside_run (state.at + skip) 0
+
+let shared_blocks : u32 -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | 0 i j x y -> parting i j x y
+  | left i j x y
+    when i < 0xfffffff8
+      ∧ i + 7 < slice.len x
+      ∧ j < 0xfffffff8
+      ∧ j + 7 < slice.len y -> (
+        let a := (x[i] ^ y[j]) | (x[i + 1] ^ y[j + 1]);
+        let b := (x[i + 2] ^ y[j + 2]) | (x[i + 3] ^ y[j + 3]);
+        let c := (x[i + 4] ^ y[j + 4]) | (x[i + 5] ^ y[j + 5]);
+        let d := (x[i + 6] ^ y[j + 6]) | (x[i + 7] ^ y[j + 7]);
+        match a | b | c | d with
+          | 0 -> shared_blocks (left - 1) (i + 8) (j + 8) x y
+          | _ -> parting i j x y
+      )
+  | _ i j x y -> parting i j x y
 
 // The offset in the first of two texts where they no longer share a byte, from an
 // offset in each on.
@@ -249,19 +288,21 @@ let piece_at : u32 -> u32 -> bytes -> (u32, u32, u32, u32) :=
   | at _ _ -> (no_scalar, 0, at, 0)
 
 // The piece with a number of what a character stands for once nothing in it stands for
-// others, and how many pieces there are.
+// others, and how many pieces there are. The caller knows the scalar decomposes.
+// Only the first half can decompose again. Every entry of second_rows and every
+// Hangul vowel or final consonant stands for itself.
 let piece_of : u32 -> u32 -> u32 -> (u32, u32) :=
   | 0 _ scalar -> (scalar, 1)
-  | left piece scalar -> match canonical_halves scalar with
-    | (first, 0) when first = scalar -> (scalar, 1)
-    | (first, 0) -> piece_of (left - 1) piece first
-    | (first, second) -> (
-      let (one, before) := piece_of (left - 1) piece first;
-      let (two, behind) := piece_of (left - 1) (piece - before) second;
-      match piece < before with
-        | true  -> (one, before + behind)
-        | false -> (two, before + behind)
-    )
+  | left piece scalar -> (
+    let (first, second) := mapped_halves scalar;
+    let (one, before) := match fact_of first < 256 with
+      | true  -> (first, 1)
+      | false -> piece_of (left - 1) piece first;
+    match second with
+      | 0 -> (one, before)
+      | _ when piece < before -> (one,    before + 1)
+      | _                     -> (second, before + 1)
+  )
 
 // A letter without its marks of a higher class, which stand behind a new one, or all of
 // it for the class 0.
@@ -291,13 +332,16 @@ let scalar_at : u32 -> bytes -> u32 :=
 // it stands for no others, the first one is the character itself. A syllable of Hangul
 // has a first consonant, a vowel and one of 27 last consonants or none.
 let canonical_halves : u32 -> (u32, u32) :=
+  | scalar when fact_of scalar < 256 -> (scalar, 0)
+  | scalar -> mapped_halves scalar
+
+let mapped_halves : u32 -> (u32, u32) :=
   | scalar when scalar - 44032 < 11172 -> (
     let index := scalar - 44032;
     match mod index 28 with
       | 0    -> (4352 + div index 588, 4449 + div (mod index 588) 28)
       | last -> (scalar - last, 4519 + last)
   )
-  | scalar when fact_of scalar < 256   -> (scalar, 0)
   | scalar -> (
     let rows := str.bytes forms.page_rows;
     let page := last_row 6 0 forms.page_count (5, 6) (scalar >> 8) rows;
@@ -344,12 +388,19 @@ let has_pair : u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> bool :=
   )
 
 // What a character is: its class, then 64 for No or 128 for Maybe of the quick check,
-// and 256 if it stands for others.
+// and 256 if it stands for others. In Unicode 17 the first decomposition is U+00C0,
+// and the run from U+30FF up to U+A66F has no flags. Rows 53 and 100 start at
+// U+0300 and U+0370, bounding the common combining marks.
 let fact_of : u32 -> u32 :=
-  | scalar when scalar < 128 -> 0
+  | scalar when scalar < 192 -> 0
+  | scalar when scalar - 0x30ff < 0xa66f - 0x30ff -> 0
+  | scalar when scalar - 44032 < 11172            -> 256
   | scalar -> (
     let data := str.bytes forms.fact_rows;
-    let row  := last_row 11 0 forms.fact_count (5, 3) scalar data;
+    let row  := match scalar with
+      | c when c < 768 -> last_row 6 0  53  (5, 3) c data
+      | c when c < 880 -> last_row 6 53 100 (5, 3) c data
+      | c              -> last_row 11 100 forms.fact_count (5, 3) c data;
     four_digits (row * 5 + 1) data & 511
   )
 
