@@ -2,9 +2,10 @@
 
 These [pass tests](README.md#passes) check the
 [scalar evolution](../../../../coda/graph/bounds.md#scalar-evolution)
-of loop inputs. Compare the rewritten modules in [bounds.txt](bounds.txt),
-the results and traps in [actions.txt](actions.txt) and the Wasm instruction
-counts in [steps.txt](steps.txt).
+of loop inputs. Compare the rewrites in [bounds.txt](bounds.txt) and
+the `lane_gap` rewrites in [passes.txt](passes.txt) with the results and
+traps in [actions.txt](actions.txt) and the Wasm instruction counts in
+[steps.txt](steps.txt).
 
 [Progressions](modules/progressions.coda) joins equal and differing low bits.
 `stride 0` reads the four items at indices 1, 4, 7 and 10, adds 4 each time
