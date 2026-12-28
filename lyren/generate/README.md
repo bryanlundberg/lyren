@@ -380,6 +380,8 @@ beside those of what it holds, which may be the same types. An input may name th
 a word or a record is, takes a copy. A loan `mut t` of numbers, bools and what records,
 tuples, options, results and sums make of them names the [place](lowering.md) instead,
 so `p.x := e;` through it reaches the owner. With a text in it, it is a copy.
+An input `ref (a -> b)` takes the function as `a -> b` does. One that holds an owner is
+missing there, and so is `mut (a -> b)` for a function that holds anything.
 
 A letter that no declaration names, as `a` in `(x : a)`, is a type parameter in the
 inputs, the result and the signature of a function with one clause. It stands for a
