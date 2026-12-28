@@ -4,7 +4,7 @@
 
 [Wire v1](../graph/README.md#actions) has one memory of bytes with loads and
 stores. [loads.lyr](../graph/loads.lyr) forwards stores to loads and leaves out
-[loads that ask again](../graph/checks.md) at exactly the same address (M6). Most other
+[loads that ask again](../graph/checks.md) at the same address (M6), also behind stores [beside it](../graph/checks.md#stores-beside-a-word). Most other
 rows here wait for the state tokens of the
 [graph rules](../.x/spec/semantics.md#memory).
 
@@ -15,7 +15,7 @@ rows here wait for the state tokens of the
 | M3 | **Allocations that never escape**<br>removed or kept in registers | [V8 late escape analysis], [V8 escape analysis], [JSC allocation sinking], [JSC wasm GC allocations], [MLIR promote-buffers-to-stack] | state, summary | None. Escape is inferred there. Here ownership and regions state it ([F12](facts.md#f12-regions-and-the-stack)). | Missing | M |
 | M4 | **Allocation sunk to the path that needs it**<br>partial escape | [JSC allocation sinking] | state | None. Moving a request may move `fail oom`, see [Q9](order.md#questions). | Missing | M |
 | M5 | **One request for several allocations**<br>folding of neighbours | [V8 memory optimization] | state | None. The provider can see the difference, see [Q9](order.md#questions). | Missing | M |
-| M6 | **Repeated loads, loads after stores**<br>value taken from the last access | [LLVM gvn], [Cranelift alias_analysis.rs], [V8 load elimination], [JSC DFG CSE], [MLIR affine-scalrep] | state, facts | LLVM trusts `noalias` and type tags. Cranelift trusts the alias regions of its producer. Coda compares origins, intervals and loans ([F2](facts.md#f2-independent-memory-from-loans)). | Partial: [loads.lyr](../graph/loads.lyr) for exactly the same address, across blocks but not around a loop; the [routines of C0](../../lyren/compiler/backends/native/darwin_arm64.md#routines-of-c0) on Darwin join four byte loads | M |
+| M6 | **Repeated loads, loads after stores**<br>value taken from the last access | [LLVM gvn], [Cranelift alias_analysis.rs], [V8 load elimination], [JSC DFG CSE], [MLIR affine-scalrep] | state, facts | LLVM trusts `noalias` and type tags. Cranelift trusts the alias regions of its producer. Coda compares origins, intervals and loans ([F2](facts.md#f2-independent-memory-from-loans)). | Partial: [loads.lyr](../graph/loads.lyr) for the same address and width, across blocks and stores at another literal distance from the same value, but not around a loop; the [routines of C0](../../lyren/compiler/backends/native/darwin_arm64.md#routines-of-c0) on Darwin join four byte loads | M |
 | M7 | **Dead stores**<br>overwritten before a read | [LLVM dse], [V8 store elimination], [JSC B3 CSE], [Cranelift alias_analysis.rs] | state, facts | As above. Stores that a provider, a device or another thread can see stay. | Missing | S |
 | M8 | **Wider and paired accesses**<br>neighbouring loads and stores | [LLVM aarch64-ldst-opt], [LLVM load-store-vectorizer], [LLVM mldst-motion], [V8 store pairs], [JSC paired load store] | state, target | The joined access must cover exactly the bytes of its parts. | Partial: the [routines of C0](../../lyren/compiler/backends/native/darwin_arm64.md#routines-of-c0) on Darwin and their Linux twin | S |
 | M9 | **Copies**<br>forwarded, merged, turned into fills | [LLVM memcpyopt], [LLVM loop-idiom], [LLVM pgo-memop-opt] | state, facts | LLVM needs `noalias` or an alias query. A move ends the source, so its copy can go ([F1](facts.md#f1-reuse-of-uniquely-owned-storage)). | Missing | M |

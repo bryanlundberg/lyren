@@ -7,16 +7,19 @@
 // So a word of memory is the same at two places with one state, if one of them
 // dominates the other.
 //
-// A fact says which value stands at an address in one state:
-// - `store32(addr, val)` gives `val` for a `load32`.
-// - `store8(addr, val)` gives `val` for a `load8` only if it is provably in `0..255`,
-//   because `store8` truncates modulo 256.
-// - `load32(addr)` and `load8(addr)` give their result, or take the value of a fact and go.
-//   The access before was at the same address, so all these bytes are inside of the memory.
+// facts.lyr keeps what each access tells about it. These give and take the value at an
+// address:
+// - `load8`, `load16`, `load32`, `load64` and `load128` give their result, or take the
+//   value that is known and go.
+// - `store32`, `store64` and `store128` give their value. So does a `store8` if its value is
+//   provably in `0..255`, because it writes the value modulo 256. A `store16` gives none.
 // - A load of 32 bits whose ways in all know what it reads becomes an input of its block,
 //   see joined.lyr.
-// - `store16`, `store64`, `copy`, `fill` and the atomic forms, a relaxed one and a fence
-//   too, give none, and `load16` and `load64` neither give nor take one.
+// - `copy`, `fill`, calls and the atomic forms, a relaxed one and a fence too, give none, and
+//   nothing holds behind them.
+//
+// A load that nobody reads goes if an access in front of it had these bytes, whatever was
+// written since. It cannot trap.
 //
 // A `store32` that cannot trap goes if another one writes the same word behind it in its
 // block and nothing between them reads the memory. What the memory holds after a trap is no
@@ -36,42 +39,21 @@ let env.package.graph.flow
 
 let env.package.graph.stand
 
+let env.package.graph.regroup
+
+let env.package.graph.facts
+
 let env.package.graph.joined
-
-// The facts of a block stand behind those of the block above it. Ten bytes for each: the
-// width of the access, the value with the address, the one that stands there, the state,
-// and the fact before this one in the list of the address.
-let facts     := places.notes
-
-let fact_room := 16384
-
-// The last fact of each list plus one, or 0. Literals share a list if they end in the same
-// bits. Behind those each value has one for itself.
-let lists      := facts + 10 * fact_room
-
-let literals   := 512
-
-let list_count := literals + places.value_room
-
-// How many facts of a list a load looks at.
-let most_seen := 2
-
-let byte8     := 1
-
-let wide32    := 2
 
 // Six bytes for each block: the state that its edges bring, or 0 before the first one, and
 // then the state and the number of facts at its end.
-let rows   := lists + 2 * list_count
+let rows   := facts.extent
 
 let states := rows + 6 * places.block_room
 
-// How many facts there are, with those of blocks that are not above this one.
-let height := states + 4
-
 // The places of the last stores to literal addresses whose words nothing has read since, in
 // four bytes each, and how many came so far.
-let unread      := height + 4
+let unread      := states + 4
 
 let unread_room := 4
 
@@ -88,8 +70,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> match find_access b reached 0 with
     | false -> 0
     | true  -> (
-      let _ := cells.clear b lists (lists + 2 * (literals + values));
-      let _ := cells.store4 b height 0;
+      let _ := facts.begin b values;
       let _ := open_states b reached count;
       let _ := joined.begin b count;
       let _ := ask_all b reached 1;
@@ -132,13 +113,18 @@ let find_access : bytes -> u32 -> u32 -> bool :=
         | false -> find_access b reached (k + 1)
     )
 
-// Whether there is a load of a byte or of 32 bits, or a store of 32 bits.
+// Whether there is a load, or a store of 32 bits, which can go.
 let has_access : bytes -> u32 -> u32 -> bool :=
   | b at last -> match at with
     | _ when at = last -> false
-    | _ when code.operation b at - 27 < 2 -> true
-    | _ when code.operation b at = 34     -> true
-    | _                                   -> has_access b (code.after b at) last
+    | _ -> match code.operation b at with
+      | 27 -> true
+      | 28 -> true
+      | 34 -> true
+      | 40 -> true
+      | 41 -> true
+      | 98 -> true
+      | _  -> has_access b (code.after b at) last
 
 let {pub} new_state : bytes -> u32 :=
   | b -> (
@@ -220,6 +206,8 @@ let effect : bytes -> u32 -> u32 :=
       | 41             -> 1
       | 42             -> 2
       | 43             -> 2
+      | 98             -> 1
+      | 99             -> 2
       | _ when op < 21 -> 0
       | _ when op - 46 < 16       -> 0
       | _ when words.is_charge op -> 0
@@ -236,24 +224,24 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
       let count := match k with
         | 0 -> 0
         | _ -> row (flow.parent b n) + 4 |> cells.load b;
-      let state := enter_state b n;
+      let state := enter b n;
       let last  := flow.ending b n;
-      let _     := forget b (cells.load4 b height) count;
+      let _     := facts.keep b count;
       let _     := read_all b;
       let more  := instructions b n (code.after_list b list) last v state count found;
       blocks b reached (k + 1) more
     )
 
-// Leave the facts from the last one down to so many.
-let forget : bytes -> u32 -> u32 -> u32 :=
-  | b all count -> match all with
-    | _ when all = count -> cells.store4 b height count
-    | _ -> (
-      let slot := fact (all - 1);
-      let list := cells.load b (slot + 2) |> list_of b;
-      let _    := cells.load b (slot + 8) |> cells.store b list;
-      forget b (all - 1) count
-    )
+// The state in front of block n. Nothing is known about one that no block above has left.
+let enter : bytes -> u32 -> u32 :=
+  | b n -> (
+    let most  := cells.load4 b states;
+    let state := enter_state b n;
+    let _     := match most < state with
+      | true  -> facts.open b state
+      | false -> 0;
+    state
+  )
 
 // Tell the blocks behind this one.
 let behind : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -294,12 +282,11 @@ let tell : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n state t -> match joined.asked b t with
     | 0 -> 0
     | _ -> (
-      let addr  := joined.asked b t - 1 |> address_of b;
-      let known := list_of b addr |> cells.load b
-        |> lookup b wide32 addr state most_seen;
-      match known with
-        | 0 -> joined.give_up b t
-        | _ -> joined.answer b n t (known - 1)
+      let addr := joined.asked b t - 1 |> address_of b;
+      match facts.known b 4 addr state with
+        | facts.holding known -> joined.answer b n t known
+        | facts.inside        -> joined.give_up b t
+        | facts.unknown       -> joined.give_up b t
     )
 
 let address_of : bytes -> u32 -> u32 :=
@@ -323,19 +310,16 @@ let other : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> read_all b;
     match code.operation b at with
-      | 27 -> load b n at last v state count found byte8
-      | 28 -> load b n at last v state count found wide32
-      | 33 -> (
-        let after := new_state b;
-        instructions b n next last more after (on_store8 b at after count) found
-      )
-      | 34 -> (
-        let after := new_state b;
-        let gone  := overwrite b at;
-        let still := count - carried_from count |> carry b at state after count;
-        instructions b n next last more after (on_store32 b at after still)
-          (found + gone)
-      )
+      | 27 -> load b n at last v state count found
+      | 28 -> load b n at last v state count found
+      | 40 -> load b n at last v state count found
+      | 41 -> load b n at last v state count found
+      | 98 -> load b n at last v state count found
+      | 33 -> store b n at last v state count found
+      | 34 -> store b n at last v state count found
+      | 42 -> store b n at last v state count found
+      | 43 -> store b n at last v state count found
+      | 99 -> store b n at last v state count found
       | _  -> match changes b at with
         | true  -> changed b n next last more count found
         | false -> instructions b n next last more state count found
@@ -380,27 +364,70 @@ let {pub} changes : bytes -> u32 -> bool :=
 
 // Go on with a memory of which nothing is known.
 let changed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at last v count found -> instructions b n at last v (new_state b) count found
+  | b n at last v count found -> (
+    let state := new_state b;
+    let _     := facts.open b state;
+    instructions b n at last v state count found
+  )
 
-let load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at last v state count found kind -> (
+let load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at last v state count found -> (
     let addr  := operand b (at + 2);
+    let width := code.operation b at |> facts.width_of;
     let next  := code.after b at;
-    let known := list_of b addr |> cells.load b |> lookup b kind addr state most_seen;
-    match known with
-      | 0 -> (
-        let more := record b count kind addr v state;
+    let known := facts.known b width addr state;
+    match needs b n v known with
+      | facts.holding one -> (
+        let _ := stand.set b v one;
+        let _ := stand.settle b at;
+        instructions b n next last (v + 1) state count (found + 1)
+      )
+      | facts.inside  -> (
+        let _ := stand.settle b at;
+        instructions b n next last (v + 1) state count (found + 1)
+      )
+      | facts.unknown -> (
+        let more := facts.tell b count width addr v state;
         let gone := match joined.asked b n with
           | _ when joined.asked b n = v + 1 -> joined.take b at
           | _                               -> 0;
         instructions b n next last (v + 1) state more (found + gone)
       )
-      | _ -> (
-        let _ := stand.set b v (known - 1);
-        let _ := stand.settle b at;
-        instructions b n next last (v + 1) state count (found + 1)
-      )
   )
+
+// The load v can also go if it cannot trap and nobody reads it. It tells no fact then, so
+// no later load takes its value either. Any other load whose value nobody knows stays.
+let needs : bytes -> u32 -> u32 -> facts.answer -> facts.answer :=
+  | b n v known -> match known with
+    | facts.holding one -> known
+    | facts.unknown     -> known
+    | facts.inside -> match joined.asked b n = v + 1 with
+      | true  -> facts.unknown
+      | false -> match regroup.is_read b v with
+        | true  -> facts.unknown
+        | false -> known
+
+let store : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at last v state count found -> (
+    let after := new_state b;
+    let _     := facts.change b after state at;
+    let width := code.operation b at |> facts.width_of;
+    let gone  := match width with
+      | 4 -> overwrite b at
+      | _ -> 0;
+    let more := match tells b at width with
+      | true  ->
+        facts.tell b count width (operand b (at + 2)) (operand b (at + 4)) after
+      | false -> count;
+    instructions b n (code.after b at) last v after more (found + gone)
+  )
+
+// Whether a load of the same width gives the word that a store takes.
+let tells : bytes -> u32 -> u32 -> bool :=
+  | b at width -> match width with
+    | 1 -> operand b (at + 4) |> is_byte b
+    | 2 -> false
+    | _ -> true
 
 let read_all : bytes -> u32 :=
   | b -> cells.clear b unread (unread_next + 4)
@@ -436,7 +463,7 @@ let overwrite_from : bytes -> u32 -> u32 -> u32 :=
       let before := cells.load4 b (unread + 4 * k);
       match before with
         | 0 -> overwrite_from b at (k + 1)
-        | _ when same_addr b (operand b (at + 2)) (operand b (before + 2)) -> (
+        | _ when facts.same_addr b (operand b (at + 2)) (operand b (before + 2)) -> (
           let _ := stand.settle b before;
           let _ := cells.store4 b (unread + 4 * k) at;
           1
@@ -444,135 +471,8 @@ let overwrite_from : bytes -> u32 -> u32 -> u32 :=
         | _ -> overwrite_from b at (k + 1)
     )
 
-// A store to a literal address leaves the words beside it as they were. The last facts about
-// other literal addresses that hold in front of it hold behind it, too.
-let most_carried := 4
-
-let carried_from : u32 -> u32 :=
-  | count -> match count < most_carried with
-    | true  -> count
-    | false -> most_carried
-
-let carry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at state after count k -> match k with
-    | _ when k = count -> cells.load4 b height
-    | _ -> (
-      let slot := fact k;
-      let addr := cells.load b (slot + 2);
-      let _    := match cells.load b (slot + 6) = state with
-        | false -> 0
-        | true  -> match is_beside b addr (operand b (at + 2)) with
-          | false -> 0
-          | true  -> (
-            let known := cells.load b (slot + 4);
-            record b (cells.load4 b height) (cells.load b slot) addr known after
-          );
-      carry b at state after count (k + 1)
-    )
-
-// Whether both are literals and no word at one shares a byte with one at the other.
-let is_beside : bytes -> u32 -> u32 -> bool :=
-  | b x y -> match is_literal b x with
-    | false -> false
-    | true  -> match is_literal b y with
-      | false -> false
-      | true  -> (
-        let low  := stand.resolve b x |> stand.low b;
-        let high := stand.resolve b y |> stand.low b;
-        match low - high < 4 with
-          | true  -> false
-          | false -> 3 < high - low
-      )
-
-// What a store tells. Return the number of facts then.
-let on_store8 : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at state count -> (
-    let addr := operand b (at + 2);
-    let val  := operand b (at + 4);
-    match is_byte b val with
-      | true  -> record b count byte8 addr val state
-      | false -> count
-  )
-
-let on_store32 : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at state count -> (
-    let addr := operand b (at + 2);
-    let val  := operand b (at + 4);
-    record b count wide32 addr val state
-  )
-
 let operand : bytes -> u32 -> u32 :=
   | b at -> cells.load b at |> stand.carrier b
-
-// The list with the facts of an address.
-let list_of : bytes -> u32 -> u32 :=
-  | b addr -> (
-    let r := stand.resolve b addr;
-    match stand.meaning_of r with
-      | stand.known -> (
-        let end := stand.low b r / 4 % literals;
-        lists + 2 * end
-      )
-      | stand.other_value -> lists + 2 * (literals + r)
-  )
-
-// Look for the value at an address, from one fact of its list on. Return it plus one, or 0.
-let lookup : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b kind addr state left one -> match left * one with
-    | 0 -> 0
-    | _ -> (
-      let slot := fact (one - 1);
-      match cells.load b (slot + 6) = state with
-        | false -> 0
-        | true  -> match matches_row b slot kind addr with
-          | true  -> cells.load b (slot + 4) + 1
-          | false -> cells.load b (slot + 8) |> lookup b kind addr state (left - 1)
-    )
-
-let matches_row : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b slot kind addr -> match cells.load b slot = kind with
-    | false -> false
-    | true  -> same_addr b addr (cells.load b (slot + 2))
-
-let same_addr : bytes -> u32 -> u32 -> bool :=
-  | b a1 a2 -> match a1 = a2 with
-    | true  -> true
-    | false -> same_literal b a1 a2
-
-let same_literal : bytes -> u32 -> u32 -> bool :=
-  | b a1 a2 -> (
-    let r1 := stand.resolve b a1;
-    match stand.meaning_of r1 with
-      | stand.other_value -> false
-      | stand.known       -> has_low b a2 (stand.low b r1)
-  )
-
-let has_low : bytes -> u32 -> u32 -> bool :=
-  | b v want -> (
-    let r := stand.resolve b v;
-    match stand.meaning_of r with
-      | stand.other_value -> false
-      | stand.known       -> stand.low b r = want
-  )
-
-let record : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b count kind addr val state -> match count with
-    | _ when count = fact_room -> count
-    | _ -> (
-      let slot := fact count;
-      let list := list_of b addr;
-      let _    := cells.store b slot kind;
-      let _    := cells.store b (slot + 2) addr;
-      let _    := cells.store b (slot + 4) val;
-      let _    := cells.store b (slot + 6) state;
-      let _    := cells.load b list |> cells.store b (slot + 8);
-      let _    := cells.store  b list   (count + 1);
-      let _    := cells.store4 b height (count + 1);
-      count + 1
-    )
-
-let fact : u32 -> u32 :=
-  | k -> facts + 10 * k
 
 // Whether an i32 value is provably in 0..255 so store8 does not truncate it.
 let is_byte : bytes -> u32 -> bool :=

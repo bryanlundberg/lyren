@@ -36,10 +36,7 @@ a round may write. Behind that block the loop knows what it has read.
 
 The access before did not trap, so all the bytes are in the memory, and the load that goes
 could not have trapped. A `store8` tells what a `load8` gives only if its word is surely
-below 256. `load16` and `load64` stay, and tell nothing.
-
-A `store32` to a literal address leaves other words as they were, so the last four facts
-about literal addresses beside it hold in the new state, too.
+below 256, and a `store16` tells nothing.
 
 The ways into a block can know different values for one address. The first `load32` from a
 literal address in a block then becomes an input of it, if nothing in front of the load
@@ -61,7 +58,30 @@ store outside of the memory stays, since it has to trap before the charge takes 
 A generated function hands on all but two words of its results at fixed addresses, so its
 caller gets these words without the memory once [`embed`](embed.md) has joined the two.
 
-Each address has a list of its own accesses, and a load looks at the last two. A pass that
+### Stores beside a word
+
+A program that changes one field of a record reads the others before and after that. All
+fields are at one value plus different literals. So the pass also looks through a store if
+both addresses come from the same value, times the same literal, and no byte of the load is
+among those that the store writes:
+
+```text
+p = add r 24; x = load64 r; store64 p v
+y = load64 r                    y is x
+```
+
+[facts.lyr](facts.lyr) keeps which store gave each state and goes back from the state of the
+load, over up to four stores. The numbers may wrap: an access whose last byte would be
+behind address 2^32 - 1 traps, so each has its bytes in one piece. If the two addresses come
+from different values, they can be the same, and the load stays.
+
+To find where the address of a store starts takes longer than the rest, so the log has it.
+
+An access at the same address with as many bytes or more says that they are inside of the
+memory, in any state, since the memory never grows. So a load that nobody reads goes behind
+one, also if a call or a store at a strange address stands between.
+
+Each address has a list of its own accesses, and a load looks at the last three. A pass that
 goes through all accesses in front of a load pays for each of them. In a module whose loads
 take turns at 64 addresses that was so dear that the tool spent its budget and gave no
 answer, although it had taken the [request](README.md#size-of-a-request).
@@ -176,7 +196,8 @@ r = add p 12; y = load32 r
 ```
 
 The lowerers leave such a load out by themselves, but they had computed its address by
-then. A load behind a call stays, since the pass does not look back over one.
+then. A load behind a call stays, since the pass does not look back over one. `loads` takes
+one that nobody reads [behind an access at its address](#stores-beside-a-word).
 
 ## Checks in front of a loop
 
@@ -249,7 +270,8 @@ foresees each of these checks, so the time gets hardly shorter.
 
 | File | Contents |
 | --- | --- |
-| [loads.lyr](loads.lyr) | The states of the memory, and the facts of each block above those of its dominators |
+| [loads.lyr](loads.lyr) | The states of the memory, and which loads and stores go |
+| [facts.lyr](facts.lyr) | What each access tells, the facts of each block above those of its dominators, and the stores between two states |
 | [checks.lyr](checks.lyr) | Checks that are there already, one for several, and loads that nobody reads |
 | [gather.lyr](gather.lyr) | Bytes that make a word, and one load for them |
 | [scatter.lyr](scatter.lyr) | The same for stores |
@@ -257,5 +279,5 @@ foresees each of these checks, so the time gets hardly shorter.
 | [fast.lyr](fast.lyr) | The new blocks for them |
 | [stand.lyr](stand.lyr) | Actions that go, and other numbers in comparisons |
 
-The modules `loads`, `reread`, `rechecked`, `unread_loads` and `ahead` of the
+The modules `loads`, `fields`, `reread`, `rechecked`, `unread_loads` and `ahead` of the
 [suite](../../tests/compiler/coda/graph/README.md#passes) have a function for each rule.

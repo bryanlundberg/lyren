@@ -91,3 +91,20 @@ counts in the program, since no processor of this kind was at hand to measure ti
 `cd` keeps its 239 moves and `mandelbrot` its 3. The other programs that were looked at, `json`,
 `havlak`, `bounce`, `storage` and `list`, have none. AArch64 had
 [gained 6 percent](../../coda/arch/aarch64/README.md#measuring-carried-floats) on its `nbody`.
+
+## Fields of records read again · 2026-12-28
+
+[`loads`](../../coda/graph/checks.md#stores-beside-a-word) takes the word of an earlier access for
+loads of every width, and also behind stores to other fields of the same record. Before, only
+`load32` and `load8` could go, and each store ended what was known. These are modules of
+[next_coda](../../lyren/coda/README.md) as in the table above, where `main` gives the number in
+place of the text. An Apple silicon Mac, the median of 9 runs, in millions:
+
+| Program | Loads in the module | Instructions | Cycles | `clang++ -O3`, instructions |
+| --- | ---: | ---: | ---: | ---: |
+| `nbody` | 305 → 106 | 575.6 → 337.9 | 160.5 → 61.6 | 118 |
+| `bounce` | 51 → 26 | 485.2 → 368.1 | 109.0 → 77.2 | 170 |
+
+`mandelbrot` and `sieve` have no such loads. Of 19 other programs only two heapsorts changed, by 2
+percent. In `nbody` the address and the length of the `vec` are still read again behind each
+store, since their place is not at the same value as the elements.
