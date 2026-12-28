@@ -1,0 +1,301 @@
+// A fork owns its own turn. Propagate reachability down the call graph
+// and suspension back up it. Only a scope in such a call has to yield to
+// a parent between rounds. An ordinary top-level scope drives its queue.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let queue_register := 2780
+
+let race_register  := 2784
+
+let task_body : bytes -> u32 -> bool :=
+  | g index -> get (g, generate_arena_size + 2788 + index) = 1
+
+let mark_task_body : bytes -> u32 -> u32 :=
+  | g index -> match task_body g index with
+    | true  -> 0
+    | false -> (
+      let _ := put (g, generate_arena_size + 2788 + index, 1);
+      1
+    )
+
+let spread_task : bytes -> u32 -> u32 -> u32 :=
+  | g caller callee -> match task_body g caller with
+    | true  -> mark_task_body g callee
+    | false -> 0
+
+let nested_pause : bytes -> u32 -> u32 :=
+  | g index -> match true with
+    | _ when opposite (task_body g index)               -> 0
+    | _ when mask_has (pause_flags g index) pause_keeps -> add_flag g index pause_gives
+    | _                                                 -> 0
+
+let nested_queue : bytes -> bool :=
+  | g -> match keeps_tasks g with
+    | true  -> task_body g (load_word g 92 - 1)
+    | false -> false
+
+// A race needs the queue even if all tasks can finish in their first
+// turn. Eagerly running every fork would also start the losers.
+let queued_race : bytes -> u32 -> u32 -> bool :=
+  | g first count -> match keeps_tasks g with
+    | false -> false
+    | true  -> queue_members g first count
+
+let queue_members : bytes -> u32 -> u32 -> bool :=
+  | g first count -> match count with
+    | 0 -> true
+    | _ -> (
+      let ty := load_word g (task_record first + 8);
+      match true with
+        | _ when opposite (is_task ty) -> false
+        | _ when task_ran < load_word g (task_record (ty - type_task_base) + 4) ->
+          false
+        | _ -> queue_members g (first + 1) (count - 1)
+    )
+
+let queue_point : bytes -> bytes -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | g b narrow status value at -> (
+    let _ := set_pause_register g queue_register 1;
+    meet_point g b narrow status value at
+  )
+
+let meet_queue : bytes -> bytes -> bool -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | g b direct narrow status value at -> (
+    let _ := note_turn_scope g (task_register g 4) at;
+    let _ := match nested_queue g with
+      | true  -> emit_text g "; queue_turn m "
+      | false -> emit_text g "; tasks_turn m ";
+    let _ := emit_variable g (pause_register g 28);
+    let _ := emit_text g " s v t)";
+    match true with
+      | _ when opposite (nested_queue g) -> 0
+      | _ when direct -> set_pause_register g queue_register 1
+      | _             -> queue_point g b narrow status value at
+  )
+
+// All participants are task handles of one reachable scope. The list
+// keeps their input order while the queue keeps the order of the forks.
+// A terminal report stops the losers before the result can be taken.
+let race_queue : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b task count at -> (
+    let scope := load_word g (task_record task);
+    let ty    := race_type g b task count at;
+    let _     := match true with
+      | _ when reaches_scope g scope   -> 0
+      | _ when attempt_reaches g scope -> note_awaited_scope g scope at
+      | _                              -> lacking g lacking_expression at;
+    match generation_failed g with
+      | true  -> (0, 0)
+      | false -> (
+        let _    := set_pause_register g race_register 1;
+        let list := fresh_variable g at;
+        let _    := emit_binding g list;
+        let _    := emit_text    g "race_list m ";
+        let _    := emit_decimal g (count + 3);
+        let _    := match nested_queue g with
+          | true  -> emit_text g " 1;"
+          | false -> emit_text g " 0;";
+        let _ := queue_inputs g list scope (task + 1) count 0 at;
+        let _ := unbind g list;
+        let (status, value) := begin_step g at;
+        let _ := emit_text     g "race_poll m ";
+        let _ := emit_variable g list;
+        let _ := emit_text     g " 0";
+        let _ := match nested_queue g with
+          | true  -> meet_point g b false status value at
+          | false -> 0;
+        let _ := end_step g status at;
+        landed_value g ty status value false at
+      )
+  )
+
+let queue_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g list scope first count i at -> match true with
+    | _ when generation_failed g -> 0
+    | _ when i = count           -> 0
+    | _ -> (
+      // queue_members checked the task types. The group must also
+      // belong to a single scope for its handler and failure path.
+      let ty     := load_word g (task_record (first + i) + 8);
+      let record := task_record (ty - type_task_base);
+      match load_word g record = scope with
+        | false -> lacking g lacking_expression at
+        | true  -> (
+          let _ := reserve_wildcard g at;
+          let _ := emit_on_line g 0 "let _ := block_put m ";
+          let _ := emit_variable g list;
+          let _ := emit_byte     g 32;
+          let _ := emit_decimal g (i + 3);
+          let _ := emit_byte g 32;
+          let _ := emit_variable g (load_word g (record + 12));
+          let _ := emit_byte g 59;
+          queue_inputs g list scope first count (i + 1) at
+        )
+    )
+
+let emit_queue_points : bytes -> u32 :=
+  | g -> (
+    let _ := match pause_register g queue_register with
+      | 0 -> 0
+      | _ -> emit_text g "\n        | 65539 -> queue_resume m f w";
+    match pause_register g race_register with
+      | 0 -> 0
+      | _ -> emit_text g "\n        | 65540 -> race_poll m f w"
+  )
+
+let emit_waiting_runtime : bytes -> u32 :=
+  | g -> (
+    let _ := match pause_register g queue_register with
+      | 0 -> 0
+      | _ -> (
+        let _ := emit_queue_frames g;
+        emit_queue_wait g
+      );
+    match pause_register g race_register with
+      | 0 -> 0
+      | _ -> (
+        let _ := emit_task_list g;
+        emit_race_steps g
+      )
+  )
+
+// Word 1 holds either a task to await (zero to drain) or a frame of
+// the body. Word 2 holds the scope and word 3 distinguishes the two.
+// The enclosing function keeps its unwind entry for the entire wait.
+let emit_queue_frames : bytes -> u32 :=
+  | g -> (
+    let _ := emit_text g "\n";
+    let _ := emit_text g "let queue_pause :=\n";
+    let _ := emit_text g "  | (m : bytes) (scope target body : u32) : (u32, u32, ";
+    let _ := emit_text g "u32) -> (\n";
+    let _ := emit_text g "    let f := frame_new m 2 65539 target;\n";
+    let _ := emit_text g "    let _ := block_put m f 2 scope;\n";
+    let _ := emit_text g "    let _ := block_put m f 3 body;\n";
+    let _ := emit_text g "    (3, f, 0)\n";
+    let _ := emit_text g "  )\n\n";
+    let _ := emit_text g "let queue_resume :=\n";
+    let _ := emit_text g "  | (m : bytes) (f w : u32) : (u32, u32, u32) -> (\n";
+    let _ := emit_text g "    let scope := block_word m f 2;\n";
+    let _ := emit_text g "    let body := block_word m f 3;\n";
+    let _ := emit_text g "    let target := frame_child m f;\n";
+    let _ := emit_text g "    match body with\n";
+    let _ := emit_text g "      | 0 -> match w with\n";
+    let _ := emit_text g "        | 0 -> queue_wait m scope target\n";
+    let _ := emit_text g "        | _ -> (1, 0, 0)\n";
+    let _ := emit_text g "      | _ -> (\n";
+    let _ := emit_text g "        let (s, v, t) := resume m target w;\n";
+    let _ := emit_text g "        queue_turn m scope s v t\n";
+    let _ := emit_text g "      )\n";
+    let _ := emit_text g "  )\n\n";
+    let _ := emit_text g "let queue_turn :=\n";
+    let _ := emit_text g "  | (m : bytes) (scope s v t : u32) : (u32, u32, u32) -> ";
+    let _ := emit_text g "match s with\n";
+    let _ := emit_text g "    | 3 -> match tasks_round m scope (tasks_count m ";
+    let _ := emit_text g "(block_word m scope 0) 0) with\n";
+    let _ := emit_text g "      | 1 -> resume m v 1\n";
+    let _ := emit_text g "      | _ -> queue_pause m scope v 1\n";
+    emit_text g "    | _ -> (s, v, t)\n"
+  )
+
+// Stop at the old tail even when a task has put itself back on the
+// queue. After the target reports, only fresh tasks still start.
+let emit_queue_wait : bytes -> u32 :=
+  | g -> (
+    let _ := emit_text g "\n";
+    let _ := emit_text g "let queue_wait :=\n";
+    let _ := emit_text g "  | (m : bytes) (scope target : u32) : (u32, u32, u32) ->\n";
+    let _ := emit_text g "    queue_step m scope target (block_word m scope 1)\n\n";
+    let _ := emit_text g "let queue_step :=\n";
+    let _ := emit_text g "  | (m : bytes) (scope target last : u32) : (u32, u32, ";
+    let _ := emit_text g "u32) -> (\n";
+    let _ := emit_text g "    let head := block_word m scope 0;\n";
+    let _ := emit_text g "    let done := match target with\n";
+    let _ := emit_text g "      | 0 -> false\n";
+    let _ := emit_text g "      | _ -> block_word m target 1 = 2;\n";
+    let _ := emit_text g "    let ready := match head with\n";
+    let _ := emit_text g "      | 0 -> true\n";
+    let _ := emit_text g "      | _ -> match done with\n";
+    let _ := emit_text g "        | true -> block_word m head 1 = 1\n";
+    let _ := emit_text g "        | false -> false;\n";
+    let _ := emit_text g "    match true with\n";
+    let _ := emit_text g "      | _ when ready -> match target with\n";
+    let _ := emit_text g "        | 0 -> (0, 0, 0)\n";
+    let _ := emit_text g "        | _ -> task_pair m target\n";
+    let _ := emit_text g "      | _ when last = 0 -> queue_pause m scope target 0\n";
+    let _ := emit_text g "      | _ -> match task_turn m scope with\n";
+    let _ := emit_text g "        | 1 -> (1, 0, 0)\n";
+    let _ := emit_text g "        | _ when head = last -> queue_step m scope target ";
+    let _ := emit_text g "0\n";
+    let _ := emit_text g "        | _ -> queue_step m scope target last\n";
+    emit_text g "  )\n"
+  )
+
+// A race frame owns the list alone. Word 1 is the end, word 2 says
+// whether the parent needs a turn between rounds, then come the handles.
+let emit_task_list : bytes -> u32 :=
+  | g -> (
+    let _ := emit_text g "\n";
+    let _ := emit_text g "let race_list :=\n";
+    let _ := emit_text g "  | (m : bytes) (stop nested : u32) : u32 -> (\n";
+    let _ := emit_text g "    let list := frame_new m (stop - 2) 65540 stop;\n";
+    let _ := emit_text g "    let _ := block_put m list 2 nested;\n";
+    let _ := emit_text g "    list\n";
+    let _ := emit_text g "  )\n\n";
+    let _ := emit_text g "let race_ready :=\n";
+    let _ := emit_text g "  | (m : bytes) (list i : u32) : u32 -> match i = ";
+    let _ := emit_text g "block_word m list 1 with\n";
+    let _ := emit_text g "    | true -> 0\n";
+    let _ := emit_text g "    | false -> (\n";
+    let _ := emit_text g "      let task := block_word m list i;\n";
+    let _ := emit_text g "      match block_word m task 1 with\n";
+    let _ := emit_text g "        | 2 -> task\n";
+    let _ := emit_text g "        | _ -> race_ready m list (i + 1)\n";
+    let _ := emit_text g "    )\n\n";
+    let _ := emit_text g "let race_close :=\n";
+    let _ := emit_text g "  | (m : bytes) (list won : u32) : (u32, u32, u32) -> (\n";
+    let _ := emit_text g "    let _ := race_cancel m list 3;\n";
+    let _ := emit_text g "    let _ := block_drop m list;\n";
+    let _ := emit_text g "    match won with\n";
+    let _ := emit_text g "      | 0 -> (1, 0, 0)\n";
+    let _ := emit_text g "      | _ -> task_pair m won\n";
+    let _ := emit_text g "  )\n\n";
+    let _ := emit_text g "let race_cancel :=\n";
+    let _ := emit_text g "  | (m : bytes) (list i : u32) : u32 -> match i = ";
+    let _ := emit_text g "block_word m list 1 with\n";
+    let _ := emit_text g "    | true -> 0\n";
+    let _ := emit_text g "    | false -> (\n";
+    let _ := emit_text g "      let _ := task_cancel m (block_word m list i);\n";
+    let _ := emit_text g "      race_cancel m list (i + 1)\n";
+    emit_text g "    )\n"
+  )
+
+// Poll each participant in place at most once before yielding. Mode 2
+// leaves a suspended task on its original link until the next poll.
+let emit_race_steps : bytes -> u32 :=
+  | g -> (
+    let _ := emit_text g "\n";
+    let _ := emit_text g "let race_poll :=\n";
+    let _ := emit_text g "  | (m : bytes) (list w : u32) : (u32, u32, u32) -> match ";
+    let _ := emit_text g "w with\n";
+    let _ := emit_text g "    | 1 -> race_close m list 0\n";
+    let _ := emit_text g "    | _ -> match race_ready m list 3 with\n";
+    let _ := emit_text g "      | 0 -> race_step m list 3\n";
+    let _ := emit_text g "      | won -> race_close m list won\n\n";
+    let _ := emit_text g "let race_step :=\n";
+    let _ := emit_text g "  | (m : bytes) (list i : u32) : (u32, u32, u32) ->\n";
+    let _ := emit_text g "    match i = block_word m list 1 with\n";
+    let _ := emit_text g "      | true -> match block_word m list 2 with\n";
+    let _ := emit_text g "        | 1 -> (3, list, 0)\n";
+    let _ := emit_text g "        | _ -> race_step m list 3\n";
+    let _ := emit_text g "      | false -> (\n";
+    let _ := emit_text g "        let task := block_word m list i;\n";
+    let _ := emit_text g "        match task_poll m (block_word m task 4) task 2 ";
+    let _ := emit_text g "with\n";
+    let _ := emit_text g "          | 1 -> race_close m list 0\n";
+    let _ := emit_text g "          | _ when block_word m task 1 = 2 -> race_close ";
+    let _ := emit_text g "m list task\n";
+    let _ := emit_text g "          | _ -> race_step m list (i + 1)\n";
+    emit_text g "      )\n"
+  )

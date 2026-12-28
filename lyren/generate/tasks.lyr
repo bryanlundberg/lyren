@@ -156,7 +156,8 @@ let emit_turn_runtime : bytes -> u32 :=
     let _ := emit_text g "        match race with\n          | 0 -> (\n";
     let _ := emit_text g "            let _ := task_queue m scope task;\n";
     let _ := emit_text g "            0\n          )\n";
-    let _ := emit_text g "          | _ -> task_poll m scope task race\n";
+    let _ := emit_text g "          | 1 -> task_poll m scope task race\n";
+    let _ := emit_text g "          | _ -> 0\n";
     let _ := emit_text g "      )\n      | _ -> ";
     let _ := emit_text g "task_end m task status value second\n  )\n\n";
     emit_round_runtime g
@@ -287,11 +288,20 @@ let close_tasks : bytes -> u32 -> u32 -> u32 :=
       pop_unwind g 1
     )
 
-let finish_tasks : bytes -> u32 -> u32 -> u32 :=
-  | g scope at -> (
-    let (status, _) := begin_step g at;
-    let _ := emit_text     g "tasks_finish m ";
-    let _ := emit_variable g scope;
+let finish_tasks : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b scope at -> (
+    let (status, value) := begin_step g at;
+    let _ := match nested_queue g with
+      | true  -> (
+        let _ := emit_text     g "queue_wait m ";
+        let _ := emit_variable g scope;
+        let _ := emit_text     g " 0";
+        queue_point g b false status value at
+      )
+      | false -> (
+        let _ := emit_text g "tasks_finish m ";
+        emit_variable g scope
+      );
     end_step g status at
   )
 
@@ -321,7 +331,9 @@ let start_frame : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
     let given := function_type g b index at;
     let _     := note_call g index at;
     let _     := mark_callee g index;
-    let _     := refuse_pause g index pause_scopes at;
+    let _     := match in_group with
+      | true  -> refuse_pause g index pause_scopes at
+      | false -> 0;
     // Only local groups have a drop row for an unclaimed result.
     let _ := match true with
       | _ when copies_result g given -> 0
@@ -368,8 +380,8 @@ let emit_future_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // The result of a task comes like that of a call. The await that has it run may fail.
-let await_kept : bytes -> u32 -> bool -> u32 -> (u32, u32) :=
-  | g record racing at -> (
+let await_kept : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | g b record racing at -> (
     let ran := load_word g (record + 4);
     let (status, value) := begin_step g at;
     let _ := match ran with
@@ -377,9 +389,18 @@ let await_kept : bytes -> u32 -> bool -> u32 -> (u32, u32) :=
         let _ := set_pause_register g task_race_register 1;
         emit_text g "task_race m "
       )
+      | 0 when nested_queue g -> (
+        let _ := emit_text g "queue_wait m (block_word m ";
+        let _ := emit_variable g (load_word g (record + 12));
+        emit_text g " 4) "
+      )
       | 0 -> emit_text g "task_await m "
       | _ -> emit_text g "task_pair m ";
     let _ := emit_variable g (load_word g (record + 12));
+    let _ := match ran with
+      | 0 when racing         -> 0
+      | 0 when nested_queue g -> queue_point g b false status value at
+      | _                     -> 0;
     let _ := match ran with
       | 0 -> end_step g status at
       | _ -> emit_byte g 59;

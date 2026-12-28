@@ -156,7 +156,7 @@ let tasks_within : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
       | _ -> push_unwind g (drop_action g ty) operand at;
     let _ := match kept with
       | 0 -> run_tasks g b scope 0 at
-      | _ -> finish_tasks g kept at;
+      | _ -> finish_tasks g b kept at;
     let _       := pop_unwind g held;
     let _       := close_tasks g kept at;
     let _       := set_pause_register g 28 outer;
@@ -175,7 +175,11 @@ let fork_future : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b head argument at -> (
     let (ty, operand) := lower g b argument;
     let known := known_future g b ty at;
-    let _     := match owns_storage g known with
+    let _     := match true with
+      | _ when generation_failed g -> 0
+      | _ when is_function known   -> mark_task_body g (shape_code g known - 1)
+      | _                          -> 0;
+    let _ := match owns_storage g known with
       | false -> 0
       | true  -> match ends_draft g with
         | false -> 0
@@ -393,12 +397,12 @@ let await_task : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
       | 76 when joins_pause g task -> race_paused g b task at
       | 75 -> join_children g b task at
       | 76 -> race_children g b task at
-      | 1  -> task_result g record at
+      | 1  -> task_result g b record at
       | _ when only_leaves g -> match reaches_scope g scope with
         | false -> failed_pair (lacking g lacking_expression at)
         | true  -> (
           let _ := await_all g b record at;
-          task_result g record at
+          task_result g b record at
         )
       | _ when keeps_tasks g -> match true with
         | _ when reaches_scope g scope   -> await_in_machine g b record 0     racing at
@@ -406,7 +410,7 @@ let await_task : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
         | _ -> failed_pair (lacking g lacking_expression at)
       | _ when reaches_scope g scope -> (
         let _ := run_tasks g b scope 0 at;
-        task_result g record at
+        task_result g b record at
       )
       | _ when ends_draft g -> match attempt_reaches g scope with
         | false -> failed_pair (lacking g lacking_expression at)
@@ -422,7 +426,7 @@ let await_in_machine : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32)
   | g b record outer racing at -> (
     let ty := child_type g b (load_word g (record + 8)) at;
     let _  := store_word g (record + 8) ty;
-    let (given, value) := await_kept g record racing at;
+    let (given, value) := await_kept g b record racing at;
     let _ := store_word g (record + 4) task_ran;
     let _ := match outer with
       | 0 -> 0
@@ -430,10 +434,10 @@ let await_in_machine : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32)
     (given, value)
   )
 
-let task_result : bytes -> u32 -> u32 -> (u32, u32) :=
-  | g record at -> match true with
+let task_result : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b record at -> match true with
     | _ when generation_failed g -> (0, 0)
-    | _ when keeps_tasks g       -> await_kept g record false at
+    | _ when keeps_tasks g       -> await_kept g b record false at
     | _ ->
       (load_word g (record + 8), load_word g (record + 12))
 
@@ -471,13 +475,14 @@ let await_child : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
       | _ -> await_task g b (ty - type_task_base) racing at
   )
 
-// The first child reports before the others start. All have one type,
+// Outside a queue race the first child reports first. All have one type,
 // which a numeral of the first one may have from another one.
 let race_children : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b task at -> (
     let count := load_word g (task_record task + 8);
     match count with
       | 0 -> failed_pair (lacking g lacking_expression at)
+      | _ when queued_race g (task + 1) count -> race_queue g b task count at
       | _ when takes_turns g (task + 1) -> failed_pair (lacking g lacking_expression at)
       | _ -> (
         let base := unwind_count g;

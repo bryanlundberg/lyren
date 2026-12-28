@@ -1,0 +1,500 @@
+// RUN.UNIT - Chapter 29. Scopes inside forked tasks.
+
+// The first wait in the inner scope gives the outer peer a turn.
+let inner_await := (
+  id := "RUN.UNIT.462",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let inner :=
+      | () -> with scope
+        let a := fork (
+          future (
+            log "start";
+            give_turn ();
+            log "end";
+            u32 1
+          )
+        )
+        a.await
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (inner ()))
+        let b := fork (
+          future (
+            log "peer";
+            u32 2
+          )
+        )
+        a.await + b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "peer", "end"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The body gives its queue a turn and then yields to the peer.
+let inner_body := (
+  id := "RUN.UNIT.463",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let inner :=
+      | () -> with scope
+        let t := fork (
+          future (
+            log "inner";
+            u32 1
+          )
+        )
+        log "before"
+        give_turn ()
+        log "after"
+        t.await
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (inner ()))
+        let b := fork (
+          future (
+            log "peer";
+            u32 2
+          )
+        )
+        a.await + b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("before", "inner", "peer", "after"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Dropping a task handle still leaves its work for scope exit.
+let inner_drain := (
+  id := "RUN.UNIT.464",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let inner :=
+      | () -> with scope
+        let a := fork (
+          future (
+            log "start";
+            give_turn ();
+            log "end";
+            u32 1
+          )
+        )
+        u32 5
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (inner ()))
+        let b := fork (
+          future (
+            log "peer";
+            u32 2
+          )
+        )
+        a.await + b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "peer", "end"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Keep the body result intact while finishing a task.
+let held_value := (
+  id := "RUN.UNIT.465",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let inner :=
+      | () -> with scope
+        let t := fork (
+          future (
+            give_turn ();
+            u32 2
+          )
+        )
+        (u32 4, u32 6, u32 8)
+
+    let main :=
+      | () -> with scope
+        let t := fork (future (inner ()))
+        let u := fork (future (u32 3))
+        (t.await, u.await)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "((4, 6, 8), 3)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A join of tasks can wait across turns of its parent.
+let inner_join := (
+  id := "RUN.UNIT.466",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let inner :=
+      | () -> with scope
+        let a := fork (
+          future (
+            log "one";
+            give_turn ();
+            log "last";
+            u32 1
+          )
+        )
+        let b := fork (
+          future (
+            log "two";
+            give_turn ();
+            u32 2
+          )
+        )
+        let (x, y) := (join (a, b)).await
+        x + y
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (inner ()))
+        let b := fork (
+          future (
+            log "peer";
+            u32 2
+          )
+        )
+        a.await + b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("one", "two", "peer", "last"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// After a full round the outer peer runs before the race continues.
+let inner_race := (
+  id := "RUN.UNIT.467",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let inner :=
+      | () -> with scope
+        let a := fork (
+          future (
+            log "a";
+            give_turn ();
+            give_turn ();
+            log "last";
+            u32 1
+          )
+        )
+        let b := fork (
+          future (
+            log "b";
+            give_turn ();
+            log "wins";
+            u32 2
+          )
+        )
+        let x := (race (a, b)).await
+        log "publish"
+        x
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (inner ()))
+        let b := fork (
+          future (
+            log "peer";
+            u32 2
+          )
+        )
+        a.await + b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("a", "b", "peer", "wins", "publish"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A pause reaches both enclosing queues.
+let three_levels := (
+  id := "RUN.UNIT.468",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let deeper :=
+      | () -> with scope
+        let t := fork (
+          future (
+            log "deep";
+            give_turn ();
+            log "awake";
+            u32 4
+          )
+        )
+        t.await
+
+    let inner :=
+      | () -> with scope
+        let t := fork (future (deeper ()))
+        let u := fork (
+          future (
+            log "near";
+            u32 3
+          )
+        )
+        let part := t.await
+        part + u.await
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (inner ()))
+        let b := fork (
+          future (
+            log "peer";
+            u32 2
+          )
+        )
+        a.await + b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("deep", "near", "peer", "awake"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An outer failure closes a paused descendant once.
+let cancel_await := (
+  id := "RUN.UNIT.469",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let fail_at : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let inner :=
+      | () -> with scope
+        let x := arc.new (token 1)
+        let a := fork (
+          future (
+            log "start";
+            give_turn ();
+            log "never";
+            x;
+            u32 1
+          )
+        )
+        a.await
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let a := fork (future (inner ()))
+          let b := fork (
+            future (
+              log "fail";
+              fail_at 7
+            )
+          )
+          a.await + b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "fail", "closed 1"),
+    drops := ("drop", "inner"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The race and its enclosing scope share a single cleanup.
+let cancel_race := (
+  id := "RUN.UNIT.470",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let fail_at : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let inner :=
+      | () -> with scope
+        let x := arc.new (token 1)
+        let a := fork (
+          future (
+            log "start";
+            give_turn ();
+            log "never";
+            x;
+            u32 1
+          )
+        )
+        let t := fork (
+          future (
+            give_turn ();
+            u32 9
+          )
+        )
+        (race (a, t)).await
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let a := fork (future (inner ()))
+          let b := fork (
+            future (
+              log "fail";
+              fail_at 7
+            )
+          )
+          a.await + b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "fail", "closed 1"),
+    drops := ("drop", "inner"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The outer failure also unwinds tasks left in a pending join.
+let cancel_join := (
+  id := "RUN.UNIT.471",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let fail_at : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let inner :=
+      | () -> with scope
+        let x := arc.new (token 1)
+        let a := fork (
+          future (
+            log "start";
+            give_turn ();
+            log "never";
+            x;
+            u32 1
+          )
+        )
+        let t := fork (
+          future (
+            give_turn ();
+            u32 9
+          )
+        )
+        let (l, r) := (join (a, t)).await
+        l + r
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let a := fork (future (inner ()))
+          let b := fork (
+            future (
+              log "fail";
+              fail_at 7
+            )
+          )
+          a.await + b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "fail", "closed 1"),
+    drops := ("drop", "inner"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// Poll the earlier deadline while the body itself waits for a later one.
+let inner_deadline := (
+  id := "RUN.UNIT.472",
+  source := raw """
+    let pass_time : u32 -> u32 -> () / async
+
+    let inner :=
+      | () -> with scope
+        let t := fork (
+          future (
+            log "start";
+            pass_time 0 1000000;
+            log "end";
+            u32 2
+          )
+        )
+        pass_time 0 150000000
+        log "body"
+        t.await
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (inner ()))
+        let b := fork (
+          future (
+            log "peer";
+            u32 2
+          )
+        )
+        a.await + b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "peer", "end", "body"),
+    native := pass,
+    heap := "0",
+  ),
+)

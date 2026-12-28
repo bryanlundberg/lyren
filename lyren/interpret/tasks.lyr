@@ -27,8 +27,7 @@ let scope_failed := 1
 
 // Who has a turn when the running code gives its own up, in run_turns: the tasks of
 // the innermost scope, whose body runs, the others beside the task or child that runs,
-// or some that no queue has, as those around a scope inside a task and what stands
-// beside a task in a join or a race. The run is unsupported then.
+// or both for a nested scope. A mixed group has no common queue.
 let turns_body := 0
 
 let turns_task := 1
@@ -37,42 +36,72 @@ let turns_kept := 2
 
 // As turns_kept, but only the selected task runs. Its queue entry stays
 // in place until the next round skips it.
-let turns_race := 3
+let turns_race   := 4
 
-// What wait_for_tasks waits for, unless it is a task: all of them, or one turn of each.
+let turns_nested := 3
+
+// Wait for a task, the product of a race, all tasks or one turn of each.
 let until_empty := 0
 
 let until_round := 1
 
 // A failure of the body or of a task ends the scope. The value of the body and
 // the tasks that wait are dropped, and none of these starts.
-let tasks_within : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v body at -> (
+let tasks_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v body open at -> (
     let around := load_word v run_open_tasks;
     let _      := new_value v value_answers (load_word v run_handlers) 0 0 at;
     let scope  := new_value v value_tasks 0 0 around at;
     match run_halted v with
       | true  -> 0
       | false -> (
-        let _     := mark_node v scope;
-        let _     := store_word v run_open_tasks scope;
-        let turns := load_word v run_turns;
-        let _     := match turns with
+        let _ := mark_node v scope;
+        let _ := match load_word v run_turns with
           | 0 -> 0
-          | _ -> store_word v run_turns turns_kept;
-        let value := evaluate b v body take_consume;
-        let _     := wait_for_tasks b v scope until_empty at;
-        let _     := store_word v run_turns turns;
-        let _     := store_word v run_open_tasks around;
-        match run_halted v with
-          | false -> value
-          | true  -> (
-            let _ := match value with
-              | 0 -> 0
-              | _ -> drop_value b v value at;
-            drop_waiting b v (value_first v scope) at
-          )
+          | _ -> hand_open v open body;
+        poll_scope b v scope body 0 at
       )
+  )
+
+// The body can pause while it owns its bindings, or finish and leave a
+// result pending until the last task completes. Keep the queue in both
+// cases, but restore the enclosing queue before returning to the caller.
+let poll_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v scope body held at -> (
+    let turns := load_word v run_turns;
+    let _     := store_word v run_open_tasks scope;
+    let _     := match turns with
+      | 0               -> 0
+      | 2               -> 0
+      | 4               -> 0
+      | _ when body = 0 -> store_word v run_turns turns_nested
+      | _ when body = open_node v body -> store_word v run_turns turns_nested
+      | _                              -> store_word v run_turns turns_kept;
+    let value := match true with
+      | _ when 0 < body      -> evaluate b v body take_consume
+      | _ when paused v held -> resume_pause b v held at
+      | _                    -> held;
+    let _ := match true with
+      | _ when paused v value -> 0
+      | _ when run_halted v   -> 0
+      | _ when load_word v run_turns = turns_nested ->
+        wait_for_tasks b v scope until_round at
+      | _ -> wait_for_tasks b v scope until_empty at;
+    let _ := store_word v run_turns turns;
+    let _ := store_word v run_open_tasks (value_third v scope);
+    match true with
+      | _ when run_halted v            -> drop_tasks b v scope value at
+      | _ when paused v value          -> pause_step v step_tasks scope value at
+      | _ when 0 < value_first v scope -> pause_step v step_tasks scope value at
+      | _                              -> value
+  )
+
+let drop_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v scope held at -> (
+    let _ := match held with
+      | 0 -> 0
+      | _ -> drop_pending b v held at;
+    drop_waiting b v (value_first v scope) at
   )
 
 // Runs nothing after a failure. A handler around the fork or the await does not
@@ -89,16 +118,18 @@ let wait_for_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let _        := store_word v run_handlers (value_first v (scope - 16));
       let _        := match turns with
         | 0 -> store_word v run_turns turns_task
+        | 3 -> store_word v run_turns turns_task
         | _ -> 0;
-      let _ := match awaited with
-        | 1 -> run_round b v scope (count_waiting v (value_first v scope) 0) at
-        | 0 -> run_waiting b v scope awaited at
-        | _ when turns = turns_race -> (
-          let held := value_first v awaited;
-          let _    := store_word v (awaited + 4) 0;
-          poll_task b v scope awaited held at
-        )
-        | _                         -> run_waiting b v scope awaited at;
+      let last := match true with
+        | _ when awaited = until_round -> value_second v scope
+        | _ when turns = turns_nested  -> value_second v scope
+        | _                            -> 0;
+      let _ := match true with
+        | _ when awaited < 2 -> run_waiting b v scope 0 last at
+        | _ when value_kind v awaited = value_product ->
+          race_round b v scope awaited at
+        | _ when turns = turns_race -> poll_in_place b v scope awaited at
+        | _                         -> run_waiting b v scope awaited last at;
       let _ := store_word v run_turns    turns;
       let _ := store_word v run_handlers handlers;
       let _ := store_word v 72 provider;
@@ -108,8 +139,8 @@ let wait_for_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // An ordinary await also starts the tasks up to the next one that paused.
 // A race must close first, before that could start a loser.
-let run_waiting : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v scope awaited at -> (
+let run_waiting : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v scope awaited last at -> (
     let task := value_first v scope;
     match task with
       | 0 -> 0
@@ -117,7 +148,9 @@ let run_waiting : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when wait_ends v awaited task -> 0
       | _ -> (
         let _ := run_task b v scope task at;
-        run_waiting b v scope awaited at
+        match task = last with
+          | true  -> 0
+          | false -> run_waiting b v scope awaited last at
       )
   )
 
@@ -127,35 +160,28 @@ let wait_ends : bytes -> u32 -> u32 -> bool :=
     | _ when opposite (get (v, awaited + 1) = task_done) -> false
     | _ -> paused v (value_first v task)
 
-let count_waiting : bytes -> u32 -> u32 -> u32 :=
-  | v task count -> match task with
-    | 0 -> count
-    | _ -> count_waiting v (value_third v task) (count + 1)
+// Poll a race participant without adding a second queue link. The
+// original link will be skipped once the group takes or cancels it.
+let poll_in_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v scope task at -> (
+    let held := value_first v task;
+    let _    := store_word v (task + 4) 0;
+    poll_task b v scope task held false at
+  )
 
-let run_round : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v scope count at -> match count with
-    | 0 -> 0
-    | _ when run_halted v            -> 0
-    | _ when value_first v scope = 0 -> 0
-    | _ -> (
-      let _ := run_task b v scope (value_first v scope) at;
-      run_round b v scope (count - 1) at
-    )
-
-// A cancelled task keeps its place in the queue until its turn, but holds
-// nothing. This also preserves the count of turns left in a round.
+// A cancelled task keeps its place in the queue until its turn.
 let run_task : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v scope task at -> (
     let _ := store_word v (scope + 4) (value_third v task);
     match value_first v task with
       | 0    -> 0
-      | held -> poll_task b v scope task held at
+      | held -> poll_task b v scope task held true at
   )
 
 // An arena that a task made is left to the run, see claim, but one of a task
 // that paused has no owner yet.
-let poll_task : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v scope task held at -> (
+let poll_task : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b v scope task held enqueue at -> (
     let before := load_word v 76;
     let _      := note_start v held;
     let result := match paused v held with
@@ -168,9 +194,9 @@ let poll_task : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
       | true  -> (
         let _ := store_word v (task + 4) result;
-        let _ := match load_word v run_turns = turns_race with
-          | true  -> lacking v lacking_call at
-          | false -> queue_task v scope task;
+        let _ := match enqueue with
+          | true  -> queue_task v scope task
+          | false -> 0;
         match load_word v 76 = before with
           | true  -> 0
           | false -> lacking v lacking_call at
@@ -195,6 +221,7 @@ let give_turn : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0 when scope = 0 -> 0
       | 0                -> wait_for_tasks b v scope until_round at
       | 1 when 0 < open  -> 0
+      | 3 when 0 < open  -> wait_for_tasks b v scope until_round at
       | _                -> lacking v lacking_call at;
     match true with
       | _ when run_halted v -> 0
@@ -259,22 +286,24 @@ let fork_future : bytes -> u32 -> u32 -> u32 :=
 
 // The await of a task takes its result. When a later task fails before the await
 // has it, the result has no owner left and drops here. No task awaits another one of
-// its scope, which the checker does not support yet, so an await never pauses itself.
-let await_task : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v task at -> (
+// its scope. An await in a nested scope yields between rounds.
+let await_task : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v task open at -> (
     let _ := match get (v, task + 1) = task_done with
       | true  -> 0
       | false -> wait_for_tasks b v (value_second v task) task at;
-    match run_halted v with
-      | false -> (
+    match true with
+      | _ when run_halted v -> (
+        let _ := drop_task b v task at;
+        0
+      )
+      | _ when get (v, task + 1) = task_done -> (
         let result := value_first v task;
         let _      := store_word v (task + 4) 0;
         result
       )
-      | true  -> (
-        let _ := drop_task b v task at;
-        0
-      )
+      | _ when 0 < open -> pause_step v step_task task 0 at
+      | _               -> lacking v lacking_call at
   )
 
 // The owner of a task has its result. Dropping it never stops the task.

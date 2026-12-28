@@ -64,6 +64,14 @@ If a task fails, each frame that is left goes on with a failure that no `attempt
 catches, in the order of the forks. So it drops what it holds as after any other
 failure.
 
+[queues.lyr](queues.lyr) marks functions reachable from a fork. A scope
+in such a function can suspend its own queue. Its wait stops at the old
+tail so a task that just paused cannot take another turn ahead of an
+outer peer. The frame holds the scope and a suspended body, an awaited
+task or a request to finish the queue. The caller keeps the scope on
+its unwind stack until the wait ends. See the
+[nested scopes](../.x/tests/evaluation/units/task_turns.lyr).
+
 ## Children that pause
 
 A local `join` or `race` can take futures that own [counted handles](counts.md).
@@ -120,6 +128,12 @@ these exits with the evaluator. The
 that a task given one turn before a race or a failed join releases its
 last strong handle and delivers its log before the caller continues,
 including when that turn sent it to another worker.
+
+A [race of tasks](../.x/tests/evaluation/units/task_races.lyr) keeps the
+task numbers in input order in a frame. It checks for completed results
+before polling any task. Each poll stops at a pause or a terminal report
+without adding a second queue entry. The first report closes the race.
+An unfinished round of a race inside a task yields to the enclosing queue.
 
 For a [delayed cleanup](../elaborate/results.md#delayed-cleanup) a cancellation
 at a point in the protected rest crosses the first implicit `attempt`.
@@ -450,10 +464,10 @@ A pause is an unsupported `expression`
 
 - while the function has a handler of its own open, since its record nests in the machine,
 - in the code of a handler,
-- in a child of `join` or `race` beside a task, or whose sibling is a `join` or a `race`
-  itself,
-- in a race of tasks,
-- in a task or a child that has a scope of its own with a pause.
+- in a `join` or `race` mixing local children with submitted tasks,
+- in a scope inside a local child of `join` or `race`.
+
+A race of submitted tasks currently requires a single source scope.
 
 An await in an arm, an `attempt` or a handler of a task that no earlier await took is
 unsupported too, also where a queue without pauses would have run the task by then.

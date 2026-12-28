@@ -243,6 +243,12 @@ that wait already and goes on where it was, so two tasks can alternate, as
   paused drops its bindings as a failure at its pause would, the innermost first.
 - Without a scope `give_turn` does nothing.
 
+A scope inside a task keeps its own queue. A wait that still needs another
+round yields to the enclosing queue. A suspended body keeps its bindings.
+After the body finishes, the scope holds its result until its remaining
+tasks finish. An outer failure cancels both kinds of wait. See
+[RUN.UNIT.462–472](../.x/tests/evaluation/units/task_turns.lyr).
+
 A native program has the same order, see [turns](../generate/turns.md). The
 evaluator walks the tree, so a pause has to leave the native frames of the walk and
 make them again. [pauses.lyr](pauses.lyr) does so for the levels that can keep what they
@@ -269,9 +275,7 @@ A turn is `unsupported` elsewhere:
 
 - in an operand, an argument, a guard, an indexed or traced write and under
   a user-defined handler,
-- in a scope inside a task or a child, where others that no queue has would have to run
-  too,
-- beside a task in a `race`, or in a `join` that has other children too,
+- in a `join` or `race` that mixes tasks with local children,
 - where a value that is still being made holds an arena. One that a binding of the task or
   the child holds waits with it.
 
@@ -310,6 +314,12 @@ When the first child of a race is a task, it runs in place, even if another
 child was queued before it. Ordinary handle drop still lets the task run.
 [RUN.UNIT.443–452](../.x/tests/evaluation/units/child_turns.lyr) check these
 paths in the evaluator and in [native code](../generate/turns.md#children-that-pause).
+
+For a race of tasks from one scope, first check for completed results
+in input order. Otherwise poll just those tasks in place, once per round
+in input order, stopping at the first report. Cancel unfinished losers
+and drop unused results before delivering the winner. See
+[RUN.UNIT.453–461](../.x/tests/evaluation/units/task_races.lyr).
 
 When the [protected rest of a cleanup](../elaborate/results.md#delayed-cleanup)
 pauses, its first binding keeps the paused evaluation. A normal resumption

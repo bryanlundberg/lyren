@@ -123,6 +123,8 @@ the loop ends the sequence protected by `let _ := with (attempt u8);`.
 one round per parent turn in [RUN.UNIT.220](../lyren/.x/tests/evaluation/units/child_turns.lyr).
 Replay [431–442](../lyren/.x/tests/evaluation/units/nested_turns.lyr) for
 result transfer and destructor order before and after the first pause.
+[453–461](../lyren/.x/tests/evaluation/units/task_races.lyr) cover races of tasks.
+[462–472](../lyren/.x/tests/evaluation/units/task_turns.lyr) cover nested scopes.
 
 The [names of the checker](../lyren/elaborate/limits.md#local-names) are found by a row
 for each spelling, which also keeps the newest binding and the declaration. Suite 43

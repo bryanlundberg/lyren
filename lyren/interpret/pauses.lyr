@@ -68,6 +68,15 @@ let step_product := 12
 // An explicit attempt keeps its selected type, source offset and result use.
 let step_attempt := 13
 
+// A nested scope keeps its queue and either the body or a final value.
+let step_tasks := 14
+
+let step_task  := 15
+
+let step_race  := 16
+
+let step_join  := 17
+
 // What run_open_node holds between the start of an open call and its clause.
 let in_open := 1
 
@@ -221,6 +230,10 @@ let resume_pause : bytes -> bytes -> u32 -> u32 -> u32 :=
         )
         | 12 -> resume_product b v pause at
         | 13 -> resume_attempt b v pause at
+        | 14 -> poll_scope b v (value_first v pause) 0 (value_third v pause) at
+        | 15 -> await_task b v (value_first v pause) in_open at
+        | 16 -> race_tasks b v (value_first v pause) in_open at
+        | 17 -> run_scope b v (value_first v pause) in_open at
         | _  -> go_on_turn b v (value_first v pause) at
     )
 
@@ -308,20 +321,24 @@ let drop_pause : bytes -> bytes -> u32 -> u32 -> u32 :=
     let inner := value_third v pause;
     let base  := run_binding_count v;
     match step_of v pause with
-      | 0 -> forget_request v about
-      | 5 -> (
+      | 0  -> forget_request v about
+      | 5  -> (
         let _ := drop_pending b v inner at;
         drop_value b v about at
       )
-      | 6 -> drop_slots b v inner at
-      | 4 -> (
+      | 6  -> drop_slots b v inner at
+      | 14 -> drop_tasks b v about inner at
+      | 15 -> drop_task b v about at
+      | 16 -> release_children b v about at
+      | 17 -> release_children b v (value_first v about) at
+      | 4  -> (
         let (floor, running, outer) :=
           swap_frame v base (value_first v about) (value_second v about);
         let _ := drop_scope b v pause base at;
         let _ := swap_frame v floor running outer;
         0
       )
-      | _ -> drop_scope b v pause base at
+      | _  -> drop_scope b v pause base at
   )
 
 let drop_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -359,6 +376,10 @@ let pause_keeps : bytes -> bytes -> u32 -> u32 -> bool :=
   | b v pause value -> match true with
     | _ when pause = 0 -> false
     | _ when step_of v pause = step_scope -> slots_keep b v (value_third v pause) value
+    | _ when step_of v pause = step_tasks ->
+      match waiting_keeps b v (value_first v (value_first v pause)) value with
+        | true  -> true
+        | false -> awaits_loan b v (value_third v pause) value
     | _ when rows_keep b v (value_second v pause) value  -> true
     | _ when pause_keeps b v (value_third v pause) value -> true
     | _ when step_of v pause = step_retained ->
