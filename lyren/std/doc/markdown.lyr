@@ -45,6 +45,7 @@ let blocks : bytes -> (bytes, bytes) -> u32 -> bool -> u32 :=
         | 9               -> list s w i false
         | 10              -> list s w i true
         | 11 -> paragraph s w (i + 2) end "<blockquote><p>" "</p></blockquote>\n"
+        | 13 -> table s w i end
         | _ when lead -> prose s w i end "<p class=\"lede\">"
         | _           -> prose s w i end "<p>";
       let first := match kind with
@@ -62,6 +63,7 @@ let block_kind : bytes -> u32 -> u32 -> u32 :=
     | _ when prefix s i "- "  -> 9
     | _ when prefix s i "* "  -> 9
     | _ when prefix s i "> "  -> 11
+    | _ when at s i = 124     -> 13
     | _ when digit (at s i) -> match prefix s (digits s i) ". " with
       | true  -> 10
       | false -> 12
@@ -206,6 +208,110 @@ let items : bytes -> (bytes, bytes) -> u32 -> bool -> u32 :=
         )
         | _                                -> i
     )
+
+// A row of names, a row of dashes and the rows below them. Every row has as many cells as
+// the first one.
+let table : bytes -> (bytes, bytes) -> u32 -> u32 -> u32 :=
+  | s w i end -> (
+    let columns := cells s i end 0;
+    let rule    := end + 1;
+    let stop    := seek s rule (size s) 10;
+    match true with
+      | _ when size s < rule + 1             -> fail w
+      | _ when opposite (dashes s rule stop) -> fail w
+      | _ when cells s rule stop 0 - columns = 0 -> (
+        let _    := emit w "<table>\n<thead>\n";
+        let _    := row s w i end "<th scope=\"col\">" "</th>";
+        let _    := emit w "</thead>\n<tbody>\n";
+        let next := rows s w (stop + 1) columns;
+        let _    := emit w "</tbody>\n</table>\n";
+        next
+      )
+      | _                                        -> fail w
+  )
+
+let rows : bytes -> (bytes, bytes) -> u32 -> u32 -> u32 :=
+  | s w i columns -> match at s i with
+    | 124 -> (
+      let end := seek s i (size s) 10;
+      let _   := match cells s i end 0 = columns with
+        | true  -> row s w i end "<td>" "</td>"
+        | false -> fail w;
+      rows s w (end + 1) columns
+    )
+    | _   -> i
+
+// Whether a row holds dashes alone, three or more in a cell.
+let dashes : bytes -> u32 -> u32 -> bool :=
+  | s i end -> match prefix s i "| ---" with
+    | false -> false
+    | true  -> (
+      let stop := past_dashes s (i + 5);
+      match true with
+        | _ when opposite (prefix s stop " |") -> false
+        | _ when stop + 2 = end                -> true
+        | _                                    -> dashes s (stop + 1) end
+    )
+
+let past_dashes : bytes -> u32 -> u32 :=
+  | s i -> match at s i with
+    | 45 -> past_dashes s (i + 1)
+    | _  -> i
+
+// How many cells a row has, or zero if no bar ends it.
+let cells : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s i end n -> match true with
+    | _ when i + 1 = end -> n
+    | _ -> (
+      let stop := cell_end s (i + 1) end;
+      match stop with
+        | _ when stop = end -> 0
+        | _                 -> cells s stop end (n + 1)
+    )
+
+// The bar behind a cell. One behind a backslash or in a code span belongs to the cell.
+let cell_end : bytes -> u32 -> u32 -> u32 :=
+  | s i end -> match true with
+    | _ when end < i + 1  -> end
+    | _ when at s i = 124 -> i
+    | _ when at s i = 92  -> cell_end s (i + 2) end
+    | _ when at s i = 96  -> cell_end s (seek s (i + 1) end 96 + 1) end
+    | _                   -> cell_end s (i + 1) end
+
+let row : bytes -> (bytes, bytes) -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | s w i end open close -> (
+    let _ := emit w "<tr>";
+    let _ := row_cells s w i end open close;
+    emit w "</tr>\n"
+  )
+
+let row_cells : bytes -> (bytes, bytes) -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | s w i end open close -> match end < i + 2 with
+    | true  -> 0
+    | false -> (
+      let stop  := cell_end s (i + 1) end;
+      let start := past_blanks s (i + 1) stop;
+      let _     := emit w open;
+      let _     := inline s w start (before_blanks s start stop);
+      let _     := emit w close;
+      row_cells s w stop end open close
+    )
+
+let past_blanks : bytes -> u32 -> u32 -> u32 :=
+  | s i end -> match true with
+    | _ when i = end     -> i
+    | _ when at s i = 32 -> past_blanks s (i + 1) end
+    | _                  -> i
+
+let before_blanks : bytes -> u32 -> u32 -> u32 :=
+  | s start end -> match true with
+    | _ when end = start         -> end
+    | _ when at s (end - 1) = 32 -> before_blanks s start (end - 1)
+    | _                          -> end
+
+let opposite : bool -> bool :=
+  | true  -> false
+  | false -> true
 
 let prose : bytes -> (bytes, bytes) -> u32 -> u32 -> bytes -> u32 :=
   | s w i end open -> paragraph s w i (continue_line s end) open "</p>\n"

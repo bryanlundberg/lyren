@@ -121,6 +121,10 @@ The renderer implements a small Markdown dialect for documentation.
 - A blank line ends a paragraph. A line beginning with `> ` is a quotation.
   Consecutive lines beginning with `- `, `* `, or decimal digits followed by
   a dot and a space make flat lists. Use one line per item.
+- A line beginning with `|` starts a table: a row of names, a row with three or more
+  dashes in each cell, and the rows below them. Every row ends with a bar and has as many
+  cells as the first one, or the article is refused. Put a backslash before a bar that
+  belongs to a cell. A code span needs none.
 - Backticks delimit inline code, one pair of asterisks gives emphasis,
   two give strong emphasis. Escape punctuation with a backslash. Inline
   spans have plain text bodies. The renderer escapes HTML characters.
