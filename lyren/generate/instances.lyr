@@ -82,6 +82,7 @@ let unbound : bytes -> bytes -> u32 -> u32 -> bool :=
     match true with
       | _ when 0 < head -> unbound_applied g b row head (next_sibling b head)
       | _ when 0 < part -> unbound_among g b row part
+      | _ when 0 < free_length g b row node -> true
       | _ -> match generic_part g b node with
         | 0 -> false
         | _ -> (
@@ -98,6 +99,30 @@ let unbound_among : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when unbound_side g b row (part_written b part) -> true
     | _ -> unbound_among g b row (next_sibling b part)
 
+// The checker gives the row an implicit index. For an explicit (n : nat),
+// the argument still runs, and the checked array type tells the instance
+// its length even when the clause gives n another name.
+let free_length : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b row written -> (
+    let head := prelude_head g b (unwrapped b written);
+    match true with
+      | _ when opposite (prelude_code b head = word_array) -> 0
+      | _ when opposite (checked_unit g) -> 0
+      | _ -> (
+        let name := unwrapped b (sibling_of b (next_sibling b head));
+        match true with
+          | _ when opposite (node_kind b name = tree_name) -> 0
+          | _ when opposite (names_input g b name)         -> 0
+          | _ when 0 < found_type g b row name             -> 0
+          | _                                              -> name
+      )
+  )
+
+let learn_length : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g b row pattern count at -> match free_length g b row (input_written b pattern) with
+    | 0    -> false
+    | name -> fill_row g (row_record row) name (fin_type g count at) at 0
+
 // Check an argument of type ty against its input, whose type is expected
 // unless that is zero, and fill the row. Return the type that the input takes,
 // or zero after a verdict. The checker reads the types that surround a call
@@ -105,17 +130,24 @@ let unbound_among : bytes -> bytes -> u32 -> u32 -> bool :=
 // row knows only the arguments so far. So a type that does not fit a parameter
 // is a missing instance, never a type error.
 let fit_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b row pattern argument ty expected -> (
+  | g b row pattern argument ty known -> (
     let written := match row with
       | 0 -> 0
       | _ -> input_written b pattern;
     let named := match written with
       | 0 -> false
       | _ -> names_parameter g b written;
-    let lent := match expected = type_str with
+    let lent := match known = type_str with
       | false -> false
       | true  -> node_kind b (unwrapped b argument) = tree_string;
-    let at   := node_start b argument;
+    let at       := node_start b argument;
+    let expected := match true with
+      | _ when written = 0            -> known
+      | _ when 0 < known              -> known
+      | _ when opposite (is_array ty) -> known
+      | _ when learn_length g b row pattern (array_length g ty) at ->
+        expected_input g b row pattern
+      | _                                                          -> known;
     let open := match expected with
       | 0 -> open_input b pattern
       | _ -> false;

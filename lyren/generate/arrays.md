@@ -558,9 +558,17 @@ from there.
 
 The checker finds the number of each use, see [indices.md](../elaborate/indices.md),
 and request `E` hands it over: a number and the inputs of the function around the use
-that it adds, whose own instance has theirs. This filter looks for none itself, so
+that it adds, whose own instance has theirs. For an implicit index,
 without the table such a call is unsupported `instance`, and so is one whose number no
 word holds. No instance takes a word for `n`.
+
+An explicit `(n : nat)` still passes its value at run time. The checker has
+established that an argument for `array t n` has that length. With its answers,
+[the call](instances.lyr) can fill the same row from the argument's array type.
+A literal gives its count before the elements are read, so even `[]` gets its
+element type. A partial call can wait for the array. A read such as `xs[1]`
+that needs a bounds check can fail in one instance and succeed in another,
+as in [TYP.INDEX.056](../.x/tests/types/indices/explicit.lyr).
 
 [Closed indices](../.x/spec/42-inference.md#closed-indices) compute with
 naturals. Both filters use [checked arithmetic](indices/words.lyr) for

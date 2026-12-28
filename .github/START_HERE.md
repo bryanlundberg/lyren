@@ -211,6 +211,10 @@ Both generator filters use
 [checked index arithmetic](../lyren/generate/arrays.md#lengths-that-a-call-finds).
 [Suite 41](../tests/compiler/placement/lists/index.txt) exercises array lengths
 and `fin` bounds without a prior check.
+After `./x boot --jobs 1`, the [native replay](../lyren/.x/tests/reproduce.md)
+of [TYP.INDEX.047](../lyren/.x/tests/types/indices/explicit.lyr) gives `2`
+when a call forwards an explicit length and its array. A length available
+only through `ref (array t n)` still needs a loan to tell the instance.
 The [hexadecimal reader](../lyren/std/num/words/hex.lyr) returns `option u4`.
 [literal_hex](../tests/compiler/placement/values/literal_hex.lyr) checks both
 letter cases in a word and in a wider numeral.
