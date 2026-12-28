@@ -143,8 +143,9 @@ let read : option u32 -> u32 :=
 
 - Request `I` of the group filter lists the words that a module uses and does not import.
   [needed.lyr](needed.lyr) reads them on the walk that looks for recursive groups, so a
-  local or a declaration of that name goes before the word, as in every check. `lyr fix`
-  [writes the imports](../build/next.md#missing-imports). Request `P` counts the words of
+  local or a declaration of that name goes before the word, as in every check, and so does
+  an imported module in front of a dot, as in `vec.push`. `lyr fix` [writes the
+  imports](../build/next.md#missing-imports). Request `P` counts the words of
   proofs too, such as `elim` and `path`, which only the dependent checker reads so far. This
   dialect takes an import of one and refuses a use for `scope`.
 
