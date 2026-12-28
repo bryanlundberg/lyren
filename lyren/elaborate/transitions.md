@@ -300,8 +300,6 @@ A `mut phase` is no `mut u32`, and neither is it a loan of another refinement.
 - A payload that is no integer, such as a text or an owned value, and one with labels. A
   sum with type parameters.
 - An atomic cell of a sum with a payload. One of [states without](atomics.md#states) works.
-- A constant that is written `u32 0`, which the prover does not read. Write
-  `let idle : u32 := 0`.
 - The value that a local starts with, but for the case above. Read the place before the
   first write.
 - A write in a function value to a place that it captured.
