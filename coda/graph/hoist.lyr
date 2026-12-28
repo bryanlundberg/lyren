@@ -262,15 +262,43 @@ let try_hoist : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> hoist_op b p v left right room
       | _ -> 0
 
-// Let the part of `(x + y) * c` that does not change go in front of the loop.
+// Let the part of `(x + y) * c` or `(x + y) + k` that does not change go in front of the loop.
 let try_spread : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b p at v -> match product_at b at with
-    | other -> 0
-    | times (s, c) -> match can_spread b at v s with
+  | b p at v -> match changed_at b at with
+    | nothing -> 0
+    | sum_with (s, it) -> match can_spread b at v s with
       | false -> 0
-      | true  -> stand.definition b s |> spread_sum b p at v c
+      | true  -> stand.definition b s |> spread_sum b p at v it
 
-let spread_sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// The literal that comes to a sum, in a product or in a sum around it.
+let change := (
+  | with_factor u32
+  | with_offset u32
+)
+
+let changed := (
+  | nothing
+  | sum_with (u32, change)
+)
+
+let changed_at : bytes -> u32 -> changed :=
+  | b at -> match product_at b at with
+    | times (s, c) -> sum_with (s, with_factor c)
+    | other -> match code.operation b at + 256 * code.type b at with
+      | 1 -> offset_from b (cells.load b (at + 2)) (cells.load b (at + 4))
+      | _ -> nothing
+
+let offset_from : bytes -> u32 -> u32 -> changed :=
+  | b x y -> match is_literal b y with
+    | true  -> sum_with (x, with_offset (word_of b y))
+    | false -> match is_literal b x with
+      | true  -> sum_with (y, with_offset (word_of b x))
+      | false -> nothing
+
+let word_of : bytes -> u32 -> u32 :=
+  | b v -> cells.load4 b (stand.definition b v + 2)
+
+let spread_sum : bytes -> u32 -> u32 -> u32 -> change -> u32 -> u32 :=
   | b p at v c sum -> (
     let x := cells.load b (sum + 2);
     let y := cells.load b (sum + 4);
@@ -310,20 +338,30 @@ let is_literal : bytes -> u32 -> bool :=
     | at -> code.operation b at = 0
 
 // Only y stays the same. If x is a product as well, both factors come together.
-let spread_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b p at v c x y -> match is_literal b x with
+let spread_parts : bytes -> u32 -> u32 -> u32 -> change -> u32 -> u32 -> u32 :=
+  | b p at v it x y -> match is_literal b x with
     | true  -> 0
-    | false -> (
+    | false -> match it with
+      | with_factor c -> spread_factors b p at v c x y
+      | with_offset k -> spread_rows b p at v (x, 0) (y, k)
+
+let spread_factors : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p at v c x y -> (
       let inner := match stand.definition b x with
         | 0    -> other
         | from -> product_at b from;
       let changing := match inner with
         | other        -> (x, c)
         | times (u, k) -> (u, k * c);
-      let _ := stand.mark_hoists b;
-      let _ := flow.ending b p |> spread.add b (v, at) changing (y, c) p;
-      1
+      spread_rows b p at v changing (y, c)
     )
+
+let spread_rows : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> u32 :=
+  | b p at v changing steady -> (
+    let _ := stand.mark_hoists b;
+    let _ := flow.ending b p |> spread.add b (v, at) changing steady p;
+    1
+  )
 
 // A value and the small literal that multiplies it, as a product or as a shift.
 let product := (
