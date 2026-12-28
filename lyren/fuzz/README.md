@@ -76,21 +76,25 @@ The program has two pages of memory. Two things make a wrong drop visible:
 
 - Behind each statement it makes two new boxes and mixes both into its result,
   so a block that was given back twice gives a wrong number.
-- `main` holds arrays in boxes while the loop runs: five of 16 KiB and one each
-  of 8 KiB, 1 KiB, 512 and 256 bytes. 320 bytes of the heap are left, so a box
-  that is lost in one turn of six ends a run of 300 turns with `oom`. The
-  evaluator has no such limit.
+- `main` holds arrays in boxes while the loop runs, and 320 bytes of the heap
+  are left, so a box that is lost in one turn of six ends a run of 300 turns
+  with `oom`. The evaluator has no such limit.
 
 `next_coda` starts the heap behind the frames and behind the room of every
 string literal of the source. So the log lines of all statements are literals of
-one function, `say`, which every program has in full. The target looks for the
-start of the heap in the module and fails a program whose heap is elsewhere with
-a line that says so, before a change of the frames or the texts could show as
-`oom`.
+one function, `say`, which every program has in full. The target reads where the
+heap starts from the module. If that is not where the program was drawn for, it
+draws the program once more for that start, and the generator fills the room
+down to 320 bytes, so a change of the frames or the texts needs no change here.
+Past 1 KiB more than usual the ballast cannot make up for it, and the target
+fails with a line that gives the start: then the ballast in
+[program.lyr](program.lyr) has to shrink.
 
 The evaluator has to give a value: a drawn program catches all that it can fail
 with but `oom`, so another end of an accepted program is a failure by itself.
-The native program gets 5 seconds of processor time.
+The native program gets 5 seconds of processor time. That limit is processor
+time only, so a program that sleeps in the system still hangs the run. A run
+that is killed leaves its files in `.work/fuzz/native`.
 
 A failing program is made smaller first: each statement that it fails without
 in the same way is left out, and it runs three turns if that is enough. Its

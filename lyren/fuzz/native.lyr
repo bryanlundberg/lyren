@@ -16,24 +16,24 @@ let fuzz_native_pages := "\x02"
 // Three steps of six statements, see program.lyr.
 let fuzz_native_drawn := 18
 
-// Where the heap of a drawn program starts in its module: 320 bytes below the end
-// of the two pages that the ballast of program.lyr leaves. A change of next_coda
-// that moves it, such as one of its frames or its texts, has to be met by a change
-// of the ballast, or a lost box and oom would mean nothing.
-let fuzz_native_heap := 38848
+// The start of the heap that a drawn program is made for, and the highest at
+// which its ballast still leaves 320 bytes free, see program.lyr.
+let fuzz_native_start   := 38848
+
+let fuzz_native_highest := 39872
 
 // What a program gave: the status of its process, its stdout and its stderr.
 let fuzz_native_gave := new (u32, u32, u32)
 
 // What a run of both sides came to. A failure has a kind, by which a smaller
 // program is held to the same failure, and what to print about it. The kind of
-// another stdout is 1, that of a filter's fault 2 and that of a heap at another
-// place 3. A status of a process is
+// another stdout is 1 and that of a filter's fault 2. A status of a process is
 // below 65,536, so 65,536 and the status of the native program is one kind, and
 // 131,072 and a status that no drawn program gives to lyr is another.
 let fuzz_native_end := (
   | fuzz_ended fuzz_end
   | fuzz_broke (u32, u32)
+  | fuzz_moved u32
 )
 
 // The object of a native program, or how the run ends without one.
@@ -43,35 +43,57 @@ let fuzz_native_object := (
 )
 
 // A failing program is saved in its smallest form, and both answers go to stderr.
+// One whose heap cannot be filled to the usual room is not judged.
 let fuzz_native_once : u32 -> u32 -> u32 :=
   | target seed -> (
-    let source := fuzz_native_draw seed 0 0;
-    match fuzz_native_judge source with
+    let (source, verdict) := fuzz_native_try seed 0 0;
+    match verdict with
       | fuzz_ended end -> fuzz_native_leave end
+      | fuzz_moved _   -> (
+        let _ := log source;
+        let _ := fuzz_native_told verdict;
+        fuzz_stop target seed source
+      )
       | fuzz_broke (kind, _) -> (
-        // No smaller program moves the heap back.
-        let smaller := match kind with
-          | 3 -> source
-          | _ -> fuzz_native_smallest seed kind;
-        let _ := log smaller;
-        let _ := fuzz_native_judge smaller |> fuzz_native_told;
+        let smaller := fuzz_native_smallest seed kind;
+        let _       := log smaller;
+        let _       := fuzz_native_judge smaller |> fuzz_native_told;
         fuzz_stop target seed smaller
       )
+  )
+
+// A program is drawn for one start of the heap. If its module has another, it is
+// drawn once more for that one, so a change of the frames or the texts of
+// next_coda needs no change here.
+let fuzz_native_try : u32 -> u32 -> u32 -> (u32, fuzz_native_end) :=
+  | seed dropped laps -> (
+    let usual   := fuzz_native_draw seed dropped laps fuzz_native_start;
+    let verdict := fuzz_native_judge usual;
+    match verdict with
+      | fuzz_moved found -> (
+        let again := fuzz_native_draw seed dropped laps found;
+        (again, fuzz_native_judge again)
+      )
+      | fuzz_ended _     -> (usual, verdict)
+      | fuzz_broke _     -> (usual, verdict)
   )
 
 let fuzz_native_smallest : u32 -> u32 -> u32 :=
   | seed kind -> (
     let dropped := fuzz_native_shrink seed kind 0 0 0;
     let laps    := fuzz_native_fewer seed kind dropped;
-    fuzz_native_draw seed dropped laps
+    let (source, _) := fuzz_native_try seed dropped laps;
+    source
   )
 
 // The source that a seed draws without the statements that dropped names, with
-// laps turns of the loop, or as many as the generator takes for 0.
-let fuzz_native_draw : u32 -> u32 -> u32 -> u32 :=
-  | seed dropped laps -> (
-    let first := append (digits seed) (literal " ");
-    let rest  := append (digits dropped) (append (literal " ") (digits laps));
+// laps turns of the loop, or as many as the generator takes for 0, for a heap
+// that starts at start.
+let fuzz_native_draw : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | seed dropped laps start -> (
+    let first  := append (digits seed) (literal " ");
+    let looped := append (digits laps) (append (literal " 0 ") (digits start));
+    let rest   := append (digits dropped) (append (literal " ") looped);
     execute ("fuzz_program", cat first rest (literal ""))
   )
 
@@ -87,6 +109,7 @@ let fuzz_native_judge : u32 -> fuzz_native_end :=
     let _     := remove_file leaf;
     let _     := remove_file stem;
     let _     := remove_file (append stem (literal ".o"));
+    let _     := remove_file (append stem (literal ".link"));
     let _     := io_result (host_wait claim);
     end
   )
@@ -163,32 +186,89 @@ let fuzz_native_front : bytes -> u32 -> fuzz_native_object :=
     | finished image  -> match ask "lsp_check" "M" [image] with
       | stopped verdict -> fuzz_native_without "lsp_check" verdict
       | finished marked ->
-        fuzz_native_room target [literal fuzz_native_pages, marked, image]
+        fuzz_native_room target source [literal fuzz_native_pages, marked, image]
 
-// A module that next_coda writes, whose heap has to be where it is expected.
-let fuzz_native_room : bytes -> [u32] -> fuzz_native_object :=
-  | target texts -> match ask "next_coda" "2P" texts with
+// A module that next_coda writes, whose heap has to start where the source was
+// drawn for, which its first line says after "// heap ".
+let fuzz_native_room : bytes -> u32 -> [u32] -> fuzz_native_object :=
+  | target source texts -> match ask "next_coda" "2P" texts with
     | stopped verdict -> fuzz_native_without "next_coda" verdict
-    | finished module -> match has_constant (buffer module) fuzz_native_heap 0 with
-      | true  -> fuzz_native_passes target (passes_for target) module
-      | false -> no_object (fuzz_broke (3, fuzz_native_moved 0))
+    | finished module -> (
+      let said := fuzz_native_number source 8 0;
+      match fuzz_native_fits (buffer module) said with
+        | true  -> fuzz_native_passes target (passes_for target) module
+        | false -> no_object (fuzz_moved (fuzz_native_asked texts))
+    )
 
-// Whether four bytes of a module are this number, the lowest first. Its constants stand
-// in one place like that, see CONSTPOOL in coda/.x/spec/wire-v2-binary.md. Other bytes
-// that look the same would only hide that the heap has moved.
+// Whether the heap starts at said and the ballast still leaves its room there.
+let fuzz_native_fits : bytes -> u32 -> bool :=
+  | module said -> match fuzz_native_highest < said with
+    | true  -> false
+    | false -> has_constant module said 0
+
+// Whether four bytes of a module are this number, the lowest first. Its constants
+// stand in one place like that, see CONSTPOOL in
+// coda/.x/spec/wire-v2-binary.md. Other bytes that look the same would only hide
+// that the heap has moved.
 let has_constant : bytes -> u32 -> u32 -> bool :=
   | module n i -> match size module with
     | _ when size module < i + 4    -> false
     | _ when load_word module i = n -> true
     | _                             -> has_constant module n (i + 1)
 
-let fuzz_native_moved : u32 -> u32 :=
-  | _ -> (
-    let what := literal "next_coda starts the heap of this program at another ";
-    let why  := literal "place than lyr fuzz native expects. ";
-    let see  := literal "See lyren/fuzz/program.lyr.\n";
-    cat what why see
+// Where the heap of a module starts, which is asked of next_coda in JSON, since
+// only there does it stand in a place of its own, or 0.
+let fuzz_native_asked : [u32] -> u32 :=
+  | texts -> match ask "next_coda" "P" texts with
+    | stopped _       -> 0
+    | finished module -> fuzz_native_found module
+
+// The start of the heap in the JSON of a module: the number of the one block of
+// rt_req_alloc that has no input, has one constant and jumps. 0 if there is none.
+// The module is searched as one buffer, since reading a text byte by byte takes
+// more steps than the shrinking of a failure has.
+let fuzz_native_found : u32 -> u32 :=
+  | module -> (
+    let text := buffer module;
+    let end  := length module;
+    let at   := fuzz_native_seek text end "\"name\":\"rt_req_alloc\"" 0;
+    fuzz_native_constant module text end at
   )
+
+let fuzz_native_constant : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | module text end i -> (
+    let opening := "{\"args\":[],\"body\":[[\"const\",\"i32\",";
+    let at      := fuzz_native_seek text end opening i;
+    match at = end with
+      | true  -> 0
+      | false -> (
+        let from := at + size opening;
+        let past := fuzz_native_digits module from;
+        match starts_at text past "]],\"end\":[\"jump\"" 0 with
+          | true  -> fuzz_native_number module from 0
+          | false -> fuzz_native_constant module text end past
+      )
+  )
+
+// The first place from i on where word stands in text before end, or end.
+let fuzz_native_seek : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | text end word i -> match end < i + size word with
+    | true  -> end
+    | false -> match starts_at text i word 0 with
+      | true  -> i
+      | false -> fuzz_native_seek text end word (i + 1)
+
+// The place behind the digits that stand at i.
+let fuzz_native_digits : u32 -> u32 -> u32 :=
+  | text i -> match record_byte text i - 48 < 10 with
+    | true  -> fuzz_native_digits text (i + 1)
+    | false -> i
+
+// The number that the digits at i spell, behind n.
+let fuzz_native_number : u32 -> u32 -> u32 -> u32 :=
+  | text i n -> match record_byte text i - 48 < 10 with
+    | true  -> fuzz_native_number text (i + 1) (n * 10 + (record_byte text i - 48))
+    | false -> n
 
 let fuzz_native_passes : bytes -> bytes -> u32 -> fuzz_native_object :=
   | target request module -> match ask "optimize" request [module] with
@@ -275,6 +355,7 @@ let fuzz_native_verdict : fuzz_native_end -> fuzz_end :=
   | end -> match end with
     | fuzz_ended verdict -> verdict
     | fuzz_broke _       -> failed
+    | fuzz_moved _       -> failed
 
 let fuzz_native_leave : fuzz_end -> u32 :=
   | end -> match end with
@@ -293,7 +374,8 @@ let fuzz_native_shrink : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> 1
         | _ -> bit * 2;
       let fewer := dropped + next;
-      let kept  := match fuzz_native_fails kind (fuzz_native_draw seed fewer 0) with
+      let tried := fuzz_native_try seed fewer 0;
+      let kept  := match fuzz_native_fails kind tried with
         | true  -> fewer
         | false -> dropped;
       fuzz_native_shrink seed kind kept (i + 1) next
@@ -302,19 +384,31 @@ let fuzz_native_shrink : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The turns of the smaller program: three if that fails too, or 0 for the usual.
 let fuzz_native_fewer : u32 -> u32 -> u32 -> u32 :=
   | seed kind dropped ->
-    match fuzz_native_fails kind (fuzz_native_draw seed dropped 3) with
+    match fuzz_native_try seed dropped 3 |> fuzz_native_fails kind with
       | true  -> 3
       | false -> 0
 
-let fuzz_native_fails : u32 -> u32 -> bool :=
-  | kind source -> match fuzz_native_judge source with
+let fuzz_native_fails : u32 -> (u32, fuzz_native_end) -> bool :=
+  | kind (_, verdict) -> match verdict with
     | fuzz_ended _          -> false
+    | fuzz_moved _          -> false
     | fuzz_broke (found, _) -> found = kind
 
 let fuzz_native_told : fuzz_native_end -> u32 :=
   | end -> match end with
     | fuzz_broke (_, report) -> log report
+    | fuzz_moved found       -> log (fuzz_native_refusal found)
     | fuzz_ended _ -> (
       let text := literal "The smaller program did not fail again.\n";
       log text
     )
+
+let fuzz_native_refusal : u32 -> u32 :=
+  | found -> (
+    let what  := literal "next_coda starts the heap of this program at ";
+    let why   := literal ", and the ballast of lyren/fuzz/program.lyr leaves ";
+    let room  := literal "320 bytes free up to ";
+    let most  := append (digits fuzz_native_highest) (literal " only.\n");
+    let first := cat what (digits found) why;
+    append first (append room most)
+  )

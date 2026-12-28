@@ -4,7 +4,7 @@
 // time, with the rules in lyren/fuzz/README.md.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, size)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -126,11 +126,12 @@ let fuzz_copy : u32 -> u32 -> bytes -> bytes -> u32 :=
     save (append (under copy to) (literal ".id")) identity
   )
 
-// The free heap of a drawn program and what lyr fuzz tells, with a shell script
-// in the place of fuzz_program beside a copy of the tools. It asks the generator
-// for a program that holds more boxes: 36 fit, or a program has less than 288
-// bytes of free heap, and 50 do not, or it has 400 and hides a loss in one turn
-// of six. The evaluator gives a value for both.
+// The free heap of a drawn program and what lyr fuzz does with it, with a shell
+// script in the place of fuzz_program beside a copy of the tools. It asks the
+// generator for a program that holds more boxes: 36 fit, or a program has less
+// than 288 bytes of free heap, and 50 do not, or it has 400 and hides a loss in
+// one turn of six. The evaluator gives a value for both. Status and stdout differ
+// at once for 50, so a comparison that drops one of the two would not be noticed.
 let fuzz_room : u32 -> u32 -> u32 :=
   | tools work -> (
     let copy   := under work "native-tools";
@@ -140,43 +141,44 @@ let fuzz_room : u32 -> u32 -> u32 :=
     let real   := file (under tools "fuzz_program");
     let _      := save_mode (under copy "real_program") real 448;
     let _      := fuzz_stand_in copy (fuzz_holding "36");
-    let _      := fuzz_fits copy;
+    let _      := fuzz_fits copy "A drawn program has too little free heap.\n";
     let _      := fuzz_stand_in copy (fuzz_holding "50");
-    let fifty  := run_filter (under tools "fuzz_program") (literal "7 262143 0 50");
-    let _      := fuzz_told copy fifty (fuzz_both_answers 0);
-    fuzz_moved tools copy
+    let fifty  := literal "7 262143 0 50 38848";
+    let _      := fuzz_told copy (run_filter (under tools "fuzz_program") fifty);
+    fuzz_moved copy
   )
 
 let fuzz_stand_in : u32 -> u32 -> u32 :=
   | copy script -> save_mode (under copy "fuzz_program") script 448
 
-// The generator in real_program, with every statement left out and held boxes.
+// The generator in real_program, with every statement left out and held boxes,
+// for the start of the heap that lyr fuzz asks for.
 let fuzz_holding : bytes -> u32 :=
   | held -> (
-    let shell := literal "#!/bin/sh\nprintf '7 262143 0 ";
-    let ask   := append (literal held) (literal "' | \"$");
+    let shell := literal "#!/bin/sh\nread -r _ _ _ _ start\nprintf '7 262143 0 ";
+    let ask   := append (literal held) (literal " %s' \"$start\" | \"$");
     cat shell ask (literal "{0%/*}/real_program\"\n")
   )
 
-let fuzz_fits : u32 -> u32 :=
-  | copy -> (
+let fuzz_fits : u32 -> bytes -> u32 :=
+  | copy otherwise -> (
     let code := fuzz_lyr (under copy "lyr") "\tfuzz\tnative\t--seed\t7\t--runs\t1";
     let _    := log (stream 2);
-    let _    := ensure (code = 0) "A drawn program has too little free heap.\n";
+    let _    := ensure (code = 0) otherwise;
     let ran  := literal "fuzz native: 1 runs from seed 7, 1 passed, ";
     let rest := literal "0 stopped at a limit, 0 refused, 0 unsupported\n";
     fuzz_expect (stream 1) (append ran rest) "lyr fuzz printed another tally.\n"
   )
 
-// lyr fuzz native fails at seed 7, says why and saves source.
-let fuzz_told : u32 -> u32 -> u32 -> u32 :=
-  | copy source why -> (
+// lyr fuzz native fails at seed 7, tells both answers and saves the source.
+let fuzz_told : u32 -> u32 -> u32 :=
+  | copy source -> (
     let code  := fuzz_lyr (under copy "lyr") "\tfuzz\tnative\t--seed\t7\t--runs\t3";
-    let _     := ensure (code = 1) "lyr fuzz passed a program that it has to fail.\n";
+    let _     := ensure (code = 1) "A drawn program has too much free heap.\n";
     let _     := ensure (length (stream 1) = 0) "lyr fuzz printed a tally.\n";
     let saved := literal ".work/fuzz/native/7.lyr";
     let named := cat (literal "fuzz native: seed 7 failed, saved ") saved (lf 0);
-    let want  := cat source why named;
+    let want  := cat source (fuzz_both_answers 0) named;
     let _     := fuzz_expect (stream 2) want "lyr fuzz told it differently.\n";
     fuzz_expect (file saved) source "lyr fuzz saved another source.\n"
   )
@@ -190,20 +192,51 @@ let fuzz_both_answers : u32 -> u32 :=
     cat first next last
   )
 
-// One more literal moves the heap, and the tool says so and judges nothing.
-let fuzz_moved : u32 -> u32 -> u32 :=
-  | tools copy -> (
-    let opening := literal "let more : () -> () / log :=\n  | () -> log ";
-    let words   := literal "\"one literal more than every drawn program has, ";
-    let tail    := literal "so that its heap starts behind it\"\n";
-    let more    := cat opening words tail;
-    let calls   := literal "{0%/*}/real_program\"\n";
-    let shell   := append (literal "#!/bin/sh\n\"$") calls;
-    let printed := cat (literal "printf '%s' '") more (literal "'\n");
-    let _       := fuzz_stand_in copy (append shell printed);
-    let drawn   := run_filter (under tools "fuzz_program") (literal "7 0 0");
-    let what    := literal "next_coda starts the heap of this program at another ";
-    let why     := literal "place than lyr fuzz native expects. ";
-    let see     := literal "See lyren/fuzz/program.lyr.\n";
-    fuzz_told copy (append drawn more) (cat what why see)
+// One more literal moves the heap a little, and lyr fuzz fills what is left. A
+// literal of 2,048 bytes moves it past what the ballast can make up for, and
+// lyr fuzz says so and judges nothing.
+let fuzz_moved : u32 -> u32 :=
+  | copy -> (
+    let word  := literal "0123456789abcdef";
+    let _     := fuzz_stand_in copy (fuzz_longer word);
+    let _     := fuzz_fits copy "lyr fuzz did not follow a moved heap.\n";
+    let long  := fuzz_doubled word 7;
+    let _     := fuzz_stand_in copy (fuzz_longer long);
+    let code  := fuzz_lyr (under copy "lyr") "\tfuzz\tnative\t--seed\t7\t--runs\t3";
+    let _     := ensure (code = 1) "lyr fuzz judged a heap that it cannot fill.\n";
+    let told  := ", and the ballast of lyren/fuzz/program.lyr leaves ";
+    let said  := stream 2;
+    let found := fuzz_somewhere (buffer said) (length said) told 0;
+    ensure found "lyr fuzz refused a moved heap in other words.\n"
   )
+
+// The generator in real_program and one more declaration, with a literal that
+// nothing calls for.
+let fuzz_longer : u32 -> u32 :=
+  | word -> (
+    let shell   := literal "#!/bin/sh\n\"$";
+    let calls   := literal "{0%/*}/real_program\"\nprintf '%s' 'let more : () -> () ";
+    let opening := literal "/ log :=\n  | () -> log \"";
+    let head    := cat shell calls opening;
+    cat head word (literal "\"\n'\n")
+  )
+
+let fuzz_doubled : u32 -> u32 -> u32 :=
+  | word times -> match times with
+    | 0 -> word
+    | _ -> fuzz_doubled (append word word) (times - 1)
+
+// Whether text, a buffer of end bytes, has word from i on.
+let fuzz_somewhere : bytes -> u32 -> bytes -> u32 -> bool :=
+  | text end word i -> match end < i + size word with
+    | true  -> false
+    | false -> match fuzz_stands text i word 0 with
+      | true  -> true
+      | false -> fuzz_somewhere text end word (i + 1)
+
+let fuzz_stands : bytes -> u32 -> bytes -> u32 -> bool :=
+  | text i word n -> match n = size word with
+    | true  -> true
+    | false -> match get (text, i + n) = get (word, n) with
+      | true  -> fuzz_stands text i word (n + 1)
+      | false -> false

@@ -1,28 +1,22 @@
 // The program generator of lyr fuzz native. It reads "SEED", or "SEED DROPPED
-// TURNS HELD", and writes one program of the next dialect that owns memory. The same
-// input always gives the same program.
+// TURNS HELD START", and writes one program of the next dialect that owns memory.
+// The same input always gives the same program.
 //
 // The program has three steps of six statements. A turn runs the steps. Behind
 // each statement the step makes two new boxes and mixes both into its result, so
 // a block that was given back twice shows as a wrong number.
 //
 // lyr fuzz native gives the program two pages of memory, and main holds arrays
-// in boxes while the turns run: five of 16 KiB and one each of 8 KiB, 1 KiB, 512
-// and 256 bytes. That leaves 320 bytes of the heap, room for 40 boxes of a u32.
-// So a box that is lost in one turn of six ends a run of 300 turns with oom. The
-// evaluator allows the steps for about a thousand turns, three times as many.
+// in boxes while the turns run: five of 16 KiB, one each of 8 KiB, 512 and 256
+// bytes, and then what is left down to 320 bytes of the heap, room for 40 boxes
+// of a u32. So a box that is lost in one turn of six ends a run of 300 turns
+// with oom. The evaluator allows the steps for about a thousand turns, three
+// times as many.
 //
 // next_coda starts the heap behind the frames and behind the room of every
 // string literal of the source. So each log line of a statement is one of those
-// in say, which every program has in full, and native.lyr refuses to judge a
-// program whose heap starts elsewhere.
-//
-// Each statement draws from a seed of its own, and bit i of DROPPED leaves out
-// statement i. That is how a failing program becomes smaller: the other
-// statements draw as before, apart from the names that are no longer there.
-//
-// Statements are drawn from the types of what they can reach, so that the checker
-// accepts them. A box is used by its name only while it has its owner.
+// in say, which every program has in full, and the program is made for a start,
+// which its first line says and native.lyr compares with the module.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -54,12 +48,22 @@ let main : u32 -> u32 :=
     let dropped := number 0;
     let turns   := number 0;
     let held    := number 0;
-    let _       := preamble 0;
-    let _       := each_step b 0 dropped;
-    let _       := turn_function b;
-    main_function (match turns with
+    let start   := match number 0 with
+      | 0     -> 38848
+      | given -> given;
+    let _     := show "// heap ";
+    let _     := decimal start;
+    let _     := show "\n";
+    let _     := preamble 0;
+    let _     := each_step b 0 dropped;
+    let _     := turn_function b;
+    let units := match start < filled with
+      | true  -> (filled - start) / 8
+      | false -> 0;
+    let _ := main_function (match turns with
       | 0 -> 300
-      | _ -> turns) held
+      | _ -> turns) held units;
+    each_part units 0 declared
   )
 
 // The next decimal number of the input, up to a space or the end.
@@ -289,28 +293,72 @@ let turn_steps : u32 -> u32 :=
     )
 
 // held boxes of a u32 more than the statements own stay until the program ends.
-// lyr fuzz asks for none, and its suite measures the free heap with them.
-let main_function : u32 -> u32 -> u32 :=
-  | turns held -> (
+// lyr fuzz asks for none, and its suite measures the free heap with them. units
+// of 8 bytes fill the heap down to its free room.
+let main_function : u32 -> u32 -> u32 -> u32 :=
+  | turns held units -> (
     let _ := show "\nlet main : () -> u32";
     let _ := show row;
     let _ := show "  | () -> (\n";
     let _ := each_ballast 0 "    let a" " := ballast ();\n";
     let _ := show "    let b := rest ();\n";
-    let _ := show "    let c := fine ();\n";
     let _ := show "    let d := finer ();\n";
     let _ := show "    let e := finest ();\n";
+    let _ := each_part units 0 bound;
     let _ := each_held 0 held;
     let _ := show "    let v := turn ";
     let _ := decimal turns;
     let _ := show " 0;\n";
     let _ := each_ballast 0 "    let _ := drop a" ";\n";
     let _ := show "    let _ := drop b;\n";
-    let _ := show "    let _ := drop c;\n";
     let _ := show "    let _ := drop d;\n";
     let _ := show "    let _ := drop e;\n";
+    let _ := each_part units 0 dropped_at_end;
     show "    v\n  )\n"
   )
+
+// The highest start of the heap for which the ballast leaves 320 bytes free:
+// 131,072 less 320 and the 90,880 bytes of the eight boxes that main always has.
+let filled := 39872
+
+// What the generator writes about a part of the filling.
+let bound          := 0
+
+let dropped_at_end := 1
+
+let declared       := 2
+
+// The filling is a box of 8 * 2^k bytes for each set bit k of its units.
+let each_part : u32 -> u32 -> u32 -> u32 :=
+  | units k what -> match units with
+    | 0 -> 0
+    | _ -> (
+      let _ := match units % 2 with
+        | 0 -> 0
+        | _ -> part k what;
+      each_part (units / 2) (k + 1) what
+    )
+
+let part : u32 -> u32 -> u32 :=
+  | k what -> match what with
+    | 0 -> (
+      let _ := name "    let f" k;
+      let _ := name " := part"  k;
+      show " ();\n"
+    )
+    | 1 -> (
+      let _ := name "    let _ := drop f" k;
+      show ";\n"
+    )
+    | _ -> (
+      let _ := name "\nlet part" k;
+      let _ := show " : () -> box (array u32 ";
+      let _ := decimal (2 * bit k);
+      let _ := show ") / alloc, state, fail oom :=\n  | () -> (\n";
+      let _ := show "    let xs := stack.array u32 ";
+      let _ := decimal (2 * bit k);
+      show ";\n    box xs\n  )\n"
+    )
 
 let each_held : u32 -> u32 -> u32 :=
   | i held -> match held - i with
