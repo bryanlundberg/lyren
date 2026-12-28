@@ -12,10 +12,13 @@ let env.package.graph.code
 
 let env.package.machine.constants
 
+let env.package.arch.patterns
+
 // What an instruction does to a value with the number that it holds: add,
 // subtract, shift, keep so many of the lowest bits, or compare. The number
 // is below 4096, so many pages, or below the width. The number of a division is any other
-// word above 2, and quotients.lyr has the instructions for it.
+// word above 2, and quotients.lyr has the instructions for it. `and`, `or` and `xor` have
+// the 12 bits of patterns.lyr.
 let {pub} form := (
   | absent
   | plus         u32
@@ -27,6 +30,7 @@ let {pub} form := (
   | against      u32
   | divide_by    u32
   | remain_by    u32
+  | joins        u32
 )
 
 // The form of an operation whose operand at a place is a literal.
@@ -49,9 +53,9 @@ let of_second : bytes -> u32 -> u32 -> form :=
       | words.rem_u -> remained b at v
       | words.div_s -> absent
       | words.rem_s -> absent
-      | words.and   -> constants.ones b v |> kept
-      | words.or    -> absent
-      | words.xor   -> absent
+      | words.and   -> mask b at v
+      | words.or    -> pattern b at v
+      | words.xor   -> pattern b at v
       | words.shl   -> left (constants.count b at v)
       | words.shr_u -> right (constants.count b at v)
       | words.shr_s -> signed_right (constants.count b at v)
@@ -71,9 +75,9 @@ let of_first : bytes -> u32 -> u32 -> form :=
       | words.rem_u -> absent
       | words.div_s -> absent
       | words.rem_s -> absent
-      | words.and   -> constants.ones b v |> kept
-      | words.or    -> absent
-      | words.xor   -> absent
+      | words.and   -> mask b at v
+      | words.or    -> pattern b at v
+      | words.xor   -> pattern b at v
       | words.shl   -> absent
       | words.shr_u -> absent
       | words.shr_s -> absent
@@ -110,6 +114,26 @@ let exists : form -> bool :=
     | against _      -> true
     | divide_by _    -> true
     | remain_by _    -> true
+    | joins _        -> true
+
+let mask : bytes -> u32 -> u32 -> form :=
+  | b at v -> match constants.ones b v with
+    | constants.other     -> pattern b at v
+    | constants.exactly k -> constants.exactly k |> kept
+
+// Both halves of a literal of 64 bits have to be alike.
+let pattern : bytes -> u32 -> u32 -> form :=
+  | b at v -> (
+    let low   := constants.low b v;
+    let alike := match code.type b at with
+      | 0 -> true
+      | _ -> constants.high b v = low;
+    match alike with
+      | false -> absent
+      | true  -> match patterns.of low with
+        | 0 -> absent
+        | n -> joins (n - 1)
+  )
 
 let compared : bytes -> u32 -> u32 -> form :=
   | b at v -> match distance b at v with

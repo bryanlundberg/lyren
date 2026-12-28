@@ -47,6 +47,11 @@ edge leads to it. It takes the numbers of the deepest loops first and then those
 uses, and they count against the same four. A function of more than 1,024 blocks or 4,095
 edges stays as it is.
 
+`and`, `or` and `xor` hold a literal in themselves if it is a run of ones that repeats, as
+`0x00ff00ff`, `0x7f7f7f7f` or `0xfffffff0`. [patterns.lyr](patterns.lyr) finds the 12 bits
+that stand for it. A literal of 64 bits needs two equal halves for that, or ones at its
+bottom and zeros above them for `and`.
+
 A power of two as the divisor of an unsigned division turns into a shift or a mask.
 For a word and any other literal above 2, [the quotient](quotients.lyr) comes from
 the upper half of a 64-bit product by shifting (and adding the dividend when needed),
@@ -554,6 +559,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [branches.lyr](branches.lyr) | Branches, and how one gets its distance |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
 | [scales.lyr](scales.lyr) | Sums with a product by 2, 4 or 8 |
+| [patterns.lyr](patterns.lyr) | Runs of ones that `and`, `orr` and `eor` can hold |
 | [forms.lyr](forms.lyr) | Which literals an instruction can hold, and switches on flags |
 | [encoder.lyr](encoder.lyr) | The instructions as numbers |
 | [steps.lyr](steps.lyr) | One step of a value between registers, slots and literals |

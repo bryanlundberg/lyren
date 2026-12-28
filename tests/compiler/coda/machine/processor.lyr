@@ -172,28 +172,66 @@ let compare : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     cells.store4 m (state.compared + 16) bh
   )
 
-// `and` with a number whose lowest bits are ones and the others zero. The one that also sets
-// the flags is only there for these.
+// `and`, `orr` and `eor` with a number of ones that repeats. The one that also sets the
+// flags is only there for `and` with ones at the bottom and zeros above them.
 let mask : bytes -> u32 -> u32 :=
   | m w -> (
-    let type := state.type_of w;
-    let _    := state.need (state.field w 22 1) type;
-    let _    := state.need (state.field w 16 6) 0;
-    let ones := state.field w 10 6 + 1;
+    let type  := state.type_of w;
+    let turns := state.field w 16 6;
+    let ones  := state.field w 10 6;
+    let (bl, bh) := match state.field w 22 1 with
+      | 0 -> (
+        let low := repeated turns ones 0 1 0;
+        (low, low * type)
+      )
+      | _ -> (
+        let _ := state.need type  1;
+        let _ := state.need turns 0;
+        lowest (ones + 1)
+      );
     let (al, ah) := state.value m type (state.first w);
-    let (bl, bh) := match ones / 32 with
-      | 0               -> (number.power ones - 1, 0)
-      | 1 when type = 1 -> (4294967295, number.power (ones - 32) - 1)
-      | _               -> (state.unknown w, 0);
-    let (low, high) := compute and type al ah bl bh;
+    let op := match state.field w 29 2 with
+      | 1 -> or
+      | 2 -> xor
+      | _ -> and;
+    let (low, high) := compute op type al ah bl bh;
     match state.field w 29 2 with
-      | 0 -> state.give m (state.target w) low high
       | 3 -> (
         let _ := state.need (state.target w) 31;
         compare m w low high 0 0
       )
-      | _ -> state.unknown w
+      | _ -> state.give m (state.target w) low high
   )
+
+let lowest : u32 -> (u32, u32) :=
+  | ones -> match ones / 32 with
+    | 0 -> (number.power ones - 1, 0)
+    | 1 -> (4294967295, number.power (ones - 32) - 1)
+    | _ -> (state.unknown ones, 0)
+
+// The 32 bits from bit i on, each worth `worth`. The six bits of the ones start with a one
+// for each halving of a field of 32 bits, then a zero, and end with the last one of the run.
+// A turn to the right takes bit i from the place `turns` above it.
+let repeated : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | turns ones i worth sum -> match i with
+    | 32 -> sum
+    | _  -> (
+      let width := width_of ones;
+      let last  := ones % width;
+      let bit   := match (i + turns) % width < last + 1 with
+        | true  -> worth
+        | false -> 0;
+      repeated turns ones (i + 1) (worth * 2) (sum + bit)
+    )
+
+let width_of : u32 -> u32 :=
+  | ones -> match true with
+    | _ when ones < 32 -> 32
+    | _ when ones < 48 -> 16
+    | _ when ones < 56 -> 8
+    | _ when ones < 60 -> 4
+    | _ when ones < 62 -> 2
+    | _                -> state.unknown ones
 
 // A literal is written in quarters. `movz` clears the others, `movn` sets
 // them and takes the opposite bits, and `movk` keeps them.
