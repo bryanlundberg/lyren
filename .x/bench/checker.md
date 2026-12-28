@@ -365,8 +365,9 @@ combining marks, and wrote token and node headers byte by byte:
   [derivations.lyr](../../lyren/elaborate/derivations.lyr),
   [lazies.lyr](../../lyren/elaborate/lazies.lyr),
   [stages.lyr](../../lyren/elaborate/stages.lyr), and
-  [templates.lyr](../../lyren/elaborate/templates.lyr) switch uncoded-keyword checks to
-  `uncoded_name` + `text_is`, dispatch on `node_kind` before spelling checks, and simplify
+  [templates.lyr](../../lyren/elaborate/templates.lyr) switch keyword checks to
+  `spelling_name` + fixed-length `text_is` (preserving `name_dictionary` and
+  `name_declares` metadata), dispatch on `node_kind` before spelling checks, and simplify
   `spells_lazy` to scan `tree_apply` nodes directly.
 - [leaves.lyr](../../lyren/elaborate/leaves.lyr) dispatches `write_fact` on `node_kind`
   before reading spans and guards `find_prelude` on `length - 2 < 12` (all real prelude
@@ -389,18 +390,18 @@ codes match byte for byte:
 
 | Workload | Mode | Input, SHA-256 | Instructions | Change |
 | --- | --- | --- | ---: | ---: |
-| [flat physics engine](../../lyren/examples/realworld/physics/flat_native.lyr) | `I` | `8aea96a2a7a4` | 75.62 → 60.30 | −20.3 % |
-| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) | `I` | `aacf1b6204f2` | 61.29 → 50.69 | −17.3 % |
-| [hash_maps/groups](../../tests/next/hash_maps/groups.lyr) | `I` | `d3e7c9847c73` | 22.17 → 17.76 | −19.9 % |
-| [havlak](awfy/havlak.lyr) | `I` | `458b1f233ad2` | 20.26 → 16.15 | −20.3 % |
-| [map/few](../../tests/next/map/few.lyr) | `I` | `dab90f49006d` | 10.52 → 8.22 | −21.8 % |
-| [heaps/walks](../../tests/next/heaps/walks.lyr) | `I` | `074b1c12fc4b` | 8.73 → 7.02 | −19.6 % |
+| [flat physics engine](../../lyren/examples/realworld/physics/flat_native.lyr) | `I` | `8aea96a2a7a4` | 75.62 → 60.47 | −20.0 % |
+| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) | `I` | `aacf1b6204f2` | 61.29 → 51.03 | −16.7 % |
+| [hash_maps/groups](../../tests/next/hash_maps/groups.lyr) | `I` | `d3e7c9847c73` | 22.17 → 17.79 | −19.8 % |
+| [havlak](awfy/havlak.lyr) | `I` | `458b1f233ad2` | 20.26 → 16.18 | −20.2 % |
+| [map/few](../../tests/next/map/few.lyr) | `I` | `dab90f49006d` | 10.52 → 8.24 | −21.7 % |
+| [heaps/walks](../../tests/next/heaps/walks.lyr) | `I` | `074b1c12fc4b` | 8.73 → 7.03 | −19.4 % |
 | [hello](../../tests/next/hello.lyr) (tiny control) | `I` | `550de5265418` | 0.214 → 0.173 | −19.2 % |
 
-The x86-64 `lsp_parse` binary grows by 4.1 KiB from 540,113 B (527.5 KiB) to 544,288 B
-(531.5 KiB; [limit](../tool_sizes.lyr) raised from 528 to 544 KiB). Shared syntax tools
-stay under their ceilings: `lsp_syntax` is 313.6 KiB (limit 320 KiB) and `fmt_next` is
-254.5 KiB (limit 256 KiB). Across all 13,204 tracked `.lyr` files, both builds matched
+The x86-64 `lsp_parse` binary grows by 4.8 KiB from 540,113 B (527.5 KiB) to 545,072 B
+(532.3 KiB; limit 560 KiB). Shared syntax tools stay under their ceilings: `lsp_syntax`
+is 313.6 KiB (limit 320 KiB) and `fmt_next` is 254.5 KiB (limit 272 KiB). Across all 13,204 tracked `.lyr` files, both builds matched
 byte for byte in exit status and output across all 26,408 paired runs (`I` and `E`:
-13,201 `LTI4` `I` passes, 11,503 `E` passes, 0 differences), plus 92 explicit boundary,
-NFC/combining-mark, `R` rereading, and aliased-keyword controls with 0 differences.
+13,201 `LTI4` `I` passes, 11,503 `E` passes, 0 differences), plus 100 explicit boundary,
+NFC/combining-mark, `R` rereading, metadata-shadowing, and zero-repair aliased-import
+controls (`let env.core.*.(alias := keyword)`) with 0 differences.

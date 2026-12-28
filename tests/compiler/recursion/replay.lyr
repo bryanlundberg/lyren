@@ -9,7 +9,7 @@
 // and runs nothing.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, get4, put, size)
 
 // The family's shards, in the order of the family README.
 let recursion_shards : u32 -> bytes :=
@@ -565,6 +565,50 @@ let quotation_verdict : bytes -> bytes -> bytes -> u32 :=
       "expected accepted comptime"
   )
 
+// Binding metadata facts (name_dictionary, name_declares) keep their spelling
+// across form prescans and keyword checks, while linked aliases expand cleanly.
+let parse_form_shadowing : bytes -> bytes -> u32 :=
+  | dir buffer -> (
+    let f1a := "let f := (let {quote : u32} := 0; quote 1)\n";
+    let _   := parse_shape dir buffer "dict quote apply" f1a 15 7;
+    let f1b := "let f := (let {quote : u32} := 0; 1)\n";
+    let _   := parse_shape dir buffer "dict quote height" f1b 13 7;
+    let d1  := "let t := (x : u32,)\nlet c := (start := 0, u32 := (| x y -> y))\n";
+    let f2  := append_bytes d1 "let f := (let {derive : u32} := 0; derive t (c))\n";
+    let _   := parse_shape dir buffer "dict derive" f2 40 10;
+    let l1  := "let {pub} lazy : bool := env.builtin.true\n";
+    let l2  := "let env.module := env.core.words\n";
+    let l3  := "let f : lazy u32 -> u32 := | x -> force x\n";
+    let f3  := append_bytes l1 (append_bytes l2 l3);
+    let _   := parse_shape dir buffer "declares lazy" f3 37 6;
+    let q1  := "let env.core.syntax.(e := expr, q := quote, s := splice)\n";
+    let q2  := "let f : e u32 -> e u32 := | x -> q (s x + 1)\n";
+    let _   := parse_shape dir buffer "aliased quote" (append_bytes q1 q2) 50 12;
+    let a1  := "let env.core.reflect.(d := derive)\n";
+    let a2  := append_bytes d1 "let f := d t (c)\n";
+    parse_shape dir buffer "aliased derive" (append_bytes a1 a2) 66 12
+  )
+
+let parse_shape : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir buffer label source want_nodes want_height -> (
+    let path  := append_bytes dir "recursion-form.lyr";
+    let out   := append_bytes dir "recursion-form.lti4";
+    let exe   := append_bytes dir "recursion-parse";
+    let _     := save path source;
+    let _     := run dir exe (request_input dir buffer "I" path) out 0;
+    let n     := checked (read_file out buffer) out;
+    let slen  := get4 (buffer, 39);
+    let root  := get4 (buffer, 43);
+    let reps  := get4 (buffer, 47);
+    let last  := get4 (buffer, 51);
+    let body  := n - 55 - slen;
+    let nodes := body / 20;
+    let high  := get (buffer, 55 + slen + root - (last - body) + 2);
+    let _     := case_require label (digits reps) (reps = 0) "repairs";
+    let _     := case_require label (digits nodes) (nodes = want_nodes) "nodes";
+    case_require label (digits high) (high = want_height) "root height"
+  )
+
 let main : u32 -> u32 :=
   | _ -> (
     let _      := select_output 2;
@@ -585,6 +629,7 @@ let main : u32 -> u32 :=
     let _      := rings_verdict dir buffer said;
     let _      := fourth_input dir buffer said;
     let _      := quotation_verdict dir buffer said;
+    let _      := parse_form_shadowing dir buffer;
     let recursion_tally (seen, neighbors, legacies, counts) := t;
     let checked_cases := digits (half counts 0);
     let pending_cases := digits (half counts 2);
