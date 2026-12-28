@@ -116,3 +116,19 @@ stays at 5 modulo 8 through wrap and on exit, even though the trip count
 is unknown. A gap of 8 instead lets them meet after one turn in `catch`.
 Keep the checks for unsigned order in `ordered` and distinct inputs in
 `independent`.
+
+## Shared tests
+
+[Lane tests](modules/lane_tests.coda) checks the run-time guards that
+[abreast](../../../../coda/graph/vectors.md#loops-in-lanes) puts in front
+of a loop. In `copies` the two corresponding pairs have the same distance.
+Moving one destination by four bytes needs another test. In `orders` the
+last store puts both directions at risk for the second pair. With inputs
+`16 4 0` dropping that test gives 5 instead of 4. In `clash` distances
+16,384 apart have the same hash. Dropping the second test gives 3
+instead of 1 for `16 16384 4`.
+
+In `forty` the last pair has the same gap as an earlier pair,
+`(194 - 185) * x = (185 - 176) * x`. The table is already full.
+Changing the earlier multiplier 117 to 118 gives 41 distinct tests.
+Keep that loop scalar, as well as `independent` with 55 distinct tests.

@@ -68,6 +68,7 @@ let entry := width + 12
 // Twenty bytes per stream. Keep the value, the first and last access,
 // the first and last store (or 0), then the affine base, offset and scale.
 // All 16 forms take 320 of the 384 bytes from even.tests to even.stop.
+// The last 64 bytes hold the newest test plus one for each of 32 buckets.
 // ahead and abreast never use their tables at the same time.
 let {pub} streams := even.tests
 
@@ -75,7 +76,10 @@ let stream_size   := 20
 
 let most_streams  := 16
 
-// Two streams for each test, and whether it asks for one order of them or for both.
+let buckets       := streams + stream_size * most_streams
+
+// Two streams per test. The third cell holds the order in its low
+// two bits, eight bits of the hash and a six-bit link to an earlier test.
 let {pub} tests := width + 16
 
 let test_size   := 6
@@ -457,17 +461,21 @@ let is_before : bytes -> u32 -> u32 -> bool :=
 // Shift the unsafe distances to [0, most] for both the proof and the
 // generated test. One order excludes 1..15, both orders exclude -15..15.
 let {pub} window : u32 -> (u32, u32) :=
-  | 0 -> (4294967295, 14)
-  | _ -> (15, 30)
+  | key -> match key % 4 with
+    | 0 -> (4294967295, 14)
+    | _ -> (15, 30)
 
 let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b x y i k ways -> (
     let (bias, most) := window ways;
-    let (low, high) := affine.residues (saved b y) (saved b x) bias;
+    let left  := saved b y;
+    let right := saved b x;
+    let (low, high) := affine.residues left right bias;
     match true with
       | _ when most < low      -> true
       | _ when high < most + 1 -> false
-      | _                      -> note_test b i k ways
+      | _ when cells.load b stream_count = 2 -> note_test b i k ways 0
+      | _ -> share_test b i k ways (affine.gap left right)
   )
 
 let saved : bytes -> u32 -> (u32, u32, u32) :=
@@ -476,14 +484,58 @@ let saved : bytes -> u32 -> (u32, u32, u32) :=
     (base, cells.load4 b (row + 16), cells.load4 b (row + 12))
   )
 
-let note_test : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b i k ways -> match cells.load b test_count with
-    | count when count = most_tests -> false
-    | count -> (
-      let row := test count;
-      let _   := cells.store b row i;
-      let _   := cells.store b (row + 2) k;
-      let _   := cells.store b (row + 4) ways;
-      let _   := cells.store b test_count (count + 1);
-      true
+// Equal affine distances have the same test on every turn. Keep the
+// first pair for the writer. Look for it even when the table is full.
+let share_test : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> bool :=
+  | b i k ways gap -> (
+    let count := cells.load b test_count;
+    let (bases, m, n, d) := gap;
+    let word := bases + 17 * m + 31 * n + d;
+    let hash := word + word / 65536;
+    let at   := buckets + 2 * (hash % 32);
+    let key  := ways + 4 * (hash / 32 % 256);
+    let _    := match count with
+      | 0 -> cells.clear b buckets even.stop
+      | _ -> 0;
+    let prev := cells.load b at;
+    match true with
+      | _ when seen b gap key prev -> true
+      | _ when count = most_tests  -> false
+      | _ -> (
+        let _ := cells.store b at (count + 1);
+        note_test b i k (key + 1024 * prev) count
+      )
+  )
+
+let note_test : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b i k key count -> (
+    let row := test count;
+    let _   := cells.store b row i;
+    let _   := cells.store b (row + 2) k;
+    let _   := cells.store b (row + 4) key;
+    let _   := cells.store b test_count (count + 1);
+    true
+  )
+
+let distance : bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b i k -> affine.gap (saved b (stream k)) (saved b (stream i))
+
+// A hash only skips comparisons. Check both coefficients, the base
+// numbers and the full offset before reusing a test.
+let seen : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> bool :=
+  | b gap key left -> match left with
+    | 0 -> false
+    | _ -> (
+      let row  := test (left - 1);
+      let tag  := cells.load b (row + 4);
+      let same := match tag % 1024 with
+        | k when k = key -> (
+          let (a, m, n, p) := gap;
+          let (c, r, s, q) := distance b (cells.load b row) (cells.load b (row + 2));
+          both (both (a = c) (m = r)) (both (n = s) (p = q))
+        )
+        | _              -> false;
+      match same with
+        | true  -> true
+        | false -> seen b gap key (tag / 1024)
     )

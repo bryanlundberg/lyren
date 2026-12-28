@@ -172,6 +172,20 @@ most `4294967295 - i` rounds. Equality with the minimum still admits the loop.
   A gap of `16 + 32*(x-y)` misses even the interval from -15 to 15.
   Keeping only undecided pairs leaves room for more streams within
   the limits of 40 tests and 16 addresses.
+
+  Two remaining pairs can need the same test. For loads from `x`
+  and `x + 64` followed by stores to `y` and `y + 64`, four pairs
+  give just three distances, `y - x` and that word plus or minus 64.
+  Keep the first pair for each distance and order. Subtract the offsets
+  and collect coefficients of each base modulo 2^32. Sort the two
+  bases by value number, keeping the sign of each coefficient.
+
+  A [hash table](abreast.lyr) in the last 64 bytes of the shared
+  scratch space narrows the search. Compare both base numbers, both
+  coefficients, the whole offset and the order before sharing. Even
+  after 40 tests a matching pair still fits. The next distinct test
+  keeps the loop scalar. Count only tests actually emitted when
+  deciding how many turns make a vector loop worthwhile.
 - A store waits until the next load or the end of the block, so that
   [one test](#one-nan) finds a NaN in all of them. Each lane gets the bits that the round
   would have written.

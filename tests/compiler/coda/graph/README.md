@@ -532,9 +532,9 @@ second store puts both orders at risk. Shifting the gap from 16 modulo
 
 The eleven stores in `eleven` give 55 ordered pairs to check. A common
 factor of 16 rules out all 55 hazards, even for coincident addresses.
-Reducing the factor to 4 leaves 45 tests, over the limit of 40. Check
-the [emitted loops](modules/lane_residues_less.coda), the last word
-written and the scalar tail.
+Reducing it to 4 leaves 45 pairs but only eight different tests.
+Check the [emitted loops](modules/lane_residues_less.coda), the last
+word and the scalar tail. See [shared tests](loops.md#shared-tests) for the limit.
 
 In [apart](apart.lyr) `x23`
 gives each of 23 functions 15,000 uses of one quotient. Asking about its
