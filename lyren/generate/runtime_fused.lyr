@@ -237,35 +237,40 @@ let raised_words : u32 -> (u32, u32, u32, u32) -> (u32, u32, u32) :=
       )
   )
 
-// The highest bit of four words has weight 2^127. Keep all lower bits until
-// the leading one is in place, including those that break a tie at f32.
-let f32_integer : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | signed a b c d -> (
-    let (sign, field, low, high) := integer_parts signed (a, b, c, d);
+let f32_integer : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | signed a b c d e -> (
+    let (sign, field, low, high) := integer_parts signed (a, b, c, d) e;
     match high with
       | 0 -> 0
       | _ -> f32_rounded sign (4096 + 127 + field) (jammed high low)
   )
 
-let f64_integer : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | signed a b c d -> (
-    let (sign, field, low, high) := integer_parts signed (a, b, c, d);
+let f64_integer : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | signed a b c d e -> (
+    let (sign, field, low, high) := integer_parts signed (a, b, c, d) e;
     match high with
       | 0 -> (0, 0)
       | _ -> f64_rounded sign (4096 + 1023 + field) low high
   )
 
-let integer_parts : u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
-  | signed words -> (
+// The sign of an int is in its fifth word. Negating the lower four borrows
+// from that word exactly when at least one of them is nonzero.
+let integer_parts : u32 -> (u32, u32, u32, u32) -> u32 -> (u32, u32, u32, u32) :=
+  | signed words top -> (
     let (a, b, c, d) := words;
-    let sign      := signed * float_sign d;
-    let magnitude := match sign with
-      | 0 -> words
-      | _ -> fused_difference (0, 0, 0, 0) words;
-    match jammed (jammed a b) (jammed c d) with
-      | 0 -> (0, 0, 0, 0)
+    let sign   := signed * float_sign top;
+    let borrow := match jammed (jammed a b) (jammed c d) with
+      | 0 -> 0
+      | _ -> 1;
+    let (magnitude, last) := match sign with
+      | 0 -> (words, top)
+      | _ -> (fused_difference (0, 0, 0, 0) words, 0 - top - borrow);
+    let (field, low, high) := match last with
+      | 0 when borrow = 0 -> (0, 0, 0)
+      | 0                 -> raised_words 127 magnitude
       | _ -> (
-        let (field, low, high) := raised_words 127 magnitude;
-        (sign, field, low, high)
-      )
+        let (p, q, r, s) := magnitude;
+        raised_words 159 (jammed q p, r, s, last)
+      );
+    (sign, field, low, high)
   )

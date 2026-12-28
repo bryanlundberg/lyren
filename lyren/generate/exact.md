@@ -28,6 +28,14 @@ not request yet, although the [checker](../elaborate/exact.md) admits it.
 
 A numeral that 160 bits do not hold is unsupported, too.
 
+For `f32.round` and `f64.round`, [the generator](conversions.lyr) extends fixed
+integers to the same five words as `nat` and `int`. The [runtime](runtime_fused.lyr)
+takes the sign and magnitude before it selects the four words to normalise.
+When the fifth word of the magnitude is nonzero, the upper four hold at least
+97 significant bits. The lowest word then only needs to say whether it was
+zero, as the tie in [TYP.ARITH.106](../.x/tests/types/arithmetic/integer_floats.lyr)
+shows.
+
 ## Not yet
 
 - `div` and its siblings of a type of 33 to 127 bits other than 64.
