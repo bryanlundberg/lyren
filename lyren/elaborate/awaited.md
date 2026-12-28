@@ -170,9 +170,9 @@ constructors. A numeral proves that the type is one of numbers, as `2` in `n * 2
 pattern `0` do, and so does a name beside an operand of an open type, as `b` in `a + b`
 or `n` in `2 * n`, whose number has no digits that the end of the declaration would
 check. So `| a b -> a + b + bonus` and `| n -> 2 * n + a` have their inputs, see
-[TYP.TERM.046–052](../.x/tests/types/terms/inputs.lyr). A suggestion proves nothing, so
-`p.age`, `xs[i]`, `x / 2`, `!x` and a call that lends the input leave it waiting. So do
-a pattern in the place of a name, an overload set that waits for the
+[TYP.TERM.046–047 and 068–072](../.x/tests/types/terms/inputs.lyr). A suggestion proves
+nothing, so `p.age`, `xs[i]`, `x / 2`, `!x` and a call that lends the input leave it
+waiting. So do a pattern in the place of a name, an overload set that waits for the
 type, a hole of a text, a conversion and an open part, as in `| n -> n * 2`. An input
 that still waits outside the clause, as `m` in `| n -> (| m -> m + n)`, keeps the
 first one waiting too, since nothing would refuse it once the first had a type. A type
@@ -193,9 +193,16 @@ tells, as a callback takes the domain of its callee, if that type is whole. So `
 at `n + 1`. In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
 clause proves `n`. The arguments are still checked where they stand, after the head,
 so no move goes back with a type, see
-[applied_owner_twice](../../tests/soundness/ownership/applied_owner_twice.lyr). An
-input that takes a function or a loan, and a pattern in the place of a name, wait as
-before. See [INF.APP.148–156](../.x/tests/inference/application/heads.lyr).
+[applied_owner_twice](../../tests/soundness/ownership/applied_owner_twice.lyr). The
+parse filter joins such a clause whose patterns choose into a match, as it does for an
+argument (join_arguments in [arms.lyr](arms.lyr)), so `(| some n -> n | none -> 0) x`
+covers both cases, `(| 0 -> 1 | n -> n) x` tests the number that `x` tells, and a
+record pattern takes the record apart. An input that takes a function or a loan, and a
+tuple of names, wait as before. See
+[INF.APP.148–163](../.x/tests/inference/application/heads.lyr). A local that keeps such
+clauses, as `let pick := (| 0 -> 1 | n -> n)`, applies none of them where it stands, so
+they still need a name and a match, as
+[nameless.lyr](../../tests/next/untyped/nameless.lyr) shows.
 
 ## A blocked choice
 
