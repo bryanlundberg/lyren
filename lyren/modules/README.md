@@ -94,11 +94,20 @@ A unit-valued [match statement](matches.lyr) can update one record from the
 surrounding block. Each arm starts with the same binding and returns its
 last version. An arm without a write returns the incoming value. See
 `write_in_arm` and `branch_versions` in the [match cases](../../tests/compiler/modules/cases/matches.txt).
-A second outer record or a write through a loan is unsupported.
+The writer refuses a second outer record.
+
+A private `mut point -> () / state` helper can write fields of its single
+record parameter in its body block. In S0 the helper takes and returns a
+`point`. The direct statement `bump a;` binds the returned record for the
+next use of the local `a`. The writer decides this before emitting any
+callers, so the helper may follow its caller. It refuses a public helper
+that writes through the loan and calls in expressions that would lose the
+new value. A read-only helper keeps its unit result.
 
 The [border](border.lyr) still sees the original type. It refuses a refined
 input even inside a record because S0 can supply any value of the carrier.
-See `decreasing_budget`, `field_versions` and `next_phase` in
+See `decreasing_budget`, `field_versions`, `next_phase`, `borrowed_field`
+and `borrowed_transition` in
 [suite 67](../../tests/compiler/modules/cases/values.txt) and the corresponding
 [refusals](../../tests/compiler/modules/cases/refusals.txt).
 

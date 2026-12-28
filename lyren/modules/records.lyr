@@ -116,6 +116,56 @@ let record_initial : bytes -> bytes -> u32 -> u32 :=
     )
     | _ -> value
 
+// Decide the calling convention before writing any function, including callers
+// that precede the helper. Only a direct write to its sole mut parameter needs
+// a record result. A read-only helper keeps its unit result.
+let note_record_result : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o index -> (
+    let arrow  := resolve e (declaration_type e index);
+    let clause := only_clause b (declaration_value e index);
+    match type_kind e arrow with
+      | _ when clause = 0 -> 0
+      | 10 when type_kind e (resolve e (type_first e arrow)) = type_mut -> (
+        let parameter := arm_head b clause;
+        let body      := unwrapped b (clause_body b clause);
+        match type_kind e (resolve e (type_second e arrow)) with
+          | 4 when 0 < failure_arrow e arrow -> 0
+          | 4 when node_kind b body = tree_sequence -> (
+            let start  := node_start b parameter;
+            let first  := first_child b body;
+            let target := written_record b e first start (node_start b body);
+            match target = parameter with
+              | true  -> set_name o clause parameter
+              | false -> 0
+          )
+          | _                                       -> 0
+      )
+      | _                                                               -> 0
+  )
+
+// Only a statement can bind the updated argument for later reads.
+// say_applied refuses any other use of a function with a record result.
+let changed_argument : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o call -> (
+    let head     := first_child b call;
+    let argument := next_sibling b head;
+    match node_kind b head with
+      | 1 when 0 < argument -> match marked_meaning e head with
+        | means_declared index -> match declaration_kind e index with
+          | 2 when 0 < next_sibling b argument -> 0
+          | 2 when returns_record b e o index  -> binder_of b e argument
+          | _                                  -> 0
+        | _                    -> 0
+      | _                   -> 0
+  )
+
+let returns_record : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e o index -> match is_private o index with
+    | false -> false
+    | true  -> match only_clause b (declaration_value e index) with
+      | 0      -> false
+      | clause -> 0 < load_word o (named_row clause)
+
 // A field update can escape its block only when the block returns that record.
 let updated_record : bytes -> bytes -> u32 -> u32 :=
   | b e step -> match node_kind b step with
@@ -145,6 +195,11 @@ let say_change : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := say_made o "it" fresh;
     let _ := say o " := ";
     let _ := match node_kind b step with
+      | 7  -> (
+        let _ := say_name b e o (first_child b step);
+        let _ := put_byte o 32;
+        say_named b e o binder at
+      )
       | 17 -> (
         let _ := name_arms b o (first_child b fresh) binder;
         say_expression b e o step
@@ -159,7 +214,7 @@ let say_update : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e o step binder at -> (
     let place  := unwrapped b (first_child b step);
     let base   := first_child b place;
-    let t      := marked_type b e binder;
+    let t      := node_type b e binder;
     let fields := match type_kind e t with
       | 6 -> fields_of e t
       | _ -> 0;

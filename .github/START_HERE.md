@@ -168,8 +168,9 @@ checked refinements and local record updates. After `./x boot`, build
 [DFS marks](../lyren/build/visits/visits.lyr). Suite 67 checks the values and
 refusals. The [generator](../lyren/generate/guards.md) keeps known effects
 across passes with the same mechanism. A match statement can now return
-one updated record from its arms. A write through a loan still needs to
-return the new value to the caller.
+one updated record from its arms. Private helpers can also return a single
+updated record to a direct caller. Suite 67 keeps a refusal for two outer
+records and for a public function that would need a new calling convention.
 The [frame graph](../lyren/coda/frame_graph.lyr) finds strongly connected
 components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.
