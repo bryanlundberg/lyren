@@ -289,6 +289,12 @@ at a tail call with an i32 counter. The high halves are different and nonzero.
 Saving only half a word in the temporary register traps on the first swap.
 `checks_adds` catches the same loss when loading an operand for arithmetic.
 
+In [bits_carried](../graph/modules/bits_carried.json), `later` makes the bits
+of 1.0, calls `less` in the next block and reads those bits in a third.
+The word can stay in a saved register over the call. When `from_bits` moves
+it to a float register, `word_over_call_cut_short` moves only the low
+32 bits. Those are zero, so the three turns write `000` instead of `111`.
+
 A target can have tables of the same form whose changes are no mistakes. The one for riscv64,
 [riscv64_linux.reach.txt](riscv64_linux.reach.txt), lets a jump get only 2 or 4 KiB far. So
 small programs have [far jumps and islands](../../../../coda/arch/riscv64/README.md#branches)

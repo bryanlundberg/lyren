@@ -52,6 +52,11 @@ misses the return in [entries](../graph/modules/entries.json). Following just
 one way into the join in [repeated](../graph/modules/repeated.json) loses
 what the other way must bring.
 
+In block 1 of `kept`, the addition reads value 2 for the last time in
+the block. Block 3 can lead back to that addition. Ignoring the needs
+of successors frees its register too early, which the witness catches
+at the edge out of block 1.
+
 In [hash](../graph/modules/hash.json), `mix` uses its first input between
 two calls to `rotate`. Recording only the last call loses that input. In
 block 2 of `ways` in [through](../graph/modules/through.coda), the product

@@ -42,8 +42,6 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
-let env.package.graph.homes
-
 let env.package.graph.marks
 
 let env.package.machine.operands
@@ -85,9 +83,21 @@ let mark : bytes -> u32 -> u32 -> u32 :=
 let is_carried : bytes -> u32 -> bool :=
   | b v -> get_of b v % 4 = gains
 
-// The kinds of all values stand in marks.lyr by now, and their types still in homes.lyr.
-// distances.lyr of x86-64 takes the room of the types, so that lowerer asks before it.
-let {pub} function : bytes -> u32 -> u32 :=
+// A call can stand between a definition and a use in another block.
+// Both crossing and lasts.block need the lists of this function. On
+// x86-64 the address pass takes their room until it finishes.
+// Only `bits` and `from_bits` can start a chain. Both need a float.
+let {pub} prepare : bytes -> u32 -> u32 -> u32 -> needs.outcome :=
+  | b at reached wides -> match needs.function b at reached with
+    | needs.too_many -> needs.too_many
+    | needs.known    -> match wides with
+      | 0 -> needs.known
+      | _ -> (
+        let _ := function b reached;
+        needs.known
+      )
+
+let function : bytes -> u32 -> u32 :=
   | b reached -> (
     let count := cells.load b places.value_count;
     let _     := cells.clear b (row 0) (row (count + count % 2));
@@ -292,12 +302,14 @@ let given : bytes -> question -> u32 -> u32 -> u32 -> u32 -> u32 :=
       given b it (at + 2) stop (input + 1) more
     )
 
+// The address pass on x86-64 reuses homes. The marks still distinguish
+// i32 and i64. Only these two types can gain from a float register.
 let stays : bytes -> u32 -> u32 :=
-  | b v -> match homes.type b v with
-    | 0 -> match is_carried b v with
+  | b v -> match marks.is_i32 b v with
+    | false -> 0
+    | true  -> match is_carried b v with
       | true  -> mark b v barred
       | false -> 0
-    | _ -> 0
 
 let change : bytes -> u32 -> u32 -> u32 :=
   | b v count -> match v with
@@ -305,9 +317,8 @@ let change : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let _ := match is_carried b v with
         | false -> 0
-        | true  -> match homes.type b v with
-          | 0 -> marks.set_kind b v marks.single
-          | 1 -> marks.set_kind b v marks.double
-          | _ -> 0;
+        | true  -> match marks.is_i32 b v with
+          | true  -> marks.set_kind b v marks.single
+          | false -> marks.set_kind b v marks.double;
       change b (v + 1) count
     )

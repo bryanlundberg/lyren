@@ -175,8 +175,13 @@ the address, and `bits` and `from_bits` move it between two such registers or ar
 all. An `f32` can have anything above it, so a store of one writes four bytes and no more. A
 NaN that still waits for its repair gets it before `bits`, as for any other use of the bits.
 
-The [lowerer](lower.lyr) looks for these words before the
-[distances](distances.lyr), which take the table with the types of the values.
+The [lowerer](lower.lyr) records the register kinds before the
+[address pass](distances.lyr) reuses the table of types. Then
+[needs.lyr](../../machine/needs.lyr) finds what each block needs from above.
+Only now can [carried.lyr](../../machine/carried.lyr) see a word that lives
+across a call in another block. It can stay in a saved register for words
+instead of going to the stack. The [marks](../../graph/marks.lyr) still
+tell an i32 from an i64.
 
 ### Large literals
 

@@ -254,11 +254,15 @@ search for a register to take from another value. [Suite 55](../tests/compiler/c
 checks that the next function gets its own weights even with a function
 that needs none between them.
 
-The [aarch64 lowerer](../coda/arch/aarch64/lower.lyr) skips the search for
+The allocator clears the [last use table](../coda/machine/lasts.lyr) once
+per function.
+On [x86-64](../coda/arch/x64/README.md#words-that-are-the-bits-of-a-float)
+and aarch64 the search for
 [words that hold floats](../coda/machine/README.md#words-that-are-bits-of-floats)
-when the register kinds include no floats or vectors.
+waits for the lists of live inputs and skips functions without floats or vectors.
 [Suite 55](../tests/compiler/coda/machine/README.md#wrong-lowerers) checks
-the choice with no floats and with one.
+the choice with no floats and with one. [Suite 69](../tests/compiler/coda/linux/README.md#mistakes)
+checks a word that lives across a call in a different block.
 
 The [lowerer](../coda/machine/operands.lyr) uses the operand offsets of the
 [Coda vocabulary](../coda/graph/vocabulary.lyr) and resumes at the end of each
