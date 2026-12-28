@@ -165,6 +165,12 @@ The suite also builds a compiler that writes an addition for each subtraction, t
 
 The lines of [brief.txt](brief.txt), `placed_*` of data.txt, `pooled_*` of floats.txt and `awaited_*` of atomics.txt show what makes a module for WebAssembly short, both in the code of the module itself and behind the passes. The makers of their answers are formulas in Python and an interpreter of its own.
 
+[The length check](literal_lengths.lyr) compares the
+[predicted byte count](../../../../coda/graph/wire.md#constants-in-webassembly)
+with the end of the actual encoding. For each power of two through
+`2^63` it tries that value, its predecessor and their bitwise complements
+as both an `i64` and a low word. It also tries both floats and a vector.
+
 The same results are possible without [sharing a constant across
 functions](../../../../coda/graph/webassembly.md#one-place-for-many-functions).
 So [suite 51](runs.lyr) also checks the immutable globals for the `i64`

@@ -310,6 +310,10 @@ The same scan counts [shared constants](../coda/graph/pool.lyr). Each row
 holds the copy count, then the bytes saved and finally the global number
 plus one or zero. [Suite 51](../tests/compiler/coda/graph/runs.md) checks
 the globals before and after a local reduces the number of copies.
+For integers the [literal length](../coda/graph/wire.md#constants-in-webassembly)
+comes from the signed range of the immediate.
+[The length check](../tests/compiler/coda/graph/literal_lengths.lyr)
+compares it with the actual bytes on both sides of each width change.
 
 [Room inputs](../coda/graph/webassembly.md#room) use the same addresses
 to skip callers already known to need the room.

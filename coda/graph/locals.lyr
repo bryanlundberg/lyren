@@ -26,12 +26,10 @@ let rows   := places.own + 187680
 
 let hashes := rows + 6 * places.value_room
 
-// How many slots the hash table has and how many rows, and room for one constant.
+// How many slots the hash table has and how many rows.
 let span_cell := hashes + 2 * places.value_room
 
 let found     := span_cell + 4
-
-let spare     := found + 4
 
 // How many slots a constant looks at. Without a bound a module could have thousands of
 // constants with one hash, and spend all steps of a tool on them.
@@ -63,14 +61,10 @@ let slots_for : u32 -> u32 -> u32 :=
     | _ when span = places.value_room -> span
     | _                               -> slots_for literals (2 * span)
 
-// The bytes of the constant for the literal at PLACE.
-let length : bytes -> u32 -> u32 :=
-  | b place -> constants.literal b place spare - spare
-
 // An operand takes the literal at PLACE. A constant with one byte behind its instruction is
 // no longer than `local.get`.
 let {pub} use : bytes -> u32 -> u32 :=
-  | b place -> match length b place < 3 with
+  | b place -> match constants.length b place < 3 with
     | true  -> 0
     | false -> (
       let span := cells.load4 b span_cell;
@@ -91,7 +85,7 @@ let {pub} use : bytes -> u32 -> u32 :=
 
 // One of the operands that took the literal at PLACE does so no more.
 let {pub} use_less : bytes -> u32 -> u32 :=
-  | b place -> match length b place < 3 with
+  | b place -> match constants.length b place < 3 with
     | true  -> 0
     | false -> (
       let span := cells.load4 b span_cell;
@@ -118,12 +112,14 @@ let slot_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> slot
       | false -> slot_from b span place ((slot + looks + 1) % span) (looks + 1)
 
-// Whether constant n takes fewer bytes in a local.
+// One use cannot pay for a local, whatever the length of the constant.
 let {pub} is_shorter : bytes -> u32 -> bool :=
-  | b n -> (
-    let long := cells.load4 b (row n) |> length b;
-    constants.is_shorter long (shared b n)
-  )
+  | b n -> match shared b n with
+    | uses when uses < 2 -> false
+    | uses -> (
+      let long := cells.load4 b (row n) |> constants.length b;
+      constants.is_shorter long uses
+    )
 
 // The type of constant n as WebAssembly has it.
 let {pub} type_of : bytes -> u32 -> u32 :=
@@ -138,7 +134,7 @@ let {pub} stay : bytes -> u32 -> u32 :=
 
 // The home of a literal that has a use, for slots.lyr.
 let {pub} home : bytes -> u32 -> u32 :=
-  | b place -> match length b place < 3 with
+  | b place -> match constants.length b place < 3 with
     | true  -> slots.literal
     | false -> (
       let span := cells.load4 b span_cell;

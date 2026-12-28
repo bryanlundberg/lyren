@@ -139,6 +139,19 @@ constant and not its literals. So a module takes the same number of bytes from b
 Most have the same bytes, too. Only the numbers of locals differ if the writer has put the
 blocks in [another order](#the-way-back).
 
+[Locals](locals.lyr) and [globals](pool.lyr) use the same
+[literal length](constants.lyr), including the opcode. An integer
+immediate takes the least number of bytes `k` for which it fits in
+`7k` signed bits. For the first four widths, adding `r = 2^(7k − 1)`
+in a word and comparing the result with `2r` tests the interval
+`[−r, r)`, including its negative end.
+
+An `i64` that is the sign extension of its low word has the same length
+as that word. Otherwise it needs at least five immediate bytes. Five
+leave three bits for the high word. Each further byte adds seven more.
+[Suite 51](../../tests/compiler/coda/graph/literal_lengths.lyr)
+compares this calculation with the [encoder](binary.lyr).
+
 ## The way back
 
 ```sh

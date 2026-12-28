@@ -10,6 +10,40 @@ let env.package.graph.code
 
 let env.package.graph.binary
 
+// Bytes for the opcode and immediate of a checked literal. A scalar
+// has opcode zero and type i32, i64, f32 or f64 in the high byte.
+// A vector has a two-byte opcode and sixteen bytes of data.
+let {pub} length : bytes -> u32 -> u32 :=
+  | b place -> match cells.load b place with
+    | 0   -> cells.load4 b (place + 2) |> word_length
+    | 256 -> wide_length (cells.load4 b (place + 2)) (cells.load4 b (place + 6))
+    | 512 -> 5
+    | 768 -> 9
+    | _   -> 18
+
+// The signed immediate fits in k bytes exactly on [-r, r), where
+// r = 2^(7k - 1). Adding r maps this to [0, 2r) modulo 2^32.
+let word_length : u32 -> u32 :=
+  | n -> match n with
+    | _ when n + 64 < 128              -> 2
+    | _ when n + 8192 < 16384          -> 3
+    | _ when n + 1048576 < 2097152     -> 4
+    | _ when n + 134217728 < 268435456 -> 5
+    | _                                -> 6
+
+// An i64 outside the signed word range needs at least five groups.
+// Five groups leave three bits for the high word, including the sign.
+// Each additional group gives it seven more.
+let wide_length : u32 -> u32 -> u32 :=
+  | low high -> match high with
+    | _ when high = binary.sign low    -> word_length low
+    | _ when high + 4 < 8              -> 6
+    | _ when high + 512 < 1024         -> 7
+    | _ when high + 65536 < 131072     -> 8
+    | _ when high + 8388608 < 16777216 -> 9
+    | _ when high + 1073741824 < 2147483648 -> 10
+    | _                                     -> 11
+
 // The constant of the literal at PLACE, which code.is_literal has found.
 let {pub} literal : bytes -> u32 -> u32 -> u32 :=
   | b place at -> (
