@@ -46,6 +46,7 @@ let main : u32 -> u32 :=
     let _    := invisible_fixes path;
     let _    := compatible_fixes path;
     let _    := outline_queries path;
+    let _    := overload_outline path;
     let _    := selection_queries path;
     let _    := plain_outline path;
     out (literal "Next-dialect LSP tests passed.\n")
@@ -185,29 +186,6 @@ let brace_edits : bytes -> u32 :=
     let _       := exact (selection_request c "1" (point (0, 24))) restored;
     let _       := exact (next_outline c "documentSymbol" "2") symbols;
     finish c 0
-  )
-
-let selection_request : client -> bytes -> u32 -> u32 :=
-  | c id positions -> (
-    let head := cat (literal "{\"jsonrpc\":\"2.0\",\"id\":") (literal id) (literal ",");
-    let method := literal "\"method\":\"textDocument/selectionRange\",";
-    let target := literal "\"params\":{\"textDocument\":{\"uri\":\"x\"},";
-    let list   := cat (literal "\"positions\":[") positions (literal "]}}");
-    let _      := submit c (cat head method (append target list));
-    receive c
-  )
-
-let next_outline : client -> bytes -> bytes -> u32 :=
-  | c method id -> outline_with c method (literal id)
-
-// An outline request for document x. The ID is already JSON.
-let outline_with : client -> bytes -> u32 -> u32 :=
-  | c method id -> (
-    let head := cat (literal "{\"jsonrpc\":\"2.0\",\"id\":") id (literal ",\"method\"");
-    let call := cat head (literal ":\"textDocument/") (literal method);
-    let params := literal "\",\"params\":{\"textDocument\":{\"uri\":\"x\"}}}";
-    let _      := submit c (append call params);
-    receive c
   )
 
 // Each missing close points back to its own group, across a line break
@@ -556,6 +534,28 @@ let outline_queries : bytes -> u32 :=
     let ask     := document ("documentSymbol", config, "\"id\":5,");
     let _       := submit c (append ask (literal "}}}"));
     let _       := exact (receive c) (outline_result "5" null);
+    finish c 0
+  )
+
+let overload_outline : bytes -> u32 :=
+  | path -> (
+    let c       := next_client path;
+    let head    := literal "let size : option u32 -> u32 :=\\n";
+    let chosen  := literal "  | none   -> 0\\n  | some x -> x\\n";
+    let other   := literal "  | true   -> 1\\n  | false  -> 2\\n\\n";
+    let entry   := literal "let main :=\\n  | () -> size none";
+    let _       := open_document c "x" "1" (cat head chosen (append other entry));
+    let _       := exact (receive c) (next_published "x" 1 0);
+    let whole   := span (point (0, 0), point (4, 15));
+    let size    := next_symbol "size" "12" whole (line_span 0 4 8);
+    let main    := span (point (6, 0), point (7, 19));
+    let last    := next_symbol "main" "12" main (line_span 6 4 8);
+    let both    := cat size (literal ",") last;
+    let symbols := cat (literal "[") both (literal "]");
+    let _       := expect_outline c "documentSymbol" "1" symbols;
+    let first   := literal "[{\"startLine\":0,\"endLine\":4},";
+    let folds   := append first (literal "{\"startLine\":6,\"endLine\":7}]");
+    let _       := expect_outline c "foldingRange" "2" folds;
     finish c 0
   )
 
