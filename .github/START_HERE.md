@@ -64,8 +64,10 @@ to determine a level and [derive `is_prop`](../lyren/compiler/dependent/implicit
 for functions and pairs. The [library test](../tests/dependent/library/fibers.lyr)
 compares both derived paths with the explicit laws for a family of propositions.
 The checker also uses [registered evidence](../lyren/compiler/dependent/modules.md#registered-evidence)
-and reports the claim that needs a unique witness. The next scope question
-in issue 4838 is which modules may register rules for someone else's type.
+and reports the claim that needs a unique witness. For a family application,
+[registration](../lyren/compiler/dependent/modules.md#who-may-register-a-proof)
+belongs to the family or type owner. Other modules can pass a proof explicitly.
+See [#4838](https://github.com/ubugeeei-prod/lyren/issues/4838) for the remaining work.
 
 Observed on 25 December 2026 at `0a8ec7748`. Main moves every few minutes, so
 repeat an observation before you build on it. Each guide lists its gaps,

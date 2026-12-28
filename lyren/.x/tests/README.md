@@ -118,7 +118,7 @@ as covered. Cases from tests/cases keep their IDs and observations as
 | PRF.HIGHER | [Sums with paths](../spec/12-kernel.md#sums-with-paths) | [Circle, suspension, truncation](evidence/sums/higher.lyr) |
 | PRF.SQUARE | [Set quotients](../spec/12-kernel.md#sums-with-paths) | [Parallel paths and induction](evidence/sums/squares.lyr) |
 | PRF.UNIT | [Declarations and scope](../spec/02-language.md#declarations-and-scope) | [Order](evidence/units/order.lyr) |
-| PRF.MOD | [Discovery and scope](../spec/17-library.md#discovery-and-scope) | [Modules of proofs](evidence/units/modules.lyr), [registered evidence](evidence/units/registered.lyr) |
+| PRF.MOD | [Discovery and scope](../spec/17-library.md#discovery-and-scope) | [Modules of proofs](evidence/units/modules.lyr), [registered evidence](evidence/units/registered.lyr), [proof owners](evidence/units/owners.lyr) |
 | PRF.NUMBER | [Numbers](../spec/12-kernel.md#numbers) | [Laws](evidence/numbers/laws.lyr), [numbers in other terms](evidence/numbers/terms.lyr), [proofs of orders](evidence/numbers/orders.lyr), [lemmas](evidence/numbers/lemmas.lyr) and [executable programs](evidence/numbers/programs.lyr) |
 | PRF.OPAQUE | [Opaque definitions](../spec/12-kernel.md#opaque-definitions) | [Bodies](evidence/units/opaque.lyr) |
 | LIB.LEN | [One operation, one name](../spec/18-interfaces.md#one-operation-one-name), [storage operations](../spec/43-operations.md#storage-text-and-services) | [General `len`](library/len.lyr) |

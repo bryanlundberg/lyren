@@ -15,6 +15,8 @@ and asks it about the [fixtures](../../dependent/requests/) in one process.
 | `proved`, `later` | Nor does a unit see one from behind a theorem of the unit before. |
 | `full` | The kernel runs out of room (E39), and the next unit has all of it again. |
 | `full_theorem` | The same for a theorem, which the kernel sees before the rest of the unit. |
+| `register`, `use_evidence` | The proof is available only if its unit stays. |
+| `family`, `own`, `foreign`, `own` | The open module can register a witness. Closing it loses that right (E68). A refused request restores it. |
 
 [`full`](../../dependent/requests/full.lyr) applies the wrapper fifteen
 times. Each result has fifteen natural inputs before the final copy of a.
@@ -22,8 +24,7 @@ With five inputs, [nested function types](../evidence/usages.md#nested-function-
 now fit in the arena. The larger example must still fit elaboration.
 To check which phase runs out, omit `recheck_from kernel start` in
 [`prove`](../../../lyren/compiler/dependent/declarations.lyr) in a test
-build. The last three answers should change from E39@355, E39@273 and K
-to three copies of K.
+build. The two E39 answers should change to K.
 
 A second process gets a unit that is too long and then a short one. Two others get a
 request that ends in a word and one that ends in a text. They must fail without an answer.
