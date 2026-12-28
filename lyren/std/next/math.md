@@ -257,11 +257,15 @@ writes terms that need parentheses.
 `pi.digits n` is `pi * 2^(n - 2)` as the nearest [whole number](big.md), so
 `pi.digits 24 |> big.near |> f64.scale (-22)` is the `f32` next to pi.
 
-It works each number of digits out from the start and rounds once. To round twice can end
-elsewhere: `pi.digits 23` is 6588397, and the 24 digits of an `f32` round to 6588398. The
-series is that of Machin, with 64 digits more than asked for. If these do not show to which
-side the last digit goes, it takes twice as many. A [program](../../../tests/next/math/formulas.lyr)
-writes 200 digits.
+Each call rounds once at the requested precision. For example, `pi.digits 23` is
+6588397. Rounding the 24 digits of an `f32` again gives 6588398.
+
+[Binary splitting](math/pi.lyr) combines the terms of the Chudnovsky series in
+pairs of ranges. The calculation starts with eight extra bits. If the two ends
+of the error interval round to different integers, it doubles the number of
+extra bits and tries again. If even `2^30` extra bits leave the answer uncertain,
+the call fails with `oom`. The [large cases](../../../tests/next/math/pi_large.lyr)
+include a result so close to halfway that it takes two doublings to decide.
 
 ## Accuracy
 
