@@ -1,4 +1,5 @@
 // Coda fixtures and vectors in Wasmtime for the driver in wasi_tests.lyr.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put)
 
@@ -12,16 +13,44 @@ let assemble_fixtures : u32 -> u32 :=
     let wrong := join dir (literal "wrong.coda");
     let _     := save wrong (file poly);
     let _     := edit_file wrong "%0 \xc3\x97 %0" "%0 + %0";
-    let _     := assemble dir poly  "poly.cw";
-    let _     := assemble dir wrong "wrong.cw";
-    let _ := assemble dir (join dir (literal ".x/wasi/isolated.coda")) "isolated.cw";
-    let _ := assemble dir (join dir (literal ".x/wasi/full.coda"))     "full.cw";
+    let _     := assemble dir poly  "poly";
+    let _     := assemble dir wrong "wrong";
+    let _     := assemble dir (join dir (literal ".x/wasi/isolated.coda")) "isolated";
+    let _     := assemble dir (join dir (literal ".x/wasi/full.coda"))     "full";
+    let graph := join dir (literal "tests/compiler/coda/graph/modules");
+    let _     := graph_fixture dir graph "vectors";
+    let _     := graph_fixture dir graph "repaired_lanes";
+    let _     := graph_fixture dir graph "wasi_start";
+    let _     := graph_fixture dir graph "wasi_io";
+    let _     := graph_fixture dir graph "shown";
     command dir (literal "sha256sum\t-c\t.x/wasi/inputs.sha256")
   )
 
+// Share the graph suites' source. Only fixtures still in Wire v1 need convert.
+// A failure to assemble a text must never select another input.
+let graph_fixture : u32 -> u32 -> bytes -> u32 :=
+  | dir graph name -> (
+    let base := join graph (literal name);
+    let text := append base (literal ".coda");
+    match file_exists text with
+      | true  -> assemble dir text name
+      | false -> (
+        let tool := join dir (literal ".work/release/coda+graph/convert");
+        let _    := match file_exists tool with
+          | true  -> 0
+          | false -> command dir (lyr
+            "build\t//coda/graph:convert\t--profile\trelease");
+        let source := append base (literal ".json");
+        wire_tool dir "convert" source |> save (wire_path dir name)
+      )
+  )
+
+let wire_path : u32 -> bytes -> u32 :=
+  | dir name -> join dir (append (literal name) (literal ".cw"))
+
 let assemble : u32 -> u32 -> bytes -> u32 :=
   | dir source name -> (
-    let module := join dir (literal name);
+    let module := wire_path dir name;
     let _      := wire_tool dir "coda_asm" source |> save module;
     let text   := wire_tool dir "coda_dis" module;
     ensure (same text (file source)) "Coda text did not round-trip.\n"
@@ -43,8 +72,8 @@ let wire_tool : u32 -> bytes -> u32 -> u32 :=
 // Each module compares its own results with those that they should be.
 let vector_suite : u32 -> u32 :=
   | dir -> (
-    let _ := vector_module dir "tests/compiler/coda/graph/modules/vectors.json";
-    let _ := vector_module dir "tests/compiler/coda/graph/modules/repaired_lanes.json";
+    let _ := vector_module dir "vectors.cw";
+    let _ := vector_module dir "repaired_lanes.cw";
     wrapping_stores dir
   )
 

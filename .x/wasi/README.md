@@ -3,8 +3,8 @@
 The Linux [check job](../../.github/workflows/check.yml) runs
 [wasi_tests.lyr](../wasi_tests.lyr) in a copy of the workspace.
 [assemble_fixtures](../lane_tests.lyr) builds the packaged assembler and printer
-there, assembles each input once and checks that the printer returns the exact
-source. The compiler and optimizer read the resulting `.cw` files directly.
+there, assembles each `.coda` input once and checks that the printer returns the
+exact source. The compiler and optimizer read the resulting `.cw` files directly.
 
 | Input | Independent observation in Wasmtime |
 | --- | --- |
@@ -23,12 +23,57 @@ with `cmp` before updating a fixture. Use `compile_wasi` for the isolated store
 and `compile` for the others. Check the optimized module separately by printing
 and reassembling it byte for byte. Its code may change as the pass evolves.
 
-## Remaining inputs
+## Shared graph inputs
 
-The same driver still reads five shared graph fixtures in Wire v1.
-Move `vectors`, `repaired_lanes` and `wasi_start` with their graph tests,
-then `wasi_io` and `shown` with the component tests. For the latter pair
-prepend the same WIT bytes directly to the assembled module. Keep the runtime
-answers, the checks on embedded glue and the negative Wire v1 cases in their
-own suites. The [migration order](../../coda/.x/spec/roadmap.md#the-order-of-phase-5)
-leaves the shared reader and printer until the last consumer has moved.
+The driver uses the [graph modules](../../tests/compiler/coda/graph/modules/)
+in the copied workspace. As in [the graph suites](../../tests/compiler/coda/graph/modules.lyr),
+a shared `.coda` file takes precedence. A failed assembly fails the replay. For
+a module still in Wire v1 the driver runs `convert` once at setup. Neither path
+needs another fixture here. The five hashes come from `convert` on the original
+files at `2eff78797`.
+
+For `wasi_io` and `shown`, converting back recovers the exact JSON used by
+[the component tests](../../tests/compiler/coda/component/). The other three
+are `moved` cases in [suite 86](../../tests/compiler/coda/wire/README.md#the-way-back).
+Wire v2 puts constants at their uses. Compare the canonical bytes for these
+cases and keep the original placement and parser checks in the graph suites.
+
+| Module | Compiler input | Observation |
+| --- | --- | --- |
+| `vectors`, `repaired_lanes` | `compile` on each binary | Both calls of `every_row` return zero. |
+| `wasi_start` | `compile_wasi` on the binary | Arguments, large copies, output before traps and exit codes agree. |
+| `wasi_io` | `compile_component` on `command.wit` followed by the binary | Input `hi` gives `B!!!hi`. All four embedded glue modules match their stripped WAT builds. |
+| `shown` | `compile_component` on `parts.wit` followed by the binary | `peek()` gives 42 and the two calls of `chosen` give 6 and −10. |
+
+To repeat the differential check, use the [graph tools](../../coda/README.md#try-it)
+in `P` and [compile_component](../../coda/component/README.md) in `C` (the
+executable path). Use a checkout with the original commit available.
+
+```bash
+set -eo pipefail
+dir=$(mktemp -d)
+M=tests/compiler/coda/graph/modules W=tests/compiler/coda/component/worlds
+for name in vectors repaired_lanes wasi_start wasi_io shown; do
+  git show "2eff78797:$M/$name.json" > "$dir/old"
+  "$P/convert" < "$dir/old" > "$dir/expected"
+  if test -f "$M/$name.coda"; then
+    "$P/coda_asm" < "$M/$name.coda" > "$dir/new"
+  else
+    "$P/convert" < "$M/$name.json" > "$dir/new"
+  fi
+  case "$name" in
+    wasi_io|shown) "$P/convert" < "$dir/new" | cmp "$dir/old" - ;;
+  esac
+  cmp "$dir/expected" "$dir/new"
+  "$P/coda_dis" < "$dir/new" | "$P/coda_asm" | cmp "$dir/new" -
+  for side in old new; do
+    case "$name" in
+      wasi_io) cat "$W/command.wit" "$dir/$side" | "$C" ;;
+      shown) cat "$W/parts.wit" "$dir/$side" | "$C" ;;
+      wasi_start) "$P/compile_wasi" < "$dir/$side" ;;
+      *) "$P/compile" < "$dir/$side" ;;
+    esac > "$dir/$side.wasm"
+  done
+  cmp "$dir/old.wasm" "$dir/new.wasm"
+done
+```
