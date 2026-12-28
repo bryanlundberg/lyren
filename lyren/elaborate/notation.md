@@ -90,11 +90,13 @@ depends on the operators.
 
 | Input | N29 stands at |
 | --- | --- |
-| A group that is above itself through the groups it names | its name |
+| A group that is above itself through the groups it names | its `precedence` |
 | `1 ⊗ 2 ⊙ 3` for two groups without an order | the second operator |
 | `1 ⊗ 2 ⊗ 3` for a group marked `nonassoc` | the second operator |
 | `x ∈ 3` without the `to` of its pattern, also if the next declaration is `let to` | the sign |
 | A second declaration of one sign | its sign |
+| `(_:=_)`, `(_ + _)` or another token of the grammar as an operator | the token |
+| A declaration of an operator inside an expression | its sign |
 | A sign that no declaration makes an operator, beside others that are | the sign |
 | A target that is no function with one input per hole | its name |
 | A group that no declaration gives | its name |
