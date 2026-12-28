@@ -163,8 +163,8 @@ let double : mut (vec u32) -> u32 -> () / state, diverge :=
 No row of `double` names `fail`, since the guard proves both accesses. A vec behind
 a `ref`, or one that nobody lends exclusively, has one length. That of any other holds
 as long as its name stands only in `vec.len xs`, `xs[i]` and `xs[i] := e;`.
-[sized.lyr](sized.lyr) forgets it where the name stands anywhere else, as in
-`vec.pop xs`, or in an arm before, and where a function begins or ends, since its body
+[sized.lyr](sized.lyr) forgets it where the name stands anywhere else,
+or in an arm before, and where a function begins or ends, since its body
 may run again after the vec changed. A call that takes another vec or record, as
 `cut ys`, keeps the length of `xs`: no two exclusive loans that are in use are of one
 place. A length that an argument asked ends with a call that takes a vec or a record
@@ -173,6 +173,13 @@ in this way, since the callee runs behind the arguments. The index may be a name
 some number of their type, see `some_option` in [matched.lyr](matched.lyr). The
 [guards](../.x/tests/evaluation/units/vec_guards.lyr) show what is proved, and the
 attacks `index_*` and `length_*` of the [soundness tests](../../tests/soundness/README.md) what is not.
+
+For a direct `vec.pop xs` on a local with a known length, the reader relates
+the fresh length to the old one. An empty vec stays empty and any other loses
+one element. Thus `1 < vec.len xs` proves [`xs[0]` after one pop](../../tests/soundness/numbers/length_after_pop_twin.lyr).
+The same guard leaves [`xs[1]`](../../tests/soundness/code/proved_numeral_then_pop.lyr)
+and [`xs[0]` after two pops](../../tests/soundness/numbers/length_after_pop.lyr)
+in need of a bounds check.
 
 In a field, `i < vec.len p.xs` proves `p.xs[i]` in the same way, also in `q.p.xs`.
 Behind a `ref`, or in a local that nobody lends exclusively, the length stays, whatever
