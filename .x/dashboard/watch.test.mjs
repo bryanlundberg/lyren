@@ -255,6 +255,11 @@ wait
   await refuse(publish(manifest, '/' + shards, 'test: start with a slash'),
     `Unexpected path at ${manifest}:1`)
   restore(manifest, shards)
+  const second = 'lyren/.x/runner/shards_2.txt'
+  const rest = readFileSync(join(origin, second))
+  await refuse(publish(second, '/' + rest, 'test: start the second list with a slash'),
+    `Unexpected path at ${second}:1`)
+  restore(second, rest)
   await refuse(publish(rules, '../../../' + texts, 'test: leave the tree'),
     `Unexpected path at ${rules}:1`)
   restore(rules, texts)

@@ -7,7 +7,9 @@ Replay must reproduce every pass. Pending and absent phases earn no credit.
 ## Where to add a case
 
 Keep one numbered product per behavior in `<domain>/<family>/`. Register
-each shard below and in [shards.txt](../runner/shards.txt) alphabetically.
+each shard below and in alphabetical order in the runner. Use
+[shards.txt](../runner/shards.txt) for paths before `ownership/` and
+[shards_2.txt](../runner/shards_2.txt) for `ownership/` and later paths.
 Keep adapters in [the runner directory](../runner/). Totals are computed.
 
 This index covers selected syntax, inference, checking, effect and resource rules.

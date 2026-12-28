@@ -14,13 +14,15 @@ const stopping = new AbortController()
 const { signal } = stopping
 const branch = 'refs/remotes/origin/main'
 const inputs = [
-  '.github/START_HERE.md', '.x/progress/issues.txt', 'lyren/.x/runner/shards.txt',
+  '.github/START_HERE.md', '.x/progress/issues.txt',
+  'lyren/.x/runner/shards.txt', 'lyren/.x/runner/shards_2.txt',
   'lyren/.x/spec', 'lyren/.x/tests', 'tests/corpus/laws.txt',
   'tests/compiler/*/cases.jsonl', 'tests/compiler/*/rows.txt', 'tests/next/rules'
 ]
 // The collector opens each path in these files.
 const manifests = {
   'lyren/.x/runner/shards.txt': model.sourcePath,
+  'lyren/.x/runner/shards_2.txt': model.sourcePath,
   'lyren/.x/spec/rules.files': /^lyren\/\.x\/spec\/rules\/(?:[\w-]+\/)*[\w-]+\.json$/
 }
 

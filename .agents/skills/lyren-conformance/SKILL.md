@@ -32,8 +32,8 @@ increase coverage authorizes this loop within the requested scope.
    Use the [reader](../../../lyren/.x/runner/ir.lyr), check each shard
    with [cases.lyr](../../../lyren/.x/runner/cases.lyr) and put its path
    at its alphabetical place in
-   [the shard list](../../../lyren/.x/runner/shards.txt) of the document
-   runner. Name the rule of the specification that a case shows as its
+   [the shard lists](../../../lyren/.x/tests/README.md#where-to-add-a-case).
+   Name the rule of the specification that a case shows as its
    [law](../../../lyren/.x/tests/README.md#authoring). Keep an old ID as the
    case's `legacy` and existing readers until equivalent coverage is
    demonstrated. Never hand-maintain a second JSONL oracle. Add adapters in

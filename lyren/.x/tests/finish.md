@@ -13,7 +13,7 @@ lyr](../../../.x/setup.md):
 
 ```bash
 cat lyren/.x/tests/finish.md \
-    $(sed 's|^|lyren/.x/tests/|' lyren/.x/runner/shards.txt) |
+    $(sed 's|^|lyren/.x/tests/|' lyren/.x/runner/shards{,_2}.txt) |
   "$(cat .work/boot-path)" exec lyren/.x/runner/finish.lyr
 ```
 

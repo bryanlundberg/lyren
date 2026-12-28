@@ -22,8 +22,10 @@ test('Piping the terminal view prints a plain overview without a compiler', () =
 })
 
 test('The generator agrees with the cases and the manifest', async () => {
-  const list = new URL('../../lyren/.x/runner/shards.txt', import.meta.url)
-  const paths = (await readFile(list, 'utf8')).trim().split('\n')
+  const runner = new URL('../../lyren/.x/runner/', import.meta.url)
+  const first = await readFile(new URL('shards.txt', runner), 'utf8')
+  const last = await readFile(new URL('shards_2.txt', runner), 'utf8')
+  const paths = (first + last).trim().split('\n')
   assert.deepEqual(snapshot.shards.map(s => s.source), paths)
   assert.equal(new Set(cases.map(c => c.id)).size, snapshot.caseCount)
   for (const status of ['pass','pending']) {

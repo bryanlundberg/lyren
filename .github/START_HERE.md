@@ -657,7 +657,7 @@ missing and how to go on. Take a row by a comment there.
   request gets no run, and neither does
   [a pull request with a conflict](CONTRIBUTING.md#what-ci-runs).
 - Rebase on main right before the merge. A new shard stands at its alphabetical
-  place in [shards.txt](../lyren/.x/runner/shards.txt), and no total of cases is
+  place in [the lists](../lyren/.x/tests/README.md#where-to-add-a-case). No total is
   written down, so two pull requests with new cases seldom meet in a conflict.
   A case that names a rule can move the line of
   [rules with evidence](../.x/coverage.md#rules-and-their-evidence).

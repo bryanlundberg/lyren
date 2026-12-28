@@ -136,6 +136,6 @@ while read -r leaf <&3; do
     { printf 'D%d\n%d\n' "$k" "$status"; cat "$work/reply"; printf '\n'; } |
       cat - "$shard" | "$work/cases"
   done
-done 3< lyren/.x/runner/shards.txt
+done 3< <(cat lyren/.x/runner/shards{,_2}.txt)
 "$work/cases" < "$work/lists"
 ```

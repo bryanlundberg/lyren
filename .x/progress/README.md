@@ -90,7 +90,7 @@ without a recorded state **Unverified**.
 | `revision`, `generatedAt` | Git HEAD for links and UTC collection time. Local edits can differ from HEAD. |
 | `caseCount` | Distinct conformance IDs checked by request U of the [case reader](../../lyren/.x/runner/lists.lyr) |
 | `claims`, `phases` | Numbers marked `pass` and `pending`, in total and for each phase |
-| `shards` | Each [manifest](../../lyren/.x/runner/shards.txt) path relative to `lyren/.x/tests/` and its cases. Each case has an `id`, a `claims` map from phase to status, and the remaining text of its T row in `detail`. |
+| `shards` | Each [listed](../../lyren/.x/tests/README.md#where-to-add-a-case) path relative to `lyren/.x/tests/` and its cases. Each case has an `id`, a `claims` map from phase to status, and the remaining text of its T row in `detail`. |
 | `ruleCounts` | Rule totals for compiler evidence on `both` sides or `one` side, `model` evidence alone, and `none` |
 | `rules` | Rule ID, title, accepting and rejecting witnesses from [coverage](../coverage.md#rules-and-their-evidence). A missing witness is null. |
 | `areas` | The area, current state and next step in the [handoff](../../.github/START_HERE.md#current-handoff). These cells retain inline Markdown and the observation date in the guide applies. |
