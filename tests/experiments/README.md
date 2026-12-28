@@ -318,28 +318,68 @@ from the key wrongly preserves the arithmetic proof at masks 4 and 12.
 At mask 4 the kernel proof still survives, so counting only masks with
 at least one lease would hide that error.
 
-## [4078](https://github.com/ubugeeei-prod/lyren/issues/4078) · Assumptions and linear combinations
+## [4078](https://github.com/ubugeeei-prod/lyren/issues/4078) · What a certificate proves
+
+After `./x boot`, run the short experiments with `-- 4078`. The runner checks
+the lemmas and changes one premise or conclusion at a time. It also sends
+[handwritten frames](facts.lyr) to [Tono](../../tono/README.md#certificates),
+the [second replay](../../lyren/audit/) and the [kernel adapter](../../tono/kernel.md).
+In [the report](reports/4078.txt) the two digits give the replay verdicts
+in that order, with 0 for acceptance. The last column gives the result of
+checking the reconstructed proof against the goal.
+
+### Assumptions and weighted sums
 
 [rules.lyr](rules.lyr) models a context by two natural-valued functions
 of the stable key. Rule 1 transports a proof between equal keys.
-Rule 2 multiplies two inequalities by arbitrary natural weights and adds
-them. The lemma includes zero weights. It proves preservation for this
-step, independent of either replay or a particular certificate format.
+For rule 2, `combine` adds two inequalities with arbitrary natural weights,
+including zero. From `x ≤ u` and `y ≤ v`, `surplus` proves `a*x + b*y ≤ t`
+when `a ≤ m`, `b ≤ n` and `m*u + n*v ≤ t`. These conditions account for
+the coefficients of x, y and the constant left after subtracting the
+premise rows with weights m and n.
 
-[facts.lyr](facts.lyr) tests the [wire rules](../../tono/README.md#certificates).
-The two digits come from Tono and the independent replay respectively.
+In `Wnkw` the facts are `x ≤ 1` and `y ≤ 1`, the weights are 2 and w,
+and the goal is `2*x + n*y ≤ k`.
 
-| Case | Proposed step | Verdict |
-| --- | --- | --- |
-| A12 | Cite key 1 for its fact 1 ≤ 2 | 00 |
-| A22 | Cite the same fact under key 2 | 41 |
-| A13 | Cite key 1 for 1 ≤ 3, true but a different fact | 41 |
-| W131 | From x ≤ 1 and y ≤ 1 infer 2x + y ≤ 3 | 00 |
-| W020 | Give y weight zero and conclude 2x + 0y ≤ 2 | 00 |
-| W121 | Lower the first sum's bound to 2 | 51 |
-| W130 | Use zero for y but keep the first sum as goal | 51 |
+| Case | Proposed step | Replays | Kernel |
+| --- | --- | --- | --- |
+| A12 | Cite key 1 for its fact 1 ≤ 2 | 00 | K |
+| A22 | Cite the same fact under key 2 | 41 | E32 |
+| A13 | Cite key 1 for 1 ≤ 3 | 41 | K |
+| W131 | Conclude 2x + y ≤ 3 | 00 | K |
+| W020 | Give y weight zero and conclude 2x + 0y ≤ 2 | 00 | K |
+| W121 | Lower the first sum's bound to 2 | 51 | E37 |
+| W130 | Use zero for y but keep the first sum as goal | 51 | E37 |
+| W031, W141 | Leave y or 1 respectively in the difference | 00 | K |
+| W241 | Leave 1 − y in the difference | 51 | E37 |
+| W242 | Keep the goal and raise the weight of y to 2 | 00 | K |
 
-Separate dependent checks reject the changed key (E37), upper endpoint,
-bound and weight (E38). Truth alone does not identify a fact or validate
-a specific derivation. The lemmas do not establish parser correctness,
-scope handling, surplus coefficient checks or completeness of replay.
+A13 fails the exact citation check. The kernel can still derive the
+weaker bound from the actual fact by [counting](../../lyren/.x/spec/12-kernel.md#proofs-of-orders).
+In W241 a positive constant cannot compensate for a negative coefficient.
+
+### When two comparisons cover the naturals
+
+`Cwkm` uses [rule 13](../../tono/bounds.md#rule-13) with no premises to
+claim `x < m` or `k ≤ w*x`. The sum of the two rows plus one is
+`(m − k) + (w − 1)*x`. This step requires `k ≤ m` and `1 ≤ w`.
+
+[coverage.lyr](coverage.lyr) uses `compare` from
+[numbers.lyr](../../lyren/std/proof/numbers.lyr) to prove that the claim
+holds for every natural x **exactly when** `k ≤ w*m`. Taking `x = m` proves
+necessity. Conversely, if the first arm fails, multiply `m ≤ x` by w
+and use the bound. For `w = 1` this recovers the
+[original coverage test](../compiler/audit/README.md).
+
+For example, C232 claims `x < 2` or `3 ≤ 2*x`. Both replays refuse the
+step and the reconstructed proof fails. The separate proof `beyond`
+succeeds since `3 ≤ 4`. Raising 3 to 4 still works. Raising it to 5
+leaves a gap at 2.
+
+Batch B sends all 512 triples from 0 through 7 to both replays.
+[The runner](run/replays.lyr) checks each pair of verdicts against the
+two coefficient conditions before counting. Both accept 252 steps and
+refuse 260 with `51`. Of those refused, 114 claims hold by the lemma and
+146 fail at `x = m`. Only the individual examples go to the adapter.
+The lemmas cover these natural comparisons. Parser correctness, scope
+handling and completeness for arbitrary certificates remain open.
