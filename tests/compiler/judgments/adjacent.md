@@ -264,6 +264,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [parameter_piped](cases/parameter_piped.lyr) | applied_parameter | `x \|> x` for an `x : a` is unsupported, as every stage whose type is no function known before the input. |
 | [callback_told](cases/callback_told.lyr) | parameter_piped | `stepped (\| sum n -> sum + n) (log "start"; u8 1) (log "last"; u8 41)` checks its last argument first, which tells the type of `n`, and still runs it last: the run logs `start`, then `last`. |
 | [callback_untold](cases/callback_untold.lyr) | callback_told | No argument tells what the `n` of `\| n -> 1` is: unsupported at `n`. |
+| [clause_headless](cases/clause_headless.lyr) | callback_untold | Clauses at `u32` and at `u8` are an overload set, so `_` in a third one has the type of neither: unsupported at `_`. |
 | [callback_product](cases/callback_product.lyr) | callback_told | The pair before `n` in `apart (\| (x, y) n -> x + y + n) (1, 2) (u8 39)` names no letter, so the search goes on to `n`: the run gives 42. |
 | [unknown_callee](cases/unknown_callee.lyr) | applied_parameter | `g 3` for a `g` out of `none` is unsupported and no type error, since its type is still unknown. |
 | [record_constructors](cases/record_constructors.lyr) | judgments_sort | Two arms that give the constructors of two records differ in type, however alike their fields are. |

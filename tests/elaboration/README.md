@@ -129,8 +129,9 @@ The `relation_` rows are now PRF.REL.001 to 010 in the
 their former IDs as `legacy`. They use the
 [law schemas](../../lyren/.x/spec/10-elaboration.md#partial-and-full-equality)
 as prelude assumptions, and the shard's comments keep the conditions of
-their pending checks: strict primitive reduction for the floating cases,
-guard runs at 0 and 1, and failures that only the named rule satisfies.
+their pending checks: strict primitive reduction for the floating cases
+and failures that only the named rule satisfies. The guard of
+PRF.REL.001 runs at 0 and 1 as TYP.CLAUSE.104.
 
 ## Erasure
 

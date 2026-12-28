@@ -7,6 +7,14 @@ Where none does and the calls agree, as in
 `unsupported binder` at the first such input. [awaited.lyr](awaited.lyr) finds out which
 type to write, so that the [message](../lsp/README.md#an-input-without-a-type) can say it.
 
+The clauses of a declaration without a signature are
+[one function](../.x/spec/04-typed-clauses.md#one-lexical-overload-set) if their inputs
+admit one common type. So `_` is a `nat` in `| (n : nat) when n = 0 -> true | _ -> false`,
+and the parse filter writes that beside it. At each position some clause has to write a
+type, and all that do the same one, or they are an overload set, where a name alone
+belongs to no function. A type that names an input, as `array u8 n`, is not shared.
+[TYP.CLAUSE.104–108](../.x/tests/types/clauses/shared.lyr) show the rule.
+
 A clause value passed to a function with type parameters can also take its input from
 the last argument, see [declarations](declarations.md). That argument is checked first
 unless locals stand on both sides, whose uses keep the order in which they run. Then a

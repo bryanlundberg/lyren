@@ -26,7 +26,7 @@ overload sets. The [other rules](rules.md) hold inside them.
   of an overload set, and says nothing about the others. Without a signature a
   name alone is unsupported `binder`, unless a function states a
   [polymorphic type](#polymorphic-inputs) for it, and so is a pattern. The check
-  still goes on, see [what the uses tell](awaited.md).
+  still goes on, see [what the uses and the other clauses tell](awaited.md).
 - **Clause values without a type.** A name alone also takes its type from a
   function type that the checker knows and no signature writes beside it, as
   in `twice (| x -> x + 1)` for `twice : (u32 -> u32) -> u32`, in a field of a

@@ -41,16 +41,86 @@ let join_untyped : bytes -> u32 -> u32 :=
   | b set -> (
     let first := first_child b set;
     let count := input_count b first 0;
-    let (tested, parts) := match true with
-      | _ when next_sibling b first = 0   -> (0, 0)
-      | _ when one_matrix b first 0 count -> place_inputs b first count 0 0 0 0
-      | _                                 -> (0, 0);
     match true with
-      | _ when tested = 0                 -> 0
-      | _ when overloaded b first count 0 -> 0
-      | _ when opposite (typed_parts b first 0 count) -> 0
-      | _ when crowded b first parts -> 0
-      | _                            -> make_clause b set 0 count parts
+      | _ when next_sibling b first = 0              -> 0
+      | _ when opposite (one_matrix b first 0 count) -> 0
+      | _ -> (
+        let (tested, parts) := place_inputs b first count 0 0 0 0;
+        match true with
+          | _ when tested = 0                 -> share_types b first count
+          | _ when overloaded b first count 0 -> 0
+          | _ when opposite (typed_parts b first 0 count) -> 0
+          | _ when crowded b first parts -> 0
+          | _                            -> make_clause b set 0 count parts
+      )
+  )
+
+// By the first step of chapter 04 clauses whose inputs admit one common type are one
+// function. So a name alone, as _ in | (n : nat) when n = 0 -> true | _ -> false, has
+// the type that the other clauses write there. Clauses that write two types at one
+// position are an overload set, which says nothing about a name in any of them.
+let share_types : bytes -> u32 -> u32 -> u32 :=
+  | b first count -> (
+    let nodes := 2 * count * node_count b first 0;
+    match true with
+      | _ when opposite (one_typed b first 0 count) -> 0
+      | _ when tight b nodes (node_start b first)   -> 0
+      | _                                           -> type_headers b first count
+  )
+
+// Whether the clauses write one type at each position from k on, which goes to its word.
+let one_typed : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b first k count -> match count - k with
+    | 0 -> true
+    | _ -> (
+      let written := column_written_type b first k 0;
+      let _       := store_word b (type_words + k * 4) written;
+      match true with
+        | _ when written = 0 -> false
+        | _ when names_header b first written -> false
+        | _                                   -> one_typed b first (k + 1) count
+    )
+
+// Whether a type names an input of any clause, as in (n : nat) (xs : array u8 n). It
+// would mean something else in another clause.
+let names_header : bytes -> u32 -> u32 -> bool :=
+  | b clause written -> match clause with
+    | 0 -> false
+    | _ -> match names_bound b written (atom_at b clause 0) with
+      | true  -> true
+      | false -> names_header b (next_sibling b clause) written
+
+let type_headers : bytes -> u32 -> u32 -> u32 :=
+  | b clause count -> match clause with
+    | 0 -> 0
+    | _ -> (
+      let _ := type_names b (first_child b clause + 12) 0 count;
+      type_headers b (next_sibling b clause) count
+    )
+
+// Give each name alone from position k on its type, as if the clause had written
+// (x : t). slot is the word that leads to the input.
+let type_names : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b slot k count -> match count - k with
+    | 0 -> 0
+    | _ -> (
+      let atom  := load_word b slot;
+      let place := input_place b atom;
+      let input := match node_kind b place with
+        | 1 when first_child b place = 0 -> typed_name b place k (next_sibling b atom)
+        | _                              -> atom;
+      let _ := store_word b slot input;
+      type_names b (input + 16) (k + 1) count
+    )
+
+let typed_name : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name k next -> (
+    let node  := annotate b name (load_word b (type_words + k * 4)) 0;
+    let group := new_node b tree_group 40 (node_start b name) (node_end b name);
+    let _     := put (b, group + 2, node_height b node + 1);
+    let _     := store_word b (group + 12) node;
+    let _     := store_word b (group + 16) next;
+    group
   )
 
 // Join multi-clause declarations without a signature when they form one typed matrix.
