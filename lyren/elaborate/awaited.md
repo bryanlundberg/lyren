@@ -59,14 +59,17 @@ gives, or else of the first input whose type holds it. So
 
 What the body asked of an unknown goes to its parameter: `| x -> (x, x)` copies, so by
 [copied.lyr](copied.lyr) no use may put an owner there, and while the body is read
-[calls.lyr](calls.lyr) counts an unknown as a parameter already. An input that is a
-function has no effects, as in `(a -> b) -> a -> b`, so `apply` takes no function that
-logs. Write `(a -> b / e) -> a -> b / e` for one that does. A local function takes
+[calls.lyr](calls.lyr) counts an unknown as a parameter already. A local that a call
+applies is a function before its use, so the clause value of
+`later := | f -> (| (n : u32) -> f n)` captures `f` as a function, which copies, and
+not as a loan of what might be any type. An input that is a function has no effects, as
+in `(a -> b) -> a -> b`, so `apply` takes no function that logs. Write
+`(a -> b / e) -> a -> b / e` for one that does. A local function takes
 parameters of its own the same way, see [local_types.lyr](local_types.lyr), but not yet
 where it copies an input, since no use of a local sees that note. A number whose type a
 use may tell and a first input that a call borrows still need a written type for now, see
 [INF.NAME.053–072](../.x/tests/inference/names/inferred.lyr) and
-[INF.NAME.073–082](../.x/tests/inference/names/functions.lyr).
+[INF.NAME.073–085](../.x/tests/inference/names/functions.lyr).
 
 | Use of the input | Suggested type |
 | --- | --- |
