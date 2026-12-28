@@ -203,8 +203,10 @@ value (2, 2, 7, 11)
   for it, whatever the size of its elements, see `stored_octets`. A push takes the block or
   a copy, so no element shares one with a local. `v[i][j]`, `f v[i]` and `mut v[i]` lend
   that block where it is, `v[i]` by value copies it, and `v[i] := e;` drops the old one.
+  So does a loan of `v[i][j]` that a local keeps or a function gives back, see
+  `marked_lent`.
   `mem.swap` and `mem.replace` copy the elements, as for a [whole
-  array](arrays.md#whole-arrays). See TYP.ARRAY.418 of
+  array](arrays.md#whole-arrays). See TYP.ARRAY.418 and 421 to 423 of
   [whole.lyr](../.x/tests/types/arrays/whole.lyr).
 - **Arrays of an element.** `v[i].ys` for an array `ys` names a word in the block of the
   element, which has the block of that array. So `f v[i].ys` lends that block, and
