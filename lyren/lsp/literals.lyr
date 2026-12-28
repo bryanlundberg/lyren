@@ -1,6 +1,7 @@
 // Hover in a next-dialect session, the filter lsp_hover: the contents of
 // the string literal under the cursor and the scalar of a character literal,
-// as text.lyr and fragments.lyr of the syntax library read them, or the IEEE
+// as text.lyr and fragments.lyr of the syntax library read them, with the
+// escape under the cursor as origins.lyr leads it to the text, or the IEEE
 // bits of the numeral there, as numerals.lyr reads them, and the fixed
 // integers that hold it, as decimal.lyr decides. Append this file after
 // query.lyr and those files. The host sends
@@ -41,13 +42,16 @@ let query_result : bytes -> u32 -> u32 -> u32 :=
   )
 
 let literal_hover : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b offsets root count -> match count with
-    | 1 when 0 < root -> match literal_at b root 0 (load_word offsets 0) 0 with
-      | no_literal -> say_text "null" 0
-      | number_token (node, parent) -> number_reply b node parent
-      | string_token (node, parent) -> literal_reply b node parent
-      | char_token node             -> char_reply b node
-    | _               -> say_text "null" 0
+  | b offsets root count -> (
+    let offset := load_word offsets 0;
+    match count with
+      | 1 when 0 < root -> match literal_at b root 0 offset 0 with
+        | no_literal -> say_text "null" 0
+        | number_token (node, parent) -> number_reply b node parent
+        | string_token (node, parent) -> literal_reply b node parent offset
+        | char_token node             -> char_reply b node
+      | _               -> say_text "null" 0
+  )
 
 // The literal that holds offset, from node down. A string with holes keeps
 // them as children. Inside a hole the literal of its expression answers, as
@@ -221,27 +225,28 @@ let spelling := (
   | byte_literal
 )
 
-let literal_reply : bytes -> u32 -> u32 -> u32 :=
-  | b node parent -> (
+// The hover of the string at node, with the cursor at offset.
+let literal_reply : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node parent offset -> (
     let form := spelling_of b node parent;
     let out  := alloc (hover_limit + 8);
     let hole := first_child b node;
     match hole with
-      | 0 -> contents_reply b out node form
+      | 0 -> contents_reply b out node form offset
       | _ -> match form with
-        | text_literal -> holes_reply b out node hole
+        | text_literal -> holes_reply b out node hole offset
         | byte_literal -> say_text "null" 0
   )
 
-let contents_reply : bytes -> bytes -> u32 -> spelling -> u32 :=
-  | b out node form -> (
+let contents_reply : bytes -> bytes -> u32 -> spelling -> u32 -> u32 :=
+  | b out node form offset -> (
     let start := node_start b node;
     let end   := node_end   b node;
     let found := match form with
       | text_literal -> syntax_contents b out start end
       | byte_literal -> syntax_byte_contents b out start end;
     match node with
-      | _ when found -> say_literal b out node form
+      | _ when found -> say_literal b out node form offset
       | _            -> say_text "null" 0
   )
 
@@ -250,17 +255,19 @@ let contents_reply : bytes -> bytes -> u32 -> spelling -> u32 :=
 // the text alone. A fragment that the text rules refuse answers null, as
 // a string without contents does. Past 4096 bytes of text or 256 holes the
 // whole fragments before the limit show, and an ellipsis.
-let holes_reply : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b out node hole -> (
+let holes_reply : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b out node hole offset -> (
     let marks := alloc (hole_marks * 4);
     let _     := store_word out 0 8;
     let _     := store_word out 4 0;
     let (reason, holes) := fragments_into b out marks node (node_start b node) hole 0;
-    match reason with
-      | _ when reason = fragment_decoded -> say_holes b out marks node holes reason
-      | _ when reason = fragment_full    -> say_holes b out marks node holes reason
-      | _ when reason = holes_full       -> say_holes b out marks node holes reason
-      | _                                -> say_text "null" 0
+    let shown := match reason with
+      | _ when reason = fragment_decoded -> true
+      | _ when reason = fragment_full    -> true
+      | _                                -> reason = holes_full;
+    match shown with
+      | true  -> say_holes b out marks node holes reason offset
+      | false -> say_text "null" 0
   )
 
 // At most this many holes have a mark, and a string with more stops at
@@ -293,8 +300,8 @@ let fragments_into :
   )
 
 // The hover of a string with holes, whose fragments stopped for reason.
-let say_holes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b out marks node holes reason -> (
+let say_holes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b out marks node holes reason offset -> (
     let end := load_word out 0;
     let _   := say_text "{\"contents\":{\"kind\":\"plaintext\",\"value\":\"" 0;
     let _   := match reason with
@@ -311,7 +318,7 @@ let say_holes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := match reason with
       | _ when reason = fragment_decoded -> 0
       | _                                -> say_text "\xe2\x80\xa6" 0;
-    say_token_range b node
+    say_string_end b node text_literal offset
   )
 
 // The text from from on, with ${…} at each of the marks from i.
@@ -346,8 +353,8 @@ let source_spells : bytes -> bytes -> u32 -> u32 -> bool :=
 // The hover of a literal: its size and its contents spelled as a literal,
 // or the first 4,096 bytes and an ellipsis, over the UTF-16 range of the
 // token. text.lyr writes how many contents were cut, 0 or 1, at byte 4.
-let say_literal : bytes -> bytes -> u32 -> spelling -> u32 :=
-  | b out node form -> (
+let say_literal : bytes -> bytes -> u32 -> spelling -> u32 -> u32 :=
+  | b out node form offset -> (
     let end := load_word out 0;
     let cut := load_word out 4;
     let _   := say_text "{\"contents\":{\"kind\":\"plaintext\",\"value\":\"" 0;
@@ -362,16 +369,88 @@ let say_literal : bytes -> bytes -> u32 -> spelling -> u32 :=
     let _ := match cut with
       | 1 -> say_text "\xe2\x80\xa6" 0
       | _ -> 0;
-    say_token_range b node
+    say_string_end b node form offset
   )
+
+// The end of the hover of a string: the escape under the cursor at offset, with the
+// scalar that it writes and its own range, or else the range of the token. A text
+// without holes has its offsets before the program runs, so there the escape also
+// shows the bytes of the text that it writes. A byte literal shows its octets alone.
+let say_string_end : bytes -> u32 -> spelling -> u32 -> u32 :=
+  | b node form offset -> match form with
+    | byte_literal -> say_token_range b node
+    | text_literal -> say_text_end b node offset
+
+let say_text_end : bytes -> u32 -> u32 -> u32 :=
+  | b node offset -> (
+    let start := node_start b node;
+    let end   := node_end   b node;
+    let hole  := first_child b node;
+    let (from, stop) := fragment_around b node start hole offset;
+    let (reason, piece) := syntax_piece b start end from stop offset;
+    match escape_piece b start reason piece with
+      | true  -> say_escape b piece (hole = 0)
+      | false -> say_token_range b node
+  )
+
+// The fragment of the string at node that holds offset, from from on before hole
+// and the holes after it, or an empty one where offset stands in a hole.
+let fragment_around : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b node from hole offset -> match hole with
+    | 0 -> (from, node_end   b node)
+    | _ when offset < node_start b hole -> (from, node_start b hole)
+    | _ when offset < node_end b hole   -> (offset, offset)
+    | _ -> fragment_around b node (node_end b hole) (next_sibling b hole) offset
+
+// Whether the piece of a text literal from its start is an escape: one that writes
+// text from a backslash. A raw string keeps its backslashes as text.
+let escape_piece : bytes -> u32 -> u32 -> literal_piece -> bool :=
+  | b start reason piece -> (
+    let literal_piece (at := at, next := _, first := _, count := count) := piece;
+    match true with
+      | _ when opposite (reason = fragment_decoded) -> false
+      | _ when count = 0                 -> false
+      | _ when source_byte b start = 114 -> false
+      | _                                -> source_byte b at = 92
+  )
+
+// An escape shows the scalar that it names, as syntax_char of text.lyr reads it, the
+// bytes of the text that it writes when those are known, and the range of the escape.
+let say_escape : bytes -> literal_piece -> bool -> u32 :=
+  | b piece known -> (
+    let literal_piece (at := at, next := next, first := first, count := count) := piece;
+    let (_, _, scalar) := char_escaped b at next;
+    let _ := say_text "\\nEscape: U+" 0;
+    let _ := say_hex scalar (code_digits scalar);
+    let _ := match known with
+      | true  -> say_written first count
+      | false -> 0;
+    say_range_of b at next
+  )
+
+let say_written : u32 -> u32 -> u32 :=
+  | first count -> match count with
+    | 1 -> (
+      let _ := say_text " at byte " 0;
+      say_decimal first
+    )
+    | _ -> (
+      let _ := say_text " at bytes " 0;
+      let _ := say_decimal first;
+      let _ := say_text " to " 0;
+      say_decimal (first + count - 1)
+    )
 
 // The end of a hover: the value closes, and the range of the token at node in UTF-16
 // units follows.
 let say_token_range : bytes -> u32 -> u32 :=
-  | b node -> (
+  | b node -> say_range_of b (node_start b node) (node_end b node)
+
+let say_range_of : bytes -> u32 -> u32 -> u32 :=
+  | b from until -> (
     let cursor := alloc 12;
-    let (line, column) := position_of b cursor (node_start b node);
-    let (last, stop) := position_of b cursor (node_end b node);
+    let (line, column) := position_of b cursor from;
+    let (last, stop) := position_of b cursor until;
     let _ := say_text "\"},\"range\":" 0;
     let _ := say_range line column last stop;
     write 125
