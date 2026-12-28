@@ -1,5 +1,7 @@
 // EFF.TASK - chapter 21, Sharing and asynchronous work: each call of a generic function
 // asks its caller whether what it gets may cross, however many calls a body has.
+// From EFF.TASK.870 on a task gets a part of an array by an exclusive slice, see
+// EFF.TASK.046 of sharing.lyr.
 
 // The checker kept 64 such questions for a body and took the next for a missing sync.
 let reversed_often := (
@@ -268,5 +270,379 @@ let given_loan_late := (
     rule := missing_sync,
     at := (line := 78, text := "run"),
     message := "A loan of a cell does not cross, after any number of other calls.",
+  ),
+)
+
+// The slice starts behind the first cell and ends before the last one.
+let later_part := (
+  id := "EFF.TASK.870",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array (cell u32) 3 := mut [cell (u32 1), cell 2, cell 3];
+        one (mut xs[1..2]);
+        (cell.get xs[0], cell.get xs[1], cell.get xs[2])
+      )
+
+    let one :=
+      | (xs : mut (slice (cell u32))) -> with scope
+        let a := fork (future (first xs))
+        a.await
+
+    let first : mut (slice (cell u32)) -> () / state :=
+      | xs when 0 < slice.len xs -> cell.set xs[0] 5
+      | _                        -> ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 5, 3)",
+    native := pass,
+  ),
+)
+
+// The task finds no cell in an empty slice.
+let empty_part := (
+  id := "EFF.TASK.871",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array (cell u32) 2 := mut [cell (u32 7), cell 8];
+        one (mut xs[0..0]);
+        (cell.get xs[0], cell.get xs[1])
+      )
+
+    let one :=
+      | (xs : mut (slice (cell u32))) -> with scope
+        let a := fork (future (first xs))
+        a.await
+
+    let first : mut (slice (cell u32)) -> () / state :=
+      | xs when 0 < slice.len xs -> cell.set xs[0] 5
+      | _                        -> ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(7, 8)",
+    native := pass,
+  ),
+)
+
+// Each write shows in the next read. The task gives back what cell.replace took out.
+let several_cells := (
+  id := "EFF.TASK.872",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array (cell u32) 4 := mut [cell (u32 1), cell 2, cell 3, cell 4];
+        let old := one (mut xs[1..4]);
+        (old, cell.get xs[0], cell.get xs[1], cell.get xs[2], cell.get xs[3])
+      )
+
+    let one :=
+      | (xs : mut (slice (cell u32) 3)) -> with scope
+        let a := fork (future (fill xs))
+        a.await
+
+    let fill : mut (slice (cell u32) 3) -> u32 / state :=
+      | xs -> (
+        cell.set xs[0] 5;
+        cell.set     xs[2] (cell.get xs[0] + 2);
+        cell.replace xs[1] (cell.get xs[2] + 4)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(3, 1, 5, 11, 7)",
+    native := pass,
+  ),
+)
+
+// The cells themselves trade places.
+let swapped_cells := (
+  id := "EFF.TASK.873",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array (cell u32) 3 := mut [cell (u32 6), cell 7, cell 8];
+        one (mut xs[1..3]);
+        (cell.get xs[0], cell.get xs[1], cell.get xs[2])
+      )
+
+    let one :=
+      | (xs : mut (slice (cell u32) 2)) -> with scope
+        let a := fork (
+          future (
+            mem.swap xs[0] xs[1];
+          )
+        )
+        a.await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(6, 8, 7)",
+    native := pass,
+  ),
+)
+
+// A cell drops the text that it had, and the array the texts that are left.
+let texts_in_cells := (
+  id := "EFF.TASK.874",
+  source := raw """
+    let main :=
+      | () -> (
+        let n := u32 3;
+        let xs : array (cell string) 2 := mut [cell "a ${n}", cell "b ${n}"];
+        one (mut xs[1..2]);
+        cell.replace xs[1] "z"
+      )
+
+    let one :=
+      | (xs : mut (slice (cell string))) -> with scope
+        let a := fork (future (first xs))
+        a.await
+
+    let first : mut (slice (cell string)) -> () / state :=
+      | xs when 0 < slice.len xs -> cell.set xs[0] "new ${slice.len xs}"
+      | _                        -> ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "\"new 1\"",
+    native := pass,
+  ),
+)
+
+// What the task wrote before it failed stays, and the array has its cells again.
+let failed_child := (
+  id := "EFF.TASK.875",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array (cell u32) 2 := mut [cell (u32 1), cell 2];
+        let r := with attempt
+          one (mut xs[0..2]);
+        (r, cell.get xs[0], cell.get xs[1])
+      )
+
+    let one : mut (slice (cell u32) 2) -> u32 / async, state, fail u32 :=
+      | xs -> with scope
+        let a := fork (future (fill xs))
+        a.await
+
+    let fill : mut (slice (cell u32) 2) -> u32 / state, fail u32 :=
+      | xs -> (
+        cell.set xs[0] 5;
+        let _ := fail (u32 4);
+        cell.set xs[1] 6;
+        9
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(err 4, 5, 2)",
+    native := pass,
+  ),
+)
+
+// The other task fails while this one waits, so its second write never runs.
+let cancelled_child := (
+  id := "EFF.TASK.876",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        let xs : array (cell u32) 2 := mut [cell (u32 1), cell 2];
+        let r := with attempt
+          one (mut xs[0..2]);
+        (r, cell.get xs[0], cell.get xs[1])
+      )
+
+    let one : mut (slice (cell u32) 2) -> u32 / async, state, fail u32 :=
+      | xs -> with scope
+        let a := fork (future (fill xs))
+        let b := fork (future (stop ()))
+        a.await + b.await
+
+    let stop : () -> u32 / fail u32 :=
+      | () -> fail (u32 4)
+
+    let fill : mut (slice (cell u32) 2) -> u32 / async, state :=
+      | xs -> (
+        cell.set xs[0] 5;
+        give_turn ();
+        cell.set xs[1] 6;
+        9
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(err 4, 5, 2)",
+    native := pass,
+  ),
+)
+
+// Without that failure the frame of the task still leads to the same cells.
+let resumed_child := (
+  id := "EFF.TASK.877",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        let xs : array (cell u32) 3 := mut [cell (u32 1), cell 2, cell 3];
+        let n := one (mut xs[1..3]);
+        (n, cell.get xs[0], cell.get xs[1], cell.get xs[2])
+      )
+
+    let one :=
+      | (xs : mut (slice (cell u32) 2)) -> with scope
+        let a := fork (future (fill xs))
+        a.await
+
+    let fill : mut (slice (cell u32) 2) -> u32 / async, state :=
+      | xs -> (
+        cell.set xs[0] 5;
+        give_turn ();
+        cell.set xs[1] (cell.get xs[0] + 1);
+        9
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(9, 1, 5, 6)",
+    native := pass,
+  ),
+)
+
+// A worker has a copy of the memory, where these writes would be lost. So the task stays
+// with its scope.
+let kept_at_home := (
+  id := "EFF.TASK.878",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array u32 2 := mut [1, 2];
+        let n := one (mut xs[0..2]);
+        (n, xs[0], xs[1])
+      )
+
+    let one :=
+      | (xs : mut (slice u32 2)) -> with scope 2
+        let a := fork (future (fill xs))
+        a.await
+
+    let fill : mut {r} (slice u32 2) -> u32 / state r :=
+      | xs -> (
+        xs[0] := 5;
+        xs[1] := 6;
+        9
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(9, 5, 6)",
+    native := pass,
+  ),
+)
+
+// A future that nobody awaits writes nothing, and the loan ends with it.
+let never_started := (
+  id := "EFF.TASK.879",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array (cell u32) 2 := mut [cell (u32 1), cell 2];
+        one (mut xs[0..2]);
+        cell.get xs[0]
+      )
+
+    let one :=
+      | (xs : mut (slice (cell u32))) -> (
+        let _ := future (first xs);
+        ()
+      )
+
+    let first : mut (slice (cell u32)) -> () / state :=
+      | xs when 0 < slice.len xs -> cell.set xs[0] 5
+      | _                        -> ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1",
+    native := pass,
+  ),
+)
+
+// The slice went to the first task, so the second one has no claim to it.
+let two_children := (
+  id := "EFF.TASK.880",
+  source := raw """
+    let both :=
+      | (xs : mut (slice (cell u32) 2)) -> with scope
+        let a := fork (future (put xs 5))
+        let b := fork (future (put xs 6))
+        a.await + b.await
+
+    let put : mut (slice (cell u32) 2) -> u32 -> u32 / state :=
+      | xs n -> cell.replace xs[0] n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "xs"),
+    message := "Both tasks would write the same cells.",
   ),
 )

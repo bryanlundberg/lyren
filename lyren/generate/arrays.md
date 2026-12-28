@@ -207,7 +207,10 @@ let main :=
   [element](#elements-of-less-than-a-word), without a copy. [octets.lyr](octets.lyr)
   lowers them.
   `mut (slice u8)` stays a slice of a block, since a write goes through its header.
-- **Captures.** A clause value and a future may hold a shared slice. One that only reads
+- **Captures.** A clause value and a future may hold a slice. An exclusive one keeps
+  its three words, so a write in a task reaches the block of the owner. The checker lets
+  nobody else use the elements meanwhile, and such a task never leaves its worker. See
+  [EFF.TASK.870–880](../.x/tests/effects/tasks/generic.lyr). A clause that only reads
   `s[1]`, `s[1].n` or `s[1..3][0]`, with numerals alone, may outlive the array, so it holds
   a copy as it does [of an array](lowering.md), and never one of a box. Where the type
   hides the length, a tag in front of the copy tells whether the element was there, and
@@ -639,7 +642,6 @@ limit 14.
   what may lead into it, as a slice or a `mut` loan, see
   [records with arrays as elements](#records-with-arrays-as-elements).
 - `stack.array` of anything but integers, a move of one, and one that no `let` binds.
-- A write through a slice that a clause captures or any in a future.
 - A range of an array that no local holds and that is no constant table, as the
   result of a call, whose array would have to last as long as the slice.
 - A slice in an option, a tuple, a record or a cell, and one for a type parameter `a`.
