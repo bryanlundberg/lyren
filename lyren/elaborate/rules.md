@@ -99,14 +99,9 @@ have the rules for [guards and patterns](guards.md) and for
   letter only if its function [hands it on](usages.md#a-type-letter-for-a-linear-value).
   One unguarded `(linear x)` arm or `let (linear x) := e` transfers the duty to
   `x` of type `t`, [counted like `x @ 1`](usages.md#an-input-that-is-used-once).
-  Unsupported are a linear value in a field, sum or another one, a capture or partial
-  application, a pause with a duty around it, other matches or projections, a result of
-  `main`, a loan for `ref t` and `linear` of a loan, function, box, vector or letter.
-  For `linear`, [the type walk](loan_types.lyr) looks for boxes and vectors in
-  arguments, fields and constructor payloads. A recursive sum contributes its
-  payloads once. A type argument is checked at each use, even when the declaration
-  already has an answer. See the
-  [matrix](../../tests/compiler/judgments/README.md#storage-in-a-linear-value).
+  Unsupported are duties in fields, sums, captures or partial applications, nested
+  duties, pauses with a duty, other matches or projections, a duty from `main`, a loan
+  for `ref t` and `linear` of a loan, function, letter or value holding a box or vector.
   `e` cannot see the new binding, so `let x := x;` names an unknown `x`
   unless an outer one exists. `let n : u8 := 3;` checks the value against
   the written type first, so `256` there is a type error at the numeral.

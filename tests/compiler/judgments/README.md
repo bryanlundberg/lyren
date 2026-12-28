@@ -89,7 +89,10 @@ Suite 45 tries `u32`, `box u32` and `vector u32` directly and in 17 containers.
 The number alone must pass wherever the container itself is allowed. An outer
 box always owns storage. A clause capturing the input reaches the earlier
 `unsupported generic` check for loans. The recursive sum puts its self-reference
-before the payload, and one record is used at `bool` before the tested argument.
+before the payload. The [type walk](../../../lyren/elaborate/loan_types.lyr)
+keeps the answer for fields and constructor payloads apart from the answer
+for each use's type arguments. One record is used at `bool` before the tested
+argument.
 The other contents and rules of #3949 still need their own expectations.
 
 ## Index values
