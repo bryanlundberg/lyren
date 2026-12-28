@@ -149,7 +149,7 @@ let lower_elem_read_at :
       )
   )
 
-// Lower `xs[from..to]` on an array or slice, producing `(new_ptr, new_len)`.
+// Lower `xs[from..to]` on an array, a slice or a vector, producing `(new_ptr, new_len)`.
 let lower_slice_range : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f node at -> (
     let operand := first_child b node;
@@ -158,27 +158,31 @@ let lower_slice_range : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     match true with
       | _ when elaborate_failed e            -> (0, 0)
       | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
-      | _ when is_vec -> (unsupported e missing_expression at, 0)
-      | _             -> lower_slice_bounds b e f from_nd to_nd raw_p raw_l elem at
+      | _ -> (
+        let (fv, fty) := lower_index_value b e f from_nd at;
+        let (tv, tty) := lower_index_value b e f to_nd   at;
+        match elaborate_failed e with
+          | true  -> (0, 0)
+          | false -> (
+            // The bounds of a vector may read it, so its buffer comes behind them.
+            let (base, len_v) := coda_resolve_indexed e f raw_p raw_l is_vec at;
+            lower_slice_bounds e f (fv, fty) (tv, tty) base len_v elem at
+          )
+      )
   )
 
 let lower_slice_bounds :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f from_nd to_nd raw_p raw_l elem at -> (
-    let (fv, fty) := lower_index_value b e f from_nd at;
-    let (tv, tty) := lower_index_value b e f to_nd   at;
-    match elaborate_failed e with
-      | true  -> (0, 0)
-      | false -> (
-        let f32    := coda_check_bound e f fv fty raw_l at;
-        let t32    := coda_check_bound e f tv tty raw_l at;
-        let ord_ok := emit_bool_not e f (emit_binary e f op_lt_u t32 f32 at) at;
-        let _      := eff_guard_failure e f ord_ok (fixed_failure failure_bounds) at;
-        let stride := heap_type_bytes e f elem at;
-        let nptr   := coda_elem_addr e f raw_p f32 stride at;
-        let nlen   := emit_binary e f op_sub t32 f32 at;
-        coda_two_i32 e f nptr nlen at
-      )
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32) :=
+  | e f (fv, fty) (tv, tty) base len_v elem at -> (
+    let f32    := coda_check_bound e f fv fty len_v at;
+    let t32    := coda_check_bound e f tv tty len_v at;
+    let ord_ok := emit_bool_not e f (emit_binary e f op_lt_u t32 f32 at) at;
+    let _      := eff_guard_failure e f ord_ok (fixed_failure failure_bounds) at;
+    let stride := heap_type_bytes e f elem at;
+    let nptr   := coda_elem_addr e f base f32 stride at;
+    let nlen   := emit_binary e f op_sub t32 f32 at;
+    coda_two_i32 e f nptr nlen at
   )
 
 // Lower a place assignment `lhs := rhs;` (element, field, or `mut` place).
