@@ -42,7 +42,7 @@ let names_fields : bytes -> (u32, u32) -> bool :=
 let similar_field : bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 :=
   | b text node place fields -> (
     let (offset, stop) := place;
-    let found := match stop - offset < 3 with
+    let found := match name_length b offset stop < 3 with
       | true  -> 0
       | false -> similar_name b node offset stop;
     match found with
@@ -120,7 +120,7 @@ let more_fields : bytes -> bytes -> u32 -> u32 -> u32 :=
 // A name of the unit that one letter more, less, other or two that changed their places
 // turn into this one. A shorter name than one of three letters is like too many.
 let put_similar : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | out b offset stop -> match stop - offset < 3 with
+  | out b offset stop -> match name_length b offset stop < 3 with
     | true  -> 0
     | false -> (
       let node := similar_name b syntax_node_base offset stop;
@@ -144,32 +144,82 @@ let similar_name : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let resembles : bytes -> u32 -> u32 -> u32 -> bool :=
   | b node offset stop -> (
-    let from   := node_start b node;
-    let end    := node_end   b node;
-    let long   := end - from;
-    let wanted := stop - offset;
-    let same   := shared b from end offset stop;
-    let left   := from + same;
-    let right  := offset + same;
+    let from := node_start b node;
+    let end  := node_end   b node;
     match true with
-      | _ when opposite (name_stop b from = end) -> false
-      | _ when long < 3 -> false
-      | _ when long = wanted     -> match same with
-        | _ when same = long -> false
-        | _ when rest_alike b (left + 1) end (right + 1) stop              -> true
-        | _ when opposite (source_byte b left = source_byte b (right + 1)) -> false
-        | _ when opposite (source_byte b (left + 1) = source_byte b right) -> false
-        | _ -> rest_alike b (left + 2) end (right + 2) stop
-      | _ when long = wanted + 1 -> rest_alike b (left + 1) end right stop
-      | _ when wanted = long + 1 -> rest_alike b left end (right + 1) stop
+      | _ when opposite (lex_name_end b from = end) -> false
+      | _ when name_length b from end < 3           -> false
+      | _ -> one_edit b (from, end) (offset, stop)
+  )
+
+// A stray byte may follow a name, so no walk here starts at its end.
+let one_edit : bytes -> (u32, u32) -> (u32, u32) -> bool :=
+  | b own other -> (
+    let (from, end)    := own;
+    let (offset, stop) := other;
+    let long   := name_length b from   end;
+    let wanted := name_length b offset stop;
+    let same   := from + shared b from end offset stop;
+    let left   := match same < end with
+      | true  -> scalar_start b from same
+      | false -> end;
+    let right := offset + (left - from);
+    let after := scalar_end b left;
+    let past  := scalar_end b right;
+    match true with
+      | _ when long = wanted     -> match true with
+        | _ when left = end -> false
+        | _ when rest_alike b after end past stop -> true
+        | _ -> swapped b (left, after, end) (right, past, stop)
+      | _ when long = wanted + 1 -> rest_alike b after end right stop
+      | _ when wanted = long + 1 -> rest_alike b left  end past  stop
       | _                        -> false
+  )
+
+// How many letters a name has, where each scalar is one.
+let name_length : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i < end with
+    | false -> 0
+    | true  -> match continues_scalar b i with
+      | true  -> name_length b (i + 1) end
+      | false -> 1 + name_length b (i + 1) end
+
+let continues_scalar : bytes -> u32 -> bool :=
+  | b i -> source_byte b i - 128 < 64
+
+// Where the scalar starts that holds the byte at i, looking no further back than low.
+let scalar_start : bytes -> u32 -> u32 -> u32 :=
+  | b low i -> match true with
+    | _ when i = low              -> i
+    | _ when continues_scalar b i -> scalar_start b low (i - 1)
+    | _                           -> i
+
+let scalar_end : bytes -> u32 -> u32 :=
+  | b i -> (
+    let end := lex_sequence_end b i;
+    match end with
+      | _ when end = i -> i + 1
+      | _              -> end
+  )
+
+// Whether two letters of one name stand the other way round in the other one.
+let swapped : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> bool :=
+  | b own other -> (
+    let (left, after, end)   := own;
+    let (right, past, stop)  := other;
+    let beyond  := scalar_end b after;
+    let further := scalar_end b past;
+    match true with
+      | _ when opposite (rest_alike b left after past further) -> false
+      | _ when opposite (rest_alike b after beyond right past) -> false
+      | _ -> rest_alike b beyond end further stop
   )
 
 // How many bytes two names start with together.
 let shared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b i end j stop -> match true with
-    | _ when i = end  -> 0
-    | _ when j = stop -> 0
+    | _ when end < i + 1  -> 0
+    | _ when stop < j + 1 -> 0
     | _ when source_byte b i = source_byte b j -> 1 + shared b (i + 1) end (j + 1) stop
     | _                                        -> 0
 
