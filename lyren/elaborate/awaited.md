@@ -26,7 +26,11 @@ its type as well, so a pattern takes a rule apart in
 `map (| (id := _, level := l) -> l + bonus) (cons (first, nil))`, and so do `some`,
 `none`, `ok` and `err` of the prelude. Each argument after the first tells its type
 that way, so `olds` tells the first input of `f` in `zip_with f olds news`, see
-[INF.APP.114–126](../.x/tests/inference/application/constructions.lyr). Only
+[INF.APP.114–126](../.x/tests/inference/application/constructions.lyr). A call of a
+function whose check has ended gives its result from what its arguments tell, so for
+`rules : list rule` the pattern takes a rule apart in
+`map (| (id := _, level := l) -> l) (keep p rules)`, see
+[INF.APP.127–130](../.x/tests/inference/application/calls.lyr). Only those calls,
 constructors and type names are read, so no function is checked before its first use.
 No move and no loan goes back with it. If the input expects a declared sum,
 an option or a result, a local with a different known head is already a type

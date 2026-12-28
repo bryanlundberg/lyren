@@ -13,8 +13,9 @@ let env.s0.mem.(bytes)
 // a constructor gives its result once each argument has told its input, so
 // cons (third, nil) is a list rule for a local third of type rule, and some third an
 // option rule. A part that tells nothing leaves its unknown open. A call whose head
-// names a nominal or a scalar type has that type, as rule (...) and u32 7 have. No
-// function is checked here before its first use.
+// names a nominal or a scalar type has that type, as rule (...) and u32 7 have, and a
+// call of a function whose check has ended gives its result the same way, see
+// told_function. No function is checked here before its first use.
 let told_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node depth -> (
     let given := unwrapped b node;
@@ -41,11 +42,7 @@ let told_constructor : bytes -> bytes -> u32 -> u32 :=
       | _ when declared = 0 -> told_word b e name
       | _ when opposite (declaration_kind e (declared - 1) = kind_constructor) -> 0
       | _ when opposite (declaration_state e (declared - 1) = 2)               -> 0
-      | _ -> (
-        let _ := next_walk e;
-        instantiate e (declaration_type e (declared - 1)) (load_word e 12)
-          (node_start b name)
-      )
+      | _ -> told_instance e (declaration_type e (declared - 1)) (node_start b name)
   )
 
 // some, none, ok and err make the types that prelude_value gives them, each with
@@ -61,6 +58,12 @@ let told_word : bytes -> bytes -> u32 -> u32 :=
       | _                       -> 0
   )
 
+let told_instance : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> (
+    let _ := next_walk e;
+    instantiate e ty (load_word e 12) at
+  )
+
 let told_application : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e call depth -> (
     let head   := first_child b call;
@@ -73,12 +76,35 @@ let told_application : bytes -> bytes -> u32 -> u32 -> u32 :=
     let made := match global with
       | true  -> told_constructor b e head
       | false -> 0;
+    let called := match true with
+      | _ when 0 < made     -> made
+      | _ when declared = 0 -> 0
+      | _                   -> told_function e (declared - 1) (node_start b head);
     match true with
-      | _ when 0 < made        -> told_result b e made (first_argument b head) depth
+      | _ when 0 < called      -> told_result b e called (first_argument b head) depth
       | _ when opposite global -> 0
       | _ when declared = 0    -> named_type b e head
       | _ when declaration_kind e (declared - 1) = kind_nominal -> named_type b e head
       | _                                                       -> 0
+  )
+
+// A function of the unit whose check has ended has a type that each call instantiates,
+// as keep : (a -> bool) -> list a -> list a does. So keep p rules is a list rule for
+// rules : list rule, and nothing runs or moves. A function whose check has not ended
+// tells nothing, since its check would start here, and neither does one whose type
+// still holds an unknown, which each use would have to settle.
+let told_function : bytes -> u32 -> u32 -> u32 :=
+  | e index at -> (
+    let kind    := declaration_kind e index;
+    let ty      := declaration_type e index;
+    let checked := declaration_state e index = 2;
+    match true with
+      | _ when opposite checked -> 0
+      | _ when ty = 0           -> 0
+      | _ when holds_kind e ty type_meta -> 0
+      | _ when kind = kind_function      -> told_instance e ty at
+      | _ when kind = kind_generic       -> told_instance e ty at
+      | _                                -> 0
   )
 
 let told_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
