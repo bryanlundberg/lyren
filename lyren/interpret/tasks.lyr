@@ -186,9 +186,7 @@ let poll_task : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
     // A mixed join may still cancel this slot after poll_task fails.
     let _      := store_word v (task + 4) 0;
     let _      := note_start v held;
-    let result := match paused v held with
-      | true  -> resume_pause b v held at
-      | false -> run_future b v held in_open at;
+    let result := run_child b v held in_open at;
     match paused v result with
       | false -> (
         let _ := claim v before;
@@ -203,6 +201,19 @@ let poll_task : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
           | true  -> 0
           | false -> lacking v lacking_call at
       )
+  )
+
+// Give a child of a fork, a join or a race its turn. Whatever is bound so far lies
+// outside of it, see leaves_child.
+let run_child : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v held open at -> (
+    let around := load_word v run_child_base;
+    let _      := store_word v run_child_base (run_binding_count v);
+    let result := match paused v held with
+      | true  -> resume_pause b v held at
+      | false -> run_future b v held open at;
+    let _ := store_word v run_child_base around;
+    result
   )
 
 let queue_task : bytes -> u32 -> u32 -> u32 :=
@@ -258,7 +269,7 @@ let drop_waiting : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ -> (
         let held := value_first v oldest;
         let _    := store_word v (oldest + 4) 0;
-        let _    := drop_pending b v held at;
+        let _    := drop_child b v held at;
         drop_waiting b v task at
       )
   )
@@ -276,8 +287,7 @@ let fork_future : bytes -> u32 -> u32 -> u32 :=
     let scope := load_word v run_open_tasks;
     let task  := match scope with
       | 0 -> lacking v lacking_call at
-      | _ when run_marked v mark_pointers -> lacking v lacking_call at
-      | _                                 -> new_value v value_task future scope 0 at;
+      | _ -> new_value v value_task future scope 0 at;
     match run_halted v with
       | true  -> 0
       | false -> (
@@ -320,7 +330,16 @@ let cancel_task : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v task at -> (
     let held := value_first v task;
     let _    := store_word v (task + 4) 0;
-    drop_pending b v held at
+    drop_child b v held at
+  )
+
+// What a child still has to clean up runs as part of it.
+let drop_child : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v held at -> (
+    let around := load_word v run_child_base;
+    let _      := store_word v run_child_base (run_binding_count v);
+    let _      := drop_pending b v held at;
+    store_word v run_child_base around
   )
 
 // Whether a task of the scope or of one around it waits and keeps value, see

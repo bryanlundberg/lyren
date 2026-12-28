@@ -51,6 +51,11 @@ let loan_node : bytes -> u32 -> bool :=
 let newest_node : bytes -> u32 :=
   | v -> value_first v (shared_value shared_nodes)
 
+// The third word of that record, behind the one of lent_parts.lyr: how many bindings
+// the child of a fork, a join or a race found when its turn began, see run_child, or
+// zero outside of all children.
+let run_child_base := shared_nodes * 16 + run_value_base + 12
+
 // The same value in a record of its own.
 let fresh_copy : bytes -> u32 -> u32 -> u32 :=
   | v value at -> new_value v (load_word v value) (value_first v value)
@@ -152,7 +157,8 @@ let end_conflicts : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
 // it conflicts with, and any other one ends the run.
 let admits_access : bytes -> u32 -> u32 -> bool -> u32 -> bool :=
   | v node storage writes at -> (
-    let lives     := owned_storage v storage;
+    let owner     := owner_of v (root_of v storage) (run_binding_count v);
+    let lives     := 0 < owner;
     let permitted := match true with
       | _ when opposite writes -> true
       | _ when opposite lives  -> true
@@ -163,6 +169,7 @@ let admits_access : bytes -> u32 -> u32 -> bool -> u32 -> bool :=
     match true with
       | _ when run_halted v                 -> false
       | _ when run_marked v mark_updates    -> true
+      | _ when leaves_child v owner node    -> 0 < lacking v lacking_capture at
       | _ when opposite lives               -> 0 < broken v ended         at
       | _ when opposite permitted           -> 0 < broken v broken_access at
       | _ when opposite (node_lives v node) -> 0 < broken v conflict      at
@@ -171,6 +178,43 @@ let admits_access : bytes -> u32 -> u32 -> bool -> u32 -> bool :=
         true
       )
   )
+
+// Whether the running child reaches a place that it does not hold: one bound before
+// its turn, or one of another child that paused. Children run in one order here, which
+// would hide a data race. The place of a paused child has no owner among the bindings,
+// but it did not end.
+let leaves_child : bytes -> u32 -> u32 -> bool :=
+  | v owner node -> match owner with
+    | 0 -> node_kept v node
+    | _ -> opposite (load_word v run_child_base < owner)
+
+// Byte 3 of a node tells whether a pause keeps its place. A node that is made meanwhile
+// lies below one that has the mark.
+let node_kept : bytes -> u32 -> bool :=
+  | v node -> match node with
+    | 0 -> false
+    | _ -> match get (v, node + 3) with
+      | 0 -> node_kept v (value_second v node)
+      | _ -> true
+
+// A pause takes the binding at index away, with kept 1, or has bound it again, with 0.
+let note_kept : bytes -> u32 -> u32 -> u32 :=
+  | v index kept -> match run_marked v mark_pointers with
+    | false -> 0
+    | true  -> match get (v, run_binding_row index + 9) with
+      | 0 -> 0
+      | _ -> mark_kept v (newest_node v) (run_binding_value v index) kept
+
+let mark_kept : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v at storage kept -> match at with
+    | 0 -> 0
+    | _ -> (
+      let _ := take_steps v 1;
+      let _ := match overlaps v (value_first v at) storage with
+        | true  -> put (v, at + 3, kept)
+        | false -> 0;
+      mark_kept v (value_third v at) storage kept
+    )
 
 // A new loan or pointer from the place or the loan that value is. Making one
 // that writes is an access that writes.

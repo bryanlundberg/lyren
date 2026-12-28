@@ -93,9 +93,27 @@ a pointer names something in it, `mem.replace` and `mem.swap`, and a captured pl
 is read where it runs after a pointer to it was made: the run cannot tell when the
 capture lent it.
 
-A unit that names `ptr` or `ptr_mut` cannot run `fork`, `join` or `race` yet.
-The evaluator runs their children in one order, which would hide a
-[data race](../.x/spec/22-memory.md) through two pointers.
-
 Only a unit that names `ptr` or `ptr_mut` keeps origins. In any other unit all
 uses of a number share one record, as before.
+
+## Tasks
+
+A task of `fork` and a child of `join` or `race` may point to the places that they hold
+themselves, also across a turn that they give away. MEM.SHARE.601-612 show it for
+[tasks](../.x/tests/ownership/sharing/workers.lyr),
+[scopes and calls inside them](../.x/tests/ownership/sharing/transfers.lyr),
+[joins](../.x/tests/ownership/sharing/join_slots.lyr) and
+[races](../.x/tests/ownership/sharing/race_captures.lyr). The evaluator runs the children
+in one order, which would hide a [data race](../.x/spec/22-memory.md) through two
+pointers. So an access of any other place through a pointer is `unsupported 5` in a child,
+even where no other child uses that place:
+
+- The place was bound before the child had its turn. `run_child` keeps the number of
+  those bindings. The cleanup of a cancelled child counts as part of it.
+- The place belongs to another child that has paused. Its bindings wait outside the
+  table then, so each origin of the place has a mark until they are back. Without it such
+  a place would look as if it had ended.
+
+A place that did end stays `invalid 8`, also if its child was cancelled. The
+`ptr_child` cases of the [execution suite](../../tests/compiler/execution/README.md)
+show each of these stops.

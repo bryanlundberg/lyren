@@ -52,7 +52,7 @@ box_escape rejected region@294; invalid 5@248
 
 The comparator reads those lines, the scenario rows, the adjacent
 [cases.jsonl](cases.jsonl) and the first line of each program, which
-names its row, so its input stays within the 128 KiB it reads. Its output
+names its row, so its input stays within the 192 KiB it reads. Its output
 must match [rows.txt](rows.txt). It never chooses a program or an answer
 by id: for each row it reads the expectation and the line of the program
 whose first line names that id. A row without a program is listed as
@@ -460,6 +460,20 @@ Each case changes one thing next to a row or another case.
 | [ptr_odd_width](cases/ptr_odd_width.lyr) | ptr_live_input | The address of a `u58` is `unsupported 2`, since the evaluator has no size for one. |
 | [ptr_ended_origin](cases/ptr_ended_origin.lyr) | ptr_ended_input | An address and the pointer that it came from revive no place that has ended: `invalid 8`. |
 | [ptr_register](cases/ptr_register.lyr) | ptr_live_input | Nothing gives a program the register of a device yet: `unsupported 2`. |
+| [ptr_child_writes](cases/ptr_child_writes.lyr) | ptr_owner_read | Both children write `x`, which neither of them holds. One order of the two would hide the other, so the first write stops: `unsupported 5`. |
+| [ptr_child_body](cases/ptr_child_body.lyr) | ptr_child_writes | The body writes `x` through `p` while the task may read it: `unsupported 5`. |
+| [ptr_child_part](cases/ptr_child_part.lyr) | ptr_child_body | The same for a field of a record: `unsupported 5`. |
+| [ptr_child_captured](cases/ptr_child_captured.lyr) | ptr_child_body | The pointer names what the task captured and does not hold: `unsupported 5`. |
+| [ptr_child_cleanup](cases/ptr_child_cleanup.lyr) | ptr_child_writes | What a cancelled child still runs is part of it: `unsupported 5`. |
+| [ptr_child_paused](cases/ptr_child_paused.lyr) | ptr_child_finished | `y` waits with its child and did not end, so the read is not invalid: `unsupported 5`. |
+| [ptr_child_narrowed](cases/ptr_child_narrowed.lyr) | ptr_child_paused | The narrowed pointer is newer than the pause and names the same place: `unsupported 5`. |
+| [ptr_child_resumed](cases/ptr_child_resumed.lyr) | ptr_child_paused | The child that holds `y` reads it itself once it goes on. |
+| [ptr_child_finished](cases/ptr_child_finished.lyr) | ptr_child_paused | Without the turn `y` has ended before the second child starts: `invalid 8`. |
+| [ptr_child_cancelled](cases/ptr_child_cancelled.lyr) | ptr_child_finished | The race cancels the paused child, and its place ends: `invalid 8`. |
+| [ptr_child_dangling](cases/ptr_child_dangling.lyr) | ptr_ended_input | `y` ended before the turn. The places of the other task do not revive it: `invalid 8`. |
+| [ptr_child_stale](cases/ptr_child_stale.lyr) | ptr_owner_read | The task reads `y` itself before its turn, which ends `p` for good: `invalid 9`. |
+| [ptr_child_parts](cases/ptr_child_parts.lyr) | ptr_child_part | Each task holds what its pointer names a field or an element of, and both write after a turn. |
+| [ptr_child_addresses](cases/ptr_child_addresses.lyr) | ptr_child_stale | Both places live while the tasks pause, so their addresses differ. |
 | [slice_owner](cases/slice_owner.lyr) | sequence_complete | The option lends an element with a box in it, so the vec alone drops each box. The run ended as `invalid 2` where the option held the element itself. |
 
 ## Controls

@@ -354,7 +354,7 @@ let pointer_of_task := (
     verdict := accept,
   ),
   execute := (
-    status := pending,
+    status := pass,
     value := "42",
     native := pass,
   ),
@@ -433,6 +433,215 @@ let local_nested_future := (
   execute := (
     status := pass,
     value := "42",
+    native := pass,
+  ),
+)
+
+// Two tasks run the same function in turns. Each pointer names the local of its own
+// call, so no write reaches the other task.
+let both_pause := (
+  id := "MEM.SHARE.601",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work : u32 -> u32 / async :=
+      | n -> (
+        let y := mut n;
+        let p := ptr.from_mut y;
+        give_turn ();
+        with unsafe
+          ptr.write p (n + 1);
+        give_turn ();
+        y
+      )
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (work 1))
+        let b := fork (future (work 10))
+        (a.await, b.await)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(2, 11)",
+    native := pass,
+  ),
+)
+
+// The temporary that the task lends lasts as long as the call, also across its turn.
+let temporary_across_turn := (
+  id := "MEM.SHARE.604",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work : ref u32 -> u32 / async :=
+      | n -> (
+        give_turn ();
+        let p := ptr.from_ref n;
+        with unsafe
+          ptr.read p
+      )
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (work (ref (u32 4))))
+        a.await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "4",
+    native := pass,
+  ),
+)
+
+// A pointer to what a mut input lends writes the local of the caller after the turn.
+let input_across_turn := (
+  id := "MEM.SHARE.605",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work : mut u32 -> () / async :=
+      | n -> (
+        let p := ptr.from_mut n;
+        give_turn ();
+        with unsafe
+          ptr.write p 9
+      )
+
+    let main :=
+      | () -> with scope
+        let a := fork (
+          future (
+            let y := mut (u32 4);
+            work y;
+            y
+          )
+        )
+        let b := fork (future (u32 5))
+        a.await + b.await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "14",
+    native := pass,
+  ),
+)
+
+// The input still has the permission of its loan after the turn, and a read of it
+// leaves the pointer valid.
+let shared_across_turn := (
+  id := "MEM.SHARE.606",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work : ref u32 -> u32 / async :=
+      | n -> (
+        let p := ptr.from_ref n;
+        give_turn ();
+        let m := n + 1;
+        m + with unsafe (ptr.read p)
+      )
+
+    let main :=
+      | () -> with scope
+        let a := fork (
+          future (
+            let y := u32 4;
+            work (ref y)
+          )
+        )
+        let b := fork (future (u32 5))
+        a.await + b.await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "14",
+    native := pass,
+  ),
+)
+
+// The body of the scope has a pointer to its own local while the task runs.
+let body_beside_task := (
+  id := "MEM.SHARE.608",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let y := mut (u32 4)
+        let p := ptr.from_mut y
+        let b := fork (
+          future (
+            let z := mut (u32 5);
+            let q := ptr.from_mut z;
+            with unsafe
+              ptr.write q 6;
+            z
+          )
+        )
+        give_turn ()
+        with unsafe
+          ptr.write p 9
+        y + b.await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "15",
+    native := pass,
+  ),
+)
+
+// The task awaits this future itself, so the pointer stays with its maker as in
+// MEM.SHARE.259.
+let future_inside_task := (
+  id := "MEM.SHARE.609",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let a := fork (
+          future (
+            let y     := mut (u32 1);
+            let p     := ptr.from_mut y;
+            let later := future (with unsafe (ptr.write p 8));
+            later.await;
+            y
+          )
+        )
+        a.await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "8",
     native := pass,
   ),
 )

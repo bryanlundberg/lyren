@@ -313,3 +313,16 @@ Each of these changes made the replay fail when its cases were added.
   ptr_ended_write and ptr_lent_temporary then complete.
 - Giving the pointer at the start of the place for every address. Cases ptr_past_read
   and ptr_past_write then complete.
+- Not asking whether the running child holds the place. Cases ptr_child_writes,
+  ptr_child_captured and ptr_child_cleanup then complete.
+- Dropping what a cancelled child holds as part of its parent. Case ptr_child_cleanup
+  then completes.
+- Not marking the origins of a place that a pause takes away. Cases ptr_child_paused
+  and ptr_child_narrowed then end `invalid 8`, and the second one alone if only the
+  origin itself is asked and none above it.
+- Keeping that mark once the bindings are back. Case ptr_child_cancelled then stops as
+  `unsupported 5`.
+- Not giving a paused binding its permission back. MEM.SHARE.606 then stops as
+  `unsupported 3`.
+- Leaving the bindings of a child behind as the limit of its parent. MEM.SHARE.608 and
+  611 then stop as `unsupported 5`.

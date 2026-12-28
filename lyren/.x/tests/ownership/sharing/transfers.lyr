@@ -515,3 +515,96 @@ let exclusive_guard_loan := (
     message := "Release the guard before waiting.",
   ),
 )
+
+// A turn in an inner call pauses the frame around it too, with the pointer that it
+// holds.
+let frames_across_turn := (
+  id := "MEM.SHARE.607",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let inner : u32 -> u32 / async :=
+      | k -> (
+        let z := mut k;
+        let q := ptr.from_mut z;
+        give_turn ();
+        with unsafe
+          ptr.write q (k + 1);
+        z
+      )
+
+    let work : u32 -> u32 / async :=
+      | n -> (
+        let y    := mut n;
+        let p    := ptr.from_mut y;
+        let more := inner n;
+        with unsafe
+          ptr.write p (n + 100);
+        y + more
+      )
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (work 1))
+        let b := fork (future (work 2))
+        let c := fork (future (work 3))
+        (a.await, b.await, c.await)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(103, 105, 107)",
+    native := pass,
+  ),
+)
+
+// The outer task pauses with the scope inside it. Its own pointer and that of the inner
+// task both last until their turns come back.
+let around_inner_scope := (
+  id := "MEM.SHARE.612",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work : u32 -> u32 / async :=
+      | n -> (
+        let y   := mut n;
+        let p   := ptr.from_mut y;
+        let got := with scope
+          let c := fork (
+            future (
+              let z := mut (u32 5);
+              let q := ptr.from_mut z;
+              give_turn ();
+              with unsafe
+                ptr.write q 6;
+              z
+            )
+          )
+          give_turn ()
+          c.await;
+        with unsafe
+          ptr.write p 9;
+        y + got + n
+      )
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (work 1))
+        let b := fork (future (work 2))
+        (a.await, b.await)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(16, 17)",
+    native := pass,
+  ),
+)
