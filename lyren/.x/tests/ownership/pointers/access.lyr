@@ -43,7 +43,7 @@ let round_trip := (
     checker := next,
     verdict := accept,
   ),
-  execute := (status := pass, value := "42", native := pending),
+  execute := (status := pass, value := "42", native := pass),
 )
 
 let widen := (
@@ -176,5 +176,228 @@ let mapping := (
     checker := next,
     verdict := accept,
     observation := "The result retains the origin and observes placement.",
+  ),
+)
+
+let round_trip_mut_write := (
+  id := "MEM.ADDR.071",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 1);
+        let p := ptr.from_mut x;
+        let q := ptr.with_address p (ptr.address p);
+        with unsafe
+          ptr.write q 77;
+        let seen := with unsafe
+          ptr.read (ptr.as_const p);
+        (seen, x)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(77, 77)", native := pass),
+)
+
+let round_trip_widths := (
+  id := "MEM.ADDR.072",
+  source := raw """
+    let main :=
+      | () -> (
+        let a  := mut (u8 7);
+        let b  := i16 (-1000);
+        let c  := mut (u64 1);
+        let d  := i64 (-5000000000);
+        let pa := ptr.from_mut a;
+        let pb := ptr.from_ref b;
+        let pc := ptr.from_mut c;
+        let pd := ptr.from_ref d;
+        with unsafe
+          ptr.write (ptr.with_address pa (ptr.address pa)) 200;
+        with unsafe
+          ptr.write (ptr.with_address pc (ptr.address pc)) 4294967298;
+        let rb := with unsafe
+          ptr.read (ptr.with_address pb (ptr.address pb));
+        let rd := with unsafe
+          ptr.read (ptr.with_address pd (ptr.address pd));
+        (a, rb, c, rd)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(200, -1000, 4294967298, -5000000000)",
+    native := pass,
+  ),
+)
+
+let offset_address_arithmetic := (
+  id := "MEM.ADDR.073",
+  source := raw """
+    let main :=
+      | () -> (
+        let x  := u32 42;
+        let p  := ptr.from_ref x;
+        let q  := ptr.with_address p (ptr.address p + 3);
+        let r1 := with unsafe
+          ptr.read (ptr.with_address q (ptr.address q - 3));
+        let r2 := with unsafe
+          ptr.read (ptr.offset (ptr.offset p 1) (-1));
+        let f      := f64 0.5;
+        let pf     := ptr.from_ref f;
+        let stride := ptr.address (ptr.offset pf 1) - ptr.address pf;
+        (r1, r2, stride)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(42, 42, 8)", native := pass),
+)
+
+let bounds_controls := (
+  id := "MEM.ADDR.074",
+  source := raw """
+    let main :=
+      | () -> (
+        let x     := u32 1;
+        let y     := u32 2;
+        let p     := ptr.from_ref x;
+        let q     := ptr.from_ref y;
+        let under := match with attempt (
+          ptr.with_address p (ptr.address p - 1);
+          0
+        ) with
+          | ok _  -> u32 1
+          | err _ -> 0;
+        let over := match with attempt (
+          ptr.with_address p (ptr.address p + 5);
+          0
+        ) with
+          | ok _  -> u32 1
+          | err _ -> 0;
+        let high := match with attempt (
+          ptr.with_address p (ptr.address p + 4294967296);
+          0
+        ) with
+          | ok _  -> u32 1
+          | err _ -> 0;
+        let other := match with attempt (
+          ptr.with_address p (ptr.address q);
+          0
+        ) with
+          | ok _  -> u32 1
+          | err _ -> 0;
+        let wrap := match with attempt (
+          ptr.offset p 4611686018427387904;
+          0
+        ) with
+          | ok _  -> u32 1
+          | err _ -> 0;
+        let neg := match with attempt (
+          ptr.offset p (-1);
+          0
+        ) with
+          | ok _  -> u32 1
+          | err _ -> 0;
+        (under, over, high, other, wrap, neg)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(0, 0, 0, 0, 0, 0)", native := pass),
+)
+
+let round_trip_unaligned := (
+  id := "MEM.ADDR.075",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u64 1);
+        let p := ptr.from_mut x;
+        let q := ptr.with_address p (ptr.address p);
+        with unsafe
+          ptr.write_unaligned q 123456789012;
+        with unsafe
+          ptr.read_unaligned (ptr.as_const q)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "123456789012", native := pass),
+)
+
+let round_trip_map_address := (
+  id := "MEM.ADDR.076",
+  source := raw """
+    let main :=
+      | () -> (
+        let x    := u32 42;
+        let p    := ptr.from_ref x;
+        let runs := cell (u32 0);
+        let m_ok := match with attempt (
+          ptr.map_address p (
+            | a -> (
+              cell.set runs (cell.get runs + 1);
+              a + 4
+            )
+          );
+          0
+        ) with
+          | ok _  -> u32 1
+          | err _ -> 0;
+        let m_err := match with attempt (
+          ptr.map_address p (
+            | a -> (
+              cell.set runs (cell.get runs + 1);
+              a + 5
+            )
+          );
+          0
+        ) with
+          | ok _  -> u32 1
+          | err _ -> 0;
+        let m_fail := match with (attempt u8) (
+          ptr.map_address p (| a -> fail (u8 7));
+          u8 0
+        ) with
+          | ok n  -> n
+          | err n -> n;
+        (m_ok, m_err, cell.get runs, m_fail)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(1, 0, 2, 7)", native := pass),
+)
+
+let round_trip_tail_call := (
+  id := "MEM.ADDR.077",
+  source := raw """
+    let peek : ptr u32 -> u32 / unsafe :=
+      | p -> ptr.read p + 1
+
+    let read_after : u32 -> u32 / address_observation, fail bounds :=
+      | n -> (
+        let p := ptr.from_ref n;
+        let q := ptr.with_address p (ptr.address p);
+        with unsafe
+          peek q
+      )
+
+    let main :=
+      | () -> read_after 41
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "42", native := pass),
+)
+
+let round_trip_reject_widen := (
+  id := "MEM.ADDR.078",
+  source := raw """
+    let bad : ptr u64 -> ptr_mut u64 / address_observation, fail bounds :=
+      | p -> ptr.with_address p (ptr.address p)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := permission,
+    at := (line := 2, text := "ptr.with_address"),
+    message := "An address round-trip cannot widen a shared pointer to mutable.",
   ),
 )
