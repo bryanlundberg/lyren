@@ -60,12 +60,20 @@ let build_draw : place -> u32 :=
     direct_program at (literal "draw") (compile_filter tools "draw" paths)
   )
 
-// Wire v2 of a module that a test has as a text. The boot reads nothing else.
-let build_convert : place -> u32 :=
+// `convert` gives Wire v2 of a module that a test has in JSON, since the boot reads
+// nothing else. The others make a program of a run, see with_main.
+let build_filters : place -> u32 :=
   | at -> (
+    let _ := build_filter at "convert" "coda/graph/convert_main.lyr";
+    let _ := build_filter at "dis"     "coda/graph/dis_main.lyr";
+    let _ := build_filter at "asm"     "coda/graph/asm_main.lyr";
+    build_filter at "wrap" "tests/compiler/coda/machine/wrap.lyr"
+  )
+
+let build_filter : place -> bytes -> bytes -> u32 :=
+  | at name source -> (
     let place (tools := tools, ..) := at;
-    let source := literal "coda/graph/convert_main.lyr";
-    direct_program at (literal "convert") (compile_filter tools "convert" source)
+    literal source |> compile_filter tools name |> direct_program at (literal name)
   )
 
 // Lower an image without Coda.
@@ -292,7 +300,10 @@ let check_left_out : place -> u32 :=
   )
 
 let in_wire : place -> u32 -> u32 :=
-  | at module -> run_filter (under (direct_dir at) "convert") module
+  | at module -> filtered at "convert" module
+
+let filtered : place -> bytes -> u32 -> u32 :=
+  | at name input -> run_filter (under (direct_dir at) name) input
 
 // R6000 adds one unreachable function to r73. Its repeated literals put the first pass
 // over budget, and that pass goes on in the next request until `all` reaches uncalled. So
@@ -454,19 +465,16 @@ let forks_agree : place -> u32 -> u32 :=
 // END`. A line of stacks.txt has KIB behind the name, the limit of the stack.
 let check_links : place -> u32 :=
   | at -> (
-    let place (tools := tools, work := work, kind := kind, ..) := at;
+    let place (work := work, kind := kind, ..) := at;
     match kind with
       | linux -> 0
       | mac (sdk, _) -> (
-        let source := literal "tests/compiler/coda/machine/wrap.lyr";
-        let image  := compile_filter tools "wrap" source;
-        let wrap   := direct_program at (literal "wrap") image;
         let from   := literal "-c\ttests/compiler/coda/linked/callee.c\t-o\t";
         let _      := append from (under work "callee.o") |> compile_c sdk;
         let linked := file (literal "tests/compiler/coda/linux/symbols.txt");
-        let _      := each_link at wrap unlimited linked 0;
+        let _      := each_link at unlimited linked 0;
         let small  := file (literal "tests/compiler/coda/linux/stacks.txt");
-        each_link at wrap limited small 0
+        each_link at limited small 0
       )
   )
 
@@ -482,17 +490,17 @@ let allowance := (
   | limited
 )
 
-let each_link : place -> u32 -> allowance -> u32 -> u32 -> u32 :=
-  | at wrap stack rows from -> match from with
+let each_link : place -> allowance -> u32 -> u32 -> u32 :=
+  | at stack rows from -> match from with
     | _ when from = length rows -> 0
     | _ -> (
       let end := line_end (buffer rows) from;
-      let _   := slice rows from end |> link_one at wrap stack;
-      each_link at wrap stack rows (end + 1)
+      let _   := slice rows from end |> link_one at stack;
+      each_link at stack rows (end + 1)
     )
 
-let link_one : place -> u32 -> allowance -> u32 -> u32 :=
-  | at wrap stack row -> (
+let link_one : place -> allowance -> u32 -> u32 :=
+  | at stack row -> (
     let place (coda := coda, ..) := at;
     let b     := buffer row;
     let named := next_bar b 0 + 2;
@@ -509,7 +517,7 @@ let link_one : place -> u32 -> allowance -> u32 -> u32 :=
     let source := match stack with
       | unlimited -> literal "tests/compiler/coda/graph/modules/symbols.json" |> file
       | limited   -> literal "tests/compiler/coda/graph/modules/stacks.json"  |> file;
-    let module := cat command (lf 0) (append source source) |> run_filter wrap;
+    let module := with_main at command source;
     let end    := slice row (second + 2) (length row);
     match object_of coda module with
       | refused (_, why) -> must_be (append row why) false "Coda refuses it.\n"
@@ -524,6 +532,12 @@ let link_one : place -> u32 -> allowance -> u32 -> u32 :=
         must_end request wanted end run
       )
   )
+
+// Give the module a `main` that does what the command asks for.
+let with_main : place -> u32 -> u32 -> u32 :=
+  | at command module ->
+    filtered at "dis" module |> cat command (lf 0) |> filtered at "wrap"
+      |> filtered at "asm"
 
 let next_bar : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
@@ -601,21 +615,16 @@ let check_exports : place -> u32 :=
 // reuses one frame across tail calls.
 let check_stack : place -> u32 :=
   | at -> (
-    let place (tools := tools, ..) := at;
-    let source := literal "tests/compiler/coda/machine/wrap.lyr";
-    let image  := compile_filter tools "wrap_stack" source;
-    let wrap   := direct_program at (literal "wrap_stack") image;
     let wide   := literal "tests/compiler/coda/graph/modules/wide.json"   |> file;
     let nested := literal "tests/compiler/coda/graph/modules/nested.json" |> file;
-    let _      := stack_ends at wrap wide "wide_ok"   "1 most 300000" 0;
-    let _      := stack_ends at wrap wide "wide_trap" "1 most 300001" 1;
-    stack_ends at wrap nested "nested_tail" "1 spins 3000000" 0
+    let _      := stack_ends at wide "wide_ok"   "1 most 300000" 0;
+    let _      := stack_ends at wide "wide_trap" "1 most 300001" 1;
+    stack_ends at nested "nested_tail" "1 spins 3000000" 0
   )
 
-let stack_ends : place -> u32 -> u32 -> bytes -> bytes -> u32 -> u32 :=
-  | at wrap source name command wanted -> (
-    let pair   := append source source;
-    let module := cat (literal command) (lf 0) pair |> run_filter wrap;
+let stack_ends : place -> u32 -> bytes -> bytes -> u32 -> u32 :=
+  | at source name command wanted -> (
+    let module := with_main at (literal command) source;
     match made_here at name module with
       | refused (program, why) -> (
         let _ := refusal_line name program why;

@@ -50,8 +50,14 @@ lowerer it compares the program in the end, since a rest names its module. So a 
 middle that takes the last rest of the same module translates nothing. The suite gets the
 answer of the first run, so its own expectations stay as they are. A module in an answer
 has to be the one of Wire v2 too.
-`wrap` is not compared: it writes its answer from the JSON text of a second copy of the
-module.
+`wrap` is not compared: it reads and writes the text of a module. `dis` stands in front of
+it and [roomy.lyr](graph/roomy.lyr) behind it, so the program of a run is always a module of
+Wire v2. That is the assembler with the budget of `verify`, since `asm` refuses the text of
+a module with 60,000 tests.
+
+A table whose lines edit a program, as [refused_programs.txt](machine/refused_programs.txt)
+does, edits this text. `\n` in the edit is a line break. `json OLD => NEW` edits the JSON of
+the program instead, for a mistake that no text can hold.
 
 Where the two answers differ, the stand-in finds out why. A fault of the reader or the
 writer of Wire v2 is in the answer and in the text of `convert` alike. So `literals` also
@@ -73,12 +79,9 @@ reason. The `differs` lines have these:
 | Cases | Reason |
 | --- | --- |
 | `text_byte_after` | Something stands behind the module, so both refuse it, each at an offset of its own format |
-| `no_bracket`, `number_missing`, `number_more`, `number_too_large` | The refusal of a rest counts from the start of the input, which the shorter module moves |
 | `moved_many` | A function would have more literals than [the reader of Wire v2](../../../coda/graph/wire.md#the-way-back) takes, so it stays as it was |
 | `halted_waits`, `thread_send_store` | Two threads take other turns, since a literal is no step |
 | `priced` | A literal is no instruction, so a module of Wire v2 has less work and fewer bytes of records |
-| `far_across`, `far_trap` | riscv64 writes the far jumps of an island in the order of the name numbers, which the two readers give [differently](../../../coda/graph/wire.md#the-graph-of-a-module). Both programs end the same |
-| The rows of `across_twice`, `halves_late_1`, `halves_late_2` | Blocks stand out of graph order in the JSON module, and Wire v2 writes them in graph order. A program and `optimize` keep the order of their input. `moved.lyr` knows the order only in suite 86, from [written.txt](wire/written.txt). Both programs end the same |
 
 Nothing fails for a line that no case uses any more. Suites 62, 75 and 84 have only modules
 of Wire v2, since `lift` and `next_coda` write nothing else. Suites 74, 76 to 79 and 88 compare only

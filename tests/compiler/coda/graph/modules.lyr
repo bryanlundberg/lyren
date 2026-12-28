@@ -2,7 +2,7 @@
 // one of them, and the tools that read them.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // The path of a module, which is DIR/module.json unless it stays as it is.
 let module_file : bytes -> bytes -> bytes -> bytes :=
@@ -15,12 +15,16 @@ let module_file : bytes -> bytes -> bytes -> bytes :=
       | _ when same name "crowded"   -> written dir "crowded"   edit made
       | _ when same edit "-"         -> module_path dir name
       | _ -> (
-        let text  := load (module_path dir name);
-        let arrow := place_of edit " => " 0;
-        let new   := slice edit (arrow + 4) (size edit);
-        let _     := edited text (slice edit 0 arrow) new |> save made;
+        let (old, new) := sides_of edit;
+        let _ := edited (module_path dir name |> load) old new |> save made;
         made
       )
+  )
+
+let sides_of : bytes -> (bytes, bytes) :=
+  | edit -> (
+    let arrow := place_of edit " => " 0;
+    (slice edit 0 arrow, slice edit (arrow + 4) (size edit))
   )
 
 // The module that one of the programs here writes for a request.
@@ -123,6 +127,15 @@ let behind : bytes -> u32 -> bytes :=
       )
   )
 
+// The tools that make a program of a run, see module_as_program.
+let build_wrap : bytes -> u32 :=
+  | dir -> (
+    let _ := build_wide dir "tests/compiler/coda/machine/wrap.lyr" "wrap";
+    let _ := build_graph dir "convert";
+    let _ := build_graph dir "dis";
+    build_wide dir (graph_file "roomy.lyr") "roomy"
+  )
+
 // A tool of coda/graph, whose last file is LEAF_main.lyr. The interpreter is too long for
 // C0 with its own limits.
 let build_graph : bytes -> bytes -> u32 :=
@@ -222,21 +235,83 @@ let command_of : bytes -> bytes :=
 let run_as_program : bytes -> bytes -> bytes -> bytes :=
   | dir name request -> module_as_program dir (module_path dir name) request
 
+// `wrap` reads and writes the text of a module.
 let module_as_program : bytes -> bytes -> bytes -> bytes :=
   | dir from request -> (
     let command := command_of request;
     let rest    := slice command (find command 32 0) (size command);
-    let line    := append_bytes (append_bytes "1" rest) "\n";
-    let path    := append_bytes dir "request";
-    let fd      := checked (open_file path 577 384) path;
-    let _       := write_part fd line 0 (size line);
-    let _       := source_part fd (alloc 4096) from;
-    let _       := source_part fd (alloc 4096) from;
-    let _       := checked (host_close fd) path;
-    let module  := append_bytes dir "module.json";
-    let _       := run dir (append_bytes dir "wrap") path module 0;
+    let text    := append_bytes dir "plain.coda";
+    let _       := run dir (append_bytes dir "dis") (ordered dir from) text 0;
+    let whole   := with_request dir (append_bytes "1" rest) text;
+    let program := append_bytes dir "program.coda";
+    let _       := run dir (append_bytes dir "wrap") whole program 0;
+    roomy_module dir "program.cw" program
+  )
+
+let roomy_module : bytes -> bytes -> bytes -> bytes :=
+  | dir leaf text -> (
+    let module := append_bytes dir leaf;
+    let _      := run dir (append_bytes dir "roomy") text module 0;
     module
   )
+
+// Edit the text of the program that module_as_program left in DIR. `json OLD => NEW` edits
+// its JSON, for a mistake that no text can hold.
+let edited_program : bytes -> bytes -> bytes -> bytes :=
+  | dir edit module -> match starts_with edit "json " with
+    | true  -> (
+      let path := append_bytes dir "program.json";
+      let _    := run dir (append_bytes dir "convert") module path 0;
+      slice edit 5 (size edit) |> edited_file path
+    )
+    | false ->
+      edited_file (append_bytes dir "program.coda") edit |> roomy_module dir "program.cw"
+
+// `\n` stands for a line break on both sides of the edit.
+let edited_file : bytes -> bytes -> bytes :=
+  | path edit -> (
+    let (old, new) := sides_of edit;
+    let text := edited (load path) (with_breaks old) (with_breaks new);
+    let _    := save path text;
+    path
+  )
+
+let with_breaks : bytes -> bytes :=
+  | text -> (
+    let made := alloc (size text);
+    slice made 0 (broken text made 0 0)
+  )
+
+// Copy the text from I on to K, and return the end of the copy.
+let broken : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | text made i k -> match size text - i with
+    | 0 -> k
+    | 1 -> letter_to made k (get (text, i))
+    | _ -> match stands_at text "\\n" i 0 with
+      | true  -> letter_to made k 10 |> broken text made (i + 2)
+      | false -> get (text, i) |> letter_to made k |> broken text made (i + 1)
+
+let letter_to : bytes -> u32 -> u32 -> u32 :=
+  | made k byte -> (
+    let _ := put (made, k, byte);
+    k + 1
+  )
+
+let starts_with : bytes -> bytes -> bool :=
+  | text words -> match size text < size words with
+    | true  -> false
+    | false -> same (slice text 0 (size words)) words
+
+// A text puts each block behind its dominators, and `dis` refuses other orders. JSON takes
+// any, and `convert` sorts the blocks.
+let ordered : bytes -> bytes -> bytes :=
+  | dir from -> match first_byte from with
+    | 123 -> (
+      let path := append_bytes dir "ordered.cw";
+      let _    := run dir (append_bytes dir "convert") from path 0;
+      path
+    )
+    | _   -> from
 
 // Leave the module in DIR/case.wasm.
 let compiled : bytes -> bytes -> u32 :=

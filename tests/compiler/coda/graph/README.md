@@ -127,7 +127,7 @@ the steps of `compile`.
 | [costly](modules/costly.json) | Endless loops of transitions that take long |
 | [names](modules/names.json) | Two names with the same place in the table of names |
 | [literals](modules/literals.coda) | The numbers on both sides of each length that WebAssembly has for a literal |
-| [longer](modules/longer.json) | Words of 32 bits in operations on 64, where `extend_u` stands between. Includes literals on both sides of 0, results of operations, a sign, a loop, two arms, more words than registers and two i64 arguments that trade places at a tail call |
+| [longer](modules/longer.json) | Words of 32 bits in operations on 64, where `extend_u` stands between. Includes literals on both sides of 0, results of operations, a sign, a loop, two arms, more words than registers and two i64 arguments that trade places at a tail call. `checks_halves` traps if a move loses the upper half of a word |
 | [products](modules/products.json) | The upper half of a product of 64 bits: beside the lower one, with a literal on either side, of a number with itself, with more values than registers and of what a call gives |
 | [scaled](modules/scaled.json) | Sums with a multiple of 2, 4 or 8, as a product or a shift, on either side and of both widths, up to the bits that go over the end. Beside them stand sums with other factors, a count of the whole width, a multiple that something else reads or that another block has, and a shift of 32 bits in a sum of 64 |
 | [cleared](modules/cleared.json) | The lower half of a word of 64 bits after a shift to the right by 31, 32 and more bits, by a count that only the run knows and with the sign, also where the shifted word is needed again |

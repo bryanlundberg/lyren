@@ -61,8 +61,16 @@ let prepare : place -> u32 :=
     let _ := step at 0 "cp tests/compiler/darwin/foreign_threads.json \"$2\"" own;
     let _ := step at 0 "cp coda/examples/crew.json \"$2\"" own;
     let _ := step at 0 "cp tests/compiler/darwin/spoiling.c \"$2\"" own;
-    step at own "\"$1/bound\" < /dev/null > \"$2.json\"" (literal "bound")
+    let _ := step at own "\"$1/bound\" < /dev/null > \"$2.json\"" (literal "bound");
+    let _ := assembled at (literal "foreign_threads");
+    assembled at (literal "crew")
   )
+
+// Make NAME.cw of NAME.json.
+let assembled : place -> u32 -> u32 :=
+  | at name ->
+    step at (own_of at)
+      "\"$1/spelled\" < \"$2.json\" | \"$1/assemble\" > \"$2.cw\"" name
 
 // Run a shell script in a directory, which has to succeed without a message. $0 is the
 // directory of the tools, $1 that of the programs, and the words follow.
@@ -130,7 +138,7 @@ let state_line : place -> bytes -> u32 -> u32 :=
 let after_passes : place -> u32 -> u32 -> u32 -> u32 :=
   | at name request answer -> (
     let _ := step at (own_of at)
-      "{ echo all; cat \"$2.json\"; } | \"$0/optimize\" > \"$2.all.json\"" name;
+      "{ echo all; cat \"$2.cw\"; } | \"$0/optimize\" > \"$2.all.cw\"" name;
     let passed := append name (literal ".all");
     let _      := lowered at lowerer passed;
     must_end at passed request answer runs
@@ -165,15 +173,17 @@ let own_of : place -> u32 :=
     own
   )
 
-// wrap.lyr makes NAME.json, whose main calls the export of the request.
+// wrap.lyr reads the text of a module and writes one whose main calls the export of the
+// request. That is NAME.cw.
 let wrapped : place -> u32 -> u32 -> u32 -> u32 :=
   | at name module request -> (
-    let words := cat name (literal "\t") (cat module (literal "\t") (called request));
-    step at (own_of at)
-      "{ echo \"$4\"; cat \"$3.json\" \"$3.json\"; } | \"$1/wrap\" > \"$2.json\"" words
+    let words  := cat name (literal "\t") (cat module (literal "\t") (called request));
+    let text   := literal "{ echo \"$4\"; \"$1/spelled\" < \"$3.json\"; } | ";
+    let script := append text (literal "\"$1/wrap\" | \"$1/assemble\" > \"$2.cw\"");
+    joined_step at (own_of at) script words
   )
 
-// Lower NAME.json with the tool that this path names, and link the program.
+// Lower NAME.cw with the tool that this path names, and link the program.
 let lowered : place -> bytes -> u32 -> u32 :=
   | at tool name -> (
     let _ := object_of at tool name;
@@ -182,7 +192,7 @@ let lowered : place -> bytes -> u32 -> u32 :=
 
 let object_of : place -> bytes -> u32 -> u32 :=
   | at tool name -> (
-    let script := append (literal tool) (literal " < \"$2.json\" > \"$2.o\"");
+    let script := append (literal tool) (literal " < \"$2.cw\" > \"$2.o\"");
     joined_step at (own_of at) script name
   )
 
@@ -282,7 +292,7 @@ let unbounded : place -> u32 -> u32 -> u32 :=
   | at name request -> (
     let place (tools := tools, own := own, ..) := at;
     let _    := wrapped at name (literal "threads") request;
-    let path := cat own (literal "/") (append name (literal ".json"));
+    let path := cat own (literal "/") (append name (literal ".cw"));
     let said := observed (under tools "aarch64_macos") path own;
     must_be said (literal "1\nunsupported recursion without a charge\n\n") name
   )

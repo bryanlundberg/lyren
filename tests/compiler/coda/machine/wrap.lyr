@@ -1,241 +1,339 @@
-// Make a program of a run. The input is a request to the interpreter, then the
-// module, and then the same module once more. The answer is that module with a
-// new function `main` as its only export. It calls the export of the request
-// with the same inputs, and writes the bytes of each result, the lowest first.
-// If the module has a function of this name, that becomes `its_main`.
-let env.memory := 7
+// Make a program of a run. The input is a request to the interpreter and then the text of a
+// module. The answer is that text with a new function `main` as its only export. It calls
+// the export of the request with the same inputs, and writes the bytes of each result, the
+// lowest first. If the module has a function of this name, that becomes `its_main`.
+let env.memory := 8
 
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
-let env.deps.coda.graph.places
-
-let env.deps.coda.graph.cells
-
 let env.deps.coda.graph.text
 
-let env.deps.coda.graph.names
-
-let env.deps.coda.graph.reader
-
-let env.deps.coda.graph.code
-
-let env.deps.coda.graph.words
-
-let env.deps.coda.graph.request
-
-let module_text := places.other_code
-
-// The inputs, the number of the next value and the value of each operand.
-let inputs     := places.own
-
-let next_value := places.own + 4096
-
-let operands   := places.own + 4100
+let most_bytes := 7340032
 
 let main : u32 -> u32 :=
   | _ -> (
-    let b    := alloc places.extent;
-    let _    := request.take b;
-    let _    := reader.program b;
-    let n    := request.function b;
-    let _    := request.inputs b n inputs;
-    let stop := load_text b (read 0) module_text;
-    let list := behind b "\"exports\":[" module_text;
-    let _    := copy b module_text list;
-    let _    := text.show "\"main\"";
-    let rest := find b 93 list;
-    let body := behind b "\"functions\":[" rest;
-    let _    := copy b rest body;
-    let _    := function b n;
-    let _    := copy b body stop;
-    0
+    let b       := alloc most_bytes;
+    let stop    := load_text b (read 0) 0;
+    let name    := behind b 32 0;
+    let module  := behind b 10 name;
+    let exports := place_of b "  export @" module;
+    let _       := copied b module exports "@main" "  export @";
+    let _       := text.show "  export @main\n";
+    let end     := last_brace b stop;
+    let _       := copied b exports end "@main" "  export @";
+    let _       := head_of b name module |> function b name;
+    text.show "}\n"
   )
 
 let load_text : bytes -> u32 -> u32 -> u32 :=
-  | b x at -> match x with
-    | 4294967295 -> at
-    | _ when at = places.other_stop -> text.stop "the module is too long"
-    | _ -> (
-      let _ := put (b, at, x);
-      load_text b (read 0) (at + 1)
-    )
+  | b x at -> match x < 256 with
+    | false -> at
+    | true  -> match at = most_bytes with
+      | true  -> text.stop "the module is too long"
+      | false -> (
+        let _ := put (b, at, x);
+        load_text b (read 0) (at + 1)
+      )
 
-let behind : bytes -> bytes -> u32 -> u32 :=
+// The place behind the next x.
+let behind : bytes -> u32 -> u32 -> u32 :=
+  | b x at -> match get (b, at) = x with
+    | true  -> at + 1
+    | false -> behind b x (at + 1)
+
+let place_of : bytes -> bytes -> u32 -> u32 :=
   | b word at -> match is_here b word at 0 with
-    | true  -> at + size word
-    | false -> behind b word (at + 1)
+    | true  -> at
+    | false -> place_of b word (at + 1)
 
 let is_here : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b word at i -> match i with
-    | _ when i = size word -> true
-    | _ when get (b, at + i) = get (word, i) -> is_here b word at (i + 1)
-    | _                                      -> false
+  | b word at i -> match i = size word with
+    | true  -> true
+    | false -> match get (b, at + i) = get (word, i) with
+      | true  -> is_here b word at (i + 1)
+      | false -> false
 
-let copy : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> copy_from b "\"main\"" stop at
-
-// The name comes along, since a literal takes memory each time that it is read.
-let copy_from : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b name stop at -> match at with
-    | _ when at = stop -> 0
-    | _ when is_here b name at 0 -> (
-      let _ := text.show "\"its_main\"";
-      copy_from b name stop (at + size name)
-    )
-    | _ -> (
-      let _ := get (b, at) |> write;
-      copy_from b name stop (at + 1)
+// Copy lines without those of exports. The words come along, since a literal takes memory
+// each time that it is read.
+let copied : bytes -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | b at stop name export -> match at = stop with
+    | true  -> 0
+    | false -> (
+      let next := behind b 10 at;
+      let _    := match is_here b export at 0 with
+        | true  -> 0
+        | false -> line b name at next;
+      copied b next stop name export
     )
 
-let find : bytes -> u32 -> u32 -> u32 :=
-  | b x at -> match get (b, at) with
-    | _ when get (b, at) = x -> at
-    | _                      -> find b x (at + 1)
+let line : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b name at stop -> match at = stop with
+    | true  -> 0
+    | false -> match is_whole b name at with
+      | true  -> (
+        let _ := text.show "@its_main";
+        line b name (at + size name) stop
+      )
+      | false -> (
+        let _ := get (b, at) |> write;
+        line b name (at + 1) stop
+      )
 
-let function : bytes -> u32 -> u32 :=
-  | b n -> (
-    let list    := names.code b n |> code.inputs  b;
-    let results := names.code b n |> code.results b;
-    let _       := text.show "\n{\"name\":\"main\",\"results\":[],\"blocks\":[";
-    let _       := text.show "{\"args\":[],\"body\":[";
-    let count   := prepared b (list + 2) (code.after_list b list) 0;
-    let _       := text.show "[\"call\",\"";
-    let _       := called b n;
-    let _       := write 34;
-    let _       := passed b 0 count;
-    let _       := write 93;
-    let first   := cells.load b next_value;
-    let _       := cells.store b next_value (first + cells.load b results);
-    let _       := show_results b (results + 2) (code.after_list b results) first;
-    text.show "],\"end\":[\"return\"]}]},"
+// Whether the name stands here and goes no further.
+let is_whole : bytes -> bytes -> u32 -> bool :=
+  | b name at -> match is_here b name at 0 with
+    | true  -> match get (b, at + size name) |> in_names with
+      | true  -> false
+      | false -> true
+    | false -> false
+
+let in_names : u32 -> bool :=
+  | x -> match x with
+    | 95                 -> true
+    | _ when x - 48 < 10 -> true
+    | _ when x - 97 < 26 -> true
+    | _                  -> false
+
+let last_brace : bytes -> u32 -> u32 :=
+  | b stop -> match get (b, stop - 1) with
+    | 125 -> stop - 1
+    | _   -> last_brace b (stop - 1)
+
+// The place behind `@NAME(` of the definition, which stands two spaces from the margin.
+let head_of : bytes -> u32 -> u32 -> u32 :=
+  | b name at -> match is_here b "  @" at 0 with
+    | true  -> match same_name b name (at + 3) with
+      | 0    -> behind b 10 at |> head_of b name
+      | head -> head
+    | false -> behind b 10 at |> head_of b name
+
+// The place behind the parenthesis that follows the name, or 0 for another name.
+let same_name : bytes -> u32 -> u32 -> u32 :=
+  | b name at -> match get (b, at) with
+    | 40 -> match get (b, name) |> in_names with
+      | true  -> 0
+      | false -> at + 1
+    | x  -> match x = get (b, name) with
+      | true  -> same_name b (name + 1) (at + 1)
+      | false -> 0
+
+let function : bytes -> u32 -> u32 -> u32 :=
+  | b name head -> (
+    let _     := text.show "  @main() -> () {\n  ^0:\n    ";
+    let list  := behind b 41 head |> first_type b;
+    let count := results b list 0;
+    let _     := match count with
+      | 0 -> write 64
+      | _ -> text.show " := @";
+    let words := called b name;
+    let _     := arguments b head words 0;
+    let _     := text.show ")\n";
+    let _     := match count with
+      | 0 -> 0
+      | _ -> written b list 0 count;
+    text.show "    <-\n  }\n"
   )
 
-// Define the operands. An i64 is made of its halves, since the interpreter and
-// the lowerer read a literal of 64 bits with the same functions. A float is made of its
-// bits.
-let prepared : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop k -> match at with
-    | _ when at = stop -> k
-    | _ -> (
-      let from := inputs + 8 * k;
-      let low  := cells.load4 b from |> constant b;
-      let type := cells.load b at;
-      let word := match words.is_wide type with
-        | false -> low
-        | true  -> (
-          let high := cells.load4 b (from + 4) |> constant b |> single b "extend_u";
-          let far  := constant b 32 |> single b "extend_u";
-          pair b "shl" high far |> pair b "or" (single b "extend_u" low)
-        );
-      let v := match words.is_float type with
-        | true  -> single b "from_bits" word
-        | false -> word;
-      let _ := cells.store b (operands + 2 * k) v;
-      prepared b (at + 2) stop (k + 1)
+// Results stand alone or in parentheses behind an arrow. Return the place of the first one,
+// or of the parenthesis that closes the empty list.
+let first_type : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) with
+    | 40  -> at + 1
+    | 102 -> at
+    | 105 -> at
+    | _   -> first_type b (at + 1)
+
+// Name the results from k on, and return how many there are.
+let results : bytes -> u32 -> u32 -> u32 :=
+  | b at k -> match get (b, at) with
+    | 41 -> k
+    | _  -> (
+      let _ := separate k;
+      let _ := value k;
+      match get (b, at + 3) with
+        | 44 -> results b (at + 5) (k + 1)
+        | _  -> k + 1
     )
 
-let constant : bytes -> u32 -> u32 :=
-  | b n -> (
-    let _ := text.show "[\"const\",\"i32\",";
-    let _ := match n with
-      | _ when n < 2147483648 -> text.decimal n
-      | _ -> (
-        let _ := write 45;
-        text.decimal (0 - n)
-      );
-    let _ := text.show "],";
-    define b
+let separate : u32 -> u32 :=
+  | k -> match k with
+    | 0 -> 0
+    | _ -> text.show ", "
+
+let value : u32 -> u32 :=
+  | v -> (
+    let _ := write 37;
+    text.decimal v
   )
 
-// Each instruction is written with a comma behind it or in front of it, as its
-// place asks for, and gives the number of its value.
-let define : bytes -> u32 :=
-  | b -> (
-    let v := cells.load b next_value;
-    let _ := cells.store b next_value (v + 1);
-    v
-  )
-
-let single : bytes -> bytes -> u32 -> u32 :=
-  | b word v -> (
-    let _ := operation word;
-    let _ := text.decimal v;
-    let _ := text.show    "],";
-    define b
-  )
-
-let operation : bytes -> u32 :=
-  | word -> (
-    let _ := text.show "[\"";
-    let _ := text.show word;
-    text.show "\","
-  )
-
-let pair : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b word v w -> (
-    let _ := operation word;
-    let _ := text.decimal v;
-    let _ := write 44;
-    let _ := text.decimal w;
-    let _ := text.show    "],";
-    define b
-  )
-
+// Print the name with a parenthesis behind it, and return where the inputs stand in the
+// request.
 let called : bytes -> u32 -> u32 :=
-  | b n -> match names.is_called b n "main" with
-    | true  -> text.show "its_main"
-    | false -> names.print b n
+  | b at -> (
+    let _ := match is_whole b "main" at with
+      | true  -> text.show "its_"
+      | false -> 0;
+    let next := letters b at;
+    let _    := write 40;
+    next + 1
+  )
 
-let passed : bytes -> u32 -> u32 -> u32 :=
-  | b k count -> match k with
-    | _ when k = count -> 0
-    | _ -> (
-      let _ := write 44;
-      let _ := cells.load b (operands + 2 * k) |> text.decimal;
-      passed b (k + 1) count
+let letters : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) |> in_names with
+    | false -> at
+    | true  -> (
+      let _ := get (b, at) |> write;
+      letters b (at + 1)
     )
 
-let show_results : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop v -> match at with
-    | _ when at = stop -> 0
-    | _ -> (
-      let _    := write 44;
-      let type := cells.load b at;
-      let word := match words.is_float type with
-        | true  -> single b "bits" v
-        | false -> v;
-      let _ := match words.is_wide type with
-        | false -> four b word
-        | true  -> (
-          let low  := single b "wrap" word;
-          let far  := constant b 32 |> single b "extend_u";
-          let high := pair b "shr_u" word far |> single b "wrap";
-          let _    := four b low;
-          let _    := write 44;
-          four b high
-        );
-      show_results b (at + 2) stop (v + 1)
+// The inputs of the function begin at a place of its head, and those of the request at from.
+let arguments : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at from k -> match get (b, at) with
+    | 41 -> 0
+    | _  -> (
+      let type := behind b 58 at + 1;
+      let _    := separate k;
+      let next := literal b type from;
+      arguments b (type + 3) next (k + 1)
     )
 
-let four : bytes -> u32 -> u32 :=
-  | b v -> (
-    let second := constant b 8  |> pair b "shr_u" v;
-    let third  := constant b 16 |> pair b "shr_u" v;
-    let fourth := constant b 24 |> pair b "shr_u" v;
-    let _      := byte v;
-    let _      := write 44;
-    let _      := byte second;
-    let _      := write 44;
-    let _      := byte third;
-    let _      := write 44;
-    byte fourth
+// An input of 64 bits takes two numbers, of which the lower half is the first. A float has
+// its bits there, so none is rounded.
+let literal : bytes -> u32 -> u32 -> u32 :=
+  | b type from -> (
+    let (low, next) := number b from;
+    match is_wide b type with
+      | false -> (
+        let _ := bits b type;
+        let _ := digits low 8;
+        let _ := ending b type;
+        next
+      )
+      | true  -> (
+        let (high, after) := number b next;
+        let _ := bits b type;
+        let _ := digits high 8;
+        let _ := digits low  8;
+        let _ := ending b type;
+        after
+      )
+  )
+
+let is_wide : bytes -> u32 -> bool :=
+  | b type -> get (b, type + 1) = 54
+
+let bits : bytes -> u32 -> u32 :=
+  | b type -> match is_float b type with
+    | true  -> (
+      let _ := name_of b type;
+      text.show "#0x"
+    )
+    | false -> text.show "0x"
+
+let is_float : bytes -> u32 -> bool :=
+  | b type -> get (b, type) = 102
+
+let ending : bytes -> u32 -> u32 :=
+  | b type -> match is_float b type with
+    | true  -> 0
+    | false -> (
+      let _ := write 58;
+      name_of b type
+    )
+
+let name_of : bytes -> u32 -> u32 :=
+  | b type -> (
+    let _ := get (b, type) |> write;
+    let _ := get (b, type + 1) |> write;
+    get (b, type + 2) |> write
+  )
+
+let digits : u32 -> u32 -> u32 :=
+  | n count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := digits (n / 16) (count - 1);
+      match n % 16 < 10 with
+        | true  -> write (48 + n % 16)
+        | false -> write (87 + n % 16)
+    )
+
+// A number of the request and the place behind the space or the end of the line.
+let number : bytes -> u32 -> (u32, u32) :=
+  | b at -> match get (b, at) with
+    | 45 -> (
+      let (n, next) := decimal b (at + 1) 0;
+      (0 - n, next)
+    )
+    | _  -> decimal b at 0
+
+let decimal : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at n -> match get (b, at) - 48 < 10 with
+    | true  -> decimal b (at + 1) (10 * n + get (b, at) - 48)
+    | false -> (n, at + 1)
+
+// Write result k and those behind it. The next value has the number v.
+let written : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at k v -> (
+    let (word, next) := match is_float b at with
+      | true  -> (v, single "bits " k v)
+      | false -> (k, v);
+    let after := match is_wide b at with
+      | false -> four word next
+      | true  -> (
+        let upper := single "wrap " word next |> four next;
+        let high  := shifted word "32:i64" upper;
+        single "wrap " upper high |> four high
+      );
+    match get (b, at + 3) with
+      | 44 -> written b (at + 5) (k + 1) after
+      | _  -> 0
+  )
+
+// Give value v and return the number of the next one.
+let single : bytes -> u32 -> u32 -> u32 :=
+  | word x v -> (
+    let _ := given v;
+    let _ := text.show word;
+    let _ := value x;
+    let _ := write 10;
+    v + 1
+  )
+
+let given : u32 -> u32 :=
+  | v -> (
+    let _ := text.show "    ";
+    let _ := value v;
+    text.show " := "
+  )
+
+let shifted : u32 -> bytes -> u32 -> u32 :=
+  | x count v -> (
+    let _ := given v;
+    let _ := value x;
+    let _ := text.show " >>u ";
+    let _ := text.show count;
+    let _ := write 10;
+    v + 1
+  )
+
+let four : u32 -> u32 -> u32 :=
+  | x v -> (
+    let _ := byte x;
+    let _ := shifted x "8:i32" v;
+    let _ := byte v;
+    let _ := shifted x "16:i32" (v + 1);
+    let _ := byte (v + 1);
+    let _ := shifted x "24:i32" (v + 2);
+    let _ := byte (v + 2);
+    v + 3
   )
 
 let byte : u32 -> u32 :=
   | v -> (
-    let _ := operation "write";
-    let _ := text.decimal v;
-    write 93
+    let _ := text.show "    write ";
+    let _ := value v;
+    write 10
   )
