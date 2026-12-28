@@ -54,11 +54,18 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [`read_xs` and `read_ys`](array_programs.txt) use the guard of
    [TYP.ARRAY.111](../../../../lyren/.x/tests/types/arrays/proofs.lyr)
    with two arrays of equal length. [The replay](frames.lyr) requires the
-   same nonempty stream of P frames from both marked images. Before and
+   same two P frames from both marked images. Before and
    after `ranges` removes the check, changing the base of the byte load
-   from argument 0 to 1 must give exactly the other verified module.
+   from argument 1 to 0 must give exactly the other verified module.
    The two answers are 4 and 8. [#3986](https://github.com/ubugeeei-prod/lyren/issues/3986)
    tracks this distinction between the index proof and the source operand.
+   [paired.lyr](../../../experiments/paired.lyr) reads both arrays in one
+   expression. [Suite 73](../../audit/README.md) checks the sum and the two
+   index goals on every byte. Here we redirect just the second read to the
+   first array. All three proof frames must stay identical. Before and after
+   `ranges` removes both checks, the only instruction change is that base.
+   Inputs 0, 1 and 2 return 26, 37 and 48 in the original and 22, 33 and
+   44 in the control. Inputs 3 and 255 take the other arm and return zero.
    [`inst_marks`](instance_programs.txt) passes a grouped parameter through
    the same two generic functions at `u8` and `u64`. Returning 4 requires
    250 + 10 to wrap and the high word of 4294967301 to survive.

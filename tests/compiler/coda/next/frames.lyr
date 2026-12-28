@@ -28,7 +28,8 @@ let run_frame_graph : bytes -> u32 :=
   | dir -> (
     let _ := cycle_frames dir;
     let _ := linked_ring dir;
-    let _ := check_read_bases    dir;
+    let _ := check_read_bases dir;
+    let _ := paired_reads dir;
     let _ := check_literal_slots dir;
     deep_frames dir
   )
@@ -36,55 +37,65 @@ let run_frame_graph : bytes -> u32 :=
 // The proof concerns i + 1. Keep it from the same marked image that next_coda reads.
 let keep_read_proof : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir buf tree name -> match true with
-    | _ when same name "read_xs" ->
+    | _ when same name "read_xs"  ->
       settle_image dir buf "coda" "P" tree (append_bytes dir "xs.proof")
-    | _ when same name "read_ys" ->
+    | _ when same name "read_ys"  ->
       settle_image dir buf "coda" "P" tree (append_bytes dir "ys.proof")
-    | _                          -> 0
+    | _ when same name "paired"   ->
+      settle_image dir buf "coda" "P" tree (append_bytes dir "paired.proof")
+    | _ when same name "repeated" ->
+      settle_image dir buf "coda" "P" tree (append_bytes dir "repeated.proof")
+    | _                           -> 0
 
-// Replacing argument 0 by argument 1 makes another verified module with the
+// Replacing argument 1 by argument 0 makes another verified module with the
 // same arithmetic evidence. The two runs must still read different bytes.
 let check_read_bases : bytes -> u32 :=
   | dir -> (
-    let proof  := append_bytes dir "xs.proof";
-    let frames := load proof;
-    let _      := require (0 < size frames) "missing guarded read proof";
-    let _      := check_read_frames frames 0;
-    let _      := identical proof (append_bytes dir "ys.proof");
-    let (xs, left)  := checked_read dir "read_xs" "return 4\n";
-    let (ys, right) := checked_read dir "read_ys" "return 8\n";
-    let _ := check_base_change xs ys;
-    check_base_change left right
+    let _ := same_read_proofs dir "xs.proof" "ys.proof" 2;
+    let (xs, left)  := checked_read dir "read_xs" 1 "return 4\n";
+    let (ys, right) := checked_read dir "read_ys" 1 "return 8\n";
+    let _ := check_base_change "\n  @after(" 1 ys xs;
+    check_base_change "\n  @after(" 1 right left
   )
 
-let check_read_frames : bytes -> u32 -> u32 :=
-  | frames at -> match size frames - at with
-    | 0 -> 0
+// One addition and one frame for each index. Identical streams can both
+// be missing the last frame.
+let same_read_proofs : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir first second count -> (
+    let path := append_bytes dir first;
+    let _    := check_read_frames (load path) 0 count;
+    identical path (append_bytes dir second)
+  )
+
+let check_read_frames : bytes -> u32 -> u32 -> u32 :=
+  | frames at left -> match size frames - at with
+    | 0 -> require (left = 0) "missing read proof"
     | n -> (
-      let _     := require (3 < n) "truncated read proof header";
+      let _     := require (0 < left) "extra read proof";
+      let _     := require (3 < n)    "truncated read proof header";
       let words := get4 (frames, at);
       let _     := require (0 < words) "empty read proof";
       let _     := require (words < n / 4) "truncated read proof";
-      check_read_frames frames (at + 4 + words * 4)
+      check_read_frames frames (at + 4 + words * 4) (left - 1)
     )
 
-// Check the address inside after without pinning the numbers of temporaries.
-let check_base_change : bytes -> bytes -> u32 :=
-  | xs ys -> (
-    let start := place_of xs "\n  @after(" 0;
-    let body  := slice xs start (size xs);
-    let _     := require (count_of body ":= ld8 [" 0 0 = 1) "one byte load";
-    let other := edited body ":= %0 + " ":= %1 + ";
-    require (same (append_bytes (slice xs 0 start) other) ys)
+// Redirect the read of ys to xs without pinning the numbers of temporaries.
+let check_base_change : bytes -> u32 -> bytes -> bytes -> u32 :=
+  | marker loads original changed -> (
+    let start := place_of original marker 0;
+    let body  := slice original start (size original);
+    let _     := require (count_of body ":= ld8 [" 0 0 = loads) "byte load count";
+    let other := edited body ":= %1 + " ":= %0 + ";
+    require (same (append_bytes (slice original 0 start) other) changed)
       "only the base of the guarded read should change"
   )
 
-let checked_read : bytes -> bytes -> bytes -> (bytes, bytes) :=
-  | dir name answer -> (
+let checked_read : bytes -> bytes -> u32 -> bytes -> (bytes, bytes) :=
+  | dir name checks answer -> (
     let input  := prog_module dir name;
     let before := text_of dir input;
-    let _      := require (count_of before "\n    chk " 0 0 = 1) "one bounds check";
-    let _      := optimized dir "optimize" "write ranges" input "read.cw";
+    let _ := require (count_of before "\n    chk " 0 0 = checks) "bounds check count";
+    let _ := optimized dir "optimize" "write ranges" input "read.cw";
     let output := append_bytes dir "read.cw";
     let _      := observe_file dir (append_bytes dir "check") output 0 "";
     let after  := text_of dir output;
@@ -92,6 +103,48 @@ let checked_read : bytes -> bytes -> bytes -> (bytes, bytes) :=
     let _      := observe_file dir (append_bytes dir "run")
       (with_request dir "1000 main" output) 0 answer;
     (before, after)
+  )
+
+// Keep the first read fixed. Only the base of the second read changes.
+// The two digits of the answer tell the operands apart at every valid i.
+let paired_reads : bytes -> u32 :=
+  | dir -> (
+    let source := load "tests/experiments/paired.lyr";
+    let (before, after) := pair_run dir "paired" source 4;
+    let changed := edited source "ys[k]" "xs[k]";
+    let (other_before, other_after) := pair_run dir "repeated" changed 0;
+    let _ := same_read_proofs dir "paired.proof" "repeated.proof" 3;
+    let _ := check_base_change "\n  @pair(" 2 before other_before;
+    check_base_change "\n  @pair(" 2 after other_after
+  )
+
+let pair_run : bytes -> bytes -> bytes -> u32 -> (bytes, bytes) :=
+  | dir name source delta -> (
+    let _       := save (prog_source dir name) source;
+    let _       := in_child dir name lowered_program;
+    let modules := checked_read dir name 2 (pair_answer 2 delta);
+    let _       := probe_reads dir (prog_module dir name) delta [0, 1, 2, 3, 255];
+    let _       := probe_reads dir (append_bytes dir "read.cw") delta [0, 1, 2, 3, 255];
+    modules
+  )
+
+let probe_reads : bytes -> bytes -> u32 -> [u32] -> u32 :=
+  | dir module delta indices -> match indices with
+    | [] -> 0
+    | [i, ..rest] -> (
+      let call := append_bytes "1000 probe " (digits i);
+      let _    := observe_file dir (append_bytes dir "run")
+        (with_request dir call module) 0 (pair_answer i delta);
+      probe_reads dir module delta rest
+    )
+
+// At i + 1 the first array holds i + 2. The second array adds four.
+let pair_answer : u32 -> u32 -> bytes :=
+  | i delta -> (
+    let value := match i < 3 with
+      | true  -> 11 * (i + 2) + delta
+      | false -> 0;
+    append_bytes "return " (append_bytes (digits value) "\n")
   )
 
 // Between traversals the same table indexes literals. The 20 bytes

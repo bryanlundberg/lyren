@@ -58,7 +58,7 @@ certificate must be rejected by the kernel.
 ## From a source input to a proof frame
 
 Both replays [read the same translation](../../../lyren/audit/README.md#what-it-cannot-see).
-[translation.lyr](translation.lyr) checks four more programs for
+[translation.lyr](translation.lyr) checks five more programs for
 [#4070](https://github.com/ubugeeei-prod/lyren/issues/4070), following the distinction
 between reformulation and proof checking in [LeanCSP](https://arxiv.org/abs/2607.28459).
 It takes the same frames that passed kernel replay. A missing or extra frame fails
@@ -71,6 +71,7 @@ and goal on all 256 byte values or all 65,536 pairs of bytes.
 | `signed_read` | The signed input is nonnegative and below four. |
 | `narrow` | The input and its successor fit in 16 bits. The successor fits in eight. |
 | `pack` | The divisor is positive and the shift count is below eight. |
+| [paired](../../experiments/paired.lyr) | One exact sum fits a byte. Both uses as an index are below four. [Suite 75](../coda/next/README.md) distinguishes the bases. |
 
 Every input reaching a check must satisfy all its premises. Extra inputs may
 satisfy them too. For instance, the last frame of `reads` has a variable for
@@ -95,7 +96,7 @@ executing the division or shift. It gives no general proof about the
 [prover](../../../lyren/prove/README.md#machine-numbers-and-exact-ones).
 
 Run the [native replay](../native/README.md#run-chosen-suites) with
-`--only "73" 4`. Look for `8 goals on 256 inputs, 2 on 65536 pairs, 6 controls caught`.
+`--only "73" 4`. Look for `11 goals on 256 inputs, 2 on 65536 pairs, 6 controls caught`.
 
 ## Add a mistake
 
