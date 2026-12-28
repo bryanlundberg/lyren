@@ -2,12 +2,14 @@
 // 10 conversion computes with total, transparent definitions, so id n is n under
 // let id := | x -> x, and succ n is n + 1.
 //
-// A call is unfolded here if its function is declared, has one clause of names alone,
-// takes and gives nat and has no effect but to ask storage for its digits, which a type
-// has no need of, see exact.lyr. Its body is then a term over what the call passes. Any
-// other call stays unsupported, and one with another effect is an error, since a type
-// runs nothing. Lengths and bounds go without calls: the evaluator and the generator
-// compute those again, see indices.lyr, and no program reads an endpoint.
+// A call is unfolded here if its function is declared, takes and gives nat and has no
+// effect but to ask storage for its digits, which a type has no need of, see exact.lyr.
+// The arguments choose a clause of names and numerals, whose body is then a term over
+// what the call passes. Where they cannot tell the clause, and where the function is an
+// input, the call stands for itself, see call_terms.lyr. Any other call stays
+// unsupported, and one with another effect is an error, since a type runs nothing.
+// Lengths and bounds go without calls: the evaluator and the generator compute those
+// again, see indices.lyr, and no program reads an endpoint.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -17,15 +19,17 @@ let endpoint_value : bytes -> bytes -> u32 -> u32 :=
     | false -> index_value b e written
     | true  -> computed_term b e 0 written (node_start b (unwrapped b written))
 
-// What the head of a call names: succ, or a declared function by its place. A name that
-// a local or an input of the unfolded function has is neither.
+// What the head of a call names: succ, a declared function by its place or a function
+// that is a local, by its binding. An unfolded body sees no local of the caller, and a
+// name that an input has there is none of the others.
 let term_callee := (
   | calls_nothing
   | calls_successor
+  | calls_local    u32
   | calls_function u32
 )
 
-// Whether a term calls a declared function or succ.
+// Whether a term calls a function.
 let unfolds_call : bytes -> bytes -> u32 -> bool :=
   | b e written -> (
     let node  := unwrapped b written;
@@ -38,22 +42,28 @@ let unfolds_call : bytes -> bytes -> u32 -> bool :=
       | 7 -> match called_term b e 0 first with
         | calls_nothing    -> false
         | calls_successor  -> true
+        | calls_local _    -> true
         | calls_function _ -> true
       | _ -> false
   )
 
 let called_term : bytes -> bytes -> u32 -> u32 -> term_callee :=
   | b e given head -> (
-    let named  := node_kind b head = tree_name;
-    let hidden := match given with
-      | _ when opposite named -> true
-      | 0 -> 0 < find_local b e head
-      | _ -> 0 < term_given b e given head;
-    let declared := match hidden with
-      | true  -> 0
-      | false -> find_declaration b e head;
+    let named := node_kind b head = tree_name;
+    let local := match named with
+      | false -> 0
+      | true  -> match given with
+        | 0 -> find_local b e head
+        | _ -> term_given b e given head;
+    let declared := match true with
+      | _ when opposite named -> 0
+      | _ when 0 < local      -> 0
+      | _                     -> find_declaration b e head;
     match declared with
-      | _ when hidden -> calls_nothing
+      | _ when opposite named -> calls_nothing
+      | _ when 0 < local -> match given with
+        | 0 when is_function e (local - 1) -> calls_local (local - 1)
+        | _                                -> calls_nothing
       | 0 -> match spells_successor b head with
         | true  -> calls_successor
         | false -> calls_nothing
@@ -61,6 +71,9 @@ let called_term : bytes -> bytes -> u32 -> u32 -> term_callee :=
         | 12 -> calls_function (declared - 1)
         | _  -> calls_nothing
   )
+
+let is_function : bytes -> u32 -> bool :=
+  | e index -> type_kind e (resolve e (binding_type e index)) = type_arrow
 
 // The index that a term of type nat computes to. given holds what the call passed to
 // the inputs of the function whose body this is, or is zero for a term of the endpoint
@@ -200,10 +213,11 @@ let applied_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let head     := first_child b node;
     let argument := next_sibling b head;
     match called_term b e given head with
-      | calls_nothing   -> match given with
+      | calls_nothing     -> match given with
         | 0 when effectful_index_call b e node -> reject_rule e rule_type at
         | _                                    -> unsupported e missing_type_form at
-      | calls_successor -> match next_sibling b argument with
+      | calls_local index -> neutral_term b e index argument at
+      | calls_successor   -> match next_sibling b argument with
         | 0 when 0 < argument -> (
           let place := term_place b given argument at;
           added_index e (computed_term b e given argument place) 1
@@ -212,22 +226,43 @@ let applied_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | calls_function index -> unfolded_term b e given index argument at
   )
 
+// A call of an input. Only a number stands for the function in a type, see
+// number_function, and a local that some expression made has none.
+let neutral_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index argument at -> (
+    let ty       := resolve e (binding_type e index);
+    let function := input_function e index;
+    match true with
+      | _ when runs_in_call b e ty argument -> reject_rule e rule_type at
+      | _ when function = 0                 -> unsupported e missing_type_form at
+      | _ -> (
+        let values := term_values b e 0 argument ty at;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> term_index (call_of e function values)
+      )
+  )
+
+let runs_in_call : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e ty argument -> (
+    let t := resolve e ty;
+    match true with
+      | _ when argument = 0 -> false
+      | _ when opposite (type_kind e t = type_arrow) -> false
+      | _ when runs_more e (type_effects e t)        -> true
+      | _ -> runs_in_call b e (type_second e t) (next_sibling b argument)
+  )
+
 let unfolded_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e given index argument at -> (
-    let _        := check_declaration b e index;
-    let clause   := first_child b (unwrapped b (declaration_value e index));
-    let patterns := first_child b clause;
-    let plain    := match true with
-      | _ when 0 < next_sibling b clause -> false
-      | _                                -> names_types_alone e (parameters_of e index);
-    let ty := match plain with
+    let _  := check_declaration b e index;
+    let ty := match names_types_alone e (parameters_of e index) with
       | true  -> declaration_value_type b e index 0 at
       | false -> unsupported e missing_type_form at;
-    let passed := pass_terms b e given (first_child b patterns) argument ty 0 at;
-    match passed with
-      | _ when elaborate_failed e -> 0
-      | 0 -> unsupported e missing_type_form at
-      | _ -> computed_term b e passed (clause_body b clause) at
+    let values := term_values b e given argument ty at;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> declared_call b e (callee_of e (index + 1)) values at
   )
 
 // The body may name an index of the signature, as n under {n : nat}, which no argument
@@ -239,36 +274,28 @@ let names_types_alone : bytes -> u32 -> bool :=
     | _ when parameter_sort e parameter = sort_index -> false
     | _ -> names_types_alone e (type_second e parameter)
 
-// Give each input its argument from the left on, as many as the clause has, and return
-// the records that term_given reads.
-let pass_terms :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e given pattern argument ty passed at -> (
+// What a call passes, from the left on, as call_of reads it. The function takes and
+// gives numbers alone, and the call has all of its arguments.
+let term_values : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e given argument ty at -> (
     let t     := resolve e ty;
     let arrow := type_kind e t = type_arrow;
-    let name  := match pattern with
-      | 0 -> 0
-      | _ -> written_name b pattern;
     match true with
       | _ when elaborate_failed e             -> 0
       | _ when opposite (elaborate_step e at) -> 0
-      | _ when pattern + argument = 0 -> match counts_nat e t with
-        | true  -> passed
+      | _ when argument = 0   -> match counts_nat e t with
+        | true  -> 0
         | false -> unsupported e missing_type_form at
-      | _ when opposite arrow                 -> unsupported e missing_type_form at
+      | _ when opposite arrow -> unsupported e missing_type_form at
       | _ when runs_more e (type_effects e t) -> reject_rule e rule_type at
-      | _ when pattern = 0      -> unsupported e missing_type_form at
-      | _ when argument = 0     -> unsupported e missing_type_form at
-      | _ when braced b pattern -> unsupported e missing_type_form at
-      | _ when opposite (node_kind b name = tree_name)  ->
-        unsupported e missing_type_form at
       | _ when opposite (counts_nat e (type_first e t)) ->
         unsupported e missing_type_form at
       | _ -> (
-        let value := computed_term b e given argument (term_place b given argument at);
-        let next  := new_type e 0 name value passed at;
+        let place := term_place b given argument at;
+        let value := computed_term b e given argument place;
         let after := next_sibling b argument;
-        pass_terms b e given (next_sibling b pattern) after (type_second e t) next at
+        let rest  := term_values b e given after (type_second e t) at;
+        new_type e 0 value rest 0 at
       )
   )
 

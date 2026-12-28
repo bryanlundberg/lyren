@@ -1,0 +1,622 @@
+// Calls that stand for a number in an endpoint, as f n of an input f : nat -> nat and
+// as pred n where the clauses of pred cannot tell which of them n takes. By chapter 10
+// such a call is neutral: it converts to a call of the same function with the same
+// arguments and to nothing else.
+//
+// Each has one record, so two of them are equal just when their records are one, and an
+// index keeps a call as it does an input. Only the ends of a path hold one. No unknown
+// takes one, since the generator could not compute it, see settles_as.
+//
+// An input that is a function has a number of its own for this, as a nat has in
+// open_numbers.lyr. The arrow that takes the function binds the number, and not the type
+// of the input, which other functions have as well.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// The function, its arguments and the call that was made before this one.
+let type_call := 87
+
+// A declared function in the place of the number of an input: its place counted from
+// one, or zero for succ, and the record of the call or function made before it.
+let type_callee := 88
+
+let newest_call := 145708
+
+// The second word of the number of a function. Other numbers have zero there.
+let function_mark := 1
+
+let is_function_number : bytes -> u32 -> bool :=
+  | e param -> match type_kind e param with
+    | 42 when type_effects e param = rigid_index  -> type_second e param = function_mark
+    | 42 when type_effects e param = index_behind -> type_second e param = function_mark
+    | _                                           -> false
+
+let stands_open : bytes -> u32 -> bool :=
+  | e t -> match is_function_number e t with
+    | true  -> type_effects e t = rigid_index
+    | false -> false
+
+let new_function_number : bytes -> u32 -> u32 -> u32 :=
+  | e name at -> (
+    let made := new_rigid_index e name at;
+    let _    := match made with
+      | 0 -> 0
+      | _ -> store_word e (made + 8) function_mark;
+    made
+  )
+
+// Whether an input is a function that does no more than compute a natural number from
+// others. One that changes what it captured may give another number each time.
+let computes_nat : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when opposite (type_kind e t = type_arrow) -> false
+      | _ when opposite (elaborate_step e nowhere)   -> false
+      | _ when 0 < alone_of e t               -> false
+      | _ when runs_more e (type_effects e t) -> false
+      | _ when opposite (integer_form e (resolve e (type_first e t)) = integer_exact) ->
+        false
+      | _ when integer_form e (resolve e (type_second e t)) = integer_exact -> true
+      | _ -> computes_nat e (type_second e t)
+  )
+
+// Give a new input its number: the one that the signature has for it, if there is one.
+let number_function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e index domain given -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when 0 < given          -> set_function_number e index given
+    | _ when opposite (computes_nat e domain) -> 0
+    | _ ->
+      set_function_number e index (new_function_number e (binding_name e index) nowhere)
+
+let goal_number : bytes -> clause_goal -> clause_goal -> u32 :=
+  | e goal after -> match goal_body after with
+    | 0 -> 0
+    | _ -> arrow_number e (resolve e (goal_body goal))
+
+let keep_arrow_number : bytes -> u32 -> u32 -> u32 :=
+  | e t made -> (
+    let _ := match type_kind e t = type_arrow with
+      | true  -> set_arrow_number e made (arrow_number e t)
+      | false -> 0;
+    made
+  )
+
+// The number of the function that an arrow takes, if the rest names it. An arrow that
+// lost its row, and with it the binder of a number behind it, would let one type speak
+// of two functions, so nothing may apply or compare it.
+let binds_function : bytes -> u32 -> u32 :=
+  | e arrow -> match true with
+    | _ when load_word e arrow_number_count = 0        -> 0
+    | _ when opposite (type_kind e arrow = type_arrow) -> 0
+    | _ -> (
+      let number := arrow_number e arrow;
+      match true with
+        | _ when number = 0 -> match computes_nat e (type_first e arrow) with
+          | true  -> refuse_loose e (type_second e arrow)
+          | false -> 0
+        | _ when holds e (type_second e arrow) number -> number
+        | _                                           -> named_by_row e arrow number
+    )
+
+let refuse_loose : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let count := binding_count e;
+    let _     := show_functions e 0 count index_behind;
+    let loose := leaves_number e ty any_function;
+    let _     := show_functions e 0 count rigid_index;
+    match loose with
+      | true  -> unsupported e missing_generic nowhere
+      | false -> 0
+  )
+
+// Hide the numbers of the functions in scope from a walk, or show them again.
+let show_functions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e i count state -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := match function_number e i with
+        | 0      -> 0
+        | number -> store_word e (number + 12) state;
+      show_functions e (i + 1) count state
+    )
+
+// What stands for the function that a call passes: the number of an input, a declared
+// function or, for any other value, a new number, which equals no other one.
+let function_index : bytes -> bytes -> u32 -> u32 :=
+  | b e argument -> (
+    let node  := unwrapped b argument;
+    let local := match node_kind b node = tree_name with
+      | true  -> find_local b e node
+      | false -> 0;
+    let known := match local with
+      | 0 -> match called_term b e 0 node with
+        | calls_successor      -> callee_of e 0
+        | calls_function index -> callee_of e (index + 1)
+        | calls_local _        -> 0
+        | calls_nothing        -> 0
+      | _ -> input_function e (local - 1);
+    let made := match known with
+      | 0 -> new_function_number e 0 nowhere
+      | _ -> known;
+    record_index made
+  )
+
+let input_function : bytes -> u32 -> u32 :=
+  | e index -> match is_mutable e (index + 1) with
+    | true  -> 0
+    | false -> function_number e index
+
+let callee_of : bytes -> u32 -> u32 :=
+  | e place -> known_callee e place (load_word e newest_call)
+
+let known_callee : bytes -> u32 -> u32 -> u32 :=
+  | e place record -> match true with
+    | _ when record = 0 -> keep_term e (new_type e type_callee place 0 0 nowhere)
+    | _ when opposite (elaborate_step e nowhere) -> 0
+    | _ when type_kind e record = type_callee -> match type_first e record = place with
+      | true  -> record
+      | false -> known_callee e place (type_effects e record)
+    | _ -> known_callee e place (type_effects e record)
+
+let keep_term : bytes -> u32 -> u32 :=
+  | e made -> match made with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word e (made + 12) (load_word e newest_call);
+      store_word e newest_call made
+    )
+
+// A call of a function with a chain of arguments. A record of the chain has an argument
+// and the record behind it. An unknown in an argument would let two records become one
+// call later.
+let call_of : bytes -> u32 -> u32 -> u32 :=
+  | e function values -> match values_find e values any_unknown with
+    | true  -> unsupported e missing_generic nowhere
+    | false -> known_call e function values (load_word e newest_call)
+
+let known_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e function values record -> (
+    let same := match type_kind e record = type_call with
+      | false -> false
+      | true  -> match type_first e record = function with
+        | true  -> same_values e values (type_second e record)
+        | false -> false;
+    match true with
+      | _ when record = 0 ->
+        keep_term e (new_type e type_call function values 0 nowhere)
+      | _ when opposite (elaborate_step e nowhere) -> 0
+      | _ when same -> record
+      | _           -> known_call e function values (type_effects e record)
+  )
+
+let same_values : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match true with
+    | _ when left = 0  -> right = 0
+    | _ when right = 0 -> false
+    | _ when opposite (elaborate_step e nowhere) -> false
+    | _ when same_index e (type_first e left) (type_first e right) ->
+      same_values e (type_second e left) (type_second e right)
+    | _                                                            -> false
+
+let call_finds : bytes -> u32 -> u32 -> bool :=
+  | e call unknown -> match true with
+    | _ when finds e call unknown                -> true
+    | _ when finds e (type_first e call) unknown -> true
+    | _ when branch e nowhere -> ascended e (values_find e (type_second e call) unknown)
+    | _                       -> true
+
+let values_find : bytes -> u32 -> u32 -> bool :=
+  | e values unknown -> match values with
+    | 0 -> false
+    | _ when term_finds e (type_first e values) unknown -> true
+    | _ -> values_find e (type_second e values) unknown
+
+// What a use of a declaration makes of a call. No source is at hand here, so a declared
+// function computes with its new arguments only in computed_call.
+let used_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e call base at -> match branch e at with
+    | false -> 0
+    | true  -> (
+      let values   := used_values e (type_second e call) base at;
+      let function := resolve e (instantiate e (type_first e call) base at);
+      let made     := match elaborate_failed e with
+        | true  -> 0
+        | false -> call_of e function values;
+      ascend e (term_index made)
+    )
+
+let used_values : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e values base at -> match values with
+    | 0 -> 0
+    | _ -> (
+      let value := used_index  e (type_first  e values) base at;
+      let rest  := used_values e (type_second e values) base at;
+      new_type e 0 value rest 0 at
+    )
+
+let term_index : u32 -> u32 :=
+  | record -> match record with
+    | 0 -> 0
+    | _ -> record_index record
+
+let holds_call : bytes -> u32 -> bool :=
+  | e ty -> match load_word e newest_call with
+    | 0 -> false
+    | _ -> holds e ty any_call
+
+// meets_expected for two types of which a use may have changed the calls in a path.
+let meets_computed : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e expected at found -> (
+    let wanted := computed_path b e expected at;
+    meets_expected e wanted (computed_path b e found at)
+  )
+
+// A path whose ends are computed as far as what is known by now allows, or another type
+// as it is.
+let computed_path : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty at -> (
+    let path := resolve e ty;
+    match true with
+      | _ when opposite (type_kind e path = type_path) -> ty
+      | _ when opposite (holds_call e path)            -> ty
+      | _ -> (
+        let first  := computed_ends b e (type_first  e path) at;
+        let second := computed_ends b e (type_second e path) at;
+        new_type e type_path first second (type_effects e path) at
+      )
+  )
+
+let computed_ends : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index at -> match true with
+    | _ when opposite (term_finds e index any_call) -> index
+    | _ when opposite (branch e at)                 -> 0
+    | _ when is_factor e index -> (
+      let left  := computed_ends b e (factor_left  e index) at;
+      let right := computed_ends b e (factor_right e index) at;
+      ascend e (product_index e left right)
+    )
+    | _ -> (
+      let (record, count, rest) := index_term e index;
+      let value := match type_kind e record with
+        | 72 -> computed_ends b e (record_index record) at
+        | 87 -> computed_call b e record at
+        | _  -> record_index record;
+      let more := computed_ends b e rest at;
+      let made := match elaborate_failed e with
+        | true  -> 0
+        | false -> added_index e (scaled_index e value count) more;
+      ascend e made
+    )
+
+let computed_call : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e call at -> (
+    let function := type_first e call;
+    let values   := computed_values b e (type_second e call) at;
+    match type_kind e function with
+      | _ when elaborate_failed e -> 0
+      | 88 -> declared_call b e function values at
+      | _  -> term_index (call_of e function values)
+  )
+
+let computed_values : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e values at -> match values with
+    | 0 -> 0
+    | _ -> (
+      let value := computed_ends   b e (type_first  e values) at;
+      let rest  := computed_values b e (type_second e values) at;
+      new_type e 0 value rest 0 at
+    )
+
+// The call of a declared function, or of succ. The parse filter makes one clause of
+// names of those that patterns tell apart, with a match for a body, see arms.lyr.
+let declared_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e function values at -> match type_first e function with
+    | 0     -> added_index e (type_first e values) 1
+    | place -> (
+      let value  := unwrapped b (declaration_value e (place - 1));
+      let clause := first_child b value;
+      let first  := first_child b (first_child b clause);
+      let sole   := next_sibling b clause = 0;
+      let passed := match sole with
+        | true  -> pass_values b e first values 0 at
+        | false -> 0;
+      match passed with
+        | _ when elaborate_failed e -> 0
+        | 0 -> unsupported e missing_type_form at
+        | _ when guarded_clause b clause -> unsupported e missing_type_form at
+        | _ -> (
+          let body := clause_body b clause;
+          match opposite (branch e at) with
+            | true  -> 0
+            | false -> ascend e (called_body b e function values passed body at)
+        )
+    )
+
+let guarded_clause : bytes -> u32 -> bool :=
+  | b clause -> (
+    let slot := next_sibling b (first_child b clause);
+    match node_kind b slot = tree_result with
+      | true  -> node_kind b (next_sibling b slot) = tree_guard
+      | false -> node_kind b slot = tree_guard
+  )
+
+// Give each input of a clause its value and return the records that term_given reads,
+// or zero where an input is no name.
+let pass_values : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern values passed at -> match true with
+    | _ when opposite (elaborate_step e at) -> 0
+    | _ when pattern + values = 0           -> passed
+    | _ when pattern = 0      -> 0
+    | _ when values = 0       -> 0
+    | _ when braced b pattern -> 0
+    | _ -> (
+      let name := written_name b pattern;
+      match node_kind b name = tree_name with
+        | false -> 0
+        | true  -> (
+          let made := new_type e 0 name (type_first e values) passed at;
+          pass_values b e (next_sibling b pattern) (type_second e values) made at
+        )
+    )
+
+// The body of a call. A match that gives the result is computed where the values tell
+// its arm. Where they do not, the call itself is neutral.
+let called_body :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e function values passed written at -> (
+    let node := unwrapped b written;
+    match node_kind b node = tree_match with
+      | false -> computed_term b e passed node at
+      | true  -> (
+        let subject := unwrapped b (match_input b node);
+        let parts   := match node_kind b subject = tree_tuple with
+          | true  -> first_child b subject
+          | false -> 0;
+        let tested := match parts with
+          | 0 -> new_type e 0 (computed_term b e passed subject at) 0 0 at
+          | _ -> tested_values b e passed parts at;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> (
+            let arm := first_arm b node;
+            let row := new_type e 0 passed tested parts at;
+            chosen_arm b e function values arm row at
+          )
+      )
+  )
+
+let tested_values : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e passed part at -> match part with
+    | 0 -> 0
+    | _ -> (
+      let value := computed_term b e passed part at;
+      let rest  := tested_values b e passed (next_sibling b part) at;
+      new_type e 0 value rest 0 at
+    )
+
+// What an arm says of the values. A numeral takes that number alone. A value that names
+// an input may be any number from the least one that it can be on, so the arm waits.
+let arm_answer := (
+  | takes_values u32
+  | misses_values
+  | waits_for_value
+  | hides_answer
+)
+
+// The first arm that takes the values. If one before it may do so as well, the call is
+// neutral. row holds what the body knows, the values and the parts of a product, or
+// zero for one value. The settling filter proves that some arm takes them.
+let chosen_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e function values arm row at -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when arm = 0            -> unsupported e missing_type_form at
+    | _ -> match answer_of b e arm row at with
+      | misses_values   ->
+        chosen_arm b e function values (next_sibling b arm) row at
+      | hides_answer    -> unsupported e missing_type_form at
+      | waits_for_value -> stuck_call e function values
+      | takes_values passed -> match opposite (branch e at) with
+        | true  -> 0
+        | false ->
+          ascend e (called_body b e function values passed (arm_value b arm) at)
+
+// A guard may refuse what the patterns take, so then nothing is known.
+let answer_of : bytes -> bytes -> u32 -> u32 -> u32 -> arm_answer :=
+  | b e arm row at -> (
+    let patterns := first_child b arm;
+    let answer   := patterns_answer b e (first_child b patterns) row at;
+    match node_kind b (next_sibling b patterns) = tree_guard with
+      | false -> answer
+      | true  -> match answer with
+        | misses_values   -> misses_values
+        | waits_for_value -> hides_answer
+        | hides_answer    -> hides_answer
+        | takes_values _  -> hides_answer
+  )
+
+let patterns_answer : bytes -> bytes -> u32 -> u32 -> u32 -> arm_answer :=
+  | b e pattern row at -> (
+    let passed := type_first  e row;
+    let tested := type_second e row;
+    let (head, argument) := pattern_parts b pattern;
+    match type_effects e row with
+      | _ when 0 < argument -> hides_answer
+      | 0 when next_sibling b pattern = 0 ->
+        tests_all b e pattern tested passed false at
+      | 0 -> hides_answer
+      | _ when wildcard b head -> takes_values passed
+      | _ when node_kind b head = tree_tuple ->
+        tests_all b e (first_child b head) tested passed false at
+      | _                                    -> hides_answer
+  )
+
+// Test the patterns one by one. One that misses its value decides, whatever the others
+// wait for.
+let tests_all :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> arm_answer :=
+  | b e pattern values passed waits at -> match true with
+    | _ when opposite (elaborate_step e at) -> hides_answer
+    | _ when pattern + values = 0 -> match waits with
+      | true  -> waits_for_value
+      | false -> takes_values passed
+    | _ when pattern = 0 -> hides_answer
+    | _ when values = 0  -> hides_answer
+    | _ -> (
+      let (head, argument) := pattern_parts b pattern;
+      let value := type_first e values;
+      let next  := next_sibling b pattern;
+      let rest  := type_second e values;
+      match node_kind b head with
+        | _ when 0 < argument -> hides_answer
+        | 1 -> (
+          let made := new_type e 0 head value passed at;
+          tests_all b e next rest made waits at
+        )
+        | 2 when word_numeral b head ->
+          match never_counts e value (word_value b head) with
+            | true  -> misses_values
+            | false -> tests_all b e next rest passed (still_waits value waits) at
+        | _                          -> hides_answer
+    )
+
+let still_waits : u32 -> bool -> bool :=
+  | value waits -> match closed_index value with
+    | true  -> waits
+    | false -> true
+
+// Whether no input of a value makes it this number.
+let never_counts : bytes -> u32 -> u32 -> bool :=
+  | e value wanted -> match closed_index value with
+    | true  -> opposite (value = wanted)
+    | false -> wanted < least_index e value
+
+// The byte behind the kind of a call says that the clauses of its declared function
+// cannot tell more of it. A call that a use has changed may still compute.
+let call_stuck := 1
+
+let stuck_call : bytes -> u32 -> u32 -> u32 :=
+  | e function values -> (
+    let made := call_of e function values;
+    let _    := match made with
+      | 0 -> 0
+      | _ -> put (e, made + 1, call_stuck);
+    term_index made
+  )
+
+// Whether the ends of two paths agree. Where conversion would go on to compare the
+// clauses of two functions, or to compute a call, the answer is not known here.
+let ends_agree : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match unify_index e left right with
+    | true  -> true
+    | false -> match true with
+      | _ when elaborate_failed e       -> false
+      | _ when never_equal e left right -> false
+      | _                               -> 0 < unsupported e missing_type_form nowhere
+
+// Whether no more computation could make two different indexes one.
+let never_equal : bytes -> u32 -> u32 -> bool :=
+  | e left right -> (
+    let one := declared_calls e left;
+    let two := declared_calls e right;
+    match true with
+      | _ when one = calls_open  -> false
+      | _ when two = calls_open  -> false
+      | _ when one = 0           -> true
+      | _ when two = 0           -> true
+      | _ when is_factor e left  -> false
+      | _ when is_factor e right -> false
+      | _ -> (
+        let (over, under) := cancelled_index e left right;
+        lone_calls_apart e (lone_call e over) (lone_call e under)
+      )
+  )
+
+// Of two calls: those of one input differ where an argument does. A declared function
+// may ignore an argument, unless it has only one, which its clauses wait for.
+let lone_calls_apart : bytes -> u32 -> u32 -> bool :=
+  | e one two -> (
+    let first    := type_first e one;
+    let second   := type_first e two;
+    let declared := type_kind e first = type_callee;
+    match true with
+      | _ when one = 0 -> false
+      | _ when two = 0 -> false
+      | _ when opposite (branch e nowhere) -> false
+      | _ when first = second -> (
+        let values := type_second e one;
+        let alone  := match declared with
+          | true  -> type_second e values = 0
+          | false -> true;
+        ascended e (match alone with
+          | true  -> values_apart e values (type_second e two)
+          | false -> false)
+      )
+      | _ when declared -> ascended e (opposite (type_kind e second = type_callee))
+      | _               -> ascended e true
+  )
+
+let values_apart : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match true with
+    | _ when left = 0  -> false
+    | _ when right = 0 -> false
+    | _ -> (
+      let one  := type_first e left;
+      let two  := type_first e right;
+      let part := match same_index e one two with
+        | true  -> false
+        | false -> never_equal e one two;
+      match part with
+        | true  -> true
+        | false -> values_apart e (type_second e left) (type_second e right)
+    )
+
+// The record of an index that is one call and nothing else, or zero.
+let lone_call : bytes -> u32 -> u32 :=
+  | e index -> (
+    let (record, _, rest) := index_term e index;
+    match type_kind e record = type_call with
+      | true  -> match rest with
+        | 0 -> record
+        | _ -> 0
+      | false -> 0
+  )
+
+// Whether an index has calls of declared functions in it: none, stuck ones alone or
+// one that may still compute.
+let calls_shut := 1
+
+let calls_open := 2
+
+let declared_calls : bytes -> u32 -> u32 :=
+  | e index -> match true with
+    | _ when opposite (term_finds e index any_call) -> 0
+    | _ when opposite (branch e nowhere)            -> calls_open
+    | _ when is_factor e index -> (
+      let left  := declared_calls e (factor_left  e index);
+      let right := declared_calls e (factor_right e index);
+      ascend e (newer left right)
+    )
+    | _ -> (
+      let (record, _, rest) := index_term e index;
+      let here := match type_kind e record with
+        | 72 -> declared_calls e (record_index record)
+        | 87 -> newer (own_calls e record) (value_calls e (type_second e record))
+        | _  -> 0;
+      ascend e (newer here (declared_calls e rest))
+    )
+
+let own_calls : bytes -> u32 -> u32 :=
+  | e call -> match type_kind e (type_first e call) = type_callee with
+    | false -> 0
+    | true  -> match get (e, call + 1) with
+      | 0 -> calls_open
+      | _ -> calls_shut
+
+let value_calls : bytes -> u32 -> u32 :=
+  | e values -> match values with
+    | 0 -> 0
+    | _ -> newer (declared_calls e (type_first e values))
+      (value_calls e (type_second e values))

@@ -1,9 +1,10 @@
 // TYP.TERM - 10, From source to an explicit term and Proof boundary: refl proves
 // path x y where conversion makes both ends one, and conversion computes with
 // total, transparent definitions. TYP.TERM.004 and 005 show the smallest pair.
-// These cases ask whose names a body reads, which forms of a number agree and
-// which functions a type may not compute. Each source is a fresh module, and a
-// check covers its entire unit.
+// These cases ask whose names a body reads, which forms of a number agree,
+// which functions a type may not compute, which clause a call takes and what a
+// call of an unknown function equals. Each source is a fresh module, and a check
+// covers its entire unit.
 
 // succ n is n + 1, the form in which an index is kept.
 let successor := (
@@ -229,8 +230,7 @@ let divergent := (
   ),
 )
 
-// A total function by cases computes on a closed argument. The next-dialect checker
-// unfolds no choice of a clause yet.
+// A total function by cases computes on a closed argument.
 let by_cases := (
   id := "TYP.TERM.030",
   source := raw """
@@ -241,13 +241,179 @@ let by_cases := (
     let zero : path (pred 0) 0 := refl
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
   ),
 )
 
-// A call of an unknown function converts to itself. The next-dialect checker has no
-// index for one yet.
+// The first clause gives 0 and no other number.
+let first_clause := (
+  id := "TYP.TERM.048",
+  source := raw """
+    let pred : nat -> nat :=
+      | 0 -> 0
+      | n -> n
+
+    let one : path (pred 0) 1 := refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := endpoint_mismatch,
+    at := (line := 5, text := "refl"),
+    message := "pred 0 reduces to 0, which is not 1.",
+  ),
+)
+
+// A numeral takes itself alone, so 1 goes on to the second clause.
+let second_clause := (
+  id := "TYP.TERM.049",
+  source := raw """
+    let pred : nat -> nat :=
+      | 0 -> 0
+      | n -> n
+
+    let zero : path (pred 1) 0 := refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := endpoint_mismatch,
+    at := (line := 5, text := "refl"),
+    message := "pred 1 reduces to 1, which is not 0.",
+  ),
+)
+
+// Nothing tells whether n is 0, so pred n computes no further. It is not 0.
+let waiting := (
+  id := "TYP.TERM.050",
+  source := raw """
+    let pred : nat -> nat :=
+      | 0 -> 0
+      | n -> n
+
+    let zero :=
+      | (n : nat) : path (pred n) 0 -> refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := endpoint_mismatch,
+    at := (line := 6, text := "refl"),
+    message := "pred n waits for n and is not 0.",
+  ),
+)
+
+// Nor is it n, though both clauses give their argument back. That takes a proof by
+// cases.
+let waiting_name := (
+  id := "TYP.TERM.051",
+  source := raw """
+    let pred : nat -> nat :=
+      | 0 -> 0
+      | n -> n
+
+    let same :=
+      | (n : nat) : path (pred n) n -> refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := endpoint_mismatch,
+    at := (line := 6, text := "refl"),
+    message := "pred n waits for n and is not n itself.",
+  ),
+)
+
+// It equals the same call, also where the argument is written in another way.
+let waiting_twice := (
+  id := "TYP.TERM.052",
+  source := raw """
+    let pred : nat -> nat :=
+      | 0 -> 0
+      | n -> n
+
+    let same :=
+      | (n : nat) : path (pred n) (pred (0 + n)) -> refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// No sum with 1 is 0, so the first clause does not wait for n here.
+let past_numeral := (
+  id := "TYP.TERM.053",
+  source := raw """
+    let pred : nat -> nat :=
+      | 0 -> 0
+      | n -> n
+
+    let next :=
+      | (n : nat) : path (pred (n + 1)) (n + 1) -> refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// The clauses are tried in order, each on all of its inputs.
+let two_inputs := (
+  id := "TYP.TERM.054",
+  source := raw """
+    let pick : nat -> nat -> nat :=
+      | 0 m -> 7
+      | n 0 -> n
+      | n m -> m
+
+    let seven : path (pick 0 0) 7 := refl
+
+    let left :=
+      | (n : nat) : path (pick (n + 1) 0) (n + 1) -> refl
+
+    let right :=
+      | (n : nat) : path (pick (n + 1) (n + 2)) (n + 2) -> refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// A clause without a name still reads the n of the module and not that of the caller.
+let clause_scope := (
+  id := "TYP.TERM.055",
+  source := raw """
+    let n : nat := 3
+
+    let pick : nat -> nat :=
+      | 0 -> n
+      | m -> m
+
+    let same :=
+      | (n : nat) : path (pick 0) n -> refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := endpoint_mismatch,
+    at := (line := 8, text := "refl"),
+    message := "pick 0 reduces to 3, which is not n.",
+  ),
+)
+
+// A call of an unknown function converts to itself.
 let neutral := (
   id := "TYP.TERM.031",
   source := raw """
@@ -255,7 +421,152 @@ let neutral := (
       | (f : nat -> nat) (n : nat) : path (f n) (f n) -> refl
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
+  ),
+)
+
+// Two unknown functions may differ at n.
+let neutral_function := (
+  id := "TYP.TERM.056",
+  source := raw """
+    let same :=
+      | (f g : nat -> nat) (n : nat) : path (f n) (g n) -> refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := endpoint_mismatch,
+    at := (line := 2, text := "refl"),
+    message := "f and g are two functions.",
+  ),
+)
+
+// One function may differ at two numbers.
+let neutral_argument := (
+  id := "TYP.TERM.057",
+  source := raw """
+    let same :=
+      | (f : nat -> nat) (n m : nat) : path (f n) (f m) -> refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := endpoint_mismatch,
+    at := (line := 2, text := "refl"),
+    message := "n and m are two numbers.",
+  ),
+)
+
+// Nothing says that f gives its argument back.
+let neutral_name := (
+  id := "TYP.TERM.058",
+  source := raw """
+    let same :=
+      | (f : nat -> nat) (n : nat) : path (f n) n -> refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := endpoint_mismatch,
+    at := (line := 2, text := "refl"),
+    message := "f n is not n for each f.",
+  ),
+)
+
+// Arguments convert as other ends do, in each place and at any depth.
+let neutral_arguments := (
+  id := "TYP.TERM.059",
+  source := raw """
+    let same :=
+      | (f : nat -> nat -> nat) (g : nat -> nat) (n : nat)
+        : path (f (g (n + 1)) n + 1) (1 + f (g (1 + n)) (0 + n)) -> refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// An unknown function with an effect runs in a type no more than a declared one.
+let neutral_effect := (
+  id := "TYP.TERM.060",
+  source := raw """
+    let same :=
+      | (f : nat -> nat / log) (n : nat) : path (f n) (f n) -> refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unstable_index,
+    at := (line := 2, text := "f n"),
+    message := "A type cannot run f. Bind its result to a name first.",
+  ),
+)
+
+// The inner n is another number, so the outer proof does not fit.
+let neutral_shadowed := (
+  id := "TYP.TERM.061",
+  source := raw """
+    let outer :=
+      | (f : nat -> nat) (n : nat) (p : path (f n) 0) -> (
+        let inner :=
+          | (n : nat) : path (f n) 0 -> p;
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 4, text := "p;"),
+    message := "p speaks of the outer n.",
+  ),
+)
+
+// A use puts its own function and number in the place of f and n and computes.
+let neutral_use := (
+  id := "TYP.TERM.062",
+  source := raw """
+    let keep :=
+      | (f : nat -> nat) (n : nat) (p : path (f n) 0) : path (f n) 0 -> p
+
+    let pred : nat -> nat :=
+      | 0 -> 0
+      | n -> n
+
+    let zero : path (pred 0) 0 := keep pred 0 refl
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// So a use cannot take what the clause says of one f for another function.
+let neutral_other_use := (
+  id := "TYP.TERM.063",
+  source := raw """
+    let keep :=
+      | (f : nat -> nat) (n : nat) (p : path (f n) 0) : path (f n) 0 -> p
+
+    let other :=
+      | (f g : nat -> nat) (p : path (f 1) 0) : path (g 1) 0 -> keep f 1 p
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 5, text := "keep f 1 p"),
+    message := "keep f 1 p proves something of f and nothing of g.",
   ),
 )

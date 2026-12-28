@@ -48,14 +48,46 @@ let even :=
   | (n : nat) : path (double (succ n)) (2 * n + 2) -> refl
 ```
 
-[endpoints.lyr](endpoints.lyr) unfolds `succ` and each declared function of one clause
-that names its inputs, takes and gives `nat` and has no effect. A name in the body is an
-input of that function or a declaration, never a local of the caller.
+[endpoints.lyr](endpoints.lyr) unfolds `succ` and each declared function that takes and
+gives `nat` and has no effect. A name in the body is an input of that function or a
+declaration, never a local of the caller. Where the body is a `match`, or clauses with
+numerals, the first arm that takes the arguments gives the result.
+
+Two kinds of calls stand for a number that nobody knows, and
+[call_terms.lyr](call_terms.lyr) keeps them:
+
+```lyren
+let env.core.num.(nat)
+let env.core.path.(path)
+let env.core.proof.(refl)
+
+let pred : nat -> nat :=
+  | 0 -> 0
+  | n -> n
+
+let zero : path (pred 0) 0 := refl
+
+let waits :=
+  | (n : nat) : path (pred n) (pred (0 + n)) -> refl
+
+let unknown :=
+  | (f : nat -> nat) (n : nat) : path (f (n + 1)) (f (1 + n)) -> refl
+```
+
+- `pred n` waits, since `n` may be zero or not. It equals itself and is neither `n` nor 0.
+  `pred (n + 1)` is `n + 1`, as no sum with 1 is zero.
+- `f n` for an input `f` equals a call of the same `f` whose arguments are equal. A use
+  of `unknown` puts the function that it passes in the place of `f`, as it does with `n`.
 
 | Call in an endpoint | Verdict |
 | --- | --- |
 | One with an effect, also `diverge` | `rejected type` at the call, since a type runs nothing |
-| Of a local, of a function by cases or on another type, or with too few arguments | `unsupported type` at the call |
+| Of a local that is no input, of a function on another type, with a guard or with too few arguments | `unsupported type` at the call |
+| Of two functions by cases that both wait, as `pred n` and `other n`, or of one that waits for a part of its arguments | `unsupported type`, since nobody compares their clauses |
+
+No unknown stands for such a call, as the generator cannot compute one. So
+`{n : nat} -> path n n -> u32` takes no proof of `path (f 1) (f 1)`, and a function that
+finds `n` for `f n` from its arguments is `unsupported generic`.
 
 A length and the bound of a `fin` still take no call. The evaluator and the generator
 compute these again, and no program reads an endpoint.

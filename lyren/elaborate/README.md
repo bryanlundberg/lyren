@@ -217,7 +217,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
 46. [constants.lyr](constants.lyr) checks `comptime e` and `splice c`, and
     [indices.lyr](indices.lyr) computes the index of a type, binds
     `{n : nat}` and finds it from the arguments. [endpoints.lyr](endpoints.lyr)
-    unfolds the calls in the [ends of a path](indices.md#endpoints-of-a-path).
+    unfolds the calls in the [ends of a path](indices.md#endpoints-of-a-path), and
+    [call_terms.lyr](call_terms.lyr) keeps those that stand for themselves.
 47. [host_words.lyr](host_words.lyr) lists the [operations of the host](host.md), and
     [host.lyr](host.lyr) holds their types. [requests.lyr](requests.lyr) holds those of
     the unit, [scoped.lyr](scoped.lyr) checks their [handlers](handlers.md), and
