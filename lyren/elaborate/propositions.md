@@ -159,6 +159,10 @@ let ask : u32 -> u32 :=
   guard do, so `h` proves nothing about an exact sum that the program did not compute.
 - An arm knows what was decided, also with `_` in the place of the proof.
 - `h` and `k` are proofs, so a use of one as a value is `rejected usage`.
+- A witness may be a name in parentheses. An [annotation on the name](../../tests/soundness/numbers/witness_ascribed.lyr)
+  is `unsupported pattern` until the checker can compare it with the proposition.
+- `decide` takes no proof inputs. An [extra proof](../../tests/soundness/numbers/decision_extra_proof.lyr)
+  is `unsupported expression` at its opening brace, as for `decide_bool`.
 - The match has to stand right at the decision. One that a `let` names, a function returns
   or a product holds is unsupported `expression`, and so are `yes` and `no` as values. No
   type says yet of which values such a decision speaks.
