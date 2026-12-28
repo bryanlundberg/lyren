@@ -112,21 +112,55 @@ let line_start : bytes -> u32 -> u32 :=
 // starts left of the closing quotes, or 0 for any other token. The lexer checks every
 // line from the one after the opening quotes up to the closing line, see lex_dedented
 // in lyren/syntax/lexer.lyr: a line of spaces may be shorter, and any other one starts
-// with the indentation of the closing line, byte for byte. Three quotes in a row
-// between them may open a multiline string in a hole, which may own that line instead.
+// with the indentation of the closing line, byte for byte.
 let shallow_line : bytes -> u32 -> u32 -> u32 :=
   | b quote end -> (
     let run   := quotes_end b quote end;
     let width := run - quote;
-    let first := after_break b run;
     let close := line_start b end;
     match width with
       | _ when width < 3 -> 0
       | _ when run = end -> 0
       | _ when opposite (closing_line b end width) -> 0
-      | _ when three_quotes b first close          -> 0
-      | _ -> shallow_from b first close (indent_end b close end - close)
+      | _ -> match owner_first b (after_break b run) close with
+        | 0    -> 0
+        | from -> shallow_from b from close (indent_end b close end - close)
   )
+
+// The first line of the multiline string that the closing line at close ends. It is
+// that of the token unless three quotes stand in a row from first on: then a multiline
+// string in a hole that failed owns that line, and it starts behind the last three
+// quotes that a line break ends, if no three quotes stand behind them. Else 0.
+let owner_first : bytes -> u32 -> u32 -> u32 :=
+  | b first close -> match three_quotes b first close with
+    | false -> first
+    | true  -> (
+      let from := last_opening b first close 0;
+      match from with
+        | 0 -> 0
+        | _ when three_quotes b from close -> 0
+        | _                                -> from
+    )
+
+// The line behind the last run of three quotes or more from i up to stop that a line
+// break ends, or found.
+let last_opening : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop found -> match i with
+    | _ when i = stop -> found
+    | _ when source_byte b i = 34 -> (
+      let run := quotes_end b i stop;
+      match run - i with
+        | _ when run - i < 3         -> last_opening b run stop found
+        | _ when line_break_at b run -> last_opening b run stop (after_break b run)
+        | _                          -> last_opening b run stop found
+    )
+    | _                           -> last_opening b (i + 1) stop found
+
+let line_break_at : bytes -> u32 -> bool :=
+  | b i -> match source_byte b i with
+    | 10 -> true
+    | 13 -> true
+    | _  -> false
 
 // The start of the line after the line break at i.
 let after_break : bytes -> u32 -> u32 :=
