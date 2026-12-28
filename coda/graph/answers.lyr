@@ -120,7 +120,8 @@ let round : bytes -> bool -> u32 -> u32 -> u32 :=
         | false -> starts.count b - left;
       let at     := starts.at     b k;
       let effort := starts.effort b k;
-      match cells.load b at |> turn_of b |> is_next b at effort with
+      let time   := cells.load4 b (turns + 4 * cells.load b at);
+      match is_next b at effort time with
         | false -> round b back found (left - 1)
         | true  -> (
           let _ := take_turn b at effort;
@@ -135,15 +136,12 @@ let is_next : bytes -> u32 -> u32 -> u32 -> bool :=
     | 0 -> pay b effort
     | _ -> match pay b (effort / looks + 1) with
       | false -> false
-      | true  -> has_news b at effort time
-
-let has_news : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at effort time -> match is_due b at time with
-    | true  -> pay b effort
-    | false -> false
-
-let turn_of : bytes -> u32 -> u32 :=
-  | b f -> cells.load4 b (turns + 4 * f)
+      | true  -> (
+        let list := code.blocks b at;
+        match calls_newer b (list + 2) (cells.load b list) time with
+          | true  -> pay b effort
+          | false -> false
+      )
 
 // Take an amount of work from what is left. Without enough nothing is left.
 let pay : bytes -> u32 -> bool :=
@@ -158,12 +156,6 @@ let pay : bytes -> u32 -> bool :=
     )
 
 // Whether a function calls one with an answer that is newer than its last turn.
-let is_due : bytes -> u32 -> u32 -> bool :=
-  | b at time -> (
-    let list := code.blocks b at;
-    calls_newer b (list + 2) (cells.load b list) time
-  )
-
 let calls_newer : bytes -> u32 -> u32 -> u32 -> bool :=
   | b at blocks time -> match blocks with
     | 0 -> false
@@ -262,8 +254,10 @@ let sweep : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let _ := match get (b, states + n) with
         | 1 -> (
-          let _ := put (b, states + n, 2);
-          flow.start b n |> code.after_list b |> follow b f n (inputs_end b n)
+          let _     := put (b, states + n, 2);
+          let start := flow.start b n;
+          let after := first_value b n + cells.load b start;
+          follow b f n after (code.after_list b start)
         )
         | _ -> 0;
       sweep b f (n + 1) count
@@ -275,10 +269,6 @@ let waits : bytes -> u32 -> bool :=
     | _ -> match get (b, states + left - 1) with
       | 1 -> true
       | _ -> waits b (left - 1)
-
-// The number of the first value behind the inputs of a block.
-let inputs_end : bytes -> u32 -> u32 :=
-  | b n -> first_value b n + cells.load b (flow.start b n)
 
 let wake : bytes -> u32 -> u32 :=
   | b left -> match left with
@@ -351,20 +341,17 @@ let become : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let row := fact v;
     match cells.load4 b row with
       | 3 -> 0
-      | 0 -> set_fact b row state low high
+      | 0 -> (
+        let _ := cells.store4 b row state;
+        let _ := cells.store4 b (row + 4) low;
+        let _ := cells.store4 b (row + 8) high;
+        1
+      )
       | _ when state = several -> widen b row
       | _ when cells.load4 b (row + 4) = low -> match cells.load4 b (row + 8) with
         | _ when cells.load4 b (row + 8) = high -> 0
         | _                                     -> widen b row
       | _                                    -> widen b row
-  )
-
-let set_fact : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b row state low high -> (
-    let _ := cells.store4 b row state;
-    let _ := cells.store4 b (row + 4) low;
-    let _ := cells.store4 b (row + 8) high;
-    1
   )
 
 let widen : bytes -> u32 -> u32 :=
@@ -380,20 +367,19 @@ let compare : bytes -> u32 -> u32 -> u32 :=
     let y    := cells.load b (at + 4) |> fact;
     let both := cells.load4 b x + cells.load4 b y;
     match both with
-      | 2 -> match code.operation b at with
-        | 14 -> is_same b x y |> number |> known b v
-        | 15 -> 1 - number (is_same b x y) |> known b v
-        | _  -> is_below b x y |> number |> known b v
+      | 2 -> (
+        let result := match code.operation b at with
+          | 14 -> is_same b x y
+          | 15 -> match is_same b x y with
+            | true  -> false
+            | false -> true
+          | _  -> is_below b x y;
+        match result with
+          | true  -> become b v one 1 0
+          | false -> become b v one 0 0
+      )
       | _ -> become b v several 0 0
   )
-
-let known : bytes -> u32 -> u32 -> u32 :=
-  | b v n -> become b v one n 0
-
-let number : bool -> u32 :=
-  | yes -> match yes with
-    | true  -> 1
-    | false -> 0
 
 let is_same : bytes -> u32 -> u32 -> bool :=
   | b x y -> match cells.load4 b (x + 4) with
@@ -540,16 +526,15 @@ let in_block : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
     let (next, more) := code.step b at v;
     match code.operation b at with
       | _ when next = at -> (at, v, found)
-      | 21 -> cells.load b (at + 2)
-        |> put_numbers b v more found
-        |> in_block b more next
+      | 21 -> (
+        let f     := cells.load b (at + 2);
+        let total := match names.code b f |> code.is_import b with
+          | true  -> found
+          | false -> put_from b v more (interface.row_of b f 0) found;
+        in_block b more next total
+      )
       | _  -> in_block b more next found
   )
-
-let put_numbers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v stop found f -> match names.code b f |> code.is_import b with
-    | true  -> found
-    | false -> put_from b v stop (interface.row_of b f 0) found
 
 let put_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v stop r found -> match v with

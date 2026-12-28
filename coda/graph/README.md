@@ -659,8 +659,7 @@ or would not fit in the module. A pass can at most triple the module's size.
 
 ## Files
 
-A [page of its own](files.md) says what each file of `coda/graph` does and which program is
-which target.
+The [file guide](files.md) lists the modules and their build targets.
 
-The [suites](../../tests/compiler/coda/graph/README.md) have a case for each code, for both
-sides of each limit and for each answer of the interpreter, the compiler and the optimizer.
+The [suites](../../tests/compiler/coda/graph/README.md) cover each code, both sides
+of each limit and every interpreter, compiler and optimizer response.
