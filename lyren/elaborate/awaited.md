@@ -1,8 +1,9 @@
 # Inputs that nothing tells
 
 An input without a type takes the one that a signature, the function around it or
-[a polymorphic use](declarations.md#polymorphic-inputs) gives there.
-Where none does and the calls agree, as in
+[a polymorphic use](declarations.md#polymorphic-inputs) gives there. Where none does,
+[its own clause may prove one](#what-the-clause-proves), as `| n -> n + a` does for
+`a : u32`. Where the clause leaves the type open and the calls agree, as in
 `let twice := | x -> x * 2`, the source has to write it, and the unit is
 `unsupported binder` at the first such input. [awaited.lyr](awaited.lyr) finds out which
 type to write, so that the [message](../lsp/README.md#an-input-without-a-type) can say it.
@@ -66,7 +67,8 @@ The check goes on with an unknown type. While an input waits, every later verdic
 otherwise the end of the unit refuses that input, and what the later parts ask of it is
 only a suggestion. So no unit is accepted because of one, and `elaborate_whole` makes
 sure of that behind the last declaration. The checks that the settling filter would make
-are dropped from the input on, since a type in them may be a suggestion too.
+are dropped from the input on, since a type in them may be a suggestion too. Only the
+end of a clause that [proves the type](#what-the-clause-proves) lets the input go.
 
 A signature-free function of one clause whose inputs are names or products of
 names takes any type where its body leaves the type open, and
@@ -124,6 +126,39 @@ suggestion is a loan, as `ref person`.
 A function that calls itself has no type before its first such call, see
 [declarations](declarations.md). While an input waits, the call takes one without any
 known part instead, and the end of the declaration compares the two.
+
+## What the clause proves
+
+Where no use states a polymorphic type,
+[chapter 10](../.x/spec/10-elaboration.md#infer-from-a-whole-function-use) keeps
+ordinary monomorphic inference. So at the end of a clause value,
+[told_inputs.lyr](told_inputs.lyr) asks whether its uses proved the type of each input.
+Then the input that waits has that type, as if the source wrote it, and the check goes
+on as for the written one. The value of a declaration ends after the comparison with
+its own calls. [TYP.TERM.036–044](../.x/tests/types/terms/inputs.lyr) show it:
+
+| Clause | Its input |
+| --- | --- |
+| `\| n -> n + a` for `a : u32` | `u32`, so `inc true` is a type error at `true` |
+| `\| n m -> (n + a, m + n)` | `u32` both |
+| `\| r -> level_of r + bonus` for `level_of : rule -> u32` | `rule` |
+| `\| n -> n + limit` of a declaration, for `limit : u32` | `u32` |
+
+A use proves a type where no other one fits there: an operand beside one of a known
+type, an argument of a function that takes a known type, and a pattern of
+constructors. A numeral proves that the type is one of numbers. A suggestion proves
+nothing, so `p.age`, `xs[i]`, `x / 2`, `!x` and a call that lends the input leave it
+waiting. So do a pattern in the place of a name, an overload set that waits for the
+type, a hole of a text, a conversion and an open part, as in `| n -> n * 2`. An input
+that still waits outside the clause, as `m` in `| n -> (| m -> m + n) a`, keeps the
+first one waiting too, since nothing would refuse it once the first had a type. A type
+that holds a function or a loan other than a text needs a written one: the stages after
+this one read from it how often a function runs and whether an input lends.
+
+Each later verdict still refuses an input that waits, so an error in the clause, as a
+second move of the input, is `unsupported binder`, see
+[told_owner_twice](../../tests/soundness/ownership/told_owner_twice.lyr). So is a
+function that calls itself, whose recursion needs a signature as before.
 
 ## A blocked choice
 

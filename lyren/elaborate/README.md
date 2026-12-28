@@ -164,8 +164,10 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [forwarding.lyr](forwarding.lyr) tells which letters may stand for a linear value.
 34. [binders.lyr](binders.lyr) binds the inputs of a clause, and
     [awaited.lyr](awaited.lyr) one [whose type nothing tells](awaited.md), which
-    may become a type parameter. [letters.lyr](letters.lyr) gives a signature-free
-    function the parameters for what its body leaves open.
+    may become a type parameter. [told_inputs.lyr](told_inputs.lyr) gives it the type
+    that [its clause proves](awaited.md#what-the-clause-proves).
+    [letters.lyr](letters.lyr) gives a signature-free function the parameters for what
+    its body leaves open.
 35. [declarations.lyr](declarations.lyr) checks declarations, from `elaborate_unit` on,
     and [callees.lyr](callees.lyr) once more in
     [another order](limits.md#a-second-reading) if they nest too deep.

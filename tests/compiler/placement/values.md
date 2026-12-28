@@ -649,11 +649,11 @@ It rejects array_outside, length, element, mixed and word at the same offsets an
 leaves the others unsupported.
 
 It accepts the programs of options, marks and fields, nominal_opened, clauses_guarded,
-words_held, words_many, tuple_ends, enum_main, enum_arms, enum_full, enum_held and
-open_told, whose runs give the same values and logs, and also option_guessed,
-option_array, option_wider, marks_past and unit_doubled, whose verdicts are the
-generator's own. It rejects enum_cover and enum_other at the same offsets and leaves the
-other four open programs unsupported. Its verdict and run of enum_array are enum_main's.
+words_held, words_many, tuple_ends, enum_main, enum_arms, enum_full, enum_held, open_told
+and open_owned, whose runs give the same values and logs, and also option_guessed,
+option_array, option_wider, marks_past, unit_doubled and open_guessed, whose verdicts are
+the generator's own. It rejects enum_cover and enum_other at the same offsets and leaves
+open_called and open_held unsupported. Its verdict and run of enum_array are enum_main's.
 
 The programs of [functions that call each other](cycles.md), of
 [results and failures](results.md), of [slices](slices.md), of [output](output.md), of

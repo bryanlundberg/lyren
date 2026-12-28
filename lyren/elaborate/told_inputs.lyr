@@ -1,0 +1,98 @@
+// An input that waits for a type, see awaited.lyr, whose own clause proves one, as n in
+//
+//   let a   := u32 1;
+//   let inc := | n -> n + a;
+//
+// Both operands of a sum have one type, so no type but u32 fits n. Chapter 10 keeps
+// such ordinary monomorphic inference where no use states a polymorphic type. So at the
+// end of the clause value the input has that type, as if the source wrote it, and the
+// check goes on as it would for (n : u32): inc true is a type error at true.
+//
+// Only what the clause proves counts. No use may have suggested a type that others fit
+// too, see suggest_type, no overload set may wait for the type, see await_choice, and
+// no input may wait outside the clause, since nothing would refuse that one, see
+// await_elsewhere. Each input of the clause needs a whole type without a function or a
+// loan other than a text in it, since the stages after this one read from a written
+// type whether an input lends and how often a function runs. Otherwise the input waits
+// on as before.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The type of a clause value. The value of the declaration being checked ends later,
+// after a call of the declaration itself has met it, see elaborate_awaiting.
+let told_clause_value : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e clauses ty -> match first_child b clauses = load_word e top_clause with
+    | true  -> ty
+    | false -> told_inputs b e clauses ty
+
+// The type ty of a value. Where the value is the clause around the input that waits and
+// it proves the type of each input, the input takes that type.
+let told_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e value ty -> match proved_by b e value ty with
+    | false -> ty
+    | true  -> (
+      let _ := clear_words e untold_at (untold_checks + 4);
+      let _ := state_inputs e ty;
+      ty
+    )
+
+// Whether the value is the one clause around the input that waits, and its uses proved
+// the type of each of its inputs.
+let proved_by : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e value ty -> (
+    let clause := first_child b value;
+    let name   := load_word e untold_name;
+    match true with
+      | _ when load_word e untold_at = 0 -> false
+      | _ when elaborate_failed e        -> false
+      | _ when opposite (uses_prove e)   -> false
+      | _ when opposite (node_kind b value = tree_clauses) -> false
+      | _ when 0 < next_sibling b clause -> false
+      | _ when opposite (clause_around b e name (name + 20) = clause) -> false
+      | _ -> each_told b e (first_child b (first_child b clause)) ty
+  )
+
+// One where the uses since the first input that waits may not prove its type: a use
+// suggested one that others would fit too, or another input waits outside its clause.
+// keep_awaited clears it with the words of refusals.lyr that keep that input.
+let untold_unsure := 86060
+
+// Another input waits too, see keep_awaited. One beside the first is in the clause that
+// may prove both. Nothing would refuse any other once the first had a type.
+let await_elsewhere : bytes -> bytes -> u32 -> u32 :=
+  | b e pattern -> match beside_awaited b e pattern with
+    | true  -> 0
+    | false -> store_word e untold_unsure 1
+
+// Whether no use suggested a type or left it open, no call lends the input and it is a
+// name, see refusals.lyr.
+let uses_prove : bytes -> bool :=
+  | e -> match true with
+    | _ when 0 < load_word e untold_open   -> false
+    | _ when 0 < load_word e untold_form   -> false
+    | _ when 0 < load_word e untold_borrow -> false
+    | _                                    -> load_word e untold_unsure = 0
+
+// Whether each input from this pattern on has a type that the clause tells in full.
+let each_told : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e pattern ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when pattern = 0      -> true
+      | _ when braced b pattern -> false
+      | _ when opposite (elaborate_step e (node_start b pattern)) -> false
+      | _ when opposite (type_kind e t = type_arrow)              -> false
+      | _ when opposite (told_whole e (type_first e t))           -> false
+      | _ -> each_told b e (next_sibling b pattern) (type_second e t)
+  )
+
+// Whether a type has no open part and the input takes it whole, with no function and no
+// loan in it. A text may stand in it, as in a record with a field of type str, since no
+// region names a text, see caught_loans.lyr.
+let told_whole : bytes -> u32 -> bool :=
+  | e ty -> match true with
+    | _ when has_gap e ty                -> false
+    | _ when opposite (takes_whole e ty) -> false
+    | _ when opposite (free_of e ty a_place) -> false
+    | _                                      -> free_of e ty a_function
