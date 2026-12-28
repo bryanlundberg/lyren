@@ -121,7 +121,7 @@ a test and on what holds for all terms here: a substitution keeps a type and an 
 | `verify_chain`, `derive_step` | Has an opaque definition its type, and was it verified before the term that uses it? |
 | `derive_number`, `derive_order` | Are all parts of a sum, a product and an order numbers? |
 | `derive_bound`, `derive_joint`, `derive_scaled` | Does an order follow from the proof that it names, and are the parts of a proof proofs? |
-| `derive_codomain`, `step_spine` | Has a row only effects that exist, with a type for each failure alone, and does no call have a result with a row? |
+| `asks`, `derive_codomain`, `step_spine` | Does a function type hold each row, with effects that exist alone and a type for each failure, and does no call have a result with a row? |
 | `derive_refuted` | Can no number satisfy the order, and is the motive about its proof? |
 | `derive_recursion` | Has an induction over nat a motive, two methods and a number of the right types? |
 | `verify_scope`, `switch_scope` | Is this the scope that the enclosing binder set up? |

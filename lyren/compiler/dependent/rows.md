@@ -10,8 +10,8 @@ let same : (u32 -> u32 / (log, io)) = (u32 -> u32 / (io, log, io)) := refl
 
 A wider row is another type. `refl` for `(u32 -> u32) = (u32 -> u32 / log)` is E38, as
 the cases [EFF.KERNEL.001 to 006 and 009 to 018](../../.x/tests/effects/kernel/conversion.lyr) show.
-[rows.lyr](rows.lyr) has all the rules and [display_rows.lyr](display_rows.lyr) prints a
-row.
+[rows.lyr](rows.lyr) has what the kernel needs, [written_rows.lyr](written_rows.lyr)
+reads and types the rows of a source, and [display_rows.lyr](display_rows.lyr) prints them.
 
 ## What the grammar reads
 
@@ -19,7 +19,7 @@ The result of an arrow, also behind `∀`, can end in a row. It belongs to the l
 
 ```text
 codomain = expr ["/" row]
-row      = effect | "(" [row ("," row)*] ")"
+row      = effect | "(" [effect ("," effect)*] ")"
 effect   = "fail" atom | word ["." word]
 ```
 
@@ -42,6 +42,8 @@ effect   = "fail" atom | word ["." word]
 - **No inclusion.** Chapter 28 lets a pure function stand where effects are allowed.
   This checker does not, like its [universes](README.md#checking-rules), of which none
   contains a smaller one. It reports E38 or E37 for a pure clause there.
+- **Function types alone.** Nothing else holds a row, and so neither does a pair type,
+  although it has a binder too.
 - **Universe.** A function type lives in the maximum of the levels of its input, its
   result and the types that its failures carry. So `u32 -> u32 / fail (type 0)` is in
   `type 1`.
@@ -70,6 +72,9 @@ rule for rows can find the fault, as in the other
 | 12 | An input whose type is a codomain with a row | 1, E38@4 and LF |
 | 13 | The clause `| x -> f x` for f, where f logs | 1, E38@4 and LF |
 | 14 | The same clause where f has no row | 0, K |
+| 15 | An input that is a pair of two numbers | 0, K |
+| 16 | An input that is a pair whose second component has a row | 1, E38@4 and LF |
+| 17 | `log` as a level with its number, which is no numeral | 1, E38@4 and LF |
 
-Without the premise that it is about, each of 4 to 11 and 13 gives K. No rule derives a
-type for the codomain of 12.
+Without the premise that it is about, each of 4 to 11, 13, 16 and 17 gives K. No rule
+derives a type for the codomain of 12.

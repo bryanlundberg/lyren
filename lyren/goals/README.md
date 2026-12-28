@@ -138,7 +138,7 @@ bash .x/join.sh "$dependent"/{dialect,arena,syntax,terms,faces,substitution}.lyr
   "$dependent"/{arithmetic,monomials,products,composition,transport,glue,rows,kernel}.lyr \
   "$dependent"/{kernel_paths,kernel_sums,higher,kernel_glue}.lyr \
   "$dependent"/{kernel_{ends,uses,calls},calls,uses}.lyr \
-  "$dependent"/{numbers,paths,univalence,modules,pairs,sums,groups,check}.lyr \
+  "$dependent"/{numbers,paths,univalence,modules,pairs,sums,groups,written_rows,check}.lyr \
   "$dependent"/{signatures,declarations}.lyr \
   "$dependent"/{facts,display_rows,display,goals,goals_main}.lyr \
   > "$work/goals.lyr"

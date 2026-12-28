@@ -52,7 +52,7 @@ from a later one, and all share the same arena. Other packages can import the
    [pairs.lyr](pairs.lyr) types [dependent pairs](pairs.md), structures and projections,
    then [sums.lyr](sums.lyr) declares [sums](sums.md) and types induction.
    [groups.lyr](groups.lyr) gives the order in which declarations are checked.
-8. [check.lyr](check.lyr) selects clauses and checks terms, arguments and usage.
+8. [check.lyr](check.lyr), behind `written_rows.lyr`, selects clauses and checks terms.
 9. [signatures.lyr](signatures.lyr) types a declaration, by its signature if it has one.
 10. [declarations.lyr](declarations.lyr) reads all declarations of a unit, checks each
    after those that it uses, then submits all to the kernel, with both overload arms.
