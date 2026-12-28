@@ -84,8 +84,8 @@ the explicit values first, and a failure drops what is there in the reverse orde
 | filled_generic | A record with a type parameter has a box by default. | `heap+5 heap-5`, then `value 6` |
 | filled_region | The default makes its box in an arena that the record leaves. | rejected region at the arena |
 
-The checker accepts these but filled_region, which it rejects for `region` as the
-generator does. The evaluator gives the same values.
+The checker accepts these but filled_region, unsupported `region`. The evaluator gives
+the same values.
 
 ## Elements of vectors
 

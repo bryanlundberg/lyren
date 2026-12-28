@@ -1,74 +1,57 @@
-// Which part of a value surely keeps storage of an arena, see regions.lyr. The type of
-// a record, a sum or a vector that a write filled only tells that an arena may be among
-// what it keeps. A verdict that a value outlives an arena needs more: a part that the
-// value has whenever this place runs, whose own type names the region. The parts that a
-// tuple, a constructor or a record puts together are such, and so is what the last
-// write put into a local. Zero means that nothing is known, never that nothing escapes.
+// Whether a value that a write moves surely keeps a box or a vector of a local arena,
+// and whether that is still there when the arena ends, see regions.lyr. The type of a
+// record or of a vector tells no region of a part, and the type of a local may be older
+// than what the local holds. So the proof reads how the value is built: a tuple, a
+// record or a constructor around a new box or a new vector. A name stands for what its
+// let or the last write gave it, if nobody can have changed that since. Zero and false
+// mean that nothing is known, never that nothing escapes.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// A proof only makes a verdict clearer. So it ends with nothing where half of the steps
-// or of the depth is gone, and the rest stays for the check itself.
-let has_spare : bytes -> bool :=
-  | e -> match load_word e 32 < elaborate_step_limit / 2 with
-    | true  -> load_word e 40 < elaborate_depth_limit / 2
-    | false -> false
+// The region of a new box or a new vector in this value whose arena has this end, or
+// zero. A proof only makes a verdict clearer, so it ends at a fixed depth.
+let proof_depth := 12
 
-// The region of a part of this value whose arena has this end, or zero.
-let sure_region : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node end -> match true with
-    | _ when node = 0               -> 0
-    | _ when opposite (has_spare e) -> 0
-    | _ when opposite (branch e 0)  -> 0
-    | _                             -> ascend e (sure_part b e (unwrapped b node) end)
-
-let sure_part : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node end -> (
-    let ty     := noted_type e node;
-    let region := match ty with
-      | 0 -> 0
-      | _ -> region_among e ty end;
+let sure_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e written end depth -> (
+    let node := unwrapped b written;
     match node_kind b node with
-      | _ when 0 < region         -> region
-      | _ when notes_end e ty end -> region_of e end 0 (node_start b node)
-      | 1 -> written_region b e node end
-      | 9 -> sure_among b e (first_child b node) end
-      | 7 when puts_together b e (first_child b node) ->
-        sure_among b e (first_argument b (first_child b node)) end
-      | 28 when serves_scope b e node -> sure_region b e (scope_body_of b node) end
+      | _ when written = 0 -> 0
+      | _ when depth = 0   -> 0
+      | 1 -> local_region b e node end depth
+      | 9 -> sure_among b e (first_child b node) end depth
+      | 7 -> made_region b e node end depth
+      | 28 when serves_scope b e node ->
+        sure_region b e (scope_body_of b node) end (depth - 1)
       | _                             -> 0
   )
 
-// The region with this end that the type of a value or of a component of it names.
-let region_among : bytes -> u32 -> u32 -> u32 :=
-  | e ty end -> (
-    let t := resolve e ty;
-    match type_kind e t with
-      | 44 when branch e 0 -> match ascend e (region_among e (type_first e t) end) with
-        | 0     -> match type_second e t with
-          | 0    -> 0
-          | rest -> region_among e rest end
-        | found -> found
-      | 44 -> 0
-      | _  -> (
-        let region := held_region e t;
-        match ends_surely e region end with
-          | true  -> region
-          | false -> 0
-      )
-  )
+let sure_among : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e item end depth -> match item with
+    | 0 -> 0
+    | _ -> match sure_region b e (component_value b item) end (depth - 1) with
+      | 0     -> sure_among b e (next_sibling b item) end depth
+      | found -> found
 
-// A sum or a record notes the first arena to end of those that it keeps. A flag beside
-// the end says that it only may be one of them.
-let notes_end : bytes -> u32 -> u32 -> bool :=
-  | e ty end -> match true with
-    | _ when ty = 0  -> false
-    | _ when end = 0 -> false
-    | _ -> match type_kind e ty with
-      | 6  -> noted_arena e ty = end
-      | 43 -> noted_arena e ty = end
-      | _  -> false
+// box e and vector.empty_in s () are new, so the type of the call names the arena of
+// what it gives.
+let made_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node end depth -> (
+    let head   := first_child b node;
+    let ty     := noted_type e node;
+    let region := match true with
+      | _ when ty = 0 -> 0
+      | _ when opposite (has_region (type_kind e ty)) -> 0
+      | _ when prelude_head b e head word_box         -> type_second e ty
+      | _ when makes_vector b e head -> type_second e ty
+      | _                            -> 0;
+    match true with
+      | _ when ends_surely e region end -> region
+      | _ when puts_together b e head   ->
+        sure_among b e (first_argument b head) end depth
+      | _                               -> 0
+  )
 
 let ends_surely : bytes -> u32 -> u32 -> bool :=
   | e region end -> match true with
@@ -76,12 +59,21 @@ let ends_surely : bytes -> u32 -> u32 -> bool :=
     | _ when opposite (type_kind e region = type_region) -> false
     | _                                                  -> region_end e region = end
 
-let sure_among : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e item end -> match item with
-    | 0 -> 0
-    | _ -> match sure_region b e (component_value b item) end with
-      | 0     -> sure_among b e (next_sibling b item) end
-      | found -> found
+let makes_vector : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match vector_head b e head with
+    | false -> false
+    | true  -> match member_of b (next_sibling b (first_child b head)) with
+      | makes_empty    -> true
+      | gives_length   -> false
+      | gives_capacity -> false
+      | pushes         -> false
+      | appends        -> false
+      | pops           -> false
+      | cuts           -> false
+      | trades_parts   -> false
+      | moves_parts    -> false
+      | gives_view     -> false
+      | no_member      -> false
 
 // Whether a call only puts its arguments into the value that it gives.
 let puts_together : bytes -> bytes -> u32 -> bool :=
@@ -100,26 +92,47 @@ let serves_scope : bytes -> bytes -> u32 -> bool :=
     | 0  -> false
     | ty -> type_kind e ty = type_alloc
 
-// What the last write before a use put into the local, if nothing can have taken it out
-// since. The write has to stand in the same run of steps as the use, so neither in an
-// arm nor in what runs later.
-let written_region : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e use end -> match find_local b e use with
+// What a local holds at a use: the value of its let if nothing names it in between, or
+// what the last write before the use put there. That write has to stand in the same run
+// of steps, so neither in an arm nor in what runs later.
+let local_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e use end depth -> match find_local b e use with
     | 0     -> 0
     | found -> (
-      let name  := binding_name e (found - 1);
-      let last  := named_before b e (use - 20) name;
-      let value := match last with
-        | 0 -> 0
-        | _ -> written_value b e last;
+      let name := binding_name e (found - 1);
+      let last := named_before b e (use - 20) name;
       match true with
         | _ when opposite (selector_binds b e name use) -> 0
-        | _ when value = 0 -> 0
-        | _ when captured_before b e (use - 20) name nowhere             -> 0
+        | _ when lent_elsewhere e found 0               -> 0
+        | _ when captured_before b e (use - 20) name nowhere -> 0
+        | _ when last = 0 ->
+          sure_region b e (let_value b e name (name + 20) use) end (depth - 1)
+        | _ when opposite (selector_binds b e name last) -> 0
+        | _ when written_value b e last = 0              -> 0
         | _ when opposite (in_steps b e last (last + 20) use)            -> 0
         | _ when shared_apart b e name last (binding_type e (found - 1)) -> 0
-        | _ -> sure_region b e value end
+        | _ -> sure_region b e (written_value b e last) end (depth - 1)
     )
+
+// The value in let x := v; or let x := mut v; for the binder x, or zero where the name
+// comes from anywhere else. The binding is the node behind its value.
+let let_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e name node use -> match true with
+    | _ when opposite (node < use)         -> 0
+    | _ when opposite (elaborate_step e 0) -> 0
+    | _ when opposite (node_with b node tree_binding 0) ->
+      let_value b e name (node + 20) use
+    | _ when opposite (first_child b (first_child b node) = name) ->
+      let_value b e name (node + 20) use
+    | _ when 0 < next_sibling b name -> 0
+    | _ -> without_mut b e (unwrapped b (last_sibling b (first_child b node)))
+
+let without_mut : bytes -> bytes -> u32 -> u32 :=
+  | b e value -> match node_kind b value = tree_apply with
+    | false -> value
+    | true  -> match prelude_head b e (first_child b value) word_mut with
+      | true  -> next_sibling b (first_child b value)
+      | false -> value
 
 // Whether the place of a local, counted from one, may have another name: something
 // keeps a loan of it, as a local, a clause value, a future or what a pattern takes
@@ -210,10 +223,11 @@ let shared_apart : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         | 0 -> true
         | _ -> shared_apart b e name other ty
 
-// Where a use of a place has to start so that it comes before the end of the arena that
-// serves a region. The scope of a local ends with the first later node that starts
-// before it, and a scope of an arena without a name with itself. An arena that may move
-// on after the node of the write has no such end, so the scope of the place counts.
+// Where a use of a place has to start so that it comes before the end of the arena of a
+// region. The arena that a local owns ends with the scope of the local, which the first
+// later node that starts before it ends. An arena without a name, and one that may move
+// on after the node of the write, has no end that shows here, so the scope of the place
+// counts.
 let arena_start : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e region node place -> (
     let word := region_word e region;
@@ -223,9 +237,8 @@ let arena_start : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when end = 0 -> 0
       | _              -> binding_name e (end / 2 - 1);
     match true with
-      | _ when end = 0                 -> place
+      | _ when name = 0                -> place
       | _ when mask_has word arena_new -> place
-      | _ when name = 0                -> type_second e region + 1
       | _ when stays_named b e node name (node_start b name) -> node_start b name
       | _                                                    -> place
   )
@@ -249,17 +262,4 @@ let lends_provider : bytes -> bytes -> u32 -> bool :=
       | _ when opposite (next_sibling b head = node) -> false
       | _ when prelude_head b e head word_alloc      -> true
       | _                                            -> vector_head b e head
-  )
-
-// Where the value of a sequence stands. let _ := with h; makes the rest of its sequence
-// the body of a scope that starts with the let.
-let value_start : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> (
-    let body := scope_body_of b node;
-    match node_kind b node with
-      | 28 when source_byte b (node_start b node) = 119 -> node_start b node
-      | 28 when elaborate_step e 0 -> match node_kind b body = tree_sequence with
-        | true  -> value_start b e (last_sibling b (first_child b body))
-        | false -> node_start b body
-      | _                          -> node_start b node
   )

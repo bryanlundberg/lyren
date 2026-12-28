@@ -16,8 +16,8 @@ arena through the values that keep it.
   goes: into a name, a call, an arm, a clause value or a signature.
 - [product_regions.lyr](product_regions.lyr) follows the boxes that a
   [direct call returns in a product](#boxes-returned-in-a-product).
-- [sure_regions.lyr](sure_regions.lyr) finds the [part of a value](#what-is-sure) that
-  surely keeps an arena.
+- [sure_regions.lyr](sure_regions.lyr) proves that
+  [a write surely escapes](#a-write-that-surely-escapes).
 - [storage.lyr](storage.lyr) checks the scopes of a handler `alloc p`,
   [writes.lyr](writes.lyr) the writes and the calls, and
   [raises.lyr](raises.lyr) the failures.
@@ -82,26 +82,30 @@ that leaves the local arena:
   one region. So `pick old new` for `pick : f a -> f a -> f a` gives a box of the
   arena that ends first, see [higher kinds](declarations.md#higher-kinds).
 
-## What is sure
+## A write that surely escapes
 
-A type may only tell that a value may keep an arena. Before the checker answers
-unsupported `region`, it looks for a part that surely does, and then the program is
-rejected:
+The type of a record, or of a vector that a write filled, does not name the region of
+what it holds. A write of one into an older place is rejected if two things hold:
 
-- A component of a tuple, a field of a record or the payload of a constructor. So
-  `hold (xs := vector.empty_in s (),)` needs `s`, although the type `hold` has no place
-  for a region. A local keeps what the type of its value notes.
-- What the last write put into a local, as `vector.push`, `cell.set` or `x := e;`. The
-  write stands in the same run of steps as the use, not in an arm or a clause value, and
-  no step in between names the local. A cell may change through another loan, so each
-  use of one before that write has to be a write as well.
+- The value is built around a new box or a new vector of the arena, in tuples, records
+  and constructors. A name stands for the value of its `let`, or for what the last write
+  put there in the same run of steps. A note in the type of a local proves nothing, as
+  the local may have changed since. So `cell.set c xs` is rejected after
+  `vector.push (with (alloc s) (box 1)) xs;`, see
+  [MEM.ALLOC.151](../.x/tests/ownership/allocation/vector_regions.lyr).
+- The place still holds it when the arena ends. An arena that a local owns ends with the
+  scope of the local, so a use of the place behind that comes too late, see
+  [MEM.ALLOC.220](../.x/tests/ownership/allocation/vector_fields.lyr). The scope may only
+  lend the arena to `alloc` or to a new vector.
 
-A place gives up what it holds with the next write, or where it moves. That comes too late
-once the arena has ended. So a later use of the place matters only up to the end of the
-scope that binds the arena, see
-[MEM.ALLOC.220](../.x/tests/ownership/allocation/vector_fields.lyr). That holds as long
-as the scope only lends the arena to `alloc` or to a new vector, since it could move on
-otherwise.
+Both ask that the place, or the local, has one name. If anything else keeps a loan of
+it, or if a function value or a future captured it, a write may go through that. Then the
+write is unsupported, also where the type of the box alone names the arena, see
+[the correct programs](../../tests/compiler/judgments/regions.md).
+
+The proof speaks of every run in which the write takes place. A `vector.push` that the
+arena of the vector refuses gives the box back, so such a run is no escape, but the
+program is rejected for the others.
 
 ## Boxes returned in a product
 
@@ -260,16 +264,16 @@ Where a type does not say which region holds the storage, the use is
 unsupported `region`, also in some correct programs:
 
 - A scope of an unnamed arena gives any other value than a number, a truth
-  value, a text or unit, unless its body requests nothing or a
-  [part of the value](#what-is-sure) surely lies in the arena.
+  value, a text or unit, as the box that a function returns, unless its body
+  requests nothing.
 - A sequence or an arm gives a value that may keep the arena of one of its names,
   as `(let p := arena 1; build p)` does. So does a call that builds a tree under
   `let _ := with (alloc p);`, as MEM.ALLOC.580 shows: a call only may keep what
   serves it.
-- A write moves the box into an older cell that a later expression names
-  again before the arena ends. That one may move the cell or overwrite the box.
-- A write moves the box into an older cell of which something else keeps a loan. A write
-  through that may take the box out in time.
+- A write moves the box into an older cell that a later expression names again, before
+  the end of an arena that a local owns or anywhere for one without a name. That
+  expression may move the cell or overwrite the box.
+- A write moves the box into an older cell of which something else keeps a loan.
 - A call gives a box that may lie in the arena or not: it takes several
   providers, gives back a box that it was given, requests from the scope
   around it, or gives a result, an option or a sum of a box.

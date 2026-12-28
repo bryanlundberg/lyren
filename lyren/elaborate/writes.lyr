@@ -292,43 +292,46 @@ let check_move : bytes -> bytes -> u32 -> u32 -> u32 :=
     let lasts := match end with
       | 0 -> lasts_shorter
       | _ -> lasting b e target end;
-    let sure := match true with
-      | _ when opposite (lasts = lasts_longer) -> 0
-      | _ when ends_surely e given end         -> given
-      | _                                      -> sure_region b e value end;
-    let region := match sure with
-      | 0 -> given
-      | _ -> sure;
+    let sure := match lasts = lasts_longer with
+      | true  -> sure_region b e value end proof_depth
+      | false -> 0;
+    let region := match true with
+      | _ when sure = 0                -> given
+      | _ when ends_surely e given end -> given
+      | _                              -> sure;
     match true with
       | _ when lasts = lasts_shorter -> mark_place b e target word
       | _ when opposite (serves_until e region end) ->
         unclear_region e reason_write_arena (node_start b target)
       | _ when lasts = lasts_unknown ->
         unclear_region e reason_write_arena (type_second e region)
-      | _                            -> check_kept b e target region
+      | _                            -> check_kept b e target region sure
   )
 
 // The box escapes with the older cell or vector that takes it, unless that may give
 // it up before the arena ends.
-let check_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e target region -> match used_again b e target region with
+let check_kept : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e target region sure -> match used_again b e target sure with
     | true  -> unclear_region e reason_write_arena (type_second e region)
     | false -> escape_at e region (type_second e region)
 
-// Whether a cell may give up what a write puts into it before the arena of the region
-// ends: another use may move the cell or write again, after the write or in a clause
-// value or a future made before it. A use behind the end of the arena comes too late.
-// Whoever keeps a loan of the place may write there under another name.
+// Whether a cell may give up what a write puts into it: another use may move the cell
+// or write again, after the write or in a clause value or a future made before it, and
+// whoever keeps a loan of the place may write there under another name. If the value
+// surely needs the arena of the region sure, a use behind its end comes too late.
 let used_again : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e target region -> (
+  | b e target sure -> (
     let place := projected_place b e (unwrapped b target);
     let found := find_local b e place;
     match found with
       | 0 -> false
       | _ when lent_elsewhere e found 0 -> true
       | _ -> (
-        let name := binding_name e (found - 1);
-        let stop := arena_start b e region (target + 20) (node_start b name);
+        let name  := binding_name e (found - 1);
+        let start := node_start b name;
+        let stop  := match sure with
+          | 0 -> start
+          | _ -> arena_start b e sure (target + 20) start;
         match named_after b e (target + 20) name stop with
           | true  -> true
           | false -> captured_before b e (target - 20) name nowhere
