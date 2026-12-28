@@ -5,9 +5,10 @@
 // Nothing here owns, allocates or fails. The answers are the same on every machine and
 // in every run, so a file may keep them. Whoever knows the functions can make texts
 // that collide. None of them protects a secret or proves who wrote a message.
+let env.core.array.(slice)
+let env.core.bool.(bool)
 let env.core.num.(u8, u32, u64)
-let env.core.option.(none, some)
-let env.core.text.(str)
+let env.core.text.(bytes, str)
 
 // The hash of no bytes, from which FNV-1a starts.
 let {pub} start : u64 := 0xcbf29ce484222325
@@ -19,17 +20,33 @@ let {pub} byte : u8 -> u64 -> u64 :=
 // The hash after every byte of a text. The hash of two texts in a row is that of the
 // joined text, so write a byte between two fields that must stay apart.
 let {pub} text : str -> u64 -> u64 :=
-  | s hash -> last_bytes s (str.len s) (str.len s) hash
+  | s hash -> (
+    let data := str.bytes s;
+    // A short text is faster without the steps of four.
+    match slice.len data >> 3 with
+      | 0 -> by_one 0 data hash
+      | _ -> by_four (slice.len data >> 2) 0 data hash
+  )
 
-// The length comes along, since each byte would ask for it again.
-let last_bytes : str -> u32 -> u32 -> u64 -> u64 :=
-  | s length 0     hash -> hash
-  | s length count hash -> match str.get (length - count) s with
-    | some next ->
-      hash
-        |> byte next
-        |> last_bytes s length (count - 1)
-    | none -> hash
+// So many steps of four bytes with one check for each, and then the rest. The count
+// shows that the loop ends, which at + 4 alone does not.
+let by_four : u32 -> u32 -> bytes -> u64 -> u64 :=
+  | 0 at data hash -> by_one at data hash
+  | n at data hash when at < slice.len data ∧ 3 < slice.len data - at ->
+    hash
+      |> byte data[at]
+      |> byte data[at + 1]
+      |> byte data[at + 2]
+      |> byte data[at + 3]
+      |> by_four (n - 1) (at + 4) data
+  | _ at data hash -> by_one at data hash
+
+let by_one : u32 -> bytes -> u64 -> u64 :=
+  | at data hash when at < slice.len data ->
+    hash
+      |> byte data[at]
+      |> by_one (at + 1) data
+  | _ _ hash -> hash
 
 // The bits of a number spread over the whole word: a change of one bit changes about
 // half of them. Two numbers never share an answer, and 0 stays 0. It is the last step
