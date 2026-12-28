@@ -195,7 +195,7 @@ below `room`, no round fails. [ahead.lyr](ahead.lyr) finds such loops, and
 
 | Block | What it does |
 | --- | --- |
-| First | Asks for at least 4 rounds and not more than 2^24 |
+| First | Asks whether `rounds - 4`, as an unsigned word, is below 2^24 |
 | Second | Asks for the greatest number of each limit, in 64 bits |
 | The others | The blocks of the loop without the tests |
 
@@ -223,6 +223,20 @@ first block may load but not write, since it runs twice then.
 
 The copy makes the function larger, so a loop gets only one. A loop whose number goes down,
 as the index in a walk from the end, keeps its tests.
+
+### Short loops
+
+A literal on either side of the unsigned comparison can bound the number of
+rounds. For `i < 3` there are at most three, even starting at zero. For
+`4294967292 < i` there are at most three, even starting at the greatest word.
+Neither loop can run the fast copy for four rounds. The pass leaves both alone.
+
+For four to seven possible rounds, the wide tests in front of the loop can
+cost more than the checks they save. The pass leaves checks to
+[`assured`](assured.md), which can ask a simpler question about a fixed limit.
+If the copy can also remove a switch, it remains worth trying from four
+rounds on, since `assured` cannot remove it. With eight or more possible
+rounds, or no such literal, the choice and both tests stay as before.
 
 ### Reusing a loop bound
 

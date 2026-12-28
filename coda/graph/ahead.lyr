@@ -68,6 +68,9 @@ let most_steps  := 2048
 
 let most_values := 512
 
+// The test in front of a fast loop asks for at least this many rounds.
+let {pub} fewest := 4
+
 // Return how many loops get the new blocks.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> match rings.find b reached count with
@@ -129,8 +132,37 @@ let {pub} looks : bytes -> u32 -> u32 -> bool :=
       | _ when misses (rings.first_way b h |> is_simple b h 0) -> false
       | _ when misses (flow.ending b h |> counts b)            -> false
       | _ when each_member b h total most_steps = 0            -> false
-      | _ -> 0 < cells.load b even.test_count
+      | _ -> pays b (cells.load b even.test_count)
   )
+
+// With only a few rounds, leave checks to assured. Its tests for a fixed limit
+// take fewer instructions. It cannot remove a switch, so keep that chance here.
+let pays : bytes -> u32 -> bool :=
+  | b count -> match count with
+    | 0 -> false
+    | _ when can_reach b (2 * fewest)    -> true
+    | _ when misses (can_reach b fewest) -> false
+    | _                                  -> has_switch b count
+
+let has_switch : bytes -> u32 -> bool :=
+  | b left -> match left with
+    | 0 -> false
+    | _ -> match code.operation b (cells.load4 b (even.tests + 4 * (left - 1))) with
+      | 31 -> has_switch b (left - 1)
+      | _  -> true
+
+// Either literal in the unsigned comparison can bound all possible trip counts.
+let {pub} can_reach : bytes -> u32 -> bool :=
+  | b n -> match cells.load b even.from with
+    | from when from = even.nothing -> true
+    | from -> (
+      let to := cells.load b even.to;
+      match true with
+        | _ when even.is_literal b to   -> misses (even.value_of b to < n)
+        | _ when even.is_literal b from ->
+          misses (4294967295 - even.value_of b from < n)
+        | _                             -> true
+    )
 
 // One jump leads back to the first block. If more than two edges come from outside, the
 // loop has its fast copy already.
