@@ -28,7 +28,7 @@ let read :=
     | none   -> 0
 ```
 
-Use the same `| patterns -> body` clauses for anonymous functions, named functions, matching and callbacks. Zero patterns give `| -> body`. A multi-argument clause spells its patterns in application order. A comma creates one product argument. Constructors in a sum are alternatives, not executable arms. The formatter may break expressions without changing those distinctions. At clause depth a bare bar starts a sibling. Group infix OR in the body, as in `| n -> (n | 1)`. See [clause boundaries and recovery](05-bars.md).
+Use the same `| patterns -> body` clauses for anonymous functions, named functions, matching and callbacks. Zero patterns give `| -> body`. [One clause alone](05-bars.md#one-clause-without-its-bar) can leave its bar out, as in `x -> x + 1`. A multi-argument clause spells its patterns in application order. A comma creates one product argument. Constructors in a sum are alternatives, not executable arms. The formatter may break expressions without changing those distinctions. At clause depth a bare bar starts a sibling. Group infix OR in the body, as in `| n -> (n | 1)`. See [clause boundaries and recovery](05-bars.md).
 
 ## Declarations and scope
 

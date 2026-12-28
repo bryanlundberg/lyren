@@ -156,10 +156,12 @@ let parse_definition : bytes -> u32 -> u32 :=
 let parse_signature : bytes -> u32 :=
   | b -> match cursor_kind b with
     | 58 -> (
-      let start := cursor_start b;
-      let _     := cursor_skip  b;
-      let kind  := parse_expression b mode_signature missing_value;
-      let node  := new_node b tree_signature 0 start (cursor_after b);
+      let start  := cursor_start b;
+      let _      := cursor_skip  b;
+      let around := enter_types b;
+      let kind   := parse_expression b mode_signature missing_value;
+      let _      := leave_types b around kind;
+      let node   := new_node b tree_signature 0 start (cursor_after b);
       adopt b node kind
     )
     | _  -> 0
@@ -195,7 +197,7 @@ let parse_value : bytes -> u32 -> u32 -> u32 :=
         parse_loose b (attach b (attach b before open) (parse_bare_sum b))
       )
       | _ -> (
-        let value := parse_expression b mode_arrows missing_value;
+        let value := parse_bound_value b signature;
         parse_loose b (attach b before value)
       )
   )
@@ -283,9 +285,11 @@ let parse_header : bytes -> u32 :=
     let kind  := cursor_kind  b;
     match true with
       | _ when atom_start kind     -> (
-        let first := parse_pattern b;
-        let _     := parse_patterns b first;
-        let node  := new_node b tree_patterns 0 start (cursor_after b);
+        let around := enter_types b;
+        let first  := parse_pattern b;
+        let last   := parse_patterns b first;
+        let _      := leave_types b around last;
+        let node   := new_node b tree_patterns 0 start (cursor_after b);
         adopt b node first
       )
       | _ when header_follows kind -> new_node b tree_patterns 0 start start
@@ -345,8 +349,13 @@ let parse_slot : bytes -> u32 -> u32 -> u32 :=
   | b kind mode -> (
     let start := cursor_start b;
     let _     := cursor_skip  b;
-    let value := parse_infix b mode 0;
-    let node  := new_node b kind 0 start (cursor_after b);
+    let value := match kind = tree_result with
+      | false -> parse_infix b mode 0
+      | true  -> (
+        let around := enter_types b;
+        leave_types b around (parse_infix b mode 0)
+      );
+    let node := new_node b kind 0 start (cursor_after b);
     adopt b node value
   )
 
@@ -518,8 +527,8 @@ let parse_alternative : bytes -> u32 :=
 
 // The subject is a separate slot, so a bar there is infix and with ends
 // it. The arms form an ordinary clause list.
-let parse_match : bytes -> u32 :=
-  | b -> (
+let parse_match : bytes -> u32 -> u32 :=
+  | b mode -> (
     let start   := cursor_start b;
     let _       := cursor_skip  b;
     let kind    := cursor_kind  b;
@@ -529,7 +538,8 @@ let parse_match : bytes -> u32 :=
     let absent := expect_kind b token_with missing_with;
     let arms   := match cursor_kind b with
       | 124 -> parse_clauses b
-      | _   -> parse_missing b missing_arms;
+      | next when atom_start next -> parse_lone_arm b mode
+      | _                         -> parse_missing  b missing_arms;
     let _    := attach b (attach b subject absent) arms;
     let node := new_node b tree_match 0 start (cursor_after b);
     adopt b node subject
@@ -561,7 +571,7 @@ let parse_binding : bytes -> u32 :=
       | _                      -> parse_missing b missing_name;
     let signature := parse_signature b;
     let absent    := expect_define b;
-    let (value, detail) := parse_bound b;
+    let (value, detail) := parse_bound b signature;
     let next  := cursor_kind b;
     let below := step_below b start;
     let local := match below with
@@ -590,8 +600,8 @@ let parse_binding : bytes -> u32 :=
 // let x := with local (leaf 1); body. Otherwise the value passes the rest
 // of the sequence as its final callback, as in let x := with f a; body,
 // and the detail is with.
-let parse_bound : bytes -> (u32, u32) :=
-  | b -> (
+let parse_bound : bytes -> u32 -> (u32, u32) :=
+  | b signature -> (
     let start := cursor_start b;
     match cursor_kind b with
       | 7 -> (
@@ -601,7 +611,7 @@ let parse_bound : bytes -> (u32, u32) :=
           | 40 -> parse_handled b start
           | _  -> (parse_expression b mode_arrows missing_value, token_with)
       )
-      | _ -> (parse_expression b mode_arrows missing_value, 0)
+      | _ -> (parse_bound_value b signature, 0)
   )
 
 // The handler is read once, so neither form scans ahead. A handler that is

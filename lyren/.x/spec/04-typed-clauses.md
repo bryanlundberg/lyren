@@ -25,7 +25,8 @@ let id_path : ∀ (n : nat) -> path (id n) n :=
 ```
 
 A definition binds one expression. A clause expression is a value, including
-when passed anonymously. A plain binding evaluates once. A nullary clause
+when passed anonymously. The bar of
+[one clause alone](05-bars.md#one-clause-without-its-bar) can be left out. A plain binding evaluates once. A nullary clause
 `| -> e` delays evaluation until each call. Preserve the value restriction
 and the usage and effect checks in [elaboration](09-types.md).
 

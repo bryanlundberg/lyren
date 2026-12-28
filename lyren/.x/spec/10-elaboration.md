@@ -36,7 +36,9 @@ let id_path : ∀ (n : nat) -> path (id n) n :=
 
 Use `let name := expression` uniformly, including locals, aliases, modules, proofs and
 functions. The optional signature checks the right side. An alias may say that it is a
-type, as `let step : type := u32 -> u32`, and `let n : u32 := u32` is a type error.
+type, as `let step : type := u32 -> u32`, and `let n : u32 := u32` is a type error. The
+alias of a function type has to say so, since
+[an arrow in a value](05-bars.md#one-clause-without-its-bar) starts the body of a clause.
 Evaluate an ordinary binding once. Only an explicit nullary clause delays its body until
 each call. Use `:=` for updates, product fields and explicit instantiation of implicit
 binders. [Ordinary application](02-language.md#positional-application) is positional.

@@ -21,8 +21,8 @@ Join sources in this order with [join.sh](../../.x/join.sh). Append
 4. [lexer.lyr](lexer.lyr) splits the source into tokens.
 5. [names.lyr](names.lyr) reads names, the reserved glyphs and their scalars, which
    [composed.lyr](composed.lyr) takes apart for the [checker](../elaborate/names.md).
-6. [blocks.lyr](blocks.lyr) adds the signs that [blocks](#blocks) leave out, and
-   [lists.lyr](lists.lyr) those behind a list that a bar further left ends.
+6. [blocks.lyr](blocks.lyr) adds the signs that [blocks](#blocks) leave out, and [lists.lyr](lists.lyr) those
+   behind a list that a bar further left ends. [lone.lyr](lone.lyr) reads one clause without its bar.
 7. [kinds.lyr](kinds.lyr) numbers the nodes, their roles and what a repair
    found missing.
 8. [expressions.lyr](expressions.lyr) reads operands, operators and selections.
@@ -76,7 +76,7 @@ scope       = "{" name {"." name} "}"
 selection   = name ("." (name | number | group))+
 signature   = expression             -- rows after a slash, rule 18
 expression  = clauses | arrow
-clauses     = clause+
+clauses     = clause+ | atom+ "->" body  -- one alone, where lone.lyr allows it
 clause      = "|" atom* [":" result] ["when" slot] "->" body
 slot        = infix                  -- a bar is infix, -> ends the slot
 result      = infix                  -- a bare bar or -> ends it, rows too
