@@ -7,6 +7,7 @@
 // allocates. Powers go through log and exp. There is no text of a number here, since
 // a text takes no f64 yet.
 let env.core.(
+  arith.(ieee),
   bool.(false, true),
   mem.(ref),
   num.(f64),
@@ -35,25 +36,69 @@ let {pub} less : ref complex -> ref complex -> complex :=
 
 let {pub} times : ref complex -> ref complex -> complex :=
   | b a -> (
-    let re := along a (mirrored b);
-    let im := across a (mirrored b);
+    let x  := halves a.re;
+    let y  := halves a.im;
+    let u  := halves b.re;
+    let v  := halves (0 - b.im);
+    let re := along x y u v;
+    let im := across x y u v;
     of (wide.near re) (wide.near im)
   )
 
 let {pub} over : ref complex -> ref complex -> complex :=
   | b a -> (
-    let square := along b b;
-    let re     := along a b |> wide.over square;
-    let im     := across a b |> wide.over square;
-    of (wide.near re) (wide.near im)
+    let x      := halves a.re;
+    let y      := halves a.im;
+    let u      := halves b.re;
+    let v      := halves b.im;
+    let square := squares u v;
+    let re     := along x y u v;
+    let im     := across x y u v;
+    let d      := wide.near square;
+    of (divide square d re) (divide square d im)
   )
 
-// The parts of a times the mirrored b.
-let along : ref complex -> ref complex -> (f64, f64) :=
-  | a b -> wide.product a.re b.re |> wide.plus (wide.product a.im b.im)
+// Both corrections use the same rounded divisor. Round the corrected pair
+// as in wide.over, including when the first estimate is infinite.
+let divide : (f64, f64) -> f64 -> (f64, f64) -> f64 :=
+  | y d x -> (
+    let q    := wide.near x / d;
+    let rest := x |> wide.less (wide.times (q, 0) y);
+    let r    := wide.near rest / d;
+    let s    := q + r;
+    s + (r - (s - q))
+  )
 
-let across : ref complex -> ref complex -> (f64, f64) :=
-  | a b -> wide.product a.im b.re |> wide.less (wide.product a.re b.im)
+let split := (
+  value : f64,
+  high  : f64,
+  low   : f64,
+)
+
+let along : split -> split -> split -> split -> (f64, f64) :=
+  | x y u v -> product x u |> wide.plus (product y v)
+
+let across : split -> split -> split -> split -> (f64, f64) :=
+  | x y u v -> product y u |> wide.less (product x v)
+
+// Keep the number with its Veltkamp split so both products can use it.
+// Match wide.halves and wide.lost in wide.product exactly to preserve rounding.
+let halves : f64 -> split :=
+  | x -> (
+    let t := x * 134217729;
+    let h := t - (t - x);
+    split (value := x, high := h, low := x - h)
+  )
+
+let product : split -> split -> (f64, f64) :=
+  | x y -> (
+    let p := x.value * y.value;
+    let r := p - x.high * y.high - x.low * y.high - x.high * y.low;
+    (p, x.low * y.low - r)
+  )
+
+let squares : split -> split -> (f64, f64) :=
+  | x y -> product x x |> wide.plus (product y y)
 
 // The number mirrored at the real axis, its conjugate.
 let {pub} mirrored : ref complex -> complex :=
@@ -69,7 +114,7 @@ let {pub} direction : ref complex -> f64 :=
 
 // The root to the right of the imaginary axis, or on its upper half.
 let {pub} sqrt : ref complex -> complex :=
-  | a -> match size a ≤ 0 with
+  | a -> match ieee.equal a.re 0 ∧ ieee.equal a.im 0 with
     | true  -> of 0 a.im
     | false -> rooted a (half_way a)
 
@@ -77,7 +122,7 @@ let {pub} sqrt : ref complex -> complex :=
 // greater part of the root.
 let half_way : ref complex -> (f64, f64) :=
   | a -> (
-    let r := along a a |> wide.root;
+    let r := squares (halves a.re) (halves a.im) |> wide.root;
     r
       |> wide.plus (f64.signed f64.plus a.re, 0)
       |> wide.by 0.5
@@ -102,17 +147,30 @@ let {pub} exp : ref complex -> complex :=
 
 // The logarithm whose imaginary part is the direction. That of zero is -infinite.
 let {pub} log : ref complex -> complex :=
-  | a -> of (log_size a (size a)) (direction a)
+  | a -> of (log_size a) (direction a)
 
-// The logarithm of the size r. Near 1 it comes from what the square of the size
-// has beyond 1, since the size itself has lost that.
-let log_size : ref complex -> f64 -> f64 :=
-  | a r -> match (0.6 < r) ∧ (r < 1.6) with
-    | true  -> 0.5 * math.log1p (
-      along a a
-        |> wide.less (1, 0)
-        |> wide.near
-    )
-    | false -> math.log r
+// Outside the range of wide products, hypot scales the inputs before squaring.
+let log_size : ref complex -> f64 :=
+  | a -> match a.re * a.re + a.im * a.im with
+    | s when (0x1p-800 ≤ s) ∧ (s ≤ 0x1p800) ->
+      log_square (squares (halves a.re) (halves a.im)) s
+    | _                                     -> math.log (size a)
+
+// Leave room for rounding at 0.6^2 and 1.6^2. Near either boundary use the
+// rounded size to select the logarithm.
+let log_square : (f64, f64) -> f64 -> f64 :=
+  | square s -> match (0.37 < s) ∧ (s < 2.55) with
+    | true  -> log_near square
+    | false -> match wide.near (wide.root square) with
+      | r when (0.6 < r) ∧ (r < 1.6) -> log_near square
+      | r -> math.log r
+
+// Near 1 the rounded size can lose the entire difference from 1.
+let log_near : (f64, f64) -> f64 :=
+  | square -> 0.5 * math.log1p (
+    square
+      |> wide.less (1, 0)
+      |> wide.near
+  )
 
 let env.module := env.std.num.complex
