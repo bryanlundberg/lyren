@@ -28,7 +28,9 @@ unit by hand, give its files in this order to [join.sh](../../../.x/join.sh).
 1. [arena.lyr](arena.lyr) holds the registers, the first error and the records.
 2. [syntax.lyr](syntax.lyr) contains the lexer, parser and natural numbers. It
    imports [steps.lyr](../steps.lyr) for the columns of blocks.
-3. [terms.lyr](terms.lyr) resolves names, records types, compares levels
+3. [trust.lyr](trust.lyr) collects assumptions. [ledger.lyr](ledger.lyr)
+   [replays direct uses](trusted.md#cross-checking-dependencies) after checking.
+   [terms.lyr](terms.lyr) resolves names, records types, compares levels
    and reads implicit inputs off an argument's type. The next file,
    [faces.lyr](faces.lyr), computes with [dimension terms](faces.md#terms-and-faces).
 4. [substitution.lyr](substitution.lyr) instantiates binders, reduces applications

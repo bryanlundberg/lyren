@@ -589,3 +589,31 @@ The input is a graph of records in memory, whose references and numbers the
 kernel checks. It takes the end of the records from the header. This check does
 not validate serialized bytes, prove that every source call was recorded, or
 check effects or ownership.
+
+## Assumption ledgers
+
+The [ledger probe](../../../lyren/compiler/dependent/tests/ledger.lyr) checks
+an allowed unit first. It then changes only the recorded sets and asks the
+kernel to [check again](../../../lyren/compiler/dependent/trusted.md#cross-checking-dependencies).
+A rejection must hide all facts and leave the arena cursor unchanged. Suite 20
+checks the status and exact output in [damaged.lyr](damaged.lyr).
+
+The axioms `a` and `b` have the same type. The opaque proof `via` uses only
+`a`, so inserting it in `used` requires exactly `a`. The pair `both` also
+needs `b`. The function `drop` ignores its argument, but `erased` supplies
+`via` and must still report `a`. Both paths in `diamond` lead to that same
+grant. The two instances of `choose` use different levels. The schema
+`pick` needs two levels, so only `done` has a completed application.
+
+| Byte | Change | Exit and stdout |
+| --- | --- | --- |
+| 0, 15 | Unchanged, or reverse the grants of `both` | 0, K |
+| 1, 2 | Drop the grant of `a` or `via` | 1, E38@4 or E38@51 and LF |
+| 3, 4, 7 | Omit, replace or duplicate the grant of `used` | 1, E38@121 and LF |
+| 5 | Drop one grant of `both` | 1, E38@140 and LF |
+| 6, 11 | Give `clean` a grant or an application | 1, E38@162 and LF |
+| 8, 12–14 | Lose, cycle or duplicate the application of `low`, or change its grant | 1, E38@236 and LF |
+| 9 | Give `high` the instance at level zero | 1, E38@266 and LF |
+| 10 | Lose the instance inherited by `alias` | 1, E38@303 and LF |
+| 16, 17 | Complete `midway` too soon or drop the instance of `done` | 1, E38@379 or E38@400 and LF |
+| 18, 19 | Drop the grant of `erased` or `diamond` | 1, E38@457 or E38@480 and LF |

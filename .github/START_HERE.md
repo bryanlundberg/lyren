@@ -64,9 +64,9 @@ belongs to the family or type owner. Other modules can pass a proof explicitly.
 E36 distinguishes missing, ambiguous and cyclic evidence. The [audit](../lyren/compiler/dependent/modules.md#assumption-audits)
 checks the unit under both [package policies](../lyren/compiler/dependent/modules.md#package-policies)
 with `--allow-axioms package`. [`--verify-ledger`](../lyren/compiler/dependent/modules.md#verify-a-saved-ledger)
-replays the audit. Independent collection remains open. [Boolean induction](../lyren/compiler/dependent/sums.md#booleans)
-supports decidable equality and the [first model](../lyren/compiler/dependent/judgments.md)
-checks dependent functions and booleans in Lyren.
+replays the audit. Each audit [checks both sets against direct uses](../lyren/compiler/dependent/trusted.md#cross-checking-dependencies).
+[Boolean induction](../lyren/compiler/dependent/sums.md#booleans) supports decidable equality.
+The [first Lyren model](../lyren/compiler/dependent/judgments.md) checks dependent functions and booleans.
 See [#4838](https://github.com/ubugeeei-prod/lyren/issues/4838) for the remaining work.
 
 Observed on 25 December 2026 at `0a8ec7748`. Main moves every few minutes, so

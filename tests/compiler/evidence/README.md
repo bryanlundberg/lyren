@@ -33,7 +33,8 @@ Each unit goes through [join.sh](../../../.x/join.sh), which closes every file a
 module, and then through the
 [wide compiler](../../../lyren/bootstrap/c0/core/README.md#units-with-more-tokens).
 Under `lyren/compiler/dependent/`, core consists of `arena.lyr`, `syntax.lyr`,
-`terms.lyr`, `faces.lyr`, `substitution.lyr`, `arithmetic.lyr`, `monomials.lyr`,
+`trust.lyr`, `ledger.lyr`, `terms.lyr`, `faces.lyr`, `substitution.lyr`,
+`arithmetic.lyr`, `monomials.lyr`,
 `products.lyr`, `composition.lyr`, `transport.lyr`, `glue.lyr`, `rows.lyr`, `kernel.lyr`,
 `kernel_paths.lyr`, `kernel_sums.lyr`, `higher.lyr`, `kernel_glue.lyr`,
 `kernel_ends.lyr`, `kernel_uses.lyr`, `kernel_calls.lyr`, `calls.lyr`, `uses.lyr`,
@@ -52,6 +53,7 @@ in that order. The pass adds `specialize.lyr`.
 | cli | `dialect.lyr`, pass, `executable.lyr` |
 | render | editor prefix, core, `lyren/lsp/render.lyr` |
 | drawn | core, `tests/arithmetic.lyr` |
+| ledger | core, [`tests/ledger.lyr`](mutations.md#assumption-ledgers) |
 
 The editor prefix joins `lyren/lsp/common.lyr` and `lyren/lsp/response.lyr`.
 

@@ -1,0 +1,102 @@
+// Damage only an audit's lists after successful elaboration and kernel checking.
+// None of the changes alters a type, body or permission.
+let env.memory := 5
+
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+let env.package.dependent.arena
+let env.package.dependent.arena.(failed, first, load32, node, second, store32, third)
+let env.package.dependent.declarations
+let env.package.dependent.facts
+let env.package.dependent.kernel.(recheck)
+let env.package.dependent.terms.(spells)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let id := read 0;
+    let b  := alloc arena.wide;
+    let n  := source b;
+    let m  := copy b n " root.a,root.b,root.choose,root.pick" 0;
+    let _  := declarations.check_with_policy b n m;
+    let _  := match failed b with
+      | true  -> write 256
+      | false -> damage b id;
+    let end := load32 b 20;
+    let _   := recheck b;
+    let (fact, _, _, _) := facts.next b 0;
+    match load32 b 20 - end with
+      | 0 when failed b -> match fact with
+        | 0 -> facts.report_error (load32 b 28) (load32 b 32)
+        | _ -> write 256
+      | 0 when 0 < fact -> write 75
+      | _               -> write 256
+  )
+
+let source : bytes -> u32 :=
+  | b -> (
+    let a := copy b 0 "let a : 1 = 0 := axiom\nlet b : 1 = 0 := axiom\n" 0;
+    let c := copy b a "let {via : 1 = 0} := opaque a\n" 0;
+    let e := copy b c "let need := | {h : 1 = 0} (n : u32) -> h\n" 0;
+    let f := copy b e "let used := need 3\nlet both := (used, b)\nlet clean := 1\n"  0;
+    let g := copy b f "let choose : forall {u : level} (t : type u) -> t := axiom\n" 0;
+    let h := copy b g "let low : bool := choose bool\n" 0;
+    let i := copy b h "let high : type 0 := choose (type 0)\nlet alias := low\n"     0;
+    let j := copy b i "let pick : forall (u v : level) (t : type u) -> t := axiom\n" 0;
+    let k := copy b j "let midway := pick 0\nlet done := midway 1 bool\n" 0;
+    let m := copy b k "let drop := | (x : 1 = 0) -> 1\nlet erased := drop via\n" 0;
+    copy b m "let diamond := (used, via)" 0
+  )
+
+let copy : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b at s i -> match i with
+    | _ when i = size s -> at
+    | _ -> (
+      let _ := put (b, 64 + at, get (s, i));
+      copy b (at + 1) s (i + 1)
+    )
+
+let damage : bytes -> u32 -> u32 :=
+  | b id -> (
+    let a     := first b (group b "a");
+    let other := first b (group b "b");
+    let used  := group b "used";
+    let low   := second b (group b "low");
+    match id with
+      | 0  -> 0
+      | 1  -> store32 b (group b "a"   + 8) 0
+      | 2  -> store32 b (group b "via" + 8) 0
+      | 3  -> store32 b (used + 8) 0
+      | 4  -> store32 b (used + 8) other
+      | 5  -> store32 b (group b "both"  + 8) a
+      | 6  -> store32 b (group b "clean" + 8) a
+      | 7  -> store32 b (used + 8) (node b 14 0 (first b a) 0 a)
+      | 8  -> store32 b (group b "low"   + 12) 0
+      | 9  -> store32 b (group b "high"  + 12) low
+      | 10 -> store32 b (group b "alias" + 12) 0
+      | 11 -> store32 b (group b "clean" + 12) low
+      | 12 -> store32 b (low + 16) low
+      | 13 -> store32 b (group b "low"  + 8)  (node b 14 0 (first b a)   0 0)
+      | 14 -> store32 b (group b "low"  + 12) (node b 14 0 (first b low) 0 low)
+      | 15 -> store32 b (group b "both" + 8)  (node b 14 0 (first b a)   0 other)
+      | 16 -> store32 b (group b "midway" + 12) (second b (group b "done"))
+      | 17 -> store32 b (group b "done"    + 12) 0
+      | 18 -> store32 b (group b "erased"  + 8)  0
+      | 19 -> store32 b (group b "diamond" + 8)  0
+      | _  -> write 256
+  )
+
+// The registered proof goes before b. Look up names without assuming
+// that declarations were checked in source order.
+let group : bytes -> bytes -> u32 :=
+  | b name -> find b (load32 b (arena.base b)) name
+
+let find : bytes -> u32 -> bytes -> u32 :=
+  | b at name -> match arena.tag_of b at with
+    | _ when at = load32 b 20 -> write 256
+    | 31 when first b (first b at) = size name ->
+      match spells b (arena.at_pos b (first b at)) name 0 with
+        | true  -> third b (second b at)
+        | false -> find b (at + 20) name
+    | _                                        -> find b (at + 20) name

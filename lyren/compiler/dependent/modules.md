@@ -177,7 +177,9 @@ writes no rows, on either success or failure.
 
 This verifies the displayed ledger for the current inputs. Two proofs can
 have the same report, and types use the same display budget as above.
-Replay uses the [same checker and dependency collector](trusted.md#conditional-checking).
+Each audit [cross-checks both sets](trusted.md#cross-checking-dependencies)
+against direct uses before printing. The two paths share name resolution
+and proof selection.
 The report carries no authority to admit an axiom or skip a body.
 
 ### Audit request

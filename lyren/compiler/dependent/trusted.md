@@ -36,14 +36,41 @@ the very record and name that the driver policy authorized. It verifies the
 closed signature before making the seal available. No conversion computes
 through a seal. No grants exist on the ordinary path.
 
-The source ledger additionally trusts name resolution and selection of inserted
-arguments. The checker collects their dependencies before reduction can erase
-an argument. Each checked global keeps its group's set independently of shared
-normal forms. The kernel rechecks terms and admission. When [verifying a
-saved ledger](modules.md#verify-a-saved-ledger), the driver compares it
-with a fresh audit using the same collector. This catches changes to the
-report but cannot detect a mistake shared by both runs. A report alone
-cannot authorize another check.
+### Cross-checking dependencies
+
+The elaborator collects dependencies before reduction can erase an argument.
+Each published entry keeps its group's sets even when entries share a normal
+form. After checking the terms and permissions, the kernel runs
+[ledger.lyr](ledger.lyr) before the first row can be printed.
+
+The replay reads three kinds of audit records in allocation order.
+
+| Record | What it records |
+| --- | --- |
+| 102 | Start of a declaration or mutual group and its name |
+| 103 | Direct reference to a published entry, including a selected proof |
+| 104 | Application to a level, including a partial application |
+
+A bodyless seal that the kernel checked supplies its own grant. A reference
+to an earlier group contributes the two sets that have already passed this
+check. A reference inside the current group adds nothing. All its members
+share the same dependencies. For a level application the replay counts
+arguments back to the seal and counts the leading level binders in its
+signature. Only the complete application of an axiom schema counts.
+
+A byte per arena slot marks each expected identity once. At the next group
+or end of input, every reported grant and application must consume its own
+mark exactly once. A missing, duplicate or unrelated item gives E38 at the
+group's name. The [mutation tests](../../../tests/compiler/evidence/mutations.md#assumption-ledgers)
+change the lists after the first successful check. Ordinary checking uses
+no trace or mark table. Audits spend one 20-byte record per event and can
+therefore reach the existing E39 arena limit sooner.
+
+The two computations share name resolution, the choice of inserted proofs
+and the terms supplied by elaboration. A reference omitted from both paths
+can still escape detection. The replay checks set membership. The driver
+also [compares the bytes of a saved report](modules.md#verify-a-saved-ledger)
+against a fresh audit. A report alone cannot authorize another check.
 
 ## Code that both halves use
 
