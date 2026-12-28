@@ -36,6 +36,22 @@ floating numbers is a proposition here, and a guard on them says nothing to the 
 since `x ≤ y ∧ y ≤ x` holds for the two zeros, which differ.
 [same_nan.lyr](../../tests/next/rules/types/same_nan.lyr) shows it.
 
+`t = u` between two function types says that they are one type, as
+[chapter 28](../.x/spec/28-computation.md#rows) compares them. The order of a row and a
+repeated entry say nothing, and a wider row makes another type:
+
+```lyren
+let run :=
+  | (f : u32 -> u32 / log)
+    {h @ 0 : (u32 -> u32 / (log, log)) = (u32 -> u32 / log)} -> f 7
+```
+
+Both types have to be closed: no type parameter, letter of a row, region, loan or index.
+So [the checker](function_claims.lyr) decides the proposition where it stands, and every
+call gets the same answer from the prover. [EFF.KERNEL.007, 008, 019 and
+020](../.x/tests/effects/kernel/conversion.lyr) show a call with `refl` and one without a
+proof.
+
 The numbers are exact, as those of an index are. `i + 1` is one more than `i` also for
 the greatest `u32`, so `{h @ 0 : i < i + 1}` holds at every call. The body computes with
 machine numbers all the same, and its own `i + 1` may wrap.
@@ -68,7 +84,8 @@ than its type, but the program may. Give the value a guard, as in
 - A proof as an input of a function with several clauses or with a signature, of a clause
   value or of a constant: `binder` at the braces, or `type` in a signature.
 - `{h @ 1 : p}`, `-` in a proposition, and one that speaks of a part of an input:
-  `binder` at the place.
+  `binder` at the place. So is `t = u` for open function types, and for two types of which
+  none is written as a function type, as `u32 = u32`.
 - A function that asks for a proof anywhere but at the head of a call with all its
   arguments, as in `map f xs`: `expression` at its name or at the call. Its type does not
   say what it asks for, so nothing would check the proof later.

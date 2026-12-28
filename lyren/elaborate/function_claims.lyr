@@ -1,0 +1,83 @@
+// t = u between two function types as a proposition, chapters 09 and 28. Two such types
+// are one if they have the same inputs, results and rows. A row counts as a set of
+// effects here, so its order and a repeated entry say nothing, but a wider row makes
+// another type.
+//
+// Both types are closed, so the declaration decides the proposition for all its calls.
+// The mark of the sign = tells the prover the answer, see evidence.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Read such a proposition, whose left side is first.
+let equate_functions : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node first -> (
+    let left  := type_of_tree b e first;
+    let right := type_of_tree b e (next_sibling b first);
+    let known := match elaborate_failed e with
+      | true  -> false
+      | false -> match type_closed e left with
+        | true  -> type_closed e right
+        | false -> false;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when opposite known -> unsupported e missing_binder_type (node_start b first)
+      | _ when same_type e left right -> mark_meaning e node claims_agree
+      | _                             -> mark_meaning e node claims_differ
+  )
+
+// Whether a type is the same at each call and in each region. A type parameter, an
+// unknown, a loan and an index are not, and neither is a type that holds one of them.
+// The types that this list leaves out are unsupported in a proposition.
+let type_closed : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when kind - 1 < 6          -> true
+      | _ when integer_type e t      -> opposite (exact_type e t)
+      | _ when float_type e t        -> true
+      | _ when kind = type_never     -> true
+      | _ when opposite (branch e 0) -> false
+      | _                            -> ascended e (inner_closed e t kind)
+  )
+
+let inner_closed : bytes -> u32 -> u32 -> bool :=
+  | e t kind -> match kind with
+    | 7  -> type_closed e (type_first e t)
+    | 10 -> match both_closed e t with
+      | true  -> row_closed e (names_of (type_effects e t))
+      | false -> false
+    | 33 -> both_closed e t
+    | 44 -> both_closed e t
+    | 43 -> part_closed e (type_first e t)
+    | _  -> false
+
+let both_closed : bytes -> u32 -> bool :=
+  | e t -> match type_closed e (type_first e t) with
+    | true  -> part_closed e (type_second e t)
+    | false -> false
+
+// A sum without parameters has no argument, and no component follows the last one of a
+// product.
+let part_closed : bytes -> u32 -> bool :=
+  | e part -> match part with
+    | 0 -> true
+    | _ -> type_closed e part
+
+// A row with a letter or a named region is open.
+let row_closed : bytes -> u32 -> bool :=
+  | e names -> match names with
+    | 0 -> true
+    | _ -> (
+      let name := first_name e names;
+      let held := type_of_name e name;
+      let one  := match true with
+        | _ when is_row name    -> false
+        | _ when is_region name -> false
+        | _ when held = 0       -> true
+        | _                     -> type_closed e held;
+      match one with
+        | true  -> row_closed e (later_names e names)
+        | false -> false
+    )
