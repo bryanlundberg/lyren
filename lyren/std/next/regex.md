@@ -172,6 +172,58 @@ rules say what else could differ from one library to the next:
   Node can find something else there.
 - A way that comes to the same step again without a byte ends. That is how `(a*)*` stops.
 
+## Two expressions together
+
+`env.std.regex.together` makes an expression that no text can say:
+
+| Function | Answer |
+| --- | --- |
+| `both_in r x y` | An expression for the texts that `x` and `y` both match |
+| `other_than_in r x` | An expression for the texts that `x` does not match |
+
+```text
+$ cat names.lyr
+let env.core.(
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  text.(str, string),
+)
+let env.std.(io.(println), regex, regex.(hit), regex.together)
+
+let r := arena 1000000
+
+let main :=
+  | () -> (
+    let word    := mut (regex.parse_in r raw "\b[a-z]\w*\b");
+    let keyword := mut (regex.parse_in r "let|match|with");
+    let other   := mut (keyword |> together.other_than_in r);
+    let name    := mut (other |> together.both_in r word);
+    let line    := "let total := match lettuce with";
+    let names   := regex.fold (listed line) "" line name;
+    println "names:${names}"
+  )
+
+let listed : str -> string -> hit -> string :=
+  | line names x -> "${names} ${regex.part x line}"
+$ lyr exec --native names.lyr
+names: total lettuce
+value ()
+```
+
+What they give is a `regex` like any other, and each search takes the same time. It has no
+groups. Of the matches that start first the longest one wins, whatever way the two
+expressions would take.
+
+- **They speak of the text of a match.** Without the `\b` above, `other_than_in` of a
+  keyword still finds `le` in `let`, which is another text than `let`.
+- **Edges see what stands around.** `^`, `$` and `\b` hold or fail in the new expression at
+  the places where they do in the old ones.
+- **Some pairs are too large.** Both functions go through all states that the two machines
+  can be in together, before there is any text. If these are more than 1,000, or have more
+  than 65,536 cells with one for each class of bytes, they fail with `too_large`. An
+  expression such as `(a|b)*a(a|b){12}` has too many, since it remembers twelve letters.
+
 ## How it searches
 
 [tree.lyr](regex/tree.lyr) and [syntax.lyr](regex/syntax.lyr) make a tree of the
@@ -187,6 +239,10 @@ there and keeps the way to it in a table. After that a byte costs two loads. Whe
 has 65,536 entries it starts anew, so an expression that has more states than that takes
 longer and no more memory.
 
+[pairs.lyr](regex/pairs.lyr) lets two machines go through the same text for
+`env.std.regex.together`. A pair of their states is a state of the new expression, and its
+ways become the steps of new [code](regex/code.lyr).
+
 [groups.lyr](regex/groups.lyr) goes through the match once more. It takes the only way
 there is up to the first choice. From there the backward machine comes from the end of the
 match and leaves a word for each byte that says which steps lead to the end. With that the
@@ -201,6 +257,9 @@ finds. [laws.lyr](../../../tests/next/regex/laws.lyr) runs what [chapter
 [draws_back.lyr](../../../tests/next/regex/draws_back.lyr) lets the engine for looks
 find the same there. [looks.lyr](../../../tests/next/regex/looks.lyr) has what that one
 alone can say, with the answers of Perl.
+[both.lyr](../../../tests/next/regex/both.lyr) has rows for two expressions together, and
+[draws_both.lyr](../../../tests/next/regex/draws_both.lyr) asks for all pieces of drawn
+texts whether such an expression says what the two say.
 [cases.lyr](../../../tests/next/regex/cases.lyr) has one example for each form,
 [refused.lyr](../../../tests/next/regex/refused.lyr) each problem,
 [captured.lyr](../../../tests/next/regex/captured.lyr) the texts of groups,

@@ -1,0 +1,125 @@
+// What two expressions both match, and what one does not match. The places come from the
+// sets themselves: a program went over all pieces of the text, asked for each piece
+// whether an expression matches it, and took the first ones and of these the longest.
+let env.core.(
+  arith.(rem),
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  io.(println),
+  regex,
+  regex.(hit, problem, regex),
+  regex.together, text.builder,
+  text.builder.(builder),
+)
+
+let r := arena 200000000
+
+let main :=
+  | () -> (
+    both raw "\w+"      raw ".*[0-9].*" "abc a1b 12 xyz";
+    both raw "\b\w+\b"  raw ".*[0-9].*" "abc a1b 12 xyz";
+    both raw "a+?|b"    raw "[ab]{2}|a" "aab";
+    both raw "a*"       raw "b*"        "ab";
+    both raw "^a|b$"    raw "."         "aab";
+    both raw "(?m:^)a+" raw "a{2}|a"    "a\naaa";
+    both raw "é.*"      raw ".*b"       "aéab";
+    both raw "a+"       raw "[^é]+"     "éa a";
+    both raw "\Ba|x"    raw "a\B|y"     "aaaa xy";
+    both raw "(?:ab|ba)*" raw "(?:aba|bab)*" "abababab";
+    both raw "a"      raw "b"        "ab";
+    both raw "a+|b"   raw "^a|b$"    "aab";
+    both raw "a+"     raw "(?m:^)a+" "a\naa";
+    both raw ".*"     raw "\b\w+\b"  "ab, a";
+    both raw "."      raw "\b\w"     "ab";
+    both raw "\bab|b" raw ".*"       "aab";
+    both raw "ab\B|b" raw ".*"       "ab";
+    both raw "a{6}b"  raw ".*"       "aaaaaaab";
+    both raw "(?:a|b)*a(?:a|b){12}" raw "ab?" "aba";
+    other_than raw "a*"      "aab";
+    other_than raw ""        "ab";
+    other_than raw ".*b.*"   "aabaa";
+    other_than raw "\w+"     "ab cd";
+    other_than raw "(?s:.)*" "ab";
+    other_than raw "\b[ab]+\b" "ab a";
+    other_than raw "é" "éa";
+    words_without "abc|xyz" "abc a1b xyz";
+    limits ()
+  )
+
+let both :
+  str -> str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | one other text -> (
+    let near := mut (regex.parse_in r one);
+    let far  := mut (regex.parse_in r other);
+    let x    := mut (together.both_in r near far);
+    println "${one} and ${other}: ${places text x}"
+  )
+
+let other_than :
+  str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | form text -> (
+    let one := mut (regex.parse_in r form);
+    let x   := mut (together.other_than_in r one);
+    println "other than ${form}: ${places text x}"
+  )
+
+// What comes from two expressions may be one of two again.
+let words_without :
+  str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | form text -> (
+    let word := mut (regex.parse_in         r raw "\w+");
+    let one  := mut (regex.parse_in         r form);
+    let rest := mut (together.other_than_in r one);
+    let x    := mut (together.both_in r word rest);
+    println "words other than ${form}: ${places text x}"
+  )
+
+let places : str -> mut regex -> string / alloc, fail oom, state, diverge :=
+  | text x -> regex.fold place "" text x
+
+let place : string -> hit -> string :=
+  | line x -> "${line}${x.from}-${x.to};"
+
+// What remembers which of the last twelve characters were an a has too many states. In the
+// last two a state has a cell for each of the 78 characters below, one for each of six
+// kinds of other bytes and one for the end of the text.
+let limits : () -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | () -> (
+    size "twelve characters" "(?:a|b)*a(?:a|b){12}" "a.*";
+    size "a{999}"  "a{999}"  "a*";
+    size "a{1000}" "a{1000}" "a*";
+    let page := mut (builder.empty_in r);
+    characters 0 770 page;
+    size "770 characters" (builder.view page) "(?s:.)*";
+    characters 770 771 page;
+    size "771 characters" (builder.view page) "(?s:.)*"
+  )
+
+let characters : u32 -> u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | n end page when n < end -> (
+    match str.get (rem n 78) every with
+      | some byte -> builder.add_char (u32 byte) page
+      | none      -> ();
+    characters (n + 1) end page
+  )
+  | _ _ _ -> ()
+
+let every :=
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!\"#%&',:;<=>@_`~"
+
+let size :
+  str -> str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | name one other -> (
+    let near := mut (regex.parse_in r one);
+    let far  := mut (regex.parse_in r other);
+    match with (attempt problem) (together.both_in r near far) with
+      | ok _    -> println "${name}: they fit"
+      | err why -> println "${name}: ${regex.message why}"
+  )

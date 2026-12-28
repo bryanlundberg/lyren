@@ -1,0 +1,136 @@
+// Two drawn expressions and all pieces of a drawn text, fifty times for each line. An
+// expression for both has to match a piece if each of the two does, and one for what the
+// first does not match if that does not match it. A line has how many pieces the two match
+// and then these two, and behind the comma how often two had too many states together.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  result.(err, ok),
+  text.(str),
+)
+let env.drawn
+let env.std.(
+  io.(println),
+  regex,
+  regex.(problem, regex),
+  regex.together, text.builder,
+  text.builder.(builder),
+)
+
+let r := arena 400000000
+
+let main :=
+  | () -> (
+    lines 1;
+    long_text ()
+  )
+
+let counts := (
+  one   : u32,
+  other : u32,
+  both  : u32,
+  rest  : u32,
+  large : u32
+)
+
+let lines : u32 -> () / alloc, fail oom, log, state, diverge :=
+  | seed when seed < 9 -> (
+    let start := counts (one := 0, other := 0, both := 0, rest := 0, large := 0);
+    let n     := draw 50 (seed * 7919) start;
+    println "${n.one} ${n.other} ${n.both} ${n.rest}, ${n.large}";
+    lines (seed + 1)
+  )
+  | _                  -> ()
+
+let draw : u32 -> u32 -> counts -> counts / alloc, fail oom, log, state, diverge :=
+  | 0 _ n -> n
+  | left seed n -> (
+    let near  := mut (builder.empty_in r);
+    let far   := mut (builder.empty_in r);
+    let page  := mut (builder.empty_in r);
+    let after := drawn.expression 2 seed  near;
+    let more  := drawn.expression 2 after far;
+    let last  := drawn.text_of more page;
+    let texts := (builder.view near, builder.view far, builder.view page);
+    let now   := match with (attempt problem) (searched texts n) with
+      | ok found -> found
+      | err _    -> counts (..n, large := n.large + 1);
+    draw (left - 1) last now
+  )
+
+let searched :
+  (str, str, str) -> counts ->
+    counts / alloc, fail oom, fail problem, log, state, diverge :=
+  | (near, far, text) n -> (
+    let one   := mut (regex.parse_in r near);
+    let other := mut (regex.parse_in r far);
+    let both  := mut (together.both_in r one other);
+    let rest  := mut (together.other_than_in r one);
+    pieces 0 0 text n (
+      | piece -> (
+        let found := (
+          regex.whole piece one,
+          regex.whole piece other,
+          regex.whole piece both,
+          regex.whole piece rest
+        );
+        match agree found with
+          | true  -> ()
+          | false -> println "${near} and ${far} differ in ${piece}";
+        found
+      )
+    )
+  )
+
+let pieces :
+  u32 -> u32 -> str -> counts -> (str -> (bool, bool, bool, bool) / e) ->
+    counts / diverge, e :=
+  | from _ text n _ when str.len text < from -> n
+  | from to text n matches when str.len text < to ->
+    pieces (from + 1) (from + 1) text n matches
+  | from to text n matches -> match str.slice from to text with
+    | err _    -> pieces from (to + 1) text n matches
+    | ok piece -> pieces from (to + 1) text (added (matches piece) n) matches
+
+let agree : (bool, bool, bool, bool) -> bool :=
+  | (true,  true,  true,  false) -> true
+  | (true,  false, false, false) -> true
+  | (false, _,     false, true)  -> true
+  | _                            -> false
+
+let added : (bool, bool, bool, bool) -> counts -> counts :=
+  | (one, other, both, rest) n ->
+    counts (
+      ..n,
+      one   := n.one   + digit one,
+      other := n.other + digit other,
+      both  := n.both  + digit both,
+      rest  := n.rest  + digit rest
+    )
+
+let digit : bool -> u32 :=
+  | true  -> 1
+  | false -> 0
+
+// A long text takes no longer because nothing in it is a match.
+let long_text : () -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | () -> (
+    let page := mut (builder.empty_in r);
+    letters 50000 page;
+    let word  := mut (regex.parse_in r raw "\w+");
+    let digit := mut (regex.parse_in r ".*[0-9].*");
+    let x     := mut (together.both_in r word digit);
+    match regex.occurs (builder.view page) x with
+      | true  -> println "a word with a digit"
+      | false -> println "no word with a digit"
+  )
+
+let letters : u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | 0 _    -> ()
+  | n page -> (
+    builder.add "a" page;
+    letters (n - 1) page
+  )
