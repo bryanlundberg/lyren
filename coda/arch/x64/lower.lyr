@@ -7,7 +7,7 @@
 // bank.lyr. The others go through fixed places, see frame.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -404,8 +404,159 @@ let last_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
       |> moves.settle b;
     match n with
       | _ when n = follower -> next
+      | _                   -> repeat_head b follower n next
+  )
+
+let plain_last_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b follower way to -> (
+    let _    := collect b way;
+    let n    := cells.load b way;
+    let next := debts.cross b n to
+      |> rooms.cross b n
+      |> put_right b way
+      |> moves.settle b;
+    match n with
+      | _ when n = follower -> next
       | _                   -> jumps.to_block b branches.jump n next
   )
+
+// How a backward jump to a pure two-way switch header can repeat its test here instead
+// of jumping back to it.
+let header := (
+  | keep_jump
+  | on_test  (u32, bool, u32, u32)
+  | on_value (u32, bool, u32, u32)
+)
+
+let repeat_head : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b follower n to -> match head_of b follower n with
+    | keep_jump -> jumps.to_block b branches.jump n to
+    | on_test (last, invert, taken, rest)  -> (
+      let (condition, next) := compute.compare b (last - 6) to;
+      let w      := branches.jump_if condition;
+      let branch := match invert with
+        | false -> w
+        | true  -> branches.unless w;
+      case_edge b branch taken next |> plain_last_edge b follower rest
+    )
+    | on_value (last, invert, taken, rest) -> (
+      let v := cells.load b (last + 2);
+      let (way, _)   := code.first_edge b last;
+      let next   := is_number b v (cells.load4 b (way - 4)) to;
+      let w      := branches.jump_if encoder.equal;
+      let branch := match invert with
+        | false -> w
+        | true  -> branches.unless w;
+      case_edge b branch taken next |> plain_last_edge b follower rest
+    )
+
+let head_of : bytes -> u32 -> u32 -> header :=
+  | b follower n -> match true with
+    | _ when jumps.block_place b n = 0  -> keep_jump
+    | _ when 0 < get (b, places.spends) -> keep_jump
+    | _ -> (
+      let last := flow.ending b n;
+      match code.finish b last with
+        | words.switch   -> (
+          let (way, left) := code.first_edge b last;
+          match left with
+            | 2 -> (
+              let _ := rooms.start_block b n;
+              head_switch b follower n last way
+            )
+            | _ -> keep_jump
+        )
+        | words.return   -> keep_jump
+        | words.jump     -> keep_jump
+        | words.tail     -> keep_jump
+        | words.trap     -> keep_jump
+        | words.tail_ref -> keep_jump
+        | words.endless  -> keep_jump
+    )
+
+let head_switch : bytes -> u32 -> u32 -> u32 -> u32 -> header :=
+  | b follower n last way -> (
+    let list  := flow.start b n;
+    let first := code.after_list b list;
+    let v     := flow.first_value b n + cells.load b list;
+    match witness.subject_of b last with
+      | forms.flags -> match first < last with
+        | false -> keep_jump
+        | true  -> match only_free_literals b first (last - 6) v with
+          | false -> keep_jump
+          | true  -> (
+            let yes := way_for b 1 way 2;
+            let no  := way_for b 0 way 2;
+            choose_head b follower true last yes no
+          )
+      | forms.value -> match only_free_literals b first last v with
+        | false -> keep_jump
+        | true  -> (
+          let (following, _) := code.next_edge b way 2;
+          choose_head b follower false last way following
+        )
+  )
+
+let only_free_literals : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> match at with
+    | _ when at = stop -> true
+    | _ when stop < at -> false
+    | _ -> match code.is_literal b at with
+      | false -> false
+      | true  -> match tables.spot b v with
+        | 0 -> only_free_literals b (code.after b at) stop (v + 1)
+        | _ -> false
+
+let choose_head : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> header :=
+  | b follower flags last yes no -> match true with
+    | _ when cells.load b yes = follower -> match back_direct b no with
+      | true  -> make_head flags last true no yes
+      | false -> keep_jump
+    | _ when cells.load b no = follower  -> match back_direct b yes with
+      | true  -> make_head flags last false yes no
+      | false -> keep_jump
+    | _ when back_direct b yes -> make_head flags last false yes no
+    | _ when back_direct b no  -> make_head flags last true  no  yes
+    | _                        -> keep_jump
+
+let make_head : bool -> u32 -> bool -> u32 -> u32 -> header :=
+  | flags last invert taken rest -> match flags with
+    | true  -> on_test  (last, invert, taken, rest)
+    | false -> on_value (last, invert, taken, rest)
+
+let back_direct : bytes -> u32 -> bool :=
+  | b way -> (
+    let target := cells.load b way;
+    match jumps.block_place b target with
+      | 0 -> false
+      | _ -> match debts.is_level b target with
+        | false -> false
+        | true  -> match rooms.is_level b target with
+          | false -> false
+          | true  -> edge_is_empty b way
+  )
+
+let edge_is_empty : bytes -> u32 -> bool :=
+  | b way -> match code.after_edge b way = way + 4 with
+    | true  -> true
+    | false -> match marks.has_late b with
+      | true  -> false
+      | false -> (
+        let first := cells.load b way |> flow.first_value b;
+        edge_unchanged b (way + 4) (code.after_edge b way) first
+      )
+
+let edge_unchanged : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> match at with
+    | _ when at = stop -> true
+    | _ -> (
+      let to := tables.spot b v;
+      match to with
+        | 0 -> edge_unchanged b (at + 2) stop (v + 1)
+        | _ when to = (cells.load b at |> tables.spot b) ->
+          edge_unchanged b (at + 2) stop (v + 1)
+        | _                                              -> false
+    )
 
 // Take an edge if the branch w goes. An edge with moves has them right
 // here, and the opposite branch goes around them. If there turns out to be nothing to

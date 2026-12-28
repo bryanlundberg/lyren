@@ -473,6 +473,12 @@ with them.
 x86-64 can compute with a value in memory and has only two registers in most
 instructions. So it has a lowerer of its own.
 
+When a backward edge jumps to a block that only runs a two-way `switch` (at most a fused
+comparison and unspotted literals, with no fuel charges), and one of its edges goes back
+into the loop without edge moves, `lower.lyr` repeats that test after the incoming edge's
+moves. Each turn of the loop then ends with the conditional branch back to the body and
+avoids the unconditional jump to the header.
+
 ## Without flags
 
 Some of these processors have no register for flags: a comparison writes 0 or 1 into a

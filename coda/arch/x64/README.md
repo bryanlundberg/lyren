@@ -440,6 +440,11 @@ in the program behind it 5 percent slower, although each instruction was the sam
 2 to 3 percent larger. The [measurements](../../../.x/bench/optimizer.md#where-functions-begin--2026-12-27)
 have both.
 
+On a backward jump to a pure two-way `switch` header (at most a fused comparison and
+unspotted literals, with no fuel charges) whose back-edge into the loop needs no edge
+moves or room changes, [lower.lyr](lower.lyr) repeats the test in place of the
+unconditional jump back to the header.
+
 ## Measurements
 
 The same images through the lowerer of a build, which writes
