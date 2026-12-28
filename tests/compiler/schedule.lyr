@@ -15,6 +15,8 @@ let env.deps.compiler.backends.native.report_process.(host_monotonic)
 let env.deps.driver.native.host.(append_bytes, arg, argv, host_error, no_args)
 let env.deps.driver.native.host.(exited, failed, signaled, redirect, wait_process)
 let env.deps.driver.native.host.(transfer)
+let env.deps.driver.native.records.(initialize_driver)
+let env.deps.driver.native.system.(program_bytes)
 let env.package.compiler.board.(add_lanes, best_ready, board, empty_board, number)
 let env.package.compiler.board.(set_number, set_state, state, suites_of, those, weigh)
 let env.package.compiler.board.(count_state, needs_broken)
@@ -29,7 +31,7 @@ let env.package.compiler.native.texts.(list_entry_at, no_entry, one_entry)
 let env.package.compiler.native.units.(source_part)
 let env.package.compiler.needs.(need_at, needs)
 let env.package.compiler.reuse.(keep_pass, settle, take_back, tree)
-let env.package.compiler.suites.(compose, compose_in, members)
+let env.package.compiler.suites.(compose_in, members)
 
 // Not every machine has a browser, or runs the programs of another processor. So --all
 // leaves these suites out and --only runs them.
@@ -197,7 +199,7 @@ let run_suite : board -> u32 -> u32 :=
         launch.suite_in root (first_lowerer i) dir seen
       )
       | false -> (
-        let _     := compose unit parts;
+        let _     := compose_in "" unit dir parts;
         let extra := match i with
           | _ when i = browser_suite -> browser b
           | _                        -> no_args;
@@ -214,13 +216,16 @@ let first_lowerer : u32 -> bytes :=
 
 let prepare : u32 -> bytes :=
   | i -> (
+    // Each lane gets its own record file after the fork. Concurrent lookups
+    // must not seek in another lane's file.
+    let _   := initialize_driver 0;
     let dir := suite_dir i;
     let _   := match i with
       | 0 -> 0
       | _ -> (
         let _ := no_args
           |> with_arg dir
-          |> with_arg "/usr/bin/mkdir"
+          |> with_arg (program_bytes "mkdir")
           |> finish dir;
         copy_needs i dir (needs i) 0
       );
@@ -261,7 +266,7 @@ let copy_needs : u32 -> bytes -> bytes -> u32 -> u32 :=
         | _ -> output_of dir need;
       let _ := files
         |> with_arg "-r"
-        |> with_arg "/usr/bin/cp"
+        |> with_arg (program_bytes "cp")
         |> finish "copy a needed suite";
       copy_needs suite dir list next
     )
@@ -352,7 +357,7 @@ let end_running : board -> u32 :=
           | 0 -> no_args
             |> with_arg command
             |> with_arg "-c"
-            |> with_arg "/bin/bash"
+            |> with_arg "/bin/sh"
             |> launch.execute
           | _ -> (
             let _ := wait_process pid;

@@ -25,8 +25,14 @@ root. The runner starts a suite with two arguments.
 
 The suites build all their tools and fixtures from the repository inputs. They
 need no prebuilt compiler, interpreter, external comparison utility, ELF reader
-or system linker. They use `/bin/bash` to join units and run the first
-stage's `dense` filter, which uses `sed`, and `/bin/mkdir` to make directories.
+or system linker. The runner finds `mkdir`, `cp`, Bash and the tools for
+[reusing passes](#take-passes-from-earlier-runs) in the
+[system directories](../../../lyren/build/native/README.md#programs-of-the-system)
+before looking on PATH. It passes each path as one argument. The
+[lookup probe](../../../lyren/build/tests/programs.lyr) checks a decoy `mkdir`,
+a program available only on PATH and a missing program.
+Individual suites still use paths such as `/bin/bash` for the first stage's
+`dense` filter, which uses `sed`. See [#5033](https://github.com/ubugeeei-prod/lyren/issues/5033).
 The process bindings provide no chdir. Children inherit the
 repository working directory and use redirected files inside DIR. The verified
 tools stay in `DIR/fast` for the caller. Nothing is installed or published.

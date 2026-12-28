@@ -9,8 +9,10 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.deps.compiler.backends.native.host_process.(host_close)
-let env.deps.driver.native.host.(append_bytes, arg, argv, open_file, read_file)
+let env.deps.driver.native.host.(append_bytes, arg, argv, no_args, open_file, read_file)
 let env.deps.driver.native.host.(spawn, transfer, wait_process)
+let env.deps.driver.native.records.(initialize_driver)
+let env.deps.driver.native.system.(program_bytes)
 let env.package.compiler.board.(board, known_at, number, passed, set_number, set_state)
 let env.package.compiler.board.(state, suites_of, time_at, waits, wishes)
 let env.package.compiler.inputs
@@ -22,13 +24,14 @@ let env.package.compiler.needs.(needs)
 let env.package.compiler.suites.(members)
 
 // The version of all this. Another one makes all keys new.
-let scheme : bytes := "lyren suites 1\n"
+let scheme : bytes := "lyren suites 2\n"
 
 // Call this once suite 0 has passed, since its tools are part of each key.
 let {super} settle : board -> u32 :=
   | b -> match any_waits b 0 with
     | false -> 0
     | true  -> (
+      let _ := initialize_driver 0;
       let _ := make_tree 0;
       let board (wishes := wishes (results := results, ..), ..) := b;
       match size results with
@@ -50,19 +53,20 @@ let is_asked : board -> u32 -> bool :=
 
 let make_tree : u32 -> u32 :=
   | _ -> (
-    let _ := step "/usr/bin/mkdir tree" "reuse.out";
+    let _ := step (program_bytes "mkdir") (arg ("tree", no_args)) "reuse.out";
     let _ := copy (append_bytes (inputs.sources 0) "bind link lower");
-    let _ := step "/usr/bin/find tree -name *.md -delete" "reuse.out";
+    let _ := step (program_bytes "find") (path_args "tree -name *.md -delete" 0)
+      "reuse.out";
     copy inputs.documents
   )
 
-// Run a command in DIR. A space separates its words.
-let step : bytes -> bytes -> u32 :=
-  | words output -> expect_exit (start words output) 0 words
+// Keep the resolved path in one argument even when a directory has a space.
+let step : bytes -> argv -> bytes -> u32 :=
+  | exe args output -> expect_exit (start (arg (exe, args)) output) 0 exe
 
-let start : bytes -> bytes -> u32 :=
-  | words output -> (
-    let inside := arg ("-C", arg (path_arg 2, path_args words 0));
+let start : argv -> bytes -> u32 :=
+  | args output -> (
+    let inside := arg ("-C", arg (path_arg 2, args));
     launch (arg ("/usr/bin/env", inside)) output
   )
 
@@ -79,7 +83,7 @@ let below : bytes -> bytes :=
 let copy : bytes -> u32 :=
   | paths -> (
     let into := arg ("-rLt", arg (tree 0, path_args paths 0));
-    let args := arg ("/usr/bin/cp", arg ("--parents", into));
+    let args := arg (program_bytes "cp", arg ("--parents", into));
     expect_exit (launch args "reuse.out") 0 "copy the inputs of the suites"
   )
 
@@ -88,23 +92,28 @@ let {super} tree : u32 -> bytes :=
 
 let look_up : board -> bytes -> u32 :=
   | b results -> (
-    let sums  := "/usr/bin/sha256sum ";
-    let each  := append_bytes "/usr/bin/find tree -type f -exec " sums;
-    let _     := step (append_bytes each "{} +") "tree.files";
-    let _     := step "LC_ALL=C /usr/bin/sort tree.files" "tree.sums";
+    let sums  := program_bytes "sha256sum";
+    let each  := arg (sums, path_args "{} +" 0);
+    let files := arg ("f",    arg ("-exec", each));
+    let find  := arg ("tree", arg ("-type", files));
+    let _     := step (program_bytes "find") find "tree.files";
+    let sort  := arg (program_bytes "sort", arg ("tree.files", no_args));
+    let pid   := start (arg ("LC_ALL=C", sort)) "tree.sums";
+    let _     := expect_exit pid 0 "sort tree.files";
     let files := append_bytes "tree.sums " (inputs.basic_tools 0);
-    let _     := step (append_bytes sums files) "tools.sums";
-    let _     := step (append_bytes sums (inputs.full_tools 0)) "full.sums";
+    let _     := step sums (path_args files 0) "tools.sums";
+    let _     := step sums (path_args (inputs.full_tools 0) 0) "full.sums";
     // A system without one of these files has no line for it.
-    let pid := start (append_bytes sums (inputs.system 0)) "system.sums";
+    let pid := start (arg (sums, path_args (inputs.system 0) 0)) "system.sums";
     let _   := wait_process pid;
     // Some suites run more of their programs on a processor with AVX2.
-    let pid   := start "/usr/bin/grep -owm1 avx2 /proc/cpuinfo" "processor";
+    let grep  := arg (program_bytes "grep", path_args "-owm1 avx2 /proc/cpuinfo" 0);
+    let pid   := start grep "processor";
     let _     := wait_process pid;
     let host  := append_bytes (text "system.sums") (text "processor");
     let seen  := append_bytes scheme (append_bytes (text "tools.sums") host);
     let names := key_files b seen (text "full.sums") 0;
-    let _     := step (append_bytes sums names) "keys";
+    let _     := step sums (path_args names 0) "keys";
     take b (text "keys") (lines_of results) 0 0
   )
 
