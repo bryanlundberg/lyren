@@ -305,30 +305,23 @@ writers and every installed B0 against the corresponding clean compilation.
 It exercises the binary parser, host hash provider, parent and worker pipes
 and installation. The optional loopback run uses the original helper too.
 
-[inline_reads.lyr](inline_reads.lyr) builds a separate helper with
-[test probes](read_trace.lyr) for the native field scan. Its trace
-records each cursor, slice, source range, buffer size and digit load.
-The [read proof](../../../tests/dependent/cache_reads.lyr) checks the
-eight field ranges and relates the observed bytes to the original record.
-The transport replay uses a helper without these probes.
+[inline_reads.lyr](inline_reads.lyr) [traces](read_trace.lyr) each cursor,
+slice, range, buffer size and digit load in a separate helper. The
+[read proof](../../../tests/dependent/cache_reads.lyr) relates the eight
+field ranges and observed bytes to the original record.
 
-[inline_origins.lyr](inline_origins.lyr) runs a separate helper with
-[probes](origin_trace.lyr) on the slot load and call to `checked_part`.
-The [origin proof](../../../tests/dependent/cache_origins.lyr) checks the
-whole history against the original widths, payload, claimed digests and
-independent hashes. It includes every omitted frame. The replay also checks
-that a failure at the last provider result suppresses the entire reply.
+[inline_origins.lyr](inline_origins.lyr) [traces](origin_trace.lyr) slot loads
+and `checked_part`. The [origin proof](../../../tests/dependent/cache_origins.lyr)
+checks every frame and omission against the widths, payload, claims and
+independent hashes. A failed last provider result must suppress the reply.
 
-[inline_provider.lyr](inline_provider.lyr) repeats the four-hit packet
-with a [trace](provider_trace.lyr) of the shared hash command and parser.
-It checks each descriptor label against the command argument and each
-stored digest against both the corresponding input line and an independent
-hash. The [provider proof](../../../tests/dependent/cache_provider.lyr)
-checks the slot offsets, decimal names and final cursor. The entire
-remaining output must match the previous origin run. Two identical bodies
-still require different labels. Interchanging their lines must suppress
-the whole reply. A synthetic run of `part_keys` also tests all prefixes
-and all single NUL substitutions in a reply with variable-width names.
+[inline_provider.lyr](inline_provider.lyr) [traces](provider_trace.lyr)
+the four-hit packet. It matches labels to arguments, stored digests to
+input lines and independent hashes, and output to the origin run. The
+[provider proof](../../../tests/dependent/cache_provider.lyr) checks slot
+offsets, decimal names and the final cursor. Swapping lines for identical
+bodies must suppress the reply. With variable-width names `part_keys`
+rejects all short prefixes and single NUL substitutions.
 
 ### Inline file staging
 
@@ -359,14 +352,11 @@ or changing the final byte of a file view must give E37.
 
 ### Hash inputs after exec
 
-[inline_exec.lyr](inline_exec.lyr) runs the staging helper four more
-times. The [child probe](exec_trace.lyr) starts through the production
-`start_capture`. Before opening its own files it records the result of
-seeking at the current position on descriptors 3 through 31. A zero byte
-means EBADF, one means position zero and two means any other result.
-The fixture rejects relevant descriptors outside this range. It checks
-only the four inputs and five private descriptors. It makes no claim
-about unrelated inherited files.
+[inline_exec.lyr](inline_exec.lyr) starts the [child probe](exec_trace.lyr)
+through `start_capture`. Before opening files it seeks on descriptors 3
+through 31. Zero means EBADF, one means position zero and two means any
+other result. The fixture checks only the four inputs and five private
+descriptors and rejects any of those outside this range.
 
 Each `exec0.bin` through `exec3.bin` holds this 32-byte table and the
 four file views in argument order. Compare with the parent before
