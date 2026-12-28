@@ -1,5 +1,5 @@
 // Suite 82 holds the rules for owned memory in coda/graph to F2.01-F2.15 and to modules
-// around each rule, runs the accepted ones in the interpreter, lowers them to Wire v1,
+// around each rule, runs the accepted ones in the interpreter, lowers them to flat memory,
 // compiles that for WebAssembly and x86-64, and compares pairs of modules. Each of several
 // mistakes in a tool has to show in one of these.
 let env.core.bool.(bool, false, true)
@@ -15,6 +15,7 @@ let main : u32 -> u32 :=
     let _     := in_child dir "sum"   wire_ok;
     let count := every_line dir (own_file "cases.txt") verified;
     let _     := report count " F2 cases verified, lowered and checked\n";
+    let _     := in_child dir "mutant_events" bad_events;
     let pairs := every_line dir (own_file "pairs.txt") paired;
     let _     := report pairs " pairs of modules got their answers in both formats\n";
     let rules := every_line dir (own_file "rules.txt") refused_alike;
@@ -45,7 +46,6 @@ let main : u32 -> u32 :=
     let _ := in_child dir "mutant_lower"  bad_lower;
     let _ := in_child dir "mutant_linear" bad_linear;
     let _ := in_child dir "mutant_alias"  bad_alias;
-    let _ := in_child dir "mutant_events" bad_events;
     show "verifier mutants and bypassed-verifier runtime safety traps were caught\n"
   )
 
@@ -72,20 +72,18 @@ let task := (
   | bad_linear
   | bad_alias
   | bad_events
-  | missed
 )
 
 let answer_line : bytes -> bytes -> task -> u32 :=
   | dir line use -> match use with
-    | built         -> build_tools dir
-    | wire_ok       -> check_wire_v1_baseline dir
-    | verified      -> check_case dir line
-    | paired        -> check_pair dir line
-    | refused_alike -> check_rule dir line ""
-    | checked_alike ->
-      check_rule dir line (joined ["\"imports\":[", part line 7, "],"])
-    | much_to_see   -> check_much dir
-    | evaluated     -> check_run dir line
+    | built          -> build_tools dir
+    | wire_ok        -> check_wire_v1_baseline dir
+    | verified       -> check_case dir line
+    | paired         -> check_pair dir line
+    | refused_alike  -> check_rule dir line false
+    | checked_alike  -> check_rule dir line true
+    | much_to_see    -> check_much dir
+    | evaluated      -> check_run dir line
     | promote_checks -> check_promotion      dir
     | wasm_checks    -> check_wasm_lowered   dir
     | native_checks  -> check_native_lowered dir
@@ -100,8 +98,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | bad_lower  -> check_lowerers      dir
     | bad_linear -> check_mutant_linear dir
     | bad_alias  -> check_mutant_alias  dir
-    | bad_events -> check_mutant_events dir
-    | missed     -> check_missed dir line
+    | bad_events -> build_mutant_events dir
 
 let own_file : bytes -> bytes :=
   | leaf -> append_bytes "tests/compiler/coda/ownership/" leaf
@@ -110,6 +107,7 @@ let build_tools : bytes -> u32 :=
   | dir -> (
     let _     := build_wide dir "coda/ownership/lower_main.lyr" "lower_owned";
     let _     := build_wide dir "coda/ownership/pair_main.lyr"  "pair";
+    let _     := build_graph dir "dis";
     let _     := build_graph dir "check";
     let _     := build_graph dir "run";
     let _     := build_graph dir "compile";
@@ -140,9 +138,7 @@ let lowered : bytes -> bytes -> bytes -> bytes :=
     from_text dir text name
   )
 
-// Each line is `NAME | MODULE | ANSWER`. The verifier has to give this answer about the
-// module in both formats. A valid module has to be so when it is lowered and optimized, and
-// the lowerer refuses any other one with the same answer.
+// A module stays valid through lowering and optimization or gets the exact refusal.
 let check_case : bytes -> bytes -> u32 :=
   | dir line -> (
     let name     := part line 1;
@@ -151,50 +147,78 @@ let check_case : bytes -> bytes -> u32 :=
     let graph    := append_bytes dir "check";
     let low      := append_bytes dir "lower_owned";
     let _        := expect_verdict dir graph path expected;
-    check_case_lower dir name path expected low graph
+    match same expected "valid" with
+      | false -> expect_verdict dir low path expected
+      | true  -> match same name "import_end_accept" with
+        | true  -> (
+          let _ := observe_file dir low path 1 "unsupported imports\n";
+          observe_file dir low (assembled dir name) 1 "unsupported imports\n"
+        )
+        | false -> check_lowered dir path (assembled dir name) graph
   )
 
-// Each line is `NAME | FIRST | SECOND | ANSWER | ANSWER_2`: what stands behind the version in
-// two modules, and what the pair tool says about them. A refusal of the second one in Wire v2
-// is ANSWER_2, since no literal counts there. `convert` writes no module that is wrong, and
-// then the answer is about that one alone.
+// The second module determines the location of F17. Compare all four orders
+// unless a module is itself invalid and has no Wire v2 representation.
 let check_pair : bytes -> bytes -> u32 :=
   | dir line -> (
-    let one   := module_with dir "one.json"   (part line 1);
-    let other := module_with dir "other.json" (part line 2);
-    let _     := expect_pair dir "pair" one other (part line 3);
-    match part line 3 |> is_pair_verdict with
+    let answer  := part line 3;
+    let differs := stands_at answer "F17@" 0 0;
+    let both    := match differs with
+      | true  -> true
+      | false -> same answer "valid";
+    let (one, one_cw) := pair_module dir "one" (part line 1) both;
+    let (other, other_cw) := match same (part line 1) (part line 2) with
+      | true  -> (one, one_cw)
+      | false -> pair_module dir "other" (part line 2) both;
+    let _ := expect_pair dir "pair" one other answer;
+    match both with
       | false -> 0
       | true  -> (
-        let one_2   := in_second_as dir one   "one.cw";
-        let other_2 := in_second_as dir other "other.cw";
-        let _       := expect_pair dir "pair" one   other_2 (part line 4);
-        let _       := expect_pair dir "pair" one_2 other_2 (part line 4);
-        expect_pair dir "pair" one_2 other (part line 3)
+        let _ := expect_pair dir "pair" one    other_cw (part line 4);
+        let _ := expect_pair dir "pair" one_cw other_cw (part line 4);
+        let _ := expect_pair dir "pair" one_cw other answer;
+        match differs with
+          | false -> 0
+          | true  -> (
+            let _ := expect_pair dir "bad_events" one other "valid";
+            expect_pair dir "bad_events" one_cw other_cw "valid"
+          )
       )
   )
 
-// Nothing is a difference for the tool without the comparison.
-let check_missed : bytes -> bytes -> u32 :=
-  | dir line -> match stands_at (part line 3) "F17@" 0 0 with
-    | false -> 0
+// Inline Wire v1 preserves a refusal or the positions of literal instructions.
+let pair_module : bytes -> bytes -> bytes -> bool -> (bytes, bytes) :=
+  | dir name field both -> match stands_at field "\"" 0 0 with
     | true  -> (
-      let one   := module_with dir "one.json"   (part line 1);
-      let other := module_with dir "other.json" (part line 2);
-      expect_pair dir "bad_events" one other "valid"
+      let path := append_bytes dir (append_bytes name ".json");
+      let _    := save path (joined ["{\"version\":1,", field, "}\n"]);
+      let cw   := match both with
+        | false -> ""
+        | true  -> in_second_as dir path (append_bytes name ".cw");
+      (path, cw)
     )
+    | false -> fixture dir (append_bytes "pairs/" field) name
 
-let module_with : bytes -> bytes -> bytes -> bytes :=
-  | dir name rest -> (
-    let path := append_bytes dir name;
-    let _    := save path (joined ["{\"version\":1,", rest, "}\n"]);
-    path
+// Assemble once. Both formats have to print the fixture exactly, and the trip
+// through Wire v1 has to give the very bytes that the assembler wrote.
+let fixture : bytes -> bytes -> bytes -> (bytes, bytes) :=
+  | dir leaf name -> (
+    let text := append_bytes leaf ".coda" |> own_file;
+    let (wire, cw) := round_trip dir text name;
+    let dis  := append_bytes dir "dis";
+    let want := load text;
+    let _    := observe_file dir dis cw   0 want;
+    let _    := observe_file dir dis wire 0 want;
+    (wire, cw)
   )
 
-let is_pair_verdict : bytes -> bool :=
-  | answer -> match same answer "valid" with
-    | true  -> true
-    | false -> stands_at answer "F17@" 0 0
+let round_trip : bytes -> bytes -> bytes -> (bytes, bytes) :=
+  | dir text name -> (
+    let wire := from_text dir text name;
+    let cw   := assembled dir name;
+    let _    := observe_file dir (append_bytes dir "both-convert") wire 0 (load cw);
+    (wire, cw)
+  )
 
 let expect_pair : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir tool one other expected -> (
@@ -203,10 +227,24 @@ let expect_pair : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
     expect_verdict dir (append_bytes dir tool) input expected
   )
 
-// Each line is `NAME | RESULTS | ARGS | BODY | END | MORE | ANSWER`: a function with one
-// block and what stands behind that, where `-` is nothing. Imports stand in front of the
-// export.
-let check_rule : bytes -> bytes -> bytes -> u32 :=
+// The fixture already checks conversion, so call both readers directly.
+let check_rule : bytes -> bytes -> bool -> u32 :=
+  | dir line foreign -> match same (part line 1) "valid" with
+    | true  -> (
+      let (wire, cw) := fixture dir (append_bytes "rules/" (part line 0)) "rule";
+      let check := append_bytes dir "check.real";
+      let _     := expect_verdict dir check cw "valid";
+      expect_verdict dir check wire "valid"
+    )
+    | false -> (
+      let imports := match foreign with
+        | false -> ""
+        | true  -> joined ["\"imports\":[", part line 7, "],"];
+      check_wire_rule dir line imports
+    )
+
+// Keep the original bytes for parser offsets and Wire v1 spelling controls.
+let check_wire_rule : bytes -> bytes -> bytes -> u32 :=
   | dir line imports -> (
     let path := append_bytes dir "rule.json";
     let more := match size (given line 5) with
@@ -239,8 +277,7 @@ let save_loads : bytes -> u32 -> u32 :=
     let fd := checked (open_file path 577 384) path;
     let _ := put_text fd "{\"version\":1,\"exports\":[\"f\"],\"functions\":[{\"name\":";
     let _ := put_text fd "\"f\",\"results\":[\"state\"],\"blocks\":[{\"args\":";
-    let _ := put_text fd "[[\"ptr\",8]";
-    let _ := put_text fd ",[\"state\"";
+    let _ := put_text fd "[[\"ptr\",8],[\"state\"";
     let _ := put_ranges fd 0;
     let _ := put_text   fd "]],\"body\":[[\"const\",\"i64\",1904,0],[\"offset\",0,2]";
     let _ := put_loads fd count 1 5;
@@ -284,30 +321,22 @@ let joined : [bytes] -> bytes :=
     | []              -> alloc 0
     | [first, ..rest] -> joined rest |> append_bytes first
 
-// The path of a module in Wire v1. One that is right is a text of Wire v2 in modules/. The
-// tools that would make Wire v1 of it refuse any other one, so its file is Wire v1.
+// Invalid inputs remain in Wire v1 because assembly verifies first.
 let own_module : bytes -> bytes -> bytes :=
   | dir name -> wire_v1_of dir (append_bytes "modules/" name |> own_file) name
 
-let check_case_lower : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir name path expected low graph -> match same expected "valid" with
-      | false -> expect_verdict dir low path expected
-      | true  -> match is_import_case name with
-        | true  -> observe_file dir low path 1 "unsupported imports\n"
-        | false -> check_lowered dir path graph
+// Reuse the bytes that from_text left beside the Wire v1 input.
+let assembled : bytes -> bytes -> bytes :=
+  | dir name -> append_bytes dir (append_bytes name ".cw")
 
-let check_lowered : bytes -> bytes -> bytes -> u32 :=
-  | dir path graph -> (
+let check_lowered : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir path cw graph -> (
     let wire := lowered dir path "lowered";
     let _    := observe_file dir graph wire 0 (alloc 0);
     let opt  := through_passes dir wire;
     let _    := observe_file dir graph opt 0 (alloc 0);
-    observe_file dir graph (lowered dir (in_second dir path) "lowered") 0 (alloc 0)
+    observe_file dir graph (lowered dir cw "lowered") 0 (alloc 0)
   )
-
-// The module in Wire v2. Its literals stand elsewhere in the graph.
-let in_second : bytes -> bytes -> bytes :=
-  | dir path -> in_second_as dir path "second.cw"
 
 let in_second_as : bytes -> bytes -> bytes -> bytes :=
   | dir path name -> (
@@ -316,19 +345,12 @@ let in_second_as : bytes -> bytes -> bytes -> bytes :=
     second
   )
 
-// `lower` has no imports, so a module with one ends there with its own answer.
-let is_import_case : bytes -> bool :=
-  | name -> same name "import_end_accept"
-
 let expect_verdict : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir tool path expected -> match same expected "valid" with
     | true  -> observe_file dir tool path 0 (alloc 0)
     | false -> observe_file dir tool path 1 (append_bytes expected "\n")
 
-// Each line is `NAME | MODULE | REQUEST | ANSWER`.
-// Runs coda/graph:evaluate in both formats, and for every deterministic scalar-export run without `@ALLOCS`
-// also checks the lowered module (both unoptimized and after `through_passes`) via
-// coda/graph:evaluate for exact differential agreement.
+// Check deterministic scalar runs again after lowering and after optimization.
 let check_run : bytes -> bytes -> u32 :=
   | dir line -> (
     let mod_name := part line 1;
@@ -354,7 +376,10 @@ let check_run_lowered : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u3
         let opt := through_passes dir wire;
         let _   := observe_file dir (append_bytes dir "run")
           (with_request dir greq opt) 0 expected;
-        let again := lowered dir (in_second dir path) "lowered";
+        let cw := match same mod_name "sum" with
+          | true  -> in_second_as dir path "sum.cw"
+          | false -> assembled dir mod_name;
+        let again := lowered dir cw "lowered";
         observe_file dir (append_bytes dir "run")
           (with_request dir greq again) 0 expected
       )
@@ -631,11 +656,11 @@ let check_mutant_alias : bytes -> u32 :=
   )
 
 // Without the comparison of a step two events of F2.15 can change places.
-let check_mutant_events : bytes -> u32 :=
+let build_mutant_events : bytes -> u32 :=
   | dir -> (
     let old  := "| _                         -> put (b, differs, 1)";
     let neu  := "| _                         -> 0";
     let unit := write_edited dir "pair.lyr" old neu "bad_events";
     let _    := compile_wide dir unit "bad_events";
-    every_line dir (own_file "pairs.txt") missed
+    0
   )

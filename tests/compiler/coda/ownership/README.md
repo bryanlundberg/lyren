@@ -22,7 +22,8 @@ NAME | MODULE | ANSWER
   it, so nothing makes a `.cw` module of it for the other tools.
 - `ANSWER` is what `coda/graph:verify` says about the module in either format: `valid` for
   exit status 0 with silent stdout, or an exact refusal line with exit status 1.
-- Every `valid` module is also lowered by `//coda/ownership:lower` to a text of
+- Except for `import_end_accept`, which must get `unsupported imports`, each valid
+  module is also lowered by `//coda/ownership:lower` to a text of
   Wire v2, assembled by `//coda/graph:coda_asm`, verified by
   `//coda/graph:verify`, optimized by `//coda/graph:optimize` and re-verified.
   Invalid F2 modules are confirmed to be refused by `//coda/ownership:lower` with
@@ -35,12 +36,27 @@ modules:
 NAME | FIRST | SECOND | ANSWER | ANSWER_2
 ```
 
-- FIRST and SECOND are what stands behind the version in each module.
+- `FIRST` and `SECOND` name [pairs](pairs/) files without `.coda`. For example,
+  [f2_15](pairs/f2_15.coda) and [stores_swapped](pairs/stores_swapped.coda)
+  write the same two bytes in the same order while storing them in a different order.
+- A field starting with `"` still gives what follows the version in Wire v1.
+  Keep invalid inputs here, along with literal instructions whose position matters.
+  `plain_step_gone` drops an unused literal. In `f2_15_refuse`, printing one literal
+  per use would move the refusal from step 7 to 8. Dropping an unused literal in
+  `later_block` would move it from step 2 to 1.
 - The suite passes each pair in all four mixes of the formats. `ANSWER_2` is about a second
   module in Wire v2, where no literal counts in a place. A refusal of one module alone comes
   before that, so such a pair stays in Wire v1.
 
-Each line of [rules.txt](rules.txt) holds the verifier to one rule:
+For each text in [pairs](pairs/) or [rules](rules/), the suite assembles it once
+and passes those bytes directly to the tool. For comparison it also asks `convert`
+for Wire v1. Converting back must give exactly the assembled bytes, and
+[`coda_dis`](../../../../coda/graph/dis.md) must print the exact file from either
+format. The event comparison mutant has to miss every F17 in both formats.
+
+In [rules.txt](rules.txt) and [foreign.txt](foreign.txt), `NAME | valid` checks
+[rules/NAME.coda](rules/) in both formats. Keep the following longer form for
+refusals and controls that need the original Wire v1 spelling:
 
 ```text
 NAME | RESULTS | ARGS | BODY | END | MORE | ANSWER
@@ -48,13 +64,16 @@ NAME | RESULTS | ARGS | BODY | END | MORE | ANSWER
 
 - The suite makes a function `f` of the first columns, whose first block has ARGS,
   BODY and END. MORE has the blocks behind it, and `-` stands for nothing.
+- `state_empty` and `type_one` compare different spellings of an empty state or a
+  pointer aligned to one byte. Wire v2 gives each type just one spelling.
 - The rows from `loop_pointer` to `tail_one_way` are about joins, splits and tail calls. A
   program could read or free what is not there without each of these rules.
 - The rows from `two_names_read` on are programs that would use memory that is gone or was
   never written, each with a control beside it.
 - `literal_bound` and `literal_bound_past` have an amount that names a literal, which
   `convert` writes as a number.
-- `empty_behind_all` and `empty_in_front` lend the same ranges in two orders. In
+- `empty_behind_all` and `empty_in_front` lend the same ranges in two orders. The
+  second needs Wire v1 since canonical Wire v2 sorts grants. In
   `open_end_comes_back` nobody can show that the range lies inside of its object, and it
   comes back as it went.
 - In `factor_large_none` a test shows that the index is 0. In `factor_large_one` it can be
@@ -62,7 +81,7 @@ NAME | RESULTS | ARGS | BODY | END | MORE | ANSWER
 - The rows from `shared_store` on are about
   [shared grants](../../../../coda/graph/owned.md#shared-grants).
 
-Each line of [foreign.txt](foreign.txt) has the same columns and then the list of the
+In [foreign.txt](foreign.txt) the long form adds a final column with the list of
 [imports](../../../../coda/graph/owned.md#imports) that `f` can call. In the rows from
 `read_back_by_another_name` on, two names stand for one object, or an owner comes from
 nowhere. Those from `function_gives_what_the_caller_has` on do the same through a function
@@ -133,10 +152,12 @@ needed. No drawn module shows that for some parts of the rules. That the object 
 is also found by other rules. A place of a child that was written does no harm in a run.
 The interpreter refuses a tree of another shape itself.
 
-[draw_slots.lyr](draw_slots.lyr) writes 240 modules for the lowerer, whose slots go through a
-loop, a branch and an `invoke`. In a third of them each slot can become a value, in another
-one some can, and the rest needs a frame. A module and what it is lowered to have to write
-and return the same. Four mistakes in the lowerer show in one of these each.
+[draw_slots.lyr](draw_slots.lyr) writes 240 modules in ASCII `.coda`. Their slots
+go through a loop, a branch and an `invoke`. In a third of them each slot can
+become a value, in another third some can, and the rest need a frame. The suite
+checks the exact ASCII text and canonical bytes, then compares both formats
+before and after lowering. All runs must write and return the same bytes.
+Four mistakes in the lowerer each change the result of a selected seed.
 
 The suite also confirms that `//coda/graph:evaluate` refuses invalid F2
 modules before executing them, runs a bypassed-verifier mutant (`eval_unchecked`)
