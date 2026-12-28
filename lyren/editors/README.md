@@ -48,7 +48,7 @@ The Vim and Neovim packages contain `ftdetect/lyren.vim`,
 `ftplugin/lyren.vim` and `syntax/lyren.vim`. They give `.lyr` files the
 `lyren` filetype, `//` comments for commenting commands, two-space
 indentation and highlighting for reserved words, numerals, one-line
-strings and comments.
+strings, character literals and comments.
 
 The Neovim package adds `lsp/lyren.lua` and `plugin/lyren.lua`. Neovim 0.11
 and later start `lyr lsp` for every Lyren buffer, with the nearest
@@ -73,8 +73,9 @@ highlights only with a tree-sitter grammar, and there is no Lyren grammar,
 so Lyren text stays unhighlighted in Helix.
 
 The Emacs file defines `lyren-mode` with `//` comments, two-space
-indentation and highlighting for reserved words and numerals, and selects
-it for `.lyr` files. With Emacs 29 or later it registers `lyr lsp` with the
+indentation and highlighting for reserved words and numerals, where
+strings and character literals keep the string syntax, and selects it for
+`.lyr` files. With Emacs 29 or later it registers `lyr lsp` with the
 built-in Eglot client and starts Eglot in every Lyren buffer. Earlier
 releases keep the mode without the server. The init block loads the mode
 file by absolute path.
@@ -83,7 +84,9 @@ VS Code, VSCodium, Cursor and Windsurf share one declarative extension,
 `lyren.lyren` version 0.1.0, in `lyren.lyren-0.1.0` below the editor's
 extensions directory. It contributes the `lyren` language for `.lyr` files,
 `//` comments, bracket matching and auto-closing pairs, and a TextMate
-grammar for reserved words, numerals, strings and comments. These editors
+grammar for reserved words, numerals, strings, character literals and
+comments. A character literal ends at its next quote or at the end of its
+line, as the lexer ends it, so the quote of `'"'` opens no string. These editors
 start a language server only from extension code, and this repository
 ships no JavaScript, so **the extension does not start `lyr lsp`**. There
 is no hover, completion or formatting in these editors yet. Other Lyren
@@ -121,7 +124,8 @@ Close the editor before running setup, so it does not rewrite the registry
 at the same time.
 
 Sublime Text loads `Packages/Lyren` with a TextMate grammar
-`Lyren.tmLanguage` for the same words, numerals, strings and comments,
+`Lyren.tmLanguage` for the same words, numerals, strings, character
+literals and comments,
 `Comments.tmPreferences` for Toggle Comment and `Lyren.sublime-settings`
 for two-space indentation with spaces. Sublime Text reaches language servers
 only through the LSP package from Package Control, which setup does not
