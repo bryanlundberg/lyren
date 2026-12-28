@@ -28,42 +28,66 @@ let remember_effect : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e head word -> match true with
     | _ when word = 0           -> 0
     | _ when elaborate_failed e -> 0
-    | _ when 0 < load_word e unlisted_head           -> 0
     | _ when opposite (node_kind b head = tree_name) -> 0
     | _ -> (
-      let row  := load_word e allowed_row;
-      let name := match true with
-        | _ when opposite (row < attempt_row)      -> 0
-        | _ when holds_letter e row                -> 0
-        | _ when lacks_bit word row effect_diverge -> effect_diverge
-        | _ when lacks_bit word row effect_log     -> effect_log
-        | _ when lacks_bit word row effect_sync    -> effect_sync
-        | _ -> missing_request e row (names_of word);
-      match name with
-        | 0 -> 0
+      let row := load_word e allowed_row;
+      match true with
+        | _ when opposite (row < attempt_row) -> 0
+        | _ when holds_letter e row           -> 0
         | _ -> (
-          let _ := store_word e unlisted_head head;
-          store_word e unlisted_name name
+          // main has to answer its operations first, so such a call takes the place
+          // of an earlier one that asked for something else.
+          let name  := declaration_name e (load_word e top_declaration);
+          let asked := match names_entry b name with
+            | false -> 0
+            | true  -> missing_request e row (names_of word) first_operation;
+          let noted := match load_word e unlisted_head with
+            | 0 -> false
+            | _ -> is_operation (load_word e unlisted_name);
+          let first := match noted with
+            | true  -> 0
+            | false -> asked;
+          match true with
+            | _ when 0 < first -> keep_unlisted e head first
+            | _ when 0 < load_word e unlisted_head -> 0
+            | _ -> keep_unlisted e head (missing_effect e row word)
         )
     )
+
+let keep_unlisted : bytes -> u32 -> u32 -> u32 :=
+  | e head name -> match name with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word e unlisted_head head;
+      store_word e unlisted_name name
+    )
+
+let missing_effect : bytes -> u32 -> u32 -> u32 :=
+  | e row word -> match true with
+    | _ when lacks_bit word row effect_diverge -> effect_diverge
+    | _ when lacks_bit word row effect_log     -> effect_log
+    | _ when lacks_bit word row effect_sync    -> effect_sync
+    | _ -> missing_request e row (names_of word) 0
 
 let lacks_bit : u32 -> u32 -> u32 -> bool :=
   | word row bit -> match row_has word bit with
     | false -> false
     | true  -> opposite (row_has row bit)
 
-let missing_request : bytes -> u32 -> u32 -> u32 :=
-  | e row names -> match names with
+// The first request or operation from the name floor on that the row lacks.
+let missing_request : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e row names floor -> match names with
     | 0 -> 0
     | _ -> (
       let name    := first_name e names;
       let missing := match true with
+        | _ when name < floor -> false
         | _ when opposite (told_effect name = effect_asks) -> false
         | _ when covers e row name -> false
         | _ -> entry_of e (names_of row) (plain_entry e name) = 0;
       match missing with
         | true  -> name
-        | false -> missing_request e row (later_names e names)
+        | false -> missing_request e row (later_names e names) floor
     )
 
 // The body of attempt e may fail with e, whatever stands around it, and chapter 21 fixes

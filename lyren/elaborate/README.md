@@ -463,6 +463,11 @@ the row would hold two operations of one name, the unit declares another of that
 or the operation is private to another module. The imports of a module are gone when
 the reason is written, so another operation counts even where none imports it.
 
+No row is suggested where `main` leaves an operation of the program open, since the host
+does not know it. `open` gives the operation and, if one is known, the name at the call,
+as in `open	ask u32	ask`. [host.lyr](host.lyr) decides what `main` may name, for the
+verdict and for the reason.
+
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
 `stated` it is the source of an equality. Where a type lacks a field, the names of those

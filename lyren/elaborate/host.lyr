@@ -198,7 +198,7 @@ let byte_type : bytes -> u32 -> u32 :=
 // What main still requests goes to the host, chapter 30. The host answers every
 // effect but unsafe, which is no request for an answer: an unchecked access has nobody
 // behind main who could say why it is right. Neither does it know an operation of the
-// program.
+// program. The messages on the row of main read both from here.
 let check_entry : bytes -> bytes -> u32 -> u32 :=
   | b e index -> match index < declaration_count e with
     | false -> 0
@@ -208,13 +208,18 @@ let check_entry : bytes -> bytes -> u32 -> u32 :=
       match true with
         | _ when opposite (names_entry b name) -> check_entry b e (index + 1)
         | _ when elaborate_failed e            -> 0
-        | _ when opposite (type_kind e ty = type_arrow)               -> 0
-        | _ when opposite (type_kind e (type_first e ty) = type_unit) -> 0
+        | _ when opposite (takes_nothing e ty) -> 0
         | _ when row_has (type_effects e ty) effect_unsafe ->
           reject_rule e rule_effect (node_start b name)
-        | _ when holds_entry e (type_effects e ty) ->
-          reject_rule e rule_effect (node_start b name)
-        | _                                        -> 0
+        | _ -> (
+          let left := open_operation e (type_effects e ty);
+          match left with
+            | 0 -> 0
+            | _ -> (
+              let _ := note_reason e reason_open left 0;
+              reject_rule e rule_effect (node_start b name)
+            )
+        )
     )
 
 // main of the root module.
@@ -222,3 +227,19 @@ let names_entry : bytes -> u32 -> bool :=
   | b name -> match name_module b name with
     | 0 -> text_is b name 4 (packed 109 97 105 110) 0
     | _ -> false
+
+// Only a main that takes () is the one that the host calls.
+let takes_nothing : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e ty = type_arrow with
+    | false -> false
+    | true  -> type_kind e (type_first e ty) = type_unit
+
+// The first operation of the program in a row, or zero.
+let open_operation : bytes -> u32 -> u32 :=
+  | e word -> first_operation_in e (names_of word)
+
+let first_operation_in : bytes -> u32 -> u32 :=
+  | e names -> match names with
+    | 0 -> 0
+    | _ when is_operation (first_name e names) -> first_name e names
+    | _ -> first_operation_in e (later_names e names)

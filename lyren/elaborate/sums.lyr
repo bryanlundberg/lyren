@@ -549,8 +549,8 @@ let effect_error : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // A signature whose effects do not admit the declaration's. The comparison
 // with word 72 at 2 leaves out what storage requests.
-let signature_error : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e written found at -> (
+let signature_error : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e written found entry at -> (
     let _    := store_word e 72 2;
     let _    := store_word e elaborate_signed 1;
     let fits := unify e written found;
@@ -563,9 +563,21 @@ let signature_error : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when head = 0             -> false
       | _ when name < first_request -> row_has body name
       | _                           -> has_name e (names_of body) name;
-    let _ := match kept with
-      | true  -> note_call e name found head
-      | false -> note_reason e reason_row written found;
+    let shown := match entry with
+      | false -> 0
+      | true  -> type_effects e (resolve e found);
+    let left := open_operation e shown;
+    let asks := match kept with
+      | false -> false
+      | true  -> is_operation name;
+    let _ := match true with
+      | _ when 0 < left -> match asks with
+        | true  -> note_open e name head
+        | false -> note_open e left 0
+      // No row of main may name unsafe, so none is to be shown.
+      | _ when row_has shown effect_unsafe -> note_reason e reason_row 0       0
+      | _ when kept -> note_call   e name       found   head
+      | _           -> note_reason e reason_row written found;
     hidden_storage e fits at
   )
 
@@ -575,6 +587,20 @@ let note_call : bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> 0
       | false -> store_word e told_call ((head - syntax_node_base) / 20 + 1);
     note_reason e reason_unlisted name found
+  )
+
+// An operation that main leaves open, and the call that requests it if one is known.
+let note_open : bytes -> u32 -> u32 -> u32 :=
+  | e name head -> (
+    let known := match head with
+      | 0 -> false
+      | _ -> opposite (elaborate_failed e);
+    match known with
+      | false -> note_reason e reason_open name 0
+      | true  -> (
+        let _ := store_word e told_call ((head - syntax_node_base) / 20 + 1);
+        note_reason e reason_open name 1
+      )
   )
 
 let hidden_storage : bytes -> bool -> u32 -> u32 :=
