@@ -1,0 +1,253 @@
+// What a type contains, for the rules that have to know: a cell of the top level, a
+// guard across a wait, a duty that nobody takes. One walk answers all of them. It looks
+// into type arguments, into the fields of a declared record and into the payloads of a
+// declared sum, so none of these can hide something from one rule and not from another.
+// A new kind of content gets a bit here, and a new kind of container a row in
+// contents_from. The suite of tests/soundness puts each content into each container.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// A set of contents is a mask of these. The first three are the state that all who
+// reach a place share, see shared_contents.
+let content_cell    := 1
+
+let content_mutex   := 2
+
+let content_rw_lock := 4
+
+let shared_contents := 8
+
+let content_guard   := 8
+
+let content_duty    := 16
+
+// A function, which may have captured anything.
+let content_code := 32
+
+// The set of each declaration in a byte, behind the names of field_moves.lyr: zero until
+// somebody asks, and contents_known plus the set afterwards. While a walk has met the
+// declaration, it holds contents_met, or contents_behind if that was behind a loan only,
+// where not all counts.
+let contents_kept   := 61736
+
+let contents_met    := 1
+
+let contents_behind := 2
+
+let contents_known  := 128
+
+// Zero outside of a declaration, else a mask: that a walk goes through one, that it has
+// met others inside, that one of them is not checked yet, so nothing can be kept, and
+// that it is behind a loan.
+let contents_walk := 62760
+
+let walk_open     := 1
+
+let walk_nested   := 2
+
+let walk_unsure   := 4
+
+let walk_behind   := 8
+
+// Whether a value of this type contains what a bit of a set stands for.
+let contains : bytes -> u32 -> u32 -> bool :=
+  | e ty content -> mask_has (type_contents e ty) content
+
+// Whether a value of this type contains a cell, a mutex or a reader-writer lock.
+let contains_state : bytes -> u32 -> bool :=
+  | e ty -> 0 < type_contents e ty % shared_contents
+
+let type_contents : bytes -> u32 -> u32 :=
+  | e ty -> contents_from e ty 0
+
+// The set found, together with that of a type. An atomic cell counts as a cell. A cell, a
+// mutex and a lock show only themselves, since check_protected and the rules of cells
+// say what may go into one.
+let contents_from : bytes -> u32 -> u32 -> u32 :=
+  | e ty found -> (
+    let t     := resolve e ty;
+    let kind  := type_kind  e t;
+    let first := type_first e t;
+    match kind with
+      | _ when kind < type_nominal -> found
+      | 6  -> declared_contents e t first found
+      | 43 -> (
+        let given := match first with
+          | 0 -> found
+          | _ -> earlier_contents e first found;
+        declared_contents e t (type_second e t) given
+      )
+      | 8  -> only_contents e first content_guard found
+      | 9  -> only_contents e first content_guard found
+      | 10 -> function_contents e (type_second e t) found
+      | 11 -> later_contents e (type_second e t) found
+      | 14 when has_note e t note_duty -> with_flag found content_duty
+      | 15 -> with_flag found content_cell
+      | 16 -> fields_contents e first found
+      | 29 -> later_contents e first found
+      | 30 -> later_contents e first found
+      | 33 -> both_contents e t found
+      | 44 -> both_contents e t found
+      | 48 -> both_contents e t found
+      | 49 -> only_contents e (type_second e t) content_duty found
+      | 52 -> with_flag found content_cell
+      | 58 -> later_contents e first (with_flag found content_duty)
+      | 68 -> later_contents e first (with_flag found content_mutex)
+      | 69 -> later_contents e first (with_flag found content_guard)
+      | 77 -> later_contents e first (with_flag found content_rw_lock)
+      | 7  -> later_contents e first found
+      | 27 -> later_contents e first found
+      | 46 -> later_contents e first found
+      | _ when kind - 74 < 6 -> later_contents e first found
+      | _                    -> found
+  )
+
+// The last part of a type takes no level of depth, so a long tuple needs none.
+let later_contents : bytes -> u32 -> u32 -> u32 :=
+  | e ty found -> match ty with
+    | 0 -> found
+    | _ -> match elaborate_step e 0 with
+      | true  -> contents_from e ty found
+      | false -> found
+
+let earlier_contents : bytes -> u32 -> u32 -> u32 :=
+  | e ty found -> match branch e 0 with
+    | true  -> ascend e (contents_from e ty found)
+    | false -> found
+
+let both_contents : bytes -> u32 -> u32 -> u32 :=
+  | e t found -> (
+    let before := earlier_contents e (type_first e t) found;
+    later_contents e (type_second e t) before
+  )
+
+// A loan of a guard keeps its mutex locked, but a loan of anything else holds it at
+// another place. What the walk meets there may still come up in the value itself.
+let only_contents : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty content found -> (
+    let around := load_word e contents_walk;
+    let lent   := match around with
+      | 0 -> earlier_contents e ty 0
+      | _ -> (
+        let _     := store_word e contents_walk (with_flag around walk_behind);
+        let own   := earlier_contents e ty 0;
+        let after := load_word e contents_walk;
+        let _     := match mask_has around walk_behind with
+          | true  -> 0
+          | false -> store_word e contents_walk (without_flag after walk_behind);
+        own
+      );
+    copied_flag lent content found
+  )
+
+// A function shows no cell of its own, while one that gives a mutex or a lock counts as
+// a holder where its type stands by itself or as an argument.
+let function_contents : bytes -> u32 -> u32 -> u32 :=
+  | e result found -> (
+    let noted := with_flag found content_code;
+    match load_word e contents_walk with
+      | 0 -> (
+        let given := earlier_contents e result 0;
+        copied_flag given content_rw_lock (copied_flag given content_mutex noted)
+      )
+      | _ -> noted
+  )
+
+let copied_flag : u32 -> u32 -> u32 -> u32 :=
+  | from bit found -> match mask_has from bit with
+    | true  -> with_flag found bit
+    | false -> found
+
+let fields_contents : bytes -> u32 -> u32 -> u32 :=
+  | e field found -> match field with
+    | 0 -> found
+    | _ -> fields_contents e (next_field e field)
+      (earlier_contents e (field_type e field) found)
+
+// A declared type gives the same set each time, so it is kept. Types may lead back to
+// each other. One that the walk has met adds nothing, since all sets of a walk go into
+// that of the declaration where it began, and only this one is kept.
+let declared_contents : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t index found -> (
+    let place  := contents_kept + index;
+    let kept   := get (e, place);
+    let around := load_word e contents_walk;
+    let mark   := match mask_has around walk_behind with
+      | true  -> contents_behind
+      | false -> contents_met;
+    match true with
+      | _ when contents_known - 1 < kept -> unite found (kept - contents_known) 1
+      | _ when kept = contents_met       -> found
+      | _ when kept = mark               -> found
+      | _ when opposite (branch e 0)     -> found
+      | _ -> (
+        let inside := match around with
+          | 0 -> walk_open
+          | _ -> with_flag around walk_nested;
+        let _   := store_word e contents_walk inside;
+        let _   := put (e, place, mark);
+        let own := ascend e (parts_contents e t index 0);
+        let _   := match around with
+          | 0 -> keep_contents e place own
+          | _ -> 0;
+        unite found own 1
+      )
+  )
+
+// The outermost walk ends.
+let keep_contents : bytes -> u32 -> u32 -> u32 :=
+  | e place own -> (
+    let state := load_word e contents_walk;
+    let _     := store_word e contents_walk 0;
+    let _     := match mask_has state walk_nested with
+      | true  -> forget_met e 0
+      | false -> 0;
+    let kept := match mask_has state walk_unsure with
+      | true  -> 0
+      | false -> contents_known + own;
+    put (e, place, kept)
+  )
+
+let forget_met : bytes -> u32 -> u32 :=
+  | e index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let place := contents_kept + index;
+      let _     := match get (e, place) < contents_known with
+        | true  -> put (e, place, 0)
+        | false -> 0;
+      forget_met e (index + 1)
+    )
+
+// The parts as declared. A type parameter in them stands for the argument, which
+// contents_from asks apart.
+let parts_contents : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t index found -> match type_kind e t = type_sum with
+    | false -> match type_second e t with
+      | 0    -> unsure_contents e found
+      | held -> contents_from e held found
+    | true  -> match sum_record e index / 4 with
+      | 0     -> unsure_contents e found
+      | first -> match family_record e index with
+        | true  -> fields_contents e first found
+        | false -> payloads_contents e index (first - 1) found
+
+let payloads_contents : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e index constructor found -> (
+    let ty  := declaration_type e constructor;
+    let own := match true with
+      | _ when opposite (declaration_state e constructor = 2) -> unsure_contents e found
+      | _ when type_kind e ty = type_arrow -> earlier_contents e (type_first e ty) found
+      | _                                  -> found;
+    match later_constructor e index constructor with
+      | 0    -> own
+      | next -> payloads_contents e index next own
+  )
+
+let unsure_contents : bytes -> u32 -> u32 :=
+  | e found -> (
+    let state := load_word e contents_walk;
+    let _     := store_word e contents_walk (with_flag state walk_unsure);
+    found
+  )

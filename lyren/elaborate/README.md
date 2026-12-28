@@ -54,6 +54,10 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
 4. [types.lyr](types.lyr) builds and reads type records.
    [families.lyr](families.lyr) reads the types with parameters, and
    [record_families.lyr](record_families.lyr) the records among them.
+   [contents.lyr](contents.lyr) tells what a type contains, also inside a declared one:
+   a cell, a mutex, a lock, a guard, a duty or a function. A rule that has to know asks
+   it, while `holds_kind` of types.lyr reads only the arguments of a declared type and
+   answers for unknowns, type parameters and the forms that a declaration may have.
    [copies.lyr](copies.lyr) tells which values copy, and [copied.lyr](copied.lyr)
    which type parameters a function copies. [loanless.lyr](loanless.lyr) tells
    which ones hold no loan, and [sent.lyr](sent.lyr) which ones go to a handler.

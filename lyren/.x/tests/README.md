@@ -416,8 +416,8 @@ fails shows its exit status, never a verdict.
   word stays `pending`.
 - The group filter runs first, so its line must hold instead when it does not accept the
   unit. A value of the running program where `comptime` needs a known one is `stage`, so
-  `runtime_value` is (EFF.STAGE.018). A call that nothing shows to end is `termination`
-  (RUN.PROG.208), and a `negative_occurrence` is `positivity` (TYP.INDIRECT.004).
+  `runtime_value` is stage (EFF.STAGE.018). A call that nothing shows to end is
+  `termination` (RUN.PROG.208), and a `negative_occurrence` is `positivity` (TYP.INDIRECT.004).
 - Any other line is evidence, not a claim. An unsupported feature, an
   exhausted limit or a false rejection never earns a pass.
 
