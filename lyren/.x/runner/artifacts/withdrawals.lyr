@@ -61,23 +61,26 @@ let {pub} show : u32 -> u32 :=
   )
 
 // Start cold and publish one proof. The next build flushes a replacement
-// but ends without committing. The same object under a new key still misses.
+// but ends without committing. Readers before and after that build ends
+// must lease the old proof and miss the new key for the same object.
 let interrupted : product -> product -> bool :=
   | old changed -> (
     let plan := run.timeline (
       name := "unfinished proof", scenario := "", budget := 10,
       events := [
         opens 1, asks (1, old), writes (1, old), flushes (1, old), commits 1,
-        opens 2, asks (2, changed), writes (2, changed), flushes (2, changed), ends 2,
+        opens 2, asks (2, changed), writes (2, changed), flushes (2, changed),
         opens 3, asks (3, old), asks (3, changed), ends 3,
+        ends 2,
+        opens 4, asks (4, old), asks (4, changed), ends 4,
       ],
     );
     let run.run (turns, _) := run.replay plan;
     let notes := run.notes turns;
     once notes (act.miss old)
-      |> both (once notes (act.lease old))
+      |> both (count (act.lease old) notes = 2)
       |> both (once notes (act.install changed))
-      |> both (count (act.miss changed) notes = 2)
+      |> both (count (act.miss changed) notes = 3)
       |> both (count (act.lease changed) notes = 0)
   )
 

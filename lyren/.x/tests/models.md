@@ -197,8 +197,10 @@ change the signature or change the observation model.
 The [withdrawal check](../runner/artifacts/withdrawals.lyr) changes the
 evidence keys for a hypothetical load. A cold build publishes one proof.
 The next build flushes a replacement under a new key but ends without
-committing. A third build must obtain a lease on the old key and a miss
-on the replacement, even though both point to the same object.
+committing. One reader asks after the flush while the writer is still open.
+Another asks after the writer ends. Both must lease the old proof and miss
+the replacement, even though both keys point to the same object. The first
+reader catches a cache that leases flushed entries until the writer aborts.
 
 Separately, start with two proofs in the manifest. For each subset of five
 inputs compare incremental invalidation with the lease or miss on **each**
