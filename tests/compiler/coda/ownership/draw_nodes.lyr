@@ -1,0 +1,403 @@
+// What the modules of draw_trees.lyr do with a node: open one, put values in it, read
+// them, note its address in a nullable pointer, pack it with its children or free it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Do something with an open node: pack it, free it, access it or note its address.
+let with_node : bytes -> u32 -> u32 :=
+  | b what -> match draw_node b with
+    | 0  -> draw_shape b |> build b |> pack b
+    | at -> match what with
+      | 0 -> pack b at
+      | 1 -> free b at
+      | 2 -> touch b at
+      | _ -> note b at
+
+// A node that is left, or 0. A slip takes any one.
+let draw_node : bytes -> u32 :=
+  | b -> (
+    let low   := load b low_nodes;
+    let count := load b nodes - low;
+    match count with
+      | 0 -> 0
+      | _ -> (
+        let k := low + pick b count;
+        match slip b 0 with
+          | true  -> node_at k
+          | false -> next_node b k count
+      )
+  )
+
+let next_node : bytes -> u32 -> u32 -> u32 :=
+  | b k tries -> match tries with
+    | 0 -> 0
+    | _ when k = load b nodes -> next_node b (load b low_nodes) tries
+    | _ -> match load b (node_at k + is_left) with
+      | 0 -> next_node b (k + 1) (tries - 1)
+      | _ -> node_at k
+
+// Open a new node with a value in each word. The rest of the function stands in the
+// block that gets the object. Return the place of the node.
+let build : bytes -> u32 -> u32 :=
+  | b shape -> (
+    let length := match slip b 3 with
+      | true  -> 8 * slots_of b (draw_shape b)
+      | false -> 8 * slots_of b shape;
+    let align := match slip b 4 with
+      | true  -> 8
+      | false -> align_of b shape;
+    let ok  := fresh b blocks;
+    let err := fresh b blocks;
+    let _   := show "    alloc ";
+    let _   := decimal length;
+    let _   := show ":i64@";
+    let _   := decimal align;
+    let _   := load b state |> then;
+    let _   := show " { ok |-> ";
+    let _   := block ok;
+    let _   := show ", err |-> ";
+    let _   := block err;
+    let _   := show " }\n  ";
+    let _   := block err;
+    let _   := show "(";
+    let _   := input b;
+    let _   := show "state):\n    !!\n  ";
+    let _   := block ok;
+    let _   := show "(";
+    let p   := input b;
+    let _   := show "ptr(";
+    let _   := decimal align;
+    let _   := show "), ";
+    let o   := input b;
+    let _   := show "own, ";
+    let s   := input b;
+    let _   := show "state):\n";
+    let own := fill b p shape s 0;
+    let r   := fresh b values;
+    let n   := fresh b values;
+    let _   := show "    ";
+    let _   := value r;
+    let _   := then n;
+    let _   := show " := split ";
+    let _   := value own;
+    let _   := then p;
+    let _   := show ", ";
+    let _   := decimal length;
+    let _   := show ":i64\n";
+    let _   := store b state n;
+    add_node b p o r shape
+  )
+
+// Return the last state.
+let fill : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p shape s i -> match i < slots_of b shape with
+    | false -> s
+    | true  -> match child_of b shape i with
+      | 0 -> match slip b 5 with
+        | true  -> fill b p shape s (i + 1)
+        | false -> fill b p shape (put_word b p s i) (i + 1)
+      | _ -> fill b p shape s (i + 1)
+
+let put_word : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p s i -> (
+    let q := slot b p i;
+    let v := made b;
+    let _ := show "st.i64@8 [";
+    let _ := value q;
+    let _ := show "], 7:i64";
+    let _ := then s;
+    let _ := show "\n";
+    v
+  )
+
+// The address of a slot. The one in front needs no step.
+let slot : bytes -> u32 -> u32 -> u32 :=
+  | b p i -> match i with
+    | 0 -> p
+    | _ -> (
+      let v := made b;
+      let _ := show "off ";
+      let _ := value p;
+      let _ := show ", ";
+      let _ := decimal (8 * i);
+      let _ := show ":i64\n";
+      v
+    )
+
+// Close the node at a place, with a tree for each child.
+let pack : bytes -> u32 -> u32 :=
+  | b at -> (
+    let shape := load b (at + its_shape);
+    let owner := match slip b 6 with
+      | true  -> any_node b
+      | false -> at;
+    let pointer := match slip b 7 with
+      | true  -> any_node b
+      | false -> at;
+    let _ := gather b shape 0;
+    let v := made b;
+    let _ := show "pack #";
+    let _ := decimal shape;
+    let _ := show "(";
+    let _ := load b pointer |> value;
+    let _ := load b (owner + its_owner) |> then;
+    let _ := load b (at    + its_state) |> then;
+    let _ := gathered b shape 0;
+    let _ := show ")\n";
+    let _ := gone b at;
+    add_tree b v shape
+  )
+
+// The trees for the children wait here, by their slots.
+let waiting := 3072
+
+let gather : bytes -> u32 -> u32 -> u32 :=
+  | b shape i -> match i < slots_of b shape with
+    | false -> 0
+    | true  -> (
+      let _ := match child_of b shape i with
+        | 0     -> 0
+        | child -> take_tree b (child - 1) |> store b (waiting + 4 * i);
+      gather b shape (i + 1)
+    )
+
+// Take a tree with a shape. If none is left, make an empty one. A slip takes one that
+// is gone or that has another shape, or it leaves the tree there.
+let take_tree : bytes -> u32 -> u32 :=
+  | b shape -> (
+    let low   := load b low_trees;
+    let count := load b trees - low;
+    let found := match count with
+      | 0 -> 0
+      | _ -> match slip b 1 with
+        | true  -> low + pick b count |> tree_at
+        | false -> next_tree b shape (low + pick b count) count;
+    match found with
+      | 0  -> empty b shape
+      | at -> (
+        let _ := match slip b 2 with
+          | true  -> 0
+          | false -> store b (at + 8) 0;
+        load b at
+      )
+  )
+
+let empty : bytes -> u32 -> u32 :=
+  | b shape -> (
+    let v := made b;
+    let _ := show "empty #";
+    let _ := decimal shape;
+    let _ := show "\n";
+    v
+  )
+
+let next_tree : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b shape k tries -> match tries with
+    | 0 -> 0
+    | _ when k = load b trees -> next_tree b shape (load b low_trees) tries
+    | _ -> match load b (tree_at k + 8) with
+      | 1 when load b (tree_at k + 4) = shape -> tree_at k
+      | _                                     -> next_tree b shape (k + 1) (tries - 1)
+
+let gathered : bytes -> u32 -> u32 -> u32 :=
+  | b shape i -> match i < slots_of b shape with
+    | false -> 0
+    | true  -> (
+      let _ := match child_of b shape i with
+        | 0 -> 0
+        | _ -> load b (waiting + 4 * i) |> then;
+      gathered b shape (i + 1)
+    )
+
+// A slip forgets that the node is gone.
+let gone : bytes -> u32 -> u32 :=
+  | b at -> match slip b 8 with
+    | true  -> 0
+    | false -> store b (at + is_left) 0
+
+let free : bytes -> u32 -> u32 :=
+  | b at -> (
+    let v := made b;
+    let _ := show "free ";
+    let _ := load b at |> value;
+    let _ := load b (at + its_owner) |> then;
+    let _ := load b (at + its_state) |> then;
+    let _ := show "\n";
+    let _ := merge b v;
+    gone b at
+  )
+
+let merge : bytes -> u32 -> u32 :=
+  | b other -> (
+    let v := made b;
+    let _ := show "merge ";
+    let _ := load b state |> value;
+    let _ := then other;
+    let _ := show "\n";
+    store b state v
+  )
+
+// Read or write a word of a node. A slip takes the address of another one, or the place
+// of a child.
+let touch : bytes -> u32 -> u32 :=
+  | b at -> (
+    let p := match slip b 9 with
+      | true  -> any_node b |> load b
+      | false -> load b at;
+    let shape := load b (at + its_shape);
+    let first := slots_of b shape |> pick b;
+    let i     := match slip b 10 with
+      | true  -> first
+      | false -> next_word b shape first (slots_of b shape);
+    match i with
+      | 99 -> 0
+      | _  -> match pick b 2 with
+        | 0 -> put_word b p (load b (at + its_state)) i |> store b (at + its_state)
+        | _ -> slot b p i |> get_word b (load b (at + its_state))
+          |> store b (at + its_state)
+  )
+
+// A node that the block at hand may take, or could before it was gone. There is one.
+let any_node : bytes -> u32 :=
+  | b -> (
+    let low := load b low_nodes;
+    low + pick b (load b nodes - low) |> node_at
+  )
+
+let next_word : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b shape i tries -> match tries with
+    | 0 -> 99
+    | _ when i = slots_of b shape -> next_word b shape 0 tries
+    | _ -> match child_of b shape i with
+      | 0 -> i
+      | _ -> next_word b shape (i + 1) (tries - 1)
+
+let get_word : bytes -> u32 -> u32 -> u32 :=
+  | b s q -> (
+    let x := fresh b values;
+    let v := fresh b values;
+    let _ := show "    ";
+    let _ := value x;
+    let _ := then v;
+    let _ := show " := ld.i64@8 [";
+    let _ := value q;
+    let _ := show "]";
+    let _ := then s;
+    let _ := show "\n";
+    v
+  )
+
+let note : bytes -> u32 -> u32 :=
+  | b at -> (
+    let v := some b at;
+    add_option b v at
+  )
+
+let add_option : bytes -> u32 -> u32 -> u32 :=
+  | b v node -> (
+    let at := fresh b options |> option_at;
+    let _  := store b at v;
+    store b (at + 4) node
+  )
+
+let some : bytes -> u32 -> u32 :=
+  | b at -> (
+    let v := made b;
+    let _ := show "some ";
+    let _ := load b at |> value;
+    let _ := show "\n";
+    v
+  )
+
+let null : bytes -> u32 :=
+  | b -> (
+    let v := made b;
+    let _ := show "null ptr(8)\n";
+    v
+  )
+
+// Ask a nullable pointer, and read through it if its node is still open and this block
+// may take it. A slip reads through it with the state of any node.
+let ask : bytes -> u32 :=
+  | b -> match load b options with
+    | 0     -> 0
+    | count -> pick b count |> option_at |> ask_one b
+
+let ask_one : bytes -> u32 -> u32 :=
+  | b option -> (
+    let node := load b (option + 4);
+    let at   := match slip b 11 with
+      | true  -> draw_node b
+      | false -> match node < (load b low_nodes |> node_at) with
+        | true  -> 0
+        | false -> node * load b (node + is_left);
+    let first := fresh b blocks;
+    let none  := fresh b blocks;
+    let join  := fresh b blocks;
+    let _     := show "    if_some ";
+    let _     := load b option |> value;
+    let _     := show " { some |-> ";
+    let _     := block first;
+    let _     := show ", none |-> ";
+    let _     := block none;
+    let _     := show " }\n  ";
+    let _     := block first;
+    let _     := show "(";
+    let q     := input b;
+    let _     := show "ptr(8)):\n";
+    match is_readable b at with
+      | false -> asked b none join
+      | true  -> (
+        let s := get_word b (load b (at + its_state)) q;
+        let _ := leave join s;
+        let _ := show "  ";
+        let _ := block none;
+        let _ := show ":\n";
+        let _ := load b (at + its_state) |> leave join;
+        let _ := show "  ";
+        let _ := block join;
+        let _ := show "(";
+        let r := input b;
+        let _ := node_state b (load b at) (load b (at + its_shape));
+        let _ := show "):\n";
+        store b (at + its_state) r
+      )
+  )
+
+let is_readable : bytes -> u32 -> bool :=
+  | b at -> match at with
+    | 0 -> false
+    | _ -> child_of b (load b (at + its_shape)) 0 = 0
+
+let asked : bytes -> u32 -> u32 -> u32 :=
+  | b none join -> (
+    let _ := show "    -> ";
+    let _ := block join;
+    let _ := show "\n  ";
+    let _ := block none;
+    let _ := show ":\n    -> ";
+    let _ := block join;
+    let _ := show "\n  ";
+    let _ := block join;
+    show ":\n"
+  )
+
+let leave : u32 -> u32 -> u32 :=
+  | to v -> (
+    let _ := show "    -> ";
+    let _ := block to;
+    let _ := show "(";
+    let _ := value v;
+    show ")\n"
+  )
+
+// A block can say what its state has or find that out.
+let node_state : bytes -> u32 -> u32 -> u32 :=
+  | b p shape -> match pick b 2 with
+    | 0 -> show "state"
+    | _ -> (
+      let _ := show "state[";
+      let _ := grants_from b p shape 0;
+      show "]"
+    )

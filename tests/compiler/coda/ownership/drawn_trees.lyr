@@ -1,0 +1,94 @@
+// The modules with trees and nullable pointers that suite 82 draws, and how they are judged.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+// Modules that draw_trees.lyr writes. One without a slip is valid. Any one that is accepted
+// has to come to its end in the interpreter without a verifier, with no object left. Among
+// these numbers and those of trees.txt is a module for each rule of `pack`, `unpack`, `some`
+// and a join that shows if a verifier leaves that rule out.
+let trees_drawn := 1200
+
+// Build the drawer, `coda_asm` without the rules of ownership, and an interpreter without
+// them that looks for objects at the end. The unit of the first interpreter is there.
+let build_for_trees : bytes -> u32 :=
+  | dir -> (
+    let _     := build_drawer dir "draw_trees draw_nodes draw_walks" "draw_trees";
+    let rules := "let _ := owned_rules.function b at;";
+    let asm   := write_edited dir "asm.lyr" rules "let _ := 0;" "asm_unchecked";
+    let _     := compile_wide dir asm "asm_unchecked";
+    let place := "let {pub} by_free   := 1\n";
+    let left  := joined [
+      place,
+      "\nlet {pub} left : bytes -> u32 -> u32 :=\n  | b n -> match n with\n",
+      "    | 0 -> 0\n    | _ -> match cells.load4 b (rows + 32 * n - 32)\n",
+      "        * cells.load4 b (rows + 32 * n - 12) with\n",
+      "      | 1 -> 1\n      | _ -> left b (n - 1)\n",
+    ];
+    let _    := write_edited dir "eval_unchecked.lyr" place left "eval_heap";
+    let end  := "let _ := text.show \"return\";";
+    let look := joined [
+      "let _ := match owned_heap.left b 4096 with\n",
+      "        | 0 -> text.show \"return\"\n        | _ -> text.show \"leak\";",
+    ];
+    let eval := write_edited dir "eval_heap.lyr" end look "eval_leaks";
+    let _    := compile_wide dir eval "eval_leaks";
+    0
+  )
+
+let every_tree : bytes -> u32 -> u32 -> u32 :=
+  | dir seed accepted -> match seed = trees_drawn with
+    | true  -> (
+      let _ := report accepted
+        " drawn modules with trees were accepted, and all returned\n";
+      require (trees_drawn < 2 * accepted) "too few modules with trees were accepted\n"
+    )
+    | false -> (
+      let pid  := checked (host_fork 0) "drawn tree fork";
+      let code := match pid with
+        | 0 -> judge_tree dir seed |> process_exit
+        | _ -> exit_code pid (digits seed);
+      match code - 10 with
+        | _ when code - 10 < 2 -> every_tree dir (seed + 1) (accepted + code - 10)
+        | _                    -> unexpected (digits seed) " drawn tree " code
+    )
+
+// The code is 11 for a module that the verifier accepts and 10 for any other one.
+let judge_tree : bytes -> u32 -> u32 :=
+  | dir seed -> (
+    let module := drawn_by dir "draw_trees" "" seed;
+    match accepts dir "asm" module with
+      | 0 -> (
+        let _ := require (has_slipped (load module)) "a valid module was refused\n";
+        10
+      )
+      | _ -> (
+        let made    := append_bytes dir "drawn.verdict";
+        let request := with_request dir "200000 main" made;
+        let _ := observe_file dir (append_bytes dir "eval_leaks") request 0 "return\n";
+        11
+      )
+  )
+
+let has_slipped : bytes -> bool :=
+  | text -> (
+    let last := "// slipped\n";
+    same (slice text (size text - size last) (size text)) last
+  )
+
+// Each line is `NAME | NUMBER | REFUSAL | RUN`: what the verifier says about a drawn
+// module, and what the module does if nobody asks the verifier.
+let check_slip : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let seed    := part line 1;
+    let input   := append_bytes dir "seed";
+    let _       := append_bytes seed "\n" |> save input;
+    let module  := append_bytes dir "slip.coda";
+    let _       := run dir (append_bytes dir "draw_trees") input module 0;
+    let _       := expect_verdict dir (append_bytes dir "asm") module (part line 2);
+    let made    := append_bytes dir "slip.cw";
+    let _       := run dir (append_bytes dir "asm_unchecked") module made 0;
+    let request := with_request dir "200000 main" made;
+    let answer  := append_bytes (part line 3) "\n";
+    observe_file dir (append_bytes dir "eval_leaks") request 0 answer
+  )

@@ -122,7 +122,9 @@ Each operation is one step. `pack` takes one more of the work that the tool can 
 in a run, which is `inconclusive room` for more.
 
 [unchecked.txt](../../tests/compiler/coda/wire/unchecked.txt) has what the interpreter says
-without the rules of ownership about modules that break one.
+without the rules of ownership about modules that break one. Suite 82
+[draws](../../tests/compiler/coda/ownership/README.md) 1200 modules with trees. Each one that
+`coda_asm` accepts has to come to its end in that interpreter and leave no object behind.
 
 ## In the text
 

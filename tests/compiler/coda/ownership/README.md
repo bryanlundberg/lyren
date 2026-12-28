@@ -115,6 +115,24 @@ through one more function. Without any one of the rules for
 [imports](../../../../coda/graph/owned.md#imports) that name an object, some of the 1100
 modules trap.
 
+[draw_trees.lyr](draw_trees.lyr) writes 1200 modules with [trees and nullable
+pointers](../../../../coda/graph/roots.md), as `.coda`, since Wire v1 has no words for
+these. It has up to three shapes and builds nodes, packs them and takes them apart, also
+in loops and through functions with drawn signatures. Its model is exact. So `coda_asm`
+has to accept a module unless its last line is `// slipped`. A slip is one step that is
+wrong, such as a tree that is used twice, and the number modulo 16 says at which place of
+the drawer. Two in five of the modules with one are valid all the same. Every accepted
+module has to come to its end in an interpreter without the rules of ownership, with no
+object left.
+
+Each line of [trees.txt](trees.txt) is `NAME | NUMBER | REFUSAL | RUN`: a drawn module
+that the verifier refuses, and the trap or the leak that it has if nobody asks. Without
+the rule behind the refusal the verifier accepts it, so each line shows that this rule is
+needed. No drawn module shows that for some parts of the rules. That the object of a
+`pack` has ended or has another size, and that there are grants beside those of the node,
+is also found by other rules. A place of a child that was written does no harm in a run.
+The interpreter refuses a tree of another shape itself.
+
 [draw_slots.lyr](draw_slots.lyr) writes 240 modules for the lowerer, whose slots go through a
 loop, a branch and an `invoke`. In a third of them each slot can become a value, in another
 one some can, and the rest needs a frame. A module and what it is lowered to have to write

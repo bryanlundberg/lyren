@@ -1,0 +1,542 @@
+// Write a random module with trees and nullable pointers as `.coda`. The input is a
+// number and the end of the line.
+//
+// The module has up to three shapes. `main` calls `g1` and `g0`, whose inputs and
+// results are drawn, and so are the bodies: they build nodes, pack them, take them
+// apart, ask nullable pointers and turn trees around in loops. A model knows which
+// values are left. So a module is valid unless the drawer slips, and every loop and
+// every tree comes to an end.
+//
+// A slip takes a value that is gone, leaves one out or takes the wrong one. A module
+// can have up to two of them, and then its last line is `// slipped`. Many of these are
+// nearly right. No module has a trap that it can reach on its own. So a run that traps,
+// or one that leaves an object behind, shows a module that no verifier may accept.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b    := alloc 16384;
+    let seed := number (read 0) 0;
+    let _    := store b random (seed * 7919 + 17);
+    let _    := store b slips (pick b 3);
+    let _    := store b slippery (seed % 16);
+    let _    := store b shapes (1 + pick b 3);
+    let _    := draw_shapes    b 0;
+    let _    := draw_signature b 0;
+    let _    := draw_signature b 1;
+    let _    := show "coda 2 {\n";
+    let _    := write_shapes b 0;
+    let _    := show "  export @main\n";
+    let _    := write_drops    b 0;
+    let _    := write_function b 0;
+    let _    := write_function b 1;
+    let _    := write_main b;
+    let _    := show "}\n";
+    match load b slipped with
+      | 0 -> 0
+      | _ -> show "// slipped\n"
+  )
+
+let number : u32 -> u32 -> u32 :=
+  | x n -> match x with
+    | _ when x - 48 < 10 -> number (read 0) (n * 10 + x - 48)
+    | _                  -> n
+
+// The tables. How many slips are left, whether there was one, and the number of the
+// place.
+let slips    := 4
+
+let slipped  := 8
+
+let slippery := 52
+
+let shapes   := 12
+
+// The next number of a value and of a block, and the state without a grant.
+let values := 16
+
+let blocks := 20
+
+let state  := 24
+
+// How many trees, open nodes and nullable pointers the function has had so far, and the
+// first of each that the block at hand may take.
+let trees     := 28
+
+let nodes     := 32
+
+let options   := 36
+
+let low_trees := 40
+
+let low_nodes := 44
+
+let within    := 48
+
+// The places in the row of a function, see `signature_at`.
+let takes_node   := 16
+
+let takes_option := 20
+
+let gives        := 32
+
+// The places in the row of an open node behind its pointer, see `node_at`.
+let its_owner := 4
+
+let its_state := 8
+
+let its_shape := 12
+
+let is_left   := 16
+
+// Whether the drawer slips here. Every place has a number, and a module slips at one.
+let slip : bytes -> u32 -> bool :=
+  | b place -> match load b slips * is_here b place with
+    | 0 -> false
+    | n -> match pick b 3 with
+      | 0 -> (
+        let _ := store b slips (n - 1);
+        let _ := store b slipped 1;
+        true
+      )
+      | _ -> false
+
+let is_here : bytes -> u32 -> u32 :=
+  | b place -> match load b slippery = place with
+    | true  -> 1
+    | false -> 0
+
+let draw_shapes : bytes -> u32 -> u32 :=
+  | b k -> match k < load b shapes with
+    | false -> 0
+    | true  -> (
+      let _ := store b (shape_at k) (1 + pick b 4);
+      let _ := store b (shape_at k + 4) (8 + pick b 4 / 3 * 8);
+      let _ := draw_slots b (shape_at k + 8) (load b (shape_at k));
+      draw_shapes b (k + 1)
+    )
+
+// Forty bytes for each shape: how many slots of eight bytes it has, its alignment, and
+// for each slot the shape of the child there plus one, or 0 for a word.
+let shape_at : u32 -> u32 :=
+  | k -> 256 + 40 * k
+
+let draw_slots : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match pick b 5 < 2 with
+        | true  -> store b at 0
+        | false -> store b at (1 + draw_shape b);
+      draw_slots b (at + 4) (left - 1)
+    )
+
+let draw_shape : bytes -> u32 :=
+  | b -> load b shapes |> pick b
+
+let draw_signature : bytes -> u32 -> u32 :=
+  | b f -> (
+    let at := signature_at f;
+    let _  := store b at (pick b 3);
+    let _  := store b (at + 4) (draw_shape b);
+    let _  := store b (at + 8) (draw_shape b);
+    let _  := match pick b 3 with
+      | 0 -> store b (at + takes_node) (1 + draw_shape b)
+      | _ -> store b (at + takes_node) 0;
+    let _ := store b (at + takes_option) (pick b 3 / 2);
+    let _ := store b (at + gives) (pick b 3);
+    let _ := store b (at + gives + 4) (draw_shape b);
+    let _ := store b (at + gives + 8) (draw_shape b);
+    match f with
+      | 0 -> 0
+      | _ -> match pick b 2 with
+        | 0 -> 0
+        | _ -> (
+          let _ := load b (signature_at 0 + gives) |> store b (at + gives);
+          let _ := load b (signature_at 0 + gives + 4) |> store b (at + gives + 4);
+          load b (signature_at 0 + gives + 8) |> store b (at + gives + 8)
+        )
+  )
+
+// For each function: how many trees it takes and their shapes, the shape of a node that
+// it takes plus one or 0, whether it takes a nullable pointer, and the trees that it
+// gives.
+let signature_at : u32 -> u32 :=
+  | f -> 512 + 64 * f
+
+let write_shapes : bytes -> u32 -> u32 :=
+  | b k -> match k < load b shapes with
+    | false -> 0
+    | true  -> (
+      let _ := show "  shape #";
+      let _ := decimal k;
+      let _ := show " := ";
+      let _ := decimal (8 * slots_of b k);
+      let _ := show "@";
+      let _ := align_of b k |> decimal;
+      let _ := show " {";
+      let _ := write_children b k 0 0;
+      let _ := show " }\n";
+      write_shapes b (k + 1)
+    )
+
+let align_of : bytes -> u32 -> u32 :=
+  | b k -> shape_at k + 4 |> load b
+
+let slots_of : bytes -> u32 -> u32 :=
+  | b k -> shape_at k |> load b
+
+let write_children : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k i count -> match i < slots_of b k with
+    | false -> 0
+    | true  -> match child_of b k i with
+      | 0     -> write_children b k (i + 1) count
+      | child -> (
+        let _ := match count with
+          | 0 -> show " "
+          | _ -> show ", ";
+        let _ := decimal (8 * i);
+        let _ := show ": child #";
+        let _ := decimal (child - 1);
+        write_children b k (i + 1) (count + 1)
+      )
+
+// The shape of the child in slot i plus one, or 0.
+let child_of : bytes -> u32 -> u32 -> u32 :=
+  | b k i -> shape_at k + 8 + 4 * i |> load b
+
+let then : u32 -> u32 :=
+  | v -> (
+    let _ := show ", ";
+    value v
+  )
+
+let value : u32 -> u32 :=
+  | v -> (
+    let _ := show "%v";
+    decimal v
+  )
+
+// Begin an instruction that gives a new value.
+let made : bytes -> u32 :=
+  | b -> (
+    let v := fresh b values;
+    let _ := show "    ";
+    let _ := value v;
+    let _ := show " := ";
+    v
+  )
+
+let fresh : bytes -> u32 -> u32 :=
+  | b counter -> (
+    let n := load b counter;
+    let _ := store b counter (n + 1);
+    n
+  )
+
+// A function that frees a tree with this shape.
+let write_drops : bytes -> u32 -> u32 :=
+  | b k -> match k < load b shapes with
+    | false -> 0
+    | true  -> (
+      let _ := show "  @drop";
+      let _ := decimal k;
+      let _ := show "(%t: ";
+      let _ := tree_type k;
+      let _ := show ", %s: state[]) -> state[] {\n  ^0:\n";
+      let _ := show "    unpack %t { node |-> ^node, empty |-> ^empty }\n";
+      let _ := show "  ^node(%p: ";
+      let _ := pointer_type b k;
+      let _ := show ", %o: own, %r: state";
+      let _ := drop_inputs b k 0;
+      let _ := show "):\n    %f := free %p, %o, %r\n    %n0 := merge %s, %f\n";
+      let _ := drop_calls b k 0 0;
+      let _ := show "  ^empty:\n    <- %s\n  }\n";
+      write_drops b (k + 1)
+    )
+
+let pointer_type : bytes -> u32 -> u32 :=
+  | b k -> (
+    let _ := show "ptr(";
+    let _ := align_of b k |> decimal;
+    show ")"
+  )
+
+let tree_type : u32 -> u32 :=
+  | k -> (
+    let _ := show "tree #";
+    decimal k
+  )
+
+let drop_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b k i -> match i < slots_of b k with
+    | false -> 0
+    | true  -> (
+      let _ := match child_of b k i with
+        | 0     -> 0
+        | child -> (
+          let _ := show ", %c";
+          let _ := decimal i;
+          let _ := show ": ";
+          tree_type (child - 1)
+        );
+      drop_inputs b k (i + 1)
+    )
+
+let drop_calls : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k i n -> match i < slots_of b k with
+    | false -> (
+      let _ := show "    <- %n";
+      let _ := decimal n;
+      show "\n"
+    )
+    | true  -> match child_of b k i with
+      | 0     -> drop_calls b k (i + 1) n
+      | child -> (
+        let _ := show "    %n";
+        let _ := decimal (n + 1);
+        let _ := show " := @drop";
+        let _ := decimal (child - 1);
+        let _ := show "(%c";
+        let _ := decimal i;
+        let _ := show ", %n";
+        let _ := decimal n;
+        let _ := show ")\n";
+        drop_calls b k (i + 1) (n + 1)
+      )
+
+let write_function : bytes -> u32 -> u32 :=
+  | b f -> (
+    let at := signature_at f;
+    let _  := begin_function b;
+    let _  := show "  @g";
+    let _  := decimal f;
+    let _  := show "(";
+    let _  := tree_inputs b (at + 4) (load b at);
+    let _  := match load b (at + takes_node) with
+      | 0 -> 0
+      | k -> node_input b (k - 1);
+    let _ := match load b (at + takes_option) with
+      | 0 -> 0
+      | _ -> (
+        let v := input b;
+        let _ := show "nullable(ptr(8)), ";
+        add_option b v 0
+      );
+    let _ := empty_state b;
+    let _ := show ") -> (";
+    let _ := tree_types b (at + gives + 4) (load b (at + gives));
+    let _ := show "state[]) {\n";
+    let _ := label b;
+    let _ := show ":\n";
+    let _ := 1 + pick b 5 |> steps b f;
+    let _ := close_nodes b;
+    let _ := match f with
+      | 0 -> give_back b at
+      | _ -> match has_same_results b with
+        | true  -> hand_over b
+        | false -> give_back b at;
+    show "  }\n"
+  )
+
+let begin_function : bytes -> u32 :=
+  | b -> (
+    let _ := store b trees     0;
+    let _ := store b nodes     0;
+    let _ := store b options   0;
+    let _ := store b low_trees 0;
+    let _ := store b low_nodes 0;
+    store b within 0
+  )
+
+// Write the name of a new value with a colon behind it.
+let input : bytes -> u32 :=
+  | b -> (
+    let v := fresh b values;
+    let _ := value v;
+    let _ := show ": ";
+    v
+  )
+
+let empty_state : bytes -> u32 :=
+  | b -> (
+    let s := input b;
+    let _ := show "state[]";
+    store b state s
+  )
+
+let tree_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let v := input b;
+      let _ := load b at |> tree_type;
+      let _ := show ", ";
+      let _ := load b at |> add_tree b v;
+      tree_inputs b (at + 4) (left - 1)
+    )
+
+let add_tree : bytes -> u32 -> u32 -> u32 :=
+  | b v shape -> (
+    let at := fresh b trees |> tree_at;
+    let _  := store b at v;
+    let _  := store b (at + 4) shape;
+    store b (at + 8) 1
+  )
+
+// A tree: its value, its shape and whether it is left.
+let tree_at : u32 -> u32 :=
+  | k -> 1024 + 16 * k
+
+let tree_types : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := load b at |> tree_type;
+      let _ := show ", ";
+      tree_types b (at + 4) (left - 1)
+    )
+
+// The inputs that are an open node: its pointer, its owner and its state.
+let node_input : bytes -> u32 -> u32 :=
+  | b k -> (
+    let p := input b;
+    let _ := pointer_type b k;
+    let _ := show ", ";
+    let o := input b;
+    let _ := show "own(";
+    let _ := value p;
+    let _ := show ", ";
+    let _ := decimal (8 * slots_of b k);
+    let _ := show ", alloc), ";
+    let r := input b;
+    let _ := show "state[";
+    let _ := grants_from b p k 0;
+    let _ := show "], ";
+    let _ := add_node b p o r k;
+    0
+  )
+
+// Return the place of the node.
+let add_node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b pointer owner grants shape -> (
+    let at := fresh b nodes |> node_at;
+    let _  := load b options |> outlive b at;
+    let _  := store b at pointer;
+    let _  := store b (at + its_owner) owner;
+    let _  := store b (at + its_state) grants;
+    let _  := store b (at + its_shape) shape;
+    let _  := store b (at + is_left)   1;
+    at
+  )
+
+// Behind a loop or a join a node gets the place of one that nobody can name any more.
+// The options of that one lead nowhere.
+let outlive : bytes -> u32 -> u32 -> u32 :=
+  | b node n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let at := option_at (n - 1);
+      let _  := match load b (at + 4) = node with
+        | true  -> store b (at + 4) 0
+        | false -> 0;
+      outlive b node (n - 1)
+    )
+
+// A nullable pointer and the node that it had plus one, or 0.
+let option_at : u32 -> u32 :=
+  | k -> 13312 + 8 * k
+
+// An open node: its pointer, its owner, its state, its shape and whether it is left.
+let node_at : u32 -> u32 :=
+  | k -> 5120 + 32 * k
+
+// A word can be read, and the place of a child only be written.
+let grants_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p k i -> match i < slots_of b k with
+    | false -> 0
+    | true  -> (
+      let _ := match i with
+        | 0 -> 0
+        | _ -> show ", ";
+      let _ := value p;
+      let _ := show ": ";
+      let _ := decimal (8 * i);
+      let _ := show "..";
+      let _ := decimal (8 * i + 8);
+      let _ := match child_of b k i with
+        | 0 -> show " rw"
+        | _ -> show " w";
+      grants_from b p k (i + 1)
+    )
+
+let label : bytes -> u32 :=
+  | b -> (
+    let n := fresh b blocks;
+    let _ := show "  ";
+    block n
+  )
+
+let block : u32 -> u32 :=
+  | n -> (
+    let _ := show "^b";
+    decimal n
+  )
+
+let write_main : bytes -> u32 :=
+  | b -> (
+    let _ := begin_function b;
+    let _ := show "  @main(";
+    let _ := empty_state b;
+    let _ := show ") -> state[] {\n";
+    let _ := label b;
+    let _ := show ":\n";
+    let _ := 1 + pick b 2 |> builds b;
+    let _ := 2 + pick b 6 |> steps b 2;
+    let _ := close_nodes b;
+    let _ := drop_rest b;
+    let _ := show "    <- ";
+    let _ := load b state |> value;
+    show "\n  }\n"
+  )
+
+let builds : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := draw_shape b |> build b |> pack b;
+      builds b (left - 1)
+    )
+
+// Function f can call those in front of it.
+let steps : bytes -> u32 -> u32 -> u32 :=
+  | b f left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := step b f;
+      steps b f (left - 1)
+    )
+
+let step : bytes -> u32 -> u32 :=
+  | b f -> match pick b 12 with
+    | 0 -> (
+      let _ := draw_shape b |> build b;
+      0
+    )
+    | 1 -> with_node b 0
+    | 2 -> with_node b 0
+    | 3 -> with_node b 1
+    | 4 -> with_node b 2
+    | 5 -> with_node b 3
+    | 6 -> ask b
+    | 7 -> ask b
+    | 8 -> take_apart b
+    | 9 -> take_apart b
+    | _ -> match f with
+      | 0 -> turn b f
+      | _ -> match pick b 5 < 2 with
+        | true  -> turn b f
+        | false -> call b (pick b f)
