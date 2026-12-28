@@ -10,7 +10,13 @@ word](arrays.md#elements-of-less-than-a-word),
 [vecs](vecs.md),
 [runtime_counts.lyr](runtime_counts.lyr) for [counted owners](counts.md), and
 [runtime_utf8.lyr](runtime_utf8.lyr), which finds where octets stop being UTF-8. It
-passes 16 octets at a time while all of them are below 128.
+passes 16 octets at a time while all of them are below 128. The scanner first
+checks that the group fits both the borrowed slice and the memory. It reads
+four adjacent words together so [Coda](../../coda/graph/checks.md) can check
+their addresses once. If any high bit is set, the word scanner starts at
+the same byte to validate each scalar.
+[The boundary test](../../tests/next/text/utf8/windows.lyr) checks a scalar cut
+at byte 32 and the same scalar with its final byte.
 A program that names `f32` or `f64`
 says so in its first line and joins the files of [floats.files](floats.files), too:
 [runtime_floats.lyr](runtime_floats.lyr) and [runtime_fused.lyr](runtime_fused.lyr).
