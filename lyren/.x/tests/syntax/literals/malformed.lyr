@@ -1,0 +1,196 @@
+// SYN.LIT - 03, Tokens and source spans: the lexer scans UTF-8 and never repairs
+// invalid input, and each byte that belongs to no well-formed sequence is an error
+// token of its own. Every source byte belongs to valid UTF-8, in every literal too,
+// raw strings and byte literals included: only an escape writes any octet. The
+// literal splits right behind the first such byte, and the declaration on the next
+// line keeps its tree. No text holds such a byte, so a source or a tree that holds
+// one is a byte literal, whose \xHH the reader decodes.
+
+// A lone ff in an ordinary string.
+let malformed_in_text := (
+  id := "SYN.LIT.716",
+  source := bytes """
+    let s := "a\xffb"
+
+    let g := 2
+    """,
+  syntax := (
+    status := pass,
+    rule := malformed_text,
+    at := (line := 1, text := bytes "\xff"),
+    message := "Invalid UTF-8 byte 0xFF.",
+    tree := bytes "(unit (let s (app (error \"a\xff) (error b\"))) (let g 2))",
+  ),
+)
+
+// c3 leads a sequence of two bytes, and the closing quote is no second one.
+let cut_by_quote := (
+  id := "SYN.LIT.717",
+  source := bytes """
+    let s := "a\xc3"
+
+    let g := 2
+    """,
+  syntax := (
+    status := pass,
+    rule := malformed_text,
+    at := (line := 1, text := bytes "\xc3"),
+    message := "Invalid UTF-8 byte 0xC3.",
+    tree := bytes "(unit (let s (app (error \"a\xc3) (error \"))) (let g 2))",
+  ),
+)
+
+// c0 80 is an overlong form of NUL. c0 leads no sequence, and 80 continues none,
+// so each is an error token.
+let overlong_form := (
+  id := "SYN.LIT.718",
+  source := bytes """
+    let s := "a\xc0\x80b"
+
+    let g := 2
+    """,
+  syntax := (
+    status := pass,
+    rule := malformed_text,
+    at := (line := 1, text := bytes "\xc0"),
+    message := "Invalid UTF-8 byte 0xC0.",
+    tree :=
+      bytes "(unit (let s (app (error \"a\xc0) (error \x80) (error b\"))) (let g 2))"
+  ),
+)
+
+// ed a0 80 would encode the surrogate U+D800, which is no scalar. ed admits no
+// second byte past 9f, so all three bytes are error tokens.
+let encoded_surrogate := (
+  id := "SYN.LIT.719",
+  source := bytes """
+    let s := "a\xed\xa0\x80b"
+
+    let g := 2
+    """,
+  syntax := (
+    status := pass,
+    rule := malformed_text,
+    at := (line := 1, text := bytes "\xed"),
+    message := "Invalid UTF-8 byte 0xED.",
+    tree :=
+      bytes "(unit (let s (app (error \"a\xed) (error \xa0) (error \x80) (error b\"))) (let g 2))"
+  ),
+)
+
+// A raw string keeps every byte of valid UTF-8, so it cannot hold this one.
+let malformed_in_raw := (
+  id := "SYN.LIT.720",
+  source := bytes """
+    let s := raw "a\xffb"
+
+    let g := 2
+    """,
+  syntax := (
+    status := pass,
+    rule := malformed_text,
+    at := (line := 1, text := bytes "\xff"),
+    message := "Invalid UTF-8 byte 0xFF.",
+    tree := bytes "(unit (let s (app (error raw \"a\xff) (error b\"))) (let g 2))",
+  ),
+)
+
+// ff on a line of a multiline string. The second error token runs to the closing
+// quotes.
+let malformed_in_block := (
+  id := "SYN.LIT.721",
+  source := bytes """"
+    let s := """
+      a
+      b\xffc
+      """
+
+    let g := 2
+    """",
+  syntax := (
+    status := pass,
+    rule := malformed_text,
+    at := (line := 3, text := bytes "\xff"),
+    message := "Invalid UTF-8 byte 0xFF.",
+    tree := bytes """"
+      (unit (let s (app (error """
+        a
+        b\xff) (error c
+        """))) (let g 2))
+      """",
+  ),
+)
+
+// ff in a string in the hole of a multiline string. The split stands in the inner
+// string, and the second error token runs on through the hole and the outer string.
+let malformed_in_hole := (
+  id := "SYN.LIT.722",
+  source := bytes """"
+    let s := """
+      a \${"b\xffc"} d
+      """
+
+    let g := 2
+    """",
+  syntax := (
+    status := pass,
+    rule := malformed_text,
+    at := (line := 2, text := bytes "\xff"),
+    message := "Invalid UTF-8 byte 0xFF.",
+    tree := bytes """"
+      (unit (let s (app (error """
+        a \${"b\xff) (error c"} d
+        """))) (let g 2))
+      """",
+  ),
+)
+
+// ff in a character literal.
+let malformed_in_char := (
+  id := "SYN.LIT.723",
+  source := bytes """
+    let c := '\xff'
+
+    let g := 2
+    """,
+  syntax := (
+    status := pass,
+    rule := malformed_text,
+    at := (line := 1, text := bytes "\xff"),
+    message := "Invalid UTF-8 byte 0xFF.",
+    tree := bytes "(unit (let c (app (error '\xff) (error '))) (let g 2))",
+  ),
+)
+
+// ff written as it is in a byte literal. Its octets come from escapes only.
+let malformed_in_bytes := (
+  id := "SYN.LIT.724",
+  source := bytes """
+    let b := bytes "a\xff"
+
+    let g := 2
+    """,
+  syntax := (
+    status := pass,
+    rule := malformed_text,
+    at := (line := 1, text := bytes "\xff"),
+    message := "Invalid UTF-8 byte 0xFF.",
+    tree := bytes "(unit (let b (app bytes (error \"a\xff) (error \"))) (let g 2))",
+  ),
+)
+
+// The control of SYN.LIT.724: the escape writes the octet, and the source is whole.
+let escaped_octet := (
+  id := "SYN.LIT.725",
+  source := raw """
+    let b := bytes "a\xffb"
+
+    let g := 2
+    """,
+  syntax := (
+    status := pass,
+    tree := raw """
+      (unit (let b (app bytes "a\xffb")) (let g 2))
+      """,
+  ),
+)
