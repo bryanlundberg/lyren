@@ -5,7 +5,8 @@ let env.core.(
   arith.(bits, div),
   array.(array, slice),
   bool.(bool, false, true),
-  mem.(mut, ref),
+  effect.(state),
+  mem.(mut, ref, stack),
   num.(f64, i32, i64, u8, u32, u64, u128),
   text.(bytes),
 )
@@ -13,21 +14,11 @@ let env.core.(
 // The number 0.ddd... * 10^size, where the digits d are those from at to stop. They
 // may hold a point and begin with a sign, and zeros in front of them do not count.
 let {pub} value : u32 -> u32 -> i64 -> bytes -> f64 :=
-  | at stop size data -> (
-    let first := past_zeros at stop data;
-    let count := digits_from first stop 0 data;
-    let power := size - i64 count;
-    match count with
-      | 0                 -> 0
-      | _ when 310 < size -> 1e999
-      | _ when size < -323 -> 0
-      | _ when count ≤ 800 -> long first stop count power false data
-      | _ -> (
-        let cut := after 800 first stop data;
-        let odd := past_zeros cut stop data < stop;
-        long first cut 800 (size - 800) odd data
-      )
-  )
+  | at stop size data -> match past_zeros at stop data with
+    | first when first = stop -> 0
+    | _ when 310 < size       -> 1e999
+    | _ when size < -323      -> 0
+    | first -> long first stop size data
 
 // The first offset with a digit that is not 0, or stop.
 let past_zeros : u32 -> u32 -> bytes -> u32 :=
@@ -36,37 +27,29 @@ let past_zeros : u32 -> u32 -> bytes -> u32 :=
     | c when c - 49 < 9 -> at
     | _                 -> past_zeros (at + 1) stop data
 
-// How many digits lie before stop. The point is none.
-let digits_from : u32 -> u32 -> u32 -> bytes -> u32 :=
-  | at stop n data -> match byte at data with
-    | _ when stop ≤ at -> n
-    | 46               -> digits_from (at + 1) stop n data
-    | _                -> digits_from (at + 1) stop (n + 1) data
-
-// The offset behind the next n digits, which end before stop.
-let after : u32 -> u32 -> u32 -> bytes -> u32 :=
-  | n at stop data -> match byte at data with
-    | _ when stop ≤ at -> stop
-    | _ when n = 0     -> at
-    | 46               -> after n (at + 1) stop data
-    | _                -> after (n - 1) (at + 1) stop data
-
 // Long numbers have 44 words, the lowest one first. 800 digits need 2,658 bits and
-// 5^1123, the greatest power here, 2,608. No number halfway between two neighbors has
-// more than 767 digits, so of a longer text only matters whether a digit after 800
-// others is not 0, which odd says.
-let long : u32 -> u32 -> u32 -> i64 -> bool -> bytes -> f64 :=
-  | at stop count tens odd data -> (
+// 5^1123, the greatest power here, 2,608. No number halfway between two neighbours has
+// more than 768 significant digits. After the first 800 digits, odd records whether
+// any remaining digit is non-zero.
+let long : u32 -> u32 -> i64 -> bytes -> f64 :=
+  | at stop size data -> (
+    let a := mut (stack.array u64 44);
+    let b := mut (stack.array u64 44);
+    let (length, count, odd) := filled at stop 0 0 1 0 a data;
+    let tens := size - i64 count;
     let up   := up_to 1023 tens;
     let down := up_to 1123 (0 - tens);
-    let n    := words (count * 10 + up * 7) (down * 7);
-    let a    := by_fives up n (filled at stop 0 1 n (zeros ()) data);
-    let b    := by_fives down n (times (zeros ()) 0 1 0 n);
-    let wide := width_of a n;
-    let deep := width_of b n;
+    b[0] := 1;
+    let left  := by_fives up length a;
+    let right := by_fives down 1 b;
+    let wide  := width_of a left;
+    let deep  := width_of b right;
+    let n     := match left < right with
+      | true  -> right + 1
+      | false -> left + 1;
     let room := i32 (n & 63) * 64;
-    let a    := raised a (u32 (room - 1 - wide & 4095)) n;
-    let b    := raised b (u32 (room - deep & 4095)) n;
+    raise a (u32 (room - 1 - wide & 4095)) n;
+    raise b (u32 (room - deep & 4095)) n;
     let (guess, _) := divided (word a (n - 1)) (word a (n - 2)) (word b (n - 1));
     let (q, rest) := settled 2 a b guess n;
     rounded q (either rest odd) (i32 (up & 1023) - i32 (down & 2047) + wide - deep - 63)
@@ -79,40 +62,40 @@ let up_to : u32 -> i64 -> u32 :=
     | _ when i64 end < n -> end
     | _                  -> u32 (n & 4095)
 
-// The words for the longer one of two numbers, with one more for a carry. A digit takes
-// less than 10 thirds of a bit, and a factor 5 less than 7.
-let words : u32 -> u32 -> u32 :=
-  | thirds others when thirds < others -> div others 192 + 2
-  | thirds _ -> div thirds 192 + 2
-
 let either : bool -> bool -> bool :=
   | true _  -> true
   | false x -> x
 
-let zeros : () -> array u64 44 :=
-  | () -> [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-  ]
-
-// The number high * 2^64 + next divided by d, and the rest. high is below d, and the
-// highest bit of d is 1.
+// Divide high * 2^64 + next by d in two base-2^32 steps. high < d and the top
+// bit of d is set, so each remainder fits in a word.
 let divided : u64 -> u64 -> u64 -> (u64, u64) :=
-  | high next d -> divided_bits 64 (u128 high) next 0 (u128 d)
+  | high next d -> (
+    let (q, r) := step high (next >> 32) d;
+    let (s, t) := step r (next & 0xffffffff) d;
+    (q << 32 | s, t)
+  )
 
-let divided_bits : u32 -> u128 -> u64 -> u64 -> u128 -> (u64, u64) :=
-  | n r next q d -> match n with
-    | 0 -> (q, low r)
-    | _ -> match (r << 1) + u128 (next >> 63) with
-      | m when m < d -> divided_bits (n - 1) m (next << 1) (q << 1) d
-      | m            -> divided_bits (n - 1) (m - d) (next << 1) (q << 1 | 1) d
+// Ignoring the low half of d overestimates the digit by at most two. Keep the
+// estimate wide since it may itself reach 2^32 or 2^32 + 1.
+let step : u64 -> u64 -> u64 -> (u64, u64) :=
+  | high next d -> match d >> 32 with
+    | 0   -> (0, 0)
+    | top -> (
+      let q := div high top;
+      let n := u128 high << 32 | u128 next;
+      let p := u128 q * u128 d;
+      match p with
+        | _ when p ≤ n          -> (q, low (n - p))
+        | _ when p - u128 d ≤ n -> (q - 1, low (n + u128 d - p))
+        | _                     -> (q - 2, low (n + (u128 d << 1) - p))
+    )
 
 // The number q * 2^e, or a little more than that but less than (q + 1) * 2^e if the
 // rest is true, rounded once. With a rest q has 62 bits or more, so that one bit below
 // all others can stand for the rest.
 let rounded : u64 -> bool -> i32 -> f64 :=
   | q rest e -> (
-    let size := width (u128 q);
+    let size := width q;
     match e + size - 1 with
       | top when 1023 < top -> 1e999
       | top -> (
@@ -155,96 +138,98 @@ let word : ref (array u64 44) -> u32 -> u64 :=
     | _ when i < 44 -> a[i]
     | _             -> 0
 
-// The digits from at to stop behind those that a has. w holds the ones that a still
-// lacks, up to 19, and m is 10 to their number.
-let filled : u32 -> u32 -> u64 -> u64 -> u32 -> array u64 44 -> bytes -> array u64 44 :=
-  | at stop w m n a data -> match byte at data with
-    | _ when stop ≤ at -> times a m w 0 n
-    | 46               -> filled (at + 1) stop w m n a data
-    | c when m = 10000000000000000000 ->
-      filled (at + 1) stop (u64 (c & 15)) 10 n (times a m w 0 n) data
-    | c -> filled (at + 1) stop (w * 10 + u64 (c & 15)) (m * 10) n a data
-
-let by_fives : u32 -> u32 -> array u64 44 -> array u64 44 :=
-  | k n a -> match k with
-    | 0             -> a
-    | _ when k < 27 -> times a (fives k) 0 0 n
-    | _             -> by_fives (k - 27) n (times a (fives 27) 0 0 n)
-
-let fives : u32 -> u64 :=
-  | n -> fives_from 1 n
-
-let fives_from : u64 -> u32 -> u64 :=
-  | made 0 -> made
-  | made n -> fives_from (made * 5) (n - 1)
-
-// a * k + carry in the words from i up to n.
-let times : array u64 44 -> u64 -> u64 -> u32 -> u32 -> array u64 44 :=
-  | a k carry i n -> match i with
-    | _ when i < n ∧ i < 44 -> (
-      let t := u128 a[i] * u128 k + u128 carry;
-      let b := mut a;
-      b[i] := low t;
-      times b k (low (t >> 64)) (i + 1) n
+// Count the digits while packing groups of 19. Beyond the last group only a
+// non-zero digit matters, so stop as soon as one is found.
+let filled :
+  u32 -> u32 -> u32 -> u64 -> u64 -> u32 -> mut {r} (array u64 44) -> bytes ->
+    (u32, u32, bool) / state r :=
+  | at stop count w m n a data -> match byte at data with
+    | _ when stop ≤ at   -> (times a m w 0 n, count, false)
+    | _ when count = 800 -> (times a m w 0 n, count, past_zeros at stop data < stop)
+    | 46                 -> filled (at + 1) stop count w m n a data
+    | c when m = 10000000000000000000 -> (
+      let more := times a m w 0 n;
+      filled (at + 1) stop (count + 1) (u64 (c & 15)) 10 more a data
     )
-    | _                     -> a
+    | c -> filled (at + 1) stop (count + 1) (w * 10 + u64 (c & 15)) (m * 10) n a data
+
+let by_fives : u32 -> u32 -> mut {r} (array u64 44) -> u32 / state r :=
+  | 0 n _             -> n
+  | k n a when k < 27 -> times a fives[k] 0 0 n
+  | k n a -> (
+    let more := times a 7450580596923828125 0 0 n;
+    by_fives (k - 27) more a
+  )
+
+let fives : array u64 27 := [
+  1, 5, 25, 125, 625, 3125, 15625, 78125, 390625, 1953125, 9765625, 48828125, 244140625,
+  1220703125, 6103515625, 30517578125, 152587890625, 762939453125, 3814697265625,
+  19073486328125, 95367431640625, 476837158203125, 2384185791015625, 11920928955078125,
+  59604644775390625, 298023223876953125, 1490116119384765625,
+]
+
+// a * k + carry. Only a final carry can extend the active prefix of n words.
+let times : mut {r} (array u64 44) -> u64 -> u64 -> u32 -> u32 -> u32 / state r :=
+  | a k carry i n when i < n ∧ i < 44     -> (
+    let t := u128 a[i] * u128 k + u128 carry;
+    a[i] := low t;
+    times a k (low (t >> 64)) (i + 1) n
+  )
+  | a _ carry _ n when 0 < carry ∧ n < 44 -> (
+    a[n] := carry;
+    n + 1
+  )
+  | _ _ _ _ n -> n
 
 let low : u128 -> u64 :=
   | n -> u64 (n & 0xffffffffffffffff)
 
-// How many bits a number needs, for a number that is not 0.
-let width : u128 -> i32 :=
-  | n -> width_from 1 64 n
-
-let width_from : i32 -> u32 -> u128 -> i32 :=
-  | known by n -> match n >> (by & 127) with
-    | _ when by = 0 -> known
-    | 0             -> width_from known (by >> 1) n
-    | high          -> width_from (known + i32 (by & 127)) (by >> 1) high
-
-// The bits up to the highest 1 of the first i words.
+// The highest word of a non-zero product is at n - 1.
 let width_of : ref (array u64 44) -> u32 -> i32 :=
-  | a i -> match i with
-    | 0 -> 0
-    | _ -> match word a (i - 1) with
-      | 0 -> width_of a (i - 1)
-      | w -> i32 (i - 1 & 63) * 64 + width (u128 w)
+  | a n -> i32 (n - 1 & 63) * 64 + width (word a (n - 1))
 
-// The first i words of a * 2^by, from the highest one down, so that each word is read
-// before it changes.
-let raised : array u64 44 -> u32 -> u32 -> array u64 44 :=
-  | a by i -> match i with
-    | _ when 0 < i ∧ i ≤ 44 -> (
-      let from := i - 1 - (by >> 6);
-      let two  := (u128 (word a from) << 64) + u128 (word a (from - 1));
-      let b    := mut a;
-      b[i - 1] := low (two << (by & 63) >> 64);
-      raised b by (i - 1)
-    )
-    | _                     -> a
+// Keeping at most 52 high bits makes the conversion exact, so rounding can
+// never carry into the exponent that gives the width.
+let width : u64 -> i32 :=
+  | w when w < 0x10000000000000 -> small_width w
+  | w -> 12 + small_width (w >> 12)
+
+let small_width : u64 -> i32 :=
+  | w -> i32 (bits.u64 (bits.f64 (w + 0x4330000000000000) - 0x1p52) >> 52 & 2047) - 1022
+
+// Shift from the top so that each word is read before it changes.
+let raise : mut {r} (array u64 44) -> u32 -> u32 -> () / state r :=
+  | a by i when 0 < i ∧ i ≤ 44 -> (
+    let from := i - 1 - (by >> 6);
+    let two  := (u128 (word a from) << 64) + u128 (word a (from - 1));
+    a[i - 1] := low (two << (by & 63) >> 64);
+    raise a by (i - 1)
+  )
+  | _ _ _ -> ()
 
 // a * 2^64 divided by b, and whether there is a rest. The guess from the highest words
 // is at most 2 above the quotient, since the highest bit of b is 1.
 let settled :
   u32 -> ref (array u64 44) -> ref (array u64 44) -> u64 -> u32 -> (u64, bool) :=
   | tries a b guess n -> (
-    let taken := product b guess 0 0 (n + 1) (zeros ());
-    match beside taken a (n + 1) with
+    match product n a b guess 0 0 level with
       | higher when 0 < tries -> settled (tries - 1) a b (guess - 1) n
       | level                 -> (guess, false)
       | _                     -> (guess, true)
   )
 
+// Compare b * k with a * 2^64 as each word becomes available. Each unequal
+// pair supersedes all earlier pairs since the product starts at the low end.
 let product :
-  ref (array u64 44) -> u64 -> u64 -> u32 -> u32 -> array u64 44 -> array u64 44 :=
-  | b k carry i n made -> match i with
-    | _ when i < n ∧ i < 44 -> (
+  u32 -> ref (array u64 44) -> ref (array u64 44) -> u64 -> u64 -> u32 -> side ->
+    side :=
+  | n a b k carry i order -> match n with
+    | _ when 0 < n ∧ i < 44 -> (
       let t    := u128 b[i] * u128 k + u128 carry;
-      let more := mut made;
-      more[i] := low t;
-      product b k (low (t >> 64)) (i + 1) n more
+      let next := beside (low t) (word a (i - 1)) order;
+      product (n - 1) a b k (low (t >> 64)) (i + 1) next
     )
-    | _                     -> made
+    | _                     -> beside carry (word a (i - 1)) order
 
 let side := (
   | higher
@@ -252,14 +237,10 @@ let side := (
   | lower
 )
 
-// Where the first i words of t lie as seen from a * 2^64.
-let beside : ref (array u64 44) -> ref (array u64 44) -> u32 -> side :=
-  | t a i -> match i with
-    | 0 -> level
-    | _ -> match (word t (i - 1), word a (i - 2)) with
-      | (x, y) when x < y -> lower
-      | (x, y) when y < x -> higher
-      | _                 -> beside t a (i - 1)
+let beside : u64 -> u64 -> side -> side :=
+  | x y _ when x < y -> lower
+  | x y _ when y < x -> higher
+  | _ _ order        -> order
 
 let greatest : i32 -> i32 -> i32 :=
   | m n -> match m with
