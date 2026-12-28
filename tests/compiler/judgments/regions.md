@@ -61,3 +61,9 @@ later. In cases region_other and region_uncalled the write does not run
 before the move. In case region_refilled the callee takes its box out again, in case
 region_guarded this call does not store one, and in case region_scoped the callee has an
 arena of its own.
+
+More correct programs give a place a second name, and a write through one takes the box
+out that went in through the other: region_through, region_through_call,
+region_through_cell, region_renamed, region_tuple, region_matched, region_returned,
+region_closed, region_part, region_element, region_named, region_doubled and
+region_aliased. The checker asks its table of loans whether anyone keeps one.

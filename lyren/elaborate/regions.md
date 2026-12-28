@@ -282,6 +282,8 @@ unsupported `region`, also in some correct programs:
   provider.
 - A write moves the box into an older cell that a later expression names
   again before the arena ends. That one may move the cell or overwrite the box.
+- A write moves the box into an older cell of which something else keeps a loan. A write
+  through that may take the box out in time.
 - A call gives a box that may lie in the arena or not: it takes several
   providers, gives back a box that it was given, requests from the scope
   around it, or gives a result, an option or a sum of a box.
