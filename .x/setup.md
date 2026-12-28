@@ -48,7 +48,7 @@ Keep it with its private tools and standard library under `libexec/lyren`.
 
 To build with the nixpkgs of the other project instead, call the root
 [package.nix](../package.nix) from its outputs. It needs no further arguments and
-brings its own [linker for the Mac](../nix/mold.nix):
+brings its own [linker for the Mac](nix/mold.nix):
 
 ```nix
 pkgs.callPackage "${lyren}/package.nix" { }
@@ -67,8 +67,8 @@ the same locked nixpkgs through [shell.nix](../shell.nix) without asking Nix to
 open the Git repository or copy local build outputs into the store.
 
 With direnv hooked into your shell, review [`.envrc`](../.envrc),
-[`shell.nix`](../shell.nix), [the tool list](../nix/dev-shell.nix), [the
-linker](../nix/mold.nix) and the root lock before running `direnv allow .` in a
+[`shell.nix`](../shell.nix), [the tool list](nix/dev-shell.nix), [the
+linker](nix/mold.nix) and the root lock before running `direnv allow .` in a
 trusted checkout. Both standard direnv and nix-direnv load the pinned shell directly.
 Run `direnv deny .` to opt out.
 

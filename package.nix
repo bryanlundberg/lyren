@@ -13,7 +13,7 @@
 let
   inherit (stdenvNoCC.hostPlatform) isDarwin isLinux;
   # As an argument, callPackage would fill it with the mold of nixpkgs.
-  mold = callPackage ./nix/mold.nix { };
+  mold = callPackage ./.x/nix/mold.nix { };
 in
 stdenvNoCC.mkDerivation {
   pname = "lyren";
@@ -22,7 +22,7 @@ stdenvNoCC.mkDerivation {
     root = ./.;
     fileset = lib.fileset.unions [
       ./.config.lyr
-      ./.x
+      (lib.fileset.difference ./.x ./.x/nix)
       ./coda
       ./lyren
       ./qy/error/.config.lyr

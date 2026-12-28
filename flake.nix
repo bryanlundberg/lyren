@@ -12,7 +12,7 @@
         "x86_64-linux"
       ];
       pkgsFor = system: nixpkgs.legacyPackages.${system};
-      shells = eachSystem (system: import ./nix/dev-shell.nix { pkgs = pkgsFor system; });
+      shells = eachSystem (system: import ./.x/nix/dev-shell.nix { pkgs = pkgsFor system; });
       packages = eachSystem (
         system:
         let
@@ -24,7 +24,7 @@
           default = lyren;
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-          mold = pkgs.callPackage ./nix/mold.nix { };
+          mold = pkgs.callPackage ./.x/nix/mold.nix { };
           dev = pkgs.buildEnv {
             name = "lyren-dev-tools";
             paths = map lib.getBin shells.${system}.tools;
