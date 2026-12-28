@@ -4,31 +4,21 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
-let env.std.web.server.(web_raw, web_text)
-let env.site.tools.index.(analyze)
-let env.site.tools.signature.(signature_at)
+let env.std.web.server.(web_raw)
+let env.site.tools.index.(analyze_in, index_room)
+let env.site.tools.signature.(signature_in)
 
 let opening := "<pre><code class=\"language-lyren\">"
 
 let closing := "</code></pre>"
 
-let {pub} highlight : bytes -> u32 -> u32 -> u32 :=
-  | body start end -> blocks body start end (remaining body 0 start 2)
+// Two regions for all listings of a page: the index of the current one and the type of a
+// name in it.
+let {pub} room : () -> (bytes, bytes) :=
+  | () -> (alloc index_room, alloc 520)
 
-// contents.lyr splits the same article around its hint and editor. Account
-// for earlier blocks as well so only two indexes can occupy the page arena.
-let remaining : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | s i end left -> match left with
-    | 0 -> 0
-    | _ -> (
-      let at := find s i end opening;
-      match at = end with
-        | true  -> left
-        | false -> remaining s (at + size opening) end (left - 1)
-    )
-
-let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | s i end left -> (
+let {pub} highlight : (bytes, bytes) -> bytes -> u32 -> u32 -> u32 :=
+  | regions s i end -> (
     let at := find s i end opening;
     match at = end with
       | true  -> emit s i end
@@ -38,12 +28,9 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
         match starts s last end closing 0 with
           | false -> emit s i end
           | true  -> (
-            let _    := emit s i first;
-            let _    := example s first last left;
-            let more := match left with
-              | 0 -> 0
-              | _ -> left - 1;
-            blocks s last end more
+            let _ := emit s i first;
+            let _ := example regions s first last;
+            highlight regions s last end
           )
       )
   )
@@ -68,20 +55,17 @@ let emit : bytes -> u32 -> u32 -> u32 :=
 
 // Measure before allocating. A bad entity or a sample over 12 KiB keeps its
 // original Markdown rendering. Offsets passed to the index count source bytes.
-let example : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | html i end left -> (
+let example : (bytes, bytes) -> bytes -> u32 -> u32 -> u32 :=
+  | (index, name) html i end -> (
     let n := decode html i end "" 0;
     match n with
       | _ when 12288 < n -> emit html i end
       | _ -> (
         let source := alloc n;
         let _      := decode html i end source 0;
-        let index  := match true with
-          | _ when 4096 < n -> ""
-          | _ when left = 0 -> ""
-          | _ when find source 0 n "// ^?" = n -> ""
-          | _                                  -> analyze source;
-        tokens source index 0 64
+        match analyze_in index source n with
+          | 0 -> tokens source ("",    name) 0
+          | _ -> tokens source (index, name) 0
       )
   )
 
@@ -104,38 +88,35 @@ let decode : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
         | _ -> decode s next end out (n + 1)
     )
 
-// Match the Playground's token classes. The budget bounds signature
-// allocations even for a source consisting entirely of short identifiers.
-let tokens : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | s index i left -> match i = size s with
+// Match the Playground's token classes.
+let tokens : bytes -> (bytes, bytes) -> u32 -> u32 :=
+  | s (index, name) i -> match i = size s with
     | true  -> 0
     | false -> match get (s, i) with
       | 47 when starts s i (size s) "//" 0 -> (
         let end := find s i (size s) "\n";
         let _   := span s i end 5;
-        let _   := marker s index i end;
-        tokens s index end left
+        let _   := marker s (index, name) i end;
+        tokens s (index, name) end
       )
       | 34 -> (
         let end := quoted s (i + 1);
         let _   := span s i end 4;
-        tokens s index end left
+        tokens s (index, name) end
       )
       | _ when get (s, i) - 48 < 10 -> (
         let end := digits s (i + 1);
         let _   := span s i end 3;
-        tokens s index end left
+        tokens s (index, name) end
       )
       | _ when letter (get (s, i))  -> (
-        let end  := name_end s (i + 1);
-        let kind := classify s i end;
-        let used := match true with
-          | _ when 0 < kind -> (let _ := span s i end kind; 0)
-          | _ when left = 0 -> (let _ := emit s i end; 0)
-          | _               -> (let _ := identifier s i end (signature_at index i); 1);
-        tokens s index end (left - used)
+        let end := name_end s (i + 1);
+        let _   := match classify s i end with
+          | 0    -> identifier s (index, name) i end
+          | kind -> span s i end kind;
+        tokens s (index, name) end
       )
-      | _ -> (let _ := escaped (get (s, i)); tokens s index (i + 1) left)
+      | _ -> (let _ := escaped (get (s, i)); tokens s (index, name) (i + 1))
 
 let quoted : bytes -> u32 -> u32 :=
   | s i -> match true with
@@ -218,29 +199,72 @@ let escaped : u32 -> u32 :=
     | 62 -> web_raw "&gt;"
     | _  -> write c
 
-// Identifiers contain only ASCII letters, digits and underscores.
-let identifier : bytes -> u32 -> u32 -> bytes -> u32 :=
-  | s i end sig -> match size sig with
-    | 0 -> emit s i end
-    | _ -> (
-      let _ := web_raw "<span class=\"typed\" tabindex=\"0\" role=\"term\"";
-      let _ := web_raw " aria-label=\"";
-      let _ := emit s i end;
-      let _ := web_raw ", ";
-      let _ := web_text sig;
-      let _ := web_raw "\" data-name=\"";
-      let _ := emit s i end;
-      let _ := web_raw "\" data-type=\"";
-      let _ := web_text sig;
-      let _ := web_raw "\">";
-      let _ := emit s i end;
-      web_raw "</span>"
+// A name with a known type. The keyboard stops at its first place only, or a long listing
+// would hold the reader for a hundred steps.
+let identifier : bytes -> (bytes, bytes) -> u32 -> u32 -> u32 :=
+  | s (index, name) i end -> (
+    let n := type_of (index, name) i;
+    match n with
+      | 0 -> span s i end 0
+      | _ -> (
+        let _ := web_raw "<span class=\"typed\"";
+        let _ := match earlier s i end 0 with
+          | true  -> 0
+          | false -> (
+            let _ := web_raw " tabindex=\"0\" role=\"term\" aria-label=\"";
+            let _ := emit s i end;
+            let _ := web_raw ", ";
+            let _ := attribute name 4 (n + 4);
+            web_raw "\""
+          );
+        let _ := web_raw " data-type=\"";
+        let _ := attribute name 4 (n + 4);
+        let _ := web_raw "\">";
+        let _ := emit s i end;
+        web_raw "</span>"
+      )
+  )
+
+let type_of : (bytes, bytes) -> u32 -> u32 :=
+  | (index, name) at -> match size index with
+    | 0 -> 0
+    | _ -> signature_in name index at
+
+let attribute : bytes -> u32 -> u32 -> u32 :=
+  | s i end -> match i < end with
+    | false -> 0
+    | true  -> (
+      let _ := match get (s, i) with
+        | 34 -> web_raw "&quot;"
+        | c  -> escaped c;
+      attribute s (i + 1) end
     )
+
+// Whether the same word stands before.
+let earlier : bytes -> u32 -> u32 -> u32 -> bool :=
+  | s i end at -> match at < i with
+    | false -> false
+    | true  -> match letter (get (s, at)) with
+      | false -> earlier s i end (at + 1)
+      | true  -> (
+        let past := name_end s at;
+        match past - at = end - i with
+          | false -> earlier s i end past
+          | true  -> match agrees s i end at with
+            | true  -> true
+            | false -> earlier s i end past
+      )
+
+let agrees : bytes -> u32 -> u32 -> u32 -> bool :=
+  | s i end at -> match i with
+    | _ when i = end -> true
+    | _ when get (s, i) = get (s, at) -> agrees s (i + 1) end (at + 1)
+    | _                               -> false
 
 // A standalone // ^? points at the same byte column on the previous line.
 // Keep the comment itself, with a separate empty span for the CSS annotation.
-let marker : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | s index i end -> (
+let marker : bytes -> (bytes, bytes) -> u32 -> u32 -> u32 :=
+  | s (index, name) i end -> (
     let line := line_start s i;
     match true with
       | _ when line = 0 -> 0
@@ -249,7 +273,7 @@ let marker : bytes -> bytes -> u32 -> u32 -> u32 :=
         let at       := previous + (i - line) + 3;
         match true with
           | _ when line - 1 < at  -> 0
-          | _ when blank s line i -> inlay (signature_at index at)
+          | _ when blank s line i -> inlay name (type_of (index, name) at)
           | _                     -> 0
       )
       | _                           -> 0
@@ -268,11 +292,11 @@ let blank : bytes -> u32 -> u32 -> bool :=
     | _ when get (s, i) = 9  -> blank s (i + 1) end
     | _                      -> false
 
-let inlay : bytes -> u32 :=
-  | sig -> match size sig with
+let inlay : bytes -> u32 -> u32 :=
+  | name n -> match n with
     | 0 -> 0
     | _ -> (
       let _ := web_raw "<span class=\"inlay\" aria-hidden=\"true\" data-type=\"";
-      let _ := web_text sig;
+      let _ := attribute name 4 (n + 4);
       web_raw "\"></span>"
     )

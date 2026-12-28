@@ -51,7 +51,7 @@ nowhere else. The site and the dashboard are dark in both settings of the system
 | Headings and the one filled button | paper | #f5f3eb |
 | Body text | text | #dedbd5 |
 | Captions and labels | muted | #a09fa8 |
-| Rules between rows | line | #303037 |
+| Rows of a table, edge of a panel | line | #303037 |
 | Edge of a control | control | #52515a |
 | Links and focus | blue | #c9c5e4 |
 | Orientation and execution | star | #e8c58d |
@@ -70,6 +70,34 @@ between B0 and assembly views. Reserve warm red for failed diagnostics.
 Show selection and keyboard focus with shapes or underlines as well as color.
 
 [Andrew J. Hanson, A Construction for Computer Visualization of Certain Complex Curves, 1994](https://legacy.cs.indiana.edu/~hansona/papers/CP2-94.pdf)
+
+## Space instead of rules
+
+Part the sections of a page with space, type size and alignment. Do not draw a horizontal
+line between them, above a list or below a heading. A line is for the rows of a table, for
+the edge of a field and for the mark, whose strings join stars. On the
+[front page](ui/home.lyr) each idea stands beside an exhibit: three clauses, two numbers,
+the states of a buffer. A step of the bootstrap is a star on one string.
+
+## Cards
+
+A name in a listing opens a [card](ui/card.lyr) that hangs on a string from it. The card
+shows its type as a constellation, read from the top down.
+
+| Star | Meaning |
+| --- | --- |
+| Disc | An input that the function takes |
+| Ring | A loan to read, `ref` |
+| Ring with a dot | A loan to write, `mut` |
+| Broken ring | An input that is gone at run time |
+| Brass star with four rays | The result |
+| Wave | An effect |
+
+The ribbon in the corner is the curve of the cover, twisted by the letters of the name, so
+a name has the same one everywhere. The words below come from the declaration: the comment
+above it, the file of std or the line of the listing. A number shows its bits as stars.
+Keep to the [palette](ui/palette.css). Do not add a gradient, an icon or a second accent.
+Cards that follow each other quickly stand still. Only the first one unfolds.
 
 ## Lyra
 

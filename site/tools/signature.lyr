@@ -2,61 +2,79 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
-let env.site.tools.index.(arm_end, copy, equal, field_at, known, level, named)
+let env.s0.mem.(bytes, get, get4, put, put4, size)
+let env.site.tools.index.(arm_end, equal, field_at, known, level, named)
 let env.site.tools.index.(
   next_type, rhs, role, seek, start, stop, tag, target, type_end
 )
 
-// Offset lookups are exact. A caller cannot accidentally pick a nearby name
-// when a comment or a string occupies the expected column.
-let {pub} signature_at : bytes -> u32 -> bytes :=
-  | s offset -> match size s with
-    | 0 -> ""
-    | _ -> lookup_offset s offset 1
+// Write the type of the name at an offset behind the first four bytes of a region of 520
+// and give its length, or zero if nobody knows it. Offset lookups are exact. A caller
+// cannot pick a nearby name when a comment or a string occupies the expected column.
+// The last four bytes keep the word that the search reached. A reader who asks from the
+// top down does not start again for each name.
+let {pub} signature_in : bytes -> bytes -> u32 -> u32 :=
+  | out s offset -> (
+    let last := get4 (out, 516);
+    let from := match tag s last with
+      | 0 -> 1
+      | _ when offset < start s last -> 1
+      | _                            -> last;
+    let i := reach s offset from;
+    let _ := put4 (out, 516, i);
+    match tag s i with
+      | _ when offset < start s i -> 0
+      | 2 -> describe out s i
+      | 14 when get (s, 82944) = 0 -> copy_text out "type" 0 4
+      | _                          -> 0
+  )
 
-let lookup_offset : bytes -> u32 -> u32 -> bytes :=
+// The first word at an offset or behind it. The end of the table has the tag zero.
+let reach : bytes -> u32 -> u32 -> u32 :=
   | s offset i -> match tag s i with
-    | 0 -> ""
-    | _ when start s i < offset -> lookup_offset s offset (i + 1)
-    | _ when offset < start s i -> ""
-    | 2 -> describe s i
-    | 14 when get (s, 82944) = 0 -> "type"
-    | _                          -> ""
+    | 0 -> i
+    | _ when start s i < offset -> reach s offset (i + 1)
+    | _                         -> i
 
-let describe : bytes -> u32 -> bytes :=
-  | s i -> (
+let describe : bytes -> bytes -> u32 -> u32 :=
+  | out s i -> (
     let k := match target s i with
       | 0 -> i
       | _ -> target s i;
     match tag s (k - 1) with
-      | 1 when tag s (k + 1) = 58 -> annotation_text s k
-      | _ when get (s, 82944) = 1 -> ""
+      | 1 when tag s (k + 1) = 58 -> annotation_text out s k
+      | _ when get (s, 82944) = 1 -> 0
       | _ -> (
-        let out := alloc 516;
-        let _   := signature out s k;
-        extract out 4 (get4 (out, 0))
+        let _ := put4 (out, 0, 0);
+        let _ := signature out s k;
+        match get4 (out, 0) with
+          | n when n < 513 -> n
+          | _              -> 0
       )
   )
 
 // An explicit signature can contain dependent types and effects. Preserve
 // the source spelling up to := without trying to infer a full-dialect type.
-let annotation_text : bytes -> u32 -> bytes :=
-  | s i -> (
+let annotation_text : bytes -> bytes -> u32 -> u32 :=
+  | out s i -> (
     let end := seek s (i + 2) (level s i) 5;
     let at  := start s (i + 2);
     match tag s end with
-      | 5 when i + 2 < end -> extract s at (stop s (end - 1) - at)
-      | _                  -> ""
+      | 5 when i + 2 < end -> copy_text out s at (stop s (end - 1) - at)
+      | _                  -> 0
   )
 
-let extract : bytes -> u32 -> u32 -> bytes :=
-  | s at n -> match true with
-    | _ when 512 < n -> ""
+let copy_text : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | out s at n -> match n < 513 with
+    | false -> 0
+    | true  -> copied out s at n n
+
+let copied : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out s at n left -> match left with
+    | 0 -> n
     | _ -> (
-      let text := alloc n;
-      let _    := copy text s at n;
-      text
+      let _ := put (out, left + 3, get (s, at + left - 1));
+      copied out s at n (left - 1)
     )
 
 // A zero-sized sink streams the TSV signature directly. Inline annotations

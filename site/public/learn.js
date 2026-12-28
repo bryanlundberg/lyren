@@ -1,5 +1,8 @@
 import { moduleFor, run } from './abi.js'
+import { connectCards } from './cards.js'
 import { createClient } from './client.js'
+
+connectCards()
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -226,6 +229,7 @@ function hydrate() {
   const [command, pattern] = request('L', [lang === 'ja']).split(' ')
   let reader = document.querySelector('.reader')
   function attach() {
+    reader.classList.add('has-cards')
     const lifetime = new AbortController()
     const {signal} = lifetime
     const article = reader.querySelector('article')
@@ -274,4 +278,5 @@ function hydrate() {
   })
 }
 
+document.querySelector('.reader')?.classList.add('has-cards')
 if (policy) hydrate()

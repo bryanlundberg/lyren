@@ -93,12 +93,19 @@ The site suite checks the printed program against its executable source.
 
 For a type note place `// ^?` on its own line with the caret under an
 identifier on the previous line. Use spaces and count UTF-8 bytes. See
-[functions](guide/functions.en.md). Hover, focus or tap an underlined name
-to inspect it. The [renderer](ui/examples.lyr) keeps type labels outside
-the copied program. It highlights Lyren fences up to 12 KiB. In the first
-two fences per article, a marker enables the symbol index for sources up to 4 KiB.
-An annotation shows the best available signature, including explicit
-types in full-language examples. Unresolved names get no label.
+[functions](guide/functions.en.md). The [renderer](ui/examples.lyr) keeps type
+labels outside the copied program. It highlights Lyren fences up to 12 KiB and
+indexes the names of each one. An annotation shows the best available signature,
+including explicit types in full-language examples. Unresolved names get no label.
+
+Hover, focus or tap a name in any listing, or a word of the language in the prose, to
+open its card. [card.lyr](ui/card.lyr) writes it in the browser as `card.wasm` from the
+name, its type, the listing and `words.txt`. [words.lyr](tools/words.lyr) makes that
+file from the comments of [std](../lyren/std/core) and from
+[words.ja.txt](ui/words.ja.txt), which holds the Japanese texts and the keywords. A
+declaration there without a row in this file has a card without Japanese, and the
+[frame test](tests/frames.lyr) stops the build. See
+[the look of a card](DESIGN.md#cards). Without JavaScript the type alone is shown.
 The [catalog](ui/catalog.lyr) assigns 0 through 11 to the [Worker chapters](guide/index.json)
 and 12 through 65 to the [static workshops and reference](guide/static.json).
 The Worker passes these additional routes to the asset binding. All 66 chapters

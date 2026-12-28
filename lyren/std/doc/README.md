@@ -52,7 +52,7 @@ Compile and link normally, then capture the program's stdout as HTML.
 C0 rejects raw non-ASCII bytes. The filter validates UTF-8 and expands
 each non-ASCII byte into a four-byte C0 escape, including in comments.
 It preserves line numbers. Compiler offsets refer to the expanded unit.
-Invalid UTF-8, NUL and expansion beyond 81,919 bytes trap before output.
+Invalid UTF-8, NUL and expansion beyond 122,879 bytes trap before output.
 An odd run of backslashes immediately before a non-ASCII character also
 fails, even in comments. Double the backslash to spell one in a string.
 The ordinary C0 token, instruction and arena limits still apply.

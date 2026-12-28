@@ -174,7 +174,7 @@ separately from trusted markup.
 The filter accepts up to 122,879 input bytes and stages at most 122,879
 output bytes. NUL is reserved. A clause can nest 32 fragments. Later stages
 have independent limits, including C0 expression depth and the site's
-81,919-byte ASCII adapter output. On rejection, discard stdout. It contains
+122,879-byte ASCII adapter output. On rejection, discard stdout. It contains
 a reason and a zero-based source byte offset after `@`. Expansion overflow
 reports the output limit. C0 diagnostics refer to generated source.
 

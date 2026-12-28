@@ -1,3 +1,4 @@
+import { createCard } from '../cards.js'
 import { LineIndex, createTokenizer } from './highlight.js'
 
 // The main thread sends only changed rows. A single response transfers
@@ -26,7 +27,7 @@ export function connect({ onEdit, onRun, onUses, notify }) {
   const $ = id => document.getElementById(id)
   const source = $('source'), marks = $('marks'), back = $('undoJump')
   const gutter = document.querySelector('.gutter')
-  const tip = document.querySelector('.tips')
+  const view = createCard()
   const menu = document.querySelector('.suggest')
   const ja = document.documentElement.lang === 'ja'
   const history = []
@@ -251,7 +252,8 @@ export function connect({ onEdit, onRun, onUses, notify }) {
 
   function dismiss() {
     awaitingSymbols = -1
-    tip.hidden = menu.hidden = true
+    menu.hidden = true
+    view.hide()
   }
 
   function anchor(box, rect) {
@@ -282,15 +284,14 @@ export function connect({ onEdit, onRun, onUses, notify }) {
   source.onmousemove = event => {
     if (!menu.hidden || event.buttons) return
     const match = hit(event)
-    tip.hidden = true
-    if (!match) return
-    const { row, rect } = match
-    tip.textContent = row.name + ' : ' + row.type
-    if (row.definition >= 0) tip.append(' · L' + (line(row.definition) + 1))
-    anchor(tip, rect)
+    if (!match) return view.leave()
+    const { name, type } = match.row
+    view.show({
+      name, type: type === '?' ? '' : type, source: source.value, rect: () => match.rect
+    })
   }
 
-  source.onmouseleave = () => { tip.hidden = true }
+  source.onmouseleave = view.leave
   source.onmousedown = event => {
     dismiss()
     if (event.ctrlKey || event.metaKey) {

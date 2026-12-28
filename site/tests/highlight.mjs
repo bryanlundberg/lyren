@@ -155,9 +155,12 @@ test('Playground edits retain untouched DOM and recover from the plain-text fall
   source.value = 'let a := 1\nlet b := 2\nlet c := 3\n'
   source.selectionStart = source.selectionEnd = 0
   const path = new URL('../public/playground/insight.js', import.meta.url)
-  const script = readFileSync(path, 'utf8').replace(/^import .*$/m, '')
+  const script = readFileSync(path, 'utf8').replace(/^import .*$/gm, '')
     .replace('export function connect', 'function connect').replace('import.meta.url', '""')
-  const context = { document, window: new Node(), Worker, LineIndex, createTokenizer }
+  const createCard = () => ({ show() {}, hide() {}, leave() {} })
+  const context = {
+    document, window: new Node(), Worker, LineIndex, createTokenizer, createCard
+  }
   runInNewContext(script, context)
   const controls = context.connect({})
   const edit = text => { source.value = text; controls.refresh() }

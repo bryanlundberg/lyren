@@ -5,7 +5,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.site.tests.frame_io.(run_frame, expect_frame)
-let env.site.tools.ssg_io.(stop_build)
+let env.site.tools.ssg_io.(load, stop_build)
 let env.deps.driver.native.host.(append_bytes, copy_into, transfer)
 
 let main :=
@@ -15,7 +15,9 @@ let main :=
     let _   := policy ();
     let _   := contents buf;
     let _   := search ();
-    let _   := transfer false 1 "Page, reader and cache frames passed.\n" 0;
+    let _   := cards buf;
+    let _   := vocabulary buf;
+    let _   := transfer false 1 "Page, reader, card and cache frames passed.\n" 0;
     0
   )
 
@@ -170,6 +172,66 @@ let search : () -> u32 :=
     let _    := exact "contents" "full search" full none;
     reject "contents" "long search" (append_bytes full "a")
   )
+
+// A card tells what is known of a name and says nothing of any other one.
+let cards : bytes -> u32 :=
+  | buf -> (
+    let words := (
+      "u32\tenv.core.num\ttype\tA number.\t\xe6\x95\xb0\nlet\tsyntax\t\tBinds.\t\xe5\x90\x8d\n"
+    );
+    let source := "// Choose <a> sign.\nlet signal : bool -> u32 :=\n  | _ -> 43\n";
+    let page   := append_bytes words (append_bytes "\x00" source);
+    let named  := append_bytes "\x00signal\x00bool -> u32\x00" page;
+    let _      := html buf "card" "name"   named "<b class=\"card-name\">signal</b>";
+    let _      := html buf "card" "kind"   named "<p class=\"card-kind\">function</p>";
+    let _      := html buf "card" "note"   named "Choose &lt;a&gt; sign.";
+    let _      := html buf "card" "input"  named "<li class=\"takes\">";
+    let _      := html buf "card" "result" named "<li class=\"gives\">";
+    let _      := html buf "card" "place"  named "line 2";
+    let _      := html buf "card" "word of std" (append_bytes "\x00u32\x00\x00" page)
+      "/lyren/std/core/num.lyr\"";
+    let _ := html buf "card" "Japanese" (append_bytes "\x01u32\x00\x00" page)
+      "\xe6\x95\xb0";
+    let _ := html buf "card" "loan" (append_bytes "\x00f\x00ref bytes -> u32\x00" page)
+      "<li class=\"reads\">";
+    let _ := html buf "card" "effect" (append_bytes "\x00f\x00() -> u32 / log\x00" page)
+      "<li class=\"may\">";
+    let _ := html buf "card" "number" (append_bytes "\x0043\x00\x00" page) "2b";
+    let _ := exact "card" "unknown name" (append_bytes "\x00other\x00\x00" page) "";
+    let _ := reject "card" "no frame" "";
+    reject "card" "no source" "\x00signal\x00"
+  )
+
+// The build publishes the words of std. Each has a text in both languages.
+let vocabulary : bytes -> u32 :=
+  | buf -> rows buf 0 (load "site/public/words.txt" buf) 0
+
+let rows : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | buf at end count -> match at = end with
+    | true  -> match 60 < count with
+      | true  -> 0
+      | false -> stop_build "too few words" "words.txt"
+    | false -> (
+      let module   := column buf at       end;
+      let ty       := column buf module   end;
+      let english  := column buf ty       end;
+      let japanese := column buf english  end;
+      let next     := column buf japanese end;
+      match english + 1 < japanese with
+        | false -> stop_build "a word without an English text" "words.txt"
+        | true  -> match japanese + 1 < next with
+          | false -> stop_build "a word without a Japanese text" "words.txt"
+          | true  -> rows buf next end (count + 1)
+    )
+
+// Behind the next tab or line end.
+let column : bytes -> u32 -> u32 -> u32 :=
+  | buf at end -> match at = end with
+    | true  -> end
+    | false -> match get (buf, at) with
+      | 9  -> at + 1
+      | 10 -> at + 1
+      | _  -> column buf (at + 1) end
 
 let padded : bytes -> u32 -> bytes :=
   | head n -> (

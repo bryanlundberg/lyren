@@ -1,0 +1,129 @@
+// The rows of the hover cards, from the comments of std itself. The input holds the
+// Japanese texts first and then the sources, each behind a line with the name of its
+// module, with a byte 1 in front.
+//
+// A row of the output holds the name, its module, its type, the comment and the Japanese
+// text with a tab between them. A line of the Japanese texts has the module, the name and
+// the text, and for a word of the syntax the English text before it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get)
+let env.site.ui.card_text.(find, line_end, name_end, same, starts)
+let env.site.ui.card_words.(comment)
+let env.site.ui.wire.(receive)
+let env.std.web.server.(web_raw)
+
+let main :=
+  | () -> (
+    let b   := alloc 262144;
+    let end := receive b 0;
+    let top := find b 0 end "\x01";
+    let _   := syntax b 0 top;
+    modules b top top end
+  )
+
+// Words like let and match have no module.
+let syntax : bytes -> u32 -> u32 -> u32 :=
+  | b at top -> match at < top with
+    | false -> 0
+    | true  -> (
+      let stop := line_end b at top;
+      let _    := match starts b at top "syntax\t" with
+        | true  -> keyword b (at + 7) stop
+        | false -> 0;
+      syntax b (stop + 1) top
+    )
+
+let keyword : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> (
+    let name := find b at stop "\t";
+    let _    := send b at name;
+    let _    := web_raw "\tsyntax\t\t";
+    let _    := send b (name + 1) stop;
+    write 10
+  )
+
+let modules : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b top at end -> match at < end with
+    | false -> 0
+    | true  -> (
+      let next := find b (at + 1) end "\x01";
+      let line := line_end b at next;
+      let _    := declarations b top (at + 1) line (line + 1) next;
+      modules b top next end
+    )
+
+let declarations : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b top from last at end -> match at < end with
+    | false -> 0
+    | true  -> (
+      let stop := line_end b at end;
+      let _    := match starts b at stop "let {pub} " with
+        | true  -> row b top from last at end
+        | false -> 0;
+      declarations b top from last (stop + 1) end
+    )
+
+let row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b top from last at end -> (
+    let name := name_end b (at + 10) end;
+    let sign := find b name end ":=";
+    let _    := send b (at + 10) name;
+    let _    := write 9;
+    let _    := send b from last;
+    let _    := write 9;
+    let _    := match sign - name < 4 with
+      | true  -> 0
+      | false -> send b (name + 3) (sign - 1);
+    let _ := write 9;
+    let _ := remarks b (comment b (last + 1) at) at;
+    let _ := write 9;
+    let _ := japanese b 0 top from last (at + 10) name;
+    write 10
+  )
+
+// A comment as one line without its slashes.
+let remarks : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at < end with
+    | false -> 0
+    | true  -> (
+      let stop := line_end b at end;
+      let _    := send b (at + 3) stop;
+      let _    := match stop + 1 < end with
+        | true  -> write 32
+        | false -> 0;
+      remarks b (stop + 1) end
+    )
+
+let japanese : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at top from last name stop -> match at < top with
+    | false -> 0
+    | true  -> (
+      let line := line_end b at top;
+      let word := at + last - from + 1;
+      let text := word + stop - name + 1;
+      match text < line with
+        | false -> japanese b (line + 1) top from last name stop
+        | true  -> match field b at word from last with
+          | false -> japanese b (line + 1) top from last name stop
+          | true  -> match field b word text name stop with
+            | false -> japanese b (line + 1) top from last name stop
+            | true  -> send b text line
+    )
+
+// Whether a text and a tab stand between two offsets.
+let field : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at next from last -> match get (b, next - 1) with
+    | 9 -> same b from last at
+    | _ -> false
+
+let send : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at < end with
+    | false -> 0
+    | true  -> (
+      let _ := match get (b, at) with
+        | 10 -> write 32
+        | c  -> write c;
+      send b (at + 1) end
+    )

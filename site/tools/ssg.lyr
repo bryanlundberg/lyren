@@ -5,8 +5,11 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.site.ui.catalog.(slug)
 let env.deps.driver.native.host.(append_bytes, argv, arg, no_args)
+let env.deps.driver.native.host.(open_file, transfer)
+let env.deps.compiler.backends.native.host_process.(host_close)
 let env.site.tools.ssg_io.(folder, workspace, scratch, filter, run)
 let env.site.tools.ssg_io.(stop_build, load, save, copy, octet, publish)
+let env.site.tools.ssg_io.(check, drain)
 let env.site.tools.ssg_io.(join, unit, program)
 
 let {pub} build_pages : bytes -> u32 :=
@@ -169,7 +172,46 @@ let components : bytes -> u32 :=
     let _  := publish (scratch "styles") "/dev/null" "site/public/ui.css";
     let _  := stage "contents";
     let _  := copy "site/.generated/contents.wasm" "site/public/contents.wasm" buf;
+    let _  := component "card" no_args;
+    let _  := wasm "card" "site/public/card";
+    let _  := words buf;
     stage "shell"
+  )
+
+// What the cards say of a word of the language: the comments of std and the Japanese
+// texts beside them.
+let words : bytes -> u32 :=
+  | buf -> (
+    let _     := unit "words" "site/tools/words.lyr";
+    let input := scratch "words.in";
+    let fd    := open_file input 577 420;
+    let _     := check fd input;
+    let _     := add fd buf "site/ui/words.ja.txt" "";
+    let _     := sources fd buf "core" [
+      "array", "bool", "effect", "failure", "io", "lazy", "mem", "num", "option",
+      "proof", "result", "simd", "sync", "task", "text", "unit",
+    ];
+    let _ := sources fd buf "s0" ["io", "mem"];
+    let _ := check (host_close fd) input;
+    publish (scratch "words") input "site/public/words.txt"
+  )
+
+let sources : u32 -> bytes -> bytes -> [bytes] -> u32 :=
+  | fd buf package names -> match names with
+    | [] -> 0
+    | [name, ..rest] -> (
+      let module := append_bytes package (append_bytes "." name);
+      let path   := append_bytes package (append_bytes "/" name);
+      let _      := add fd buf
+        (append_bytes "lyren/std/" (append_bytes path ".lyr"))
+        (append_bytes "\x01env." (append_bytes module "\n"));
+      sources fd buf package rest
+    )
+
+let add : u32 -> bytes -> bytes -> bytes -> u32 :=
+  | fd buf path front -> (
+    let _ := check (transfer false fd front 0) path;
+    drain fd buf 0 (load path buf) path
   )
 
 let asset : bytes -> bytes -> u32 :=
