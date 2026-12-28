@@ -1,0 +1,116 @@
+// What a use of a generic function gives its parameters beside the types of its
+// arguments: the indexes that the checker found, and braces such as {a := u8}. The
+// rows of the instances are in instances.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Read the indexes that uses gave, after the elements with a proof: where the name of
+// the use starts, the name of the parameter and one term of the index, the name of an
+// input around the use and how often it is taken. A zero and a number end the index.
+let use_row : u32 -> u32 :=
+  | i -> generate_use_base + 4 + i * 16
+
+let load_uses : bytes -> bytes -> u32 -> bool :=
+  | g b count -> (
+    let at := read_image_word 0;
+    let _  := store_word g generate_use_base count;
+    match true with
+      | _ when at = 0 -> load_told g b
+      | _ when count = generate_use_limit -> 0 < exceeded g exceeded_instances at
+      | _ -> (
+        let row  := use_row count;
+        let name := store_word g (row + 4) (read_image_word 0);
+        let _    := store_word g row at;
+        let _    := store_word g (row + 8)  (read_image_word 0);
+        let _    := store_word g (row + 12) (read_image_word 0);
+        match image_place b name with
+          | true  -> load_uses g b (count + 1)
+          | false -> false
+      )
+  )
+
+// Give the row of a call of a declared function what the checker found for this use of
+// its name, head, and what braces from argument on write, as {a := u8}. The checker's
+// number for n also stands in {n := 4}. Return the first argument behind them. row is
+// zero for a function without parameters and no row for a value.
+let behind_given : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b row head argument -> (
+    let from := node_start b head;
+    let _    := match row - 1 < generate_instance_limit with
+      | true  -> (
+        let _ := fill_told g b (row_record row) from from 0 0;
+        fill_indices g b (row_record row) from 0 from
+      )
+      | false -> 0;
+    match generate_instance_limit < row with
+      | true  -> argument
+      | false -> give_types g b row argument
+  )
+
+let give_types : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b row argument -> match argument with
+    | 0 -> 0
+    | _ when opposite (node_with b argument tree_group 123) -> argument
+    | _ -> (
+      let label := child_of b (first_child b argument);
+      let known := match row with
+        | 0 -> type_unit
+        | _ -> bound_type g b (row_record row) label 0;
+      let ctor := match known with
+        | 0 -> written_ctor g b (sibling_of b label) (node_start b label)
+        | _ -> 0;
+      let ty := match true with
+        | _ when 0 < known -> known
+        | _ when 0 < ctor  -> ctor
+        | _                -> value_type g b (sibling_of b label) lacking_instance;
+      let _ := match true with
+        | _ when 0 < known           -> true
+        | _ when generation_failed g -> false
+        | _ -> fill_row g (row_record row) label ty (node_start b label) 0;
+      give_types g b row (next_sibling b argument)
+    )
+
+// The indexes of the use of a function whose name starts at from.
+let fill_indices : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b record from i at -> (
+    let row   := use_row i;
+    let count := load_word g generate_use_base;
+    let given := match i < count with
+      | true  -> load_word g row = from
+      | false -> false;
+    let (number, last) := match given with
+      | true  -> given_number g b i 0
+      | false -> (0, i);
+    let _ := match given with
+      | true  -> fill_row g record (load_word g (row + 4)) (fin_type g number at) at 0
+      | false -> true;
+    match true with
+      | _ when generation_failed g -> 0
+      | _ when i < count           -> fill_indices g b record from (last + 1) at
+      | _                          -> 0
+  )
+
+// The value of the index whose terms start in row i, and its last row.
+let given_number : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b i sum -> (
+    let row   := use_row i;
+    let name  := load_word g (row + 8);
+    let taken := load_word g (row + 12);
+    let part  := match name with
+      | 0 -> taken
+      | _ -> (
+        let input := input_number g b name lacking_instance;
+        match 4294967295 / taken < input with
+          | true  -> lacking g lacking_instance (load_word g row)
+          | false -> input * taken
+      );
+    let _ := match 4294967295 - sum < part with
+      | true  -> lacking g lacking_instance (load_word g row)
+      | false -> 0;
+    match name with
+      | 0 -> (sum + part, i)
+      | _ when i + 1 < load_word g generate_use_base ->
+        given_number g b (i + 1) (sum + part)
+      | _                                            -> (sum, i)
+  )
